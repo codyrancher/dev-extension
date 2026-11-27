@@ -59,6 +59,9 @@ export default {
   &--column { flex-direction: column; }
   &--row    { flex-direction: row; flex-wrap: wrap; gap: var(--dev-space-4); }
 
+  // A row of choices is a row of controls: each one a 28px target, not the 15px of its text.
+  &--row &__option { min-height: var(--dev-control-sm); }
+
   &__option {
     display:     inline-flex;
     align-items: center;

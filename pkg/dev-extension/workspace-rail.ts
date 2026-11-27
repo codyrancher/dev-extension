@@ -9,9 +9,11 @@
 // stage can be looked at again after it has passed: the evidence is composed per stage, from
 // what that stage left behind, so a past step on the rail is a way back to its artifacts.
 import {
-  prDetail, commitsDiff, ciFailures, ghAssetUrl, ghAssetKind, artifactUrl, devApiUrl, DEFAULT_REPO
+  prDetail, prReviews, commitsDiff, ciFailures, ghAssetUrl, ghAssetKind, artifactUrl, devApiUrl, DEFAULT_REPO
 } from './reviews';
 import type { LocalAttachment } from './reviews';
+import { FINDINGS_SECTIONS, findingsTally, repliesTally } from './review-findings';
+import { draftsBeyondThreads } from './components/pr/pr-view.mjs';
 import { issueBody } from './github';
 import { readInWorkspace } from './workspace-tools';
 import { sharedRead } from './read-pacing.mjs';
@@ -144,6 +146,12 @@ export interface EvidenceSection {
    */
   parts?: TitlePart[];
   items: EvidenceItem[];
+  /**
+   * What in the section is still the person's to go through, for a section whose title carries no count: the
+   * Pull request's drafted replies and findings (prToGo). Its link draws `count` as the badge after the title,
+   * and its accessible name says `said` ("3 drafted replies to go"), since a bare number names nothing.
+   */
+  attention?: { count: number; said: string };
   /** Drawn shut, for a section that is reference rather than news. The page remembers the rest. */
   collapsed?: boolean;
   /**
@@ -847,6 +855,11 @@ export async function gatherEvidence(workspace: string, status: WorkspaceStatus,
   if (have.d?.meta?.ci?.failing && status.pr) {
     have.ci = await ciFailures(status.pr, repoOf(workspace)).catch(() => null);
   }
+  // The reviews by id, once a drafted reply answers no thread: one more read, worth it only then, since only they
+  // tell a reply to a review's summary from one whose comment is gone (prToGo).
+  if (have.d && status.pr && looseDrafts(have.d).length) {
+    have.reviews = await reviewsFor(have.d, status.pr, repoOf(workspace));
+  }
 
   if (out) {
     out.failed = have.failed || {};
@@ -891,6 +904,10 @@ export async function recomposeEvidence(workspace: string, status: WorkspaceStat
   } else if (status.pr && (failing !== (Number(before?.meta?.ci?.failing) || 0) || d.meta?.headSha !== before?.meta?.headSha || !have.ci)) {
     have.ci = await ciFailures(status.pr, repoOf(workspace)).catch(() => have.ci || null);
   }
+  // Read again only when a review was submitted since they were, and only while a draft needs them.
+  if (status.pr && looseDrafts(d).length && have.reviews?.key !== reviewsKey(d)) {
+    have.reviews = await reviewsFor(d, status.pr, repoOf(workspace));
+  }
   held.have = have;
 
   return compose(status, stage, have);
@@ -919,6 +936,8 @@ interface Sources {
   failed?: Failed;
   /** Attachment URL -> content type, for the bodies. */
   kinds?: Record<string, string>;
+  /** GitHub's reviews with their ids, read only while a drafted reply answers no thread (reviewsFor). */
+  reviews?: { key: string; list: Json[] | null } | null;
 }
 
 /**
@@ -966,6 +985,177 @@ export function reviewersItem(d: Json): EvidenceItem {
     pr:    Number(d.meta?.number) || 0,
     repo:  String(d.meta?.repo || DEFAULT_REPO),
   };
+}
+
+/**
+ * Who to suggest in the reviewers picker, as `{ who, why }`, most likely first: whoever commented on the
+ * diff, then on the pull request, then reviewed it before, then whoever is asked on the other open pull
+ * requests of the same repository (`peers`), the most asked first.
+ *
+ * It was the rail's own, for its Add reviewers dialog; the pull request view's picker takes it now, so
+ * the picker suggests the same people from any host. `peers` is the other pull requests' details (or
+ * their `meta`), such as the GitHub store's: this one is left out of them, and so are closed ones and
+ * another repository's. The author and bots are never suggested: GitHub refuses a request to the author,
+ * and a bot's review is not a person's word.
+ */
+export function reviewerSuggestions(detail: Json, peers: Json[] = []): { who: string; why: string }[] {
+  // Until the pull request is read, which one it is and who wrote it are unknown, and the peers alone would
+  // suggest its own author.
+  if (!detail?.meta) {
+    return [];
+  }
+  const m = detail.meta;
+  const author = String(m.author || '');
+  const number = Number(m.number) || 0;
+  const repo = String(m.repo || DEFAULT_REPO);
+  const named = (rows: Json[], why: string) => (rows || []).map((r: Json) => ({ who: String(r?.author || ''), why }));
+  const peerCounts = new Map<string, number>();
+  const peerPr = new Map<string, number>();
+
+  for (const peer of (Array.isArray(peers) ? peers : [])) {
+    const pm = peer?.meta || peer;
+
+    if (!pm || pm.state !== 'OPEN' || Number(pm.number) === number || (pm.repo && pm.repo !== repo)) {
+      continue;
+    }
+    for (const r of (pm.reviewers || [])) {
+      const who = String(r || '');
+
+      if (!who || who === author || isBot(who)) {
+        continue;
+      }
+      peerCounts.set(who, (peerCounts.get(who) || 0) + 1);
+      if (!peerPr.has(who)) {
+        peerPr.set(who, pm.number);
+      }
+    }
+  }
+  const fromOtherPrs = [...peerCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([who, count]) => ({
+      who,
+      why: count > 1 ? `requested on ${ count } of your open PRs` : `requested on #${ peerPr.get(who) }`,
+    }));
+
+  return [
+    ...named(detail?.reviewComments, 'already commented on the diff'),
+    ...named(detail?.discussion, 'already commented on it'),
+    ...named(detail?.reviews, 'has reviewed it before'),
+    ...fromOtherPrs,
+  ]
+    .filter((row) => row.who && row.who !== author && !isBot(row.who))
+    // First reason wins: the sources are in order of how well each knows the change.
+    .filter((row, n, all) => all.findIndex((other) => other.who === row.who) === n)
+    .slice(0, 6);
+}
+
+/**
+ * The review's unsent findings as one paged comments item: every local comment of the pull request's
+ * detail `d` that is not submitted yet, in file order and then by line, each drawn with its hunk.
+ *
+ * The rail's Findings sheet and the pull request view's tracker both draw these, so they are built in
+ * one place. `pr` is the number the attachments are placed by, `repo` renders the references, and
+ * `kinds` is attachment URL to content type.
+ */
+export function findingsItem(d: Json, { pr, repo = DEFAULT_REPO, kinds = {} }: { pr: number; repo?: string; kinds?: Record<string, string> }): Extract<EvidenceItem, { kind: 'comments' }> {
+  const files: Json[] = d?.files || [];
+  const pending: Json[] = (d?.localComments || []).filter((c: Json) => !c.submitted_at);
+
+  return {
+    kind:  'comments',
+    paged: true,
+    items: pending.map((c): Comment => {
+      const file = files.findIndex((f) => f.path === c.path);
+      const body = String(c.body || '');
+      // Placed inline by the body, so the list underneath is what is left over rather than the
+      // same picture a second time.
+      const placed = new Set(attachedNames(body));
+      const attachments: LocalAttachment[] = c.attachments || [];
+      const evidence = { pr, attachments };
+
+      return {
+        local: !c.submitted_at, status: c.status || 'pending', attachments: attachments.filter((a) => !(placed.has(a.name) || placed.has(a.path)) || !a.found), id: c.id, who: c.author || 'agent', where: c.path ? `${ c.path }${ c.line ? `:${ c.line }` : '' }` : 'PR', path: c.path || '', line: Number(c.line) || 0, body: body.slice(0, 400), at: c.created_at || '', answered: !!c.submitted_at, lastBy: c.author || 'agent', lastByAuthor: false, thread: [{ id: c.id, who: c.author || 'agent', author: false, body, html: renderBody(body, kinds, evidence, repo), at: c.created_at || '', isNew: false, pending: false }], replied: false, mine: true,
+        // `pending` is for a GitHub draft of yours inside somebody else's thread. A local
+        // finding is also unsent, but it is marked as one already - `local` and `status` draw
+        // its edge - and two markers arguing about one comment is how neither gets read.
+        pending: false, headSha: d?.meta?.headSha || '', position: 0, context: '', rows: hunkRows(c.path || '', files[file]?.patch || '', Number(c.line) || 0, c.side), noPatch: !!c.path && file >= 0 && !files[file]?.patch, url: '', order: file < 0 ? 9999 : file,
+      };
+    }).sort((a, b) => a.order - b.order || a.line - b.line),
+  };
+}
+
+/**
+ * A findings section's title, counted the way its sheet's count line counts (review-findings.ts `findingsTally`,
+ * over the items FindingsSection draws): `Findings (8 to go through)`, "to go" being the findings not marked good,
+ * or `Findings (all 9 marked good)` once none is; `Findings so far (9)` while the agent is still filing them. It
+ * counted every unsent finding, so one review's title, count line and link said 9, 8 and 9.
+ */
+export function findingsTitle(id: string, tally: { all: number; good: number } | null): string {
+  if (id === 'findings-so-far') {
+    return `Findings so far (${ tally?.all || 0 })`;
+  }
+  if (tally && tally.good === tally.all) {
+    return `Findings (all ${ tally.all } marked good)`;
+  }
+
+  return `Findings (${ tally ? tally.all - tally.good : 0 } to go through)`;
+}
+
+/**
+ * A section's title as it reads now. FindingsSection marks a finding good in place, a moment before the pushed
+ * pull request composes the column again, so a findings section's title is counted again from its items here
+ * and its header and link never trail its count line. Every other section keeps the title it was composed with.
+ */
+export function sectionTitle(section: EvidenceSection | null): string {
+  if (!section) {
+    return '';
+  }
+  const item = FINDINGS_SECTIONS.includes(section.id) ? section.items.find((i) => i.kind === 'comments') : null;
+
+  return item?.kind === 'comments' ? findingsTitle(section.id, findingsTally(item.items)) : section.title;
+}
+
+/**
+ * The drafted replies that answer no thread: neither a comment on the diff nor one under the pull request, bots'
+ * included. Those are exactly the drafts the pull request view's thread cards do not hold (`threads(d, 0, kinds,
+ * true)` puts every such comment in a card), found without rendering every comment on the pull request. Each
+ * answers a review's own summary or something no longer there, and only the reviews' ids tell which.
+ */
+function looseDrafts(d: Json): Json[] {
+  const said = new Set([...(d?.reviewComments || []), ...(d?.discussion || [])].map((c: Json) => Number(c.id)));
+
+  return (d?.replyDrafts || []).filter((r: Json) => !said.has(Number(r.in_reply_to)));
+}
+
+/**
+ * What on a pull request is still the person's to go through, as the pull request view's tracker counts it
+ * (review-findings.ts): the drafted replies not marked good, and the unsent findings not marked good.
+ *
+ * A draft whose comment is gone (pr-view.mjs `draftsBeyondThreads`, `unplaced`) can only be discarded, so it is
+ * to go whatever its mark. Telling it from a reply to a review's summary takes GitHub's reviews with their ids
+ * (`reviews`, prReviews); until they are read (null) a draft is counted by its mark, as the view counts it before
+ * its own read. `findings: false` leaves the findings out, for a stage whose Findings link already counts them.
+ * `said` is what the count is, for a link's accessible name: "3 drafted replies and 1 finding to go".
+ */
+export function prToGo(d: Json, { reviews = null, findings = true }: { reviews?: Json[] | null; findings?: boolean } = {}): { replies: number; findings: number; count: number; said: string } {
+  const gone = new Set(reviews ? draftsBeyondThreads(looseDrafts(d), [], reviews).unplaced.map((r: Json) => Number(r.id)) : []);
+  const replies = repliesTally((d?.replyDrafts || []).map((r: Json) => ({ drafts: [{ status: gone.has(Number(r.id)) ? 'pending' : r.status }] })));
+  const unsent = findings ? findingsTally(findingsItem(d, { pr: Number(d?.meta?.number) || 0, repo: String(d?.meta?.repo || DEFAULT_REPO) }).items) : null;
+  const r = replies ? replies.all - replies.good : 0;
+  const f = unsent ? unsent.all - unsent.good : 0;
+  const said = [r ? `${ r } drafted repl${ r === 1 ? 'y' : 'ies' }` : '', f ? `${ f } finding${ f === 1 ? '' : 's' }` : ''].filter(Boolean).join(' and ');
+
+  return {
+    replies: r, findings: f, count: r + f, said: said ? `${ said } to go` : '',
+  };
+}
+
+/** What the reviews were read at: their submissions, so a review submitted since is a reason to read them again. */
+const reviewsKey = (d: Json) => JSON.stringify((d?.reviews || []).map((r: Json) => r.submittedAt));
+
+/** GitHub's reviews of `d` with their ids (prToGo), and what they were read at; a failed read is null, counted as unread. */
+async function reviewsFor(d: Json, pr: number, repo: string): Promise<{ key: string; list: Json[] | null }> {
+  return { key: reviewsKey(d), list: await prReviews(pr, repo).catch(() => null) };
 }
 
 function compose(status: WorkspaceStatus, stage: Stage, have: Sources): EvidenceSection[] {
@@ -1212,12 +1402,9 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       break;
     case 'review':
       // The agent's report and the change come first: after feedback, this is what it pushed.
+      // No "Reviewers" section: its threads and drafts are the pull request view's feed and
+      // tracker, and its people are that view's reviewers strip.
       reportSection();
-      if (d) {
-        const fb = feedback(d, 0, true, kinds);
-
-        sections.push({ id: 'reviewers', title: 'Reviewers', items: fb.length ? [{ kind: 'comments', items: fb }] : [{ kind: 'empty', text: 'Nobody has commented yet.' }] });
-      }
       prSection();
       branchSection();
       artifactsSection('verify', 'reproduce');
@@ -1289,33 +1476,15 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
 
       return ours.length || d.viewer ? ours : all.filter((c) => c.thread.some((t) => !t.author));
     };
-    const files: Json[] = d?.files || [];
-    const findings = (list: Json[]) => ({
-      kind: 'comments' as const,
-      paged: true,
-      items: list.map((c): Comment => {
-        const file = files.findIndex((f) => f.path === c.path);
-        const body = String(c.body || '');
-        // Placed inline by the body, so the list underneath is what is left over rather than the
-        // same picture a second time.
-        const placed = new Set(attachedNames(body));
-        const attachments: LocalAttachment[] = c.attachments || [];
-        const evidence = { pr: status.pr, attachments };
-
-        return {
-          local: !c.submitted_at, status: c.status || 'pending', attachments: attachments.filter((a) => !(placed.has(a.name) || placed.has(a.path)) || !a.found), id: c.id, who: c.author || 'agent', where: c.path ? `${ c.path }${ c.line ? `:${ c.line }` : '' }` : 'PR', path: c.path || '', line: Number(c.line) || 0, body: body.slice(0, 400), at: c.created_at || '', answered: !!c.submitted_at, lastBy: c.author || 'agent', lastByAuthor: false, thread: [{ id: c.id, who: c.author || 'agent', author: false, body, html: renderBody(body, kinds, evidence, repo), at: c.created_at || '', isNew: false, pending: false }], replied: false, mine: true,
-          // `pending` is for a GitHub draft of yours inside somebody else's thread. A local
-          // finding is also unsent, but it is marked as one already - `local` and `status` draw
-          // its edge - and two markers arguing about one comment is how neither gets read.
-          pending: false, headSha: d?.meta?.headSha || '', position: 0, context: '', rows: hunkRows(c.path || '', files[file]?.patch || '', Number(c.line) || 0, c.side), noPatch: !!c.path && file >= 0 && !files[file]?.patch, url: '', order: file < 0 ? 9999 : file,
-        };
-      }).sort((a, b) => a.order - b.order || a.line - b.line),
-    });
+    // The unsent findings, which are `pending` above: findingsItem filters the detail the same way.
+    const findings = () => findingsItem(d, { pr: status.pr, repo, kinds });
 
     switch (stage) {
     case 'agent':
       if (pending.length) {
-        sections.push({ id: 'findings-so-far', title: `Findings so far (${ pending.length })`, items: [findings(pending)] });
+        const item = findings();
+
+        sections.push({ id: 'findings-so-far', title: findingsTitle('findings-so-far', findingsTally(item.items)), items: [item] });
       }
       reportSection(status.agent === 'working' ? 'Where the agent is' : 'Agent\'s report');
       artifactsSection('review');
@@ -1323,7 +1492,10 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       branchSection();
       break;
     case 'findings': {
-      sections.push({ id: 'findings', title: `Findings (${ pending.length } to go through)`, items: pending.length ? [findings(pending)] : [{ kind: 'empty', text: submitted.length ? 'All submitted.' : 'None yet.' }] });
+      // Titled from the tally of the very items the sheet draws, so its header, its count line and its link agree.
+      const item = pending.length ? findings() : null;
+
+      sections.push({ id: 'findings', title: findingsTitle('findings', item ? findingsTally(item.items) : null), items: item ? [item] : [{ kind: 'empty', text: submitted.length ? 'All submitted.' : 'None yet.' }] });
       // The report under the findings: it is the agent saying what it looked at and why it
       // filed what it filed, which is half of judging any of them.
       reportSection(status.reviewed && (Date.parse(report?.at || '') || 0) > submittedAt ? 'What the agent found in the developer\'s changes' : 'Agent\'s report');
@@ -1413,6 +1585,18 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
     branchSection();
     prSection();
     artifactsSection();
+  }
+
+  // The pull request's link counts what is still to go on it, which its title does not: the drafted replies
+  // waiting to be sent, and the findings too unless a Findings link on the same row already counts them.
+  const pull = sections.find((s) => s.id === 'pull-request');
+
+  if (pull && d) {
+    const toGo = prToGo(d, { reviews: have.reviews?.list ?? null, findings: !sections.some((s) => FINDINGS_SECTIONS.includes(s.id)) });
+
+    if (toGo.count) {
+      pull.attention = { count: toGo.count, said: toGo.said };
+    }
   }
 
   return sections;

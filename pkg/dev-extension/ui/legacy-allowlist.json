@@ -14,7 +14,6 @@
     "components/tabbed/ConversationTabbed.vue",
     "components/ui/DevTable.vue",
     "components/ui/Facts.vue",
-    "components/ui/Pager.vue",
     "components/ui/SIcon.vue",
     "components/ui/SMenu.vue"
   ]

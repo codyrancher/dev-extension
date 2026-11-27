@@ -27,7 +27,10 @@ export default {
       type:    String,
       default: '',
     },
-    /** The actions: `{ id, label, icon?, children? }`; a row with children opens them in place. */
+    /**
+     * The actions: `{ id, label, icon?, children? }`; a row with children opens them in place. `{ id, divider: true }`
+     * is a rule between two groups, as a split button's menu draws one.
+     */
     items: {
       type:    Array,
       default: () => [],
@@ -213,28 +216,37 @@ export default {
             />
             <span class="ui-action-sheet__label">Back</span>
           </button>
-          <button
+          <template
             v-for="row in rows"
             :key="row.id"
-            type="button"
-            class="ui-action-sheet__row"
-            :data-testid="`ui-action-sheet-${ row.id }`"
-            :aria-haspopup="row.children && row.children.length ? 'true' : undefined"
-            @click="choose(row)"
           >
-            <i
-              v-if="row.icon"
-              class="icon ui-action-sheet__icon"
-              :class="row.icon"
-              aria-hidden="true"
+            <div
+              v-if="row.divider"
+              role="separator"
+              class="ui-action-sheet__divider"
             />
-            <span class="ui-action-sheet__label">{{ row.label }}</span>
-            <i
-              v-if="row.children && row.children.length"
-              class="icon icon-chevron-right ui-action-sheet__icon"
-              aria-hidden="true"
-            />
-          </button>
+            <button
+              v-else
+              type="button"
+              class="ui-action-sheet__row"
+              :data-testid="`ui-action-sheet-${ row.id }`"
+              :aria-haspopup="row.children && row.children.length ? 'true' : undefined"
+              @click="choose(row)"
+            >
+              <i
+                v-if="row.icon"
+                class="icon ui-action-sheet__icon"
+                :class="row.icon"
+                aria-hidden="true"
+              />
+              <span class="ui-action-sheet__label">{{ row.label }}</span>
+              <i
+                v-if="row.children && row.children.length"
+                class="icon icon-chevron-right ui-action-sheet__icon"
+                aria-hidden="true"
+              />
+            </button>
+          </template>
         </div>
         <button
           type="button"
@@ -320,6 +332,12 @@ export default {
   min-width:      0;
   padding:        var(--dev-space-1) 0;
   border-bottom:  1px solid var(--border);
+}
+
+.ui-action-sheet__divider {
+  height:     1px;
+  margin:     var(--dev-space-1) 16px;
+  background: var(--border);
 }
 
 .ui-action-sheet__row {

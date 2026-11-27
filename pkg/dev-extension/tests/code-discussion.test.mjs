@@ -24,7 +24,20 @@ test('a discussion with nothing said waits for its question, and starts with it'
 });
 
 test('it reattaches rather than starting a second conversation for the same thing', () => {
-  assert.match(source, /if \(current\.value\) \{\n\s+focusConversation\(current\.value\);/);
+  assert.match(source, /if \(current\.value\) \{\n\s+if \(pressed\) \{\n\s+focusConversation\(current\.value\);/, 'a known conversation is reattached, never started again');
   assert.match(source, /const existing = props\.reuse \? \(await listConversations\(props\.workspace\)\.catch\(\(\) => \[\]\)\)\.find\(\(c\) => c\.title === title\) : undefined;/);
   assert.match(source, /emit\('session', conversation\.id, title\);/);
+});
+
+test('collapsed starts as its one row on every width: Open (secondary) draws it, nothing starts or takes the cursor before', () => {
+  assert.match(source, /const asRow = ref\(props\.collapsed\);/);
+  assert.match(source, /const capped = computed\(\(\) => !props\.fill && !narrow\.value && !asRow\.value\);/, 'a row has no fixed height and no Taller');
+  assert.match(source, /<template v-if="!narrow && !asRow">/, 'no conversation drawn under the row');
+  assert.match(source, /if \(!asRow\.value\) \{\n\s+wake\(true\);\n\s+\}/, 'a collapsed one neither reattaches nor starts as it mounts');
+  // Open is secondary, so the item's Mark good beside it is the one filled button, on a phone and on a desktop.
+  assert.match(source, /<UiButton\n\s+v-if="narrow \? !sheet : asRow"\n\s+variant="secondary"\n\s+size="small"\n\s+data-testid="discussion-sheet-open"\n\s+@click="openRow"/);
+  assert.match(source, /function openRow\(\) \{\n\s+if \(narrow\.value\) \{\n\s+openSheet\(\);\n\s+\}\n\s+if \(asRow\.value\) \{\n\s+asRow\.value = false;\n\s+wake\(true\);/);
+  // An answer arriving unread draws it whole, without taking the cursor; going collapsed again never folds it under the person.
+  assert.match(source, /watch\(\(\) => props\.collapsed, \(now\) => \{\n\s+if \(!now && asRow\.value\) \{\n\s+asRow\.value = false;\n\s+wake\(false\);/);
+  assert.match(source, /function wake\(pressed: boolean\) \{\n\s+if \(current\.value\) \{\n\s+if \(pressed\) \{\n\s+focusConversation\(current\.value\);/);
 });

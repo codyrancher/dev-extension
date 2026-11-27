@@ -44,6 +44,7 @@ import { duty, watchInterruptDuty, setInterruptDuty, DUTY_LOCAL_NOTE } from '../
 import { isNarrow, onNarrowChange } from '../design/narrow';
 import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── theme ── the live note on "Dev Live"
 import LiveMenu from '../components/LiveMenu.vue';
+import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
   AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
 } from '../ui';
@@ -85,6 +86,11 @@ export default {
       inbox:          inboxState,
       /** This tab runs the live build: the switcher reads "Dev Live", and the floating pill is taken out. */
       liveTab:        CHANNEL === 'live',
+      /**
+       * The live difference the person has seen in the Dev menu (live-differs.mjs `fp`), kept in this browser under
+       * `dev-switcher-seen.<owner>`: null until it is read, and the switcher does not pulse before then.
+       */
+      switcherSeen:   null,
       // ── theme ── a newer build waiting or a failed one, said on the "Dev Live" label (channel.ts noteOnBadge)
       liveNote:       liveNoteNow(),
       stopPill:       null,
@@ -192,18 +198,25 @@ export default {
       return liveDiffNow();
     },
 
-    /** The slow pulse: in a stable tab while live differs (the person: it stops in live tabs, where you already are). */
+    /**
+     * The slow pulse (nextup-cards-v3.md §4.2): in a stable tab while live differs in a way the person has not seen in
+     * the Dev menu, and the menu is closed. It stops in live tabs, where you already are.
+     */
     pulse() {
-      return !this.liveTab && this.liveDiff.differs;
+      return this.switcherSeen !== null && switcherPulses(this.liveDiff, { liveTab: this.liveTab, seenFp: this.switcherSeen, menuOpen: this.menu });
     },
 
-    /** The switcher's accessible name: what it is, which build, and why it pulses. */
+    /** The switcher's accessible name: what it is, which build, and why it pulses; once seen, its own name, "Dev". */
     switcherLabel() {
       if (this.liveTab) {
         return 'Dev menu, Live build';
       }
 
-      return this.pulse ? `Dev menu. ${ this.liveDiff.why }` : undefined;
+      return this.pulse ? `Dev menu. New: ${ this.liveDiff.why }` : undefined;
+    },
+
+    switcherSeenKey() {
+      return `dev-switcher-seen.${ this.owner || 'anyone' }`;
     },
 
     /** The ask to prompt for in this tab, if any (ask-prompt.mjs has the rules: once, one visible tab, not put off). */
@@ -247,6 +260,21 @@ export default {
   },
 
   watch: {
+    /** Open 800ms (the inbox's delay, so a stray press is not "seen"), the Dev menu has shown what the switcher pulsed for. */
+    menu(open) {
+      clearTimeout(this.switcherSeenTimer);
+      if (open && !this.liveTab) {
+        this.switcherSeenTimer = setTimeout(() => {
+          const fp = this.liveDiff.differs ? this.liveDiff.fp : '';
+
+          if (this.menu && fp && fp !== this.switcherSeen) {
+            this.switcherSeen = fp;
+            writeKept(this.switcherSeenKey, fp);
+          }
+        }, SWITCHER_SEEN_MS);
+      }
+    },
+
     /** The conversation list, kept open across a reload of this tab (page-memory.mjs). */
     conversations(open) {
       writeKept('conversations-open', open ? '1' : '', 'session');
@@ -305,7 +333,16 @@ export default {
     });
     currentOwner().then((owner) => {
       this.owner = owner;
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      this.switcherSeen = readKept(this.switcherSeenKey);
+    });
+    // Seen in another tab of this browser is seen here too.
+    this.onSwitcherSeen = (event) => {
+      if (event.key === `dev-extension.${ this.switcherSeenKey }`) {
+        this.switcherSeen = readKept(this.switcherSeenKey);
+      }
+    };
+    window.addEventListener('storage', this.onSwitcherSeen);
     document.addEventListener('visibilitychange', this.onVisibility);
     this.stopSetup = watchSetupStatus((s) => {
       this.setup = s;
@@ -345,6 +382,8 @@ export default {
   },
 
   beforeUnmount() {
+    clearTimeout(this.switcherSeenTimer);
+    window.removeEventListener('storage', this.onSwitcherSeen);
     this.stopSetupHost?.();
     this.stopSetup?.();
     this.stopPill?.();

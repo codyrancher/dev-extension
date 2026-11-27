@@ -97,9 +97,10 @@ test('with nothing to do but news unread, the bell shows a neutral count of it, 
   assert.equal(view.badge, 0, 'nothing needs you');
   assert.ok(view.fyi >= 2);
   assert.equal(view.fyiUnread, view.fyi);
-  const read = Object.fromEntries(news.map((i) => [i.id, { fp: String(i.fp), read: NOW }]));
+  const read = Object.fromEntries(news.map((i) => [i.id, { fp: String(i.fp), read: NOW, seen: NOW }]));
 
   assert.equal(inboxView(news, read, NOW).fyiUnread, 0, 'opening the panel reads the news, and the count goes');
+  assert.equal(inboxView(news, read, NOW).unseen, 0, 'and sees it, and the pulse goes');
   const bell = readFile('components/InboxBell.vue');
   const badge = bell.slice(bell.indexOf('    badge() {'), bell.indexOf('    label() {'));
   const label = bell.slice(bell.indexOf('    label() {'), bell.indexOf('\n  },\n', bell.indexOf('    label() {')));
@@ -110,12 +111,12 @@ test('with nothing to do but news unread, the bell shows a neutral count of it, 
 
   assert.equal(run(badgeBody, 'badge', ctx(view)), view.fyiUnread, 'a neutral count of the unread news');
   assert.equal(run(toneBody, 'badgeTone', ctx(view)), 'neutral');
-  assert.equal(run(label, 'label', ctx(view)), `Notifications, ${ view.fyi } for your information`);
+  assert.equal(run(label, 'label', ctx(view)), `Notifications, ${ view.unseen } new, ${ view.fyi } for your information`);
   const busy = inboxView(everything(), {}, NOW);
 
   assert.equal(run(badgeBody, 'badge', ctx(busy)), busy.badge, 'what needs you is counted over the news');
   assert.equal(run(toneBody, 'badgeTone', ctx(busy)), 'error');
-  assert.equal(run(label, 'label', ctx(busy)), `Notifications, something is blocking, ${ busy.badge } need${ busy.badge === 1 ? 's' : '' } you, ${ busy.fyi } for your information`);
+  assert.equal(run(label, 'label', ctx(busy)), `Notifications, ${ busy.unseen } new, something is blocking, ${ busy.badge } need${ busy.badge === 1 ? 's' : '' } you, ${ busy.fyi } for your information`);
   assert.equal(run(badgeBody, 'badge', { inbox: { ready: false }, view: busy }), 0, 'nothing before the marks are read');
   assert.equal(run(badgeBody, 'badge', ctx({ ...busy, badge: 120 })), '99+', 'counts over 99 (criterion 61)');
   assert.equal(run(label, 'label', ctx(inboxView(news, read, NOW))), 'Notifications, nothing new', 'criterion 64');
@@ -378,7 +379,7 @@ test('a live tab reads "Dev Live" in its own colour, never pulses, and is named 
   const shell = read('pages/DevShell.vue');
 
   assert.match(shell, /:label="liveTab \? 'Dev Live' : 'Dev'"\n\s+:live="liveTab"/);
-  assert.match(shell, /pulse\(\) \{\n\s+return !this\.liveTab && this\.liveDiff\.differs;/);
+  assert.match(shell, /pulse\(\) \{\n\s+return this\.switcherSeen !== null && switcherPulses\(this\.liveDiff, \{ liveTab: this\.liveTab, seenFp: this\.switcherSeen, menuOpen: this\.menu \}\);/);
   assert.match(shell, /return 'Dev menu, Live build';/);
   const brand = read('ui/base/UiBrandButton.vue');
 

@@ -926,7 +926,8 @@ test('the page: prDetail is the composed frames, the 25-second cache and every f
   // The writes a page makes name the repository wherever the page knows it.
   assert.match(read('pages/Focus.vue'), /updateComment\(note\.pr, note\.commentId, \{ status: 'approved' \}, cardRepo\(\)\)/);
   assert.match(read('focus-review.ts'), /listComments\(pr, repo\)/);
-  assert.match(tab, /deleteComment\(number\.value, c\.id, repo\.value\)/);
+  // A finding is deleted in the workspace's FindingsSection, which the pull request view's tracker draws.
+  assert.match(read('components/review/FindingsSection.vue'), /deleteComment\(this\.prNumber, c\.id, this\.repo\)/);
 });
 
 test('the probe: window.__devCalls.prFrames() says, per pull request held, its findings as counts and when its composed state last changed, never their words', async() => {
@@ -958,8 +959,10 @@ test('the probe: window.__devCalls.prFrames() says, per pull request held, its f
   // ── workspace design (2026-11-27) ── a section is one of the review links (WorkspaceLinks), opened by the rail.
   assert.match(read('components/WorkspaceLinks.vue'), /<UiLinkAction[\s\S]{0,200}:data-section="link\.section\.id"\n\s+@click="\$emit\('open', link\.section\)"/);
   assert.match(read('components/WorkspaceRail.vue'), /@open="openCameBack"/);
-  // A review's findings are the `findings` stage's section, counted in its title (what the check reads).
-  assert.match(read('workspace-rail.ts'), /sections\.push\(\{ id: 'findings', title: `Findings \(\$\{ pending\.length \} to go through\)`/);
+  // A review's findings are the `findings` stage's section, counted in its title (what the check reads) by the
+  // tally its count line uses: "to go" is the findings not marked good (tests/workspace-rail-shared.test.mjs).
+  assert.match(read('workspace-rail.ts'), /sections\.push\(\{ id: 'findings', title: findingsTitle\('findings', item \? findingsTally\(item\.items\) : null\)/);
+  assert.match(read('workspace-rail.ts'), /return `Findings \(\$\{ tally \? tally\.all - tally\.good : 0 \} to go through\)`;/);
   assert.match(read('workspace-rail.ts'), /export const REVIEW_STEPS: RailStep\[\] = \['agent', 'findings', 'submitted', 'response', 'approved', 'merged'\]/);
 });
 

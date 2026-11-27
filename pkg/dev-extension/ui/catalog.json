@@ -20,8 +20,8 @@
     },
     "Box": {
       "source": "ui/layout/Box.vue",
-      "purpose": "Generic padded, bordered, surfaced, or scrollable container",
-      "props": ["as", "pad", "flushTop", "flushBottom", "safeBottom", "gutter", "clearance", "tone", "bordered", "radius", "fill", "scroll", "inset", "minWidth", "maxWidth", "maxHeight", "sheet", "center", "viewport", "backdrop", "elevated"],
+      "purpose": "Generic padded, bordered, surfaced, or scrollable container; `bordered=\"clear\"` a transparent 1px edge; `padInline` side padding apart from `pad`; `gutter=\"transcript\"` is a conversation's one inset, and with `scroll=\"y\"` it keeps its scrollbar's gutter and takes its width out of its right padding; `insetTop`/`insetBottom` pad by the gutter; `anchor=\"top-inset\"` floats at a conversation's top right on its inset; `scrollPadTop` (a length) is a scroller's `scroll-padding-top`, so scrollIntoView and focus stop clear of a sticky bar",
+      "props": ["as", "pad", "padInline", "flushTop", "flushBottom", "safeBottom", "gutter", "insetTop", "insetBottom", "clearance", "tone", "bordered", "radius", "fill", "scroll", "inset", "minWidth", "maxWidth", "maxHeight", "minHeight", "scrollPadTop", "sheet", "center", "viewport", "backdrop", "elevated", "anchor"],
       "replaces": ["div", "section", "article", "aside", "main", "nav", "form"]
     },
     "Spacer": {
@@ -32,8 +32,8 @@
     },
     "Divider": {
       "source": "ui/layout/Divider.vue",
-      "purpose": "Horizontal or vertical hairline rule",
-      "props": ["orientation", "space"],
+      "purpose": "Horizontal or vertical hairline rule; `tone=\"accent\"` marks a place (a conversation's New divider)",
+      "props": ["orientation", "space", "tone"],
       "replaces": ["hr"]
     },
     "Tiles": {
@@ -50,8 +50,8 @@
     },
     "StickyBar": {
       "source": "ui/layout/StickyBar.vue",
-      "purpose": "A heading row that stays at the top of its scroller while its section scrolls under it, with a rule under it only while stuck (sticky group headers); sticky=false is a plain row",
-      "props": ["sticky"],
+      "purpose": "A heading row that stays at the top of its scroller while its section scrolls under it, with a rule under it only while stuck (sticky group headers); sticky=false is a plain row; `controls` a row of controls (no inset, 32 tall, 44 on a phone, on the surface it is on); `tone=\"raised\"` paints a raised box's ground (`--dev-card-bg`), for a head stuck inside one",
+      "props": ["sticky", "controls", "tone"],
       "replaces": ["div (position: sticky)"]
     },
     "SplitLayout": {
@@ -105,7 +105,7 @@
     "UiText": {
       "source": "ui/base/UiText.vue",
       "purpose": "Body, caption, or monospace text on shared size and tone tokens",
-      "props": ["as", "size", "weight", "tone", "mono", "truncate", "nowrap", "uppercase", "srOnly"],
+      "props": ["as", "size", "weight", "tone", "mono", "truncate", "nowrap", "uppercase", "srOnly", "tabular"],
       "replaces": ["span", "p", "small", "strong", "em"]
     },
     "UiHeading": {
@@ -116,20 +116,20 @@
     },
     "UiLink": {
       "source": "ui/base/UiLink.vue",
-      "purpose": "Router link or external anchor",
-      "props": ["to", "href", "external", "tone"],
+      "purpose": "Router link or external anchor; `touch` makes it a 44px-tall target on a phone (inline-flex around its words), for a link among 44px controls rather than one in prose",
+      "props": ["to", "href", "external", "tone", "touch"],
       "replaces": ["a", "router-link"]
     },
     "UiButton": {
       "source": "ui/base/UiButton.vue",
       "purpose": "Standard action button wrapping Rancher's RcButton; carries the result of what it started (busy, then done with an optional doneLabel). Heights from the tokens: xs 24, small 28, medium 32, large 44; `variant=\"danger\"` for a destructive action",
-      "props": ["variant", "size", "leftIcon", "rightIcon", "disabled", "minWidth", "busy", "done", "doneLabel"],
+      "props": ["variant", "size", "leftIcon", "rightIcon", "disabled", "minWidth", "busy", "done", "doneLabel", "flush"],
       "replaces": ["button"]
     },
     "UiIconButton": {
       "source": "ui/base/UiIconButton.vue",
-      "purpose": "Accessible square icon-only button, router-link or external link; `size=\"bar\"` is a top-bar control (44px on a phone), `badge` a small count on its corner",
-      "props": ["icon", "ariaLabel", "to", "href", "size", "tone", "active", "bleed", "disabled", "badge", "badgeTone"],
+      "purpose": "Accessible square icon-only button, router-link or external link; `size=\"bar\"` is a top-bar control (44px on a phone), `badge` a small count on its corner, `pulse` breathes (an accent tint and halo, the glyph in the accent) while something is unseen",
+      "props": ["icon", "ariaLabel", "to", "href", "size", "tone", "active", "bleed", "disabled", "badge", "badgeTone", "pulse"],
       "slots": ["default"],
       "replaces": ["button (icon-only)"]
     },
@@ -147,8 +147,8 @@
     },
     "UiIcon": {
       "source": "ui/base/UiIcon.vue",
-      "purpose": "Uniform icon glyph wrapper",
-      "props": ["name", "size", "tone", "spin"],
+      "purpose": "Uniform icon glyph wrapper: an icon font class, or `dev-agent` (the Dev mark, the Claude Code mascot, drawn inline); `size` xs 11 to xl 20; with `label` it is an image with that name and tooltip, else hidden from assistive technology",
+      "props": ["name", "size", "tone", "spin", "label"],
       "replaces": ["i"]
     },
     "UiSpinner": {
@@ -256,7 +256,7 @@
     },
     "UiTabBar": {
       "source": "ui/base/UiTabBar.vue",
-      "purpose": "Accessible tab strip with counts that only switches (v-model); the caller draws the panel, and nothing touches the URL; `size=\"sm\"` draws the tabs 32 tall (the desktop control scale), the default 36, both 44 on a phone",
+      "purpose": "Accessible tab strip with counts that only switches (v-model); the caller draws the panel, and nothing touches the URL; a tab's count may be words (\"1 failing\") and takes `countTone` (attention, error, done or accent); `size=\"sm\"` draws the tabs 32 tall (the desktop control scale), the default 36, both 44 on a phone",
       "props": ["modelValue", "tabs", "ariaLabel", "idPrefix", "size"],
       "events": ["update:modelValue"],
       "replaces": ["div[role=tablist]", "Tabbed inside a dialog"]
@@ -305,8 +305,8 @@
     },
     "UiRichText": {
       "source": "ui/base/UiRichText.vue",
-      "purpose": "Trusted HTML / rendered markdown container",
-      "props": ["html", "mono"],
+      "purpose": "Trusted HTML / rendered markdown container; `transcript` is a conversation's text: no 720 prose cap, 18/20/22 leading, 6px paragraphs; `clamp` (a length) clips taller text with a 24px fade and a link under it (`clampLabel`, \"Show less\" once open, aria-expanded), opened too by focus moving into the hidden part",
+      "props": ["html", "mono", "size", "inline", "ghost", "maxHeight", "fade", "transcript", "clamp", "clampLabel"],
       "replaces": ["div[v-html]"]
     },
     "UiTable": {
@@ -316,9 +316,9 @@
       "replaces": ["table"]
     },
     "UiPager": {
-      "source": "components/ui/Pager.vue",
-      "purpose": "Pagination bar",
-      "props": ["total", "page", "pageSize"],
+      "source": "ui/base/UiPager.vue",
+      "purpose": "Pagination bar: a table's (First, Previous, a range label, Next, Last) or, with `items`, a run gone through one at a time: Previous, a numbered box per item at every count (`state` todo or good, the current one ringed, one tab stop with the arrows inside), Next; the boxes wrap on a desktop and scroll inside their row on a phone (44 each), the current one kept in view on open, on a page change and on resize, and an edge with more boxes past it fading out (a mask, so it fades to whatever ground the pager sits on); an item's `fresh` puts a 6px accent dot at its corner and `asking` a 6px asking dot that wins over it (\", the agent asks you something\" in its name); `noun` names them (\"Previous finding\", \"Finding 2 of 7, to go\")",
+      "props": ["page", "total", "label", "items", "showEnds", "disabled", "noun"],
       "replaces": ["nav.pager"]
     },
     "UiFacts": {
@@ -353,8 +353,8 @@
     },
     "UiSplitButton": {
       "source": "components/SplitButton.vue",
-      "purpose": "Primary action with secondary dropdown menu",
-      "props": ["label", "options", "value", "variant", "disabled", "block", "busy", "done", "doneLabel", "moreSheet", "moreLabel", "small"],
+      "purpose": "Primary action with secondary dropdown menu; `menu` gives the caret rows of its own (dividers kept, never the face), `menuMin`/`menuMax` bound its width, `faceDisabled` disables the face alone, `rightIcon` follows the face's label",
+      "props": ["label", "options", "value", "variant", "disabled", "block", "busy", "done", "doneLabel", "moreSheet", "moreLabel", "small", "menu", "menuMin", "menuMax", "faceDisabled", "rightIcon"],
       "replaces": ["div.split-btn"]
     },
     "UiNavItem": {
@@ -366,7 +366,7 @@
     },
     "UiStepper": {
       "source": "ui/base/UiStepper.vue",
-      "purpose": "Horizontal progress stepper with numbered/checked circular nodes, connecting lines, and per-step action slot; `tight` is one 32px line of nodes beside their labels; below 760px it is one 44px line (\"Stage 5 of 7 · Feedback ▾\") that opens the list",
+      "purpose": "Horizontal progress stepper with numbered/checked circular nodes, connecting lines, and per-step action slot; `tight` is one 36px line of 24px nodes beside their labels (`--dev-stepper-row`, `--dev-stepper-dot`); below 760px it is one 44px line (\"Stage 5 of 7 · Feedback ▾\") that opens the list",
       "props": ["steps", "interactive", "tight", "noun"],
       "slots": ["after"],
       "replaces": ["ol.stepper"]
@@ -386,14 +386,14 @@
     },
     "UiMenuItem": {
       "source": "ui/base/UiMenuItem.vue",
-      "purpose": "Compact, full-width, left-aligned menu or picker row (button or router-link) for floating popovers and command lists; `pulse` draws attention with a slow accent pulse (a steady tint under reduced motion)",
+      "purpose": "Compact, full-width, left-aligned menu or picker row (button or router-link) for floating popovers and command lists; `pulse` makes the whole control breathe (an accent tint and a 3px halo, no dot; a still tint with a 1px accent edge under reduced motion)",
       "props": ["to", "selected", "disabled", "pulse"],
       "slots": ["icon", "default"],
       "replaces": ["button.menu-item"]
     },
     "UiBrandButton": {
       "source": "ui/base/UiBrandButton.vue",
-      "purpose": "Top-bar product or brand switcher trigger with a 24px icon slot, semibold label, and optional chevron; `pulse` draws attention with a slow accent pulse (a steady tint under reduced motion)",
+      "purpose": "Top-bar product or brand switcher trigger with a 24px icon slot, semibold label, and optional chevron; `pulse` makes the whole control breathe (an accent tint and a 3px halo, no dot; a still tint with a 1px accent edge under reduced motion)",
       "props": ["label", "open", "showChevron", "pulse", "live"],
       "slots": ["icon", "default"],
       "replaces": ["button.brand", "button.wordmark"]
@@ -414,15 +414,15 @@
     },
     "UiActionSheet": {
       "source": "ui/base/UiActionSheet.vue",
-      "purpose": "A bottom sheet of actions over a scrim (a card's caret on a phone): title, why, 48px rows (a row with children swaps them in place with Back), Cancel",
+      "purpose": "A bottom sheet of actions over a scrim (a card's caret on a phone): title, why, 48px rows (a row with children swaps them in place with Back; `{ id, divider: true }` draws a rule between groups, as a split button's menu does), Cancel",
       "props": ["title", "description", "items"],
       "replaces": ["div.action-sheet", "a menu opened as a sheet"]
     },
     "UiItemCard": {
       "source": "ui/base/UiItemCard.vue",
-      "purpose": "One work item as a card: title, one-line context, a status state line with the age, chips, an excerpt, and its action the card's full width at its foot; a hero variant; stack, row or decision layout; `outcome` turns it into a 40px outcome row that keeps the card's height until `gone` collapses it over 200ms",
+      "purpose": "One work item as a card: title, one-line context, a status state line with the age, chips, an excerpt, and its action the card's full width at its foot; a hero variant; stack, row or decision layout (`decision`: laid out by the card's own width as the `ui-item-card` container: three columns at 1280 and over, text beside a 256 action column from 600, one column under 600 or on a phone; the excerpt's `figure` is a 20px column with a hanging indent); `outcome` turns it into a 40px outcome row that keeps the card's height until `gone` collapses it over 200ms",
       "props": ["as", "hero", "layout", "tone", "flat", "outcome", "gone"],
-      "slots": ["eyebrow", "title", "context", "state", "age", "chips", "excerpt", "detail", "footer", "menu", "outcome"],
+      "slots": ["eyebrow", "title", "context", "state", "age", "chips", "excerpt", "figure", "detail", "footer", "menu", "outcome"],
       "replaces": ["li.card", "div.card with an action row"]
     },
     "UiLinkAction": {
@@ -448,9 +448,9 @@
     },
     "UiDecisionStack": {
       "source": "ui/base/UiDecisionStack.vue",
-      "purpose": "A card's decision column: the primary first, at most one `secondary`, a `link` (Look closer) last, full width at 32 and 6 apart on a desktop; on a phone the primary is 44 and the secondary and the link share one 44 row",
+      "purpose": "A decision card's action: the one control (default slot, 256 by 32; Look closer is its split button's first caret row) and an optional `link` 6 under it; under 600 (the `ui-item-card` container) or on a phone the card's width, the control 44 tall and the link a 44 row 4 under it",
       "props": [],
-      "slots": ["default", "secondary", "link"],
+      "slots": ["default", "link"],
       "replaces": ["div.decisions"]
     },
     "UiSkeleton": {

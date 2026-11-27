@@ -19,6 +19,7 @@ import {
 import {
   STATE_LOOK, STATE_WORD, rowDetail, stripLine, stripList,
 } from '../../subagents.mjs';
+import { showLabel } from '../../subagent-show.mjs';
 
 const props = defineProps<{
   rows: any[];
@@ -60,6 +61,8 @@ const listId = computed(() => props.listId || ownId);
 let tick: ReturnType<typeof setInterval> | null = null;
 
 const line = computed(() => stripLine(props.rows, !!props.waiting));
+/** What Show opens, said in its name: "Show the 6 subagents", with the noun the line uses. */
+const showName = computed(() => showLabel(props.rows, open.value));
 const list = computed(() => (open.value ? stripList(props.rows, props.turnAt || '') : []));
 const look = (row: any) => STATE_LOOK[row.state as keyof typeof STATE_LOOK] || STATE_LOOK.working;
 const title = (row: any) => [row.name, rowDetail(row, now.value)].filter(Boolean).join(' · ');
@@ -98,6 +101,7 @@ function close() {
       pad="2"
       scroll="y"
       :max-height="maxList || '200px'"
+      max-width="var(--dev-prose-max)"
       data-testid="subagent-strip-list"
       @keydown.escape.stop="close"
     >
@@ -124,16 +128,21 @@ function close() {
     <Row v-if="open && listed">
       <UiButton variant="link" size="xs" data-testid="subagent-strip-all" @click="emit('all', ($event as Event).currentTarget as Element | null)">All background work ({{ rows.length }})</UiButton>
     </Row>
-    <Box v-if="!lineless" min-height="24px" role="status" data-testid="subagent-strip-summary">
-      <Row gap="2" align="center">
-        <UiIcon v-if="line.live" name="icon-spinner" size="sm" tone="accent" spin />
-        <Box fill min-width="0">
+    <!--
+      The line as wide as its words, and Show right after them (6 apart), outside the status so a press
+      is not read out as news. A long line truncates; Show stays whole.
+    -->
+    <Box v-if="!lineless" min-height="24px" data-testid="subagent-strip-summary-row">
+      <Row gap="3" align="center">
+        <Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">
+          <UiIcon v-if="line.live" name="icon-spinner" size="sm" tone="accent" spin />
           <UiText size="sm" tone="muted" truncate :title="line.text">{{ line.text }}</UiText>
-        </Box>
+        </Row>
         <UiButton
           ref="toggle"
           variant="link"
           size="xs"
+          :aria-label="showName"
           :aria-expanded="String(open)"
           :aria-controls="listId"
           data-testid="subagent-strip-open"

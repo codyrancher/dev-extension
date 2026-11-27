@@ -30,7 +30,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
  * next poll (`myWorkShowStale`), which is how the items held before B4b got theirs.
  */
 // 2 (2026-11-27): `mergeState`, which every held row needs read once more to have.
-export const MY_WORK_SHOW_VERSION = 2;
+// 3 (2026-11-27): `reviewedAt` from the person's own reviews, and `myReviewState`.
+export const MY_WORK_SHOW_VERSION = 3;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -68,7 +69,8 @@ export const MY_WORK_POOL_PAGE = 100;
 export const MY_WORK_PR_FIELDS = `
     reviewDecision mergeStateStatus changedFiles additions deletions bodyText
     closingIssuesReferences(first: 1) { nodes { number url } }
-    latestReviews(first: 20) { nodes { author { login } submittedAt } }
+    latestReviews(first: 20) { nodes { author { login } state submittedAt } }
+    myWorkReviews: reviews(last: 100) { nodes { author { login } state submittedAt } }
     myWorkHead: commits(last: 1) {
       nodes {
         commit {
@@ -218,6 +220,29 @@ export function myWorkRuns(rollup) {
 }
 
 /**
+ * The person's own review of a pull request: `{ submittedAt, state }`, '' when they never submitted one.
+ * Read from its reviews, not `latestReviews`, which leaves out a reviewer asked again after their review
+ * (rancher/security-ui-exts#867: approved, re-requested, and taken for never reviewed). `submittedAt` is
+ * their last review of any kind; `state` the last that took a side (APPROVED, CHANGES_REQUESTED or
+ * DISMISSED), else COMMENTED, as GitHub's own decision counts it. A pending review is not submitted.
+ */
+export function myWorkMyReview(node, me = '') {
+  if (!me) {
+    return null;
+  }
+  const own = [...myWorkNodes(node?.myWorkReviews), ...myWorkNodes(node?.reviews), ...myWorkNodes(node?.latestReviews)]
+    .filter((r) => myWorkSame(r?.author?.login, me) && r.submittedAt && r.state !== 'PENDING')
+    .sort((a, b) => (Date.parse(a.submittedAt) || 0) - (Date.parse(b.submittedAt) || 0));
+
+  if (!own.length) {
+    return null;
+  }
+  const sided = own.filter((r) => ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state));
+
+  return { submittedAt: own[own.length - 1].submittedAt, state: (sided[sided.length - 1] || own[own.length - 1]).state || '' };
+}
+
+/**
  * What a row draws of one item that the poll's snapshot does not already keep, from the poll's whole
  * read of it (`node`) as `me`. Kept on the snapshot as `show` and carried until the item is read again.
  */
@@ -226,7 +251,7 @@ export function myWorkShow(node, me = '') {
     const rollup = myWorkNodes(node.myWorkHead)[0]?.commit?.statusCheckRollup || null;
     const commits = myWorkNodes(node.commits).map((c) => c.commit).filter(Boolean);
     const talk = myWorkNodes(node.comments);
-    const mine = myWorkNodes(node.latestReviews).find((r) => myWorkSame(r.author?.login, me));
+    const mine = myWorkMyReview(node, me);
 
     return {
       v:              MY_WORK_SHOW_VERSION,
@@ -244,6 +269,7 @@ export function myWorkShow(node, me = '') {
       // When its head was committed, for "pushed since my review" without counting comments.
       pushedAt:       String(myWorkNodes(node.myWorkHead)[0]?.commit?.committedDate || commits[commits.length - 1]?.committedDate || ''),
       reviewedAt:     String(mine?.submittedAt || ''),
+      myReviewState:  String(mine?.state || ''),
       commentedAt:    String(talk[talk.length - 1]?.createdAt || ''),
       reviewers:      myWorkNodes(node.reviewRequests).map((r) => String(r.requestedReviewer?.login || r.requestedReviewer?.name || '')).filter(Boolean),
       // Enough to tell a description from the absence of one, which is all anything reads of it.
@@ -408,6 +434,7 @@ export function myWorkQueue({
       updatedAt:      s.updatedAt || '',
       pushedAt:       show.pushedAt || '',
       reviewedAt:     show.reviewedAt || '',
+      myReviewState:  show.myReviewState || '',
       reviewRequested: requested,
       commentedAt:    show.commentedAt || '',
       reviewers:      show.reviewers || [],

@@ -206,9 +206,13 @@ test('agents-api: each identity read takes the status line\'s file and the trans
 test('the page: the chat line and the sidebar\'s workspace card read the document\'s cost', () => {
   const pane = read('components/ChatPane.vue');
 
-  // Compact cost at the end of the conversation's one status row (workspace spec, criterion 8), whatever else
-  // the row says, without "this session". It was said only when nothing else was.
-  assert.match(pane, /data-testid="chat-status-row"[\s\S]*?<UiText\n\s*v-if="sessionCost"[\s\S]*?>\s*\$\{\{ sessionCost\.toFixed\(2\) \}\}\s*<\/UiText>/);
+  // The cost beside the model chip in the composer (2026-11-27, "move the price to be adjacent to the model
+  // selector"), with its thousands, and named for what it is.
+  const composer = pane.slice(pane.indexOf("@click=\"toggleMenu('model')\""), pane.indexOf('data-testid="chat-send"'));
+
+  assert.match(composer, /<UiText\n\s*v-if="sessionCost"\n\s*size="xs"\n\s*tone="muted"\n\s*tabular\n\s*nowrap\n\s*title="Cost of this conversation so far"/);
+  assert.match(pane, /toLocaleString\('en-US', \{ style: 'currency', currency: 'USD' \}\)/);
+  assert.doesNotMatch(pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('&#8593; mine')), /sessionCost/, 'not in the status row');
   assert.doesNotMatch(pane, /state\.cost\.totalCostUSD\.toFixed/);
   assert.match(read('chat-conversation.ts'), /const raw = chatCost\(\n\s+heardList\.value \? conversationCostIn\(heardList\.value, paneId\.value\) : null,\n\s+state\.value\?\.cost\?\.totalCostUSD,/);
 

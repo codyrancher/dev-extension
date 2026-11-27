@@ -419,10 +419,11 @@ test('a row in a list that clips draws its focus ring inside itself, beside the 
 
 test('the unseen pulse breathes a tint and a halo until seen, never the words, and stills under reduced motion', () => {
   assert.equal(declarationsFor(TOKENS, 'body')['--dev-unseen-cycles'], 'infinite');
-  const keyframes = (TOKENS.match(/@keyframes dev-(unseen|halo)[\s\S]*?\n\}/g) || []).join('\n');
+  const keyframes = (TOKENS.match(/@keyframes dev-(unseen|unseen-bar|halo) [\s\S]*?\n\}/g) || []).join('\n');
 
-  assert.match(keyframes, /@keyframes dev-unseen/);
-  assert.match(keyframes, /@keyframes dev-halo/);
+  assert.match(keyframes, /@keyframes dev-unseen \{/);
+  assert.match(keyframes, /@keyframes dev-unseen-bar \{/);
+  assert.match(keyframes, /@keyframes dev-halo \{/);
   assert.doesNotMatch(keyframes, /opacity|filter/);
   const nav = read('ui/base/UiNavItem.vue');
 
@@ -432,9 +433,11 @@ test('the unseen pulse breathes a tint and a halo until seen, never the words, a
   assert.match(nav, /document\.addEventListener\('visibilitychange', this\.onVisible\)/);
   const brand = read('ui/base/UiBrandButton.vue');
 
-  assert.match(brand, /animation:\s+dev-halo 2\.4s ease-in-out var\(--dev-unseen-cycles\);/);
+  // A bar control breathes as a whole, never with a dot (nextup-cards-v3.md §4): the switcher and the bell.
+  assert.match(brand, /&--pulse \{\n\s+animation: dev-unseen-bar 2\.4s ease-in-out var\(--dev-unseen-cycles\);/);
+  assert.match(read('ui/base/UiIconButton.vue'), /&--pulse:not\(:disabled\) \{\n\s+color:\s+var\(--dev-accent\);\n\s+animation: dev-unseen-bar 2\.4s ease-in-out var\(--dev-unseen-cycles\);/);
   // No component keeps a pulse of its own that dims: the switcher, the nav row and the activity dot.
-  for (const file of ['ui/base/UiBrandButton.vue', 'ui/base/UiNavItem.vue', 'ui/base/UiMenuItem.vue', 'ui/base/UiDot.vue']) {
+  for (const file of ['ui/base/UiBrandButton.vue', 'ui/base/UiIconButton.vue', 'ui/base/UiNavItem.vue', 'ui/base/UiMenuItem.vue', 'ui/base/UiDot.vue']) {
     const own = (read(file).match(/@keyframes[\s\S]*?\n\}/g) || []).join('\n');
 
     assert.doesNotMatch(own, /opacity/, `${ file } fades`);
@@ -447,13 +450,14 @@ test('a disabled outlined button keeps a control\'s edge inside Dev', () => {
   assert.match(TOKENS, /\.dev-root \.rc-button\.btn\.variant-secondary:disabled,[\s\S]{0,160}border-color: var\(--dev-control-border\);/);
 });
 
-test('the live note is said on "Dev Live": ↻ and the unseen dot waiting, ⚠ in the error color failed, and the badge fills are tokens', () => {
+test('the live note is said on "Dev Live": ↻ waiting, ⚠ in the error color failed, never a dot, and the badge fills are tokens', () => {
   const brand = read('ui/base/UiBrandButton.vue');
 
   assert.match(brand, /liveNote: \{\n\s+type:\s+String,/);
   assert.match(brand, /\/\\bfailed\\b\/i\.test\(this\.liveNote\) \? 'failed' : 'waiting'/);
   assert.match(brand, /'ui-brand-button--waiting': liveState === 'waiting'/);
-  assert.match(brand, /&--pulse &__icon,\n\s+&--waiting &__icon \{/);
+  // "I still want this to pulse, I don't want to use the dot icon" (the person, 2026-11-27): no dot, pulsing or waiting.
+  assert.doesNotMatch(brand, /::after|&__icon \{\n\s+position: relative;/);
   assert.match(brand, /&--failed &__label \{\n\s+color: var\(--status-error\);/);
   assert.match(brand, /\{\{ liveState === 'failed' \? '⚠' : '↻' \}\}/);
   assert.match(read('pages/DevShell.vue'), /:live-note="liveNote"/);

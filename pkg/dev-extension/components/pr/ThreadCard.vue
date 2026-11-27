@@ -16,11 +16,15 @@
 // presses: Post (a reply goes to GitHub at once, as GitHub's own box does), Save and Delete on their
 // own unsent pending comments. A reply an agent drafted is only marked, edited or discarded here;
 // the drafts go out together from the parent.
+//
+// What an agent wrote carries the agent mark and says "agent", and what is not sent yet says, in one
+// badge, whether it is still to go ("draft · to go", "finding · good"). A card whose drafted reply
+// answers a comment that is no longer on the pull request (`gone`) can only be discarded.
 import {
-  computed, nextTick, ref
+  computed, nextTick, onBeforeUnmount, ref
 } from 'vue';
 import {
-  Box, Card, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiIcon, UiIconButton, UiLink, UiRichText, UiText, UiTextarea
+  Box, Card, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiIcon, UiIconButton, UiLink, UiMenu, UiRichText, UiText, UiTextarea
 } from '../../ui';
 import { UiPath } from '../../ui/code';
 import CodeView from '../code/CodeView.vue';
@@ -35,6 +39,7 @@ import {
 } from '../../reviews';
 import { commentStyleProblems } from '../../comment-style.mjs';
 import { requireSetup } from '../../setup-status';
+import { isNarrow, onNarrowChange } from '../../design/narrow';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -60,13 +65,20 @@ const props = withDefaults(defineProps<{
   inDiff?: boolean;
   /** Which discussions were opened by a press (CommentDiscussion's `raise`); without it, guessed. */
   raised?: Record<string, boolean> | null;
+  /** The open discussions drawn as their one row until the person opens them, by key (CommentDiscussion's `collapsed`). */
+  collapsed?: Record<string, boolean>;
+  /**
+   * The thread's own Reply, Quote and Discuss. Off in the pull request view's tracker, where the card is there for its
+   * drafted replies and their actions alone; the feed draws the thread's own.
+   */
+  threadActions?: boolean;
   /**
    * Only the messages: replies drafted to what has no thread - a review's own summary - drawn under it
    * with the same Mark good, Edit, Discuss and Discard, and without a place, code or a Reply of its own.
    */
   bare?: boolean;
 }>(), {
-  commentStyle: null, discussing: () => ({}), sessions: () => ({}), selected: false, state: null, code: true, inDiff: false, raised: null, bare: false,
+  commentStyle: null, discussing: () => ({}), sessions: () => ({}), selected: false, state: null, code: true, inDiff: false, raised: null, collapsed: () => ({}), threadActions: true, bare: false,
 });
 
 const emit = defineEmits<{
@@ -75,6 +87,8 @@ const emit = defineEmits<{
   (e: 'error', message: string): void;
   /** Something was changed that a read draws: a draft discarded. */
   (e: 'changed'): void;
+  /** A drafted reply marked good or unmarked, after dev-api took it: the draft, with its new `status`. */
+  (e: 'marked', draft: Json): void;
   /** A press inside a rendered message: an image or a recording, which the parent's viewer opens. */
   (e: 'shot', event: Event): void;
   (e: 'in-diff'): void;
@@ -83,9 +97,51 @@ const emit = defineEmits<{
 const { asking, ask } = useAsk();
 const root = ref<Json>(null);
 
+/** A phone: Mark good the card's width at 44, the rest of a draft's actions sharing a 44 row. */
+const narrow = ref(isNarrow());
+const stopNarrow = onNarrowChange((now) => {
+  narrow.value = now;
+});
+
+onBeforeUnmount(stopNarrow);
+
 const c = computed(() => props.thread || {});
+/**
+ * A card of drafts answering a comment that is no longer on the pull request: nothing to place it, reply to
+ * or send it into, so it shows why and offers only Discard.
+ */
+const gone = computed(() => c.value.gone === true);
 /** Whether a reply can be written here: a thread on GitHub, on a pull request this page knows. */
-const replyable = computed(() => !c.value.local && !!props.pr && !props.bare);
+const replyable = computed(() => !c.value.local && !!props.pr && !props.bare && !gone.value && props.threadActions);
+
+/** The finding's own message: the first of a local (unsent) finding's thread. */
+function isFinding(t: Json): boolean {
+  return !!c.value.local && !c.value.answered && t.id === c.value.thread?.[0]?.id;
+}
+
+/** Written by an agent rather than the person: every drafted reply, and a finding whose author is not "you". */
+function byAgent(t: Json): boolean {
+  if (t.rd) {
+    return String(t.rd.who || t.who || 'agent') !== 'you';
+  }
+
+  return isFinding(t) && String(t.who || 'agent') !== 'you';
+}
+
+/**
+ * What is not sent yet, and whether it still needs the person, as one badge: "draft · to go", "finding · good".
+ * A gone draft is always to go: it can only be discarded. Null for anything already on GitHub.
+ */
+function unsentBadge(t: Json): { label: string; tone: string } | null {
+  if (t.rd) {
+    return t.rd.status === 'approved' && !gone.value ? { label: 'draft · good', tone: 'done' } : { label: 'draft · to go', tone: 'attention' };
+  }
+  if (isFinding(t)) {
+    return c.value.status === 'approved' ? { label: 'finding · good', tone: 'done' } : { label: 'finding · to go', tone: 'attention' };
+  }
+
+  return null;
+}
 
 /**
  * The card's messages, with the replies an agent drafted into it on the end as messages too.
@@ -356,6 +412,8 @@ async function markDraft(t: Json) {
   rd.status = next;
   try {
     await markReplyDraft(props.pr, rd.id, next, props.repo);
+    // After the write, so a host that moves on to the next one to go (FindingsSection) never moves on from a mark that failed.
+    emit('marked', rd);
   } catch (e: Json) {
     rd.status = before;
     draftError(t, `The draft was not marked: ${ e?.message || e }`);
@@ -391,6 +449,18 @@ async function dropDraft(t: Json) {
   if (msgBusy.value) {
     return;
   }
+  if (!await ask({
+    title:        'Discard this drafted reply?',
+    message:      'It hasn\'t been sent.',
+    confirmLabel: 'Discard',
+    danger:       true,
+  })) {
+    return;
+  }
+  // Asked again after the question: something else may have started while it was up.
+  if (msgBusy.value) {
+    return;
+  }
   msgBusy.value = t.id;
   draftError(t, '');
   try {
@@ -423,18 +493,28 @@ defineExpose({ quoteReply });
     :selected="selected"
   >
     <Stack gap="3">
+      <UiBanner
+        v-if="gone"
+        color="warning"
+        label="Answers a comment that's gone: discard it."
+        data-testid="dev-draft-gone"
+      />
       <Box
-        v-if="!bare"
+        v-if="!bare && !gone"
         pad="2"
         tone="raised"
         bordered
         radius="ctl"
       >
         <Stack gap="2">
+          <!--
+            One line on a phone: the place shrinks (its path gives up its directory first) rather than
+            "on GitHub" wrapping to a line of its own, which would push the item's Mark good below the fold.
+          -->
           <Row
             gap="2"
             align="center"
-            wrap
+            :wrap="!narrow"
           >
             <!--
               The control and the place together, as the line's first item: it keeps its line and
@@ -591,18 +671,33 @@ defineExpose({ quoteReply });
               align="center"
               wrap
             >
-              <UiBadge
-                size="xs"
-                tone="accent"
-              >
-                {{ (t.who || '?').slice(0, 1).toUpperCase() }}
-              </UiBadge>
-              <UiText
-                size="xs"
-                weight="semibold"
-              >
-                {{ t.who }}
-              </UiText>
+              <!-- An agent's: its mark and "agent", whatever name it was written under; nothing it wrote says "yours". -->
+              <template v-if="byAgent(t)">
+                <UiIcon
+                  name="dev-agent"
+                  size="md"
+                />
+                <UiText
+                  size="xs"
+                  weight="semibold"
+                >
+                  agent
+                </UiText>
+              </template>
+              <template v-else>
+                <UiBadge
+                  size="xs"
+                  tone="accent"
+                >
+                  {{ (t.who || '?').slice(0, 1).toUpperCase() }}
+                </UiBadge>
+                <UiText
+                  size="xs"
+                  weight="semibold"
+                >
+                  {{ t.who }}
+                </UiText>
+              </template>
               <UiBadge
                 v-if="t.author"
                 size="xs"
@@ -632,16 +727,17 @@ defineExpose({ quoteReply });
                 pending
               </UiBadge>
               <UiBadge
-                v-if="t.rd"
+                v-if="unsentBadge(t)"
                 size="xs"
-                :tone="t.rd.status === 'approved' ? 'done' : 'attention'"
-                title="Drafted for you to send. Nothing is on GitHub until every reply is marked good and they are sent together."
+                :tone="unsentBadge(t)?.tone"
+                :title="t.rd ? 'Drafted for you to send. Nothing is on GitHub until every reply is marked good and they are sent together.' : 'Not posted yet. It goes to GitHub with the other findings once every one is marked good.'"
+                data-testid="dev-unsent-badge"
               >
-                {{ t.rd.status === 'approved' ? 'draft · marked good' : 'draft · not posted' }}
+                {{ unsentBadge(t)?.label }}
               </UiBadge>
               <Spacer />
               <UiButton
-                v-if="!c.local && !t.pending && !t.rd && pr"
+                v-if="!c.local && !t.pending && !t.rd && pr && threadActions"
                 variant="tertiary"
                 size="small"
                 :title="`Quote ${ t.who } in a reply`"
@@ -707,41 +803,98 @@ defineExpose({ quoteReply });
                 {{ styleNotes(t).join(' · ') }}
               </UiText>
             </Row>
-            <Row
-              v-if="t.rd && editingMsg !== t.id"
-              gap="2"
-              wrap
+            <!--
+              A drafted reply's actions, a finding's set: Mark good the one filled button while it is to go (green and
+              pressed once marked, pressed again to unmark), Edit, Discuss, and Discard behind ⋯, which asks first.
+            -->
+            <Stack
+              v-if="t.rd && editingMsg !== t.id && !gone"
+              gap="3"
+              data-testid="dev-draft-actions"
             >
               <UiButton
-                size="small"
-                :variant="t.rd.status === 'approved' ? 'secondary' : 'primary'"
+                v-if="narrow"
+                size="large"
+                min-width="100%"
+                :variant="t.rd.status === 'approved' ? 'success' : 'primary'"
+                left-icon="checkmark"
+                :aria-pressed="t.rd.status === 'approved' ? 'true' : 'false'"
                 data-testid="dev-draft-good"
                 :disabled="msgBusy === t.id"
                 @click="markDraft(t)"
               >
                 {{ t.rd.status === 'approved' ? 'Marked good' : 'Mark good' }}
               </UiButton>
-              <UiButton
-                size="small"
-                :disabled="msgBusy === t.id"
-                @click="startMsgEdit(t)"
+              <Row
+                gap="3"
+                align="center"
+                wrap
               >
-                Edit
-              </UiButton>
+                <UiButton
+                  v-if="!narrow"
+                  size="small"
+                  :variant="t.rd.status === 'approved' ? 'success' : 'primary'"
+                  left-icon="checkmark"
+                  :aria-pressed="t.rd.status === 'approved' ? 'true' : 'false'"
+                  data-testid="dev-draft-good"
+                  :disabled="msgBusy === t.id"
+                  @click="markDraft(t)"
+                >
+                  {{ t.rd.status === 'approved' ? 'Marked good' : 'Mark good' }}
+                </UiButton>
+                <UiButton
+                  :size="narrow ? 'large' : 'small'"
+                  variant="secondary"
+                  :disabled="msgBusy === t.id"
+                  data-testid="dev-draft-edit"
+                  @click="startMsgEdit(t)"
+                >
+                  Edit
+                </UiButton>
+                <UiButton
+                  :size="narrow ? 'large' : 'small'"
+                  variant="secondary"
+                  :aria-expanded="discussing[msgKey(t)] ? 'true' : 'false'"
+                  data-testid="dev-draft-discuss"
+                  @click="setDiscussing(msgKey(t), !discussing[msgKey(t)])"
+                >
+                  Discuss
+                </UiButton>
+                <UiMenu
+                  :items="[{ id: 'discard', label: 'Discard draft', icon: 'icon-delete', danger: true, testid: 'dev-draft-discard' }]"
+                  align="left"
+                  @select="(id) => id === 'discard' && dropDraft(t)"
+                >
+                  <template #toggle="{ open: menuOpen, toggle }">
+                    <UiIconButton
+                      icon="icon-actions"
+                      :size="narrow ? 'bar' : 'md'"
+                      tone="default"
+                      aria-label="More for this draft"
+                      :aria-expanded="menuOpen ? 'true' : 'false'"
+                      aria-haspopup="menu"
+                      :disabled="msgBusy === t.id"
+                      data-testid="dev-draft-more"
+                      @click="toggle"
+                    />
+                  </template>
+                </UiMenu>
+              </Row>
+            </Stack>
+            <!-- A gone draft: nothing to mark or send it into, so Discard is its one action, and it asks first. -->
+            <Row
+              v-if="t.rd && editingMsg !== t.id && gone"
+              gap="3"
+            >
               <UiButton
-                size="small"
-                variant="secondary"
-                @click="setDiscussing(msgKey(t), !discussing[msgKey(t)])"
-              >
-                {{ discussing[msgKey(t)] ? 'Discussing' : 'Discuss' }}
-              </UiButton>
-              <UiButton
-                size="small"
-                variant="danger"
+                :size="narrow ? 'large' : 'small'"
+                variant="primary"
+                :min-width="narrow ? '100%' : ''"
                 :disabled="msgBusy === t.id"
+                data-testid="dev-draft-discard"
                 @click="dropDraft(t)"
               >
-                Discard
+                Discard draft
               </UiButton>
             </Row>
             <UiBanner
@@ -789,6 +942,7 @@ defineExpose({ quoteReply });
               :lives="t.rd ? 'draft' : 'github'"
               :session="sessions[msgKey(t)] || ''"
               :raise="raised ? !!raised[msgKey(t)] : null"
+              :collapsed="!!collapsed[msgKey(t)]"
               @session="emit('session', msgKey(t), $event)"
               @close="setDiscussing(msgKey(t), false)"
             />
@@ -863,6 +1017,7 @@ defineExpose({ quoteReply });
         lives="thread"
         :session="sessions[threadKey] || ''"
         :raise="raised ? !!raised[threadKey] : null"
+        :collapsed="!!collapsed[threadKey]"
         @session="emit('session', threadKey, $event)"
         @close="setDiscussing(threadKey, false)"
       />

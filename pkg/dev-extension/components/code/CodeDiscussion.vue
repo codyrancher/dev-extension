@@ -19,18 +19,29 @@
  *   comes up by itself when the discussion was opened by a press (`sheetOnMount`), not when it
  *   was put back after a reload.
  *
+ * - With `collapsed` it starts as that row on every width: the header with Open, nothing started or focused, the
+ *   conversation drawn once the person opens it (a discussion put back with the view, with nothing new in it). The
+ *   prop going false while it is a row (an answer arrived unread) draws it whole, without taking the cursor.
+ *
+ * - On a desktop, without `fill`, it is one fixed height (`--dev-discussion-height`), whatever the
+ *   conversation's length: only the transcript scrolls, the composer stays in view at its foot, and
+ *   nothing under the discussion moves as replies arrive (2026-11-27: "findings discussion chats are
+ *   growing indefinitely"). Taller makes it most of the screen while it is open.
+ *
  * `session` is emitted once there is a conversation, with the title it was given; `close` from ×,
  * which leaves the conversation running.
  */
 import {
-  computed, nextTick, onBeforeUnmount, onMounted, ref,
+  computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch,
 } from 'vue';
 import {
   Box, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiModal, UiSpinner, UiText, UiTextarea,
 } from '../../ui';
 import StudioTerminal from '../StudioTerminal.vue';
 import { focusConversation } from '../../chat-focus';
-import { paneCommand, listConversations } from '../../conversations';
+import { paneCommand, listConversations, onConversations } from '../../conversations';
+import { onReadMarks, markConversationRead } from '../../conversation-reads';
+import { conversationUnread, conversationReadAt, DISCUSSION_LOOKBACK_MS } from '../../conversation-unread.mjs';
 import { startDiscussion } from '../../reviews';
 import { isNarrow, onNarrowChange } from '../../design/narrow';
 import type { ConversationOrigin } from '../../agent';
@@ -63,8 +74,10 @@ const props = withDefaults(defineProps<{
   fill?: boolean;
   /** On a phone, put the sheet up as it mounts: it was opened by a press. */
   sheetOnMount?: boolean;
+  /** Start as its one row, the conversation drawn once the person presses Open. */
+  collapsed?: boolean;
 }>(), {
-  titleFor: null, from: '', initialMessage: '', session: '', reuse: false, opener: false, placeholder: 'What do you want to know?', fill: false, sheetOnMount: true,
+  titleFor: null, from: '', initialMessage: '', session: '', reuse: false, opener: false, placeholder: 'What do you want to know?', fill: false, sheetOnMount: true, collapsed: false,
 });
 
 const emit = defineEmits<{
@@ -83,6 +96,47 @@ const sheet = ref(false);
 /** Whether the sheet put an entry in history, so the phone's back gesture takes it down. */
 let sheetInHistory = false;
 let stopNarrow: () => void = () => {};
+
+/*
+ * What the person has read (conversation-unread.md). Its agent's answer since their read mark is "New" (ChatPane's
+ * divider, from `newSince`, held while it is open so the divider stays where it was). A click on the discussion or a
+ * keystroke in it is reading it, one write; being on screen is not. A question stays until it is answered.
+ */
+const newSince = ref<string | null>(null);
+const row = ref<any>(null);
+const marks = ref<{ discussions: any; since: number }>({ discussions: {}, since: 0 });
+const root = ref<any>(null);
+const unread = computed(() => conversationUnread(row.value, marks.value.discussions, marks.value.since));
+
+provide('devTurnsNewSince', newSince);
+
+let stopRows: () => void = () => {};
+let stopMarks: () => void = () => {};
+
+function readIt() {
+  if (unread.value === 'results' && current.value) {
+    markConversationRead(current.value, String(row.value?.changedAt || ''), { workspace: props.workspace });
+  }
+}
+
+/** Drawn as its one row (`collapsed`) until it is opened: decided as it mounts, and never collapsed again under the person. */
+const asRow = ref(props.collapsed);
+
+/** Taller pressed: the box is most of the screen rather than the cap, for as long as it is open. */
+const tall = ref(false);
+/** The header, which Taller brings to the top of whatever scrolls around the discussion. */
+const header = ref<any>(null);
+/** The cap applies on a desktop to a discussion that is not given a height (the change view's dock gives one). */
+const capped = computed(() => !props.fill && !narrow.value && !asRow.value);
+const height = computed(() => (capped.value ? (tall.value ? 'var(--dev-discussion-height-tall)' : 'var(--dev-discussion-height)') : ''));
+
+/** Taller scrolls the whole discussion into view; Shorter leaves the scroll where it is. */
+function toggleTall() {
+  tall.value = !tall.value;
+  if (tall.value) {
+    nextTick(() => (header.value?.$el || header.value)?.scrollIntoView?.({ block: 'start' }));
+  }
+}
 
 /** Waiting for its first message: an opener with nothing said and no conversation yet. */
 const waiting = computed(() => !current.value && props.opener && !props.initialMessage && !starting.value && !error.value);
@@ -123,6 +177,35 @@ function send() {
   }
 }
 
+/** Its conversation, reattached (taking the cursor only when a press asked for it) or started as it was asked for. */
+function wake(pressed: boolean) {
+  if (current.value) {
+    if (pressed) {
+      focusConversation(current.value);
+    }
+  } else if (!props.opener || props.initialMessage) {
+    start();
+  }
+}
+
+/** The row's Open: the sheet on a phone, the whole discussion on a desktop. */
+function openRow() {
+  if (narrow.value) {
+    openSheet();
+  }
+  if (asRow.value) {
+    asRow.value = false;
+    wake(true);
+  }
+}
+
+watch(() => props.collapsed, (now) => {
+  if (!now && asRow.value) {
+    asRow.value = false;
+    wake(false);
+  }
+});
+
 function openSheet() {
   if (!narrow.value || sheet.value) {
     return;
@@ -154,10 +237,20 @@ function onSheetPop() {
 }
 
 onMounted(() => {
-  if (current.value) {
-    focusConversation(current.value);
-  } else if (!props.opener || props.initialMessage) {
-    start();
+  stopRows = onConversations((answer) => {
+    row.value = (answer?.conversations || []).find((c: any) => c?.id === current.value) || null;
+    // The divider's place is taken once, when there is something unread to put it over.
+    if (newSince.value === null && unread.value) {
+      const read = Date.parse(conversationReadAt(marks.value.discussions, current.value)) || 0;
+
+      newSince.value = new Date(Math.max(read, Date.now() - DISCUSSION_LOOKBACK_MS)).toISOString();
+    }
+  });
+  stopMarks = onReadMarks((now) => {
+    marks.value = now;
+  });
+  if (!asRow.value) {
+    wake(true);
   }
   stopNarrow = onNarrowChange((now) => {
     narrow.value = now;
@@ -172,6 +265,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  stopRows();
+  stopMarks();
   stopNarrow();
   window.removeEventListener('popstate', onSheetPop);
   // Closed (×) while it was up: the entry it pushed goes with it, or back would land on nothing.
@@ -183,18 +278,30 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <!-- A flex column of fixed height (or the dock's): the header and banner fixed, the conversation the rest. -->
   <Box
+    ref="root"
     bordered
     radius="ctl"
     tone="surface"
-    :fill="fill && !narrow"
+    :fill="!narrow && !asRow"
+    :data-conversation="current || null"
+    :data-unread="unread || null"
+    @pointerdown.capture="readIt"
+    @input.capture="readIt"
+    :min-height="height"
+    :max-height="height"
     clip
+    data-testid="code-discussion"
+    :data-tall="capped && tall ? 'true' : null"
+    :data-collapsed="asRow ? 'true' : null"
   >
     <Stack
       gap="0"
-      :fill="fill && !narrow"
+      :fill="!narrow && !asRow"
     >
       <Box
+        ref="header"
         pad="2"
         tone="sunk"
         :shrink="false"
@@ -222,14 +329,24 @@ onBeforeUnmount(() => {
           <Spacer />
           <!-- What a caller adds beside the close: a Jira conclusion's Re-read, for one. -->
           <slot name="actions" />
+          <!-- Secondary: the item's own Mark good beside it stays the one filled button. -->
           <UiButton
-            v-if="narrow && !sheet"
-            variant="primary"
+            v-if="narrow ? !sheet : asRow"
+            variant="secondary"
             size="small"
             data-testid="discussion-sheet-open"
-            @click="openSheet"
+            @click="openRow"
           >
             Open
+          </UiButton>
+          <UiButton
+            v-if="capped"
+            variant="link"
+            size="small"
+            data-testid="discussion-taller"
+            @click="toggleTall"
+          >
+            {{ tall ? 'Shorter ▴' : 'Taller ▾' }}
           </UiButton>
           <UiIconButton
             icon="icon-close"
@@ -239,16 +356,13 @@ onBeforeUnmount(() => {
           />
         </Row>
       </Box>
-      <template v-if="!narrow">
+      <template v-if="!narrow && !asRow">
         <UiBanner
           v-if="error"
           color="error"
           :label="error"
         />
-        <Box
-          fill
-          :min-height="fill ? '' : '360px'"
-        >
+        <Box fill>
           <!-- The opener: the conversation starts with what is written here. -->
           <Box
             v-if="waiting"

@@ -57,7 +57,12 @@ export function prefsFromStored(input) {
   if (prefsOfObject(stored.discussions)) {
     out.discussions = Object.fromEntries(Object.entries(stored.discussions)
       .filter(([, d]) => prefsOfObject(d))
-      .map(([key, d]) => [key, { session: typeof d.session === 'string' ? d.session : '', at: typeof d.at === 'string' ? d.at : '' }]));
+      .map(([key, d]) => [key, {
+        session: typeof d.session === 'string' ? d.session : '',
+        at:      typeof d.at === 'string' ? d.at : '',
+        // When the person last saw what its conversation answered (its changedAt then): what is newer is "New".
+        ...(typeof d.seenAt === 'string' && d.seenAt ? { seenAt: d.seenAt } : {}),
+      }]));
   } else {
     delete out.discussions;
   }

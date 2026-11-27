@@ -91,8 +91,30 @@
 
   /* Prose at most this wide - about 110 characters at 13 px - in the chat and a description alike; code, tables and diffs are not prose. */
   --dev-prose-max: 720px;
-  /* Where a conversation's text starts inside its box, on every screen: one rail for the transcript, its rows and the composer. */
+  /* A Next up card's split button, on a desktop card (nextup-cards-v3.md §2.5): every card's action at one width. */
+  --dev-card-action: 256px;
+  /*
+   * The one inset around everything in a conversation: from the box's inner edge to the outer edge of every
+   * turn, the status row and the composer, left, right and bottom, and below the tab strip. 10 on a phone
+   * (design/mobile.css). Text sits inside each block's own padding.
+   */
   --dev-transcript-inset: 16px;
+  /* A conversation's leading at 12, 13 and 14 px (UiRichText `transcript`): a line as wide as the box needs more of it. */
+  --dev-transcript-lh-sm: 18px;
+  --dev-transcript-lh-md: 20px;
+  --dev-transcript-lh-lg: 22px;
+  /* The workspace page's stepper (UiStepper `tight`): one 36px line, each node 24 across. */
+  --dev-stepper-row: 36px;
+  --dev-stepper-dot: 24px;
+  /* A conversation tab (ConversationTabbed): 42 tall, 16 at either side of its mark and caret. */
+  --dev-conversation-tab-row: 42px;
+  --dev-conversation-tab-pad: 16px;
+  /*
+   * An embedded discussion's height (CodeDiscussion without `fill`): fixed, so its composer stays put and a
+   * reply never pushes what is under it down. Taller makes it most of the screen.
+   */
+  --dev-discussion-height: clamp(360px, 60vh, 640px);
+  --dev-discussion-height-tall: max(var(--dev-discussion-height), calc(100dvh - 160px));
 
   /*
    * Control heights: a row in a list, a compact control, and a control on a toolbar. The shell's
@@ -460,6 +482,24 @@ body.theme-light {
   }
 }
 
+/*
+ * The unseen pulse for a control on the bar (the Dev switcher, the bell; nextup-cards-v3.md §4.1): a 34px box has
+ * far less area than a nav row, so its tint peaks at 18% rather than 12%, with a 3px halo. Never its opacity: at the
+ * peak the switcher's label is 9.95:1 or more and the bell's accent glyph 5.15:1 or more, in both themes.
+ */
+@keyframes dev-unseen-bar {
+  0%,
+  100% {
+    background-color: color-mix(in srgb, var(--dev-accent) 6%, transparent);
+    box-shadow:       0 0 0 0 color-mix(in srgb, var(--dev-accent) 0%, transparent);
+  }
+
+  50% {
+    background-color: color-mix(in srgb, var(--dev-accent) 18%, transparent);
+    box-shadow:       0 0 0 3px color-mix(in srgb, var(--dev-accent) 35%, transparent);
+  }
+}
+
 /* The same halo alone, for a dot (the unseen dot, an activity dot): it stays solid, only its ring breathes. */
 @keyframes dev-halo {
   0%,
@@ -654,4 +694,36 @@ body.theme-light .mc-agent {
   font-size:            12px;
   font-variant-numeric: tabular-nums;
   white-space:          nowrap;
+}
+
+/*
+ * The one attention highlight a link lands on (design/attention.ts, nextup-workspace-modal.md §5): a 12% accent
+ * ground, a 3px bar and a 1px edge, so it is never color alone. It arrives once and holds; it is not a pulse.
+ */
+[data-attention='on'] {
+  background-color: color-mix(in srgb, var(--dev-accent) 12%, transparent) !important;
+  box-shadow:       inset 3px 0 0 var(--dev-accent), 0 0 0 1px var(--dev-accent) !important;
+  border-radius:    var(--r-md, 4px);
+  animation:        dev-attention-in 600ms ease-out 1;
+}
+
+[data-attention='fading'] {
+  transition:       background-color 400ms ease, box-shadow 400ms ease;
+  background-color: transparent;
+  box-shadow:       none;
+}
+
+[data-attention-still] {
+  animation:  none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-attention='on'] { animation: none; }
+  [data-attention='fading'] { transition: none; }
+}
+
+@keyframes dev-attention-in {
+  from { background-color: color-mix(in srgb, var(--dev-accent) 24%, transparent); }
+  to   { background-color: color-mix(in srgb, var(--dev-accent) 12%, transparent); }
 }

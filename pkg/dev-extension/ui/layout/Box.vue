@@ -25,9 +25,11 @@ export default {
       validator: (v) => ['transparent', 'surface', 'raised', 'sunk', 'accent', 'subtle', 'warning', 'terminal', 'band'].includes(v),
     },
 
+    /** A 1px edge; `'clear'` is a transparent one, so a borderless box's contents line up with a bordered sibling's. */
     bordered: {
-      type:    Boolean,
-      default: false,
+      type:      [Boolean, String],
+      default:   false,
+      validator: (v) => typeof v === 'boolean' || v === 'clear',
     },
 
     borderStyle: {
@@ -85,7 +87,9 @@ export default {
 
     /**
      * Apply standard horizontal content gutter (`true` = 10px, `'wide'` = 18px desktop / 10px mobile,
-     * `'transcript'` = `--dev-transcript-inset`, 16px on every screen: a conversation's one text rail).
+     * `'transcript'` = `--dev-transcript-inset`, 16px desktop / 10px mobile: the one inset around everything in a
+     * conversation). A `'transcript'` box that scrolls (`scroll="y"`) keeps its scrollbar's gutter and takes its
+     * width out of its right padding, so its content ends at the inset whether a scrollbar shows or not.
      */
     gutter: {
       type:    [Boolean, String],
@@ -94,11 +98,33 @@ export default {
 
     /**
      * Pulled out sideways by its own padding and border, so what is inside it starts where the text
-     * around it does: a message's box in a transcript whose text is on one rail.
+     * around it does.
      */
     bleed: {
       type:    Boolean,
       default: false,
+    },
+
+    /** Top padding of the gutter's own width: the first thing in it as far below the edge above as from the sides. */
+    insetTop: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Bottom padding of the gutter's own width, and the device's safe area under it (a composer at a box's foot). */
+    insetBottom: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /**
+     * Side padding on the space scale when it is not `pad`'s (`0` for none): a box with room above and
+     * below its contents and none beside them, or the reverse.
+     */
+    padInline: {
+      type:      [String, Number],
+      default:   null,
+      validator: (v) => v === null || Number(v) === 0 || SPACE.includes(Number(v)),
     },
 
     /** Reserve top padding (32px desktop / 30px mobile) to clear a floating corner toolbar. */
@@ -114,11 +140,14 @@ export default {
       validator: (v) => ['static', 'relative', 'absolute'].includes(v),
     },
 
-    /** Floating overlay anchor inside a `position="relative"` parent. */
+    /**
+     * Floating overlay anchor inside a `position="relative"` parent. `top-inset` is the top right of a
+     * conversation, its right edge on the conversation's one inset (`--dev-transcript-inset`).
+     */
     anchor: {
       type:      String,
       default:   '',
-      validator: (v) => ['', 'top-right', 'bottom-right', 'above'].includes(v),
+      validator: (v) => ['', 'top-right', 'top-inset', 'bottom-right', 'above'].includes(v),
     },
 
     /** Fade in on parent hover/focus-within (always visible on coarse touch pointers). */
@@ -176,6 +205,15 @@ export default {
       default: '',
     },
 
+    /**
+     * `scroll-padding-top` of a scroller with a sticky bar at its top (a CSS length, e.g. '42px'; a number is px):
+     * scrollIntoView, focus and a landing then stop clear of the bar rather than under it.
+     */
+    scrollPadTop: {
+      type:    [String, Number],
+      default: '',
+    },
+
     /** Clip overflowing children (`overflow: hidden`). */
     clip: {
       type:    Boolean,
@@ -219,22 +257,54 @@ export default {
     },
   },
 
+  data() {
+    return {
+      /** A transcript scroller's own scrollbar width, measured: 10 for a thin one, 0 for an overlay one. */
+      scrollbarWidth: 0,
+    };
+  },
+
   computed: {
+    gutterWidth() {
+      return this.gutter === 'wide' ? 'var(--dev-gutter-wide, 18px)' : this.gutter === 'transcript' ? 'var(--dev-transcript-inset, 16px)' : 'var(--dev-space-4)';
+    },
+
+    /** A conversation's scrolling transcript: its right edge is the inset, whatever the scrollbar takes. */
+    transcriptScroller() {
+      return this.gutter === 'transcript' && (this.scroll === 'y' || this.scroll === 'both');
+    },
+
     boxStyle() {
       const style = {};
 
       if (this.inset) {
         style.padding = 'var(--dev-page-top, var(--dev-space-2)) var(--dev-inset) var(--dev-inset)';
       } else if (this.gutter) {
-        const px = this.gutter === 'wide' ? 'var(--dev-gutter-wide, 18px)' : this.gutter === 'transcript' ? 'var(--dev-transcript-inset, 16px)' : 'var(--dev-space-4)';
+        const px = this.gutterWidth;
         const py = Number(this.pad) > 0 ? spaceVar(this.pad) : '0px';
 
         style.padding = `${ py } ${ px }`;
       } else if (Number(this.pad) > 0) {
         style.padding = spaceVar(this.pad);
       }
+      if (this.padInline !== null) {
+        style.paddingInline = Number(this.padInline) > 0 ? spaceVar(this.padInline) : '0px';
+      }
+      if (this.gutter && (this.insetTop || this.insetBottom)) {
+        const px = this.gutterWidth;
+
+        if (this.insetTop) {
+          style.paddingTop = px;
+        }
+        if (this.insetBottom) {
+          style.paddingBottom = `calc(${ px } + env(safe-area-inset-bottom, 0px))`;
+        }
+      }
+      if (this.transcriptScroller) {
+        style.paddingRight = `max(0px, calc(var(--dev-transcript-inset, 16px) - ${ this.scrollbarWidth }px))`;
+      }
       if (this.bleed && !this.inset) {
-        const px = this.gutter === 'wide' ? 'var(--dev-gutter-wide, 18px)' : this.gutter === 'transcript' ? 'var(--dev-transcript-inset, 16px)' : this.gutter ? 'var(--dev-space-4)' : Number(this.pad) > 0 ? spaceVar(this.pad) : '0px';
+        const px = this.gutter ? this.gutterWidth : Number(this.pad) > 0 ? spaceVar(this.pad) : '0px';
 
         style.marginInline = `calc(-1 * (${ px } + ${ this.bordered ? '1px' : '0px' }))`;
       }
@@ -262,8 +332,40 @@ export default {
       if (this.minHeight) {
         style.minHeight = this.minHeight;
       }
+      if (this.scrollPadTop !== '' && this.scrollPadTop !== null) {
+        style.scrollPaddingTop = typeof this.scrollPadTop === 'number' ? `${ this.scrollPadTop }px` : this.scrollPadTop;
+      }
 
       return style;
+    },
+  },
+
+  mounted() {
+    if (this.transcriptScroller) {
+      this.measureScrollbar();
+      if (typeof ResizeObserver !== 'undefined') {
+        this.resized = new ResizeObserver(() => this.measureScrollbar());
+        this.resized.observe(this.$el);
+      }
+    }
+  },
+
+  beforeUnmount() {
+    this.resized?.disconnect();
+  },
+
+  methods: {
+    /** The scrollbar's width: what the box is wide less what its content gets and its borders. */
+    measureScrollbar() {
+      const el = this.$el;
+
+      if (!el || typeof getComputedStyle === 'undefined') {
+        return;
+      }
+      const cs = getComputedStyle(el);
+      const width = el.offsetWidth - el.clientWidth - (parseFloat(cs.borderLeftWidth) || 0) - (parseFloat(cs.borderRightWidth) || 0);
+
+      this.scrollbarWidth = Math.max(0, Math.round(width));
     },
   },
 };
@@ -281,7 +383,9 @@ export default {
       `ui-box--indent-${ indent }`,
       anchor ? `ui-box--anchor-${ anchor }` : '',
       {
-        'ui-box--bordered':     bordered,
+        'ui-box--bordered':     bordered === true,
+        'ui-box--bordered-clear': bordered === 'clear',
+        'ui-box--gutter-stable': transcriptScroller,
         'ui-box--dashed':       bordered && borderStyle === 'dashed',
         'ui-box--fill':         fill,
         'ui-box--clip':         clip,
@@ -326,6 +430,8 @@ export default {
   &--tone-warning     { background: color-mix(in srgb, var(--warning) 8%, transparent); }
 
   &--bordered         { border: 1px solid var(--dev-card-border); }
+  &--bordered-clear   { border: 1px solid transparent; }
+  &--gutter-stable    { scrollbar-gutter: stable; }
   &--bordered#{&}--tone-accent  { border-color: color-mix(in srgb, var(--dev-accent) 26%, transparent); }
   &--bordered#{&}--tone-subtle  { border-color: color-mix(in srgb, var(--body-text) 9%, transparent); }
   &--bordered#{&}--tone-warning { border-color: color-mix(in srgb, var(--warning) 35%, transparent); }
@@ -383,6 +489,13 @@ export default {
     position: absolute;
     top:      var(--dev-space-1);
     right:    var(--dev-space-3);
+    z-index:  6;
+  }
+
+  &--anchor-top-inset {
+    position: absolute;
+    top:      var(--dev-space-1);
+    right:    var(--dev-transcript-inset, 16px);
     z-index:  6;
   }
 

@@ -80,7 +80,7 @@ export interface DevPrefs {
    * each is. The person's, not the browser's, so one opened on the phone is open on the desk too
    * (open-discussions.ts).
    */
-  discussions?: Record<string, { session: string; at: string }>;
+  discussions?: Record<string, { session: string; at: string; seenAt?: string }>;
   /** Quick Start's old completion mark. Read by nothing that gates setup now: setup-status.ts derives it. */
   setupDone?: string | number;
   /** The GitHub login the person prefers to be shown as, when their token's own cannot be read. */

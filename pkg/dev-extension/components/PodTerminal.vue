@@ -1493,19 +1493,18 @@ export default {
     tone="terminal"
   >
     <!--
-      Terminal or chat, on hover at the top right. Both are the same tmux session: the chat
-      reads the transcript claude writes and the pane's own prompts, and types into the pane.
-      On a touch screen there is no hover, so the switch was always shown and floated over the
-      chat's first line (a discussion sheet on a phone, 2026-11-26): there it is a row of its own
-      over the terminal. Over the chat it is in the chat's own row above the composer, on every
-      screen: nothing is laid over the transcript (design consult, section 6, 2026-11-27).
+      Terminal or chat, on hover (or keyboard focus) at the top right, for both views: the person
+      preferred it there to a place in the row above the composer (2026-11-27). Both are the same tmux
+      session: the chat reads the transcript claude writes and the pane's own prompts, and types into
+      the pane. Its right edge is on the conversation's one inset, clear of the scrollbar. On a touch
+      screen there is no hover, so it is a row of its own rather than floating over the first line.
     -->
     <Box
-      v-if="view === 'terminal'"
-      :anchor="coarse ? '' : 'top-right'"
+      :anchor="coarse ? '' : 'top-inset'"
       :hover-reveal="!coarse"
       :compact="coarse"
       :pad="coarse ? 1 : 0"
+      :gutter="coarse ? 'transcript' : false"
     >
       <Row
         gap="1"
@@ -1538,22 +1537,7 @@ export default {
       :label="label"
       @view="setView"
       @state="onChatState"
-    >
-      <template #views>
-        <Row gap="1">
-          <UiChip
-            v-for="v in VIEWS"
-            :key="v.view"
-            size="xs"
-            :selected="view === v.view"
-            :title="v.title"
-            @click="setView(v.view)"
-          >
-            {{ v.label }}
-          </UiChip>
-        </Row>
-      </template>
-    </ChatPane>
+    />
     <Box
       v-show="view === 'terminal'"
       ref="xterm"

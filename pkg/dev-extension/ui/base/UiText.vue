@@ -55,6 +55,12 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /** Figures of one width (a cost that changes every turn), in the UI face: the number does not jiggle as it changes. */
+    tabular: {
+      type:    Boolean,
+      default: false,
+    },
   },
 };
 </script>
@@ -67,7 +73,7 @@ export default {
       `ui-text--size-${ size }`,
       `ui-text--weight-${ weight }`,
       `ui-text--tone-${ tone }`,
-      { 'ui-text--mono': mono, 'ui-text--truncate': truncate, 'ui-text--nowrap': nowrap, 'ui-text--uppercase': uppercase, 'ui-text--sr-only': srOnly },
+      { 'ui-text--mono': mono, 'ui-text--truncate': truncate, 'ui-text--nowrap': nowrap, 'ui-text--uppercase': uppercase, 'ui-text--sr-only': srOnly, 'ui-text--tabular': tabular },
     ]"
   >
     <slot />
@@ -131,6 +137,10 @@ export default {
   &--nowrap {
     white-space: nowrap;
     flex-shrink: 0;
+  }
+
+  &--tabular {
+    font-variant-numeric: tabular-nums;
   }
 
   &--uppercase {

@@ -1,7 +1,16 @@
 <script>
 // Trusted HTML / rendered markdown container with shared prose, inline, monospace, or ghost-overlay styling.
+import UiButton from './UiButton.vue';
+
+/** The fade at a clamp's foot, in px: text under it is as good as hidden, so focus there opens it too. */
+const CLAMP_FADE = 24;
+
+let clampIds = 0;
+
 export default {
   name: 'UiRichText',
+
+  components: { UiButton },
 
   props: {
     html: {
@@ -44,30 +53,192 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * A conversation's text: as wide as its turn, with no prose cap (the person asked for text that fills
+     * the width), and so more leading (12/18, 13/20, 14/22) and 6px paragraphs to keep a long line followable.
+     */
+    transcript: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /**
+     * Clip taller text at this height (a CSS length, e.g. '160px') with a 24px fade to the ground under it, and a
+     * link under that to show it whole ("Show less" once open). '' shows it whole; text no taller shows no link.
+     */
+    clamp: {
+      type:    String,
+      default: '',
+    },
+
+    /** The clamp's link while the text is clipped. */
+    clampLabel: {
+      type:    String,
+      default: 'Show the whole description',
+    },
+  },
+
+  emits: ['update:open'],
+
+  data() {
+    return {
+      /** Shown whole by the person (the link, or focus moving into the hidden part). */
+      open:      false,
+      /** Taller than the clamp, measured: only then is there anything to show. */
+      overflows: false,
+      clampId:   `ui-rich-clamp-${ ++clampIds }`,
+    };
+  },
+
+  computed: {
+    classes() {
+      return [
+        `ui-rich--size-${ this.size }`,
+        {
+          'ui-rich--mono':       this.mono,
+          'ui-rich--inline':     this.inline,
+          'ui-rich--ghost':      this.ghost,
+          'ui-rich--clipped':    !!this.maxHeight,
+          'ui-rich--fade':       this.fade && !!this.maxHeight,
+          'ui-rich--transcript': this.transcript,
+        },
+      ];
+    },
+
+    clipped() {
+      return !!this.clamp && !this.open;
+    },
+  },
+
+  watch: {
+    html() {
+      this.$nextTick(() => this.measure());
+    },
+
+    clamp(now) {
+      this.$nextTick(() => (now ? this.observe() : this.unobserve()));
+    },
+  },
+
+  mounted() {
+    if (this.clamp) {
+      this.observe();
+    }
+  },
+
+  beforeUnmount() {
+    this.unobserve();
+  },
+
+  methods: {
+    /**
+     * Measured now and on every change of the clipped box's size: an image loading under the clamp, or a narrower
+     * window, can make text that fitted overflow and the reverse.
+     */
+    observe() {
+      this.unobserve();
+      this.measure();
+      if (typeof ResizeObserver !== 'undefined' && this.$refs.body) {
+        this.resized = new ResizeObserver(() => this.measure());
+        this.resized.observe(this.$refs.body);
+      }
+    },
+
+    unobserve() {
+      this.resized?.disconnect();
+      this.resized = null;
+    },
+
+    /** Only while clipped: open, the box has no height to compare with, and the link stays as it was. */
+    measure() {
+      const el = this.$refs.body;
+
+      if (!el || !this.clamp || this.open) {
+        return;
+      }
+      this.overflows = el.scrollHeight > el.clientHeight + 1;
+    },
+
+    toggle() {
+      this.open = !this.open;
+      this.$emit('update:open', this.open);
+      if (!this.open) {
+        this.$nextTick(() => this.measure());
+      }
+    },
+
+    /** Keyboard focus never lands on hidden text: a link in the clipped part or under the fade opens the whole. */
+    onFocusIn(event) {
+      if (!this.clipped || !this.overflows) {
+        return;
+      }
+      const at = event.target?.getBoundingClientRect?.();
+      const box = this.$refs.body?.getBoundingClientRect?.();
+
+      if (at && box && at.bottom > box.bottom - CLAMP_FADE) {
+        this.open = true;
+        this.$emit('update:open', true);
+      }
+    },
   },
 };
 </script>
 
 <template>
+  <!-- Clamped: the text, clipped until it is opened, and the one link that opens and shuts it. -->
+  <div
+    v-if="clamp"
+    class="ui-rich-clamp"
+  >
+    <div
+      :id="clampId"
+      ref="body"
+      class="ui-rich"
+      :class="[classes, { 'ui-rich--clamped': clipped && overflows }]"
+      :style="clipped ? { maxHeight: clamp } : undefined"
+      @focusin="onFocusIn"
+      v-html="html"
+    />
+    <UiButton
+      v-if="overflows"
+      variant="link"
+      size="small"
+      flush
+      :aria-expanded="open ? 'true' : 'false'"
+      :aria-controls="clampId"
+      data-testid="rich-text-clamp"
+      @click.stop="toggle"
+    >
+      {{ open ? 'Show less' : clampLabel }}
+    </UiButton>
+  </div>
   <component
     :is="inline ? 'span' : 'div'"
+    v-else
     class="ui-rich"
-    :class="[
-      `ui-rich--size-${ size }`,
-      {
-        'ui-rich--mono':    mono,
-        'ui-rich--inline':  inline,
-        'ui-rich--ghost':   ghost,
-        'ui-rich--clipped': !!maxHeight,
-        'ui-rich--fade':    fade && !!maxHeight,
-      },
-    ]"
+    :class="classes"
     :style="maxHeight ? { maxHeight } : undefined"
     v-html="html"
   />
 </template>
 
 <style lang="scss" scoped>
+.ui-rich-clamp {
+  display:        flex;
+  flex-direction: column;
+  align-items:    flex-start;
+  gap:            var(--dev-space-2);
+  min-width:      0;
+
+  > .ui-rich { align-self: stretch; }
+
+  // The link is a finger's height on a phone (UiButton's flush height).
+  @media (max-width: 760px) {
+    --ui-button-flush-h: 44px;
+  }
+}
+
 .ui-rich {
   font-size:     13px;
   line-height:   1.5;
@@ -88,6 +259,12 @@ export default {
 
   &--fade {
     mask-image: linear-gradient(to bottom, currentColor 72%, transparent 100%);
+  }
+
+  // A clamp's clip: hidden past its height, the last 24px fading to the ground, whatever color that is.
+  &--clamped {
+    overflow:   hidden;
+    mask-image: linear-gradient(to bottom, currentColor calc(100% - 24px), transparent 100%);
   }
 
   &--mono {
@@ -146,6 +323,17 @@ export default {
   :deep(h6) { font-size: var(--dev-font-md); line-height: var(--dev-font-md-lh); color: inherit; text-transform: none; }
   :deep(:is(h1, h2, h3, h4, h5, h6):first-child) { margin-top: 0; }
   :deep(ul), :deep(ol) { margin: var(--dev-space-1) 0 var(--dev-space-2); padding-left: 22px; }
+  // A conversation's text: the turn's width, its own leading, and paragraphs and lists further apart.
+  &--transcript {
+    &.ui-rich--size-sm { line-height: var(--dev-transcript-lh-sm); }
+    &.ui-rich--size-md { line-height: var(--dev-transcript-lh-md); }
+    &.ui-rich--size-lg { line-height: var(--dev-transcript-lh-lg); }
+
+    :deep(p) { margin-bottom: var(--dev-space-3); }
+    :deep(p:last-child) { margin-bottom: 0; }
+    :deep(p), :deep(li), :deep(blockquote), :deep(h1), :deep(h2), :deep(h3), :deep(h4), :deep(h5), :deep(h6) { max-width: none; }
+    :deep(ul), :deep(ol) { margin: var(--dev-space-2) 0 var(--dev-space-3); }
+  }
   :deep(blockquote) {
     margin:       var(--dev-space-2) 0;
     padding-left: var(--dev-space-3);

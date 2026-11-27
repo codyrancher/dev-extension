@@ -44,7 +44,7 @@ import {
   questionStep, isPreviewQuestion, chatAboutKey, paneAsk, isCliText,
 } from './chat-state.mjs';
 import {
-  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted,
+  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen,
 } from './chat-dialog.mjs';
 import { agyState, agyDialog, agyDialogKeys } from './agy-state.mjs';
 import {
@@ -88,6 +88,7 @@ import {
   podExecOnce, statPodPath, readPodFileBase64, listPodDir, imagePathFor, kubectlPrefix, fitImage, type PodTarget,
 } from './pod';
 import { agentPod, sessionCommand } from './agent';
+import { taskDone } from './task-done';
 import type { SessionMode } from './agent';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1727,6 +1728,7 @@ export function useConversation(source: () => ConversationSource) {
         pending.value = pending.value.filter((x) => x.key !== entry?.key);
         releaseImages(held.images);
         error.value = '';
+        taskDone({ conversation: paneId.value, task: 'answered' });
 
         return;
       }
@@ -1745,6 +1747,7 @@ export function useConversation(source: () => ConversationSource) {
         pending.value = pending.value.filter((x) => x.key !== entry?.key);
         releaseImages(held.images);
         error.value = '';
+        taskDone({ conversation: paneId.value, task: 'answered' });
 
         return;
       }
@@ -1776,6 +1779,10 @@ export function useConversation(source: () => ConversationSource) {
       manager.value = managerIn(text) || manager.value;
       releaseImages(held.images);
       error.value = '';
+      // Sent: a question it answered ("talk it over"), else a message to the agent (Next up's Reply).
+      if (!isCommand) {
+        taskDone({ conversation: paneId.value, task: replied ? 'answered' : 'replied' });
+      }
     } catch (e: any) {
       unsent();
       error.value = e.message || String(e);
@@ -1938,20 +1945,25 @@ export function useConversation(source: () => ConversationSource) {
   async function choose(option: DialogOption | { key: string }): Promise<void> {
     const dialog = pane.value.dialog || pane.value.picker;
     const chosen = option as DialogOption;
+    // Whether the choice reached the pane: then the question is answered (or dismissed), and Next up hears it.
+    let pressed = false;
 
     try {
       if (chosen.action === 'other') {
         await answerOther(chosen.text || '');
+        pressed = true;
 
         return;
       }
       if (chosen.action === 'deny') {
         await denyAndSay(chosen.text || '');
+        pressed = true;
 
         return;
       }
       if (chosen.action === 'escape') {
         await escapePane();
+        pressed = true;
 
         return;
       }
@@ -1960,6 +1972,7 @@ export function useConversation(source: () => ConversationSource) {
       }
       if (dialog.press === 'agy') {
         await agyKeys(dialog, { pick: chosen.key });
+        pressed = true;
 
         return;
       }
@@ -1972,6 +1985,7 @@ export function useConversation(source: () => ConversationSource) {
       }
       if (dialog.press === 'keys' || dialog.press === 'arrows') {
         await pressChoice(dialog, chosen);
+        pressed = true;
 
         return;
       }
@@ -2005,9 +2019,14 @@ export function useConversation(source: () => ConversationSource) {
         await keys(chosen.key);
         notePick(dialog, chosen, false);
       }
+      pressed = true;
     } catch (e: any) {
+      pressed = false;
       error.value = e.message || String(e);
     } finally {
+      if (pressed) {
+        taskDone({ conversation: paneId.value, task: 'answered' });
+      }
       setTimeout(() => poll(), 400);
     }
   }
@@ -2164,6 +2183,9 @@ export function useConversation(source: () => ConversationSource) {
     const looks = (text: string) => {
       const question = state.value.question;
 
+      if (card?.fromPane && (card.type === 'survey' || card.type === 'notice')) {
+        return surveyOnScreen(card, text);
+      }
       if (card?.fromPane) {
         const ask = paneAsk(text);
 

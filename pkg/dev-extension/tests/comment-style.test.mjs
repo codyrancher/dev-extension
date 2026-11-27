@@ -51,5 +51,11 @@ test('dev-api keeps it and checks a body; the panel notes unsent findings and re
   assert.match(card, /if \(t\.rd\) \{\n\s+return commentStyleProblems\(t\.rd\.body, props\.commentStyle\);/);
   assert.match(card, /if \(c\.value\.local && !c\.value\.answered && t\.id === c\.value\.thread\?\.\[0\]\?\.id\) \{\n\s+return commentStyleProblems\(t\.body, props\.commentStyle, \{ review: true \}\);/);
   assert.match(card, /data-testid="dev-comment-style"/);
-  assert.match(read('components/WorkspaceRail.vue'), /<ThreadCard[\s\S]{0,400}:comment-style="commentStyle"/);
+  // The rail hands the profile to its findings section (FindingsSection), which hands it to each card; a host
+  // without one has the section read it.
+  assert.match(read('components/WorkspaceRail.vue'), /<FindingsSection[\s\S]{0,800}:comment-style="commentStyle"/);
+  const section = read('components/review/FindingsSection.vue');
+
+  assert.match(section, /<ThreadCard[\s\S]{0,400}:comment-style="styleNow"/);
+  assert.match(section, /readCommentStyle\(\)\.then\(\(s\) => \{\n\s+this\.style = s;/);
 });

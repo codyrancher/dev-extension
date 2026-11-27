@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   screenDialog, sendRoute, choiceKeys, stillShowing, pendingPermission, permissionDetail, countdownFrom, dialogFromState, questionDialog,
-  composerAt, screenLines, optionRows, dialogStatus, highlighted,
+  composerAt, screenLines, optionRows, dialogStatus, highlighted, surveyOnScreen,
 } from '../chat-dialog.mjs';
 import { deriveState, paneAsk, questionStep } from '../chat-state.mjs';
 
@@ -193,6 +193,22 @@ test('news sent as a Notification is a notice, not "waiting for you"', () => {
 
   assert.equal(s.phase, 'working');
   assert.equal(s.notice.message, 'Usage limit reset — Claude is continuing your task');
+});
+
+test('a survey under claude\'s spinner: the spinner is not its question, and a press finds it on screen', () => {
+  // Seen live, 2026-11-27: "✻ Waiting for 2 background agents to finish" over the survey, and every press refused
+  // with "That question is not what the terminal shows right now", since the check read numbered `1.` rows only.
+  const plain = screen('survey-session.txt');
+  const busy = (glyph) => plain.replace(/^(\s*)● How is Claude/m, `${ glyph } Waiting for 2 background agents to finish\n$1● How is Claude`);
+  const card = screenDialog(busy('✻'), NOW);
+
+  assert.equal(card.type, 'survey');
+  assert.equal(card.prompt, 'How is Claude doing this session? (optional)');
+  assert.equal(surveyOnScreen(card, busy('✻')), true);
+  assert.equal(surveyOnScreen(card, busy('✶')), true, 'the spinner turning under it is the same survey');
+  assert.equal(surveyOnScreen(card, plain), true, 'and so is the spinner gone');
+  assert.equal(surveyOnScreen(card, IDLE), false, 'answered or dismissed: gone');
+  assert.equal(surveyOnScreen({ ...card, options: card.options.slice(1) }, plain), false, 'another row is another question');
 });
 
 test('a survey above a listening composer is drawn but keeps the conversation Ready', () => {

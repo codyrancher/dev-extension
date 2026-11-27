@@ -123,7 +123,9 @@ test('Next up reads the PRs of the rows on show only: at most 8, each at most on
   const data = read('home/next-up-data.ts');
 
   assert.match(data, /export const CONTEXT_MAX = 8;\nexport const CONTEXT_EVERY_MS = 60_000;/);
-  assert.match(data, /\.filter\(\(r\) => r\.number && r\.repo && now - \(contextAt\.get\(r\.subject\) \|\| 0\) > CONTEXT_EVERY_MS\)\.slice\(0, CONTEXT_MAX\);/);
+  // Throttled by the PR and what is needed of it, findings first, at most CONTEXT_MAX a pass.
+  assert.match(data, /const readKey = \(r: Json\) => `\$\{ r\.subject \}\|\$\{ \[\.\.\.\(r\.need as string\[\]\)\]\.sort\(\)\.join\(','\) \}`;/);
+  assert.match(data, /\.filter\(\(r\) => r\.number && r\.repo && \(force \|\| now - \(contextAt\.get\(readKey\(r\)\) \|\| 0\) > CONTEXT_EVERY_MS\)\)\n[^\n]*\n\s+\.slice\(0, CONTEXT_MAX\);/);
   // Since the one ordered list (2026-11-27), the cards on show are `visible`.
   assert.match(next, /onShow\(\) \{\n\s+return this\.visible\.filter\(\(item\) => item\.number && item\.repo\)/);
   assert.doesNotMatch(next + data, /readStatusNow\(/);

@@ -2,7 +2,8 @@
 /**
  * ── workspace design (2026-11-27) ── The workspace page's review links: what came back from the stage
  * (each opens over the page), the static site share, the pull request or issues it is linked to and its
- * CI (each leaves for GitHub), and the approval and reviewers (each opens a dialog).
+ * CI (each leaves for GitHub), and the approval (which opens a dialog). Reviewers are not one of them: the
+ * pull request view's reviewers strip is where they are read and changed (pr-modal design §4.4).
  *
  * They were a captioned card of their own, "FOR REVIEW", in four looks: a "›" on some, a "↗" on others, a
  * filled chip and red text. Now one look (UiLinkAction): no glyph for what opens over the page, the
@@ -22,7 +23,7 @@ export default {
   },
 
   props: {
-    /** What came back from the stage: `[{ id, title, parts? }]`. */
+    /** What came back from the stage: `[{ id, title, parts?, attention? }]`. */
     sections: {
       type:    Array,
       default: () => [],
@@ -58,11 +59,6 @@ export default {
       type:    Object,
       default: null,
     },
-    /** `{ label, tone, title }` or null. */
-    reviewers: {
-      type:    Object,
-      default: null,
-    },
     reading: {
       type:    Boolean,
       default: false,
@@ -74,15 +70,27 @@ export default {
     },
   },
 
-  emits: ['open', 'approval', 'reviewers', 'notice', 'error'],
+  emits: ['open', 'approval', 'notice', 'error'],
 
   computed: {
+    /**
+     * Each section as its link: the title's count in parentheses as the badge (linkLabelOf), or, for a section
+     * whose title carries none, its `attention` count in the attention tone ("Pull request 3"), with an
+     * accessible name that says what the number counts ("Pull request, 3 drafted replies to go").
+     */
     links() {
-      return this.sections.map((section) => ({ section, ...linkLabelOf(section.title, section.parts) }));
+      return this.sections.map((section) => {
+        const link = { section, title: section.title, name: undefined, ...linkLabelOf(section.title, section.parts) };
+        const attention = section.attention;
+
+        return attention?.count ? {
+          ...link, badge: String(attention.count), tone: 'attention', name: `${ link.label }, ${ attention.said }`, title: `${ section.title }: ${ attention.said }`,
+        } : link;
+      });
     },
 
     nothing() {
-      return !!this.workspace.preview && !this.sections.length && !this.linked.length && !this.ci && !this.approval && !this.reviewers;
+      return !!this.workspace.preview && !this.sections.length && !this.linked.length && !this.ci && !this.approval;
     },
   },
 };
@@ -110,7 +118,8 @@ export default {
       :key="link.section.id"
       :badge="link.badge"
       :badge-tone="link.tone"
-      :title="link.section.title"
+      :title="link.title"
+      :aria-label="link.name"
       :data-section="link.section.id"
       @click="$emit('open', link.section)"
     >
@@ -154,16 +163,6 @@ export default {
       @click="$emit('approval')"
     >
       Approved
-    </UiLinkAction>
-    <UiLinkAction
-      v-if="reviewers"
-      :badge="reviewers.badge"
-      :badge-tone="reviewers.tone || 'default'"
-      data-testid="dev-for-review-reviewers"
-      :title="reviewers.title"
-      @click="$emit('reviewers')"
-    >
-      Reviewers
     </UiLinkAction>
     <UiSpinner
       v-if="reading"

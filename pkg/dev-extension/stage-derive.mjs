@@ -19,8 +19,12 @@ export const latestOf = (dates) => Math.max(0, ...dates.map((d) => Date.parse(d 
 
 const latest = latestOf;
 
-/** Whether a login is a bot's, whose comments and approvals are not a person's word. */
-export const isBot = (login) => /\[bot\]$/i.test(login || '') || /^(github-actions|dependabot|codecov|renovate)/i.test(login || '');
+/**
+ * Whether a login is a bot's, whose comments and approvals are not a person's word. A `-bot` suffix
+ * counts too: machine accounts such as `rancher-ui-project-bot` are ordinary users to GitHub, so they
+ * never get the `[bot]` mark, and their comments were counted as somebody waiting on an answer.
+ */
+export const isBot = (login) => /\[bot\]$/i.test(login || '') || /-bot$/i.test(login || '') || /^(github-actions|dependabot|codecov|renovate)/i.test(login || '');
 
 /**
  * A question outranks work in progress. A workspace's state is the busiest of its conversations',

@@ -21,5 +21,15 @@ export const ANNOUNCEMENTS: Announcement[] = [
     "action": null,
     "body": "Next up lists what needs you in priority order, one card per item, with just enough on each card to decide right there. Look closer opens the full view over My Work, and you come back to the same spot.\n\nNotifications are in the bell at the right of the Dev bar. Dev now follows Rancher's light or dark setting, and the workspace page and Pull request view are tighter, with the conversation higher on the page.",
     "date": "2026-11-27"
+  },
+  {
+    "id": "workspace-in-a-modal",
+    "title": "Next up opens the workspace itself, right where it needs you.",
+    "since": "0.3.864",
+    "until": "",
+    "audience": "everyone",
+    "action": null,
+    "body": "Each Next up card has one split button with the most likely action. Pressing it opens the workspace in a large window on the finding, drafted reply, discussion or check that needs you, highlighted. Cards leave as soon as you finish, and agent cards can be snoozed or marked done too.\n\nThe Pull request view leads with what's waiting on you: the agents' findings and drafted replies with counts, one line saying what blocks the merge, and the reviewers with Re-request. The workspace page fills the width again with roomier spacing, and Dev and the bell pulse when something is new.",
+    "date": "2026-11-27"
   }
 ];

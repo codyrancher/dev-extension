@@ -42,9 +42,10 @@ test('the pull request view: the agent and GitHub for a review and for CI, the a
   gated(fnOf(pr, 'async function discuss(c: LocalComment)'), ['agent']);
   gated(fnOf(pr, 'async function pressDiscuss('), ['agent']);
   gated(fnOf(pr, 'async function discussComposer()'), ['agent']);
-  gated(fnOf(pr, "async function doSubmit(verdict = 'postComments')"), ['github']);
-  gated(fnOf(pr, "async function sendReplies(how = 'send')"), ['github']);
-  gated(fnOf(pr, 'async function shipIt()'), ['github']);
+  // Posting the findings and sending the replies are FindingsSection's, which the face calls through refs.
+  assert.doesNotMatch(pr, /async function (doSubmit|sendReplies|shipIt)\(/);
+  gated(fnOf(pr, 'async function approveWithout()'), ['github']);
+  gated(fnOf(pr, 'async function rerunFailed()'), ['github']);
   gated(fnOf(pr, 'async function doMerge()'), ['github']);
   // Opening one it already had again starts nothing, so it is not asked for.
   assert.match(fnOf(pr, 'async function discuss(c: LocalComment)'), /if \(!discussionSessions\.get\(c\.id\) && !await requireSetup\(\['agent'\]/);
@@ -68,12 +69,14 @@ test('the cards: GitHub for a reply, an edit or a delete there, and for asking a
   assert.match(read('components/WorkspaceRail.vue'), /async setDiscussing\(key, open\) \{\n(\s+\/\/[^\n]*\n)*\s+if \(open && !this\.discussSession\[key\] && !await requireSetup\(\['agent'\]/);
 });
 
-test('the rail holds a reply drafted to a review summary in a card of its own, drawn bare, and the view keeps it under its review instead', () => {
+test('the rail holds a reply drafted to a review summary in a card of its own, drawn bare, and the view keeps it under its review in the feed and in its tracker', () => {
   const rail = read('workspace-rail.ts');
 
   assert.match(rail, /if \(!held\.has\(Number\(r\.id\)\)\) \{\n\s+loose\.set\(Number\(r\.in_reply_to\)/);
   assert.match(rail, /reviewReply: true, label: "Drafted in answer to a review's summary"/);
-  assert.match(read('components/WorkspaceRail.vue'), /<ThreadCard[\s\S]{0,200}:bare="!!c\.reviewReply"/);
-  assert.match(read('components/WorkspacePr.vue'), /railThreads\(detail\.value, 0, kinds\.value, true\)\.filter\(\(c: Json\) => !c\.reviewReply\)/);
+  assert.match(read('components/review/FindingsSection.vue'), /<ThreadCard[\s\S]{0,200}:bare="!!c\.reviewReply"/);
+  // The tracker takes every card with drafts, a review summary's included (allCards); the feed, all but those.
+  assert.match(read('components/WorkspacePr.vue'), /const allCards = computed<Json\[\]>\(\(\) => \(detail\.value \? railThreads\(detail\.value, 0, kinds\.value, true\) : \[\]\)\);/);
+  assert.match(read('components/WorkspacePr.vue'), /const threadCards = computed<Json\[\]>\(\(\) => allCards\.value\.filter\(\(c: Json\) => !c\.reviewReply\)\);/);
   assert.match(read('components/pr/ThreadCard.vue'), /v-if="bare && c\.label"/);
 });

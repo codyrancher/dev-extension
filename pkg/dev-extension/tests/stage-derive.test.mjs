@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, isFixWorkspace, basisOf,
+  reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, isFixWorkspace, basisOf, isBot,
 } from '../stage-derive.mjs';
 import { identityFromName, identityOf } from '../workspace-identity.mjs';
 
@@ -178,6 +178,19 @@ test('activity: others and you, bots and unmatched commits left out', () => {
   });
 
   assert.deepEqual(activityTimes(d), { othersAt: Date.parse(T1), spokeAt: Date.parse(T0) });
+});
+
+test('bots: the [bot] mark, the known apps, and machine accounts named with a -bot suffix', () => {
+  for (const login of ['dependabot[bot]', 'github-actions', 'renovate', 'codecov-commenter', 'rancher-ui-project-bot', 'Some-Team-BOT']) {
+    assert.equal(isBot(login), true, login);
+  }
+  for (const login of ['cody', 'robot', 'bottle', 'bot-maker', '', null, undefined]) {
+    assert.equal(isBot(login), false, String(login));
+  }
+  // A -bot account's comment is nobody waiting on an answer.
+  const d = pr({ discussion: [{ author: 'rancher-ui-project-bot', createdAt: T1 }], commits: [] });
+
+  assert.equal(activityTimes(d).othersAt, 0);
 });
 
 test('the inputs kept between reads carry no diff and no bodies', () => {

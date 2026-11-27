@@ -6,16 +6,18 @@ import { defineAsyncComponent } from 'vue';
 import {
   Row, Stack, UiItemCard, UiText, UiSplitButton, UiButton,
 } from '../../ui';
-import { sourceOf } from '../../next-up.mjs';
 import { workspaceRoute } from '../../home/run-action';
+import { workspaceEmbeds } from '../../home/open-workspace';
 import { runAction } from '../../home/run-action';
 import { connect } from '../../home/setup-gate';
 import { home } from '../../home/home-data';
 
-// The same decision source Next up opens over My Work: a row's title opens it (the person, 2026-11-27).
-const NextUpSource = defineAsyncComponent(() => import('./next-up/NextUpSource.vue'));
+// A row's title opens what it is about over My Work, as Next up's cards do (nextup-workspace-modal.md §1): its
+// workspace when it has one, else a pull request's own view; an issue, a bug or an advisory with neither opens on
+// GitHub or in Jira.
+const WorkspaceModal = defineAsyncComponent(() => import('../WorkspaceModal.vue'));
 
-/** What each kind of row is as a Next up item, so `sourceOf` picks its view: a PR's, an issue's, a bug's, a bump's. */
+/** What each kind of row is as a Next up item, for its hidden facts and the modal's name. */
 const TASK_OF = {
   review: 'review-asked', mine: 'reviewing-open', issue: 'issue-not-started', jira: 'jira-bug', advisory: 'dependabot', bot: 'dependabot', next: 'reviewing-open',
 };
@@ -24,7 +26,7 @@ export default {
   name: 'HomeWorkRow',
 
   components: {
-    Row, Stack, UiItemCard, UiText, UiSplitButton, UiButton, NextUpSource,
+    Row, Stack, UiItemCard, UiText, UiSplitButton, UiButton, WorkspaceModal,
   },
 
   props: {
@@ -85,7 +87,7 @@ export default {
       return this.row?.number ? String(this.title || '').replace(new RegExp(`^#${ this.row.number }\\s+`), '') : this.title;
     },
 
-    /** This row as a Next up item, for its decision source over My Work. */
+    /** This row as a Next up item. */
     item() {
       const r = this.row || {};
       const kind = this.kind;
@@ -114,8 +116,9 @@ export default {
       return `work-row-facts-${ this.kind }-${ String(this.item.key).replace(/[^\w-]/g, '-') }`;
     },
 
-    workspaceRow() {
-      return (home.workspaces || []).find((w) => w.name === this.context?.workspace) || null;
+    /** A pull request this row is about, for its PR view when it has no workspace. */
+    prOfRow() {
+      return ['review', 'mine', 'bot', 'next'].includes(this.kind) && this.item.number && this.item.repo ? { repo: this.item.repo, number: this.item.number } : null;
     },
 
     /** Why the buttons cannot be pressed yet: Dev is still installing or upgrading on this cluster. */
@@ -143,13 +146,21 @@ export default {
   },
 
   methods: {
-    sourceOf,
-
-    leave() {
+    /** The title: the workspace over My Work, else the pull request's view, else the item on GitHub or in Jira. */
+    async openRow() {
       const ws = this.context?.workspace;
 
-      this.open = false;
-      setTimeout(() => ws && this.$router.push(workspaceRoute(ws)), 60);
+      if (ws) {
+        if (await workspaceEmbeds()) {
+          this.open = true;
+        } else {
+          this.$router.push(workspaceRoute(ws));
+        }
+      } else if (this.prOfRow) {
+        this.open = true;
+      } else if (this.item.url) {
+        window.open(this.item.url, '_blank', 'noopener');
+      }
     },
 
     async pick(id) {
@@ -211,7 +222,7 @@ export default {
         :title="title"
         :aria-describedby="factsId"
         :data-testid="`home-row-${ kind }-title`"
-        @click="open = true"
+        @click="openRow"
       >
         {{ shownTitle }}
       </UiButton>
@@ -292,16 +303,13 @@ export default {
       >
         {{ label }}
       </UiSplitButton>
-      <NextUpSource
+      <WorkspaceModal
         v-if="open"
-        :item="item"
-        :source="sourceOf(item)"
-        :primary="null"
-        :workspace-row="workspaceRow"
-        :status="null"
+        :name="context.workspace || ''"
+        :pr="context.workspace ? null : prOfRow"
+        :title="shownTitle"
+        :url="item.url"
         @close="open = false"
-        @done="open = false; $emit('done', 'source')"
-        @leave="leave"
       />
     </template>
   </UiItemCard>

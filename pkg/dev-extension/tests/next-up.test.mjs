@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  NEXT_UP_ORDER, DECISION_SOURCES, DUTY_TASKS, TASKS, CONFIRMED, rank, groupOf, nextUp, orderFor, agentItems, workspaceItems, mineItems,
-  reviewingItems, otherItems, dependabotItems, jiraItems, oneRowPerSubject, stillDone, snoozeChoices, nextUpRowActions, sourceOf,
+  NEXT_UP_ORDER, DUTY_TASKS, TASKS, rank, groupOf, nextUp, orderFor, agentItems, workspaceItems, mineItems,
+  reviewingItems, otherItems, dependabotItems, jiraItems, oneRowPerSubject, stillDone, snoozeChoices, nextUpRowActions, workspaceLinkOf, faceRuleOf,
 } from '../next-up.mjs';
 import { workClassOf, DEV_REPOS, isDevRepo } from '../work-class.mjs';
 import { LIVE_PLUGIN_REPOS } from '../live-plugin.mjs';
@@ -280,7 +280,8 @@ test('defect 1: a stored lowercase merge verdict is a cleared bump, and leads wi
   const [cleared] = dependabotItems({ prs: [{ number: 3, ci: { failing: 0, pending: 0, total: 4 } }], reviews: { 3: { verdict: 'merge' } }, repo: 'rancher/dashboard' });
 
   assert.equal(cleared.data.kind, 'cleared');
-  assert.equal(nextUpRowActions(cleared).primary.label, 'Approve & merge');
+  // The merge is the PR view's own control: the face names it with "…" (nextup-workspace-modal.md §2.2).
+  assert.equal(nextUpRowActions(cleared).primary.label, 'Approve & merge…');
 });
 
 test('defect 2: two PRs with the same number in two repositories both appear', () => {
@@ -316,7 +317,7 @@ test('defect 5: no "Start the review" while a pass is running or asking', () => 
   assert.deepEqual(ids(workspaceItems({ statuses: { 'lte-pr-9': { ...statuses['lte-pr-9'], agent: 'working' } }, workspaces: ws })), []);
 });
 
-test('defect 6: an empty findings pass reads "Finish the review"; all marked good is "Post the review"', () => {
+test('defect 6: an empty findings pass and an all-good one both read "Finish the review"', () => {
   const ws = [{ name: 'lte-pr-9', identity: { kind: 'review', pr: 9 } }];
   const statuses = { 'lte-pr-9': { kind: 'review', stage: 'findings', pr: 9 } };
   const [empty] = workspaceItems({ statuses, workspaces: ws, context: { 'rancher/dashboard#9': { findingsPending: 0, findingsGood: 0 } } });
@@ -324,14 +325,16 @@ test('defect 6: an empty findings pass reads "Finish the review"; all marked goo
 
   assert.equal(nextUpRowActions(empty).primary.label, 'Finish the review');
   assert.equal(ready.task, 'review-post');
-  assert.equal(nextUpRowActions(ready).primary.label, 'Post the review');
+  assert.equal(nextUpRowActions(ready).primary.label, 'Finish the review');
+  assert.deepEqual(nextUpRowActions(ready).primary.link, { open: 'section:findings', focus: 'post' });
 });
 
-test('defect 7: a green draft without a workspace offers Mark ready', () => {
+test('defect 7: a green draft without a workspace offers Mark ready…, in its PR view', () => {
   const [draft] = mineItems([{ repo: 'rancher/dashboard', number: 4, draft: true, checks: { failing: 0, pending: 0, total: 3 }, reviewers: [] }]);
 
   assert.equal(draft.task, 'draft-green');
-  assert.equal(nextUpRowActions(draft).primary.label, 'Mark ready');
+  assert.equal(nextUpRowActions(draft).primary.label, 'Mark ready…');
+  assert.equal(nextUpRowActions(draft).primary.rule, 'pr');
 });
 
 test('defect 8: a fix workspace\'s own red PR is listed as red', () => {
@@ -366,96 +369,162 @@ test('Done on a review item holds until its PR changes: a new push brings it bac
   assert.equal(nextUp([after], { done: { [after.key]: doneAt } }).items.length, 1);
 });
 
-test('agents, in group 1 and in group 6, offer Snooze of an hour at most and no Done', () => {
+test('agents, in group 1 and in group 6, offer the same Snooze lengths and Done as every card (the person, 2026-11-27)', () => {
   for (const cls of ['work', 'other']) {
-    const agent = item('agent-question', { cls, conversation: 'c' });
+    const agent = item('agent-question', { cls, conversation: 'c', age: 10 });
     const { menu } = nextUpRowActions(agent);
 
-    assert.deepEqual(snoozeChoices(agent).map((s) => s.id), ['snooze-1h']);
-    assert.ok(!menu.some((m) => m.id === 'done'));
-    assert.equal(stillDone(agent, new Date().toISOString()), false);
+    assert.deepEqual(snoozeChoices(agent).map((s) => s.id), ['snooze-1h', 'snooze-4h', 'snooze-tomorrow', 'snooze-week']);
+    assert.ok(menu.some((m) => m.id === 'done'));
+    assert.equal(stillDone(agent, new Date().toISOString()), true, 'Done hides it as of its last agent turn');
+    assert.equal(stillDone({ ...agent, changedAt: new Date(Date.now() + 60_000).toISOString() }, new Date().toISOString()), false, 'a newer agent turn brings it back');
   }
   assert.equal(snoozeChoices(item('merge')).length, 4);
 });
 
 // ── Actions and decision sources (criteria 17, 21, 43, 56, 58) ──
 
-test('DECISION_SOURCES covers every task in NEXT_UP_ORDER, and holds nothing else', () => {
-  const tasks = allTasks();
-
-  assert.deepEqual(tasks.filter((t) => !DECISION_SOURCES[t]), []);
-  assert.deepEqual(Object.keys(DECISION_SOURCES).filter((t) => !tasks.includes(t)), []);
-  for (const [task, source] of Object.entries(DECISION_SOURCES)) {
-    assert.ok(source.view && source.focus, `${ task } has no view or focus`);
-  }
-});
-
-test('decisions open their source; starts stay one press; nothing but "Go to the workspace page" leaves My Work', () => {
-  const decisions = ['reply-drafts', 'merge', 'needs-reviewers', 'draft-green', 'review-post', 'rerequest', 'behind'];
-
-  // The four one-decision agent prompts answer in the card itself (the designer's §6); their title opens the conversation.
-  for (const task of ['agent-question', 'agent-plan', 'agent-permission', 'agent-stopped']) {
-    assert.equal(TASKS[task].primary.inline, true, `${ task } answers in place`);
-    assert.equal(DECISION_SOURCES[task].view, 'chat');
-  }
-  const starts = ['review-asked', 'pr-red', 'fix-feedback', 'changes-requested', 'no-pr', 'issue-in-progress', 'jira-bug'];
-
-  for (const task of decisions) {
-    assert.equal(TASKS[task].primary.opens, true, `${ task } should open its source`);
-  }
-  for (const task of starts) {
-    assert.equal(TASKS[task].primary.starts, true, `${ task } should start in one press`);
-    assert.ok(ACTIONS[TASKS[task].primary.id]?.starts, `${ TASKS[task].primary.id } is not a start in row-actions.mjs`);
-  }
+test('every task\'s face has a rule and a link, and nothing but "Go to the workspace page" leaves My Work', () => {
   for (const task of allTasks()) {
     const { primary, menu } = nextUpRowActions(item(task, { workspace: 'lte-issue-1', url: 'https://github.com/x', conversation: task.startsWith('agent') ? 'c' : undefined }));
     const leaving = [primary, ...menu].filter((a) => a.leaves);
 
-    assert.deepEqual(leaving.map((a) => a.label), ['Go to the workspace page']);
-    assert.equal(menu[menu.length - 1].label, 'Go to the workspace page');
+    assert.ok(['workspace', 'start', 'pr', 'drawer', 'place'].includes(primary.rule), `${ task }: ${ primary.rule }`);
+    assert.ok(primary.link && primary.link.open, `${ task } has a link`);
+    if (task !== 'pick-up' && task !== 'my-task') {
+      assert.deepEqual(leaving.map((a) => a.label), ['Go to the workspace page'], task);
+      assert.equal(menu[menu.length - 1].label, 'Go to the workspace page');
+      assert.deepEqual(menu[menu.length - 1].link, primary.link, `${ task }: the page opens where the face lands`);
+    }
     assert.ok([primary, ...menu].filter((a) => a.id === 'url').every((a) => a.external));
   }
 });
 
-test('Address feedback is the one primary for reviewer feedback; reading the comments is in the caret', () => {
-  for (const task of ['fix-feedback', 'changes-requested']) {
-    const { primary, menu } = nextUpRowActions(item(task, { workspace: 'lte-issue-1' }));
+test('a start is one press behind the gate: each rule-2 face is a start in row-actions.mjs', () => {
+  for (const task of ['review-asked', 'review-unstarted', 'issue-in-progress', 'issue-not-started', 'jira-bug']) {
+    const { primary } = nextUpRowActions(item(task));
 
-    assert.equal(primary.label, 'Address feedback');
-    assert.equal(primary.id, 'address-feedback');
-    assert.ok(menu.some((m) => m.label === 'Read the comments'));
-    assert.ok(![primary, ...menu].some((a) => /answer the (comments|questions)/i.test(a.label)));
+    assert.equal(primary.rule, 'start', task);
+    assert.ok(ACTIONS[primary.id]?.starts, `${ primary.id } is not a start in row-actions.mjs`);
+  }
+  // Feedback and red CI start only where there is no workspace yet; with one, the face reads it there.
+  for (const [task, start, read] of [['fix-feedback', 'Address feedback', 'Read the feedback'], ['changes-requested', 'Address feedback', 'Read the feedback'], ['pr-red', 'Fix CI', 'See the failing checks']]) {
+    assert.equal(nextUpRowActions(item(task, { number: 3, repo: 'rancher/dashboard' })).primary.label, start);
+    assert.ok(ACTIONS[nextUpRowActions(item(task, { number: 3, repo: 'rancher/dashboard' })).primary.id]?.starts, task);
+    assert.equal(nextUpRowActions(item(task, { workspace: 'lte-pr-3' })).primary.label, read);
+    assert.equal(faceRuleOf(item(task, { workspace: 'lte-pr-3' })), 'workspace');
   }
 });
 
-test('2.3 drafted replies: Mark 1 good while a draft is unmarked, then Send 2 replies', () => {
-  const marked = { id: 1, status: 'approved' };
-  const unmarked = { id: 2, status: 'pending' };
+test('the link table (nextup-workspace-modal.md §3.2): where each face lands in its workspace', () => {
+  const at = (task, extra = {}) => workspaceLinkOf(item(task, { workspace: 'lte-pr-3', ...extra }));
 
-  assert.equal(nextUpRowActions(item('reply-drafts', { data: { drafts: [marked, unmarked] } })).primary.label, 'Mark 1 good');
-  assert.equal(nextUpRowActions(item('reply-drafts', { data: { drafts: [marked, { ...unmarked, status: 'approved' }] } })).primary.label, 'Send 2 replies');
+  assert.deepEqual(at('review-findings'), { open: 'section:findings', focus: 'first-to-go' });
+  assert.deepEqual(at('review-post'), { open: 'section:findings', focus: 'post' });
+  assert.deepEqual(at('review-response'), { open: 'section:since-review' });
+  assert.deepEqual(workspaceLinkOf(item('review-response', { number: 3, repo: 'rancher/dashboard' })), { open: 'pr', focus: 'commits:since-review' }, 'no workspace: the PR view\'s Commits tab on what came since your review');
+  // Replies on the person's own PR: the pull request view's first unsent draft, at every stage, with or without a
+  // workspace (pr-modal design §10.1); the rail's Feedback sections are not at "In review".
+  assert.deepEqual(at('reply-drafts'), { open: 'pr', focus: 'first:draft' });
+  assert.deepEqual(at('reply-drafts', { data: { drafts: [{ id: 1 }], draftsIn: 'earlier-rounds' } }), { open: 'pr', focus: 'first:draft' }, 'wherever the rail would list them');
+  assert.deepEqual(workspaceLinkOf(item('reply-drafts', { number: 3, repo: 'rancher/dashboard' })), { open: 'pr', focus: 'first:draft' }, 'no workspace: the same');
+  assert.deepEqual(at('changes-requested'), { open: 'pr', focus: 'first:needs-you' });
+  assert.deepEqual(at('fix-feedback'), { open: 'pr', focus: 'first:needs-you' });
+  assert.deepEqual(workspaceLinkOf(item('fix-feedback', { number: 3, repo: 'rancher/dashboard' })), { open: 'pr', focus: 'first:needs-you' });
+  assert.deepEqual(at('pr-red'), { open: 'pr', focus: 'tab:checks' });
+  for (const task of ['conflicts', 'behind', 'merge']) {
+    assert.deepEqual(at(task), { open: 'pr', focus: 'merge' }, task);
+  }
+  assert.deepEqual(at('draft-green'), { open: 'pr', focus: 'ready' });
+  assert.deepEqual(at('rerequest'), { open: 'pr', focus: 'reviewers' });
+  // The reviewers strip everywhere: the Add reviewers dialog a workspace had is gone (§4.4).
+  assert.deepEqual(at('needs-reviewers'), { open: 'pr', focus: 'reviewers' });
+  assert.deepEqual(workspaceLinkOf(item('needs-reviewers')), { open: 'pr', focus: 'reviewers' }, 'no workspace: the PR view\'s reviewers');
+  assert.deepEqual(at('thin'), { open: 'pr', focus: 'description' });
+  assert.deepEqual(at('draft-to-read'), { open: 'review' });
+  assert.deepEqual(at('no-pr'), { open: 'review' });
+  for (const task of ['agent-plan', 'agent-question', 'agent-permission', 'agent-stopped', 'agent-stuck']) {
+    assert.deepEqual(at(task, { conversation: 'c-1' }), { open: 'conversation', focus: 'c-1' }, task);
+  }
+  assert.deepEqual(at('stalled'), { open: 'conversation', focus: 'stopped' }, 'a stalled fix: the last conversation that stopped');
+  assert.deepEqual(workspaceLinkOf(item('review-asked'), { workspace: 'lte-pr-9', conversation: 'c-9' }), { open: 'conversation', focus: 'c-9' }, 'a start: what it started');
 });
 
-test('3.1 red: flakes only makes the primary "Rerun flaky checks"; otherwise "Fix CI" and the failing check in the caret', () => {
-  assert.equal(nextUpRowActions(item('pr-red', { data: { verdict: { flakesOnly: true } } })).primary.label, 'Rerun flaky checks');
-  const red = nextUpRowActions(item('pr-red', { data: { verdict: { flakesOnly: false } } }));
+test('a findings face never reads without its count: until the count is read it has no words, and the card draws a placeholder', () => {
+  const ws = [{ name: 'lte-pr-9', identity: { kind: 'review', pr: 9 } }];
+  const statuses = { 'lte-pr-9': { kind: 'review', stage: 'findings', pr: 9 } };
+  const [unread] = workspaceItems({ statuses, workspaces: ws, context: {} });
+  const [read] = workspaceItems({ statuses, workspaces: ws, context: { 'rancher/dashboard#9': { findingsPending: 1, findingsGood: 5 } } });
 
-  assert.equal(red.primary.label, 'Fix CI');
-  assert.ok(red.menu.some((m) => m.label === 'Read the failing check'));
+  assert.equal(unread.data.counting, true);
+  assert.equal(nextUpRowActions(unread).primary.label, '');
+  assert.equal(nextUpRowActions(read).primary.label, 'Go through 1 finding');
+  const widget = fs.readFileSync(path.join(here, '..', 'components', 'home', 'widgets', 'NextUpWidget.vue'), 'utf8');
+
+  assert.match(widget, /<UiSkeleton\n\s+v-if="!primaryOf\(item\)\.label"\n\s+width="120px"\n\s+data-testid="next-up-face-counting"/);
+  for (const data of [{}, { pending: 0 }, { counting: true }]) {
+    assert.notEqual(nextUpRowActions({ task: 'review-findings', workspace: 'lte-pr-9', data }).primary.label, 'Go through findings', JSON.stringify(data));
+  }
+  // The read that counts them goes first, and one that failed is tried again on the next pass.
+  const data = fs.readFileSync(path.join(here, '..', 'home', 'next-up-data.ts'), 'utf8');
+
+  assert.match(data, /\.sort\(\(a, b\) => Number\(\(b\.need as string\[\]\)\.includes\('findings'\)\) - Number\(\(a\.need as string\[\]\)\.includes\('findings'\)\)\)/);
+  assert.match(data, /if \(!d\) \{\n\s+contextAt\.delete\(readKey\(r\)\);/);
 });
 
-test('every write a decision makes asks first (row-actions.mjs confirm)', () => {
-  for (const id of CONFIRMED) {
-    assert.equal(ACTIONS[id]?.confirm, true, `${ id } does not confirm`);
+test('the faces read §2.2\'s words, and a label naming a write the press does not make ends in "…"', () => {
+  const face = (task, extra = {}) => nextUpRowActions(item(task, { workspace: 'lte-pr-3', conversation: 'c', ...extra })).primary.label;
+
+  assert.equal(face('review-findings', { data: { pending: 9 } }), 'Go through 9 findings');
+  assert.equal(face('review-response'), 'See the new commits');
+  assert.equal(face('reply-drafts', { data: { drafts: [{ id: 1 }, { id: 2 }, { id: 3 }] } }), 'Go through 3 replies');
+  assert.equal(face('conflicts'), 'See the conflicts');
+  for (const [task, label] of [['behind', 'Update branch…'], ['merge', 'Merge…'], ['draft-green', 'Mark ready…'], ['rerequest', 'Re-request review…'], ['needs-reviewers', 'Request reviewers…']]) {
+    assert.equal(face(task), label, task);
+  }
+  assert.equal(face('thin'), 'See the description');
+  assert.equal(face('draft-to-read'), 'Read the draft');
+  assert.equal(face('no-pr'), 'Read the change');
+  assert.equal(face('agent-plan'), 'Read the plan');
+  assert.equal(face('agent-question'), 'Answer');
+  assert.equal(face('agent-permission'), 'Answer');
+  assert.equal(face('agent-stopped'), 'Reply');
+  assert.equal(face('stalled'), 'Reply');
+  assert.equal(face('agent-stuck'), 'See what happened');
+  assert.equal(face('my-task', { workspace: '' }), 'Done');
+  assert.equal(face('pick-up', { workspace: '' }), 'Pick one');
+  // None of them writes on its press: every "…" is the workspace's own control.
+  for (const task of allTasks()) {
+    const { primary } = nextUpRowActions(item(task, { workspace: 'lte-pr-3', conversation: 'c' }));
+
+    if (/…$/.test(primary.label)) {
+      assert.ok(['workspace', 'pr'].includes(primary.rule), `${ task } names a write it does not make`);
+    }
   }
 });
 
-test('a PR with no workspace opens its PR view for "the change"; a drawer agent opens its conversation', () => {
-  const at = (source) => ({ view: source.view, focus: source.focus });
+test('Look first only on a card whose face starts an agent, and never on an issue or a Jira bug', () => {
+  const look = (task, extra = {}) => nextUpRowActions(item(task, extra)).menu.filter((m) => m.id === 'look-first');
 
-  assert.deepEqual(at(sourceOf(item('no-pr'))), { view: 'pr', focus: 'tab:files' });
-  assert.deepEqual(at(sourceOf(item('no-pr', { workspace: 'lte-issue-1' }))), { view: 'change', focus: 'files' });
-  assert.equal(sourceOf(item('agent-question', { conversation: 'c', cls: 'other' })).view, 'chat');
+  assert.deepEqual(look('review-asked', { repo: 'rancher/dashboard', number: 4, subject: 'rancher/dashboard#4' }).map((m) => m.pr), [{ repo: 'rancher/dashboard', number: 4 }]);
+  assert.equal(look('review-unstarted', { workspace: 'lte-pr-4', number: 4 })[0].workspace, 'lte-pr-4');
+  assert.equal(nextUpRowActions(item('review-asked', { repo: 'rancher/dashboard', number: 4 })).menu[0].id, 'look-first', 'first');
+  assert.deepEqual(look('issue-not-started', { repo: 'rancher/dashboard', number: 4, subject: 'issue:rancher/dashboard#4' }), []);
+  assert.deepEqual(look('jira-bug', { subject: 'bug:SURE-1' }), []);
+  for (const task of ['review-findings', 'merge', 'agent-question', 'my-task']) {
+    assert.deepEqual(look(task, { workspace: 'lte-pr-4', number: 4, repo: 'rancher/dashboard', conversation: 'c' }), [], task);
+  }
+});
+
+test('a decision on a PR with no workspace opens its PR view; a drawer agent opens the drawer', () => {
+  const merge = nextUpRowActions(item('merge', { repo: 'rancher/dashboard', number: 7 })).primary;
+
+  assert.deepEqual([merge.rule, merge.pr, merge.link], ['pr', { repo: 'rancher/dashboard', number: 7 }, { open: 'pr', focus: 'merge' }]);
+  assert.equal(faceRuleOf(item('agent-question', { conversation: 'c', cls: 'other' })), 'drawer');
+  assert.equal(faceRuleOf(item('agent-question', { conversation: 'c', workspace: 'lte-pr-1' })), 'workspace');
+  const pick = nextUpRowActions(item('pick-up', { url: 'https://github.com/rancher/dashboard/issues' })).primary;
+
+  assert.deepEqual([pick.rule, pick.external, pick.url], ['place', true, 'https://github.com/rancher/dashboard/issues']);
 });
 
 // ── Nothing runs without a press (criteria 15, 30, 31) ──
@@ -475,18 +544,18 @@ test('every Next up runner refuses without a press, and every start asks the set
   const run = fs.readFileSync(path.join(here, '..', 'home', 'next-up-run.ts'), 'utf8');
   const runners = [...run.matchAll(/export async function (\w+)\(([^)]*)\)/g)];
 
-  assert.deepEqual(runners.map((m) => m[1]), ['startNextUp', 'decideNextUp', 'markDraftsNextUp', 'markNextUp', 'undoDoneNextUp', 'unsnoozeNextUp', 'fixStuckNextUp']);
+  assert.deepEqual(runners.map((m) => m[1]), ['startNextUp', 'markNextUp', 'undoDoneNextUp', 'unsnoozeNextUp']);
   for (const [, name] of runners) {
     const body = run.slice(run.indexOf(`export async function ${ name }(`));
 
     assert.match(body.slice(0, 400), /\{\n\s+if \(!pressed\(press\)\) \{\n\s+return NOT_PRESSED;\n\s+\}/, `${ name } checks the press first`);
   }
-  const start = run.slice(run.indexOf('export async function startNextUp('), run.indexOf('export async function decideNextUp('));
+  const start = run.slice(run.indexOf('export async function startNextUp('), run.indexOf('export async function markNextUp('));
 
   assert.match(start, /if \(\(ACTIONS as Record<string, \{ starts\?: boolean \}>\)\[id\]\?\.starts && !\(await requireSetup\(needsOf\(id\) as never, whyOf\(id, item\)\)\)\) \{\n\s+return \{ ok: false, cancelled: true \};/);
   assert.ok(start.indexOf('requireSetup(') < start.indexOf('switch (id)'), 'the gate comes before any start');
-  // The widget and the modal hand the runners the press they heard, never a stored one or none.
-  for (const file of ['components/home/widgets/NextUpWidget.vue', 'components/home/next-up/NextUpSource.vue']) {
+  // The widget hands the runners the press it heard, never a stored one or none.
+  for (const file of ['components/home/widgets/NextUpWidget.vue']) {
     const text = fs.readFileSync(path.join(here, '..', file), 'utf8');
 
     for (const call of text.match(/(startNextUp|decideNextUp|markNextUp|unsnoozeNextUp|markDraftsNextUp|fixStuckNextUp)\([^)]*\)/g) || []) {
@@ -521,21 +590,6 @@ test('since your last review: the commits after its commit, else after its time;
   assert.deepEqual(saidSinceReview(entries, since).map((e) => e.key), ['t:1'], 'only others\' comments after the review');
   assert.deepEqual(filterEntries(entries, 'since-review', since).map((e) => e.key), ['t:1']);
   assert.equal(sinceReviewOf({ reviews: [], commits, viewer: 'me' }), null);
-});
-
-test('every decision source lists the context A7.2 asks for, each a view and a place in it, and an agent\'s first is its conversation', () => {
-  for (const [task, source] of Object.entries(DECISION_SOURCES)) {
-    assert.ok(Array.isArray(source.context) && source.context.length, `${ task } has context`);
-    for (const c of source.context) {
-      assert.ok(c.id && c.label && c.view && c.focus, `${ task }: ${ JSON.stringify(c) }`);
-    }
-  }
-  assert.deepEqual(DECISION_SOURCES['review-asked'].context.map((c) => c.id), ['summary', 'ci', 'files', 'reviewers']);
-  assert.deepEqual(DECISION_SOURCES['fix-feedback'].context.map((c) => c.id).slice(0, 3), ['threads', 'drafts', 'since']);
-  assert.deepEqual(DECISION_SOURCES['pr-red'].context.map((c) => c.id).slice(0, 2), ['ci', 'files']);
-  assert.ok(DECISION_SOURCES.merge.context.some((c) => c.id === 'approvals'));
-  assert.ok(DECISION_SOURCES['review-response'].context.some((c) => c.id === 'since') && DECISION_SOURCES['review-response'].context.some((c) => c.id === 'comments'));
-  assert.equal(DECISION_SOURCES['agent-question'].context[0].view, 'chat');
 });
 
 test('a card\'s excerpt is plain text on one line: links become their words, emphasis goes', async() => {

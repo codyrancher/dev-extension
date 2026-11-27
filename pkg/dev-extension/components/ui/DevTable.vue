@@ -17,7 +17,7 @@
  * `sub-row`, `header-left`, `group-by`, `no-rows`.
  */
 import SortableTable from '@shell/components/SortableTable';
-import Pager from './Pager.vue';
+import Pager from '../../ui/base/UiPager.vue';
 import { attachPageSwipe } from '../../design/swipe-page.mjs';
 
 export default {

@@ -42,15 +42,20 @@ test('a row with children swaps them in place with Back; focus goes to the first
 
 test('the split button: moreSheet makes the caret emit more (with itself) instead of opening its menu', () => {
   assert.match(split, /emits: \['pick', 'more'\]/);
-  assert.match(split, /v-if="moreSheet && choices\.length > 1"[\s\S]{0,500}aria-haspopup="dialog"\n\s+@click="more"/);
-  assert.match(split, /<SMenu\n\s+v-else-if="choices\.length > 1"/);
+  assert.match(split, /v-if="moreSheet && hasMore"[\s\S]{0,500}aria-haspopup="dialog"\n\s+@click="more"/);
+  assert.match(split, /<SMenu\n\s+v-else-if="hasMore"/);
+  // A caret with rows of its own (`menu`, a Next up card's), or more than one choice.
+  assert.match(split, /hasMore\(\) \{\n\s+return this\.extra\.length > 0 \|\| this\.choices\.length > 1;/);
   assert.match(split, /this\.\$emit\('more', event\?\.currentTarget \|\| null\);/);
   assert.match(split, /:aria-label="moreLabel \|\| `\$\{ label \|\| 'More' \}: other options`"/);
 });
 
 test('the split button: busy is aria-disabled, never disabled, and ignores presses', () => {
   assert.doesNotMatch(split, /:disabled="disabled \|\| busy"/);
-  assert.equal((split.match(/:aria-disabled="busy \? 'true' : undefined"/g) || []).length, 3, 'the main half and both carets');
+  assert.equal((split.match(/:aria-disabled="busy \? 'true' : undefined"/g) || []).length, 2, 'both carets');
+  // The main half is aria-disabled while busy, and when only the face waits (`faceDisabled`); the caret still opens.
+  assert.match(split, /:aria-disabled="busy \|\| faceDisabled \? 'true' : undefined"/);
+  assert.match(split, /pressFace\(\) \{\n\s+if \(this\.faceDisabled\) \{\n\s+return;\n\s+\}\n\s+this\.pick\(this\.chosen\.id\);/);
   assert.match(split, /pick\(id\) \{[\s\S]{0,300}if \(this\.busy\) \{\n\s+return;\n\s+\}\n\s+this\.\$emit\('pick', id\);/);
   assert.match(split, /more\(event\) \{\n\s+if \(this\.busy\) \{\n\s+return;/);
   assert.match(split, /@click="!busy && toggle\(\)"/);

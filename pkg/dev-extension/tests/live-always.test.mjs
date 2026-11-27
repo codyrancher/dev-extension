@@ -143,6 +143,12 @@ test('the badge: "Live" in the top-right corner of a live tab, nothing in a stab
   assert.match(channel, /return controls\?\.width \? Math\.ceil\(window\.innerWidth - controls\.left \+ 8\) : 8;/);
   assert.match(channel, /return Math\.floor\(box\?\.height \? box\.top \+ \(box\.height - PILL_HEIGHT\) \/ 2 : \(PILL_HEADER - PILL_HEIGHT\) \/ 2\);/);
   assert.ok(!/left:8px|bottom:8px/.test(draw), 'not the bottom-left any more');
+  // Kept beside the controls as they grow (2026-11-27: the namespace filter comes after the badge and was drawn under it).
+  assert.match(draw, /\n {2}followHeaderForPill\(\);\n/, 'every draw follows the header');
+  const follow = channel.slice(channel.indexOf('function followHeaderForPill('), channel.indexOf('/**\n * Dev\'s own pages'));
+
+  assert.match(follow, /pillSizes = new ResizeObserver\(\(\) => \{\n\s+if \(!pillBeside\?\.isConnected\) \{\n\s+followHeaderForPill\(\);\n\s+\}\n\s+placePill\(\);/, 'the group growing moves the badge, and a replaced group is found again');
+  assert.match(follow, /if \(!badge \|\| document\.querySelector\('header \.rd-header-right'\)\) \{\n\s+pillWaits\?\.disconnect\(\);/, 'the wait for a header stops when it comes or when there is no badge');
   assert.match(draw, /el\.addEventListener\('click', \(\) => backToStable\(\)\);/);
   // Nothing else is said on it: the news, the offer to go live, Retry and Reload are gone.
   assert.ok(!/tellPill|NEWS_EVENT|liveLine|offerLive|retryLive|pillButton/.test(channel));

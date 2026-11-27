@@ -61,7 +61,7 @@ test('on a phone a discussion is a modal: up when Discuss was pressed, a row whe
   // Guessed from the last press unless the parent says (`raise`): the press that opened a whole view of
   // discussions is not each one's own press.
   assert.match(cd, /pressed: this\.raise === null \? Date\.now\(\) - lastPress < 1500 : this\.raise/);
-  assert.match(cd, /:sheet-on-mount="pressed"/);
+  assert.match(cd, /:sheet-on-mount="pressed && !collapsed"/);
   assert.match(panel, /if \(narrow\.value && props\.sheetOnMount\) \{\n\s+nextTick\(openSheet\);/);
   assert.match(panel, /<UiModal\n\s+v-if="narrow && sheet"/);
   assert.match(panel, /history\.pushState\(\{ \.\.\.\(history\.state \|\| \{\}\), devDiscussionSheet: true \}, ''\);/);

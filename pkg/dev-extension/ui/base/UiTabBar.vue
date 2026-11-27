@@ -18,7 +18,10 @@ export default {
       default: '',
     },
 
-    /** `{ id, label, count?, tone?, title? }` per tab; `tone` is a status token name (`error`, `attention`, `done`). */
+    /**
+     * `{ id, label, short?, count?, countTone?, title? }` per tab. A count may be a number or words ("1 failing", "6 new").
+     * `countTone` (or the older `tone`) colors it: '' or 'default', 'attention', 'error', 'done' or 'accent'.
+     */
     tabs: {
       type:    Array,
       default: () => [],
@@ -50,6 +53,13 @@ export default {
   emits: ['update:modelValue'],
 
   methods: {
+    /** The count's tone class, '' for the default ground. */
+    countClass(tab) {
+      const tone = tab.countTone || tab.tone || '';
+
+      return tone && tone !== 'default' ? `ui-tab-bar__count--${ tone }` : '';
+    },
+
     pick(id) {
       if (id !== this.modelValue) {
         this.$emit('update:modelValue', id);
@@ -105,7 +115,7 @@ export default {
       <span
         v-if="tab.count !== undefined && tab.count !== null && tab.count !== ''"
         class="ui-tab-bar__count"
-        :class="tab.tone ? `ui-tab-bar__count--${ tab.tone }` : ''"
+        :class="countClass(tab)"
       >{{ tab.count }}</span>
     </button>
   </div>
@@ -170,7 +180,8 @@ export default {
   // A status color on an opaque fill of itself, as a badge is drawn (design/tokens.css).
   &--error,
   &--attention,
-  &--done {
+  &--done,
+  &--accent {
     background: color-mix(in srgb, var(--ui-tab-bar-tint) var(--dev-badge-fill), var(--body-bg));
     color:      var(--ui-tab-bar-tint);
   }
@@ -178,6 +189,8 @@ export default {
   &--error     { --ui-tab-bar-tint: var(--status-error); }
   &--attention { --ui-tab-bar-tint: var(--status-attention); }
   &--done      { --ui-tab-bar-tint: var(--status-done); }
+  // Something new rather than something wrong: "6 new" commits since your review.
+  &--accent    { --ui-tab-bar-tint: var(--dev-accent); }
 }
 
 .ui-tab-bar__label--short { display: none; }

@@ -50,12 +50,17 @@ test('the panel: Mark good on each draft, no Send it, the count and Send the rep
 
   assert.match(card, /data-testid="dev-draft-good"[\s\S]*?@click="markDraft\(t\)"/);
   assert.match(card, /\{\{ t\.rd\.status === 'approved' \? 'Marked good' : 'Mark good' \}\}/);
-  assert.match(rail, /const good = drafts\.filter\(\(d\) => d\.status === 'approved'\)\.length;\n\n\s+return \{ all: drafts\.length, good, ready: good === drafts\.length \};/);
-  assert.match(rail, /v-if="repliesToSend\(shownSection, item\)\?\.ready"[\s\S]*?data-testid="dev-replies-post"[\s\S]*?@pick="sendReplies"/);
-  assert.match(rail, /sendReplyDrafts\(pr, this\.repo, how === 'send' \? \{\} : \{ rerequest: how === 'rerequest' \? 'only' : true \}\)/);
-  assert.match(rail, /\{ id: 'sendRerequest', label: 'Send and re-request review', icon: 'icon-github' \}/);
-  // Amber until marked good, green once every reply in the thread is - the findings' colours.
-  assert.match(rail, /if \(c\.drafts\?\.length\) \{\n\s+return c\.drafts\.every\(\(d\) => d\.status === 'approved'\) \? 'sent' : 'pending';/);
+  // The findings section counts them and sends them, in the sheet's footer: "Mark N more to send", then "Send N replies".
+  const findings = read('review-findings.ts');
+  const section = read('components/review/FindingsSection.vue');
+
+  assert.match(findings, /const good = drafts\.filter\(\(d\) => d\.status === 'approved'\)\.length;\n\n\s+return \{ all: drafts\.length, good, ready: good === drafts\.length \};/);
+  assert.match(section, /v-if="replies && replies\.ready"[\s\S]*?testid="dev-replies-send"[\s\S]*?@pick="sendReplies"/);
+  assert.match(section, /`Send \$\{ t\.all \} repl\$\{ t\.all === 1 \? 'y' : 'ies' \}` : `Mark \$\{ t\.all - t\.good \} more to send`/);
+  assert.match(section, /sendReplyDrafts\(this\.prNumber, this\.repo, how === 'send' \? \{\} : \{ rerequest: how === 'rerequest' \? 'only' : true \}\)/);
+  assert.match(findings, /\{ id: 'sendRerequest', label: 'Send and re-request review', icon: 'icon-github' \}/);
+  // A thread still to go until every reply in it is marked good: the findings' own markers.
+  assert.match(findings, /if \(c\.drafts\?\.length\) \{\n\s+return c\.drafts\.every\(\(d\) => d\.status === 'approved'\) \? 'good' : 'todo';/);
   assert.match(read('workspace-rail.ts'), /status: r\.status === 'approved' \? 'approved' as const : 'pending' as const,/);
 });
 

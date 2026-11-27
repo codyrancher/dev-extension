@@ -27,11 +27,12 @@
 // a different shape overrides one of them rather than forking the file.
 import { useConversation, customizeFor } from '../chat-conversation';
 import { thumbHtml } from '../chat';
-import { readLook, writeLook } from '../look';
+import { readLook } from '../look';
 import { toolGroup } from '../chat-state.mjs';
 import { useImageFont } from '../draft-images.mjs';
 import { AGY_MODES } from '../agy-model.mjs';
 import { takeConversationFocus, onConversationFocus, focusUnlessBusy } from '../chat-focus';
+import { scrollHeld } from '../design/attention';
 import PodFileViewer from './PodFileViewer.vue';
 import DevDialog from './DevDialog.vue';
 import { UiModal as DevModal } from '../ui'; // ── workspace design ── the library's modal from its index, never by file
@@ -43,13 +44,14 @@ import SubagentLaunch from './chat/SubagentLaunch.vue';
 import SubagentAnnouncer from './chat/SubagentAnnouncer.vue';
 import CredentialWait from './chat/CredentialWait.vue';
 import { credentialWaits } from '../chat-transcript.mjs';
+import { showLabel } from '../subagent-show.mjs';
 import {
   STATE_WORD, rowElapsed, costText, launchRow, LAUNCH_TOOLS, stripLine,
 } from '../subagents.mjs';
 import ask from './ask';
 import './hljs-theme.scss';
 import {
-  Box, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiText, UiTextarea
+  Box, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiText, UiTextarea
 } from '../ui';
 
 /**
@@ -63,10 +65,13 @@ export default {
   name: 'ChatPane',
 
   components: {
-    Box, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
+    Box, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
   },
 
   mixins: [ask],
+
+  /** Inside a discussion, when the person last saw its answer (CodeDiscussion): what is newer is under "New". */
+  inject: { devTurnsNewSince: { default: null } },
 
   props: {
     session:   { type: String, default: 'agent-1' },
@@ -153,13 +158,6 @@ export default {
       viewerPath:     '',
       viewerData:     '',
       /**
-       * The "Mention file" picker: the checkout's files, read once per opening, and the filter.
-       * What it inserts is `@path`, which claude resolves at submit the way typing it would.
-       */
-      files:          {
-        open: false, list: [], filter: '', loading: false,
-      },
-      /**
        * How the log looks, kept per browser. Every one of these is a class on the root and
        * nothing else, so a preference is a line of CSS rather than a branch in the template.
        */
@@ -207,6 +205,30 @@ export default {
   },
 
   computed: {
+    /**
+     * The first of the agent's turns the person has not read (conversation-unread.md): the first after the time the
+     * host provides, which is their read mark or, without one, how far back unread goes for that conversation
+     * (`seenSince` for a workspace's own, the lookback for a discussion). No time, no divider.
+     */
+    firstNewKey() {
+      // Injected as a ref; Vue may hand it over unwrapped.
+      const held = this.devTurnsNewSince;
+      const since = held && typeof held === 'object' && 'value' in held ? held.value : held;
+
+      if (since === null || since === undefined) {
+        return '';
+      }
+      if (!since) {
+        return '';
+      }
+      const turns = this.rendered || [];
+      const time = (v) => (typeof v === 'number' ? v : Date.parse(v || '') || 0);
+      const seen = time(since);
+      const first = turns.find((m) => m.role === 'assistant' && time(m.at) > seen);
+
+      return first ? first.key : '';
+    },
+
     /**
      * Whose conversation this is, in the words the view uses.
      *
@@ -262,6 +284,18 @@ export default {
     stripWords() {
       return stripLine(this.subagents, !this.working && !this.pane.dialog);
     },
+    /** The session's cost with its thousands: "$1,871.64". */
+    costWords() {
+      return (Number(this.sessionCost) || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+    },
+    /** Show's name, for what it opens: "Show the 6 subagents". */
+    showName() {
+      return showLabel(this.subagents, this.stripOpen);
+    },
+    /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
+    statusLeft() {
+      return !!((this.view === 'main' && this.subagents.length) || this.error || this.pasting || (this.state.phase === 'absent' && this.messages.length) || this.pane.gone || this.state.phase === 'waiting');
+    },
     /** The subagent whose transcript is on show. */
     viewedRow() {
       return this.view === 'main' ? null : this.subagents.find((r) => r.id === this.view) || null;
@@ -304,23 +338,6 @@ export default {
     /** The Customize section of the command menu: this CLI's own pickers, by slash command. */
     customize() {
       return customizeFor(this.cli);
-    },
-
-    fileMatches() {
-      const q = this.files.filter.trim().toLowerCase();
-      const list = q ? this.files.list.filter((f) => f.toLowerCase().includes(q)) : this.files.list;
-
-      return list.slice(0, 40);
-    },
-
-    lookToggles() {
-      return [
-        { key: 'bubbles', label: 'Your messages in a bubble' },
-        { key: 'thoughts', label: 'Thinking open by default' },
-        { key: 'commands', label: 'Commands open by default' },
-        { key: 'toolIo', label: 'Tool input and output open by default' },
-        { key: 'times', label: 'Show times' },
-      ];
     },
 
     richSize() {
@@ -654,8 +671,14 @@ export default {
 
     /* ── The log: where it is scrolled, and what is open in it ───────────────────────────── */
 
-    scrollToEnd(force = false) {
+    /** To the newest; `user` for the person's own press (⇩ bottom), which a landing that holds the log gives way to. */
+    scrollToEnd(force = false, user = false) {
       const el = this.logEl();
+
+      // A link landed somewhere in this transcript (design/attention.ts): it stays put while that holds.
+      if (!user && scrollHeld(el)) {
+        return;
+      }
 
       if (el && (force || this.atBottom)) {
         el.scrollTop = el.scrollHeight;
@@ -775,11 +798,6 @@ export default {
 
     groupOpen(key) {
       return key in this.openGroups ? this.openGroups[key] : !!this.look.commands;
-    },
-
-    setLook(key, value) {
-      this.look = { ...this.look, [key]: value };
-      writeLook(this.look);
     },
 
     /** A word beside the "mine" buttons about what they found: not an error, so it goes again by itself. */
@@ -968,31 +986,6 @@ export default {
 
     /* ── The menus that act ──────────────────────────────────────────────────────────────── */
 
-    /**
-     * A menu action that is a slash command: the menu out of the way, then sent as typed.
-     *
-     * It was called `command`, which is also the name of this component's `command` prop - and
-     * props resolve before methods, so `command('/compact')` was `null('/compact')`. Compact,
-     * Clear, Account & usage and Status threw on every click for as long as that was true.
-     */
-    async runCommand(text) {
-      this.menu = '';
-      await this.sendCommand(text);
-    },
-
-    async clearConversation() {
-      this.menu = '';
-      if (!await this.askQuestion({
-        title:        'Clear this conversation?',
-        message:      `${ this.agentName } forgets everything said so far.`,
-        confirmLabel: 'Clear',
-        danger:       true,
-      })) {
-        return;
-      }
-      await this.sendCommand('/clear');
-    },
-
     async setOption(kind, value) {
       this.menu = '';
       await this.applyOption(kind, value);
@@ -1004,27 +997,6 @@ export default {
         this.attachImage(picked);
       }
       event.target.value = '';
-      this.$nextTick(() => this.$refs.box?.focus());
-    },
-
-    /** The checkout's files, for the mention picker. */
-    async openFiles() {
-      this.menu = '';
-      this.files = {
-        ...this.files, open: true, loading: true, filter: '',
-      };
-      this.$nextTick(() => this.$refs.fileFilter?.focus());
-      try {
-        this.files = { ...this.files, list: await this.readFiles(), loading: false };
-      } catch (e) {
-        this.files = { ...this.files, loading: false };
-        this.error = e.message || String(e);
-      }
-    },
-
-    pickFile(path) {
-      this.mention(path);
-      this.files = { ...this.files, open: false };
       this.$nextTick(() => this.$refs.box?.focus());
     },
 
@@ -1201,7 +1173,7 @@ export default {
         fill
         :min-height="pane.dialog ? '120px' : ''"
         gutter="transcript"
-        clearance
+        inset-top
         @click="onLogClick"
         @keydown.enter="onLogClick"
         @scroll.passive="onScroll"
@@ -1244,6 +1216,24 @@ export default {
             v-for="m in rendered"
             :key="m.key"
           >
+            <!-- What the person has not seen of a discussion starts here: a 1px accent rule and "New". -->
+            <Row
+              v-if="m.key === firstNewKey"
+              gap="3"
+              align="center"
+              data-testid="chat-new-divider"
+            >
+              <UiText
+                size="sm"
+                weight="semibold"
+                tone="accent"
+              >
+                New
+              </UiText>
+              <Box fill>
+                <Divider tone="accent" />
+              </Box>
+            </Row>
             <slot
               name="message"
               :turn="m"
@@ -1254,10 +1244,12 @@ export default {
                 background task's notice): one muted line saying what it is, its words folded under
                 it. Never "You", never prose (chat-transcript.mjs, tone `quiet`).
               -->
+              <!-- Its words where a turn's are: inside a clear 1px edge and 10 of padding. -->
               <Box
                 v-if="m.role === 'note' && m.tone === 'quiet'"
                 pad="1"
-                bleed
+                pad-inline="4"
+                bordered="clear"
                 compact
                 data-turn-role="note"
                 :data-turn-key="m.key"
@@ -1312,14 +1304,14 @@ export default {
                 v-else
                 :pad="msgPad"
                 :tone="m.role === 'user' ? (look.bubbles ? 'accent' : 'transparent') : m.role === 'summary' ? 'warning' : m.role === 'assistant' ? 'subtle' : (m.tone === 'error' || m.tone === 'warning') ? 'warning' : 'transparent'"
-                :bordered="m.role === 'user' ? !!look.bubbles : (m.role === 'assistant' || m.role === 'summary' || m.tone === 'error' || m.tone === 'warning')"
+                :bordered="(m.role === 'user' ? !!look.bubbles : (m.role === 'assistant' || m.role === 'summary' || m.tone === 'error' || m.tone === 'warning')) || 'clear'"
                 :border-style="m.queued ? 'dashed' : 'solid'"
                 :indent="m.role === 'user' && look.bubbles ? 'start' : 'none'"
-                :bleed="!(m.role === 'user' && look.bubbles)"
                 radius="card"
                 compact
                 :data-turn-role="m.role"
                 :data-turn-key="m.key"
+                :data-turn-new="m.key === firstNewKey ? 'first' : null"
               >
                 <Stack gap="2">
                   <Row
@@ -1401,10 +1393,9 @@ export default {
                       {{ openSummaries[m.key] ? 'Hide' : 'Show' }}
                     </UiButton>
                   </Row>
-                  <!-- Prose, so no wider than the rest of it (--dev-prose-max): it ran the transcript's width, 1,100 pixels. -->
+                  <!-- One line at the turn's width, as the rest of the conversation's text is: it truncates there. -->
                   <Box
                     v-if="m.role === 'summary' && !openSummaries[m.key]"
-                    max-width="var(--dev-prose-max)"
                   >
                     <UiText
                       as="p"
@@ -1674,6 +1665,7 @@ export default {
                     :html="m.html"
                     :size="richSize"
                     :mono="m.role === 'note'"
+                    transcript
                   />
                   <!-- What a note carries under its line: a background agent's report, a command's output. -->
                   <UiDisclosure
@@ -1701,6 +1693,7 @@ export default {
                     v-else-if="m.role === 'user'"
                     :html="m.html"
                     :size="richSize"
+                    transcript
                   />
                   <Row
                     v-if="m.images.length"
@@ -1855,9 +1848,10 @@ export default {
       pad="1"
       compact
     >
+      <!-- At the inset, as every block is, with its words where a turn's are. -->
       <Box
         pad="2"
-        bleed
+        pad-inline="4"
         :tone="state.limit || state.error ? 'warning' : 'subtle'"
         bordered
         radius="ctl"
@@ -1933,70 +1927,93 @@ export default {
     </Box>
 
     <!--
-      The status row: what the conversation is doing, on one line of one control row, as one
-      role="status" - the subagents' line, resting or not running, the cost - then its links, then the
-      controls (workspace spec, criterion 8). The cost was said only when nothing else was.
+      The status row (workspace-roomier.md §4): on the left what the conversation is doing, one line as
+      wide as its words in role="status" - how many subagents are working and what is done, or resting, or
+      not running - with Show right after it; on the right the cost, then the controls. 24 of content, 6
+      above and below. Show and the cost are outside the status: a press, or a figure that changes every
+      turn, is not news to read out.
     -->
     <Box
       gutter="transcript"
-      pad="1"
+      pad="3"
       compact
     >
-      <!-- Wraps on a phone: its touch-sized controls under the status, not off the side of the screen. -->
+      <!--
+        On a narrow screen it wraps: the line and Show on the first line, the cost and the controls on the
+        second at the right. The left takes at least half the row, so it wraps only under about 500px.
+      -->
       <Row
         gap="2"
         align="center"
-        justify="between"
+        justify="end"
         wrap
       >
-        <Row
-          gap="2"
-          align="center"
+        <Box
+          v-if="statusLeft"
           fill
+          min-width="50%"
         >
-          <Box
-            fill
-            min-width="0"
-            min-height="24px"
-            role="status"
+          <!--
+            The subagents' line with its Show right after it (6 apart), then what the conversation itself is
+            doing: Show belongs to the line, so nothing comes between them. Each says its own news (role="status").
+          -->
+          <Row
+            gap="3"
+            align="center"
             data-testid="chat-status-row"
           >
             <Row
+              v-if="view === 'main' && subagents.length"
               gap="2"
               align="center"
+              role="status"
             >
               <UiIcon
-                v-if="view === 'main' && stripWords.live"
+                v-if="stripWords.live"
                 name="icon-spinner"
                 size="sm"
                 tone="accent"
                 spin
               />
-              <Box
-                v-if="view === 'main' && subagents.length"
-                fill
-                min-width="0"
+              <UiText
+                size="sm"
+                tone="muted"
+                truncate
+                :title="stripWords.text"
+                data-testid="subagent-strip-summary"
               >
-                <UiText
-                  size="xs"
-                  tone="muted"
-                  truncate
-                  :title="stripWords.text"
-                  data-testid="subagent-strip-summary"
-                >
-                  {{ stripWords.text }}
-                </UiText>
-              </Box>
+                {{ stripWords.text }}
+              </UiText>
+            </Row>
+            <UiButton
+              v-if="subagents.length && view === 'main'"
+              variant="link"
+              size="xs"
+              :aria-label="showName"
+              :aria-expanded="String(stripOpen)"
+              :aria-controls="stripListId"
+              data-testid="subagent-strip-open"
+              @click="toggleStrip"
+            >
+              {{ stripOpen ? 'Hide ▴' : 'Show ▾' }}
+            </UiButton>
+            <Row
+              v-if="error || pasting || (state.phase === 'absent' && messages.length) || pane.gone"
+              gap="2"
+              align="center"
+              role="status"
+              data-testid="chat-status-state"
+            >
               <UiText
                 v-if="error"
-                size="xs"
+                size="sm"
                 tone="error"
               >
                 {{ error }}
               </UiText>
               <UiText
                 v-else-if="pasting"
-                size="xs"
+                size="sm"
                 tone="muted"
               >
                 {{ pasting }}
@@ -2007,118 +2024,100 @@ export default {
               -->
               <UiText
                 v-else-if="state.phase === 'absent' && messages.length"
-                size="xs"
+                size="sm"
                 tone="muted"
                 data-testid="chat-resting"
               >
                 {{ agentName }} is resting. Sending a message wakes it.
               </UiText>
               <UiText
-                v-else-if="pane.gone"
-                size="xs"
+                v-else
+                size="sm"
                 tone="muted"
               >
                 {{ agentName }} is not running.
               </UiText>
-              <UiText
-                v-if="sessionCost"
-                size="xs"
-                tone="muted"
-                mono
-                nowrap
-                title="Estimated cost for this session"
-              >
-                ${{ sessionCost.toFixed(2) }}
-              </UiText>
             </Row>
-          </Box>
-          <UiButton
-            v-if="!error && !pasting && !(state.phase === 'absent' && messages.length) && pane.gone && isClaude"
-            variant="link"
-            size="xs"
-            @click="login"
-          >
-            /login
-          </UiButton>
-          <UiButton
-            v-else-if="!error && !pasting && state.phase === 'waiting'"
-            variant="link"
-            size="xs"
-            title="Answer it in the terminal"
-            @click="$emit('view', 'terminal')"
-          >
-            open the terminal
-          </UiButton>
-        </Row>
+            <UiButton
+              v-if="!error && !pasting && !(state.phase === 'absent' && messages.length) && pane.gone && isClaude"
+              variant="link"
+              size="xs"
+              @click="login"
+            >
+              /login
+            </UiButton>
+            <UiButton
+              v-else-if="!error && !pasting && state.phase === 'waiting'"
+              variant="link"
+              size="xs"
+              title="Answer it in the terminal"
+              @click="$emit('view', 'terminal')"
+            >
+              open the terminal
+            </UiButton>
+          </Row>
+        </Box>
         <Row
-          gap="1"
+          gap="4"
           align="center"
         >
-          <UiButton
-            v-if="subagents.length && view === 'main'"
-            variant="link"
-            size="xs"
-            :aria-expanded="String(stripOpen)"
-            :aria-controls="stripListId"
-            data-testid="subagent-strip-open"
-            @click="toggleStrip"
+          <Row
+            gap="1"
+            align="center"
           >
-            {{ stripOpen ? 'Hide ▴' : 'Show ▾' }}
-          </UiButton>
-          <template v-if="coarse">
+            <template v-if="coarse">
+              <UiChip
+                size="xs"
+                title="Move the cursor left"
+                @mousedown.prevent
+                @click="moveCaret(-1)"
+              >
+                &#8592;
+              </UiChip>
+              <UiChip
+                size="xs"
+                title="Move the cursor right"
+                @mousedown.prevent
+                @click="moveCaret(1)"
+              >
+                &#8594;
+              </UiChip>
+            </template>
+            <UiText
+              v-if="mineNote"
+              size="xs"
+              tone="muted"
+              role="status"
+              data-testid="chat-mine-note"
+            >
+              {{ mineNote }}
+            </UiText>
             <UiChip
               size="xs"
-              title="Move the cursor left"
-              @mousedown.prevent
-              @click="moveCaret(-1)"
+              :title="seekingMine ? 'Reading earlier for a message of yours…' : 'Your previous message'"
+              :disabled="seekingMine"
+              @click="stepMine(-1)"
             >
-              &#8592;
+              &#8593; mine
             </UiChip>
             <UiChip
               size="xs"
-              title="Move the cursor right"
-              @mousedown.prevent
-              @click="moveCaret(1)"
+              title="Your next message"
+              :disabled="seekingMine"
+              @click="stepMine(1)"
             >
-              &#8594;
+              &#8595; mine
             </UiChip>
-          </template>
-          <UiText
-            v-if="mineNote"
-            size="xs"
-            tone="muted"
-            role="status"
-            data-testid="chat-mine-note"
-          >
-            {{ mineNote }}
-          </UiText>
-          <UiChip
-            size="xs"
-            :title="seekingMine ? 'Reading earlier for a message of yours…' : 'Your previous message'"
-            :disabled="seekingMine"
-            @click="stepMine(-1)"
-          >
-            &#8593; mine
-          </UiChip>
-          <UiChip
-            size="xs"
-            title="Your next message"
-            :disabled="seekingMine"
-            @click="stepMine(1)"
-          >
-            &#8595; mine
-          </UiChip>
-          <UiChip
-            v-if="!atBottom"
-            size="xs"
-            tone="accent"
-            title="Jump to the bottom"
-            @click="scrollToEnd(true)"
-          >
-            &#8681; bottom
-          </UiChip>
-          <!-- The host's view switch (PodTerminal's terminal/chat): in this row, not over the transcript. -->
-          <slot name="views" />
+            <UiChip
+              v-if="!atBottom"
+              size="xs"
+              tone="accent"
+              title="Jump to the bottom"
+              @click="scrollToEnd(true, true)"
+            >
+              &#8681; bottom
+            </UiChip>
+          </Row>
         </Row>
       </Row>
     </Box>
@@ -2131,7 +2130,7 @@ export default {
     >
       <Box
         pad="2"
-        bleed
+        pad-inline="4"
         tone="warning"
         bordered
         radius="ctl"
@@ -2181,7 +2180,7 @@ export default {
     >
       <Box
         pad="2"
-        bleed
+        pad-inline="4"
         tone="raised"
         bordered
         radius="ctl"
@@ -2231,14 +2230,18 @@ export default {
       :working="working"
       :send="send"
     >
+      <!-- At the inset on three sides: the same distance from the box's left, right and bottom as everything above. -->
       <Box
         gutter="transcript"
-        pad="4"
-        flush-top
+        inset-bottom
         compact
       >
         <Box position="relative">
           <!-- Floating menus anchored cleanly above the composer without shifting the chat log -->
+          <!--
+            The "+" menu: what the person uses, nothing else (2026-11-27, "if I've never used it please remove it").
+            Typed slash commands (/compact, /clear, /rewind, /usage, /status) still go to the agent from the box.
+          -->
           <Box
             v-if="menu === 'actions'"
             anchor="above"
@@ -2250,14 +2253,6 @@ export default {
             max-height="60vh"
           >
             <Stack gap="1">
-              <UiText
-                as="p"
-                size="xs"
-                weight="semibold"
-                tone="muted"
-              >
-                Context
-              </UiText>
               <UiMenuItem
                 data-testid="chat-attach"
                 @click="$refs.filePick?.click(); menu = ''"
@@ -2271,77 +2266,6 @@ export default {
                   tone="muted"
                 >
                   uploaded to the pod, path put in the message
-                </UiText>
-              </UiMenuItem>
-              <UiMenuItem
-                data-testid="chat-mention"
-                @click="openFiles"
-              >
-                <UiText size="xs">
-                  Mention file from this project…
-                </UiText>
-                <Spacer />
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  @path
-                </UiText>
-              </UiMenuItem>
-              <UiMenuItem @click="runCommand('/compact')">
-                <UiText size="xs">
-                  Compact conversation
-                </UiText>
-                <Spacer />
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  /compact
-                </UiText>
-              </UiMenuItem>
-              <UiMenuItem @click="clearConversation">
-                <UiText size="xs">
-                  Clear conversation
-                </UiText>
-                <Spacer />
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  /clear
-                </UiText>
-              </UiMenuItem>
-              <UiMenuItem @click="openManager('rewind')">
-                <UiText size="xs">
-                  Rewind…
-                </UiText>
-                <Spacer />
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  in the terminal
-                </UiText>
-              </UiMenuItem>
-              <UiText
-                as="p"
-                size="xs"
-                weight="semibold"
-                tone="muted"
-              >
-                Model
-              </UiText>
-              <UiMenuItem @click="menu = 'model'">
-                <UiText size="xs">
-                  Switch model…
-                </UiText>
-                <Spacer />
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  {{ modelInfo.label }}
                 </UiText>
               </UiMenuItem>
               <UiMenuItem
@@ -2361,185 +2285,9 @@ export default {
                   {{ thinking === null ? '…' : thinking ? 'on' : 'off' }}
                 </UiText>
               </UiMenuItem>
-              <UiText
-                as="p"
-                size="xs"
-                weight="semibold"
-                tone="muted"
-              >
-                Account
-              </UiText>
-              <UiMenuItem @click="runCommand('/usage')">
-                <UiText size="xs">
-                  Account &amp; usage
-                </UiText>
-                <Spacer />
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  /usage<template v-if="sessionCost"> · ${{ sessionCost.toFixed(2) }} this session</template>
-                </UiText>
-              </UiMenuItem>
-              <UiMenuItem @click="runCommand('/status')">
-                <UiText size="xs">
-                  Status
-                </UiText>
-                <Spacer />
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  /status
-                </UiText>
-              </UiMenuItem>
-              <UiText
-                as="p"
-                size="xs"
-                weight="semibold"
-                tone="muted"
-              >
-                Appearance
-              </UiText>
-              <Row
-                gap="2"
-                align="center"
-              >
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  Text
-                </UiText>
-                <UiChip
-                  v-for="v in ['small', 'medium', 'large']"
-                  :key="v"
-                  size="xs"
-                  :selected="look.size === v"
-                  @click="setLook('size', v)"
-                >
-                  {{ v }}
-                </UiChip>
-              </Row>
-              <Row
-                gap="2"
-                align="center"
-              >
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  Files
-                </UiText>
-                <UiChip
-                  v-for="v in ['rendered', 'raw']"
-                  :key="v"
-                  size="xs"
-                  :selected="look.files === v"
-                  :title="v === 'rendered' ? 'Markdown rendered, code and diffs highlighted' : 'The bytes as they are'"
-                  @click="setLook('files', v)"
-                >
-                  {{ v }}
-                </UiChip>
-              </Row>
-              <Row
-                gap="2"
-                align="center"
-              >
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  Spacing
-                </UiText>
-                <UiChip
-                  v-for="v in ['compact', 'comfortable']"
-                  :key="v"
-                  size="xs"
-                  :selected="look.density === v"
-                  @click="setLook('density', v)"
-                >
-                  {{ v }}
-                </UiChip>
-              </Row>
-              <UiMenuItem
-                v-for="t in lookToggles"
-                :key="t.key"
-                :selected="!!look[t.key]"
-                @click="setLook(t.key, !look[t.key])"
-              >
-                <UiText size="xs">
-                  {{ look[t.key] ? '✓' : ' ' }}
-                </UiText>
-                <UiText size="xs">
-                  {{ t.label }}
-                </UiText>
-              </UiMenuItem>
             </Stack>
           </Box>
 
-          <Box
-            v-if="files.open"
-            anchor="above"
-            pad="2"
-            tone="surface"
-            bordered
-            radius="card"
-            scroll="y"
-            max-height="60vh"
-          >
-            <Stack gap="2">
-              <Row
-                gap="2"
-                align="center"
-              >
-                <UiText
-                  size="xs"
-                  weight="semibold"
-                  tone="muted"
-                >
-                  Mention a file
-                </UiText>
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  {{ files.loading ? 'reading the checkout…' : `${ files.list.length } files` }}
-                </UiText>
-              </Row>
-              <UiInput
-                ref="fileFilter"
-                v-model="files.filter"
-                type="text"
-                placeholder="Filter by path"
-                @keydown.escape.prevent="files.open = false"
-                @keydown.enter.prevent="fileMatches[0] && pickFile(fileMatches[0])"
-              />
-              <Stack gap="1">
-                <UiMenuItem
-                  v-for="f in fileMatches"
-                  :key="f"
-                  @click="pickFile(f)"
-                >
-                  <UiText
-                    size="xs"
-                    mono
-                    truncate
-                  >
-                    {{ f }}
-                  </UiText>
-                </UiMenuItem>
-              </Stack>
-              <UiText
-                v-if="!files.loading && !fileMatches.length"
-                as="p"
-                size="xs"
-                tone="muted"
-              >
-                Nothing matches.
-              </UiText>
-            </Stack>
-          </Box>
 
           <Box
             v-if="menu === 'model'"
@@ -2737,11 +2485,12 @@ export default {
             </Stack>
           </Box>
 
+          <!-- Its edges at the inset; the placeholder at the textarea's own 11, and the "+" 10 in. -->
           <Box
             tone="surface"
             bordered
             pad="2"
-            bleed
+            pad-inline="0"
             :focus-ring="focused"
             radius="ctl"
           >
@@ -2772,7 +2521,7 @@ export default {
                 @blur="focused = false"
               />
             </Box>
-            <Box>
+            <Box pad-inline="4">
               <Row
                 gap="1"
                 align="center"
@@ -2782,7 +2531,7 @@ export default {
                   subtle
                   square
                   :selected="menu === 'actions'"
-                  title="Attach, mention a file, clear, model, usage, appearance"
+                  title="Attach a file, thinking"
                   data-testid="chat-actions"
                   @click="toggleMenu('actions')"
                 >
@@ -2821,6 +2570,19 @@ export default {
                     size="xs"
                   />
                 </UiChip>
+                <!-- What this conversation has cost so far, beside the model that is costing it (2026-11-27). -->
+                <UiText
+                  v-if="sessionCost"
+                  size="xs"
+                  tone="muted"
+                  tabular
+                  nowrap
+                  title="Cost of this conversation so far"
+                  :aria-label="`Cost of this conversation so far: ${ costWords }`"
+                  data-testid="chat-cost"
+                >
+                  {{ costWords }}
+                </UiText>
 
                 <Spacer />
 

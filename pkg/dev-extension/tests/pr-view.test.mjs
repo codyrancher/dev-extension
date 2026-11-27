@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  prState, mergeability, reviewerStates, checkRows, threadStates, timeline, indexEntries, filterEntries, stepEntry, reviewWords
+  prState, mergeability, reviewerStates, checkRows, threadStates, timeline, feedEntries, chipCounts, filterEntries, openingFilter, stepEntry, reviewWords,
+  prStatusLine, prFace, prMenu, rerequestEligible, agoWords, collapsedDiscussions,
 } from '../components/pr/pr-view.mjs';
 
 test('the state: merged and closed before draft, and a draft before open', () => {
@@ -95,38 +96,332 @@ test('the timeline: in the order things were said, a quiet "commented" review le
   assert.equal(items[5].review.byAuthor, true);
 });
 
-test('the index: threads with their state, comments under the PR never unresolved, local comments always pending', () => {
-  const entries = indexEntries({
-    threads: [
-      thread(1, '2026-11-02T10:00:00Z'),
-      thread(2, '2026-11-01T10:00:00Z', { drafts: [{ id: 5, status: 'approved' }, { id: 6, status: 'pending' }] }),
-      thread(3, '2026-11-03T10:00:00Z', { where: 'discussion' }),
-      thread(4, '2026-11-04T10:00:00Z', { pending: true }),
-    ],
-    states: { 1: { resolved: true, outdated: true } },
-    local:  [{ id: 9, path: '', body: 'Overall **fine**', status: 'approved', author: 'you' }, { id: 8, path: 'b.js', line: 3, body: 'nit', status: 'pending' }],
-  });
+// A thread card as workspace-rail.ts `threads()` draws one: its messages, oldest first.
+const card = (id, msgs, extra = {}) => ({
+  id, where: extra.where || `a.js:${ id }`, path: extra.where === 'discussion' ? '' : `a.js`, drafts: [], pending: false,
+  thread: msgs.map(([who, at, more = {}], n) => ({
+    id: id * 100 + n, who, body: `${ who } said`, at, pending: false, ...more,
+  })),
+  ...extra,
+});
+const NOW = Date.parse('2026-11-27T12:00:00Z');
 
-  assert.deepEqual(entries.map((e) => e.key), ['t:2', 't:1', 't:3', 't:4', 'l:9', 'l:8']);
+test('the feed: whole when it waits on the person, a folded row with one badge otherwise; bots and events counted only under All', () => {
+  const items = timeline({
+    author:  'me',
+    threads: [
+      card(1, [['rev', '2026-11-20T10:00:00Z'], ['me', '2026-11-20T11:00:00Z']]),
+      card(2, [['rev', '2026-11-20T12:00:00Z']]),
+      card(3, [['rev', '2026-11-20T13:00:00Z'], ['me', '2026-11-20T14:00:00Z']]),
+      card(4, [['rev', '2026-11-21T10:00:00Z']], { drafts: [{ id: 50, status: 'pending' }] }),
+      card(5, [['rev', '2026-11-21T11:00:00Z'], ['me', '2026-11-21T12:00:00Z']]),
+      card(6, [['github-actions[bot]', '2026-11-19T10:00:00Z']], { where: 'discussion' }),
+      card(7, [['rancher-ui-project-bot', '2026-11-19T11:00:00Z']], { where: 'discussion' }),
+      card(8, [['rev', '2026-11-22T10:00:00Z']], { where: 'discussion' }),
+      card(9, [['rev', '2026-11-22T11:00:00Z'], ['me', '2026-11-22T12:00:00Z', { pending: true }]]),
+    ],
+    events: [
+      { id: 1, event: 'milestoned', actor: { login: 'me' }, milestone: { title: 'v2.18.0' }, created_at: '2026-11-19T09:00:00Z' },
+      { id: 2, event: 'head_ref_force_pushed', actor: { login: 'me' }, created_at: '2026-11-19T09:01:00Z' },
+      { id: 3, event: 'review_requested', actor: { login: 'me' }, requested_reviewer: { login: 'rev' }, created_at: '2026-11-19T09:02:00Z' },
+      { id: 4, event: 'review_requested', actor: { login: 'me' }, requested_reviewer: { login: 'two' }, created_at: '2026-11-19T09:05:00Z' },
+      { id: 5, event: 'review_dismissed', actor: { login: 'me' }, created_at: '2026-11-19T09:30:00Z' },
+    ],
+  });
+  const entries = feedEntries({
+    items, states: { 3: { resolved: true }, 5: { outdated: true } }, viewer: 'me', own: true, now: NOW,
+  });
   const by = Object.fromEntries(entries.map((e) => [e.key, e]));
 
-  assert.equal(by['t:1'].resolved, true);
-  assert.equal(by['t:1'].unresolved, false);
-  assert.equal(by['t:2'].unresolved, true);
-  assert.equal(by['t:2'].pending, true);
-  assert.equal(by['t:2'].drafts, 2);
-  assert.equal(by['t:2'].draftsGood, 1);
-  assert.equal(by['t:3'].kind, 'discussion');
-  assert.equal(by['t:3'].unresolved, false);
-  assert.equal(by['t:4'].pending, true);
-  assert.equal(by['l:9'].where, 'Review summary');
-  assert.equal(by['l:9'].preview, 'Overall fine');
-  assert.equal(by['l:8'].where, 'b.js:3');
-  assert.equal(by['l:8'].status, 'pending');
+  assert.equal(by['t:1'].badge.label, 'waiting on them');
+  assert.equal(by['t:1'].fold, true);
+  assert.equal(by['t:1'].waiting, true);
+  assert.equal(by['t:2'].whole, true, 'someone else spoke last: it needs the person');
+  assert.equal(by['t:2'].needsYou, true);
+  assert.equal(by['t:2'].badge, null);
+  assert.equal(by['t:3'].badge.label, 'resolved');
+  assert.equal(by['t:3'].needsYou || by['t:3'].waiting, false);
+  assert.equal(by['t:4'].draft, true, 'a draft lands on its tracker item');
+  assert.equal(by['t:4'].trackerId, 4);
+  assert.equal(by['t:4'].badge.label, 'draft · to go');
+  assert.equal(by['t:4'].whole, false);
+  assert.equal(by['t:5'].badge.label, 'outdated');
+  assert.equal(by['t:6'].kind, 'bot');
+  assert.equal(by['t:7'].kind, 'bot', 'a -bot login is a bot');
+  assert.equal(by['t:8'].whole, true, 'a PR-level comment newer than the person\'s last word');
+  assert.equal(by['t:9'].badge.label, 'in your GitHub review');
+  for (const e of entries) {
+    assert.ok(!e.badge || typeof e.badge.label === 'string', 'one badge per row');
+  }
+  // A discussion asking the person marks its entry and counts it as needing them, even when settled (§5.6).
+  const asked = Object.fromEntries(feedEntries({
+    items, states: { 3: { resolved: true }, 5: { outdated: true } }, viewer: 'me', own: true, now: NOW, marks: { 't:1': 'asks', 't:3': 'asks', 't:2': 'new' },
+  }).map((e) => [e.key, e]));
 
-  assert.deepEqual(filterEntries(entries, 'unresolved').map((e) => e.key), ['t:2', 't:4']);
-  assert.deepEqual(filterEntries(entries, 'pending').map((e) => e.key), ['t:2', 't:4', 'l:9', 'l:8']);
-  assert.equal(filterEntries(entries, 'all').length, 6);
+  assert.equal(asked['t:1'].mark, 'asks');
+  assert.equal(asked['t:3'].mark, 'asks');
+  assert.equal(asked['t:3'].needsYou, true, 'a resolved thread whose discussion asks still needs the person');
+  assert.equal(asked['t:2'].mark, 'new');
+  assert.equal(by['t:1'].mark, '', 'no discussion, no mark');
+  const kinds = entries.filter((e) => !e.key.startsWith('t:')).map((e) => [e.kind, e.text]);
+
+  assert.deepEqual(kinds, [
+    ['updates', '2 updates · milestone, force-push'],
+    ['who', '@me requested reviews from @rev and @two'],
+    ['who', '@me dismissed a review'],
+  ], 'a run of the same who\'s-up kind within ten minutes is one line; the rest is one updates row');
+  assert.equal(by['t:2'].age, '7 d');
+
+  const counts = chipCounts(entries, { own: true });
+
+  // Each chip is the rows its filter draws: All has the two bots, the updates row and the two who's-up lines too.
+  assert.deepEqual(counts, {
+    needsYou: 4, waiting: 2, all: 12, since: null,
+  });
+  assert.equal(counts.all, filterEntries(entries, 'all').length);
+  assert.equal(counts.needsYou, filterEntries(entries, 'needs-you').length, 'no bot needs the person');
+  assert.equal(counts.waiting, filterEntries(entries, 'waiting').length);
+  assert.equal(openingFilter(counts), 'needs-you');
+  assert.deepEqual(filterEntries(entries, 'needs-you').map((e) => e.key), ['t:2', 't:4', 't:8', 't:9']);
+  assert.deepEqual(filterEntries(entries, 'pending').map((e) => e.key), filterEntries(entries, 'needs-you').map((e) => e.key), 'pending is an alias');
+  assert.deepEqual(filterEntries(entries, 'unresolved').map((e) => e.key), filterEntries(entries, 'needs-you').map((e) => e.key), 'unresolved is an alias');
+  assert.deepEqual(filterEntries(entries, 'waiting').map((e) => e.key), ['t:1', 't:5']);
+  assert.equal(filterEntries(entries, 'all').length, entries.length);
+});
+
+test('the feed as a reviewer: a review\'s threads under it, Since your review counts the commits, others\' threads are not the person\'s', () => {
+  const comments = [
+    { id: 1, author: 'me', createdAt: '2026-11-10T10:00:00Z', reviewId: 10 },
+    { id: 2, author: 'other', createdAt: '2026-11-10T11:00:00Z', reviewId: 20 },
+  ];
+  const items = timeline({
+    author:   'dev',
+    comments,
+    threads:  [
+      card(1, [['me', '2026-11-10T10:00:00Z'], ['dev', '2026-11-12T10:00:00Z']]),
+      card(2, [['other', '2026-11-10T11:00:00Z'], ['dev', '2026-11-12T11:00:00Z']]),
+    ],
+    reviews:  [
+      { id: 10, author: 'me', state: 'CHANGES_REQUESTED', body: 'Some things', submittedAt: '2026-11-10T10:00:01Z' },
+      { id: 20, author: 'other', state: 'COMMENTED', body: '', submittedAt: '2026-11-10T11:00:01Z' },
+    ],
+    commits:  [{ sha: 'a', date: '2026-11-09T10:00:00Z', login: 'dev' }, { sha: 'b', date: '2026-11-11T10:00:00Z', login: 'dev' }, { sha: 'c', date: '2026-11-11T10:05:00Z', login: 'dev' }],
+  });
+  const since = { at: '2026-11-10T10:00:01Z', viewer: 'me', shas: ['b', 'c'] };
+  const entries = feedEntries({
+    items, viewer: 'me', own: false, since, now: NOW,
+  });
+  const by = Object.fromEntries(entries.map((e) => [e.key, e]));
+
+  assert.equal(by['t:1'].parent, 'r:10');
+  assert.equal(by['t:1'].needsYou, true, 'the person\'s thread, answered');
+  assert.equal(by['t:2'].needsYou, false, 'someone else\'s thread is not the person\'s to answer');
+  assert.equal(by['t:2'].since, true);
+  const push = entries.find((e) => e.kind === 'push' && e.since);
+
+  assert.equal(push.text, '@dev pushed 2 commits');
+  const counts = chipCounts(entries, { own: false, since });
+
+  assert.equal(counts.since, 2 + 2, 'two threads others spoke in, and the two commits since in the push row it shows');
+  assert.equal(openingFilter(counts), 'needs-you');
+  // Under a filter a review's header stays for its matching thread, and is not counted: the thread is the match.
+  assert.deepEqual(filterEntries(entries, 'needs-you').map((e) => e.key), ['r:10', 't:1']);
+  assert.equal(counts.needsYou, 1);
+  // All matches every entry: the two pushes, the two reviews and their two threads.
+  assert.deepEqual(entries.map((e) => e.kind), ['push', 'review', 'thread', 'review', 'thread', 'push']);
+  assert.equal(counts.all, 6);
+});
+
+test('chips count what pressing them shows: C (#19961), all events, a bot and pushes, reads All 7, not 0', () => {
+  const items = timeline({
+    author:  'aalves08',
+    threads: [card(1, [['github-actions[bot]', '2026-11-24T10:00:00Z']], { where: 'discussion' })],
+    commits: [{ sha: 'a', date: '2026-11-25T10:00:00Z', login: 'aalves08' }, { sha: 'b', date: '2026-11-25T10:01:00Z', login: 'aalves08' }],
+    events:  [
+      { id: 1, event: 'milestoned', actor: { login: 'aalves08' }, milestone: { title: 'v2.18.0' }, created_at: '2026-11-24T09:00:00Z' },
+      { id: 2, event: 'review_requested', actor: { login: 'aalves08' }, requested_reviewer: { login: 'me' }, created_at: '2026-11-24T09:01:00Z' },
+      { id: 3, event: 'assigned', actor: { login: 'aalves08' }, assignee: { login: 'aalves08' }, created_at: '2026-11-24T09:02:00Z' },
+      { id: 4, event: 'head_ref_force_pushed', actor: { login: 'aalves08' }, created_at: '2026-11-26T09:00:00Z' },
+      { id: 5, event: 'ready_for_review', actor: { login: 'aalves08' }, created_at: '2026-11-26T09:01:00Z' },
+    ],
+  });
+  const entries = feedEntries({
+    items, viewer: 'me', own: false, now: NOW,
+  });
+
+  assert.deepEqual(entries.map((e) => e.kind), ['updates', 'who', 'updates', 'bot', 'push', 'updates', 'who']);
+  const counts = chipCounts(entries, { own: false });
+
+  assert.deepEqual(counts, {
+    needsYou: 0, waiting: 0, all: 7, since: null,
+  });
+  assert.equal(openingFilter(counts), 'all');
+  // A review standing alone (its words, no thread) is a row of its own under All.
+  const reviewed = feedEntries({
+    items: timeline({ reviews: [{ id: 9, author: 'x', state: 'APPROVED', body: 'LGTM', submittedAt: '2026-11-26T10:00:00Z' }] }), viewer: 'me', now: NOW,
+  });
+
+  assert.equal(chipCounts(reviewed).all, 1);
+});
+
+test('a tracker discussion put back with the view starts as its row, unless it asks, has news, or was pressed or linked open', () => {
+  const open = {
+    12: true, rd5: true, gh7: true, gh8: true, 13: true, gh9: false,
+  };
+
+  assert.deepEqual(collapsedDiscussions(open, {
+    marks:  { 12: 'new', rd5: 'asks' },
+    opened: { gh7: true, 13: false },
+  }), { gh8: true, 13: true }, 'a closed one is not drawn at all, so it is not collapsed either');
+  assert.deepEqual(collapsedDiscussions(open), {
+    12: true, rd5: true, gh7: true, gh8: true, 13: true,
+  });
+  assert.deepEqual(collapsedDiscussions(), {});
+});
+
+test('the sentence names the blocker and who (§4.1)', () => {
+  const meta = {
+    author: 'me', state: 'OPEN', baseRef: 'master', ci: { total: 49, failing: 0, pending: 0 }, reviewers: [], approvedBy: [],
+  };
+  // B: a dismissed review, nobody asked, CI green.
+  const b = prStatusLine({
+    own: true, viewer: 'me', meta, reviewers: reviewerStates(meta, [{ author: 'rak-phillip', state: 'DISMISSED', submittedAt: '2026-11-01T00:00:00Z' }]), threads: { open: 5, waitOnYou: 0 }, now: NOW,
+  });
+  const said = (line) => `${ line.lead } ${ line.clauses.map((c) => c.text).join('. ') }`;
+
+  assert.equal(b.lead, 'Nobody is asked to review: @rak-phillip\'s review was dismissed.');
+  assert.equal(b.tone, 'attention');
+  assert.equal(said(b), 'Nobody is asked to review: @rak-phillip\'s review was dismissed. 5 open threads, all answered by you');
+  assert.doesNotMatch(said(b), /check/);
+  // A: changes requested, one check failing.
+  const aMeta = { ...meta, ci: { total: 49, failing: 1, pending: 0 } };
+  const a = prStatusLine({
+    own: true, viewer: 'me', meta: aMeta, reviewers: reviewerStates(aMeta, [{ author: 'marcelofukumoto', state: 'CHANGES_REQUESTED', submittedAt: '2026-11-01T00:00:00Z' }]), threads: { open: 4, waitOnYou: 4 }, now: NOW,
+  });
+
+  assert.equal(a.lead, 'Changes requested by @marcelofukumoto.');
+  assert.equal(a.tone, 'error');
+  assert.deepEqual(a.clauses.map((c) => [c.text, c.to]), [['1 check failing', 'checks'], ['4 open threads, 4 wait on you', 'needs-you']]);
+  // Waiting, approved, conflicts, draft, merged.
+  const asked = { ...meta, reviewers: ['a'] };
+
+  assert.equal(prStatusLine({
+    own: true, viewer: 'me', meta: asked, reviewers: reviewerStates(asked, []), requestedAt: { a: '2026-11-25T12:00:00Z' }, now: NOW,
+  }).lead, 'Waiting on @a, requested 2 d ago.');
+  const approved = { ...meta, approvedBy: ['a'], mergeableState: 'clean' };
+
+  assert.equal(prStatusLine({ own: true, viewer: 'me', meta: approved, reviewers: reviewerStates(approved, [{ author: 'a', state: 'APPROVED', submittedAt: '2026-11-25T12:00:00Z' }]) }).lead, 'Approved by @a. Ready to merge.');
+  assert.equal(prStatusLine({ own: true, viewer: 'me', meta: { ...approved, mergeableState: 'behind' }, reviewers: [] }).lead, 'Approved by @a. Behind master.');
+  assert.equal(prStatusLine({ own: true, viewer: 'me', meta: { ...meta, mergeableState: 'dirty' }, reviewers: [] }).lead, 'Conflicts with master.');
+  assert.equal(prStatusLine({ own: true, viewer: 'me', meta: { ...meta, draft: true }, reviewers: [] }).lead, 'Draft: nobody is asked to look yet.');
+  assert.equal(prStatusLine({ own: true, viewer: 'me', meta: { ...meta }, reviewers: [] }).lead, 'Nobody is asked to review yet.');
+  assert.equal(prStatusLine({
+    own: true, viewer: 'me', meta: { ...meta, merged: true, mergedAt: '2026-11-24T12:00:00Z' }, mergedBy: 'x', now: NOW,
+  }).lead, 'Merged by @x 3 d ago.');
+  assert.equal(prStatusLine({ own: true, viewer: 'me', meta: { ...meta, ci: { failing: 0, pending: 3 } }, reviewers: [] }).clauses[0].text, '3 checks running');
+  assert.equal(prStatusLine({ own: true, viewer: 'me', meta, reviewers: [], checklist: { ticked: 7, total: 9 } }).clauses[0].text, 'Checklist 7/9');
+  // As a reviewer: C, then D.
+  const theirs = {
+    ...meta, author: 'aalves08', reviewers: ['me', 'nwmac'], ci: { failing: 1 },
+  };
+
+  assert.equal(prStatusLine({ own: false, viewer: 'me', meta: theirs, reviewers: reviewerStates(theirs, []) }).lead, 'Your review is requested.');
+  const d = prStatusLine({
+    own: false, viewer: 'me', meta: { ...theirs, reviewers: [], ci: { failing: 2 } }, myReview: { state: 'CHANGES_REQUESTED', at: '2026-11-20T00:00:00Z' }, since: { shas: [1, 2, 3, 4, 5, 6] }, threads: { mine: 5, mineAnswered: 3 }, reviewers: [],
+  });
+
+  assert.equal(said(d), '6 commits since your review. Your 5 threads: 3 answered, 2 not. 2 checks failing');
+  assert.equal(prStatusLine({
+    own: false, viewer: 'me', meta: { ...theirs, reviewers: [] }, myReview: { state: 'APPROVED', at: '2026-11-24T12:00:00Z' }, reviewers: [], now: NOW,
+  }).lead, 'You approved 3 d ago.');
+  assert.equal(agoWords('2026-11-27T11:00:00Z', NOW), '1 h ago');
+  for (const line of [a, b, d]) {
+    assert.doesNotMatch(said(line), /Merging is blocked/);
+  }
+});
+
+test('the face: the first matching row wins (§3.2), and the caret groups the rest with Open on GitHub last (§3.3)', () => {
+  const meta = {
+    author: 'me', state: 'OPEN', url: 'https://github.com/o/r/pull/1', ci: { failing: 1 }, reviewers: [], approvedBy: [],
+  };
+  const reviewers = reviewerStates(meta, [{ author: 'marcelofukumoto', state: 'CHANGES_REQUESTED', submittedAt: '2026-11-01T00:00:00Z' }]);
+  const own = {
+    own: true, hosted: true, viewer: 'me', meta, reviewers, eligible: rerequestEligible(reviewers, 'me'), everReviewed: true,
+  };
+  const labels = (rows) => rows.map((r) => (r.divider ? '┊' : r.label));
+  // A: 4 drafts, 1 good.
+  const a = { ...own, replies: { all: 4, good: 1, ready: false }, needsYou: 4 };
+
+  assert.deepEqual(prFace(a), { id: 'go-replies', label: 'Go through 3 replies', variant: 'secondary', external: false });
+  assert.deepEqual(labels(prMenu(a)), ['See failing checks', 'Re-run failed checks', '┊', 'Address feedback with the agent', 'Fix CI with the agent', '┊', 'Open on GitHub']);
+  const aGood = { ...a, replies: { all: 4, good: 4, ready: true } };
+
+  assert.deepEqual(prFace(aGood), { id: 'send-replies', label: 'Send 4 replies', variant: 'primary', external: false });
+  assert.deepEqual(labels(prMenu(aGood)).slice(0, 4), ['Send and re-request review', 'Re-request review only…', 'See failing checks', 'Re-run failed checks']);
+  assert.equal(prFace({ ...a, replies: { all: 1, good: 0 } }).label, 'Go through 1 reply');
+  // B: nothing unsent, a dismissed review, nobody asked.
+  const bMeta = { ...meta, ci: { failing: 0 } };
+  const bReviewers = reviewerStates(bMeta, [{ author: 'rak-phillip', state: 'DISMISSED', submittedAt: '2026-11-01T00:00:00Z' }]);
+  const b = {
+    ...own, meta: bMeta, reviewers: bReviewers, eligible: rerequestEligible(bReviewers, 'me'), needsYou: 0,
+  };
+
+  assert.deepEqual(prFace(b), { id: 'rerequest', label: 'Re-request review…', variant: 'primary', external: false });
+  assert.deepEqual(labels(prMenu(b)), ['Open on GitHub']);
+  assert.equal(prMenu(b).pop().href, 'https://github.com/o/r/pull/1');
+  // The person's own PR never offers approval or a review.
+  for (const state of [a, aGood, b]) {
+    for (const row of [prFace(state), ...prMenu(state)]) {
+      assert.doesNotMatch(String(row.label || ''), /Ship it|Approve|Start the review|See the new commits|Mark all/);
+    }
+  }
+  assert.equal(prFace({ ...b, eligible: [], everReviewed: false }).label, 'Request reviewers…');
+  assert.equal(prFace({ ...b, meta: { ...bMeta, draft: true } }).label, 'Mark ready for review');
+  assert.deepEqual(prFace({ ...b, meta: { ...bMeta, mergeableState: 'dirty' } }), {
+    id: 'conflicts', label: 'Resolve conflicts on GitHub', variant: 'secondary', external: true, href: 'https://github.com/o/r/pull/1/conflicts',
+  });
+  const approved = { ...bMeta, approvedBy: ['x'], mergeableState: 'clean' };
+
+  assert.equal(prFace({ ...b, meta: approved, eligible: [], reviewers: [] }).label, 'Squash and merge');
+  assert.equal(prFace({ ...b, meta: { ...approved, mergeableState: 'behind' }, eligible: [], reviewers: [] }).id, 'update-branch');
+  assert.equal(prFace({ ...b, meta: { ...bMeta, reviewers: ['x'] }, reviewers: reviewerStates({ ...bMeta, reviewers: ['x'] }, []), eligible: [] }).id, 'open-github');
+  assert.equal(prFace({
+    ...b, meta: { ...bMeta, reviewers: ['x'] }, reviewers: reviewerStates({ ...bMeta, reviewers: ['x'] }, []), eligible: [], githubPending: 2,
+  }).label, 'Finish on GitHub');
+  // C: reviewing, 9 findings, the agent idle.
+  const cMeta = { ...meta, author: 'aalves08', ci: { failing: 1 } };
+  const c = {
+    own: false, hosted: true, viewer: 'me', meta: cMeta, reviewers: [], findings: { all: 9, good: 0, ready: false }, filed: true, runExists: true, runIdle: true, prLevelFinding: true,
+  };
+
+  assert.equal(prFace(c).label, 'Go through 9 findings');
+  assert.deepEqual(labels(prMenu(c)), ['Mark all 9 good', 'Approve without comments…', '┊', 'Show the agent', 'Stop the agent', '┊', 'Open on GitHub']);
+  const cGood = { ...c, findings: { all: 9, good: 9, ready: true } };
+
+  assert.deepEqual(prFace(cGood), { id: 'post-findings', label: 'Post 9 findings', variant: 'primary', external: false });
+  assert.deepEqual(labels(prMenu(cGood)).slice(0, 3), ['Post and approve', 'Post as comments only', 'Approve without comments…']);
+  assert.deepEqual(labels(prMenu({ ...cGood, verdict: 'postComments' })).slice(0, 2), ['Post and ask for changes', 'Post and approve']);
+  assert.ok(labels(prMenu({ ...c, prLevelFinding: false })).includes('Add a summary…'));
+  // D: a re-review, one finding filed after the newest commit; then older than it.
+  const d = {
+    own: false, hosted: true, viewer: 'me', meta: cMeta, reviewers: [], findings: { all: 1, good: 0 }, filed: true, myReview: { state: 'CHANGES_REQUESTED' }, since: { shas: ['a', 'b'] }, findingAfterNewCommits: true, prLevelFinding: true,
+  };
+
+  assert.equal(prFace(d).label, 'Go through 1 finding');
+  // The caret's row keeps its id (the rail's action of that name) and reads as Next up's card does.
+  assert.deepEqual(prMenu(d).filter((r) => r.id === 'review-new-commits'), [{ id: 'review-new-commits', label: 'See the new commits' }]);
+  assert.deepEqual(labels(prMenu(d)), ['Approve without comments…', '┊', 'See the new commits', '┊', 'Open on GitHub']);
+  // The finding is still to go, so its Mark good stays the one filled button and the face is drawn secondary.
+  assert.deepEqual(prFace({ ...d, findingAfterNewCommits: false }), { id: 'review-new-commits', label: 'See the new commits', variant: 'secondary', external: false });
+  assert.deepEqual(prFace({ ...d, findingAfterNewCommits: false, findings: { all: 1, good: 1 } }), { id: 'review-new-commits', label: 'See the new commits', variant: 'primary', external: false });
+  assert.deepEqual(prFace({ ...d, findingAfterNewCommits: false, hosted: false }), { id: 'see-new-commits', label: 'See the new commits', variant: 'secondary', external: false });
+  assert.equal(prFace({ ...c, runActive: true }).label, 'Show the agent');
+  assert.equal(prFace({
+    own: false, viewer: 'me', meta: cMeta, reviewers: [],
+  }).label, 'Start the review');
+  assert.equal(prFace({ ...c, meta: { ...cMeta, merged: true } }).label, 'Open on GitHub');
+  // No workspace: nothing that starts the agent.
+  assert.ok(!labels(prMenu({ ...a, hosted: false })).some((l) => /with the agent/.test(l)));
 });
 
 test('next and previous wrap round, and start at an end when nothing is current', () => {
@@ -253,7 +548,7 @@ test('the timeline\'s events, in GitHub\'s words, a run of them together, and th
 });
 
 test('#19956: a reply drafted to a review summary, on a pull request with no inline comments, is under its review, in the index and counted', async() => {
-  const { draftsBeyondThreads, timeline: tl, indexEntries: ix, filterEntries: fe } = await import('../components/pr/pr-view.mjs');
+  const { draftsBeyondThreads, timeline: tl, feedEntries: fe } = await import('../components/pr/pr-view.mjs');
   const reviews = [{ id: 6043251896, author: 'aalves08', state: 'CHANGES_REQUESTED', body: 'A few things.', submittedAt: '2026-11-24T10:00:00Z' }];
   const replyDrafts = [
     { id: 1, in_reply_to: 6043251896, body: 'The reload E2E test now waits for the replayed preference save.', author: 'agent', created_at: '2026-11-24T16:33:49Z' },
@@ -270,9 +565,10 @@ test('#19956: a reply drafted to a review summary, on a pull request with no inl
   assert.deepEqual(items.map((i) => i.key), ['r:6043251896']);
   assert.deepEqual(items[0].drafts.map((d) => d.id), [1]);
 
-  const entries = ix({ reviews, reviewDrafts: byReview, unplaced });
+  // In the feed the review's draft is a row under it that lands on its tracker item, and needs the person.
+  const entries = fe({ items, viewer: 'me', own: true });
 
-  assert.deepEqual(fe(entries, 'pending').map((e) => [e.key, e.drafts, e.draftsGood]), [['r:6043251896', 1, 0], ['u:2', 1, 1]]);
+  assert.deepEqual(entries.map((e) => [e.key, e.draft, e.trackerId || '', e.needsYou]), [['r:6043251896', false, '', false], ['r:6043251896:drafts', true, 'review-6043251896', true]]);
 
   // A draft a thread holds is that thread's, and not placed twice.
   const held = draftsBeyondThreads(replyDrafts, [{ id: 9, drafts: [{ id: 1 }] }], reviews);

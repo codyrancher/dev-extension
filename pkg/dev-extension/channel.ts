@@ -890,6 +890,70 @@ function pillSpot(width = 40): { top: number; right: number } {
   return { top: Math.ceil((header?.bottom || PILL_HEADER) + 6), right: 8 };
 }
 
+/** The badge moved to its spot as the header now is. */
+function placePill(): void {
+  const el = document.getElementById(PILL_ID);
+
+  if (!el) {
+    return;
+  }
+  const spot = pillSpot(el.offsetWidth || 40);
+
+  el.style.top = `${ spot.top }px`;
+  el.style.right = `${ spot.right }px`;
+}
+
+/** Rancher's header controls the badge is kept beside, and the watches that keep it there. */
+let pillBeside: Element | null = null;
+let pillSizes: ResizeObserver | null = null;
+let pillWaits: MutationObserver | null = null;
+
+/**
+ * Keep the badge beside Rancher's header controls as they change. They are drawn after the badge and grow after that
+ * (the namespace filter comes last), which left the badge sitting on the filter (2026-11-27). The group's size is
+ * watched once it is there; until then, and again when it is replaced, a watch of the body waits for it and stops as
+ * soon as it comes, or as soon as there is no badge to place.
+ */
+function followHeaderForPill(): void {
+  const controls = document.querySelector?.('header .rd-header-right') || null;
+
+  if (controls && controls === pillBeside && controls.isConnected) {
+    return;
+  }
+  pillSizes?.disconnect();
+  pillSizes = null;
+  pillBeside = null;
+  if (controls && typeof ResizeObserver === 'function') {
+    pillWaits?.disconnect();
+    pillWaits = null;
+    pillBeside = controls;
+    pillSizes = new ResizeObserver(() => {
+      if (!pillBeside?.isConnected) {
+        followHeaderForPill();
+      }
+      placePill();
+    });
+    pillSizes.observe(controls);
+
+    return;
+  }
+  if (!pillWaits && document.body && typeof MutationObserver === 'function') {
+    pillWaits = new MutationObserver(() => {
+      const badge = document.getElementById(PILL_ID);
+
+      if (!badge || document.querySelector('header .rd-header-right')) {
+        pillWaits?.disconnect();
+        pillWaits = null;
+        if (badge) {
+          followHeaderForPill();
+          placePill();
+        }
+      }
+    });
+    pillWaits.observe(document.body, { childList: true, subtree: true });
+  }
+}
+
 /**
  * Dev's own pages, under the product's routes (`/dev/c/<cluster>/...`, after the dashboard's base): there the switcher
  * reads "Dev Live" in place of the badge (the person, 2026-11-27), so the badge is never drawn on one, not even for the
@@ -975,11 +1039,9 @@ function drawPill(pill: PillState, why = '', path = ''): void {
     host.appendChild(el);
   } else {
     // Drawn first while the page is still starting, before its header is there to be measured.
-    const spot = pillSpot(el.offsetWidth || 40);
-
-    el.style.top = `${ spot.top }px`;
-    el.style.right = `${ spot.right }px`;
+    placePill();
   }
+  followHeaderForPill();
   el.dataset.state = pill;
   el.title = pill === 'stuck' ? `The live build did not start (${ why }). Click to go back to stable.` : LIVE_TITLE;
 }

@@ -1,0 +1,108 @@
+/**
+ * The pull request view's layout (the pr-modal design, 2026-11-27), as its source says it: one scroller, the status
+ * block, a tracker that is the workspace's own FindingsSection, the tabs, and one split button in the header. What
+ * the sentence, the face and the feed say is pr-view.mjs's, tested in pr-view.test.mjs; this holds the view to
+ * drawing them, and to what went (the "Your review" box, the index column, LocalComment, Ship it).
+ *
+ * `node --test pkg/dev-extension/tests/*.test.mjs`.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
+const pr = read('components/WorkspacePr.vue');
+const template = pr.slice(pr.indexOf('<template>'));
+
+test('one component: the tracker is FindingsSection, and LocalComment and PrIndex are gone', () => {
+  assert.equal(fs.existsSync(path.join(PKG, 'components/pr/LocalComment.vue')), false);
+  assert.equal(fs.existsSync(path.join(PKG, 'components/pr/PrIndex.vue')), false);
+  assert.doesNotMatch(pr, /LocalComment\.vue|PrIndex/);
+  assert.match(pr, /import FindingsSection from '\.\/review\/FindingsSection\.vue';/);
+  // Findings, then replies, each deciding through the header (`decision="host"`), with the hooks §5.3 names.
+  assert.match(template, /ref="findingsRef"[\s\S]{0,700}decision="host"\n\s+:position-attrs="\{ 'data-pr-tracker': 'findings' \}"/);
+  assert.match(template, /ref="repliesRef"[\s\S]{0,700}decision="host"\n\s+:position-attrs="\{ 'data-pr-tracker': 'replies' \}"/);
+  assert.match(template, /:section="\{ id: 'pr-replies', title: repliesHeading \}"/);
+  assert.match(template, /v-if="detail && trackerShown"[\s\S]{0,300}data-pr-tracker-box/);
+  // Findings come from the rail's own builder, so both hosts draw the same objects.
+  assert.match(pr, /findingsItem\(\{ \.\.\.detail\.value, localComments: localComments\.value \}, \{ pr: number\.value, repo: repo\.value, kinds: kinds\.value \}\)/);
+});
+
+test('nothing unsent, nothing drawn: no "Your review" box, no PR-level composer, no index column', () => {
+  for (const gone of [/Your review/, /data-anchor="your-review"/, /Nothing of yours/, /Add a comment for the whole PR/, /Comments index/, /No reviewers assigned yet/, /Merging is blocked/, /Ship it/, /Mark all good/, /pr-state-line/]) {
+    assert.doesNotMatch(template, gone, String(gone));
+  }
+  assert.match(pr, /const trackerShown = computed\(\(\) => !!findingsBox\.value \|\| !!repliesBox\.value \|\| pendingOnGithub\.value > 0\);/);
+});
+
+test('the header: the title, one state badge, and one split button before ×; on a phone the same face in the footer', () => {
+  const head = template.slice(template.indexOf('<template #head>'), template.indexOf('</template>', template.indexOf('<template #head>')));
+
+  assert.equal((head.match(/<SplitButton\b/g) || []).length, 1);
+  assert.doesNotMatch(head, /<UiButton|<UiLink|<UiLinkAction/);
+  assert.match(head, /:menu="menuRows"[\s\S]{0,300}menu-min="220px"\n\s+menu-max="320px"/);
+  assert.match(template, /<template #footer>\n\s+<SplitButton\n\s+v-if="detail && sheetNarrow"[\s\S]{0,500}block\n\s+more-sheet/);
+  assert.match(template, /<UiActionSheet\n\s+v-if="moreSheet && detail"\n\s+:title="detail\.meta\.title"\n\s+:items="sheetRows"/);
+  // One state badge: the second "approved" badge went, the sentence says it.
+  const title = template.slice(template.indexOf('<template #title>'), template.indexOf('</template>', template.indexOf('<template #title>')));
+
+  assert.equal((title.match(/<UiBadge\b/g) || []).length, 1);
+});
+
+test('one scroller, the bands in order, the tab bar in a StickyBar, Files as tall as the scroller under it', () => {
+  const at = (needle) => template.indexOf(needle);
+
+  assert.match(template, /<Box\n\s+ref="scrollEl"\n\s+scroll="y"\n\s+fill\n\s+scroll-pad-top="42"/);
+  assert.ok(at('data-testid="pr-status"') < at('data-pr-tracker-box'), 'the sentence before the tracker');
+  assert.ok(at('data-testid="pr-status"') < at('layout="strip"'), 'the sentence, then the reviewers');
+  assert.ok(at('data-pr-tracker-box') < at('<StickyBar'), 'the tracker before the tabs');
+  assert.match(template, /<StickyBar\n\s+v-if="detail"\n\s+controls\n\s+>\n\s+<UiTabBar[\s\S]{0,100}size="sm"/);
+  assert.match(template, /:min-height="`\$\{ filesHeight \}px`"\n\s+:max-height="`\$\{ filesHeight \}px`"/);
+  assert.match(pr, /filesHeight\.value = Math\.max\(240, el\.clientHeight - 32 - 10\);/);
+});
+
+test('the status block: the sentence as a status row, the reviewers strip with every review state, Details', () => {
+  assert.match(template, /<Row\n\s+role="status"[\s\S]{0,100}data-testid="pr-status"\n\s+data-pr-focus="status"/);
+  assert.match(template, /<Reviewers\n\s+ref="reviewersRef"\n\s+layout="strip"[\s\S]{0,500}:viewer="viewerLogin\(\)"/);
+  // Every non-author review's state, DISMISSED included: #19667 said "No reviewers assigned yet" because it was dropped.
+  assert.match(pr, /reviewed: reviewerRows\.value\.filter\(\(r: Json\) => r\.state !== 'REQUESTED' && keep\(r\.login\)\)/);
+  assert.match(pr, /reviewerSuggestions\(detail\.value, /);
+  assert.match(template, /<UiFacts\n\s+v-if="detailsOpen"/);
+});
+
+test('the conversation: chips in a group, the ⓘ popover, the description clamped, review bodies clamped, rows folded', () => {
+  assert.match(template, /role="group"\n\s+aria-label="Which comments to show"/);
+  assert.match(template, /icon="icon-info"\n\s+size="md"\n\s+aria-label="Keyboard shortcuts"/);
+  assert.doesNotMatch(template, /J and K go to/);
+  assert.match(template, /:clamp="descWhole \? '' : '160px'"\n\s+clamp-label="Show the whole description"/);
+  assert.match(template, /clamp="72px"\n\s+clamp-label="Show the whole review"/);
+  assert.match(template, /<UiDisclosure\n\s+v-else\n\s+row\n\s+:open="!!openRows\[e\.key\]"/);
+});
+
+test('the props and emits the rail binds: `verdict`, and `action` for the skills the host runs', () => {
+  assert.match(pr, /verdict\?: string;/);
+  assert.match(pr, /\(e: 'action', id: string\): void;/);
+  assert.match(pr, /emit\('action', 'review-new-commits'\);/);
+  assert.match(pr, /emit\('action', 'address-feedback'\);/);
+  // Hosted in a workspace means a workspace name: WorkspaceModal passes `{ name: '', repo }`.
+  assert.match(pr, /const hosted = computed\(\(\) => !!props\.workspace\?\.name\);/);
+});
+
+test('every write asks first: approve, the summary, re-run, ready, merge', () => {
+  assert.match(template, /<UiModal\n\s+v-if="approveOpen"/);
+  assert.match(template, /<UiModal\n\s+v-if="summaryOpen"[\s\S]{0,600}:rows="6"/);
+  assert.match(pr, /title: `Re-run the failed jobs on #\$\{ number\.value \}\?`/);
+  assert.match(pr, /title: `Mark #\$\{ number\.value \} ready for review\?`/);
+  assert.match(pr, /title: `Squash and merge #\$\{ number\.value \}\?`/);
+});
+
+test('the phone action sheet keeps the caret menu\'s group dividers', () => {
+  const view = fs.readFileSync(new URL('../components/WorkspacePr.vue', import.meta.url), 'utf8');
+  const sheet = fs.readFileSync(new URL('../ui/base/UiActionSheet.vue', import.meta.url), 'utf8');
+
+  assert.match(view, /const sheetRows = computed\(\(\) => menuRows\.value\.map\(\(r: Json\) => \(r\.divider \? \{ id: r\.id, divider: true \} :/);
+  assert.match(sheet, /<div\n\s+v-if="row\.divider"\n\s+role="separator"\n\s+class="ui-action-sheet__divider"\n\s+\/>\n\s+<button\n\s+v-else/);
+});

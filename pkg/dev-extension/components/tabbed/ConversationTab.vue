@@ -1,6 +1,6 @@
 <script>
-// What one conversation's tab shows: its CLI's mark, coloured for what its agent is doing, its title (renamed in
-// place), and a caret for its menu. The stage's conversation tabs and the drawer's are this one
+// What one conversation's tab shows: its CLI's mark, its title (renamed in place), and a caret for its menu.
+// How many subagents are at work is said once, in the status row over the composer, not here. The stage's conversation tabs and the drawer's are this one
 // component, so they read as one thing.
 //
 // Everything you can do to a tab is in its own menu, rename and close included, which is what the caret opens -
@@ -13,7 +13,6 @@
 import { agentLabel } from '../../workspace-status';
 import { cliMark } from '../../agent-clis.mjs';
 import CliMark from '../CliMark.vue';
-import { onConversations } from '../../conversations';
 import SMenu from '../ui/SMenu.vue';
 import {
   Row, UiDot, UiIconButton, UiInput, UiText,
@@ -35,7 +34,7 @@ export default {
       required: true,
     },
 
-    /** The agent's state, for the mark's colour (or the dot, with no mark). 'none' is neither. */
+    /** The agent's state, for the mark's tooltip and accessible name (or the dot's tone, with no mark). 'none' is neither. */
     agent: {
       type:    String,
       default: 'none',
@@ -74,6 +73,15 @@ export default {
       default: () => ['popout', 'fork'],
     },
 
+    /**
+     * What the conversation needs from the person (conversation-unread.mjs): 'results' (an unread reply) or
+     * 'question' (it is waiting on an answer). The strip tints the tab for it, never a dot.
+     */
+    unread: {
+      type:    String,
+      default: '',
+    },
+
     /** Something chosen from this tab's menu is still running; the caret says so. */
     busy: {
       type:    Boolean,
@@ -85,21 +93,7 @@ export default {
     return {
       renaming: false,
       draft:    '',
-      /** Its subagents writing now, from dev-api's document (`subagents`, agent-conversations.mjs): "⧉3". */
-      subagentCount: 0,
     };
-  },
-
-  mounted() {
-    this.stopCounts = onConversations((answer) => {
-      const row = (answer?.conversations || []).find((c) => c?.id === this.conversation?.id);
-
-      this.subagentCount = Math.max(0, Number(row?.subagents) || 0);
-    });
-  },
-
-  beforeUnmount() {
-    this.stopCounts?.();
   },
 
   computed: {
@@ -210,10 +204,11 @@ export default {
   <!-- Right-click opens the tab's own menu, the caret below opens the same one, and the tab's
        click (in ConversationTabbed) still switches to it. -->
   <Row
-    gap="2"
+    gap="3"
     align="center"
     data-testid="dev-conversation-tab"
     :data-conversation="conversation.id || null"
+    :data-unread="unread || null"
     @contextmenu.prevent.stop="openMenu"
     @mousedown.middle.prevent
     @auxclick.middle.stop.prevent="onMiddle"
@@ -239,10 +234,10 @@ export default {
     />
     <template v-else>
       <!--
-        What the agent is doing, said by the CLI's own mark: coloured by how much it wants a
-        person, and pulsing while it works. It was a dot and then the mark beside it, two glyphs
-        and two gaps for what one glyph can say, in a strip where every pixel is a title's.
-        The dot is left for a conversation no CLI has run yet, which has no mark to colour.
+        Which CLI holds the conversation, said by its own mark in the tab's text colour (the accent
+        when active). It does not animate: what the agent is doing is in its tooltip and accessible
+        name ("Claude · working"). The dot, which pulses while working, is left for a conversation no
+        CLI has run yet, which has no mark.
       -->
       <CliMark
         v-if="mark"
@@ -266,19 +261,6 @@ export default {
       >
         {{ title }}
       </UiText>
-      <!-- Its subagents at work, while there are any: the tab's "working" may be theirs rather than its own. -->
-      <UiText
-        v-if="subagentCount"
-        size="xs"
-        tone="muted"
-        nowrap
-        :title="`${ subagentCount } subagent${ subagentCount === 1 ? '' : 's' } working`"
-        :aria-label="`${ subagentCount } subagent${ subagentCount === 1 ? '' : 's' } working`"
-        data-testid="dev-conversation-tab-subagents"
-      >
-        ⧉{{ subagentCount }}
-      </UiText>
-
       <!-- The tab's menu, on hover or focus, in reserved trailing space so the tab holds its width. -->
       <!--
         The caret is a spinner and opens nothing while something chosen from it is still running:

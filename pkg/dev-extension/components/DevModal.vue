@@ -14,6 +14,7 @@
 import { RcButton } from '@components/RcButton';
 import { markRaw } from 'vue';
 import { depthOf, openLayer, pressBegan } from './layers';
+import { modalStack } from './modal-stack';
 import SMenu from './ui/SMenu.vue';
 
 /**
@@ -37,13 +38,13 @@ export default {
   provide() {
     return {
       devModalHead: {
+        // Per slot: the latest claimant holding a slot draws it, so a findings section's footer does not take
+        // the title a sheet's own view claimed (findings-header.md §6).
         claim: (uid, slots, props) => {
-          this.headOwner = markRaw({ uid, slots, props });
+          this.heads = [...this.heads.filter((h) => h.uid !== uid), markRaw({ uid, slots, props })];
         },
         release: (uid) => {
-          if (this.headOwner?.uid === uid) {
-            this.headOwner = null;
-          }
+          this.heads = this.heads.filter((h) => h.uid !== uid);
         },
       },
     };
@@ -74,7 +75,10 @@ export default {
      *   wide   - 1040px by up to 760px, fixed: something with a column of its own beside the
      *            content - settings with their sections, a run history, a skill's text.
      *   large  - the window, for the things that are a view rather than a dialog: a diff, a
-     *            pull request, a browser, a terminal, a file.
+     *            pull request, a browser, a terminal, a file. Stacked inside a `page` modal it is
+     *            the window less 64px a side, so 32px of the page around it stays in sight.
+     *   page   - a whole page over the one under it (WorkspaceModal: a workspace over My Work):
+     *            the window less 32px a side, at most 1600 wide, flush.
      *   full   - every pixel, with no panel edge: a gallery of screenshots and recordings,
      *            where the frame is the thing being looked at.
      *
@@ -84,7 +88,7 @@ export default {
     size: {
       type:      String,
       default:   'auto',
-      validator: (v) => ['auto', 'medium', 'wide', 'large', 'full'].includes(v),
+      validator: (v) => ['auto', 'medium', 'wide', 'large', 'full', 'page'].includes(v),
     },
 
     /**
@@ -176,9 +180,11 @@ export default {
 
   data() {
     return {
-      /** ── workspace design ── the UiModalHead that holds this header, `{ uid, slots, props }`, or null. */
-      headOwner: null,
+      /** ── workspace design ── the UiModalHeads inside, `{ uid, slots, props }`, in the order they claimed. */
+      heads: [],
       depth: 0,
+      /** Opened over a `page` modal: drawn inside its margin when `large`, and counted in modalStack. */
+      inPage: false,
       /** Whether the last press began on the veil itself: see onVeilPress. */
       pressedOnVeil: false,
       /** ── decision sheets ── its enter animation is over: see `entered` in mounted. */
@@ -187,6 +193,20 @@ export default {
   },
 
   computed: {
+    /** The latest claimant that has a title, subtitle, head or footer: each slot has its own. */
+    owners() {
+      const last = (want) => [...this.heads].reverse().find(want) || null;
+
+      return {
+        title:    last((h) => h.slots.title),
+        subtitle: last((h) => h.slots.subtitle),
+        head:     last((h) => h.slots.head),
+        footer:   last((h) => h.slots.footer && h.props.footer),
+        label:    last((h) => h.props.label),
+        compact:  last((h) => h.props.compact),
+      };
+    },
+
     /**
      * One above the dialog under it.
      *
@@ -255,6 +275,12 @@ export default {
     this.closeLayer = openLayer(this.layer);
     // Its place in the pile, for the z-index: see `layerStyle`.
     this.depth = depthOf(this.layer);
+    if (this.size === 'page') {
+      modalStack.pages += 1;
+    } else if (modalStack.pages > 0 && this.depth > 0) {
+      this.inPage = true;
+      modalStack.inPage += 1;
+    }
     // ── decision sheets ── A sheet is opaque and in place once its enter animation's time is up, whether or
     // not the animation ran: a tab that draws no frames (in the background, or under automation) held a
     // phone sheet at its first frame, see-through and 24px low, for as long as it was looked at.
@@ -285,6 +311,11 @@ export default {
   beforeUnmount() {
     clearTimeout(this.enterTimer);
     this.closeLayer?.();
+    if (this.size === 'page') {
+      modalStack.pages = Math.max(0, modalStack.pages - 1);
+    } else if (this.inPage) {
+      modalStack.inPage = Math.max(0, modalStack.inPage - 1);
+    }
     /*
      * Back where it came from, if that is still somewhere.
      *
@@ -371,7 +402,7 @@ export default {
   <Teleport to="body">
     <div
       class="dev-modal"
-      :class="{ 'dev-focus': focus, 'dev-modal--focus': focus, [`dev-modal--${ size }`]: true, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered }"
+      :class="{ 'dev-focus': focus, 'dev-modal--focus': focus, [`dev-modal--${ size }`]: true, 'dev-modal--in-page': size === 'large' && inPage, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered }"
       :style="layerStyle"
       :data-testid="testid || null"
       @pointerdown="onVeilPress"
@@ -387,7 +418,7 @@ export default {
         :class="{ 'dev-modal__panel--flush': flush }"
         role="dialog"
         aria-modal="true"
-        :aria-label="(headOwner && headOwner.props.label) || title || 'Dialog'"
+        :aria-label="(owners.label && owners.label.props.label) || title || 'Dialog'"
         tabindex="-1"
       >
         <!--
@@ -396,7 +427,7 @@ export default {
         -->
         <div
           class="dev-modal__head"
-          :class="{ 'dev-modal__head--sheet': sheetHeader, 'dev-modal__head--menu': sheetHeader && menuAlways, 'dev-modal__head--owned': !!(headOwner && headOwner.slots.title) && flush, 'dev-modal__head--compact': !!(headOwner && headOwner.props.compact) }"
+          :class="{ 'dev-modal__head--sheet': sheetHeader, 'dev-modal__head--menu': sheetHeader && menuAlways, 'dev-modal__head--owned': !!owners.title && flush, 'dev-modal__head--compact': !!owners.compact }"
         >
           <RcButton
             v-if="sheetHeader"
@@ -423,12 +454,12 @@ export default {
           </RcButton>
           <div
             class="dev-modal__title"
-            :class="{ 'dev-modal__title--subject': headOwner && headOwner.slots.title }"
+            :class="{ 'dev-modal__title--subject': !!owners.title }"
           >
             <slot name="title">
               <HeadSlot
-                v-if="headOwner && headOwner.slots.title"
-                :slots="headOwner.slots"
+                v-if="owners.title"
+                :slots="owners.title.slots"
                 name="title"
               />
               <template v-else>
@@ -437,21 +468,21 @@ export default {
             </slot>
           </div>
           <div
-            v-if="subtitle || $slots.head || (headOwner && (headOwner.slots.head || headOwner.slots.subtitle))"
+            v-if="subtitle || $slots.head || owners.head || owners.subtitle"
             class="dev-modal__extra"
           >
             <span
-              v-if="subtitle || (headOwner && headOwner.slots.subtitle)"
+              v-if="subtitle || owners.subtitle"
               class="dev-modal__subtitle"
             ><HeadSlot
-              v-if="headOwner && headOwner.slots.subtitle"
-              :slots="headOwner.slots"
+              v-if="owners.subtitle"
+              :slots="owners.subtitle.slots"
               name="subtitle"
             /><template v-else>{{ subtitle }}</template></span>
             <slot name="head" />
             <HeadSlot
-              v-if="headOwner && headOwner.slots.head"
-              :slots="headOwner.slots"
+              v-if="owners.head"
+              :slots="owners.head.slots"
               name="head"
             />
           </div>
@@ -521,6 +552,13 @@ export default {
             /></svg>
           </RcButton>
         </div>
+        <!-- This layer's polite voice: what a link landed on is said here (design/attention.ts). -->
+        <div
+          class="dev-modal__live"
+          role="status"
+          aria-live="polite"
+          data-dev-live
+        />
         <div class="dev-modal__body">
           <slot />
         </div>
@@ -531,13 +569,13 @@ export default {
           passes no footer and draws no row.
         -->
         <div
-          v-if="$slots.footer || (headOwner && headOwner.props.footer && headOwner.slots.footer)"
+          v-if="$slots.footer || owners.footer"
           class="dev-modal__foot"
         >
           <slot name="footer" />
           <HeadSlot
-            v-if="headOwner && headOwner.props.footer && headOwner.slots.footer"
-            :slots="headOwner.slots"
+            v-if="owners.footer"
+            :slots="owners.footer.slots"
             name="footer"
           />
         </div>
@@ -547,6 +585,17 @@ export default {
 </template>
 
 <style lang="scss" scoped>
+.dev-modal__live {
+  position:    absolute;
+  width:       1px;
+  height:      1px;
+  margin:      -1px;
+  overflow:    hidden;
+  clip:        rect(0 0 0 0);
+  white-space: nowrap;
+  border:      0;
+}
+
 .dev-modal {
   // The dashboard's look. The Focus view's is the same names pointed at its own tokens, below.
   --dm-bg:      var(--body-bg);
@@ -624,6 +673,20 @@ export default {
   }
 
   // The frame is what is being looked at: no panel, no edge, the whole window.
+  // A whole page over the one under it (WorkspaceModal): the window less 32px a side, at most 1600 wide.
+  &--page &__panel {
+    width:     min(1600px, calc(100vw - 64px));
+    max-width: none;
+    height:    calc(100vh - 64px);
+  }
+
+  // A view stacked inside a page modal (a workspace's Findings, its pull request): 32px of the page stays in sight.
+  &--large.dev-modal--in-page &__panel {
+    width:     min(1500px, calc(100vw - 128px));
+    max-width: none;
+    height:    calc(100vh - 128px);
+  }
+
   &--full &__panel {
     width:         100%;
     max-width:     none;
@@ -651,6 +714,12 @@ export default {
   }
 
   &--full &__head { background: transparent; border-bottom: 0; }
+
+  // A page over the page (WorkspaceModal): a quiet 48px header, the page's own title right under it.
+  &--page &__head {
+    min-height: 48px;
+    padding:    0 16px 0 24px;
+  }
 
   &__title {
     display:       flex;
@@ -847,7 +916,9 @@ export default {
     &--auto &__panel,
     &--medium &__panel,
     &--wide &__panel,
-    &--large &__panel {
+    &--large &__panel,
+    &--page &__panel,
+    &--large.dev-modal--in-page &__panel {
       width:         100%;
       max-width:     none;
       height:        100%;

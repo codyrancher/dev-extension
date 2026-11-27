@@ -816,6 +816,10 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     'workspace-status.ts': [/patchPrefs\(\[\{ op: 'set', path: 'seenSince', value: seenSince \}\]\)/, /return patchPrefs\(names\.map\(\(n\) => \(\{ op: 'set' as const, path: `seen\.\$\{ n \}`, value: seen\[n\] \}\)\)\)\.catch\(/],
     'focus.ts': [/await patchPrefs\(\[\.\.\.ops, \.\.\.sweepOps\(state\)\]\);/],
     // The open discussions, by key (2026-11-19): a browser's old list moved in, one remembered, one forgotten.
+    // A conversation read (conversation-unread.md): its changedAt then, beside the open discussions, on a click.
+    'conversation-reads.ts': [
+      /return patchPrefs\(\[\{\n\s+op: 'set', path: `discussions\.\$\{ CONV_READ_PREFIX \}\$\{ id \}`, value: \{ session: id, at: new Date\(\)\.toISOString\(\), seenAt: at \},/,
+    ],
     'open-discussions.ts': [
       /await patchPrefs\(mine\.map\(\(key\) => \(\{\n\s+op: 'set' as const, path: `discussions\.\$\{ keyOf\(repo, pr, key\.slice\(prefix\.length\)\) \}`/,
       /return patchPrefs\(\[\{ op: 'set', path: `discussions\.\$\{ keyOf\(repo, pr, comment\) \}`, value: \{ session, at: new Date\(\)\.toISOString\(\) \} \}\]\)\.then\(\(\) => true, \(\) => false\);/,
@@ -826,8 +830,9 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     'components/setup/AgentStep.vue': [/await patchPrefs\(\[\{ op: 'set', path: 'cli', value: this\.cli \}\]\);/],
     // Kept in this browser first (answered.ts); a dev-api older than `setupLater` refuses the PATCH, which changes nothing.
     'setup-status.ts': [/await patchPrefs\(\[\{ op: 'add', path: 'setupLater', value: id \}\]\)\.catch\(\(\) => undefined\);/],
-    // The inbox's marks, one key each (the notifications work), and this browser's carried over once after the release.
-    'inbox.ts': [/patchPrefs\(\[\{ op: 'set', path: `inbox\.\$\{ item\.id \}`, value: next \}\]\)\.catch\(/, /patchPrefs\(ops\)\.catch\(\(\) => \{/],
+    // The inbox's marks, one key each (the notifications work), the open panel's seen marks in one save, a key per item
+    // (nextup-cards-v3.md §4.3), and this browser's carried over once after the release.
+    'inbox.ts': [/patchPrefs\(\[\{ op: 'set', path: `inbox\.\$\{ item\.id \}`, value: next \}\]\)\.catch\(/, /patchPrefs\(Object\.entries\(next\)\.map\(\(\[id, value\]\) => \(\{ op: 'set', path: `inbox\.\$\{ id \}`, value \}\) as PrefsOp\)\)\.catch\(/, /patchPrefs\(ops\)\.catch\(\(\) => \{/],
     'pages/Strata.vue': [
       /await patchPrefs\(\[\{ op: 'set', path: 'notesBackup', value: enable \? 'enabled' : 'disabled' \}\]\)\.catch\(/,
     ],

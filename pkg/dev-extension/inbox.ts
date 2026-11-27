@@ -6,7 +6,7 @@
 //   openInbox(itemId?)          open the panel, at one item when named
 //   closeInbox()                close it; resolves once the phone sheet's history entry is gone
 //   runInboxAction(item)        do what the item's button says; resolves true when it is done
-//   dismissInboxItem(item), restoreInboxItem(item), markInboxRead()
+//   dismissInboxItem(item), restoreInboxItem(item), markInboxRead() (the open panel's items seen, its FYI read)
 //
 // Item ids are stable: dev-api, apiservice, service-<id>, setup-<row>, github, github-default, cli, credential,
 // ask-<service>, vpn, github-signin, upgrading, github-scope, release, release-next, pin, live-differs,
@@ -38,7 +38,7 @@ import { DEV_PRODUCT, BLANK_CLUSTER, SETUP_ROUTE } from './config/constants';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
-type Mark = { fp: string; read?: number; dismissed?: number; at?: number };
+type Mark = { fp: string; read?: number; seen?: number; dismissed?: number; at?: number };
 
 /** What the bell draws, and the requests for the prompts DevShell owns. */
 export const inboxState = reactive<{
@@ -104,8 +104,8 @@ function shippedAnnouncements(): Json[] {
 }
 
 /** The live build against the installed release (live-differs.mjs), for the pulse, the menu and the item. */
-export function liveDiffNow(): { differs: boolean; why: string } {
-  return src.live ? liveDiffers(src.live, installedVersion()) : { differs: false, why: '' };
+export function liveDiffNow(): { differs: boolean; why: string; fp: string } {
+  return src.live ? liveDiffers(src.live, installedVersion()) : { differs: false, why: '', fp: '' };
 }
 
 function recompute(): void {
@@ -412,13 +412,34 @@ export function restoreInboxItem(item: Json): void {
   mark(item, 'restored');
 }
 
-/** Opening the panel reads its FYI items; Needs you and Blocking stay unread until fixed or dismissed. */
+/**
+ * The panel has been open long enough to have been seen (800ms, InboxBell): every item it showed is `seen` at its
+ * fingerprint, so the bell stops pulsing until a new item comes or one changes, and its FYI items are read too, so
+ * they leave the count; Needs you and Blocking keep their count until fixed or dismissed (nextup-cards-v3.md §4.3).
+ * Kept like `read`, here and in the person's preferences, in one write.
+ */
 export function markInboxRead(): void {
+  const merged = inboxStateMerge(src.prefs || {}, src.local) as Record<string, Mark>;
+  const next: Record<string, Mark> = {};
+  const now = Date.now();
+
   for (const item of inboxState.view.shown || []) {
-    if (item.group === 'fyi' && item.unread) {
-      mark(item, 'read');
+    if (!item.unseen && !(item.group === 'fyi' && item.unread)) {
+      continue;
     }
+    let value = inboxStateMark(merged[item.id], item, 'seen', now) as Mark;
+
+    if (item.group === 'fyi') {
+      value = inboxStateMark(value, item, 'read', now) as Mark;
+    }
+    next[item.id] = value;
   }
+  if (!Object.keys(next).length) {
+    return;
+  }
+  src.local = { ...src.local, ...next };
+  writeKept(localKey(), JSON.stringify(src.local));
+  patchPrefs(Object.entries(next).map(([id, value]) => ({ op: 'set', path: `inbox.${ id }`, value }) as PrefsOp)).catch(() => undefined);
 }
 
 function router(): Json {

@@ -8,12 +8,14 @@
  * table's order, then each task's own tie-breaks, then the oldest first. One row per subject: a PR that is
  * red and has no reviewers is shown once, as its higher task, with the other as a chip.
  *
- * It decides and reads; it never writes. Snooze and Done are marks the page writes on a press.
+ * It decides and reads; it never writes. Snooze and Done are marks the page writes on a press. Nothing is
+ * resolved on a card (the person, 2026-11-27): a card's face opens its workspace in a modal at the item that needs
+ * the person (nextup-workspace-modal.md, workspaceLinkOf), starts the work, or opens its pull request.
  */
 
 import { workClassOf, workspaceClass } from './work-class.mjs';
 import { IDENTITY_DEFAULT_REPO as DEFAULT_REPO } from './workspace-identity.mjs';
-import { stuckFix } from './components/home/next-up/next-up-views.mjs';
+import { unreadByWorkspace, conversationReadAt } from './conversation-unread.mjs';
 
 export { workClassOf, workspaceClass, DEV_REPOS, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
@@ -21,11 +23,8 @@ export { workClassOf, workspaceClass, DEV_REPOS, LIVE_WORKSPACE, isDevRepo } fro
 export const STOPPED_FOR_MS = 3 * 24 * 3600_000;
 
 /**
- * Every task: what its row needs from the person, and its primary. A primary either STARTS an agent or a
- * workspace (`starts`: one press, behind requireSetup, and the row says "Started"), or IS a decision,
- * which opens the task's decision source with that decision's control inside it (`opens`), or answers an
- * agent in the card itself (`inline`: the four one-decision agent prompts, the designer's §6), or acts in
- * place (Done). Nothing here navigates: every view opens over My Work (DECISION_SOURCES).
+ * Every task: what its row needs from the person (`label`), and its primary as the starting point for the face
+ * (nextUpRowActions decides the face's words and what it does, by rule: nextup-workspace-modal.md §2).
  */
 export const TASKS = {
   'agent-plan':        { label: 'Plan to approve', primary: { id: 'answer', label: 'Approve plan', inline: true } },
@@ -33,9 +32,13 @@ export const TASKS = {
   'agent-question':    { label: 'Question for you', primary: { id: 'answer', label: 'Answer', inline: true } },
   'agent-stopped':     { label: 'Stopped, waiting for you', primary: { id: 'answer', label: 'Reply', inline: true } },
   'agent-stuck':       { label: 'Errored or stuck', primary: { id: 'open-source', label: 'See what happened', opens: true } },
+  'agent-report':      { label: 'The agent reported back', primary: { id: 'open-source', label: 'View the agent\'s report', opens: true } },
+  'discussion-done':   { label: 'A discussion finished', primary: { id: 'open-source', label: 'Read the discussion', opens: true } },
+  'discussion-question': { label: 'An agent in a discussion asks you', primary: { id: 'open-source', label: 'Answer the agent\'s question', opens: true } },
   'review-post':       { label: 'Every finding is marked good', primary: { id: 'open-source', label: 'Post the review', opens: true } },
   'review-findings':   { label: 'Findings waiting for your pass', primary: { id: 'open-source', label: 'Go through findings', opens: true } },
   'review-response':   { label: 'New commits since your review', primary: { id: 'review-again', label: 'Review the new commits', starts: true } },
+  'review-look-again': { label: 'Asked to look again', primary: { id: 'open-source', label: 'Look again', opens: true } },
   'review-asked':      { label: 'Review requested', primary: { id: 'review', label: 'Start the review', starts: true } },
   'review-unstarted':  { label: 'Your review has not started', primary: { id: 'review', label: 'Start the review', starts: true } },
   'reply-drafts':      { label: 'Replies drafted, not sent', primary: { id: 'open-source', label: 'Send replies', opens: true } },
@@ -61,126 +64,82 @@ export const TASKS = {
   merge:               { label: 'Approved and green', primary: { id: 'open-source', label: 'Merge', opens: true } },
 };
 
-/**
- * Where each task's decision is made (the PM's A7, 2026-11-27): the view that holds what the person needs
- * to decide, opened over My Work, scrolled to and focused on `focus`. The row's title opens it, and so does
- * a primary that is itself the decision. Views: `chat` (InlineChat), `screen` (an errored agent's pane, read
- * only), `pr` (WorkspacePr, with or without a workspace), `change` (WorkspaceReview), `issue`, `jira`,
- * `reviewers` (the staged picker), `pool`, `bot` (a Dependabot row's detail), `task` (a Focus task's text).
- * `strip` adds the workspace's stage line above it.
- */
-export const DECISION_SOURCES = {
-  'agent-plan':        { view: 'chat', focus: 'question' },
-  'agent-permission':  { view: 'chat', focus: 'question' },
-  'agent-question':    { view: 'chat', focus: 'question' },
-  'agent-stopped':     { view: 'chat', focus: 'composer', strip: true },
-  'agent-stuck':       { view: 'screen', focus: 'error' },
-  'review-post':       { view: 'pr', focus: 'verdict' },
-  'review-findings':   { view: 'pr', focus: 'first:finding' },
-  'review-response':   { view: 'pr', focus: 'since-review' },
-  'review-asked':      { view: 'pr', focus: 'summary' },
-  'review-unstarted':  { view: 'pr', focus: 'summary', strip: true },
-  'reply-drafts':      { view: 'pr', focus: 'first:draft' },
-  'changes-requested': { view: 'pr', focus: 'first:changes' },
-  'fix-feedback':      { view: 'pr', focus: 'filter:unresolved' },
-  rerequest:           { view: 'pr', focus: 'reviewers' },
-  'jira-urgent':       { view: 'jira', focus: 'step' },
-  stalled:             { view: 'chat', focus: 'composer', strip: true },
-  'issue-in-progress': { view: 'issue', focus: 'body' },
-  'jira-bug':          { view: 'jira', focus: 'step' },
-  'issue-not-started': { view: 'issue', focus: 'body' },
-  'pick-up':           { view: 'pool', focus: 'first' },
-  conflicts:           { view: 'pr', focus: 'mergeability' },
-  'pr-red':            { view: 'pr', focus: 'tab:checks' },
-  'needs-reviewers':   { view: 'reviewers', focus: 'first' },
-  'no-pr':             { view: 'change', focus: 'files' },
-  'draft-to-read':     { view: 'change', focus: 'files' },
-  'draft-green':       { view: 'pr', focus: 'checklist' },
-  behind:              { view: 'pr', focus: 'mergeability' },
-  thin:                { view: 'pr', focus: 'summary' },
-  dependabot:          { view: 'bot', focus: 'verdict' },
-  'my-task':           { view: 'task', focus: 'text' },
-  merge:               { view: 'pr', focus: 'approvals' },
-};
+/** A discussion's place in its pull request's sheets, from its key's comment (`<repo>#<pr>:<comment>`). */
+export function discussionRef(comment) {
+  const ref = String(comment || '');
 
-/**
- * What each decision needs beyond its target, one press away in its sheet (the PM's A7.2): each entry is a
- * view and a place in it, read only when pressed. `DECISION_SOURCES[task].context` lists them.
- */
-const C = {
-  turns:     { id: 'turns', label: 'The conversation', view: 'chat', focus: 'composer' },
-  screen:    { id: 'screen', label: 'The screen', view: 'screen', focus: 'error' },
-  change:    { id: 'change', label: 'The change', view: 'change', focus: 'files' },
-  summary:   { id: 'summary', label: 'The PR', view: 'pr', focus: 'summary' },
-  ci:        { id: 'ci', label: 'CI', view: 'pr', focus: 'tab:checks' },
-  files:     { id: 'files', label: 'Files', view: 'pr', focus: 'tab:files' },
-  since:     { id: 'since', label: 'Since your review', view: 'pr', focus: 'since-review' },
-  comments:  { id: 'comments', label: 'Comments since', view: 'pr', focus: 'filter:since-review' },
-  threads:   { id: 'threads', label: 'Unresolved threads', view: 'pr', focus: 'filter:unresolved' },
-  drafts:    { id: 'drafts', label: 'Drafted replies', view: 'pr', focus: 'first:draft' },
-  reviewers: { id: 'reviewers', label: 'Reviewers', view: 'pr', focus: 'reviewers' },
-  approvals: { id: 'approvals', label: 'Approvals and checks', view: 'pr', focus: 'approvals' },
-  findings:  { id: 'findings', label: 'Findings', view: 'pr', focus: 'first:finding' },
-  issue:     { id: 'issue', label: 'The issue', view: 'issue', focus: 'body' },
-  bug:       { id: 'bug', label: 'The bug', view: 'jira', focus: 'step' },
-  picker:    { id: 'picker', label: 'Suggested reviewers', view: 'reviewers', focus: 'first' },
-  pool:      { id: 'pool', label: 'The pool', view: 'pool', focus: 'first' },
-  bot:       { id: 'bot', label: 'The bump', view: 'bot', focus: 'verdict' },
-  task:      { id: 'task', label: 'The task', view: 'task', focus: 'text' },
-};
-const CONTEXT = {
-  'agent-plan':        [C.turns, C.change],
-  'agent-permission':  [C.turns, C.change],
-  'agent-question':    [C.turns, C.summary],
-  'agent-stopped':     [C.turns, C.change],
-  'agent-stuck':       [C.screen, C.turns],
-  'review-post':       [C.findings, C.comments, C.since, C.ci, C.files],
-  'review-findings':   [C.findings, C.comments, C.since, C.ci, C.files],
-  'review-response':   [C.since, C.comments, C.ci, C.files],
-  'review-asked':      [C.summary, C.ci, C.files, C.reviewers],
-  'review-unstarted':  [C.summary, C.ci, C.files, C.turns],
-  'reply-drafts':      [C.drafts, C.threads, C.since, C.ci],
-  'changes-requested': [C.threads, C.drafts, C.since, C.ci],
-  'fix-feedback':      [C.threads, C.drafts, C.since, C.ci],
-  rerequest:           [C.reviewers, C.threads, C.ci, C.since],
-  'jira-urgent':       [C.bug],
-  stalled:             [C.turns, C.change, C.issue],
-  'issue-in-progress': [C.issue],
-  'jira-bug':          [C.bug],
-  'issue-not-started': [C.issue],
-  'pick-up':           [C.pool],
-  conflicts:           [C.summary, C.ci, C.files],
-  'pr-red':            [C.ci, C.files, C.summary],
-  'needs-reviewers':   [C.picker, C.summary],
-  'no-pr':             [C.change, C.issue],
-  'draft-to-read':     [C.change, C.summary, C.ci],
-  'draft-green':       [C.summary, C.ci, C.reviewers],
-  behind:              [C.summary, C.ci],
-  thin:                [C.summary, C.files],
-  dependabot:          [C.bot, C.ci, C.files],
-  'my-task':           [C.task],
-  merge:               [C.approvals, C.threads, C.summary],
-};
-
-for (const [task, list] of Object.entries(CONTEXT)) {
-  DECISION_SOURCES[task].context = list;
-}
-
-/** The source an item opens: its task's, with what the row's data changes (a PR with no workspace has no change to show). */
-export function sourceOf(item) {
-  const source = DECISION_SOURCES[item?.task] || { view: 'pr', focus: 'summary' };
-
-  if (source.view === 'change' && !item.workspace) {
-    return { ...source, view: 'pr', focus: 'tab:files' };
+  if (/^rd/i.test(ref)) {
+    return { kind: 'draft', ref, section: 'your-threads' };
   }
-  if (source.view === 'chat' && !item.conversation && !item.workspace) {
-    return { view: 'task', focus: 'text' };
+  if (/^gh/i.test(ref)) {
+    return { kind: 'reply', ref, section: 'your-threads' };
   }
 
-  return source;
+  return { kind: 'comment', ref, section: 'findings' };
 }
 
-const AGENT_TASKS = [['agent-plan', 'agent-permission', 'agent-question'], 'agent-stopped', 'agent-stuck'];
+/**
+ * Where a card's face lands in its workspace (nextup-workspace-modal.md §3.2): `{ open, focus }`, the shape
+ * workspaceRoute and the workspace modal take (workspace-link.mjs). One vocabulary for the page and the modal:
+ * "Go to the workspace page" carries the same link. `started` is a start's result, whose conversation it opens.
+ */
+export function workspaceLinkOf(item, started = null) {
+  const discussion = item?.data?.discussion;
+
+  if (started?.conversation) {
+    return { open: 'conversation', focus: String(started.conversation) };
+  }
+  if (discussion) {
+    // The conversation itself, which the workspace lands on wherever it is (conversation-unread.md §3).
+    return discussion.link || { open: 'conversation', focus: String(discussion.conversation || '') };
+  }
+  switch (item?.task) {
+  case 'review-findings':
+    return { open: 'section:findings', focus: 'first-to-go' };
+  case 'review-post':
+    return { open: 'section:findings', focus: 'post' };
+  case 'review-response':
+    // With no workspace, the pull request's own view filtered to what came since the person's review.
+    return item.workspace ? { open: 'section:since-review' } : { open: 'pr', focus: 'commits:since-review' };
+  case 'review-look-again':
+    // Asked again with nothing pushed: the conversation since the person's review, where the ask is.
+    return { open: 'pr', focus: 'filter:since-review' };
+  case 'reply-drafts':
+    // Replies to reviewers on the person's own PR: the pull request view's first unsent draft, at every stage.
+    // The rail's sections that list them exist only at Feedback, so at "In review" a section link opened
+    // nothing (pr-modal design §10.1). Every one marked good: the view's Send, focused.
+    return { open: 'pr', focus: draftsToGo(item?.data?.drafts) === 0 && (item?.data?.drafts || []).length ? 'send' : 'first:draft' };
+  case 'changes-requested':
+  case 'fix-feedback':
+    return { open: 'pr', focus: 'first:needs-you' };
+  case 'pr-red':
+    return { open: 'pr', focus: 'tab:checks' };
+  case 'conflicts':
+  case 'behind':
+  case 'merge':
+  case 'dependabot':
+    return { open: 'pr', focus: 'merge' };
+  case 'draft-green':
+    return { open: 'pr', focus: 'ready' };
+  case 'rerequest':
+    return { open: 'pr', focus: 'reviewers' };
+  case 'needs-reviewers':
+    // The pull request view's reviewers strip, whose picker is the one editor of reviewers (§4.4).
+    return { open: 'pr', focus: 'reviewers' };
+  case 'thin':
+    return { open: 'pr', focus: 'description' };
+  case 'draft-to-read':
+  case 'no-pr':
+    return { open: 'review' };
+  default:
+    // An agent: its conversation, or the last one that stopped in its workspace (a stalled fix has no id).
+    return { open: 'conversation', focus: item?.conversation ? String(item.conversation) : 'stopped' };
+  }
+}
+
+// A finished discussion with no card of its own PR to fold into ranks with a stopped agent, oldest first (§4).
+// A discussion waiting on an answer ranks with the agents asking (conversation-unread.md §5).
+const AGENT_TASKS = [['agent-plan', 'agent-permission', 'agent-question', 'discussion-question'], ['agent-stopped', 'agent-report', 'discussion-done'], 'agent-stuck'];
 
 /**
  * The order: the groups top to bottom, each with its tasks in order (a nested list ranks together, by
@@ -190,7 +149,7 @@ const AGENT_TASKS = [['agent-plan', 'agent-permission', 'agent-question'], 'agen
  */
 export const NEXT_UP_ORDER = [
   { id: 'agents', title: 'Agents waiting on you', empty: 'No agent is waiting on you on issue or review work.', cls: 'work', tasks: AGENT_TASKS },
-  { id: 'reviews', title: 'Reviews for others', empty: 'No review is waiting on you.', cls: 'work', tasks: ['review-post', 'review-findings', 'review-response', 'review-asked', 'review-unstarted'] },
+  { id: 'reviews', title: 'Reviews for others', empty: 'No review is waiting on you.', cls: 'work', tasks: ['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-asked', 'review-unstarted'] },
   { id: 'responding', title: 'Reviewers answered you', empty: 'No reviewer is waiting on an answer.', cls: 'work', tasks: ['reply-drafts', 'changes-requested', 'fix-feedback', 'rerequest'] },
   // Jira only on interrupt duty (the person's flag): Blocker and Critical first, the rest after the GitHub
   // issues in progress, by priority.
@@ -264,7 +223,7 @@ export function plainLine(text) {
 }
 
 /** The tasks that are reviews of someone else's PR: their facts line names the author. */
-const REVIEWS_OF_OTHERS = new Set(['review-post', 'review-findings', 'review-response', 'review-asked', 'review-unstarted', 'reviewing-open']);
+const REVIEWS_OF_OTHERS = new Set(['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-asked', 'review-unstarted', 'reviewing-open']);
 
 /**
  * A row's facts after its state and age (desktop.md §2.3): `#n`, `in <workspace>` when there is one, the
@@ -347,7 +306,7 @@ export function rank(items, order = NEXT_UP_ORDER) {
 /** The registrar row of a workspace by name, for its class. */
 const rowsByName = (workspaces) => new Map((workspaces || []).map((w) => [w.name, w]));
 
-// ── Resolve in the card: stopped-agent titles (resolve-in-card.md, the person 2026-11-27) ──
+// ── Stopped-agent titles (resolve-in-card.md, the person 2026-11-27) ──
 /** A workspace's own name is not a subject: `lte-issue-19530`, `issue-18062`, `lte-pr-1107`. */
 const WORKSPACE_NAME = /^lte-[\w-]+$|^(issue|pr|bug)-\d+[\w-]*$/i;
 
@@ -390,12 +349,32 @@ export function agentTitle(c, { status = null, row = null, drawer = false } = {}
  * stop or a failure. Each takes its workspace's class, so the drawer and the live build land in the last
  * group, asking or not.
  */
-export function agentItems(conversations = [], { statuses = {}, workspaces = [], now = Date.now() } = {}) {
+/** A workspace's pull request on GitHub, from its status: the PR link it lists, else its number in its repository. */
+function prUrlOf(status, row) {
+  const link = (status?.links || []).find((l) => /^PR/.test(String(l?.label || '')))?.url;
+
+  return link || (status?.pr ? `https://github.com/${ row?.repo || DEFAULT_REPO }/pull/${ Number(status.pr) }` : '');
+}
+
+/** When an agent last spoke: its last hook (a Stop, or the idle notice a minute after one), else when it was last seen. */
+function lastTurnOf(c) {
+  return c?.hookAt || c?.at || c?.changedAt || '';
+}
+
+/** Whether an agent's last turn hands work to the person ("… are left for you"): its report is to review, not just view. */
+const HANDS_OVER = /\b(left (for|to) you|over to you|up to you|for you to|your (review|call|turn|decision)|ready for (your )?review|you can (now )?(review|merge|mark|send|test))\b/i;
+
+export function agentItems(conversations = [], {
+  statuses = {}, workspaces = [], now = Date.now(), discussions = {},
+} = {}) {
   const out = [];
   const rows = rowsByName(workspaces);
+  // A discussion is never an agent's card of its own here: discussionItems makes one card per workspace of them.
+  // Only a discussion's own entry (`<repo>#<pr>:<comment>`), not a read mark (`conv:<id>`), which every conversation has.
+  const discussing = new Set(Object.entries(discussions || {}).filter(([key]) => /#\d+:/.test(key)).map(([, d]) => String(d?.session || '')).filter(Boolean));
 
   for (const c of conversations || []) {
-    if (!c?.id || c.resting || ['working', 'none'].includes(c.state)) {
+    if (!c?.id || c.resting || ['working', 'none'].includes(c.state) || discussing.has(c.id)) {
       continue;
     }
     const stage = statuses[c.workspace]?.stage || '';
@@ -411,8 +390,16 @@ export function agentItems(conversations = [], { statuses = {}, workspaces = [],
       task = 'agent-permission';
     } else if (c.event === 'StopFailure' || /quota|sign.?in|log.?in|auth/i.test(note) || (c.state === 'gone' && c.workspace && stage && !FINISHED.has(stage))) {
       task = 'agent-stuck';
-    } else if (['idle', 'finished'].includes(c.state) && c.alive !== false && (note === 'idle_prompt' || !c.workspace || c.state === 'finished') && !FINISHED.has(stage) && now - time(c.changedAt) < STOPPED_FOR_MS) {
-      task = 'agent-stopped';
+    } else if (['idle', 'finished'].includes(c.state) && c.alive !== false && (note === 'idle_prompt' || !c.workspace || c.state === 'finished') && !FINISHED.has(stage)) {
+      // A finished turn is the agent's report, not a request (the person, 2026-11-27: "reply should only trigger if
+      // the agent needs me"): Claude Code's idle_prompt fires after any finished turn sits a minute. It is aged by the
+      // agent's last turn, never by changedAt, which unrelated things (a pane reattached) move, and gone once the
+      // person has viewed the conversation since that turn.
+      const turn = lastTurnOf(c);
+
+      if (now - time(turn) < STOPPED_FOR_MS && !(time(conversationReadAt(discussions, c.id)) >= time(turn))) {
+        task = 'agent-report';
+      }
     }
     if (!task) {
       continue;
@@ -432,26 +419,137 @@ export function agentItems(conversations = [], { statuses = {}, workspaces = [],
       where:        drawer ? 'drawer' : `in ${ c.workspace }`,
       needs:        TASKS[task].label,
       why:          c.said ? String(c.said).slice(0, 300) : '',
-      at:           c.changedAt || c.at || '',
-      changedAt:    c.changedAt || c.at || '',
-      url:          '',
-      // `event` and `state` say a crash from a sign-in wall (next-up-views.mjs stuckFix).
+      // A report's time is its agent's last turn: what Done holds it to, and what a newer turn moves.
+      at:           task === 'agent-report' ? lastTurnOf(c) : (c.changedAt || c.at || ''),
+      changedAt:    task === 'agent-report' ? lastTurnOf(c) : (c.changedAt || c.at || ''),
+      // Its workspace's pull request, for "Open on GitHub" in the caret, as every card with a PR has.
+      url:          prUrlOf(statuses[c.workspace], rows.get(c.workspace)),
+      // `event` and `state` say a crash from a sign-in wall.
       data:         {
         question: c.question || null, said: c.said || '', seen: !!c.seen, notification: note, event: c.event || '', state: c.state || '',
+        // What a view's read mark is written as of (conversation-reads.ts), as the workspace writes it.
+        convChangedAt: c.changedAt || '',
       },
     });
   }
 
-  // A workspace's stopped conversations are one row, its newest: the others are older turns of the same wait.
+  // A workspace's reports are one row, its newest: the others are older turns of the same work.
   const newest = new Map();
 
   for (const item of out) {
-    if (item.task === 'agent-stopped' && item.workspace && time(item.at) > time(newest.get(item.workspace)?.at)) {
+    if (item.task === 'agent-report' && item.workspace && time(item.at) > time(newest.get(item.workspace)?.at)) {
       newest.set(item.workspace, item);
     }
   }
 
-  return out.filter((item) => item.task !== 'agent-stopped' || !item.workspace || newest.get(item.workspace) === item);
+  return out.filter((item) => item.task !== 'agent-report' || !item.workspace || newest.get(item.workspace) === item);
+}
+
+/** What an agent asks, when it is waiting on the person: the question, else its last words. */
+const askedIn = (c) => String(c?.question?.questions?.[0]?.question || c?.question?.header || c?.said || '');
+
+/**
+ * Conversations that need the person and have no agent card of their own, one card per workspace
+ * (conversation-unread.md §2, §5), from the workspace's own unread state (conversation-unread.mjs
+ * unreadByWorkspace): a conversation waiting on an answer (a question, a permission) stays until it is answered; one
+ * whose agent spoke last after the person's read mark (`discussions["conv:<id>"].seenAt`, written when they click it)
+ * is unread until read, and a new agent turn makes it unread again. Nothing from before `seenSince` is unread.
+ * - `covered`: the conversations an agent card already shows (agentItems), left out so nothing is listed twice;
+ *   a discussion's own conversation never has one, so it is always here.
+ * - A workspace with one waiting is a `discussion-question` card ("Answer the agent's question"), else a
+ *   `discussion-done` card ("Read the discussion"), which nextUp folds into its PR's findings, post or replies card.
+ * The card's link is the unread state's own: the conversation itself, which the workspace opens wherever it is,
+ * whatever its stage (workspace-link.mjs). Its second line is the agent's words.
+ */
+export function discussionItems(conversations = [], {
+  discussions = {}, seenSince = 0, statuses = {}, workspaces = [], covered = new Set(),
+} = {}) {
+  // Discussions only (the person's `<repo>#<pr>:<comment>` entries): a workspace's own tabs are agentItems' reports and
+  // questions, which age by the agent's turn rather than by changedAt.
+  const discussionSessions = new Set(Object.entries(discussions || {}).filter(([key]) => /#\d+:/.test(key)).map(([, d]) => String(d?.session || '')));
+  const rows = (conversations || []).filter((c) => c?.id && c.workspace && !c.resting && c.state !== 'gone' && !covered.has(c.id) && discussionSessions.has(String(c.id)));
+  const byId = new Map(rows.map((c) => [String(c.id), c]));
+  const prOfSession = new Map(Object.entries(discussions || {})
+    .map(([key, d]) => [String(d?.session || ''), /^(.+)#(\d+):(.+)$/.exec(key)])
+    .filter(([session, at]) => session && at));
+  const byName = rowsByName(workspaces);
+  const out = [];
+
+  for (const [workspace, state] of Object.entries(unreadByWorkspace(rows, discussions, seenSince))) {
+    const first = state.first;
+    const c = first && byId.get(String(first.id));
+
+    if (!c) {
+      continue;
+    }
+    const asking = first.kind === 'question';
+    const task = asking ? 'discussion-question' : 'discussion-done';
+    const row = byName.get(workspace);
+    const at = prOfSession.get(String(c.id));
+    const repo = at ? at[1] : (row?.repo || DEFAULT_REPO);
+    const number = at ? Number(at[2]) : Number(statuses[workspace]?.pr || 0);
+
+    out.push({
+      key:          `discussion:${ workspace }`,
+      subject:      number ? prKey(repo, number) : `ws:${ workspace }`,
+      task,
+      repo,
+      number,
+      conversation: c.id,
+      workspace,
+      origin:       'workspace',
+      cls:          workClassOf({ conversation: c.id, kind: c.kind, workspace, row }),
+      title:        statuses[workspace]?.title || row?.title || (number ? `#${ number }` : workspace),
+      where:        `in ${ workspace }`,
+      needs:        TASKS[task].label,
+      why:          '',
+      at:           c.changedAt || '',
+      changedAt:    c.changedAt || '',
+      url:          number ? `https://github.com/${ repo }/pull/${ number }` : '',
+      data:         {
+        discussion: {
+          ...(at ? discussionRef(at[3]) : { kind: 'conversation', ref: '', section: '' }),
+          conversation: c.id,
+          link:         first.link,
+          asking,
+          count:        state.questions.length + state.results.length,
+          // Every unread result the card stands for, with when it was said: Done marks each read as of then.
+          results:      state.results.map((r) => ({ id: r.id, at: String(byId.get(String(r.id))?.changedAt || '') })),
+          said:         asking ? askedIn(c) : String(c.said || ''),
+        },
+      },
+    });
+  }
+
+  return out;
+}
+
+/** The cards a finished discussion folds into: its PR's findings, post or replies card (§4). */
+const FOLDS_DISCUSSION = new Set(['review-findings', 'review-post', 'reply-drafts']);
+
+/**
+ * Each finished discussion folded into its PR's findings, post or replies card when one is listed: that card then
+ * reads "Read the discussion", speaks with the agent's words and lands on the discussion, keeping its own rank.
+ * A discussion with no such card stays a `discussion-done` card of its own.
+ */
+export function foldDiscussions(items = []) {
+  const hosts = (items || []).filter((i) => FOLDS_DISCUSSION.has(i.task));
+  const into = new Map();
+  const folded = new Set();
+
+  for (const d of (items || []).filter((i) => i.task === 'discussion-done')) {
+    const host = hosts.find((h) => h.subject === d.subject && (h.task === 'reply-drafts') === (d.data.discussion.section === 'your-threads'))
+      || hosts.find((h) => h.subject === d.subject);
+
+    if (host) {
+      folded.add(d);
+      if (!into.has(host) || time(d.changedAt) > time(into.get(host).changedAt)) {
+        into.set(host, d);
+      }
+    }
+  }
+
+  return (items || []).filter((i) => !folded.has(i)).map((i) => (into.has(i) ? { ...i, data: { ...i.data, discussion: into.get(i).data.discussion } } : i));
 }
 
 /**
@@ -460,7 +558,7 @@ export function agentItems(conversations = [], { statuses = {}, workspaces = [],
  * for the rows on show: `{ findingsPending, findingsGood, drafts }` by subject.
  */
 export function workspaceItems({
-  statuses = {}, workspaces = [], conversations = [], context = {},
+  statuses = {}, workspaces = [], conversations = [], context = {}, reviewed = new Set(),
 } = {}) {
   const out = [];
   const busy = new Set((conversations || []).filter((c) => c.workspace && ['working', 'input'].includes(c.state)).map((c) => c.workspace));
@@ -488,16 +586,18 @@ export function workspaceItems({
         if (ctx.findingsPending === 0 && ctx.findingsGood > 0) {
           push('review-post', { needs: `Post your review: ${ ctx.findingsGood } finding${ ctx.findingsGood === 1 ? '' : 's' } marked good` });
         } else {
-          push('review-findings', ctx.findingsPending === 0 ? { needs: 'Finish the review', data: { empty: true } } : { data: { pending: ctx.findingsPending } });
+          // Until its PR is read the count is unknown: the face waits for it (`counting`), never a countless label.
+          push('review-findings', ctx.findingsPending === 0 ? { needs: 'Finish the review', data: { empty: true } } : (Number.isFinite(ctx.findingsPending) ? { data: { pending: ctx.findingsPending } } : { data: { counting: true } }));
         }
       } else if (s.stage === 'response') {
         push('review-response');
-      } else if (s.stage === 'agent' && !s.reviewed && idle) {
+      } else if (s.stage === 'agent' && !s.reviewed && idle && !reviewed.has(subject)) {
+        // Never a start on a PR the person already reviewed themselves (`reviewed`: subjects, reviewingItems' myReviewOf).
         push('review-unstarted');
       }
     } else if (s.kind === 'fix') {
       if ((ctx.drafts || []).length) {
-        push('reply-drafts', { data: { drafts: ctx.drafts } });
+        push('reply-drafts', { data: { drafts: ctx.drafts, draftsIn: ctx.draftsIn || '' } });
       }
       if (s.stage === 'feedback') {
         push('fix-feedback');
@@ -516,6 +616,11 @@ export function workspaceItems({
   return out;
 }
 
+/** Drafted replies still to go: not marked good, as the pull request view's tracker counts them (review-findings.ts repliesTally). */
+export function draftsToGo(drafts = []) {
+  return (drafts || []).filter((d) => d?.status !== 'approved').length;
+}
+
 /** The person's own PRs: drafted replies, changes requested, re-request, conflicts, red, reviewers, a green draft, behind, thin, merge. */
 export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = {}) {
   const out = [];
@@ -532,12 +637,19 @@ export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = 
     const drafts = context[subject]?.drafts || [];
 
     if (drafts.length) {
-      push('reply-drafts', { data: { drafts } });
+      push('reply-drafts', { data: { drafts, draftsIn: context[subject]?.draftsIn || '' } });
     }
+    // Who reviewed and would be asked again (their last review commented, asked for changes or was dismissed), as the
+    // pull request view's Re-request offers them (pr-view.mjs rerequestEligible); read with its drafts.
+    const again = context[subject]?.again || [];
+
     if (changes && !asked && time(pr.pushedAt) > time(pr.commentedAt)) {
       push('rerequest', { why: 'You pushed since the changes were asked for, and nobody is asked to look again.' });
     } else if (changes) {
       push('changes-requested', { why: 'Changes were requested.', data: { changes: true } });
+    } else if (!asked && !pr.draft && pr.reviewDecision !== 'APPROVED' && again.length) {
+      // rancher/dashboard#19667: a review dismissed and nobody asked since. Asking them again, not new reviewers.
+      push('rerequest', { why: 'Reviewed before, and nobody is asked to look again.', data: { reviewedBefore: true, again } });
     }
     if (pr.mergeState === 'DIRTY') {
       push('conflicts', { why: 'CI means nothing until it merges.' });
@@ -545,7 +657,7 @@ export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = 
     if (pr.checks?.failing) {
       push('pr-red', { why: `${ pr.checks.failing } check${ pr.checks.failing === 1 ? '' : 's' } failing`, data: { verdict: context[subject]?.verdict || null } });
     }
-    if (!pr.draft && !asked && !changes && pr.reviewDecision !== 'APPROVED') {
+    if (!pr.draft && !asked && !changes && pr.reviewDecision !== 'APPROVED' && !again.length) {
       push('needs-reviewers', { why: 'Open, and nobody is asked to look at it.' });
     }
     if (pr.draft && ciGreen(pr.checks)) {
@@ -566,7 +678,34 @@ export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = 
 }
 
 /** PRs waiting on the person's review: new commits since their review, a request, or (last) nothing new. */
-export function reviewingItems(reviewing = [], assignedPrs = []) {
+/**
+ * The person's own submitted review of a pull request, `{ at, state }`, or null when they never submitted one:
+ * the queue's `reviewedAt`/`myReviewState` (dev-api reads them from their reviews), else what the PR's context
+ * read found (`ctx.mine`, home/next-up-data.ts), else - for a row from the "reviewed by me" search - a review
+ * whose time is not known yet (`at: ''`).
+ */
+export function myReviewOf(pr, ctx = {}) {
+  if (pr?.reviewedAt || pr?.myReviewState) {
+    return { at: pr.reviewedAt || ctx?.mine?.at || '', state: pr.myReviewState || ctx?.mine?.state || '' };
+  }
+  if (ctx?.mine?.at) {
+    return ctx.mine;
+  }
+  if (pr && pr.reviewRequested === false && !pr.assigned) {
+    return { at: '', state: '' };
+  }
+
+  return null;
+}
+
+/**
+ * Reviews for others. "Start the review" only on a PR the person never reviewed (rancher/security-ui-exts#867: an
+ * approval, a push, a re-request, and it offered a new agent review). Once they have: commits since their review
+ * are a re-look (review-response); asked again with nothing pushed is a light "Look again"; nothing new, no card.
+ * A review whose time is not read yet waits for the PR's context, never a start. `context` is the PR reads by
+ * subject (`mine`, `since`).
+ */
+export function reviewingItems(reviewing = [], assignedPrs = [], { context = {} } = {}) {
   const out = [];
   const assigned = new Set((assignedPrs || []).map((pr) => prKey(pr.repo, pr.number)));
   const rows = [...(reviewing || []), ...(assignedPrs || []).filter((pr) => !(reviewing || []).some((r) => prKey(r.repo, r.number) === prKey(pr.repo, pr.number)))];
@@ -578,19 +717,37 @@ export function reviewingItems(reviewing = [], assignedPrs = []) {
       subject, key: subject, repo: pr.repo, number: pr.number, title: `#${ pr.number } ${ pr.title }`, url: pr.url, workspace: '', where: pr.repo,
       at: pr.updatedAt || pr.createdAt || '', changedAt: pr.pushedAt || pr.updatedAt || '', origin: 'pr', cls: workClassOf({ repo: pr.repo }), data: { pr, byName, red: !!pr.checks?.failing },
     };
+    const mine = myReviewOf(pr, context?.[subject]);
     let task;
 
-    if (pr.reviewedAt && time(pr.pushedAt) > time(pr.reviewedAt)) {
+    if (mine && !mine.at) {
+      if (context?.[subject] && 'mine' in context[subject]) {
+        // The search says reviewed and the PR's reviews show none submitted: not a review to start.
+        continue;
+      }
+      // Reviewed, when not known yet (the PR's context read says): a placeholder face that starts nothing.
+      task = 'review-asked';
+      base.data.checking = true;
+    } else if (mine && time(pr.pushedAt) > time(mine.at)) {
       task = 'review-response';
       base.at = pr.pushedAt;
-    } else if (byName || !pr.reviewedAt) {
-      task = 'review-asked';
-    } else {
+      base.data.again = !!pr.reviewRequested;
+    } else if (mine && pr.reviewRequested) {
+      task = 'review-look-again';
+      base.changedAt = mine.at;
+    } else if (mine) {
       // A PR you reviewed, still open, with nothing new: it asks nothing, so it is not in Next up
       // (resolve-in-card.md §3; the person can put it back as one line in NEXT_UP_ORDER and here).
       continue;
+    } else {
+      task = 'review-asked';
+      // Someone took a side on it, and the queue cannot say the person did not (a dev-api before `myReviewState`
+      // read their review from latestReviews, which leaves out a reviewer asked again): wait for the PR's reviews.
+      base.data.checking = !('myReviewState' in pr) && ['APPROVED', 'CHANGES_REQUESTED'].includes(pr.reviewDecision) && !(context?.[subject] && 'mine' in context[subject]);
     }
-    out.push({ ...base, task, needs: TASKS[task].label, why: pr.author ? `by @${ pr.author }` : '' });
+    out.push({
+      ...base, task, needs: task === 'review-response' && base.data.again ? 'Asked again: new commits since your review' : TASKS[task].label, why: pr.author ? `by @${ pr.author }` : '',
+    });
   }
 
   return out;
@@ -727,27 +884,106 @@ export function oneRowPerSubject(items, order = NEXT_UP_ORDER) {
 
 const n = (count, one, many) => `${ count } ${ count === 1 ? one : many }`;
 const firstSentence = (text) => (plainLine(text).match(/^.*?[.!?](\s|$)/) || [plainLine(text)])[0].trim();
-/**
- * An agent's last words for its prep line: the first sentence, or, when the title already is its words
- * (agentTitle), the sentence after the one the title holds; nothing when there is none (the line is dropped).
- */
-const wordsAfterTitle = (item, said) => {
+/** What an agent said after the title, when the title already holds its first words (agentTitle); all of it otherwise. */
+const saidAfterTitle = (item, said) => {
   const words = plainLine(said);
   const title = plainLine(item?.title || '');
 
   if (!title || !words.startsWith(title)) {
-    return firstSentence(words);
+    return words;
   }
   const rest = words.slice(title.length);
 
   // A title that ends a sentence is followed by the next one; one cut mid-sentence skips to its end.
   if (/[.!?]$/.test(title)) {
-    return firstSentence(rest);
+    return rest.trim();
   }
   const end = /[.!?](\s|$)/.exec(rest);
 
-  return end ? firstSentence(rest.slice(end.index + 1)) : '';
+  return end ? rest.slice(end.index + 1).trim() : '';
 };
+/** Plain text in sentences, each with its own end mark (the last may have none). */
+const sentencesOf = (words) => {
+  const out = [];
+  let rest = String(words || '').trim();
+
+  while (rest) {
+    const end = /^.*?[.!?](\s|$)/.exec(rest);
+    const one = (end ? end[0] : rest).trim();
+
+    if (one) {
+      out.push(one);
+    }
+    rest = end ? rest.slice(end[0].length).trim() : '';
+  }
+
+  return out;
+};
+/** At most `max` characters, cut at a word with "…". */
+const capAtWord = (value, max) => {
+  if (value.length <= max) {
+    return value;
+  }
+  const cut = value.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+
+  return `${ (space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:–—-]+$/, '') }…`;
+};
+/** Whether a sentence speaks to the person: "you", "your", or a question. */
+const ADDRESSES_YOU = /\byou(r)?\b/i;
+
+/** The most an agent's prep line carries before CSS clamps it to its lines (nextup-cards-v3.md §1.3). */
+export const AGENT_LINE_MAX = 240;
+
+/**
+ * An agent's status in the words the person needs to act on it (nextup-cards-v3.md §1.3): what it said
+ * after the title, its first sentence, then the first later sentence that speaks to the person (joined by a
+ * space when it is the second, by " … " when later), else the second sentence; at most AGENT_LINE_MAX
+ * characters, cut at a word. The whole text is in the conversation, where the card's face lands.
+ */
+export function agentLine(item, said = item?.data?.said || '') {
+  const [first, ...later] = sentencesOf(saidAfterTitle(item, said));
+
+  if (!first) {
+    return '';
+  }
+  const asks = later.findIndex((one) => ADDRESSES_YOU.test(one) || /\?$/.test(one));
+  let line = first;
+
+  if (asks === 0 || (asks < 0 && later.length)) {
+    line = `${ first } ${ later[0] }`;
+  } else if (asks > 0) {
+    line = `${ first } … ${ later[asks] }`;
+  }
+
+  return capAtWord(line, AGENT_LINE_MAX);
+}
+
+/** The tasks whose card carries the agent mark, and what the mark says (nextup-cards-v3.md §3). */
+const AGENT_FIGURES = {
+  'agent-plan':       { tone: 'asking', label: 'Agent waiting on you' },
+  'agent-permission': { tone: 'asking', label: 'Agent waiting on you' },
+  'agent-question':   { tone: 'asking', label: 'Agent waiting on you' },
+  'agent-stopped':    { tone: 'asking', label: 'Agent waiting on you' },
+  stalled:            { tone: 'asking', label: 'Agent waiting on you' },
+  'discussion-done':  { tone: 'asking', label: 'Agent waiting on you' },
+  'agent-report':     { tone: 'asking', label: 'The agent\'s report' },
+  'discussion-question': { tone: 'asking', label: 'Agent waiting on you' },
+  'agent-stuck':      { tone: 'error', label: 'Agent stopped on an error' },
+};
+
+/**
+ * The agent mark a card draws before its prep line, `{ icon, tone, label }`, or null: every agent waiting on
+ * the person, a workspace agent stopped mid-work (`stalled`) included, and not the agent's draft PR, whose
+ * decision is about the PR (nextup-cards-v3.md §3).
+ */
+export function agentFigure(item) {
+  // A PR's card with a finished discussion folded into it speaks with the agent's words, and carries its mark.
+  const figure = AGENT_FIGURES[item?.task] || (item?.data?.discussion ? AGENT_FIGURES['discussion-done'] : null);
+
+  return figure ? { icon: 'dev-agent', ...figure } : null;
+}
+
 const author = (item) => {
   const login = String(item.data?.pr?.author || '');
 
@@ -784,13 +1020,17 @@ export const PREP_LINE = {
   'agent-question':    (item) => text(plainLine(item.data?.question?.header && item.data?.said ? item.data.said : (item.data?.said || item.data?.question?.header || ''))),
   'agent-plan':        (item) => text(plainLine(String(item.data?.said || '').split('\n')[0])),
   'agent-permission':  (item) => text(plainLine(item.data?.said || item.data?.question?.header || '')),
-  'agent-stopped':     (item) => text(wordsAfterTitle(item, item.data?.said || '')),
-  stalled:             (item) => text(wordsAfterTitle(item, item.data?.said || item.why || '')),
-  // The cause in words (resolve-in-card.md §3); the error line itself is the card's content (cardContent).
-  'agent-stuck':       (item) => text(/quota|usage/i.test(item.data?.notification || '') ? 'It hit its usage limit.' : (/sign.?in|log.?in|auth/i.test(item.data?.notification || '') ? 'Its sign-in expired.' : (item.data?.event === 'StopFailure' || item.data?.state === 'gone' ? 'It stopped on an error.' : wordsAfterTitle(item, item.data?.said || '')))),
+  'agent-stopped':     (item) => text(agentLine(item)),
+  'agent-report':      (item) => text(agentLine(item)),
+  'discussion-done':   (item) => text(agentLine(item, item.data?.discussion?.said || '')),
+  'discussion-question': (item) => text(plainLine(item.data?.discussion?.said || '')),
+  stalled:             (item) => text(agentLine(item, item.data?.said || item.why || '')),
+  // The cause in words (resolve-in-card.md §3); the error itself is in its conversation, where the face lands.
+  'agent-stuck':       (item) => text(/quota|usage/i.test(item.data?.notification || '') ? 'It hit its usage limit.' : (/sign.?in|log.?in|auth/i.test(item.data?.notification || '') ? 'Its sign-in expired.' : (item.data?.event === 'StopFailure' || item.data?.state === 'gone' ? 'It stopped on an error.' : agentLine(item)))),
   'review-findings':   (item) => withAuthor(item),
   'review-post':       (item) => withAuthor(item),
   'review-response':   (item, ctx) => withAuthor(item, sinceLine(ctx?.since)),
+  'review-look-again': (item, ctx) => withAuthor(item, sinceLine(ctx?.since)),
   'review-asked':      (item) => withAuthor(item, size(item.data?.pr?.stat)),
   'review-unstarted':  (item) => withAuthor(item, size(item.data?.pr?.stat)),
   'reply-drafts':      (item, ctx) => {
@@ -806,7 +1046,9 @@ export const PREP_LINE = {
     return t ? text(`${ t.lastAuthor ? `@${ t.lastAuthor }: ` : '' }“${ firstSentence(t.body).slice(0, 140) }”`) : text('Changes were requested');
   },
   'fix-feedback':      (item, ctx) => PREP_LINE['changes-requested'](item, ctx),
-  rerequest:           (item, ctx) => text(ctx?.again?.length ? `${ atNames(ctx.again) } · every thread answered` : 'Every thread is answered'),
+  rerequest:           (item, ctx) => (item.data?.reviewedBefore
+    ? text(`${ atNames(ctx?.again || item.data.again || []) } reviewed it · nobody is asked now`)
+    : text(ctx?.again?.length ? `${ atNames(ctx.again) } · every thread answered` : 'Every thread is answered')),
   'jira-urgent':       (item) => text([item.data?.bug?.priority, item.data?.bug?.status].filter(Boolean).join(' · ')),
   'jira-bug':          (item) => text([item.data?.bug?.priority, item.data?.bug?.status].filter(Boolean).join(' · ')),
   'issue-in-progress': (item) => text([(item.data?.issue?.labels || [])[0], item.data?.issue?.milestone].filter(Boolean).join(' · ')),
@@ -814,7 +1056,7 @@ export const PREP_LINE = {
   'pick-up':           () => null,
   conflicts:           () => text('Conflicts with the base branch'),
   'pr-red':            (item, ctx) => {
-    // The checks themselves, each flaky or real, are the card's content (cardContent).
+    // The checks themselves, each flaky or real, are the PR view's Checks tab, where the face lands.
     const failing = ctx?.verdict?.failing || [];
     const flaky = failing.filter((f) => f.flake).length;
 
@@ -846,8 +1088,18 @@ export const PREP_LINE = {
   },
 };
 
-/** A card's prep line (PREP_LINE), or null when its task has none or the data does not say. */
+/**
+ * A card's prep line (PREP_LINE), or null when its task has none or the data does not say. An agent's card
+ * always has one, for its mark to stand before: with no words, what the task is ("Question for you").
+ */
 export function prepLineOf(item, context = {}) {
+  if (item?.data?.discussion) {
+    const said = agentLine(item, item.data.discussion.said || '');
+
+    if (said) {
+      return { text: said };
+    }
+  }
   const build = item && PREP_LINE[item.task];
   const line = build ? build(item, context || {}) : null;
 
@@ -858,305 +1110,12 @@ export function prepLineOf(item, context = {}) {
       return approved;
     }
   }
+  if (line && line.text) {
+    return line;
+  }
 
-  return line && line.text ? line : null;
+  return agentFigure(item) && TASKS[item.task] ? { text: TASKS[item.task].label } : null;
 }
-
-// ── Resolving from the card (resolve-in-card.md §2, §3) ──
-
-/** Defaults the person can overrule, one line each. */
-export const CONFIRM_IN_CARD = true; // an irreversible decision asks on the card itself, a second press, not a dialog
-export const PRESELECT_TOP_REVIEWER = true; // the picker's top suggestion starts ticked (ticking writes nothing)
-export const MARK_ALL_VISIBLE_DRAFTS = true; // "Mark N good" marks every draft the card shows
-
-/**
- * The decisions that cannot be taken back: each asks on the card first (CONFIRM_IN_CARD). Requesting
- * reviewers and marking ready notify people on GitHub at once, so they are here too (pm-mywork's criterion
- * 133, over the designer's Undo).
- */
-export const IRREVERSIBLE = new Set(['merge', 'bot-merge', 'send-replies', 'post-review', 'rerequest', 'update-branch', 'request-reviewers', 'mark-ready']);
-
-/** The resolves with a true Undo: only these offer it (mark good and draft edits live in the sheet today). */
-export const UNDOABLE = new Set(['mark-good', 'snooze', 'done', 'edit-draft']);
-
-/**
- * The decision a card makes itself, without its sheet, for the tasks that have one wired: the runner's id
- * (home/next-up-run.ts decideNextUp), what it says, and whether it is irreversible. Null: the card's primary
- * starts work, answers in the card (agents), or opens the sheet.
- */
-export function cardDecision(item) {
-  const n = item?.number ? ` #${ item.number }` : '';
-  const drafts = item?.data?.drafts || [];
-  const decide = (id, label, how = {}) => ({
-    id, label, how, irreversible: IRREVERSIBLE.has(id), confirm: id === 'mark-ready' ? `Confirm: Mark${ n } ready` : `Confirm: ${ label }${ n }`,
-  });
-
-  switch (item?.task) {
-  case 'merge':
-    return decide('merge', 'Merge');
-  case 'dependabot':
-    return item.data?.kind === 'cleared' && item.data.green ? decide('bot-merge', 'Approve & merge') : null;
-  case 'reply-drafts':
-    return drafts.length && drafts.every((d) => d.status === 'approved') ? decide('send-replies', `Send ${ drafts.length } repl${ drafts.length === 1 ? 'y' : 'ies' }`, { count: drafts.length }) : null;
-  case 'review-post':
-    return decide('post-review', 'Post the review', { event: 'COMMENT' });
-  case 'rerequest':
-    return decide('rerequest', 'Re-request review');
-  case 'draft-green':
-    return decide('mark-ready', 'Mark ready');
-  case 'draft-to-read':
-    // The agent's draft is marked ready from the card, as a green draft is (pm-mywork, criterion 117).
-    return item.number ? decide('mark-ready', 'Mark ready') : null;
-  case 'pr-red':
-    return item.data?.verdict?.flakesOnly ? decide('rerun', 'Rerun flaky checks', { flakesOnly: true }) : null;
-  default:
-    return null;
-  }
-}
-
-/**
- * A card's secondary that only the card has (resolve-in-card.md §3), read beside cardSecondary, which the
- * sheets' footers read too: "Ask for changes" on the agent's draft opens its conversation at the box, where
- * the person says what to change (the sheet keeps its own "Ask for changes").
- */
-export function cardOnlySecondary(item) {
-  if (item?.task === 'draft-to-read' && item.workspace) {
-    return {
-      id: 'ask-changes', label: 'Ask for changes', irreversible: false, opens: true, source: { view: 'chat', focus: 'composer', strip: true },
-    };
-  }
-
-  return null;
-}
-
-/** The one secondary a card may carry beside its primary (resolve-in-card.md §3). */
-export function cardSecondary(item) {
-  if (item?.task === 'pr-red' && !item.data?.verdict?.flakesOnly) {
-    return { id: 'rerun', label: 'Rerun failed jobs', how: { flakesOnly: false }, irreversible: false };
-  }
-
-  return null;
-}
-
-// ── Resolve in the card: each type's minimal content and its decisions (resolve-in-card.md §3) ──
-
-/** Drafted replies a card shows before "N more" (in place), by width, and once expanded (beyond: Look closer). */
-export const CARD_DRAFTS = { wide: 2, narrow: 1, expanded: 5 };
-/** Suggested reviewers a card offers as chips (on a phone, the first two: each chip is 44 tall there). */
-export const CARD_PEOPLE = 4;
-export const CARD_PEOPLE_NARROW = 2;
-/** Failing checks a card names (on a phone, the first: the prep line counts the rest). */
-export const CARD_CHECKS = { wide: 2, narrow: 1 };
-
-/**
- * The drafted replies a card shows: the first `shown`, or on a phone (`advance`) the first one not yet
- * marked good, one at a time, so Mark good moves the card on to the next in place (as a finding does).
- */
-export function visibleDrafts(drafts = [], shown = Infinity, advance = false) {
-  if (advance) {
-    const next = drafts.find((d) => !d.good) || drafts[0];
-
-    return next ? [next] : [];
-  }
-
-  return drafts.slice(0, shown);
-}
-
-/** A PR template's own lines, which say nothing about the change: skipped for the description's lead. */
-const TEMPLATE_LINE = /^(summary|occurred changes and\/or fixed issues|technical notes( summary)?|areas or cases that should be tested|areas which could experience regressions|screenshot\/video|checklist|what this pr does.*|original pr body:?|original text redacted.*|this is an automated request.*|(fixes|closes|resolves|part of)\b.*)$/i;
-
-/** A description's first sentence that says something, past the template's headings and its "Fixes #n". */
-export function descriptionLead(body) {
-  for (const line of String(body || '').split('\n')) {
-    const said = plainLine(line);
-
-    // A heading ("Description", "Note") or a lead-in to a list ("Merge after the backend PR:") says nothing yet.
-    if (said && !TEMPLATE_LINE.test(said) && !/^\[( |x|X)\]/.test(said) && !/:$/.test(said) && said.split(/\s+/).length >= 4) {
-      return clip(firstSentence(said), 200);
-    }
-  }
-
-  return '';
-}
-
-/** "39 checks pass · no conflicts", what a merge card says of its PR as it stands. */
-export function mergeLine(pr = {}) {
-  const total = Number(pr.checks?.total) || 0;
-  const state = String(pr.mergeState || '').toUpperCase();
-
-  return [
-    total ? n(total, 'check passes', 'checks pass') : 'Checks pass',
-    state === 'DIRTY' ? 'conflicts with its base' : 'no conflicts',
-    state === 'BEHIND' ? 'behind its base' : '',
-    state === 'BLOCKED' ? 'GitHub says merging is blocked' : '',
-  ].filter(Boolean).join(' · ');
-}
-
-/**
- * The reviewers a card suggests for a PR nobody is asked on (needs-reviewers): who the person asked on
- * their other open PRs, then who they ask most (`frequent`, github.ts topReviewers), each once, never the
- * author or a bot. Read only from what the page holds; the sheet's picker adds the repository's pool.
- */
-export function suggestedReviewers(item, { mine = [], frequent = [] } = {}) {
-  const author = lower(item?.data?.pr?.author);
-  const bot = (who) => /\[bot\]$/i.test(who) || /^(dependabot|renovate|github-actions|codecov)$/i.test(who);
-  const seen = new Set();
-  const out = [];
-  const rows = [
-    ...(mine || []).filter((pr) => Number(pr?.number) !== Number(item?.number)).flatMap((pr) => (pr?.reviewers || []).map((who) => ({ login: String(who || ''), why: `You asked them on #${ pr.number }` }))),
-    ...(frequent || []).map((f) => ({ login: String(f?.who || ''), why: Number(f?.count) > 1 ? `Asked on ${ f.count } of your PRs` : 'You ask them often' })),
-  ];
-
-  for (const row of rows) {
-    const key = lower(row.login);
-
-    if (key && !key.includes('/') && !seen.has(key) && key !== author && !bot(row.login)) {
-      seen.add(key);
-      out.push(row);
-    }
-  }
-
-  return out.slice(0, CARD_PEOPLE);
-}
-
-/**
- * What a card shows to resolve it, past its title and prep line, per type (resolve-in-card.md §3), or null
- * when the prep line is all of it. `ctx` is what next-up-data read for the subject; `marks` the drafts this
- * visit marked, by id, over what was read. Each part is small and plain:
- * - `summary` (a review's description lead) and `badge` (CI, only when failing);
- * - `quote` `{ who, text }` (the newest reply since your review);
- * - `drafts` `[{ id, who, said, reply, good }]` (reply-drafts, all of them; the card shows the first few);
- * - `line` (a merge's checks and conflicts);
- * - `checks` `[{ name, flaky, line }]` (pr-red, at most 2);
- * - `error` (a stuck agent's error line, when the title is not already it);
- * - `people` `[{ login, why }]` (needs-reviewers).
- */
-export function cardContent(item, ctx = {}, { mine = [], marks = {} } = {}) {
-  const pr = item?.data?.pr || {};
-
-  switch (item?.task) {
-  case 'review-asked':
-  case 'review-unstarted': {
-    const summary = descriptionLead(pr.body);
-    const badge = Number(pr.checks?.failing) ? { label: `CI failing · ${ n(Number(pr.checks.failing), 'check', 'checks') }`, tone: 'error' } : null;
-
-    return summary || badge ? { summary, badge } : null;
-  }
-  case 'review-response':
-    return ctx?.since?.newest ? { quote: { who: ctx.since.newestBy || '', text: ctx.since.newest } } : null;
-  case 'reply-drafts': {
-    const drafts = (ctx?.drafts || item.data?.drafts || []).map((d) => ({
-      id:    d.id,
-      who:   d.who || '',
-      said:  plainLine(d.said || ''),
-      reply: plainLine(d.body || ''),
-      good:  (marks[d.id] || d.status) === 'approved',
-    }));
-
-    return drafts.length ? { drafts } : null;
-  }
-  case 'merge':
-    return { line: mergeLine(pr) };
-  case 'agent-stuck': {
-    // The error line, as code, unless the title already is it (agentTitle took the last words).
-    const line = plainLine(String(item.data?.said || '').split('\n').find((l) => l.trim()) || '');
-
-    return line && !plainLine(item.title || '').startsWith(line.slice(0, 60)) ? { error: clip(line, 200) } : null;
-  }
-  case 'pr-red': {
-    const checks = (ctx?.verdict?.failing || []).slice(0, 2).map((f) => ({
-      name: String(f.name || ''), flaky: !!f.flake, line: clip(plainLine(String(f.assertion || '').split('\n').find((l) => l.trim()) || ''), 200),
-    }));
-
-    return checks.length ? { checks } : null;
-  }
-  case 'needs-reviewers': {
-    const people = suggestedReviewers(item, { mine, frequent: ctx?.frequent || [] });
-
-    return people.length ? { people } : null;
-  }
-  default:
-    return null;
-  }
-}
-
-/** The drafts a card's "Mark N good" marks: every one it shows that is not marked yet (MARK_ALL_VISIBLE_DRAFTS). */
-export function draftsToMark(drafts = [], shown = Infinity, advance = false) {
-  const visible = visibleDrafts(drafts, MARK_ALL_VISIBLE_DRAFTS ? shown : 1, advance);
-
-  return visible.filter((d) => !d.good).map((d) => d.id);
-}
-
-/**
- * The decision a card makes from what it shows, for the types resolved in place (resolve-in-card.md §3),
- * or null where its primary starts work, answers an agent or opens its sheet (nextUpRowActions). Beside
- * cardDecision, which the sheets' footers read too, so a choice made only on the card (the chips, the
- * visible drafts) never reaches a sheet. Each answers `{ id, label, how, irreversible, confirm, undo,
- * external }`:
- * - irreversible: asks on the card, "Confirm: <verb> <subject>", for 6 s (CONFIRM_IN_CARD);
- * - undo: whether its outcome row may offer Undo (UNDOABLE);
- * - external: opens GitHub in a new tab and writes nothing from here.
- * `content` is cardContent's answer, `picked` the chips chosen (needs-reviewers), `shown` how many drafts show,
- * `advance` a phone's one draft at a time (visibleDrafts).
- */
-export function cardResolve(item, ctx = {}, {
-  content = null, picked = null, shown = Infinity, advance = false,
-} = {}) {
-  const num = item?.number ? `#${ item.number }` : 'it';
-  const make = (id, label, how = {}, confirm = '') => ({
-    id, label, how, irreversible: IRREVERSIBLE.has(id), confirm: confirm || `Confirm: ${ label } ${ num }`, undo: UNDOABLE.has(id), external: false,
-  });
-
-  switch (item?.task) {
-  case 'reply-drafts': {
-    const drafts = content?.drafts || [];
-
-    if (!drafts.length) {
-      return null;
-    }
-    const unmarked = draftsToMark(drafts, shown, advance);
-
-    if (drafts.some((d) => !d.good)) {
-      // Marking is dev-api's draft mark only: nothing posts, and Undo takes it off again. With every shown
-      // draft marked and more behind "N more", the next step is reading those, in place.
-      return unmarked.length
-        ? { ...make('mark-good', `Mark ${ unmarked.length } good`, { ids: unmarked }), irreversible: false }
-        : { ...make('show-drafts', `Show ${ drafts.length - Math.min(shown, drafts.length) } more to mark`), irreversible: false, local: true };
-    }
-    const again = ctx?.again || [];
-    const count = n(drafts.length, 'reply', 'replies');
-
-    return make('send-replies', `Send ${ count }`, { count: drafts.length, rerequest: again.length > 0, reviewers: again }, `Confirm: Send ${ count } on ${ num }${ again.length ? `, ask ${ atNames(again) } again` : '' }`);
-  }
-  case 'needs-reviewers': {
-    const logins = picked || [];
-
-    if (!content?.people?.length) {
-      return null;
-    }
-
-    return logins.length
-      ? make('request-reviewers', logins.length === 1 ? `Request @${ logins[0] }` : `Request ${ logins.length } reviewers`, { logins }, `Confirm: Request ${ atNames(logins) } on ${ num }`)
-      : { ...make('request-reviewers', 'Choose someone to ask', { logins: [] }), disabled: true };
-  }
-  case 'rerequest': {
-    const again = ctx?.again || [];
-
-    return make('rerequest', 'Re-request review', { reviewers: again }, `Confirm: Re-request ${ again.length ? atNames(again) : 'review' } on ${ num }`);
-  }
-  case 'behind':
-    // dev-api has no route that updates a branch: the decision is GitHub's own button, said as such.
-    return item.url ? {
-      id: 'update-branch-github', label: 'Update branch on GitHub', how: {}, irreversible: false, confirm: '', undo: false, external: true, url: item.url,
-    } : null;
-  default: {
-    const decision = cardDecision(item);
-
-    return decision ? { ...decision, undo: UNDOABLE.has(decision.id), external: false } : null;
-  }
-  }
-}
-// ── end: resolve in the card ──
 
 // ── The order is right from first paint (pm-mywork, criterion 137) ──
 /** How long Next up holds its list as skeletons, at most, for what decides the order to arrive. */
@@ -1183,7 +1142,7 @@ export function orderSettled({
 // ── end: order settled ──
 
 /** The agent prompts that wait on the person's one answer: never hidden behind "Show more". */
-const WAITING_AGENT = new Set(['agent-plan', 'agent-permission', 'agent-question', 'agent-stopped']);
+const WAITING_AGENT = new Set(['agent-plan', 'agent-permission', 'agent-question', 'agent-stopped', 'discussion-question']);
 
 /**
  * How many of Next up's ranked items show before "Show N more" (the person, 2026-11-27: one ordered list,
@@ -1215,11 +1174,77 @@ export function isAgent(item) {
  * question or a new review bring it back. Group 1 is never done.
  */
 export function stillDone(item, doneAt) {
-  if (!doneAt || isAgent(item)) {
+  if (!doneAt) {
     return false;
   }
 
+  // A conversation's card too (the person, 2026-11-27): handled as of its last agent turn, back on a newer one.
   return time(doneAt) >= time(item.changedAt);
+}
+
+/** The cards that are an agent waiting on an answer: a new one ends a snooze early. */
+const QUESTIONS = new Set(['agent-plan', 'agent-permission', 'agent-question', 'discussion-question']);
+
+/**
+ * The key a card's snooze is kept under (`focus.snoozed`). A question's is that question's (its key and when it
+ * was asked), so a NEW question, which needs the person, is not hidden by a snooze made before it; any other card's
+ * is its own key, so a question arriving on a snoozed conversation shows at once too.
+ */
+export function snoozeKeyOf(item) {
+  return QUESTIONS.has(item?.task) ? `${ item.key }?${ time(item.changedAt) }` : item?.key;
+}
+
+/**
+ * What the workspace says it finished (a `dev:task-done` event's detail, task-done.ts `TaskDone`: `{ task, workspace?,
+ * repo?, number?, conversation? }`, nextup-done-removal.md), by the Next up tasks each kind finishes. A kind not here
+ * is taken as a Next up task itself; none finishes every card of its PR or workspace. `answered` and `replied` carry
+ * only their conversation, and match by it.
+ */
+const DONE_TASKS = {
+  read:                  ['discussion-done', 'agent-report', 'agent-stopped', 'stalled'],
+  answered:              ['discussion-question', 'agent-question', 'agent-plan', 'agent-permission'],
+  replied:               ['agent-stopped', 'agent-report', 'stalled', 'discussion-done', 'discussion-question'],
+  'findings-posted':     ['review-findings', 'review-post'],
+  'replies-sent':        ['reply-drafts', 'rerequest'],
+  'review-submitted':    ['review-response', 'review-look-again', 'review-asked', 'review-unstarted', 'review-findings', 'review-post'],
+  merged:                ['merge', 'dependabot', 'conflicts', 'behind'],
+  'marked-ready':        ['draft-green', 'draft-to-read'],
+  'reviewers-requested': ['needs-reviewers', 'rerequest'],
+  'ci-rerun':            ['pr-red'],
+  'agent-started':       ['review-asked', 'review-unstarted', 'issue-not-started', 'issue-in-progress', 'jira-bug', 'jira-urgent', 'changes-requested', 'fix-feedback', 'pr-red', 'dependabot'],
+};
+
+/** Whether a finished task (`detail`) is this card's: its conversation, or its PR or workspace and its task. */
+export function doneMatches(item, detail) {
+  if (!item || !detail) {
+    return false;
+  }
+  const conversation = String(detail.conversation || '');
+
+  if (conversation && (item.conversation === conversation || item.data?.discussion?.conversation === conversation)) {
+    return true;
+  }
+  const tasks = DONE_TASKS[detail.task] || (detail.task ? [detail.task] : null);
+
+  if (conversation && !detail.task) {
+    return false;
+  }
+  if (tasks && !tasks.includes(item.task)) {
+    return false;
+  }
+  const samePr = !!detail.number && Number(item.number) === Number(detail.number) && (!detail.repo || !item.repo || lower(detail.repo) === lower(item.repo));
+  const sameWorkspace = !!detail.workspace && item.workspace === detail.workspace;
+
+  return samePr || sameWorkspace;
+}
+
+/**
+ * Whether a finished task still hides a card: `finished` is `[{ detail, at }]`, each when the workspace said it was
+ * done. The card stays away until a read shows a newer reason for it (its `changedAt` after the mark), so a slow read
+ * cannot bring it back for a moment, while a new question or a new agent turn does.
+ */
+export function finishedHides(item, finished = []) {
+  return (finished || []).some((mark) => doneMatches(item, mark.detail) && time(item.changedAt) <= Number(mark.at || 0));
 }
 
 /** Whether a snooze still hides an item. */
@@ -1236,13 +1261,13 @@ export function stillSnoozed(until, now = Date.now()) {
  * - ranked by the table, and split into its groups. `snoozed` is what a snooze hides, for "N snoozed".
  */
 export function nextUp(items, {
-  repos = [], without = [], hideRules = [], snoozed = {}, done = {}, now = Date.now(), interruptDuty = false, order = NEXT_UP_ORDER,
+  repos = [], without = [], hideRules = [], snoozed = {}, done = {}, finished = [], now = Date.now(), interruptDuty = false, order = NEXT_UP_ORDER,
 } = {}) {
   const table = orderFor({ interruptDuty, order });
   const only = new Set((repos || []).map(lower));
   const not = new Set((without || []).map(lower));
   const hidden = new Set(hideRules || []);
-  const scoped = items.filter((item) => (interruptDuty || !DUTY_TASKS.includes(item.task)) && (isAgent(item) || (
+  const scoped = foldDiscussions(items).filter((item) => (interruptDuty || !DUTY_TASKS.includes(item.task)) && (isAgent(item) || (
     (!item.repo || ((!only.size || only.has(lower(item.repo))) && !not.has(lower(item.repo)))) && !hidden.has(item.task)
   )));
   const rows = rank(oneRowPerSubject(scoped, table), table);
@@ -1250,10 +1275,10 @@ export function nextUp(items, {
   const asleep = [];
 
   for (const item of rows) {
-    if (stillDone(item, done[item.key])) {
+    if (stillDone(item, done[item.key]) || finishedHides(item, finished)) {
       continue;
     }
-    (stillSnoozed(snoozed[item.key], now) ? asleep : shown).push(item);
+    (stillSnoozed(snoozed[snoozeKeyOf(item)], now) ? asleep : shown).push(item);
   }
 
   return {
@@ -1266,7 +1291,7 @@ export function nextUp(items, {
 
 // ── What a row offers ──────────────────────────────────────────────────────────────────────────────
 
-/** Snooze lengths: an agent waiting on the person may be put off an hour at most. */
+/** Snooze lengths, the same for every card, a conversation's too (the person, 2026-11-27). */
 export function snoozeChoices(item, now = new Date()) {
   const hour = 3600_000;
   const tomorrow = new Date(now);
@@ -1280,76 +1305,213 @@ export function snoozeChoices(item, now = new Date()) {
     { id: 'snooze-week', label: 'Snooze a week', until: new Date(now.getTime() + 7 * 24 * hour).toISOString() },
   ];
 
-  return isAgent(item) ? all.slice(0, 1) : all;
+  return all;
 }
 
-/** The caret's item for reading what a row is about, by task, where it is not the title's source. */
-const READ = {
-  'fix-feedback':      { label: 'Read the comments', source: { view: 'pr', focus: 'filter:unresolved' } },
-  'changes-requested': { label: 'Read the comments', source: { view: 'pr', focus: 'first:changes' } },
-  'pr-red':            { label: 'Read the failing check', source: { view: 'pr', focus: 'tab:checks' } },
-  'review-response':   { label: 'See what changed since your review', source: { view: 'pr', focus: 'since-review' } },
+/** A card about an agent waiting on the person: it carries the agent mark, and with no workspace opens the drawer. */
+export function isAgentCard(item) {
+  return isAgent(item) || !!agentFigure(item);
+}
+
+/** What a start starts, by task, when its work has no workspace yet (nextup-workspace-modal.md §2.1 rule 2). */
+const STARTS = {
+  'review-asked': 'review', 'review-unstarted': 'review', 'issue-not-started': 'fix', 'issue-in-progress': 'fix', 'jira-bug': 'jira-triage', 'jira-urgent': 'jira-triage', 'changes-requested': 'address-feedback', 'fix-feedback': 'address-feedback', 'pr-red': 'fix-ci',
 };
 
+/** Tasks a start always begins, workspace or not: a review not started, an issue, a Jira step. */
+const ALWAYS_STARTS = new Set(['review-asked', 'review-unstarted', 'issue-not-started', 'issue-in-progress', 'jira-bug', 'jira-urgent']);
+
 /**
- * A row's actions, `{ primary, menu }`. The primary is the task's (or what its data says instead: Mark 1
- * good while a draft is unmarked, Rerun flaky checks, Finish the review, Approve & merge a cleared bump).
- * The menu: reading the source another way, Snooze, Done (never for an agent), GitHub or Jira in a new
- * tab, and last, labeled as such, the only way to leave My Work: "Go to the workspace page".
+ * Which press a card's face is (nextup-workspace-modal.md §2.1):
+ * - `workspace` (1): its workspace in the modal, at the item (workspaceLinkOf); nothing is written;
+ * - `start` (2): starts the work in one press, then opens the modal on the started conversation;
+ * - `pr` (3): a decision on a PR with no workspace: the workspace page's PR view in the modal;
+ * - `drawer` (4): a drawer agent: the agent drawer at its conversation;
+ * - `place` (5): Done in place (a task of your own), or GitHub in a new tab (Pick one).
  */
-export function nextUpRowActions(item, now = new Date()) {
-  const task = TASKS[item.task] || TASKS['review-asked'];
-  let primary = { ...task.primary };
-  const drafts = item.data?.drafts || [];
+export function faceRuleOf(item) {
+  const task = item?.task;
 
-  if (item.task === 'reply-drafts') {
-    const unmarked = drafts.filter((d) => d.status !== 'approved').length;
+  if (task === 'my-task' || task === 'pick-up') {
+    return 'place';
+  }
+  if (isAgentCard(item) && !item.workspace) {
+    return 'drawer';
+  }
+  if (task === 'dependabot') {
+    if (item.data?.kind === 'cleared' && item.data.green) {
+      return item.workspace ? 'workspace' : 'pr';
+    }
 
-    primary = unmarked
-      ? { id: 'open-source', label: `Mark ${ unmarked } good`, opens: true }
-      : { id: 'open-source', label: `Send ${ drafts.length } repl${ drafts.length === 1 ? 'y' : 'ies' }`, opens: true };
+    return 'start';
   }
-  if (item.task === 'pr-red' && item.data?.verdict?.flakesOnly) {
-    primary = { id: 'open-source', label: 'Rerun flaky checks', opens: true };
+  if (ALWAYS_STARTS.has(task)) {
+    return 'start';
   }
-  if (item.task === 'review-findings' && item.data?.empty) {
-    primary = { ...primary, label: 'Finish the review' };
-  } else if (item.task === 'review-findings' && Number(item.data?.pending) > 0) {
-    // The count that sizes the work is in the label, not on the card (decision-sources.md §1.1).
-    primary = { ...primary, label: `Go through ${ item.data.pending } finding${ Number(item.data.pending) === 1 ? '' : 's' }` };
+  if (item.workspace) {
+    return 'workspace';
   }
-  if (item.task === 'dependabot') {
-    primary = item.data?.kind === 'cleared' && item.data.green
-      ? { id: 'open-source', label: 'Approve & merge', opens: true }
-      : (item.data?.kind === 'advisory' ? { id: 'alert-fix', label: 'Start fix', starts: true } : { id: 'bot-review', label: item.data?.review ? 'Review again' : 'Review', starts: true });
-  }
-  if (item.task === 'agent-stuck') {
-    // The fix for the cause (pm-mywork, 2026-11-27): Sign in, Restart the agent or Open the terminal.
-    const fix = stuckFix(item);
-    // A workspace's terminal is on its page: the one press here that leaves My Work, and it says so.
-    const label = fix.id === 'terminal' && item.workspace ? 'Go to the workspace terminal' : fix.label;
-
-    primary = { id: 'fix-stuck', label, fix: fix.id };
-  }
-  if (item.task === 'jira-bug' || item.task === 'jira-urgent') {
-    primary = { id: 'jira-triage', label: item.data?.step || 'Triage', starts: true };
+  if (STARTS[task]) {
+    return 'start';
   }
 
-  const read = READ[item.task];
-  const menu = [
-    ...(read ? [{ id: 'open-source', label: read.label, source: read.source }] : []),
-    ...(primary.starts ? [{ id: 'open-source', label: 'Look first', source: sourceOf(item) }] : []),
-    ...snoozeChoices(item, now),
-    ...(isAgent(item) || primary.id === 'done' ? [] : [{ id: 'done', label: 'Done' }]),
-    ...(item.url ? [{ id: 'url', label: item.origin === 'bug' ? 'Open in Jira' : 'Open on GitHub', external: true }] : []),
-    ...(item.workspace ? [{ id: 'go-workspace', label: 'Go to the workspace page', leaves: true }] : []),
-  ];
+  return item.number ? 'pr' : 'workspace';
+}
 
-  return { primary, menu };
+const plural = (count, one, many) => `${ count } ${ count === 1 ? one : many }`;
+
+/** The face's words (§2.2): what the person does on arrival, ending in "…" where the press does not make the write it names. */
+function faceLabel(item, rule) {
+  const task = item?.task;
+  const drafts = item?.data?.drafts || [];
+
+  if (item?.data?.discussion && ['review-findings', 'review-post', 'reply-drafts'].includes(task)) {
+    return 'Read the discussion';
+  }
+  switch (task) {
+  case 'review-findings':
+    if (item.data?.empty) {
+      return 'Finish the review';
+    }
+
+    // No count yet: no words (the card draws its face as a placeholder until the count is read).
+    return Number(item.data?.pending) > 0 ? `Go through ${ plural(Number(item.data.pending), 'finding', 'findings') }` : '';
+  case 'review-post':
+    return 'Finish the review';
+  case 'review-response':
+    return 'See the new commits';
+  case 'review-look-again':
+    return 'Look again';
+  case 'review-asked':
+  case 'review-unstarted':
+    // Not known yet whether the person reviewed it: no words, and no start, until the PR is read.
+    return item.data?.checking ? '' : 'Start the review';
+  case 'reply-drafts':
+    // The pull request view's count: its drafts not marked good ("3 to go"), then Send once every one is.
+    if (!drafts.length) {
+      return 'Go through replies';
+    }
+
+    return draftsToGo(drafts) ? `Go through ${ plural(draftsToGo(drafts), 'reply', 'replies') }` : `Send ${ plural(drafts.length, 'reply', 'replies') }…`;
+  case 'changes-requested':
+  case 'fix-feedback':
+    return rule === 'start' ? 'Address feedback' : 'Read the feedback';
+  case 'pr-red':
+    return rule === 'start' ? 'Fix CI' : 'See the failing checks';
+  case 'conflicts':
+    return 'See the conflicts';
+  case 'behind':
+    return 'Update branch…';
+  case 'merge':
+    return 'Merge…';
+  case 'draft-green':
+    return 'Mark ready…';
+  case 'rerequest':
+    return 'Re-request review…';
+  case 'needs-reviewers':
+    return 'Request reviewers…';
+  case 'thin':
+    return 'See the description';
+  case 'draft-to-read':
+    return 'Read the draft';
+  case 'no-pr':
+    return 'Read the change';
+  case 'agent-plan':
+    return 'Read the plan';
+  case 'agent-question':
+  case 'agent-permission':
+    return 'Answer';
+  case 'agent-stopped':
+  case 'stalled':
+    return 'Reply';
+  case 'agent-stuck':
+    return 'See what happened';
+  case 'agent-report':
+    return HANDS_OVER.test(plainLine(item.data?.said || '')) ? 'Review the agent\'s report' : 'View the agent\'s report';
+  case 'discussion-done':
+    return 'Read the discussion';
+  case 'discussion-question':
+    return 'Answer the agent\'s question';
+  case 'issue-not-started':
+  case 'issue-in-progress':
+    return 'Start fix';
+  case 'jira-bug':
+  case 'jira-urgent':
+    return item.data?.step || 'Triage';
+  case 'dependabot':
+    if (rule !== 'start') {
+      return 'Approve & merge…';
+    }
+    if (item.data?.kind === 'advisory') {
+      return 'Start fix';
+    }
+
+    return item.data?.review ? 'Review again' : 'Review';
+  case 'my-task':
+    return 'Done';
+  case 'pick-up':
+    return 'Pick one';
+  default:
+    return (TASKS[task] || TASKS['review-asked']).primary.label;
+  }
+}
+
+/** What a start runs (home/next-up-run.ts startNextUp), by task: a Dependabot card's is its kind's. */
+function startOf(item) {
+  if (item?.task === 'dependabot') {
+    return item.data?.kind === 'advisory' ? 'alert-fix' : 'bot-review';
+  }
+
+  return STARTS[item?.task] || 'review';
 }
 
 /**
- * The decisions that write or send, each of which is made in its source and asks first there, naming its
- * subject. A test holds each to `confirm` in row-actions.mjs too.
+ * A row's actions, `{ primary, menu, groups }` (nextup-workspace-modal.md §2). The primary is the split button's
+ * face: `{ id, label, rule, link, starts?, pr?, external?, url? }`, `rule` as faceRuleOf says, `link` where it
+ * lands (workspaceLinkOf). The menu is its caret, in groups, each row carrying its `group`:
+ * - `look`: "Look first", only on a card whose face starts an agent and that has something to look at first (its
+ *   PR, or its workspace not started); nothing starts. Issues and Jira bugs have none: Open on GitHub is that;
+ * - `later`: Snooze, then Done, the same on every card, a conversation's too (the person, 2026-11-27);
+ * - `leave`: GitHub or Jira in a new tab, and last, labeled as such, the only way to leave My Work: "Go to the
+ *   workspace page", with the face's link; for a drawer conversation, "Open in the agent drawer".
+ * `groups` is the same rows by group, the empty ones left out, for the dividers between them. No facts, no Look
+ * closer (the face is that press), no secondary and no reading row: those were in-card resolution.
  */
-export const CONFIRMED = ['merge', 'bot-merge', 'mark-ready', 'update-branch', 'rerequest', 'send-replies'];
+export function nextUpRowActions(item, now = new Date()) {
+  const rule = faceRuleOf(item);
+  const link = workspaceLinkOf(item);
+  const pr = item?.number && item?.repo && !String(item.subject || '').startsWith('issue:') ? { repo: item.repo, number: Number(item.number) } : null;
+  const primary = {
+    id: { workspace: 'open', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: item?.task === 'my-task' ? 'done' : 'open-url' }[rule],
+    label: faceLabel(item, rule),
+    rule,
+    link,
+    ...(rule === 'start' ? { starts: true } : {}),
+    ...(rule === 'pr' ? { pr } : {}),
+    ...(item?.task === 'pick-up' ? { external: true, url: item.url } : {}),
+    // Opening a report is viewing it: the press writes the conversation's read mark (conversation-reads.ts).
+    ...(item?.task === 'agent-report' ? { views: true } : {}),
+    // Whether the person reviewed it is not read yet: the face starts nothing until it is.
+    ...(item?.data?.checking ? { disabled: true } : {}),
+  };
+  const lookFirst = rule === 'start' && (item.workspace || (pr && !/^(issue|bug|alert):/.test(String(item.subject || ''))));
+  const groups = [
+    (lookFirst ? [{
+      id: 'look-first', label: 'Look first', ...(item.workspace ? { workspace: item.workspace } : { pr }),
+    }] : []).map((row) => ({ ...row, group: 'look' })),
+    [
+      ...snoozeChoices(item, now),
+      ...(primary.id === 'done' ? [] : [{ id: 'done', label: 'Done' }]),
+    ].map((row) => ({ ...row, group: 'later' })),
+    [
+      ...(item.url && item.task !== 'pick-up' ? [{ id: 'url', label: item.origin === 'bug' ? 'Open in Jira' : 'Open on GitHub', external: true }] : []),
+      ...(item.workspace ? [{
+        id: 'go-workspace', label: 'Go to the workspace page', leaves: true, link,
+      }] : []),
+      // A drawer conversation's equivalent: the drawer, at it.
+      ...(!item.workspace && item.conversation ? [{ id: 'open-drawer', label: 'Open in the agent drawer' }] : []),
+    ].map((row) => ({ ...row, group: 'leave' })),
+  ].filter((rows) => rows.length);
+
+  return { primary, menu: groups.flat(), groups };
+}

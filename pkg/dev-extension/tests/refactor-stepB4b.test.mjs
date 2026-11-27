@@ -338,6 +338,8 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     updatedAt:       '2026-11-13T01:00:00Z',
     pushedAt:        '2026-11-12T00:00:00Z',
     reviewedAt:      '',
+    // Since 2026-11-27: the person's own review's side, from their reviews (rancher/security-ui-exts#867).
+    myReviewState:   '',
     reviewRequested: true,
     commentedAt:     '2026-11-10T00:00:00Z',
     reviewers:       [ME, 'ui'],

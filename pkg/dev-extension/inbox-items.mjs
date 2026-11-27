@@ -248,9 +248,11 @@ export function inboxItems(src) {
 }
 
 /**
- * The panel's view of the items, given what was read and dismissed (`state`: `{ [id]: { fp, read, dismissed } }`):
- * `{ shown, dismissed, badge, fyi, fyiUnread, blocking, heading }`: `badge` counts the unread Blocking and Needs you items,
- * `fyi` and `fyiUnread` the For your information ones. An item dismissed or read at another fingerprint is new again.
+ * The panel's view of the items, given what was read, seen and dismissed (`state`: `{ [id]: { fp, read, seen,
+ * dismissed } }`): `{ shown, dismissed, badge, fyi, fyiUnread, unseen, blocking, heading }`: `badge` counts the unread
+ * Blocking and Needs you items, `fyi` and `fyiUnread` the For your information ones, and `unseen` the shown items in
+ * any group the open panel has not shown yet (the bell pulses for those). An item dismissed, read or seen at another
+ * fingerprint is new again.
  */
 export function inboxView(items, state, now = Date.now()) {
   const held = (item) => {
@@ -270,7 +272,8 @@ export function inboxView(items, state, now = Date.now()) {
       }
       continue;
     }
-    shown.push({ ...item, unread: item.group === 'fyi' ? !entry?.read : true });
+    // Unseen until the panel has shown it at this fingerprint (nextup-cards-v3.md §4.3): what the bell pulses for.
+    shown.push({ ...item, unread: item.group === 'fyi' ? !entry?.read : true, unseen: !entry?.seen });
   }
   const urgent = shown.filter((i) => i.group !== 'fyi' && i.unread);
   const fyi = shown.filter((i) => i.group === 'fyi');
@@ -289,6 +292,7 @@ export function inboxView(items, state, now = Date.now()) {
     badge:     urgent.length,
     fyi:       fyi.length,
     fyiUnread: fyi.filter((i) => i.unread).length,
+    unseen:    shown.filter((i) => i.unseen).length,
     blocking:  shown.some((i) => i.group === 'blocking'),
     heading:  words.join(' · ') || 'Nothing needs you',
   };

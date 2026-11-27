@@ -101,6 +101,14 @@ export default {
       type:    Boolean,
       default: null,
     },
+    /**
+     * Start as its one row (the header, with Open), the conversation drawn once the person opens it: a discussion put
+     * back with the view, with nothing new in it. Going false while it is a row draws it whole.
+     */
+    collapsed: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   data() {
@@ -157,6 +165,19 @@ export default {
       return this.lines ? linesPrompt(this.pr, this.lines, '', this.repo, true) : discussPrompt(this.pr, this.comment, '', this.repo, this.lives, true);
     },
 
+    /**
+     * The key the column keeps this discussion under, for a link to land on it: a finding's id, `gh<id>` for a reply
+     * or thread on GitHub, `rd<id>` for a draft.
+     */
+    anchorKey() {
+      if (this.conclusion || this.lines || !this.comment?.id || !this.pr) {
+        return null;
+      }
+      const prefix = ({ github: 'gh', draft: 'rd', thread: 'gh' })[this.lives] || '';
+
+      return { repo: this.repo, pr: this.pr, key: `${ prefix }${ this.comment.id }` };
+    },
+
     /** The file and the line go into the conversation's id as well (conversation-id.mjs). */
     from() {
       if (this.conclusion) {
@@ -175,7 +196,10 @@ export default {
     In a box of its own, which is what the view finds a discussion by (\`data-discussion\`): the panel
     draws two roots, its box and its phone sheet, and an attribute given to it would land on neither.
   -->
-  <Box data-discussion>
+  <Box
+    data-discussion
+    :data-discussion-key="anchorKey ? anchorKey.key : null"
+  >
     <CodeDiscussion
       :workspace="workspace"
       :title="title"
@@ -185,7 +209,8 @@ export default {
       :initial-message="initialMessage"
       :session="session"
       :reuse="!!conclusion"
-      :sheet-on-mount="pressed"
+      :sheet-on-mount="pressed && !collapsed"
+      :collapsed="collapsed"
       @session="(id) => $emit('session', id)"
       @close="$emit('close')"
     >

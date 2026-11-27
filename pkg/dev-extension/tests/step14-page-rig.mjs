@@ -104,6 +104,9 @@ async function githubLogin() { return 'me'; }
 ${ stripTypeScriptTypes(wiring) }
 ${ probe }
 export async function ciFailures(n: number, repo: string) { globalThis.rig.reads.push('/my-work/pr/' + repo + '/' + n + '/ci'); return { checks: [] }; }
+export async function prReviews(n: number, repo: string) { globalThis.rig.reads.push('/repos/' + repo + '/pulls/' + n + '/reviews'); return []; }
+export const githubBrowserSession = async() => ({ signedIn: true, reachable: true, detail: '' });
+export const submitReview = async() => ({ url: '', posted: 0, moved: [] });
 export const commitsDiff = async() => ({ files: [] });
 export const ghAssetUrl = (u: string) => u;
 export const ghAssetKind = async() => '';
@@ -125,7 +128,11 @@ write('conversations.mjs', 'export const latestAgentReport = async() => null;\n'
 write('workspace-status.mjs', "export const isBot = (who) => /\\[bot\\]$/.test(String(who || '')); export const repoOf = () => 'rancher/dashboard'; export const STAGE_LABELS = { agent: 'Agent review', findings: 'Your pass', submitted: 'Submitted', response: 'Developer responded', approved: 'Approved' };\n");
 write('artifact-kind.mjs', "export const artifactKind = () => 'file';\n");
 write('jira.mjs', "export const jiraDetail = async() => null; export const jiraProposal = async() => null; export const JIRA_BASE = 'https://jira.test';\n");
+// The tallies the rail counts its titles and its Pull request link with, as the pull request view does.
+write('review-findings.ts', pointed(read('review-findings.ts'), { './reviews': './reviews.ts', './review-anchors.mjs': pathToFileURL(path.join(PKG, 'review-anchors.mjs')).href }));
 write('workspace-rail.ts', pointed(read('workspace-rail.ts'), {
+  './review-findings': './review-findings.ts',
+  './components/pr/pr-view.mjs': pathToFileURL(path.join(PKG, 'components', 'pr', 'pr-view.mjs')).href,
   './reviews': './reviews.ts', './github': './github.mjs', './workspace-tools': './workspace-tools.mjs', './components/pr/diff': './diff.mjs', './conversations': './conversations.mjs',
   './api': './api.mjs', './workspace-status': './workspace-status.mjs', './artifact-kind': './artifact-kind.mjs', './jira': './jira.mjs',
 }));

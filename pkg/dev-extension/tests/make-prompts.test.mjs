@@ -138,8 +138,9 @@ test('the workspace page has no info banner: an action\'s result is on its butto
   assert.match(rail, /<UiText\n\s*sr-only\n\s*role="status"\n\s*>\n\s*\{\{ notice \}\}/, 'still said to a screen reader');
   assert.match(rail, /await this\[action\.run\]\(action\.arg\);\n\s*this\.finished\(action\.run\);/);
   assert.match(rail, /await this\.say\(title, text, !button\.fresh, title, button\.label\);\n\s*this\.finished\(button\.skill\);/);
-  assert.match(rail, /v-else-if="done && done\.key === \(a\.skill \|\| a\.run\)"\n\s*name="icon-checkmark"/);
-  assert.match(rail, /\{\{ done && done\.key === \(a\.skill \|\| a\.run\) \? doneLabel\(\) : a\.label \}\}/);
+  // The stage's one split button says it on its face (the person, 2026-11-27: the actions are one split button).
+  assert.match(rail, /v-else-if="splitDone\(actionLayout\.lead\)"\n\s*name="icon-checkmark"/);
+  assert.match(rail, /\{\{ splitDone\(actionLayout\.lead\) \? doneLabel\(\) : actionLayout\.lead\.chosen\.label \}\}/);
   assert.match(source('ui/base/UiText.vue'), /&--sr-only \{[\s\S]*?clip:\s+rect\(0 0 0 0\);/);
 });
 

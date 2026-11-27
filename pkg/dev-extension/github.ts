@@ -505,6 +505,16 @@ export async function requestReviewers(repo: string, pr: number, logins: string[
   const asked: string[] = [];
   const refused: Record<string, string> = {};
 
+  // Several people go to GitHub as one request, so they are notified together. GitHub refuses the
+  // whole request when one of them cannot review, so a refusal is retried one person at a time below,
+  // and what comes back names who was refused and why.
+  if (logins.length > 1) {
+    try {
+      await rest('POST', `/repos/${ repo }/pulls/${ pr }/requested_reviewers`, { reviewers: logins });
+
+      return { asked: [...logins], refused };
+    } catch { /* retried one at a time */ }
+  }
   for (const login of logins) {
     try {
       await rest('POST', `/repos/${ repo }/pulls/${ pr }/requested_reviewers`, { reviewers: [login] });

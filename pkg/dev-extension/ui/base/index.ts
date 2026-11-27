@@ -49,7 +49,7 @@ export { default as UiDecisionStack } from './UiDecisionStack.vue';
 
 // General-purpose data, overlay, and action primitives already battle-tested in the extension.
 export { default as UiTable } from '../../components/ui/DevTable.vue';
-export { default as UiPager } from '../../components/ui/Pager.vue';
+export { default as UiPager } from './UiPager.vue';
 export { default as UiFacts } from '../../components/ui/Facts.vue';
 export { default as UiMenu } from '../../components/ui/SMenu.vue';
 export { default as UiModal } from '../../components/DevModal.vue';

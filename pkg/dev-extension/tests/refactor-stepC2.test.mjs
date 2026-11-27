@@ -737,7 +737,7 @@ test('the page stops through the aggregator, as the person, through Rancher\'s p
   assert.match(running, /forgetPod\(workspaceNamespace\(name\)\);/);
   // Every stop the page makes is that function: the list, the detail page's restart, the idle spin-down.
   assert.match(read('pages/Workspaces.vue'), /setWorkspaceRunning\(workspace\.name, false\)/);
-  assert.match(read('pages/WorkspaceDetail.vue'), /await setWorkspaceRunning\(this\.name, false\);/);
+  assert.match(read('pages/WorkspaceDetail.vue'), /await setWorkspaceRunning\(this\.wsName, false\);/);
   // The idle stop was the third (workspace-status.ts, autoStopIdle) until step 11 moved it to dev-api,
   // which stops a workspace nobody is using with its own account, as it ends a tool's lease.
   assert.doesNotMatch(read('workspace-status.ts'), /setWorkspaceRunning\(/);

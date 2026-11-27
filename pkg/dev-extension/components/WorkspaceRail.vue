@@ -15,7 +15,7 @@ import WorkspaceReview from './WorkspaceReview.vue';
 import WorkspacePr from './WorkspacePr.vue';
 import WorkspaceBrowser from './WorkspaceBrowser.vue';
 import WorkspaceShare from './WorkspaceShare.vue';
-import { createApp } from 'vue';
+import { computed, createApp } from 'vue';
 // ── workspace design ── the library's own components from '../ui', never by file or from Rancher.
 import { UiModal as DevModal, UiDialog as DevDialog, UiSplitButton as SplitButton, UiBanner } from '../ui';
 import ApprovalDetails from './ApprovalDetails.vue';
@@ -27,11 +27,12 @@ import { readPrefs } from '../prefs';
 import ask from './ask';
 import PromptEditor from './PromptEditor.vue';
 import Facts from './ui/Facts.vue';
-import Pager from './ui/Pager.vue';
-import { swipeDirection, isSwipeExcluded } from '../design/swipe-page.mjs';
+import FindingsSection from './review/FindingsSection.vue';
+import {
+  FINDING_VERDICTS, FINDINGS_SECTIONS, findingsTally, markState, nextToGo, postFindings, uploadBlocker,
+} from '../review-findings';
 import CommentDiscussion from './pr/CommentDiscussion.vue';
 import CommentAttachments from './pr/CommentAttachments.vue';
-import Reviewers from './pr/Reviewers.vue';
 import ArtifactViewer from './pr/ArtifactViewer.vue';
 import WorkspaceArtifacts from './WorkspaceArtifacts.vue';
 import StageSteps from './StageSteps.vue';
@@ -42,7 +43,7 @@ import {
   readStatusNow, knownStatus, provisionalStatus, agentLabel, displayTone, setManualStage, clearManualStage, workspaceTitle, markSeen, noteRepo, statusNote
 } from '../workspace-status';
 import {
-  stepsFor, gatherEvidence, recomposeEvidence, forgetBranch, ago, commitFiles, combinedFiles, skillsFor, skillPrompt, skillTemplate, promptVars, expandPrompt, ACTION_TEMPLATES
+  stepsFor, gatherEvidence, recomposeEvidence, forgetBranch, ago, commitFiles, combinedFiles, skillsFor, skillPrompt, skillTemplate, promptVars, expandPrompt, ACTION_TEMPLATES, sectionTitle
 } from '../workspace-rail';
 import { openConversation } from '../reviews';
 // ── onboarding: the just-in-time setup gate (setup-status.ts) ──
@@ -58,7 +59,7 @@ import { isDiscussion } from '../conversation-pick.mjs';
 import { closingRefs } from '../linked-refs.mjs';
 import { markPrReady } from '../mark-ready'; // Mark ready, shared with My Work (2026-11-27)
 import {
-  listConversations, startPaneDetached, workspaceAgentStates, renameConversation, endConversation, forkConversation, createConversation,
+  listConversations, startPaneDetached, workspaceAgentStates, renameConversation, endConversation, forkConversation, createConversation, onConversations,
 } from '../conversations';
 import { saveArtifact, devServerState, stopDevServer } from '../workspace-tools';
 import {
@@ -74,12 +75,20 @@ import {
   openDiscussions, discussionsOf, onDiscussions, rememberDiscussion as rememberOpenDiscussion, forgetDiscussion
 } from '../open-discussions';
 import { readKept, writeKept } from '../page-memory.mjs';
-import { linkOf, linkedConversation, LINK_WAIT_MS } from '../workspace-link.mjs';
+import {
+  linkOf, linkedConversation, sectionFocus, sectionFallback, discussionKey, LINK_WAIT_MS, SECTION_FALLBACK_SAID,
+} from '../workspace-link.mjs';
+import { attend, announce, attended, clearAttention } from '../design/attention';
+import { onReadMarks, markConversationRead } from '../conversation-reads';
+import { taskDone } from '../task-done';
+import {
+  conversationUnread, conversationReadAt, isAnchored, DISCUSSION_LOOKBACK_MS,
+} from '../conversation-unread.mjs';
 import { readTabOrder, writeTabOrder, orderedBy } from '../tab-order.mjs';
 import { readCommentStyle } from '../comment-style';
 import {
-  startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, rerunPrCi, ciVerdict, approvalsOf, reviewScope, submitReview, updateComment, deleteComment, holdPr, amendPrComment, amendPrReviewers, amendPrBody,
-  sendReplyDrafts, githubBrowserSession, DEFAULT_REPO
+  startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, rerunPrCi, ciVerdict, approvalsOf, reviewScope, holdPr, amendPrBody,
+  DEFAULT_REPO
 } from '../reviews';
 import {
   readSkill, saveSkill, readPrompts, savePromptTemplate, resetPromptTemplate
@@ -89,7 +98,6 @@ import {
 } from '../github';
 import { TRIAGE_ACTIONS, JIRA_BASE } from '../jira';
 import { TRIAGE_MOVES, jiraStageOf, actionForStatus } from '../jira-steps.mjs';
-import { movedNote } from '../review-anchors.mjs';
 import { watch } from '../events';
 import { watchGithubItem, githubStore } from '../github-store';
 import JiraTriage from './JiraTriage.vue';
@@ -140,32 +148,12 @@ const BUG_DETAIL = {
 };
 
 const GITHUB_VERDICTS = ['requestChanges', 'shipWithComments', 'openApprove', 'postComments'];
-/**
- * The verdicts a batch of findings can go out as, for the findings pager's split button: the
- * stage's own words for each, and the review event it sends. Not "Ship it" - an approval with
- * nothing said would leave the findings just marked good behind.
- */
-/**
- * The ways the drafted replies go out, once every one is marked good: the replies as one review, the
- * replies and a review asked for again, or only the asking. The press sends; the rest is behind the caret.
- */
-const REPLY_SENDS = [
-  { id: 'send', label: 'Send the replies', icon: 'icon-github' },
-  { id: 'sendRerequest', label: 'Send and re-request review', icon: 'icon-github' },
-  { id: 'rerequest', label: 'Only re-request review', icon: 'icon-github' },
-];
-
-const FINDING_VERDICTS = [
-  { id: 'requestChanges', label: 'Ask for changes', event: 'REQUEST_CHANGES' },
-  { id: 'shipWithComments', label: 'Ship it with comments', event: 'APPROVE' },
-  { id: 'postComments', label: 'Post comments', event: 'COMMENT' },
-];
 
 export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Pager,
+    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, FindingsSection,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -192,10 +180,36 @@ export default {
       type:    String,
       default: '',
     },
+    /**
+     * Where to land, `{ open, focus }` (workspace-link.mjs), when a host hands it rather than the address:
+     * the workspace modal. Read once, as the address's is, through the same path.
+     */
+    link: {
+      type:    Object,
+      default: null,
+    },
+    /** Drawn inside a host (the workspace modal): it leaves the address alone, and a conversation is shown in place. */
+    embedded: {
+      type:    Boolean,
+      default: false,
+    },
+  },
+
+  /*
+   * The conversation on show gets a "New" divider over what the person has not read (ChatPane), from their read
+   * mark; a discussion's own CodeDiscussion provides its own, nearer.
+   */
+  provide() {
+    return { devTurnsNewSince: computed(() => this.newSinceShown) };
   },
 
   data() {
     return {
+      /** The conversations document's rows for this workspace, by id: state, event, changedAt (conversation-unread.mjs). */
+      convRows:  {},
+      /** The person's read marks (`discussions`) and when they began (`seenSince`). */
+      readMarks: {},
+      readSince: 0,
       /** What this pull request's approvals said, once read (approvalsOf): `{ key, notes }`, or null. */
       approvalNotes: null,
       /** The comment-style profile (comment-style.mjs), for the notes under unsent findings and replies. */
@@ -255,14 +269,20 @@ export default {
       readSeq:     0,
       /** What the reviewers block could not do, said under it. */
       reviewerError: '',
-      /** The Add reviewers modal, opened from Draft PR actions or the For review row. */
-      reviewerModal: false,
       readying:      false,
       /** Where the pull request view opens: an index key from WorkspacePr, or '' for the top. */
       prFocus:       '',
-      /** A section or conversation an address asked for, until it has arrived (workspace-link.mjs). */
+      /**
+       * A section or conversation an address asked for, until it has arrived (workspace-link.mjs), and when
+       * its wait is over: LINK_WAIT_MS from the column's first read, so a workspace still starting keeps it.
+       */
       linkWant:      null,
       linkUntil:     0,
+      /**
+       * Whether the column has read its stage on a fresh status: before that, a section a link names may
+       * be missing only because the stage the cached status gave was an older one.
+       */
+      columnRead:    false,
       /** A box being written back, by its index, so it cannot be pressed twice. */
       // The task-box writes, one after another: see onBodyClick.
       taskWrites:    null,
@@ -300,8 +320,6 @@ export default {
       errorTone:   'error',
       /** The second look after a change to the PR; cleared when the page goes. */
       settleTimer: null,
-      /** Clears the `flash` an "answer this" link set. */
-      flashTimer: null,
       /** A pushed pull request that arrived while the column was being read: composed once the read lands. */
       prPending:  null,
       /** A GitHub read queued because the agent just stopped; cleared when the page goes. */
@@ -334,11 +352,6 @@ export default {
       prompts:     {},
       promptDraft: '',
       promptSaving: '',
-      /** Whether the findings' Post is sending them. */
-      /** How the drafted replies are being sent, while they are (REPLY_SENDS); '' otherwise. */
-      postingReplies: '',
-      /** The verdict the findings are being posted as, while they are; '' otherwise. */
-      postingFindings: '',
       /** Which thread each paged section is showing, by that section's title. */
       pages:       {},
       /** Rows opened to look closer: commits (their patch, read once) and comments (their chain and code). */
@@ -348,15 +361,11 @@ export default {
       /** Every commit of a "since" list as one diff, when asked for. */
       combined: {},
       /**
-       * A finding of yours, being worked on here rather than over on the PR page: which one is
-       * being edited and its draft, which have a discussion open with the agent and the
-       * conversation each one is attached to, and which is mid-request.
+       * Which findings and threads have a discussion open with the agent, and the conversation each one is
+       * attached to (the findings section draws them; this page keeps them with the person's preferences).
        */
-      editingId:  0,
-      editDraft:  '',
       discussing: {},
       discussSession: {},
-      commentBusy: 0,
       /** This workspace's conversations, and the one shown - the newest unless another is picked. */
       conversations: [],
       currentConversation: '',
@@ -378,16 +387,31 @@ export default {
       defaultCli: '',
       /** The new-conversation dialog, open (NewConversationModal). */
       choosing:   false,
-      /**
-       * What the last "answer this" link pointed at, so the thing it opened says so for a
-       * moment. A key rather than a boolean: the strip and each finding's discussion are
-       * different boxes and only the one that was asked for lights up. See goToAsk.
-       */
-      flash:     '',
     };
   },
 
   computed: {
+    /** What each conversation needs from the person: 'question', 'results' (unread) or '' (conversation-unread.mjs). */
+    unread() {
+      return Object.fromEntries(Object.values(this.convRows).map((row) => [row.id, conversationUnread(this.withTitle(row), this.readMarks, this.readSince)]));
+    },
+
+    /**
+     * Where the "New" divider goes in the conversation on show, while it is unread: after the read mark, or without
+     * one, after how far back unread goes for it (`seenSince` for the workspace's own, the lookback for a discussion).
+     */
+    newSinceShown() {
+      const id = this.popped ? this.currentConversation : (this.shownConversation?.id || this.liveShown);
+
+      if (!id || this.unread[id] !== 'results') {
+        return null;
+      }
+      const read = Date.parse(conversationReadAt(this.readMarks, id)) || 0;
+      const from = isAnchored(this.withTitle(this.convRows[id] || { id }), this.readMarks) ? Date.now() - DISCUSSION_LOOKBACK_MS : this.readSince;
+
+      return new Date(Math.max(read, Number(from) || 0)).toISOString();
+    },
+
     /**
      * What dev-api's setup of this workspace is doing, while it is doing anything: setting up
      * (and which conversations start by themselves once it is ready), waiting on something, or
@@ -423,16 +447,6 @@ export default {
       };
     },
 
-    /** The drafted replies' ways out, as the split button takes them. */
-    replySends() {
-      return REPLY_SENDS;
-    },
-
-    /** The findings pager's verdicts, as the split button takes them. */
-    findingVerdicts() {
-      return FINDING_VERDICTS.map(({ id, label }) => ({ id, label, icon: 'icon-github' }));
-    },
-
     /**
      * What the pager's press does: the stage's own verdict where it is one of these - "Ask for
      * changes" on Your pass, as on the Actions row - else asking for changes. Not remembered from
@@ -442,11 +456,6 @@ export default {
       const primary = this.actionsFor('you').find((a) => a.isPrimary)?.run;
 
       return FINDING_VERDICTS.some((v) => v.id === primary) ? primary : FINDING_VERDICTS[0].id;
-    },
-
-    /** That verdict's label, for the press. */
-    findingVerdictLabel() {
-      return FINDING_VERDICTS.find((v) => v.id === this.findingVerdict)?.label || '';
     },
 
     /**
@@ -685,89 +694,12 @@ export default {
       return pr ? githubStore.items[`${ this.repo }#${ pr }`]?.detail || null : null;
     },
 
-    /** Evidence chips shown in the "For review" row — artifacts are hidden from it across all stages. */
+    /**
+     * Evidence chips shown in the "For review" row — artifacts are hidden from it across all stages. Each titled as
+     * it reads now (sectionTitle), so the Findings link's count moves with a finding marked good in its sheet.
+     */
     forReviewEvidence() {
-      return (this.evidence || []).filter((section) => section.id !== 'artifacts');
-    },
-
-    /**
-     * "For review"'s reviewers chip on the Draft PR stage: shows who is assigned for review
-     * (or that nobody is assigned yet), and opens the Add reviewers modal on click.
-     */
-    reviewersChip() {
-      const m = this.prMeta;
-
-      if (!this.status?.pr || !m || m.merged || (this.shown !== 'draft' && !m.draft)) {
-        return null;
-      }
-      const assigned = [...new Set([...(m.approvedBy || []), ...(m.reviewers || [])].map(String).filter(Boolean))];
-
-      if (assigned.length) {
-        return {
-          label: `${ assigned.length === 1 ? 'Reviewer' : 'Reviewers' }: ${ assigned.join(', ') }`,
-          badge: assigned.length === 1 ? assigned[0] : String(assigned.length),
-          tone:  '',
-          title: `Assigned for review: ${ assigned.join(', ') } — click to manage reviewers`,
-        };
-      }
-
-      return {
-        label: 'No reviewers',
-        badge: 'none',
-        tone:  'attention',
-        title: 'No reviewer assigned yet — click to add reviewers',
-      };
-    },
-
-    /**
-     * Recommended reviewers for the Add reviewers modal: people who commented on the diff,
-     * commented on the PR, reviewed it before, or were requested on other open PRs in this repo.
-     */
-    recommendedReviewers() {
-      const d = this.prDetail;
-      const m = this.prMeta;
-      const author = String(m?.author || '');
-      const isBotLogin = (u) => /\[bot\]$/i.test(u) || /^(dependabot|renovate|github-actions|codecov)$/i.test(u);
-      const named = (rows, why) => (rows || []).map((r) => ({ who: String(r?.author || ''), why }));
-
-      const currentPr = Number(this.status?.pr) || 0;
-      const peerCounts = new Map();
-      const peerPr = new Map();
-
-      for (const entry of Object.values(githubStore.items || {})) {
-        const em = entry?.detail?.meta;
-
-        if (!em || em.state !== 'OPEN' || Number(em.number) === currentPr || (em.repo && em.repo !== this.repo)) {
-          continue;
-        }
-        for (const r of (em.reviewers || [])) {
-          const who = String(r || '');
-
-          if (!who || who === author || isBotLogin(who)) {
-            continue;
-          }
-          peerCounts.set(who, (peerCounts.get(who) || 0) + 1);
-          if (!peerPr.has(who)) {
-            peerPr.set(who, em.number);
-          }
-        }
-      }
-      const fromOtherPrs = [...peerCounts.entries()]
-        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-        .map(([who, count]) => ({
-          who,
-          why: count > 1 ? `requested on ${ count } of your open PRs` : `requested on #${ peerPr.get(who) }`,
-        }));
-
-      return [
-        ...named(d?.reviewComments, 'already commented on the diff'),
-        ...named(d?.discussion, 'already commented on it'),
-        ...named(d?.reviews, 'has reviewed it before'),
-        ...fromOtherPrs,
-      ]
-        .filter((row) => row.who && row.who !== author && !isBotLogin(row.who))
-        .filter((row, n, all) => all.findIndex((other) => other.who === row.who) === n)
-        .slice(0, 6);
+      return (this.evidence || []).filter((section) => section.id !== 'artifacts').map((section) => ({ ...section, title: sectionTitle(section) }));
     },
 
     /**
@@ -982,11 +914,11 @@ export default {
       const at = primary >= 0 ? primary : agent >= 0 ? agent : 0;
       const lead = row[at];
       const others = row.filter((_, i) => i !== at);
-      const rest = others.slice(0, 2);
       const asActions = (a) => (a.split ? (a.actions || a.options.map((o) => ({
         key: o.id, run: o.id, label: o.label, icon: o.icon
       }))) : [a]);
-      const actions = [...asActions(lead), ...others.slice(2).flatMap(asActions)];
+      // Every action in the one split button: the face first, then the rest of the row in its order.
+      const actions = [...asActions(lead), ...others.flatMap(asActions)];
       const chosen = lead.split ? lead.chosen : lead;
 
       return {
@@ -1001,17 +933,24 @@ export default {
             id: a.key, label: a.label, icon: a.icon || (a.ai ? 'icon-ai' : ''), what: a.title || '',
           })),
         },
-        rest,
+        rest: [],
       };
     },
 
-    /** What the workspace is, at the title's right: "Fix · #19204 · issue-18062". */
-    identityLine() {
-      const kind = { fix: 'Fix', review: 'Review', jira: 'Bug' }[this.status?.kind] || '';
-      const pr = this.status?.pr ? `#${ this.status.pr }` : this.issue ? `#${ this.issue }` : '';
+    /** The split button's caret: every action but the face, which a press of the face already is (as on Next up's cards). */
+    actionMenu() {
+      const lead = this.actionLayout.lead;
 
-      return [kind, pr, this.workspace?.name].filter(Boolean).join(' · ');
+      return lead ? lead.options.filter((o) => o.id !== lead.value) : [];
     },
+
+    /** Its face alone, as the one choice: the caret holds the rest. */
+    actionFace() {
+      const lead = this.actionLayout.lead;
+
+      return lead ? lead.options.filter((o) => o.id === lead.value).slice(0, 1) : [];
+    },
+
     // ── end workspace design ──
 
     /** What a pending deep link waits on, as one string a watcher hears change (workspace-link.mjs). */
@@ -1020,7 +959,7 @@ export default {
         return '';
       }
 
-      return `${ this.evidence.map((e) => e.id).join() }|${ this.railConversations.map((c) => `${ c.id }:${ c.agent }`).join() }`;
+      return `${ this.evidence.map((e) => e.id).join() }|${ this.railConversations.map((c) => `${ c.id }:${ c.agent }:${ c.title || '' }`).join() }|${ this.reading }|${ this.columnRead }|${ this.status?.pr || 0 }`;
     },
 
     /**
@@ -1036,6 +975,11 @@ export default {
      */
     shownSection() {
       return this.evidence.find((s) => s.id === this.opened) || null;
+    },
+
+    /** The open section's header, counted as its link and its count line are (sectionTitle). */
+    shownTitle() {
+      return sectionTitle(this.shownSection);
     },
 
     /**
@@ -1125,8 +1069,7 @@ export default {
           // `comment` for a finding, `reply` for a draft of yours on GitHub - which the rail
           // keys `gh<id>`, so the key is rebuilt here rather than the bare id being handed on
           // to maps that do not hold it.
-          const discussed = /^Discuss (comment|reply|draft|thread) #(\d+)/.exec(String(c.title || ''));
-          const comment = discussed ? `${ ({ reply: 'gh', draft: 'rd', thread: 'gh' })[discussed[1]] || '' }${ discussed[2] }` : '';
+          const comment = discussionKey(c.title);
 
           return { id: c.id, title: c.title || 'Conversation', comment };
         });
@@ -1268,6 +1211,21 @@ export default {
     linkProgress() {
       this.followLink();
     },
+    // A question answered (its conversation no longer waiting): its highlight goes with it.
+    unread(now, was) {
+      const el = attended();
+      const id = el?.closest?.('[data-conversation]')?.getAttribute('data-conversation') || el?.getAttribute?.('data-landed-conversation');
+
+      if (id && was[id] && !now[id]) {
+        clearAttention();
+      }
+    },
+    // A host's link changed while it is open (the workspace modal pressed again): land there too.
+    link(now, was) {
+      if (now && JSON.stringify(now) !== JSON.stringify(was)) {
+        this.takeLink();
+      }
+    },
     // ── end of the kept view ──
 
     /** An approval with words: read them once, for the approval chip's title. */
@@ -1401,6 +1359,15 @@ export default {
   },
 
   mounted() {
+    this.stopReadMarks = onReadMarks(({ discussions, since }) => {
+      this.readMarks = discussions || {};
+      this.readSince = since;
+    });
+    this.stopConvRows = onConversations((answer) => {
+      const name = this.workspace?.name || '';
+
+      this.convRows = Object.fromEntries((answer?.conversations || []).filter((c) => c?.workspace === name).map((c) => [c.id, c]));
+    });
     // The view that was open over this workspace before a reload, open again (see the `modal` watcher).
     this.modal = readKept(`modal.${ this.workspace?.name || '' }`, 'session');
     this.prFocus = this.modal === 'pr' ? readKept(`pr-focus.${ this.workspace?.name || '' }`, 'session') : '';
@@ -1476,6 +1443,8 @@ export default {
   },
 
   beforeUnmount() {
+    this.stopReadMarks?.();
+    this.stopConvRows?.();
     this.stopVisitWait?.();
     this.stopDiscussions?.();
     const main = document.querySelector('.dev-root .dashboard-content > main');
@@ -1497,7 +1466,7 @@ export default {
     clearTimeout(this.evidenceRetryTimer);
     clearTimeout(this.settleTimer);
     clearTimeout(this.agentSettleTimer);
-    clearTimeout(this.flashTimer);
+    clearTimeout(this.linkTimer);
     this.sweepInline(true);
   },
 
@@ -1603,6 +1572,7 @@ export default {
       // GitHub's sake.
       this.provisional = provisionalStatus(this.workspace.name);
       this.loading = false;
+      this.columnRead = false;
       // Before the first read, so a discussion that was open is open again as the column
       // draws rather than a beat later; the PR number is already known from the cached status.
       this.restoreDiscussions();
@@ -1615,6 +1585,7 @@ export default {
       // yet known had nothing to key the discussions by the first time.
       this.restoreDiscussions();
       await this.refreshEvidence();
+      this.columnRead = true;
       this.readDevServer();
     },
 
@@ -1672,19 +1643,16 @@ export default {
       });
     },
 
+    /**
+     * Add reviewer, from the Draft PR stage's tools: the pull request view, landed on its reviewers strip,
+     * whose picker is the one editor of reviewers (pr-modal design 4.4). The strip says task-done itself.
+     */
     openAddReviewer() {
       if (!this.status?.pr) {
         throw new Error('There is no PR to add a reviewer to yet.');
       }
-      this.reviewerError = '';
-      this.reviewerModal = true;
-    },
-
-    modalReviewersChanged(asked) {
-      this.reviewerError = '';
-      if (this.status?.pr) {
-        amendPrReviewers(this.status.pr, asked, this.repo);
-      }
+      this.modal = 'pr';
+      this.prFocus = 'reviewers';
     },
 
     /**
@@ -2175,7 +2143,8 @@ export default {
      * the address either way, so a reload or a link copied from here does not open it again.
      */
     takeLink() {
-      const link = linkOf(this.$route?.query);
+      const given = this.link || null;
+      const link = linkOf(given || this.$route?.query);
 
       if (!link) {
         return;
@@ -2185,15 +2154,31 @@ export default {
         this.prFocus = link.prFocus || '';
       } else {
         this.linkWant = link;
-        this.linkUntil = Date.now() + LINK_WAIT_MS;
-        setTimeout(() => this.followLink(), LINK_WAIT_MS + 50);
+        this.linkUntil = 0;
         this.followLink();
+      }
+      // A host's link is the host's to keep; only the page's own address is taken off, so a reload does not reopen it.
+      if (given || this.embedded) {
+        return;
       }
       const query = { ...this.$route.query };
 
       delete query.open;
       delete query.focus;
       this.$router.replace({ query, hash: this.$route.hash }).catch(() => {});
+    },
+
+    /** The wait for what a link names starts with the column's first read, not with the page. */
+    startLinkClock() {
+      if (this.linkUntil || !this.linkWant) {
+        return;
+      }
+      if (!(this.evidence.length || this.railConversations.length || (this.readSeq > 0 && !this.reading))) {
+        return;
+      }
+      this.linkUntil = Date.now() + LINK_WAIT_MS;
+      clearTimeout(this.linkTimer);
+      this.linkTimer = setTimeout(() => this.followLink(), LINK_WAIT_MS + 50);
     },
 
     /** Open what a pending link names, if it is here; once its wait is over, the nearest thing there is. */
@@ -2203,28 +2188,253 @@ export default {
       if (!want) {
         return;
       }
-      const late = Date.now() >= this.linkUntil;
+      this.startLinkClock();
+      const late = !!this.linkUntil && Date.now() >= this.linkUntil;
 
       if (want.section) {
         const section = this.evidence.find((e) => e.id === want.section);
+        // A place inside it waits for its findings or threads, which a first, partial read may not have yet.
+        // Without one, the column's read has finished, so what it says (its count) is said once and right.
+        const ready = section && ((section.items || []).some((i) => i.kind === 'comments') || (!want.focus && !this.reading));
+        // Not at this stage: the column has read it on a fresh status and the section is not there. A
+        // column that could not read the pull request does not know yet, so that one waits out the clock.
+        const absent = !section && ((this.columnRead && !this.reading && !this.evidence.some((e) => e.id === 'pr-unread')) || late);
 
-        if (section || late) {
+        if (absent && this.status?.pr) {
+          // The pull request view holds the same drafts, threads, findings and commits, so the link lands
+          // there at once rather than waiting LINK_WAIT_MS for a section this stage never draws.
+          this.linkWant = null;
+          this.modal = 'pr';
+          this.prFocus = sectionFallback(want.section, want.focus);
+          // Said in the view's own live region, once it is drawn.
+          this.$nextTick(() => setTimeout(() => announce(SECTION_FALLBACK_SAID), 300));
+
+          return;
+        }
+        if (ready || late) {
           this.linkWant = null;
           if (section) {
             this.openCameBack(section);
+            this.landInSection(section, want.focus);
           }
         }
 
         return;
       }
-      const id = linkedConversation(this.railConversations, want.conversation, late);
+      const named = ['asking', 'stopped', 'newest'].includes(want.conversation) ? '' : want.conversation;
+      const found = named && this.conversations.find((c) => c.id === named);
 
+      // A conversation that is not one of the strip's (a discussion) is landed on itself, whatever the stage: beside
+      // its finding or thread when that is on this page, else on its own (conversation-unread.md §3).
+      if (found && !this.railConversations.some((c) => c.id === named)) {
+        this.linkWant = null;
+        const key = discussionKey(found.title);
+
+        if (key && this.placeOfFinding(key)) {
+          this.goToAsk({ id: named, comment: key });
+        } else {
+          this.currentConversation = named;
+          this.popped = true;
+          this.$nextTick(() => setTimeout(() => this.landOnConversation(named), 400));
+        }
+
+        return;
+      }
+      const id = linkedConversation(this.railConversations, want.conversation, late);
       if (id || late) {
         this.linkWant = null;
         if (id) {
+          // One of the strip's own: its tab switched to, in place, in the page and in the modal alike
+          // (conversation-unread.md §3); on a phone, its sheet.
           this.showConversation(id);
-          this.popped = true;
+          if (this.narrow) {
+            this.phoneChat = id;
+          }
+          this.$nextTick(() => setTimeout(() => this.landOnConversation(id), 300));
         }
+      }
+    },
+
+    /**
+     * Where in a section a link goes (workspace-link.mjs sectionFocus): the item it names, or the first to go
+     * when that is not there (said so), then that item lands (design/attention.ts).
+     */
+    async landInSection(section, focus) {
+      const want = sectionFocus(focus);
+      const item = (section.items || []).find((i) => i.kind === 'comments');
+
+      if (!want || !item) {
+        announce(sectionTitle(section));
+
+        return;
+      }
+      const items = item.items || [];
+      const findings = FINDINGS_SECTIONS.includes(section.id);
+      const noun = findings ? 'Finding' : 'Thread';
+      let index = -1;
+      let missed = '';
+
+      if (want.kind === 'first-to-go' || want.kind === 'first-unsent') {
+        index = nextToGo(items, -1);
+      } else if (want.kind === 'first-unresolved') {
+        index = items.findIndex((c) => !c.answered && !c.resolved);
+      } else if (want.kind === 'finding' || want.kind === 'discussion') {
+        index = this.placeOfFinding(want.id)?.section?.id === section.id ? this.placeOfFinding(want.id).index : -1;
+        missed = index < 0 ? `Couldn't find that ${ noun.toLowerCase() }; showing the first to go` : '';
+      } else if (want.kind === 'post') {
+        index = this.pageOf(section, item);
+      }
+      if (index < 0) {
+        index = Math.max(0, nextToGo(items, -1));
+      }
+      this.goTo(section, index);
+      const c = items[index];
+
+      if (!c) {
+        return;
+      }
+      const key = want.kind === 'discussion' && !missed ? want.id : '';
+
+      if (key && !this.discussing[key]) {
+        this.discussing = { ...this.discussing, [key]: true };
+        this.saveDiscussion(key, this.discussSession[key] || '');
+      }
+      await this.$nextTick();
+      const said = `${ noun } ${ index + 1 } of ${ items.length }: ${ c.where || '' }${ !findings && markState(c) === 'todo' ? ', reply drafted' : '' }`;
+
+      if (want.kind === 'post') {
+        const tally = findingsTally(items);
+
+        this.landInDialog('[data-testid="findings-decide"]', tally?.ready ? `All ${ tally.all } marked good. Post the review.` : `${ tally ? tally.all - tally.good : 0 } to go before posting.`);
+
+        return;
+      }
+      if (key) {
+        this.landOnDiscussion(key, index);
+
+        return;
+      }
+      this.landInDialog(`[data-ask="finding-${ c.id }"]`, missed ? `${ missed }. ${ said }` : said);
+    },
+
+    /** Land on what a selector names once it is drawn (a sheet draws a moment after it opens), in any layer. */
+    landInDialog(selector, label, tries = 0) {
+      const el = document.querySelector(selector);
+
+      if (el) {
+        attend(el, { label });
+
+        return;
+      }
+      if (tries < 30) {
+        setTimeout(() => this.landInDialog(selector, label, tries + 1), 150);
+      }
+    },
+
+    /**
+     * A finding's or a thread's discussion, open and switched to: its first reply the person has not seen,
+     * under the "New" divider at the top of its scroller, else the discussion itself.
+     */
+    landOnDiscussion(key, index, tries = 0) {
+      const box = document.querySelector(`[data-ask="finding-${ key }"] [data-testid="code-discussion"], [data-discussion-key="${ key }"] [data-testid="code-discussion"]`)
+        || [...document.querySelectorAll('[data-testid="code-discussion"]')].pop();
+      const fresh = box?.querySelector?.('[data-turn-new="first"]');
+
+      if (fresh || (box && tries >= 20)) {
+        const id = box?.getAttribute?.('data-conversation') || this.discussSession[key] || '';
+        const kind = this.unread[id] || '';
+        const title = (this.conversations.find((c) => c.id === id) || {}).title || `the discussion of ${ /^\d+$/.test(key) ? `finding ${ index + 1 }` : 'the thread' }`;
+
+        attend(fresh || box, {
+          label:  kind === 'question' ? `The agent is asking you a question in ${ title }` : kind === 'results' ? `Unread reply from the agent in ${ title }` : title,
+          block:  fresh ? 'start' : 'center',
+          // The "New" divider in view above the first unread turn.
+          reveal: fresh ? box.querySelector('[data-testid="chat-new-divider"]') : null,
+          hold:   kind === 'question' ? 'answer' : kind === 'results' ? 'read' : 'time',
+          // A press or Enter on it reads it: one write (the discussion's own press is the same write, deduplicated).
+          onRead: () => this.readShown(id),
+        });
+
+        return;
+      }
+      if (tries < 75) {
+        setTimeout(() => this.landOnDiscussion(key, index, tries + 1), 200);
+      } else {
+        // Never silent: what it landed for is said even when the discussion did not draw in time.
+        announce(`The discussion of ${ /^\d+$/.test(key) ? `finding ${ index + 1 }` : 'the thread' }`);
+      }
+    },
+
+    /**
+     * A conversation a link opened, landed (conversation-unread.md §3, §4): its question, or its first turn the person
+     * has not read under the "New" divider, else its last turn. An unread one holds its highlight until the person
+     * clicks on it or types in it (which reads it); a question until it is answered.
+     */
+    landOnConversation(id, tries = 0) {
+      // The element with its transcript in it: an empty one can carry the same id (the strip's tab panel).
+      const box = [...document.querySelectorAll(`[data-conversation="${ CSS.escape(id) }"]`)].filter((e) => e.querySelector('[data-turn-role]')).pop() || null;
+      const kind = this.unread[id] || '';
+      const question = box?.querySelector('[data-testid="chat-dialog-box"]');
+      const last = [...(box?.querySelectorAll('[data-turn-role="assistant"]') || [])].pop();
+      // A discussion is read from its first unread turn; an agent waiting for a reply is answered from its last one,
+      // with the composer under it.
+      const discussion = isDiscussion((this.conversations.find((c) => c.id === id) || {}).title);
+      const target = question || (discussion ? box?.querySelector('[data-turn-new="first"]') : null) || last;
+
+      const title = (this.conversations.find((c) => c.id === id) || {}).title || 'the conversation';
+
+      if (!target) {
+        // A transcript that is slow to come still gets its landing: the conversation itself after 15 seconds, and
+        // the words said either way, so a landing is never silent.
+        if (tries < 60) {
+          setTimeout(() => this.landOnConversation(id, tries + 1), 250);
+        } else if (box) {
+          attend(box, { label: kind === 'question' ? `The agent is asking you a question in ${ title }` : kind === 'results' ? `Unread reply from the agent in ${ title }` : title });
+        } else {
+          announce(kind === 'question' ? `The agent is asking you a question in ${ title }` : kind === 'results' ? `Unread reply from the agent in ${ title }` : title);
+        }
+
+        return;
+      }
+      // A question takes the keyboard on its first answer; anything else, the composer under the turn, to reply.
+      const focus = question
+        ? question.querySelector('button, [role="radio"], input, textarea')
+        : box.querySelector('[data-testid="chat-input"] textarea, textarea[data-testid="chat-input"]');
+
+      attend(target, {
+        label:  question || kind === 'question' ? `The agent is asking you a question in ${ title }` : kind === 'results' ? `Unread reply from the agent in ${ title }` : `The agent's last reply in ${ title }`,
+        block:  target.getAttribute('data-turn-new') ? 'start' : 'center',
+        reveal: target.getAttribute('data-turn-new') ? box.querySelector('[data-testid="chat-new-divider"]') : null,
+        // A discussion is read where it lands; a reply is written in the composer under it.
+        focus:  discussion ? null : focus || null,
+        hold:   kind === 'question' ? 'answer' : kind === 'results' ? 'read' : 'time',
+        // A press or Enter on it reads it, like a click on the conversation: one write (deduplicated), then cleared.
+        onRead: () => this.readShown(id),
+      });
+    },
+
+    /** Next up hears that a task here is finished (task-done.ts): called only once its write succeeded. */
+    taskFinished(task, conversation = '') {
+      taskDone({
+        task, workspace: this.workspace?.name || '', repo: this.repo, number: this.status?.pr || 0, conversation,
+      });
+    },
+
+    /** A row of the conversations document with the title this page knows it by, which the document lacks. */
+    withTitle(row) {
+      const title = row?.title || (this.conversations.find((c) => c.id === row?.id) || {}).title || '';
+
+      return title ? { ...row, title } : row;
+    },
+
+    /** A click on a conversation, or a keystroke in it, is reading it: one write, and only while it is unread. */
+    readShown(id) {
+      if (!id || this.unread[id] !== 'results') {
+        return;
+      }
+      markConversationRead(id, String(this.convRows[id]?.changedAt || ''), { workspace: this.workspace?.name || '', repo: this.repo, number: this.status?.pr || 0 });
+      if (attended()?.closest?.('[data-conversation]')?.getAttribute('data-conversation') === id) {
+        clearAttention();
       }
     },
     // ── end of the deep links ──
@@ -2634,73 +2844,6 @@ export default {
      * another page to do it is the thing the rail exists to stop.
      */
 
-    /** Mark a finding good, or take the mark off: the same toggle the PR panel has. */
-    /**
-     * Mark a finding good, or take that back - shown the moment it is pressed.
-     *
-     * The write is a file on dev-api and answers in a few tens of milliseconds, but the label
-     * waited for more than the write: it is drawn from the column's evidence, and the evidence
-     * changed only when the read that follows every write (the pull request, its threads, the
-     * artifacts - a second or more) came back. So the button sat on "Mark good" for as long as
-     * that took. The card's own copy changes now and goes back if the write fails.
-     */
-    async markGood(c) {
-      const before = c.status;
-      const next = before === 'approved' ? 'pending' : 'approved';
-
-      c.status = next;
-      if (await this.changeComment(c, () => updateComment(this.status.pr, c.id, { status: next }, this.repo)) === false) {
-        c.status = before;
-      }
-    },
-
-    startEdit(c) {
-      this.editingId = c.id;
-      this.editDraft = c.thread?.[0]?.body || c.body || '';
-    },
-
-    cancelEdit() {
-      this.editingId = 0;
-      this.editDraft = '';
-    },
-
-    /**
-     * Save an edit, and keep it on screen if it did not save.
-     *
-     * This closed the editor and cleared the draft unconditionally, because `changeComment`
-     * catches its own failures - so a save that threw looked exactly like a save that worked,
-     * and the typing went with it. There was a banner, which is not where somebody is looking
-     * when the box they were typing in has just closed on its own.
-     *
-     * It is not a hypothetical. For seven hours the service could not write its store at all
-     * (a read-only mount), every edit failed, and the next thing anybody saw was the old text
-     * back in the card - and then posted to GitHub, because the store never changed.
-     */
-    async saveEdit(c) {
-      const body = this.editDraft.trim();
-
-      if (!body) {
-        return;
-      }
-      if (!await this.changeComment(c, () => updateComment(this.status.pr, c.id, { body }, this.repo))) {
-        return;
-      }
-      this.editingId = 0;
-      this.editDraft = '';
-    },
-
-    async dropFinding(c) {
-      if (!await this.askQuestion({
-        title:        'Delete this finding?',
-        message:      'It has not been submitted to GitHub, so it only goes from here.',
-        confirmLabel: 'Delete',
-        danger:       true,
-      })) {
-        return;
-      }
-      await this.changeComment(c, () => deleteComment(this.status.pr, c.id, this.repo));
-    },
-
     /** A discussion key that cannot collide with a finding's: GitHub's ids are not dev-api's. */
     msgKey(t) {
       return t.rd ? t.id : `gh${ t.id }`;
@@ -2749,14 +2892,6 @@ export default {
         this.saveDiscussion(c.id, this.discussSession[c.id] || '');
       } else {
         forgetDiscussion(this.repo, this.status?.pr || 0, c.id);
-      }
-    },
-
-    /** The conversation this discussion is, kept with the fact that it is open. */
-    rememberDiscussion(c, session) {
-      this.discussSession = { ...this.discussSession, [c.id]: session };
-      if (this.discussing[c.id]) {
-        this.saveDiscussion(c.id, session);
       }
     },
 
@@ -2851,60 +2986,6 @@ export default {
       };
     },
 
-    /** One change to a finding: run it, forget the memoised PR, and read the column again. */
-    /**
-     * One change to one draft comment, and nothing more than that.
-     *
-     * Every one of these - edit the text, mark it good, delete it - is a local write. The
-     * comment does not go near GitHub until the review is submitted, and the API answers in
-     * about forty milliseconds.
-     *
-     * What made saving an edit feel slow was everything after it: the page forgot the whole
-     * pull request and then AWAITED a full re-read, which is half a dozen GitHub calls behind
-     * the API and up to twenty seconds on a large pull request, with the button disabled and
-     * the spinner up the entire time. All of it to get one field it had just been handed back
-     * into the copy it was holding.
-     *
-     * So the held copy is amended with the answer instead (`amendPrComment`), and the only
-     * thing left to wait for is the write. The evidence is rebuilt from that copy - local, no
-     * network - and the stage is refreshed without forcing GitHub, because none of these
-     * changes can alter anything GitHub knows. The ordinary poll still corrects everything on
-     * its own schedule.
-     */
-    async changeComment(c, run) {
-      if (this.commentBusy) {
-        return;
-      }
-      this.commentBusy = c.id;
-      this.error = '';
-      try {
-        const updated = await run();
-
-        // `deleteComment` answers with nothing, which is how a removal is told from an edit.
-        //
-        // With the repository, which this was missing. The cache is keyed `<repo>#<number>`, so
-        // on a workspace that is not rancher/dashboard the amend landed under a key nothing
-        // reads and the edit stayed invisible until the next full read of the pull request -
-        // the comment on screen still saying what it said before it was changed.
-        amendPrComment(this.status.pr, c.id, updated?.id ? updated : null, this.repo);
-      } catch (e) {
-        this.error = e?.message || String(e);
-        this.commentBusy = 0;
-
-        // A write that failed leaves the page exactly as it was; re-reading would only redraw
-        // the same thing, and the error above is what there is to say about it. `false` is the
-        // part the caller needs: see saveEdit, which used to throw the typing away regardless.
-        return false;
-      }
-      this.commentBusy = 0;
-
-      // The amend above drew the column from the held copy (prPushed), and the write's own push
-      // follows it; only the stage is asked for. Not awaited: the button is already free.
-      this.refreshStatus(false);
-
-      return true;
-    },
-
     /** Everything pushed since a moment, as one diff: the commits of that section together. */
     async showCombined(item) {
       const key = item.items.map((c) => c.sha).join(',');
@@ -2948,154 +3029,6 @@ export default {
       }
     },
 
-    /** Which thread a paged section is on, clamped to what it holds. */
-    /**
-     * A page number's colour: yellow while something of yours is written and not on GitHub, green
-     * once it is (yours is the last word there), plain otherwise.
-     *
-     * A finding is the agent's comment for your review, so its unsent state is the finding itself:
-     * yellow until the review goes out, green when approved to go with it. A thread is GitHub's:
-     * an agent's draft reply or a pending review comment is the unsent thing in it.
-     */
-    /** Items for Pager's numbered status pills on a paged review/comments section. */
-    pagerItems(item) {
-      return (item?.items || []).map((c, n) => ({
-        key:   c.id || n,
-        label: n + 1,
-        tone:  this.pageTone(c),
-        fresh: !!c.fresh,
-        title: `${ c.where }${ c.fresh ? ' · replied since your review' : '' }${ this.pageNote(c) }`,
-      }));
-    },
-
-    onThreadTouchStart(event) {
-      if (!event.touches || event.touches.length !== 1 || isSwipeExcluded(event.target, event.currentTarget)) {
-        this._threadSwipe = null;
-
-        return;
-      }
-      this._threadSwipe = {
-        x:    event.touches[0].clientX,
-        y:    event.touches[0].clientY,
-        axis: '',
-        el:   event.currentTarget,
-      };
-    },
-
-    onThreadTouchMove(section, item, event) {
-      const s = this._threadSwipe;
-
-      if (!s || !item?.paged || (item.items?.length || 0) <= 1 || !event.touches || event.touches.length !== 1) {
-        return;
-      }
-      const dx = event.touches[0].clientX - s.x;
-      const dy = event.touches[0].clientY - s.y;
-
-      if (!s.axis) {
-        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
-          return;
-        }
-        s.axis = Math.abs(dx) >= Math.abs(dy) * 1.1 ? 'x' : 'y';
-      }
-      if (s.axis !== 'x' || !s.el?.style) {
-        return;
-      }
-      const at = this.pageOf(section, item);
-      const blocked = (dx < 0 && at >= item.items.length - 1) || (dx > 0 && at <= 0);
-      const offset = blocked
-        ? Math.sign(dx) * Math.min(40, Math.abs(dx) * 0.25)
-        : dx;
-
-      s.el.style.transition = 'none';
-      s.el.style.transform = `translate3d(${ offset.toFixed(1) }px, 0, 0)`;
-    },
-
-    onThreadTouchEnd(section, item, event) {
-      const s = this._threadSwipe;
-
-      this._threadSwipe = null;
-      if (!s || !item?.paged || (item.items?.length || 0) <= 1 || !event.changedTouches?.length) {
-        if (s?.el?.style) {
-          s.el.style.transition = '';
-          s.el.style.transform = '';
-        }
-
-        return;
-      }
-      const dx = event.changedTouches[0].clientX - s.x;
-      const dy = event.changedTouches[0].clientY - s.y;
-      const dir = swipeDirection(dx, dy);
-      const el = s.el;
-      const at = this.pageOf(section, item);
-      const canTurn = (dir > 0 && at < item.items.length - 1) || (dir < 0 && at > 0);
-
-      if (dir && canTurn) {
-        if (el?.style) {
-          const width = Math.max(el.clientWidth || 320, 240);
-          const exitX = dir > 0 ? -width : width;
-          const enterX = dir > 0 ? Math.round(width * 0.55) : -Math.round(width * 0.55);
-
-          el.style.transition = 'transform 130ms cubic-bezier(0.4, 0, 1, 1), opacity 130ms ease';
-          el.style.transform = `translate3d(${ exitX }px, 0, 0)`;
-          el.style.opacity = '0';
-          setTimeout(() => {
-            this.turn(section, item, dir, event);
-            el.style.transition = 'none';
-            el.style.transform = `translate3d(${ enterX }px, 0, 0)`;
-            el.style.opacity = '0';
-            void el.offsetWidth;
-            el.style.transition = 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease';
-            el.style.transform = 'translate3d(0, 0, 0)';
-            el.style.opacity = '1';
-            setTimeout(() => {
-              el.style.transition = '';
-              el.style.transform = '';
-              el.style.opacity = '';
-            }, 230);
-          }, 130);
-        } else {
-          this.turn(section, item, dir, event);
-        }
-      } else if (s.axis === 'x' && el?.style) {
-        el.style.transition = 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)';
-        el.style.transform = 'translate3d(0, 0, 0)';
-        setTimeout(() => {
-          el.style.transition = '';
-          el.style.transform = '';
-        }, 230);
-      }
-    },
-
-    pageTone(c) {
-      if (c.local) {
-        return c.answered ? '' : c.status === 'approved' ? 'sent' : 'pending';
-      }
-      // A thread with a drafted reply wears the reply's state, as a finding does: amber until it is
-      // marked good, green once it is (every one, where there are two).
-      if (c.drafts?.length) {
-        return c.drafts.every((d) => d.status === 'approved') ? 'sent' : 'pending';
-      }
-      if (c.pending) {
-        return 'pending';
-      }
-
-      return c.sent || c.answered ? 'sent' : '';
-    },
-
-    pageNote(c) {
-      const tone = this.pageTone(c);
-
-      if (c.local) {
-        return tone === 'sent' ? ' · approved' : tone === 'pending' ? ' · not sent yet' : '';
-      }
-
-      if (c.drafts?.length) {
-        return tone === 'sent' ? ' · reply marked good' : ' · reply to mark good';
-      }
-
-      return tone === 'pending' ? ' · has an unsent reply' : tone === 'sent' ? ' · your reply is sent' : ' · waiting';
-    },
-
     /**
      * Which thread a paged section is on. Until somebody turns a page, the first one with
      * something new in it - a reply since your review, or an answer an agent drafted - because
@@ -3127,6 +3060,17 @@ export default {
       done(this.reviewerError);
     },
 
+    /**
+     * An agent action the pull request view's face offers, run as the rail's own button would run it, so
+     * the busy state, the error and the Done tick are the rail's. There is no rail action that fixes CI
+     * (Restart CI only runs the jobs again), so `fix-ci` does nothing here.
+     */
+    onPrAction(id) {
+      const run = { 'review-new-commits': 'reviewAgain', 'address-feedback': 'answerFeedback' }[id];
+
+      return run ? this.run({ run }) : undefined;
+    },
+
     openThreadById(thread) {
       const order = ['your-threads'];
       const sections = [...this.evidence].sort((a, b) => {
@@ -3152,60 +3096,6 @@ export default {
       if (this.evidence.some((s) => s.id === 'pull-request')) {
         this.showPullRequest(thread ? `t:${ thread }` : '');
       }
-    },
-
-    /**
-     * The drafted replies in a section, and how many are marked good: every one must be before they
-     * can go out together. Null where there is none.
-     */
-    repliesToSend(section, item) {
-      if (!this.status?.pr || item?.kind !== 'comments') {
-        return null;
-      }
-      const drafts = (item.items || []).filter((c) => !c.local).flatMap((c) => c.drafts || []);
-
-      if (!drafts.length) {
-        return null;
-      }
-      const good = drafts.filter((d) => d.status === 'approved').length;
-
-      return { all: drafts.length, good, ready: good === drafts.length };
-    },
-
-    /**
-     * Every drafted reply as one review of yours, and or a review asked for again - `how` is a
-     * REPLY_SENDS id, what the split button picked. Nothing is sent one comment at a time.
-     */
-    async sendReplies(how = 'send') {
-      const pr = this.status?.pr;
-
-      if (this.postingReplies || !pr) {
-        return;
-      }
-      this.postingReplies = how;
-      this.error = '';
-      try {
-        const done = await sendReplyDrafts(pr, this.repo, how === 'send' ? {} : { rerequest: how === 'rerequest' ? 'only' : true });
-        const said = [
-          done.sent ? `${ done.sent } repl${ done.sent === 1 ? 'y' : 'ies' } sent as one review` : '',
-          done.rerequested?.length ? `review asked of ${ done.rerequested.join(', ') } again` : '',
-        ].filter(Boolean).join('; ');
-
-        this.notice = `${ said ? `${ said[0].toUpperCase() }${ said.slice(1) }` : 'Nothing was sent' } on PR #${ pr }.${ done.rerequestError ? ` The review was not asked for again: ${ done.rerequestError }` : '' }`;
-        await this.refreshEvidence(true);
-      } catch (e) {
-        this.noteError(e);
-      } finally {
-        this.postingReplies = '';
-      }
-    },
-
-    shownThreads(section, item) {
-      return item.paged && item.items.length > 1 ? [item.items[this.pageOf(section, item)]] : item.items;
-    },
-
-    turn(section, item, by, event) {
-      this.goTo(section, Math.min(Math.max(0, this.pageOf(section, item) + by), item.items.length - 1), event);
     },
 
     /*
@@ -3269,7 +3159,9 @@ export default {
 
     onLiveTab({ tab }) {
       this.liveShown = tab.name;
-      if (tab.name && this.conversations.some((c) => c.id === tab.name)) {
+      // Not under the window on show: a link opened a discussion there by itself, and the strip settling its
+      // own tab behind it must not swap the window to another conversation.
+      if (tab.name && this.conversations.some((c) => c.id === tab.name) && !(this.popped && this.currentConversation)) {
         this.currentConversation = tab.name;
       }
     },
@@ -3295,13 +3187,21 @@ export default {
         const place = this.placeOfFinding(ask.comment);
 
         if (place) {
+          // Its sheet first, then the place inside it, its discussion open and switched to.
+          if (this.opened !== place.section.id) {
+            this.openCameBack(place.section);
+          }
           this.goTo(place.section, place.index);
+          // The conversation it is, so the discussion reattaches to it rather than starting another.
+          if (ask.id && !this.discussSession[ask.comment]) {
+            this.discussSession = { ...this.discussSession, [ask.comment]: ask.id };
+          }
           if (!this.discussing[ask.comment]) {
             this.discussing = { ...this.discussing, [ask.comment]: true };
             this.saveDiscussion(ask.comment, this.discussSession[ask.comment] || '');
           }
           await this.$nextTick();
-          this.showAsk(`finding-${ ask.comment }`);
+          this.landOnDiscussion(ask.comment, place.index);
 
           return;
         }
@@ -3441,27 +3341,9 @@ export default {
      * just pressed - off the top of the screen. The rail is `overflow: auto`, so it is the box
      * to move; if it is not scrolling (a short page), `nearest` is enough and moves least.
      */
-    showAsk(key) {
-      this.flash = key;
-      clearTimeout(this.flashTimer);
-      this.flashTimer = setTimeout(() => {
-        this.flash = '';
-      }, 2400);
-
-      const box = this.$el;
-      const el = box?.querySelector?.(`[data-ask="${ key }"]`);
-
-      if (!el) {
-        return;
-      }
-      if (box.scrollHeight <= box.clientHeight + 4) {
-        el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-
-        return;
-      }
-      const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
-
-      box.scrollTo({ top: Math.max(0, top - 16), behavior: 'smooth' });
+    showAsk(key, label = '') {
+      // The one attention highlight (design/attention.ts): in its own scroller, wherever the box is drawn.
+      this.landInDialog(`[data-ask="${ key }"]`, label || 'The conversation that asked');
     },
 
     /** The live conversation a tab is for; its `name` is the conversation id (see the Tab loop). */
@@ -3904,6 +3786,7 @@ export default {
       if (!done.ok) {
         throw new Error(done.error);
       }
+      this.taskFinished('marked-ready');
       this.notice = done.notice;
       // ── end ──
       await this.settle();
@@ -3917,7 +3800,9 @@ export default {
       }
       // Into the fix's own conversation when there is one - it has the context of every round -
       // and a new one named for the PR otherwise.
-      await this.say(`Feedback on #${ pr }`, this.promptOf('answerFeedback'), true, `Feedback on #${ pr }`, 'Answering the feedback');
+      const conversation = await this.say(`Feedback on #${ pr }`, this.promptOf('answerFeedback'), true, `Feedback on #${ pr }`, 'Answering the feedback');
+
+      this.taskFinished('agent-started', conversation?.id || '');
     },
 
     /** The branch up for review: push, the recordings, the draft PR - the my-pr-create skill. */
@@ -4055,14 +3940,12 @@ export default {
        * loaded. A probe that cannot answer says yes - this is a warning in front of something
        * already chosen, not a gate.
        */
-      if (this.evidenceToUpload() > 0) {
-        const session = await githubBrowserSession();
+      const blocked = await uploadBlocker(this.evidenceToUpload());
 
-        if (!session.signedIn) {
-          this.error = `${ session.detail } Nothing has been submitted.`;
+      if (blocked) {
+        this.error = blocked;
 
-          return;
-        }
+        return;
       }
       /*
        * The box is for what the review says at the top - the sentence a person writes above
@@ -4090,31 +3973,16 @@ export default {
       if (note === null) {
         return;
       }
-      const { url, posted, moved } = await submitReview(this.status.pr, this.repo, event, note);
-
-      this.notice = `${ posted } comment${ posted === 1 ? '' : 's' } posted to PR #${ this.status.pr } ${ what }.${ movedNote(moved) }${ url ? ` ${ url }` : '' }`;
+      this.notice = await postFindings(this.status.pr, this.repo, event, note);
+      this.taskFinished('findings-posted');
       await this.settle();
     },
 
-    /**
-     * How far the findings section is through being marked: every finding and how many are
-     * marked good, and whether all of them are - which is when they can go out together. Null for
-     * any other section, and for one with nothing left to send.
-     */
-    findingsToPost(section, item) {
-      // Both of the findings' sections: "so far", while the agent is still reviewing, and "to go
-      // through" once it is done. Going through them can start in either.
-      if (!['findings', 'findings-so-far'].includes(section?.id) || !this.status?.pr) {
-        return null;
-      }
-      const findings = (item.items || []).filter((c) => c.local && !c.answered);
-
-      if (!findings.length) {
-        return null;
-      }
-      const good = findings.filter((c) => c.status === 'approved').length;
-
-      return { all: findings.length, good, ready: good === findings.length };
+    /** The findings section posted them (with its own confirmation): say so, and read the stage again. */
+    async findingsPosted(notice) {
+      this.notice = notice;
+      this.taskFinished('findings-posted');
+      await this.settle();
     },
 
     /** Try a stopped or waiting setup again now, from the step it is on. */
@@ -4126,31 +3994,6 @@ export default {
         this.noteError(e);
       } finally {
         this.retryingSetup = false;
-      }
-    },
-
-    /**
-     * Every finding, marked good, as one review with a verdict: the comments posted together, in
-     * one go, as changes to make, an approval or plain comments - `verdict` is a FINDING_VERDICTS
-     * id, what the pager's split button picked.
-     */
-    async postAllFindings(verdict = this.findingVerdict) {
-      if (this.postingFindings) {
-        return;
-      }
-      const event = FINDING_VERDICTS.find((v) => v.id === verdict)?.event;
-
-      if (!event) {
-        return;
-      }
-      this.postingFindings = verdict;
-      this.error = '';
-      try {
-        await this.submitFindings(event);
-      } catch (e) {
-        this.noteError(e);
-      } finally {
-        this.postingFindings = '';
       }
     },
 
@@ -4183,6 +4026,7 @@ export default {
         const { url, discarded } = await approvePr(this.status.pr, this.approving.message.trim(), this.repo);
 
         this.approving = null;
+        this.taskFinished('review-submitted');
         this.notice = `PR #${ this.status.pr } approved${ discarded ? `; ${ discarded } unsubmitted comment${ discarded === 1 ? '' : 's' } dropped` : '' }.${ url ? ` ${ url }` : '' }`;
         await this.settle();
       } catch (e) {
@@ -4226,6 +4070,9 @@ export default {
       }
       const runs = await rerunPrCi(pr, this.repo);
 
+      if (runs) {
+        this.taskFinished('ci-rerun');
+      }
       this.notice = runs ? `Restarted the failed jobs of ${ runs } workflow run${ runs === 1 ? '' : 's' } on PR #${ pr }. CI under For review follows them.` : `Nothing has failed on PR #${ pr }: there is no CI to restart.`;
     },
 
@@ -4239,6 +4086,7 @@ export default {
         return;
       }
       await mergePr(pr, this.repo);
+      this.taskFinished('merged');
       this.notice = `PR #${ pr } merged.`;
       await this.settle();
     },
@@ -4266,15 +4114,14 @@ export default {
     :fill="!narrow"
     :scroll="narrow ? 'none' : 'y'"
   >
-    <!-- ── workspace design ── the page is one column of at most 1200px, left-aligned, as My Work is. -->
+    <!-- The page is the container's width (workspace-roomier.md §1): the person wanted a workspace to fill it. -->
     <Box
       :fill="!narrow"
-      max-width="var(--dev-content-max)"
       data-ws-column
     >
-    <!-- ── workspace design ── 6px between the page's rows: the conversation starts by y 200 at 1440. -->
+    <!-- 10px between the page's rows: roomier than 0.3.863's 6, and the conversation still starts by y 200 at 1440. -->
     <Stack
-      :gap="narrow ? 4 : 3"
+      gap="4"
       :fill="!narrow"
     >
     <UiBanner
@@ -4325,7 +4172,7 @@ export default {
     </Row>
 
     <template v-if="status">
-      <!-- ── workspace design ── the title, and at its right what the workspace is ("Fix · #19204 · issue-18062"). -->
+      <!-- The title alone: the stepper, the actions row's PR link and the sidebar already say what the workspace is. -->
       <Row
         gap="3"
         align="center"
@@ -4362,15 +4209,6 @@ export default {
             </UiText>
           </UiChip>
         </Row>
-        <Spacer v-if="!narrow" />
-        <UiText
-          v-if="identityLine"
-          size="sm"
-          tone="muted"
-          data-testid="dev-workspace-identity"
-        >
-          {{ identityLine }}
-        </UiText>
       </Row>
 
       <StageSteps
@@ -4480,28 +4318,58 @@ export default {
           back to now
         </UiButton>
       </Row>
+      <!--
+        The links on the left, in their order, and the stage's actions as one split button at the right end (the
+        person, 2026-11-27: "they will always be a split button with the most likely action the primary button"):
+        its face is the stage's main action, and every other action of the row is in its caret, in the row's order.
+        One action alone is the face with no caret, as a Next up card's. On a phone it is the row's full width, 44.
+      -->
       <component
         :is="narrow ? 'Stack' : 'Row'"
         :gap="narrow ? 4 : 5"
         :align="narrow ? 'stretch' : 'center'"
+        :justify="narrow ? undefined : 'between'"
         :wrap="!narrow"
         data-testid="dev-stage-row"
       >
-        <component
-          :is="narrow ? 'Stack' : 'Row'"
+        <!-- The links take what the action leaves and wrap inside it, rather than dropping to a line of their own. -->
+        <Box
+          v-if="!narrow"
+          fill
+          min-width="240px"
+        >
+        <WorkspaceLinks
+          :sections="forReviewEvidence"
+          :workspace="workspace"
+          :idle-stage="idleStage"
+          :server="!leased"
+          :repo="repo"
+          :linked="linkedItems"
+          :ci="ciChip"
+          :approval="approvalChip"
+          :reading="reading"
+          :empty="steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.'"
+          @open="openCameBack"
+          @approval="openApproval"
+          @notice="notice = $event"
+          @error="noteError"
+        />
+        </Box>
+        <Box
           v-if="actionLayout.lead && steps.length"
-          :gap="narrow ? 3 : 3"
-          :align="narrow ? 'stretch' : 'center'"
+          compact
           role="group"
           :aria-label="action ? action.headline : 'Actions'"
         >
           <SplitButton
-            :options="actionLayout.lead.options"
+            :options="actionFace.length ? actionFace : actionLayout.lead.options"
             :value="actionLayout.lead.value"
+            :menu="actionMenu"
             :label="actionLayout.lead.chosen.label"
             :disabled="!!busy"
             variant="primary"
             :block="narrow"
+            :more-label="`More actions for ${ workspace.name }`"
             data-testid="dev-stage-primary"
             @pick="(id) => pickSplit(actionLayout.lead, id)"
           >
@@ -4521,82 +4389,6 @@ export default {
             />
             {{ splitDone(actionLayout.lead) ? doneLabel() : actionLayout.lead.chosen.label }}
           </SplitButton>
-          <template
-            v-for="a in actionLayout.rest"
-            :key="a.key"
-          >
-            <SplitButton
-              v-if="a.split"
-              :options="a.options"
-              :value="a.value"
-              :label="a.chosen.label"
-              :disabled="!!busy"
-              variant="secondary"
-              :block="narrow"
-              @pick="(id) => pickSplit(a, id)"
-            >
-              <UiSpinner
-                v-if="splitBusy(a)"
-                size="sm"
-              />
-              <UiIcon
-                v-else-if="splitDone(a)"
-                name="icon-checkmark"
-                size="sm"
-              />
-              {{ splitDone(a) ? doneLabel() : a.chosen.label }}
-            </SplitButton>
-            <UiButton
-              v-else
-              variant="secondary"
-              :disabled="!!busy"
-              :title="done && done.key === (a.skill || a.run) && done.text ? done.text : a.title"
-              @click="a.skill ? runSkill(a.button) : run(a)"
-              @mousedown="a.ai ? onAux(a.button || a, $event) : undefined"
-              @auxclick="a.ai ? onAux(a.button || a, $event) : undefined"
-            >
-              <UiSpinner
-                v-if="busy === (a.skill || a.run)"
-                size="sm"
-              />
-              <UiIcon
-                v-else-if="done && done.key === (a.skill || a.run)"
-                name="icon-checkmark"
-                size="sm"
-              />
-              <UiIcon
-                v-else-if="a.ai"
-                name="icon-ai"
-                size="sm"
-              />
-              {{ done && done.key === (a.skill || a.run) ? doneLabel() : a.label }}
-            </UiButton>
-          </template>
-        </component>
-        <!-- The links take what the actions leave and wrap inside it, rather than dropping to a line of their own. -->
-        <Box
-          v-if="!narrow"
-          fill
-          min-width="240px"
-        >
-        <WorkspaceLinks
-          :sections="forReviewEvidence"
-          :workspace="workspace"
-          :idle-stage="idleStage"
-          :server="!leased"
-          :repo="repo"
-          :linked="linkedItems"
-          :ci="ciChip"
-          :approval="approvalChip"
-          :reviewers="reviewersChip"
-          :reading="reading"
-          :empty="steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.'"
-          @open="openCameBack"
-          @approval="openApproval"
-          @reviewers="openAddReviewer"
-          @notice="notice = $event"
-          @error="noteError"
-        />
         </Box>
       </component>
 
@@ -4711,12 +4503,10 @@ export default {
         :linked="linkedItems"
         :ci="ciChip"
         :approval="approvalChip"
-        :reviewers="reviewersChip"
         :reading="reading"
         :empty="steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.'"
         @open="openCameBack"
         @approval="openApproval"
-        @reviewers="openAddReviewer"
         @notice="notice = $event"
         @error="noteError"
       />
@@ -4743,6 +4533,9 @@ export default {
         clip
         min-height="320px"
         data-ask="live"
+        :data-conversation="shownConversation ? shownConversation.id : null"
+        @pointerdown.capture="readShown(shownConversation && shownConversation.id)"
+        @input.capture="readShown(shownConversation && shownConversation.id)"
       >
         <ConversationTabbed
           ref="liveTabs"
@@ -4757,6 +4550,7 @@ export default {
               v-if="byTab(tab.name)"
               :conversation="byTab(tab.name)"
               :agent="byTab(tab.name).agent"
+              :unread="unread[tab.name] || ''"
               :active="tab.active"
               :busy="forking === tab.name"
               @rename="renameLive(byTab(tab.name), $event)"
@@ -4795,7 +4589,7 @@ export default {
             v-for="(c, i) in railConversations"
             :key="c.id"
             :name="c.id"
-            :label="c.title || 'Conversation'"
+            :label="`${ c.title || 'Conversation' }${ unread[c.id] === 'question' ? ', asking you a question' : unread[c.id] ? ', unread reply' : '' }`"
             :weight="railConversations.length - i"
           >
             <StudioTerminal
@@ -4846,7 +4640,7 @@ export default {
         v-if="shownSection"
         size="large"
         :padded="true"
-        :title="shownSection.title"
+        :title="shownTitle"
         @close="opened = ''"
       >
         <Stack gap="3">
@@ -5097,167 +4891,30 @@ export default {
               :lead="item.lead"
               @open="shot = $event"
             />
-            <Stack
+            <!-- The workspace's findings section (components/review/FindingsSection.vue), on the page and in the workspace modal. -->
+            <FindingsSection
               v-else-if="item.kind === 'comments'"
-              gap="3"
-            >
-              <Row
-                v-if="(item.paged && item.items.length > 1) || findingsToPost(shownSection, item)?.ready || repliesToSend(shownSection, item)?.ready"
-                gap="3"
-                align="center"
-                justify="between"
-                wrap
-              >
-                <Pager
-                  v-if="item.paged && item.items.length > 1"
-                  :page="pageOf(shownSection, item) + 1"
-                  :total="item.items.length"
-                  :items="pagerItems(item)"
-                  @page="(p, ev) => goTo(shownSection, p - 1, ev)"
-                />
-                <Row
-                  v-if="findingsToPost(shownSection, item)?.ready"
-                  gap="2"
-                  align="center"
-                  data-testid="dev-findings-post"
-                >
-                  <SplitButton
-                    :options="findingVerdicts"
-                    :value="findingVerdict"
-                    :label="findingVerdictLabel"
-                    :disabled="!!postingFindings"
-                    variant="primary"
-                    data-testid="dev-findings-verdict"
-                    @pick="postAllFindings"
-                  >
-                    <UiSpinner
-                      v-if="postingFindings"
-                      size="sm"
-                    />
-                    {{ postingFindings ? 'Posting…' : findingVerdictLabel }}
-                  </SplitButton>
-                </Row>
-                <Row
-                  v-if="repliesToSend(shownSection, item)?.ready"
-                  gap="2"
-                  align="center"
-                  data-testid="dev-replies-post"
-                >
-                  <SplitButton
-                    :options="replySends"
-                    value="send"
-                    label="Send the replies"
-                    :disabled="!!postingReplies"
-                    variant="primary"
-                    data-testid="dev-replies-send"
-                    @pick="sendReplies"
-                  >
-                    <UiSpinner
-                      v-if="postingReplies"
-                      size="sm"
-                    />
-                    {{ postingReplies ? 'Sending…' : 'Send the replies' }}
-                  </SplitButton>
-                </Row>
-              </Row>
-
-              <ThreadCard
-                v-for="(c, j) in shownThreads(shownSection, item)"
-                :key="c.id || j"
-                :thread="c"
-                :bare="!!c.reviewReply"
-                :pr="(status && status.pr) || 0"
-                :repo="repo"
-                :workspace="workspace.name"
-                :comment-style="commentStyle"
-                :discussing="discussing"
-                :sessions="discussSession"
-                :selected="flash === `finding-${ c.id }`"
-                :data-ask="`finding-${ c.id }`"
-                @discuss="setDiscussing"
-                @session="rememberKeyDiscussion"
-                @error="error = $event"
-                @changed="refreshEvidence(true)"
-                @shot="openShot"
-                @touchstart.passive="onThreadTouchStart"
-                @touchmove.passive="(e) => onThreadTouchMove(shownSection, item, e)"
-                @touchend.passive="(e) => onThreadTouchEnd(shownSection, item, e)"
-                @touchcancel.passive="(e) => onThreadTouchEnd(shownSection, item, e)"
-              >
-                <template #local>
-                  <Stack
-                    v-if="c.local && editingId === c.id"
-                    gap="2"
-                  >
-                    <UiTextarea
-                      v-model="editDraft"
-                      :rows="6"
-                    />
-                    <Row gap="2">
-                      <UiButton
-                        size="small"
-                        variant="primary"
-                        :disabled="commentBusy === c.id"
-                        @click="saveEdit(c)"
-                      >
-                        Save
-                      </UiButton>
-                      <UiButton
-                        size="small"
-                        @click="cancelEdit"
-                      >
-                        Cancel
-                      </UiButton>
-                    </Row>
-                  </Stack>
-                  <Row
-                    v-else-if="c.local"
-                    gap="2"
-                    wrap
-                  >
-                    <UiButton
-                      size="small"
-                      :variant="c.status === 'approved' ? 'secondary' : 'primary'"
-                      :disabled="commentBusy === c.id"
-                      @click="markGood(c)"
-                    >
-                      {{ c.status === 'approved' ? 'Approved' : 'Mark good' }}
-                    </UiButton>
-                    <UiButton
-                      size="small"
-                      @click="startEdit(c)"
-                    >
-                      Edit
-                    </UiButton>
-                    <UiButton
-                      size="small"
-                      variant="secondary"
-                      @click="toggleDiscuss(c)"
-                    >
-                      {{ discussing[c.id] ? 'Discussing' : 'Discuss' }}
-                    </UiButton>
-                    <UiButton
-                      size="small"
-                      variant="danger"
-                      :disabled="commentBusy === c.id"
-                      @click="dropFinding(c)"
-                    >
-                      Delete
-                    </UiButton>
-                  </Row>
-                  <CommentDiscussion
-                    v-if="c.local && discussing[c.id]"
-                    :pr="status.pr"
-                    :repo="repo"
-                    :workspace="workspace.name"
-                    :comment="c"
-                    :session="discussSession[c.id] || ''"
-                    @session="rememberDiscussion(c, $event)"
-                    @close="toggleDiscuss(c)"
-                  />
-                </template>
-              </ThreadCard>
-            </Stack>
+              :workspace="workspace.name"
+              :pr="(status && status.pr) || 0"
+              :repo="repo"
+              :section="shownSection"
+              :item="item"
+              :verdict="findingVerdict"
+              :comment-style="commentStyle"
+              :page="pageOf(shownSection, item)"
+              :discussing="discussing"
+              :sessions="discussSession"
+              @page="(p, ev) => goTo(shownSection, p, ev)"
+              @discuss="setDiscussing"
+              @discuss-finding="(id) => toggleDiscuss({ id })"
+              @session="rememberKeyDiscussion"
+              @changed="refreshStatus(false)"
+              @refresh="refreshEvidence(true)"
+              @posted="findingsPosted"
+              @notice="notice = $event"
+              @error="error = $event"
+              @shot="openShot"
+            />
             <Row
               v-else-if="item.kind === 'links'"
               gap="3"
@@ -5427,7 +5084,6 @@ export default {
         :title="modalTitle()"
         :sheet-header="modal === 'pr'"
         back-label="Back to the workspace"
-        :menu="modal === 'pr' && prMeta && prMeta.url ? [{ id: 'github', label: 'Open on GitHub', href: prMeta.url, external: true }] : []"
         @close="modal = ''; loadConversations()"
       >
         <WorkspaceReview
@@ -5440,9 +5096,11 @@ export default {
           :pr="(status && status.pr) || pr"
           :issue="issue"
           v-model:focus="prFocus"
+          :verdict="findingVerdict"
           @shot="openShot"
           @body-click="onBodyClick"
           @ready="readyFromPr"
+          @action="onPrAction"
         />
         <WorkspaceBrowser
           v-else-if="modal === 'browser'"
@@ -5504,51 +5162,17 @@ export default {
     </template>
 
     <DevModal
-      v-if="reviewerModal && status && status.pr"
-      size="medium"
-      :title="`Add reviewers · PR #${ status.pr }`"
-      data-testid="dev-add-reviewer-modal"
-      @close="reviewerModal = false"
-    >
-      <Stack gap="2">
-        <Reviewers
-          inline
-          :repo="repo"
-          :pr="status.pr"
-          :asked="(prMeta && prMeta.reviewers) || []"
-          :approved="(prMeta && prMeta.approvedBy) || []"
-          :suggested="recommendedReviewers"
-          :author="(prMeta && prMeta.author) || ''"
-          @changed="modalReviewersChanged"
-          @error="reviewerError = $event"
-        />
-        <UiText
-          v-if="reviewerError"
-          as="p"
-          size="sm"
-          tone="error"
-        >
-          {{ reviewerError }}
-        </UiText>
-      </Stack>
-      <template #footer>
-        <UiButton
-          variant="primary"
-          size="small"
-          @click="reviewerModal = false"
-        >
-          Done
-        </UiButton>
-      </template>
-    </DevModal>
-
-    <DevModal
       v-if="popped"
       size="large"
       :title="`${ workspace.name } · ${ (conversations.find((c) => c.id === currentConversation) || {}).title || 'conversation' }`"
       @close="popped = false"
     >
-      <Box fill>
+      <Box
+        fill
+        :data-conversation="currentConversation || null"
+        @pointerdown.capture="readShown(currentConversation)"
+        @input.capture="readShown(currentConversation)"
+      >
         <template
           v-for="c in conversations"
           :key="c.id"

@@ -40,7 +40,7 @@ export function isSwipeExcluded(target, root) {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) {
       return true;
     }
-    if (el.classList?.contains('dev-pager__nums') || el.classList?.contains('tabs')) {
+    if (el.classList?.contains('ui-pager__markers') || el.classList?.contains('tabs')) {
       return true;
     }
     if (

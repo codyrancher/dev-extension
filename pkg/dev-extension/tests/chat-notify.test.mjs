@@ -52,6 +52,11 @@ test('prose is capped at --dev-prose-max (720px) in UiRichText, for the chat and
   assert.doesNotMatch(rich, /:deep\((?:pre|table)\)[^{]*\{[^}]*max-width: var\(--dev-prose-max\)/);
 });
 
-test('the folded "This session is being continued…" summary is prose too: no wider than --dev-prose-max', () => {
-  assert.match(source('components/ChatPane.vue'), /<Box\n\s*v-if="m\.role === 'summary' && !openSummaries\[m\.key\]"\n\s*max-width="var\(--dev-prose-max\)"\n\s*>\n\s*<UiText\n\s*as="p"/);
+test('a conversation\'s text is the turn\'s width (workspace-roomier.md §1): the messages pass `transcript`, the folded summary has no cap', () => {
+  const pane = source('components/ChatPane.vue');
+
+  assert.match(pane, /<Box\n\s*v-if="m\.role === 'summary' && !openSummaries\[m\.key\]"\n\s*>\n\s*<UiText\n\s*as="p"/);
+  assert.match(pane, /:mono="m\.role === 'note'"\n\s*transcript\n\s*\/>/, 'a message\'s body');
+  assert.match(pane, /v-else-if="m\.role === 'user'"\n\s*:html="m\.html"\n\s*:size="richSize"\n\s*transcript\n\s*\/>/, 'yours');
+  assert.doesNotMatch(pane, /max-width="var\(--dev-prose-max\)"/);
 });

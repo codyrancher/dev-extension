@@ -8,10 +8,14 @@ import { workspaceStatuses, statusDoc } from '../workspace-status';
 import { readFocusConfig } from '../focus';
 import { devApi, ciVerdict, approvalsOf } from '../reviews';
 import { topReviewers } from '../github';
-import { draftRows, sinceYourReview } from '../components/home/next-up/next-up-sheets.mjs';
+import { sinceYourReview } from './next-up-since.mjs';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { home, readJira, liveJira, REFRESH_MS } from './home-data';
 import { duty } from './interrupt-duty';
+import { readPrefs } from '../prefs';
+import { modalStack } from '../components/modal-stack';
+import { taskDoneFollower } from './task-done-follow.mjs';
+import { TASK_DONE_EVENT } from '../task-done';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -27,6 +31,40 @@ export const nextUpData = reactive({
   focus:         null as Json,
   /** What each subject's PR holds, by `owner/repo#n` (next-up.mjs workspaceItems / mineItems `context`). */
   context:       {} as Record<string, Json>,
+  /**
+   * Tasks the workspace said it finished (`dev:task-done`, nextup-done-removal.md), `{ detail, at }`: each hides its
+   * card at once until a read shows a newer reason for it (next-up.mjs finishedHides).
+   */
+  finished:      [] as { detail: Json; at: number }[],
+  /** How many times a finished task's subject was read again, for a test that counts them. */
+  rereads:       0,
+});
+
+/** The rows last asked to be read for their context, so a finished task's subject can be read again on its own. */
+let lastRows: Json[] = [];
+
+/** A finished task's subject read again at once, its PR's throttle ignored: the workspace statuses, its PR, the prefs. */
+async function rereadFinished(details: Json[]) {
+  const wanted = (r: Json) => details.some((d: Json) => (d.number && Number(r.number) === Number(d.number) && (!d.repo || String(r.repo).toLowerCase() === String(d.repo).toLowerCase())));
+  const rows = lastRows.filter(wanted);
+
+  nextUpData.rereads += 1;
+  await Promise.all([
+    readStatuses(),
+    rows.length ? readContext(rows, Date.now(), { force: true }) : Promise.resolve(),
+    readPrefs().then((prefs) => {
+      home.prefs = prefs;
+    }).catch(() => undefined),
+  ]);
+}
+
+const taskDone = taskDoneFollower({
+  finish: (detail: Json, at: number) => {
+    // Kept for a day at most: by then every read has long shown whether the task came back.
+    nextUpData.finished = [...nextUpData.finished.filter((m) => at - m.at < 24 * 3600_000), { detail, at }];
+  },
+  reread:    (details: Json[]) => rereadFinished(details),
+  modalOpen: () => modalStack.pages > 0,
 });
 
 /** At most this many PRs are read for their context on one pass, and each at most this often. */
@@ -60,7 +98,17 @@ async function readFocus() {
 /** Follow everything Next up draws while it is on the page; the last one out stops. */
 export function watchNextUp(): () => void {
   if (!watchers++) {
+    const onTaskDone = (event: Event) => taskDone.heard((event as CustomEvent).detail);
+
+    window.addEventListener(TASK_DONE_EVENT, onTaskDone);
     stops = [
+      () => window.removeEventListener(TASK_DONE_EVENT, onTaskDone),
+      // A finished task inside the workspace modal: its subject read again the moment the modal closes.
+      watch(() => modalStack.pages, (pages, was) => {
+        if (was > 0 && pages === 0) {
+          taskDone.modalClosed();
+        }
+      }),
       onConversations(takeConversations),
       everyWhileShown(() => readStatuses(), REFRESH_MS),
       // The status document lands after the first read on a cold tab: read again the moment it does, so
@@ -121,14 +169,17 @@ export function statusesChanged() {
  */
 /** The PR context's fields each need reads, in the one read (dev-api's PR_CONTEXT_FIELDS). */
 const CONTEXT_FIELDS: Record<string, string[]> = {
-  drafts:   ['replyDrafts', 'reviewComments', 'reviews', 'viewer'],
+  drafts:   ['replyDrafts', 'reviewComments', 'reviews', 'viewer', 'commits'],
   findings: ['localComments'],
   threads:  ['threads'],
   since:    ['commits', 'reviewComments', 'discussion', 'reviews', 'viewer'],
   reviews:  ['reviews', 'viewer'],
 };
 
-/** Who a re-request asks: those whose last review commented or asked for changes, never the author, you or a bot (dev-api's replyDraftsRerequest). */
+/**
+ * Who a re-request asks: those whose last review commented, asked for changes or was dismissed (the pull request
+ * view's rerequestEligible), never the author, you or a bot.
+ */
 function askedAgain(reviews: Json[] = [], author = '', viewer = ''): string[] {
   const latest = new Map<string, string>();
 
@@ -138,7 +189,16 @@ function askedAgain(reviews: Json[] = [], author = '', viewer = ''): string[] {
     }
   }
 
-  return [...latest].filter(([who, state]) => who !== author && who !== viewer && !/\[bot\]$/i.test(who) && ['CHANGES_REQUESTED', 'COMMENTED'].includes(state)).map(([who]) => who);
+  return [...latest].filter(([who, state]) => who !== author && who !== viewer && !/\[bot\]$/i.test(who) && ['CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'].includes(state)).map(([who]) => who);
+}
+
+/** The person's own submitted review in a PR's reviews, `{ at, state }` (next-up.mjs myReviewOf), or null: the last of any kind, and the last that took a side. */
+function myReviewIn(reviews: Json[] = [], viewer = ''): Json | null {
+  const own = reviews.filter((r) => r?.author && viewer && String(r.author).toLowerCase() === viewer.toLowerCase() && r.submittedAt && r.state !== 'PENDING')
+    .sort((a, b) => (Date.parse(a.submittedAt) || 0) - (Date.parse(b.submittedAt) || 0));
+  const sided = own.filter((r) => ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state));
+
+  return own.length ? { at: String(own[own.length - 1].submittedAt), state: String((sided[sided.length - 1] || own[own.length - 1]).state || '') } : null;
 }
 
 /** Who the person asks most, per repository, read at most once a minute (github.ts keeps it a week in this browser). */
@@ -157,10 +217,19 @@ function frequentFor(repo: string, now: number): Promise<Json[]> {
   return list;
 }
 
-export async function readContext(rows: Json[], now = Date.now()) {
-  const due = rows.filter((r) => r.number && r.repo && now - (contextAt.get(r.subject) || 0) > CONTEXT_EVERY_MS).slice(0, CONTEXT_MAX);
+export async function readContext(rows: Json[], now = Date.now(), { force = false }: { force?: boolean } = {}) {
+  if (!force) {
+    lastRows = rows;
+  }
+  // A findings card's face waits on its count, so those are read first.
+  // Read again by what is needed, not only by the PR: a card that changes task (a re-review that became a findings
+  // pass once its workspace's status landed) needs its new part now, not a minute later.
+  const readKey = (r: Json) => `${ r.subject }|${ [...(r.need as string[])].sort().join(',') }`;
+  const due = rows.filter((r) => r.number && r.repo && (force || now - (contextAt.get(readKey(r)) || 0) > CONTEXT_EVERY_MS))
+    .sort((a, b) => Number((b.need as string[]).includes('findings')) - Number((a.need as string[]).includes('findings')))
+    .slice(0, CONTEXT_MAX);
 
-  due.forEach((r) => contextAt.set(r.subject, now));
+  due.forEach((r) => contextAt.set(readKey(r), now));
   await Promise.all(due.map(async(r) => {
     const out: Json = { ...(nextUpData.context[r.subject] || {}) };
     const fields = [...new Set((r.need as string[]).flatMap((need) => CONTEXT_FIELDS[need] || []))];
@@ -168,6 +237,11 @@ export async function readContext(rows: Json[], now = Date.now()) {
     if (fields.length) {
       // One read for every part (the PM: 11 reads against a cap of 8): the PR's own context answers them together.
       const d = await devApi(`/my-work/pr/${ r.repo }/${ Number(r.number) }?fields=${ fields.join(',') }`).catch(() => null);
+
+      // A read that failed is not a read: the next pass tries it again rather than in a minute.
+      if (!d) {
+        contextAt.delete(readKey(r));
+      }
 
       if (d && Array.isArray(d.threads)) {
         out.threads = d.threads.map((t: Json) => ({
@@ -182,12 +256,30 @@ export async function readContext(rows: Json[], now = Date.now()) {
         out.findingsGood = open.filter((c: Json) => c.status === 'approved').length;
       }
       if (d && r.need.includes('drafts')) {
-        // Each draft with the comment it answers and who wrote that: the card's quote (cardContent).
-        const answered = new Map<string, Json>(draftRows(d).map((row: Json) => [row.id, row]));
+        // The drafts and whether each is marked good: the replies card's prep line and its face's count.
+        out.drafts = d.replyDrafts || [];
+        // Where the rail lists the threads they answer at Feedback (workspace-rail.ts): a thread whose last comment is
+        // newer than the last push is "Since your last push", the rest "Earlier rounds". The card's link opens the
+        // section that holds one, on its first unsent draft.
+        const pushed = Math.max(0, ...(d.commits || []).map((c: Json) => Date.parse(c.date || '') || 0));
+        const comments = new Map<number, Json>((d.reviewComments || []).map((c: Json) => [Number(c.id), c]));
+        const rootOf = (id: number) => {
+          let c = comments.get(id);
 
-        out.drafts = (d.replyDrafts || []).map((draft: Json) => ({
-          ...draft, who: answered.get(draft.id)?.author || '', said: answered.get(draft.id)?.said?.text || '',
-        }));
+          while (c?.inReplyTo && comments.has(Number(c.inReplyTo))) {
+            c = comments.get(Number(c.inReplyTo));
+          }
+
+          return c ? Number(c.id) : id;
+        };
+        const lastAt = new Map<number, number>();
+
+        for (const c of comments.values()) {
+          const root = rootOf(Number(c.id));
+
+          lastAt.set(root, Math.max(lastAt.get(root) || 0, Date.parse(c.createdAt || '') || 0));
+        }
+        out.draftsIn = out.drafts.some((draft: Json) => (lastAt.get(rootOf(Number(draft.inReplyTo ?? draft.in_reply_to))) || 0) > pushed) ? 'since-push' : 'earlier-rounds';
         out.again = askedAgain(d.reviews || [], r.author || '', d.viewer || '');
       }
       if (d && r.need.includes('since')) {
@@ -200,6 +292,10 @@ export async function readContext(rows: Json[], now = Date.now()) {
       }
       if (d && r.need.includes('reviews')) {
         out.again = askedAgain(d.reviews || [], r.author || '', d.viewer || '');
+      }
+      // Whether the person reviewed it, and when: what decides a review card's task (next-up.mjs reviewingItems).
+      if (d && Array.isArray(d.reviews) && d.viewer) {
+        out.mine = myReviewIn(d.reviews, String(d.viewer));
       }
     }
     if (r.need.includes('reviewers')) {

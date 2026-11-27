@@ -81,6 +81,19 @@ export default {
       type:    String,
       default: 'More actions',
     },
+
+    /**
+     * The list's width bounds (a Next up card's caret: 200 to 320, nextup-cards-v3.md §1.1). Empty, it is as wide as
+     * its longest row. A row past the most is cut with an ellipsis, never wrapped: every row stays one line.
+     */
+    minWidth: {
+      type:    String,
+      default: '',
+    },
+    maxWidth: {
+      type:    String,
+      default: '',
+    },
   },
 
   emits: ['select'],
@@ -101,6 +114,13 @@ export default {
   computed: {
     rows() {
       return Array.isArray(this.items) ? this.items.filter((item) => item?.id || item?.divider) : [];
+    },
+
+    /** The bounds are the menu's outer width, its popover's 1px edge on each side included. */
+    listStyle() {
+      const inner = (width) => (width ? `calc(${ width } - 2px)` : undefined);
+
+      return this.minWidth || this.maxWidth ? { minWidth: inner(this.minWidth), maxWidth: inner(this.maxWidth) } : undefined;
     },
 
     /** Whether any row has a glyph, so the ones without keep its room and the labels line up. */
@@ -225,6 +245,7 @@ export default {
     >
       <div
         class="s-menu__list"
+        :style="listStyle"
         @keydown="onListKey"
       >
         <template
@@ -394,7 +415,12 @@ export default {
 .s-menu__item:hover .s-menu__glyph { color: var(--body-text); }
 .s-menu__item--danger .s-menu__glyph { color: var(--error); }
 
-.s-menu__item-label { flex: 1 1 auto; }
+.s-menu__item-label {
+  flex:          1 1 auto;
+  min-width:     0;
+  overflow:      hidden;
+  text-overflow: ellipsis;
+}
 
 .s-menu__item-note {
   font-size: 12px;

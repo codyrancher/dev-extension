@@ -145,6 +145,38 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /**
+     * The caret's rows, when they are not the face's alternatives (a Next up card, nextup-cards-v3.md §1.1): SMenu's
+     * `{ id, label, icon?, divider? }`, dividers kept, drawn as given. The face is never among them, and a row with no
+     * glyph gets none (the `icon-dot` filler is for `options`); one with a glyph keeps the slot, so labels line up.
+     * Picking a row emits `pick` with its id. With rows here the caret shows whatever `options` holds.
+     */
+    menu: {
+      type:    Array,
+      default: () => [],
+    },
+    /** The menu's width bounds, for `menu`: at least `menuMin` and at most `menuMax` wide, every row one line. */
+    menuMin: {
+      type:    String,
+      default: '',
+    },
+    menuMax: {
+      type:    String,
+      default: '',
+    },
+    /**
+     * Only the face cannot be pressed (a primary that waits on a choice, "Choose someone to ask"): it is aria-disabled
+     * and deaf to presses, and the caret still opens.
+     */
+    faceDisabled: {
+      type:    Boolean,
+      default: false,
+    },
+    /** A glyph after the face's label (`icon-external-link` for a primary that opens GitHub), outside its ellipsis. */
+    rightIcon: {
+      type:    String,
+      default: '',
+    },
   },
 
   emits: ['pick', 'more'],
@@ -170,9 +202,25 @@ export default {
       return this.choices.find((option) => option.id === this.value) || this.choices[0] || {};
     },
 
-    /** The menu's rows: a dot for a choice with neither a glyph nor a mark of its own. */
+    /** The menu's rows: `menu` as given, else the choices, a dot for one with neither a glyph nor a mark of its own. */
     rows() {
+      if (this.extra.length) {
+        return this.extra;
+      }
+
       return this.choices.map((option) => (option.icon || option.mark ? option : { ...option, icon: 'icon-dot' }));
+    },
+
+    /** The caret's own rows (`menu`), the rows that are neither a divider nor empty left out when nothing else is there. */
+    extra() {
+      const rows = Array.isArray(this.menu) ? this.menu.filter((row) => row?.id || row?.divider) : [];
+
+      return rows.some((row) => !row.divider) ? rows : [];
+    },
+
+    /** Whether there is a caret: rows of its own, or more than one choice. */
+    hasMore() {
+      return this.extra.length > 0 || this.choices.length > 1;
     },
   },
 
@@ -184,6 +232,14 @@ export default {
         return;
       }
       this.$emit('pick', id);
+    },
+
+    /** The face: its choice, unless it is the one half that cannot be pressed now. */
+    pressFace() {
+      if (this.faceDisabled) {
+        return;
+      }
+      this.pick(this.chosen.id);
     },
 
     more(event) {
@@ -204,25 +260,32 @@ export default {
     <button
       type="button"
       class="split-btn__main"
-      :class="[mainClass, look]"
+      :class="[mainClass, look, { 'split-btn__main--face-disabled': faceDisabled && !disabled }]"
       :disabled="disabled"
-      :aria-disabled="busy ? 'true' : undefined"
+      :aria-disabled="busy || faceDisabled ? 'true' : undefined"
       :aria-label="label || chosen.label"
       :aria-busy="busy ? 'true' : undefined"
       :title="chosen.what || chosen.label"
       :data-testid="testid || null"
-      @click="pick(chosen.id)"
+      @click="pressFace"
     >
       <i
         v-if="busy || done"
         :class="busy ? 'icon icon-spinner icon-spin' : 'icon icon-checkmark'"
         aria-hidden="true"
       />
-      <span v-if="done && !busy && doneLabel">{{ doneLabel }}</span>
-      <slot v-else>+</slot>
+      <span class="split-btn__text">
+        <span v-if="done && !busy && doneLabel">{{ doneLabel }}</span>
+        <slot v-else>+</slot>
+      </span>
+      <i
+        v-if="rightIcon && !busy"
+        :class="`icon ${ rightIcon } split-btn__right-icon`"
+        aria-hidden="true"
+      />
     </button>
     <button
-      v-if="moreSheet && choices.length > 1"
+      v-if="moreSheet && hasMore"
       type="button"
       class="split-btn__more"
       :class="[moreClass, look]"
@@ -236,9 +299,11 @@ export default {
       <i class="icon icon-chevron-down" />
     </button>
     <SMenu
-      v-else-if="choices.length > 1"
+      v-else-if="hasMore"
       :items="rows"
-      :value="chosen.id"
+      :value="extra.length ? '' : chosen.id"
+      :min-width="menuMin"
+      :max-width="menuMax"
       @select="pick"
     >
       <template #toggle="{ open, toggle }">
@@ -315,6 +380,17 @@ export default {
 
   &:disabled { opacity: .5; cursor: default; }
   &[aria-disabled="true"] { cursor: progress; }
+}
+
+/* The face's label: no box of its own unless a host gives it one (a card's one-line label with an ellipsis). */
+.split-btn__text { display: contents; }
+
+.split-btn__right-icon { flex: 0 0 auto; font-size: 12px; }
+
+/* Only the face waits (`faceDisabled`): drawn as a disabled half, while the caret beside it stays live. */
+.split-btn__main.split-btn__main--face-disabled {
+  opacity: .5;
+  cursor:  not-allowed;
 }
 
 /*

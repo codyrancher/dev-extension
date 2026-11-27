@@ -209,8 +209,6 @@ export const SITES = {
   'reviews.ts:markReplyDraft':                        ['dev-api'],
   'reviews.ts:sendReplyDrafts':                       ['dev-api'],
   'reviews.ts:rerunPrCi':                             ['dev-api'],
-  // Next up's "Rerun flaky checks" / "Rerun failed jobs" in its context modal (2026-11-27): dev-api's ci/rerun, on a press.
-  'home/next-up-run.ts:decideNextUp':                ['dev-api'],
   'comment-style.ts:saveCommentStyle':                ['dev-api'],
   'launch-defaults.ts:saveAgentDefaults':             ['dev-api'],
   'secret-owner.ts:setSecretOwner':                   ['admin-choice'],

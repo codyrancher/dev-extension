@@ -521,7 +521,9 @@ function surveyFrom(lines) {
     if (pairs.length < 2 || lines[i].replace(ROW, '').trim()) {
       continue;
     }
-    const prompt = text(lines.slice(Math.max(0, i - 3), i)).replace(/^●\s*/gm, '');
+    // Not the spinner's line ("✻ Waiting for 2 background agents to finish"): it is claude at work, not the
+    // question, and its glyph turns every frame (seen live, 2026-11-27).
+    const prompt = text(lines.slice(Math.max(0, i - 3), i).filter((l) => !SPINNER_LINE.test(l))).replace(/^●\s*/gm, '');
     const options = pairs.map((p) => ({ key: p[1], label: p[2].trim(), selected: false }));
     const dismiss = options.find((o) => /^Dismiss$/i.test(o.label));
     const survey = /How is Claude doing|How was Claude|look at your session transcript/i.test(prompt);
@@ -532,6 +534,28 @@ function surveyFrom(lines) {
   }
 
   return null;
+}
+
+/** A line of claude's spinner: one of its turning glyphs, then words. A survey's own heading is `●`, never one of these. */
+const SPINNER_LINE = /^\s*[*·✢✳✶✻✽]\s+\S/;
+
+/**
+ * Whether a survey or notice card (surveyFrom's colon-pair row) is still what the screen shows: the same row, by
+ * its keys and labels, above the composer. Its prompt is not compared, since the lines above the row move under it.
+ * paneAsk cannot answer this, as it reads numbered `1.` rows only: asking it refused every survey press (2026-11-27).
+ *
+ * @param {object} card
+ * @param {string} paneText
+ */
+export function surveyOnScreen(card, paneText) {
+  const now = screenDialog(paneText);
+
+  if (!now || now.press !== 'pick' || !['survey', 'notice'].includes(now.type)) {
+    return false;
+  }
+  const keyed = (options) => (options || []).map((o) => `${ o.key }:${ o.label }`).join('|');
+
+  return keyed(now.options) === keyed(card?.options);
 }
 
 /**

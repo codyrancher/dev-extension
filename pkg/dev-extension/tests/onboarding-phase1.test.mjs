@@ -641,19 +641,20 @@ export const requireSetup = async (needs) => { globalThis.fa.calls.push('gate ' 
 test('live differing from stable pulses the switcher and the Live entries slowly, and holds still under reduced motion', () => {
   // Since 2026-11-27 the pulse is the design consult's unseen pulse (design/tokens.css `dev-unseen`, `dev-halo`): a
   // tint and halo that breathe every 2.4s, `--dev-unseen-cycles` times, and never the words' opacity.
-  for (const [file, cls, keyframes] of [['ui/base/UiBrandButton.vue', 'ui-brand-button', 'dev-halo'], ['ui/base/UiMenuItem.vue', 'ui-menu-item', 'dev-unseen']]) {
+  // The switcher and the bell breathe as bar controls (`dev-unseen-bar`, nextup-cards-v3.md §4), the menu's rows as rows.
+  for (const [file, cls, keyframes] of [['ui/base/UiBrandButton.vue', 'ui-brand-button', 'dev-unseen-bar'], ['ui/base/UiIconButton.vue', 'ui-icon-btn', 'dev-unseen-bar'], ['ui/base/UiMenuItem.vue', 'ui-menu-item', 'dev-unseen']]) {
     const sfc = read(file);
 
     assert.match(sfc, /pulse: \{\n\s+type:    Boolean,\n\s+default: false,/, `${ file } takes pulse`);
     assert.match(sfc, new RegExp(`'${ cls }--pulse': pulse`), `${ file } draws it as a class`);
     assert.match(sfc, new RegExp(`animation:\\s+${ keyframes } 2\\.4s ease-in-out var\\(--dev-unseen-cycles\\);`), 'one cycle every 2.4s: well under three a second');
-    assert.match(sfc, new RegExp(`@media \\(prefers-reduced-motion: reduce\\) \\{\\n\\s+\\.${ cls }--pulse[^{]*\\{\\n\\s+animation: none;`), 'no animation under reduced motion');
+    assert.match(sfc, new RegExp(`@media \\(prefers-reduced-motion: reduce\\) \\{\\n(\\s+//[^\\n]*\\n)*\\s+\\.${ cls }--pulse[^{]*\\{\\n\\s+animation:\\s+none;`), 'no animation under reduced motion');
     assert.match(sfc, /var\(--dev-accent\)/, 'the accent that stays');
   }
   const catalog = JSON.parse(read('ui/catalog.json'));
   const entries = Object.values(catalog).flatMap((group) => (group && typeof group === 'object' ? Object.entries(group) : []));
 
-  for (const name of ['UiBrandButton', 'UiMenuItem']) {
+  for (const name of ['UiBrandButton', 'UiIconButton', 'UiMenuItem']) {
     assert.ok(entries.some(([key, entry]) => key === name && entry.props?.includes('pulse')), `${ name } catalogs pulse`);
   }
   assert.match(read('pages/DevShell.vue'), /:pulse="pulse"\n\s+:aria-label="switcherLabel"/);

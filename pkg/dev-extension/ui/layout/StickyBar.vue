@@ -20,6 +20,23 @@ export default {
       type:    Boolean,
       default: true,
     },
+    /**
+     * A row of controls rather than a heading (a findings section's position row): no inset, its controls
+     * centered on one 32px line (44 on a phone), on the surface it sits on, a dialog's or the page's.
+     */
+    controls: {
+      type:    Boolean,
+      default: false,
+    },
+    /**
+     * The ground it sits on: '' the page's or a dialog's, 'raised' a raised box's (`--dev-card-bg`), so a tracker's
+     * head stuck at the top of its scroller is the color of the box it heads, not of the page under the box.
+     */
+    tone: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'raised'].includes(v),
+    },
   },
 
   data() {
@@ -66,7 +83,7 @@ export default {
   />
   <div
     class="sticky-bar"
-    :class="{ 'sticky-bar--sticky': sticky, 'sticky-bar--stuck': sticky && stuck }"
+    :class="{ 'sticky-bar--sticky': sticky, 'sticky-bar--stuck': sticky && stuck, 'sticky-bar--controls': controls, 'sticky-bar--raised': tone === 'raised' }"
     v-bind="$attrs"
   >
     <slot />
@@ -99,5 +116,22 @@ export default {
 
 .sticky-bar--stuck {
   border-bottom-color: var(--border);
+}
+
+.sticky-bar--controls {
+  align-items: center;
+  min-height:  32px;
+  padding:     2px 0;
+  background:  var(--dm-bg, var(--body-bg));
+
+  @media (max-width: 760px) {
+    min-height: 44px;
+    padding:    0;
+  }
+}
+
+/* After the rules above, so it wins over both grounds they paint. */
+.sticky-bar--raised {
+  background: var(--dev-card-bg);
 }
 </style>

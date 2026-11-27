@@ -4,7 +4,8 @@
 // state and none of these needs any of it. Each is about one question the view has to answer the
 // way GitHub's own page would - what state the pull request is in, who has reviewed it and how,
 // whether it can be merged, what the checks say, and in what order everything was said - and the
-// index that jumps between the comments.
+// conversation's feed, with what each entry counts under and whether it is drawn whole or folded.
+import { isBot } from '../../stage-derive.mjs';
 
 /** The pull request's state as GitHub labels it: a draft is open, but it is the draft that matters. */
 export function prState(meta = {}) {
@@ -227,7 +228,9 @@ export function timeline({
     const said = eventWords(e);
 
     if (said) {
-      items.push({ kind: 'event', key: `e:${ e.id }`, at: e.created_at || '', event: { who: e.actor?.login || '', what: said } });
+      items.push({
+        kind: 'event', key: `e:${ e.id }`, at: e.created_at || '', event: { who: e.actor?.login || '', what: said, type: String(e.event || ''), subject: e.requested_reviewer?.login || e.requested_team?.name || '' },
+      });
     }
   }
   // A thread's first comment is stamped a second before the review it is in: the review goes first.
@@ -292,120 +295,6 @@ export function eventWords(e = {}) {
   }[e.event];
 
   return words ? words() : '';
-}
-
-/**
- * The index of every comment: each thread on the diff, each comment under the pull request, and
- * each of the person's own comments not yet submitted - with what makes it worth finding.
- *
- * `unresolved` is a review thread nobody has resolved (a comment under the pull request cannot be
- * resolved, so it is never in that list). `pending` is anything of the person's that GitHub has not
- * published: a local comment, a comment in their unsubmitted GitHub review, or a reply an agent
- * drafted for them. The order is the timeline's for the threads, then the local comments in the
- * order they were filed, so the list reads like the page.
- */
-export function indexEntries({
-  threads = [], states = {}, local = [], reviews = [], reviewDrafts = new Map(), unplaced = [],
-} = {}) {
-  // The words, not the markup: an attachment marker or a picture is not something to read in a list.
-  const flat = (text) => String(text || '')
-    .replace(/\[\[attach:[^\]]*\]\]/g, ' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/[*_`>#]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 90);
-  const out = [];
-
-  for (const c of [...threads].sort((a, b) => at((a.thread || [])[0]?.at || a.at) - at((b.thread || [])[0]?.at || b.at))) {
-    const discussion = c.where === 'discussion';
-    const state = states[c.id] || null;
-    const drafts = c.drafts || [];
-    const first = (c.thread || [])[0] || {};
-
-    out.push({
-      key:        `t:${ c.id }`,
-      kind:       discussion ? 'discussion' : 'thread',
-      where:      discussion ? 'Conversation' : c.where,
-      // A file and a line, drawn as a path (UiPath keeps the name and line when room runs out); none for a comment under the PR.
-      path:       discussion ? '' : c.where,
-      who:        first.who || c.who || '',
-      preview:    flat(first.body || c.body),
-      messages:   (c.thread || []).length,
-      at:         first.at || c.at || '',
-      resolved:   !!state?.resolved,
-      outdated:   !!state?.outdated,
-      unresolved: !discussion && !state?.resolved,
-      pending:    !!c.pending || drafts.length > 0,
-      drafts:     drafts.length,
-      draftsGood: drafts.filter((d) => d.status === 'approved').length,
-      // The thread's last word, for "Since your review" (Next up, 2026-11-27).
-      lastAt:     (c.thread || []).slice(-1)[0]?.at || first.at || c.at || '',
-      lastWho:    (c.thread || []).slice(-1)[0]?.who || first.who || c.who || '',
-    });
-  }
-  for (const r of reviews) {
-    const drafts = reviewDrafts.get(Number(r.id)) || [];
-
-    if (drafts.length) {
-      out.push({
-        key:        `r:${ r.id }`,
-        kind:       'review',
-        where:      `${ r.author || 'Somebody' }'s review`,
-        path:       '',
-        who:        drafts[0].who,
-        preview:    flat(drafts[0].body),
-        messages:   1,
-        at:         r.submittedAt || '',
-        resolved:   false,
-        outdated:   false,
-        unresolved: false,
-        pending:    true,
-        drafts:     drafts.length,
-        draftsGood: drafts.filter((d) => d.status === 'approved').length,
-      });
-    }
-  }
-  for (const d of unplaced) {
-    out.push({
-      key: `u:${ d.id }`, kind: 'draft', where: 'A reply to nothing here now', path: '', who: d.who, preview: flat(d.body), messages: 1, at: d.at, resolved: false, outdated: false, unresolved: false, pending: true, drafts: 1, draftsGood: d.status === 'approved' ? 1 : 0,
-    });
-  }
-  for (const c of local) {
-    out.push({
-      key:        `l:${ c.id }`,
-      kind:       'local',
-      where:      c.path ? `${ c.path }${ c.line ? `:${ c.line }` : '' }` : 'Review summary',
-      path:       c.path ? `${ c.path }${ c.line ? `:${ c.line }` : '' }` : '',
-      who:        c.author === 'you' || !c.author ? 'you' : c.author,
-      preview:    flat(c.body),
-      messages:   1,
-      at:         c.created_at || '',
-      resolved:   false,
-      outdated:   false,
-      unresolved: false,
-      pending:    true,
-      status:     c.status === 'approved' ? 'approved' : 'pending',
-    });
-  }
-
-  return out;
-}
-
-/** The entries one filter keeps: `all`, `unresolved` or `pending`. */
-export function filterEntries(entries, filter = 'all', since = null) {
-  if (filter === 'unresolved') {
-    return entries.filter((e) => e.unresolved);
-  }
-  if (filter === 'pending') {
-    return entries.filter((e) => e.pending);
-  }
-  if (filter === 'since-review') {
-    return saidSinceReview(entries, since);
-  }
-
-  return entries;
 }
 
 // ── Since your last review (Next up's findings modal, 2026-11-27) ──
@@ -509,6 +398,16 @@ export function discussionsFound(conversations = [], { threads = [], local = [] 
 }
 
 /**
+ * The tracker's open discussions that start collapsed to their one row (pr-modal design §5.4, §5.6): each one open
+ * (`open`, by the key it is open under: a finding's id, `rd<id>`, `gh<id>`), except one asking the person something or
+ * holding an answer they have not read (`marks` by the same key, 'asks' or 'new'), and one opened here by a press or
+ * named by a link (`opened`). Remembered as open is not reason enough to draw a whole conversation on every visit.
+ */
+export function collapsedDiscussions(open = {}, { marks = {}, opened = {} } = {}) {
+  return Object.fromEntries(Object.entries(open).filter(([key, on]) => on && !opened[key] && !marks[key]).map(([key]) => [key, true]));
+}
+
+/**
  * The threads one review started: the first comments of threads among its inline comments. A
  * comment that says which review it was in (`reviewId`, GitHub's pull_request_review_id) is taken
  * at its word; one that does not is placed by time, as reviewThreadRoots does.
@@ -585,4 +484,773 @@ export function reviewThreadRoots(review, reviews = [], comments = []) {
   }
 
   return out;
+}
+
+// ── The pull request view's layout (pr-modal design, 2026-11-27) ──
+//
+// What the view says before anything is opened: one sentence that names what blocks the merge, one split button
+// whose face is the most likely next press, and a conversation whose settled parts fold to a row each. Each is a
+// pure function of a `state` the view composes from what it has read, so the node tests hold the rules.
+
+const ms = (iso) => Date.parse(iso || '') || 0;
+
+/** "3 d ago", "1 h ago", "5 min ago", "just now": how long ago, in the sentence's words. */
+export function agoWords(iso, now = Date.now()) {
+  const short = ageShort(iso, now);
+
+  return !short ? '' : short === 'now' ? 'just now' : `${ short } ago`;
+}
+
+/** "36 d", "3 h", "5 min", "now": an age at a row's right end. '' with no time. */
+export function ageShort(iso, now = Date.now()) {
+  const t = ms(iso);
+
+  if (!t) {
+    return '';
+  }
+  const s = Math.max(0, Math.round((now - t) / 1000));
+
+  if (s < 60) {
+    return 'now';
+  }
+  if (s < 3600) {
+    return `${ Math.floor(s / 60) } min`;
+  }
+  if (s < 86400) {
+    return `${ Math.floor(s / 3600) } h`;
+  }
+
+  return `${ Math.floor(s / 86400) } d`;
+}
+
+/** "@a", "@a and @b", "@a, @b and @c"; the viewer reads "you". */
+export function people(logins = [], viewer = '') {
+  const named = logins.map((l) => (viewer && String(l).toLowerCase() === String(viewer).toLowerCase() ? 'you' : `@${ l }`));
+
+  if (named.length <= 1) {
+    return named.join('');
+  }
+
+  return `${ named.slice(0, -1).join(', ') } and ${ named[named.length - 1] }`;
+}
+
+const plural = (n, one, many = `${ one }s`) => `${ n } ${ n === 1 ? one : many }`;
+
+/** Whether GitHub says the branch conflicts with its base. */
+function conflicted(meta = {}) {
+  return String(meta.mergeableState || '').toLowerCase() === 'dirty' || meta.mergeable === false;
+}
+
+function closedOrMerged(meta = {}) {
+  return !!meta.merged || String(meta.state || '').toUpperCase() === 'CLOSED';
+}
+
+/** Merged or closed, said the same way on anybody's pull request. */
+function endLead(state) {
+  const m = state.meta || {};
+
+  if (m.merged) {
+    const when = agoWords(m.mergedAt || state.mergedAt || '', state.now);
+
+    return { tone: 'accent', lead: `Merged${ state.mergedBy ? ` by @${ state.mergedBy }` : '' }${ when ? ` ${ when }` : '' }.` };
+  }
+
+  return { tone: 'muted', lead: 'Closed without merging.' };
+}
+
+/** Who has approved, from GitHub's list and the reviewers' own latest verdicts, the viewer left out where asked. */
+function approvers(state, withoutViewer = false) {
+  const me = String(state.viewer || '').toLowerCase();
+  const all = [...new Set([...(state.meta?.approvedBy || []), ...(state.reviewers || []).filter((r) => r.state === 'APPROVED').map((r) => r.login)])];
+
+  return withoutViewer ? all.filter((l) => String(l).toLowerCase() !== me) : all;
+}
+
+/** Everyone asked to review now: requested and not reviewed yet, or reviewed and asked again. */
+export function requestedNow(reviewers = []) {
+  return reviewers.filter((r) => r.state === 'REQUESTED' || r.requested);
+}
+
+/** Who can be asked again: their latest verdict is changes requested, commented or dismissed, and nobody is asking them now. */
+export function rerequestEligible(reviewers = [], author = '') {
+  return reviewers.filter((r) => r.login !== author && ['CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'].includes(r.state) && !r.requested).map((r) => r.login);
+}
+
+function ownLead(state) {
+  const m = state.meta || {};
+  const reviewers = state.reviewers || [];
+
+  if (closedOrMerged(m)) {
+    return endLead(state);
+  }
+  if (m.draft) {
+    return { tone: 'muted', lead: 'Draft: nobody is asked to look yet.' };
+  }
+  if (conflicted(m)) {
+    return { tone: 'error', lead: `Conflicts with ${ m.baseRef || 'the base branch' }.` };
+  }
+  const standing = reviewers.filter((r) => r.state === 'CHANGES_REQUESTED' && !r.requested).map((r) => r.login);
+
+  if (standing.length) {
+    return { tone: 'error', lead: `Changes requested by ${ people(standing, state.viewer) }.` };
+  }
+  const asked = requestedNow(reviewers);
+  const approved = approvers(state);
+
+  if (!asked.length && !approved.length) {
+    const dismissed = reviewers.filter((r) => r.state === 'DISMISSED').map((r) => r.login);
+    const commented = reviewers.filter((r) => r.state === 'COMMENTED').map((r) => r.login);
+
+    if (dismissed.length) {
+      const whose = dismissed.map((l) => `@${ l }'s`);
+      const said = whose.length === 1 ? `${ whose[0] } review was dismissed` : `${ whose.slice(0, -1).join(', ') } and ${ whose[whose.length - 1] } reviews were dismissed`;
+
+      return { tone: 'attention', lead: `Nobody is asked to review: ${ said }.` };
+    }
+    if (commented.length) {
+      return { tone: 'attention', lead: `Nobody is asked to review: ${ people(commented, state.viewer) } commented.` };
+    }
+
+    return { tone: 'attention', lead: 'Nobody is asked to review yet.' };
+  }
+  if (asked.length) {
+    const again = asked.filter((r) => r.requested);
+    const at = (login) => state.requestedAt?.[login] || '';
+
+    if (asked.length === 1) {
+      const one = asked[0];
+      const when = agoWords(at(one.login), state.now);
+
+      if (one.requested) {
+        return { tone: 'muted', lead: `Waiting on ${ people([one.login], state.viewer) }, asked again${ when ? ` ${ when }` : '' }.` };
+      }
+
+      return { tone: 'muted', lead: `Waiting on ${ people([one.login], state.viewer) }${ when ? `, requested ${ when }` : '' }.` };
+    }
+    if (again.length === asked.length) {
+      const when = agoWords(asked.map((r) => at(r.login)).sort().pop(), state.now);
+
+      return { tone: 'muted', lead: `Waiting on ${ people(asked.map((r) => r.login), state.viewer) }, asked again${ when ? ` ${ when }` : '' }.` };
+    }
+
+    return { tone: 'muted', lead: `Waiting on ${ people(asked.map((r) => r.login), state.viewer) }.` };
+  }
+  const by = `Approved by ${ people(approved, state.viewer) }.`;
+  const merge = String(m.mergeableState || '').toLowerCase();
+
+  if (merge === 'clean' || merge === 'has_hooks') {
+    return { tone: 'done', lead: `${ by } Ready to merge.` };
+  }
+  if (merge === 'behind') {
+    return { tone: 'attention', lead: `${ by } Behind ${ m.baseRef || 'the base branch' }.` };
+  }
+
+  return { tone: 'done', lead: by };
+}
+
+const MY_VERDICT = {
+  CHANGES_REQUESTED: 'You asked for changes',
+  APPROVED:          'You approved',
+  COMMENTED:         'You commented',
+  DISMISSED:         'Your review was dismissed',
+};
+
+function reviewerLead(state) {
+  const m = state.meta || {};
+
+  if (closedOrMerged(m)) {
+    return endLead(state);
+  }
+  const newCommits = state.since?.shas?.length || 0;
+
+  if (state.myReview && newCommits) {
+    return { tone: 'attention', lead: `${ plural(newCommits, 'commit') } since your review.` };
+  }
+  const me = String(state.viewer || '').toLowerCase();
+  const asked = !!me && (m.reviewers || []).some((l) => String(l).toLowerCase() === me);
+
+  if (asked && (!state.myReview || (state.reviewers || []).some((r) => String(r.login).toLowerCase() === me && r.requested))) {
+    return { tone: 'attention', lead: 'Your review is requested.' };
+  }
+  if (state.myReview) {
+    const when = agoWords(state.myReview.at, state.now);
+
+    return { tone: 'muted', lead: `${ MY_VERDICT[state.myReview.state] || 'You reviewed it' }${ when ? ` ${ when }` : '' }.` };
+  }
+
+  return { tone: 'muted', lead: 'You haven\'t reviewed it.' };
+}
+
+/** The checks clause: failing, else running, else nothing (the word "checks" is never said of green ones). */
+function checksClause(ci = {}) {
+  if (ci.failing) {
+    return { text: `${ plural(ci.failing, 'check') } failing`, tone: 'error', to: 'checks' };
+  }
+  if (ci.pending) {
+    return { text: `${ plural(ci.pending, 'check') } running`, tone: 'muted', to: 'checks' };
+  }
+
+  return null;
+}
+
+/**
+ * The one sentence under the title that names what blocks the merge, and who (pr-modal design §4.1): a lead, with
+ * its dot's tone, and at most two clauses, each a place in the view (`to`: checks, needs-you, description, agent) or
+ * none. `state` is what the view has read:
+ * `{ own, viewer, meta, reviewers (reviewerStates), requestedAt { login: iso }, mergedBy, since (sinceReviewOf),
+ * myReview { state, at }, threads { open, waitOnYou, mine, mineAnswered }, checklist { ticked, total }, runFailed, now }`.
+ */
+export function prStatusLine(state = {}) {
+  const m = state.meta || {};
+  const head = state.own ? ownLead(state) : reviewerLead(state);
+  const clauses = [];
+
+  if (!closedOrMerged(m)) {
+    const t = state.threads || {};
+    const checks = checksClause(m.ci || {});
+
+    if (state.own) {
+      if (checks) {
+        clauses.push(checks);
+      }
+      if (t.open) {
+        clauses.push(t.waitOnYou ? { text: `${ plural(t.open, 'open thread') }, ${ t.waitOnYou } wait${ t.waitOnYou === 1 ? 's' : '' } on you`, tone: 'attention', to: 'needs-you' } : { text: `${ plural(t.open, 'open thread') }, all answered by you`, tone: 'muted', to: 'needs-you' });
+      }
+      const list = state.checklist || {};
+
+      if (list.total && list.ticked < list.total) {
+        clauses.push({ text: `Checklist ${ list.ticked }/${ list.total }`, tone: 'attention', to: 'description' });
+      }
+    } else {
+      if (t.mine) {
+        const answered = t.mineAnswered || 0;
+        const words = t.mine === 1 ? `Your thread: ${ answered ? 'answered' : 'not answered' }` : `Your ${ t.mine } threads: ${ answered === t.mine ? 'all answered' : answered ? `${ answered } answered, ${ t.mine - answered } not` : 'none answered' }`;
+
+        clauses.push({ text: words, tone: answered ? 'attention' : 'muted', to: 'needs-you' });
+      }
+      if (checks) {
+        clauses.push(checks);
+      }
+      const others = approvers(state, true);
+
+      if (others.length) {
+        clauses.push({ text: `Approved by ${ people(others, state.viewer) }`, tone: 'done', to: '' });
+      }
+      if (state.runFailed) {
+        clauses.push({ text: 'The agent\'s review failed', tone: 'error', to: 'agent' });
+      }
+    }
+  }
+
+  return { ...head, clauses: clauses.slice(0, 2) };
+}
+
+const GITHUB = 'icon-external-link';
+
+/** A face that leaves for GitHub: no "…", the external glyph, secondary. */
+function away(id, label, href) {
+  return {
+    id, label, variant: 'secondary', external: true, href,
+  };
+}
+
+function toGo(tally) {
+  return tally ? tally.all - tally.good : 0;
+}
+
+/**
+ * The header's split button's face: the one most likely press (pr-modal design §3.2), the first matching row wins.
+ * `{ id, label, variant, external, href? }`; `variant` is primary when the press writes or decides, secondary when it
+ * goes somewhere. `state` is prStatusLine's, plus
+ * `{ hosted, replies (repliesTally, gone drafts counted to go), findings (findingsTally), needsYou, eligible,
+ * everReviewed, myReview, runActive, runShown, runExists, findingAfterNewCommits, githubPending, filed }`.
+ */
+export function prFace(state = {}) {
+  const face = faceOf(state);
+
+  // One filled button at a time (§3.1): while a tracker item is still to go, the shown item's Mark good is
+  // the filled one, so a face that writes ("See the new commits" over a finding filed before the new
+  // commits) is drawn secondary until the items are gone through.
+  return face.variant === 'primary' && (toGo(state.findings) || toGo(state.replies)) ? { ...face, variant: 'secondary' } : face;
+}
+
+function faceOf(state) {
+  const m = state.meta || {};
+  const url = m.url || '';
+  const ci = m.ci || {};
+  const github = away('open-github', 'Open on GitHub', url);
+  const otherwise = state.githubPending ? away('finish-github', 'Finish on GitHub', `${ url }/files`) : github;
+  const replies = state.replies;
+  const findings = state.findings;
+  const repliesFace = () => {
+    if (replies && toGo(replies)) {
+      return { id: 'go-replies', label: `Go through ${ plural(toGo(replies), 'reply', 'replies') }`, variant: 'secondary', external: false };
+    }
+    if (replies?.all) {
+      return { id: 'send-replies', label: `Send ${ plural(replies.all, 'reply', 'replies') }`, variant: 'primary', external: false };
+    }
+
+    return null;
+  };
+
+  if (closedOrMerged(m)) {
+    return github;
+  }
+  if (state.own) {
+    const reply = repliesFace();
+
+    if (reply) {
+      return reply;
+    }
+    if (m.draft) {
+      return { id: 'ready', label: 'Mark ready for review', variant: 'primary', external: false };
+    }
+    if (conflicted(m)) {
+      return away('conflicts', 'Resolve conflicts on GitHub', `${ url }/conflicts`);
+    }
+    if (ci.failing) {
+      return { id: 'see-checks', label: ci.failing === 1 ? 'See the failing check' : 'See failing checks', variant: 'secondary', external: false };
+    }
+    if (state.needsYou) {
+      return { id: 'read-feedback', label: 'Read the feedback', variant: 'secondary', external: false };
+    }
+    const asked = requestedNow(state.reviewers || []).length;
+
+    if ((state.eligible || []).length && !asked) {
+      return { id: 'rerequest', label: 'Re-request review…', variant: 'primary', external: false };
+    }
+    if (!asked && !state.everReviewed) {
+      return { id: 'request-reviewers', label: 'Request reviewers…', variant: 'primary', external: false };
+    }
+    const merge = String(m.mergeableState || '').toLowerCase();
+    const approved = approvers(state).length > 0;
+
+    if (approved && (merge === 'clean' || merge === 'has_hooks') && !ci.failing && !ci.pending) {
+      return { id: 'merge', label: 'Squash and merge', variant: 'primary', external: false };
+    }
+    if (approved && merge === 'behind') {
+      return away('update-branch', 'Update branch on GitHub', url);
+    }
+
+    return otherwise;
+  }
+  if (state.runActive) {
+    return { id: state.runShown ? 'hide-agent' : 'show-agent', label: state.runShown ? 'Hide the agent' : 'Show the agent', variant: 'secondary', external: false };
+  }
+  if (state.myReview && state.since?.shas?.length && !state.findingAfterNewCommits) {
+    // Both read as Next up's card does; in a workspace the press still runs the rail's review of the new commits.
+    return state.hosted ? { id: 'review-new-commits', label: 'See the new commits', variant: 'primary', external: false } : { id: 'see-new-commits', label: 'See the new commits', variant: 'secondary', external: false };
+  }
+  if (findings && toGo(findings)) {
+    return { id: 'go-findings', label: `Go through ${ plural(toGo(findings), 'finding') }`, variant: 'secondary', external: false };
+  }
+  if (findings?.all) {
+    return { id: 'post-findings', label: `Post ${ plural(findings.all, 'finding') }`, variant: 'primary', external: false };
+  }
+  const reply = repliesFace();
+
+  if (reply) {
+    return reply;
+  }
+  if (state.needsYou) {
+    return { id: 'read-replies', label: 'Read the replies', variant: 'secondary', external: false };
+  }
+  if (!state.myReview && !state.filed && !state.runExists) {
+    return { id: 'start-review', label: 'Start the review', variant: 'primary', external: false };
+  }
+
+  return otherwise;
+}
+
+/** The verdicts findings post as, in the caret's words (the face uses the stage's own, findingVerdict). */
+export const POST_ROWS = [
+  { verdict: 'requestChanges', label: 'Post and ask for changes' },
+  { verdict: 'shipWithComments', label: 'Post and approve' },
+  { verdict: 'postComments', label: 'Post as comments only' },
+];
+
+/**
+ * The split button's caret (pr-modal design §3.3), as UiSplitButton's `menu`: `{ id, label, icon? }` rows in three
+ * groups (this decision's alternatives; the agent; Open on GitHub last), `{ id, divider: true }` between two groups
+ * that have rows. The face's own row never appears. `state` is prFace's, plus `{ verdict, prLevelFinding }`.
+ */
+export function prMenu(state = {}) {
+  const m = state.meta || {};
+  const ci = m.ci || {};
+  const face = prFace(state);
+  const open = !closedOrMerged(m);
+  const url = m.url || '';
+  const not = (id) => face.id !== id;
+  const findings = state.findings;
+  const replies = state.replies;
+  const reviewers = state.reviewers || [];
+  const merge = String(m.mergeableState || '').toLowerCase();
+  const approved = approvers(state).length > 0;
+  const first = [];
+  const agent = [];
+
+  if (open) {
+    if (replies?.all && !toGo(replies)) {
+      first.push({ id: 'send-rerequest', label: 'Send and re-request review' }, { id: 'rerequest-only', label: 'Re-request review only…' });
+    }
+    if (findings && toGo(findings) >= 2) {
+      first.push({ id: 'mark-all', label: `Mark all ${ toGo(findings) } good` });
+    }
+    if (findings?.all && !toGo(findings)) {
+      const used = POST_ROWS.some((r) => r.verdict === state.verdict) ? state.verdict : 'requestChanges';
+
+      first.push(...POST_ROWS.filter((r) => r.verdict !== used).map((r) => ({ id: `post:${ r.verdict }`, label: r.label })));
+    }
+    if (!state.own && findings?.all && !state.prLevelFinding) {
+      first.push({ id: 'add-summary', label: 'Add a summary…' });
+    }
+    if (!state.own) {
+      first.push({ id: 'approve-without', label: 'Approve without comments…' });
+    }
+    if (state.own && (state.eligible || []).length && !replies && not('rerequest')) {
+      first.push({ id: 'rerequest', label: 'Re-request review…' });
+    }
+    if (state.own && ci.failing) {
+      if (not('see-checks')) {
+        first.push({ id: 'see-checks', label: 'See failing checks' });
+      }
+      first.push({ id: 'rerun-failed', label: 'Re-run failed checks' });
+    }
+    if (state.own && approved && (merge === 'clean' || merge === 'has_hooks') && !ci.failing && !ci.pending && not('merge')) {
+      first.push({ id: 'merge', label: 'Squash and merge' });
+    }
+    if (state.own && m.draft && not('ready')) {
+      first.push({ id: 'ready', label: 'Mark ready for review' });
+    }
+    if (state.githubPending && not('finish-github')) {
+      first.push({
+        id: 'finish-github', label: 'Finish on GitHub', icon: GITHUB, href: `${ url }/files`,
+      });
+    }
+    if (state.own) {
+      const changes = reviewers.some((r) => r.state === 'CHANGES_REQUESTED');
+
+      if (state.hosted && (state.needsYou || changes)) {
+        agent.push({ id: 'address-feedback', label: 'Address feedback with the agent' });
+      }
+      if (state.hosted && ci.failing) {
+        agent.push({ id: 'fix-ci', label: 'Fix CI with the agent' });
+      }
+    } else {
+      if (state.hosted && !state.myReview && !state.filed && !state.runExists && not('start-review')) {
+        agent.push({ id: 'start-review', label: 'Start the review' });
+      }
+      if (state.hosted && state.myReview && state.since?.shas?.length && not('review-new-commits')) {
+        agent.push({ id: 'review-new-commits', label: 'See the new commits' });
+      }
+      if (state.runExists && not('show-agent') && not('hide-agent')) {
+        agent.push(state.runShown ? { id: 'hide-agent', label: 'Hide the agent' } : { id: 'show-agent', label: 'Show the agent' });
+      }
+      if (state.runActive || state.runIdle) {
+        agent.push({ id: 'stop-agent', label: 'Stop the agent' });
+      }
+    }
+  }
+  const last = not('open-github') ? [{
+    id: 'open-github', label: 'Open on GitHub', icon: GITHUB, href: url,
+  }] : [];
+  const rows = [];
+
+  [first, agent, last].filter((group) => group.length).forEach((group, n) => {
+    if (n) {
+      rows.push({ id: `divider-${ n }`, divider: true });
+    }
+    rows.push(...group);
+  });
+
+  return rows;
+}
+
+/** Event kinds that change who the pull request waits on: each stays a line of its own in the feed. */
+export const WHO_UP = ['review_requested', 'review_request_removed', 'review_dismissed', 'ready_for_review', 'convert_to_draft', 'merged', 'closed', 'reopened'];
+
+/** The name an "N updates" row gives each other kind of event. */
+const UPDATE_KINDS = {
+  head_ref_force_pushed: 'force-push',
+  milestoned:            'milestone',
+  demilestoned:          'milestone',
+  labeled:               'label',
+  unlabeled:             'label',
+  assigned:              'assignment',
+  unassigned:            'assignment',
+  renamed:               'rename',
+  base_ref_changed:      'base change',
+  auto_merge_enabled:    'auto-merge',
+  auto_merge_disabled:   'auto-merge',
+  head_ref_deleted:      'branch',
+  head_ref_restored:     'branch',
+  subscribed:            'subscribe',
+};
+
+/** One who's-up line's words, a run of the same kind by the same actor said once. */
+function whoUpWords(line, viewer) {
+  const subjects = people(line.subjects, viewer);
+
+  if (line.type === 'review_requested') {
+    return `@${ line.who } requested ${ line.subjects.length > 1 ? 'reviews' : 'a review' } from ${ subjects || 'a team' }`;
+  }
+  if (line.type === 'review_request_removed') {
+    return `@${ line.who } removed the review request for ${ subjects || 'a team' }`;
+  }
+
+  return `@${ line.who } ${ line.what }`;
+}
+
+/** The words of a body, flat, for a folded row's preview. */
+function flatText(text, max = 80) {
+  return String(text || '')
+    .replace(/\[\[attach:[^\]]*\]\]/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\|[^\n]*\|/g, ' ')
+    .replace(/[*_`>#]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+const lower = (s) => String(s || '').toLowerCase();
+
+/**
+ * One thread or PR-level comment as a feed entry: drawn whole when it needs the person, else a folded row with its one
+ * badge; and which chips it counts under.
+ */
+function threadEntry(card, ctx, parent = '') {
+  const { states, viewer, own, since, marks, viewerLast } = ctx;
+  const me = lower(viewer);
+  const messages = card.thread || [];
+  const posted = messages.filter((t) => !t.pending);
+  const first = messages[0] || {};
+  const last = posted[posted.length - 1] || first;
+  const comment = card.where === 'discussion';
+  const key = `t:${ card.id }`;
+  const who = first.who || card.who || '';
+  const lastAt = last.at || card.at || '';
+  const base = {
+    key, kind: comment ? 'comment' : 'thread', parent, thread: card, at: first.at || card.at || '', lastAt, lastWho: last.who || '',
+    who, more: Math.max(0, messages.length - 1), place: comment ? '' : (card.where || card.path || ''), preview: flatText(first.body || card.body),
+    mark: marks[key] || '', badge: null, whole: false, fold: true, draft: false, needsYou: false, waiting: false, since: false, counted: true, resolved: false,
+  };
+
+  if (isBot(who)) {
+    return { ...base, kind: 'bot', counted: false, mark: '' };
+  }
+  const state = states[card.id] || {};
+  const lastIsMe = !!me && lower(last.who) === me;
+  const mine = !!me && messages.some((t) => lower(t.who) === me);
+  const pendingMine = messages.some((t) => t.pending && (!me || lower(t.who) === me));
+  const drafts = card.drafts || [];
+
+  base.since = !!since?.at && ms(lastAt) > ms(since.at) && !!last.who && lower(last.who) !== me && !own;
+  if (drafts.length) {
+    const good = drafts.every((d) => d.status === 'approved');
+
+    return {
+      ...base, draft: true, trackerId: card.id, needsYou: true, badge: good ? { label: 'draft · good', tone: 'done' } : { label: 'draft · to go', tone: 'attention' },
+    };
+  }
+  if (pendingMine) {
+    return { ...base, needsYou: true, badge: { label: 'in your GitHub review', tone: 'attention' } };
+  }
+  const asks = base.mark === 'asks';
+
+  if (comment) {
+    const newer = !!last.who && !lastIsMe && ms(lastAt) > viewerLast && (own || viewerLast > 0);
+
+    return newer || asks ? {
+      ...base, whole: true, fold: false, needsYou: true,
+    } : base;
+  }
+  if (state.resolved) {
+    return {
+      ...base, resolved: true, needsYou: asks, badge: { label: 'resolved', tone: 'muted' },
+    };
+  }
+  if (lastIsMe) {
+    return {
+      ...base, waiting: true, needsYou: asks, badge: state.outdated ? { label: 'outdated', tone: 'muted' } : { label: 'waiting on them', tone: 'muted' },
+    };
+  }
+  // Someone else spoke last: it waits on the person when it is theirs (their pull request, or a thread they are in).
+  const theirs = own || mine;
+
+  return {
+    ...base, whole: true, fold: false, needsYou: theirs || asks,
+  };
+}
+
+/**
+ * The Conversation tab's feed (pr-modal design §7.2), oldest first: `timeline()`'s items as entries, each drawn
+ * whole (`whole`) or as a folded row (`fold`) with at most one `badge`, and what each counts under: `needsYou`,
+ * `waiting`, `since` (others' words after the person's last review, and pushes of the commits since it). A review is
+ * its header entry, then its threads as entries with `parent` its key; a run of who's-up events by one actor within
+ * ten minutes is one `who` line; any other run of events is one `updates` row; commits pushed together are a `push`
+ * row. A thread holding a reply draft is a `draft` row that lands on its tracker item (`trackerId`). Bots are rows,
+ * never `counted` as conversation (they count only under All, as every row does: chipCounts).
+ */
+export function feedEntries({
+  items = [], states = {}, viewer = '', own = false, since = null, marks = {}, now = Date.now(),
+} = {}) {
+  const me = lower(viewer);
+  const spoke = [];
+
+  for (const item of items) {
+    if (item.kind === 'thread') {
+      spoke.push(...(item.thread.thread || []).filter((t) => !t.pending && lower(t.who) === me).map((t) => ms(t.at)));
+    } else if (item.kind === 'review') {
+      if (lower(item.review.author) === me) {
+        spoke.push(ms(item.at));
+      }
+      for (const t of item.threads || []) {
+        spoke.push(...(t.thread || []).filter((x) => !x.pending && lower(x.who) === me).map((x) => ms(x.at)));
+      }
+    }
+  }
+  const ctx = {
+    states, viewer, own, since, marks, viewerLast: me ? Math.max(0, ...spoke) : 0,
+  };
+  const newShas = new Set(since?.shas || []);
+  const out = [];
+
+  for (const item of items) {
+    if (item.kind === 'thread') {
+      out.push(threadEntry(item.thread, ctx));
+    } else if (item.kind === 'review') {
+      const r = item.review;
+      const key = `r:${ r.id }`;
+      const bot = isBot(r.author);
+
+      out.push({
+        key, kind: bot ? 'bot' : 'review', review: r, at: item.at, lastAt: item.at, who: r.author, place: '', preview: flatText(r.body), badge: null,
+        whole: !bot, fold: bot, draft: false, needsYou: false, waiting: false, since: false, counted: false, parent: '', mark: '',
+      });
+      for (const t of item.threads || []) {
+        out.push(threadEntry(t, ctx, key));
+      }
+      if ((item.drafts || []).length) {
+        const good = item.drafts.every((d) => d.status === 'approved');
+
+        out.push({
+          key: `${ key }:drafts`, kind: 'thread', parent: key, at: item.drafts[0].at || item.at, lastAt: item.drafts[0].at || item.at, who: item.drafts[0].who || 'agent', more: item.drafts.length - 1, place: '', preview: flatText(item.drafts[0].body),
+          draft: true, trackerId: `review-${ r.id }`, needsYou: true, waiting: false, since: false, counted: true, whole: false, fold: true, mark: '', badge: good ? { label: 'draft · good', tone: 'done' } : { label: 'draft · to go', tone: 'attention' },
+        });
+      }
+    } else if (item.kind === 'commits') {
+      const who = item.commits[0]?.login || item.commits[0]?.author || '';
+
+      out.push({
+        key: item.key, kind: 'push', commits: item.commits, at: item.at, lastAt: item.at, who, place: '', badge: null, whole: false, fold: true, draft: false,
+        needsYou: false, waiting: false, since: !own && item.commits.some((c) => newShas.has(c.sha)), counted: false, parent: '', mark: '',
+        text: `${ who ? `@${ who }` : 'Somebody' } pushed ${ plural(item.commits.length, 'commit') }`,
+      });
+    } else if (item.kind === 'events') {
+      let run = null;
+      const flush = () => {
+        if (run) {
+          const kinds = [...new Set(run.map((e) => UPDATE_KINDS[e.type] || 'update'))];
+
+          out.push({
+            key: `u:${ run[0].key }`, kind: 'updates', events: run, at: run[0].at, lastAt: run[run.length - 1].at, who: '', place: '', badge: null, whole: false, fold: true, draft: false,
+            needsYou: false, waiting: false, since: false, counted: false, parent: '', mark: '', text: `${ plural(run.length, 'update') } · ${ kinds.join(', ') }`,
+          });
+          run = null;
+        }
+      };
+
+      item.events.forEach((e, n) => {
+        const ev = { ...e, key: `${ item.key }.${ n }` };
+
+        if (!WHO_UP.includes(e.type)) {
+          run = run || [];
+          run.push(ev);
+
+          return;
+        }
+        flush();
+        const last = out[out.length - 1];
+
+        if (last?.kind === 'who' && last.type === e.type && last.actor === e.who && ms(e.at) - ms(last.lastAt) <= 10 * 60_000) {
+          if (e.subject && !last.subjects.includes(e.subject)) {
+            last.subjects.push(e.subject);
+          }
+          last.lastAt = e.at;
+          last.text = whoUpWords({ ...last, who: last.actor }, viewer);
+
+          return;
+        }
+        const line = {
+          key: `w:${ ev.key }`, kind: 'who', type: e.type, actor: e.who, subjects: e.subject ? [e.subject] : [], what: e.what, at: e.at, lastAt: e.at, who: e.who, place: '', badge: null,
+          whole: true, fold: false, draft: false, needsYou: false, waiting: false, since: false, counted: false, parent: '', mark: '',
+        };
+
+        line.text = whoUpWords({ ...line, who: line.actor }, viewer);
+        out.push(line);
+      });
+      flush();
+    }
+  }
+
+  return out.map((e) => ({ ...e, age: ageShort(e.lastAt || e.at, now) }));
+}
+
+/**
+ * The chips over the feed (§7.1): Needs you, Waiting on others, All, and Since your review (someone else's PR the
+ * person reviewed). Each is the number of entries its filter matches (filterEntries), so a chip says what pressing it
+ * draws: All is every entry, bots, "N updates" rows, pushes, who's-up lines and reviews among them; Needs you never
+ * counts a bot. A review's header kept under another filter only to head a matching thread is not one of its matches.
+ * Since your review counts each new commit in the push rows it matches, as the row says them ("pushed 6 commits") and
+ * the status sentence does ("6 commits since your review").
+ */
+export function chipCounts(entries = [], { own = false, since = null } = {}) {
+  const shas = new Set(since?.shas || []);
+  const said = (e) => (e.kind === 'push' ? (e.commits || []).filter((c) => shas.has(c.sha)).length : 1);
+
+  return {
+    needsYou: entries.filter((e) => e.needsYou).length,
+    waiting:  entries.filter((e) => e.waiting).length,
+    all:      entries.length,
+    since:    !own && since ? entries.filter((e) => e.since).reduce((n, e) => n + said(e), 0) : null,
+  };
+}
+
+/** The filter a name means: `pending` and `unresolved`, the old index's, are Needs you now. */
+export function filterName(filter = 'all') {
+  return ['pending', 'unresolved', 'needs-you'].includes(filter) ? 'needs-you' : ['waiting', 'since-review'].includes(filter) ? filter : 'all';
+}
+
+/**
+ * The entries one filter keeps: `needs-you` (and its old names `pending`, `unresolved`), `waiting`, `since-review`
+ * or `all`. Under a filter a review's header stays when one of its threads does; an entry without the feed's flags
+ * (an older index entry) is placed by saidSinceReview.
+ */
+export function filterEntries(entries = [], filter = 'all', since = null) {
+  const name = filterName(filter);
+
+  if (name === 'all') {
+    return entries;
+  }
+  const keep = (e) => (name === 'needs-you' ? !!e.needsYou : name === 'waiting' ? !!e.waiting : (e.since === undefined ? saidSinceReview([e], since).length > 0 : !!e.since));
+  const kept = new Set(entries.filter(keep).map((e) => e.key));
+
+  return entries.filter((e) => kept.has(e.key) || (e.kind === 'review' && entries.some((c) => c.parent === e.key && kept.has(c.key))));
+}
+
+/** Where the feed opens (§7.1): the first non-empty of Needs you, Since your review, Waiting on others, All. */
+export function openingFilter(counts = {}) {
+  if (counts.needsYou) {
+    return 'needs-you';
+  }
+  if (counts.since) {
+    return 'since-review';
+  }
+  if (counts.waiting) {
+    return 'waiting';
+  }
+
+  return 'all';
 }

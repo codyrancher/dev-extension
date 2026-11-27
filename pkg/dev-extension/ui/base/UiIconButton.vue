@@ -72,6 +72,17 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * Something not yet seen (the bell while a notification is unseen, nextup-cards-v3.md §4.3): the button breathes,
+     * an accent tint and a 3px halo every 2.4s (`dev-unseen-bar`), and its glyph is in the accent, so the state is more
+     * than a tint. Hovered or focused it rests in its normal state; under reduced motion it is a still tint with a 1px
+     * accent edge. Say why in `ariaLabel`.
+     */
+    pulse: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   computed: {
@@ -91,7 +102,7 @@ export default {
     :rel="tag === 'a' ? 'noopener noreferrer' : undefined"
     :type="tag === 'button' ? 'button' : undefined"
     class="ui-icon-btn"
-    :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed }]"
+    :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed, 'ui-icon-btn--pulse': pulse }]"
     :aria-label="ariaLabel"
     :title="ariaLabel"
     :disabled="tag === 'button' ? disabled : undefined"
@@ -195,6 +206,39 @@ export default {
   &:disabled {
     opacity: 0.45;
     cursor:  not-allowed;
+  }
+
+  // Unseen: the accent glyph (5.15:1 or more in every frame) on the breathing tint; the badge is unchanged.
+  &--pulse:not(:disabled) {
+    color:     var(--dev-accent);
+    animation: dev-unseen-bar 2.4s ease-in-out var(--dev-unseen-cycles);
+  }
+
+  // Hovered, focused or pressed open, it is the control in its normal state.
+  &--pulse:hover:not(:disabled),
+  &--pulse:focus-visible:not(:disabled),
+  &--pulse[aria-expanded="true"] {
+    animation: none;
+  }
+
+  &--pulse.ui-icon-btn--tone-muted:hover:not(:disabled),
+  &--pulse.ui-icon-btn--tone-muted:focus-visible:not(:disabled) {
+    color: var(--body-text);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  // Still, and still visible: the 14% tint and a 1px accent edge inside the box, never mistaken for the focus ring.
+  .ui-icon-btn--pulse:not(:disabled) {
+    animation:        none;
+    background-color: color-mix(in srgb, var(--dev-accent) 14%, transparent);
+    box-shadow:       inset 0 0 0 1px var(--dev-accent);
+  }
+
+  .ui-icon-btn--pulse:hover:not(:disabled),
+  .ui-icon-btn--pulse:focus-visible:not(:disabled) {
+    background-color: var(--nav-hover, var(--accent-btn));
+    box-shadow:       none;
   }
 }
 </style>

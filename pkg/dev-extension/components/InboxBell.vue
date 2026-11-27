@@ -2,7 +2,8 @@
 // The inbox's bell, the last control at the right of the Dev bar (the notifications spec, 3.2 and B2): always there,
 // with the count of unread Blocking and Needs you items (red when anything is blocking), or, with none of those, a
 // neutral count of unread For your information items, and nothing at all when there is nothing to read. It opens the
-// panel as a popover on a desktop and a sheet along the bottom on a phone; Escape, a press outside, the bell again, the
+// panel as a popover on a desktop and a sheet along the bottom on a phone. It pulses while an item is unseen, until the
+// panel has been open 800ms (nextup-cards-v3.md §4.3: "This should probably pulse too when there's notifications"); Escape, a press outside, the bell again, the
 // sheet's close, Back on a phone and a route change all close it, and focus comes back here. New items are said once
 // each: Blocking by an assertive live region, Needs you by a polite one.
 import {
@@ -36,6 +37,11 @@ export default {
       return this.inbox.view;
     },
 
+    /** Something in the panel has not been seen there yet, and the panel is closed: the bell breathes. */
+    pulse() {
+      return this.inbox.ready && !this.inbox.open && (this.view.unseen || 0) > 0;
+    },
+
     /** Nothing is counted until the person's marks are read, so a dismissed item never shows for a frame. */
     badge() {
       if (!this.inbox.ready) {
@@ -63,6 +69,10 @@ export default {
       const { badge: needs, fyiUnread: fyi, blocking } = this.view;
       const words = ['Notifications'];
 
+      // While it pulses, how many are new comes first: "Notifications, 2 new, 1 needs you, ...".
+      if (this.view.unseen) {
+        words.push(`${ this.view.unseen } new`);
+      }
       if (blocking) {
         words.push('something is blocking');
       }
@@ -85,8 +95,14 @@ export default {
         if (this.narrow) {
           inboxSheetShown();
         }
-        // Opening reads the FYI items; Needs you and Blocking stay unread until fixed or dismissed.
-        setTimeout(() => markInboxRead(), 800);
+        // Open 800ms (the time a stray press does not last): what it shows is seen, and its FYI items read; Needs you
+        // and Blocking keep their count until fixed or dismissed.
+        clearTimeout(this.seenTimer);
+        this.seenTimer = setTimeout(() => {
+          if (this.inbox.open) {
+            markInboxRead();
+          }
+        }, 800);
       } else {
         // Back to the bell, unless the press that closed it put focus on another control (criterion 54). After the
         // press's own focus change, which lands on the body for a press on plain text.
@@ -116,6 +132,7 @@ export default {
   },
 
   beforeUnmount() {
+    clearTimeout(this.seenTimer);
     this.stopNarrow?.();
     this.stop?.();
   },
@@ -193,6 +210,7 @@ export default {
       size="bar"
       :badge="badge || ''"
       :badge-tone="badgeTone"
+      :pulse="pulse"
       :aria-label="label"
       :aria-expanded="inbox.open ? 'true' : 'false'"
       aria-haspopup="dialog"

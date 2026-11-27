@@ -13,12 +13,13 @@ export default {
 
   props: {
     /**
-     * ── workspace design ── `danger` is a destructive action: the error color on the secondary's shape.
+     * ── workspace design ── `danger` is a destructive action: the error color on the secondary's shape. `success`
+     * is a state already reached that a press undoes (a finding marked good): the done color, tinted, on that shape.
      */
     variant: {
       type:      String,
       default:   'secondary',
-      validator: (v) => ['primary', 'secondary', 'tertiary', 'link', 'danger'].includes(v),
+      validator: (v) => ['primary', 'secondary', 'tertiary', 'link', 'danger', 'success'].includes(v),
     },
 
     /**
@@ -70,6 +71,15 @@ export default {
       type:    String,
       default: '',
     },
+
+    /**
+     * A text link with no box of its own (`variant="link"`, a link under a card's words): no padding, so its words start at
+     * its left edge and line up with what is above them, and 24 tall, WCAG's smallest target, unless its slot is taller.
+     */
+    flush: {
+      type:    Boolean,
+      default: false,
+    },
   },
 };
 </script>
@@ -77,9 +87,9 @@ export default {
 <template>
   <RcButton
     class="ui-button"
-    :class="[`ui-button--${ size }`, { 'ui-button--uniform': !!minWidth, 'ui-button--done': done && !busy, 'ui-button--danger': variant === 'danger' }]"
+    :class="[`ui-button--${ size }`, { 'ui-button--uniform': !!minWidth, 'ui-button--done': done && !busy, 'ui-button--danger': variant === 'danger', 'ui-button--success': variant === 'success', 'ui-button--flush': flush }]"
     :style="minWidth ? { minWidth } : undefined"
-    :variant="variant === 'danger' ? 'secondary' : variant"
+    :variant="variant === 'danger' || variant === 'success' ? 'secondary' : variant"
     :size="size === 'xs' ? 'small' : size"
     :left-icon="busy || done ? undefined : leftIcon || undefined"
     :right-icon="rightIcon || undefined"
@@ -139,10 +149,29 @@ export default {
   min-height: 44px;
 }
 
+// A flush link: its words at its edge, 24 tall unless the slot it is in makes it taller (a phone's 44 row).
+.ui-button.ui-button--flush,
+.ui-button.ui-button--flush.btn-small:not(.btn-sm),
+.ui-button.ui-button--flush.btn-medium:not(.btn-sm) {
+  height:      auto;
+  min-height:  var(--ui-button-flush-h, 24px);
+  padding:     0;
+  gap:         var(--dev-space-2);
+}
+
 .ui-button--danger,
 .ui-button--danger:hover:not(:disabled) {
   border-color: var(--status-error, var(--error));
   color:        var(--status-error, var(--error));
+}
+
+// The done color on a tint of itself: 4.5:1 or more in both themes (the tokens are chosen for it). Over the
+// secondary's own colors, which RcButton sets as `.btn.variant-secondary`.
+.ui-button.ui-button--success.variant-secondary,
+.ui-button.ui-button--success.variant-secondary:hover:not(:disabled) {
+  border-color: var(--status-done);
+  color:        var(--status-done);
+  background:   color-mix(in srgb, var(--status-done) 12%, transparent);
 }
 
 .ui-button--uniform {

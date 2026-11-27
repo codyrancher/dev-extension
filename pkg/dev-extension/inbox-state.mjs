@@ -1,13 +1,13 @@
-// The inbox's read and dismissed marks (the notifications spec, 3.2 and A3). They follow the person: kept in their
+// The inbox's read, seen and dismissed marks (the notifications spec, 3.2 and A3; `seen`, nextup-cards-v3.md §4.3). They follow the person: kept in their
 // Dev preferences (`prefs.inbox`, release-gated: a dev-api older than the field refuses it), and in this browser until
 // then and as the cache read before the first paint. Both are read, and the newer mark wins. Each mark is
-// `{ fp, read?, dismissed? }` by item id; a mark at another fingerprint is about something else (inbox-items.mjs).
+// `{ fp, read?, seen?, dismissed? }` by item id; a mark at another fingerprint is about something else (inbox-items.mjs).
 //
 // Pure, for node tests; inbox.ts keeps the two stores.
 
 /** The time a mark was last changed, for telling which of two copies is newer. */
 function inboxStateAt(mark) {
-  return Math.max(Number(mark?.read) || 0, Number(mark?.dismissed) || 0, Number(mark?.at) || 0);
+  return Math.max(Number(mark?.read) || 0, Number(mark?.seen) || 0, Number(mark?.dismissed) || 0, Number(mark?.at) || 0);
 }
 
 /** One map from the two stores: for each id the newer mark, and both marks' times when they agree on the fingerprint. */
@@ -22,7 +22,7 @@ export function inboxStateMerge(prefs, local) {
       out[id] = { ...(a || b) };
     } else if (a.fp === b.fp) {
       out[id] = {
-        fp: a.fp, ...(a.read || b.read ? { read: Math.max(Number(a.read) || 0, Number(b.read) || 0) } : {}), ...(a.dismissed || b.dismissed ? { dismissed: Math.max(Number(a.dismissed) || 0, Number(b.dismissed) || 0) } : {}),
+        fp: a.fp, ...(a.read || b.read ? { read: Math.max(Number(a.read) || 0, Number(b.read) || 0) } : {}), ...(a.seen || b.seen ? { seen: Math.max(Number(a.seen) || 0, Number(b.seen) || 0) } : {}), ...(a.dismissed || b.dismissed ? { dismissed: Math.max(Number(a.dismissed) || 0, Number(b.dismissed) || 0) } : {}),
       };
       // A restore after a dismissal: the newer of the two copies says so with `at` and no `dismissed`.
       if (out[id].dismissed && [a, b].some((m) => !m.dismissed && (Number(m.at) || 0) > out[id].dismissed)) {
@@ -37,14 +37,18 @@ export function inboxStateMerge(prefs, local) {
 }
 
 /**
- * The mark an item gets for `kind`: `read` (opened in the panel), `dismissed`, or `restored` (brought back from
- * "Show dismissed"). A mark at another fingerprint starts over.
+ * The mark an item gets for `kind`: `read` (a For your information item opened in the panel), `seen` (shown in the
+ * open panel, so the bell stops pulsing for it), `dismissed`, or `restored` (brought back from "Show dismissed"). A
+ * mark at another fingerprint starts over.
  */
 export function inboxStateMark(current, item, kind, now) {
   const same = current && current.fp === String(item.fp) ? current : { fp: String(item.fp) };
 
   if (kind === 'read') {
     return { ...same, read: same.read || now };
+  }
+  if (kind === 'seen') {
+    return { ...same, seen: same.seen || now };
   }
   if (kind === 'dismissed') {
     return { ...same, dismissed: now };

@@ -23,9 +23,11 @@ export default {
     },
 
     /**
-     * Something not yet seen: an accent dot at the mark's corner whose halo breathes slowly (one cycle every
-     * 2.4s, well under three a second), still where the person asked for reduced motion. Pair it with an
-     * accessible label that says why; a pulse alone says nothing to a screen reader.
+     * Something not yet seen: the whole control breathes, an accent tint and a 3px halo, one cycle every 2.4s
+     * (`dev-unseen-bar`, design/tokens.css), until the host says it is seen. No dot (the person, 2026-11-27: "I
+     * still want this to pulse, I don't want to use the dot icon"). Hovered, focused or open it rests in its
+     * normal state; under reduced motion it is a still tint with a 1px accent edge. Pair it with an accessible
+     * label that says why; a pulse alone says nothing to a screen reader.
      */
     pulse: {
       type:    Boolean,
@@ -42,8 +44,8 @@ export default {
     },
 
     /**
-     * What the live build has to say, with `live` (channel.ts noteOnBadge): a newer build waiting, shown as "↻" and
-     * the unseen dot, or a failed one, as "⚠" with the label in the error color. The note itself is the tooltip.
+     * What the live build has to say, with `live` (channel.ts noteOnBadge): a newer build waiting, shown as "↻", or a
+     * failed one, as "⚠" with the label in the error color. The note itself is the tooltip. A live tab never pulses.
      */
     liveNote: {
       type:    String,
@@ -184,33 +186,34 @@ export default {
     white-space: nowrap;
   }
 
-  // Something not yet seen: a 6px accent dot at the icon's top-right, its halo breathing (`dev-halo`,
-  // design/tokens.css). The mark and the label keep their own colors and are never dimmed: faded, the label
-  // was 2.1:1 on white and 2.8:1 on dark twice a cycle (2026-11-27).
-  // A newer live build waiting is something unseen too (the design consult, section 6): the same dot.
-  &--pulse &__icon,
-  &--waiting &__icon {
-    position: relative;
+  // Something not yet seen (nextup-cards-v3.md §4.2): the control itself breathes, never a dot. The mark and the
+  // label keep their own colors and are never dimmed, so the label is 9.95:1 or more in every frame.
+  &--pulse {
+    animation: dev-unseen-bar 2.4s ease-in-out var(--dev-unseen-cycles);
+  }
 
-    &::after {
-      content:       '';
-      position:      absolute;
-      top:           -2px;
-      right:         -2px;
-      width:         6px;
-      height:        6px;
-      border-radius: 50%;
-      background:    var(--dev-accent);
-      color:         var(--dev-accent);
-      animation:     dev-halo 2.4s ease-in-out var(--dev-unseen-cycles);
-    }
+  // Hovered, focused or open, it is a control in its normal state, so it still reads as one.
+  &--pulse:hover,
+  &--pulse:focus-visible,
+  &--pulse.ui-brand-button--open {
+    animation: none;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ui-brand-button--pulse .ui-brand-button__icon::after,
-  .ui-brand-button--waiting .ui-brand-button__icon::after {
-    animation: none;
+  // Still, and still visible: the 14% tint with a 1px accent edge inside the box (7.91:1 dark, 6.76:1 light), which
+  // does not read as the 2px focus ring outside it.
+  .ui-brand-button--pulse {
+    animation:        none;
+    background-color: color-mix(in srgb, var(--dev-accent) 14%, transparent);
+    box-shadow:       inset 0 0 0 1px var(--dev-accent);
+  }
+
+  .ui-brand-button--pulse:hover,
+  .ui-brand-button--pulse:focus-visible,
+  .ui-brand-button--pulse.ui-brand-button--open {
+    background-color: var(--nav-hover, var(--accent-btn));
+    box-shadow:       none;
   }
 }
 

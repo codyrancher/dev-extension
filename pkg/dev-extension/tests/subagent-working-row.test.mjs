@@ -22,13 +22,15 @@ test('D1, design 6: one status line, directly above the composer, says what is r
   assert.ok(pane.indexOf('ref="stripBox"') < pane.indexOf('data-testid="chat-status-row"'), 'the list just above the status row');
   assert.doesNotMatch(pane, /data-testid="chat-subagents-toggle"/, 'no chip: the count is said in one element');
   assert.doesNotMatch(pane, /is waiting on \$\{/, 'and no box saying it again');
-  // The view switch: in the row above the composer, on every screen.
-  assert.match(pane, /&#8681; bottom\n\s*<\/UiChip>\n\s*<!--[^\n]*-->\n\s*<slot name="views" \/>/);
+  // The view switch: back at the conversation's top right on hover or focus, for both views (the person,
+  // 2026-11-27: "I preferred having the terminal/chat toggle in the top right on hover"); a row of its own on touch.
+  assert.doesNotMatch(pane, /<slot name="views" \/>/, 'not in the status row');
   const term = source('components/PodTerminal.vue');
 
-  assert.match(term, /<Box\n\s*v-if="view === 'terminal'"\n\s*:anchor="coarse \? '' : 'top-right'"/, 'its own switch only over the terminal');
-  assert.match(term, /<template #views>/);
-  assert.equal((term.match(/v-for="v in VIEWS"/g) || []).length, 2, 'one list of views, drawn in both places');
+  assert.match(term, /<Box\n\s*:anchor="coarse \? '' : 'top-inset'"\n\s*:hover-reveal="!coarse"/, 'over the chat and the terminal alike');
+  assert.doesNotMatch(term, /<template #views>/);
+  assert.equal((term.match(/v-for="v in VIEWS"/g) || []).length, 1, 'one switch');
+  assert.match(source('ui/layout/Box.vue'), /&--anchor-top-inset \{\n\s+position: absolute;\n\s+top: {6}var\(--dev-space-1\);\n\s+right: {4}var\(--dev-transcript-inset, 16px\);/, 'its right edge on the one inset');
   // The only thing over the transcript is the way back from a subagent's own.
   assert.match(pane, /<Box\n\s*v-if="view !== 'main'"\n\s*gutter="transcript"\n\s*pad="1"\n\s*compact\n\s*>\n\s*<Row\n\s*gap="2"\n\s*align="center"\n\s*data-testid="chat-subagent-bar"/);
 
@@ -50,7 +52,10 @@ test('design 6: the line is 24 pixels with Show; opened, a list of at most 200 t
   const strip = source('components/chat/SubagentStrip.vue');
 
   assert.match(strip, /const line = computed\(\(\) => stripLine\(props\.rows, !!props\.waiting\)\);/);
-  assert.match(strip, /<Box v-if="!lineless" min-height="24px" role="status" data-testid="subagent-strip-summary">/);
+  // The line as wide as its words, Show right after it and outside the status (workspace-roomier.md §4.9).
+  assert.match(strip, /<Box v-if="!lineless" min-height="24px" data-testid="subagent-strip-summary-row">\n\s+<Row gap="3" align="center">\n\s+<Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">/);
+  assert.match(strip, /:aria-label="showName"/);
+  assert.match(strip, /max-width="var\(--dev-prose-max\)"\n\s+data-testid="subagent-strip-list"/, 'the opened list at most 720 wide');
   assert.match(strip, /<UiIcon v-if="line\.live" name="icon-spinner" size="sm" tone="accent" spin \/>/, 'the spinner in a tone that is 3:1 on the light theme');
   assert.match(strip, /:aria-expanded="String\(open\)"\n\s*:aria-controls="listId"/);
   assert.match(strip, /tone="subtle"\n\s*radius="xs"\n\s*pad="2"\n\s*scroll="y"\n\s*:max-height="maxList \|\| '200px'"/);
@@ -123,34 +128,20 @@ test('a subagent asking for permission is named in the hook\'s state, so its row
   assert.match(hook, /if \(!isAgyHook && payload\.agent_id\) \{\n\s*event\.agentId = String\(payload\.agent_id\);/);
 });
 
-test('27: a tab says how many subagents are writing, from the listing\'s count through dev-api\'s document', async() => {
-  const sh = source('seed/agent/sessions.sh');
-
-  assert.match(sh, /\[ \$\(\(now - sm\)\) -le 90 \] && sub_live=\$\(\(sub_live \+ 1\)\)/);
-  assert.match(sh, /if \[ "\$sub_wrote" -ge 0 \] && \[ "\$VERB" != states \]; then\n\s*printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n'/, 'a 6th column on states-all and state only: `states` stays byte for byte');
-  const { parseStates, foldConversation } = await import(pathToFileURL(path.join(root, 'agent-conversations.mjs')).href);
-  const { facts } = parseStates('agent-3\tyes\t2\t{"event":"Stop","at":"2026-11-27T10:00:00Z"}\t4\t6\n@@end\n');
-
-  assert.equal(facts.get('agent-3').subLive, 6);
-  const held = new Map();
-  const dir = {
-    id: 'agent-3', born: '2026-11-27T09:00:00Z', title: 'Live', cli: 'claude',
-  };
-  const first = foldConversation(held, dir, facts.get('agent-3'), { at: Date.now(), now: Date.now() });
-
-  assert.equal(first.record.subagents, 6);
-  const again = foldConversation(held, dir, { ...facts.get('agent-3'), subLive: 2 }, { at: Date.now(), now: Date.now() + 1000 });
-
-  assert.equal(again.moved, true, 'a changed count is news for the document');
+test('27: the subagents are counted once, in the status row, and never in a tab\'s title (workspace-roomier.md §2.2)', async() => {
+  // dev-api still counts them in the conversations document; nothing on a tab reads it.
   const { agentsListingRow } = await import(pathToFileURL(path.join(root, 'dev-api/agents-listing.mjs')).href);
 
   assert.equal(agentsListingRow({ id: 'agent-3', subagents: 6 }).subagents, 6);
-  assert.equal(agentsListingRow({ id: 'agent-3' }).subagents, 0, 'an older agents-api: none');
   const tab = source('components/tabbed/ConversationTab.vue');
 
-  assert.match(tab, /this\.stopCounts = onConversations\(\(answer\) => \{/);
-  assert.match(tab, /v-if="subagentCount"[\s\S]{0,200}:title="`\$\{ subagentCount \} subagent\$\{ subagentCount === 1 \? '' : 's' \} working`"/);
-  assert.match(tab, /⧉\{\{ subagentCount \}\}/);
+  assert.doesNotMatch(tab, /dev-conversation-tab-subagents|subagentCount|onConversations|⧉/);
+  assert.match(tab, /<Row\n\s+gap="3"\n\s+align="center"\n\s+data-testid="dev-conversation-tab"/, 'mark, title and caret 6 apart');
+  const tabbed = source('components/tabbed/ConversationTabbed.vue');
+
+  assert.doesNotMatch(tabbed, /gap: 3px !important/);
+  assert.match(tabbed, /min-height: var\(--dev-conversation-tab-row\);\n\s+height: {5}var\(--dev-conversation-tab-row\);\n\s+padding: {4}0 var\(--dev-conversation-tab-pad\);/);
+  assert.match(source('design/tokens.css'), /--dev-conversation-tab-row: 42px;\n\s+--dev-conversation-tab-pad: 16px;/);
 });
 
 test('the history keeps its room: a question card is at most half the chat, and the panel never covers the composer', () => {
@@ -194,31 +185,57 @@ test('workspace spec 8: one status row, one control row tall, role="status": the
   const pane = source('components/ChatPane.vue');
   const row = pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('@click="login"'));
 
-  assert.match(pane, /<Box\n\s*fill\n\s*min-width="0"\n\s*min-height="24px"\n\s*role="status"\n\s*data-testid="chat-status-row"/);
+  // The words are the status, a row centered on the control row; Show and the cost are outside it (§4).
+  // The subagents' line, then its Show, then what the conversation is doing, each its own status (the PM, 2026-11-27).
+  assert.match(pane, /data-testid="chat-status-row"\n\s*>\n\s*<Row\n\s*v-if="view === 'main' && subagents\.length"\n\s*gap="2"\n\s*align="center"\n\s*role="status"/);
+  assert.ok(pane.indexOf('data-testid="subagent-strip-open"') < pane.indexOf('data-testid="chat-status-state"'), 'Show before the resting or error words');
+  assert.match(pane, /role="status"\n\s*data-testid="chat-status-state"/);
+  const status = pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('data-testid="subagent-strip-open"'));
+
+  assert.doesNotMatch(status, /sessionCost/, 'the cost is not news to read out');
+  assert.match(pane, /<UiText\n\s*v-if="sessionCost"\n\s*size="xs"\n\s*tone="muted"\n\s*tabular\n\s*nowrap/, 'tabular, not mono, beside the model chip');
+  assert.match(pane, /:aria-label="showName"\n\s*:aria-expanded="String\(stripOpen\)"/);
+  assert.match(pane, /<Box\n\s*gutter="transcript"\n\s*pad="3"\n\s*compact\n\s*>/, '6 above and below: 36');
   assert.match(row, /\{\{ stripWords\.text \}\}/);
   assert.match(row, /data-testid="chat-resting"/);
-  assert.match(row, /<UiText\n\s*v-if="sessionCost"/, 'the cost always, at the end of the row, not only when nothing else is said');
+  assert.ok(pane.indexOf('v-if="sessionCost"') > pane.indexOf("@click=\"toggleMenu('model')\""), 'the cost after the model chip');
   assert.match(pane, /data-testid="subagent-strip-open"\n\s*@click="toggleStrip"/);
   assert.doesNotMatch(source('components/chat/SubagentAnnouncer.vue'), /role="status"/);
-  assert.match(source('components/chat/SubagentStrip.vue'), /<Box v-if="!lineless" min-height="24px" role="status"/);
+  assert.match(source('components/chat/SubagentStrip.vue'), /<Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">/);
 });
 
-test('workspace spec 7: one text rail at the box\'s inner left + 16 for the transcript, its rows and the composer', () => {
+test('one inset around the whole conversation: no bleed, the scroller gives back its scrollbar (workspace-roomier.md, one inset)', () => {
   assert.match(source('design/tokens.css'), /--dev-transcript-inset: 16px;/);
+  assert.match(source('design/mobile.css'), /--dev-transcript-inset: 10px;/);
   const box = source('ui/layout/Box.vue');
 
   assert.match(box, /this\.gutter === 'transcript' \? 'var\(--dev-transcript-inset, 16px\)'/);
-  assert.match(box, /style\.marginInline = `calc\(-1 \* \(\$\{ px \} \+ \$\{ this\.bordered \? '1px' : '0px' \}\)\)`;/, 'bleed: a box pulled out by its own padding and border');
-  assert.match(source('ui/base/UiDisclosure.vue'), /padding: {7}2px var\(--dev-space-1\) 2px 0;/, 'chevrons on the rail');
+  assert.match(box, /style\.paddingRight = `max\(0px, calc\(var\(--dev-transcript-inset, 16px\) - \$\{ this\.scrollbarWidth \}px\)\)`;/, 'the inset less the scrollbar');
+  assert.match(box, /&--gutter-stable {4}\{ scrollbar-gutter: stable; \}/);
+  assert.match(box, /el\.offsetWidth - el\.clientWidth - \(parseFloat\(cs\.borderLeftWidth\) \|\| 0\) - \(parseFloat\(cs\.borderRightWidth\) \|\| 0\)/);
+  assert.match(box, /&--bordered-clear {3}\{ border: 1px solid transparent; \}/);
   const pane = source('components/ChatPane.vue');
 
-  assert.doesNotMatch(pane, /gutter="wide"|\n\s*gutter\n/, 'every row of the chat on the one rail');
-  assert.match(pane, /:bleed="!\(m\.role === 'user' && look\.bubbles\)"/, 'a message\'s box pulled out, so its text is on the rail');
-  assert.match(pane, /v-if="m\.role === 'note' && m\.tone === 'quiet'"\n\s*pad="1"\n\s*bleed/);
-  assert.match(pane, /tone="surface"\n\s*bordered\n\s*pad="2"\n\s*bleed/, 'the composer\'s box too, so its "+" is on the rail');
+  assert.doesNotMatch(pane, /gutter="wide"|\n\s*gutter\n|\n\s*bleed\n|:bleed=/, 'every block at the one inset, nothing pulled out');
+  assert.match(pane, /gutter="transcript"\n\s*inset-top\n/, 'the first turn as far below the tabs as from the sides');
+  assert.match(pane, /\|\| 'clear'"/, 'a borderless turn keeps a clear 1px edge, so its text is where a bordered one\'s is');
+  assert.match(pane, /gutter="transcript"\n\s*inset-bottom\n\s*compact/, 'the composer the inset above the box\'s bottom');
+  assert.match(pane, /tone="surface"\n\s*bordered\n\s*pad="2"\n\s*pad-inline="0"/, 'the composer\'s placeholder at its textarea\'s own 11');
+  assert.match(source('ui/base/UiDisclosure.vue'), /padding: {7}2px var\(--dev-space-1\) 2px 0;/);
+});
+
+test('a conversation\'s text fills its turn: UiRichText `transcript`, no 720 cap, 20px leading and 6px paragraphs', () => {
+  const rich = source('ui/base/UiRichText.vue');
+
+  assert.match(rich, /&\.ui-rich--size-md \{ line-height: var\(--dev-transcript-lh-md\); \}/);
+  assert.match(rich, /:deep\(p\), :deep\(li\), :deep\(blockquote\), :deep\(h1\), :deep\(h2\), :deep\(h3\), :deep\(h4\), :deep\(h5\), :deep\(h6\) \{ max-width: none; \}/);
+  assert.match(rich, /:deep\(p\) \{ margin-bottom: var\(--dev-space-3\); \}/);
+  assert.match(rich, /:deep\(ul\), :deep\(ol\) \{ margin: var\(--dev-space-2\) 0 var\(--dev-space-3\); \}/);
+  assert.match(source('design/tokens.css'), /--dev-transcript-lh-sm: 18px;\n\s+--dev-transcript-lh-md: 20px;\n\s+--dev-transcript-lh-lg: 22px;/);
 });
 
 test('the status row wraps on a phone rather than pushing the page wider than the screen', () => {
-  assert.match(source('components/ChatPane.vue'), /<Row\n\s*gap="2"\n\s*align="center"\n\s*justify="between"\n\s*wrap\n\s*>\n\s*<Row\n\s*gap="2"\n\s*align="center"\n\s*fill\n\s*>\n\s*<Box\n\s*fill\n\s*min-width="0"\n\s*min-height="24px"\n\s*role="status"/);
+  // The left takes at least half the row, so the row wraps only in a narrow box, the cost and controls going right.
+  assert.match(source('components/ChatPane.vue'), /<Row\n\s*gap="2"\n\s*align="center"\n\s*justify="end"\n\s*wrap\n\s*>\n\s*<Box\n\s*v-if="statusLeft"\n\s*fill\n\s*min-width="50%"\n\s*>/);
   assert.match(source('components/chat/SubagentStrip.vue'), /tone="subtle"\n\s*radius="xs"/, 'the opened list on a ground that shows in both themes');
 });

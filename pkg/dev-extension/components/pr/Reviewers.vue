@@ -11,9 +11,16 @@
 //
 // Presentational apart from the two writes it owns (request and remove). It reports what it did
 // through `changed` rather than re-reading the pull request itself: the page that owns the detail
-// decides when to read GitHub again.
+// decides when to read GitHub again. It is the one component that asks GitHub for a reviewer.
+//
+// `layout="strip"` is the pull request view's people line: "Reviewers", each reviewer with the one
+// badge their state is and a Re-request where a review can be asked for again, "Re-request all (N)",
+// and the gear that opens the same picker (a bottom sheet on a phone). `rerequest()` opens the one
+// dialog that asks several again; the view's header calls it through a ref.
 import { requestReviewers, removeReviewers, reviewerPool, topReviewers } from '../../github';
 import { requireSetup } from '../../setup-status';
+import { NarrowMixin } from '../../design/narrow';
+import ask from '../ask';
 import {
   Box,
   Card,
@@ -21,10 +28,14 @@ import {
   Spacer,
   Stack,
   UiBadge,
+  UiButton,
+  UiCheckbox,
+  UiDialog,
   UiIcon,
   UiIconButton,
   UiInput,
   UiLink,
+  UiModal,
   UiPopover,
   UiSpinner,
   UiText,
@@ -32,6 +43,56 @@ import {
 
 /** GitHub's own ceiling on one pull request, and what its panel says. */
 const MAX = 15;
+
+/**
+ * The strip's reviewers, each once with the one state their badge says, and whether a review can be
+ * asked of them again: their latest verdict asked for changes, commented or was dismissed, they are not
+ * asked now, and they are not the viewer. The author is left out (GitHub refuses them a request). A
+ * verdict in `reviewed` (the latest, the host's) wins over `approved`. `again` is who this strip asked
+ * again before the host's `asked` caught up. Approved first, then the other verdicts, then whoever is
+ * asked and has not reviewed.
+ */
+function reviewerStrip({
+  asked = [], approved = [], reviewed = [], author = '', viewer = '', again = []
+} = {}) {
+  const verdicts = new Map();
+
+  for (const who of approved) {
+    if (who && who !== author) {
+      verdicts.set(who, 'approved');
+    }
+  }
+  for (const r of reviewed) {
+    const who = String(r?.who || '');
+    const state = String(r?.state || '').toUpperCase();
+
+    if (who && who !== author) {
+      verdicts.set(who, state === 'APPROVED' ? 'approved' : state === 'CHANGES_REQUESTED' ? 'changes' : state === 'DISMISSED' ? 'dismissed' : 'commented');
+    }
+  }
+  const now = new Set([...asked, ...again]);
+  const rank = {
+    approved: 0, changes: 1, commented: 2, dismissed: 2
+  };
+  const rows = [...verdicts].map(([who, verdict]) => ({
+    who,
+    you:      !!viewer && who === viewer,
+    reviewed: true,
+    verdict,
+    state:    now.has(who) ? 'again' : verdict,
+    eligible: verdict !== 'approved' && !now.has(who) && who !== viewer,
+  })).sort((a, b) => rank[a.verdict] - rank[b.verdict]);
+
+  for (const who of new Set(asked)) {
+    if (who && who !== author && !verdicts.has(who)) {
+      rows.push({
+        who, you: !!viewer && who === viewer, reviewed: false, verdict: '', state: 'awaiting', eligible: false
+      });
+    }
+  }
+
+  return rows;
+}
 
 export default {
   name: 'Reviewers',
@@ -43,14 +104,20 @@ export default {
     Spacer,
     Stack,
     UiBadge,
+    UiButton,
+    UiCheckbox,
+    UiDialog,
     UiIcon,
     UiIconButton,
     UiInput,
     UiLink,
+    UiModal,
     UiPopover,
     UiSpinner,
     UiText,
   },
+
+  mixins: [ask, NarrowMixin],
 
   props: {
     repo: {
@@ -76,9 +143,10 @@ export default {
     },
 
     /**
-     * `{ who, state }` - reviewed and not approved: `CHANGES_REQUESTED` or `COMMENTED`, their latest
-     * verdict. Without these a pull request whose only reviewer asked for changes said nobody had
-     * been asked to review it, which is the opposite of where it stands.
+     * `{ who, state }` - their latest verdict: `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED` (or
+     * `APPROVED`). Without these a pull request whose only reviewer asked for changes, or whose only
+     * review was dismissed, said nobody had been asked to review it, which is the opposite of where
+     * it stands.
      */
     reviewed: {
       type:    Array,
@@ -97,36 +165,45 @@ export default {
       default: '',
     },
 
-    /** Render the typeahead picker inline (e.g. inside a modal) rather than behind a gear popover. */
-    inline: {
-      type:    Boolean,
-      default: false,
+    /** '' the list with its gear; 'strip', the pull request view's people line (one line, wrapping in 44 rows on a phone). */
+    layout: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'strip'].includes(v),
+    },
+
+    /** The person looking, shown as "you" and never offered a re-request of their own review. */
+    viewer: {
+      type:    String,
+      default: '',
     },
   },
 
-  emits: ['changed', 'error'],
+  emits: ['changed', 'error', 'asked', 'reviews'],
 
-  /** Each row's state, as its icon and its words say it. */
+  /**
+   * Each state as the list says it (its icon and words) and as the strip does (one badge, and why a
+   * re-request is offered, in the re-request dialog).
+   */
   STATES: {
     approved:  {
-      icon: 'icon-checkmark', tone: 'done', title: 'Approved these changes', label: 'approved'
+      icon: 'icon-checkmark', tone: 'done', title: 'Approved these changes', label: 'approved', badge: 'approved', badgeTone: 'done'
     },
     changes:   {
-      icon: 'icon-error', tone: 'error', title: 'Requested changes', label: 'requested changes'
+      icon: 'icon-error', tone: 'error', title: 'Requested changes', label: 'requested changes', badge: 'changes requested', badgeTone: 'error', why: 'changes requested'
     },
     commented: {
-      icon: 'icon-comment', tone: 'muted', title: 'Commented without a verdict', label: 'commented'
+      icon: 'icon-comment', tone: 'muted', title: 'Commented without a verdict', label: 'commented', badge: 'commented', badgeTone: 'muted', why: 'commented'
+    },
+    dismissed: {
+      icon: 'icon-dot-open', tone: 'muted', title: 'Their review was dismissed', label: 'review dismissed', badge: 'dismissed', badgeTone: 'muted', why: 'review dismissed'
     },
     awaiting:  {
-      icon: 'icon-dot-open', tone: 'muted', title: 'Has not reviewed yet', label: 'not reviewed yet'
+      icon: 'icon-dot-open', tone: 'muted', title: 'Has not reviewed yet', label: 'not reviewed yet', badge: 'requested', badgeTone: 'attention'
     },
-  },
-
-  mounted() {
-    if (this.inline) {
-      this.loadPool();
-      this.$nextTick(() => this.$refs.search?.focus?.());
-    }
+    again:     {
+      icon: 'icon-dot-open', tone: 'attention', title: 'Reviewed, then asked again', label: 'asked again', badge: 'asked again', badgeTone: 'attention'
+    },
   },
 
   data() {
@@ -143,6 +220,10 @@ export default {
       /** Which row the keyboard is on, as an index into `choices`. */
       active: 0,
       width:  0,
+      /** Asked again from the strip, until the host's `asked` says so too: their badge reads "asked again" at once. */
+      again:  [],
+      /** The re-request dialog: the eligible reviewers, which are checked, and whether the request is out. */
+      rerequesting: null,
     };
   },
 
@@ -161,12 +242,36 @@ export default {
     rows() {
       const verdict = (who) => this.reviewed.find((r) => r.who === who)?.state || '';
       const seen = new Set(this.approved);
+      const stateOf = (state) => ({ CHANGES_REQUESTED: 'changes', DISMISSED: 'dismissed', APPROVED: 'approved' }[String(state || '').toUpperCase()] || 'commented');
 
       return [
         ...this.approved.map((who) => ({ who, state: 'approved' })),
-        ...this.reviewed.filter((r) => !seen.has(r.who)).map((r) => ({ who: r.who, state: r.state === 'CHANGES_REQUESTED' ? 'changes' : 'commented' })),
+        ...this.reviewed.filter((r) => !seen.has(r.who)).map((r) => ({ who: r.who, state: stateOf(r.state) })),
         ...this.asked.filter((who) => !seen.has(who) && !verdict(who)).map((who) => ({ who, state: 'awaiting' })),
       ];
+    },
+
+    strip() {
+      return this.layout === 'strip';
+    },
+
+    /** The strip's people, each with one state and whether a review can be asked of them again. */
+    stripRows() {
+      return reviewerStrip({
+        asked: this.asked, approved: this.approved, reviewed: this.reviewed, author: this.author, viewer: this.viewer, again: this.again,
+      });
+    },
+
+    /** Who a review can be asked of again, for "Re-request all (N)" and the host's face. */
+    eligible() {
+      return this.stripRows.filter((r) => r.eligible).map((r) => r.who);
+    },
+
+    /** The re-request dialog's confirm: "Re-request review", or "Re-request 2 reviews". */
+    rerequestLabel() {
+      const n = this.rerequesting?.picked.length || 0;
+
+      return n > 1 ? `Re-request ${ n } reviews` : 'Re-request review';
     },
 
     /** Everyone this pull request already involves, for the ticks in the picker. */
@@ -235,6 +340,12 @@ export default {
     filter() {
       this.active = 0;
     },
+
+    // Once the host says they are asked, its word is the one kept: when they review again, GitHub
+    // stops listing them as asked, and their badge goes back to their verdict.
+    asked(now) {
+      this.again = this.again.filter((who) => !now.includes(who));
+    },
   },
 
   methods: {
@@ -248,7 +359,7 @@ export default {
      * width follows the block rather than the gear, so the logins have room.
      */
     show() {
-      const anchor = (this.$refs.block?.$el || this.$refs.block)?.getBoundingClientRect?.();
+      const anchor = this.anchorEl()?.getBoundingClientRect?.();
 
       if (!anchor) {
         return;
@@ -342,6 +453,10 @@ export default {
         this.$emit('changed', remove
           ? this.asked.filter((name) => name !== login)
           : [...this.asked, login]);
+        if (!remove) {
+          // Asked, and GitHub took it: what a "Request reviewers…" card was for (task-done.ts, from the host).
+          this.$emit('asked', login);
+        }
         this.filter = '';
       } catch (e) {
         this.$emit('error', `${ login } could not be ${ remove ? 'removed' : 'asked' }: ${ e?.message || e }`);
@@ -353,6 +468,119 @@ export default {
     initial(who) {
       return String(who || '?').slice(0, 1).toUpperCase();
     },
+
+    /** The gear, the strip's anchor for the picker (the list's is the whole block). */
+    anchorEl() {
+      const el = this.strip ? this.$refs.trigger : this.$refs.block;
+
+      return el?.$el || el || null;
+    },
+
+    /**
+     * A reviewer's name pressed: their reviews whole (the host's ApprovalDetails), or, for someone asked who
+     * has not reviewed, their GitHub profile, which the link goes to by itself.
+     */
+    openReviews(event, row) {
+      if (!row.reviewed) {
+        return;
+      }
+      event.preventDefault();
+      this.$emit('reviews', row.who);
+    },
+
+    /** One reviewer asked again, after asking the person: "Re-request review from @x?". */
+    async rerequestOne(who) {
+      if (this.busy) {
+        return;
+      }
+      if (!await this.askQuestion({
+        title:        `Re-request review from @${ who }?`,
+        message:      `GitHub notifies them and puts #${ this.pr } back in their review queue.`,
+        confirmLabel: 'Re-request review',
+      })) {
+        return;
+      }
+      if (!await requireSetup(['github'], `Asking for a review on #${ this.pr } is done on GitHub as you.`)) {
+        return;
+      }
+      await this.askAgain([who]);
+    },
+
+    /**
+     * "Re-request all (N)", and the host's face through a ref: one dialog with every eligible reviewer
+     * checked. False when there is nobody to ask again.
+     */
+    rerequest() {
+      const rows = this.stripRows.filter((r) => r.eligible);
+
+      if (!rows.length || this.busy) {
+        return false;
+      }
+      this.rerequesting = { rows, picked: rows.map((r) => r.who), busy: false };
+
+      return true;
+    },
+
+    pick(who, on) {
+      const d = this.rerequesting;
+
+      if (d) {
+        d.picked = on ? [...new Set([...d.picked, who])] : d.picked.filter((name) => name !== who);
+      }
+    },
+
+    async confirmRerequest() {
+      const d = this.rerequesting;
+
+      if (!d || !d.picked.length || d.busy) {
+        return;
+      }
+      if (!await requireSetup(['github'], `Asking for a review on #${ this.pr } is done on GitHub as you.`)) {
+        return;
+      }
+      d.busy = true;
+      await this.askAgain([...d.picked]);
+      this.rerequesting = null;
+    },
+
+    /**
+     * One request carrying every login. Whoever GitHub took reads "asked again" at once, and the host hears
+     * `changed` and `asked` as it does for a request from the picker; whoever it refused is said in the error
+     * line. Answers the logins it took.
+     */
+    async askAgain(logins) {
+      this.busy = logins.length === 1 ? logins[0] : '*';
+      try {
+        const { refused } = await requestReviewers(this.repo, this.pr, logins);
+        const took = logins.filter((who) => !refused[who]);
+        const no = logins.filter((who) => refused[who]);
+
+        if (took.length) {
+          this.again = [...new Set([...this.again, ...took])];
+          this.$emit('changed', [...new Set([...this.asked, ...took])]);
+          for (const who of took) {
+            this.$emit('asked', who);
+          }
+        }
+        if (no.length) {
+          this.$emit('error', no.map((who) => `${ who } could not be asked again: ${ refused[who] }`).join(' '));
+        }
+        // The pressed Re-request is gone with the request: the keyboard goes to the next one, else the gear.
+        this.$nextTick(() => {
+          const next = this.$el?.querySelector?.('[data-testid="pr-reviewer-rerequest"]') || this.anchorEl();
+
+          next?.focus?.();
+        });
+
+        return took;
+      } catch (e) {
+        this.$emit('error', `${ logins.join(', ') } could not be asked again: ${ e?.message || e }`);
+
+        return [];
+      } finally {
+        this.busy = '';
+      }
+    },
   },
 };
 </script>
@@ -360,11 +588,191 @@ export default {
 <template>
   <Stack
     ref="block"
-    :gap="inline ? 3 : 2"
+    gap="2"
+    :data-testid="strip ? 'pr-reviewers' : null"
+    :data-pr-focus="strip ? 'reviewers' : null"
   >
+    <!--
+      The pull request view's people line: "Reviewers", each reviewer 10 apart with their parts 4 apart (the name,
+      the one badge their state is, Re-request where a review can be asked again), "Re-request all (N)" for two
+      or more, and the gear. On a phone the same line wraps in 44 rows, each reviewer one group that never breaks
+      and Edit at the right of the row it lands on, so three reviewers take two rows rather than four. The words
+      keep the desktop's sizes; the name is a 44 tall target by its `touch`, and the buttons by the phone's floor.
+    -->
+    <template v-if="strip">
+      <Row
+        v-if="!narrow"
+        gap="4"
+        align="center"
+        wrap
+        row-gap="2"
+      >
+        <UiText
+          size="sm"
+          tone="muted"
+        >
+          Reviewers
+        </UiText>
+        <UiText
+          v-if="!stripRows.length"
+          size="sm"
+          tone="muted"
+        >
+          nobody yet
+        </UiText>
+        <Row
+          v-for="row in stripRows"
+          :key="row.who"
+          gap="2"
+          align="center"
+          :data-reviewer="row.who"
+        >
+          <UiLink
+            :href="`https://github.com/${ row.who }`"
+            :external="!row.reviewed"
+            :title="row.reviewed ? `${ row.who }'s reviews, whole` : `${ row.who } on GitHub`"
+            @click="openReviews($event, row)"
+          >
+            <UiText size="sm">
+              {{ row.you ? 'you' : `@${ row.who }` }}
+            </UiText>
+          </UiLink>
+          <UiBadge
+            size="sm"
+            :tone="$options.STATES[row.state].badgeTone"
+            :title="$options.STATES[row.state].title"
+            data-testid="pr-reviewer-state"
+          >
+            {{ $options.STATES[row.state].badge }}
+          </UiBadge>
+          <UiButton
+            v-if="row.eligible"
+            variant="link"
+            size="small"
+            flush
+            :busy="busy === row.who"
+            :disabled="!!busy && busy !== row.who"
+            :aria-label="`Re-request review from ${ row.who }`"
+            data-testid="pr-reviewer-rerequest"
+            @click="rerequestOne(row.who)"
+          >
+            {{ busy === row.who ? 'Asking…' : 'Re-request' }}
+          </UiButton>
+        </Row>
+        <UiButton
+          v-if="eligible.length > 1"
+          variant="link"
+          size="small"
+          flush
+          :disabled="!!busy"
+          data-testid="pr-reviewers-rerequest-all"
+          @click="rerequest"
+        >
+          Re-request all ({{ eligible.length }})
+        </UiButton>
+        <UiIconButton
+          ref="trigger"
+          icon="icon-gear"
+          size="md"
+          :tone="open ? 'accent' : 'muted'"
+          aria-label="Edit reviewers"
+          :aria-expanded="open ? 'true' : 'false'"
+          aria-haspopup="listbox"
+          data-testid="pr-reviewers-edit"
+          @click.stop="togglePanel"
+        />
+      </Row>
+      <Row
+        v-else
+        gap="4"
+        row-gap="0"
+        align="center"
+        wrap
+      >
+        <UiText size="md">
+          Reviewers
+        </UiText>
+        <UiText
+          v-if="!stripRows.length"
+          size="md"
+          tone="muted"
+        >
+          nobody yet
+        </UiText>
+        <Row
+          v-for="row in stripRows"
+          :key="row.who"
+          gap="2"
+          align="center"
+          :data-reviewer="row.who"
+        >
+          <UiLink
+            :href="`https://github.com/${ row.who }`"
+            :external="!row.reviewed"
+            touch
+            @click="openReviews($event, row)"
+          >
+            <UiText size="md">
+              {{ row.you ? 'you' : `@${ row.who }` }}
+            </UiText>
+          </UiLink>
+          <UiBadge
+            size="sm"
+            :tone="$options.STATES[row.state].badgeTone"
+            data-testid="pr-reviewer-state"
+          >
+            {{ $options.STATES[row.state].badge }}
+          </UiBadge>
+          <UiButton
+            v-if="row.eligible"
+            variant="link"
+            size="small"
+            flush
+            :busy="busy === row.who"
+            :disabled="!!busy && busy !== row.who"
+            :aria-label="`Re-request review from ${ row.who }`"
+            data-testid="pr-reviewer-rerequest"
+            @click="rerequestOne(row.who)"
+          >
+            {{ busy === row.who ? 'Asking…' : 'Re-request' }}
+          </UiButton>
+        </Row>
+        <UiButton
+          v-if="eligible.length > 1"
+          variant="link"
+          size="small"
+          flush
+          :disabled="!!busy"
+          data-testid="pr-reviewers-rerequest-all"
+          @click="rerequest"
+        >
+          Re-request all ({{ eligible.length }})
+        </UiButton>
+        <!-- Edit ends the run at the right, on the first row when it fits and the last row when it does not. -->
+        <Row
+          fill
+          justify="end"
+        >
+          <UiButton
+            ref="trigger"
+            variant="tertiary"
+            size="small"
+            left-icon="gear"
+            aria-label="Edit reviewers"
+            :aria-expanded="open ? 'true' : 'false'"
+            aria-haspopup="listbox"
+            data-testid="pr-reviewers-edit"
+            @click.stop="togglePanel"
+          >
+            Edit
+          </UiButton>
+        </Row>
+      </Row>
+    </template>
+
     <!-- The heading and the one control, as GitHub has them: the gear is the way in. -->
     <Row
-      v-if="!inline"
+      v-if="!strip"
       justify="between"
       align="center"
       gap="2"
@@ -388,53 +796,8 @@ export default {
       />
     </Row>
 
-    <Row
-      v-if="rows.length && inline"
-      gap="2"
-      wrap
-    >
-      <Card
-        v-for="row in rows"
-        :key="row.who"
-        row
-        pad="1"
-        gap="2"
-        tone="raised"
-      >
-        <UiBadge
-          size="xs"
-          tone="muted"
-        >
-          {{ initial(row.who) }}
-        </UiBadge>
-        <UiLink
-          :href="`https://github.com/${ row.who }`"
-          external
-          tone="default"
-        >
-          <UiText size="xs">
-            {{ row.who }}
-          </UiText>
-        </UiLink>
-        <UiIcon
-          :name="$options.STATES[row.state].icon"
-          size="xs"
-          :tone="$options.STATES[row.state].tone"
-          :title="$options.STATES[row.state].title"
-        />
-        <UiIconButton
-          v-if="asked.includes(row.who)"
-          :icon="busy === row.who ? 'icon-spinner' : 'icon-close'"
-          size="sm"
-          tone="muted"
-          :disabled="!!busy"
-          :aria-label="`Stop asking ${ row.who }`"
-          @click="toggle(row.who)"
-        />
-      </Card>
-    </Row>
     <Stack
-      v-else-if="rows.length"
+      v-if="rows.length && !strip"
       gap="1"
     >
       <Row
@@ -490,123 +853,27 @@ export default {
       </Row>
     </Stack>
     <UiText
-      v-else
+      v-else-if="!strip"
       as="p"
       size="sm"
       tone="muted"
     >
-      {{ inline ? `No reviewers assigned yet — pick up to ${ max } below.` : 'No reviewers assigned yet' }}
+      Nobody asked yet
     </UiText>
 
-    <Stack
-      v-if="inline"
-      gap="3"
-      @keydown="onKey"
-    >
-      <UiInput
-        ref="search"
-        v-model="filter"
-        icon="icon-search"
-        placeholder="Search collaborators or type a GitHub handle…"
-        aria-label="Filter users"
-      />
-      <Box
-        bordered
-        radius="ctl"
-        tone="surface"
-        pad="2"
-        scroll="y"
-        role="listbox"
-        aria-label="Request reviewers"
-      >
-        <Box
-          v-if="loading && !pool.length"
-          pad="3"
-        >
-          <UiSpinner label="Reading the collaborators…" />
-        </Box>
-        <Stack
-          ref="choices"
-          gap="1"
-        >
-          <Card
-            v-for="(choice, i) in choices"
-            :key="choice.who"
-            as="button"
-            type="button"
-            row
-            interactive
-            :selected="i === active || on.has(choice.who)"
-            pad="2"
-            gap="2"
-            role="option"
-            :data-active="i === active ? 'true' : undefined"
-            :aria-selected="on.has(choice.who) ? 'true' : 'false'"
-            :disabled="!!busy"
-            @mouseenter="active = i"
-            @click="toggle(choice.who)"
-          >
-            <UiIcon
-              v-if="busy === choice.who"
-              name="icon-spinner"
-              size="xs"
-              spin
-            />
-            <UiIcon
-              v-else-if="on.has(choice.who)"
-              name="icon-checkmark"
-              size="xs"
-              tone="done"
-            />
-            <UiBadge
-              size="xs"
-              tone="muted"
-            >
-              {{ initial(choice.who) }}
-            </UiBadge>
-            <UiText
-              size="sm"
-              :weight="on.has(choice.who) ? 'semibold' : 'normal'"
-              truncate
-            >
-              {{ choice.who }}
-            </UiText>
-            <Spacer />
-            <UiText
-              v-if="choice.why"
-              size="xs"
-              tone="muted"
-              truncate
-            >
-              {{ choice.why }}
-            </UiText>
-          </Card>
-          <Box
-            v-if="!choices.length && !loading"
-            pad="3"
-          >
-            <UiText
-              size="sm"
-              tone="muted"
-            >
-              Nobody here matches “{{ filter }}”.
-            </UiText>
-          </Box>
-        </Stack>
-      </Box>
-    </Stack>
-
+    <!-- The picker: under the gear, or along the bottom of a phone's screen from the strip. -->
     <UiPopover
-      v-else
       :open="open"
-      :anchor="$refs.block?.$el || $refs.block"
+      :anchor="anchorEl()"
+      :sheet="strip && narrow"
       role="listbox"
       aria-label="Request reviewers"
       @close="close"
     >
+      <!-- As a phone's bottom sheet it takes the screen's width, 10 in from each edge, not the popover's 360. -->
       <Box
-        pad="2"
-        max-width="360px"
+        :pad="strip && narrow ? 4 : 2"
+        :max-width="strip && narrow ? '' : '360px'"
         scroll="y"
         @keydown="onKey"
       >
@@ -694,5 +961,65 @@ export default {
         </Stack>
       </Box>
     </UiPopover>
+
+    <!-- Re-request all, and the host's face: one dialog, every eligible reviewer checked, one request. -->
+    <UiModal
+      v-if="rerequesting"
+      :title="`Re-request review on #${ pr }`"
+      @close="rerequesting = null"
+    >
+      <Stack
+        gap="3"
+        data-testid="pr-rerequest-dialog"
+      >
+        <Stack
+          gap="2"
+          role="group"
+          aria-label="Who to ask again"
+        >
+          <UiCheckbox
+            v-for="row in rerequesting.rows"
+            :key="row.who"
+            :model-value="rerequesting.picked.includes(row.who)"
+            :label="`@${ row.who } · ${ $options.STATES[row.verdict].why }`"
+            :disabled="rerequesting.busy"
+            data-testid="pr-rerequest-pick"
+            @update:model-value="(on) => pick(row.who, on)"
+          />
+        </Stack>
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          GitHub notifies everyone you pick.
+        </UiText>
+      </Stack>
+      <template #footer>
+        <UiButton
+          variant="primary"
+          :disabled="!rerequesting.picked.length"
+          :busy="rerequesting.busy"
+          data-testid="pr-rerequest-confirm"
+          @click="confirmRerequest"
+        >
+          {{ rerequestLabel }}
+        </UiButton>
+        <UiButton
+          variant="secondary"
+          :disabled="rerequesting.busy"
+          @click="rerequesting = null"
+        >
+          Cancel
+        </UiButton>
+      </template>
+    </UiModal>
+
+    <UiDialog
+      v-if="asking"
+      v-bind="asking.question"
+      @confirm="asking.answer(true, $event)"
+      @cancel="asking.answer(false)"
+    />
   </Stack>
 </template>

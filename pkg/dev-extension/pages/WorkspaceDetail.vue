@@ -42,6 +42,24 @@ export default {
     Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiText, WorkspacePreview, WorkspaceRail
   },
 
+  props: {
+    /** The workspace, when a host draws this page (the workspace modal); else the address's. */
+    name: {
+      type:    String,
+      default: '',
+    },
+    /** Where to land, `{ open, focus }` (workspace-link.mjs), from a host; else the address's query. */
+    link: {
+      type:    Object,
+      default: null,
+    },
+    /** Drawn inside a host: no page chrome, the address left alone, a conversation shown in place. */
+    embedded: {
+      type:    Boolean,
+      default: false,
+    },
+  },
+
   async fetch() {
     await this.refresh();
   },
@@ -85,8 +103,9 @@ export default {
   },
 
   computed: {
-    name() {
-      return this.$route.params.workspace;
+    /** Which workspace: the host's (`name`), else the page's address. */
+    wsName() {
+      return this.name || this.$route.params.workspace;
     },
 
     /**
@@ -94,7 +113,7 @@ export default {
      * carries, else its row in the list this tab holds. Not the number its name happens to spell.
      */
     identity() {
-      return this.workspace ? identityOf(this.workspace) : workspaceIdentity(this.name);
+      return this.workspace ? identityOf(this.workspace) : workspaceIdentity(this.wsName);
     },
 
     /** The pull request it reviews, 0 for none. */
@@ -149,18 +168,18 @@ export default {
     /** What to say about a workspace that is not ready yet. */
     notReadyLabel() {
       if (this.restarting) {
-        return `${ this.name } is restarting: its pod is not answering yet.`;
+        return `${ this.wsName } is restarting: its pod is not answering yet.`;
       }
       // This page started it, having found it stopped: the spin-down stops a workspace nobody has
       // touched in 45 minutes, and the pod is usually back within seconds.
       if (this.autoStarted && (this.workspace?.state === 'starting' || this.starting)) {
-        return `${ this.name } was stopped while idle and is starting again.`;
+        return `${ this.wsName } was stopped while idle and is starting again.`;
       }
       if (this.workspace?.state === 'starting' || this.starting) {
-        return `${ this.name } is starting up: its pod is not running yet. A first boot pulls the image and lays out the tree.`;
+        return `${ this.wsName } is starting up: its pod is not running yet. A first boot pulls the image and lays out the tree.`;
       }
 
-      return `${ this.name } has no ready pod right now, so there is nothing to run commands in.`;
+      return `${ this.wsName } has no ready pod right now, so there is nothing to run commands in.`;
     },
 
     stopped() {
@@ -184,7 +203,7 @@ export default {
     fromBeforeLeasing: {
       handler(legacy) {
         if (legacy && !this.stopShowing && !this.gone) {
-          const showing = () => sayShowing(this.name).catch(() => {});
+          const showing = () => sayShowing(this.wsName).catch(() => {});
 
           // ── workspace design ── presence is a write as the person: said from a visit (visit-gate.mjs), never from a capture.
           this.stopShowing = () => this.stopShowingWait?.();
@@ -201,7 +220,7 @@ export default {
   },
 
   mounted() {
-    rememberWorkspace(this.name);
+    rememberWorkspace(this.wsName);
     /*
      * Where the rest of the product was pointed before this page moved it.
      *
@@ -221,7 +240,7 @@ export default {
     // when its own row in it changed: every frame used to, for whichever workspace had moved.
     this.stopRegistrar = watch('/registrar', (doc) => {
       takeRegistrar(doc);
-      const row = JSON.stringify((doc?.workspaces || []).find((w) => w.name === this.name) || null);
+      const row = JSON.stringify((doc?.workspaces || []).find((w) => w.name === this.wsName) || null);
 
       if (row !== this.listedAs) {
         this.listedAs = row;
@@ -274,11 +293,11 @@ export default {
      */
     async resolveCluster() {
       try {
-        const instance = await workspaceInstance(this.$store, this.name);
+        const instance = await workspaceInstance(this.$store, this.wsName);
         const cluster = instance?.metadata?.labels?.[LABEL_CLUSTER];
 
         this.role = instance?.metadata?.labels?.[LABEL_ROLE] || '';
-        noteRole(this.name, this.role);
+        noteRole(this.wsName, this.role);
 
         if (!cluster) {
           return;
@@ -340,7 +359,7 @@ export default {
         return;
       }
 
-      const fresh = await getWorkspace(this.name);
+      const fresh = await getWorkspace(this.wsName);
 
       if (!fresh) {
         // No namespace is not the same as no workspace. A workspace being re-rendered onto a
@@ -358,7 +377,7 @@ export default {
         let instance;
 
         try {
-          instance = await workspaceInstance(this.$store, this.name);
+          instance = await workspaceInstance(this.$store, this.wsName);
         } catch {
           instance = undefined;
         }
@@ -416,7 +435,7 @@ export default {
             return;
           }
           this.autoStarted = true;
-          setWorkspaceRunning(this.name, true, this.workspace.cluster)
+          setWorkspaceRunning(this.wsName, true, this.workspace.cluster)
             .then(() => this.refresh())
             .then(() => this.pollWhileStarting())
             .catch(() => {});
@@ -424,7 +443,7 @@ export default {
       }
 
       // Only ask for the pod when there could be one: a stopped workspace has none.
-      this.pod = this.workspace.replicas > 0 ? await workspacePod(this.name) || '' : '';
+      this.pod = this.workspace.replicas > 0 ? await workspacePod(this.wsName) || '' : '';
       // No pod yet on a workspace that is meant to have one: look again soon rather than on the
       // registrar's schedule. A restart, a rollout, a first boot - all of them end the same way.
       if (!this.pod && !this.stopped && this.workspace.replicas > 0) {
@@ -433,13 +452,13 @@ export default {
       // The log's last line, only while the workspace is still coming up. It is the difference
       // between "Starting up" and knowing it is four minutes into an install, and once the
       // workspace is running it is the terminal's job rather than this page's.
-      this.logTail = this.starting && this.pod ? await workspaceLogTail(this.name, this.pod) : '';
+      this.logTail = this.starting && this.pod ? await workspaceLogTail(this.wsName, this.pod) : '';
       // Only while it looks unready, and not on every poll: one exec answers whether the dev
       // server was stopped on purpose, which is the difference between a workspace that cannot
       // be used and one that simply is not serving a page.
       if (!(this.workspace.ready > 0) && this.pod && document.visibilityState !== 'hidden' && Date.now() - this.devPausedAt > 15000) {
         this.devPausedAt = Date.now();
-        this.devPaused = await devServerState(this.name).then((d) => d.paused).catch(() => false);
+        this.devPaused = await devServerState(this.wsName).then((d) => d.paused).catch(() => false);
       } else if (this.workspace.ready > 0) {
         this.devPaused = false;
       }
@@ -468,7 +487,7 @@ export default {
      * page while it is stopped offers it here.
      */
     startStopped() {
-      return this.run(() => setWorkspaceRunning(this.name, true), () => {});
+      return this.run(() => setWorkspaceRunning(this.wsName, true), () => {});
     },
 
     /**
@@ -480,8 +499,8 @@ export default {
      */
     restartWorkspace() {
       return this.run(async() => {
-        await setWorkspaceRunning(this.name, false);
-        await setWorkspaceRunning(this.name, true);
+        await setWorkspaceRunning(this.wsName, false);
+        await setWorkspaceRunning(this.wsName, true);
       }, () => {});
     },
   },
@@ -499,13 +518,13 @@ export default {
     <UiEmptyState
       v-if="restarting"
       icon="icon-refresh"
-      :title="`${ name } is restarting`"
+      :title="`${ wsName } is restarting`"
       description="Its pod is not answering right now, or this Rancher is restarting. Conversations carry on, and this page catches up in a moment."
     />
     <UiBanner
       v-else
       color="warning"
-      :label="`There is no workspace called ${ name }. It may have been deleted.`"
+      :label="`There is no workspace called ${ wsName }. It may have been deleted.`"
     />
   </Box>
   <Stack
@@ -520,7 +539,7 @@ export default {
     <UiBanner
       v-if="clusterGone"
       color="warning"
-      :label="`${ name } was made on cluster ${ workspace.cluster }, which is not registered in this Rancher any more. It has no pod and cannot get one; its conversations are in the agent pod and still open. Make it again on a cluster that is here, or delete it.`"
+      :label="`${ wsName } was made on cluster ${ workspace.cluster }, which is not registered in this Rancher any more. It has no pod and cannot get one; its conversations are in the agent pod and still open. Make it again on a cluster that is here, or delete it.`"
     />
     <!--
       No banner here for a workspace that is restarting.
@@ -577,7 +596,7 @@ export default {
       tone="muted"
       role="status"
     >
-      {{ name }} is up and its dev server is still compiling, so anything that opens the app in a browser will not answer for a minute or two. Everything else works now.
+      {{ wsName }} is up and its dev server is still compiling, so anything that opens the app in a browser will not answer for a minute or two. Everything else works now.
     </UiText>
 
     <!--
@@ -637,6 +656,8 @@ export default {
       :workspace="workspace"
       :pr="prNumber"
       :issue="issueNumber"
+      :link="link"
+      :embedded="embedded"
     />
 
     <!-- A preview: the build, its state and its link. -->

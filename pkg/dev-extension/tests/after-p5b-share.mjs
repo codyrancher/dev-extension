@@ -92,10 +92,12 @@
  * prefs-patch.mjs's `setupLater` and `home` fields (1,659): 29,179 in all. Then the integrations asked for at first
  * use: GET and POST /secrets/asks and their OpenAPI entry, the hub floor, and confluenceCall noting a missing token
  * (1,886): 31,065 in all. Then Next up (2026-11-27): the queue rows' `mergeState`, and the interrupt-duty pref,
- * prefs-patch.mjs's `interruptDuty` field with PREFS_PATCH_CHOICES and its check (319): about 31,750 in all. Held a
- * little above.
+ * prefs-patch.mjs's `interruptDuty` field with PREFS_PATCH_CHOICES and its check (319): about 31,750 in all. Then the
+ * person's own review read from the PR's reviews (rancher/security-ui-exts#867, 2026-11-27): the reviews in
+ * MY_WORK_PR_FIELDS, `myReviewState` on the show and the row, the show's version and myWorkMyReview's note, outside
+ * its whole piece (about 790): about 32,540 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 32_100;
+export const AFTER_P5B_SCATTERED = 32_900;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -166,7 +168,8 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const SERVICE_READINESS_BROKEN = ', 'function serviceReadinessApiService(')
     + afterP5bPiece(src, 'const UI_AGG_HEALTH_GROUP = ', 'async function readSystemHealth(')
     + afterP5bPiece(src, 'const CREDENTIAL_ASK_SERVICES = ', 'function credentialAskList(')
-    + afterP5bPiece(src, 'function credentialAskNote(', 'function credentialAskNote(');
+    + afterP5bPiece(src, 'function credentialAskNote(', 'function credentialAskNote(')
+    + afterP5bPiece(src, 'function myWorkMyReview(', 'function myWorkMyReview(');
 }
 
 // external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole

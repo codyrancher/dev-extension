@@ -14,6 +14,13 @@
  * above 760px it is a row card, the action in a 240px column at the right and one meta line (state · age ·
  * context) under the title, chips left to the hover and the source; at 760px and below it stacks, the
  * action under everything. `layout` forces one or the other; `auto` follows the width.
+ *
+ * `decision` is Next up's card (nextup-cards-v3.md §2): laid out by its own width, not the viewport's (the sidebar
+ * may be open or shut), as the `ui-item-card` container. Wide (1280 and over) it is three aligned columns, the
+ * title, the info (the excerpt, its `figure` and the `detail` under it) and the action (its split button, 256) at
+ * the right edge; medium it is the text beside that 256 action column; under 600, or on a phone, one column with
+ * the action across the bottom. The excerpt's `figure` (an avatar, the agent mark) is a 20px column with a
+ * hanging indent.
  */
 export default {
   name: 'UiItemCard',
@@ -91,6 +98,48 @@ export default {
   >
     <span class="ui-item-card__outcome">
       <slot name="outcome" />
+    </span>
+  </component>
+  <!-- The decision card: one inner frame whose grid follows the card's own width (the `ui-item-card` container). -->
+  <component
+    :is="as"
+    v-else-if="layout === 'decision'"
+    class="ui-item-card ui-item-card--decision"
+    :class="[`ui-item-card--${ tone }`, { 'ui-item-card--no-info': !$slots.excerpt && !$slots.detail, 'ui-item-card--with-detail': !!$slots.detail }]"
+  >
+    <span class="ui-item-card__frame">
+      <span class="ui-item-card__body">
+        <span class="ui-item-card__title">
+          <slot name="title" />
+        </span>
+        <span
+          v-if="$slots.excerpt"
+          class="ui-item-card__excerpt"
+          :class="{ 'ui-item-card__excerpt--figure': !!$slots.figure }"
+        >
+          <span
+            v-if="$slots.figure"
+            class="ui-item-card__figure"
+          >
+            <slot name="figure" />
+          </span>
+          <span class="ui-item-card__excerpt-text">
+            <slot name="excerpt" />
+          </span>
+        </span>
+      </span>
+      <span
+        v-if="$slots.detail"
+        class="ui-item-card__detail"
+      >
+        <slot name="detail" />
+      </span>
+      <span
+        v-if="$slots.footer"
+        class="ui-item-card__action"
+      >
+        <slot name="footer" />
+      </span>
     </span>
   </component>
   <component
@@ -480,40 +529,183 @@ export default {
 /* One card at every width (the person, 2026-11-27): `auto` is the stacked card too; only `row` asks for the row. */
 
 /*
- * The decision card (resolve-in-card.md §1): Next up's one card per row, where the item is resolved. A text
- * column of at most 720px and a 300px decision column 24px after it, left-aligned, so the decisions share
- * one x on every card at every width; the ⋯ menu in the top-right corner. A phone stacks them.
+ * The decision card (nextup-cards-v3.md §2): Next up's one card per row. The card is the `ui-item-card` container and
+ * draws the surface; its frame inside lays the parts out by the card's own width. Padding plus the 1px border are the
+ * spec's 16 × 20 (12 × 16 under 600), so a one-line card is 64 tall wide and 94 medium. No lane for a ⋯: the card's
+ * one action control is its split button.
  */
-.ui-item-card--decision {
-  position:              relative;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows:    auto auto auto;
-  padding:               16px 20px;
-
-  .ui-item-card__title { -webkit-line-clamp: 2; min-height: 0; padding-right: 32px; font-size: var(--dev-font-lg, 15px); line-height: var(--dev-font-lg-lh, 20px); }
-  .ui-item-card__excerpt { -webkit-line-clamp: 1; margin-top: var(--dev-space-1); }
-  /* An avatar before the prep line's words sits in the line, not above it (resolve-in-card.md §3: avatar + @name). */
-  .ui-item-card__excerpt :deep(.ui-image) { display: inline-block; margin-right: var(--dev-space-3); vertical-align: -5px; }
-  .ui-item-card__detail { margin-top: 0; }
-
-  .ui-item-card__menu {
-    position: absolute;
-    top:      10px;
-    right:    10px;
-  }
-
-  .ui-item-card__footer :deep(button) { min-height: 44px; }
+.ui-item-card.ui-item-card--decision {
+  display:   block;
+  padding:   0;
+  container: ui-item-card / inline-size;
 }
 
-/* A phone (resolve-in-card.md §1, 390): 260 at rest is the budget, so the frame gives back what it can; the ⋯ is 44 there. */
-@media (max-width: 760px) {
-  .ui-item-card--decision {
-    row-gap: var(--dev-space-4);
-    padding: 12px 16px;
+/* Medium (the card 600 to 1279): the text beside a 256 action column, 20 apart; a one-line card is 78 tall. */
+.ui-item-card--decision .ui-item-card__frame {
+  display:               grid;
+  grid-template-columns: minmax(0, 1fr) var(--dev-card-action, 256px);
+  /* One row unless there is detail: an empty second row under a spanning action still took height. */
+  grid-template-areas:   "body action";
+  align-items:           start;
+  column-gap:            var(--dev-space-5);
+  row-gap:               0;
+  box-sizing:            border-box;
+  min-width:             0;
+  padding:               calc(16px - 1px) calc(20px - 1px);
 
-    .ui-item-card__title { padding-right: 44px; }
-    .ui-item-card__menu { top: 4px; right: 4px; }
+  > * { min-width: 0; max-width: 100%; }
+}
+
+.ui-item-card--decision.ui-item-card--with-detail .ui-item-card__frame { grid-template-areas: "body action" "detail action"; }
+
+.ui-item-card--decision .ui-item-card__body {
+  grid-area:      body;
+  display:        flex;
+  flex-direction: column;
+  align-items:    stretch;
+  min-width:      0;
+}
+
+/* The title: 15/20 600, two lines at most in every tier, 6 down so one line centers on the 32px button. */
+.ui-item-card--decision .ui-item-card__title {
+  display:    block;
+  /* One line's height even while a skeleton bar stands in for the words, so nothing moves when they land. */
+  min-height: var(--dev-font-lg-lh, 20px);
+  margin-top: 6px;
+  overflow:   hidden;
+  color:      var(--body-text);
+  font-size:  var(--dev-font-lg, 15px);
+  font-weight: 600;
+  line-height: var(--dev-font-lg-lh, 20px);
+
+  /* The words are the clamp, so their own box is never taller than two lines; the whole text stays in the DOM. */
+  > :deep(.ui-text:not(.ui-text--sr-only)) {
+    display:            -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow:           hidden;
+    font-size:          inherit;
+    line-height:        inherit;
+    overflow-wrap:      break-word;
   }
+}
+
+/*
+ * The prep line: 13/18 in the secondary text color, two lines (three on a phone). A figure (an avatar, the agent
+ * mark) is a 20px column 6 before the words, top-aligned with the first line, and line 2 starts under line 1's
+ * words, not under the figure.
+ */
+.ui-item-card--decision .ui-item-card__excerpt {
+  display:               grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items:           start;
+  column-gap:            var(--dev-space-3);
+  margin-top:            var(--dev-space-1);
+  overflow:              visible;
+  color:                 var(--dev-text-secondary, var(--muted));
+  font-size:             var(--dev-font-md, 13px);
+  line-height:           var(--dev-font-md-lh, 18px);
+  -webkit-line-clamp:    none;
+
+  &.ui-item-card__excerpt--figure { grid-template-columns: 20px minmax(0, 1fr); }
+}
+
+.ui-item-card--decision .ui-item-card__figure {
+  display:         flex;
+  align-items:     center;
+  justify-content: center;
+  width:           20px;
+  height:          18px;
+  overflow:        visible;
+
+  > :deep(*) { flex: 0 0 auto; }
+}
+
+.ui-item-card--decision .ui-item-card__excerpt-text {
+  display:            -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width:          0;
+  min-height:         var(--dev-font-md-lh, 18px);
+  overflow:           hidden;
+  overflow-wrap:      anywhere;
+
+  /* An @login in the line is the person it names: 600 in the text color. */
+  :deep(strong.ui-text) {
+    color:       var(--body-text);
+    font-size:   inherit;
+    font-weight: 600;
+    line-height: inherit;
+  }
+}
+
+.ui-item-card--decision .ui-item-card__detail {
+  grid-area:  detail;
+  min-width:  0;
+  margin-top: var(--dev-space-4);
+
+  :deep(*) { max-width: 100%; overflow-wrap: anywhere; }
+}
+
+.ui-item-card--decision .ui-item-card__action {
+  grid-area: action;
+  display:   block;
+  min-width: 0;
+}
+
+/*
+ * Wide (the card 1280 and over): three aligned columns, title 2fr (at least 320), info 3fr, and the action (256) at
+ * the card's right edge, 30 apart, so the only blank is the gutters. The body steps aside (`display: contents`) so the
+ * title and the prep line are columns of their own; the detail sits under the prep line.
+ */
+@container ui-item-card (min-width: 1278px) {
+  .ui-item-card--decision .ui-item-card__frame {
+    grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr) auto;
+    grid-template-areas:   "title info action";
+    column-gap:            var(--dev-space-6);
+  }
+
+  .ui-item-card--decision.ui-item-card--with-detail .ui-item-card__frame { grid-template-areas: "title info action" ". detail action"; }
+
+  .ui-item-card--decision .ui-item-card__body { display: contents; }
+
+  .ui-item-card--decision .ui-item-card__title { grid-area: title; }
+
+  /* With no prep line and no detail, the title takes both text columns. */
+  .ui-item-card--decision.ui-item-card--no-info .ui-item-card__title { grid-column: 1 / 3; }
+
+  .ui-item-card--decision .ui-item-card__excerpt {
+    grid-area:  info;
+    margin-top: 7px;
+  }
+
+  .ui-item-card--decision .ui-item-card__detail { max-width: min(100%, var(--dev-prose-max, 720px)); }
+
+  .ui-item-card--decision .ui-item-card__action { justify-self: end; }
+}
+
+/* A phone (the card under 600, or a viewport of 760 or less): one column, the action across the card's foot. */
+@mixin decision-phone {
+  .ui-item-card--decision .ui-item-card__frame,
+  .ui-item-card--decision.ui-item-card--with-detail .ui-item-card__frame {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:   "body" "detail" "action";
+    padding:               calc(12px - 1px) calc(16px - 1px);
+  }
+
+  .ui-item-card--decision .ui-item-card__title { margin-top: 0; }
+
+  .ui-item-card--decision .ui-item-card__excerpt-text { -webkit-line-clamp: 3; }
+
+  .ui-item-card--decision .ui-item-card__action { margin-top: var(--dev-space-4); }
+}
+
+@container ui-item-card (max-width: 597.98px) {
+  @include decision-phone;
+}
+
+@media (max-width: 760px) {
+  @include decision-phone;
 }
 
 /*
@@ -558,24 +750,4 @@ export default {
   .ui-item-card__outcome { height: 44px; padding: 0 8px 0 16px; }
 }
 
-@media (min-width: 761px) {
-  .ui-item-card--decision {
-    grid-template-columns: minmax(0, 720px) 300px;
-    grid-template-rows:    auto 1fr;
-    grid-template-areas:   "body footer" "detail footer";
-    justify-content:       start;
-    align-items:           start;
-    column-gap:            24px;
-    row-gap:               var(--dev-space-4);
-
-    /*
-     * The ⋯ keeps a lane of its own in the card's right padding (20 + 32), so the decision column is its full
-     * 300 and a confirm's label ("Confirm: Re-request @a on #N") stays on one line: at 1440 the card's inside
-     * is 720 + 24 + 300 exactly.
-     */
-    padding-right: 52px;
-
-    .ui-item-card__footer :deep(button) { min-height: 32px; }
-  }
-}
 </style>

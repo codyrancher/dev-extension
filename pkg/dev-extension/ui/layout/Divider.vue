@@ -17,6 +17,13 @@ export default {
       default:   0,
       validator: (v) => Number(v) === 0 || SPACE.includes(Number(v)),
     },
+
+    /** `accent`: a rule that marks a place (a conversation's "New" divider), in the accent. */
+    tone: {
+      type:      String,
+      default:   'default',
+      validator: (v) => ['default', 'accent'].includes(v),
+    },
   },
 
   computed: {
@@ -37,7 +44,7 @@ export default {
 <template>
   <hr
     class="ui-divider"
-    :class="`ui-divider--${ orientation }`"
+    :class="[`ui-divider--${ orientation }`, `ui-divider--tone-${ tone }`]"
     :style="dividerStyle"
   >
 </template>
@@ -58,6 +65,10 @@ export default {
     width:      1px;
     min-height: 16px;
     align-self: stretch;
+  }
+
+  &--tone-accent {
+    background: var(--dev-accent);
   }
 }
 </style>

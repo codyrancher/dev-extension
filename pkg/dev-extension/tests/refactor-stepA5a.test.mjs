@@ -1266,7 +1266,7 @@ test('the chat\'s send, stop, escape, thinking and attach controls carry stable 
 
   for (const [id, does] of [['chat-input', 'v-model="draft"'], ['chat-send', '@click="send"'], ['chat-stop', '@click="stop"'], ['chat-escape', '@click="escapePane"'],
     ['chat-thinking', '@click="toggleThinking"'], ['chat-actions', "@click=\"toggleMenu('actions')\""], ['chat-attach', "@click=\"$refs.filePick?.click(); menu = ''\""],
-    ['chat-attach-input', '@change="attachPicked"'], ['chat-mention', '@click="openFiles"'], ['chat-commands', '@click="openCommandMenu"']]) {
+    ['chat-attach-input', '@change="attachPicked"'], ['chat-commands', '@click="openCommandMenu"']]) {
     const at = chat.indexOf(`data-testid="${ id }"`);
 
     assert.ok(at > 0, id);
@@ -1275,6 +1275,11 @@ test('the chat\'s send, stop, escape, thinking and attach controls carry stable 
   const bar = read('components/chat/ChatComposer.vue');
 
   assert.ok(bar.includes('data-testid="chat-bar-input"') && bar.includes('data-testid="chat-bar-send"'));
+  // The "+" menu holds what the person uses, Attach file and Thinking, and nothing else (2026-11-27).
+  const menu = chat.slice(chat.indexOf('v-if="menu === \'actions\'"'), chat.indexOf('</Box>', chat.indexOf('v-if="menu === \'actions\'"')));
+
+  assert.equal((menu.match(/<UiMenuItem/g) || []).length, 2);
+  assert.doesNotMatch(chat, /chat-mention|openFiles|clearConversation|lookToggles|setLook|runCommand\('\/(compact|usage|status)'\)|openManager\('rewind'\)|Switch model/);
 });
 
 // ── Rollout ─────────────────────────────────────────────────────────────────────────────────

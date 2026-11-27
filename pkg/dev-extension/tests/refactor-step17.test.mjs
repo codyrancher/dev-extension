@@ -877,7 +877,7 @@ test('the page reads each row\'s identity: the nav group, the search, My Work\'s
   assert.match(read('components/DevSidebar.vue'), /const is = identityOf\(workspace\);\n\n\s+return \[\n\s+is\.issue,\n\s+is\.pr,/);
   assert.match(read('workspace-rail.ts'), /export async function gatherEvidence\(workspace: string, status: WorkspaceStatus, stage: Stage, onUpdate\?: \(sections: EvidenceSection\[\], done: boolean\) => void, out\?: \{ failed: Failed \}, issue = 0\)/);
   assert.match(read('components/WorkspaceRail.vue'), /\}, out, this\.issue\);/);
-  assert.match(read('pages/WorkspaceDetail.vue'), /identity\(\) \{\n\s+return this\.workspace \? identityOf\(this\.workspace\) : workspaceIdentity\(this\.name\);/);
+  assert.match(read('pages/WorkspaceDetail.vue'), /identity\(\) \{\n\s+return this\.workspace \? identityOf\(this\.workspace\) : workspaceIdentity\(this\.wsName\);/);
   assert.match(read('api.ts'), /identity: instance \? identityRow\(identityOf\(instance\)\) : workspaceIdentity\(name\)/);
   assert.match(read('api.ts'), /identity:  identityRow\(identityOf\(instance\)\),/);
   assert.match(read('workspace-status.ts'), /return isFixWorkspace\(workspaceIdentity\(name\), roles\[name\]\);/);

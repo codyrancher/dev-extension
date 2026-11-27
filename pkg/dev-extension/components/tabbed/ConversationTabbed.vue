@@ -932,18 +932,20 @@ export default {
 }
 
 /*
- * ── workspace design ── The conversation strip is a 36px row, and a tab's words start at the box's inner
- * edge + 16, the transcript's own inset: the mark (13) and a 3px gap sit in that 16, with no padding before
- * them. Written from the container down, so it outranks design/tokens.css's padding for every Rancher tab.
+ * The conversation strip is a row of cells, 42 tall, each 16 in from its edges (the person asked for the tabs'
+ * spacing back, 2026-11-27), so 32 separate one tab's caret from the next tab's mark. The first cell starts at the
+ * box's edge: the conversation's inset is for what is under the strip, not the tabs ("Tabs should still be left
+ * aligned without the padding"). Written from the container down, so it outranks design/tokens.css's padding for
+ * every Rancher tab.
  */
-.tabbed-container .tabs.horizontal li.tab a {
-  min-height: 36px;
-  height:     36px;
-  padding:    0 var(--dev-space-4) 0 0;
+/* A conversation with a reply the person has not read, or a question for them: the tab tinted, never a dot. */
+.tabbed-container .tabs.horizontal li.tab:not(.active) a:has([data-unread]) {
+  background-color: color-mix(in srgb, var(--dev-accent) 12%, transparent);
 }
 
-.tabbed-container .tabs.horizontal li.tab a :deep([data-testid='dev-conversation-tab']) {
-  // Over Row's own inline gap (4): the mark's 13 and 3 make the 16.
-  gap: 3px !important;
+.tabbed-container .tabs.horizontal li.tab a {
+  min-height: var(--dev-conversation-tab-row);
+  height:     var(--dev-conversation-tab-row);
+  padding:    0 var(--dev-conversation-tab-pad);
 }
 </style>

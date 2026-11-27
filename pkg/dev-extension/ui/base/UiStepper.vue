@@ -2,7 +2,7 @@
 // Horizontal progress stepper with numbered/checked circular nodes, connecting lines,
 // active/done/repeated/selected states, optional round badge, and per-step action slot.
 //
-// ── workspace design (2026-11-27) ── `tight` is one 32px line: each node beside its label, the lines
+// ── workspace design (2026-11-27) ── `tight` is one 36px line: each node beside its label, the lines
 // between them, the `after` slot inline after the label. The current step is said by its node and a
 // 600 label, never by an underline, which is a link's. Below 760px the stepper is one 44px line,
 // "Stage 5 of 7 · Feedback ▾", that opens the vertical list (the phone's first screen is the stage and
@@ -25,7 +25,7 @@ export default {
       default: false,
     },
 
-    /** One 32px line: nodes beside their labels (the workspace page's stepper). */
+    /** One 36px line (`--dev-stepper-row`): nodes beside their labels (the workspace page's stepper). */
     tight: {
       type:    Boolean,
       default: false,
@@ -290,10 +290,10 @@ export default {
   opacity: 1;
 }
 
-/* ── tight: one 32px line, each node beside its label and a line to the next ── */
+/* ── tight: one 36px line, each 24px node 8 from its label and a line to the next, 10 clear of both ── */
 .ui-stepper--tight {
   align-items: center;
-  min-height:  var(--dev-control);
+  min-height:  var(--dev-stepper-row);
   margin:      0;
   padding:     0;
 
@@ -301,14 +301,14 @@ export default {
     display:     flex;
     align-items: center;
     flex:        1 1 auto;
-    height:      var(--dev-control);
+    height:      var(--dev-stepper-row);
 
     &::after {
       position:  static;
       flex:      1 1 auto;
       min-width: var(--dev-space-4);
       height:    2px;
-      margin:    0 var(--dev-space-3);
+      margin:    0 var(--dev-space-4);
     }
 
     &:last-child { flex: 0 0 auto; }
@@ -317,9 +317,9 @@ export default {
   .ui-stepper__btn {
     flex-direction: row;
     flex:           0 0 auto;
-    gap:            var(--dev-space-3);
+    gap:            calc(var(--dev-space-2) * 2);
     width:          auto;
-    height:         var(--dev-control);
+    height:         var(--dev-stepper-row);
     padding:        0;
     font-size:      var(--dev-font-sm);
     line-height:    var(--dev-font-sm-lh);
@@ -333,11 +333,11 @@ export default {
   .ui-stepper__step--done .ui-stepper__btn:hover:not(:disabled) { color: var(--body-text); }
 
   .ui-stepper__dot {
-    width:     20px;
-    height:    20px;
-    font-size: var(--dev-font-xs);
+    width:     var(--dev-stepper-dot);
+    height:    var(--dev-stepper-dot);
+    font-size: var(--dev-font-sm);
 
-    .icon { font-size: var(--dev-font-xs); }
+    .icon { font-size: var(--dev-font-sm); }
   }
 
   .ui-stepper__step--active .ui-stepper__dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-attention) 18%, transparent); }
@@ -437,6 +437,15 @@ export default {
   .ui-stepper--tight .ui-stepper__step::after {
     top:  32px;
     left: 13px;
+  }
+
+  /* The phone's opened list keeps 0.3.863's 20px nodes: the roomier desktop line is not its business. */
+  .ui-stepper--tight .ui-stepper__dot {
+    width:     20px;
+    height:    20px;
+    font-size: var(--dev-font-xs);
+
+    .icon { font-size: var(--dev-font-xs); }
   }
 
   .ui-stepper__btn,

@@ -4,18 +4,21 @@
 // live build, Dev's own repositories) last, visible but never above them. next-up.mjs decides the items,
 // their groups and their order; this draws them and runs what is pressed.
 //
-// Nothing here leaves My Work. A row's title opens its decision source over the page (NextUpSource), a
-// decision opens that source with its control inside, a start starts in one press behind the setup gate,
-// and only the caret's last item, "Go to the workspace page", navigates. Nothing writes, starts, sends or
-// marks without a press (home/next-up-run.ts): opening, refreshing and reading only read.
+// No card resolves anything inside itself (the person, 2026-11-27: "I don't want inline resolutions right now,
+// we should still open the workspace in a large modal"). Each card has one action control, a split button
+// (nextup-cards-v3.md §1), whose face does one of five things (nextup-workspace-modal.md §2): opens the card's
+// workspace in a modal at the item that needs the person, starts the work and then opens it, opens a pull
+// request's view when there is no workspace, opens the agent drawer, or acts in place (Done, Pick one). Only the
+// caret's last item, "Go to the workspace page", leaves My Work. Nothing writes, starts or marks without a press
+// (home/next-up-run.ts): opening, refreshing and reading only read.
 import { defineAsyncComponent } from 'vue';
 import {
-  Box, Grid, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBadge, UiButton, UiChip, UiDecisionStack, UiEmptyState, UiHeading, UiIconButton, UiImage, UiItemCard, UiMenu, UiList, UiSkeleton, UiSplitButton, UiText,
+  Box, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiSkeleton, UiSplitButton, UiText,
 } from '../../../ui';
-import { paneCommand } from '../../../conversations';
 import {
-  agentItems, workspaceItems, mineItems, reviewingItems, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, sourceOf, isAgent, plainLine, factsOf, visibleCount, groupOf, prepLineOf, cardSecondary, CONFIRM_IN_CARD,
-  cardContent, cardResolve, cardOnlySecondary, visibleDrafts, CARD_DRAFTS, CARD_CHECKS, CARD_PEOPLE_NARROW, PRESELECT_TOP_REVIEWER, orderSettled, ORDER_HOLD_MS,
+  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, visibleCount, groupOf, prepLineOf, agentFigure,
+  snoozeKeyOf, doneMatches,
+  orderSettled, ORDER_HOLD_MS,
 } from '../../../next-up.mjs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
 import {
@@ -26,20 +29,21 @@ import {
 } from '../../../home/next-up-data';
 import { duty, watchDuty } from '../../../home/interrupt-duty';
 import {
-  startNextUp, markNextUp, unsnoozeNextUp, undoDoneNextUp, decideNextUp, markDraftsNextUp, fixStuckNextUp,
+  startNextUp, markNextUp, unsnoozeNextUp, undoDoneNextUp,
 } from '../../../home/next-up-run';
+import { workspaceEmbeds } from '../../../home/open-workspace';
+import { markConversationRead } from '../../../conversation-reads';
+import { taskDone } from '../../../task-done';
 import { listenForPresses, pressNow } from '../../../home/next-up-presses';
 import { workspaceRoute } from '../../../home/run-action';
 import { NarrowMixin } from '../../../design/narrow';
 
-const NextUpSource = defineAsyncComponent(() => import('../next-up/NextUpSource.vue'));
-const NextUpCardBody = defineAsyncComponent(() => import('../next-up/NextUpCardBody.vue'));
+// Loaded on the first press that opens a workspace: nothing of the workspace page is fetched while nobody asks.
+const WorkspaceModal = defineAsyncComponent(() => import('../../WorkspaceModal.vue'));
 
 /** How long an outcome row stays before the space it keeps collapses, and how long the collapse takes (resolve-in-card.md §2). */
 const OUTCOME_MS = 6000;
 const COLLAPSE_MS = 200;
-// Loaded on the first press that opens an answer in a card: none is fetched while nobody is asking (AC33).
-const InlineChat = defineAsyncComponent(() => import('../../focus/InlineChat.vue'));
 
 /** The state line's color, by task (the designer's §3.3): most of the list is attention, the rest stands out. */
 const TONES = {
@@ -52,7 +56,16 @@ const TONES = {
  */
 const HERO_FILLED = true;
 
+/** The caret's menu, every row one line (nextup-cards-v3.md §1.1): its right edge on the caret's, 200 to 320 wide. */
+const MENU_MIN = '200px';
+const MENU_MAX = '320px';
+
+/** An @login in a prep line, at the start or after a space, a bracket or a quote: drawn as the person it names. */
+const LOGIN = /(?<=^|[\s(“"])(@[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)/;
+
 /** Rows shown per group before "Show all N" (the spec's section 4): group 1 always all. */
+/** How many of the person's own PRs with a workspace are read for their drafts beyond those on show (contextRows). */
+const OWN_PR_READS = 12;
 const LIMITS = { wide: { agents: Infinity, other: 3, rest: 5 }, narrow: { agents: Infinity, other: 2, rest: 3 } };
 /** How long the list holds still while focus is in it, before an update moves it anyway. */
 const HOLD_MS = 10_000;
@@ -78,7 +91,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, Grid, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBadge, UiButton, UiChip, UiDecisionStack, UiEmptyState, UiHeading, UiIconButton, UiImage, UiItemCard, UiMenu, UiList, UiSkeleton, UiSplitButton, UiText, NextUpSource, NextUpCardBody, InlineChat,
+    Box, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiSkeleton, UiSplitButton, UiText, WorkspaceModal,
   },
 
   props: {
@@ -91,35 +104,18 @@ export default {
   data() {
     return {
       data: nextUpData, duty, home,
-      /** A stopped agent's quick replies: they fill the box, only Send sends (AC14). */
-      QUICK_REPLIES: [{ label: 'Continue', prompt: 'Continue.' }, { label: 'What is left?', prompt: 'What is left to do, in a line or two?' }],
       /** What was done or started this visit, by key: done rows leave at once, started rows say so. */
       cleared: {}, started: {}, busy: '',
-      /** The one card whose answer is open (at most one InlineChat, AC32): opened by its press only (A1). */
-      expanded: '',
       /** Cards just resolved, each its outcome row a few seconds: `{ label, undo, open, gone }` by key. */
       resolved: {},
-      // Resolve in the card (resolve-in-card.md §3): what this visit chose or marked on a card, by key.
-      /** Drafted replies marked or unmarked here, `{ [draftId]: status }`, over what was read until it catches up. */
-      marks: {},
-      /** The reviewer chips chosen, by login (untouched: the top suggestion, PRESELECT_TOP_REVIEWER). */
-      picked: {},
-      /** Cards whose drafts all show ("N more" pressed). */
-      moreDrafts: {},
-      /** A card's own note after a step that leaves it in place ("2 marked good · Undo"). */
-      noted: {},
-      /** The draft whose ✓ is saving, by card key. */
-      marking: {},
       // The order right from first paint (criterion 137): the list is drawn once what ranks it has landed.
       /** Whether the list has been drawn (latched: after that only the 6-second outcome rule moves a card). */
       drawn: false,
       /** The hold's end: past ORDER_HOLD_MS the list is drawn whatever is still on its way. */
       orderWaited: false,
-      /** Cards asking for the second press of an irreversible decision, by key: the decision. */
-      confirming: {},
       /** How many cards one row of the grid holds at this width (280px minimum, 10px gap; three on a phone). */
       perRow: 0,
-      HERO_FILLED,
+      HERO_FILLED, MENU_MIN, MENU_MAX,
       /** The card whose caret sheet is open on a phone, and the caret to give focus back to. */
       sheetFor: null, sheetFrom: null,
 
@@ -129,7 +125,8 @@ export default {
       frozen: null, frozenAt: 0,
       /** What the live regions say: a new agent asking, and "N new" per group. */
       said: '', heard: {},
-      open: null, scrollWas: null,
+      /** The workspace open over My Work (WorkspaceModal): `{ item, name, link, pr, title, url }`, or null. */
+      modal: null, scrollWas: null,
       errors: {},
     };
   },
@@ -180,6 +177,17 @@ export default {
       return this.config.useFocusScope === false ? { repos: this.config.repos || [], without: this.config.without || [] } : { repos: focus.repos || [], without: focus.without || [] };
     },
 
+    /** The PRs the person has submitted a review on (next-up.mjs myReviewOf): no start is offered on them. */
+    reviewedByMe() {
+      const context = this.data.context || {};
+
+      const subject = (pr) => `${ String(pr.repo || '').toLowerCase() }#${ Number(pr.number) }`;
+
+      return new Set([...(this.work.reviewing || []), ...(this.work.assignedPrs || [])]
+        .filter((pr) => myReviewOf(pr, context[subject(pr)])?.at || pr.myReviewState)
+        .map(subject));
+    },
+
     /** Every item every source gives, before order, scope, Done and Snooze (next-up.mjs). */
     items() {
       const statuses = this.data.statuses;
@@ -187,13 +195,20 @@ export default {
       const dependabot = dependabotOf(homeRepo());
       const workspaceOfPr = (pr) => workspaceOf(prWork(pr).context, pr.repo);
 
+      const discussions = home.prefs?.discussions || {};
+      const agents = agentItems(this.data.conversations, { statuses, workspaces: home.workspaces, discussions });
+
       return [
-        ...agentItems(this.data.conversations, { statuses, workspaces: home.workspaces }),
+        ...agents,
+        // The rest of what needs the person in a workspace's conversations, one card per workspace (conversation-unread.md).
+        ...discussionItems(this.data.conversations, {
+          discussions, seenSince: home.prefs?.seenSince || 0, statuses, workspaces: home.workspaces, covered: new Set(agents.map((i) => i.conversation)),
+        }),
         ...workspaceItems({
-          statuses, workspaces: home.workspaces, conversations: this.data.conversations, context,
+          statuses, workspaces: home.workspaces, conversations: this.data.conversations, context, reviewed: this.reviewedByMe,
         }),
         ...mineItems(this.work.mine, { workspaceOf: workspaceOfPr, context }),
-        ...reviewingItems(this.work.reviewing, this.work.assignedPrs),
+        ...reviewingItems(this.work.reviewing, this.work.assignedPrs, { context }),
         ...otherItems({
           issues: this.work.issues, hasWorkspace: (issue) => !!workspaceOf({ issue: issue.number }, issue.repo), tasks: this.data.focus?.tasks || [], unassigned: this.work.unassigned, poolRepo: homeRepo(),
         }),
@@ -208,7 +223,7 @@ export default {
       const focus = home.prefs?.focus || {};
 
       return nextUp(this.items, {
-        ...this.scope, hideRules: this.config.hideRules || [], snoozed: focus.snoozed || {}, done: focus.done || {}, interruptDuty: this.duty.on,
+        ...this.scope, hideRules: this.config.hideRules || [], snoozed: focus.snoozed || {}, done: focus.done || {}, finished: this.data.finished, interruptDuty: this.duty.on,
       });
     },
 
@@ -294,59 +309,33 @@ export default {
           ...(['review-findings', 'review-post'].includes(item.task) ? ['findings'] : []),
           ...(item.task === 'pr-red' ? ['ci'] : []),
           ...(item.task === 'merge' || (item.task === 'dependabot' && item.data?.kind === 'cleared') ? ['approvals'] : []),
-          // Resolve in the card: what a re-review, a re-request and a reviewer pick show.
-          ...(item.task === 'review-response' ? ['since'] : []),
-          ...(item.task === 'rerequest' ? ['reviews'] : []),
-          ...(item.task === 'needs-reviewers' ? ['reviewers'] : []),
+          // The prep lines of a re-review and a re-request.
+          ...(['review-response', 'review-look-again'].includes(item.task) ? ['since'] : []),
+          // Who reviewed before: a re-request rather than new reviewers (rancher/dashboard#19667).
+          ...(['rerequest', 'needs-reviewers'].includes(item.task) || item.data?.checking ? ['reviews'] : []),
         ],
         author: this.prOf(item)?.author || '',
       })).filter((r) => r.need.length);
     },
 
     /**
-     * Each card on show's derived state, worked out once per change rather than per binding (resolve-in-card.md
-     * §2: the outcome row within 300ms of the write, with a hundred cards on the page): its prep line, what
-     * it shows to resolve it, how many drafts show, the chips chosen, and its own decision and primary.
+     * What is read for context: the rows on show first, then each of the person's own open PRs that has a workspace,
+     * for its drafted replies and who would be asked again, whether or not a card of it is on show - a draft makes
+     * its card, so waiting for one on show never found it (rancher/dashboard#19955, at "In review"). In rank order;
+     * readContext reads at most CONTEXT_MAX a pass and each at most once a minute.
      */
-    cardStates() {
-      const out = {};
+    contextRows() {
+      const shown = new Set(this.onShow.map((r) => r.subject));
+      const rank = new Map(this.flat.map((item, index) => [item.subject, index]));
+      const own = (this.work.mine || [])
+        .filter((pr) => workspaceOf(prWork(pr).context, pr.repo))
+        .map((pr) => ({
+          subject: `${ String(pr.repo || '').toLowerCase() }#${ Number(pr.number) }`, repo: pr.repo, number: pr.number, need: ['drafts'], author: pr.author || '',
+        }))
+        .filter((r) => !shown.has(r.subject))
+        .sort((a, b) => (rank.get(a.subject) ?? Infinity) - (rank.get(b.subject) ?? Infinity));
 
-      for (const item of this.visible) {
-        const it = this.withPr(item);
-        const ctx = this.data.context[item.subject] || {};
-        const marks = this.marks[item.key] || {};
-        // This visit's marks over what was read, for the prep line's "M marked good" too.
-        const marked = ctx.drafts && Object.keys(marks).length ? { ...ctx, drafts: ctx.drafts.map((d) => (marks[d.id] ? { ...d, status: marks[d.id] } : d)) } : ctx;
-        const full = cardContent(it, ctx, { mine: this.work.mine || [], marks });
-        // A phone keeps a card inside 260 at rest: one draft at a time, one failing check, two chips.
-        const advance = this.narrow && !this.moreDrafts[item.key];
-        const content = full && this.narrow ? { ...full, checks: full.checks?.slice(0, CARD_CHECKS.narrow), people: full.people?.slice(0, CARD_PEOPLE_NARROW) } : full;
-        const shown = this.moreDrafts[item.key] ? CARD_DRAFTS.expanded : (this.narrow ? CARD_DRAFTS.narrow : CARD_DRAFTS.wide);
-        const drafts = content?.drafts ? visibleDrafts(content.drafts, shown, advance) : [];
-        const top = content?.people?.[0]?.login;
-        const picked = this.picked[item.key] || (PRESELECT_TOP_REVIEWER && top ? [top] : []);
-        const decision = cardResolve(it, ctx, {
-          content, picked, shown, advance,
-        });
-        const primary = !this.started[item.key] && decision
-          ? { id: decision.id, label: decision.label, external: !!decision.external, disabled: !!decision.disabled }
-          : this.actionsOf(item).primary;
-
-        out[item.key] = {
-          prep:    prepLineOf(it, marked),
-          content,
-          shown,
-          picked,
-          decision,
-          primary,
-          drafts,
-          // Drafts behind "N more" (none on a phone, which steps through them), and where a phone's one stands.
-          hidden:  advance ? 0 : Math.max(0, (content?.drafts || []).length - drafts.length),
-          place:   advance && (content?.drafts || []).length > 1 ? `${ (content.drafts.indexOf(drafts[0]) + 1) } of ${ content.drafts.length }` : '',
-        };
-      }
-
-      return out;
+      return [...this.onShow, ...own.slice(0, OWN_PR_READS)];
     },
 
     /** A new agent asking, said once (criterion 36). */
@@ -413,12 +402,36 @@ export default {
       statusesChanged();
     },
 
-    onShow: {
+    contextRows: {
       immediate: true,
       handler(rows) {
         if (rows.length) {
           readContext(rows);
         }
+      },
+    },
+
+    /**
+     * A task the workspace just finished (`dev:task-done`): its card leaves at once. One still on screen behind the
+     * modal says so for its six seconds ("✓ Done", no Undo), as a press on the card would.
+     */
+    'data.finished'(now, before) {
+      const fresh = now.slice((before || []).length);
+      // The cards as they were on screen: the finished one has already left `visible` by the time this runs.
+      const shown = this.shownBefore || [];
+
+      shown.forEach((item, index) => {
+        if (!this.resolved[item.key] && fresh.some((mark) => doneMatches(item, mark.detail))) {
+          this.settle(item, '✓ Done', null, null, index);
+        }
+      });
+    },
+
+    /** What was on screen before the last change, kept for the finished-task watcher above. */
+    visible: {
+      immediate: true,
+      handler(now, before) {
+        this.shownBefore = before || now;
       },
     },
 
@@ -435,7 +448,6 @@ export default {
 
   methods: {
     ago,
-    plainLine,
 
     /** The state line: what the card needs, or that it started, or that an agent outside issue work asks. */
     stateOf(item, group) {
@@ -444,60 +456,6 @@ export default {
       }
 
       return group.id === 'other' && this.isAsking(item) ? `Asking · ${ item.needs }` : item.needs;
-    },
-
-    /**
-     * The one short line under the meta line, as plain text (the person: too much text per card, 2026-11-27):
-     * what an agent said or asked; on a desktop, why it is here for everything else. A phone keeps the why
-     * in the caret's sheet.
-     */
-    excerptOf(item) {
-      // Agent rows only, at every width (desktop.md §2.3): the why is in the caret and the source, not at rest.
-      return isAgent(item) ? plainLine(item.data?.said || item.data?.question?.header || '') : '';
-    },
-
-    /** Reviewers answered: the first unanswered thread's first line, which opens the PR at that thread (AC17). */
-    threadOf(item) {
-      if (!['fix-feedback', 'changes-requested'].includes(item.task)) {
-        return null;
-      }
-      const threads = (this.data.context[item.subject]?.threads || []).filter((t) => !t.resolved);
-
-      return threads.length ? { id: threads[0].id, line: plainLine(threads[0].body || threads[0].preview || '').slice(0, 120), more: threads.length - 1 } : null;
-    },
-
-    openThread(item, thread) {
-      this.openSource(item, { ...sourceOf(item), view: 'pr', focus: `t:${ thread.id }` });
-    },
-
-    collapse(item) {
-      this.expanded = '';
-      this.focusAfter(item, false);
-    },
-
-    /** Inside an open answer: arrows move between its options, Escape closes it (AC35). */
-    onListKey(event) {
-      const card = event.target?.closest?.('[data-next-up-key]');
-
-      if (!card || card.dataset.nextUpKey !== this.expanded) {
-        return;
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        this.collapse({ key: this.expanded });
-
-        return;
-      }
-      if (!['ArrowDown', 'ArrowUp'].includes(event.key)) {
-        return;
-      }
-      const options = [...card.querySelectorAll('[data-testid="chat-dialog-option"]')];
-      const at = options.indexOf(event.target.closest('[data-testid="chat-dialog-option"]'));
-
-      if (options.length && at >= 0) {
-        event.preventDefault();
-        options[(at + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length].focus();
-      }
     },
 
     /** Retry the GitHub read: one press, the page's own refresh. */
@@ -514,15 +472,55 @@ export default {
       this.sheetFrom = caret || null;
     },
 
+    /**
+     * The caret's rows as the phone's sheet has them (nextup-workspace-modal.md §2.3): Look first where there is one,
+     * "Snooze…" with its lengths inside it, Done, Open on GitHub, and "Go to the workspace page"; the sheet adds Cancel.
+     */
     sheetItems(item) {
       const { menu } = this.actionsOf(item);
+      const row = (m) => ({ id: `m${ menu.indexOf(m) }`, label: m.label, icon: m.external ? 'icon-external-link' : '' });
       const snoozes = menu.filter((m) => String(m.id).startsWith('snooze'));
-      const rest = menu.filter((m) => !String(m.id).startsWith('snooze'));
 
       return [
-        ...(snoozes.length ? [{ id: 'snooze', label: 'Snooze…', icon: 'icon-pause', children: snoozes.map((m) => ({ id: `m${ menu.indexOf(m) }`, label: m.label.replace(/^Snooze /, '') })) }] : []),
-        ...rest.map((m) => ({ id: `m${ menu.indexOf(m) }`, label: m.label, icon: m.external ? 'icon-external-link' : '' })),
+        ...menu.filter((m) => m.group === 'look').map(row),
+        // One length is a row of its own ("Snooze 1 hour"); several open in place under "Snooze…".
+        ...(snoozes.length === 1 ? [{ ...row(snoozes[0]), icon: 'icon-pause' }] : []),
+        ...(snoozes.length > 1 ? [{ id: 'snooze', label: 'Snooze…', icon: 'icon-pause', children: snoozes.map((m) => ({ ...row(m), label: m.label.replace(/^Snooze /, '') })) }] : []),
+        ...menu.filter((m) => m.group !== 'look' && !String(m.id).startsWith('snooze')).map(row),
       ];
+    },
+
+    /**
+     * The desktop caret's menu (nextup-workspace-modal.md §2.3): its groups in order, a divider only between two that
+     * have rows, each row one short line. No facts and no why: those are the title's hidden description, and the
+     * face is the way in. The menu opens with its first row focused.
+     */
+    menuOf(item) {
+      const { menu } = this.actionsOf(item);
+      const rows = [];
+      let group = '';
+
+      for (const m of menu) {
+        if (rows.length && m.group !== group) {
+          rows.push({ id: `divider-${ rows.length }`, divider: true });
+        }
+        group = m.group;
+        rows.push({
+          id: `m${ menu.indexOf(m) }`, label: m.label, icon: m.external ? 'icon-external-link' : '', testid: `next-up-menu-${ m.id }`,
+        });
+      }
+
+      return rows;
+    },
+
+    /** The agent mark before an agent's prep line (next-up.mjs agentFigure), or null. */
+    figureOf(item) {
+      return agentFigure(item);
+    },
+
+    /** A prep line in parts, each @login marked so it is drawn as the person it names. */
+    prepParts(item) {
+      return String(this.prepOf(item)?.text || '').split(LOGIN).filter(Boolean).map((text) => ({ text, login: /^@/.test(text) && LOGIN.test(text) }));
     },
 
     sheetPick(id) {
@@ -564,31 +562,13 @@ export default {
       return factsOf(item);
     },
 
-    commandOf(item) {
-      return item.workspace ? paneCommand(item.workspace, item.conversation) : null;
-    },
-
-    /** The open answer's first option, or its box, once the chat has drawn it. */
-    focusOption(key, tries = 0) {
-      setTimeout(() => {
-        const card = this.$el?.querySelector?.(`[data-next-up-key="${ CSS.escape(key) }"]`);
-        const target = card?.querySelector('[data-testid="chat-dialog-option"], [data-testid="chat-bar-input"] textarea');
-
-        if (target) {
-          target.focus();
-        } else if (tries < 20 && this.expanded === key) {
-          this.focusOption(key, tries + 1);
-        }
-      }, 150);
-    },
-
     /**
      * The card becomes its outcome row (resolve-in-card.md §2): what happened, with Undo only where it is
      * true and "Open it" for a started agent. It keeps the card's place for six seconds, so nothing below
      * moves; then the place collapses over 200ms (at once under reduced motion) and the cards below move up.
      */
-    settle(item, label, undo = null, open = null) {
-      const index = Math.max(0, this.visible.findIndex((one) => one.key === item.key));
+    settle(item, label, undo = null, open = null, at = -1) {
+      const index = Math.max(0, at >= 0 ? at : this.visible.findIndex((one) => one.key === item.key));
 
       clearTimeout(this.outcomeTimers?.[item.key]);
       this.resolved = { ...this.resolved, [item.key]: { label, undo, open, item, index, gone: false } };
@@ -623,16 +603,6 @@ export default {
       await undoIt?.(pressNow());
     },
 
-    /** An answer went in from a card: it leaves the list, and focus goes on to the next one. */
-    answered(item) {
-      this.expanded = '';
-      // An answer cannot be unsent: "Sent", no Undo, then it leaves.
-      this.settle(item, '✓ Answer sent');
-      this.clear(item);
-      this.notice(`Answered ${ item.workspace || 'the drawer conversation' }.`);
-      this.focusAfter(item, true);
-    },
-
     /** What a cleared row is compared with: when its source says something new, it comes back. */
     stampOf(item) {
       return `${ item.task }|${ item.changedAt }|${ isAgent(item) ? this.data.conversations.length : '' }`;
@@ -655,28 +625,9 @@ export default {
       return actions;
     },
 
-    optionsOf(item) {
-      const { primary, menu } = this.actionsOf(item);
-
-      return [
-        { id: '__primary', label: primary.label },
-        // The first line is the facts and the why, not an action (cards-grid.md §4): pressing it does nothing.
-        { id: '__facts', label: this.factsLine(item), icon: 'icon-info' },
-        ...menu.map((m, i) => ({ id: `m${ i }`, label: m.label, icon: m.external ? 'icon-external-link' : '' })),
-      ];
-    },
-
-    /** The caret's first line: number · workspace · age, then the why, plain (cards-grid.md §4). */
-    factsLine(item) {
-      const facts = [factsOf(item), item.at ? ago(item.at) : ''].filter(Boolean).join(' · ');
-      const why = plainLine(item.why || '') || item.needs;
-
-      return `${ facts }${ facts && why ? '. ' : '' }${ why }`.slice(0, 200);
-    },
-
     /** A card's prep line, with what was read for it (its approvals). */
     prepOf(item) {
-      return this.cardStates[item.key]?.prep ?? prepLineOf(this.withPr(item), this.data.context[item.subject] || {});
+      return prepLineOf(this.withPr(item), this.data.context[item.subject] || {});
     },
 
     /** The rank's group an item is in, for what its hidden facts say (no group is drawn). */
@@ -706,7 +657,7 @@ export default {
       return `${ group.title } · ${ group.items.length }`;
     },
 
-    // ── Resolve in the card (resolve-in-card.md §3): each type's content and its decision ──
+    // ── What a card is about ──
 
     /** The PR a card is about, from its own data or the queue's copy (a workspace's review has none of its own). */
     prOf(item) {
@@ -726,161 +677,28 @@ export default {
       return pr && !item.data?.pr ? { ...item, data: { ...item.data, pr } } : item;
     },
 
-    /** What the card shows to resolve it (next-up.mjs cardContent), with this visit's draft marks over what was read. */
-    contentOf(item) {
-      const held = this.cardStates[item.key];
-
-      return held ? held.content : cardContent(this.withPr(item), this.data.context[item.subject] || {}, { mine: this.work.mine || [], marks: this.marks[item.key] || {} });
-    },
-
-    /** How many drafted replies the card shows: two on a desktop, one on a phone, up to five once "N more" is pressed. */
-    draftsShown(item) {
-      return this.moreDrafts[item.key] ? CARD_DRAFTS.expanded : (this.narrow ? CARD_DRAFTS.narrow : CARD_DRAFTS.wide);
-    },
-
-    /** "N more": in place up to five drafts (480 tall at most); more than that is Look closer's (resolve-in-card.md §1). */
-    showMoreDrafts(item) {
-      if ((this.contentOf(item)?.drafts || []).length > CARD_DRAFTS.expanded) {
-        this.openTitle(item);
-
-        return;
-      }
-      this.moreDrafts = { ...this.moreDrafts, [item.key]: true };
-    },
-
-    /** The reviewers chosen on the chips: untouched, the top suggestion (choosing writes nothing). */
-    pickedOf(item) {
-      if (this.cardStates[item.key]) {
-        return this.cardStates[item.key].picked;
-      }
-      if (this.picked[item.key]) {
-        return this.picked[item.key];
-      }
-      const top = this.contentOf(item)?.people?.[0]?.login;
-
-      return PRESELECT_TOP_REVIEWER && top ? [top] : [];
-    },
-
-    /** A reviewer chip pressed: chosen or not, on the card only (nothing is asked until Request is confirmed). */
-    pickReviewer(item, login) {
-      const now = this.pickedOf(item);
-
-      this.picked = { ...this.picked, [item.key]: now.includes(login) ? now.filter((who) => who !== login) : [...now, login] };
-    },
-
-    /** The decision the card makes itself (next-up.mjs cardResolve), or null. */
-    resolveOf(item) {
-      if (this.cardStates[item.key]) {
-        return this.cardStates[item.key].decision;
-      }
-
-      return cardResolve(this.withPr(item), this.data.context[item.subject] || {}, { content: this.contentOf(item), picked: this.pickedOf(item), shown: this.draftsShown(item) });
-    },
-
-    /** The card's primary as drawn: its own decision when it has one, else the row's primary (start, answer, open). */
+    /** The card's primary as drawn, its split button's face (next-up.mjs nextUpRowActions). */
     primaryOf(item) {
-      if (this.cardStates[item.key]) {
-        return this.cardStates[item.key].primary;
-      }
-      const decision = this.started[item.key] ? null : this.resolveOf(item);
-
-      return decision ? { id: decision.id, label: decision.label, external: decision.external, disabled: !!decision.disabled } : this.actionsOf(item).primary;
+      return this.actionsOf(item).primary;
     },
 
-    /** A drafted reply's ✓: marks that one good, or takes the mark off (dev-api's draft mark, nothing posts). */
-    async toggleDraft(item, draft) {
-      await this.markDrafts(item, [draft.id], draft.good ? 'pending' : 'approved', { quiet: true });
+    /** The face's accessible name (§2.2): "<label>: <title>", and where a press goes when it is not the workspace. */
+    faceName(item) {
+      const face = this.primaryOf(item);
+      const where = face.rule === 'pr' ? ', opens the pull request' : (face.external ? ' (opens GitHub in a new tab)' : '');
+
+      return `${ face.label || 'Counting the findings' }: ${ this.cardTitle(item) }${ where }`;
     },
 
-    /**
-     * Mark drafts good (or not) from the card: the card stays, its ✓s show it, and its primary becomes Send.
-     * "Mark N good" leaves a note with Undo, which takes the marks off again on its own press.
-     */
-    async markDrafts(item, ids, status, { quiet = false } = {}) {
-      if (!ids?.length || this.marking[item.key]) {
-        return;
-      }
-      this.errors = { ...this.errors, [item.key]: '' };
-      this.marking = { ...this.marking, [item.key]: ids.length === 1 ? ids[0] : 'all' };
-      const done = await markDraftsNextUp(item, ids, status, pressNow()).finally(() => {
-        this.marking = { ...this.marking, [item.key]: '' };
-      });
-
-      if (!done.ok) {
-        if (!done.cancelled) {
-          this.errors = { ...this.errors, [item.key]: done.error || 'That did not work.' };
-        }
-
-        return;
-      }
-      this.marks = { ...this.marks, [item.key]: { ...(this.marks[item.key] || {}), ...Object.fromEntries(ids.map((id) => [id, status])) } };
-      this.notice(done.message);
-      if (!quiet && status === 'approved') {
-        clearTimeout(this.noteTimers?.[item.key]);
-        this.noted = { ...this.noted, [item.key]: { label: `✓ ${ ids.length } marked good`, ids } };
-        this.noteTimers = { ...(this.noteTimers || {}), [item.key]: setTimeout(() => this.dropNote(item), OUTCOME_MS) };
-        // The drafts still to mark come into view in place, the way a finding advances (resolve-in-card.md §3).
-        const drafts = this.contentOf(item)?.drafts || [];
-
-        if (!this.narrow && drafts.slice(this.draftsShown(item)).some((d) => !d.good)) {
-          this.showMoreDrafts(item);
-        }
-      }
-      this.$nextTick(() => this.$el?.querySelector?.(`[data-next-up-key="${ CSS.escape(item.key) }"] [data-testid="next-up-primary"]`)?.focus({ preventScroll: true }));
-    },
-
-    dropNote(item) {
-      const { [item.key]: _, ...rest } = this.noted;
-
-      this.noted = rest;
-    },
-
-    /** The note's Undo: the marks it made, taken off on this press. */
-    async undoNote(item) {
-      const note = this.noted[item.key];
-
-      clearTimeout(this.noteTimers?.[item.key]);
-      this.dropNote(item);
-      if (note?.ids?.length) {
-        await this.markDrafts(item, note.ids, 'pending', { quiet: true });
-      }
-    },
-
-    /** "Open it" on a started agent's outcome row: its conversation over My Work. */
+    /** "Open it" on a started agent's outcome row: its workspace over My Work, on the conversation it started. */
     openStarted(item) {
       const s = this.resolved[item.key]?.open || this.started[item.key];
 
-      this.openSource(item, s?.conversation ? { view: 'chat', focus: 'composer' } : sourceOf(item), { conversation: s?.conversation, workspace: s?.workspace });
-    },
-    /**
-     * A stuck agent's fix (next-up-views.mjs stuckFix, home/next-up-run.ts fixStuckNextUp): sign in, restart
-     * (the runner asks first, naming the agent) or its terminal. A workspace's terminal is on its page, the
-     * one way out of My Work; anything else ends in the outcome row, with no Undo.
-     */
-    async fixStuck(item, primary) {
-      this.errors = { ...this.errors, [item.key]: '' };
-      this.busy = item.key;
-      const done = await fixStuckNextUp(primary.fix, item, pressNow()).finally(() => {
-        this.busy = '';
-      });
-
-      if (!done.ok) {
-        if (!done.cancelled) {
-          this.errors = { ...this.errors, [item.key]: done.error || 'That did not work.' };
-        }
-
-        return;
+      if (s?.workspace) {
+        this.openWorkspace(item, s.workspace, workspaceLinkOf(item, s));
       }
-      if (done.navigate) {
-        this.$router.push(done.navigate);
-
-        return;
-      }
-      this.settle(item, `✓ ${ done.message || { 'sign-in': 'Signed in', restart: 'Restarted', terminal: 'Opened' }[primary.fix] || 'Done' }`);
-      this.clear(item);
-      this.focusAfter(item, true);
     },
-    // ── end: resolve in the card ──
+    // ── end: what a card is about ──
 
     // ── Pressing ──
 
@@ -892,9 +710,6 @@ export default {
 
         return;
       }
-      if (id === '__facts') {
-        return;
-      }
       const m = menu[Number(String(id).slice(1))];
 
       if (m) {
@@ -902,136 +717,59 @@ export default {
       }
     },
 
-    /** The card's one secondary, if its task has one (next-up.mjs cardSecondary). */
-    secondaryOf(item) {
-      return cardSecondary(item) || cardOnlySecondary(item);
-    },
-
-    /** The ⋯ menu: the facts as its first line, then Snooze, Done and the links (the caret's items). */
-    menuOf(item) {
-      return this.optionsOf(item).filter((o) => o.id !== '__primary');
-    },
-
     /**
-     * A decision made on the card (next-up.mjs cardDecision): an irreversible one asks first, on the card,
-     * for 6 seconds; a reversible one acts on this press. Either way the runner checks the press.
+     * The face (nextup-workspace-modal.md §2.1): the card's workspace in the modal at its item; a start, then the
+     * modal on what it started; a pull request with no workspace, its PR view in the modal; a drawer agent, the
+     * drawer at its conversation; Done in place; Pick one on GitHub. Nothing opens inside the card.
      */
-    async decide(item, decision) {
-      if (decision.disabled) {
-        return;
-      }
-      if (decision.opens) {
-        // A secondary that is a place to say something (Ask for changes): its conversation, over My Work.
-        this.openSource(item, decision.source || sourceOf(item));
-
-        return;
-      }
-      if (decision.external) {
-        // Written nowhere from here: GitHub's own page, in a new tab, says and does it.
-        window.open(decision.url, '_blank', 'noopener');
-
-        return;
-      }
-      if (decision.id === 'mark-good') {
-        await this.markDrafts(item, decision.how.ids, 'approved');
-
-        return;
-      }
-      if (decision.id === 'show-drafts') {
-        this.showMoreDrafts(item);
-
-        return;
-      }
-      if (decision.irreversible && CONFIRM_IN_CARD) {
-        this.confirming = { ...this.confirming, [item.key]: decision };
-        clearTimeout(this.confirmTimers?.[item.key]);
-        this.confirmTimers = { ...(this.confirmTimers || {}), [item.key]: setTimeout(() => this.cancelConfirm(item), 6000) };
-
-        return;
-      }
-      await this.runDecision(item, decision);
-    },
-
-    /** The second press: the write. */
-    async confirmDecision(item) {
-      const decision = this.confirming[item.key];
-
-      this.cancelConfirm(item);
-      if (decision) {
-        await this.runDecision(item, decision);
-      }
-    },
-
-    cancelConfirm(item) {
-      clearTimeout(this.confirmTimers?.[item.key]);
-      const { [item.key]: _, ...rest } = this.confirming;
-
-      this.confirming = rest;
-    },
-
-    async runDecision(item, decision) {
-      this.errors = { ...this.errors, [item.key]: '' };
-      this.busy = item.key;
-      const done = await decideNextUp(decision.id, item, pressNow(), { ...(decision.how || {}), confirmed: CONFIRM_IN_CARD }).finally(() => {
-        this.busy = '';
-      });
-
-      if (done.ok) {
-        // The outcome row: no Undo, a merge, a send or a request cannot be taken back.
-        this.settle(item, `✓ ${ done.message || decision.label }`);
-        this.clear(item);
-        this.notice(done.message);
-        this.focusAfter(item, true);
-      } else if (!done.cancelled) {
-        this.errors = { ...this.errors, [item.key]: done.error || 'That did not work.' };
-      }
-    },
-
     async runPrimary(item, primary) {
-      const decision = primary.id === 'open-started' ? null : this.resolveOf(item);
-
-      if (decision) {
-        await this.decide(item, decision);
-
-        return;
-      }
-      if (primary.inline) {
-        // One open at a time: opening this one closes any other, and only now does a chat connect (A1).
-        this.expanded = this.expanded === item.key ? '' : item.key;
-        if (this.expanded) {
-          this.focusOption(item.key);
-        }
-
-        return;
-      }
-      if (primary.id === 'fix-stuck') {
-        await this.fixStuck(item, primary);
-
+      if (primary.disabled) {
         return;
       }
       if (primary.id === 'open-started') {
-        const s = this.started[item.key];
-
-        this.openSource(item, s?.conversation ? { view: 'chat', focus: 'composer' } : sourceOf(item), { conversation: s?.conversation });
+        this.openStarted(item);
 
         return;
       }
-      if (primary.opens) {
-        this.openSource(item, sourceOf(item), {}, primary);
+      if (primary.views) {
+        this.viewed(item);
+      }
+      switch (primary.rule) {
+      case 'workspace':
+        this.openWorkspace(item, item.workspace, primary.link);
 
         return;
-      }
-      if (primary.id === 'done') {
-        await this.mark(item, { done: true });
+      case 'pr':
+        this.openPr(item, primary.pr, primary.link);
 
         return;
+      case 'drawer':
+        await this.openDrawer(item);
+
+        return;
+      case 'start':
+        await this.begin(item, primary);
+
+        return;
+      default:
+        if (primary.id === 'done') {
+          await this.mark(item, { done: true });
+        } else if (primary.external && primary.url) {
+          window.open(primary.url, '_blank', 'noopener');
+        }
       }
-      await this.begin(item, primary);
     },
 
     async runMenu(item, m) {
-      if (m.id === 'open-source') {
-        this.openSource(item, m.source || sourceOf(item), {}, this.actionsOf(item).primary);
+      if (m.id === 'look-first') {
+        // Looking without starting anything: its workspace as it is, or its pull request's view.
+        if (m.workspace) {
+          this.openWorkspace(item, m.workspace, null);
+        } else if (m.pr) {
+          this.openPr(item, m.pr, null);
+        }
+      } else if (m.id === 'open-drawer') {
+        await this.openDrawer(item);
       } else if (m.id.startsWith('snooze')) {
         await this.mark(item, { snoozeUntil: m.until, label: String(m.label || '').replace(/^Snooze /, '') });
       } else if (m.id === 'done') {
@@ -1039,7 +777,7 @@ export default {
       } else if (m.id === 'url' && item.url) {
         window.open(item.url, '_blank', 'noopener');
       } else if (m.id === 'go-workspace' && item.workspace) {
-        this.$router.push(workspaceRoute(item.workspace));
+        this.$router.push(workspaceRoute(item.workspace, m.link?.open ? m.link : undefined));
       }
     },
 
@@ -1060,12 +798,16 @@ export default {
       }
       this.started = { ...this.started, [item.key]: done };
       this.notice(done.message);
+      // Said like every finished task (task-done.ts): the card leaves, and its subject is read again on the modal's close.
+      taskDone({
+        task: 'agent-started', workspace: done.workspace || item.workspace || undefined, repo: item.repo || undefined, number: Number(item.number) || undefined, conversation: done.conversation || undefined,
+      });
       // The outcome row: where it started and "Open it"; a started agent has no Undo.
       this.settle(item, `✓ Started in ${ done.workspace || 'its workspace' }`, null, done);
       this.clear(item);
-      // Address feedback shows the agent working on it, over My Work.
-      if (primary.id === 'address-feedback' && done.conversation) {
-        this.openSource(item, { view: 'chat', focus: 'composer' }, { conversation: done.conversation, workspace: done.workspace });
+      // The workspace comes up in its own starting state, over My Work, on the conversation just started.
+      if (done.workspace) {
+        this.openWorkspace(item, done.workspace, workspaceLinkOf(item, done));
       } else {
         this.focusAfter(item, true);
       }
@@ -1074,12 +816,20 @@ export default {
     async mark(item, mark) {
       this.errors = { ...this.errors, [item.key]: '' };
       this.busy = item.key;
-      const done = await markNextUp(item, mark, pressNow()).finally(() => {
+      // A snooze is kept under the card's snooze key: a question's is that question's, so a new one is not hidden.
+      const marked = mark.done ? item : { ...item, key: snoozeKeyOf(item) };
+      const done = await markNextUp(marked, mark, pressNow()).finally(() => {
         this.busy = '';
       });
 
       if (done.ok) {
-        this.settle(item, mark.done ? '✓ Done: off your list until it changes' : `✓ Snoozed ${ mark.label || '' }`.trim(), (press) => (mark.done ? undoDoneNextUp(item, press) : unsnoozeNextUp(item, press)));
+        // Done on a discussion's card is reading it, as of what the agent last said: its tab and highlight clear too.
+        if (mark.done) {
+          for (const result of item.data?.discussion?.results || []) {
+            markConversationRead(result.id, result.at);
+          }
+        }
+        this.settle(item, mark.done ? '✓ Done: off your list until it changes' : `✓ Snoozed ${ mark.label || '' }`.trim(), (press) => (mark.done ? undoDoneNextUp(item, press) : unsnoozeNextUp(marked, press)));
         this.clear(item);
         this.notice(done.message);
         this.focusAfter(item, true);
@@ -1089,7 +839,10 @@ export default {
     },
 
     async unsnooze(item) {
-      await unsnoozeNextUp(item, pressNow());
+      // Under the key it was snoozed by (a question's is that question's).
+      const snoozed = { ...item, key: snoozeKeyOf(item) };
+
+      await unsnoozeNextUp(snoozed, pressNow());
     },
 
     /**
@@ -1107,7 +860,7 @@ export default {
       this.cleared = { ...this.cleared, [item.key]: { stamp: this.stampOf(item) } };
     },
 
-    // ── The decision source over My Work ──
+    // ── The workspace over My Work (WorkspaceModal) ──
 
     scroller() {
       let el = this.$el?.parentElement;
@@ -1124,62 +877,71 @@ export default {
       return document.scrollingElement;
     },
 
-    /** The row's title: its decision source, over My Work. */
-    openTitle(item) {
-      this.openSource(item, sourceOf(item), {}, this.actionsOf(item).primary);
-    },
-
-    openSource(item, source, extra = {}, primary = null) {
+    /** Where My Work was scrolled, for putting it back when the modal closes. */
+    keepScroll() {
       const scroller = this.scroller();
 
       this.scrollWas = { el: scroller, top: scroller?.scrollTop || 0 };
-      this.open = {
-        item: { ...item, ...(extra.conversation ? { conversation: extra.conversation } : {}), ...(extra.workspace && !item.workspace ? { workspace: extra.workspace } : {}) },
-        source: extra.conversation ? { view: 'chat', focus: 'composer' } : source,
-        primary: primary || this.actionsOf(item).primary,
-        row:     home.workspaces.find((w) => w.name === (item.workspace || extra.workspace)) || null,
-        status:  this.data.statuses[item.workspace || extra.workspace] || null,
+    },
+
+    /**
+     * A workspace in the modal, at `link`. Until the workspace page can be drawn embedded (home/open-workspace.ts),
+     * its page with the same link, which lands on the same item.
+     */
+    async openWorkspace(item, name, link) {
+      if (!name) {
+        return;
+      }
+      if (!await workspaceEmbeds()) {
+        this.$router.push(workspaceRoute(name, link?.open ? link : undefined));
+
+        return;
+      }
+      this.keepScroll();
+      this.modal = {
+        item, name, link: link || null, pr: null, title: this.cardTitle(item), url: item.url || '',
       };
     },
 
-    closed() {
-      const item = this.open?.item;
-
-      this.open = null;
-      this.restore(item, false);
+    /** A pull request with no workspace: the workspace page's own PR view, in the same modal (§2.1 rule 3). */
+    openPr(item, pr, link) {
+      if (!pr?.number) {
+        return;
+      }
+      this.keepScroll();
+      this.modal = {
+        item, name: '', link: link || null, pr, title: this.cardTitle(item), url: item.url || '',
+      };
     },
 
-    sourceDone({ message, started }) {
-      const item = this.open?.item;
+    /**
+     * An agent's report opened from its card is viewed (the person, 2026-11-27: cleared "after I view the
+     * conversation"): the conversation's read mark is written, as a click on it in the workspace writes it, so its tab
+     * clears too, and the card leaves until the agent's next turn. Only on a person's visit (conversation-reads.ts).
+     */
+    viewed(item) {
+      const id = String(item.conversation || '');
 
-      this.open = null;
-      if (item) {
-        if (started) {
-          this.started = { ...this.started, [item.key]: started };
-        } else {
-          // Decided in the sheet: the same outcome row as on the card (resolve-in-card.md §3, Look closer).
-          this.settle(item, `✓ ${ message || 'Done' }`);
-          this.clear(item);
+      markConversationRead(id, String(item.data?.convChangedAt || item.changedAt || '')).then((written) => {
+        if (written) {
+          taskDone({ task: 'read', conversation: id });
         }
-      }
-      this.notice(message);
-      this.restore(item, !started);
+      });
     },
 
-    sourceStarted(done) {
-      const item = this.open?.item;
+    /** A drawer agent: the agent drawer, at its conversation (§2.1 rule 4). */
+    async openDrawer(item) {
+      const { openAgentPanel } = await import('../../../overlay');
 
-      if (item) {
-        this.started = { ...this.started, [item.key]: done };
-      }
+      await openAgentPanel(String(item.conversation || ''));
     },
 
-    leave() {
-      const ws = this.open?.item?.workspace;
+    /** The modal closed: My Work where it was, and focus on the same card's face (the next card's if it left). */
+    closed() {
+      const item = this.modal?.item;
 
-      this.open = null;
-      // After the modal's history entry is gone, so the workspace page is the next entry, not a replaced one.
-      setTimeout(() => ws && this.$router.push(workspaceRoute(ws)), 60);
+      this.modal = null;
+      this.restore(item, !!item && !this.visible.some((one) => one.key === item.key));
     },
 
     /** Back where the person was: the same scroll, and focus on the next row's primary (or this row's). */
@@ -1280,7 +1042,6 @@ export default {
           :aria-busy="loading ? 'true' : undefined"
           @focusin="focusIn"
           @focusout="focusOut"
-          @keydown="onListKey"
         >
           <!-- One polite, hidden line for the whole list: how many arrived while focus held it still (AC29). -->
           <UiText
@@ -1291,28 +1052,36 @@ export default {
             {{ newCount ? `${ newCount } new` : '' }}
           </UiText>
 
-          <!-- Loading: cards of the card's own shape, so nothing moves when the list lands (the designer's §10). -->
+          <!--
+            Loading: three decision cards in the tier's own shape (nextup-cards-v3.md §2.5), a title bar, a prep bar and
+            the action's bar, so nothing moves when the list lands.
+          -->
           <UiList
             v-if="loading"
             grid
-            min-card="280px"
-            :max-cols="3"
+            :max-cols="1"
             label="Next up, loading"
           >
             <UiItemCard
               v-for="n in 3"
               :key="n"
+              layout="decision"
               tone="muted"
+              data-testid="next-up-skeleton"
             >
               <template #title>
-                <UiSkeleton width="100%" />
                 <UiSkeleton width="60%" />
               </template>
+              <template #excerpt>
+                <UiSkeleton width="40%" />
+              </template>
               <template #footer>
-                <UiSkeleton
-                  size="control"
-                  width="100%"
-                />
+                <UiDecisionStack>
+                  <UiSkeleton
+                    size="control"
+                    width="100%"
+                  />
+                </UiDecisionStack>
               </template>
             </UiItemCard>
           </UiList>
@@ -1370,7 +1139,7 @@ export default {
               :data-next-up-key="item.key"
               :data-next-up-hero="item === hero ? 'true' : null"
             >
-              <!-- The title is not a control: Look closer is the one way in (resolve-in-card.md §1). -->
+              <!-- The title is not a control: the split button's face is the one way in (nextup-workspace-modal.md §2). -->
               <template #title>
                 <UiText
                   as="span"
@@ -1386,89 +1155,54 @@ export default {
                   {{ hiddenFacts(item, groupFor(item)) }}
                 </UiText>
               </template>
-              <!-- ⋯: Snooze, Done, the links, and the facts the card does not draw as its first line. -->
-              <template #menu>
-                <UiIconButton
-                  v-if="narrow"
-                  icon="icon-actions"
-                  :aria-label="`More for ${ cardTitle(item) }`"
-                  aria-haspopup="dialog"
-                  data-testid="next-up-more"
-                  @click="openSheet(item, $event.currentTarget)"
-                />
-                <UiMenu
-                  v-else
-                  :items="menuOf(item)"
-                  value=""
-                  @select="pick(item, $event)"
-                >
-                  <template #toggle="{ open: shown, toggle }">
-                    <UiIconButton
-                      icon="icon-actions"
-                      size="sm"
-                      :aria-label="`More for ${ cardTitle(item) }`"
-                      aria-haspopup="menu"
-                      :aria-expanded="shown ? 'true' : 'false'"
-                      data-testid="next-up-more"
-                      @click="toggle"
-                    />
-                  </template>
-                </UiMenu>
-              </template>
-              <!-- One line to prepare for the action, by type (next-up.mjs prepLineOf): a review's author, a merge's approval, an agent's words. -->
+              <!--
+                The prep line, by type (next-up.mjs prepLineOf): a review's author, a merge's approval, an agent's
+                words. Its figure is the agent mark on an agent's card (nextup-cards-v3.md §3), the author's avatar on
+                a PR's, in one column with a hanging indent; an @login in it is drawn as the person it names.
+              -->
               <template
-                v-if="prepOf(item)"
-                #excerpt
+                v-if="prepOf(item) && (figureOf(item) || prepOf(item).avatar)"
+                #figure
               >
+                <UiIcon
+                  v-if="figureOf(item)"
+                  :name="figureOf(item).icon"
+                  size="xl"
+                  :tone="figureOf(item).tone"
+                  :label="figureOf(item).label"
+                  data-testid="next-up-agent-mark"
+                />
                 <UiImage
-                  v-if="prepOf(item).avatar"
+                  v-else
                   :src="prepOf(item).avatar"
                   alt=""
                   width="20px"
                   height="20px"
                   radius="pill"
                 />
-                {{ prepOf(item).text }}
               </template>
               <template
-                v-if="errors[item.key] || cleared[item.key] || expanded === item.key || contentOf(item) || noted[item.key]"
+                v-if="prepOf(item)"
+                #excerpt
+              >
+                <template
+                  v-for="(part, n) in prepParts(item)"
+                  :key="n"
+                >
+                  <!-- Each part's words inline, so no space is added around a login: "@a, @b", not "@a , @b". -->
+                  <UiText
+                    v-if="part.login"
+                    as="strong"
+                    weight="semibold"
+                  >{{ part.text }}</UiText>
+                  <template v-else>{{ part.text }}</template>
+                </template>
+              </template>
+              <!-- What a press here said back: a refusal, or that what was read has not caught up yet. -->
+              <template
+                v-if="errors[item.key] || cleared[item.key]"
                 #detail
               >
-                <!-- What resolves it, by type (next-up.mjs cardContent): the least that decides it, nothing more. -->
-                <NextUpCardBody
-                  v-if="contentOf(item) && expanded !== item.key"
-                  :content="contentOf(item)"
-                  :drafts="cardStates[item.key]?.drafts || []"
-                  :hidden="cardStates[item.key]?.hidden || 0"
-                  :place="cardStates[item.key]?.place || ''"
-                  :picked="pickedOf(item)"
-                  :narrow="narrow"
-                  :busy="marking[item.key] || ''"
-                  @toggle-draft="toggleDraft(item, $event)"
-                  @more-drafts="showMoreDrafts(item)"
-                  @pick="pickReviewer(item, $event)"
-                />
-                <Row
-                  v-if="noted[item.key]"
-                  gap="3"
-                  align="center"
-                  data-testid="next-up-note"
-                >
-                  <UiText
-                    size="sm"
-                    tone="secondary"
-                  >
-                    {{ noted[item.key].label }}
-                  </UiText>
-                  <UiButton
-                    variant="link"
-                    size="small"
-                    data-testid="next-up-note-undo"
-                    @click="undoNote(item)"
-                  >
-                    Undo
-                  </UiButton>
-                </Row>
                 <UiText
                   v-if="errors[item.key]"
                   size="sm"
@@ -1484,97 +1218,42 @@ export default {
                 >
                   Still waiting: what was read has not caught up yet.
                 </UiText>
-                <!-- The answer only, never the transcript (the consult's §6): the question, quick replies, the box and Send. -->
-                <InlineChat
-                  v-if="expanded === item.key"
-                  compact
-                  :session="item.conversation"
-                  :command="commandOf(item)"
-                  :shortcuts="item.task === 'agent-stopped' ? QUICK_REPLIES : []"
-                  @chose="answered(item)"
-                  @sent="answered(item)"
-                />
               </template>
+              <!--
+                The card's one action control (nextup-cards-v3.md §1): a split button whose face is the primary and
+                whose caret holds everything else. Nothing resolves inside the card: the face opens the workspace over
+                My Work, at what needs the person (nextup-workspace-modal.md §2).
+              -->
               <template #footer>
-                <Grid
-                  v-if="expanded === item.key"
-                  :cols="2"
-                  gap="2"
-                >
-                  <UiButton
-                    variant="secondary"
-                    @click="openTitle(item)"
-                  >
-                    Look closer
-                  </UiButton>
-                  <UiButton
-                    variant="secondary"
-                    data-testid="next-up-inline-close"
-                    @click="collapse(item)"
-                  >
-                    Close
-                  </UiButton>
-                </Grid>
-                <!--
-                  The decision column (resolve-in-card.md §1): the primary first, at most one secondary, Look
-                  closer last. An irreversible decision asks on the card itself: a second press, no dialog.
-                -->
-                <UiDecisionStack v-else>
-                  <UiButton
-                    v-if="confirming[item.key]"
-                    variant="primary"
-                    :busy="busy === item.key"
-                    data-testid="next-up-confirm"
-                    @click="confirmDecision(item)"
-                  >
-                    {{ confirming[item.key].confirm }}
-                  </UiButton>
-                  <UiButton
-                    v-else
+                <UiDecisionStack>
+                  <UiSplitButton
+                    block
                     :variant="item === hero && HERO_FILLED ? 'primary' : 'secondary'"
-                    :busy="busy === item.key || marking[item.key] === 'all'"
-                    :disabled="primaryOf(item).disabled"
-                    :right-icon="primaryOf(item).external ? 'external-link' : ''"
-                    :aria-label="`${ primaryOf(item).label }${ primaryOf(item).external ? ' (opens GitHub in a new tab)' : '' }: ${ cardTitle(item) }`"
-                    data-testid="next-up-primary"
-                    @click="runPrimary(item, actionsOf(item).primary)"
+                    :options="[{ id: '__primary', label: primaryOf(item).label }]"
+                    value="__primary"
+                    :menu="menuOf(item)"
+                    :menu-min="MENU_MIN"
+                    :menu-max="MENU_MAX"
+                    :more-sheet="narrow"
+                    :more-label="`More for ${ cardTitle(item) }`"
+                    :label="faceName(item)"
+                    :busy="busy === item.key"
+                    :face-disabled="!!primaryOf(item).disabled"
+                    :right-icon="primaryOf(item).external ? 'icon-external-link' : ''"
+                    testid="next-up-primary"
+                    @pick="pick(item, $event)"
+                    @more="openSheet(item, $event)"
                   >
-                    {{ primaryOf(item).label }}
-                  </UiButton>
-                  <template
-                    v-if="secondaryOf(item) && !confirming[item.key]"
-                    #secondary
-                  >
-                    <UiButton
-                      variant="secondary"
-                      data-testid="next-up-secondary"
-                      @click="decide(item, secondaryOf(item))"
-                    >
-                      {{ secondaryOf(item).label }}
-                    </UiButton>
-                  </template>
-                  <template #link>
-                    <!-- Cancel sits beside Look closer, so asking for the second press grows nothing (§2). -->
-                    <UiButton
-                      v-if="confirming[item.key]"
-                      variant="link"
-                      size="small"
-                      data-testid="next-up-cancel"
-                      @click="cancelConfirm(item)"
-                    >
-                      Cancel
-                    </UiButton>
-                    <UiButton
-                      variant="link"
-                      size="small"
-                      right-icon="chevron-right"
-                      :aria-label="`Look closer: ${ cardTitle(item) }`"
-                      data-testid="next-up-look-closer"
-                      @click="openTitle(item)"
-                    >
-                      Look closer
-                    </UiButton>
-                  </template>
+                    <!-- A count not read yet is a placeholder, never a label without it ("Go through findings"). -->
+                    <UiSkeleton
+                      v-if="!primaryOf(item).label"
+                      width="120px"
+                      data-testid="next-up-face-counting"
+                    />
+                    <template v-else>
+                      {{ primaryOf(item).label }}
+                    </template>
+                  </UiSplitButton>
                 </UiDecisionStack>
               </template>
               <!--
@@ -1668,27 +1347,23 @@ export default {
       </Stack>
     </Stack>
 
-    <!-- A phone: the caret's actions and the "why" in a sheet from the bottom (the designer's §8.2). -->
+    <!-- A phone: the caret's actions in a sheet from the bottom, under the card's title alone (nextup-cards-v3.md §1.1). -->
     <UiActionSheet
       v-if="sheetFor"
       :title="cardTitle(sheetFor)"
-      :description="sheetFor.why ? plainLine(sheetFor.why) : ''"
       :items="sheetItems(sheetFor)"
       @pick="sheetPick"
       @close="closeSheet"
     />
 
-    <NextUpSource
-      v-if="open"
-      :item="open.item"
-      :source="open.source"
-      :primary="open.primary"
-      :workspace-row="open.row"
-      :status="open.status"
+    <WorkspaceModal
+      v-if="modal"
+      :name="modal.name"
+      :link="modal.link"
+      :pr="modal.pr"
+      :title="modal.title"
+      :url="modal.url"
       @close="closed"
-      @done="sourceDone"
-      @started="sourceStarted"
-      @leave="leave"
     />
   </Stack>
 </template>
