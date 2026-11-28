@@ -25,7 +25,7 @@ test('dev-api: the person\'s review comes from their reviews when latestReviews 
   const node = {
     __typename:    'PullRequest',
     latestReviews: { nodes: [{ author: { login: 'marcelofukumoto' }, state: 'APPROVED', submittedAt: '2026-11-19T15:50:00Z' }] },
-    myWorkReviews: {
+    reviews: {
       nodes: [
         { author: { login: 'CodyRancher' }, state: 'COMMENTED', submittedAt: '2026-11-18T10:00:00Z' },
         { author: { login: ME }, state: 'APPROVED', submittedAt: APPROVED_AT },
@@ -41,12 +41,13 @@ test('dev-api: the person\'s review comes from their reviews when latestReviews 
   assert.equal(show.myReviewState, 'APPROVED');
   assert.deepEqual(show.reviewers, [ME], 'asked again');
   // A comment after an approval is still an approval, as GitHub's decision counts it; the time is the comment's.
-  assert.deepEqual(myWorkMyReview({ myWorkReviews: { nodes: [...node.myWorkReviews.nodes, { author: { login: ME }, state: 'COMMENTED', submittedAt: '2026-11-20T09:00:00Z' }] } }, ME),
+  assert.deepEqual(myWorkMyReview({ reviews: { nodes: [...node.reviews.nodes, { author: { login: ME }, state: 'COMMENTED', submittedAt: '2026-11-20T09:00:00Z' }] } }, ME),
     { submittedAt: '2026-11-20T09:00:00Z', state: 'APPROVED' });
   // latestReviews stays the fallback (a PR with more than a hundred reviews).
   assert.deepEqual(myWorkMyReview({ latestReviews: { nodes: [{ author: { login: ME }, state: 'CHANGES_REQUESTED', submittedAt: APPROVED_AT }] } }, ME), { submittedAt: APPROVED_AT, state: 'CHANGES_REQUESTED' });
-  assert.equal(myWorkMyReview({ myWorkReviews: { nodes: [] } }, ME), null, 'never reviewed');
-  assert.match(MY_WORK_PR_FIELDS, /myWorkReviews: reviews\(last: 100\) \{ nodes \{ author \{ login \} state submittedAt \} \}/);
+  assert.equal(myWorkMyReview({ reviews: { nodes: [] } }, ME), null, 'never reviewed');
+  // No read of its own: reviews(last: 100) across a batch timed the poll out at GitHub (504, 0.3.864).
+  assert.doesNotMatch(MY_WORK_PR_FIELDS, /reviews\(last: 100\)/);
   assert.ok(MY_WORK_SHOW_VERSION >= 3 && myWorkShowStale({ show: { v: 2 } }), 'shows built before are read again');
 });
 

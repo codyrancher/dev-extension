@@ -70,7 +70,6 @@ export const MY_WORK_PR_FIELDS = `
     reviewDecision mergeStateStatus changedFiles additions deletions bodyText
     closingIssuesReferences(first: 1) { nodes { number url } }
     latestReviews(first: 20) { nodes { author { login } state submittedAt } }
-    myWorkReviews: reviews(last: 100) { nodes { author { login } state submittedAt } }
     myWorkHead: commits(last: 1) {
       nodes {
         commit {
@@ -221,8 +220,9 @@ export function myWorkRuns(rollup) {
 
 /**
  * The person's own review of a pull request: `{ submittedAt, state }`, '' when they never submitted one.
- * Read from its reviews, not `latestReviews`, which leaves out a reviewer asked again after their review
- * (rancher/security-ui-exts#867: approved, re-requested, and taken for never reviewed). `submittedAt` is
+ * Read from its reviews (the poll's own `reviews(last: 20)`), not `latestReviews` alone, which leaves out a reviewer
+ * asked again after their review (rancher/security-ui-exts#867: approved, re-requested, and taken for never reviewed).
+ * Not a read of its own: `reviews(last: 100)` on every PR of a batch made GitHub time the poll out (504, 0.3.864). `submittedAt` is
  * their last review of any kind; `state` the last that took a side (APPROVED, CHANGES_REQUESTED or
  * DISMISSED), else COMMENTED, as GitHub's own decision counts it. A pending review is not submitted.
  */
@@ -230,7 +230,7 @@ export function myWorkMyReview(node, me = '') {
   if (!me) {
     return null;
   }
-  const own = [...myWorkNodes(node?.myWorkReviews), ...myWorkNodes(node?.reviews), ...myWorkNodes(node?.latestReviews)]
+  const own = [...myWorkNodes(node?.reviews), ...myWorkNodes(node?.latestReviews)]
     .filter((r) => myWorkSame(r?.author?.login, me) && r.submittedAt && r.state !== 'PENDING')
     .sort((a, b) => (Date.parse(a.submittedAt) || 0) - (Date.parse(b.submittedAt) || 0));
 

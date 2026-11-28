@@ -527,8 +527,9 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
   assert.equal(sha(read('dev-api/automation-events.mjs')), '33c2595f1c8f407246a26552de58cfd4c0b070b1b68014f8f8f64cf17aa9995d');
   assert.equal(sha(read('dev-api/automation-rules.mjs')), '9e404ac2024e795b233af0b960516cd37db5d4812b30a671b0e50eeddfcbf849');
   // Re-pinned 2026-11-27: Next up reads each PR's `mergeStateStatus` (conflicts, behind), one field more in MY_WORK_PR_FIELDS;
-  // and again that day for the person's own reviews (`myWorkReviews`, latestReviews' `state`): rancher/security-ui-exts#867.
-  assert.equal(sha(GITHUB_NODES_QUERY), '19d2932f92bb534dbafec5c6b5d9d099aaf77daefaec470873f398a1e2848033', 'GITHUB_NODES_QUERY is still read');
+  // and again that day for the person's own reviews (latestReviews' `state`; read from the poll's reviews(last: 20), the
+  // separate reviews(last: 100) timed the poll out at GitHub in 0.3.864): rancher/security-ui-exts#867.
+  assert.equal(sha(GITHUB_NODES_QUERY), '1af0e384769b90fc910b4a6f426e1ba8c6fa48e5dae82b1e79f7571b1cb32d51', 'GITHUB_NODES_QUERY is still read');
   const pins = {
     'async function pollGithubEvents(': '2b3689a21ac06aff9b791b388998e91682b274d1f957c09884b39072acfb4870',
     'async function lightGithubRead(':  '3bc5e34d140ad8e1a62451901c5855dba5bbc051787f604042b0f692b1054427',
