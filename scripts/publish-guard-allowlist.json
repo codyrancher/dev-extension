@@ -1,0 +1,20 @@
+[
+  {
+    "file": "dev-extension-<v>.umd.min.js",
+    "rule": "email",
+    "count": 1,
+    "reason": "The license header of the buffer package, bundled from node_modules, names its author's address."
+  },
+  {
+    "file": "dev-extension-<v>.umd.min.js",
+    "rule": "ipv4",
+    "count": 1,
+    "reason": "jsrsasign, bundled from node_modules to build certificates, carries an example OID made of the digits one to four, which reads as an address."
+  },
+  {
+    "file": "dev-extension-<v>.umd.min.js",
+    "rule": "instance name",
+    "count": 1,
+    "reason": "The neutral pool of animal names ranchers.ts offers for new Rancher instances, allowlisted in the tree for the same reason."
+  }
+]

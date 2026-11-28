@@ -1,0 +1,192 @@
+// The cluster's own settings: what used to be written into this extension's code as one person's
+// repositories, hosts and team, and is now one ConfigMap on the cluster, dev-system/dev-settings.
+//
+// One document, read by the page (through Rancher, as the person), by dev-api and by
+// external-services-api, each through `devSettingsFrom` here, so the three read a key the same way.
+// A value set in a service's Deployment env (the DEV_* names below) wins over the ConfigMap, as it
+// did before the ConfigMap existed. Every key may be unset, and unset is safe and quiet: the feature
+// that needs it is off, or says in one line which key is missing. Nothing falls back to a person, a
+// host or an account. pkg/dev-extension/CLAUDE.md lists the keys.
+//
+// Pure, and shared: dev-api and external-services-api inline it (scripts/server-bundle.mjs), so every
+// top-level name starts with `devSettings`/`DEV_SETTINGS_`.
+
+export const DEV_SETTINGS_NAMESPACE = 'dev-system';
+export const DEV_SETTINGS_MAP = 'dev-settings';
+/** How long a service keeps what it read before it reads the ConfigMap again: a change is seen within it. */
+export const DEV_SETTINGS_HOLD_MS = 30_000;
+
+/** Each key, the env var that overrides it, and what it is for. */
+export const DEV_SETTINGS_KEYS = {
+  extensionRepo: {
+    env: 'DEV_EXTENSION_REPO', about: 'owner/name of this extension\'s own repository: live dev, Ship and the release runner build it. Unset: all three are off',
+  },
+  skillsRepo: {
+    env: 'DEV_AI_SKILLS_REPO', about: 'owner/name of the repository the agents\' skills come from. Unset: no skills are installed from a repository',
+  },
+  jiraBase: {
+    env: 'DEV_JIRA_BASE', about: 'https address of the Jira server. Unset: Jira is not connected',
+  },
+  confluenceBase: {
+    env: 'DEV_CONFLUENCE_BASE', about: 'https address of the Confluence server. Unset: Confluence is not connected',
+  },
+  jiraQueue: {
+    env: 'DEV_JIRA_QUEUE', about: 'JSON: the saved filter per queue ({"filters":{"new":1,...},"dashboard":2,"teamField":"customfield_1","team":"UI"}). Unset: My Work shows no Jira queues',
+  },
+  jiraTriageOwner: {
+    env: 'DEV_JIRA_TRIAGE_OWNER', about: 'the Jira login a bug is assigned to when it needs a UI engineer, with an optional label after a space or as JSON {"login","label"}. Unset: the step asks who',
+  },
+  instanceAdminOrgs: {
+    env: 'DEV_INSTANCE_ADMIN_ORGS', about: 'GitHub organization ids whose members are administrators of every new Rancher instance, separated by commas. Unset: only the creator and dev-instance-admins',
+  },
+  labPage: {
+    env: 'DEV_LAB_PAGE', about: 'the id of the Confluence page whose table lists the shared lab instances (GET /lab). Unset: GET /lab says no lab page is set and reads nothing',
+  },
+};
+
+const DEV_SETTINGS_REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+
+function devSettingsText(data, env, key) {
+  const fromEnv = env?.[DEV_SETTINGS_KEYS[key].env];
+
+  return String((fromEnv !== undefined && fromEnv !== '' ? fromEnv : data?.[key]) ?? '').trim();
+}
+
+function devSettingsRepo(value) {
+  return DEV_SETTINGS_REPO.test(value) ? value : '';
+}
+
+function devSettingsBase(value) {
+  try {
+    const url = new URL(value);
+
+    return /^https?:$/.test(url.protocol) && url.host ? `${ url.protocol }//${ url.host }${ url.pathname.replace(/\/+$/, '') }` : '';
+  } catch {
+    return '';
+  }
+}
+
+function devSettingsJson(value) {
+  if (!value) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(value);
+
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The Jira queue's ids: each category's saved filter, the dashboard, and the team field triage sets. */
+function devSettingsQueue(value) {
+  const doc = devSettingsJson(value);
+
+  if (!doc) {
+    return null;
+  }
+  const filters = {};
+
+  for (const [id, filter] of Object.entries(doc.filters || {})) {
+    if (/^[a-z-]+$/.test(id) && /^\d+$/.test(String(filter))) {
+      filters[id] = Number(filter);
+    }
+  }
+  const dashboard = /^\d+$/.test(String(doc.dashboard ?? '')) ? Number(doc.dashboard) : null;
+  const teamField = /^customfield_\d+$/.test(String(doc.teamField || '')) ? doc.teamField : '';
+  const team = typeof doc.team === 'string' ? doc.team.trim().slice(0, 100) : '';
+
+  return Object.keys(filters).length || dashboard || teamField ? {
+    filters, dashboard, teamField, team
+  } : null;
+}
+
+function devSettingsTriageOwner(value, label) {
+  const doc = value.startsWith('{') ? devSettingsJson(value) : null;
+  const login = String(doc ? doc.login || '' : value.split(/\s+/)[0]).trim();
+  const name = String(doc ? doc.label || '' : label || value.split(/\s+/).slice(1).join(' ')).trim();
+
+  return /^[A-Za-z0-9._@-]{1,100}$/.test(login) ? { login, label: name || login } : null;
+}
+
+/**
+ * The settings from the ConfigMap's data and an env, each key checked and anything that does not
+ * fit its shape taken as unset: `{ extensionRepo, skillsRepo, jiraBase, confluenceBase, jiraQueue,
+ * jiraTriageOwner, instanceAdminOrgs, labPage }`.
+ */
+export function devSettingsFrom(data = {}, env = {}) {
+  return {
+    extensionRepo:     devSettingsRepo(devSettingsText(data, env, 'extensionRepo')),
+    skillsRepo:        devSettingsRepo(devSettingsText(data, env, 'skillsRepo')),
+    jiraBase:          devSettingsBase(devSettingsText(data, env, 'jiraBase')),
+    confluenceBase:    devSettingsBase(devSettingsText(data, env, 'confluenceBase')),
+    jiraQueue:         devSettingsQueue(devSettingsText(data, env, 'jiraQueue')),
+    jiraTriageOwner:   devSettingsTriageOwner(devSettingsText(data, env, 'jiraTriageOwner'), env?.DEV_JIRA_TRIAGE_OWNER_LABEL),
+    instanceAdminOrgs: [...new Set(devSettingsText(data, env, 'instanceAdminOrgs').split(/[\s,]+/).filter((id) => /^\d{1,12}$/.test(id)))],
+    labPage:           /^\d{1,20}$/.test(devSettingsText(data, env, 'labPage')) ? devSettingsText(data, env, 'labPage') : '',
+  };
+}
+
+let devSettingsNow = devSettingsFrom();
+
+/** What this process (or page) takes the settings to be from now on. */
+export function devSettingsUse(settings) {
+  devSettingsNow = settings || devSettingsFrom();
+
+  return devSettingsNow;
+}
+
+/** The settings as last read; every key unset until something has read them. */
+export function devSettings() {
+  return devSettingsNow;
+}
+
+/** The one line a feature that needs `key` says while it is unset. */
+export function devSettingsMissing(key) {
+  return `${ key } is not set: it is a key of the ConfigMap ${ DEV_SETTINGS_NAMESPACE }/${ DEV_SETTINGS_MAP }.`;
+}
+
+/**
+ * Dev's own repositories, derived and never listed: the extension's and the skills', each also
+ * without a `-priv` suffix, which is how a private repository's public mirror is named. Lowercased.
+ */
+export function devSettingsOwnRepos(settings = devSettingsNow) {
+  const out = new Set();
+
+  for (const repo of [settings.extensionRepo, settings.skillsRepo]) {
+    if (repo) {
+      out.add(repo.toLowerCase());
+      out.add(repo.toLowerCase().replace(/-priv$/, ''));
+    }
+  }
+
+  return [...out];
+}
+
+/**
+ * A reader for a service: `get(path)` answers the ConfigMap (or throws, with `status` 404 when there
+ * is none), and the answer is held DEV_SETTINGS_HOLD_MS and taken as the process's settings. A
+ * ConfigMap that cannot be read keeps what was read last.
+ */
+export function devSettingsReader({ get, env = {}, now = () => Date.now() }) {
+  let at = -Infinity;
+  let pending = null;
+
+  return async function read() {
+    if (now() - at < DEV_SETTINGS_HOLD_MS) {
+      return devSettingsNow;
+    }
+    if (!pending) {
+      pending = get(`/api/v1/namespaces/${ DEV_SETTINGS_NAMESPACE }/configmaps/${ DEV_SETTINGS_MAP }`)
+        .then((map) => devSettingsUse(devSettingsFrom(map?.data || {}, env)))
+        .catch((e) => (Number(e?.status) === 404 ? devSettingsUse(devSettingsFrom({}, env)) : devSettingsNow))
+        .finally(() => {
+          at = now();
+          pending = null;
+        });
+    }
+
+    return pending;
+  };
+}

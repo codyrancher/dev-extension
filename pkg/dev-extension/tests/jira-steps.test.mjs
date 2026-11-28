@@ -127,7 +127,7 @@ test('a move is only offered at a status the process reaches it from', () => {
 });
 
 test("each move's edits are something to send", () => {
-  const options = { defaults: { team: 'UI', assignee: 'gak', assigneeLabel: 'gary korhonen' } };
+  const options = { defaults: { team: 'UI', assignee: 'triage-lead', assigneeLabel: 'Triage Lead' } };
 
   for (const move of TRIAGE_MOVES) {
     const edits = move.edits(options);
@@ -142,11 +142,11 @@ test('reviewing a new bug is the four edits the document asks for together', () 
   // The one the document is explicit about, and the reason the panel composes an apply rather
   // than offering four buttons: doing them separately is how three of four get done.
   const edits = TRIAGE_MOVES.find((m) => m.id === 'to-triage')
-    .edits({ defaults: { team: 'UI', assignee: 'gak' } });
+    .edits({ defaults: { team: 'UI', assignee: 'triage-lead' } });
 
   assert.equal(edits.toStatus, 'In Triage');
   assert.equal(edits.team, 'UI');
-  assert.equal(edits.assignee, 'gak');
+  assert.equal(edits.assignee, 'triage-lead');
   assert.match(edits.comment, /In Triage/);
 });
 

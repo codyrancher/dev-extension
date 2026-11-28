@@ -19,7 +19,7 @@ const EVENT = {
 
 /** What dev-api's vm does, near enough for a test: the line as an expression over the scope. */
 function checker(event) {
-  const scope = conditionScope(event, 'cody');
+  const scope = conditionScope(event, 'mona');
 
   // eslint-disable-next-line no-new-func
   return (line) => new Function(...Object.keys(scope), `return (${ line });`)(...Object.values(scope));
@@ -58,12 +58,12 @@ test('every constraint holds: run', () => {
 test('the constraint that stopped it is the one reported', () => {
   const d = def();
 
-  d.triggers[1].event.condition = "!p.self\np.comment.author === 'cody'\ne.name === 'pr.commented'";
+  d.triggers[1].event.condition = "!p.self\np.comment.author === 'mona'\ne.name === 'pr.commented'";
   const got = evaluateEvent(d, EVENT, { check: checker(EVENT) });
 
   assert.equal(got.outcome, 'blocked');
-  assert.equal(got.condition, "p.comment.author === 'cody'");
-  assert.equal(got.reason, "p.comment.author === 'cody' was false");
+  assert.equal(got.condition, "p.comment.author === 'mona'");
+  assert.equal(got.reason, "p.comment.author === 'mona' was false");
 });
 
 test('a constraint that throws is an error, not a pass', () => {
@@ -107,7 +107,7 @@ test('constraint lines skip blanks and comments', () => {
 });
 
 test('the scope is a copy: a constraint cannot change the event', () => {
-  const scope = conditionScope(EVENT, 'cody');
+  const scope = conditionScope(EVENT, 'mona');
 
   scope.payload.comment.body = 'changed';
   assert.equal(EVENT.payload.comment.body, 'please fix');

@@ -6,6 +6,7 @@
 // a workspace made from My Work or the Create page is pointed at when nobody says otherwise.
 // Kept per person, beside the other preferences (prefs.ts).
 
+import { instancePasswordValues, newInstanceRandomBytes } from './instance-password';
 import {
   devFetch, clusterBase, cloudCredentialsManifest, secretValue, readClusters, DEV_SYSTEM_NAMESPACE, DEV_API,
 } from './api';
@@ -14,7 +15,8 @@ import { APP_INSTANCE } from './config/constants';
 import { AGENT_NS, AGENT_BASE } from './pod';
 import { readPrefs, patchPrefs } from './prefs';
 import { rancherVersions, RancherVersion } from './github';
-import { DEFAULT_RANCHER_VERSION, rancherSingleApp } from './apps-rancher';
+import { DEFAULT_RANCHER_VERSION } from './apps-rancher';
+import { devSettings } from './dev-settings.mjs';
 import { INSTANCE_ADMINS_CONFIGMAP, instanceAdminValues } from './instance-admins.mjs';
 import { removeInstallation } from './apps';
 import { notePageWrite } from './page-calls';
@@ -326,7 +328,7 @@ function adminsInEffect(bindings: Json): boolean {
 
 /**
  * Rancher's transitioning message, cut to the part a person wants: after the last "thing:"
- * prefix, the first clause. "configuring bootstrap node(s) otter-pool1-x: Waiting for Cluster
+ * prefix, the first clause. "configuring bootstrap node(s) alpha-pool1-x: Waiting for Cluster
  * control plane to be initialized, waiting for …" becomes "Waiting for Cluster control plane
  * to be initialized".
  */
@@ -542,6 +544,13 @@ async function storeAgentBearerViaSteve(name: string, token: string): Promise<vo
 async function managedValues(): Promise<Record<string, string>> {
   const values: Record<string, string> = {};
 
+  // The GitHub app this Rancher logs in with, which the instance shares (the description says so).
+  const github = await devFetch('/v3/authconfigs/github').catch(() => null) as Json;
+
+  if (github?.enabled && /^[A-Za-z0-9.]{8,64}$/.test(String(github.clientId || ''))) {
+    values.githubClientId = String(github.clientId);
+  }
+
   const version = await devFetch('/v3/settings/k3s-default-version').catch(() => null) as Json;
   const want = String(version?.value || version?.default || '').trim();
 
@@ -559,6 +568,15 @@ async function managedValues(): Promise<Record<string, string>> {
   }
 
   return values;
+}
+
+/** The signed-in person's own GitHub account on this Rancher, `{ login, id }`, or null when they have none. */
+async function creatorGithub(): Promise<{ login: string; id: string } | null> {
+  const principals = await devFetch('/v3/principals').catch(() => null) as Json;
+  const mine = (principals?.data || []).find((p: Json) => p?.me && p?.provider === 'github' && p?.principalType === 'user');
+  const id = String(mine?.id || '').replace(/^github_user:\/\//, '');
+
+  return mine && /^\d+$/.test(id) && mine.loginName ? { login: String(mine.loginName), id } : null;
 }
 
 /**
@@ -581,8 +599,8 @@ async function managedValues(): Promise<Record<string, string>> {
  */
 export const RANCHER_REGISTRIES = [
   { id: 'community', label: 'Community (Docker Hub)', host: '', help: 'rancher/rancher, pulled anonymously. No credentials needed.' },
-  { id: 'prime-staging', label: 'Prime (staging)', host: 'stgregistry.suse.com', help: 'Pre-GA Prime builds: the newest head build of each line, alphas and RCs. There is no floating head tag here. Pulled anonymously; your SUSE registry login in Settings is used if you set one.' },
-  { id: 'prime', label: 'Prime (released)', host: 'registry.rancher.com', help: 'Released Prime builds. Pulled anonymously; your SUSE registry login in Settings is used if you set one.' },
+  { id: 'prime-staging', label: 'Prime (staging)', host: 'stgregistry.suse.com', help: 'Pre-GA Prime builds: the newest head build of each line, alphas and RCs. There is no floating head tag here. Pulled anonymously, or with your SUSE registry login once you have signed in.' },
+  { id: 'prime', label: 'Prime (released)', host: 'registry.rancher.com', help: 'Released Prime builds. Pulled anonymously, or with your SUSE registry login once you have signed in.' },
 ] as const;
 
 export type RancherRegistryId = typeof RANCHER_REGISTRIES[number]['id'];
@@ -665,7 +683,7 @@ export async function primeAuth(registry: string): Promise<string> {
   }
   // Half a login is a mistake worth saying so about: sent, it is a pull the registry refuses.
   if (!user || !password) {
-    throw new Error(`Only half of the SUSE registry login is set. Set both PRIME_REGISTRY_USER and PRIME_REGISTRY_PASSWORD in Settings, or clear both to pull ${ host } anonymously.`);
+    throw new Error(`Only half of the SUSE registry login is saved. Sign in to the SUSE registry again, or remove it in Settings → Connections to pull ${ host } anonymously.`);
   }
 
   return btoa(JSON.stringify({ auths: { [host]: { auth: btoa(`${ user }:${ password }`) } } }));
@@ -691,7 +709,9 @@ export async function createRancherInstance(store: Store, name: string, app = RA
     await checkRancherTag(tag, registry);
   }
   const agentToken = agentBearer();
-  const values: Record<string, string> = {
+  // Its own admin password (P2's design section 3): made here for this instance, bootstrapped from its values and
+  // kept in its own Secret rancher-admin by its bundle; never one literal shared by every instance.
+  const values: Record<string, string> = instancePasswordValues({
     ...RANCHER_INSTANCE_VALUES,
     ...(await managedValues()),
     agentToken,
@@ -699,17 +719,23 @@ export async function createRancherInstance(store: Store, name: string, app = RA
     // Before the Installation is written, so half a registry login is refused rather than
     // created and then left pulling with a login the registry rejects.
     primeAuth: await primeAuth(registry),
-  };
+  }, newInstanceRandomBytes);
   const cloudCredentials = await cloudCredentialsManifest().catch(() => '');
 
   if (cloudCredentials) {
     values.cloudCredentials = cloudCredentials;
   }
-  // Read live, like the cloud credentials: dev-system/dev-instance-admins is who else is an
-  // administrator of every instance made from now on.
+  // Read live, like the cloud credentials: the person creating it, dev-system/dev-instance-admins and the
+  // instanceAdminOrgs setting are its administrators. Without a GitHub app on this Rancher, or a GitHub login
+  // of the creator's, it is made with local login only, and `creator` says so.
   const admins = await devFetch(`${ clusterBase('local') }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ INSTANCE_ADMINS_CONFIGMAP }`).catch(() => null);
+  const creator = await creatorGithub();
 
-  Object.assign(values, await instanceAdminValues(admins?.data, [rancherSingleApp().spec.values.githubUserId]));
+  values.creator = creator ? `${ creator.login } (github)` : `${ String(store.getters['auth/v3User']?.id || 'unknown') } (local)`;
+  if (!values.githubClientId) {
+    values.githubAuth = 'false';
+  }
+  Object.assign(values, await instanceAdminValues(admins?.data, [], { creator, orgs: devSettings().instanceAdminOrgs }));
 
   const instance = await store.dispatch('management/create', {
     type:     APP_INSTANCE,

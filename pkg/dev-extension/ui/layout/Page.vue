@@ -87,6 +87,17 @@ export default {
   }
 }
 
+/*
+ * A page of boxed card widgets (My Work): each widget's header is one 48px row whether it is open or shut (it was
+ * 45 open and 55 shut), so a shut widget is its header and nothing under it.
+ */
+.ui-page--cards :deep(.dev-section--boxed > .dev-section__head--press),
+.ui-page--cards :deep(.dev-section--boxed > .dev-section__head--press.dev-section__head--open) {
+  box-sizing:    border-box;
+  min-height:    48px;
+  padding-block: 0;
+}
+
 @media (max-width: 760px) {
   .ui-page {
     padding: var(--dev-inset) var(--dev-inset) var(--dev-space-6);
@@ -97,20 +108,45 @@ export default {
   }
 
   /*
-   * A content page's widgets on a phone (the cards-grid addendum, 2026-11-27): the page's 10px inset is
-   * the only side inset, so a card is the screen less 10px a side (370 at 390). Each boxed section keeps
-   * its header and its top and bottom room, and gives up its side padding and side borders, the same for
-   * every widget on the page.
+   * A content page's widgets on a phone. Each widget is one bordered box with its cards INSIDE it (the person,
+   * 2026-11-28: the cards "share the same border as the accordion, they don't appear to be inside"): 12px of the
+   * section's own surface between its inner edge and each card's border, both sides, as desktop has 16. Not a
+   * borderless sunk band: a box with a border around its cards reads as nesting the same way at every width, and a
+   * shut section is still a box of its own rather than a stripe.
+   *
+   * Every line of a section that is not a card - its header, "Show all", a disclosure, a notice - starts where the
+   * cards' words start (`--ui-cards-text`: the 12px inset and a card's own 16px, its border included, UiItemCard on
+   * a phone), and its card lists reach back out by that 16px to the inset. A header is one 48px row whether open or
+   * shut, so a shut section is just its header.
    */
   .ui-page--cards :deep(.dev-section--boxed) {
-    padding-inline:     0 !important;
-    border-inline-width: 0;
-    border-radius:      0;
+    --ui-cards-inset:   12px;
+    --ui-cards-text:    calc(var(--ui-cards-inset) + 16px);
+
+    padding-inline:     var(--ui-cards-text) !important;
   }
 
-  .ui-page--cards :deep(.dev-section--boxed > .dev-section__head--press) {
-    margin-inline:  0;
-    padding-inline: 0;
+  .ui-page--cards :deep(.dev-section--boxed .ui-list--grid) {
+    margin-inline: -16px;
+  }
+
+  .ui-page--cards :deep(.dev-section--boxed > .dev-section__head--press),
+  .ui-page--cards :deep(.dev-section--boxed > .dev-section__head--press.dev-section__head--open) {
+    flex-wrap:      nowrap;
+    /* Over the phone's 44px touch rule (design/mobile.css, !important). */
+    min-height:     48px !important;
+    margin-inline:  calc(-1 * var(--ui-cards-text));
+    padding-inline: var(--ui-cards-text);
+  }
+
+  /* Its chevron in a 44px box whose right edge is the cards' content edge, over their split buttons' carets. */
+  .ui-page--cards :deep(.dev-section--boxed > .dev-section__head--press > .dev-section__chevron) {
+    display:         flex;
+    flex:            0 0 44px;
+    align-items:     center;
+    justify-content: center;
+    height:          44px;
+    margin-left:     calc(-1 * var(--dev-space-3));
   }
 }
 </style>

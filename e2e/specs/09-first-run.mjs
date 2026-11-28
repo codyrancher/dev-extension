@@ -1,41 +1,38 @@
-// 09: First-run onboarding & on-demand prompts — Quick Setup, Notes backup opt-in, and tool secret modals.
+// 09: First-run onboarding & on-demand asks: the GitHub connect sheet, Notes backup opt-in, one connection's ask at a
+// time (Jira, Figma), and Settings → Connections. Nothing is typed or saved: the sheets are opened by address only.
 import assert from 'node:assert/strict';
 import { devUrl } from '../lib/rancher-auth.mjs';
 import { sleep } from '../lib/cdp-driver.mjs';
 
 export const name = '09-first-run';
 
+/** The open connect sheet's secret field: masked, marked for the recordings' censoring, never prefilled. */
+const SECRET_FIELD = `(() => {
+  const f = document.querySelector('[data-secret]');
+  const input = f && (f.matches('input') ? f : f.querySelector('input'));
+
+  return input ? { type: input.type, empty: !input.value, autocomplete: input.getAttribute('autocomplete') || '' } : null;
+})()`;
+
 export async function run(ctx) {
   const { page, baseUrl, channel, record } = ctx;
 
-  // 1. Quick Start, for ?setup=1 only: GitHub, then the coding agent. It can be closed at any point, and a token is
-  // checked with GitHub before Save is offered, so nothing is saved here (install-onboarding F13, F14).
-  await ctx.step('Quick Start — Step 1: Connect GitHub');
+  // 1. The GitHub ask (onboarding P3): one sheet, why + what it unlocks, the pre-filled token link, one masked field,
+  // and nothing saved until a check passes. `?setup=1` opens it by address.
+  await ctx.step('Connect GitHub sheet');
   await page.goto(devUrl(baseUrl, 'my-work?setup=1', { channel }), { waitMs: 2200 });
-  await page.waitFor('[data-testid="quick-setup-step-1"]');
-  await page.waitFor('[data-testid="setup-github-token"]');
-  await page.waitFor('[data-testid="setup-github-token-link"]');
-  const hasCloseBtn = await page.eval(`!!document.querySelector('.dev-modal__close')`);
+  await page.waitFor('[data-testid="connect-ask-github"]');
+  await page.waitFor('[data-testid="connect-create-link"]');
+  const github = await page.eval(SECRET_FIELD);
 
-  assert.equal(hasCloseBtn, true, 'Quick Start can be closed');
-  const saveEnabled = await page.eval(`!document.querySelector('[data-testid="setup-github-save"]')?.disabled`);
+  assert.ok(github, 'the GitHub sheet has a secret field');
+  assert.equal(github.type, 'password', 'the token field is masked');
+  assert.equal(github.empty, true, 'the token field starts empty');
+  const link = await page.eval(`document.querySelector('[data-testid="connect-create-link"]')?.href || ''`);
 
-  assert.equal(saveEnabled, false, 'Save waits for GitHub to answer for the token');
+  assert.match(link, /github\.com\/settings\/tokens/, 'the create-a-token link goes to GitHub');
   await sleep(500);
-  await ctx.snap('09-first-run-step-1-github');
-
-  await ctx.step('Quick Start — Step 2: Choose coding agent');
-  await page.click('[data-testid="quick-setup-next"]', { smooth: record });
-  await page.waitFor('[data-testid="quick-setup-step-2"]');
-  await page.waitFor('[data-testid="setup-agent-save"]');
-  await page.click('[data-testid="setup-agent-cli-agy"]', { smooth: record });
-  await sleep(400);
-  await page.click('[data-testid="setup-agent-cli-claude"]', { smooth: record });
-  await sleep(400);
-  const shared = await page.eval(`document.querySelector('[data-testid="setup-agent-shared"]')?.innerText || ''`);
-
-  assert.match(shared, /shared/, 'the step says the CLI login is shared');
-  await ctx.snap('09-first-run-step-2-agent');
+  await ctx.snap('09-first-run-connect-github');
 
   // 2. Notes first-visit backup opt-in modal.
   await ctx.step('Notes first-visit backup prompt');
@@ -47,20 +44,25 @@ export async function run(ctx) {
   await sleep(800);
   await ctx.snap('09-first-run-notes-backup');
 
-  // 3. On-demand tool credential modals (Jira & Figma).
-  await ctx.step('On-demand credential modal: Connect Jira');
-  await page.goto(devUrl(baseUrl, 'my-work?prompt-secret=jira', { channel }), { waitMs: 2200 });
-  await page.waitFor('[data-testid="secret-prompt-modal"]');
-  await page.waitFor('[data-testid="secret-prompt-input-JIRA_TOKEN"]');
-  await sleep(800);
-  await ctx.snap('09-first-run-jira-prompt');
+  // 3. One connection's ask at a time, opened where it's needed (here by address).
+  for (const [id, where] of [['jira', 'my-work'], ['figma', 'tools']]) {
+    await ctx.step(`On-demand ask: ${ id }`);
+    await page.goto(devUrl(baseUrl, `${ where }?prompt-secret=${ id }`, { channel }), { waitMs: 2200 });
+    await page.waitFor(`[data-testid="connect-ask-${ id }"]`);
+    await sleep(800);
+    await ctx.snap(`09-first-run-${ id }-ask`);
+  }
 
-  await ctx.step('On-demand credential modal: Connect Figma');
-  await page.goto(devUrl(baseUrl, 'tools?prompt-secret=figma', { channel }), { waitMs: 2200 });
-  await page.waitFor('[data-testid="secret-prompt-modal"]');
-  await page.waitFor('[data-testid="secret-prompt-input-FIGMA_API_KEY"]');
-  await sleep(800);
-  await ctx.snap('09-first-run-figma-prompt');
+  // 4. Settings → Connections: every connection's status in words, and no credential inputs on the page itself.
+  await ctx.step('Settings → Connections');
+  await page.goto(devUrl(baseUrl, 'settings', { channel }), { waitMs: 2200 });
+  await page.waitFor('[data-testid="settings-connections"]');
+  const inputs = await page.eval(`document.querySelectorAll('[data-testid="settings-connections"] input').length`);
 
-  return 'Quick Start (closable, checks before saving), Notes backup opt-in, and on-demand Jira/Figma modals verified';
+  assert.equal(inputs, 0, 'Connections has no inputs: every change goes through the connect sheet');
+  await sleep(500);
+  await ctx.snap('09-first-run-connections');
+  void record;
+
+  return 'Connect GitHub sheet (masked, empty, token link), Notes backup opt-in, Jira/Figma asks, Connections without inputs verified';
 }

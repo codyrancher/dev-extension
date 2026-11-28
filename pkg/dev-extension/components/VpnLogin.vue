@@ -2,16 +2,15 @@
 /**
  * Logging in to the shared VPN: the one-time code, and who is waiting for it.
  *
- * The username, password and the profile are in the person's secret store (Settings → VPN), so all
+ * The username, password and the profile are in the person's secret store (Settings → Connections), so all
  * a daily login asks for is the code. The code field is always offered: dev-api reads the store again
  * for the login, so a status that said a key was missing cannot stand between the person and the VPN.
  *
  * Shown over every Dev page when something asked for the VPN while it was down (DevShell), and from the
  * Tools page's VPN card.
  */
-import { LabeledInput } from '@components/Form/LabeledInput';
 import {
-  Box, Stack, UiBanner, UiButton, UiIcon, UiLink, UiModal, UiText,
+  Box, Stack, UiBanner, UiButton, UiField, UiIcon, UiLink, UiModal, UiSecretInput, UiText,
 } from '../ui';
 import { vpnLogin, vpnDismiss } from '../vpn';
 import { promptForSecret } from '../secret-prompt';
@@ -21,7 +20,7 @@ export default {
   name: 'VpnLogin',
 
   components: {
-    Box, LabeledInput, Stack, UiBanner, UiButton, UiIcon, UiLink, UiModal, UiText,
+    Box, Stack, UiBanner, UiButton, UiField, UiIcon, UiLink, UiModal, UiSecretInput, UiText,
   },
 
   props: {
@@ -105,7 +104,7 @@ export default {
 
 <template>
   <UiModal
-    title="Log in to the ECM VPN"
+    title="Enter your VPN code"
     size="medium"
     data-testid="vpn-login"
     @close="notNow"
@@ -162,15 +161,15 @@ export default {
         as="form"
         @submit.prevent="submit"
       >
-        <LabeledInput
-          v-model:value="otp"
-          label="One-time code"
-          placeholder="123456"
-          :disabled="busy"
-          data-testid="vpn-otp"
-          autocomplete="one-time-code"
-          inputmode="numeric"
-        />
+        <UiField label="One-time code">
+          <UiSecretInput
+            v-model="otp"
+            connection="vpn"
+            aria-label="One-time code"
+            :disabled="busy"
+            data-testid="vpn-otp"
+          />
+        </UiField>
       </Box>
       <UiBanner
         v-if="error"

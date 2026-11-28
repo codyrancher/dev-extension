@@ -450,7 +450,7 @@ export async function devFetch(url, init = {}) {
   if (url === '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/prefs/me' && init.method === 'PATCH') {
     it.patches++;
     const prefs = prefsPatchApply(JSON.parse(it.stored?.data?.['prefs.json'] || '{}'), JSON.parse(init.body).ops);
-    it.stored = { metadata: { name: 'dev-prefs-me', annotations: { 'dev.rancher.io/written-by': 'user-r4mdd' } }, data: { 'prefs.json': JSON.stringify(prefs) } };
+    it.stored = { metadata: { name: 'dev-prefs-me', annotations: { 'dev.rancher.io/written-by': 'user-abc12' } }, data: { 'prefs.json': JSON.stringify(prefs) } };
     return { prefs, tries: 1 };
   }
   if ((init.method || 'GET') === 'GET') {

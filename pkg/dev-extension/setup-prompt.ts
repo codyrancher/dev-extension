@@ -1,54 +1,27 @@
-// The one focused setup prompt a page can have open: GitHub or the coding agent, for requireSetup
-// (setup-status.ts) and for the status chip's fixes. DevShell draws it (SetupPromptModal), as it draws
-// SecretPromptModal for an integration's keys; the promise answers whether the person finished it.
-import { reactive } from 'vue';
+// What requireSetup (setup-status.ts) and the inbox open for GitHub: since onboarding P3 the one ask
+// (connect.ts), so a token is asked for the same way wherever it is needed. The coding agent's sign-in is
+// no longer asked here: it is asked by the conversation that needs it, when its agent starts (decision D1),
+// and the agent itself defaults to Claude Code, changed in Settings.
+import { ask, registerAskHost, askHosted } from './connect';
 
 export type SetupPromptStep = 'github' | 'agent';
 
-export const setupPromptState = reactive<{
-  open: boolean;
-  seq: number;
-  step: SetupPromptStep | '';
-  why: string;
-  resolve: ((done: boolean) => void) | null;
-}>({
-  open: false, seq: 0, step: '', why: '', resolve: null,
-});
-
-/** Whether a page that can draw the prompt is mounted: with none, there is nobody to ask. */
-let hosts = 0;
-
+/** Kept for callers that registered a host before P3: the ask's own registration. */
 export function registerSetupPromptHost(): () => void {
-  hosts++;
-
-  return () => {
-    hosts = Math.max(0, hosts - 1);
-  };
+  return registerAskHost();
 }
 
 export function setupPromptHosted(): boolean {
-  return hosts > 0;
+  return askHosted();
 }
 
-/** Open the prompt for one step, and answer whether the person finished it (false for Cancel). */
-export function openSetupPrompt(step: SetupPromptStep, why = ''): Promise<boolean> {
-  if (setupPromptState.resolve) {
-    setupPromptState.resolve(false);
+/** Open the ask for one step, and answer whether it was saved (false for Not now). */
+export function openSetupPrompt(step: SetupPromptStep, _why = ''): Promise<boolean> {
+  if (step === 'agent') {
+    // The agent needs no ask before it starts: Claude Code is the default, and its sign-in is asked in the
+    // conversation that starts it.
+    return Promise.resolve(true);
   }
 
-  return new Promise((resolve) => {
-    setupPromptState.step = step;
-    setupPromptState.why = why;
-    setupPromptState.seq++;
-    setupPromptState.resolve = resolve;
-    setupPromptState.open = true;
-  });
-}
-
-export function closeSetupPrompt(done = false): void {
-  const fn = setupPromptState.resolve;
-
-  setupPromptState.open = false;
-  setupPromptState.resolve = null;
-  fn?.(done);
+  return ask('github');
 }

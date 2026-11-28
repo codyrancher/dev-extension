@@ -14,7 +14,7 @@ export const SETUP_INTEGRATION_KEYS = {
   jira:       ['JIRA_TOKEN'],
   figma:      ['FIGMA_API_KEY'],
   confluence: ['CONFLUENCE_TOKEN'],
-  vpn:        ['VPN_USERNAME', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH'],
+  vpn:        ['VPN_REMOTE', 'VPN_USERNAME', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH'],
 };
 
 /** The scopes Dev's token link asks for: `project` rather than `read:project`, since moving a card on a board writes. */
@@ -31,7 +31,7 @@ function setupClusterStep(install) {
   const rows = install?.steps || [];
   const progress = { done: rows.filter((r) => r.status === 'ready').length, total: rows.length };
   const step = {
-    id: 'cluster', label: 'Dev is running on this cluster', why: 'Dev runs a few services in this cluster: an API, the agent pod and an aggregated API that carries your writes as you.', required: true, progress,
+    id: 'cluster', label: 'Dev is running on this cluster', why: 'Dev runs a few services in this cluster: Dev\'s API, the agent pod and an API that Rancher serves for Dev, which carries your writes as you.', required: true, progress,
   };
 
   if (phase === 'ready' || phase === 'upgrading') {
@@ -57,45 +57,59 @@ function setupClusterStep(install) {
   return { ...step, state: 'running', detail: phase === 'bootstrapping' ? 'Setting up Dev\'s services.' : 'Checking Dev\'s services.' };
 }
 
+/** Why a saved token stopped working, in the few words the reconnect card and the inbox put in brackets. */
+export function setupGithubReason(github) {
+  if (github?.state === 'refused') {
+    return 'it was revoked or has expired';
+  }
+  if (github?.state === 'missing-scope' && github?.missing?.includes('repo')) {
+    return 'it is missing repo';
+  }
+
+  return 'GitHub refused it';
+}
+
 function setupGithubStep(keys, github) {
   const step = {
     id:       'github',
     label:    'Connect GitHub',
-    why:      'Dev reads the pull requests and issues waiting on you, and your agents clone and push with it. The token is stored in your own Secret on this cluster.',
+    why:      'Connect GitHub to see the pull requests and issues waiting on you.',
     required: true,
     tokenUrl: SETUP_GITHUB_TOKEN_URL,
   };
 
   if (!keys) {
-    return { ...step, state: 'todo', detail: 'Checking your token…' };
+    return { ...step, state: 'todo', detail: '' };
   }
   if (!keys.includes('GH_TOKEN')) {
-    return { ...step, state: 'todo', detail: 'No GitHub token yet.' };
+    return { ...step, state: 'todo', detail: '' };
   }
+  // A saved token that stopped working: one card, one sentence, one Replace token (P3, section 7).
   if (github?.fatal) {
-    return { ...step, state: 'failed', label: 'Replace your GitHub token', detail: github.detail };
+    return {
+      ...step, state: 'failed', label: 'GitHub is disconnected', detail: `Your GitHub token stopped working (${ setupGithubReason(github) }).`,
+    };
   }
 
   return { ...step, state: 'done', ...(github?.detail ? { detail: github.detail } : {}), ...(github?.login ? { label: `GitHub: @${ github.login }` } : {}) };
 }
 
 function setupAgentStep(prefs, health) {
-  const cli = prefs?.cli || '';
+  // Claude Code unless the person chose another (decision D1): choosing is not a step, and the sign-in is asked
+  // by the conversation that first starts it, so nothing here is required before Dev is useful.
+  const cli = prefs?.cli || 'claude';
   const name = SETUP_CLI_NAMES[cli] || 'your coding agent';
   const step = {
-    id: 'agent', label: 'Choose your coding agent', why: 'It runs in every workspace. Its login is shared by everyone on this Rancher; per-person logins are coming.', required: true,
+    id: 'agent', label: `Coding agent: ${ name }`, why: 'Your agents run on your Claude account. It asks you to sign in when it first starts.', required: false,
   };
-
-  if (!cli) {
-    return { ...step, state: 'todo', detail: 'Pick Claude Code or Antigravity, and the model and effort new conversations start with.' };
-  }
   const signin = health?.cli?.[cli];
 
   if (signin?.state === 'signed-out') {
     return { ...step, state: 'todo', label: `Sign ${ name } in`, detail: `${ signin.detail } Conversations stop at a sign-in prompt until someone signs it in.` };
   }
 
-  return { ...step, state: 'done', label: `Coding agent: ${ name }`, ...(signin?.state === 'not-installed' ? { detail: signin.detail } : {}) };
+  // Not done before anyone has signed in (P3, 3.2): only a sign-in the plan-usage read saw counts.
+  return { ...step, state: signin?.state === 'signed-in' ? 'done' : 'todo', ...(signin?.state === 'not-installed' ? { detail: signin.detail } : {}) };
 }
 
 function setupIntegrationStep(id, keys, later) {
@@ -106,7 +120,7 @@ function setupIntegrationStep(id, keys, later) {
     jira:       'Lists your team\'s SURE bugs in My Work and lets agents read Jira issues.',
     figma:      'Lets design reviews read the Figma frames an issue or pull request links.',
     confluence: 'Lets conversations search and read docs on Confluence.',
-    vpn:        'Lets workspaces reach internal networks through SUSE InfraVPN.',
+    vpn:        'Lets workspaces reach a lab\'s private network through your VPN profile.',
   };
   const need = SETUP_INTEGRATION_KEYS[id];
   const set = !!keys && need.every((k) => keys.includes(k));
@@ -226,4 +240,20 @@ export function setupGithubWouldConflict(health, holdsOwn) {
   }
 
   return !g.named && (Number(g.holding) || 0) >= 1 && !holdsOwn;
+}
+
+/**
+ * Get set up's heading on My Work, from the widget's own title and the steps: "Last step · Connect GitHub" when
+ * connecting GitHub is the one required step left, which is a first visit right after P2's "Dev is installed." (the
+ * coordinator's wording, 2026-11-28, so the two cards agree that one step is left); "Get set up · 2 steps" when more
+ * are open; the title alone when none is, or when GitHub's token stopped working (the card's own heading says so).
+ */
+export function setupCardTitle(title, steps = []) {
+  const open = (steps || []).filter((s) => s.required && s.id !== 'cluster' && s.state === 'todo');
+
+  if (open.length === 1 && open[0].id === 'github') {
+    return 'Last step · Connect GitHub';
+  }
+
+  return open.length ? `${ title } · ${ open.length } step${ open.length === 1 ? '' : 's' }` : title;
 }

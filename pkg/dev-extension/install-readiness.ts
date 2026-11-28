@@ -1,14 +1,20 @@
-// The install rows, read back from the cluster after an admin's install pass (install-onboarding F7,
-// AC 7 and 9): a row is ready when its Deployment is Available, the aggregator's APIService too, and
-// the Apps Plus CRDs are Established. Until then it is running, with the pod's own reason when one
-// stands out; past twice its typical time it is stuck (install-phase.mjs); a reason that waiting will
-// not clear (ImagePullBackOff, CrashLoopBackOff) is failed at once.
+// The install rows, read back from the cluster after an admin's install pass (install-onboarding F7, P2's R10 to R13):
+// a row is ready when what it covers runs: the two namespaces, the permissions, each Deployment Available, the
+// aggregator's APIService Available, the Apps Plus CRDs Established with the default template in them, the agent pod
+// and the shared browser. Until then it is running, with what it is doing; a pod's own reason, read from it and its
+// events, becomes a failure in a person's words (install-messages.mjs); past twice its typical time with no known
+// fault it is slow (install-phase.mjs).
 //
-// Admins only: it reads Deployments, pods, an APIService and CRDs, which nobody else may. Everybody
-// else reads the same facts from dev-api's GET /system/health (status.ts).
-import { devFetch, clusterBase, DEV_SYSTEM_NAMESPACE } from './api';
+// Admins only: it reads Deployments, pods, events, an APIService and CRDs, which nobody else may. Everybody else
+// reads the same facts from dev-api's GET /system/health (status.ts).
+import { devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, OUR_VERSION } from './api';
+import { CHANNEL } from './channel';
+import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { AGENT_NS, AGENT_OBJECT } from './pod';
 import { serviceReadinessOf, serviceReadinessApiService } from './service-readiness.mjs';
+import { installPodFailure, installApiServiceFailure } from './install-messages.mjs';
+import { installSetupReady } from './install-phase.mjs';
+import { DEFAULT_APP } from './config/constants';
 import {
   installState, setInstallStep, markInstallWritten, registerInstallVerify,
 } from './install-state';
@@ -18,15 +24,23 @@ type Json = any;
 
 const LOCAL = clusterBase('local');
 
-/** The aggregator's APIService, whose Available condition decides whether the aggregator row is ready. */
-const UI_AGG_APISERVICE_NAME = 'v1alpha1.ui.dev-extension.ourhome.dev';
-
-/** The Deployment behind each row, and its pods' `app` label. */
-const SERVICE_ROWS: { step: string; namespace: string; name: string }[] = [
-  { step: 'extApi', namespace: DEV_SYSTEM_NAMESPACE, name: 'external-services-api' },
-  { step: 'devApi', namespace: DEV_SYSTEM_NAMESPACE, name: 'dev-api' },
-  { step: 'uiAgg', namespace: DEV_SYSTEM_NAMESPACE, name: 'ui-aggregator-api' },
-  { step: 'agent', namespace: AGENT_NS, name: AGENT_OBJECT },
+/** The Deployment behind each row, its pods' `app` label, and how a person names it. */
+const SERVICE_ROWS: { step: string; namespace: string; name: string; service: string }[] = [
+  {
+    step: 'extApi', namespace: DEV_SYSTEM_NAMESPACE, name: 'external-services-api', service: 'The external services API',
+  },
+  {
+    step: 'devApi', namespace: DEV_SYSTEM_NAMESPACE, name: 'dev-api', service: 'Dev\'s API',
+  },
+  {
+    step: 'uiAgg', namespace: DEV_SYSTEM_NAMESPACE, name: 'ui-aggregator-api', service: 'The API that Rancher serves for Dev',
+  },
+  {
+    step: 'agent', namespace: AGENT_NS, name: AGENT_OBJECT, service: 'The agent pod',
+  },
+  {
+    step: 'browser', namespace: DEV_SYSTEM_NAMESPACE, name: 'github-browser', service: 'The shared browser',
+  },
 ];
 
 const APPS_PLUS_CRD_NAMES = ['apps.appsplus.io', 'appinstances.appsplus.io'];
@@ -47,11 +61,31 @@ async function readOne(path: string): Promise<Json> {
 async function readPods(namespace: string, app: string): Promise<Json[]> {
   const list = await readOne(`/v1/pods/${ namespace }?labelSelector=app%3D${ app }`);
 
-  return list?.data || [];
+  // Steve answers with every pod in the namespace whatever labelSelector says (api.ts, WORKSPACE_FILTER), so a row
+  // would otherwise report another service's pod: the shared browser's row named dev-api's node:24.
+  return (list?.data || []).filter((p: Json) => p?.metadata?.labels?.app === app);
 }
 
-/** A row's state from one Deployment's readiness, keeping it running while its own install step still runs. */
-function settleService(stepId: string, name: string, read: { state: string; reason: string; rolling?: boolean }): void {
+/** A namespace's events, read once per pass: where an image pull's real cause is under its BackOff. */
+async function readEvents(namespace: string): Promise<Json[]> {
+  const list = await readOne(`/api/v1/namespaces/${ namespace }/events`);
+
+  return list?.items || [];
+}
+
+/** What a pulling pod is doing, from its newest Pulling event: "Downloading node:24". */
+function doingOf(pods: Json[], events: Json[]): string {
+  const names = new Set(pods.map((p) => p?.metadata?.name));
+  const pulling = events.filter((e) => names.has(e?.involvedObject?.name) && e.reason === 'Pulling')
+    .sort((a, b) => String(b.lastTimestamp || '').localeCompare(String(a.lastTimestamp || '')))[0];
+  const pulled = events.some((e) => names.has(e?.involvedObject?.name) && e.reason === 'Pulled');
+  const image = (/image "([^"]+)"/.exec(String(pulling?.message || '')) || [])[1] || '';
+
+  return pulling && !pulled && image ? `Downloading ${ image.replace(/@sha256:[0-9a-f]{12}[0-9a-f]+$/, '') }` : '';
+}
+
+/** A row's state from one Deployment's readiness and its pods, keeping it running while its own install step still runs. */
+function settleService(stepId: string, name: string, read: { state: string; reason: string; rolling?: boolean }, failure: Json, doing: string): void {
   const row = installState.steps.find((s) => s.id === stepId);
 
   if (!row) {
@@ -62,54 +96,138 @@ function settleService(stepId: string, name: string, read: { state: string; reas
       markInstallWritten(name);
     }
     setInstallStep(stepId, 'ready', read.rolling ? 'Running; moving onto the new release…' : 'Running', read.reason);
+  } else if (failure) {
+    setInstallStep(stepId, 'failed', failure.what, failure.quote);
+    row.failure = failure;
   } else if (read.state === 'down') {
     setInstallStep(stepId, 'failed', `Not running: ${ read.reason }`, read.reason);
+    row.failure = null;
   } else if (read.state === 'missing' && row.status !== 'running') {
-    setInstallStep(stepId, 'failed', `Not created. ${ installState.problems[`apps.deployments/${ name }`] || 'Retry setup to create it.' }`, 'not created');
+    setInstallStep(stepId, 'failed', `Not created. ${ installState.problems[`apps.deployments/${ name }`] || 'Retry setup to create it.' }`, installState.problems[`apps.deployments/${ name }`] || 'not created');
   } else {
     setInstallStep(stepId, 'running', read.reason ? `Waiting: ${ read.reason }` : 'Waiting for it to run…', read.reason);
+    row.doing = doing;
   }
 }
 
 /** Read every row once and set each from what the cluster says. Returns whether anything is still coming up. */
 export async function readInstallReadiness(): Promise<boolean> {
-  const namespace = await readOne(`/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }`);
+  const [devSystem, devAgents] = await Promise.all([readOne(`/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }`), readOne(`/v1/namespaces/${ AGENT_NS }`)]);
+  const cluster = installState.steps.find((s) => s.id === 'cluster');
 
-  if (namespace) {
-    setInstallStep('rbac', 'ready', 'dev-system exists');
-  } else if (namespace === null) {
+  // Row 1's own failure (a refused dry run) is the Cluster check's to say; a read only confirms the namespaces.
+  if (devSystem && devAgents && cluster?.status !== 'failed') {
+    setInstallStep('cluster', 'ready');
+  }
+  if (devSystem) {
+    const role = await readOne(`/v1/rbac.authorization.k8s.io.roles/${ DEV_SYSTEM_NAMESPACE }/claude-credentials`);
+
+    if (role) {
+      setInstallStep('rbac', 'ready', 'Roles and bindings made');
+    }
+  } else if (devSystem === null && installState.steps.find((s) => s.id === 'rbac')?.status !== 'pending') {
     setInstallStep('rbac', 'failed', `dev-system was not created. ${ installState.problems[`namespaces/${ DEV_SYSTEM_NAMESPACE }`] || '' }`.trim(), 'not created');
   }
+  const events: Record<string, Json[]> = {
+    [DEV_SYSTEM_NAMESPACE]: devSystem ? await readEvents(DEV_SYSTEM_NAMESPACE) : [],
+    [AGENT_NS]:             devAgents ? await readEvents(AGENT_NS) : [],
+  };
 
-  await Promise.all(SERVICE_ROWS.map(async({ step, namespace: ns, name }) => {
+  await Promise.all(SERVICE_ROWS.map(async({
+    step, namespace: ns, name, service,
+  }) => {
+    const row = installState.steps.find((s) => s.id === step);
+
+    if (!row || row.status === 'pending') {
+      return;
+    }
     const [deployment, pods] = await Promise.all([readOne(`/v1/apps.deployments/${ ns }/${ name }`), readPods(ns, name)]);
 
     if (deployment === undefined) {
       return;
     }
     let read = serviceReadinessOf(deployment, pods);
+    let failure = read.state === 'ready' ? null : installPodFailure({ pods, events: events[ns] } as Json, {
+      service, version: OUR_VERSION, object: row.resourceLabel,
+    });
 
     // The aggregator is only of use once the apiserver routes to it.
     if (step === 'uiAgg' && read.state === 'ready') {
-      const apiService = await readOne(`/v1/apiregistration.k8s.io.apiservices/${ UI_AGG_APISERVICE_NAME }`);
+      const apiService = await readOne(`/v1/apiregistration.k8s.io.apiservices/${ UI_AGG_APISERVICE }`);
       const api = apiService === undefined ? null : serviceReadinessApiService(apiService);
 
       if (api && api.state !== 'ready') {
         read = { state: api.state === 'down' ? 'down' : 'starting', reason: `APIService: ${ api.reason }`, rolling: false };
+        // Unavailable past its typical time is a fault waiting will not fix (FailedDiscoveryCheck): said as one.
+        failure = row.startedAt && Date.now() - row.startedAt > 2 * row.typicalMs ? installApiServiceFailure(apiService) : null;
       }
     }
-    settleService(step, name, read);
+    settleService(step, name, read, failure, doingOf(pods, events[ns]));
   }));
 
-  const crds = await Promise.all(APPS_PLUS_CRD_NAMES.map((name) => readOne(`/v1/apiextensions.k8s.io.customresourcedefinitions/${ name }`)));
+  const apps = installState.steps.find((s) => s.id === 'apps');
 
-  if (crds.every((crd) => crd !== undefined)) {
-    const established = crds.every((crd) => crd && (crd.status?.conditions || []).some((c: Json) => c.type === 'Established' && c.status === 'True'));
+  if (apps && apps.status !== 'pending') {
+    const crds = await Promise.all(APPS_PLUS_CRD_NAMES.map((name) => readOne(`/v1/apiextensions.k8s.io.customresourcedefinitions/${ name }`)));
 
-    setInstallStep('apps', established ? 'ready' : 'failed', established ? 'Registered' : 'The Apps Plus CRDs are not registered, so no workspace template can be installed. Retry setup.', established ? '' : 'CRDs missing');
+    if (crds.every((crd) => crd !== undefined)) {
+      const established = crds.every((crd) => crd && (crd.status?.conditions || []).some((c: Json) => c.type === 'Established' && c.status === 'True'));
+      // The templates themselves, through the API Kubernetes serves for the CRD: a type with no App in it is a
+      // Rancher where no workspace can be made (P2's first fresh install found exactly that).
+      const app = established ? await readOne(`/apis/appsplus.io/v1alpha1/apps/${ DEFAULT_APP }`) : null;
+
+      if (established && app) {
+        setInstallStep('apps', 'ready', 'Registered, with the workspace templates');
+      } else if (established) {
+        setInstallStep('apps', 'running', 'Waiting for Rancher to learn the new types, then making the templates…');
+        apps.doing = 'Making the workspace templates';
+      } else if (apps.status !== 'running') {
+        setInstallStep('apps', 'failed', 'The Apps Plus CRDs are not registered, so no workspace template can be installed. Retry setup.', 'CRDs missing');
+      }
+    }
   }
 
-  return installState.steps.some((s) => s.status === 'running') || Object.keys(installState.writing).length > 0;
+  // Every row that holds the gate is ready: the page that started (or follows) setup turns to "Dev is installed." (R14),
+  // and the tab running it says so on the marker (install-setup.ts).
+  if (installState.setupStartedAt && !installState.setupDoneAt && installSetupReady(installState.steps)) {
+    installState.setupDoneAt = Date.now();
+    installState.readyCard = true;
+    if (!installState.following) {
+      const { markSetupDone } = await import('./install-setup');
+
+      markSetupDone().catch(() => undefined);
+    }
+  }
+
+  // While a setup this page started or follows is not done, a failed row is read again too: the cluster may recover by
+  // itself (an image pull retried after the network came back), and the row turns Ready without a press (R13, PM 14).
+  const settling = !!installState.setupStartedAt && !installState.setupDoneAt && installState.steps.some((s) => s.status === 'failed');
+
+  return settling || installState.steps.some((s) => s.status === 'running') || Object.keys(installState.writing).length > 0;
+}
+
+/**
+ * Retry setup's first move for a row whose pods wait on an image (P2's pass 4): those pods are deleted, so their
+ * Deployment makes new ones that pull now, rather than after the kubelet's back-off of up to five minutes.
+ */
+export async function kickWaitingPods(): Promise<void> {
+  if (CHANNEL === 'live') {
+    return;
+  }
+  for (const { step, namespace, name } of SERVICE_ROWS) {
+    const row = installState.steps.find((s) => s.id === step);
+
+    if (row?.status !== 'failed' || !/^pull-/.test(row.failure?.id || '')) {
+      continue;
+    }
+    for (const pod of await readPods(namespace, name)) {
+      const waiting = (pod?.status?.containerStatuses || []).some((c: Json) => /ImagePullBackOff|ErrImagePull/.test(c?.state?.waiting?.reason || ''));
+
+      if (waiting) {
+        await devFetch(`${ LOCAL }/v1/pods/${ namespace }/${ pod.metadata.name }`, { method: 'DELETE' }).catch(() => undefined);
+      }
+    }
+  }
 }
 
 let loop: ReturnType<typeof setTimeout> | null = null;

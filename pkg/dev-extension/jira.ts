@@ -1,5 +1,5 @@
-// Jira (jira.suse.com): the SURE project's inbound customer bugs for the Rancher UI team, and
-// the states the team's triage process moves them through.
+// Jira (the server the cluster's `jiraBase` setting names): the SURE project's inbound customer bugs for a
+// team, and the states the team's triage process moves them through.
 //
 // Lifted from the harness (claude-harness/api-service/src/jira.ts), which is where this was
 // written and proven. What changed in the move is where the token lives and who holds it: the
@@ -12,24 +12,23 @@
 // choice for the same reason, and put it better - "the token never leaves this container".
 import { devApi } from './reviews';
 import { watch } from './events';
-import {
-  JIRA_QUEUE_CATEGORIES, JIRA_QUEUE_DASHBOARD, jiraQueueRead
-} from './jira-queue.mjs';
+import { JIRA_QUEUE_CATEGORIES, jiraQueueRead } from './jira-queue.mjs';
+import { devSettings } from './dev-settings.mjs';
 
 export {
   TRIAGE_ACTIONS, actionForStatus, actionForBug, jiraWorkspaceName, jiraStageOf, roleForStep
 } from './jira-steps.mjs';
 
-export const JIRA_BASE = 'https://jira.suse.com';
-
-/** Jira's own dashboard for this queue, for the "open it where it lives" link. */
-export const DASHBOARD_URL = `${ JIRA_BASE }${ JIRA_QUEUE_DASHBOARD }`;
+/** Where Jira is: the cluster's `jiraBase` setting, '' while it is unset (and nothing here reaches Jira). */
+export function jiraBase(): string {
+  return devSettings().jiraBase;
+}
 
 export interface JiraCategory {
   id: string;
   label: string;
-  /** The saved Jira filter this queue is. The filters are the team's, not ours. */
-  filterId: number;
+  /** The saved Jira filter this queue is, from the `jiraQueue` setting. The filters are the team's, not ours. */
+  filterId?: number;
   hint: string;
   /** What the next step on a bug in this state is, or null where the state does not say. */
   action: string | null;
@@ -74,6 +73,8 @@ export interface JiraQueue {
   dashboardUrl: string;
   configured: boolean;
   categories: JiraCategoryResult[];
+  /** Why there is no queue, in a sentence naming the setting, when one is missing. */
+  reason?: string;
 }
 
 /** One Jira REST call, through dev-api's `/jira/rest/...`, which external-services-api makes with the token. */
@@ -136,7 +137,9 @@ export async function jiraQueue(fresh = false): Promise<JiraQueue> {
     }
   }
 
-  return jiraQueueRead({ jira, base: JIRA_BASE, daysSince: businessDaysSince }) as Promise<JiraQueue>;
+  return jiraQueueRead({
+    jira, base: jiraBase(), daysSince: businessDaysSince, queue: devSettings().jiraQueue,
+  }) as Promise<JiraQueue>;
 }
 
 /** Hear the Jira queue each time dev-api reads it with something new, pushed on the page's socket. */
@@ -169,7 +172,7 @@ export interface JiraAttachment {
   size: number;
   created: string;
   author: string;
-  /** On dev-api, because jira.suse.com wants a bearer token no browser can attach to an <img>. */
+  /** On dev-api, because Jira wants a bearer token no browser can attach to an <img>. */
   url: string;
 }
 

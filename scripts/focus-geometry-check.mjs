@@ -29,8 +29,14 @@ const DOTS = Number(process.argv[2] || 6);
  * the *installed* bundle and will happily hand back the code from before your change. A walk that
  * measures the old build and reports it as the new one is the most expensive kind of green.
  */
+const RANCHER = String(process.env.RANCHER || '').replace(/\/$/, '');
+
+if (!RANCHER) {
+  process.stderr.write('usage: RANCHER=https://<rancher host> node scripts/focus-geometry-check.mjs [dots]  (FOCUS_URL overrides the page)\n');
+  process.exit(2);
+}
 const URL_ = process.env.FOCUS_URL
-  || 'https://rancher.ourhome.dev/k8s/clusters/local/api/v1/namespaces/extension-studio/services/http:dev-extension-extension:8005/proxy/dev/c/_/focus';
+  || `${ RANCHER }/k8s/clusters/local/api/v1/namespaces/extension-studio/services/http:dev-extension-extension:8005/proxy/dev/c/_/focus`;
 const say = (...a) => process.stdout.write(a.join(' ') + '\n');
 
 const TOK = fs.readFileSync('/tmp/rtok', 'utf8').trim();
@@ -77,7 +83,7 @@ const ev = async (expression, ms = 90000) => {
 await send('Page.enable');
 await send('Runtime.enable');
 await send('Network.setCookie', {
-  name: 'R_SESS', value: TOK, domain: 'rancher.ourhome.dev', path: '/', secure: true,
+  name: 'R_SESS', value: TOK, domain: new URL(URL_).hostname, path: '/', secure: true,
 });
 await send('Page.navigate', { url: URL_ });
 // The dashboard blocks the main thread while it boots; a poll inside this window looks like a hang.

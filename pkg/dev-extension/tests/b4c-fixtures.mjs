@@ -7,7 +7,7 @@ import {
   PART_FROM, assemblePull, issueDetailFrom,
 } from '../ext-api/github-store.mjs';
 
-export const ME = 'cody';
+export const ME = 'mona';
 export const SOMEONE = 'alice';
 export const T0 = '2026-11-12T10:00:00Z';
 export const T1 = '2026-11-12T10:03:00Z';

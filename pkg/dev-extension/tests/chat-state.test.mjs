@@ -711,7 +711,7 @@ const TWO = {
   id: 'toolu_1',
   questions: [
     {
-      question: 'The 19 issues moved to Next Up today each have a codyrancher comment with a reproduction video. For the Next Up check, how should those count?',
+      question: 'The 19 issues moved to Next Up today each have a octocat comment with a reproduction video. For the Next Up check, how should those count?',
       header: 'Steps',
       options: [{ label: 'Add steps to our comments (Recommended)' }, { label: 'Video is enough' }, { label: 'Strict: move them back' }],
     },

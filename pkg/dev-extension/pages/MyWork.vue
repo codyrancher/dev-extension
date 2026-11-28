@@ -94,7 +94,11 @@ export default {
     },
 
     widgets() {
-      return this.layout.widgets.filter((w) => !this.dismissed[w.id]);
+      // Dependabot is not drawn before GitHub is connected (onboarding P3, the design's 2.2): it has nothing to say.
+      const github = serviceState('github');
+      const connected = github !== 'todo' && github !== 'failed';
+
+      return this.layout.widgets.filter((w) => !this.dismissed[w.id] && (connected || w.type !== 'dependabot'));
     },
 
     /** What is wrong with the layout, for one quiet line: the first problem, and how many more. */

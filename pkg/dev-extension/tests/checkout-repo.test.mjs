@@ -33,7 +33,7 @@ test('a GitHub remote is read as owner/name, whatever its spelling, and nothing 
   assert.equal(githubRepo('https://github.com/rancher/dashboard.git'), 'rancher/dashboard');
   assert.equal(githubRepo('https://github.com/rancher/dashboard/'), 'rancher/dashboard');
   assert.equal(githubRepo('https://someone:tok@github.com/rancher/security-ui-exts.git'), 'rancher/security-ui-exts');
-  assert.equal(githubRepo('git@github.com:codyrancher/dashboard.git'), 'codyrancher/dashboard');
+  assert.equal(githubRepo('git@github.com:octocat/dashboard.git'), 'octocat/dashboard');
   assert.equal(githubRepo('ssh://git@github.com/owner/some.name.git'), 'owner/some.name');
   assert.equal(githubRepo('/workspaces/.store/git/dashboard.git'), '');
   assert.equal(githubRepo('https://gitlab.com/rancher/dashboard'), '');
@@ -43,7 +43,7 @@ test('a GitHub remote is read as owner/name, whatever its spelling, and nothing 
 
 test('the repository is origin, unless upstream is the same name under another owner', () => {
   // rancher/dashboard's layout: the fork as origin.
-  assert.equal(checkoutRepo('codyrancher/dashboard', 'rancher/dashboard'), 'rancher/dashboard');
+  assert.equal(checkoutRepo('octocat/dashboard', 'rancher/dashboard'), 'rancher/dashboard');
   // A fresh clone of anything, and one this script has set up since.
   assert.equal(checkoutRepo('rancher/security-ui-exts', ''), 'rancher/security-ui-exts');
   assert.equal(checkoutRepo('rancher/security-ui-exts', 'rancher/security-ui-exts'), 'rancher/security-ui-exts');
@@ -75,7 +75,7 @@ test('a tree is listed as the repository its own .git/config was cloned from', (
   // A rancher/dashboard workspace.
   assert.equal(repoFromGitConfig([
     '[remote "upstream"]', '\turl = https://github.com/rancher/dashboard',
-    '[remote "origin"]', '\turl = https://github.com/codyrancher/dashboard.git',
+    '[remote "origin"]', '\turl = https://github.com/octocat/dashboard.git',
   ].join('\n')), 'rancher/dashboard');
 
   // Nothing to say: the caller's default stands.

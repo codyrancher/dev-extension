@@ -2,7 +2,7 @@
 // release runner and Job) added, by the pieces it added whole:
 //
 //   - release-runner.mjs as the bundle inlines it: the rules, the ship template, the Job and its four steps' scripts,
-//     reading the Job, and GET /live's `release` (`RELEASE_RUNNER_REPO` to `releaseRunnerNote`);
+//     reading the Job, and GET /live's `release` (`releaseRunnerRepo` to `releaseRunnerNote`);
 //   - in server.mjs: the runner on the Lease holder, its lock and record, following the Job, and POST /live/shipped
 //     (`RELEASE_RUNNER_LOCK_FILE` to `releaseRunnerShipped`).
 //
@@ -35,6 +35,6 @@ export function livedevP5bShare(src) {
     return to - at;
   };
 
-  return piece('const RELEASE_RUNNER_REPO = ', end('function releaseRunnerNote(')) +
+  return piece('function releaseRunnerRepo(', end('function releaseRunnerNote(')) +
     piece('const RELEASE_RUNNER_LOCK_FILE = ', end('async function releaseRunnerShipped('));
 }

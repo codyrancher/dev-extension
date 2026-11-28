@@ -92,7 +92,9 @@ test('the props and emits the rail binds: `verdict`, and `action` for the skills
 });
 
 test('every write asks first: approve, the summary, re-run, ready, merge', () => {
-  assert.match(template, /<UiModal\n\s+v-if="approveOpen"/);
+  // "Ship it without comments" asks through the findings section's shipWithout(), or with no findings, here.
+  assert.match(pr, /if \(findingsRef\.value\) \{\n\s+await findingsRef\.value\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+if \(!await ask\(shipWithoutQuestion\(number\.value, 0\)\)\) \{/);
+  assert.doesNotMatch(template, /v-if="approveOpen"/, 'no second approve dialog, and none that deletes the findings');
   assert.match(template, /<UiModal\n\s+v-if="summaryOpen"[\s\S]{0,600}:rows="6"/);
   assert.match(pr, /title: `Re-run the failed jobs on #\$\{ number\.value \}\?`/);
   assert.match(pr, /title: `Mark #\$\{ number\.value \} ready for review\?`/);

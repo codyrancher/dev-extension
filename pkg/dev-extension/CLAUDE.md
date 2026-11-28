@@ -1,7 +1,7 @@
 # dev-extension, from an lte- workspace
 
-This is written for an agent in a leased workspace (`lte-<name>`) whose checkout is
-codyrancher/dev-extension-priv. On the owner's workstation the owner's own instructions decide what
+This is written for an agent in a leased workspace (`lte-<name>`) whose checkout is this
+repository (the cluster's `extensionRepo` setting). On the owner's workstation the owner's own instructions decide what
 to run; the rules below still say what a workspace must never do.
 
 ## What is around you
@@ -68,8 +68,9 @@ seven.
 | `cards/` | `node scripts/gen-cards.mjs` | `cards.generated.ts` |
 | `certs/control.mjs` | `node scripts/gen-certs.mjs` | `certs.generated.ts` |
 | `announcements/` | `node scripts/gen-announcements.mjs` | `announcements.generated.ts` |
+| `release-notes.txt`, or the agent's boot (`seed/agent/boot.sh`, `seed/terminal-tools.sh`, `seed/tmux.conf`, `agent-mcp.ts`'s `withMcpBoot`) | `node scripts/gen-release-notes.mjs` | `release-notes.generated.ts`, `scripts/release-notes.generated.tsv` |
 
-The first four, and announcements, take `--check`, which writes nothing and fails when the committed file is stale; the
+The first four, announcements and release notes take `--check`, which writes nothing and fails when the committed file is stale; the
 tests run it.
 
 The three services are packed by `scripts/server-bundle.mjs`, which pastes each local module into the
@@ -165,12 +166,68 @@ All UI in `pkg/dev-extension/` is composed from the component library in `pkg/de
   3. Explicitly check every **interactive / secondary state** your change touches: open dropdowns/popovers,
      modals and stacked modals (modal-over-modal), embedded images/videos, and disabled/empty/error states.
 
+## No one's data in the code: settings, and the guard
+
+Nothing in this repository names, points at or depends on one person or one organization's accounts. What
+used to be written in as such is a setting, discovered, or the person's own:
+
+- **The cluster's settings** are one ConfigMap, `dev-system/dev-settings`, read by the page (as the person;
+  `settings-source.ts`), dev-api and external-services-api (`devSettingsReader`, every 30 s), all through
+  `dev-settings.mjs`. A service's `DEV_*` env var wins over its key. Every key may be unset, and unset is
+  safe and quiet: the feature is off, or says in one line which key is missing.
+
+  | Key | What it is | Unset |
+  |---|---|---|
+  | `extensionRepo` (`DEV_EXTENSION_REPO`) | owner/name of this extension's repository | live dev, Ship and the release runner are off, the Live menu is hidden, and `isDevRepo` is false for everything |
+  | `skillsRepo` (`DEV_AI_SKILLS_REPO`) | owner/name of the agents' skills repository | the skills routes answer 409 "No skills repository is set" |
+  | `jiraBase` (`DEV_JIRA_BASE`) | https address of the Jira server | Jira is not connected: its routes answer 400, the queue says so |
+  | `confluenceBase` (`DEV_CONFLUENCE_BASE`) | https address of the Confluence server | Confluence routes answer 400 naming the key |
+  | `jiraQueue` (`DEV_JIRA_QUEUE`) | JSON `{"filters":{"new":<id>,"review":…,"waiting":…,"todo":…,"all":…},"dashboard":<page id>,"teamField":"customfield_<n>","team":"<value>"}` | My Work's Jira widget says no queues are set; triage leaves the team field alone |
+  | `jiraTriageOwner` (`DEV_JIRA_TRIAGE_OWNER`, `_LABEL`) | the Jira login (and label) a new bug is assigned to, as `login label…` or JSON `{"login","label"}` | the triage step asks who |
+  | `instanceAdminOrgs` (`DEV_INSTANCE_ADMIN_ORGS`) | GitHub organization ids, comma-separated, whose members administer every new Rancher instance | only the creator and `dev-instance-admins` |
+  | `labPage` (`DEV_LAB_PAGE`) | the id of the Confluence page whose table lists the shared lab instances | `GET /lab` says no lab page is set and reads nothing |
+
+- **Discovered, never asked**: the fork owner and GitHub login (the token's), this Rancher's address
+  (`server-url`, filled into an App's empty `rancherUrl`/`startUrl` when it is written), a new instance's
+  admin (the creator's own GitHub principal) and its GitHub app (the managing Rancher's `/v3/authconfigs/github`).
+- **The person's own**, in their secret store: `GIT_NAME`, `GIT_EMAIL`, `AGENT_ATTRIBUTION` (`none`: the agent
+  session's guide forbids AI attribution lines; unset: it says nothing about attribution), and the VPN profile
+  (`VPN_REMOTE` as `host:port/proto`, `VPN_PROBE` as `host:port`, beside the credentials). The agent session's
+  CLAUDE.md is rendered from `seed/agent/session-claude.md` with these when a pane starts (`session-render.mjs`).
+- **A Rancher tool's admin password** is made for each tool as it starts and kept in its Secret
+  `rancher-admin` (`tool-password.mjs`); `GET /tools/<workspace>/rancher` answers it as `login`.
+- **The guard**, `tests/no-personal-data.test.mjs` (`tests/personal-data-guard.mjs`), reads every tracked file,
+  and the packed payloads of the generated ones, for the identifiers in `tests/personal-data-digests.json`
+  (salted digests, never the text) and for credential, email, public address, AWS id and organization shapes.
+  Add an identifier without writing it down:
+  `printf %s "<value>" | node pkg/dev-extension/tests/personal-data-guard.mjs --digest --label "<label>" --edge part`.
+  An exception is an entry of `tests/personal-data-allowlist.json` with a reason of 20 or more characters; one
+  that excuses nothing fails, and there may be at most eight. Check a commit message with
+  `git log -1 --format=%B | node pkg/dev-extension/tests/personal-data-guard.mjs --stdin`.
+
+### The API group
+
+`UI_AGG_GROUP` in `ui-aggregator-api/names.mjs` is the one place the aggregator's API group is spelled; the
+page and the aggregator import it or are generated from it. There are two: the first group, under its first
+owner's domain, which four allowlist entries (two rules each in names.mjs and its generated copy) excuse, and the
+neutral `ui.dev-extension.internal`. A page chooses once, before it reads or installs anything (`install-names.ts`):
+the first group only while a cluster has it registered and not the neutral one, so a new installation registers the
+neutral one from the start and a cluster set up before keeps the first. The aggregator takes its group from its
+Deployment's `UI_AGG_GROUP` env (written only for the neutral group, `ui-aggregator-group.mjs`), and dev-api from
+`DEV_UI_AGG_GROUP_VERSION`. The node folder is chosen the same way (`node-folders.mjs`): where the agent pod already
+keeps its conversations, else `/var/lib/rancher/dev-extension` for a new installation. Moving a cluster from the
+first group to the neutral one is a migration of its own, in two releases, because an APIService nothing serves blocks every namespace
+deletion on the cluster: first a release whose aggregator answers both groups (so a rollback to it is safe once
+the new APIService exists), then one whose installer creates the new APIService, waits for it to be Available,
+moves the page's clients to it, and only then deletes the old one, version-ordered and pin-aware like every
+installer here.
+
 ## Rules
 
 - **Never run `scripts/publish-local.sh` or `scripts/install-local.sh` from a workspace.** They publish
   and install into the cluster everyone uses; shipping is the owner's.
-- **Never push to the public codyrancher/dev-extension.** This repository is dev-extension-priv; push
-  to it only when the person asks.
+- **Never push to the public mirror** (this repository's name without `-priv`). Push to this
+  repository only when the person asks.
 - **Don't change `seed/agent/boot.sh`, `seed/terminal-tools.sh` or `seed/tmux.conf`.** They are hashed
   into the agent pod's template (`agentBootVersion` in `agent.ts`), so a change rolls the pod and ends
   every conversation in it, this one included. Tests pin their hashes.
@@ -267,8 +324,34 @@ notice, the agent shipping it adds one, in the same commit:
   announcement's text under "What changed". Run `node scripts/gen-announcements.mjs`; it refuses a second file with the
   same `since`, a bad name or missing fields, and `--check` fails on a stale generated file.
 
+**Every release says something** (onboarding P5): a line at the top of `release-notes.txt`, `<version> <yyyy-mm-dd>
+<summary>`, one or two plain sentences of what a person will notice ("Fixes under the hood; nothing looks different."
+when nothing does), the same text as the release commit's subject after `dev-extension <version>: `. The generator
+lints it (no `!`, no "successfully", no file, commit or internal word, at most 200 characters) and the tests fail
+for a version without one, so a release without a summary is never published. The bundle carries the newest 30
+("What changed" works offline and covers skipped releases), and `scripts/release-site.sh` writes the version's line
+into the chart as `dev.rancher.io/summary` and `dev.rancher.io/agent-boot`, so Rancher's own index tells Dev what a
+newer version changes and whether it restarts the agent, before anyone installs it.
+
+**Updates on somebody else's Rancher** (onboarding P5): a Rancher that installed Dev from a chart site has no release
+runner. Settings → Dev version (`components/version/`, words in `release-updates.mjs`, reads and presses in
+`release-updates.ts`) reads the chart repository's index through Rancher, offers a newer version to administrators
+(the inbox's one `dev-version` item), installs it on a press with release-install.ts's claim and loop, and dev-api's
+holder runs the same four checks and the same rollback as the runner (`release-track.mjs`, kept in dev-release beside
+the record). Nothing installs itself there, and nothing here changes the owner's cluster, where the runner and its
+hand-off go on as they were. `?update=<id>` draws any of its states and failures for a capture.
+
+**Promotion to the public site** (onboarding P5, D2): once `/live` says a release is `verified`, run
+`node scripts/promote-release.mjs --version <v> --site <public site's files> --url <https site>` from the checkout. It
+reads the verified plugin from the in-cluster repository, lays it out with `release-site.sh` (the publish guard, the
+newest 20 kept) and leaves the commit for you to push; it refuses a version that is not verified here, and it never
+touches `charts`, dev-release or the installed release. It is not dev-api's: dev-api has no room left under its size.
+
 **Ship** is the owner's, and only when the person asks for it: there is no Ship button. Follow the release checklist
-in order, and stop at the first step that fails: rebase on origin/main, every generator with nothing stale, the
+in order, and stop at the first step that fails: the shipper's secret store has `GIT_NAME`, `GIT_EMAIL` and
+`AGENT_ATTRIBUTION`, and `VPN_REMOTE` when it has `VPN_USERNAME` (a release reads them instead of values it used to
+carry; dev-api's Ship check refuses without them, `releaseVerifyOwnerRefusal`), and the cluster has
+`dev-system/dev-settings`; rebase on origin/main, every generator with nothing stale, the
 tests, the version one patch above main's and the charts index's newest, one commit, `git push origin HEAD:main`,
 then `POST $CLAUDE_HARNESS_API/live/shipped {"sha": ...}` from `lte-live`'s pod. dev-api's release runner then builds
 that commit in Job `dev-release-<version>` in `lte-live`'s namespace, as its account: the tests, `build-pkg`,

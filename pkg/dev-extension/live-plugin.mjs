@@ -7,8 +7,9 @@
 // cattle-ui-plugin-system that grants get, patch and delete on this one name and nothing else. So dev-api's account
 // cannot put a script of its own into Rancher's pages: it can only move or remove the one a person made.
 //
-// Plain and import-free: the page bundles it, and dev-api inlines it at top level, so every top-level name starts
-// with `livePlugin` or `LIVE_PLUGIN_`.
+// Plain, importing only the settings: the page bundles it, and dev-api inlines it at top level, so every top-level
+// name starts with `livePlugin` or `LIVE_PLUGIN_`.
+import { devSettings } from './dev-settings.mjs';
 
 /** The UIPlugin's name. The live bundle's script id, and its UMD global, is `${name}-${version}` (live-tool.mjs). */
 export const LIVE_PLUGIN_NAME = 'dev-extension-live';
@@ -25,8 +26,13 @@ export const LIVE_PLUGIN_NAMESPACE = 'cattle-ui-plugin-system';
  */
 export const LIVE_PLUGIN_VERSION = '1.0.0';
 
-/** The repositories whose checkout the live slot builds: pkg/dev-extension, which only these have. */
-export const LIVE_PLUGIN_REPOS = ['codyrancher/dev-extension-priv'];
+/**
+ * The repositories whose checkout the live slot builds: pkg/dev-extension, which only this extension's own
+ * repository has. The cluster's `extensionRepo` setting, so none while it is unset.
+ */
+export function livePluginRepos() {
+  return devSettings().extensionRepo ? [devSettings().extensionRepo] : [];
+}
 
 /** The tool's Service port, which its proxy path names (the tool's ClusterIP Service publishes 80). */
 const LIVE_PLUGIN_SERVICE_PORT = 80;

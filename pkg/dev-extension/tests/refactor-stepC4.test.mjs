@@ -134,18 +134,18 @@ const handshake = { hasCertificate: true, authorized: true, commonName: 'system:
 
 /** The person, as Rancher impersonates them to the apiserver and its front proxy forwards them (C1, read live). */
 const person = {
-  'X-Remote-User':                 'user-r4mdd',
+  'X-Remote-User':                 'user-abc12',
   'X-Remote-Group':                ['system:authenticated', 'system:cattle:authenticated'],
-  'X-Remote-Extra-Principalid':    ['local://user-r4mdd', 'github_user://55104481'],
+  'X-Remote-Extra-Principalid':    ['local://user-abc12', 'github_user://583231'],
   'X-Remote-Extra-Username':       'admin',
-  'X-Remote-Extra-Requesthost':    'rancher.ourhome.dev',
+  'X-Remote-Extra-Requesthost':    'rancher.example.com',
   'X-Remote-Extra-Requesttokenid': 'token-abcde',
 };
 const personAsSent = {
-  username: 'user-r4mdd',
+  username: 'user-abc12',
   groups:   ['system:authenticated', 'system:cattle:authenticated'],
   extra:    {
-    principalid: ['local://user-r4mdd', 'github_user://55104481'], username: ['admin'], requesthost: ['rancher.ourhome.dev'], requesttokenid: ['token-abcde'],
+    principalid: ['local://user-abc12', 'github_user://583231'], username: ['admin'], requesthost: ['rancher.example.com'], requesttokenid: ['token-abcde'],
   },
 };
 const distinct = (headers) => Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), [].concat(value)]));
@@ -407,10 +407,12 @@ const PAGE_DEV_API_WRITES = [
   // Since 2026-11-19 "not now" on the GitHub sign-in prompt, as on the VPN's.
   ['POST', '/github/signin/dismiss'],
   ['POST', '/github/signin/login'], ['POST', '/github/signin/otp'], ['POST', '/github/signin/cancel'],
+  // Onboarding P3: the shared browser's sign-out, and a credential checked from the cluster before it is saved.
+  ['POST', '/github/signin/signout'], ['POST', '/connections/check'],
   ['DELETE', '/browser/contexts/lte-pr-1'], ['DELETE', '/browser/tabs/0A1B2C3D4E5F60718293A4B5C6D7E8F9'],
   ['PUT', '/focus'], ['PUT', '/skills/my-pr-review'], ['POST', '/skills/my-pr-review/reset'], ['PUT', '/prompts/review'], ['DELETE', '/prompts/review'],
   // Since step 13 a person's preferences by key, in place of C4a's whole-field PUT.
-  ['PATCH', '/prefs/github-user---55104481'],
+  ['PATCH', '/prefs/github-user---583231'],
   ['POST', '/strata/notes'], ['PUT', '/strata/notes/n_1'], ['DELETE', '/strata/notes/n_1'], ['POST', '/strata/notes/n_1/restore'], ['POST', '/strata/notes/n_1/labels'],
   ['DELETE', '/strata/notes/n_1/labels/l_1'], ['POST', '/strata/notes/n_1/line-labels'], ['POST', '/strata/notes/n_1/images'], ['POST', '/strata/labels'],
   ['PUT', '/strata/labels/l_1'], ['DELETE', '/strata/labels/l_1'], ['DELETE', '/strata/line-labels/ll_1'], ['DELETE', '/strata/images/i_1'], ['POST', '/strata/backup'],
@@ -504,7 +506,7 @@ test('the allowlist: every write the page makes to dev-api is in it, every entry
     ['PUT', '/workspaces/stages'], ['POST', '/workspaces/lte-c4/stage'], ['PUT', '/workspaces/lte-c4/stages'],
     ['POST', '/jira/rest/api/2/issue/SURE-1/transitions'], ['POST', '/agents/review-mine/trigger'], ['POST', '/vpn/request'], ['POST', '/github/signin/request'], ['PUT', '/focus/cards/x'],
     // Since step 13 an older tab's whole-field PUT of the preferences goes by the service proxy.
-    ['PUT', '/prefs/github-user---55104481'], ['PATCH', '/prefs/'], ['PATCH', '/prefs/Me'],
+    ['PUT', '/prefs/github-user---583231'], ['PATCH', '/prefs/'], ['PATCH', '/prefs/Me'],
     ['PUT', '/prefs/'], ['PUT', '/prefs/Me'], ['POST', '/strata/notes/n_1/labels/l_1/x'], ['DELETE', '/my-work/jira/changes'], ['POST', '/my-work/pr/1/review'],
     // Starting a review is a script's, keyed or not; a submit has its own path.
     ['POST', '/my-work/pr/rancher/dashboard/1/review'], ['POST', '/my-work/pr/rancher/dashboard/1/submit'],
@@ -562,16 +564,16 @@ test('end to end: a write reaches dev-api as the front proxy\'s person, with its
     assert.deepEqual(decodeCaller(got.headers['x-dev-caller']), personAsSent, 'the front proxy\'s person, not the forged header');
     assert.equal(got.headers.authorization, 'Bearer token:system:serviceaccount:dev-system:ui-aggregator-api:dev-api:1');
     assert.ok(!Object.keys(got.headers).some((name) => name.startsWith('impersonate-')));
-    assert.equal(got.verdict.caller.username, 'user-r4mdd');
+    assert.equal(got.verdict.caller.username, 'user-abc12');
     assert.equal(got.verdict.caller.via, 'ui-aggregator-api');
     // Logged with who; counted without.
-    assert.ok(lines.some((line) => /^for user-r4mdd: POST \/workspaces\/lte-c4\/running answered 200 in \d+ ms$/.test(line)), lines.join('\n'));
+    assert.ok(lines.some((line) => /^for user-abc12: POST \/workspaces\/lte-c4\/running answered 200 in \d+ ms$/.test(line)), lines.join('\n'));
     const state = agg.status();
 
     assert.equal(state.forwarded.writes, 1);
     assert.deepEqual(state.forwarded.byStatus, { 200: 1 });
     assert.equal(state.forwarded.lastWrite.what, 'POST /workspaces/lte-c4/running');
-    assert.ok(!JSON.stringify(state).includes('user-r4mdd'), '/status names no one');
+    assert.ok(!JSON.stringify(state).includes('user-abc12'), '/status names no one');
 
     // A conversation's image: bytes, with their type and query, untouched.
     const bytes = Buffer.from([...Array(256).keys()]);
@@ -717,20 +719,20 @@ test('what comes back: dev-api\'s own failures marked as its own; never reached,
 // ── dev-api records the caller ──────────────────────────────────────────────────────────────────
 
 test('dev-api records the caller where each write is recorded, and never a `by` the request carries', async() => {
-  assert.equal(callerWriteName({ devCaller: { username: 'user-r4mdd', via: 'ui-aggregator-api' } }), 'user-r4mdd');
+  assert.equal(callerWriteName({ devCaller: { username: 'user-abc12', via: 'ui-aggregator-api' } }), 'user-abc12');
   assert.equal(callerWriteName({}), '');
-  assert.deepEqual(callerWriteStamp({ stage: 'review', by: 'someone-else' }, 'user-r4mdd'), { stage: 'review', by: 'user-r4mdd' });
+  assert.deepEqual(callerWriteStamp({ stage: 'review', by: 'someone-else' }, 'user-abc12'), { stage: 'review', by: 'user-abc12' });
   assert.deepEqual(callerWriteStamp({ stage: 'review', by: 'someone-else' }, ''), { stage: 'review' }, 'nobody known: no name at all');
   // The stage records' merge (callerWriteStages, PUT /workspaces/stages) went in step 10, a release
   // after step 9's PUT /workspaces/<name>/stage took its place, and C4a's whole-field prefs PUT in step
   // 21, a release after step 13's PATCH. What is left here is how a preferences ConfigMap names its writer.
   const at = `/api/v1/namespaces/${ NS }/configmaps/dev-prefs-me`;
   const made = callerWritePrefs(null, { cli: 'agy' }, {
-    namespace: NS, name: 'dev-prefs-me', owner: 'me', who: 'user-r4mdd',
+    namespace: NS, name: 'dev-prefs-me', owner: 'me', who: 'user-abc12',
   });
 
   assert.deepEqual(made.body.metadata, {
-    namespace: NS, name: 'dev-prefs-me', labels: { 'dev.rancher.io/kind': 'prefs', 'dev.rancher.io/owner': 'me' }, annotations: { [CALLER_WRITE_PREFS_BY]: 'user-r4mdd' },
+    namespace: NS, name: 'dev-prefs-me', labels: { 'dev.rancher.io/kind': 'prefs', 'dev.rancher.io/owner': 'me' }, annotations: { [CALLER_WRITE_PREFS_BY]: 'user-abc12' },
   });
   assert.deepEqual(callerWritePrefs({ ...made.body, metadata: { ...made.body.metadata, annotations: { other: 'kept', [CALLER_WRITE_PREFS_BY]: 'x' } } }, { defaultRancher: 'https://b' }, { who: '' }).body.metadata.annotations, { other: 'kept' }, 'a write by nobody known names nobody');
   assert.deepEqual(callerWritePrefs({ data: { 'prefs.json': 'not json' }, metadata: { name: 'dev-prefs-me' } }, { cli: 'agy' }, { who: '' }).prefs, { cli: 'agy' }, 'a stored text that does not parse is no preferences, as the page read it');
@@ -745,7 +747,7 @@ test('dev-api records the caller where each write is recorded, and never a `by` 
     const held = await ask(port, ca, { at: `${ DEVAPIS }/workspaces/proxy/lte-c4/stage`, method: 'PUT', body: { stage: 'review', by: 'someone-else' } });
 
     assert.equal(held.status, 200);
-    assert.equal(devApi.stages['lte-c4'].by, 'user-r4mdd');
+    assert.equal(devApi.stages['lte-c4'].by, 'user-abc12');
     assert.equal(devApi.stages['lte-c4'].manual, true);
     const merged = await ask(port, ca, { at: `${ DEVAPIS }/workspaces/proxy/stages`, method: 'PUT', body: { records: { 'lte-c4': { stage: 'code' } } } });
 
@@ -760,7 +762,7 @@ test('dev-api records the caller where each write is recorded, and never a `by` 
     const saved = await ask(port, ca, { at: `${ DEVAPIS }/prefs/proxy/me`, method: 'PATCH', body: { ops: [{ op: 'set', path: 'cli', value: 'agy' }] } });
 
     assert.deepEqual(saved.body, { prefs: { cli: 'agy' }, tries: 1 });
-    assert.equal(devApi.maps.objects.get(at).metadata.annotations[CALLER_WRITE_PREFS_BY], 'user-r4mdd');
+    assert.equal(devApi.maps.objects.get(at).metadata.annotations[CALLER_WRITE_PREFS_BY], 'user-abc12');
     const direct = await fetch(`${ devApi.url }/prefs/me`, { method: 'PATCH', body: JSON.stringify({ ops: [{ op: 'set', path: 'cli', value: 'claude' }] }) });
 
     assert.equal(direct.status, 200);
@@ -779,7 +781,7 @@ test('dev-api\'s wiring: the gate\'s refusal marked, every believed write logged
   assert.match(handler, /req\.devCaller = vouched\.caller;\s+inboundCalls\.count\([^\n]+\n\s+\/\/[^\n]+\n\s+if \(vouched\.caller && req\.method !== 'GET'\) \{\s+console\.log\(`\[dev-api\] \$\{ vouched\.caller\.username \} via \$\{ vouched\.caller\.via \}: \$\{ req\.method \} \$\{ url\.pathname \}`\);/);
   assert.equal(UI_AGG_CALLER_REFUSED, 'callerRefused', 'the aggregator reads the field dev-api writes');
   // The workspace's setup: who asked for it last, and served with the setup (GET /workspaces/<n>/setup and its push).
-  assert.equal(setupSummary({ name: 'lte-c4', by: 'user-r4mdd' }).by, 'user-r4mdd');
+  assert.equal(setupSummary({ name: 'lte-c4', by: 'user-abc12' }).by, 'user-abc12');
   assert.ok(!('by' in setupSummary({ name: 'lte-c4' })), 'nobody known: no name at all');
   assert.match(fnSlice(server, 'async function workspaceRequest('), /const record = live \? before : newSetup\(asked, \{ name, created, context: identityContext\(identityOf\(instance \|\| \{ name \}\)\) \}\);\n\s+const by = callerWriteName\(req\);\n\n[^\n]+\n\s+if \(by\) \{\n\s+record\.by = by;\n\s+\}/);
   // A comment submitted with a review, and the review's run (written to its repository's document since step 14).
@@ -960,7 +962,7 @@ test('devFetch sends each of the page\'s writes to dev-api through the aggregato
   await assert.rejects(devFetch(`${ SERVICE_PROXY }/workspaces/lte-c4/running`, { method: 'POST', body: '{}' }), (e) => e.status === 404 && e[UI_AGG_ANSWERED_BY] === 'dev-api' && e.message === 'No such path.');
   assert.equal(it.calls.length, 1);
   // The person's 403: shown, not routed around through dev-api's own account.
-  reset(() => [403, { kind: 'Status', message: 'devapis.ui.dev-extension.ourhome.dev "workspaces" is forbidden' }]);
+  reset(() => [403, { kind: 'Status', message: `devapis.${ UI_AGG_GROUP } "workspaces" is forbidden` }]);
   await assert.rejects(devFetch(`${ SERVICE_PROXY }/workspaces/lte-c4/running`, { method: 'POST', body: '{}' }), (e) => e.status === 403 && /forbidden/.test(e.message));
   assert.equal(it.calls.length, 1);
   // Not forwarded: a read of dev-api, a write to Steve or Norman, the aggregator's own scale, another cluster's dev-api.
@@ -1101,7 +1103,7 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
   // step 14 a review's submit.
-  assert.equal(PAGE_DEV_API_WRITES.length, 86, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, and CI's rerun by dev-api");
+  assert.equal(PAGE_DEV_API_WRITES.length, 88, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, and onboarding P3's sign-out of the shared browser and credential check");
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────

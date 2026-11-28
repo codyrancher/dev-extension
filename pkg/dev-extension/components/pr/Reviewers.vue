@@ -317,7 +317,7 @@ export default {
        * The field this replaces was free text, and somebody outside the collaborators - another
        * team's reviewer, a bot account - could always be named; losing that would be a step
        * back. But offering it alongside the matches makes a mess of typing: three letters into
-       * `richard-cox` the panel would show that row and an "ask anyway" row for `ric`. Nothing
+       * `reviewer-five` the panel would show that row and an "ask anyway" row for `rev`. Nothing
        * matching is the only moment the typed name is what was meant.
        */
       const typed = this.filter.trim().replace(/^@/, '');

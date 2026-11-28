@@ -3,6 +3,7 @@
 // row that pressed it rather than to a banner at the top of the page.
 import { ACTIONS, needsOf, subjectOf } from '../row-actions.mjs';
 import { requireSetup } from './setup-gate';
+import { requireAuthor } from '../connect';
 import {
   startPrReview, startIssueFix, startAlertFix, startDependabotReview, startCiTriage, startJiraTriage,
   mergePr, approveAndMerge, rerunFailedJobs, ensureWorkspace, closeDependabotReview,
@@ -64,6 +65,9 @@ function open(url: string) {
   }
 }
 
+/** The actions whose agent commits and pushes: the first of them confirms the author and the fork. */
+const COMMITS = ['fix', 'fix-ci', 'alert-fix'];
+
 /** Why the gate is asked, in the person's words, for each action that starts work. */
 function whyOf(id: string, row: Json): string {
   const n = row?.number ? ` #${ row.number }` : (row?.key ? ` ${ row.key }` : '');
@@ -88,6 +92,10 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
   const repo = row?.repo || homeRepo();
 
   if ((ACTIONS as Record<string, { starts?: boolean }>)[id]?.starts && !(await requireSetup(needsOf(id) as never, whyOf(id, row)))) {
+    return { ok: false, cancelled: true };
+  }
+  // The first fix confirms who commits and where it is pushed, once, before the workspace is made (P3, 3.3).
+  if (COMMITS.includes(id) && !(await requireAuthor(repo))) {
     return { ok: false, cancelled: true };
   }
 

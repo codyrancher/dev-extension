@@ -151,18 +151,18 @@ const authData = {
 
 /** The person, as kube-aggregator's SetAuthProxyHeaders forwards them (C1, read live): a line per group and extra value. */
 const person = {
-  'X-Remote-User':                 'user-r4mdd',
+  'X-Remote-User':                 'user-abc12',
   'X-Remote-Group':                ['system:authenticated', 'system:cattle:authenticated'],
-  'X-Remote-Extra-Principalid':    ['local://user-r4mdd', 'github_user://55104481'],
+  'X-Remote-Extra-Principalid':    ['local://user-abc12', 'github_user://583231'],
   'X-Remote-Extra-Username':       'admin',
-  'X-Remote-Extra-Requesthost':    'rancher.ourhome.dev',
+  'X-Remote-Extra-Requesthost':    'rancher.example.com',
   'X-Remote-Extra-Requesttokenid': 'token-abcde',
 };
 const personAsSent = {
-  username: 'user-r4mdd',
+  username: 'user-abc12',
   groups:   ['system:authenticated', 'system:cattle:authenticated'],
   extra:    {
-    principalid: ['local://user-r4mdd', 'github_user://55104481'], username: ['admin'], requesthost: ['rancher.ourhome.dev'], requesttokenid: ['token-abcde'],
+    principalid: ['local://user-abc12', 'github_user://583231'], username: ['admin'], requesthost: ['rancher.example.com'], requesttokenid: ['token-abcde'],
   },
 };
 const forgedCaller = Buffer.from(JSON.stringify({ username: 'mallory', groups: ['system:masters'], extra: {} })).toString('base64url');
@@ -617,8 +617,8 @@ test('end to end: a terminal through the apiserver and the aggregator to dev-api
   const state = agg.agg.status();
 
   assert.deepEqual([state.streams.opened, state.streams.open, state.streams.byKind, state.streams.byStatus], [1, 1, { terminal: 1 }, { 101: 1 }]);
-  assert.doesNotMatch(JSON.stringify(state), /user-r4mdd|mallory/, '/status names no one');
-  assert.ok(agg.lines.some((l) => /^for user-r4mdd: terminal stream \/conversations\/p-ws-1\/terminal answered 101 in \d+ ms$/.test(l)), agg.lines.join('\n'));
+  assert.doesNotMatch(JSON.stringify(state), /user-abc12|mallory/, '/status names no one');
+  assert.ok(agg.lines.some((l) => /^for user-abc12: terminal stream \/conversations\/p-ws-1\/terminal answered 101 in \d+ ms$/.test(l)), agg.lines.join('\n'));
   assert.ok(!agg.lines.some((l) => l.includes(terminalAsk)), 'the ask is in no log line');
 
   // The page closes: its close frame reaches dev-api, dev-api's answer reaches the page, both ends go.
@@ -847,7 +847,7 @@ test('dev-api: every upgrade meets the gate first; a claim of nobody is served a
   // eslint-disable-next-line no-new-func
   const run = new Function('k8s', 'callerByIp', 'INSTANCES', `${ callerOf }\nreturn callerOf;`)(() => assert.fail('no lookup'), new Map(), '/x');
 
-  assert.deepEqual(await run({ devCaller: { username: 'user-r4mdd' }, socket: { remoteAddress: '10.42.0.9' } }), {
+  assert.deepEqual(await run({ devCaller: { username: 'user-abc12' }, socket: { remoteAddress: '10.42.0.9' } }), {
     owner: '', repo: '', workspace: '', rancherUrl: '',
   });
 });
@@ -855,7 +855,7 @@ test('dev-api: every upgrade meets the gate first; a claim of nobody is served a
 // ── The page: the two roads, and the question after a refused open ─────────────────────────────
 
 test('the page: a stream\'s address on each road ends in the same route of dev-api\'s', () => {
-  assert.equal(UI_AGG_STREAMS_BASE, '/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/streams');
+  assert.equal(UI_AGG_STREAMS_BASE, `/k8s/clusters/local/apis/${ UI_AGG_GROUP }/v1alpha1/namespaces/dev-system/streams`);
   assert.equal(UI_AGG_STREAM_DEV_API, '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy');
   assert.equal(uiAggStreamUrl('hub', '/events', 'ui-aggregator-api', 'wss://h'), `wss://h${ UI_AGG_STREAMS_BASE }/hub/proxy/events`);
   assert.equal(uiAggStreamUrl('hub', '/events', 'dev-api', 'wss://h'), `wss://h${ UI_AGG_STREAM_DEV_API }/events`);
@@ -1298,12 +1298,12 @@ test('the page: window.__devCalls.streams() and the socket counts name the road'
 });
 
 test('the URL shapes the live checks pick sockets by: a terminal\'s has /terminal/, a chat\'s ends /chat/<ask>, each decodes', async() => {
-  const urls = await conversationUrls('https://rancher.ourhome.dev');
+  const urls = await conversationUrls('https://rancher.example.com');
   const terminal = urls.conversationTerminalUrl('p-lte-x-2', 'claude', { cols: 120, rows: 40 });
   const chat = urls.conversationChatUrl('p-lte-x-2', chatQuery);
 
-  assert.equal(terminal, `wss://rancher.ourhome.dev${ UI_AGG_STREAMS_BASE }/terminal/proxy/conversations/p-lte-x-2/terminal/${ socketAskSegment('mode=claude&cols=120&rows=40') }`);
-  assert.equal(chat, `wss://rancher.ourhome.dev${ UI_AGG_STREAMS_BASE }/chat/proxy/conversations/p-lte-x-2/chat/${ socketAskSegment(chatQuery) }`);
+  assert.equal(terminal, `wss://rancher.example.com${ UI_AGG_STREAMS_BASE }/terminal/proxy/conversations/p-lte-x-2/terminal/${ socketAskSegment('mode=claude&cols=120&rows=40') }`);
+  assert.equal(chat, `wss://rancher.example.com${ UI_AGG_STREAMS_BASE }/chat/proxy/conversations/p-lte-x-2/chat/${ socketAskSegment(chatQuery) }`);
   // scratchpad/mob/typing.mjs picks the terminal socket so; stepA5c.mjs the chat's, and decodes both asks.
   assert.ok(/tty=(1|true)/.test(terminal) || /terminal|\/pty|shell/.test(terminal));
   assert.match(chat, /\/chat\b/);
@@ -1313,7 +1313,7 @@ test('the URL shapes the live checks pick sockets by: a terminal\'s has /termina
     assert.deepEqual([found, Buffer.from(segment, 'base64url').toString()], [kind, query]);
   }
   // And the hub's, which no live script picks but the counts name.
-  assert.equal(uiAggStreamUrl('hub', '/events', 'ui-aggregator-api', 'wss://rancher.ourhome.dev'), `wss://rancher.ourhome.dev${ UI_AGG_STREAMS_BASE }/hub/proxy/events`);
+  assert.equal(uiAggStreamUrl('hub', '/events', 'ui-aggregator-api', 'wss://rancher.example.com'), `wss://rancher.example.com${ UI_AGG_STREAMS_BASE }/hub/proxy/events`);
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────

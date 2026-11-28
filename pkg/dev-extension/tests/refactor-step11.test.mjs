@@ -28,6 +28,7 @@ import {
   renderFingerprint, renderWanted, renderWorkspaces, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue, renderCanonical,
 } from '../dev-api/render-bundles.mjs';
 import { idleStops, IDLE_STOP_MS, IDLE_VIEW_MS } from '../dev-api/idle-stop.mjs';
+import { wsTokenOwnerMayHand } from '../dev-api/workspace-token-owner.mjs';
 import { identityOf } from '../workspace-identity.mjs';
 import {
   newSetup, setupFailed, setupResumed, setupAdvance, setupTokenClaim, setupClaimLet, SETUP_TOKEN_CLAIM_MS, SETUP_CLAIMANT,
@@ -125,7 +126,7 @@ test('the fingerprint covers the renderer, the App\'s definition and the Install
     ['the App\'s name', { ...LTE, metadata: { ...LTE.metadata, name: 'lte-other' } }, inst],
     ['an Installation value', LTE, { ...inst, spec: { ...inst.spec, values: { rancherUrl: 'https://b' } } }],
     ['a value no template uses', LTE, { ...inst, spec: { ...inst.spec, values: { ...inst.spec.values, step11: '1' } } }],
-    ['its targets', LTE, { ...inst, spec: { ...inst.spec, targets: [{ clusterName: 'otter' }] } }],
+    ['its targets', LTE, { ...inst, spec: { ...inst.spec, targets: [{ clusterName: 'alpha' }] } }],
     ['its namespace', LTE, { ...inst, spec: { ...inst.spec, namespace: 'elsewhere' } }],
     ['its App', LTE, { ...inst, spec: { ...inst.spec, app: 'rancher-dev' } }],
   ];
@@ -153,7 +154,7 @@ test('the fingerprint covers the renderer, the App\'s definition and the Install
 
 test('who renders: the browser the Installations that provision a cluster (every Rancher), dev-api every other', () => {
   assert.equal(rendersInBrowser(anInstallation('color', { app: 'rancher-single', provision: true })), true);
-  for (const inst of [anInstallation('lte-pr-1'), anInstallation('issue-18062', { app: 'rancher-dev' }), anInstallation('preview-x', { app: 'dashboard-preview', targets: [{ clusterName: 'otter' }] }), anInstallation('share-x', { app: 'rancher-share', targets: [{ clusterName: 'otter' }] }), {}]) {
+  for (const inst of [anInstallation('lte-pr-1'), anInstallation('issue-18062', { app: 'rancher-dev' }), anInstallation('preview-x', { app: 'dashboard-preview', targets: [{ clusterName: 'alpha' }] }), anInstallation('share-x', { app: 'rancher-share', targets: [{ clusterName: 'alpha' }] }), {}]) {
     assert.equal(rendersInBrowser(inst), false, inst.metadata?.name || 'nothing');
   }
   // dev-api releases by the same rule (finishDeletes skips what provisions a cluster).
@@ -161,17 +162,17 @@ test('who renders: the browser the Installations that provision a cluster (every
 });
 
 test('the Bundles wanted are the Apps Plus model\'s: one per Fleet workspace, the model\'s fallback, and a workspace that cannot be told is a failure, not a guess', () => {
-  const fleet = new Map([['local', 'fleet-local'], ['otter', 'fleet-default'], ['color', 'fleet-default']]);
+  const fleet = new Map([['local', 'fleet-local'], ['alpha', 'fleet-default'], ['color', 'fleet-default']]);
   const inst = anInstallation('lte-pr-1');
 
   assert.deepEqual(renderWanted(LTE, inst, fleet), [{ namespace: 'fleet-local', spec: { resources: renderAppTemplates(LTE, inst), targets: [{ clusterName: 'local' }], defaultNamespace: 'dev-lte-pr-1' } }]);
-  assert.deepEqual([...renderWorkspaces(anInstallation('p', { targets: [{ clusterName: 'otter' }, { clusterName: 'local' }, { clusterName: 'color' }] }), fleet)], [
-    ['fleet-default', [{ clusterName: 'otter' }, { clusterName: 'color' }]], ['fleet-local', [{ clusterName: 'local' }]],
+  assert.deepEqual([...renderWorkspaces(anInstallation('p', { targets: [{ clusterName: 'alpha' }, { clusterName: 'local' }, { clusterName: 'color' }] }), fleet)], [
+    ['fleet-default', [{ clusterName: 'alpha' }, { clusterName: 'color' }]], ['fleet-local', [{ clusterName: 'local' }]],
   ]);
   assert.deepEqual([...renderWorkspaces(anInstallation('p', { targets: [{ clusterName: 'gone' }] }), fleet)], [['fleet-local', [{ clusterName: 'gone' }]]], 'a cluster Fleet does not list: the model\'s fallback');
   // Fleet's clusters unreadable: local is still known, anything else is refused.
   assert.deepEqual([...renderWorkspaces(inst, null)], [['fleet-local', [{ clusterName: 'local' }]]]);
-  assert.throws(() => renderWorkspaces(anInstallation('p', { targets: [{ clusterName: 'otter' }] }), null), /Fleet's clusters could not be read/);
+  assert.throws(() => renderWorkspaces(anInstallation('p', { targets: [{ clusterName: 'alpha' }] }), null), /Fleet's clusters could not be read/);
   assert.deepEqual(renderCandidates(fleet), ['fleet-local', 'fleet-default']);
   assert.deepEqual(renderCandidates(new Map([['x', 'fleet-other']])), ['fleet-local', 'fleet-default', 'fleet-other']);
   assert.deepEqual(renderCandidates(null), ['fleet-local', 'fleet-default']);
@@ -183,7 +184,7 @@ test('the Bundles wanted are the Apps Plus model\'s: one per Fleet workspace, th
 
   assert.equal(renderSame(held, want.spec), true, 'Fleet\'s own defaults are not a difference');
   assert.equal(renderSame({ spec: { ...held.spec, resources: [{ name: 'deploy.yaml', content: 'old' }] } }, want.spec), false);
-  assert.equal(renderSame({ spec: { ...held.spec, targets: [{ clusterName: 'otter' }] } }, want.spec), false);
+  assert.equal(renderSame({ spec: { ...held.spec, targets: [{ clusterName: 'alpha' }] } }, want.spec), false);
   assert.equal(renderSame({ spec: { ...held.spec, defaultNamespace: 'x' } }, want.spec), false);
   assert.equal(renderSame(null, want.spec), false);
   // Only its own Bundle is pruned: by its label, or an owner reference to this Installation.
@@ -217,7 +218,7 @@ test('the Bundles wanted are the Apps Plus model\'s: one per Fleet workspace, th
  * dev-api's renderer makes and logging each write. A write to an Installation is followed by the
  * informer's MODIFIED, which is the render check asked for again (`onInstallationEvent`).
  */
-function fakeCluster({ fleet = [['local', 'fleet-local'], ['otter', 'fleet-default']] } = {}) {
+function fakeCluster({ fleet = [['local', 'fleet-local'], ['alpha', 'fleet-default']] } = {}) {
   const c = {
     instances: new Map(), apps: new Map(), bundles: new Map(), fleet: new Map(fleet), fleetDenied: false, log: [], onInstallationEvent: () => {}, rv: 10,
   };
@@ -463,7 +464,7 @@ test('an App\'s definition changing renders each of its Installations once; anot
   c.apps.set('lte-workspace', clone(LTE));
   c.apps.set('rancher-share', clone(SHARE));
   c.apps.set('rancher-single', clone(SINGLE));
-  for (const inst of [anInstallation('lte-a'), anInstallation('lte-b'), anInstallation('share-a', { app: 'rancher-share', targets: [{ clusterName: 'otter' }], labels: { 'dev.rancher.io/app': 'rancher-share' } })]) {
+  for (const inst of [anInstallation('lte-a'), anInstallation('lte-b'), anInstallation('share-a', { app: 'rancher-share', targets: [{ clusterName: 'alpha' }], labels: { 'dev.rancher.io/app': 'rancher-share' } })]) {
     c.add(inst);
     await r.wsRenderBundle(inst.metadata.name, { why: 'setup', force: true });
   }
@@ -496,7 +497,7 @@ test('a Bundle another writer already wrote is a stamp, not a write; one made me
 
   c.apps.set('rancher-share', clone(SHARE));
   // The share skill: its Installation, then its own Bundle, within the settle.
-  const share = anInstallation('share-b', { app: 'rancher-share', targets: [{ clusterName: 'otter' }], labels: { 'dev.rancher.io/app': 'rancher-share' } });
+  const share = anInstallation('share-b', { app: 'rancher-share', targets: [{ clusterName: 'alpha' }], labels: { 'dev.rancher.io/app': 'rancher-share' } });
 
   c.add(share);
   c.onInstallationEvent();
@@ -508,7 +509,7 @@ test('a Bundle another writer already wrote is a stamp, not a write; one made me
   assert.deepEqual(c.stampWrites(), [`PATCH ${ INSTANCES }/share-b`]);
   // Made between the render's read and its create: the create's 409, then a compare that finds it the same.
   c.log.length = 0;
-  c.add(anInstallation('share-c', { app: 'rancher-share', targets: [{ clusterName: 'otter' }], labels: { 'dev.rancher.io/app': 'rancher-share' } }));
+  c.add(anInstallation('share-c', { app: 'rancher-share', targets: [{ clusterName: 'alpha' }], labels: { 'dev.rancher.io/app': 'rancher-share' } }));
   const k8s = c.k8s;
 
   c.k8s = async(p, init = {}) => {
@@ -551,7 +552,7 @@ test('retargeted: the Bundle goes to its cluster\'s Fleet workspace and the old 
   c.log.length = 0;
   c.fleetDenied = true;
   c.change('preview-x', (i) => {
-    i.spec.targets = [{ clusterName: 'otter' }];
+    i.spec.targets = [{ clusterName: 'alpha' }];
   });
   await sleep(150);
   assert.deepEqual(c.writes(), [], 'no guess at the workspace, and the one that works is not pruned');
@@ -704,6 +705,11 @@ function routes() {
     wsSetupSave:   (record) => it.saved.push({ ...record }),
     wsIdle:        { viewed: it.viewed },
     IDLE_VIEW_MS,
+    // Onboarding P3 (criterion 22): the claim is the workspace's own person's. Here every tab is that person's.
+    k8s:           async() => ({ metadata: { labels: { 'dev.rancher.io/owner': 'local---user-aaaaa' } } }),
+    INSTANCES:     '/apis/appsplus.io/v1alpha1/appinstances',
+    secretOwnerOf: async() => it.caller ?? 'local---user-aaaaa',
+    wsTokenOwnerMayHand,
   };
   const names = Object.keys(deps);
   const handler = (text) => new Function(...names, `return ${ text }\n  }`)(...names.map((n) => deps[n]));
@@ -731,6 +737,13 @@ test('the claim route: of five tabs asking at once exactly one is told to mint, 
   assert.equal(winner.retryInMs, SETUP_TOKEN_CLAIM_MS);
   assert.deepEqual(await claim(['', 'lte-none'], null, { by: 'tab-zzzzzz' }, {}), { name: 'lte-none', claimed: false, retryInMs: 0, why: 'there is no setup' });
   await assert.rejects(claim(['', 'lte-tok'], null, {}, {}), (e) => e.status === 400);
+  // Somebody else's tab never mints for this workspace: it loses the claim, and nothing is kept.
+  it.caller = 'local---user-bbbbb';
+  const theirs = await claim(['', 'lte-tok'], null, { by: 'tab-yyyyyy' }, {});
+
+  assert.deepEqual([theirs.claimed, theirs.why], [false, 'Only the person whose workspace it is mints its Rancher token.']);
+  assert.equal(it.saved.length, 1);
+  it.caller = undefined;
   it.inside = true;
   await assert.rejects(claim(['', 'lte-tok'], null, { by: 'tab-zzzzzz' }, {}), (e) => e.status === 403);
 });
@@ -916,13 +929,17 @@ test('the page\'s sweeps render and release only the Ranchers: a workspace with 
     [deleting(anInstallation('lte-going'))],
     [deleting(anInstallation('preview-going', { app: 'dashboard-preview' }))],
     [anInstallation('color', { app: 'rancher-single', provision: true, labels: { 'dev.rancher.io/kind': 'rancher' } }), { bundle: false }],
-    [anInstallation('otter', { app: 'rancher-single', provision: true, labels: { 'dev.rancher.io/kind': 'rancher' }, annotations: stale })],
+    [anInstallation('alpha', {
+      app: 'rancher-single', provision: true, labels: { 'dev.rancher.io/kind': 'rancher' }, annotations: stale, values: { creator: 'octocat (github)' },
+    })],
+    // A Rancher from before its values named its creator and admins is left on the Bundle it has (instanceNeedsCreator).
+    [anInstallation('beta', { app: 'rancher-single', provision: true, labels: { 'dev.rancher.io/kind': 'rancher' }, annotations: stale })],
     [deleting(anInstallation('old-rancher', { app: 'rancher-single', provision: true, labels: { 'dev.rancher.io/kind': 'rancher' } }))],
   ]);
 
   await reconcileUnrendered(it.store);
   await releaseTerminating(it.store);
-  assert.deepEqual(it.calls, ['reconcile color', 'save color', 'reconcile otter', 'save otter', 'release old-rancher']);
+  assert.deepEqual(it.calls, ['reconcile color', 'save color', 'reconcile alpha', 'save alpha', 'release old-rancher']);
   // With no Rancher at all, the sweeps read the Installations and nothing else.
   const quiet = storeOf([[anInstallation('lte-a'), { bundle: false }], [deleting(anInstallation('lte-b'))]]);
 

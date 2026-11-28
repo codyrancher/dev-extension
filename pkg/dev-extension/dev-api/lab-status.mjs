@@ -1,13 +1,17 @@
 /**
  * The lab, before an agent tries it (2026-11-20): whether the VPN is up, which shared instances there are, and
- * whether each answers now. Agents went at the ECM lab's Harvesters without knowing whether it was reachable,
+ * whether each answers now. Agents went at the lab's Harvesters without knowing whether it was reachable,
  * and were pointed at the Confluence page that lists them by hand. GET /lab answers all three (server.mjs reads
  * the page and the VPN, and knocks on each instance); this is the reading of the page's table, which keeps the
  * product, where it is, its version, its address and its node - and never its credentials or passwords.
  */
 
-/** The page that lists the shared lab instances: "Harvester Machine Environment" in the CU space. */
-export const LAB_PAGE_ID = '1551335492';
+import { devSettings } from '../dev-settings.mjs';
+
+/** The Confluence page that lists the shared lab instances: the cluster's `labPage` setting, '' while it is unset. */
+export function labPageId() {
+  return devSettings().labPage;
+}
 
 /** How long the page's table is kept: it changes when somebody reinstalls a machine, not by the minute. */
 export const LAB_PAGE_TTL_MS = 10 * 60_000;

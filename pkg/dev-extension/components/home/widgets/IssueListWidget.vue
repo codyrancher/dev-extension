@@ -3,7 +3,7 @@
 // or the unassigned pool. Each row opens to the stages its fix goes through, the same stepper the
 // workspace rail draws. Following one by number is at the foot of the widget.
 import {
-  Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiInput, UiDisclosure,
+  Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, UiInput, UiDisclosure,
 } from '../../../ui';
 import WorkList from '../WorkList.vue';
 import WorkRow from '../WorkRow.vue';
@@ -33,7 +33,7 @@ export default {
   name: 'HomeIssueListWidget',
 
   components: {
-    Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiInput, UiDisclosure, WorkList, WorkRow, StageSteps,
+    Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, UiInput, UiDisclosure, WorkList, WorkRow, StageSteps,
   },
 
   props: {
@@ -186,7 +186,7 @@ export default {
       >Edit the token</UiLink>
     </UiText>
     <WorkList
-      :rows="rows"
+      :rows="github === 'failed' ? [] : rows"
       :limit="config.rows"
       :loading="loading"
       :label="widget.title"
@@ -252,22 +252,17 @@ export default {
         </WorkRow>
       </template>
       <template #empty>
-        <UiEmptyState
+        <!-- Not connected, or disconnected: one quiet line in place of the list (P3, section 7), no error tone. -->
+        <UiNoticeRow
           v-if="(github === 'todo' || github === 'failed') && config.source !== 'followed'"
-          icon="icon-file"
-          :title="github === 'failed' ? 'GitHub stopped accepting your token' : 'Connect GitHub to fill this in'"
-          description="Issues assigned to you show up here, with Start fix, which makes a workspace and starts your agent on the issue."
-        >
-          <template #actions>
-            <UiButton
-              variant="link"
-              data-testid="home-connect-github"
-              @click="connectGithub"
-            >
-              {{ github === 'failed' ? 'Replace token' : 'Connect GitHub' }}
-            </UiButton>
-          </template>
-        </UiEmptyState>
+          as="div"
+          tone="muted"
+          quiet-message
+          :message="github === 'failed' ? 'GitHub is disconnected.' : 'Connect GitHub to see this.'"
+          :action="github === 'failed' ? 'Replace token' : ''"
+          data-testid="home-connect-github"
+          @action="connectGithub"
+        />
         <UiEmptyState
           v-else-if="config.source === 'followed'"
           icon="icon-file"

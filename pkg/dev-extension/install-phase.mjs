@@ -13,14 +13,29 @@
 //     until dev-api answers this person.
 
 /** How long each row usually takes, from a cold node: image pulls dominate. Twice this is stuck. */
+// From P2's cold test Ranchers (2026-11-28): node:24 pulled in 18 to 28 s, the services Available at 30 to 40 s, the
+// APIService at 33 to 67 s, the agent pod running at about 32 s, the shared browser's 1.1 GB at 68 to 87 s. Each is
+// the slower run, since twice it is "taking longer than usual", and a cluster that already has Dev sees these rows
+// while a release rolls its Deployments. No row that holds the gate says more than the header's "about 35 s" give or
+// take five seconds (a cold reader read 60 s, 90 s and 3 min beside "usually about 35 s" and did not know which to
+// trust); the APIService is retried every 5 s now, so it follows its pod.
 export const INSTALL_TYPICAL_MS = {
-  rbac:   10_000,
-  extApi: 90_000,
-  devApi: 90_000,
-  uiAgg:  60_000,
-  agent:  180_000,
-  apps:   30_000,
+  cluster: 5_000,
+  rbac:    5_000,
+  extApi:  35_000,
+  devApi:  35_000,
+  uiAgg:   40_000,
+  agent:   35_000,
+  apps:    15_000,
+  browser: 90_000,
 };
+
+/** Every row that holds the gate is ready: the shared browser's does not (P2's R10, R14). */
+export function installSetupReady(steps) {
+  const held = (steps || []).filter((s) => !s.optional);
+
+  return held.length > 0 && held.every((s) => s.status === 'ready');
+}
 
 /** How long a failure lasts before the phase says degraded: a rolling restart's blips stay quiet. */
 export const INSTALL_DEGRADED_GRACE_MS = 45_000;
@@ -58,6 +73,11 @@ export function installPhaseNext(state, now) {
   const running = steps.some((st) => st.status === 'running');
   const failing = installFailing(steps, s.problems, now);
 
+  // An administrator's consent is the page's to wait for, whether or not dev-api answers: after Rancher's Uninstall and
+  // a reinstall the earlier Dev's services still answer, and the card must still ask (P2's R31).
+  if (s.phase === 'needs-consent') {
+    return { phase: 'needs-consent', failingSince: 0 };
+  }
   if (!s.reachable) {
     if (INSTALL_WAITING.includes(s.phase)) {
       return { phase: s.phase, failingSince: 0 };

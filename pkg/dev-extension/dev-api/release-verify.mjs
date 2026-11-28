@@ -245,6 +245,23 @@ export function releaseVerifyRestore({
   return { act: 'restore', why: `pinned to ${ mine }, and ${ label }'s dev-api never became Ready` };
 }
 
+/**
+ * What the shipper's own secret store must hold before a release, since values that were written into the code are
+ * the person's now (2026-11-28): their git identity, their choice for the agents' commits (`AGENT_ATTRIBUTION`; `none`
+ * keeps the agent session's guide forbidding AI attribution, and unset it says nothing about it), and, for someone
+ * who logs in to the VPN, its server (`VPN_REMOTE`), without which the next login has nowhere to go.
+ */
+export const RELEASE_VERIFY_OWNER_KEYS = ['GIT_NAME', 'GIT_EMAIL', 'AGENT_ATTRIBUTION'];
+
+/** Why Ship stops for the store's sake, or '': `store` says, for each key, whether it is set. */
+export function releaseVerifyOwnerRefusal(store = {}) {
+  const missing = [...RELEASE_VERIFY_OWNER_KEYS, ...(store.VPN_USERNAME ? ['VPN_REMOTE'] : [])].filter((key) => !store[key]);
+
+  return missing.length
+    ? `Ship stopped before anything was sent: your secret store has no ${ missing.join(', ') }, which this release reads instead of values it used to carry. Set ${ missing.length === 1 ? 'it' : 'them' } in Settings (pkg/dev-extension/CLAUDE.md, "No one's data in the code"), then Ship again.`
+    : '';
+}
+
 /** The `email` of a git config's `[user]` section, or ''. Comments, case and spacing as git reads them. */
 export function releaseVerifyGitEmail(text) {
   let section = '';

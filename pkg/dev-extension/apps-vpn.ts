@@ -1,13 +1,13 @@
 // A way into a lab this cluster cannot route to: OpenVPN in a pod, and a proxy in front of it.
 //
-// Harvester is tested against shared machines in the SUSE ECM lab - 10.115.252.105 and its
-// neighbours - and nothing here can reach them. The VPN that can is an OpenVPN profile on
+// Harvester is tested against shared machines in a lab behind a VPN, and nothing here can reach
+// them. The VPN that can is an OpenVPN profile on
 // somebody's desktop, which is the wrong place for it: the things that need the lab are a
 // dashboard build, a dev server and an agent's curl, and every one of those runs in a pod.
 //
 // WHY A PROXY AND NOT A ROUTE. OpenVPN puts its routes in the network namespace it runs in, and
 // a pod's namespace is its own - so a VPN pod's routes are no use to the pod next door. Giving
-// every pod the lab would mean routing 10.115.0.0/16 on each node through this one, which is a
+// every pod the lab would mean routing the lab's range on each node through this one, which is a
 // node-level change on a cluster that also runs Rancher, and a mistake there takes the cluster
 // with it. A proxy needs none of that: the proxy process sits INSIDE the VPN pod, so it has the
 // routes, and everything else reaches it as an ordinary Service.
@@ -155,11 +155,10 @@ export function labVpnApp(): Json {
     kind:       'App',
     metadata:   { name: VPN_APP },
     spec:       {
-      description: 'An OpenVPN connection into a lab this cluster cannot route to - the SUSE ECM lab and its Harvester machines - with an HTTP CONNECT proxy in front of it. Everything in the cluster reaches the lab through the proxy by setting HTTPS_PROXY; four plain TCP forwards are there for clients that cannot be told about a proxy. The profile and the credentials are a Secret you make once; nothing secret is in these values.',
+      description: 'An OpenVPN connection into a lab this cluster cannot route to - its Harvester machines, say - with an HTTP CONNECT proxy in front of it. Everything in the cluster reaches the lab through the proxy by setting HTTPS_PROXY; four plain TCP forwards are there for clients that cannot be told about a proxy. The profile and the credentials are a Secret you make once; nothing secret is in these values.',
       values:      {
-        // The ecm profile's own server, which is not a secret: it is in every copy of the
-        // profile and in the wiki page that hands the profile out.
-        remote:    '91.193.113.211',
+        // The profile's own server, which is not a secret but is the person's to give: the form asks.
+        remote:    '',
         port:      '1194',
         // udp4 is what the profile prefers; it also lists a tcp4 remote, which is the one to try
         // on a network that drops UDP.
@@ -167,12 +166,11 @@ export function labVpnApp(): Json {
         auth:      'SHA256',
         taDir:     '1',
         proxyPort: '8888',
-        // `<ip>:<port>`, or none. The three LAB machines reserved for UI development and the
-        // ECM Rancher, which is what the wiki's table lists.
-        forward1:  '10.115.252.105:443',
-        forward2:  '10.115.252.118:443',
-        forward3:  '10.115.252.82:443',
-        forward4:  '10.115.2.2:443',
+        // `<ip>:<port>`, or none: the lab machines a client that cannot use a proxy reaches.
+        forward1:  'none',
+        forward2:  'none',
+        forward3:  'none',
+        forward4:  'none',
       },
       valueLabels: {
         remote:    'The VPN server\'s address, from the profile (`remote` in the .ovpn)',

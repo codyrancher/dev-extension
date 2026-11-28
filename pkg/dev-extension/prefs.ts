@@ -78,9 +78,10 @@ export interface DevPrefs {
   /**
    * The discussions open under findings and threads, by `<repo>#<pr>:<comment>`, with the conversation
    * each is. The person's, not the browser's, so one opened on the phone is open on the desk too
-   * (open-discussions.ts).
+   * (open-discussions.ts). Beside them, a conversation's read mark (`conv:<id>`, conversation-reads.ts) and what a
+   * discussion is about as it was when it started (`anchor:<id>`, discussion-anchor.ts).
    */
-  discussions?: Record<string, { session: string; at: string; seenAt?: string }>;
+  discussions?: Record<string, { session: string; at: string; seenAt?: string; anchor?: Record<string, unknown> }>;
   /** Quick Start's old completion mark. Read by nothing that gates setup now: setup-status.ts derives it. */
   setupDone?: string | number;
   /** The GitHub login the person prefers to be shown as, when their token's own cannot be read. */

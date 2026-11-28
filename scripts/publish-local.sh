@@ -4,9 +4,9 @@
 #   scripts/publish-local.sh            build, package, and push the `charts` branch
 #   KEEP=10 scripts/publish-local.sh    how many versions the branch keeps (default 10)
 #
-# Publishing used to be a push to main of the public codyrancher/dev-extension: a GitHub workflow
-# built the chart onto gh-pages and Pages served it. The source is private now
-# (codyrancher/dev-extension-priv), and Rancher fetches a repository and a UI plugin without
+# Publishing used to be a push to main of the public mirror: a GitHub workflow built the chart
+# onto gh-pages and Pages served it. The source is private now (the cluster's `extensionRepo`
+# setting), and Rancher fetches a repository and a UI plugin without
 # credentials, so neither Pages nor raw.githubusercontent.com can serve it. Instead this builds
 # here, lays the result out the way Rancher's publish script does, and force-pushes it as a single
 # commit to the repo's `charts` branch; dev-extension-repo (scripts/chart-repo.yaml) serves that

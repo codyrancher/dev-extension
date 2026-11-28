@@ -1,0 +1,703 @@
+// Onboarding P3, token intake one at a time: the words every ask says, how a provider's answer becomes one
+// sentence, the masked hint, what Settings → Connections draws, the inbox's one item, the VPN profile read,
+// whose store a caller is answered from, the checks made from the cluster, and the rules the page files are
+// held to (one masked field for every secret, nothing that saves a credential unchecked, no stale words).
+// Pure modules are run; page files are read as text. No value here is a real credential.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  CONNECTIONS, CONNECTION_ORDER, CONNECTION_STORED_OWN, CONNECTION_STORED_SHARED, connectionOf, connectionGithubCreateUrl,
+  connectionGithubOutcome, connectionCheckOutcome, connectionWrongKind, connectionHint, connectionMetaWrite, connectionMetaRead,
+  connectionRow, connectionGroups, connectionRemoveText, connectionInboxItem, connectionAuthorFrom, connectionAuthorErrors,
+  connectionAuthorSentence, connectionSuccess, connectionUnlocksLine, connectionEmptyLine, connectionMadeTokens, connectionAdminNote,
+  connectionLooksSecret, connectionWidgetLine, connectionShapeOf, connectionAwsVpcs, connectionAwsRefusal, connectionAwsChoices,
+  connectionDailyDue, CONNECTION_CHECK_EVERY_MS, connectionAwsRegionGuess, connectionAwsRegionValid, connectionAwsReuseChoices,
+  CONNECTION_AWS_REGIONS, connectionAccountShown, connectionSharedRow,
+} from '../connections.mjs';
+import { ovpnParse, ovpnSummary, ovpnStoreValues, ovpnFirstHost } from '../ovpn-profile.mjs';
+import { secretFromList, secretStoreOwnerName, secretOwnerForPerson } from '../secret-stores.mjs';
+import { uiAggOwnerName } from '../ui-aggregator-api/owner-name.mjs';
+import { connectionCheckService, connectionCheckBase } from '../ext-api/connection-check.mjs';
+import { wsTokenOwnerSources, wsTokenOwnerMayHand, wsTokenOwnerMap } from '../dev-api/workspace-token-owner.mjs';
+import { credentialWaits } from '../chat-transcript.mjs';
+import { CREDENTIAL_ASK_SERVICES } from '../dev-api/credential-asks.mjs';
+import { setupStatusOf, setupCardTitle } from '../setup-status.mjs';
+import { inboxItems } from '../inbox-items.mjs';
+import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
+import { secretInputIssues, SECRET_INPUT_KEYS } from '../eslint/secret-input-rule.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PKG = path.resolve(HERE, '..');
+const read = (rel) => fs.readFileSync(path.join(PKG, rel), 'utf8');
+const NOW = Date.parse('2026-11-28T12:00:00Z');
+
+// Stand-ins, visibly so: no real token has these shapes' contents.
+const WHOLE = `ghp_${ 'EXAMPLE'.padEnd(36, 'x') }`;
+const CUT = 'ghp_EXAMPLEcut';
+
+// ── Section 8.2, word for word (criterion 23) ──────────────────────────────────────────────────────────
+
+test('every ask says the PM\'s title, why, unlocks, field label and success line, word for word', () => {
+  const settings = { jiraBase: 'https://jira.example.com', confluenceBase: 'https://wiki.example.com' };
+  const want = {
+    github: ['Connect GitHub', 'Dev reads your pull requests and issues, and your agents push with this token.', 'My Work, Start fix, Review, merge.', ['Paste the token (starts with ghp_)'], 'Signed in as @octocat.'],
+    agent:  ['Sign in to Claude Code', 'Your agents run on your Claude account.', 'Every conversation, fix and review.', ['Paste the code'], 'Signed in to Claude Code as mona.'],
+    jira:   ['Connect Jira', 'Dev reads and updates your bugs on jira.example.com as you.', 'The Jira list on My Work, and Triage.', ['Paste the token'], 'Connected as mona.'],
+    confluence: ['Connect Confluence', 'Your agents search and read pages on wiki.example.com as you.', 'Answers that cite your team\'s docs.', ['Paste the token'], 'Connected as mona.'],
+    figma:  ['Connect Figma', 'Your agents read the designs linked in issues and pull requests.', 'Design checks in reviews.', ['Paste the token (starts with figd_)'], 'Connected as mona.'],
+    browser: ['Sign in to github.com', 'GitHub only accepts recordings from a signed-in browser, not from a token.', 'Recordings attached to reviews and pull requests.', ['Username', 'Password', 'Two-factor code'], 'Signed in to github.com as @mona.'],
+    registry: ['Sign in to the SUSE registry', 'Prime images are pulled with your SUSE login.', 'Ranchers on Prime versions.', ['Username', 'Password'], 'Signed in to registry.rancher.com as mona.'],
+    aws:    ['Connect AWS', 'Dev creates Ranchers and clusters on EC2 in your account.', 'Create a Rancher, Create a cluster.', ['Access key ID', 'Secret access key', 'Network'], ''],
+    'jira-address': ['Set up Jira', 'Dev needs to know where your Jira is.', 'Jira for everyone on this Rancher.', ['Jira address (https://…)'], 'Found Jira 9.12 at jira.example.com.'],
+    'confluence-address': ['Set up Confluence', 'Dev needs to know where your Confluence is.', 'Confluence for everyone on this Rancher.', ['Confluence address (https://…)'], 'Found Confluence at wiki.example.com.'],
+    vpn:    ['Connect a VPN', 'Some machines only answer on your VPN.', 'Workspaces and agents that reach them.', ['Profile file', 'Username', 'Password'], 'Connected to vpn.example.com as mona.'],
+  };
+
+  for (const [id, [title, why, unlocks, labels, success]] of Object.entries(want)) {
+    const def = connectionOf(id, { settings });
+
+    assert.equal(def.title, title, id);
+    assert.equal(def.why, why, id);
+    assert.equal(def.unlocks, unlocks, id);
+    for (const label of labels) {
+      assert.ok(def.steps.some((s) => s.fields.some((f) => f.label === label)), `${ id }: ${ label }`);
+    }
+    if (success) {
+      assert.equal(connectionSuccess(id, {
+        identity: 'mona', host: id.endsWith('address') ? (id.startsWith('jira') ? 'jira.example.com' : 'wiki.example.com') : '', version: '9.12', server: 'vpn.example.com',
+      }), success.replace('@octocat', '@mona'), id);
+    }
+  }
+  assert.equal(connectionUnlocksLine(CONNECTIONS.github), 'Unlocks My Work, Start fix, Review, merge.');
+  assert.equal(CONNECTIONS.github.create, 'Create a token: repo, read:user and project are already ticked.');
+  assert.equal(CONNECTIONS.agent.create, 'Open the sign-in page, approve, and copy the code it shows.');
+  assert.equal(CONNECTIONS.figma.create, 'In Figma: Settings → Security → Personal access tokens. Choose File content: Read-only.');
+  assert.equal(CONNECTIONS.aws.copies, 'Dev copies this credential into each Rancher you create, so that Rancher can make clusters.');
+  assert.equal(CONNECTIONS.browser.shared, 'This browser is shared by everyone on this Rancher. Recordings anyone attaches are uploaded from this GitHub account. Your password is sent to github.com and not kept.');
+  assert.equal(CONNECTION_STORED_OWN, 'Saved to your own Secret on this Rancher. Its administrators and Dev\'s agents can read it.');
+  assert.equal(CONNECTION_STORED_SHARED, 'Shared by everyone on this Rancher.');
+  assert.deepEqual(CONNECTIONS.github.scopes.map((s) => s.purpose), ['Read your pull requests and push branches. Required.', 'Read your profile name for commits.', 'Move the card on your board when a fix starts.']);
+  assert.equal(connectionEmptyLine({ kind: 'token' }), 'Paste the token first.');
+  assert.equal(connectionAdminNote('Jira', 'rancher.example.com'), 'Please set the Jira address for Dev on rancher.example.com: open Dev → Settings → Connections → Jira.');
+});
+
+test('the GitHub create link has the three scopes ticked and this Rancher\'s host in its description (criterion 2)', () => {
+  const url = new URL(connectionGithubCreateUrl('rancher.example.com'));
+
+  assert.equal(url.host, 'github.com');
+  assert.equal(url.searchParams.get('scopes'), 'repo,read:user,project');
+  assert.equal(url.searchParams.get('description'), 'Rancher Dev on rancher.example.com');
+  assert.match(connectionOf('github', { rancherHost: 'rancher.example.com' }).createUrl, /scopes=repo,read:user,project/);
+});
+
+// ── Section 2.2: every outcome its one sentence, none quoting the value (criteria 4, 14) ─────────────────
+
+test('GitHub\'s answers each become their own sentence, and none of them carries the value', () => {
+  const user = (status, scopes, login = 'octocat', extra = {}) => ({
+    status, scopes, login, ...extra,
+  });
+  const cases = [
+    [connectionGithubOutcome(user(401), '', CUT), 'refused', 'error', 'GitHub did not accept this token. Check that you copied all of it.'],
+    [connectionGithubOutcome(user(401), '', WHOLE), 'expired', 'error', 'This token has expired or was revoked.'],
+    [connectionGithubOutcome(user(200, 'read:user, project'), '', WHOLE), 'missing-required', 'error', 'This token is missing repo. Dev cannot read or push without it.'],
+    [connectionGithubOutcome(user(200, 'repo, read:user'), '', WHOLE), 'missing-wanted', 'attention', 'This token is missing project. Start fix will not move the card on your board.'],
+    [connectionGithubOutcome(user(0), '', WHOLE), 'unreachable', 'attention', 'Could not reach api.github.com from this browser. Nothing was saved. Try again.'],
+    [connectionGithubOutcome(user(200, 'repo, read:user, project'), 'required; url=https://github.com/orgs/example-org/sso?authorization_request=x', WHOLE), 'sso', 'attention', 'Authorize this token for example-org.'],
+    [connectionGithubOutcome(user(200, 'repo, read:user, project', 'hubot'), '', WHOLE, '@octocat'), 'different-login', 'attention', 'This token is for @hubot, not @octocat. Workspaces already made keep pushing to @octocat\'s forks until they are recreated.'],
+    [connectionGithubOutcome(user(200, 'repo, read:user, project'), '', WHOLE), 'ok', 'done', 'Signed in as @octocat.'],
+  ];
+
+  for (const [outcome, state, tone, sentence] of cases) {
+    assert.equal(outcome.state, state);
+    assert.equal(outcome.tone, tone, state);
+    assert.equal(outcome.sentence, sentence, state);
+    assert.ok(!JSON.stringify(outcome).includes('EXAMPLE'), `${ state } carries no part of the value`);
+  }
+  assert.equal(cases[0][0].canSave, false);
+  assert.equal(cases[1][0].clearField, true);
+  assert.equal(cases[2][0].canSave, false, 'a required scope blocks the save');
+  assert.equal(cases[3][0].saveAnyway, true, 'a wanted scope offers Save anyway');
+  assert.equal(cases[4][0].canSave, false, 'nothing is saved when GitHub could not be reached');
+  assert.equal(cases[6][0].canSave, true, 'Save as @other');
+  assert.equal(cases[7][0].canSave, true);
+  assert.equal(cases[7][0].identity, '@octocat');
+  const expiring = connectionGithubOutcome(user(200, 'repo, read:user, project', 'octocat', { expires: '2026-12-05 10:00:00 UTC' }), '', WHOLE, '', NOW);
+
+  assert.equal(expiring.sentence, 'Signed in as @octocat. Expires Dec 5.');
+  assert.equal(connectionGithubOutcome({ status: 200, scopes: null, login: 'octocat' }, '', 'github_pat_EXAMPLE').state, 'ok', 'a fine-grained token passes on its check');
+});
+
+test('a value of the wrong kind is said before any call, and a cluster check\'s answer is a fixed sentence', () => {
+  assert.equal(connectionWrongKind('github', 'figd_EXAMPLEexampleEXAMPLE'), 'That looks like a Figma token, not a GitHub token.');
+  assert.equal(connectionWrongKind('figma', WHOLE), 'That looks like a GitHub token, not a Figma token.');
+  assert.equal(connectionWrongKind('jira', 'https://jira.example.com'), 'That looks like a web address, not a Jira token.');
+  assert.equal(connectionWrongKind('github', 'anything-else'), '', 'an unknown shape goes to the provider');
+  assert.equal(connectionShapeOf('AKIAEXAMPLEEXAMPLE12'), 'aws-key-id');
+  const jira = (state, extra = {}) => connectionCheckOutcome('jira', { state, host: 'jira.example.com', ...extra });
+
+  assert.equal(jira('ok', { identity: 'Mona Lisa (mona)' }).sentence, 'Connected as Mona Lisa (mona).');
+  assert.equal(jira('refused').sentence, 'Jira did not accept this token. Check that you copied all of it.');
+  assert.equal(jira('expired').sentence, 'This token has expired or was revoked.');
+  assert.equal(jira('unreachable').sentence, 'Could not reach jira.example.com from this Rancher. Nothing was saved. If it is behind a VPN, connect the VPN first.');
+  assert.equal(connectionCheckOutcome('jira-address', { state: 'ok', host: 'jira.example.com', version: '9.12.4' }).sentence, 'Found Jira 9.12.4 at jira.example.com.');
+  assert.equal(connectionCheckOutcome('agent', { state: 'refused' }).sentence, 'That code was not accepted. Codes are single use; open the sign-in page again.');
+  assert.equal(connectionCheckOutcome('vpn', { state: 'refused' }).sentence, 'The VPN rejected the username, password or code.');
+  assert.equal(jira('refused').canSave, false);
+});
+
+// ── Section 6: the hint, and the metadata kept beside a value (criteria 15, S-4, S-5) ───────────────────
+
+test('after save a token is its last four characters and anything else is "Saved"; the metadata cannot hold a value', () => {
+  assert.equal(connectionHint('last4', WHOLE), '••••xxxx');
+  assert.equal(connectionHint('saved', 'hunter2-example'), 'Saved');
+  assert.equal(connectionHint('last4', 'short'), 'Saved', 'a short value shows no characters at all');
+  assert.equal(connectionHint('last4', ''), '');
+  const raw = connectionMetaWrite('', 'github', {
+    identity: '@octocat', hint: WHOLE, scopes: ['repo'], checkedAt: '2026-11-28T12:00:00Z', value: WHOLE, token: WHOLE,
+  });
+
+  assert.ok(!raw.includes('EXAMPLE'), 'a hint that is not one of the two shapes is dropped, and no other field is kept');
+  const kept = connectionMetaWrite(raw, 'github', { identity: '@octocat', hint: '••••a1b2', checkedAt: '2026-11-28T12:00:00Z' });
+
+  assert.deepEqual(connectionMetaRead(kept).github, { identity: '@octocat', hint: '••••a1b2', checkedAt: '2026-11-28T12:00:00Z' });
+  assert.deepEqual(connectionMetaRead(connectionMetaWrite(kept, 'github', null)), {});
+  assert.deepEqual(connectionMetaRead('not json'), {});
+});
+
+// ── Section 4: Settings → Connections (criteria 16, 17, 18, 21) ───────────────────────────────────────
+
+test('Connections\' rows: status in words, the second line in its order, one split button whose face fits the status', () => {
+  const connected = connectionRow('github', {
+    set: true, meta: { identity: '@octocat', hint: '••••a1b2', checkedAt: '2026-11-28T09:00:00Z' }, extra: ['Commits as Mona Lisa <octocat@example.com>'], now: NOW,
+  });
+
+  assert.equal(connected.statusText, 'Connected');
+  assert.equal(connected.tone, 'done');
+  assert.deepEqual(connected.line, ['@octocat', '••••a1b2', 'Checked 3 hours ago', 'Commits as Mona Lisa <octocat@example.com>']);
+  assert.equal(connected.face.label, 'Check now');
+  assert.deepEqual(connected.caret.filter((r) => r.label).map((r) => r.label), ['Replace', 'Remove', 'Open GitHub\'s token page', 'Change commit author and agent credit']);
+  const expiring = connectionRow('github', { set: true, meta: { identity: '@octocat', checkedAt: '2026-11-28T09:00:00Z', expiresAt: '2026-12-02T00:00:00Z' }, now: NOW });
+
+  assert.equal(expiring.statusText, 'Expires in 4 days');
+  assert.equal(expiring.face.label, 'Replace');
+  assert.ok(expiring.line.includes('Expires Dec 2'));
+  const broken = connectionRow('github', { set: true, problem: 'GitHub did not accept this token.', meta: {}, now: NOW });
+
+  assert.equal(broken.statusText, 'Needs attention');
+  assert.equal(broken.tone, 'attention', 'never the error tone on a row');
+  assert.equal(broken.line[0], 'GitHub did not accept this token.');
+  // Saved and never checked is said so, in the neutral tone, with no identity and no "Checked" (the PM's grade, #16).
+  const unchecked = connectionRow('jira', { set: true, meta: { identity: 'Mona Lisa (mona)', hint: '••••a1b2' }, extra: ['jira.example.com'], now: NOW });
+
+  assert.deepEqual([unchecked.statusText, unchecked.tone, unchecked.face.label], ['Saved, not checked yet', 'secondary', 'Check now']);
+  assert.deepEqual(unchecked.line, ['••••a1b2', 'jira.example.com']);
+  assert.deepEqual(connectionRow('vpn', { set: true, meta: { hint: 'Saved' }, now: NOW }).line, [], 'no "Saved" beside "Saved, not connected"');
+  assert.equal(connectionRow('vpn', { set: true, meta: {}, now: NOW }).statusText, 'Saved, not connected', 'the VPN is checked by connecting it');
+  const passed = connectionRow('jira', { set: true, meta: { identity: 'Mona Lisa (mona)', hint: '••••a1b2', checkedAt: '2026-11-28T11:59:30Z' }, now: NOW });
+
+  assert.deepEqual([passed.statusText, passed.line[0], passed.line[2]], ['Connected', 'Mona Lisa (mona)', 'Checked just now']);
+  const none = connectionRow('figma', { set: false, now: NOW });
+
+  assert.deepEqual([none.statusText, none.face.label, none.caret.length, none.line[0]], ['Not connected', 'Connect', 0, 'Design checks in reviews.']);
+  const notAdmin = connectionRow('jira', { set: false, admin: false, settings: {}, now: NOW });
+
+  assert.equal(notAdmin.face.label, 'Copy a note for your administrator');
+  assert.equal(notAdmin.line[0], 'Jira is not set up on this Rancher yet. An administrator sets its address once.');
+});
+
+test('the groups: in use first in section 3\'s order, the rest folded, GitHub alone outside the fold when nothing is connected', () => {
+  const empty = connectionGroups({}, { now: NOW });
+
+  assert.deepEqual(empty.yours.map((r) => r.id), ['github']);
+  assert.deepEqual(empty.fold.map((r) => r.id), CONNECTION_ORDER.filter((id) => id !== 'github'));
+  const some = connectionGroups({ figma: { set: true }, github: { set: true } }, { now: NOW });
+
+  assert.deepEqual(some.yours.map((r) => r.id), ['github', 'figma']);
+  assert.ok(!some.fold.some((r) => r.id === 'github'));
+  assert.deepEqual(some.shared.map((r) => r.id), ['jira-address', 'confluence-address']);
+  const shared = connectionGroups({ browser: { set: true, meta: { identity: '@octocat' } } }, { settings: { jiraBase: 'https://jira.example.com' }, now: NOW });
+
+  assert.deepEqual(shared.shared.find((r) => r.id === 'browser').caret.map((r) => r.label), ['Sign out', 'Open GitHub\'s sessions page']);
+  assert.deepEqual(shared.shared.find((r) => r.id === 'jira-address').line, ['jira.example.com', 'Set by an administrator']);
+  assert.equal(shared.shared.find((r) => r.id === 'jira-address').statusText, 'Saved, not checked yet', 'an address is Connected only once Dev reached it');
+});
+
+test('a destructive confirm is drawn in the destructive color: Remove, Sign out and Revoke (the person, 2026-11-28)', () => {
+  assert.match(read('components/SplitButton.vue'), /validator: \(v\) => \['', 'primary', 'secondary', 'danger'\]\.includes\(v\)/);
+  assert.match(read('components/SplitButton.vue'), /\.split-btn__secondary\.split-btn__danger \{\n\s+border-color: var\(--status-error/);
+  assert.match(read('components/connect/ConnectSheet.vue'), /:variant="removing \? 'danger' : 'primary'"/);
+  assert.match(read('components/connect/ConnectionsSection.vue'), /variant="danger"\n\s+:options="\[\{ id: 'revoke', label: 'Revoke' \}\]"/);
+});
+
+test('Remove says what stops and where to revoke, and that Dev cannot (criterion 18)', () => {
+  assert.deepEqual(connectionRemoveText('github'), {
+    title: 'Remove your GitHub token?', stops: 'My Work lists, pushes from your workspaces and Notes backup will stop.', revoke: { url: 'https://github.com/settings/tokens', label: 'github.com/settings/tokens' }, face: 'Remove', done: 'Removed. Revoke it at GitHub to finish.',
+  });
+  assert.equal(connectionRemoveText('browser').title, 'Sign out of github.com for everyone on this Rancher?');
+  assert.equal(connectionRemoveText('made-token', { token: { name: 'Workspace lte-issue-12345' } }).stops, 'The workspace lte-issue-12345 loses its access to this Rancher until you open it again.');
+  assert.equal(connectionRemoveText('jira', { settings: { jiraBase: 'https://jira.example.com' } }).revoke.url, 'https://jira.example.com/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens');
+});
+
+test('the tokens Dev made on the person\'s behalf are listed by what uses them, theirs only (criterion 22)', () => {
+  const made = connectionMadeTokens([
+    { id: 'token-aaaaa', userId: 'user-me', description: 'Extension Studio agent terminal', expiresAt: '2026-11-28T21:00:00Z', created: '2026-11-28T09:00:00Z' },
+    { id: 'token-bbbbb', userId: 'user-me', description: 'dev workspace lte-issue-12345', expiresAt: '', created: '2026-11-26T09:00:00Z' },
+    { id: 'token-ccccc', userId: 'user-me', description: 'share lte-pr-222: fetches the workspace build', expiresAt: '2026-12-28T09:00:00Z' },
+    { id: 'token-ddddd', userId: 'user-other', description: 'dev workspace lte-theirs' },
+    { id: 'token-eeeee', userId: 'user-me', description: 'kubectl on my laptop' },
+  ], 'user-me', NOW);
+
+  assert.deepEqual(made.map((t) => [t.name, t.endText]), [['Agent drawer', 'Ends in 9 hours'], ['Workspace lte-issue-12345', 'No end date'], ['Share of lte-pr-222', 'Ends Dec 28']]);
+  assert.deepEqual(made[1].line, ['Rancher token', 'Used by this workspace only', 'Made Nov 26']);
+});
+
+// ── Section 7: one item per credential that stopped working, none for one never saved (criteria 1, 20, 21) ─
+
+test('the inbox has no GitHub item before it is connected, and one Replace it when a saved token stops working', () => {
+  const step = (state, detail = '') => ({
+    checked: true, canAct: true, steps: [{ id: 'github', state, detail }], phase: 'ready',
+  });
+  const ids = (s) => inboxItems({ install: { phase: 'ready', checked: true }, setup: s, now: NOW }).map((i) => i.id);
+
+  assert.ok(!ids(step('todo')).some((id) => /github/.test(id)), 'never connected is not a problem to report');
+  const failed = inboxItems({ install: { phase: 'ready', checked: true }, setup: step('failed', 'Your GitHub token stopped working (it was revoked or has expired).'), now: NOW });
+  const item = failed.filter((i) => /github/.test(i.id));
+
+  assert.equal(item.length, 1);
+  assert.equal(item[0].title, 'Your GitHub token stopped working (it was revoked or has expired).');
+  assert.equal(item[0].action.label, 'Replace it');
+  const warn = inboxItems({
+    install: { phase: 'ready', checked: true }, setup: step('done'), connections: { meta: { github: { expiresAt: '2026-12-02T00:00:00Z' } }, set: ['github'] }, now: NOW,
+  }).filter((i) => i.id === 'connection-github');
+
+  assert.equal(warn.length, 1);
+  assert.equal(warn[0].title, 'Your GitHub token expires on Dec 2.');
+  assert.equal(warn[0].group, 'fyi');
+  assert.equal(connectionInboxItem('github', { set: true, expiresAt: '2027-03-01T00:00:00Z', now: NOW }), null, 'no warning months ahead');
+  assert.equal(connectionInboxItem('vpn', { set: true, problem: true }).title, 'Your VPN session ended.');
+  assert.equal(connectionWidgetLine('github', 'todo'), 'Connect GitHub to see this.');
+  assert.equal(connectionWidgetLine('github', 'failed'), 'GitHub is disconnected.');
+});
+
+// ── Section 1 and P-3: the first run asks GitHub only (criterion 1, decision D1) ──────────────────────
+
+test('first run: GitHub is the one required step, the coding agent is not one, and it is not done before a sign-in', () => {
+  const install = { checked: true, admin: true, phase: 'ready', devApiReachable: true, steps: [] };
+  const none = setupStatusOf({
+    install, keys: [], prefs: {}, read: true,
+  });
+
+  assert.deepEqual(none.steps.filter((s) => s.required && s.id !== 'cluster').map((s) => s.id), ['github']);
+  assert.equal(none.ready, false);
+  assert.equal(none.steps.find((s) => s.id === 'github').why, 'Connect GitHub to see the pull requests and issues waiting on you.');
+  assert.equal(none.steps.find((s) => s.id === 'agent').state, 'todo', 'nobody has signed in');
+  const connected = setupStatusOf({
+    install, keys: ['GH_TOKEN'], github: { state: 'ok', login: 'octocat' }, prefs: {}, read: true,
+  });
+
+  assert.equal(connected.ready, true, 'no agent choice is needed to be set up');
+  const broken = setupStatusOf({
+    install, keys: ['GH_TOKEN'], github: { state: 'refused', fatal: true }, prefs: {}, read: true,
+  });
+  const github = broken.steps.find((s) => s.id === 'github');
+
+  assert.deepEqual([github.state, github.label, github.detail], ['failed', 'GitHub is disconnected', 'Your GitHub token stopped working (it was revoked or has expired).']);
+});
+
+// ── Section 3.3: the first fix's confirmation ─────────────────────────────────────────────────────────
+
+test('the author is proposed from the GitHub profile, with GitHub\'s noreply address when the email is private', () => {
+  assert.deepEqual(connectionAuthorFrom({ login: 'octocat', id: 583231, name: 'Mona Lisa', email: null }), { name: 'Mona Lisa', email: '583231+octocat@users.noreply.github.com', login: 'octocat' });
+  assert.deepEqual(connectionAuthorFrom({ login: 'octocat', id: 1, name: '', email: 'octocat@example.com' }), { name: 'octocat', email: 'octocat@example.com', login: 'octocat' });
+  assert.deepEqual(connectionAuthorErrors({ name: ' ', email: 'nope' }), { name: 'Enter a name.', email: 'Enter an email address with an @.' });
+  const sentence = connectionAuthorSentence({
+    name: 'Mona Lisa', email: 'octocat@example.com', login: 'octocat', repo: 'rancher/dashboard',
+  });
+
+  assert.equal(`${ sentence.lead }${ sentence.who }${ sentence.mid }${ sentence.fork }${ sentence.tail }`, 'Commits from your workspaces will be authored as Mona Lisa <octocat@example.com> and pushed to your fork octocat/dashboard.');
+  assert.equal(sentence.noFork, 'You do not have a fork of rancher/dashboard yet. Dev will create octocat/dashboard on GitHub.');
+});
+
+// ── Section 3.9: the VPN profile, by count, never drawn ───────────────────────────────────────────────
+
+test('a .ovpn profile is read for its servers, routes, CA and TLS key, and named by count', () => {
+  const profile = ovpnParse([
+    'client', 'proto udp', 'port 1194', 'remote vpn1.example.com', 'remote vpn2.example.com 443 tcp', 'route 10.0.0.0 255.0.0.0', 'route 192.168.0.0 255.255.0.0', 'route 172.16.0.0 255.240.0.0',
+    '<ca>', '-----BEGIN CERTIFICATE-----', 'MIIBexample', '-----END CERTIFICATE-----', '</ca>', '<tls-auth>', 'example static key', '</tls-auth>',
+  ].join('\n'));
+
+  assert.deepEqual(profile.remotes, ['vpn1.example.com:1194/udp', 'vpn2.example.com:443/tcp']);
+  assert.equal(profile.routes, 3);
+  assert.equal(ovpnSummary(profile).sentence, 'Found 2 servers, 3 routes, a CA certificate and a TLS key.');
+  assert.equal(ovpnStoreValues(profile).VPN_REMOTE, 'vpn1.example.com:1194/udp,vpn2.example.com:443/tcp');
+  assert.equal(ovpnFirstHost(profile), 'vpn1.example.com');
+  assert.equal(ovpnSummary(ovpnParse('client\nproto udp\n')).ok, false, 'a profile needs a server');
+});
+
+// ── P-6: each person's own (criterion 19) ─────────────────────────────────────────────────────────────
+
+test('a placed caller is answered from their own store or not at all, never from somebody else\'s', () => {
+  const store = (owner, data) => ({ metadata: { name: `dev-secrets-${ owner }` }, data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, Buffer.from(v).toString('base64')])) });
+  const items = [store('local---user-aaaaa', { GH_TOKEN: 'token-of-a' }), store('local---user-bbbbb', { JIRA_TOKEN: 'jira-of-b' })];
+
+  assert.equal(secretFromList(items, 'GH_TOKEN', 'local---user-aaaaa'), 'token-of-a');
+  assert.equal(secretFromList(items, 'GH_TOKEN', 'local---user-bbbbb'), '', 'B has no GitHub token and is not given A\'s');
+  assert.equal(secretFromList([items[0]], 'GH_TOKEN', ''), 'token-of-a', 'a call nobody can place still has the one store (the owner\'s cluster, unchanged)');
+  for (const principal of ['local://user-aaaaa', 'github_user://12345678', `activedirectory_user://CN=${ 'x'.repeat(60) },OU=People`, '', 'UPPER_case://x']) {
+    assert.equal(secretStoreOwnerName(principal), uiAggOwnerName(principal), principal);
+  }
+  assert.equal(secretOwnerForPerson(items, { username: 'user-bbbbb', extra: { principalid: ['github_user://999'] } }), 'local---user-bbbbb', 'their store, by any of their principals');
+  assert.equal(secretOwnerForPerson(items, { username: 'user-ccccc', extra: {} }), 'local---user-ccccc', 'no store: their own name, so nothing is borrowed');
+});
+
+// ── P-5 from the cluster: the checks external-services-api makes ──────────────────────────────────────
+
+test('the cluster\'s checks answer what the provider meant and never the value or the provider\'s words', async() => {
+  const VALUE = 'EXAMPLEsecretVALUE';
+  const respond = (status, body, headers = {}) => ({
+    status, text: async() => (body === undefined ? '' : JSON.stringify(body)), headers: new Map(Object.entries(headers)),
+  });
+  const calls = [];
+  const fetch = async(url, init) => {
+    calls.push({ url, auth: init.headers.authorization || init.headers['x-figma-token'] || '' });
+    if (/down\.example/.test(url)) {
+      throw new TypeError('fetch failed');
+    }
+    if (/serverInfo/.test(url)) {
+      return respond(200, { version: '9.12.4', message: `echo ${ VALUE }` });
+    }
+    if (/myself/.test(url)) {
+      return init.headers.authorization === `Bearer ${ VALUE }` ? respond(200, { displayName: 'Mona Lisa', name: 'mona' }) : respond(401, { message: `bad ${ VALUE }` });
+    }
+    if (/user\/current/.test(url)) {
+      return respond(200, { type: 'anonymous' });
+    }
+    if (/api\.figma\.com/.test(url)) {
+      return respond(200, { handle: 'mona', email: 'mona@example.com' });
+    }
+    if (/api\.github\.com/.test(url)) {
+      return respond(200, { login: 'octocat' }, { 'x-oauth-scopes': 'repo', 'github-authentication-token-expiration': '2026-12-05 10:00:00 UTC' });
+    }
+
+    return respond(404);
+  };
+  const svc = connectionCheckService({ fetch, settings: () => ({ jiraBase: 'https://jira.example.com', confluenceBase: 'https://wiki.example.com' }) });
+  const answers = [
+    [await svc.check({ id: 'jira-address', base: 'https://jira.example.com/' }), { state: 'ok', host: 'jira.example.com', version: '9.12.4' }],
+    [await svc.check({ id: 'jira', value: VALUE }), { state: 'ok', host: 'jira.example.com', identity: 'Mona Lisa (mona)' }],
+    [await svc.check({ id: 'jira', value: 'EXAMPLEwrong' }), { state: 'refused', host: 'jira.example.com' }],
+    [await svc.check({ id: 'jira', value: VALUE, base: 'https://down.example.com' }), { state: 'unreachable', host: 'down.example.com' }],
+    [await svc.check({ id: 'confluence', value: VALUE }), { state: 'refused', host: 'wiki.example.com' }],
+    [await svc.check({ id: 'figma', value: VALUE }), { state: 'ok', host: 'api.figma.com', identity: 'mona (mona@example.com)' }],
+  ];
+
+  for (const [got, want] of answers) {
+    assert.deepEqual(got, want);
+    assert.ok(!JSON.stringify(got).includes(VALUE));
+  }
+  const github = await svc.check({ id: 'github', value: VALUE });
+
+  assert.equal(github.expiresAt, '2026-12-05T10:00:00.000Z', 'the cluster reads the expiry a browser cannot');
+  assert.ok(calls.every((c) => !c.url.includes(VALUE)), 'the value travels in a header, never the address');
+  await assert.rejects(() => svc.check({ id: 'aws', value: VALUE }), /Not a connection/);
+  assert.equal(connectionCheckBase('http://jira.example.com'), '', 'https only');
+  assert.equal(connectionCheckBase('https://user:pass@jira.example.com'), '');
+});
+
+test('the page\'s new writes reach dev-api through the aggregator, and both services serve them', () => {
+  assert.ok(uiAggDevApiAllowed('POST', '/connections/check'));
+  assert.ok(uiAggDevApiAllowed('POST', '/github/signin/signout'));
+  assert.match(read('dev-api/server.mjs'), /\['POST', \/\^\\\/connections\\\/check\$\//);
+  assert.match(read('ext-api/ext-http.mjs'), /\['POST', re\('\\\\\/connections\\\\\/check'\)/);
+});
+
+// ── S-1, S-2, S-7: one masked field for every secret (criterion 13; amendment C) ─────────────────────────
+
+test('UiResultLine is one polite live region whose height is kept while it is empty', () => {
+  const src = read('ui/base/UiResultLine.vue');
+
+  assert.match(src, /role="status"\n\s+aria-live="polite"/);
+  assert.match(src, /min-height: +20px;/);
+  assert.doesNotMatch(src.slice(src.indexOf('<template>')), /UiBanner|UiToast/);
+});
+
+test('UiSecretInput is a password field marked data-secret, with autofill, spellcheck and the managers off, and no way to show it', () => {
+  const src = read('ui/base/UiSecretInput.vue');
+  const template = src.slice(src.indexOf('<template>'), src.indexOf('</template>'));
+
+  assert.match(template, /type="password"/, 'amendment C: a CSS-masked text field hands its value to assistive technology');
+  for (const attr of [':data-secret="connection"', 'autocomplete="off"', 'autocorrect="off"', 'autocapitalize="off"', 'spellcheck="false"', 'data-1p-ignore', 'data-lpignore', 'data-bwignore', '@copy="refuse"', '@cut="refuse"', '@dragstart="refuse"']) {
+    assert.ok(template.includes(attr), attr);
+  }
+  assert.doesNotMatch(template, /:value=|placeholder|:title|reveal|icon-show|<textarea/, 'the value is a DOM property only, and nothing shows it again');
+  assert.doesNotMatch(template, /name="(password|token|username)"/);
+});
+
+test('no page or component takes a secret in anything but UiSecretInput, and lint-ui refuses one that does', () => {
+  const files = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(path.join(PKG, dir), { withFileTypes: true })) {
+      const rel = `${ dir }/${ e.name }`;
+
+      if (e.isDirectory()) {
+        walk(rel);
+      } else if (e.name.endsWith('.vue')) {
+        files.push(rel);
+      }
+    }
+  };
+
+  walk('components');
+  walk('pages');
+  const found = files.flatMap((f) => secretInputIssues(read(f)).map((i) => `${ f }:${ i.line }`));
+
+  assert.deepEqual(found, []);
+  assert.equal(secretInputIssues('<UiInput type="password" />').length, 1);
+  assert.equal(secretInputIssues('<UiInput :model-value="values.GH_TOKEN" />').length, 1);
+  assert.equal(secretInputIssues('<LabeledInput label="Jira token" />').length, 1);
+  assert.equal(secretInputIssues('<UiSecretInput connection="github" />').length, 0);
+  assert.ok(SECRET_INPUT_KEYS.includes('GH_TOKEN'));
+  const sheet = read('components/connect/ConnectSheet.vue');
+
+  assert.match(sheet, /<UiSecretInput\n\s+v-else-if="secret\(field\)"/, 'the sheet draws every secret kind masked');
+});
+
+// ── P-5 and criterion 5: no field anywhere saves a credential unchecked ─────────────────────────────────
+
+test('Settings holds no credential field: Connections replaced the token groups, and no eye shows a value', () => {
+  const settings = read('pages/Settings.vue');
+
+  assert.match(settings, /<ConnectionsSection \/>/);
+  assert.doesNotMatch(settings, /LabeledInput|GLOBAL_SECRETS|toggleShow|secretValue|Create cloud credential|newCred/);
+  const section = read('components/connect/ConnectionsSection.vue') + read('components/connect/ConnectionRow.vue');
+
+  assert.doesNotMatch(section, /<UiInput|<UiTextarea|<UiSecretInput|LabeledInput/, 'Connections has no field of any kind');
+  assert.doesNotMatch(section, /Rancher login password|RANCHER_PASSWORD/);
+  for (const gone of ['components/SecretPromptModal.vue', 'components/QuickSetupModal.vue', 'components/setup/GithubStep.vue', 'components/setup/SetupPromptModal.vue', 'components/setup/AgentStep.vue']) {
+    assert.ok(!fs.existsSync(path.join(PKG, gone)), `${ gone } is gone: the sheet is the one ask`);
+  }
+  const sheet = read('components/connect/ConnectSheet.vue');
+
+  assert.match(sheet, /outcome\.state === 'ok' && \(outcome\.canSave \|\| outcome\.signedIn\)/, 'a save follows an accepted check');
+  assert.match(sheet, /if \(this\.closed \|\| !outcome\) \{\n\s+return;/, 'an answer after Not now saves nothing');
+});
+
+// ── Criterion 23: no stale words ──────────────────────────────────────────────────────────────────────
+
+// An organization's own names (its VPN's, its hosts) are the personal-data guard's to find (no-personal-data.test.mjs):
+// written here, they would be the thing it refuses.
+test('nothing in the product says "add it in Settings" or "Settings → VPN"', () => {
+  const files = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(path.join(PKG, dir), { withFileTypes: true })) {
+      const rel = dir ? `${ dir }/${ e.name }` : e.name;
+
+      if (e.isDirectory()) {
+        if (!['node_modules', 'tests', '.shell', 'assets', 'l10n'].includes(e.name)) {
+          walk(rel);
+        }
+      } else if (/\.(vue|ts|mjs)$/.test(e.name) && !/generated/.test(e.name)) {
+        files.push(rel);
+      }
+    }
+  };
+
+  walk('');
+  const hits = files.filter((f) => /add (it|one) in Settings|Settings → VPN/i.test(read(f)));
+
+  assert.deepEqual(hits, []);
+  assert.doesNotMatch(read('my-work-standing.mjs'), /in Settings/);
+  assert.equal(connectionLooksSecret(`please use ${ WHOLE }`), true);
+  assert.equal(connectionLooksSecret('a plain sentence'), false);
+});
+
+// ── The PM's grade, round 2 ─────────────────────────────────────────────────────────────────────────
+
+test('a workspace runs on its own person\'s Rancher token only: never one minted for, or handed over by, somebody else (#22)', () => {
+  const owners = wsTokenOwnerMap({
+    items: [
+      { metadata: { name: 'lte-a1', labels: { 'dev.rancher.io/owner': 'local---user-aaaaa' } } },
+      { metadata: { name: 'lte-a2', labels: { 'dev.rancher.io/owner': 'local---user-aaaaa' } } },
+      { metadata: { name: 'lte-b1', labels: { 'dev.rancher.io/owner': 'local---user-bbbbb' } } },
+      { metadata: { name: 'lte-old', labels: {} } },
+    ],
+  });
+  const dirs = ['lte-a1', 'lte-a2', 'lte-b1', 'lte-old', 'lte-gone'];
+
+  assert.deepEqual(wsTokenOwnerSources('lte-b1', dirs, owners), [], 'B\'s workspace never tries A\'s');
+  assert.deepEqual(wsTokenOwnerSources('lte-a1', dirs, owners), ['lte-a2'], 'A\'s tries A\'s other workspaces only');
+  assert.deepEqual(wsTokenOwnerSources('lte-old', dirs, owners), [], 'a workspace nobody is known to own borrows from nobody');
+  assert.equal(wsTokenOwnerMayHand('local---user-aaaaa', 'local---user-bbbbb'), false, 'B\'s page cannot hand A\'s workspace a token');
+  assert.equal(wsTokenOwnerMayHand('local---user-aaaaa', ''), false, 'nor a caller who cannot be placed');
+  assert.equal(wsTokenOwnerMayHand('local---user-aaaaa', 'local---user-aaaaa'), true);
+  assert.equal(wsTokenOwnerMayHand('', 'local---user-bbbbb'), true, 'an unowned workspace as before');
+  const server = read('dev-api/server.mjs');
+
+  assert.match(server, /for \(const dir of wsTokenOwnerSources\(workspace, workspaceDirs\(\) \|\| \[\], owners\)\) \{/);
+  assert.match(server, /if \(!wsTokenOwnerMayHand\(owned\?\.metadata\?\.labels\?\.\['dev\.rancher\.io\/owner'\], await secretOwnerOf\(req\)\.catch\(\(\) => ''\)\)\) \{\n\s+throw failure\(403/);
+  assert.match(server, /if \(!wsTokenOwnerMayHand\(claimed\?\.metadata[^\n]+\n\s+return \{\n\s+name: m\[1\], claimed: false/);
+  assert.doesNotMatch(server, /for \(const dir of workspaceDirs\(\) \|\| \[\]\) \{\n\s+try \{\n\s+const file = path\.join\(WORKSPACES_ROOT, dir, '\.env'\)/, 'no scan of everybody\'s tokens is left');
+});
+
+test('AWS: the networks EC2 answered through Rancher, the account as its last four, the default VPC first and preselected (#12)', () => {
+  const xml = '<DescribeVpcsResponse xmlns="x"><vpcSet><item><vpcId>vpc-0a1</vpcId><ownerId>012345678901</ownerId><isDefault>true</isDefault></item>'
+    + '<item><vpcId>vpc-0b2</vpcId><ownerId>012345678901</ownerId><tagSet><item><key>Name</key><value>lab</value></item></tagSet><isDefault>false</isDefault></item></vpcSet></DescribeVpcsResponse>';
+  const found = connectionAwsVpcs(xml);
+
+  assert.equal(found.account, '012345678901');
+  assert.deepEqual(connectionAwsChoices(found.vpcs), [{ value: 'default', label: 'Use the region\'s default VPC' }, { value: 'vpc-0b2', label: 'lab' }]);
+  assert.equal(connectionSuccess('aws', { account: found.account, region: 'us-west-2' }), 'Connected to AWS account ••••8901 in us-west-2.');
+  assert.equal(connectionAwsVpcs('<Response><Errors><Error><Code>AuthFailure</Code></Error></Errors></Response>'), null, 'a refusal is not a check that passed');
+  assert.equal(connectionAwsRefusal(401, '<Code>AuthFailure</Code>').sentence, 'AWS did not accept this key.');
+  assert.match(connectionAwsRefusal(403, '<Code>UnauthorizedOperation</Code>').sentence, /add ec2:DescribeVpcs to its policy/);
+  const connect = read('connect.ts');
+
+  assert.match(connect, /if \(!found \|\| !found\.account\) \{\n\s+await forget\(\);/, 'a key AWS refused does not stay as a credential');
+  assert.match(connect, /'X-Api-CattleAuth-Header': `awsv4 credID=\$\{ credential \}`/);
+  assert.match(read('components/connect/ConnectSheet.vue'), /if \(this\.aws\?\.credential && this\.aws\.made && !this\.saved\) \{\n\s+forgetAwsCredential/, 'nor one checked and then not saved, unless Rancher held it already');
+  // A credential Rancher already holds (step 1's reuse, and Check now on the row) is asked about the same way, and
+  // only read: nothing made, changed or deleted, and its carry says so for Not now.
+  const reuse = connect.slice(connect.indexOf('export async function checkAwsReuse('), connect.indexOf('\n}\n', connect.indexOf('export async function checkAwsReuse(')));
+
+  assert.match(reuse, /await awsNetworks\(credential, region\);/);
+  assert.match(reuse, /credential, region, vpcs: found\.vpcs, made: false,/);
+  assert.doesNotMatch(reuse, /method:|devFetch\(/);
+  const start = connect.slice(connect.indexOf('export async function awsAskStart('), connect.indexOf('\n}\n', connect.indexOf('export async function awsAskStart(')));
+
+  assert.doesNotMatch(start, /method:/, 'the start of the ask reads only');
+  assert.match(connect, /\} else if \(id === 'aws'\) \{\n\s+outcome = await checkAwsSaved\(store\.AWS_NETWORK \|\| ''\);/);
+  assert.match(connect, /return checkAwsReuse\(credential, String\(network\.region \|\| start\.region\)\);/);
+});
+
+test('the first fix is confirmed on every way a fix starts (#7), and an agent\'s fix asks the person (#7)', () => {
+  assert.match(read('components/WorkspaceRail.vue'), /requireSetup\(\['github', 'agent', 'author'\], `Fixing #\$\{ this\.issue \}[^`]*`, \{ repo: this\.repo \}\)/);
+  assert.match(read('pages/Focus.vue'), /requireSetup\(\['github', 'agent', 'author'\], `Fixing #\$\{ issue\.number \}/);
+  assert.match(read('pages/Focus.vue'), /requireSetup\(\['github', 'agent', 'author'\], `Fixing #\$\{ issue \}/);
+  assert.match(read('components/WorkspacePr.vue'), /requireSetup\(\['github', 'agent', 'author'\], `Fixing #\$\{ number\.value \}'s CI/);
+  assert.match(read('components/CreateWorkspaceModal.vue'), /requireSetup\(\['github', 'author'\]/);
+  assert.match(read('home/run-action.ts'), /if \(COMMITS\.includes\(id\) && !\(await requireAuthor\(repo\)\)\)/, 'the issue list, Next up\'s card and a pasted link go through runAction');
+  assert.match(read('home/next-up-run.ts'), /\['fix', 'fix-ci', 'alert-fix'\]\.includes\(id\) && !\(await requireAuthor\(repo\)\)/);
+  assert.match(read('setup-status.ts'), /if \(need === 'author'\) \{\n\s+if \(!await requireAuthor\(ctx\.repo/);
+  assert.equal(CREDENTIAL_ASK_SERVICES.author, 'GIT_EMAIL');
+  assert.match(read('dev-api/server.mjs'), /if \(authorOwner && \(!name \|\| !email\)\) \{\n\s+credentialAskNote\(\{\n\s+service: 'author'/);
+  assert.match(read('secret-prompt.ts'), /author: +\{ id: 'author' \}/);
+});
+
+test('the agent\'s sign-in opens by itself at its first start, once per prompt, for whoever is looking (#6)', () => {
+  const q = read('components/chat/ChatQuestion.vue');
+
+  assert.match(q, /if \(\(props\.dialog\.kind === 'login' \|\| props\.dialog\.kind === 'code'\) && !askedByItself\.has\(key\) && !askState\.open\) \{\n\s+askedByItself\.add\(key\);\n\s+signIn\(\);/);
+  assert.doesNotMatch(q, /isAdmin|installState|\.admin\b/, 'nothing here asks whether the person is an administrator');
+  assert.equal(CONNECTIONS.agent.stored, CONNECTION_STORED_SHARED, 'the shared sign-in is said to be shared');
+});
+
+test('a conversation GitHub refused asks one question and carries on once the token is replaced (#20)', () => {
+  assert.deepEqual(credentialWaits('remote: Invalid username or password.\nfatal: Authentication failed for \'https://github.com/o/r.git/\'').map((w) => w.service), ['github']);
+  assert.deepEqual(credentialWaits('gh: Bad credentials (HTTP 401)').map((w) => w.service), ['github']);
+  assert.deepEqual(credentialWaits('all good').length, 0);
+  const wait = read('components/chat/CredentialWait.vue');
+
+  assert.match(wait, /GitHub is disconnected\. Replace your token to continue\./);
+  assert.match(wait, /await ask\('github', \{ mode: 'replace'/);
+  const pane = read('components/ChatPane.vue');
+
+  assert.match(pane, /if \(key !== github\) \{\n\s+out\[key\] = out\[key\]\.filter\(\(w\) => w\.service !== 'github'\);/, 'one card, on the latest message');
+  assert.match(pane, /@connected="credentialReplaced"/);
+  assert.match(pane, /conversation\.send\(\);/);
+});
+
+test('the daily check and the week\'s warning: when each is due, and what a refusal leaves for the inbox (#21)', () => {
+  const day = CONNECTION_CHECK_EVERY_MS;
+
+  assert.deepEqual(connectionDailyDue({}, ['github', 'jira', 'vpn'], 0, NOW), ['github', 'jira'], 'never run: every saved credential a check exists for');
+  assert.deepEqual(connectionDailyDue({}, ['github'], NOW - day / 2, NOW), [], 'once a day');
+  assert.deepEqual(connectionDailyDue({ jira: { checkedAt: new Date(NOW - 60_000).toISOString() } }, ['jira', 'figma'], 0, NOW), ['figma'], 'not what was checked today');
+  const refused = inboxItems({
+    install: { phase: 'ready', checked: true }, setup: { checked: true, canAct: true, steps: [{ id: 'github', state: 'done' }] }, connections: { meta: { jira: { problem: 'Jira did not accept this token.' } }, set: ['jira'] }, now: NOW,
+  }).filter((i) => i.id === 'connection-jira');
+
+  assert.deepEqual(refused.map((i) => [i.group, i.title, i.action.label]), [['needs', 'Your Jira token stopped working (it was refused).', 'Replace it']]);
+  assert.equal(connectionRow('jira', { set: true, problem: 'Jira did not accept this token.', meta: {}, now: NOW }).statusText, 'Needs attention');
+  assert.match(read('pages/DevShell.vue'), /this\.stopDaily = pageVisit\(\)\.onVisit\(\(\) => \{\n\s+dailyCheck\(\)/, 'on a person\'s visit only');
+});
+
+test('the drawer says its token ended there, once, and the inbox does not (sign-off F)', () => {
+  const panel = read('components/AgentPanel.vue');
+
+  assert.match(panel, /message="Reopen this panel to continue\."/);
+  assert.match(panel, /if \(await agentCredentialGone\(\)\.catch\(\(\) => false\)\) \{\n\s+this\.tokenEnded = true;/);
+  assert.match(panel, /this\.tokenFirst = setTimeout\(look, 30_000\);/, 'looked at soon after opening, not only five minutes in');
+  // The Secret missing altogether is the token gone too (the PM's pre-release fix); another failed read is not.
+  const cred = read('credential.ts');
+  const gone = cred.slice(cred.indexOf('export async function agentCredentialGone('), cred.indexOf('\n}\n', cred.indexOf('export async function agentCredentialGone(')));
+
+  assert.match(gone, /devFetch\(secretPath\(\)\)\.then\(\(\) => false, \(e: any\) => Number\(e\?\.status\) === 404\);\n\n\s+if \(absent\) \{\n\s+return true;/);
+  assert.match(gone, /return !!held && \(held\.missing \|\| held\.expired\);/);
+  const items = inboxItems({
+    install: { phase: 'ready', checked: true }, credential: { expired: true, expiresAt: '2026-11-28T11:00:00Z' }, now: NOW,
+  });
+
+  assert.ok(!items.some((i) => i.id === 'credential'));
+});
+
+test('before GitHub is connected, its widgets count nothing and Dependabot is not drawn (#1)', () => {
+  assert.match(read('components/home/HomeFrame.vue'), /if \(GITHUB_WIDGETS\.includes\(this\.widget\.type\) && \(github === 'todo' \|\| github === 'failed'\)\) \{\n\s+return null;/);
+  assert.match(read('pages/MyWork.vue'), /\(connected \|\| w\.type !== 'dependabot'\)/);
+});
+
+// ── The PM's pre-release fixes ──────────────────────────────────────────────────────────────────────
+
+test('the coding agent and the browser session name their account, as GitHub\'s row does', () => {
+  assert.equal(connectionAccountShown('mona.lisa@example.com'), 'mo•••@example.com', 'an email keeps two characters and its domain');
+  assert.equal(connectionAccountShown('m@example.com'), 'm•••@example.com');
+  assert.equal(connectionAccountShown('Mona Lisa'), 'Mona Lisa', 'a name the CLI recorded is shown as it is');
+  assert.equal(connectionAccountShown(''), '');
+  const agent = connectionRow('agent', { set: true, meta: { identity: connectionAccountShown('mona.lisa@example.com'), checkedAt: '2026-11-28T11:59:30Z' }, now: NOW });
+
+  assert.deepEqual([agent.statusText, agent.line[0]], ['Connected', 'mo•••@example.com']);
+  assert.match(read('connect.ts'), /kept\.identity = connectionAccountShown\(facts\.agentAccount \|\| ''\);/);
+  assert.match(read('components/connect/ConnectionsSection.vue'), /agentAccount: +String\(health\?\.cli\?\.claude\?\.account \|\| ''\),/);
+  const browser = connectionSharedRow('browser', { set: true, meta: { identity: '@octocat', checkedAt: '2026-11-28T11:59:30Z' }, now: NOW });
+
+  assert.deepEqual(browser.line.slice(0, 2), ['@octocat', 'Checked just now']);
+  // dev-api names the session's login from GitHub's own cookie (a release brings it; the page already shows it).
+  assert.match(read('dev-api/server.mjs'), /const login = signedIn \? String\(mine\.find\(\(c\) => c\.name === 'dotcom_user'\)\?\.value \|\| ''\)/);
+  assert.match(read('dev-api/server.mjs'), /return \{\n\s+signedIn,\n\s+login,\n\s+reachable: true,/);
+});
+
+test('AWS step 1: a region chosen for the person from this Rancher\'s own AWS, and its credentials by name to use again, none picked', () => {
+  assert.equal(connectionAwsRegionGuess(['eu-west-1', 'us-east-2', 'eu-west-1'], 'us-west-2'), 'eu-west-1', 'the region its AWS uses most');
+  assert.equal(connectionAwsRegionGuess(['ap-south-1', 'eu-west-1'], ''), 'ap-south-1', 'a tie goes to the first seen');
+  assert.equal(connectionAwsRegionGuess(['', 'nonsense'], 'ca-central-1'), 'ca-central-1', 'else the cluster\'s own');
+  assert.equal(connectionAwsRegionGuess([], ''), 'us-east-1', 'else AWS\'s default, not a region of ours');
+  assert.ok(connectionAwsRegionValid('us-gov-west-1') && connectionAwsRegionValid('eu-central-1'));
+  assert.ok(!connectionAwsRegionValid('us-west') && !connectionAwsRegionValid('https://ec2.example.com/'));
+  assert.ok(CONNECTION_AWS_REGIONS.every((r) => connectionAwsRegionValid(r.value) && r.detail));
+  assert.deepEqual(connectionAwsReuseChoices([]), [], 'nothing held: no choice drawn');
+  assert.deepEqual(connectionAwsReuseChoices([{ id: 'cattle-global-data:cc-aaaaa', name: 'lab key' }]), [
+    { value: '', label: 'A new access key' }, { value: 'cattle-global-data:cc-aaaaa', label: 'lab key' },
+  ]);
+  assert.equal(connectionSuccess('aws', { account: '012345678901' }), 'Connected to AWS account ••••8901 in us-east-1.');
+  assert.deepEqual(CONNECTIONS.aws.steps[0].fields.map((f) => f.key), ['AWS_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']);
+  const sheet = read('components/connect/ConnectSheet.vue');
+
+  assert.match(sheet, /awsReuse: +'',/, 'no credential preselected');
+  assert.match(sheet, /if \(this\.awsReuse\) \{\n\s+await this\.reuseAws\(region\);/);
+  assert.match(sheet, /outcome = await checkAwsReuse\(this\.awsReuse, region\);/, 'a reused credential is checked before anything is saved');
+  assert.match(sheet, /checkAws\(String\(this\.values\.AWS_ACCESS_KEY_ID \|\| ''\)\.trim\(\), value, String\(this\.values\.AWS_REGION \|\| ''\)\.trim\(\)\)/);
+  assert.match(sheet, /if \(!connectionAwsRegionValid\(region\)\) \{\n\s+this\.fail\('Choose a region, such as us-east-1\.'\);/);
+});
+
+test('Get set up\'s heading: "Last step · Connect GitHub" when GitHub is the one step left, so it agrees with P2\'s "Dev is installed."', () => {
+  const step = (id, state, required = true) => ({ id, state, required });
+
+  assert.equal(setupCardTitle('Get set up', [step('cluster', 'done'), step('github', 'todo')]), 'Last step · Connect GitHub');
+  assert.equal(setupCardTitle('Get set up', [step('github', 'todo'), step('agent', 'todo')]), 'Get set up · 2 steps');
+  assert.equal(setupCardTitle('Get set up', [step('github', 'failed')]), 'Get set up');
+  assert.equal(setupCardTitle('Get set up', [step('github', 'done'), step('agent', 'todo')]), 'Get set up · 1 step');
+  assert.equal(setupCardTitle('Get set up', [step('github', 'done'), step('jira', 'todo', false)]), 'Get set up');
+  assert.match(read('components/home/HomeFrame.vue'), /setupCardTitle\(this\.widget\.title, home\.setup\?\.steps\)/);
+});

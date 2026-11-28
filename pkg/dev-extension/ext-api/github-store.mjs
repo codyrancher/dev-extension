@@ -975,6 +975,8 @@ export const GITHUB_WRITES = [
   ['POST', wp('/actions/runs/(\\d+)/rerun-failed-jobs')],
   ['POST', wp('/actions/jobs/(\\d+)/rerun')],
   ['DELETE', wp('/git/refs/heads/[\\w./-]+')],
+  // The first fix's fork, made with the person's own token after they confirmed it (onboarding P3, decision D4).
+  ['POST', wp('/forks')],
 ];
 
 /** Whether this write is made for a page. */

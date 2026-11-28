@@ -139,6 +139,8 @@ export default {
       /** Where the pointer is: the edge it is on ('' for none) and how far down the panel. */
       point:  { edge: '', y: 0 },
       depth:  0,
+      /** Opened from inside a toast (P2's "Dev is installed" notice): drawn above toasts, not under the one it belongs to. */
+      overToast: false,
       /** A sheet being dragged down by its grabber: how far, in px. */
       dragY:  0,
     };
@@ -146,7 +148,7 @@ export default {
 
   computed: {
     placement() {
-      const z = `calc(var(--dev-z-popover) + ${ this.depth })`;
+      const z = `calc(var(${ this.overToast ? '--dev-z-toast' : '--dev-z-popover' }) + ${ this.depth + (this.overToast ? 1 : 0) })`;
 
       if (this.sheet) {
         return { zIndex: z, transform: this.dragY ? `translateY(${ this.dragY }px)` : null };
@@ -226,6 +228,7 @@ export default {
       };
       this.closeLayer = openLayer(this.layer);
       this.depth = depthOf(this.layer);
+      this.overToast = !!this.anchorEl()?.closest?.('.ui-toast');
       // Captured, because what moves the anchor is usually an inner scroller - a tab row, a
       // column - and its scroll does not bubble to the window.
       window.addEventListener('scroll', this.place, true);
@@ -274,7 +277,13 @@ export default {
       const el = this.anchorEl();
 
       if (el) {
-        return el.getBoundingClientRect();
+        const r = el.getBoundingClientRect();
+        // Opened from a toast: above or below the whole toast, so it does not cover the words it is a menu for.
+        const toast = this.overToast ? el.closest('.ui-toast')?.getBoundingClientRect() : null;
+
+        return toast ? {
+          left: r.left, right: r.right, width: r.width, top: toast.top, bottom: toast.bottom, height: toast.height,
+        } : r;
       }
       const { x, y } = this.anchor || {};
 

@@ -54,9 +54,46 @@ mkdir -p "$CHART"
 cp -R "$ROOT/scripts/chart-template/." "$CHART/"
 rm -f "$CHART/icon.svg"
 sed -i "s#__VERSION__#$V#g; s#__REPO_URL__#$REPO_URL#g" "$CHART/Chart.yaml" "$CHART/values.yaml"
+# What the release changes and what its agent pod boots (onboarding P5, U10 and U17), from the tree's
+# scripts/release-notes.generated.tsv (scripts/gen-release-notes.mjs): two chart annotations, so Rancher's index carries
+# them and Dev can say what a newer version changes, and whether it restarts the agent, before it is installed. An
+# https site is refused a version with no summary; a tree from before the file is laid out as it always was.
+SUMMARY=""
+BOOT=""
+if [ -f "$ROOT/scripts/release-notes.generated.tsv" ]; then
+  while IFS=$'\t' read -r nv nb ns; do
+    if [ "$nv" = "$V" ]; then BOOT=$nb; SUMMARY=$ns; fi
+  done < "$ROOT/scripts/release-notes.generated.tsv"
+fi
+case "$REPO_URL" in
+  https://*) [ -n "$SUMMARY" ] || { echo "refused: $V has no summary in scripts/release-notes.generated.tsv (pkg/dev-extension/release-notes.txt)" >&2; exit 1; } ;;
+esac
+if [ -n "$SUMMARY" ]; then
+  [ "$(head -n 1 "$CHART/Chart.yaml")" = "annotations:" ] || { echo "the chart template's first line is not annotations:" >&2; exit 1; }
+  {
+    echo "annotations:"
+    printf "  dev.rancher.io/summary: '%s'\n" "${SUMMARY//\'/\'\'}"
+    [ -z "$BOOT" ] || printf "  dev.rancher.io/agent-boot: '%s'\n" "$BOOT"
+    tail -n +2 "$CHART/Chart.yaml"
+  } > "$CHART/Chart.yaml.notes"
+  mv "$CHART/Chart.yaml.notes" "$CHART/Chart.yaml"
+fi
 cp "$ROOT/scripts/chart-template/icon.svg" "$SITE/icon.svg"
 mkdir -p "$SITE/assets/$PKG"
 $HELM package "chart/$PKG" -d "site/assets/$PKG" >/dev/null
+
+# An https site is one people outside this cluster install from (P2's R1): it gets nothing the personal-data guard
+# finds in the tree, the built package or the chart archive, and it is refused where the guard cannot run. The
+# in-cluster http repository is this cluster's own and is laid out as before. GUARD_TREE names the checkout whose
+# tracked files are checked when <root> is a copy without git.
+case "$REPO_URL" in
+  https://*)
+    command -v node >/dev/null || { echo "refused: $REPO_URL is an https site and node is not here to run scripts/publish-guard.mjs" >&2; exit 1; }
+    node "$ROOT/scripts/publish-guard.mjs" --tree "${GUARD_TREE:-$ROOT}" --dist "$ROOT/dist-pkg/$PKG-$V" \
+      --archive "$SITE/assets/$PKG/$PKG-$V.tgz" >&2 \
+      || { rm -rf "${EXT:?}/$V" "$EXT/$V.tgz" "$SITE/assets/$PKG/$PKG-$V.tgz"; echo "refused: the publish guard found hits; $V is not laid out" >&2; exit 1; }
+    ;;
+esac
 
 # Keep the newest KEEP versions.
 versions=$(ls "$SITE/assets/$PKG" | sed -n "s/^$PKG-\(.*\)\.tgz$/\1/p" | sort -V)

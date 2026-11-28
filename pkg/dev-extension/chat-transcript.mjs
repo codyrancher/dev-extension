@@ -565,6 +565,10 @@ export function parseClaudeTranscript(lines) {
  * prompt for one that is not a stored secret.
  */
 export const CREDENTIAL_WAITS = [
+  // GitHub refusing the person's token where an agent used it (git, gh, the API): onboarding P3's one question.
+  {
+    re: /Bad credentials|Authentication failed for 'https:\/\/github\.com|remote: Invalid username or (?:password|token)|HTTP 401[^\n]{0,80}github|github[^\n]{0,80}HTTP 401/i, service: 'github', label: 'GitHub',
+  },
   { re: /No Confluence token/i, service: 'confluence', label: 'a Confluence token' },
   { re: /No Jira token/i, service: 'jira', label: 'a Jira token' },
   { re: /No Figma (?:token|API key|key)/i, service: 'figma', label: 'a Figma key' },
@@ -580,7 +584,7 @@ export const CREDENTIAL_WAITS = [
 export function credentialWaits(text) {
   const s = String(text || '');
 
-  if (!/token|VPN|GitHub|Figma/i.test(s)) {
+  if (!/token|VPN|GitHub|Figma|credentials|401/i.test(s)) {
     return [];
   }
 

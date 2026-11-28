@@ -45,7 +45,7 @@ test('criterion 1: the lint rule refuses an info or success banner, a bound colo
   assert.equal(bad('<UiBanner tone="error" label="x" />'), 1, 'tone is not a UiBanner prop: it draws as info');
   assert.equal(bad('<UiBanner v-if="list.length > 1" color="warning" label="x" />'), 0, 'a > inside a quoted value does not end the tag');
   assert.equal(bad('<UiBanner color="error" :label="error" />'), 0);
-  assert.match(lint, /if \(\/\^\(components\|pages\)\\\/\/\.test\(rel\) && rel\.endsWith\('\.vue'\)\) \{\n\s+issues = \[\.\.\.issues, \.\.\.bannerColorIssues\(src\)\];/, 'every page and component, allowlisted or not');
+  assert.match(lint, /if \(\/\^\(components\|pages\)\\\/\/\.test\(rel\) && rel\.endsWith\('\.vue'\)\) \{\n\s+issues = \[\.\.\.issues, \.\.\.bannerColorIssues\(src\)(, \.\.\.secretInputIssues\(src\))?\];/, 'every page and component, allowlisted or not');
   // What is left is in files another implementer owns, named in the report.
   const left = PAGE_CODE.filter((f) => f.endsWith('.vue') && bannerColorIssues(read(f)).length);
 
@@ -69,13 +69,14 @@ test('criterion 3: each save or start shows its result on its own button, and it
   const settings = read('pages/Settings.vue');
 
   assert.doesNotMatch(settings, /color="success"|label="Saved\."/);
-  assert.match(settings, /:aria-describedby="errorAt === section\.id \? `settings-error-\$\{ section\.id \}` : undefined"/);
-  assert.match(settings, /v-if="error && errorAt === section\.id"\n\s+:id="`settings-error-\$\{ section\.id \}`"/);
-  // The setup page's Save token.
-  const github = read('components/setup/GithubStep.vue');
+  assert.match(settings, /:aria-describedby="errorAt === 'creds' \? 'settings-error-creds' : undefined"/);
+  assert.match(settings, /v-if="error && errorAt === 'creds'"\n\s+id="settings-error-creds"/);
+  // The connect sheet (onboarding P3, since it replaced the setup page's Save token): Check and save is busy while
+  // the provider is asked, reads Saved on itself, and the outcome is the one line under the field.
+  const sheet = read('components/connect/ConnectSheet.vue');
 
-  assert.match(github, /:busy="saving"\n\s+:done="savedJustNow"\n\s+done-label="Saved"\n\s+:aria-describedby="error \? 'setup-github-error' : undefined"/);
-  assert.match(github, /id="setup-github-error"/);
+  assert.match(sheet, /:busy="checking"\n\s+:done="saved \|\| copied"/);
+  assert.match(sheet, /<UiResultLine\n\s+:id="ids\.result"/);
   // Automations' Run now: in its own row, Starting, then Started for two seconds, or the error until the next press.
   const automations = read('components/automations/AutomationsTab.vue');
 

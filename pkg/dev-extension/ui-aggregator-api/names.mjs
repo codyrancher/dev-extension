@@ -6,20 +6,39 @@
 // starts with UI_AGG_.
 
 /**
- * The API group. A DNS subdomain the owner controls (ourhome.dev, the domain this cluster's Rancher
- * is served from), with the product's name under it and `ui.` for this one service, so a later CRD
- * group for the product (`dev-extension.ourhome.dev`) does not have to share a group-version with an
- * APIService. Nothing on the cluster used it when it was chosen: not in `/apis`, and no APIService
- * names it. Not under cattle.io or rancher.io, which are Rancher's to add groups to.
+ * The API group the first installations registered, under the domain of the person who started this
+ * extension. A cluster that has it registered keeps it until it is moved (pkg/dev-extension/CLAUDE.md,
+ * "The API group"); nothing new registers it.
  */
-export const UI_AGG_GROUP = 'ui.dev-extension.ourhome.dev';
+export const UI_AGG_GROUP_FIRST = 'ui.dev-extension.ourhome.dev';
+
+/** The API group a new installation registers: under `.internal`, which nobody can own. */
+export const UI_AGG_GROUP_NEUTRAL = 'ui.dev-extension.internal';
 
 /** v1alpha1: every shape here is expected to change while steps C2 onward move calls behind it. */
 export const UI_AGG_VERSION = 'v1alpha1';
-export const UI_AGG_GROUP_VERSION = `${ UI_AGG_GROUP }/${ UI_AGG_VERSION }`;
 
-/** The APIService is named `<version>.<group>`, which the apiserver requires. */
-export const UI_AGG_APISERVICE = `${ UI_AGG_VERSION }.${ UI_AGG_GROUP }`;
+/**
+ * The group in use, spelled here and nowhere else: every other file imports it or is generated from it.
+ * The process takes it from its Deployment's `UI_AGG_GROUP` (ui-aggregator-group.mjs, uiAggGroupEnv), and a
+ * page from what the cluster has registered once it has asked (install-names.ts). Until then, and in a
+ * process whose Deployment names none, the first group: what every installation made before the choice
+ * existed registered, so nothing about such a cluster changes. A DNS subdomain with the product's name
+ * under it and `ui.` for this one service, so a later CRD group for the product does not have to share a
+ * group-version with an APIService. The APIService is named `<version>.<group>`, which the apiserver requires.
+ */
+export let UI_AGG_GROUP;
+export let UI_AGG_GROUP_VERSION;
+export let UI_AGG_APISERVICE;
+
+/** Use `group` from here on: a page calls it through ui-aggregator-group.mjs, which tells what spells a path once. */
+export function uiAggUseGroup(group) {
+  UI_AGG_GROUP = group;
+  UI_AGG_GROUP_VERSION = `${ group }/${ UI_AGG_VERSION }`;
+  UI_AGG_APISERVICE = `${ UI_AGG_VERSION }.${ group }`;
+}
+
+uiAggUseGroup(globalThis.process?.env?.UI_AGG_GROUP === UI_AGG_GROUP_NEUTRAL ? UI_AGG_GROUP_NEUTRAL : UI_AGG_GROUP_FIRST);
 
 /** The Deployment, its ServiceAccount, its source ConfigMap, the Service, the roles. */
 export const UI_AGG_NAME = 'ui-aggregator-api';

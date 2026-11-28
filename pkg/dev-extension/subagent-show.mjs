@@ -1,20 +1,83 @@
 /**
- * The status line's Show, named for what it opens (workspace-roomier.md §4): "Show the 6 subagents", or "Show the
- * 6 tasks" when background tasks are among them, the noun stripLine uses; "Hide the subagents" once open.
- * Kept out of subagents.mjs, which the agent seed carries.
+ * The status line's words for the work running beside a conversation (workspace-roomier.md §4), kept out of
+ * subagents.mjs, which the agent seed carries.
  *
- * @param {{ kind?: string }[]} rows
+ * The line itself says one state word and nothing else, so it is the same length whatever is running and
+ * nothing beside it moves while the person scrolls on a phone (the person, 2026-11-28). The counts are in
+ * what Show opens and in Show's name.
+ */
+import { isLive } from './subagents.mjs';
+
+/** The longest word the line says: its slot keeps this width, so Show never moves when the word changes. */
+export const STRIP_STATE_RESERVE = 'Working';
+
+/** "subagents" while every row is one, else "tasks": background shells and Monitors are among them. */
+function stripNoun(list, n) {
+  return `${ list.every((r) => r?.kind === 'agent') ? 'subagent' : 'task' }${ n === 1 ? '' : 's' }`;
+}
+
+/** What each state counts, in the order a person wants them: going, asking for them, broken, finished. */
+function stripCountParts(list) {
+  const n = (...states) => list.filter((r) => states.includes(r?.state)).length;
+  const working = n('working', 'starting');
+  const waiting = n('waiting');
+  const failed = n('failed');
+  const done = n('done');
+  const stopped = n('stopped');
+
+  if (list.length && done === list.length) {
+    return ['all done'];
+  }
+
+  return [
+    working && `${ working } working`,
+    waiting && `${ waiting } ${ waiting === 1 ? 'needs' : 'need' } you`,
+    failed && `${ failed } failed`,
+    done && `${ done } done`,
+    stopped && `${ stopped } stopped`,
+  ].filter(Boolean);
+}
+
+/**
+ * The line's one word: "Working" while any of it is still going (a subagent asking for the person is still
+ * going), else "Done". With the icon and tone the list's rows use for the same states.
+ *
+ * @param {{ state?: string }[]} rows
+ * @returns {{ word: string, live: boolean, icon: string, tone: string, spin: boolean }}
+ */
+export function stripState(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+
+  return list.some((r) => r && isLive(r)) ? { word: 'Working', live: true, icon: 'icon-spinner', tone: 'working', spin: true } : { word: 'Done', live: false, icon: 'icon-checkmark', tone: 'muted', spin: false };
+}
+
+/**
+ * The counts the line leaves to its list, as the list's first line: "6 tasks · 2 working · 1 needs you · 3 done",
+ * or "4 subagents · all done".
+ *
+ * @param {{ kind?: string, state?: string }[]} rows
+ * @returns {string}
+ */
+export function stripCounts(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+
+  return [`${ list.length } ${ stripNoun(list, list.length) }`, ...stripCountParts(list)].join(' · ');
+}
+
+/**
+ * Show's name, for what it opens and what the line no longer says: "Show the 6 tasks, 2 working, 3 done", or
+ * "Show the 2 subagents, all done"; "Hide the subagents" once open.
+ *
+ * @param {{ kind?: string, state?: string }[]} rows
  * @param {boolean} open
  * @returns {string}
  */
 export function showLabel(rows, open) {
   const list = Array.isArray(rows) ? rows : [];
-  const agents = list.every((r) => r?.kind === 'agent');
-  const noun = `${ agents ? 'subagent' : 'task' }${ list.length === 1 ? '' : 's' }`;
 
   if (open) {
-    return `Hide the ${ agents ? 'subagents' : 'tasks' }`;
+    return `Hide the ${ stripNoun(list, 2) }`;
   }
 
-  return `Show the ${ list.length } ${ noun }`;
+  return [`Show the ${ list.length } ${ stripNoun(list, list.length) }`, ...stripCountParts(list)].join(', ');
 }

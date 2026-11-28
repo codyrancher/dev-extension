@@ -314,6 +314,22 @@ export async function readAgentCredential(): Promise<{ user: string; userName: s
   };
 }
 
+/**
+ * Whether the drawer's agents have no token to act with (P3 sign-off F): its Secret is not there at all, or the
+ * token in it was revoked or ran out. False when that cannot be told (the Secret could not be read for another
+ * reason), since a read that failed is not evidence.
+ */
+export async function agentCredentialGone(): Promise<boolean> {
+  const absent = await devFetch(secretPath()).then(() => false, (e: any) => Number(e?.status) === 404);
+
+  if (absent) {
+    return true;
+  }
+  const held = await readAgentCredential().catch(() => null);
+
+  return !!held && (held.missing || held.expired);
+}
+
 /** Mint a new one now, whoever minted last: the chip's Renew. Panes read it when they next start. */
 export function renewAgentCredential(): Promise<string> {
   return ensureAgentCredential({ force: true });

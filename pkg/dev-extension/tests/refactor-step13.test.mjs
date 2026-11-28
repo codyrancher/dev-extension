@@ -50,7 +50,7 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const server = read('dev-api/server.mjs');
 const NS = 'dev-system';
 const AT = `/api/v1/namespaces/${ NS }/configmaps`;
-const ME = 'local---user-r4mdd';
+const ME = 'local---user-abc12';
 const failure = (status, message) => Object.assign(new Error(message), { status });
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -170,7 +170,7 @@ function writer(api) {
   };
 }
 
-const person = { devCaller: { username: 'user-r4mdd', via: 'ui-aggregator-api' } };
+const person = { devCaller: { username: 'user-abc12', via: 'ui-aggregator-api' } };
 const set = (p, value) => ({ op: 'set', path: p, value });
 
 /** What the owner's document looked like on the live cluster (2026-11-15), its shape and nothing of its values. */
@@ -288,7 +288,7 @@ test('made with C4a\'s labels and the writer\'s annotation, written over the ver
 
   assert.deepEqual(await w.patch('me', { ops: [{ op: 'add', path: 'focus.pinned', value: 'k' }] }, person), { prefs: { focus: { pinned: ['k'] } }, tries: 1 });
   assert.deepEqual(api.meta('me'), {
-    namespace: NS, name: 'dev-prefs-me', labels: { 'dev.rancher.io/kind': 'prefs', 'dev.rancher.io/owner': 'me' }, annotations: { [CALLER_WRITE_PREFS_BY]: 'user-r4mdd' }, resourceVersion: '101',
+    namespace: NS, name: 'dev-prefs-me', labels: { 'dev.rancher.io/kind': 'prefs', 'dev.rancher.io/owner': 'me' }, annotations: { [CALLER_WRITE_PREFS_BY]: 'user-abc12' }, resourceVersion: '101',
   });
   api.objects.get(`${ AT }/dev-prefs-me`).metadata.annotations.other = 'kept';
   await w.patch('me', { ops: [set('cli', 'agy')] }, {});
@@ -462,7 +462,7 @@ function hubWithPrefs(api) {
   const code = `${ hub }\n${ instance }\nconst routes = [\n${ routes.join('\n') }\n];\nconst WATCHABLE = [\n${ floor }\n];\nreturn { join, leave, hubPublish, watches, routes };`;
   // eslint-disable-next-line no-new-func
   const built = new Function(...Object.keys(deps), code)(...Object.values(deps));
-  const tab = (owner = 'user-r4mdd') => {
+  const tab = (owner = 'user-abc12') => {
     const frames = [];
 
     return {
@@ -538,7 +538,7 @@ test('server.mjs: the instance and its publish, the PATCH and GET routes (C4a\'s
   assert.match(spec, /^'\/prefs\/\{owner\}': \{\n\s+patch: \{\n\s+operationId: 'patchPrefs',[\s\S]*get: \{\n\s+operationId: 'readPrefs',/);
   assert.doesNotMatch(spec, /writePrefs|put: \{/);
   // Every name the page gives the person's document is one the routes and the floor take.
-  for (const principal of ['local://user-r4mdd', 'github_user://55104481', `activedirectory_user://CN=${ 'A'.repeat(60) },OU=x`]) {
+  for (const principal of ['local://user-abc12', 'github_user://583231', `activedirectory_user://CN=${ 'A'.repeat(60) },OU=x`]) {
     const owner = uiAggOwnerName(principal);
 
     assert.match(`/prefs/${ owner }`, /^\/prefs\/[a-z0-9][a-z0-9.-]{0,200}$/, principal);
@@ -547,7 +547,7 @@ test('server.mjs: the instance and its publish, the PATCH and GET routes (C4a\'s
 
 test('the aggregator forwards PATCH /prefs/<owner> and no longer C4a\'s PUT, which an older tab sends by the service proxy; dev-api passes the PATCH to the lease\'s holder', () => {
   assert.ok(uiAggDevApiAllowed('PATCH', `/prefs/${ ME }`));
-  assert.ok(uiAggDevApiAllowed('PATCH', '/prefs/github-user---55104481'));
+  assert.ok(uiAggDevApiAllowed('PATCH', '/prefs/github-user---583231'));
   for (const [method, p] of [['PUT', `/prefs/${ ME }`], ['GET', `/prefs/${ ME }`], ['DELETE', `/prefs/${ ME }`], ['PATCH', '/prefs/'], ['PATCH', '/prefs/Me'], ['PATCH', `/prefs/${ ME }/x`]]) {
     assert.ok(!uiAggDevApiAllowed(method, p), `${ method } ${ p }`);
   }
@@ -820,14 +820,17 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     'conversation-reads.ts': [
       /return patchPrefs\(\[\{\n\s+op: 'set', path: `discussions\.\$\{ CONV_READ_PREFIX \}\$\{ id \}`, value: \{ session: id, at: new Date\(\)\.toISOString\(\), seenAt: at \},/,
     ],
+    // What a discussion is about, as it was when it started (2026-11-28): once per conversation, on a person's visit.
+    'discussion-anchor.ts': [
+      /return patchPrefs\(\[\{\n\s+op: 'set', path: `discussions\.\$\{ anchorPrefKey\(conversation\) \}`, value: \{ session: conversation, at: new Date\(\)\.toISOString\(\), anchor: kept \},/,
+    ],
     'open-discussions.ts': [
       /await patchPrefs\(mine\.map\(\(key\) => \(\{\n\s+op: 'set' as const, path: `discussions\.\$\{ keyOf\(repo, pr, key\.slice\(prefix\.length\)\) \}`/,
       /return patchPrefs\(\[\{ op: 'set', path: `discussions\.\$\{ keyOf\(repo, pr, comment\) \}`, value: \{ session, at: new Date\(\)\.toISOString\(\) \} \}\]\)\.then\(\(\) => true, \(\) => false\);/,
       /patchPrefs\(\[\{ op: 'delete', path: `discussions\.\$\{ keyOf\(repo, pr, comment\) \}` \}\]\)\.catch\(/,
     ],
-    // The onboarding work: the CLI chosen in the coding-agent step (Quick Start writes nothing of its own now), and an
-    // optional integration put off with "Later".
-    'components/setup/AgentStep.vue': [/await patchPrefs\(\[\{ op: 'set', path: 'cli', value: this\.cli \}\]\);/],
+    // The onboarding work: an optional integration put off with "Later". (The coding-agent step that chose the CLI is
+    // gone since onboarding P3: Claude Code is the default, and Settings' Agent CLI is where it changes.)
     // Kept in this browser first (answered.ts); a dev-api older than `setupLater` refuses the PATCH, which changes nothing.
     'setup-status.ts': [/await patchPrefs\(\[\{ op: 'add', path: 'setupLater', value: id \}\]\)\.catch\(\(\) => undefined\);/],
     // The inbox's marks, one key each (the notifications work), the open panel's seen marks in one save, a key per item

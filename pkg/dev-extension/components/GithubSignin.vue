@@ -15,7 +15,7 @@
  * signs in.
  */
 import {
-  Box, Row, Stack, UiBanner, UiButton, UiField, UiHeading, UiInput, UiModal, UiSpinner, UiText,
+  Box, Row, Stack, UiBanner, UiButton, UiField, UiHeading, UiInput, UiModal, UiSecretInput, UiSpinner, UiText,
 } from '../ui';
 import {
   githubSigninDismiss, githubSigninLogin, githubSigninOtp, githubSigninCancel, notifyGithubSigninDone, notifyGithubSigninCancelled
@@ -36,7 +36,7 @@ export default {
   name: 'GithubSignin',
 
   components: {
-    Box, Row, Stack, UiBanner, UiButton, UiField, UiHeading, UiInput, UiModal, UiSpinner, UiText,
+    Box, Row, Stack, UiBanner, UiButton, UiField, UiHeading, UiInput, UiModal, UiSecretInput, UiSpinner, UiText,
   },
 
   props: {
@@ -260,11 +260,10 @@ export default {
               />
             </UiField>
             <UiField label="GitHub password">
-              <UiInput
+              <UiSecretInput
                 v-model="password"
-                name="github-password"
-                type="password"
-                autocomplete="current-password"
+                connection="browser"
+                aria-label="Password"
                 :disabled="busy"
                 data-testid="github-signin-password"
               />
@@ -278,12 +277,10 @@ export default {
               </template>
             </UiText>
             <UiField :label="codeLabel">
-              <UiInput
+              <UiSecretInput
                 v-model="code"
-                name="github-otp"
-                type="text"
-                autocomplete="one-time-code"
-                placeholder="123456"
+                connection="browser"
+                aria-label="Two-factor code"
                 :disabled="busy"
                 data-testid="github-signin-code"
               />

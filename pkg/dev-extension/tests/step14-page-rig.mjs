@@ -127,7 +127,7 @@ export const escapeHtml = (t) => String(t || '');
 write('conversations.mjs', 'export const latestAgentReport = async() => null;\n');
 write('workspace-status.mjs', "export const isBot = (who) => /\\[bot\\]$/.test(String(who || '')); export const repoOf = () => 'rancher/dashboard'; export const STAGE_LABELS = { agent: 'Agent review', findings: 'Your pass', submitted: 'Submitted', response: 'Developer responded', approved: 'Approved' };\n");
 write('artifact-kind.mjs', "export const artifactKind = () => 'file';\n");
-write('jira.mjs', "export const jiraDetail = async() => null; export const jiraProposal = async() => null; export const JIRA_BASE = 'https://jira.test';\n");
+write('jira.mjs', "export const jiraDetail = async() => null; export const jiraProposal = async() => null; export function jiraBase() { return 'https://jira.test'; }\n");
 // The tallies the rail counts its titles and its Pull request link with, as the pull request view does.
 write('review-findings.ts', pointed(read('review-findings.ts'), { './reviews': './reviews.ts', './review-anchors.mjs': pathToFileURL(path.join(PKG, 'review-anchors.mjs')).href }));
 write('workspace-rail.ts', pointed(read('workspace-rail.ts'), {

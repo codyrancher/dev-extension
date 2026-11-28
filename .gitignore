@@ -7,3 +7,5 @@ dist-pkg/
 # as long as it watches; it is a link into node_modules, never source.
 pkg/dev-extension/.shell
 e2e/artifacts/
+# Logs a script or a build leaves in the tree are local output, never source.
+*.log

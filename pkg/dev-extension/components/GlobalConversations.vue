@@ -440,6 +440,7 @@ export default {
   <UiModal
     v-if="chatSession"
     size="large"
+    fill
     :title="chatSession.title || 'Conversation'"
     @close="back"
   >

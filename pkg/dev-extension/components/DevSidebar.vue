@@ -40,6 +40,7 @@ import { DEFAULT_RANCHER_VERSION } from '../apps-rancher';
 import NavRow from './NavRow.vue';
 import NavHead from './NavHead.vue';
 import HoverCard from './HoverCard.vue';
+import RancherAccess from './rancher/RancherAccess.vue';
 import hoverCard from './hover-card';
 import RancherPicker from './RancherPicker.vue';
 import ClaudeLogo from './ClaudeLogo.vue';
@@ -166,7 +167,7 @@ export default {
   name: 'DevSidebar',
 
   components: {
-    Box, Divider, DevList, Stack, Row, ClaudeLogo, ToolMark, StrataMark, ChatMark, DevDialog, RancherPicker, NavRow, NavHead, HoverCard, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
+    Box, Divider, DevList, Stack, Row, ClaudeLogo, ToolMark, StrataMark, ChatMark, DevDialog, RancherPicker, NavRow, NavHead, HoverCard, RancherAccess, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
   },
 
   mixins: [hoverCard, NarrowMixin],
@@ -1292,6 +1293,12 @@ export default {
               {{ card.item.url }}
             </UiLink>
           </UiText>
+          <!-- Signing in to a Rancher Dev made: its own admin password, copied, never drawn (P2's design section 3). -->
+          <RancherAccess
+            v-if="card.item.kind === 'instance' && card.item.phase === 'ready'"
+            :key="card.item.id"
+            :rancher="card.item"
+          />
         </Stack>
       </template>
       <template

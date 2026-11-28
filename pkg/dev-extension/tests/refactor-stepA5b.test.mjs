@@ -34,6 +34,7 @@ import {
   TERMINAL_RETRY_MS, TERMINAL_BASE64, TERMINAL_V4, TERMINAL_NOT_YET,
 } from '../terminal-socket.mjs';
 import { socketAskParams, socketAskOf } from '../socket-ask.mjs';
+import { UI_AGG_GROUP } from '../ui-aggregator-api/names.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -801,7 +802,7 @@ test('the page: a conversation\'s terminal URL is dev-api\'s route, with the mod
   ]);
   const base = 'wss://rancher.example/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
   // Since step C5 the default road is ui-aggregator-api's, with dev-api's route after its base.
-  const aggregator = 'wss://rancher.example/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/streams/terminal/proxy';
+  const aggregator = `wss://rancher.example/k8s/clusters/local/apis/${ UI_AGG_GROUP }/v1alpha1/namespaces/dev-system/streams/terminal/proxy`;
   // The mode and the size in the path's last segment, since an upgrade's query never reaches dev-api.
   const ask = (url) => {
     const [, at, segment] = /^(.*\/terminal)\/([A-Za-z0-9_-]+)$/.exec(url);

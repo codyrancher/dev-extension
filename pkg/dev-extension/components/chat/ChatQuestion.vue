@@ -20,9 +20,10 @@ import {
   computed, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
 import {
-  Card, Row, Stack, UiButton, UiChip, UiCode, UiDisclosure, UiInput, UiLink, UiText,
+  Card, Row, Stack, UiButton, UiChip, UiCode, UiDisclosure, UiInput, UiLink, UiSplitButton, UiText,
 } from '../../ui';
 import type { ConversationDialog, DialogOption } from '../../chat-conversation';
+import { ask, askState, askedByItself } from '../../connect';
 
 const props = withDefaults(defineProps<{
   dialog: ConversationDialog;
@@ -36,7 +37,6 @@ const emit = defineEmits<{
   (e: 'code', text: string): void;
 }>();
 
-const code = ref('');
 /** What has been typed into each row that wants words, by the row's key. */
 const words = ref<Record<string, string>>({});
 const openPreview = ref('');
@@ -97,13 +97,56 @@ function chooseWith(option: DialogOption): void {
   words.value = { ...words.value, [option.key]: '' };
 }
 
-function sendCode(): void {
-  const text = code.value.trim();
+/** How long the CLI gets to take a code before the sheet says it was not accepted. */
+const SIGNIN_WAIT_MS = 30_000;
+/** Settled when the CLI's sign-in prompt goes away (signed in), or is still there after a code was sent. */
+let signinWaiter: ((state: string) => void) | null = null;
 
-  if (text) {
-    emit('code', text);
-    code.value = '';
+watch(() => props.dialog.kind, (kind) => {
+  if (kind !== 'login' && kind !== 'code') {
+    signinWaiter?.('ok');
   }
+});
+
+/*
+ * The first agent start that meets the CLI's sign-in opens the sheet by itself (onboarding P3, 3.2), for whoever is
+ * looking at the conversation, administrator or not: the sign-in is the CLI's own exchange in this pane. Once per
+ * prompt, and never over another ask; the card's button stays for a second try.
+ */
+onMounted(() => {
+  const key = props.dialog.url || `${ props.dialog.id || '' }:${ props.dialog.kind }`;
+
+  if ((props.dialog.kind === 'login' || props.dialog.kind === 'code') && !askedByItself.has(key) && !askState.open) {
+    askedByItself.add(key);
+    signIn();
+  }
+});
+onBeforeUnmount(() => {
+  // The card goes when the prompt does: the CLI took the code.
+  signinWaiter?.('ok');
+});
+
+/**
+ * The CLI's sign-in, asked in the one sheet (P3, 3.2): the code goes into a masked field there, never into a
+ * message, and the sheet hands it to the waiting CLI and waits for its prompt to go away.
+ */
+async function signIn(): Promise<void> {
+  await ask('agent', {
+    url:    props.dialog.url || '',
+    submit: (text: string) => new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        signinWaiter = null;
+        resolve({ state: 'refused' });
+      }, SIGNIN_WAIT_MS);
+
+      signinWaiter = (state: string) => {
+        clearTimeout(timer);
+        signinWaiter = null;
+        resolve({ state });
+      };
+      emit('code', text);
+    }),
+  });
 }
 </script>
 
@@ -407,31 +450,17 @@ function sendCode(): void {
       align="center"
       wrap
     >
-      <UiLink
-        v-if="dialog.url"
-        :href="dialog.url"
-        external
+      <!-- The code is pasted into the sign-in sheet's masked field, never typed here as text (P3, S-3). -->
+      <UiSplitButton
+        variant="primary"
+        :options="[{ id: 'signin', label: 'Sign in to Claude Code' }]"
+        value="signin"
+        label="Sign in to Claude Code"
+        testid="chat-signin"
+        @pick="signIn"
       >
-        Open the sign-in page
-      </UiLink>
-      <Row
-        gap="2"
-        align="center"
-      >
-        <UiInput
-          v-model="code"
-          type="text"
-          placeholder="Paste the code here"
-          @keydown.enter.prevent="sendCode"
-        />
-        <UiButton
-          variant="secondary"
-          size="small"
-          @click="sendCode"
-        >
-          Send
-        </UiButton>
-      </Row>
+        Sign in to Claude Code
+      </UiSplitButton>
     </Row>
   </Card>
 </template>

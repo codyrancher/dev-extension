@@ -11,8 +11,10 @@ import {
 } from '../../ui';
 import { promptForSecret } from '../../secret-prompt';
 import { runInboxAction } from '../../inbox';
+import { ask } from '../../connect';
 
 const props = defineProps<{ wait: { service: string; label: string; action: string } }>();
+const emit = defineEmits<{ (e: 'connected', service: string): void }>();
 
 const busy = ref(false);
 const done = ref(false);
@@ -20,9 +22,17 @@ const done = ref(false);
 async function connect(): Promise<void> {
   busy.value = true;
   try {
-    done.value = props.wait.action
-      ? await runInboxAction({ action: { id: props.wait.action } })
-      : await promptForSecret(props.wait.service, `A conversation needs ${ props.wait.label }.`);
+    if (props.wait.service === 'github') {
+      // A token that stopped working: the same ask as everywhere, in replace mode, and the conversation carries on.
+      done.value = await ask('github', { mode: 'replace', reason: 'This token has expired or was revoked.' });
+    } else {
+      done.value = props.wait.action
+        ? await runInboxAction({ action: { id: props.wait.action } })
+        : await promptForSecret(props.wait.service, `A conversation needs ${ props.wait.label }.`);
+    }
+    if (done.value) {
+      emit('connected', props.wait.service);
+    }
   } finally {
     busy.value = false;
   }
@@ -30,7 +40,12 @@ async function connect(): Promise<void> {
 </script>
 
 <template>
-  <Row gap="2" align="center" data-testid="chat-credential-wait" :data-service="wait.service">
+  <!-- GitHub refused the token an agent used: one question, onboarding P3's words; the conversation continues after the save. -->
+  <Row v-if="wait.service === 'github'" gap="2" align="center" wrap data-testid="chat-credential-wait" :data-service="wait.service">
+    <UiText size="sm">GitHub is disconnected. Replace your token to continue.</UiText>
+    <UiButton variant="secondary" size="small" :busy="busy" :done="done" done-label="Replaced" @click="connect">Replace token</UiButton>
+  </Row>
+  <Row v-else gap="2" align="center" data-testid="chat-credential-wait" :data-service="wait.service">
     <UiIcon name="icon-warning" size="sm" tone="asking" />
     <UiText size="xs">Waiting for {{ wait.label }}</UiText>
     <UiButton variant="secondary" size="small" :busy="busy" :done="done" done-label="Connected" @click="connect">Connect</UiButton>

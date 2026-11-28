@@ -117,11 +117,11 @@ const handshake = { hasCertificate: true, authorized: true, commonName: 'system:
 
 /** The person, as Rancher impersonates them to the apiserver and its front proxy forwards them (C1, read live). */
 const person = {
-  'X-Remote-User':                 'user-r4mdd',
+  'X-Remote-User':                 'user-abc12',
   'X-Remote-Group':                ['system:authenticated', 'system:cattle:authenticated', 'github_org://1, with a comma'],
-  'X-Remote-Extra-Principalid':    ['local://user-r4mdd', 'github_user://55104481'],
+  'X-Remote-Extra-Principalid':    ['local://user-abc12', 'github_user://583231'],
   'X-Remote-Extra-Username':       'admin',
-  'X-Remote-Extra-Requesthost':    'rancher.ourhome.dev',
+  'X-Remote-Extra-Requesthost':    'rancher.example.com',
   'X-Remote-Extra-Requesttokenid': 'token-abcde',
 };
 
@@ -262,11 +262,11 @@ test('the impersonation headers are the vouched identity, exactly: the user, a l
   assert.ok(uiAggVouched(me));
   assert.deepEqual(uiAggImpersonation(me), {
     headers: {
-      'Impersonate-User':                'user-r4mdd',
+      'Impersonate-User':                'user-abc12',
       'Impersonate-Group':               ['system:authenticated', 'system:cattle:authenticated', 'github_org://1, with a comma'],
-      'Impersonate-Extra-principalid':   ['local://user-r4mdd', 'github_user://55104481'],
+      'Impersonate-Extra-principalid':   ['local://user-abc12', 'github_user://583231'],
       'Impersonate-Extra-username':      ['admin'],
-      'Impersonate-Extra-requesthost':   ['rancher.ourhome.dev'],
+      'Impersonate-Extra-requesthost':   ['rancher.example.com'],
       'Impersonate-Extra-requesttokenid': ['token-abcde'],
     },
   });
@@ -279,7 +279,7 @@ test('the impersonation headers are the vouched identity, exactly: the user, a l
 
 test('only an identity the front proxy vouched for is acted as, and it cannot be changed afterwards', () => {
   // A copy has the same fields and is not the object the front proxy's request made; nor is a literal.
-  for (const stranger of [{ ...me }, structuredClone(me), JSON.parse(JSON.stringify(me)), { user: { username: 'user-r4mdd', groups: [], extra: {} }, frontProxy: 'system:auth-proxy' }, null, undefined, {}]) {
+  for (const stranger of [{ ...me }, structuredClone(me), JSON.parse(JSON.stringify(me)), { user: { username: 'user-abc12', groups: [], extra: {} }, frontProxy: 'system:auth-proxy' }, null, undefined, {}]) {
     assert.deepEqual(uiAggImpersonation(stranger), { refused: 'no-identity', detail: '' });
   }
   // A refusal from the front proxy is not an identity either.
@@ -297,7 +297,7 @@ test('only an identity the front proxy vouched for is acted as, and it cannot be
   assert.throws(() => {
     me.user.extra.principalid = ['root'];
   }, TypeError);
-  assert.equal(me.user.username, 'user-r4mdd');
+  assert.equal(me.user.username, 'user-abc12');
 });
 
 test('a service account, a member of system:masters and an extra it does not forward are refused before anything is sent', () => {
@@ -340,15 +340,15 @@ test('a stop is one PATCH of the Deployment\'s scale as the caller, whatever the
 
     assert.equal(call.method, 'PATCH');
     assert.equal(call.path, DEPLOYMENT_SCALE);
-    assert.equal(call.query, '?fieldManager=ui-aggregator-api%3Auser-r4mdd', 'nothing of the request\'s query');
+    assert.equal(call.query, '?fieldManager=ui-aggregator-api%3Auser-abc12', 'nothing of the request\'s query');
     assert.deepEqual(call.body, { spec: { replicas: 0 } }, 'a body made here, nothing else of the request\'s');
     assert.deepEqual(call.headers['content-type'], ['application/merge-patch+json']);
     assert.deepEqual(call.headers.authorization, ['Bearer sa-token'], 'the process\'s own account');
-    assert.deepEqual(call.headers['impersonate-user'], ['user-r4mdd']);
+    assert.deepEqual(call.headers['impersonate-user'], ['user-abc12']);
     assert.deepEqual(call.headers['impersonate-group'], ['system:authenticated', 'system:cattle:authenticated', 'github_org://1, with a comma'], 'a line per group, the comma inside its group');
-    assert.deepEqual(call.headers['impersonate-extra-principalid'], ['local://user-r4mdd', 'github_user://55104481']);
+    assert.deepEqual(call.headers['impersonate-extra-principalid'], ['local://user-abc12', 'github_user://583231']);
     assert.deepEqual(call.headers['impersonate-extra-username'], ['admin']);
-    assert.deepEqual(call.headers['impersonate-extra-requesthost'], ['rancher.ourhome.dev']);
+    assert.deepEqual(call.headers['impersonate-extra-requesthost'], ['rancher.example.com']);
     assert.deepEqual(call.headers['impersonate-extra-requesttokenid'], ['token-abcde']);
     assert.equal(call.headers['impersonate-uid'], undefined);
     assert.deepEqual(Object.keys(call.headers).filter((name) => name.startsWith('impersonate-')).sort(), ['impersonate-extra-principalid', 'impersonate-extra-requesthost', 'impersonate-extra-requesttokenid', 'impersonate-extra-username', 'impersonate-group', 'impersonate-user']);
@@ -361,11 +361,11 @@ test('a stop is one PATCH of the Deployment\'s scale as the caller, whatever the
     assert.deepEqual(state.body.impersonated.byStatus, { 200: 1 });
     assert.equal(state.body.impersonated.lastWrite.what, `PATCH ${ DEPLOYMENT_SCALE } (patch replicas 0)`);
     assert.equal(state.body.impersonated.lastWrite.status, 200);
-    assert.doesNotMatch(JSON.stringify(state.body.impersonated), /user-r4mdd/);
+    assert.doesNotMatch(JSON.stringify(state.body.impersonated), /user-abc12/);
     const logged = lines.filter((line) => line.startsWith('as '));
 
     assert.equal(logged.length, 1);
-    assert.match(logged[0], new RegExp(`^as user-r4mdd: PATCH ${ DEPLOYMENT_SCALE } \\(patch replicas 0\\) answered 200 in \\d+ ms$`));
+    assert.match(logged[0], new RegExp(`^as user-abc12: PATCH ${ DEPLOYMENT_SCALE } \\(patch replicas 0\\) answered 200 in \\d+ ms$`));
   } finally {
     await agg.stop();
     await apiserver.close();
@@ -423,8 +423,8 @@ test('no identity, no call: without the front proxy, with a forged certificate, 
 });
 
 test('the apiserver\'s 403 is the person\'s and is passed through; its refusal of the impersonation itself is a 503; an unreachable apiserver a 502', async() => {
-  const forbidden = 'deployments.apps "dev-ws1" is forbidden: User "user-r4mdd" cannot patch resource "deployments/scale" in API group "apps" in the namespace "dev-ws1"';
-  const notAllowedToImpersonate = 'users "user-r4mdd" is forbidden: User "system:serviceaccount:dev-system:ui-aggregator-api" cannot impersonate resource "users" in API group "" at the cluster scope';
+  const forbidden = 'deployments.apps "dev-ws1" is forbidden: User "user-abc12" cannot patch resource "deployments/scale" in API group "apps" in the namespace "dev-ws1"';
+  const notAllowedToImpersonate = 'users "user-abc12" is forbidden: User "system:serviceaccount:dev-system:ui-aggregator-api" cannot impersonate resource "users" in API group "" at the cluster scope';
   let next = forbidden;
   const apiserver = await fakeApiserver(() => ({
     status: 403,
@@ -499,7 +499,7 @@ test('the scale\'s path: the workspace\'s own namespace and name, and nothing el
   assert.equal(uiAggScaleTarget(`${ BASE }/namespaces/dev-ws1/workspaces/ws1/status`), null);
   assert.equal(uiAggScaleTarget(`/apis/apps/v1/namespaces/dev-ws1/deployments/dev-ws1/scale`), null);
   assert.equal(uiAggScaleTarget(SCALE.replace(UI_AGG_GROUP, UI_AGG_GROUP.replace(/\./g, 'x'))), null, 'the dots in the group are dots');
-  assert.equal(uiAggFieldManager('user-r4mdd'), 'ui-aggregator-api:user-r4mdd');
+  assert.equal(uiAggFieldManager('user-abc12'), 'ui-aggregator-api:user-abc12');
   assert.equal(uiAggFieldManager('a\u0000bé'), 'ui-aggregator-api:a_b_');
   assert.equal(uiAggFieldManager('x'.repeat(300)).length, 128);
 });
@@ -529,13 +529,13 @@ test('get, update and patch, replicas 0 or 1, in the workspace\'s namespace; eve
   // patch: merge, and strategic (the same thing for a Scale, and kubectl patch's default).
   assert.equal((await scale()).status, 200);
   assert.deepEqual(calls.pop(), {
-    identity: me, method: 'PATCH', path: `${ DEPLOYMENT_SCALE }?fieldManager=ui-aggregator-api%3Auser-r4mdd`, contentType: 'application/merge-patch+json', body: { spec: { replicas: 0 } }, note: 'patch replicas 0',
+    identity: me, method: 'PATCH', path: `${ DEPLOYMENT_SCALE }?fieldManager=ui-aggregator-api%3Auser-abc12`, contentType: 'application/merge-patch+json', body: { spec: { replicas: 0 } }, note: 'patch replicas 0',
   });
   assert.equal((await scale({ contentType: 'application/strategic-merge-patch+json; charset=utf-8' })).status, 200);
   calls.pop();
   // A dry run stays one; nothing else of the query is passed on.
   await scale({ query: new URLSearchParams('dryRun=All&fieldManager=evil&as=root') });
-  assert.equal(calls.pop().path, `${ DEPLOYMENT_SCALE }?fieldManager=ui-aggregator-api%3Auser-r4mdd&dryRun=All`);
+  assert.equal(calls.pop().path, `${ DEPLOYMENT_SCALE }?fieldManager=ui-aggregator-api%3Auser-abc12&dryRun=All`);
 
   const refused = [
     [{ query: new URLSearchParams('dryRun=Some') }, 400],
@@ -579,7 +579,7 @@ test('a body over the limit is a 413 and is not sent on; a get is counted as a r
     assert.equal(got.status, 200);
     assert.equal(got.body.metadata.name, 'ws1');
     assert.equal(apiserver.seen[0].method, 'GET');
-    assert.deepEqual(apiserver.seen[0].headers['impersonate-user'], ['user-r4mdd'], 'a read is made as the caller too');
+    assert.deepEqual(apiserver.seen[0].headers['impersonate-user'], ['user-abc12'], 'a read is made as the caller too');
     assert.equal(agg.status().impersonated.reads, 1);
     assert.equal(agg.status().impersonated.writes, 0);
   } finally {

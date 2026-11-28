@@ -10,6 +10,8 @@
 // they are an administrator (the person's answer, 2026-11-27), so nothing here asks who is reading.
 //
 // Pure, for node tests; inbox.ts reads the sources and keeps what was read and dismissed.
+import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
+import { connectionInboxItem } from './connections.mjs';
 
 export const INBOX_GROUPS = ['blocking', 'needs', 'fyi'];
 export const INBOX_GROUP_LABEL = { blocking: 'Blocking', needs: 'Needs you', fyi: 'For your information' };
@@ -18,7 +20,7 @@ export const INBOX_GROUP_LABEL = { blocking: 'Blocking', needs: 'Needs you', fyi
 export const INBOX_CREDENTIAL_WARN_MS = 2 * 60 * 60_000;
 
 const INBOX_SERVICE_NAMES = {
-  confluence: 'Confluence', figma: 'Figma', jira: 'Jira', vpn: 'the VPN',
+  confluence: 'Confluence', figma: 'Figma', jira: 'Jira', vpn: 'the VPN', author: 'its commit author',
 };
 
 /** "in 20 minutes", "20 minutes ago": the spec's relative times, the exact one goes on hover. */
@@ -70,6 +72,7 @@ export function inboxShort(text, max) {
  *   setup         setup-status's SetupStatus, or null
  *   health        GET /system/health, or null
  *   update        `{ ours, installed, release }`: this tab's version, Rancher's installed one, /live's release
+ *   version       the one item about Dev's version (release-updates.mjs releaseUpdatesView().inbox), or null
  *   credential    the agents' Rancher sign-in: `{ userName, expiresAt, missing, expired }`, or null
  *   asks          integration asks still waiting: `[{ service, reason, at }]`
  *   vpn           a VPN login asked for and not made: `{ at, reason }`, or null
@@ -120,7 +123,7 @@ export function inboxItems(src) {
     }
     if (service.id === 'aggregator-apiservice') {
       add({
-        id: 'apiservice', group: 'blocking', title: 'Dev\'s background service is down, so no namespace on this cluster can finish deleting.', action: { id: 'retry', label: 'Try again' }, details: `ui-aggregator-api's APIService v1alpha1.ui.dev-extension.ourhome.dev: ${ service.reason || 'unavailable' }`, fp: service.reason || 'down',
+        id: 'apiservice', group: 'blocking', title: 'Dev\'s background service is down, so no namespace on this cluster can finish deleting.', action: { id: 'retry', label: 'Try again' }, details: `ui-aggregator-api's APIService ${ UI_AGG_APISERVICE }: ${ service.reason || 'unavailable' }`, fp: service.reason || 'down',
       });
     } else {
       add({
@@ -133,14 +136,26 @@ export function inboxItems(src) {
   const step = (id) => (s.setup?.steps || []).find((st) => st.id === id);
   const github = step('github');
 
+  // A saved GitHub token that stopped working is one item with one action (P3, section 7); a token never saved is
+  // not a problem to report, so first open has an empty bell.
   if (github?.state === 'failed') {
     add({
-      id: 'github', group: 'needs', title: 'GitHub refused your token, so My Work, fixes and reviews can\'t reach GitHub.', action: { id: 'github', label: 'Replace token' }, details: github.detail || '', fp: `refused:${ github.detail || '' }`,
+      id: 'connection-github', group: 'needs', title: github.detail || 'Your GitHub token stopped working.', action: { id: 'github-replace', label: 'Replace it' }, fp: `refused:${ github.detail || '' }`,
     });
-  } else if (github?.state === 'todo' && s.setup?.canAct && github.detail !== 'Checking your token…') {
-    add({
-      id: 'github', group: 'needs', title: 'GitHub isn\'t connected, so My Work, fixes and reviews can\'t reach it.', action: { id: 'github', label: 'Connect GitHub' }, fp: 'none',
+  }
+  // A token whose provider said when it ends: one warning a week before (P3, section 7).
+  for (const [id, meta] of Object.entries(s.connections?.meta || {})) {
+    // GitHub's own refusal is the item above, from setup's check; the others' from the daily check's, kept beside them.
+    const problem = id === 'github' ? '' : String(meta?.problem || '');
+    const item = (s.connections?.set || []).includes(id) && connectionInboxItem(id, {
+      set: true, problem, reason: problem ? 'it was refused' : '', expiresAt: meta?.expiresAt || '', now,
     });
+
+    if (item) {
+      add({
+        id: item.id, group: item.group, title: item.title, action: { id: 'connection-replace', label: item.action, service: id }, fp: meta.expiresAt,
+      });
+    }
   }
   if (s.setup?.sharedStoreConflict) {
     add({
@@ -151,38 +166,27 @@ export function inboxItems(src) {
 
   if (agent?.state === 'todo' && /signed out|expired/i.test(agent.detail || '')) {
     add({
-      id: 'cli', group: 'needs', title: `${ /Antigravity/.test(agent.label) ? 'Antigravity' : 'Claude' } is signed out, so everyone's conversations stop at a sign-in prompt.`, action: { id: 'signin', label: 'Sign in' }, fp: agent.detail,
+      id: 'cli', group: 'needs', title: `${ /Antigravity/.test(agent.label) ? 'Antigravity' : 'Claude Code' } is signed out.`, action: { id: 'signin', label: 'Sign in' }, fp: agent.detail,
     });
   }
-  if (s.credential) {
-    const expires = Date.parse(s.credential.expiresAt || '') || 0;
-    const left = expires - now;
-
-    if (s.credential.missing || s.credential.expired || (expires && left <= 0)) {
-      add({
-        id: 'credential', group: 'needs', title: `The agents' sign-in to Rancher ${ expires ? 'has expired' : 'was revoked' }, so they can't reach Rancher.`, at: s.credential.expiresAt || '', action: { id: 'renew', label: 'Renew as you' }, fp: s.credential.expiresAt || 'missing',
-      });
-    } else if (expires && left < INBOX_CREDENTIAL_WARN_MS) {
-      add({
-        id: 'credential', group: 'needs', title: `The agents' sign-in to Rancher expires ${ inboxRelative(s.credential.expiresAt, now) }, and then they can't reach Rancher.`, at: s.credential.expiresAt, action: { id: 'renew', label: 'Renew as you' }, fp: s.credential.expiresAt,
-      });
-    }
-  }
+  // The drawer's own token running out is said in the drawer, once ("Reopen this panel to continue.", P3 sign-off F),
+  // never here: reopening the panel mints another, and nothing else needs doing.
   for (const ask of s.asks || []) {
     const name = INBOX_SERVICE_NAMES[ask.service] || ask.service;
 
     add({
-      id: `ask-${ ask.service }`, group: 'needs', title: `A conversation needs ${ inboxShort(name, 30) } and waits until it's connected.`, details: ask.reason ? String(ask.reason).slice(0, 200) : '', at: ask.at, action: { id: 'connect', label: 'Connect', service: ask.service }, fp: ask.at,
+      id:      `ask-${ ask.service }`,
+      group:   'needs',
+      title:   ask.service === 'author' ? 'A fix needs its commit author confirmed before it can push.' : `A conversation needs ${ inboxShort(name, 30) } and waits until it's connected.`,
+      details: ask.reason ? String(ask.reason).slice(0, 200) : '',
+      at:      ask.at,
+      action:  { id: 'connect', label: ask.service === 'author' ? 'Confirm' : 'Connect', service: ask.service },
+      fp:      ask.at,
     });
   }
   if (s.vpn) {
     add({
       id: 'vpn', group: 'needs', title: 'A workspace needs the VPN and can\'t reach internal networks until you log in.', details: s.vpn.reason ? String(s.vpn.reason).slice(0, 200) : '', at: s.vpn.at, action: { id: 'vpn', label: 'Log in to the VPN' }, fp: s.vpn.at,
-    });
-  }
-  for (const news of (s.releaseNews || []).filter((n) => n.kind === 'error')) {
-    add({
-      id: 'release-failed', group: 'needs', title: `Dev ${ inboxShort(String(news.title || '').replace(/ was not installed$/, ''), 20) } couldn't be installed, so this Rancher stays on ${ inboxShort(s.update?.ours || 'its release', 20) }.`, at: news.at, details: String(news.message || ''), fp: news.key,
     });
   }
   if (s.signin) {
@@ -192,42 +196,20 @@ export function inboxItems(src) {
   }
 
   // ── For your information ────────────────────────────────────────────────────────────────────
-  if (install.phase === 'upgrading') {
-    items.push({
-      id: 'upgrading', group: 'fyi', title: 'Dev is updating its services, so actions may pause for a few seconds.', why: '', at: '', fp: 'upgrading', action: null, dismissible: false, details: '', notes: '',
-    });
-  }
   if (github?.state === 'done' && /`project` scope/.test(github.detail || '')) {
     add({
       id: 'github-scope', group: 'fyi', title: 'Your GitHub token can\'t move issues on project boards, so their board status won\'t update.', action: { id: 'github', label: 'Replace token' }, fp: github.label,
     });
   }
-  const update = s.update || {};
-  const installed = update.installed || update.ours || '';
+  // Onboarding P5 (U36, A1): one item about Dev's version at a time, `dev-version`, whatever state it is in: available,
+  // installing, installed (reload), the services rolling, What changed, going back, paused, or a failure that needs a
+  // press. It replaces the release, release-next, release-failed, release-rollback, pin and upgrading items. The
+  // words and the state are release-updates.mjs's; a failure that needs a press is Needs you, the rest is news.
+  if (s.version) {
+    const v = s.version;
 
-  // One item per release: what changed, and Reload in a tab still on an older bundle. A release with nothing written
-  // about it, in a tab already on it, has nothing to say: no item.
-  const older = installed && !s.live && update.ours && inboxLater(installed, update.ours);
-  const notes = (s.announcements || []).filter((a) => a.since === installed).map((a) => `${ a.title } ${ a.body }`.trim()).join('\n\n');
-
-  if (installed && (older || notes)) {
-    add({
-      id: 'release', group: 'fyi', version: installed, title: older ? `Dev ${ installed } is installed, and this page still runs ${ update.ours }.` : `Dev ${ installed } is out.`, action: older ? { id: 'reload', label: 'Reload page' } : { id: 'notes', label: 'What changed' }, notes, fp: `${ installed }:${ older ? 'older' : 'current' }`,
-    });
-  }
-  if (!s.live && ['ready', 'installing'].includes(update.release?.state) && update.release?.version && inboxLater(update.release.version, installed)) {
-    add({
-      id: 'release-next', group: 'fyi', title: `Dev ${ update.release.version } is being installed, and pages offer a reload once it's in.`, fp: `${ update.release.version }:${ update.release.state }`,
-    });
-  }
-  for (const news of (s.releaseNews || []).filter((n) => n.kind === 'warning')) {
-    add({
-      id: 'release-rollback', group: 'fyi', title: `Dev was rolled back to ${ inboxShort(String(news.title || '').replace(/^Rolled back to /, '') || 'the last good release', 20) } because the newer release failed its checks.`, action: { id: 'reload', label: 'Reload page' }, at: news.at, fp: news.key,
-    });
-  }
-  if (s.pin) {
-    add({
-      id: 'pin', group: 'fyi', title: 'Dev is held at an earlier release, so updates wait until the hold is cleared.', details: String(s.pin).slice(0, 200), action: { id: 'setup', label: 'Open setup' }, fp: s.pin,
+    items.push({
+      at: '', details: '', notes: '', action: null, menu: [], ...v, why: '', dismissible: v.dismissible !== false && v.group !== 'blocking',
     });
   }
   if (!s.live && s.liveDiff?.differs) {
@@ -237,6 +219,10 @@ export function inboxItems(src) {
   }
   for (const a of s.announcements || []) {
     if (a.until && Date.parse(a.until) < now) {
+      continue;
+    }
+    // Since P5 a release's announcement is read under its What changed (U22); one with an action keeps its own item.
+    if (!a.action && s.version !== undefined) {
       continue;
     }
     add({
@@ -291,7 +277,8 @@ export function inboxView(items, state, now = Date.now()) {
     dismissed,
     badge:     urgent.length,
     fyi:       fyi.length,
-    fyiUnread: fyi.filter((i) => i.unread).length,
+    // A quiet item (the version item's news, onboarding P5's U38) pulses the bell but is not counted on it.
+    fyiUnread: fyi.filter((i) => i.unread && !i.quiet).length,
     unseen:    shown.filter((i) => i.unseen).length,
     blocking:  shown.some((i) => i.group === 'blocking'),
     heading:  words.join(' · ') || 'Nothing needs you',

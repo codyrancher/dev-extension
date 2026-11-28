@@ -38,13 +38,13 @@ test('the pull request view: the agent and GitHub for a review and for CI, the a
 
   assert.match(pr, /import \{ requireSetup \} from '\.\.\/setup-status';/);
   gated(fnOf(pr, 'async function startReview()'), ['github', 'agent']);
-  gated(fnOf(pr, 'async function triageCi()'), ['github', 'agent']);
+  gated(fnOf(pr, 'async function triageCi()'), ['github', 'agent', 'author']);
   gated(fnOf(pr, 'async function discuss(c: LocalComment)'), ['agent']);
   gated(fnOf(pr, 'async function pressDiscuss('), ['agent']);
   gated(fnOf(pr, 'async function discussComposer()'), ['agent']);
   // Posting the findings and sending the replies are FindingsSection's, which the face calls through refs.
   assert.doesNotMatch(pr, /async function (doSubmit|sendReplies|shipIt)\(/);
-  gated(fnOf(pr, 'async function approveWithout()'), ['github']);
+  gated(fnOf(pr, 'async function shipWithout()'), ['github']);
   gated(fnOf(pr, 'async function rerunFailed()'), ['github']);
   gated(fnOf(pr, 'async function doMerge()'), ['github']);
   // Opening one it already had again starts nothing, so it is not asked for.

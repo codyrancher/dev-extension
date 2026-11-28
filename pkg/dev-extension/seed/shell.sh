@@ -177,13 +177,6 @@ if [ -f /seed/session-claude.md ]; then
     esac
   fi
 
-  if [ "$REFRESH_CLAUDE_MD" = yes ]; then
-    cp /seed/session-claude.md "$WORKDIR/CLAUDE.md"
-
-    if [ "$(id -u)" = 0 ]; then
-      chown node:node "$WORKDIR/CLAUDE.md"
-    fi
-  fi
 fi
 
 # The person's Rancher credential, if this pod is the one that has one.
@@ -193,6 +186,22 @@ fi
 # with kubectl and this writes the kubeconfig kubectl will then use - see the note there.
 if [ -f /seed/rancher-credential.sh ]; then
   /bin/sh /seed/rancher-credential.sh "$HOME_DIR" || true
+fi
+
+# The guide itself, written now rather than above because it is rendered with the values of whoever opened the
+# panel (their git identity, GitHub login and attribution preference, and the cluster's settings), read with the
+# credential just written: session-render.mjs. Without node, the template's markers are taken out and nothing else.
+if [ "${REFRESH_CLAUDE_MD:-no}" = yes ]; then
+  if env "HOME=$HOME_DIR" node /seed/session-render.mjs /seed/session-claude.md > "$WORKDIR/CLAUDE.md.new" 2>/dev/null && [ -s "$WORKDIR/CLAUDE.md.new" ]; then
+    mv "$WORKDIR/CLAUDE.md.new" "$WORKDIR/CLAUDE.md"
+  else
+    rm -f "$WORKDIR/CLAUDE.md.new"
+    sed -e 's/{{[^}]*}}//g' /seed/session-claude.md > "$WORKDIR/CLAUDE.md"
+  fi
+
+  if [ "$(id -u)" = 0 ]; then
+    chown node:node "$WORKDIR/CLAUDE.md"
+  fi
 fi
 
 # The shared login, before anything that would use it. Run as the node user and

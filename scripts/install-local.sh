@@ -3,8 +3,8 @@
 #
 #   scripts/install-local.sh <version>
 #
-# Needs KUBECONFIG for the Rancher's local cluster, and a Rancher API token in RANCHER_TOKEN_FILE
-# (default /tmp/claude-1000/rtok). RANCHER defaults to https://rancher.ourhome.dev.
+# Needs RANCHER (the Rancher's address, https://<host>), KUBECONFIG for its local cluster, and a
+# Rancher API token in RANCHER_TOKEN_FILE (default /tmp/claude-1000/rtok).
 #
 # Waits until dev-extension-repo serves an index listing the version (read through Rancher's
 # service proxy, since the repo is only on a cluster IP), refreshes the `dev-extension` ClusterRepo,
@@ -12,12 +12,12 @@
 # Rancher has the new index does nothing and says nothing.
 set -uo pipefail
 
-V=${1:?usage: install-local.sh <version>}
+V=${1:?usage: RANCHER=https://<rancher host> install-local.sh <version>}
+[ -n "${RANCHER:-}" ] || { echo "usage: RANCHER=https://<rancher host> install-local.sh <version>" >&2; exit 2; }
 # The live cluster's kubeconfig unless one is given: ~/.kube/config here is stale, and a refresh
 # sent to the wrong cluster fails without a word while the upgrade then finds no such version.
 export KUBECONFIG=${KUBECONFIG:-/tmp/claude-1000/live.kubeconfig}
 kubectl get clusterrepo dev-extension >/dev/null || { echo "no dev-extension ClusterRepo through $KUBECONFIG" >&2; exit 1; }
-RANCHER=${RANCHER:-https://rancher.ourhome.dev}
 T=$(tr -d '\r\n' < "${RANCHER_TOKEN_FILE:-/tmp/claude-1000/rtok}")
 INDEX="$RANCHER/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-extension-repo:80/proxy/index.yaml"
 

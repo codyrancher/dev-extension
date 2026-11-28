@@ -13,7 +13,7 @@ import { myWorkShow, myWorkMyReview, MY_WORK_PR_FIELDS, MY_WORK_SHOW_VERSION, my
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel) => fs.readFileSync(path.join(here, '..', rel), 'utf8');
 const read2 = read;
-const ME = 'codyrancher';
+const ME = 'octocat';
 const APPROVED_AT = '2026-11-19T15:22:00Z';
 const PUSHED_AT = '2026-11-27T21:16:00Z';
 const PR = {
@@ -25,12 +25,12 @@ const cards = (rows, opts) => reviewingItems(rows, [], opts).map((i) => [i.task,
 test('dev-api: the person\'s review comes from their reviews when latestReviews leaves them out (asked again)', () => {
   const node = {
     __typename:    'PullRequest',
-    latestReviews: { nodes: [{ author: { login: 'marcelofukumoto' }, state: 'APPROVED', submittedAt: '2026-11-19T15:50:00Z' }] },
+    latestReviews: { nodes: [{ author: { login: 'reviewer-one' }, state: 'APPROVED', submittedAt: '2026-11-19T15:50:00Z' }] },
     reviews: {
       nodes: [
-        { author: { login: 'CodyRancher' }, state: 'COMMENTED', submittedAt: '2026-11-18T10:00:00Z' },
+        { author: { login: 'Octocat' }, state: 'COMMENTED', submittedAt: '2026-11-18T10:00:00Z' },
         { author: { login: ME }, state: 'APPROVED', submittedAt: APPROVED_AT },
-        { author: { login: 'marcelofukumoto' }, state: 'APPROVED', submittedAt: '2026-11-19T15:50:00Z' },
+        { author: { login: 'reviewer-one' }, state: 'APPROVED', submittedAt: '2026-11-19T15:50:00Z' },
         { author: { login: ME }, state: 'PENDING', submittedAt: null },
       ],
     },
@@ -197,9 +197,9 @@ test('a review workspace not started is no start on a PR the person already revi
 
 test('unsent drafted replies on an own PR at "In review": "Go through 3 replies", the PR view\'s count, landing on the first to go; Send once all are good', async () => {
   const { mineItems, nextUp, draftsToGo } = await import('../next-up.mjs');
-  // rancher/dashboard#19955 at 2776: four drafts, one marked good, marcelofukumoto asked for changes and is asked again.
+  // rancher/dashboard#19955 at 2776: four drafts, one marked good, reviewer-one asked for changes and is asked again.
   const pr = {
-    repo: 'rancher/dashboard', number: 19955, title: 'Disable locked roles', url: 'u', author: ME, draft: false, reviewDecision: 'CHANGES_REQUESTED', reviewers: ['marcelofukumoto'],
+    repo: 'rancher/dashboard', number: 19955, title: 'Disable locked roles', url: 'u', author: ME, draft: false, reviewDecision: 'CHANGES_REQUESTED', reviewers: ['reviewer-one'],
     pushedAt: '2026-11-26T04:32:52Z', commentedAt: '2026-11-24T11:47:18Z', checks: { failing: 2 }, mergeState: 'BLOCKED', body: 'x'.repeat(80),
   };
   const subject = 'rancher/dashboard#19955';
@@ -226,7 +226,7 @@ test('unsent drafted replies on an own PR at "In review": "Go through 3 replies"
 
 test('an own PR whose reviewer\'s review was dismissed and nobody is asked: "Re-request review…" at the reviewers strip, not new reviewers', async () => {
   const { mineItems, nextUp, prepLineOf } = await import('../next-up.mjs');
-  // rancher/dashboard#19667 at 2776: rak-phillip's last review DISMISSED, the decision back to REVIEW_REQUIRED, nobody asked.
+  // rancher/dashboard#19667 at 2776: reviewer-two's last review DISMISSED, the decision back to REVIEW_REQUIRED, nobody asked.
   const pr = {
     repo: 'rancher/dashboard', number: 19667, title: 'Build with Vite', url: 'u', author: ME, draft: false, reviewDecision: 'REVIEW_REQUIRED', reviewers: [],
     pushedAt: '2026-11-26T03:24:17Z', commentedAt: '2026-11-03T22:21:52Z', mergeState: 'BLOCKED', body: 'x'.repeat(80),
@@ -235,13 +235,13 @@ test('an own PR whose reviewer\'s review was dismissed and nobody is asked: "Re-
   const ws = () => 'lte-issue-7468';
 
   assert.deepEqual(mineItems([pr], { workspaceOf: ws }).map((i) => i.task), ['needs-reviewers'], 'until who reviewed is read');
-  const [card] = nextUp(mineItems([pr], { workspaceOf: ws, context: { [subject]: { again: ['rak-phillip'] } } })).items;
+  const [card] = nextUp(mineItems([pr], { workspaceOf: ws, context: { [subject]: { again: ['reviewer-two'] } } })).items;
   const actions = nextUpRowActions(card);
 
   assert.equal(card.task, 'rerequest');
   assert.deepEqual([actions.primary.label, actions.primary.rule, actions.primary.link], ['Re-request review…', 'workspace', { open: 'pr', focus: 'reviewers' }]);
-  assert.equal(prepLineOf(card, { again: ['rak-phillip'] }).text, '@rak-phillip reviewed it · nobody is asked now');
-  assert.ok(!mineItems([pr], { workspaceOf: ws, context: { [subject]: { again: ['rak-phillip'] } } }).some((i) => i.task === 'needs-reviewers'));
+  assert.equal(prepLineOf(card, { again: ['reviewer-two'] }).text, '@reviewer-two reviewed it · nobody is asked now');
+  assert.ok(!mineItems([pr], { workspaceOf: ws, context: { [subject]: { again: ['reviewer-two'] } } }).some((i) => i.task === 'needs-reviewers'));
   // A dismissed review is one a re-request asks again, as the PR view's rerequestEligible counts it.
   assert.match(read('home/next-up-data.ts'), /\['CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'\]\.includes\(state\)/);
   assert.match(read('components/pr/pr-view.mjs'), /\['CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'\]\.includes\(r\.state\)/);

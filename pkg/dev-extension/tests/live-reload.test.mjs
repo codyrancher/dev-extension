@@ -90,7 +90,7 @@ test('the waits, in order: hidden, building, a form, unsent text, typing, a key 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'live-reload-'));
 
 process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
-for (const file of ['live-tool.mjs', 'live-plugin.mjs', 'live-feed.mjs', 'live-menu.mjs', 'release-pin.mjs', 'live-reload.mjs']) {
+for (const file of ['live-tool.mjs', 'live-plugin.mjs', 'dev-settings.mjs', 'live-feed.mjs', 'live-menu.mjs', 'release-pin.mjs', 'live-reload.mjs']) {
   fs.copyFileSync(path.join(PKG, file), path.join(scratch, file));
 }
 fs.writeFileSync(path.join(scratch, 'channel.mjs'), stripTypeScriptTypes(read('channel.ts')));

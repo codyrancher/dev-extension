@@ -9,6 +9,7 @@ import { readFocusConfig } from '../focus';
 import { devApi, ciVerdict, approvalsOf } from '../reviews';
 import { topReviewers } from '../github';
 import { sinceYourReview } from './next-up-since.mjs';
+import { findingsCounts } from '../next-up.mjs';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { home, readJira, liveJira, REFRESH_MS } from './home-data';
 import { duty } from './interrupt-duty';
@@ -250,10 +251,12 @@ export async function readContext(rows: Json[], now = Date.now(), { force = fals
       }
 
       if (d && r.need.includes('findings')) {
-        const open = (d.localComments || []).filter((c: Json) => !c.submitted_at);
+        // Skipped findings (shipped without comments) are neither pending nor to post (next-up.mjs findingsCounts).
+        const counts = findingsCounts(d.localComments || []);
 
-        out.findingsPending = open.filter((c: Json) => c.status !== 'approved').length;
-        out.findingsGood = open.filter((c: Json) => c.status === 'approved').length;
+        out.findingsPending = counts.pending;
+        out.findingsGood = counts.good;
+        out.findingsSkipped = counts.skipped;
       }
       if (d && r.need.includes('drafts')) {
         // The drafts and whether each is marked good: the replies card's prep line and its face's count.

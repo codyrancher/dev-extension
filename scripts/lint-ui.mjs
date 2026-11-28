@@ -12,6 +12,8 @@ const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..', 'pkg', 'dev-extension');
 const { checkAppVueFile, checkUiLibraryFile, checkLibraryImports } = require(path.join(PKG, 'eslint', 'ui-library-rules.cjs'));
+// Every secret goes in UiSecretInput (onboarding P3): its own module, so a test can run the rule without the linter.
+const { secretInputIssues } = await import(path.join(PKG, 'eslint', 'secret-input-rule.mjs'));
 // ── workspace design ── the catalog's own sources are the library, and may import what they wrap.
 const catalog = JSON.parse(fs.readFileSync(path.join(PKG, 'ui', 'catalog.json'), 'utf8'));
 const librarySources = new Set(Object.values({ ...catalog.layout, ...catalog.base }).map((entry) => entry.source));
@@ -112,7 +114,7 @@ for (const abs of targets) {
     issues = [...issues, ...checkLibraryImports(rel, src, librarySources)];
   }
   if (/^(components|pages)\//.test(rel) && rel.endsWith('.vue')) {
-    issues = [...issues, ...bannerColorIssues(src)];
+    issues = [...issues, ...bannerColorIssues(src), ...secretInputIssues(src)];
   }
 
   for (const v of issues) {

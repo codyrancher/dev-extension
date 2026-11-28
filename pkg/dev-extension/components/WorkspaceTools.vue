@@ -25,7 +25,8 @@ import { devServerState, stopDevServer, startDevServer } from '../workspace-tool
 import { watch } from '../events';
 import { isAdminUser } from '@shell/store/type-map';
 import { liveTabUrl } from '../channel';
-import { LIVE_PLUGIN_REPOS } from '../live-plugin.mjs';
+import { livePluginRepos } from '../live-plugin.mjs';
+import { settingsSource } from '../settings-source';
 import { LIVE_TOOL_KIND } from '../live-tool.mjs';
 import { identitySameRepo } from '../workspace-identity.mjs';
 
@@ -236,7 +237,7 @@ export default {
      * /live's to say, which this follows only here.
      */
     liveHere() {
-      return LIVE_PLUGIN_REPOS.some((repo) => identitySameRepo(repo, this.repo)) && isAdminUser(this.$store.getters);
+      return settingsSource.version >= 0 && livePluginRepos().some((repo) => identitySameRepo(repo, this.repo)) && isAdminUser(this.$store.getters);
     },
 
     /**

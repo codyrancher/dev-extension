@@ -336,7 +336,7 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 ### B3, verified (0.3.782)
 
 - A new scratch workspace, as the pane's user in its own pod: the helper answered as the workspace and its
-  owner (`login codyrancher`, `hasToken true`); `git ls-remote` of the private ai-skills-priv went through
+  owner (`login octocat`, `hasToken true`); `git ls-remote` of the private ai-skills-priv went through
   `git-credential-dev` and returned its ref; `gh api user` and `gh pr list` worked through the wrapper. Its
   `.env` and environment carry no GH_TOKEN, `.git-credentials` and gh's `hosts.yml` do not exist, git's
   only github.com helper is the dev one and no store helper is set. The two files a token-shaped grep
@@ -584,7 +584,7 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 - **Not covered.** A workspace on a downstream cluster (dev-api makes local ones only; its account is not
   the local apiserver's to review). The skills repository's rules still say `.env` has GH_TOKEN; the two
   skills that read it fall back to `gh auth token`, which the wrapper answers, but a skill that sends
-  `$GH_TOKEN` with curl needs `$(gh auth token)` instead (codyrancher/ai-skills-priv, not this repository).
+  `$GH_TOKEN` with curl needs `$(gh auth token)` instead (octo-org/skills, not this repository).
 - **To verify (read-only).** On a throwaway workspace made after the release, in its conversation (each
   Bash command runs in its pod through dev-shell): `git-credential-dev whoami`; `git ls-remote origin
   HEAD`, `git fetch origin` and `git ls-remote` of a private repository its owner can read; `gh api user
@@ -1017,7 +1017,7 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
   2.3 s; two idle minutes with the chat open made no `/agents-api/chat` polls.
 - Refusals: a plain GET of a socket's path 426, an unknown kind 404, another namespace 404, a POST 405.
 - SubjectAccessReviews for `get streams/proxy` named hub, chat, terminal and agents: a user with only the
-  authenticated groups refused all four, `user-r4mdd` allowed all four. `edit` carries the rule, `view` does
+  authenticated groups refused all four, `user-abc12` allowed all four. `edit` carries the rule, `view` does
   not. dev-api's gate refused nothing and failed nothing.
 - Still open: the workspace pod's own exec sockets (`pods/exec?container=work`, about four on a
   conversation page) are not a stream of this step and stay on the apiserver's road.
@@ -1028,19 +1028,19 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
   only ever dry-run, and only after a throwaway Installation proved `dryRun=All` is passed through (a dry-run
   delete answered 200 and left it standing).
 - Secret store: a dry-run patch of the owner's store answered 200 and its 11 key names were unchanged
-  after; a store named for another principal answered 403 ("not one of user-r4mdd's principals"). Cloud
-  credential `cc-48v8m`'s propagate flag, dry-run with the value it has: 200. A rancher credential with a
+  after; a store named for another principal answered 403 ("not one of user-abc12's principals"). Cloud
+  credential `cc-def34`'s propagate flag, dry-run with the value it has: 200. A rancher credential with a
   malformed body: 422, nothing left behind.
 - The throwaway Installation's real delete through `installations/<name>`: 200, its namespace gone in 45 s.
 - SubjectAccessReviews: for each of the five verbs a user with only the authenticated groups is refused and
-  `user-r4mdd` allowed. The aggregator counted six impersonated writes, all 200.
+  `user-abc12` allowed. The aggregator counted six impersonated writes, all 200.
 
 ### C4a, verified (0.3.790)
 
 - Through `devapis/<area>/proxy` with the owner's token: a conversation-listing refresh 200; a GET 405 and a
   route off the allowlist 404 (refused before dev-api). A throwaway workspace's create, prepare and delete all
-  answered 200; its setup recorded `by: "user-r4mdd"`; its namespace was gone 45 s after the delete.
-- The owner's own page writes already went this way: dev-api logged `user-r4mdd via ui-aggregator-api:` for
+  answered 200; its setup recorded `by: "user-abc12"`; its namespace was gone 45 s after the delete.
+- The owner's own page writes already went this way: dev-api logged `user-abc12 via ui-aggregator-api:` for
   prefs saves and a prepare and status refresh of `lte-pr-19838`; the aggregator counted 14 forwarded writes
   (12 answered 200, the two refusals above).
 - Not exercised: a write past the apiserver's 60 s request timeout (the prepare was already done, 80 ms). The
@@ -1052,7 +1052,7 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 - The sidebar drew the same 33 rows before and after (no "As of"); every read the page made of the list
   and the statuses was served by ui-aggregator-api with 200 (`window.__devCalls.reads()`).
 - dev-api believed the aggregator's caller 15 times and refused none; 5 TokenReviews, none failed (about
-  0.7 a minute). `GET /apis/ui.dev-extension.ourhome.dev/v1alpha1/workspaces` answers a `WorkspaceList` of 35.
+  0.7 a minute). `GET /apis/$UI_AGG_GROUP/v1alpha1/workspaces` answers a `WorkspaceList` of 35.
 
 ### C2, verified (0.3.788)
 
@@ -1060,11 +1060,11 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
   APIService Available, `/apis` discovery 200.
 - On a throwaway workspace, through Rancher with the owner's token (the request the page makes): reading
   `workspaces/<ws>/scale` answered the Scale (replicas 1); a merge patch to replicas 0 answered 200 and the
-  Deployment went to 0. The aggregator logged `as user-r4mdd: PATCH .../deployments/dev-lte-c2-check/scale
+  Deployment went to 0. The aggregator logged `as user-abc12: PATCH .../deployments/dev-lte-c2-check/scale
   (patch replicas 0) answered 200 in 14 ms` and counted 1 impersonated write and 1 read, nothing refused.
 - Proof the write was the caller's: a SubjectAccessReview says the aggregator's own account may patch
   neither `deployments/scale` nor `workspaces/scale`, so the 200 was authorized as the impersonated user.
-  SubjectAccessReviews also say `user-r4mdd` may patch both and a user with only the authenticated groups
+  SubjectAccessReviews also say `user-abc12` may patch both and a user with only the authenticated groups
   may patch neither.
 - Not a witness: the scale write left no `managedFields` entry for any manager on these Fleet-applied
   Deployments (k3s 1.36 lists only `fleetagent` and `k3s`), so who made a write is read from the
@@ -1073,11 +1073,11 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 ### C1, verified (0.3.786)
 
 - The aggregator's own Deployment Ready (1/1), serving release 0.3.786; the APIService
-  `v1alpha1.ui.dev-extension.ourhome.dev` Available (Passed), a caBundle, no `insecureSkipTLSVerify`.
-- `whoami` through Rancher with the owner's token: `user-r4mdd`, groups `system:authenticated` and
-  `system:cattle:authenticated`, extras `principalid` (`github_user://55104481`, `local://user-r4mdd`),
-  `requesthost`, `requesttokenid` and `username` (`codyrancher`, `admin`); `frontProxy: system:auth-proxy`.
-  Discovery lists `whoami`. Settings says "The cluster knows you as user-r4mdd (...)".
+  `v1alpha1.$UI_AGG_GROUP` Available (Passed), a caBundle, no `insecureSkipTLSVerify`.
+- `whoami` through Rancher with the owner's token: `user-abc12`, groups `system:authenticated` and
+  `system:cattle:authenticated`, extras `principalid` (`github_user://583231`, `local://user-abc12`),
+  `requesthost`, `requesttokenid` and `username` (`octocat`, `admin`); `frontProxy: system:auth-proxy`.
+  Discovery lists `whoami`. Settings says "The cluster knows you as user-abc12 (...)".
 - A forged `X-Remote-User` through the apiserver's service proxy: 401. The TLS Secret is `kubernetes.io/tls`
   with its four keys.
 - A throwaway workspace's namespace deleted completely 45 s after the delete, with the APIService
@@ -1126,14 +1126,14 @@ it, and a process that does not come up is the stall above.
   one more argument, an HTTP client built in `server.mjs` (dev-api's Service, with a token the pod mints
   for it), never a reach into dev-api's state. `documents.mjs`'s `uiAggAnswer` is where new resources
   route. Not built in C1.
-- **The group: `ui.dev-extension.ourhome.dev`, version `v1alpha1`, APIService
-  `v1alpha1.ui.dev-extension.ourhome.dev`.** A subdomain of the domain this cluster's Rancher is served
+- **The group: `$UI_AGG_GROUP` (ui-aggregator-api/names.mjs), version `v1alpha1`, APIService
+  `v1alpha1.$UI_AGG_GROUP`.** A subdomain of the domain this cluster's Rancher is served
   from, so of one the owner controls; the product's name under it, and `ui.` for this service, so a later
-  CRD group for the product (`dev-extension.ourhome.dev`) does not share a group-version with an
+  CRD group for the product (`dev-extension.<that domain>`) does not share a group-version with an
   APIService (the apiserver allows one or the other). Not under `cattle.io` or `rancher.io`, which are
   Rancher's to add groups to (it already has `ui.cattle.io` and `ext.cattle.io` here). Checked
   read-only on 2026-11-15: none of the 45 groups in `/apis` and none of the 52 APIServices is it or
-  under `ourhome.dev`. `v1alpha1` because every shape here will move through C2-C6.
+  under that domain. `v1alpha1` because every shape here will move through C2-C6.
 - **Authentication: the front proxy, and only it** (`front-proxy.mjs`, after Kubernetes' own
   request-header authenticator). The listener asks every client for a certificate and gives Node's TLS
   layer the front proxy's CA as the only CA a client certificate may chain to (`requestheader-client-
@@ -1246,13 +1246,13 @@ it, and a process that does not come up is the stall above.
 - **What the aggregator should see from Rancher.** For the page, Rancher's `/k8s/clusters/local` proxy
   calls the local apiserver with its own account and `Impersonate-*` headers for the logged-in user, so
   the front proxy names the Rancher user. Read-only evidence: Rancher binds the owner's rights in the
-  local cluster to `User user-r4mdd` (`cattle-globalrolebinding-*`, `crb-*`), which only matters if
+  local cluster to `User user-abc12` (`cattle-globalrolebinding-*`, `crb-*`), which only matters if
   requests arrive as that user, and the `cattle-impersonation-*` roles it keeps for its system accounts
   allow exactly the groups `system:authenticated` and `system:cattle:authenticated` and the extras
-  `principalid`, `username`, `requesttokenid` and `requesthost`. Expected: username `user-r4mdd`, groups
+  `principalid`, `username`, `requesttokenid` and `requesthost`. Expected: username `user-abc12`, groups
   `system:authenticated` and `system:cattle:authenticated` (plus the auth provider's group principals,
   `github_org://...`, for a session that logged in with GitHub), extra `principalid`
-  (`local://user-r4mdd` or `github_user://55104481`) and `username` (`admin`), perhaps `requesttokenid`
+  (`local://user-abc12` or `github_user://583231`) and `username` (`admin`), perhaps `requesttokenid`
   and `requesthost`. Unsure until it is read live: whether Rancher sends the provider's group principals
   as groups for this path and which extras it sends (it impersonates the local cluster with its own
   cluster-admin account, so no role limits them); and the exact groups for a token rather than a session.
@@ -1269,11 +1269,11 @@ it, and a process that does not come up is the stall above.
 - **While the APIService is unavailable** (no Ready pod: a crash loop, a deleted Deployment).
   Discovery of the group fails (in the aggregated document it is marked stale): `kubectl api-resources`
   prints the rest and ends with `error: unable to retrieve the complete list of server APIs:
-  ui.dev-extension.ourhome.dev/v1alpha1: ...` and exits 1; other kubectl commands print an `E...
-  memcache.go ... couldn't get resource list for ui.dev-extension.ourhome.dev/v1alpha1` line and work.
+  $UI_AGG_GROUP/v1alpha1: ...` and exits 1; other kubectl commands print an `E...
+  memcache.go ... couldn't get resource list for $UI_AGG_GROUP/v1alpha1` line and work.
   The kube-apiserver logs the failing availability check. Rancher's Steve refreshes its schemas from
   discovery and logs the failed group (in Steve's source, as remembered: `Failed to read API for groups
-  map[ui.dev-extension.ourhome.dev/v1alpha1:...]`) and carries on without it; Helm (Fleet's bundles,
+  map[$UI_AGG_GROUP/v1alpha1:...]`) and carries on without it; Helm (Fleet's bundles,
   Rancher's app installs) warns about "an orphaned API service" and carries on. The serious one: **the
   namespace controller finishes no namespace deletion on the cluster** while any group's discovery fails
   (it deletes the contents and requeues with `NamespaceDeletionDiscoveryFailure`), so a workspace's
@@ -1281,7 +1281,7 @@ it, and a process that does not come up is the stall above.
   again or deleted. The garbage collector logs and carries on. The page: only the Settings line reads
   it, and it says the 503's message. dev-api: nothing depends on it.
 - **Removing it, in this order** (each step leaves nothing that can break the next):
-  1. `kubectl delete apiservice v1alpha1.ui.dev-extension.ourhome.dev` - first, so discovery stops
+  1. `kubectl delete apiservice v1alpha1.$UI_AGG_GROUP` - first, so discovery stops
      including the group at once and nothing can stall on it while the rest goes;
   2. `kubectl -n dev-system delete deployment ui-aggregator-api` - the process stops; nothing routes to
      it any more;
@@ -1325,22 +1325,22 @@ it, and a process that does not come up is the stall above.
     `GET /k8s/clusters/local/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`:
     `release` the installed version, `ready` true, `serving` true, `apiService.exists` and `trusted`
     true, `lastError` empty; `/proxy/readyz` is `{"ready":true,"why":""}`.
-  - **The APIService:** `GET /k8s/clusters/local/apis/apiregistration.k8s.io/v1/apiservices/v1alpha1.ui.dev-extension.ourhome.dev`:
+  - **The APIService:** `GET /k8s/clusters/local/apis/apiregistration.k8s.io/v1/apiservices/v1alpha1.$UI_AGG_GROUP`:
     `status.conditions[type=Available]` `True`, reason `Passed`; `spec.service`
     `dev-system/ui-aggregator-api:443`, no `insecureSkipTLSVerify`, label `dev.rancher.io/version` the
     release; `spec.caBundle` equal to `/status`'s `caBundle`.
   - **whoami through Rancher, with the token:** `curl -s -H "Authorization: Bearer $(cat rtok)"
-    https://rancher.ourhome.dev/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/whoami`
-    (what `kubectl get --raw /apis/ui.dev-extension.ourhome.dev/v1alpha1/whoami` sends with a Rancher
-    kubeconfig for `local`): a `WhoAmI` naming `user-r4mdd` with the groups and extras above and
+    https://rancher.example.com/k8s/clusters/local/apis/$UI_AGG_GROUP/v1alpha1/whoami`
+    (what `kubectl get --raw /apis/$UI_AGG_GROUP/v1alpha1/whoami` sends with a Rancher
+    kubeconfig for `local`): a `WhoAmI` naming `user-abc12` with the groups and extras above and
     `frontProxy: system:auth-proxy`. Read the groups and extras, and say what they were in this file.
-    `.../apis/ui.dev-extension.ourhome.dev/v1alpha1` is the APIResourceList, and `kubectl
-    api-resources --api-group=ui.dev-extension.ourhome.dev` lists `whoami ... false WhoAmI`.
+    `.../apis/$UI_AGG_GROUP/v1alpha1` is the APIResourceList, and `kubectl
+    api-resources --api-group=$UI_AGG_GROUP` lists `whoami ... false WhoAmI`.
   - **The page:** Settings, the About card: `[data-testid="settings-whoami"]` with `data-state="ok"`,
-    `data-username="user-r4mdd"`, and the groups in its text.
+    `data-username="user-abc12"`, and the groups in its text.
   - **A direct request is refused:** through the apiserver's services proxy, which presents no client
     certificate, with a forged header: `curl -s -H "Authorization: Bearer ..." -H 'X-Remote-User:
-    forged' https://rancher.ourhome.dev/k8s/clusters/local/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/apis/ui.dev-extension.ourhome.dev/v1alpha1/whoami`
+    forged' https://rancher.example.com/k8s/clusters/local/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/apis/$UI_AGG_GROUP/v1alpha1/whoami`
     answers 401 with "no client certificate: this API answers only the apiserver's front proxy; call it
     through the apiserver instead", and `/status`'s `refused["no-certificate"]` goes up by one.
   - **Nothing else moved:** dev-api's `GET /system/calls` is as before (it makes no call for this); no
@@ -1373,7 +1373,7 @@ it, and a process that does not come up is the stall above.
   `setWorkspaceRunning`, and `page-calls.ts` (`window.__devCalls.writes()`). dev-api, its bundle and
   external-services-api are unchanged.
 - **The resource: `workspaces/{name}/scale`**, namespaced, at
-  `/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-{name}/workspaces/{name}/scale`.
+  `/apis/$UI_AGG_GROUP/v1alpha1/namespaces/dev-{name}/workspaces/{name}/scale`.
   - Shaped like every Kubernetes scale subresource, so the apiserver's own request parsing makes it
     `verb` `patch` (or `get`, `update`), resource `workspaces`, subresource `scale`, namespace `dev-{name}`,
     name `{name}`, and authorizes the person for exactly that before it forwards anything (a refusal there
@@ -1425,7 +1425,7 @@ it, and a process that does not come up is the stall above.
     missing, as in the seconds of a rollout before its ClusterRole lands) is answered 503, not 403: it
     is the service that cannot serve, and the page falls back on a 503.
   - **Logged and counted.** Every call made as someone is logged with who, what and the answer (`as
-    user-r4mdd: PATCH /apis/apps/v1/namespaces/dev-x/deployments/dev-x/scale (patch replicas 0)
+    user-abc12: PATCH /apis/apps/v1/namespaces/dev-x/deployments/dev-x/scale (patch replicas 0)
     answered 200 in 41 ms`), and every refusal (`refused to act as ...: service-account`). `/status` has
     `impersonated`: `writes`, `reads`, `byStatus`, `refused` by why, and `lastWrite` (`what`, `status`,
     `at`). Who is only in the log: `/status` is readable from the pod network.
@@ -1450,9 +1450,9 @@ it, and a process that does not come up is the stall above.
     so Kubernetes' `admin` and `edit` (which already grant `patch deployments/scale`) gain it, and the two
     authorizations agree about who may stop a workspace. Kept current with `ensureVersioned` like the
     other roles (its rules; the labels are written when it is created).
-  - **Who can.** The owner (`user-r4mdd`, a Rancher admin) holds `cluster-admin` on this cluster
-    (`globaladmin-user-r4mdd`, read on 2026-11-15), so both checks pass. A non-admin Rancher user needs, in
-    `dev-{name}`: `patch` on `workspaces/scale` in `ui.dev-extension.ourhome.dev` (the first check) and
+  - **Who can.** The owner (`user-abc12`, a Rancher admin) holds `cluster-admin` on this cluster
+    (`globaladmin-user-abc12`, read on 2026-11-15), so both checks pass. A non-admin Rancher user needs, in
+    `dev-{name}`: `patch` on `workspaces/scale` in `$UI_AGG_GROUP` (the first check) and
     `patch` on `deployments/scale` in `apps` (the second), and access to the local cluster through
     Rancher to reach the page at all. One RoleBinding in `dev-{name}` to `edit` (or `admin`) gives both.
     Rancher's project roles do not: `project-member` and `project-owner` here are plain rules, not
@@ -1472,7 +1472,7 @@ it, and a process that does not come up is the stall above.
   instead of on the next 15 s tick). The registrar was never nudged by a stop, so the list catches up on
   its 15 s tick as before; the detail page reads its Deployment itself and shows Stopped at once.
 - **managedFields and who made the write.** The field manager is `ui-aggregator-api:<username>`, so the
-  Deployment's `metadata.managedFields` gets an entry `{manager: "ui-aggregator-api:user-r4mdd",
+  Deployment's `metadata.managedFields` gets an entry `{manager: "ui-aggregator-api:user-abc12",
   operation: "Update", subresource: "scale", fieldsV1: {"f:spec": {"f:replicas": {}}}}` (the
   `subresource` field as Kubernetes records it since 1.22, expected rather than read). The manager string
   is the process's claim. The apiserver's own record of who made the write is its audit log (`user` the
@@ -1513,7 +1513,7 @@ it, and a process that does not come up is the stall above.
   a line per group, uid, a line per extra value); copies, literals, refusals and mutation; service
   accounts, `system:masters` and stray extras. Over real TLS end to end, with a fake apiserver over TLS
   recording what arrives: a PATCH with a forged body, query and `Impersonate-*` headers becomes exactly
-  `{"spec":{"replicas":0}}` with `fieldManager=ui-aggregator-api:user-r4mdd` as the person, a line per
+  `{"spec":{"replicas":0}}` with `fieldManager=ui-aggregator-api:user-abc12` as the person, a line per
   group (one with a comma); logged and counted, and `/status` names no one. No call without the front
   proxy's certificate, with a forged one, with no user, or as a refused identity, from the route or the
   client. The apiserver's 403 passed through, "cannot impersonate" as 503, unreachable as 502. Discovery;
@@ -1525,10 +1525,10 @@ it, and a process that does not come up is the stall above.
   "only through dev-api" test now says a stop is the aggregator's.
 - **To verify (read-only where possible), on a throwaway workspace `<ws>`** (namespace `dev-<ws>`), after
   a page on C2's release has loaded and the pods settled. `$B` is
-  `https://rancher.ourhome.dev/k8s/clusters/local` and `-H "Authorization: Bearer $(cat rtok)"` is on each
+  `https://rancher.example.com/k8s/clusters/local` and `-H "Authorization: Bearer $(cat rtok)"` is on each
   curl (never print it).
   - **The process and discovery:** `$B/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`:
-    `release` C2's, `ready` true, `impersonated` all zero. `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1`:
+    `release` C2's, `ready` true, `impersonated` all zero. `$B/apis/$UI_AGG_GROUP/v1alpha1`:
     the three resources. The APIService `Available` `True`. `kubectl api-resources` exits 0 with no
     `couldn't get resource list` line for the group (the namespace-stall guard), and the aggregated
     document (`$B/apis` with `Accept: application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList`)
@@ -1536,7 +1536,7 @@ it, and a process that does not come up is the stall above.
   - **The RBAC:** `$B/apis/rbac.authorization.k8s.io/v1/clusterroles/ui-aggregator-api` has the two
     `impersonate` rules; `.../clusterroles/ui-aggregator-api-workspace-scale` exists with the two
     aggregation labels; `.../clusterroles/edit` and `.../admin` now list `workspaces/scale` in the group.
-  - **A read as the person, before the write:** `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-<ws>/workspaces/<ws>/scale`
+  - **A read as the person, before the write:** `$B/apis/$UI_AGG_GROUP/v1alpha1/namespaces/dev-<ws>/workspaces/<ws>/scale`
     answers a `Scale` named `<ws>`, `spec.replicas` 1, and `/status` `impersonated.reads` goes to 1. This
     exercises the whole chain (Rancher, the apiserver's first check, the front proxy, the impersonated
     call and the second check) without changing anything.
@@ -1546,22 +1546,22 @@ it, and a process that does not come up is the stall above.
     `write:stop via ui-aggregator-api` and `k8s:patch workspaces/scale` and no `write:stop via dev-api` or
     `dev-api:POST /workspaces/{name}/running`: the fallback was not used.
   - **Who made the write:** `$B/apis/apps/v1/namespaces/dev-<ws>/deployments/dev-<ws>`, its
-    `metadata.managedFields`: an entry with `manager` `ui-aggregator-api:user-r4mdd`, `subresource`
+    `metadata.managedFields`: an entry with `manager` `ui-aggregator-api:user-abc12`, `subresource`
     `scale`, `f:spec.f:replicas`, its `time` the stop's. The process's log
-    (`$B/api/v1/namespaces/dev-system/pods/<ui-aggregator-api pod>/log?tailLines=50`) has `as user-r4mdd:
+    (`$B/api/v1/namespaces/dev-system/pods/<ui-aggregator-api pod>/log?tailLines=50`) has `as user-abc12:
     PATCH /apis/apps/v1/namespaces/dev-<ws>/deployments/dev-<ws>/scale (patch replicas 0) answered 200`.
     The apiserver's audit log, if k3s writes one on the node, has the PATCH with `impersonatedUser`
-    `user-r4mdd`.
+    `user-abc12`.
   - **The counters:** `/status` `impersonated.writes` 1, `byStatus` `{"200": 2}` (the read and the stop),
     `lastWrite.what` the PATCH above with `(patch replicas 0)`, `status` 200, `refused` `{}`.
   - **A person without the right gets a 403** (this needs a second user, which the owner cannot make; so
     two checks instead). First, the apiserver's authorizer for both checks, with SubjectAccessReviews
     (a POST that stores nothing): `POST $B/apis/authorization.k8s.io/v1/subjectaccessreviews` with
-    `{"apiVersion":"authorization.k8s.io/v1","kind":"SubjectAccessReview","spec":{"user":"c2-nobody","groups":["system:authenticated","system:cattle:authenticated"],"resourceAttributes":{"group":"ui.dev-extension.ourhome.dev","resource":"workspaces","subresource":"scale","verb":"patch","namespace":"dev-<ws>","name":"<ws>"}}}`
+    `{"apiVersion":"authorization.k8s.io/v1","kind":"SubjectAccessReview","spec":{"user":"c2-nobody","groups":["system:authenticated","system:cattle:authenticated"],"resourceAttributes":{"group":"$UI_AGG_GROUP","resource":"workspaces","subresource":"scale","verb":"patch","namespace":"dev-<ws>","name":"<ws>"}}}`
     answers `status.allowed` false, and with `"group":"apps","resource":"deployments","subresource":"scale","name":"dev-<ws>"`
-    false too; both true for `"user":"user-r4mdd"` with the same groups. Second, the first check end to
+    false too; both true for `"user":"user-abc12"` with the same groups. Second, the first check end to
     end, only with a GET: `curl ... -H "Impersonate-User: c2-nobody" -H "Impersonate-Group:
-    system:authenticated" $B/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-<ws>/workspaces/<ws>/scale`.
+    system:authenticated" $B/apis/$UI_AGG_GROUP/v1alpha1/namespaces/dev-<ws>/workspaces/<ws>/scale`.
     If Rancher passes the impersonation on, the answer is the apiserver's 403 (`User "c2-nobody" cannot
     get resource "workspaces/scale" ...`); if Rancher drops the header it is a 200 as the owner, which
     changes nothing. Never try that with a PATCH: a dropped header would stop the workspace as the owner.
@@ -1618,7 +1618,7 @@ it, and a process that does not come up is the stall above.
     the port (C6 narrows that).
 - **The resources.** Both namespaced, in the workspace's own `dev-<name>` (as C2's `workspaces/scale`), so
   a role in a workspace's namespace can grant reading it; the page lists across namespaces.
-  - `GET /apis/ui.dev-extension.ourhome.dev/v1alpha1/workspaces`: a `WorkspaceList`, `metadata` the
+  - `GET /apis/$UI_AGG_GROUP/v1alpha1/workspaces`: a `WorkspaceList`, `metadata` the
     registrar's `rev`, `changedAt` and `checkedAt`, `items` one `Workspace` per row with `metadata.name`,
     `metadata.namespace` (the row's `namespace`, else `dev-<name>`; every live row's is `dev-<name>`,
     read on 2026-11-15), `metadata.creationTimestamp` from the row's `createdAt` when it has one, and
@@ -1652,7 +1652,7 @@ it, and a process that does not come up is the stall above.
   discovery call nothing of dev-api, and building the client calls nothing. Tested with dev-api refused,
   silent and refusing the token: the reads 503, `/readyz` 200, discovery and whoami 200.
 - **The page.** `readRegistrarDoc` and `readWorkspaceStatusDoc` (api.ts) read
-  `/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/workspaces` (and `workspacestatuses`)
+  `/k8s/clusters/local/apis/$UI_AGG_GROUP/v1alpha1/workspaces` (and `workspacestatuses`)
   through Rancher's proxy, so the request carries the person, and translate the List back into
   dev-api's own document, key for key, so everything that took a frame or a read takes it unchanged and
   a poll compares equal to a pushed frame (`newsOf`). dev-api's service-proxy route is the fallback on a
@@ -1742,17 +1742,17 @@ it, and a process that does not come up is the stall above.
   step 6's (the statuses' read), call-counter's (`/system/calls`), and the B1, B2, B4b and B4c pins,
   which now measure C3's share out.
 - **To verify (read-only where possible),** after a page on C3's release has loaded and the dev-system
-  pods have settled. `$B` is `https://rancher.ourhome.dev/k8s/clusters/local` and `-H "Authorization:
+  pods have settled. `$B` is `https://rancher.example.com/k8s/clusters/local` and `-H "Authorization:
   Bearer $(cat rtok)"` is on each curl (never print it).
   - **The process and discovery:** `$B/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`:
-    `release` C3's, `ready` true, `devApi.lastError` empty. `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1`:
+    `release` C3's, `ready` true, `devApi.lastError` empty. `$B/apis/$UI_AGG_GROUP/v1alpha1`:
     four resources, `workspaces` and `workspacestatuses` with `["get","list"]`; the APIService
-    `Available` `True`; `kubectl api-resources --api-group=ui.dev-extension.ourhome.dev` lists both and
+    `Available` `True`; `kubectl api-resources --api-group=$UI_AGG_GROUP` lists both and
     exits 0 (the namespace-stall guard).
   - **The RBAC:** `.../clusterroles/view`, `edit` and `admin` list `workspaces` and `workspacestatuses`
     with `get`, `list`; `.../clusterroles/dev-api` has `tokenreviews` `create`;
     `.../namespaces/dev-system/roles/ui-aggregator-api` has the `serviceaccounts/token` rule.
-  - **The same answers both ways:** `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1/workspaces` against
+  - **The same answers both ways:** `$B/apis/$UI_AGG_GROUP/v1alpha1/workspaces` against
     `$B/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/registrar`: `items[].status` equal
     to `workspaces` and `metadata.rev`/`changedAt` equal (read within one 15 s tick, or `checkedAt` may
     move between them); `workspacestatuses`' `items` against `/workspaces/status`'s `statuses` the same
@@ -1775,11 +1775,11 @@ it, and a process that does not come up is the stall above.
     which blocks its service proxy and its socket, not the aggregator): the sidebar stays current, its
     rows read through the aggregator on the poll floor (`reads()` keeps saying `ui-aggregator-api`), no
     "As of"; what still needs dev-api's route says so (the agents' dots: "agent state: dev-api is not
-    answering"). Blocking the aggregator instead (`*ui.dev-extension.ourhome.dev*`) is a network error,
+    answering"). Blocking the aggregator instead (`*$UI_AGG_GROUP*`) is a network error,
     which is not an absent aggregator, so there is no fallback: the rows stand for 20 s and then
     "As of HH:MM: dev-api is not answering" with the tooltip "The last read of dev-api failed: Failed to
     fetch". The fallback itself is exercised with a 503 rather than a block (Chrome's `Fetch.enable`
-    over CDP, fulfilling `*ui.dev-extension.ourhome.dev*` with 503): `reads()` says `path: 'dev-api'`,
+    over CDP, fulfilling `*$UI_AGG_GROUP*` with 503): `reads()` says `path: 'dev-api'`,
     `why` `ui-aggregator-api answered 503: ...`, and the rows are the same. dev-api really down is not
     tried on the live cluster; the tests cover it (both paths fail, the sidebar says "As of" after 20 s
     with the fallback's reason, as before).
@@ -1804,7 +1804,7 @@ it, and a process that does not come up is the stall above.
   did (by workspace; by top-level field), with a 409 retry as dev-api's own stage writer has always
   had.
 - **The design: one `proxy` subresource with an allowlist, not resource-shaped writes.**
-  `POST|PUT|PATCH|DELETE /apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/devapis/<area>/proxy/<rest>`
+  `POST|PUT|PATCH|DELETE /apis/$UI_AGG_GROUP/v1alpha1/namespaces/dev-system/devapis/<area>/proxy/<rest>`
   is dev-api's `<method> /<area>/<rest>` with the query as it came; `<area>` is the route's first
   segment (`workspaces`, `conversations`, `my-work`, `strata`, ...). Chosen over a `devactions`
   create or per-resource subresources for four reasons:
@@ -1863,7 +1863,7 @@ it, and a process that does not come up is the stall above.
     saying "the change may or may not have been made"; the page shows it and does not send it again;
   - over 16 MiB - a 413, the connection to dev-api cut before the body ends, so dev-api runs nothing.
   node:http rather than fetch, because fetch stops waiting for an answer after five minutes. Every
-  forwarded write is logged with who (`for user-r4mdd: POST /workspaces/lte-x/running answered 200 in
+  forwarded write is logged with who (`for user-abc12: POST /workspaces/lte-x/running answered 200 in
   41 ms`) and counted in `/status`'s `forwarded` (`writes`, `byStatus`, `lastWrite`), without who.
 - **dev-api records the caller** (`caller-writes.mjs`), from `req.devCaller` (C3's gate) and nothing
   else, where each write is recorded; a write that came another way (the service proxy, an agent, an
@@ -1879,7 +1879,7 @@ it, and a process that does not come up is the stall above.
     (`POST /my-work/pr/<n>/review-run`); the GitHub write itself is GitHub's record;
   - **workspace creates** - the setup record's `by` (who asked for it last), served with the setup
     (`GET /workspaces/<n>/setup` and its push);
-  - **every write** - one log line, `[dev-api] user-r4mdd via ui-aggregator-api: PUT /workspaces/stages`,
+  - **every write** - one log line, `[dev-api] user-abc12 via ui-aggregator-api: PUT /workspaces/stages`,
     and C3's inbound count on `/system/calls` (`ui-aggregator-api:PUT /workspaces/stages`).
   This is step 13's "owner on writes" as a record; nothing decides by it yet (13, C6).
 - **The page.** `devFetch` (api.ts) is where every write to dev-api leaves the page, from a dozen
@@ -1905,7 +1905,7 @@ it, and a process that does not come up is the stall above.
 
 **The page's writes** (every write site the static test finds, `tests/refactor-stepC4.test.mjs`
 `SITES`; "service proxy" is dev-api's at `.../services/http:dev-api:8080/proxy`, "aggregator" is
-`.../apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/devapis/<area>/proxy`):
+`.../apis/$UI_AGG_GROUP/v1alpha1/namespaces/dev-system/devapis/<area>/proxy`):
 
 | Site | Call | Target | Moves to |
 |---|---|---|---|
@@ -2018,22 +2018,22 @@ which are streams and C5's.
   without it), B2's `devFetch` error, and the B1, B2, B4b, B4c, C1, C2 and C3 pins, which now measure
   C4a's share out.
 - **To verify (read-only where possible),** after a page on C4a's release has loaded and the dev-system
-  pods have settled. `$B` is `https://rancher.ourhome.dev/k8s/clusters/local` and `-H "Authorization:
+  pods have settled. `$B` is `https://rancher.example.com/k8s/clusters/local` and `-H "Authorization:
   Bearer $(cat rtok)"` is on each curl (never print it). `<ws>` is a throwaway workspace.
   - **The process and discovery:** `$B/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`:
-    `release` C4a's, `ready` true, `forwarded` present. `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1`:
+    `release` C4a's, `ready` true, `forwarded` present. `$B/apis/$UI_AGG_GROUP/v1alpha1`:
     six resources, `devapis` with `[]` and `devapis/proxy` with `create, delete, patch, update`; the
-    APIService `Available`; `kubectl api-resources --api-group=ui.dev-extension.ourhome.dev` exits 0
+    APIService `Available`; `kubectl api-resources --api-group=$UI_AGG_GROUP` exits 0
     (the namespace-stall guard).
   - **The RBAC:** `$B/apis/rbac.authorization.k8s.io/v1/clusterroles/ui-aggregator-api-devapis-writers`
     with the two labels; `.../clusterroles/edit` and `admin` list `devapis/proxy` with the four verbs,
-    `view` does not. SubjectAccessReviews (a POST that stores nothing) for `{"group":"ui.dev-extension.ourhome.dev","resource":"devapis","subresource":"proxy","verb":"create","namespace":"dev-system","name":"workspaces"}`:
-    `user-r4mdd` with the authenticated groups allowed, `c4-nobody` with them not.
-  - **One write without the page, harmless:** `curl -s -X POST -H 'Content-Type: application/json' -d '{}' $B/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/devapis/conversations/proxy/refresh`
+    `view` does not. SubjectAccessReviews (a POST that stores nothing) for `{"group":"$UI_AGG_GROUP","resource":"devapis","subresource":"proxy","verb":"create","namespace":"dev-system","name":"workspaces"}`:
+    `user-abc12` with the authenticated groups allowed, `c4-nobody` with them not.
+  - **One write without the page, harmless:** `curl -s -X POST -H 'Content-Type: application/json' -d '{}' $B/apis/$UI_AGG_GROUP/v1alpha1/namespaces/dev-system/devapis/conversations/proxy/refresh`
     answers the conversation listing (dev-api's `POST /conversations/refresh` re-reads it and changes
     nothing else). Then: the aggregator's log (`$B/api/v1/namespaces/dev-system/pods/<its pod>/log?tailLines=20`)
-    has `for user-r4mdd: POST /conversations/refresh answered 200 in ... ms`; dev-api's log has
-    `[dev-api] user-r4mdd via ui-aggregator-api: POST /conversations/refresh`;
+    has `for user-abc12: POST /conversations/refresh answered 200 in ... ms`; dev-api's log has
+    `[dev-api] user-abc12 via ui-aggregator-api: POST /conversations/refresh`;
     `$B/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/system/calls?minutes=5` has
     `inbound` `ui-aggregator-api:POST /conversations/refresh` and `callers.refused` 0; `/status`'s
     `forwarded.lastWrite.what` is `POST /conversations/refresh`. Refusals that change nothing: a GET
@@ -2043,19 +2043,19 @@ which are streams and C5's.
     1. **its stage** - pick a stage on `<ws>`'s rail: an entry `{action: 'PUT /workspaces/stages',
        name: '/workspaces/stages', path: 'ui-aggregator-api', status: 200}`; the record that stands is
        in `$B/api/v1/namespaces/dev-system/configmaps/dev-workspace-stages`, `data["stages.json"]`, `<ws>`'s
-       with `"manual":true` and `"by":"user-r4mdd"`. Releasing the hold is the same write;
+       with `"manual":true` and `"by":"user-abc12"`. Releasing the hold is the same write;
     2. **a preference** - Settings, choose the CLI it already has (no change in effect): an entry
        `PUT /prefs/<owner>` via `ui-aggregator-api`; the ConfigMap
        (`$B/api/v1/namespaces/dev-system/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dprefs`)
-       has the annotation `dev.rancher.io/written-by: user-r4mdd`;
+       has the annotation `dev.rancher.io/written-by: user-abc12`;
     3. **create, start, prepare and delete** - make `<ws>` from the page: `POST /workspaces` via
        `ui-aggregator-api`, and `$B/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/workspaces/<ws>/setup`
-       has `setup.by` `user-r4mdd`; Stop and Start it (the stop is C2's scale, the start `POST
+       has `setup.by` `user-abc12`; Stop and Start it (the stop is C2's scale, the start `POST
        /workspaces/{name}/running` via `ui-aggregator-api`); its Prepare again (`POST
        /workspaces/{name}/prepare`), which runs past the apiserver's 60 s, answers 200 rather than a
        504 (the long-running check); Delete it (`DELETE /workspaces/{name}` via `ui-aggregator-api`)
        and its namespace goes completely.
-    Each of these has its `[dev-api] user-r4mdd via ui-aggregator-api: ...` line in dev-api's log, and
+    Each of these has its `[dev-api] user-abc12 via ui-aggregator-api: ...` line in dev-api's log, and
     none a `dev-api:POST|PUT|DELETE ...` in `window.__devCalls.report(5).perMinute` (the fallback was
     not used); `k8s:create devapis/proxy`, `k8s:update devapis/proxy` and `k8s:delete devapis/proxy`
     are.
@@ -2129,7 +2129,7 @@ which are streams and C5's.
   migration removed), `credential.ts`, `ranchers.ts`, `apps.ts` (`removeInstallation`), `agent-defs.ts`
   (`team` reserved, as dev-api's `PUT /automations/team` is the team), `pages/Settings.vue` (no
   migration), `page-calls.ts`, `ui-aggregator-install.mjs`.
-- **The resources and their guards.** Paths are `/apis/ui.dev-extension.ourhome.dev/v1alpha1/...`:
+- **The resources and their guards.** Paths are `/apis/$UI_AGG_GROUP/v1alpha1/...`:
 
 | Resource | Where | Verb (HTTP) | Body read | Name checked | Call(s) made as the caller |
 |---|---|---|---|---|---|
@@ -2153,7 +2153,7 @@ which are streams and C5's.
   absent aggregator; the process's own refusals, its 503 (it may not impersonate yet) and its 502s are
   not marked. A success answers `{kind, apiVersion, metadata: {name, namespace}}` (and `dryRun: true`),
   never the object: the Secrets behind four of these hold credentials. Calls are logged with who and what
-  (`as user-r4mdd: PATCH /api/v1/namespaces/dev-system/secrets/dev-secrets-local---user-r4mdd (2 keys)
+  (`as user-abc12: PATCH /api/v1/namespaces/dev-system/secrets/dev-secrets-local---user-abc12 (2 keys)
   answered 200 in 12 ms`), never a value, and counted in `/status`'s `impersonated`, whose `lastWrite`
   shows a store as `dev-secrets-<owner>`, since `/status` names no one.
 - **The page.** Each moved write goes through `uiAggKubeWriteOr`: the aggregator through Rancher's proxy
@@ -2162,7 +2162,7 @@ which are streams and C5's.
   served, an older aggregator pod in a roll, the APIService unavailable, the process not yet allowed to
   impersonate). A 403 is the person's and is shown; so is the apiserver's marked 404, a 409, a 422 and a
   network error. `window.__devCalls.writes()` notes each: `{action: 'patch secretstores', name:
-  'local---user-r4mdd', path: 'ui-aggregator-api' | 'steve', status, why, at}` (`patch
+  'local---user-abc12', path: 'ui-aggregator-api' | 'steve', status, why, at}` (`patch
   cloudcredentials/propagate`, `update agentcredentials`, `create ranchercredentials`, `delete
   installations`), and the report counts `write:<action> via <path>`. The automation definitions use the
   C4a road (devFetch to dev-api, through `devapis`), with Steve on dev-api's 404 or 503, noted `PUT
@@ -2263,7 +2263,7 @@ which are streams and C5's.
   budget, the dev-api pin), B4b's (no migration: no token read outside Settings), and the B1, B2, B4b,
   B4c, C1, C2, C3 and C4a dev-api pins, which now measure C4b's share out. 1486 tests (C4a left 1466).
 - **To verify, after a page on C4b's release has loaded and the dev-system pods have settled.** `$B` is
-  `https://rancher.ourhome.dev/k8s/clusters/local`, `$G` is `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1`,
+  `https://rancher.example.com/k8s/clusters/local`, `$G` is `$B/apis/$UI_AGG_GROUP/v1alpha1`,
   and `-H "Authorization: Bearer $(cat rtok)"` is on each curl (never print it). No step writes the
   owner's secrets or credentials: those are checked with `?dryRun=All`, which the aggregator passes to
   every call it makes, so the apiserver authorizes, admits and validates the write as the person and
@@ -2271,20 +2271,20 @@ which are streams and C5's.
   - **The process and discovery:** `$B/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`:
     `release` C4b's, `ready` true. `$G`: twelve resources, the five with the verbs above and
     `cloudcredentials` with `[]`. The APIService `Available`; `kubectl api-resources
-    --api-group=ui.dev-extension.ourhome.dev` exits 0 and lists them; the aggregated document (`$B/apis`
+    --api-group=$UI_AGG_GROUP` exits 0 and lists them; the aggregated document (`$B/apis`
     with `Accept: application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList`) has the group not
     stale (the namespace-stall guard).
   - **The RBAC:** `$B/apis/rbac.authorization.k8s.io/v1/clusterroles/ui-aggregator-api-kube-writers`
     with the two labels; `.../clusterroles/edit` and `admin` list the five with their verbs, `view` none.
-    SubjectAccessReviews (a POST that stores nothing) for each, e.g. `{"group":"ui.dev-extension.ourhome.dev","resource":"secretstores","verb":"patch","namespace":"dev-system","name":"local---user-r4mdd"}`
-    and `{"group":"ui.dev-extension.ourhome.dev","resource":"installations","verb":"delete","name":"x"}`:
-    `user-r4mdd` with the authenticated groups allowed, `c4b-nobody` with them not. `$B/apis/rbac.authorization.k8s.io/v1/clusterroles/ui-aggregator-api`
+    SubjectAccessReviews (a POST that stores nothing) for each, e.g. `{"group":"$UI_AGG_GROUP","resource":"secretstores","verb":"patch","namespace":"dev-system","name":"local---user-abc12"}`
+    and `{"group":"$UI_AGG_GROUP","resource":"installations","verb":"delete","name":"x"}`:
+    `user-abc12` with the authenticated groups allowed, `c4b-nobody` with them not. `$B/apis/rbac.authorization.k8s.io/v1/clusterroles/ui-aggregator-api`
     is as C2 left it (the two `impersonate` rules, nothing new).
-  - **The secret store, dry run only:** `curl -s -X PATCH -H 'Content-Type: application/merge-patch+json' -d '{"data":{"C4B_DRY_RUN":"eA=="}}' "$G/namespaces/dev-system/secretstores/local---user-r4mdd?dryRun=All"`
-    answers `{"kind":"SecretStore",...,"metadata":{"name":"local---user-r4mdd","namespace":"dev-system"},"dryRun":true}`
-    and no value; the store's keys afterwards (`... /api/v1/namespaces/dev-system/secrets/dev-secrets-local---user-r4mdd | jq '.data | keys'`,
-    keys only) have no `C4B_DRY_RUN`; the aggregator's log has `as user-r4mdd: PATCH /api/v1/namespaces/dev-system/secrets/dev-secrets-local---user-r4mdd (1 keys (dry run)) answered 200`.
-    The same to `.../secretstores/github-user---55104481?dryRun=All` (the other principal) answers 200;
+  - **The secret store, dry run only:** `curl -s -X PATCH -H 'Content-Type: application/merge-patch+json' -d '{"data":{"C4B_DRY_RUN":"eA=="}}' "$G/namespaces/dev-system/secretstores/local---user-abc12?dryRun=All"`
+    answers `{"kind":"SecretStore",...,"metadata":{"name":"local---user-abc12","namespace":"dev-system"},"dryRun":true}`
+    and no value; the store's keys afterwards (`... /api/v1/namespaces/dev-system/secrets/dev-secrets-local---user-abc12 | jq '.data | keys'`,
+    keys only) have no `C4B_DRY_RUN`; the aggregator's log has `as user-abc12: PATCH /api/v1/namespaces/dev-system/secrets/dev-secrets-local---user-abc12 (1 keys (dry run)) answered 200`.
+    The same to `.../secretstores/github-user---583231?dryRun=All` (the other principal) answers 200;
     to `.../secretstores/someone-else?dryRun=All` a 403 "a secret store is written only by its own
     person", and the log has no call for it. The browser session's principals: the same dry run from
     the visible tab's console (`fetch` with `method: 'PATCH'`, the merge-patch content type and the
@@ -2294,12 +2294,12 @@ which are streams and C5's.
     (names and the `dev.rancher.io/propagate-to-instances` annotation only); a dry run `PATCH
     $G/namespaces/cattle-global-data/cloudcredentials/<id>/propagate?dryRun=All` with
     `{"spec":{"propagate":<its current value>}}` answers 200; then the same without `dryRun`, a no-op
-    re-save of the value it has (both credentials here, `cc-48v8m` and `cc-5snk6`, were `true` on
+    re-save of the value it has (both credentials here, `cc-def34` and `cc-abc12`, were `true` on
     2026-11-15): 200, the annotation as it was, and the Secret's `resourceVersion` expected unchanged
     (the apiserver does not persist an update that changes nothing; expected, not read). A `cc-` that is
     not there: 404 with `answeredBy: "apiserver"`.
   - **The agent credentials, dry run only:** `PUT $G/namespaces/dev-agents/agentcredentials/agent-credential?dryRun=All`
-    with `{"spec":{"token":"dry-run:not-a-token","user":"user-r4mdd","tokenId":"token-dry"}}` answers
+    with `{"spec":{"token":"dry-run:not-a-token","user":"user-abc12","tokenId":"token-dry"}}` answers
     200 and the Secret's `resourceVersion` is unchanged; `POST $G/namespaces/dev-agents/ranchercredentials?dryRun=All`
     with `{"metadata":{"name":"c4b-dry"},"spec":{"token":"<54 hex digits>"}}` answers 201 and
     `dev-agents/rancher-c4b-dry` does not exist. The real write happens the next time an agent panel opens
@@ -2312,14 +2312,14 @@ which are streams and C5's.
     404 with `answeredBy: "apiserver"`. For a real one, on a throwaway workspace `<ws>`: Share it on
     "This Rancher", then Remove the share: `writes()` has `{action: 'delete installations', name:
     'preview-<ws>', path: 'ui-aggregator-api', status: 200}`, the log has the finalizer patch (when it was
-    missing) and the delete as `user-r4mdd`, and `dev-preview-<ws>` is gone as before.
+    missing) and the delete as `user-abc12`, and `dev-preview-<ws>` is gone as before.
   - **An automation, throwaway:** on Automations, make `c4b-check` (manual, disabled), save it, then
     delete it. `writes()` has `PUT /automations/{name}` and `DELETE /automations/{name}` via
     `ui-aggregator-api`; between the two, `$B/api/v1/namespaces/dev-system/configmaps/dev-agent-c4b-check`
-    has the annotation `dev.rancher.io/written-by: user-r4mdd`, and dev-api's log has `[dev-api]
-    user-r4mdd via ui-aggregator-api: PUT /automations/c4b-check`; after, the ConfigMap is gone.
+    has the annotation `dev.rancher.io/written-by: user-abc12`, and dev-api's log has `[dev-api]
+    user-abc12 via ui-aggregator-api: PUT /automations/c4b-check`; after, the ConfigMap is gone.
   - **The fallback**, with a 503 rather than a block (Chrome's `Fetch.enable` over CDP fulfilling
-    `*ui.dev-extension.ourhome.dev*installations*` with 503 and a text body, as kube-aggregator answers
+    `*$UI_AGG_GROUP*installations*` with 503 and a text body, as kube-aggregator answers
     for an unavailable APIService): the throwaway share's Remove notes `path: 'steve'`, `why`
     `ui-aggregator-api answered 503: ...`, and is made through Steve as before C4b.
   - **A person without the right gets a 403**: the SubjectAccessReviews above for the first check, and
@@ -2351,7 +2351,7 @@ which are streams and C5's.
   `conversations.ts` (the chat's and the terminal's URLs take a road), `chat-conversation.ts` (the chat),
   `components/PodTerminal.vue` (the terminal), `pod-state.ts` (the agents' stream), `page-calls.ts`
   (`window.__devCalls.streams()`), `ui-aggregator-install.mjs` and `api.ts` (the RBAC).
-- **The shape: `GET /apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/streams/<kind>/proxy<dev-api's route>`.**
+- **The shape: `GET /apis/$UI_AGG_GROUP/v1alpha1/namespaces/dev-system/streams/<kind>/proxy<dev-api's route>`.**
   The kinds, each with exactly one dev-api route (anything else is a 404 before dev-api is asked):
 
   | Kind | dev-api route after `proxy` | Transport |
@@ -2435,7 +2435,7 @@ which are streams and C5's.
   2xx goes on with its status, `content-type`, `cache-control: no-store`, `x-accel-buffering: no` and
   `x-state-api` (the version pod-state.ts checks), then its body as it arrives; the page going (the
   response's close) ends dev-api's. Every stream asked for is logged with who and its route without the
-  ask (`for user-r4mdd: terminal stream /conversations/p-x-1/terminal answered 101 in 9 ms`) and counted
+  ask (`for user-abc12: terminal stream /conversations/p-x-1/terminal answered 101 in 9 ms`) and counted
   in `/status`'s `streams`: `opened`, `open` (now), `byKind`, `byStatus` (101 for a pipe), `last`; who only
   in the log.
 - **dev-api's side.** dev-api's routes were already pass-throughs (A5b, A5c) and are unchanged; what is new
@@ -2453,7 +2453,7 @@ which are streams and C5's.
   the aggregator with a 403, and the hub's owner was looked up by address on every socket. Now a request
   the gate believed (`req.devCaller`) is a page's, nobody's workspace, before any lookup.
 - **The page** (`ui-aggregator-stream.mjs`). Both roads end in the same dev-api route:
-  `/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/streams/<kind>/proxy<route>`
+  `/k8s/clusters/local/apis/$UI_AGG_GROUP/v1alpha1/namespaces/dev-system/streams/<kind>/proxy<route>`
   and `/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy<route>`. Every
   open starts on the aggregator's. **A WebSocket cannot say why its handshake was refused** (the browser
   shows a close, 1006, and nothing else), so after a socket through the aggregator closes without ever
@@ -2580,21 +2580,21 @@ which are streams and C5's.
   (its slice of discovery), the budget in C1-C4b, and the B1, B2, B4b, B4c, C1, C2, C3, C4a and C4b dev-api
   pins, which now measure C5's share out. 1505 tests (C4b left 1486).
 - **To verify (read-only where possible),** after a page on C5's release has loaded and the dev-system
-  pods have settled. `$B` is `https://rancher.ourhome.dev/k8s/clusters/local`, `$G` is
-  `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1`, and `-H "Authorization: Bearer $(cat rtok)"` is on each
+  pods have settled. `$B` is `https://rancher.example.com/k8s/clusters/local`, `$G` is
+  `$B/apis/$UI_AGG_GROUP/v1alpha1`, and `-H "Authorization: Bearer $(cat rtok)"` is on each
   curl (never print it).
   - **The process and discovery:** `$B/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`:
     `release` C5's, `ready` true, `streams` present. `$G`: fourteen resources, `streams` with `[]` and
     `streams/proxy` with `["get"]`; the APIService `Available`; `kubectl api-resources
-    --api-group=ui.dev-extension.ourhome.dev` exits 0 (the namespace-stall guard).
+    --api-group=$UI_AGG_GROUP` exits 0 (the namespace-stall guard).
   - **The RBAC:** `$B/apis/rbac.authorization.k8s.io/v1/clusterroles/ui-aggregator-api-streams` with the two
     labels; `.../clusterroles/edit` and `admin` list `streams/proxy` with `get`, `view` does not.
-    SubjectAccessReviews for `{"group":"ui.dev-extension.ourhome.dev","resource":"streams","subresource":"proxy","verb":"get","namespace":"dev-system","name":"terminal"}`:
-    `user-r4mdd` with the authenticated groups allowed, `c5-nobody` not.
+    SubjectAccessReviews for `{"group":"$UI_AGG_GROUP","resource":"streams","subresource":"proxy","verb":"get","namespace":"dev-system","name":"terminal"}`:
+    `user-abc12` with the authenticated groups allowed, `c5-nobody` not.
   - **Without the page, harmless:** `curl -s $G/namespaces/dev-system/streams/hub/proxy/events` (a plain
     GET) answers 426 `UpgradeRequired` and dev-api is not asked; `curl -s -N
     "$G/namespaces/dev-system/streams/agents/proxy/agents-api/stream?watch=sessions"` streams `: open` and
-    `data:` lines (Ctrl-C to stop); the aggregator's log has `for user-r4mdd: agents stream
+    `data:` lines (Ctrl-C to stop); the aggregator's log has `for user-abc12: agents stream
     /agents-api/stream answered 200 in ... ms`.
   - **The page, on a throwaway workspace `<ws>`:** in the visible tab's console,
     `window.__devCalls.streams()` has `{stream: 'hub', path: 'ui-aggregator-api', status: 101, why: ''}`
@@ -2602,7 +2602,7 @@ which are streams and C5's.
     `terminal` 101. None says `path: 'dev-api'`. `window.__devCalls.report(5).perMinute` has
     `socket:ui-aggregator-api hub`, `... chat`, `... terminal`, `stream:<kind> via ui-aggregator-api`,
     and no `socket:dev-api events|chat|terminal` (the fallback was not used). The socket URLs:
-    `wss://rancher.ourhome.dev/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/streams/terminal/proxy/conversations/<id>/terminal/<ask>`,
+    `wss://rancher.example.com/k8s/clusters/local/apis/$UI_AGG_GROUP/v1alpha1/namespaces/dev-system/streams/terminal/proxy/conversations/<id>/terminal/<ask>`,
     `.../streams/chat/proxy/conversations/<id>/chat/<ask>`, `.../streams/hub/proxy/events`; the event
     stream `.../streams/agents/proxy/agents-api/stream?watch=...`. `scratchpad/mob/typing.mjs` picks the
     terminal by `terminal` in its URL and `stepA5c.mjs` the chat by `/chat\b` and decodes the ask from the
@@ -2613,7 +2613,7 @@ which are streams and C5's.
     `POST .../type` in A5c), no `/agents-api/chat` reads while it is open.
   - **The counters:** the aggregator's `/status` `streams`: `byKind` with `hub`, `agents`, `chat`,
     `terminal`, `byStatus` `{"101": n, "200": m}` and, after the 426 check above, `"426": 1`; `open` the
-    sockets and event streams held now; `devApi.failed` not rising. Its log: one `for user-r4mdd: <kind>
+    sockets and event streams held now; `devApi.failed` not rising. Its log: one `for user-abc12: <kind>
     stream <route> answered 101` per open. dev-api's
     `$B/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/system/calls?minutes=5`: `inbound`
     has `ui-aggregator-api:GET /events`, `ui-aggregator-api:GET /conversations/{name}/chat`,
@@ -2718,7 +2718,7 @@ and the aggregator's budget argued again.
   the aggregator answers 404 without reaching dev-api. No automation listens to `stage.changed`.
 - On throwaway `lte-pr-19185` (a review of rancher/dashboard#19185, merged long ago): derived "Merged";
   "Submitted" held through `PUT .../stage` (200, 67 ms), the record carrying `manual`, `basis` (the Merged
-  derivation) and `by: user-r4mdd`; after 40 s and a tick it still held (CO-1 fixed).
+  derivation) and `by: user-abc12`; after 40 s and a tick it still held (CO-1 fixed).
 - Exactly one `stage.changed` for the choice, `manual: true`, from the writer and not again from the watch.
 - Two headless tabs on My Work showed the same "Submitted" as dev-api; the rail said "Stage set by hand." with
   "Back to automatic".
@@ -2979,7 +2979,7 @@ and the aggregator's budget argued again.
   Installations itself only when that fails (an older dev-api, a 503); with nothing downstream it skips
   the rest of the pass, with no node pass and no apply. It applies the ConfigMap only when a workspace's
   state, detail, replicas or ready changed, or every 10 minutes, since nothing reads `lastSeen`. Two
-  workspaces are downstream today (`c-m-j28g6bbz`), so the loop runs, without its LIST and its apply:
+  workspaces are downstream today (`c-m-abc12345`), so the loop runs, without its LIST and its apply:
   about 12 local apiserver calls a minute fewer (the LIST 4, the apply's GET and PATCH 8); its
   downstream Deployment GETs through Rancher, 4 a minute a workspace, are unchanged. **Getting the new
   loop into a running pod without rolling it** (boot.sh, terminal-tools.sh and tmux.conf are untouched,
@@ -3102,7 +3102,7 @@ and the aggregator's budget argued again.
 
 - The roll: dev-api's first pass stamped all 40 Installations it renders and wrote no Bundle. Every
   `apps-plus-*` Bundle's generation was unchanged against a snapshot taken before the install, and no
-  workspace pod was replaced by it. The Ranchers (`color`, `otter`) carry no dev-api stamp.
+  workspace pod was replaced by it. The Ranchers (`color`, `alpha`) carry no dev-api stamp.
   (`issue-18062` was started at the same minute, by this check's own headless tab reopening that workspace's
   page, which prepares it; the tab is now left on `about:blank` after every roll.)
 - The token mint, with three headless tabs on My Work: tab 1 won the claim, tabs 2 and 3 were told "another
@@ -3150,9 +3150,9 @@ and the aggregator's budget argued again.
     provision a cluster, and the hand-over route. Nothing for idle workspaces.
 - **The split, checked today.**
   - **The live Installations (read 2026-11-15):** 43 in all.
-    - Two provision a cluster: `color` and `otter` (rancher-single, `kind=rancher`). Every Rancher provisions one.
+    - Two provision a cluster: `color` and `alpha` (rancher-single, `kind=rancher`). Every Rancher provisions one.
     - 41 do not: 33 lte workspaces, 2 legacy rancher-dev workspaces, 2 previews, 4 shares and rancher-master. The
-      last seven target the downstream `otter`, whose Bundles are in `fleet-default`.
+      last seven target the downstream `alpha`, whose Bundles are in `fleet-default`.
   - **A read-only comparison:** each of those 41 Bundles against render-core's output, under the model's targets
     rule. All 41 are equal (resources, targets and default namespace).
   - **So the plan's split stands, with one widening.** dev-api renders every Installation that does not
@@ -3286,7 +3286,7 @@ and the aggregator's budget argued again.
   the aggregator, then the ClusterRole. Each window falls back to what was there before:
   1. **A new dev-api before its role has landed** (seconds):
      - the App watch is refused and backs off, and the check LISTs the Apps instead;
-     - Fleet's clusters cannot be read, so the seven Installations on `otter` are noted `failed` and tried again
+     - Fleet's clusters cannot be read, so the seven Installations on `alpha` are noted `failed` and tried again
        a minute later, with nothing written;
      - every local one renders.
   2. **The first check after the lease is taken: the migration.** Every one of the 41 Installations lacks
@@ -3647,7 +3647,7 @@ and the aggregator's budget argued again.
 
 - **What was there (mapped on 0.3.796).**
   - **The store:** one ConfigMap per person, `dev-system/dev-prefs-<owner>` (`<owner>` is the Rancher principal through
-    `uiAggOwnerName`, `local---user-r4mdd` here), one key `prefs.json`, labelled `dev.rancher.io/kind=prefs` and
+    `uiAggOwnerName`, `local---user-abc12` here), one key `prefs.json`, labelled `dev.rancher.io/kind=prefs` and
     `/owner`, annotated `dev.rancher.io/written-by` since C4a. Live (2026-11-15): one document, six fields
     (`defaultRancher`, `trackedIssues`, `cli`, `focus` with `pinned`, `snoozed`, `done` and `awaiting`, `seen` with 68
     workspaces, `seenSince`), 2.5 KB.
@@ -3842,7 +3842,7 @@ added a release in which pages read a topic nothing published.
     calling workspace's (`repoOf`); the document ones took nothing, so every repository's #n shared one.
   - **Topics:** `/my-work/pr/{n}` (30 s floor, no watcher, published by every item frame and every full frame),
     `/comments` and `/comments/revision` (2.5 s), `/review-run` (5 s). No route that wrote a document published.
-  - **Callers by number:** the skills (codyrancher/ai-skills-priv: `/my-work/pr/$PR`, `/comments`,
+  - **Callers by number:** the skills (octo-org/skills: `/my-work/pr/$PR`, `/comments`,
     `/comments/$ID`, `/reply-draft`, `/threads`, `/ci`, `/ci/<id>`), our own prompts (review-prompt.mjs, the CI
     triage prompt, the rail's context hints), and the page.
   - **The page:** reviews.ts' `prDetail`, a 25 s `source()` cache of the composite, with `forgetPrDetail` and four
@@ -4288,8 +4288,8 @@ added a release in which pages read a topic nothing published.
   backfill's second run found all 33 labelled (0 patched); no `/registrar` row is read off a name; C4a's
   `PUT /prefs` and the number-only `comments/revision` answer 404; the Lease has no `olderHolder` and the
   shadow's recorder names the Lease's holder.
-- Throwaway `lte-step21-check`, its setup forced to wait for a token: the tab minted `token-6jhj6` (in
-  Rancher's list before the delete). The delete answered `tokens: [{token-6jhj6, deleted}]`; Rancher's list
+- Throwaway `lte-step21-check`, its setup forced to wait for a token: the tab minted `token-abcde` (in
+  Rancher's list before the delete). The delete answered `tokens: [{token-abcde, deleted}]`; Rancher's list
   went 223 -> 222, the count before less exactly that token, every other token untouched. The tree's removal
   found it `gone` and kept the artifacts once: one `.set.json` in the one shape (workspace, issue, pr, a
   single `capturedAt`, no `keptBy`), and nothing kept it again in the next minute. Namespace gone in 45 s.
@@ -4310,7 +4310,7 @@ added a release in which pages read a topic nothing published.
     the newest working token of another tree before anybody mints (`wsRancherToken`), so one token is often
     in several `.env` files. Nothing ever deleted one.
   - **Live, read-only (2026-11-15):** 31 of the 33 lte workspaces and both previews have `rancherUrl`
-    `https://rancher.ourhome.dev` (a Let's Encrypt certificate); one legacy `rancher-dev` workspace has
+    `https://rancher.example.com` (a Let's Encrypt certificate); one legacy `rancher-dev` workspace has
     none (its App's default). Rancher is v2.15.1; the `token` schema's `resourceMethods` are PUT, DELETE and GET.
 - **One artifact keeper** (housekeeping.mjs's `captureArtifacts`, exported with `removeInside`).
   - `removeTree(name, by)` deletes the token its `.env` holds (below), keeps the artifacts with
@@ -4438,7 +4438,7 @@ added a release in which pages read a topic nothing published.
   - **A Rancher whose certificate node does not trust.** A token whose `RANCHER_URL` is `https://<node IP>`
     (an App's default `https://$(NODE_IP)`, which the workspace's `curl -k` accepts) cannot be deleted from
     dev-api: `failed` (fetch failed), logged, the token stays. 31 of 33 workspaces today answer on
-    `https://rancher.ourhome.dev`; the one legacy `rancher-dev` workspace with no `rancherUrl` may be this case.
+    `https://rancher.example.com`; the one legacy `rancher-dev` workspace with no `rancherUrl` may be this case.
   - **A token copied into a tree this dev-api cannot see** (a downstream workspace's, an sshfs mount in the
     agent pod) does not count as a holder; nothing copies local tokens there today.
   - **A setup copying the token** from the tree being deleted, in the seconds between its `wsRancherToken` and

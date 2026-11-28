@@ -23,6 +23,7 @@ import {
 import { CHANNEL } from './channel';
 import { podStateText } from './pod-state';
 import { runningPods } from './pod-memo.mjs';
+import { NODE_AGENT, NODE_ROOT, NODE_WORKSPACES } from './node-folders.mjs';
 // What each conversation is doing, as dev-api's document says. agents-api works it out with the
 // one copy of the rules (agent-activity.mjs); nothing in the browser runs them any more. And how a
 // conversation is changed, which is dev-api's since step A4b: see `conversationApi` there.
@@ -51,25 +52,24 @@ type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 export { AGENT_OBJECT, AGENT_CONTAINER };
 
-/**
- * Where the node keeps this pod's conversations and its claude login between restarts.
+/*
+ * Where the node keeps this pod's conversations and its claude login between restarts: NODE_AGENT
+ * (node-folders.mjs), under the directory this cluster uses.
  *
  * Beside the extension trees rather than inside one, and named for what it is: an extension's
  * directory is claimed by that extension's name, and the agent is not an extension.
  */
-const AGENT_HOST_PATH = '/var/lib/rancher/extension-studio/agent';
 
 /** Where those conversations live inside the pod. Mirrors hostCachePath's role for /app. */
 const AGENT_WORKSPACE = '/workspace';
 
-/**
- * The directory every extension's tree is already a child of, on the node.
+/*
+ * The directory every extension's tree is already a child of, on the node: NODE_ROOT.
  *
- * `hostCachePath` puts an extension's `/app` at `/var/lib/rancher/extension-studio/<name>-extension`,
- * and this pod's own `/workspace` is `.../agent` beside them - so the trees are not somewhere
- * that has to be reached, they are one directory up. Mounting the parent is the whole of it.
+ * `hostCachePath` puts an extension's `/app` at `<NODE_ROOT>/<name>-extension`, and this pod's own
+ * `/workspace` is `.../agent` beside them - so the trees are not somewhere that has to be reached,
+ * they are one directory up. Mounting the parent is the whole of it.
  */
-const EXT_HOST_ROOT = AGENT_HOST_PATH.replace(/\/agent$/, '');
 
 /**
  * The node's workspaces, and where they appear here.
@@ -84,7 +84,7 @@ const EXT_HOST_ROOT = AGENT_HOST_PATH.replace(/\/agent$/, '');
  * The parent rather than one mount per workspace, for the reason the extensions mount gives:
  * a workspace made after this pod started is simply there.
  */
-const WORKSPACES_HOST_ROOT = '/var/lib/rancher/dev-workspaces';
+const WORKSPACES_HOST_ROOT = NODE_WORKSPACES;
 
 const WORKSPACES_MOUNT = '/workspaces';
 
@@ -261,12 +261,12 @@ function deploymentSpec(): Record<string, unknown> {
           }],
           volumes: [
             { name: 'seed', configMap: { name: AGENT_OBJECT } },
-            { name: 'workspace', hostPath: { path: AGENT_HOST_PATH, type: 'DirectoryOrCreate' } },
+            { name: 'workspace', hostPath: { path: NODE_AGENT, type: 'DirectoryOrCreate' } },
             // The parent rather than one entry per extension, so an extension created after this
             // pod started is simply there. A per-extension mount would mean editing this
             // Deployment - and restarting this pod, and ending every conversation in it - every
             // time somebody made one.
-            { name: 'extensions', hostPath: { path: EXT_HOST_ROOT, type: 'DirectoryOrCreate' } },
+            { name: 'extensions', hostPath: { path: NODE_ROOT, type: 'DirectoryOrCreate' } },
             { name: 'workspaces', hostPath: { path: WORKSPACES_HOST_ROOT, type: 'DirectoryOrCreate' } },
             { name: 'downstream-exec', secret: { secretName: 'downstream-exec', optional: true } },
           ],

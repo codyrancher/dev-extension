@@ -7,9 +7,14 @@
 // running past twice its typical time is stuck and carries the pod's own reason; and "Updating
 // cluster services" shows only while a Deployment is really rolling.
 import { reactive } from 'vue';
+import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
+import { uiAggOnGroup } from './ui-aggregator-group.mjs';
 import {
   INSTALL_TYPICAL_MS, INSTALL_DEGRADED_GRACE_MS, installPhaseNext, installStepStuck, installPersistentProblems,
 } from './install-phase.mjs';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
 
 export type InstallStepStatus = 'pending' | 'running' | 'ready' | 'failed';
 export type InstallPhase = 'idle' | 'needs-consent' | 'bootstrapping' | 'upgrading' | 'ready' | 'degraded' | 'needs-admin' | 'no-access';
@@ -30,11 +35,21 @@ export interface InstallStep {
   stuck: boolean;
   /** What the cluster says is in the way (a pod's ImagePullBackOff), '' when nothing is. */
   reason: string;
+  /** The failure in a person's words, from install-messages.mjs: what failed, the reason quoted, the fix. */
+  failure: { id: string; what: string; quote: string; fix: string } | null;
+  /** When this row first started in this tab (ms), kept after it is ready, for "took 1 min 12 s". */
+  firstStartedAt: number;
+  /** How long it took to become ready, 0 until it is. */
+  tookMs: number;
+  /** Does not hold the gate: Dev opens without it (the shared browser, P2's R10). */
+  optional: boolean;
+  /** A second line while it runs ("Downloading node:24"), '' for none. */
+  doing: string;
 }
 
-function step(id: string, label: string, detail: string, href: string, resourceLabel: string): InstallStep {
+function step(id: string, label: string, detail: string, href: string, resourceLabel: string, optional = false): InstallStep {
   return {
-    id, label, status: 'pending', detail, href, resourceLabel, startedAt: 0, typicalMs: (INSTALL_TYPICAL_MS as Record<string, number>)[id] || 60_000, stuck: false, reason: '',
+    id, label, status: 'pending', detail, href, resourceLabel, startedAt: 0, typicalMs: (INSTALL_TYPICAL_MS as Record<string, number>)[id] || 60_000, stuck: false, reason: '', failure: null, firstStartedAt: 0, tookMs: 0, optional, doing: '',
   };
 }
 
@@ -53,6 +68,21 @@ export const installState = reactive<{
   failingSince: number;
   problems: Record<string, string>;
   steps: InstallStep[];
+  /**
+   * This tab watched setup reach ready and has not pressed Continue yet: the gate shows "Dev is installed." (P2's R14).
+   * Every other tab, and this one after a reload, simply shows Dev's pages.
+   */
+  readyCard: boolean;
+  /** When setup started on this cluster (the marker on dev-system), 0 when it is not running. */
+  setupStartedAt: number;
+  /** When rows 1 to 7 were all ready, for "Set up in 5 min 40 s". */
+  setupDoneAt: number;
+  /** Setup was started by a tab that went away, and this one carries it on (A5). */
+  interrupted: boolean;
+  /** Another tab is running setup: this one reads the rows and starts nothing (R12). */
+  following: boolean;
+  /** What an earlier Dev left here (install-checks.mjs's installLeftover): `none`, `services`, `newer`, `terminating`, `folders`. */
+  leftover: { kind: string; line: Json | null };
 }>({
   phase:           'idle',
   devApiReachable: false,
@@ -63,14 +93,33 @@ export const installState = reactive<{
   writing:         {},
   failingSince:    0,
   problems:        {},
+  readyCard:       false,
+  setupStartedAt:  0,
+  setupDoneAt:     0,
+  interrupted:     false,
+  following:       false,
+  leftover:        { kind: 'none', line: null },
+  // The rows of P2's design 1.4, in order: each thing on the consent card has one (install-objects.mjs maps them).
   steps:           [
-    step('rbac', 'Namespace & RBAC', 'Creates the dev-system namespace and service permissions', '/dashboard/c/local/explorer/namespace/dev-system', 'dev-system'),
+    step('cluster', 'Cluster check', 'Creates the two namespaces, then asks the cluster whether it admits the agent pod', '/dashboard/c/local/explorer/namespace/dev-system', 'namespace/dev-system'),
+    step('rbac', 'Permissions', 'Roles and bindings', '/dashboard/c/local/explorer/rbac.authorization.k8s.io.clusterrolebinding/dev-agents-cluster-admin', 'clusterrolebinding/dev-agents-cluster-admin'),
     step('extApi', 'External services API', 'Handles GitHub, Jira, and Confluence requests', '/dashboard/c/local/explorer/apps.deployment/dev-system/external-services-api', 'deployment/external-services-api'),
-    step('devApi', 'Workspace & automation API', 'Manages workspaces, automations, notes, and live events', '/dashboard/c/local/explorer/apps.deployment/dev-system/dev-api', 'deployment/dev-api'),
-    step('uiAgg', 'UI aggregator & APIService', 'Carries your writes as you, and the page\'s streams', '/dashboard/c/local/explorer/apps.deployment/dev-system/ui-aggregator-api', 'deployment/ui-aggregator-api'),
-    step('agent', 'Agent pod', 'Runs conversations and terminal panes', '/dashboard/c/local/explorer/apps.deployment/dev-agents/agent', 'dev-agents/agent'),
-    step('apps', 'Apps Plus CRDs & templates', 'Provides workspace templates and installations', '/dashboard/c/local/explorer/appsplus.io.app', 'appsplus.io.app'),
+    step('devApi', 'Dev\'s API', 'Manages workspaces, automations, notes, and live events', '/dashboard/c/local/explorer/apps.deployment/dev-system/dev-api', 'deployment/dev-api'),
+    step('uiAgg', 'API that Rancher serves for Dev', 'Carries your writes as you, and the page\'s streams', `/dashboard/c/local/explorer/apiregistration.k8s.io.apiservice/${ UI_AGG_APISERVICE }`, `apiservice/${ UI_AGG_APISERVICE }`),
+    step('apps', 'Workspace types and templates', 'Provides workspace templates and installations', '/dashboard/c/local/explorer/apiextensions.k8s.io.customresourcedefinition/appinstances.appsplus.io', 'crd/appinstances.appsplus.io'),
+    step('agent', 'Agent pod and its folders on the node', 'Runs conversations and terminal panes', '/dashboard/c/local/explorer/apps.deployment/dev-agents/agent', 'deployment/agent'),
+    step('browser', 'Shared browser', 'Attaches screenshots and recordings to GitHub comments', '/dashboard/c/local/explorer/apps.deployment/dev-system/github-browser', 'deployment/github-browser', true),
   ],
+});
+
+// The API row names the APIService of the group this cluster uses (install-names.ts).
+uiAggOnGroup(() => {
+  const row = installState.steps.find((s) => s.id === 'uiAgg');
+
+  if (row) {
+    row.href = `/dashboard/c/local/explorer/apiregistration.k8s.io.apiservice/${ UI_AGG_APISERVICE }`;
+    row.resourceLabel = `apiservice/${ UI_AGG_APISERVICE }`;
+  }
 });
 
 /** How long a roll is believed to be under way when nothing reads it finishing: the readiness loop normally does. */
@@ -107,8 +156,16 @@ export function setInstallStep(id: string, status: InstallStepStatus, detail?: s
   if (row) {
     if (status === 'running' && row.status !== 'running') {
       row.startedAt = Date.now();
+      row.firstStartedAt = row.firstStartedAt || row.startedAt;
+    } else if (status === 'ready' && row.status !== 'ready') {
+      row.tookMs = row.firstStartedAt ? Date.now() - row.firstStartedAt : 0;
+      row.startedAt = 0;
     } else if (status !== 'running') {
       row.startedAt = 0;
+    }
+    if (status === 'ready') {
+      row.failure = null;
+      row.doing = '';
     }
     row.status = status;
     if (reason !== undefined) {
@@ -254,4 +311,27 @@ export async function retryClusterInstall(): Promise<void> {
   } finally {
     installState.retrying = false;
   }
+}
+
+/**
+ * Whether the Cluster check passed on this page (P2's R11): the agent's installer (main.ts) waits for it, so no
+ * workload is created on a cluster that refuses the agent pod. Settled once per page; a Retry that passes settles a
+ * fresh one.
+ */
+let clusterCheckedResolve: ((ok: boolean) => void) | null = null;
+let clusterChecked: Promise<boolean> = new Promise((resolve) => {
+  clusterCheckedResolve = resolve;
+});
+
+export function resolveClusterChecked(ok: boolean): void {
+  if (clusterCheckedResolve) {
+    clusterCheckedResolve(ok);
+    clusterCheckedResolve = null;
+  } else if (ok) {
+    clusterChecked = Promise.resolve(true);
+  }
+}
+
+export function whenClusterChecked(): Promise<boolean> {
+  return clusterChecked;
 }

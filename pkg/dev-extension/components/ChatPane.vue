@@ -44,15 +44,16 @@ import SubagentLaunch from './chat/SubagentLaunch.vue';
 import SubagentAnnouncer from './chat/SubagentAnnouncer.vue';
 import CredentialWait from './chat/CredentialWait.vue';
 import { credentialWaits } from '../chat-transcript.mjs';
-import { showLabel } from '../subagent-show.mjs';
+import { STRIP_STATE_RESERVE, showLabel, stripState } from '../subagent-show.mjs';
 import {
-  STATE_WORD, rowElapsed, costText, launchRow, LAUNCH_TOOLS, stripLine,
+  STATE_WORD, rowElapsed, costText, launchRow, LAUNCH_TOOLS,
 } from '../subagents.mjs';
 import ask from './ask';
 import './hljs-theme.scss';
 import {
-  Box, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiText, UiTextarea
+  Box, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea
 } from '../ui';
+import { CONNECTION_CHAT_WARNING } from '../connections.mjs';
 
 /**
  * How many earlier pages (a quarter of a megabyte each) one press of the "mine" buttons reads looking
@@ -65,7 +66,7 @@ export default {
   name: 'ChatPane',
 
   components: {
-    Box, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
+    Box, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
   },
 
   mixins: [ask],
@@ -125,6 +126,7 @@ export default {
     return {
       ...conversation,
       agyModes:        AGY_MODES,
+      secretWarningText: CONNECTION_CHAT_WARNING,
       // `rendered` is what this template has always called the turns.
       rendered:        conversation.turns,
       pickCommandText: conversation.pickCommand,
@@ -139,6 +141,14 @@ export default {
        * terminal can drive them perfectly well, and switching to it is what somebody wanted when
        * they pressed the button. The chat is one keypress away again afterwards.
        */
+      /** The conversation GitHub stopped for carries on once the token is replaced: told so, in its own words. */
+      credentialReplaced(service) {
+        if (service === 'github' && !conversation.draft.value.trim()) {
+          conversation.draft.value = 'Your GitHub token has been replaced. Carry on where you stopped.';
+          conversation.send();
+        }
+      },
+
       async openManager(name) {
         await conversation.openManager(name);
         // After the command, so the terminal opens on the manager rather than on the prompt.
@@ -265,6 +275,7 @@ export default {
     /** What each message was refused for want of, by its key: what the agent said and what its tools answered. */
     credentialWaitsByKey() {
       const out = {};
+      let github = '';
 
       for (const m of this.rendered) {
         if (m.role !== 'assistant' && m.role !== 'note') {
@@ -274,27 +285,38 @@ export default {
 
         if (waits.length) {
           out[m.key] = waits;
+          if (waits.some((w) => w.service === 'github')) {
+            github = m.key;
+          }
+        }
+      }
+      // GitHub refusing the token is one question, on the latest message that met it, not one per failed call.
+      for (const key of Object.keys(out)) {
+        if (key !== github) {
+          out[key] = out[key].filter((w) => w.service !== 'github');
         }
       }
 
       return out;
     },
 
-    /** The status row's words about the subagents (stripLine): said once, there. */
-    stripWords() {
-      return stripLine(this.subagents, !this.working && !this.pane.dialog);
+    /** The status row's one word for the work beside the conversation: Working, or Done once nothing is going. */
+    stripWord() {
+      return stripState(this.subagents);
     },
+    /** The width the word's slot keeps, so Show is in one place whichever word it says. */
+    stripReserve: () => STRIP_STATE_RESERVE,
     /** The session's cost with its thousands: "$1,871.64". */
     costWords() {
       return (Number(this.sessionCost) || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
     },
-    /** Show's name, for what it opens: "Show the 6 subagents". */
+    /** Show's name, for what it opens and the counts the row leaves out: "Show the 6 tasks, 2 working, 3 done". */
     showName() {
       return showLabel(this.subagents, this.stripOpen);
     },
     /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
     statusLeft() {
-      return !!((this.view === 'main' && this.subagents.length) || this.error || this.pasting || (this.state.phase === 'absent' && this.messages.length) || this.pane.gone || this.state.phase === 'waiting');
+      return !!((this.view === 'main' && this.subagents.length) || this.error || this.pasting || (this.state.phase === 'absent' && this.messages.length) || this.pane.gone);
     },
     /** The subagent whose transcript is on show. */
     viewedRow() {
@@ -1756,6 +1778,7 @@ export default {
               v-for="w in (credentialWaitsByKey[m.key] || [])"
               :key="`wait-${ m.key }-${ w.service }`"
               :wait="w"
+              @connected="credentialReplaced"
             />
           </template>
           <Row
@@ -1912,7 +1935,6 @@ export default {
     >
       <SubagentStrip
         :rows="subagents"
-        :waiting="!working && !pane.dialog"
         :turn-at="turnAt"
         :max-list="stripListMax"
         :open="stripOpen"
@@ -1927,11 +1949,13 @@ export default {
     </Box>
 
     <!--
-      The status row (workspace-roomier.md §4): on the left what the conversation is doing, one line as
-      wide as its words in role="status" - how many subagents are working and what is done, or resting, or
-      not running - with Show right after it; on the right the cost, then the controls. 24 of content, 6
-      above and below. Show and the cost are outside the status: a press, or a figure that changes every
-      turn, is not news to read out.
+      The status row (workspace-roomier.md §4): on the left what the conversation is doing - one word for
+      the work beside it (Working, or Done once nothing is going) with Show right after it, then an error,
+      waking, resting or not running, each its own role="status" - and on the right the controls. 24 of
+      content, 6 above and below. Show is outside the status: a press is not news to read out. The word's
+      slot keeps the width of "Working" and the counts are in Show's name and its list (the person,
+      2026-11-28), so the row is one length in every state and nothing in it moves while the person
+      scrolls on a phone.
     -->
     <Box
       gutter="transcript"
@@ -1939,24 +1963,20 @@ export default {
       compact
     >
       <!--
-        On a narrow screen it wraps: the line and Show on the first line, the cost and the controls on the
-        second at the right. The left takes at least half the row, so it wraps only under about 500px.
+        One line at every width: the left takes what the controls leave, and its words truncate before Show
+        moves. An error alone wraps the row, the left taking at least half of it, because it is read whole.
       -->
       <Row
         gap="2"
         align="center"
         justify="end"
-        wrap
+        :wrap="!!error"
       >
         <Box
           v-if="statusLeft"
           fill
-          min-width="50%"
+          :min-width="error ? '50%' : ''"
         >
-          <!--
-            The subagents' line with its Show right after it (6 apart), then what the conversation itself is
-            doing: Show belongs to the line, so nothing comes between them. Each says its own news (role="status").
-          -->
           <Row
             gap="3"
             align="center"
@@ -1967,22 +1987,21 @@ export default {
               gap="2"
               align="center"
               role="status"
+              data-testid="chat-status-work"
             >
               <UiIcon
-                v-if="stripWords.live"
-                name="icon-spinner"
+                :name="stripWord.icon"
                 size="sm"
-                tone="accent"
-                spin
+                :tone="stripWord.tone"
+                :spin="stripWord.spin"
               />
               <UiText
                 size="sm"
-                tone="muted"
-                truncate
-                :title="stripWords.text"
+                :tone="stripWord.tone"
+                :reserve="stripReserve"
                 data-testid="subagent-strip-summary"
               >
-                {{ stripWords.text }}
+                {{ stripWord.word }}
               </UiText>
             </Row>
             <UiButton
@@ -1997,64 +2016,71 @@ export default {
             >
               {{ stripOpen ? 'Hide ▴' : 'Show ▾' }}
             </UiButton>
-            <Row
+            <!-- What is left of the line: its words truncate here, with the whole of them in their title. -->
+            <Box
               v-if="error || pasting || (state.phase === 'absent' && messages.length) || pane.gone"
-              gap="2"
-              align="center"
-              role="status"
-              data-testid="chat-status-state"
+              fill
             >
-              <UiText
-                v-if="error"
-                size="sm"
-                tone="error"
+              <Row
+                gap="3"
+                align="center"
               >
-                {{ error }}
-              </UiText>
-              <UiText
-                v-else-if="pasting"
-                size="sm"
-                tone="muted"
-              >
-                {{ pasting }}
-              </UiText>
-              <!--
-                Resting: no pane, everything said is above, and the box below wakes it. Reading it does
-                not (PodTerminal attaches only when the terminal is wanted or the pane is running).
-              -->
-              <UiText
-                v-else-if="state.phase === 'absent' && messages.length"
-                size="sm"
-                tone="muted"
-                data-testid="chat-resting"
-              >
-                {{ agentName }} is resting. Sending a message wakes it.
-              </UiText>
-              <UiText
-                v-else
-                size="sm"
-                tone="muted"
-              >
-                {{ agentName }} is not running.
-              </UiText>
-            </Row>
-            <UiButton
-              v-if="!error && !pasting && !(state.phase === 'absent' && messages.length) && pane.gone && isClaude"
-              variant="link"
-              size="xs"
-              @click="login"
-            >
-              /login
-            </UiButton>
-            <UiButton
-              v-else-if="!error && !pasting && state.phase === 'waiting'"
-              variant="link"
-              size="xs"
-              title="Answer it in the terminal"
-              @click="$emit('view', 'terminal')"
-            >
-              open the terminal
-            </UiButton>
+                <Row
+                  gap="2"
+                  align="center"
+                  role="status"
+                  data-testid="chat-status-state"
+                >
+                  <UiText
+                    v-if="error"
+                    size="sm"
+                    tone="error"
+                  >
+                    {{ error }}
+                  </UiText>
+                  <UiText
+                    v-else-if="pasting"
+                    size="sm"
+                    tone="muted"
+                    truncate
+                    :title="pasting"
+                  >
+                    {{ pasting }}
+                  </UiText>
+                  <!--
+                    Resting: no pane, everything said is above, and the box below wakes it. Reading it does
+                    not (PodTerminal attaches only when the terminal is wanted or the pane is running).
+                  -->
+                  <UiText
+                    v-else-if="state.phase === 'absent' && messages.length"
+                    size="sm"
+                    tone="muted"
+                    truncate
+                    :title="`${ agentName } is resting. Sending a message wakes it.`"
+                    data-testid="chat-resting"
+                  >
+                    {{ agentName }} is resting. Sending a message wakes it.
+                  </UiText>
+                  <UiText
+                    v-else
+                    size="sm"
+                    tone="muted"
+                    truncate
+                    :title="`${ agentName } is not running.`"
+                  >
+                    {{ agentName }} is not running.
+                  </UiText>
+                </Row>
+                <UiButton
+                  v-if="!error && !pasting && !(state.phase === 'absent' && messages.length) && pane.gone && isClaude"
+                  variant="link"
+                  size="xs"
+                  @click="login"
+                >
+                  /login
+                </UiButton>
+              </Row>
+            </Box>
           </Row>
         </Box>
         <Row
@@ -2485,6 +2511,37 @@ export default {
             </Stack>
           </Box>
 
+          <!--
+            A message that looks like a token is not sent (onboarding P3, S-8): a credential goes where Dev asks for it,
+            masked. The draft stays; Clear it is the face, and Send anyway is there for a log line that only looks like one.
+          -->
+          <Row
+            v-if="secretWarning"
+            gap="3"
+            align="center"
+            justify="between"
+            wrap
+            data-testid="chat-secret-warning"
+          >
+            <UiText
+              size="sm"
+              tone="attention"
+            >
+              {{ secretWarningText }}
+            </UiText>
+            <UiSplitButton
+              variant="secondary"
+              small
+              :options="[{ id: 'clear', label: 'Clear it' }]"
+              value="clear"
+              :menu="[{ id: 'send', label: 'Send anyway' }]"
+              label="Clear it"
+              testid="chat-secret-clear"
+              @pick="(id) => (id === 'send' ? sendAnyway() : clearSecretDraft())"
+            >
+              Clear it
+            </UiSplitButton>
+          </Row>
           <!-- Its edges at the inset; the placeholder at the textarea's own 11, and the "+" 10 in. -->
           <Box
             tone="surface"

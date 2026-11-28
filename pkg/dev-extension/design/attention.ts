@@ -12,6 +12,8 @@
  * component's element gets the same treatment without a style of its own. It replaces the rail's 2.4s `flash`.
  */
 
+import { revealDelta } from '../discussion-anchor.mjs';
+
 const HOLD_MS = 8000;
 const FADE_MS = 400;
 
@@ -125,10 +127,44 @@ export function clearAttention(): void {
 }
 
 /**
+ * How much of a scroller's top its sticky bars (ui/layout StickyBar) cover once they stick above `el`: a landing on
+ * what a discussion is about stops clear of them rather than under a pager.
+ */
+function coveredTop(scroller: HTMLElement, el: HTMLElement): number {
+  let cover = 0;
+  // A bar sticks inside the scroller's padding, so that is covered too.
+  const inset = parseFloat(getComputedStyle(scroller).paddingTop) || 0;
+
+  scroller.querySelectorAll('.sticky-bar--sticky').forEach((bar) => {
+    const at = bar.compareDocumentPosition(el);
+
+    if ((at & Node.DOCUMENT_POSITION_FOLLOWING) && !(at & Node.DOCUMENT_POSITION_CONTAINED_BY)) {
+      cover = Math.max(cover, inset + (parseFloat(getComputedStyle(bar).top) || 0) + (bar as HTMLElement).offsetHeight);
+    }
+  });
+
+  return cover < scroller.clientHeight / 3 ? cover : 0;
+}
+
+/** The nearest scroller around `from` that holds every one of `els`, or null. */
+function scrollerHolding(from: Element | null, els: HTMLElement[]): HTMLElement | null {
+  let box = scrollerOf(from);
+
+  while (box && !els.every((e) => box?.contains(e))) {
+    box = scrollerOf(box);
+  }
+
+  return box;
+}
+
+/**
  * Land on `el`: scrolled into its own scroller (`block` center, or start for a discussion's "New" divider), marked,
  * focused and announced. `focus` is where the keyboard goes when it is not the element itself (a card's Mark good).
+ * `anchor` is what a discussion is about (its card, its code, the comment it is under, outermost first): kept in view
+ * above the discussion, in the scroller around it, with the divider under it when they fit (discussion-anchor.mjs
+ * `revealDelta`).
  */
-export function attend(el: HTMLElement | null, opts: { label?: string; block?: ScrollLogicalPosition; focus?: HTMLElement | null; reveal?: HTMLElement | null; hold?: 'time' | 'read' | 'answer'; onRead?: () => void } = {}): boolean {
+export function attend(el: HTMLElement | null, opts: { label?: string; block?: ScrollLogicalPosition; focus?: HTMLElement | null; reveal?: HTMLElement | null; anchor?: (HTMLElement | null)[] | null; hold?: 'time' | 'read' | 'answer'; onRead?: () => void } = {}): boolean {
   if (!el) {
     return false;
   }
@@ -136,21 +172,48 @@ export function attend(el: HTMLElement | null, opts: { label?: string; block?: S
   releaseScroll();
   const still = reduced();
   const box = scrollerOf(el);
+  const contexts = (opts.anchor || []).filter((c): c is HTMLElement => !!c);
+  // The scroller the anchor is in, when it is not the discussion's own: the sheet or the view around the discussion.
+  const outer = contexts.length && !(box && contexts.every((c) => box.contains(c))) ? scrollerHolding(box || el, contexts) : null;
+  const scrollers = [box, outer].filter((b): b is HTMLElement => !!b);
 
-  if (box) {
+  if (scrollers.length) {
+    // What has to be in view under the anchor: the divider and the first lines under it, else the top of the target.
+    const until = () => (opts.reveal ? opts.reveal.getBoundingClientRect().bottom + Math.min(40, el.getBoundingClientRect().height) : Math.min(el.getBoundingClientRect().bottom, el.getBoundingClientRect().top + 64));
     /*
      * Where it lands in its scroller. `reveal` is what has to be in view above it (a "New" divider), brought to
      * the top in its place. The rule for a target taller than the scroller: its TOP at the top (under its divider
-     * when it has one), never its end, so the person starts reading where it starts.
+     * when it has one), never its end, so the person starts reading where it starts. With an `anchor` in the same
+     * scroller, the anchor goes to the top instead, the divider under it when both fit; in a scroller around it, that
+     * scroller moves the same way once the discussion's own has.
      */
     const place = (behavior: ScrollBehavior) => {
-      const b = box.getBoundingClientRect();
-      const r = (opts.reveal || el).getBoundingClientRect();
-      const span = el.getBoundingClientRect().bottom - r.top;
-      const start = opts.block === 'start' || span > b.height;
-      const top = start ? r.top - b.top - 8 : r.top - b.top - (b.height - span) / 2;
+      let shift = 0;
+      // Measured before the discussion's own scroller moves: an instant move would otherwise be counted twice below.
+      const below = until();
 
-      box.scrollTo({ top: box.scrollTop + top, behavior });
+      if (box) {
+        const b = box.getBoundingClientRect();
+        const r = (opts.reveal || el).getBoundingClientRect();
+        const span = el.getBoundingClientRect().bottom - r.top;
+        const cover = contexts.length && !outer ? coveredTop(box, contexts[0]) : 0;
+        const both = contexts.length && !outer ? revealDelta(contexts.map((c) => c.getBoundingClientRect().top - b.top - cover), below - b.top - cover, b.height - cover) : null;
+        const start = opts.block === 'start' || span > b.height;
+        const top = both ?? (start ? r.top - b.top - 8 : r.top - b.top - (b.height - span) / 2);
+        const next = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, box.scrollTop + top));
+
+        shift = next - box.scrollTop;
+        box.scrollTo({ top: next, behavior });
+      }
+      if (outer) {
+        const o = outer.getBoundingClientRect();
+        const cover = coveredTop(outer, contexts[0]);
+        const delta = revealDelta(contexts.map((c) => c.getBoundingClientRect().top - o.top - cover), below - shift - o.top - cover, o.height - cover);
+
+        if (delta !== null) {
+          outer.scrollTo({ top: outer.scrollTop + delta, behavior });
+        }
+      }
     };
 
     place(still ? 'auto' : 'smooth');
@@ -159,24 +222,25 @@ export function attend(el: HTMLElement | null, opts: { label?: string; block?: S
      * the bottom (scrollHeld), and each change in the scroller's height puts the landing back, until the person
      * scrolls or presses there, or HOLD_SCROLL_MS pass.
      */
+    const lead = scrollers[0];
     const grew = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
-      if (held?.box === box && Date.now() < held.until) {
+      if (held?.box === lead && Date.now() < held.until) {
         place('auto');
       }
     }) : null;
     const mine = () => releaseScroll();
 
-    [...box.children].forEach((child) => grew?.observe(child));
-    ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach((type) => box.addEventListener(type, mine, { capture: true, passive: true }));
+    scrollers.forEach((s) => [...s.children].forEach((child) => grew?.observe(child)));
+    scrollers.forEach((s) => ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach((type) => s.addEventListener(type, mine, { capture: true, passive: true })));
     const stop = setTimeout(() => releaseScroll(), HOLD_SCROLL_MS);
 
     held = {
-      box,
+      box:     lead,
       until:   Date.now() + HOLD_SCROLL_MS,
       release: () => {
         grew?.disconnect();
         clearTimeout(stop);
-        ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach((type) => box.removeEventListener(type, mine, { capture: true }));
+        scrollers.forEach((s) => ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach((type) => s.removeEventListener(type, mine, { capture: true })));
       },
     };
   }

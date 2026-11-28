@@ -260,7 +260,7 @@ export const WIDGET_TYPES = {
   },
   jira: {
     label: 'SURE bugs',
-    blurb: 'Your team\'s SURE bugs from jira.suse.com, by the team\'s saved filters, with the triage step each one is waiting on.',
+    blurb: 'Your team\'s SURE bugs from the cluster\'s Jira server, by the team\'s saved filters, with the triage step each one is waiting on.',
     icon:  'icon-warning',
     needs: ['jira'],
     sizes: ['full', 'half'],

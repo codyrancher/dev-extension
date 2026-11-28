@@ -274,7 +274,7 @@ export interface PoolIssue {
    *
    * **The viewer is not in here.** It was every assignee, and `fromIssues` builds these cards from
    * the viewer's own issues with a board status of Working - so the assignee is always the viewer,
-   * and IssueMarks drew `codyrancher has it` in `--warning` on 6 of 6 start-fix cards, naming the
+   * and IssueMarks drew `<your login> has it` in `--warning` on 6 of 6 start-fix cards, naming the
    * person reading it. A warning that fires on every card of a kind carries no information and
    * reads as if somebody else has the work. What is worth the colour is the other case, which the
    * live deck has exactly one of: `MSpencer87 also has it` on #13888.
@@ -1004,7 +1004,7 @@ export function issueTags(issue: PoolIssue): string[] {
  * and that is the thing this card exists instead of.
  *
  * Not `detail.commits[].author`, which was the obvious fourth: the dev API maps it from
- * `commit.author.name`, so it is a git display name - "Cody Jackson" - and `requestReviewers`
+ * `commit.author.name`, so it is a git display name - "Mona Lisa" - and `requestReviewers`
  * wants a login. A candidate the one-press Ask cannot ask is the bug this function was fixing.
  */
 function reviewersOf(pr: number, detail: Json, work: Json, me: string): Reviewers {
@@ -1583,7 +1583,7 @@ export async function readArtifacts(
    *
    * `me` is `currentOwner()`, which is this Rancher's principal id put through `sanitiseOwner` -
    * so every comparison against a GitHub login in here was against the wrong name. Measured: the
-   * start-fix cards drew "codyrancher has it" in `--warning` on every one of them, because the
+   * start-fix cards drew "<your login> has it" in `--warning` on every one of them, because the
    * filter that is supposed to take the reader out of the assignee list never matched; and
    * `comment.mine` was false on every comment the reader had written. `myWork` asks
    * `viewer { login }` in the same query the queue is built from and returns it, and `work` is
@@ -1883,7 +1883,7 @@ export async function readArtifacts(
           // The same four facts the pool shows, for the card that asks you to commit a
           // workspace to this one issue. Same shape, so IssueMarks draws either.
           // Everybody but the reader. See `assignee` on PoolIssue for what the reader being in
-          // there cost: a warning-coloured "codyrancher has it" on every card of this kind.
+          // there cost: a warning-coloured "<your login> has it" on every card of this kind.
           const whoElse = issue.assignees.filter((who) => who.toLowerCase() !== viewer.toLowerCase());
 
           out.issue = {

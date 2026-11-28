@@ -48,7 +48,7 @@ import { closingRefs } from '../linked-refs.mjs';
 import ApprovalDetails from './ApprovalDetails.vue';
 import { useAsk } from './ask';
 import {
-  prDetail, holdPr, addComment, approvePr, mergePr, rerunPrCi,
+  prDetail, holdPr, addComment, approveWithNothing, mergePr, rerunPrCi,
   prFile, commitsDiff, ciFailures, ciFailureDetail, reviewRun, cancelReview,
   startPrReview, startCiTriage, prReviews, checkRunsOf, prThreads, amendPrReviewers, ghAssetKind, prEvents, prOnGithub, prReviewIds, DEFAULT_REPO
 } from '../reviews';
@@ -58,7 +58,7 @@ import {
 } from '../conversations';
 import { workspaceRepo } from '../workspace-status';
 import {
-  threads as railThreads, findingsItem, reviewerSuggestions, checklist, renderBody, assetUrls, ago
+  threads as railThreads, findingsItem, reviewerSuggestions, checklist, renderBody, assetUrls, ago, yourThreads, yourThreadsCounts, reviewMoment
 } from '../workspace-rail';
 import { githubStore } from '../github-store';
 import { numberTaskBoxes } from '../pr-body.mjs';
@@ -71,7 +71,9 @@ import { readKept, writeKept } from '../page-memory.mjs';
 import { LINK_WAIT_MS } from '../workspace-link.mjs';
 import { conversationUnread } from '../conversation-unread.mjs';
 import { onReadMarks } from '../conversation-reads';
-import { findingsTally, repliesTally, markState } from '../review-findings';
+import {
+  repliesTally, markState, itemTally, shipWithoutQuestion, shippedLine
+} from '../review-findings';
 import {
   openDiscussions as sharedDiscussions, discussionsOf, onDiscussions, rememberDiscussion as shareDiscussion, forgetDiscussion as unshareDiscussion
 } from '../open-discussions';
@@ -666,8 +668,9 @@ function commitSelected(sha: string): boolean {
   return selectedShas.value.has(sha);
 }
 
-// The local comments that are still this review's: submitted ones are history.
-const openComments = computed(() => localComments.value.filter((c) => !c.submitted_at));
+// The local comments that are still this review's: submitted ones are history, and skipped ones ("Ship it without
+// comments") are set aside, kept only in the tracker's Skipped row.
+const openComments = computed(() => localComments.value.filter((c) => !c.submitted_at && c.status !== 'skipped'));
 
 /**
  * Every thread and every comment under the pull request, as the rail draws them (workspace-rail.ts
@@ -1185,7 +1188,7 @@ async function triageCi() {
   if (triaging.value) {
     return;
   }
-  if (!await requireSetup(['github', 'agent'], `Fixing #${ number.value }'s CI needs GitHub and your coding agent.`)) {
+  if (!await requireSetup(['github', 'agent', 'author'], `Fixing #${ number.value }'s CI needs GitHub and your coding agent.`, { repo: repo.value })) {
     return;
   }
   triaging.value = true;
@@ -1245,29 +1248,38 @@ async function doMerge() {
   }
 }
 
-// ── Approve without comments (the caret's row on someone else's pull request, §3.3; it was "Ship it") ──
-const approveOpen = ref(false);
-const approveText = ref('');
+// ── Ship it without comments (the caret's row on someone else's pull request, §3.3) ──
 const approving = ref(false);
 
-async function approveWithout() {
-  if (approving.value) {
+/**
+ * The caret's "Ship it without comments": the findings section's own `shipWithout()` while it is drawn, so this row
+ * and the section's footer run one implementation; with no findings, the same question and the same approval, with
+ * nothing to mark skipped.
+ */
+async function shipWithout() {
+  if (approving.value || ownPr.value) {
     return;
   }
   if (!await requireSetup(['github'], `Approving #${ number.value } is done on GitHub as you.`)) {
     return;
   }
+  if (findingsRef.value) {
+    await findingsRef.value.shipWithout();
+
+    return;
+  }
+  if (!await ask(shipWithoutQuestion(number.value, 0))) {
+    return;
+  }
   approving.value = true;
   try {
-    const r = await approvePr(number.value, approveText.value.trim(), repo.value);
+    const r = await approveWithNothing(number.value, repo.value);
 
-    approveOpen.value = false;
-    approveText.value = '';
     finished('review-submitted');
-    toast(r.discarded ? `Approved. ${ r.discarded } unposted finding${ r.discarded === 1 ? ' was' : 's were' } discarded.` : 'Approved.');
+    toast(`${ shippedLine(0) }${ r.url ? ` ${ r.url }` : '' }`);
     await load();
   } catch (e: Json) {
-    toast(`Approve failed: ${ e?.message || e }`, 'error');
+    toast(`Not approved: ${ e?.message || e }`, 'error');
   } finally {
     approving.value = false;
   }
@@ -1910,7 +1922,7 @@ const suggestions = computed(() => reviewerSuggestions(detail.value, Object.valu
 
 /**
  * What the strip is given: every non-author review's latest state (a dismissed one included, which is how #19667
- * said "No reviewers assigned yet" beside a strip naming @rak-phillip), who is asked now, and who approved. On
+ * said "No reviewers assigned yet" beside a strip naming a reviewer), who is asked now, and who approved. On
  * someone else's pull request the person is left out when the sentence already names their own review.
  */
 const reviewerProps = computed(() => {
@@ -1974,7 +1986,7 @@ const trackerPage = reactive<Record<string, number | null>>({ findings: null, re
  * something, or has an unread answer, carries it to its marker (§5.6).
  */
 const findingsBox = computed<Json>(() => {
-  if (!detail.value || !openComments.value.length) {
+  if (!detail.value || !localComments.value.some((c) => !c.submitted_at)) {
     return null;
   }
   const item: Json = findingsItem({ ...detail.value, localComments: localComments.value }, { pr: number.value, repo: repo.value, kinds: kinds.value });
@@ -1983,7 +1995,7 @@ const findingsBox = computed<Json>(() => {
     markItem(c, `l:${ c.id }`);
   }
 
-  return item.items.length ? reactive(item) : null;
+  return item.items.length || item.skipped.length ? reactive(item) : null;
 });
 
 /**
@@ -2022,13 +2034,14 @@ function markItem(c: Json, key: string) {
   }
 }
 
-const findingsCount = computed(() => (findingsBox.value ? findingsTally(findingsBox.value.items) : null));
+const findingsCount = computed(() => itemTally(findingsBox.value));
 const repliesCount = computed(() => (repliesBox.value ? repliesTally(repliesBox.value.items) : null));
 const trackerShown = computed(() => !!findingsBox.value || !!repliesBox.value || pendingOnGithub.value > 0);
 const findingsHeading = computed(() => {
   const n = findingsCount.value?.all || 0;
 
-  return `${ n } finding${ n === 1 ? '' : 's' }${ runActive.value ? ' so far' : '' }`;
+  // Every one skipped: the shipped line under it says how many.
+  return n ? `${ n } finding${ n === 1 ? '' : 's' }${ runActive.value ? ' so far' : '' }` : 'Findings';
 });
 const repliesHeading = computed(() => {
   const n = repliesCount.value?.all || 0;
@@ -2065,10 +2078,37 @@ function onSectionSession(key: string | number, session: string) {
   }
 }
 
-/** The findings went out as a review: said here, and to Next up. */
-function findingsPosted(notice: string) {
+/** The findings went out as a review, or the pull request was approved without them ('review-submitted'): said here, and to Next up. */
+function findingsPosted(notice: string, task: 'findings-posted' | 'review-submitted' = 'findings-posted') {
   toast(notice);
-  finished('findings-posted');
+  finished(task);
+}
+
+/**
+ * The tracker's Your threads and Comments links (workspace-rail.ts FindingsLinks): the threads counted as the
+ * workspace's Your threads section counts them, the comments outside them as this view's own feed classifies them.
+ */
+const trackerLinks = computed(() => {
+  if (!detail.value) {
+    return null;
+  }
+  const d = { ...detail.value, localComments: localComments.value };
+  const mine = yourThreads(d, reviewMoment(d), kinds.value);
+
+  return { threads: mine.length ? yourThreadsCounts(mine) : null, outside: counts.value.outside ?? null };
+});
+
+/**
+ * A tracker link pressed: a workspace section is the host's (the view closes onto it), else a place in this view:
+ * the conversation's first that needs the person, or its "Not in your threads".
+ */
+function onFindingsLink(target: Json) {
+  if (target?.section && hosted.value) {
+    emit('action', `section:${ target.section }${ target.focus ? `@${ target.focus }` : '' }`);
+
+    return;
+  }
+  jumpToKey(String(target?.pr || ''));
 }
 
 // ── Questions and unread answers in discussions (§5.6, conversation-unread.mjs) ──
@@ -2132,6 +2172,8 @@ const chips = computed(() => [
   { id: 'waiting', label: 'Waiting on others', count: counts.value.waiting },
   { id: 'all', label: 'All', count: counts.value.all },
   ...(counts.value.since !== null ? [{ id: 'since-review', label: 'Since your review', count: counts.value.since }] : []),
+  // Drawn while it has something, or a link picked it (the findings' Comments link).
+  ...(counts.value.outside || filter.value === 'outside' ? [{ id: 'outside', label: 'Not in your threads', count: counts.value.outside || 0 }] : []),
 ]);
 /** The folded rows opened in place, by entry key. */
 const openRows = reactive<Record<string, boolean>>({});
@@ -2238,6 +2280,9 @@ const faceBusy = computed(() => {
   if (findingsRef.value?.posting) {
     return 'Posting…';
   }
+  if (findingsRef.value?.shipping || approving.value) {
+    return 'Approving…';
+  }
   if (repliesRef.value?.sending) {
     return 'Sending…';
   }
@@ -2340,8 +2385,8 @@ function runAction(id: string) {
   case 'add-summary':
     summaryOpen.value = true;
     break;
-  case 'approve-without':
-    approveOpen.value = true;
+  case 'ship-without':
+    shipWithout();
     break;
   case 'rerequest':
     reviewersRef.value?.rerequest?.();
@@ -3610,12 +3655,15 @@ function commitUrl(sha: string): string {
                   :code="!sheetNarrow"
                   :collapsed="trackerCollapsed"
                   :thread-actions="false"
+                  :own="ownPr"
+                  :links="trackerLinks"
                   @page="(p) => { trackerPage.findings = p; persistUiState(); }"
                   @discuss="pressDiscuss"
                   @discuss-finding="onFindingDiscuss"
                   @session="onSectionSession"
                   @changed="pollComments"
                   @refresh="load"
+                  @link="onFindingsLink"
                   @posted="findingsPosted"
                   @notice="toast($event)"
                   @error="toast($event, 'error')"
@@ -4901,46 +4949,6 @@ function commitUrl(sha: string): string {
       @pick="(id) => { moreSheet = false; runAction(id); }"
       @close="moreSheet = false"
     />
-    <!-- "Approve without comments…" (someone else's pull request): an optional comment, and what it discards. -->
-    <UiModal
-      v-if="approveOpen"
-      :title="`Approve #${ number } without comments?`"
-      :dismissible="false"
-      @close="approveOpen = false"
-    >
-      <Stack gap="3">
-        <UiText
-          v-if="openComments.length"
-          size="sm"
-          tone="attention"
-        >
-          {{ openComments.length }} unposted finding{{ openComments.length === 1 ? ' is' : 's are' }} discarded.
-        </UiText>
-        <UiTextarea
-          v-model="approveText"
-          :rows="3"
-          aria-label="A comment to go with the approval"
-          placeholder="Optional comment to go with the approval…"
-        />
-      </Stack>
-      <template #footer>
-        <UiButton
-          variant="primary"
-          :busy="approving"
-          data-testid="pr-approve-confirm"
-          @click="approveWithout"
-        >
-          Approve
-        </UiButton>
-        <UiButton
-          variant="secondary"
-          :disabled="approving"
-          @click="approveOpen = false"
-        >
-          Cancel
-        </UiButton>
-      </template>
-    </UiModal>
     <!-- "Add a summary…": a comment for the whole pull request, which joins the tracker as the review's summary. -->
     <UiModal
       v-if="summaryOpen"

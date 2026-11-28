@@ -34,7 +34,7 @@ export function b4bShare(src) {
   const routes = src.indexOf("=== '1') ]", src.indexOf('/^\\/my-work\\/jira\\/queue$/')) + "=== '1') ]".length;
 
   return piece('const MY_WORK_QUEUE_SHAPE = 1;', end('function myWorkReadPath(')) +
-    piece('const JIRA_QUEUE_DASHBOARD', end('async function jiraQueueRead(')) +
+    piece('function jiraQueueDashboard(', end('async function jiraQueueRead(')) +
     piece('const myWorkSide = myWorkReads(', end('async function githubIssuesFor(')) +
     piece("'/github/viewer': {", src.indexOf("'/my-work/pr/{num}': {")) +
     piece("'/my-work/jira/queue': {", src.indexOf("'/my-work/jira/changes': {")) +

@@ -424,7 +424,8 @@ function requests(initial = []) {
     workspaceMoved:          () => {},
     workspaceRole:           async() => {},
     callerWriteName:         () => '',
-    ownerOfCaller:           async() => 'cody',
+    ownerOfCaller:           async() => 'mona',
+    secretOwnerOf:           async() => 'mona',
     apps:                    async() => [{ id: 'lte-workspace' }, { id: 'rancher-dev' }],
     templatePrompt:          async(template, o) => `${ template } ${ o.repo }#${ o.pr || o.issue }`,
     wsConversation:          async(name, message) => ({
@@ -501,7 +502,7 @@ test('workspaceRequest run for real: B #222 is made under its own name with B\'s
 
 test('wsMakeInstallation stamps the six labels with the rest, from the asked name and context, not from a name of its own', async() => {
   const r = requests();
-  const make = (name, asked) => r.wsMakeInstallation(name, { app: 'lte-workspace', ...asked }, 'cody', []);
+  const make = (name, asked) => r.wsMakeInstallation(name, { app: 'lte-workspace', ...asked }, 'mona', []);
   const labels = async(name, asked) => {
     const inst = await make(name, asked);
 
@@ -530,7 +531,7 @@ test('wsMakeInstallation stamps the six labels with the rest, from the asked nam
 function cluster() {
   return [
     installation('color', { app: 'rancher-single', workspace: false, labels: { 'dev.rancher.io/kind': 'rancher' } }),
-    installation('otter', { app: 'rancher-single', workspace: false, labels: { 'dev.rancher.io/kind': 'rancher' } }),
+    installation('alpha', { app: 'rancher-single', workspace: false, labels: { 'dev.rancher.io/kind': 'rancher' } }),
     installation('issue-18062', { app: 'rancher-dev' }),
     installation('lte-e2e-experiment', { labels: { 'dev.rancher.io/role': 'developer' } }),
     installation('lte-issue-14904'),
@@ -539,7 +540,7 @@ function cluster() {
     installation('lte-pr-19838'),
     installation(LONG),
     installation('lte-sure-12167'),
-    installation('preview-issue-18062', { app: 'dashboard-preview', repo: DEFAULT, labels: { 'dev.rancher.io/cluster': 'c-m-j28g6bbz' } }),
+    installation('preview-issue-18062', { app: 'dashboard-preview', repo: DEFAULT, labels: { 'dev.rancher.io/cluster': 'c-m-abc12345' } }),
     installation('rancher-master', { app: 'rancher-master', workspace: false }),
     installation('share-issue-19351-colors', { app: 'rancher-share', workspace: false, labels: { 'dev.rancher.io/share-of': 'issue-19351' } }),
     installation('lte-pr-7-gone', { deleting: true }),
@@ -646,7 +647,7 @@ test('the backfill: a merge patch of missing labels on each workspace Installati
   assert.equal(by('lte-e2e-experiment').kind, 'other');
   assert.equal(by('lte-sure-12167').bug, 'SURE-12167');
   assert.deepEqual(b.patches.find((p) => p.name === 'lte-issue-3').body.metadata.labels, { 'dev.rancher.io/repo': 'rancher__dashboard', 'dev.rancher.io/leased': 'true' }, 'only what it lacked');
-  for (const name of ['color', 'otter', 'rancher-master', 'share-issue-19351-colors', 'preview-issue-18062', 'lte-pr-7-gone']) {
+  for (const name of ['color', 'alpha', 'rancher-master', 'share-issue-19351-colors', 'preview-issue-18062', 'lte-pr-7-gone']) {
     assert.deepEqual(now[name].labels, was[name].labels, `${ name } untouched`);
   }
   // Recorded and said, with counts.

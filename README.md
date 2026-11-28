@@ -21,7 +21,7 @@ tools against it. Alongside it, two more apps a fresh Rancher gets:
 
 Every pane in this extension that opens onto an agent - a workspace's conversations, the review
 agent docked over a pull request, a discussion under one review comment, the Agents page - is
-the agents extension's terminal (codyrancher/agents), pointed at one conversation in the agent
+the agents extension's terminal (the agents extension's own repository), pointed at one conversation in the agent
 pod it keeps. That extension hands the component and the pod's conversations over on
 `window.__agents`; `components/StudioTerminal.vue` is the whole of what this extension adds.
 One pod, one exec path, one cookie - and one place a terminal is fixed.

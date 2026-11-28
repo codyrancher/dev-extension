@@ -148,6 +148,8 @@ test('a workspace conversation on a phone is a full-screen sheet over the page a
   const rail = source('components/WorkspaceRail.vue');
   const box = source('ui/layout/Box.vue');
 
-  assert.match(rail, /<Box\n\s*v-if="narrow && phoneChat"\n\s*tone="surface"\n\s*sheet\n\s*role="dialog"/);
+  // The dialog every conversation opens in (UiModal `fill`), with a phone sheet's ‹ back, taken to the body.
+  assert.match(rail, /<DevModal\n\s*v-if="narrow && phoneChat"\n\s*size="large"\n\s*fill\n\s*sheet-header\n\s*:title="phoneChatName"\n\s*back-label="Close the conversation"\n\s*@close="closePhoneChat"/);
+  assert.match(rail, /<Box\n\s*fill\n\s*:data-conversation="phoneChat"\n\s*>/, 'a link lands in it (landOnConversation)');
   assert.match(box, /&--sheet \{\n\s*position:\s+fixed;\n\s*inset:\s+0;\n\s*z-index:\s+200;/, 'above the shell header (100), under the drawer and modals');
 });

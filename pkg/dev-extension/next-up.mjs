@@ -17,7 +17,7 @@ import { workClassOf, workspaceClass } from './work-class.mjs';
 import { IDENTITY_DEFAULT_REPO as DEFAULT_REPO } from './workspace-identity.mjs';
 import { unreadByWorkspace, conversationReadAt } from './conversation-unread.mjs';
 
-export { workClassOf, workspaceClass, DEV_REPOS, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
+export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
 /** Agents stopped longer ago than this are left out: an agent idle for days is not waiting on anyone. */
 export const STOPPED_FOR_MS = 3 * 24 * 3600_000;
@@ -583,7 +583,9 @@ export function workspaceItems({
 
     if (s.kind === 'review') {
       if (s.stage === 'findings') {
-        if (ctx.findingsPending === 0 && ctx.findingsGood > 0) {
+        if (ctx.findingsPending === 0 && !ctx.findingsGood && ctx.findingsSkipped > 0) {
+          // Shipped without comments: every finding left is skipped, so nothing is left to go through or post.
+        } else if (ctx.findingsPending === 0 && ctx.findingsGood > 0) {
           push('review-post', { needs: `Post your review: ${ ctx.findingsGood } finding${ ctx.findingsGood === 1 ? '' : 's' } marked good` });
         } else {
           // Until its PR is read the count is unknown: the face waits for it (`counting`), never a countless label.
@@ -614,6 +616,21 @@ export function workspaceItems({
   }
 
   return out;
+}
+
+/**
+ * A review's findings as Next up counts them, from the PR's local comments: `pending` (not marked good), `good`
+ * (marked good, to post) and `skipped` (left out when the review shipped without comments: never posted, never
+ * pending). A comment already submitted is none of them.
+ */
+export function findingsCounts(comments = []) {
+  const open = (comments || []).filter((c) => c && !c.submitted_at);
+
+  return {
+    pending: open.filter((c) => !['approved', 'skipped'].includes(c.status)).length,
+    good:    open.filter((c) => c.status === 'approved').length,
+    skipped: open.filter((c) => c.status === 'skipped').length,
+  };
 }
 
 /** Drafted replies still to go: not marked good, as the pull request view's tracker counts them (review-findings.ts repliesTally). */

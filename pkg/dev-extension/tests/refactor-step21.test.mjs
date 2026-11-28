@@ -181,7 +181,7 @@ function fakeRancher(tokens) {
 }
 
 /** A token minted for a workspace by the page (workspace-service.ts, handRancherToken): its value and its record. */
-function minted(id, workspace, { userId = 'user-r4mdd', derived = true, description = `dev workspace ${ workspace }` } = {}) {
+function minted(id, workspace, { userId = 'user-abc12', derived = true, description = `dev workspace ${ workspace }` } = {}) {
   const key = crypto.createHash('sha256').update(id).digest('hex').slice(0, 54).replace(/[^a-z0-9]/g, 'x');
 
   return { value: `${ id }:${ key }`, record: [id, { key, userId, description, derived }] };
@@ -741,11 +741,12 @@ function codeFiles() {
 }
 
 test('no Extension Studio lookup anywhere: no pod, namespace, Deployment or Secret of it is asked for, and no window alias', () => {
-  // What may still say `extension-studio`, and why: the node's directories keep their name (the agents'
-  // conversations and the github-browser's login are there), the agent pod's env var stays until its spec
-  // has to change (a change rolls the pod), and two names a browser has stored under.
+  // What may still say `extension-studio`, and why: the node's directories keep their name on a cluster that has
+  // them (the agents' conversations and the github-browser's login are there; node-folders.mjs), the agent pod's env
+  // var stays until its spec has to change (a change rolls the pod), and two names a browser has stored under.
   const kept = [
     /\/var\/lib\/rancher\/extension-studio\//,
+    /NODE_ROOT_FIRST = '\/var\/lib\/rancher\/extension-studio';/,
     /EXTENSION_STUDIO_API', value: 'http:\/\/extension-studio-api:8006'/,
     /'extension-studio-agent-overlay'/,
     /'extension-studio\.agent\.drawer'/,
@@ -865,7 +866,8 @@ test('the sizes: dev-api as sent under its budget and grown by step 21\'s pieces
 
   assert.equal(agg - AFTER_P5B_AGGREGATOR, 91_420, 'ui-aggregator-api as the PUT carries it, as step 14 left it: 580 bytes left of 92,000 (what came after Phase 5b measured out)');
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 410_000, 'about 318,000 as step 17 left it, about 332,600 since live dev\'s Phase 5a, about 348,400 since its Phase 5b, about 358,600 since its Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24)');
+  // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
+  assert.ok(devApiAsSent() < 420_000, 'about 318,000 as step 17 left it, about 332,600 since live dev\'s Phase 5a, about 348,400 since its Phase 5b, about 358,600 since its Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24)');
   const devSource = devApiSource();
   const share = step21Share(devSource);
 

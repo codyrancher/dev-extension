@@ -114,7 +114,7 @@ const LTE_SCRIPT = [
      *
      * So the store is used only when this workspace IS a dashboard one. Matched on the
      * repository's name rather than the whole path, because the dashboard is cloned from a fork
-     * as often as from upstream (`codyrancher/dashboard`) and both are the same history.
+     * as often as from upstream (`<login>/dashboard`) and both are the same history.
      */
     'case "${repo}" in */dashboard) SAME_REPO=yes ;; *) SAME_REPO=no ;; esac',
     '[ -d $WS/dashboard/.git ] || [ ! -d $STORE ] || [ "$SAME_REPO" = no ] || ( mkdir -p $WS/dashboard/.git && cd $WS/dashboard && git init -q && mkdir -p .git/objects/info && echo $STORE/objects > .git/objects/info/alternates && { git remote add origin https://github.com/${repo} 2>/dev/null || true; } && D=$(git --git-dir=$STORE symbolic-ref --short HEAD 2>/dev/null || echo master) && git fetch --no-tags -q $STORE "+refs/heads/*:refs/remotes/origin/*" && git checkout -f -B "$D" "refs/remotes/origin/$D" )',
@@ -914,10 +914,21 @@ function rancherToolApp(): Json {
     metadata:   toolMeta(TOOL_APPS.rancher, true, serviceSpec('Rancher', 443, 'https', 'A Rancher to test against, with its own embedded k3s. It answers the Rancher API.')),
     spec:       {
       description: 'A Rancher to test against: rancher/rancher with its own embedded k3s, in a pod, up in a couple of minutes. Its own lease, so a workspace is never holding a Rancher it has finished with.',
-      values:      { workspace: '', image: 'rancher/rancher:v2.12.2', password: 'dj9971dj9971' },
-      valueLabels: { workspace: 'Workspace it belongs to', image: 'Rancher image', password: 'Admin password it bootstraps with' },
+      // No password here: dev-api makes one for each tool as it starts (tool-password.mjs) and keeps it in the
+      // tool's Secret, where whoever logs in reads it (GET /tools/<workspace>/rancher answers it).
+      values:      { workspace: '', image: 'rancher/rancher:v2.12.2', password: '' },
+      valueLabels: { workspace: 'Workspace it belongs to', image: 'Rancher image', password: 'Admin password it bootstraps with: made for each tool, kept in its Secret rancher-admin' },
       templates:   [
         toolNamespaceTemplate('rancher', 443, 'https'),
+        // The admin password dev-api made for this tool, where whoever logs in reads it back (tool-password.mjs's
+        // TOOL_PASSWORD_SECRET and TOOL_PASSWORD_KEY, which a test holds equal to these).
+        template('admin.json', {
+          apiVersion: 'v1',
+          kind:       'Secret',
+          metadata:   { name: 'rancher-admin', namespace: '${namespace}' },
+          type:       'Opaque',
+          stringData: { password: '${password}' },
+        }),
         template('config.json', {
           apiVersion: 'v1',
           kind:       'ConfigMap',
@@ -956,7 +967,7 @@ function rancherToolApp(): Json {
             // how its leases expire and the whole thing gives up.
             resources:       { requests: { cpu: '500m', memory: '2Gi' }, limits: { memory: '10Gi' } },
             env:             [
-              { name: 'CATTLE_BOOTSTRAP_PASSWORD', value: '${password}' },
+              { name: 'CATTLE_BOOTSTRAP_PASSWORD', valueFrom: { secretKeyRef: { name: 'rancher-admin', key: 'password' } } },
               { name: 'CATTLE_PASSWORD_MIN_LENGTH', value: '8' },
             ],
             ports:        [{ name: 'http', containerPort: 443 }],

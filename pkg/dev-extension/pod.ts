@@ -18,7 +18,7 @@ const EXT_CLUSTER = 'local';
  *
  * This code lived in Extension Studio, and for a long time the pod kept the Studio's names
  * because renaming them looked like a migration of every conversation anybody has. It is not:
- * the conversations are not in the namespace. They are on the node, under AGENT_HOST_PATH, with
+ * the conversations are not in the namespace. They are on the node, under NODE_AGENT, with
  * the transcripts, the queued prompts, the pane records and the installed CLIs - and that path
  * is deliberately left alone here. Moving the objects that point at it costs one pod
  * replacement, which boot.sh already recovers from by reattaching every pane it finds recorded.

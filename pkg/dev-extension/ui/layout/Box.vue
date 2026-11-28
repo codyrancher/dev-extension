@@ -89,7 +89,8 @@ export default {
      * Apply standard horizontal content gutter (`true` = 10px, `'wide'` = 18px desktop / 10px mobile,
      * `'transcript'` = `--dev-transcript-inset`, 16px desktop / 10px mobile: the one inset around everything in a
      * conversation). A `'transcript'` box that scrolls (`scroll="y"`) keeps its scrollbar's gutter and takes its
-     * width out of its right padding, so its content ends at the inset whether a scrollbar shows or not.
+     * width out of its right padding, so its content ends at the inset whether a scrollbar shows or not; and it is
+     * the containing block of anything absolutely placed inside it, so nothing in the history escapes its scroll.
      */
     gutter: {
       type:    [Boolean, String],
@@ -431,7 +432,13 @@ export default {
 
   &--bordered         { border: 1px solid var(--dev-card-border); }
   &--bordered-clear   { border: 1px solid transparent; }
-  &--gutter-stable    { scrollbar-gutter: stable; }
+  /*
+   * A transcript scroller (`transcriptScroller`) is also `position: relative`. Screen-reader-only text in a turn
+   * (a button's `ui-button__said`) is absolutely placed, and without a positioned scroller it was placed against the
+   * conversation's root instead, outside this box's clip, hanging below the conversation by the history's whole
+   * height: the dialog body or sheet that held the conversation grew by that much and scrolled as one.
+   */
+  &--gutter-stable    { scrollbar-gutter: stable; position: relative; }
   &--bordered#{&}--tone-accent  { border-color: color-mix(in srgb, var(--dev-accent) 26%, transparent); }
   &--bordered#{&}--tone-subtle  { border-color: color-mix(in srgb, var(--body-text) 9%, transparent); }
   &--bordered#{&}--tone-warning { border-color: color-mix(in srgb, var(--warning) 35%, transparent); }

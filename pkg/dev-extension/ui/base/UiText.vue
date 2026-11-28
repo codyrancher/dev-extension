@@ -61,6 +61,15 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * Words whose width this keeps however short the words shown are, on one line: a state word that changes
+     * ("Working", then "Done") never moves what follows it. Drawn hidden under the words, and never read out.
+     */
+    reserve: {
+      type:    String,
+      default: '',
+    },
   },
 };
 </script>
@@ -73,10 +82,17 @@ export default {
       `ui-text--size-${ size }`,
       `ui-text--weight-${ weight }`,
       `ui-text--tone-${ tone }`,
-      { 'ui-text--mono': mono, 'ui-text--truncate': truncate, 'ui-text--nowrap': nowrap, 'ui-text--uppercase': uppercase, 'ui-text--sr-only': srOnly, 'ui-text--tabular': tabular },
+      { 'ui-text--mono': mono, 'ui-text--truncate': truncate, 'ui-text--nowrap': nowrap, 'ui-text--uppercase': uppercase, 'ui-text--sr-only': srOnly, 'ui-text--tabular': tabular, 'ui-text--reserve': reserve },
     ]"
   >
-    <slot />
+    <template v-if="reserve">
+      <span class="ui-text__shown"><slot /></span>
+      <span
+        class="ui-text__reserve"
+        aria-hidden="true"
+      >{{ reserve }}</span>
+    </template>
+    <slot v-else />
   </component>
 </template>
 
@@ -141,6 +157,22 @@ export default {
 
   &--tabular {
     font-variant-numeric: tabular-nums;
+  }
+
+  // The words and the reserved words in one grid cell: the cell is as wide as the wider of them, one line tall.
+  &--reserve {
+    display:     inline-grid;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  &__shown,
+  &__reserve {
+    grid-area: 1 / 1;
+  }
+
+  &__reserve {
+    visibility: hidden;
   }
 
   &--uppercase {

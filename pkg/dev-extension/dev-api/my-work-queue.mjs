@@ -743,6 +743,10 @@ export function myWorkReadPath(asked) {
     new RegExp(`^\\/repos\\/${ repo }\\/issues\\/\\d+\\/events${ paged }$`),
     new RegExp(`^\\/repos\\/${ repo }\\/commits\\/[0-9a-f]{7,40}\\/check-runs${ paged }$`),
     new RegExp(`^\\/repos\\/${ repo }\\/commits\\/[0-9a-f]{7,40}\\/status$`),
+    // The first fix's confirmation (onboarding P3, 3.3): the person's own profile, for the author it proposes, and
+    // whether they have a fork of the repository, by its name under their login.
+    /^\/user$/,
+    new RegExp(`^\\/repos\\/${ repo }$`),
   ];
 
   return p.length < 300 && !p.includes('..') && allowed.some((re) => re.test(p)) ? p : '';

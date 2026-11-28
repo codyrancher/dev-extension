@@ -209,11 +209,11 @@ function ask(port, {
 }
 
 const person = {
-  'X-Remote-User':              'user-r4mdd',
+  'X-Remote-User':              'user-abc12',
   'X-Remote-Group':             ['system:authenticated', 'system:cattle:authenticated', 'github_org://1, with a comma'],
-  'X-Remote-Extra-Principalid': 'local://user-r4mdd',
+  'X-Remote-Extra-Principalid': 'local://user-abc12',
   'X-Remote-Extra-Username':    'admin',
-  'X-Remote-Extra-Request%2Fhost': 'rancher.ourhome.dev',
+  'X-Remote-Extra-Request%2Fhost': 'rancher.example.com',
 };
 
 function caOf(agg) {
@@ -226,7 +226,7 @@ test('the group is a DNS subdomain of a domain the owner controls, not Rancher\'
   assert.match(UI_AGG_GROUP, /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/);
   assert.ok(UI_AGG_GROUP.length <= 253);
   assert.doesNotMatch(UI_AGG_GROUP, /(^|\.)(cattle\.io|rancher\.io|k8s\.io|kubernetes\.io)$/);
-  assert.match(UI_AGG_GROUP, /\.ourhome\.dev$/);
+  assert.match(UI_AGG_GROUP, /^[a-z0-9-]+(\.[a-z0-9-]+){2,}$/);
   assert.equal(UI_AGG_APISERVICE, `${ UI_AGG_VERSION }.${ UI_AGG_GROUP }`);
   assert.equal(UI_AGG_GROUP_VERSION, `${ UI_AGG_GROUP }/${ UI_AGG_VERSION }`);
   // The groups the live cluster served when the name was chosen (GET /apis, 2026-11-15): none is it.
@@ -282,20 +282,20 @@ test('the identity is the first username, every group line and the extras, as th
   const config = uiAggFrontProxyConfig({ ...authData(), 'requestheader-uid-headers': '["X-Remote-Uid"]' });
   const tls = { hasCertificate: true, authorized: true, commonName: 'system:auth-proxy' };
   const headers = {
-    'x-remote-user':                   ['', 'user-r4mdd', 'second'],
+    'x-remote-user':                   ['', 'user-abc12', 'second'],
     'x-remote-uid':                    ['uid-1'],
     'x-remote-group':                  ['system:authenticated', ' ', 'github_org://1, with a comma'],
-    'x-remote-extra-principalid':      ['local://user-r4mdd', 'github_user://55104481'],
-    'x-remote-extra-request%2fhost':   ['rancher.ourhome.dev'],
+    'x-remote-extra-principalid':      ['local://user-abc12', 'github_user://583231'],
+    'x-remote-extra-request%2fhost':   ['rancher.example.com'],
     'x-remote-extra-':                 ['ignored: no key'],
     'x-other':                         ['nothing'],
   };
   const { user, frontProxy } = uiAggIdentity(tls, headers, config);
 
-  assert.equal(user.username, 'user-r4mdd');
+  assert.equal(user.username, 'user-abc12');
   assert.equal(user.uid, 'uid-1');
   assert.deepEqual(user.groups, ['system:authenticated', 'github_org://1, with a comma'], 'a comma in a group is not a second group');
-  assert.deepEqual(user.extra, { principalid: ['local://user-r4mdd', 'github_user://55104481'], 'request/host': ['rancher.ourhome.dev'] });
+  assert.deepEqual(user.extra, { principalid: ['local://user-abc12', 'github_user://583231'], 'request/host': ['rancher.example.com'] });
   assert.equal(frontProxy, 'system:auth-proxy');
   // Each refusal, in the order the authenticator checks.
   assert.deepEqual(uiAggIdentity(tls, headers, null), { refused: 'no-front-proxy' });
@@ -306,7 +306,7 @@ test('the identity is the first username, every group line and the extras, as th
   // An empty allowed-names list allows any name the CA signed, as Kubernetes does.
   const anyName = uiAggFrontProxyConfig({ ...authData(), 'requestheader-allowed-names': '[]' });
 
-  assert.equal(uiAggIdentity({ ...tls, commonName: 'front-proxy-client' }, headers, anyName).user.username, 'user-r4mdd');
+  assert.equal(uiAggIdentity({ ...tls, commonName: 'front-proxy-client' }, headers, anyName).user.username, 'user-abc12');
 });
 
 // ── Discovery and whoami ──────────────────────────────────────────────────────────────────────
@@ -343,20 +343,20 @@ test('discovery: the APIResourceList kubectl api-resources lists, the APIGroup, 
 
 test('whoami answers the caller as a WhoAmI, or as the Table kubectl get asks for; nothing else is served', () => {
   const user = {
-    username: 'user-r4mdd', groups: ['system:authenticated', 'system:cattle:authenticated'], extra: { username: ['admin'] },
+    username: 'user-abc12', groups: ['system:authenticated', 'system:cattle:authenticated'], extra: { username: ['admin'] },
   };
   const identity = { user, frontProxy: 'system:auth-proxy' };
   const doc = answer(`${ BASE }/whoami`, { identity });
 
   assert.equal(doc.status, 200);
   assert.deepEqual(doc.body, {
-    kind: 'WhoAmI', apiVersion: UI_AGG_GROUP_VERSION, metadata: { name: 'user-r4mdd' }, status: { userInfo: user, frontProxy: 'system:auth-proxy' },
+    kind: 'WhoAmI', apiVersion: UI_AGG_GROUP_VERSION, metadata: { name: 'user-abc12' }, status: { userInfo: user, frontProxy: 'system:auth-proxy' },
   });
   const table = answer(`${ BASE }/whoami`, { identity, accept: 'application/json;as=Table;v=v1;g=meta.k8s.io,application/json;as=Table;v=v1beta1;g=meta.k8s.io,application/json' });
 
   assert.equal(table.body.kind, 'Table');
   assert.deepEqual(table.body.columnDefinitions.map((c) => c.name), ['Username', 'Groups']);
-  assert.deepEqual(table.body.rows[0].cells, ['user-r4mdd', 'system:authenticated,system:cattle:authenticated']);
+  assert.deepEqual(table.body.rows[0].cells, ['user-abc12', 'system:authenticated,system:cattle:authenticated']);
   assert.equal(answer(`${ BASE }/whoami/someone`).status, 404);
   assert.equal(answer(`${ BASE }/others`).status, 404);
   assert.equal(answer('/healthz').status, 404);
@@ -390,9 +390,9 @@ test('over real TLS: the front proxy\'s certificate and headers are a caller; no
 
     assert.equal(me.status, 200);
     assert.equal(me.body.kind, 'WhoAmI');
-    assert.equal(me.body.status.userInfo.username, 'user-r4mdd');
+    assert.equal(me.body.status.userInfo.username, 'user-abc12');
     assert.deepEqual(me.body.status.userInfo.groups, ['system:authenticated', 'system:cattle:authenticated', 'github_org://1, with a comma']);
-    assert.deepEqual(me.body.status.userInfo.extra, { principalid: ['local://user-r4mdd'], username: ['admin'], 'request/host': ['rancher.ourhome.dev'] });
+    assert.deepEqual(me.body.status.userInfo.extra, { principalid: ['local://user-abc12'], username: ['admin'], 'request/host': ['rancher.example.com'] });
     assert.equal(me.body.status.frontProxy, 'system:auth-proxy');
 
     // The availability check, as remote_available_controller.go sends it: 2xx or the APIService is down.
@@ -832,13 +832,16 @@ test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-ap
     ...fs.readdirSync(path.join(here, '..')).filter((f) => /\.ts$/.test(f) && !f.endsWith('.generated.ts')),
     ...['pages', 'components'].flatMap((dir) => fs.readdirSync(path.join(here, '..', dir), { recursive: true }).filter((f) => /\.(vue|ts)$/.test(f)).map((f) => `${ dir }/${ f }`)),
   ];
-  const naming = pageFiles.filter((f) => /ui-aggregator-api\/names\.mjs|ui\.dev-extension\.ourhome\.dev/.test(read(f)));
+  const naming = pageFiles.filter((f) => /ui-aggregator-api\/names\.mjs/.test(read(f)) || read(f).includes(UI_AGG_GROUP));
   const calling = pageFiles.filter((f) => /from '\.\.?\/ui-aggregator'/.test(read(f)));
 
   // Since C4b also the modules whose Kubernetes writes it makes as the person (the plan's C4b).
   // Since the onboarding work also the two that ask whether its APIService is there (install-gate.ts, whether Dev was set up;
   // install-readiness.ts, the setup row), and the two that name it to an administrator (the setup card and DevShell's banner).
-  assert.deepEqual(naming.sort(), ['api.ts', 'apps.ts', 'components/setup/ClusterSetup.vue', 'credential.ts', 'install-gate.ts', 'install-readiness.ts', 'ranchers.ts', 'ui-aggregator.ts']);
+  // Since P2 the setup modules that read and remove it by name (install-setup.ts, install-remove.ts, install-state.ts's row
+  // link); the setup card names it through install-objects.mjs, generated from the aggregator's own objects. And the one
+  // that asks the cluster which of its two groups it uses (install-names.ts).
+  assert.deepEqual(naming.sort(), ['api.ts', 'apps.ts', 'credential.ts', 'install-gate.ts', 'install-names.ts', 'install-readiness.ts', 'install-remove.ts', 'install-setup.ts', 'install-state.ts', 'ranchers.ts', 'ui-aggregator.ts']);
   assert.deepEqual(calling, ['pages/Settings.vue']);
 });
 
@@ -902,7 +905,8 @@ test('agents-api, external-services-api\'s version and the agent pod\'s hashed f
   const file = (name) => crypto.createHash('sha256').update(fs.readFileSync(path.join(here, '..', name))).digest('hex');
 
   assert.match(read('seed/agent/state-api.mjs'), /^const VERSION = 3;$/m);
-  assert.match(read('ext-api/ext-http.mjs'), /EXT_HTTP_VERSION = 5\b/);
+  // 6 since onboarding P3's credential check, its one new route (tests/refactor-stepB4c.test.mjs holds it there).
+  assert.match(read('ext-api/ext-http.mjs'), /EXT_HTTP_VERSION = 6\b/);
   assert.equal(file('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
   assert.equal(file('seed/terminal-tools.sh'), 'd7e12f1e6f9922fe5679d25cf8acb43db9d63ace8363e40350d6df8755d56ae1');
   assert.equal(file('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');

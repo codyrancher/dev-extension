@@ -274,7 +274,7 @@ function handleLabelClick(labelId: string) {
           size="sm"
           tone="muted"
         >
-          Connect GitHub in Settings first to choose or create a private backup repository.
+          Connect GitHub first to choose or create a private backup repository.
         </UiText>
 
         <UiText

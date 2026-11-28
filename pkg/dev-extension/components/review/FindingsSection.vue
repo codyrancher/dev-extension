@@ -8,27 +8,34 @@
  * Where you are goes at the top, the decision at the bottom (findings-header.md):
  * - a position row that stays at the top of the sheet's scroller: ‹, a marker per finding (a picker past seven, or
  *   on a phone), ›, then how many are marked good and how many are to go;
- * - each finding with its own Mark good, Edit, Discuss and ⋯ (Delete, which asks first); Mark good shows the next one
- *   to go, with Undo;
+ * - each finding with its own Mark good, Edit, Discuss and Delete (behind ⋯ on a desktop, a button of its own on a
+ *   phone; it asks first); Mark good shows the next one to go, with Undo;
+ * - at the end of the content, above the footer, links to the person's threads on the pull request and to what was
+ *   said outside them (`links`, workspace-rail.ts findingsLinks), each pressed through the host (`link`);
  * - in the host sheet's pinned footer (UiModalHead): "Post as" and the verdict, then "Mark N more to post" or
- *   "Post N findings", which asks before it sends anything. Drafted replies end in "Send N replies" the same way.
+ *   "Post N findings", which asks before it sends anything. Its caret also has "Ship it without comments" (never on
+ *   the person's own pull request): an approval with nothing posted, the findings kept as skipped, in a folded
+ *   "Skipped (N)" row that restores them. Drafted replies end in "Send N replies" the same way.
  *
  * The host passes the section and its `comments` item (the rail's evidence) and keeps the page and the open
  * discussions with the rest of its page (`page`, `discussing`, `sessions`, and their events): deep links and the
  * person's other devices move them.
  *
  * A host with a decision of its own (the pull request view's header, `decision="host"`) gets no footer: it calls
- * `next()`, `decide(verdict)`, `send(how)` and `markAll()` through a ref, reads `tally` (also emitted as it changes),
+ * `next()`, `decide(verdict)`, `send(how)`, `markAll()` and `shipWithout()` through a ref, reads `tally` (also emitted as it changes),
  * and J, K and N act only while focus is inside this section. With `heading` the position row leads with it ("4
  * drafted replies · 1 marked good · 3 to go"), and on a phone is two rows that stick together.
  */
 import {
-  updateComment, deleteComment, amendPrComment, sendReplyDrafts, markReplyDraft, DEFAULT_REPO,
+  updateComment, deleteComment, amendPrComment, sendReplyDrafts, markReplyDraft, approveWithNothing, DEFAULT_REPO,
 } from '../../reviews';
 import { readCommentStyle } from '../../comment-style';
 import {
   FINDING_VERDICTS, REPLY_SENDS, FINDINGS_SECTIONS, findingsTally, repliesTally, markersOf, markState, nextToGo, countLine, uploadsIn, uploadBlocker, postFindings,
+  isSkipped, shipWithoutQuestion, shipWithoutComments, shippedLine,
 } from '../../review-findings';
+import { findingsLinkRows } from '../../rail-links.mjs';
+import { SHIP_WITHOUT } from '../pr/pr-view.mjs';
 import { swipeDirection, isSwipeExcluded } from '../../design/swipe-page.mjs';
 import { taskDone } from '../../task-done';
 import { NarrowMixin } from '../../design/narrow';
@@ -36,8 +43,8 @@ import ask from '../ask';
 import ThreadCard from '../pr/ThreadCard.vue';
 import CommentDiscussion from '../pr/CommentDiscussion.vue';
 import {
-  Box, Row, Spacer, Stack, StickyBar, UiActionSheet, UiButton, UiDialog, UiIconButton, UiMenu, UiModalHead, UiPager,
-  UiSplitButton, UiText, UiTextarea, UiToast,
+  Box, Divider, Row, Spacer, Stack, StickyBar, UiActionSheet, UiButton, UiDialog, UiDisclosure, UiIconButton, UiLinkAction, UiMenu, UiModalHead,
+  UiPager, UiSplitButton, UiText, UiTextarea, UiToast,
 } from '../../ui';
 
 /** A verdict in the words a post's label uses: "Ask for changes", "Ship it with comments", "Comments". */
@@ -49,7 +56,7 @@ export default {
   name: 'FindingsSection',
 
   components: {
-    Box, Row, Spacer, Stack, StickyBar, UiActionSheet, UiButton, UiDialog, UiIconButton, UiMenu, UiModalHead, UiPager, UiSplitButton, UiText, UiTextarea, UiToast, ThreadCard, CommentDiscussion,
+    Box, Divider, Row, Spacer, Stack, StickyBar, UiActionSheet, UiButton, UiDialog, UiDisclosure, UiIconButton, UiLinkAction, UiMenu, UiModalHead, UiPager, UiSplitButton, UiText, UiTextarea, UiToast, ThreadCard, CommentDiscussion,
   },
 
   mixins: [ask, NarrowMixin],
@@ -140,9 +147,34 @@ export default {
       type:    Boolean,
       default: true,
     },
+    /** The person's own pull request: no "Ship it without comments", since GitHub refuses an approval of your own. */
+    own: {
+      type:    Boolean,
+      default: false,
+    },
+    /** Your threads and the comments outside them (workspace-rail.ts FindingsLinks); else the item's own `links`. */
+    links: {
+      type:    Object,
+      default: null,
+    },
+    /**
+     * The host's sheet does not scroll (DevModal `fill`, the workspace's Findings sheet): the position row stays at the
+     * top, the finding and its discussion scroll in a box of their own, and the links stay at the bottom (the person,
+     * 2026-11-28: "Just the comments and code should be scrollable"). Off, the section is as tall as what it holds and
+     * its host scrolls it (the pull request view's tracker), the position row sticking and the links at its end.
+     */
+    pinned: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
-  emits: ['page', 'discuss', 'discuss-finding', 'session', 'changed', 'refresh', 'posted', 'notice', 'error', 'shot', 'tally'],
+  /**
+   * `posted` is `(notice, task)`: `task` the task-done kind the host tells Next up, 'findings-posted' or, for "Ship it
+   * without comments", 'review-submitted'. `link` is `{ section?, focus?, pr }`: a section of the workspace (a host
+   * without one goes to `pr`, a focus of the pull request view).
+   */
+  emits: ['page', 'discuss', 'discuss-finding', 'session', 'changed', 'refresh', 'posted', 'notice', 'error', 'shot', 'tally', 'link'],
 
   data() {
     return {
@@ -153,6 +185,9 @@ export default {
       sending:   '',
       /** A phone's caret: the ways to post as an action sheet. */
       decideSheet: false,
+      /** "Ship it without comments" running: the approval, then each finding marked skipped. */
+      shipping:    false,
+      skippedOpen: false,
       /** "Marked good · Undo": a finding (`c`), a drafted reply (`draft`), or every finding marked at once (`list`). */
       undo:      null,
       style:     null,
@@ -210,8 +245,44 @@ export default {
       return markersOf(this.counted).map((m, i) => ({ ...m, asking: !!this.items[i]?.asking }));
     },
 
+    /** The findings "Ship it without comments" set aside: drawn in their own folded row, never paged through. */
+    skippedItems() {
+      return this.isFindings ? (this.it?.skipped || []).filter(isSkipped) : [];
+    },
+
+    /** One line each in the Skipped row: where, and the finding's first words. */
+    skippedRows() {
+      return this.skippedItems.map((c) => ({ c, where: c.where || 'PR', words: String(c.body || '').replace(/\s+/g, ' ').trim().slice(0, 120) }));
+    },
+
     findings() {
-      return this.isFindings ? findingsTally(this.counted) : null;
+      return this.isFindings ? findingsTally([...this.counted, ...this.skippedItems]) : null;
+    },
+
+    /** Every finding skipped, none left in play: the approval went, and that is what the section says. */
+    shippedSaid() {
+      const t = this.findings;
+
+      return t && !t.all && t.skipped ? shippedLine(t.skipped) : '';
+    },
+
+    /** The footer, while there is something to decide: not once every finding is skipped. */
+    footerShown() {
+      return !!this.tally && !(this.findings && !this.findings.all);
+    },
+
+    /**
+     * The links in the sheet's pinned footer, one block with the decision (the person, 2026-11-28: "a cohesive part of
+     * the footer, full width"): on its left with the split button on its right, or a phone's row above its button.
+     * A host with a decision of its own keeps them at the section's end.
+     */
+    linksInFoot() {
+      return !this.host && this.linkRows.length > 0;
+    },
+
+    /** Your threads and Comments (findingsLinkRows). */
+    linkRows() {
+      return this.isFindings ? findingsLinkRows(this.links || this.it?.links || null) : [];
     },
 
     replies() {
@@ -226,7 +297,7 @@ export default {
     tallyKey() {
       const t = this.tally;
 
-      return t ? `${ t.all }/${ t.good }` : '';
+      return t ? `${ t.all }/${ t.good }/${ t.skipped || 0 }` : '';
     },
 
     count() {
@@ -235,7 +306,7 @@ export default {
 
     /** The position row: always under a heading, else the pager with more than one, the count line with anything to mark. */
     positioned() {
-      return !!this.heading || this.paged || !!this.tally;
+      return !!this.heading || this.paged || !!this.count;
     },
 
     host() {
@@ -266,26 +337,46 @@ export default {
       return { id: 'next', label: this.decisionLabel };
     },
 
-    /** Its caret: the three ways to post, each waiting on the rest while any is to go; then the other two. */
+    /**
+     * Its caret: the three ways to post, each waiting on the rest while any is to go; then the other two. Then "Ship it
+     * without comments" at any time, unless the pull request is the person's own.
+     */
     decideMenu() {
       const t = this.findings;
 
-      if (!t) {
+      if (!t || !t.all) {
         return [];
       }
+      const ship = this.own ? [] : [{ id: 'ship-divider', divider: true }, { ...SHIP_WITHOUT }];
+
       if (!t.ready) {
         const left = t.all - t.good;
 
-        return FINDING_VERDICTS.map((v) => ({
+        return [...FINDING_VERDICTS.map((v) => ({
           id: `post:${ v.id }`, label: `Post as ${ v.id === 'postComments' ? 'comments' : v.label }`, disabled: true, what: `Mark the other ${ left } good first`,
-        }));
+        })), ...ship];
       }
 
-      return FINDING_VERDICTS.filter((v) => v.id !== this.verdictNow).map((v) => ({
+      return [...FINDING_VERDICTS.filter((v) => v.id !== this.verdictNow).map((v) => ({
         id: `post:${ v.id }`, label: `Post ${ t.all } finding${ t.all === 1 ? '' : 's' } · ${ verdictWords(v.id) }`,
-      }));
+      })), ...ship];
     },
 
+    /** The phone's sheet of the caret's rows: a waiting row says what it waits on, a divider stays one. */
+    decideSheetRows() {
+      return this.decideMenu.map((row) => (row.divider ? { id: row.id, divider: true } : { id: row.id, label: row.disabled ? `${ row.label } (${ row.what })` : row.label, disabled: row.disabled }));
+    },
+
+    /** "Marked good", "Marked 3 good" or "Restored 2", over Undo. */
+    undoSaid() {
+      const u = this.undo;
+
+      if (u?.restored) {
+        return `Restored ${ u.restored.length }`;
+      }
+
+      return u?.list && u.list.length > 1 ? `Marked ${ u.list.length } good` : 'Marked good';
+    },
 
     replySends() {
       return REPLY_SENDS;
@@ -494,7 +585,9 @@ export default {
         return;
       }
       this.go(was.at);
-      if (was.list) {
+      if (was.restored) {
+        this.setSkipped(was.restored, 'skipped');
+      } else if (was.list) {
         this.unmarkAll(was.list);
       } else if (was.draft) {
         this.unmarkDraft(was.draft);
@@ -594,10 +687,8 @@ export default {
       this.cancelEdit();
     },
 
-    async onMore(c, id) {
-      if (id !== 'delete') {
-        return;
-      }
+    /** Delete, from ⋯ on a desktop or its own button on a phone: asked first, since it can't be undone. */
+    async deleteFinding(c) {
       if (!await this.askQuestion({
         title:        'Delete this finding?',
         message:      'It hasn\'t been posted, and deleting it can\'t be undone.',
@@ -639,6 +730,11 @@ export default {
     decide(id = '') {
       const post = /^post:(.+)$/.exec(String(id || ''));
 
+      if (id === SHIP_WITHOUT.id) {
+        this.shipWithout();
+
+        return;
+      }
       if (!this.tally?.ready) {
         this.toNextToGo();
 
@@ -712,12 +808,68 @@ export default {
       }
       this.posting = verdict;
       try {
-        this.$emit('posted', await postFindings(this.prNumber, this.repo, event));
+        this.$emit('posted', await postFindings(this.prNumber, this.repo, event), 'findings-posted');
         // (The rail says so to Next up on `posted`, with the Actions row's own posting.)
       } catch (e) {
         this.$emit('error', e?.message || String(e));
       } finally {
         this.posting = '';
+      }
+    },
+
+    /**
+     * "Ship it without comments": after asking, an approval on GitHub with no comments and no body
+     * (reviews.ts approveWithNothing, which leaves the findings alone), then every finding still in play marked
+     * skipped, one write each, kept here to restore and post later. The footer's caret and the pull request view's
+     * (through its ref) both run this. Nothing on the person's own pull request, whose approval GitHub refuses.
+     */
+    async shipWithout() {
+      if (this.own || this.shipping || this.posting || !this.prNumber || !this.isFindings) {
+        return;
+      }
+      const live = this.items.filter((c) => c.local && !c.answered && !isSkipped(c));
+
+      if (!await this.askQuestion(shipWithoutQuestion(this.prNumber, live.length))) {
+        return;
+      }
+      this.shipping = true;
+      try {
+        const { notice } = await shipWithoutComments(this.prNumber, this.repo, live, {
+          approve: approveWithNothing,
+          mark:    (c) => this.change(c, () => updateComment(this.prNumber, c.id, { status: 'skipped' }, this.repo)).then((ok) => ok !== false),
+        });
+
+        this.$emit('posted', notice, 'review-submitted');
+      } catch (e) {
+        this.$emit('error', `Not approved: ${ e?.message || e }`);
+      } finally {
+        this.shipping = false;
+      }
+    },
+
+    /**
+     * Findings to `status` ('skipped', or 'pending' to restore them), one write each through the same path as a
+     * press; stops at the first that fails, keeping the ones before it. Answers how many it changed.
+     */
+    async setSkipped(list, status) {
+      let done = 0;
+
+      for (const c of list) {
+        if (await this.change(c, () => updateComment(this.prNumber, c.id, { status }, this.repo)) === false) {
+          break;
+        }
+        done++;
+      }
+
+      return done;
+    },
+
+    /** Skipped findings back in play, to go through and post: "Restored N · Undo", which skips them again. */
+    async restore(list) {
+      const done = await this.setSkipped(list, 'pending');
+
+      if (done) {
+        this.undo = { restored: list.slice(0, done), at: this.at };
       }
     },
 
@@ -755,6 +907,7 @@ export default {
 <template>
   <Stack
     gap="3"
+    :fill="pinned"
     data-testid="findings-section"
     :data-section="sec ? sec.id : null"
     @keydown="onOwnKeys"
@@ -840,152 +993,283 @@ export default {
         </Box>
       </StickyBar>
 
-      <ThreadCard
-        v-for="(c, j) in shown"
-        :key="c.id || j"
-        :thread="c"
-        :bare="!!c.reviewReply"
-        :pr="prNumber"
-        :repo="repo"
-        :workspace="workspace"
-        :comment-style="styleNow"
-        :discussing="open"
-        :sessions="talks"
-        :collapsed="collapsed"
-        :thread-actions="threadActions"
-        :code="code"
-        :data-ask="`finding-${ c.id }`"
-        :data-pr-tracker-item="paged || j === at ? '' : null"
-        @discuss="onDiscuss"
-        @session="onSession"
-        @marked="(draft) => onDraftMarked(c, draft)"
-        @error="$emit('error', $event)"
-        @changed="refresh"
-        @shot="$emit('shot', $event)"
-        @touchstart.passive="onTouchStart"
-        @touchend.passive="onTouchEnd"
+      <!-- Every finding skipped: approved on GitHub without them, which is what the section says now. -->
+      <UiText
+        v-if="shippedSaid"
+        tone="done"
+        data-testid="findings-shipped"
       >
-        <template #local>
-          <Stack
-            v-if="c.local && editingId === c.id"
-            gap="2"
-          >
-            <UiTextarea
-              v-model="editDraft"
-              :rows="6"
-              aria-label="The finding's text"
-            />
-            <Row gap="3">
-              <UiButton
-                size="small"
-                variant="primary"
-                :busy="busy === c.id"
-                data-testid="finding-save"
-                @click="saveEdit(c)"
-              >
-                Save
-              </UiButton>
-              <UiButton
-                size="small"
-                variant="tertiary"
-                @click="cancelEdit"
-              >
-                Cancel
-              </UiButton>
-            </Row>
-          </Stack>
-          <!--
-            This finding's actions, on its text's left edge (inside the same 1px and 6 as the message): Mark good
-            the one filled button while it is to go; Delete behind ⋯.
-          -->
-          <Box
-            v-else-if="c.local && !c.answered"
-            pad-inline="3"
-            bordered="clear"
-            data-testid="finding-actions"
-          >
-            <Stack gap="3">
-            <UiButton
-              v-if="narrow"
-              size="large"
-              min-width="100%"
-              :variant="c.status === 'approved' ? 'success' : 'primary'"
-              left-icon="checkmark"
-              :aria-pressed="c.status === 'approved' ? 'true' : 'false'"
-              :disabled="busy === c.id"
-              data-testid="finding-mark-good"
-              @click="markGood(c)"
-            >
-              {{ c.status === 'approved' ? 'Marked good' : 'Mark good' }}
-            </UiButton>
-            <Row
-              gap="3"
-              align="center"
-              wrap
-            >
-              <UiButton
-                v-if="!narrow"
-                size="small"
-                :variant="c.status === 'approved' ? 'success' : 'primary'"
-                left-icon="checkmark"
-                :aria-pressed="c.status === 'approved' ? 'true' : 'false'"
-                :disabled="busy === c.id"
-                data-testid="finding-mark-good"
-                @click="markGood(c)"
-              >
-                {{ c.status === 'approved' ? 'Marked good' : 'Mark good' }}
-              </UiButton>
-              <UiButton
-                :size="narrow ? 'large' : 'small'"
-                variant="secondary"
-                data-testid="finding-edit"
-                @click="startEdit(c)"
-              >
-                Edit
-              </UiButton>
-              <UiButton
-                :size="narrow ? 'large' : 'small'"
-                variant="secondary"
-                :aria-expanded="open[c.id] ? 'true' : 'false'"
-                data-testid="finding-discuss"
-                @click="toggleDiscuss(c)"
-              >
-                Discuss
-              </UiButton>
-              <UiMenu
-                :items="[{ id: 'delete', label: 'Delete finding', icon: 'icon-delete', danger: true, testid: 'finding-delete' }]"
-                align="left"
-                @select="(id) => onMore(c, id)"
-              >
-                <template #toggle="{ open: menuOpen, toggle }">
-                  <UiIconButton
-                    icon="icon-actions"
-                    :size="narrow ? 'bar' : 'md'"
-                    tone="default"
-                    aria-label="More for this finding"
-                    :aria-expanded="menuOpen ? 'true' : 'false'"
-                    aria-haspopup="menu"
-                    data-testid="finding-more"
-                    @click="toggle"
-                  />
-                </template>
-              </UiMenu>
-            </Row>
-            </Stack>
-          </Box>
-          <CommentDiscussion
-            v-if="c.local && open[c.id]"
+        {{ shippedSaid }}
+      </UiText>
+
+      <!--
+        The finding, its discussion and the skipped row: in a sheet that does not scroll (`pinned`), the one scroller,
+        which a landing or a highlight scrolls (design/attention.ts scrollerOf); else as tall as they are.
+      -->
+      <Box
+        :scroll="pinned ? 'y' : 'none'"
+        :fill="pinned"
+        data-testid="findings-scroller"
+      >
+        <Stack gap="3">
+          <ThreadCard
+            v-for="(c, j) in shown"
+            :key="c.id || j"
+            :thread="c"
+            :bare="!!c.reviewReply"
             :pr="prNumber"
             :repo="repo"
             :workspace="workspace"
-            :comment="c"
-            :session="talks[c.id] || ''"
-            :collapsed="!!collapsed[c.id]"
-            @session="onSession(c.id, $event)"
-            @close="toggleDiscuss(c)"
-          />
-        </template>
-      </ThreadCard>
+            :comment-style="styleNow"
+            :discussing="open"
+            :sessions="talks"
+            :collapsed="collapsed"
+            :thread-actions="threadActions"
+            :code="code"
+            :data-ask="`finding-${ c.id }`"
+            :data-pr-tracker-item="paged || j === at ? '' : null"
+            @discuss="onDiscuss"
+            @session="onSession"
+            @marked="(draft) => onDraftMarked(c, draft)"
+            @error="$emit('error', $event)"
+            @changed="refresh"
+            @shot="$emit('shot', $event)"
+            @touchstart.passive="onTouchStart"
+            @touchend.passive="onTouchEnd"
+          >
+            <template #local>
+              <Stack
+                v-if="c.local && editingId === c.id"
+                gap="2"
+              >
+                <UiTextarea
+                  v-model="editDraft"
+                  :rows="6"
+                  aria-label="The finding's text"
+                />
+                <Row gap="3">
+                  <UiButton
+                    size="small"
+                    variant="primary"
+                    :busy="busy === c.id"
+                    data-testid="finding-save"
+                    @click="saveEdit(c)"
+                  >
+                    Save
+                  </UiButton>
+                  <UiButton
+                    size="small"
+                    variant="tertiary"
+                    @click="cancelEdit"
+                  >
+                    Cancel
+                  </UiButton>
+                </Row>
+              </Stack>
+              <!--
+                This finding's actions, on its text's left edge (inside the same 1px and 6 as the message): Mark good
+                the one filled button while it is to go; Delete behind ⋯ on a desktop, its own button on a phone.
+              -->
+              <Box
+                v-else-if="c.local && !c.answered"
+                pad-inline="3"
+                bordered="clear"
+                data-testid="finding-actions"
+              >
+                <Stack gap="3">
+                <UiButton
+                  v-if="narrow"
+                  size="large"
+                  min-width="100%"
+                  :variant="c.status === 'approved' ? 'success' : 'primary'"
+                  left-icon="checkmark"
+                  :aria-pressed="c.status === 'approved' ? 'true' : 'false'"
+                  :disabled="busy === c.id"
+                  data-testid="finding-mark-good"
+                  @click="markGood(c)"
+                >
+                  {{ c.status === 'approved' ? 'Marked good' : 'Mark good' }}
+                </UiButton>
+                <Row
+                  gap="3"
+                  align="center"
+                  wrap
+                >
+                  <UiButton
+                    v-if="!narrow"
+                    size="small"
+                    :variant="c.status === 'approved' ? 'success' : 'primary'"
+                    left-icon="checkmark"
+                    :aria-pressed="c.status === 'approved' ? 'true' : 'false'"
+                    :disabled="busy === c.id"
+                    data-testid="finding-mark-good"
+                    @click="markGood(c)"
+                  >
+                    {{ c.status === 'approved' ? 'Marked good' : 'Mark good' }}
+                  </UiButton>
+                  <UiButton
+                    :size="narrow ? 'large' : 'small'"
+                    variant="secondary"
+                    data-testid="finding-edit"
+                    @click="startEdit(c)"
+                  >
+                    Edit
+                  </UiButton>
+                  <UiButton
+                    :size="narrow ? 'large' : 'small'"
+                    variant="secondary"
+                    :aria-expanded="open[c.id] ? 'true' : 'false'"
+                    data-testid="finding-discuss"
+                    @click="toggleDiscuss(c)"
+                  >
+                    Discuss
+                  </UiButton>
+                  <!-- A phone: Delete in sight beside the others (the person, 2026-11-28); a desktop keeps it behind ⋯. -->
+                  <UiButton
+                    v-if="narrow"
+                    size="large"
+                    variant="danger"
+                    :disabled="busy === c.id"
+                    data-testid="finding-delete"
+                    @click="deleteFinding(c)"
+                  >
+                    Delete
+                  </UiButton>
+                  <UiMenu
+                    v-else
+                    :items="[{ id: 'delete', label: 'Delete finding', icon: 'icon-delete', danger: true, testid: 'finding-delete' }]"
+                    align="left"
+                    @select="(id) => id === 'delete' && deleteFinding(c)"
+                  >
+                    <template #toggle="{ open: menuOpen, toggle }">
+                      <UiIconButton
+                        icon="icon-actions"
+                        size="md"
+                        tone="default"
+                        aria-label="More for this finding"
+                        :aria-expanded="menuOpen ? 'true' : 'false'"
+                        aria-haspopup="menu"
+                        data-testid="finding-more"
+                        @click="toggle"
+                      />
+                    </template>
+                  </UiMenu>
+                </Row>
+                </Stack>
+              </Box>
+              <CommentDiscussion
+                v-if="c.local && open[c.id]"
+                :pr="prNumber"
+                :repo="repo"
+                :workspace="workspace"
+                :comment="c"
+                :session="talks[c.id] || ''"
+                :collapsed="!!collapsed[c.id]"
+                @session="onSession(c.id, $event)"
+                @close="toggleDiscuss(c)"
+              />
+            </template>
+          </ThreadCard>
+
+          <!-- The findings "Ship it without comments" set aside: folded, each one restorable to go through and post. -->
+          <UiDisclosure
+            v-if="skippedItems.length"
+            v-model:open="skippedOpen"
+            row
+            data-testid="findings-skipped"
+          >
+            <template #summary>
+              Skipped ({{ skippedItems.length }})
+            </template>
+            <Stack gap="2">
+              <Row
+                v-for="row in skippedRows"
+                :key="row.c.id"
+                gap="3"
+                align="center"
+                data-testid="findings-skipped-item"
+              >
+                <Box
+                  fill
+                  min-width="0"
+                >
+                  <Stack gap="0">
+                    <UiText
+                      size="sm"
+                      weight="medium"
+                      truncate
+                    >
+                      {{ row.where }}
+                    </UiText>
+                    <UiText
+                      size="sm"
+                      tone="muted"
+                      truncate
+                    >
+                      {{ row.words }}
+                    </UiText>
+                  </Stack>
+                </Box>
+                <UiButton
+                  :size="narrow ? 'large' : 'small'"
+                  variant="secondary"
+                  :disabled="!!busy"
+                  :aria-label="`Restore the finding on ${ row.where }`"
+                  data-testid="finding-restore"
+                  @click="restore([row.c])"
+                >
+                  Restore
+                </UiButton>
+              </Row>
+              <Row v-if="skippedItems.length > 1">
+                <UiButton
+                  :size="narrow ? 'large' : 'small'"
+                  variant="secondary"
+                  :disabled="!!busy"
+                  data-testid="findings-restore-all"
+                  @click="restore(skippedItems)"
+                >
+                  Restore all {{ skippedItems.length }}
+                </UiButton>
+              </Row>
+            </Stack>
+          </UiDisclosure>
+        </Stack>
+      </Box>
+
+      <!--
+        Your threads, with what came back in them, and what was said outside them since the person's review, drawn as
+        the workspace's own links are (UiLinkAction, a pill after each, its title the name and tooltip). In the
+        workspace's sheet they are in its pinned footer with the decision (linksInFoot); a host with a decision of its
+        own (the pull request view's tracker) has them as the section's last row, under a divider, inside its box.
+      -->
+      <template v-if="linkRows.length && !linksInFoot">
+        <Divider />
+        <Box :pad-inline="heading ? 4 : null">
+          <Row
+            gap="4"
+            row-gap="0"
+            align="center"
+            wrap
+            role="group"
+            aria-label="On this pull request"
+            data-testid="findings-links"
+          >
+            <UiLinkAction
+              v-for="row in linkRows"
+              :key="row.id"
+              :badge="row.badge"
+              :badge-tone="row.tone"
+              :title="row.name"
+              :aria-label="row.name"
+              :data-testid="`findings-link-${ row.id }`"
+              @click="$emit('link', row.target)"
+            >
+              {{ row.label }}
+            </UiLinkAction>
+          </Row>
+        </Box>
+      </template>
     </template>
 
     <!--
@@ -996,17 +1280,48 @@ export default {
     -->
     <!-- A host with a decision of its own (decision="host") draws it; this section claims no footer then. -->
     <template v-if="!host">
-      <UiModalHead :footer="!!tally">
+      <UiModalHead :footer="footerShown || linksInFoot">
         <template #footer>
           <Row
             gap="4"
+            row-gap="3"
             align="center"
             justify="end"
             fill
+            wrap
             data-testid="findings-foot"
           >
+            <!-- The links on the footer's left and the decision on its right; on a phone, their row above it. -->
+            <Box
+              v-if="linksInFoot"
+              :fill="!narrow"
+              :min-width="narrow ? '100%' : ''"
+            >
+              <Row
+                gap="4"
+                row-gap="0"
+                align="center"
+                wrap
+                role="group"
+                aria-label="On this pull request"
+                data-testid="findings-links"
+              >
+                <UiLinkAction
+                  v-for="row in linkRows"
+                  :key="row.id"
+                  :badge="row.badge"
+                  :badge-tone="row.tone"
+                  :title="row.name"
+                  :aria-label="row.name"
+                  :data-testid="`findings-link-${ row.id }`"
+                  @click="$emit('link', row.target)"
+                >
+                  {{ row.label }}
+                </UiLinkAction>
+              </Row>
+            </Box>
             <UiSplitButton
-              v-if="replies && replies.ready"
+              v-if="footerShown && replies && replies.ready"
               ref="decide"
               :options="replySends"
               value="send"
@@ -1020,13 +1335,13 @@ export default {
               {{ sending ? 'Sending…' : decisionLabel }}
             </UiSplitButton>
             <UiSplitButton
-              v-else
+              v-else-if="footerShown"
               ref="decide"
               :options="[decideFace]"
               :value="decideFace.id"
               :menu="decideMenu"
               :label="decideFace.label"
-              :busy="!!posting"
+              :busy="!!posting || shipping"
               :block="narrow"
               :more-sheet="narrow"
               :more-label="`Ways to post the ${ findings ? findings.all : '' } findings`"
@@ -1035,7 +1350,7 @@ export default {
               @pick="decide"
               @more="decideSheet = true"
             >
-              {{ posting ? 'Posting…' : decideFace.label }}
+              {{ posting ? 'Posting…' : shipping ? 'Approving…' : decideFace.label }}
             </UiSplitButton>
           </Row>
         </template>
@@ -1046,7 +1361,7 @@ export default {
       v-if="decideSheet && decideMenu.length"
       :title="decideFace.label"
       :description="tally && tally.ready ? 'One review on GitHub. There\'s no unposting.' : `Mark the other ${ tally ? tally.all - tally.good : 0 } good first.`"
-      :items="decideMenu.map((row) => ({ id: row.id, label: row.disabled ? `${ row.label } (${ row.what })` : row.label, disabled: row.disabled }))"
+      :items="decideSheetRows"
       @pick="(id) => { decideSheet = false; decide(id); }"
       @close="decideSheet = false"
     />
@@ -1063,7 +1378,7 @@ export default {
         align="center"
       >
         <UiText size="sm">
-          {{ undo.list && undo.list.length > 1 ? `Marked ${ undo.list.length } good` : 'Marked good' }}
+          {{ undoSaid }}
         </UiText>
         <UiButton
           variant="link"

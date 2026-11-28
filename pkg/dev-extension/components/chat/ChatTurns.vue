@@ -301,7 +301,7 @@ defineExpose({ scrollToEnd, atBottom });
           <UiButton variant="link" size="small" @click="emit('stop')">Stop</UiButton>
         </Row>
         <!-- What is still going beside it: a row each for one or two, else one line that opens to three (SubagentStrip). -->
-        <SubagentStrip v-if="subagents?.length" :rows="subagents" :waiting="!working" :turn-at="turnAt" listed @all="emit('subagents', $event)" />
+        <SubagentStrip v-if="subagents?.length" :rows="subagents" :turn-at="turnAt" listed @all="emit('subagents', $event)" />
       </Stack>
     </Box>
 

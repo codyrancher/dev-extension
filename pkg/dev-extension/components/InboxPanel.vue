@@ -11,6 +11,8 @@
 import {
   Box, Row, Spacer, Stack, UiHeading, UiIconButton, UiList, UiNoticeRow, UiText,
 } from '../ui';
+import SetupAction from './setup/SetupAction.vue';
+import { runVersionAction, updatesView, updates } from '../release-updates';
 import {
   inboxState, dismissInboxItem, restoreInboxItem, runInboxAction,
 } from '../inbox';
@@ -28,7 +30,7 @@ export default {
   name: 'InboxPanel',
 
   components: {
-    Box, Row, Spacer, Stack, UiHeading, UiIconButton, UiList, UiNoticeRow, UiText,
+    Box, Row, Spacer, Stack, UiHeading, UiIconButton, UiList, UiNoticeRow, UiText, SetupAction,
   },
 
   props: {
@@ -49,7 +51,7 @@ export default {
 
   data() {
     return {
-      inbox: inboxState, showDismissed: false, busy: '', done: {}, errors: {}, now: Date.now(), timer: null, expanded: {}, severity: SEVERITY,
+      inbox: inboxState, showDismissed: false, busy: '', done: {}, errors: {}, now: Date.now(), timer: null, expanded: {}, severity: SEVERITY, updates,
     };
   },
 
@@ -131,6 +133,50 @@ export default {
       dismissInboxItem(item);
     },
 
+    /** The version item's icon: a spinner while something runs, a check once it is in, else its group's. */
+    versionIcon(item) {
+      if (item.spinner) {
+        return 'icon-spinner icon-spin';
+      }
+
+      return item.icon || this.severity[item.group].icon;
+    },
+
+    /**
+     * The version item's split button (onboarding P5, the design's 1.1 and 1.2): its face and caret rows run the same
+     * road as Settings → Dev version. A press that opens a sheet or another page closes the inbox first.
+     */
+    async pickVersion(item, id) {
+      // A preview (`?update=<id>`) changes what is drawn and nothing else: its presses do nothing.
+      if (new URLSearchParams(window.location.search).get('update')) {
+        return;
+      }
+      const row = [item.action, ...(item.menu || [])].find((r) => r && r.id === id) || {};
+      const leaves = ['changed', 'history', 'show-progress', 'go-back', 'finish-back', 'update', 'try-again'].includes(id);
+
+      this.busy = item.id;
+      this.errors = { ...this.errors, [item.id]: '' };
+      try {
+        if (leaves) {
+          this.$emit('close');
+        }
+        const said = await runVersionAction(id, updatesView(), row);
+
+        if (said) {
+          this.done = { ...this.done, [item.id]: said };
+          setTimeout(() => {
+            const { [item.id]: _gone, ...rest } = this.done;
+
+            this.done = rest;
+          }, 2000);
+        }
+      } catch (e) {
+        this.errors = { ...this.errors, [item.id]: e?.message || String(e) };
+      } finally {
+        this.busy = '';
+      }
+    },
+
     restore(item) {
       restoreInboxItem(item);
     },
@@ -198,45 +244,90 @@ export default {
       v-else
       label="Notifications"
     >
-      <UiNoticeRow
+      <template
         v-for="item in view.shown"
         :key="item.id"
-        :icon="severity[item.group].icon"
-        :tone="severity[item.group].tone"
-        :label="severity[item.group].label"
-        :message="item.title"
-        :description="since(item)"
-        :unread="item.group === 'fyi' && item.unread"
-        :action="item.action ? item.action.label : ''"
-        :action-expanded="item.action && item.action.id === 'notes' ? !!expanded[item.id] : null"
-        :busy="busy === item.id"
-        :done="!!done[item.id]"
-        :dismiss="item.dismissible ? 'Dismiss' : ''"
-        :action-testid="`dev-inbox-action-${ item.id }`"
-        :dismiss-testid="`dev-inbox-dismiss-${ item.id }`"
-        :data-inbox-item="item.id"
-        :data-testid="`dev-inbox-item-${ item.id }`"
-        @action="act(item)"
-        @dismiss="dismiss(item)"
       >
-        <UiText
-          v-if="item.action && item.action.id === 'notes' && expanded[item.id]"
-          as="p"
-          size="sm"
-          tone="secondary"
-          data-testid="dev-inbox-notes"
+        <UiNoticeRow
+          v-if="item.id === 'dev-version'"
+          :icon="versionIcon(item)"
+          :tone="item.icon === 'icon-checkmark' ? 'done' : severity[item.group].tone"
+          :label="severity[item.group].label"
+          :message="item.title"
+          :description="since(item)"
+          :unread="item.group === 'fyi' && item.unread"
+          :data-inbox-item="item.id"
+          :data-state="item.fp"
+          :data-testid="`dev-inbox-item-${ item.id }`"
         >
-          {{ item.notes }}
-        </UiText>
-        <UiText
-          v-if="errors[item.id]"
-          size="sm"
-          tone="error"
-          role="alert"
+          <UiText
+            v-if="item.sub"
+            size="sm"
+            :tone="item.subTone === 'attention' ? 'default' : 'muted'"
+            data-testid="dev-inbox-version-sub"
+          >
+            {{ item.sub }}
+          </UiText>
+          <SetupAction
+            v-if="item.action"
+            :face="item.action"
+            :menu="item.menu || []"
+            :variant="item.action.variant || (item.group === 'needs' || item.action.id === 'update' || item.action.id === 'reload' ? 'primary' : 'secondary')"
+            :busy="busy === item.id || (item.action.id === 'update' && updates.busy === 'update')"
+            :done="!!done[item.id]"
+            :done-label="typeof done[item.id] === 'string' ? done[item.id] : ''"
+            about="Dev's version"
+            :testid="`dev-inbox-action-${ item.id }`"
+            @pick="(id) => pickVersion(item, id)"
+          />
+          <UiText
+            v-if="errors[item.id]"
+            size="sm"
+            tone="error"
+            role="alert"
+          >
+            {{ errors[item.id] }}
+          </UiText>
+        </UiNoticeRow>
+        <UiNoticeRow
+          v-else
+          :icon="severity[item.group].icon"
+          :tone="severity[item.group].tone"
+          :label="severity[item.group].label"
+          :message="item.title"
+          :description="since(item)"
+          :unread="item.group === 'fyi' && item.unread"
+          :action="item.action ? item.action.label : ''"
+          :action-expanded="item.action && item.action.id === 'notes' ? !!expanded[item.id] : null"
+          :busy="busy === item.id"
+          :done="!!done[item.id]"
+          :dismiss="item.dismissible ? 'Dismiss' : ''"
+          :action-testid="`dev-inbox-action-${ item.id }`"
+          :dismiss-testid="`dev-inbox-dismiss-${ item.id }`"
+          :data-inbox-item="item.id"
+          :data-testid="`dev-inbox-item-${ item.id }`"
+          @action="act(item)"
+          @dismiss="dismiss(item)"
         >
-          {{ errors[item.id] }}
-        </UiText>
-      </UiNoticeRow>
+          <UiText
+            v-if="item.action && item.action.id === 'notes' && expanded[item.id]"
+            as="p"
+            size="sm"
+            tone="secondary"
+            data-testid="dev-inbox-notes"
+          >
+            {{ item.notes }}
+          </UiText>
+          <UiText
+            v-if="errors[item.id]"
+            size="sm"
+            tone="error"
+            role="alert"
+          >
+            {{ errors[item.id] }}
+          </UiText>
+        </UiNoticeRow>
+      </template>
     </UiList>
 
     <UiNoticeRow

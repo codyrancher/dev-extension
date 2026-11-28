@@ -43,7 +43,7 @@ export const SECRET_GROUPS: SecretGroup[] = [
   {
     id:    'vpn',
     title: 'VPN',
-    help:  'SUSE InfraVPN: paste /etc/openvpn/SUSE_Trust_Root.crt and /etc/openvpn/ta.key whole (sudo cat each). The one-time code is asked at login.',
+    help:  'The profile\'s server (remote), the lab machine that says whether it is reachable (probe), and its CA certificate and TLS key, pasted whole from the .ovpn or its files. The one-time code is asked at login.',
   },
   {
     id:    'letsencrypt',
@@ -82,6 +82,18 @@ export const GLOBAL_SECRETS: DevSecret[] = [
     label:    'Figma personal access token',
     required: false,
     group:    'services',
+  },
+  {
+    key:      'VPN_REMOTE',
+    label:    'VPN server: host:port/proto, several separated by commas (the profile\'s remote lines)',
+    required: false,
+    group:    'vpn',
+  },
+  {
+    key:      'VPN_PROBE',
+    label:    'A lab machine that answers once the VPN is up, as host:port (optional)',
+    required: false,
+    group:    'vpn',
   },
   {
     key:      'VPN_USERNAME',

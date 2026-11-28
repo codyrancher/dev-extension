@@ -110,7 +110,7 @@ Freshness legend: "push" means dev-api `hubPublish` on change (only the six topi
 
 | Entity | Source of truth | Copies and caches | Writers | Readers |
 |---|---|---|---|---|
-| **Jira ticket** | jira.suse.com | none in dev-api: raw proxy `/jira/rest/*` (server.mjs:13997) and `/my-work/jira/{KEY}/detail` / `options` (server.mjs:8150, 8195; `options` makes five Jira calls). Browser bug-workspace status, every 5 min per tab, in sessionStorage only (workspace-status.ts:637-662) | Jira users; dev-api `/apply` / `/attach` (server.mjs:8400, 8480) | MyWork Jira tab (myself plus 6 filters every 30 s, jira.ts:184-230), JiraTriage, bug-workspace rail |
+| **Jira ticket** | jira.example.com | none in dev-api: raw proxy `/jira/rest/*` (server.mjs:13997) and `/my-work/jira/{KEY}/detail` / `options` (server.mjs:8150, 8195; `options` makes five Jira calls). Browser bug-workspace status, every 5 min per tab, in sessionStorage only (workspace-status.ts:637-662) | Jira users; dev-api `/apply` / `/attach` (server.mjs:8400, 8480) | MyWork Jira tab (myself plus 6 filters every 30 s, jira.ts:184-230), JiraTriage, bug-workspace rail |
 | **Triage proposal** | file `.artifacts/jira-<KEY>/recommendation.json`, `run-<action>.json` (server.mjs:776, 8224-8520) | none (JiraTriage.vue:318: "rather than watched") | agents, JiraTriage | JiraTriage |
 | **Jira change log** | `.artifacts/.jira/changes.json`, at most 2000 entries (server.mjs:1006) | `/my-work/jira/changes` pump 30 s, unwatched | `recordJiraChange` | - |
 
@@ -140,7 +140,7 @@ Freshness legend: "push" means dev-api `hubPublish` on change (only the six topi
 | **Focus cards** | bundled `cards.generated.ts` (20 modules), overlaid by CMs `dev-card-<id>` `card.js` (focus-cards.ts:1-70) | `loadedCards`, from a raw k8s list+watch, the only browser k8s watch (focus-cards.ts:268-391) | agents via dev-api `/focus/cards/{id}` (server.mjs:7581-7584) | Focus |
 | **Focus deck state** | prefs `focus.*` (above) | in the Focus page | Focus `remember()` | Focus `focusDeck` (focus.ts:514) |
 | **Strata notes / labels / line labels / images** | SQLite `/dev-workspaces/.strata/strata.db` (or `strata-test.db`), no user column (dev-api/strata-store.mjs:7-12) | browser Pinia-style stores, loaded once per visit, no push (strata/stores.ts:555-563) | Strata pages through a serial write chain (strata/stores.ts:20-35) | Strata pages; daily backup to GitHub `<login>/strata` (server.mjs:7202-7340) |
-| **Skills / prompts** | GitHub `codyrancher/ai-skills-priv@main` tarball (HEAD check every 60 s or more), snapshot CM `dev-ai-skills`; overrides and `prompt__*` in CM `dev-skills` (server.mjs:1840-2160, 3924-4066) | `aiSkills` memory; seed version `fnv(baked)+sha+rv` | Skills page, Focus prompt editor | seed for workspaces (`/agent-seed`), rail `readPrompts`, `templatePrompt` (server.mjs:12943) |
+| **Skills / prompts** | GitHub `octo-org/skills@main` tarball (HEAD check every 60 s or more), snapshot CM `dev-ai-skills`; overrides and `prompt__*` in CM `dev-skills` (server.mjs:1840-2160, 3924-4066) | `aiSkills` memory; seed version `fnv(baked)+sha+rv` | Skills page, Focus prompt editor | seed for workspaces (`/agent-seed`), rail `readPrompts`, `templatePrompt` (server.mjs:12943) |
 
 ### 2.7 Infrastructure-facing entities
 

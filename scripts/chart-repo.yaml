@@ -1,10 +1,16 @@
 # The Helm repository Rancher installs the Dev extension from, served inside the cluster.
 #
-# The source moved to the private codyrancher/dev-extension-priv, and Rancher fetches a chart
-# repository and a UI plugin without credentials - so GitHub Pages and raw.githubusercontent.com
-# are out. This serves the repo's `charts` branch (written by scripts/publish-local.sh) from inside
-# the cluster instead: `sync` fetches the branch with the GitHub token from the Dev extension's
-# secret store whenever it moves, and `web` serves the checkout.
+# The source is a private repository, and Rancher fetches a chart repository and a UI plugin
+# without credentials - so GitHub Pages and raw.githubusercontent.com are out. This serves the
+# repository's `charts` branch (written by the release runner) from inside the cluster instead:
+# `sync` fetches the branch whenever it moves, and `web` serves the checkout.
+#
+# Which repository is the `extensionRepo` key of the ConfigMap dev-system/dev-settings (owner/name),
+# and the token it is fetched with is GH_TOKEN in the Secret dev-system/dev-extension-repo-token:
+#
+#   kubectl -n dev-system create secret generic dev-extension-repo-token --from-literal=GH_TOKEN=<token>
+#
+# Without either, `sync` says which is missing in its log and `web` keeps serving the last checkout.
 #
 # A fixed ClusterIP because Rancher runs as one Docker container with k3s inside it: its process
 # reaches a cluster IP but cannot resolve cluster DNS names. The ClusterRepo, the chart's icon and
@@ -53,16 +59,19 @@ spec:
           args:
             - |
               # Fetch the branch when its head moves; check every 15 s. The token is read on every
-              # pass from the mounted Secret, so one changed in Settings is picked up without a
-              # restart. The git directory is kept apart from what is served.
+              # pass from the mounted Secret, so a replaced one is picked up without a restart. The
+              # git directory is kept apart from what is served.
               set -u
               git config --global --add safe.directory '*'
               [ -e /srv/.git ] || git init -q --separate-git-dir /git/repo /srv
               last=""
               while true; do
+                if [ -z "${REPO:-}" ]; then
+                  echo "no extensionRepo in dev-system/dev-settings"; sleep 30; continue
+                fi
                 t=$(cat /token/GH_TOKEN 2>/dev/null || true)
                 if [ -z "$t" ]; then
-                  echo "no GH_TOKEN in the secret store"; sleep 30; continue
+                  echo "no token: GH_TOKEN in dev-system/dev-extension-repo-token"; sleep 30; continue
                 fi
                 h=$(printf 'x-access-token:%s' "$t" | base64 | tr -d '\n')
                 auth="http.extraheader=AUTHORIZATION: basic $h"
@@ -84,7 +93,8 @@ spec:
               done
           env:
             - name: REPO
-              value: codyrancher/dev-extension-priv
+              valueFrom:
+                configMapKeyRef: { name: dev-settings, key: extensionRepo, optional: true }
             - name: BRANCH
               value: charts
           resources:
@@ -113,6 +123,7 @@ spec:
           emptyDir: {}
         - name: token
           secret:
-            secretName: dev-secrets-local---user-r4mdd
+            secretName: dev-extension-repo-token
+            optional: true
             items:
               - { key: GH_TOKEN, path: GH_TOKEN }

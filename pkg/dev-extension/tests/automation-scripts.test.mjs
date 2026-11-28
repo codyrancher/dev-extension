@@ -190,13 +190,13 @@ test('new-commits condition: asked again by name, or my review dismissed by the 
   assert.equal(holds({ ...base, myReview: null }), false, 'never reviewed it');
 });
 
-const TEAM = 'marcelofukumoto rak-phillip aalves08 nwmac';
+const TEAM = 'reviewer-one reviewer-two reviewer-three reviewer-four';
 
 test('review script: a teammate\'s PR is reviewed, anyone else\'s only gets its workspace', { skip: !hasShell && 'no sh/curl' }, async() => {
   const pr = (author) => ({
     kind: 'pr', repo: 'rancher/dashboard', number: 7, title: 'T', author,
   });
-  const mate = await run(REVIEW_PR_SCRIPT, pr('AAlves08'), undefined, { TEAM });
+  const mate = await run(REVIEW_PR_SCRIPT, pr('Reviewer-Three'), undefined, { TEAM });
 
   assert.equal(mate.code, 0, mate.stderr);
   assert.equal(sent(mate).message.template, 'review', 'case does not matter: GitHub logins are not case-sensitive');
@@ -216,7 +216,7 @@ test('new-commits script: a PR I reviewed before is reviewed again whoever wrote
   });
 
   // The first review is the team's call (REVIEW_PR_SCRIPT); a second pass only follows one I made.
-  assert.equal(sent(await run(REVIEW_NEW_COMMITS_SCRIPT, payload('rak-phillip'), undefined, { TEAM })).message.template, 'review-again');
+  assert.equal(sent(await run(REVIEW_NEW_COMMITS_SCRIPT, payload('reviewer-two'), undefined, { TEAM })).message.template, 'review-again');
   assert.equal(sent(await run(REVIEW_NEW_COMMITS_SCRIPT, payload('rushk014'), undefined, { TEAM })).message.template, 'review-again');
 });
 
@@ -229,7 +229,7 @@ test('address-feedback script: a reviewer off the team is left for me, and nothi
   assert.equal(other.code, 0, other.stderr);
   assert.equal(other.asked.length, 0);
   assert.match(other.stdout, /not on my team.*nothing was sent to the agent/);
-  const mate = await run(ADDRESS_FEEDBACK_SCRIPT, review('nwmac'), { status: 200, body: { note: 'Sent to Fix #11 in issue-11.' } }, { TEAM, EVENT_WORKSPACE: 'issue-11' });
+  const mate = await run(ADDRESS_FEEDBACK_SCRIPT, review('reviewer-four'), { status: 200, body: { note: 'Sent to Fix #11 in issue-11.' } }, { TEAM, EVENT_WORKSPACE: 'issue-11' });
 
   assert.equal(mate.asked.length, 1);
   assert.equal(mate.stdout.trim().split('\n').pop(), 'Sent to Fix #11 in issue-11.');
@@ -246,7 +246,7 @@ const assignedIssue = (over = {}) => ({
   draft:     false,
   author:    'link-duan',
   labels:    ['area/auth', 'kind/bug'],
-  assignees: ['codyrancher', 'izaac'],
+  assignees: ['octocat', 'izaac'],
   roles:     {
     assignee: true, requested: false, reviewer: false, author: false, workspace: false
   },
@@ -304,7 +304,7 @@ test('fix script: dev-api refusing is a failed run with its answer', { skip: !ha
 test('fix condition: an open issue assigned to me that has no workspace yet', async() => {
   const vm = await import('node:vm');
   const { conditionScope } = await import('../dev-api/automation-rules.mjs');
-  const holds = (payload, workspace = '') => FIX_ASSIGNED_CONDITION.split('\n').every((line) => vm.runInContext(`(${ line }\n)`, vm.createContext(conditionScope({ payload, workspace }, 'codyrancher'))));
+  const holds = (payload, workspace = '') => FIX_ASSIGNED_CONDITION.split('\n').every((line) => vm.runInContext(`(${ line }\n)`, vm.createContext(conditionScope({ payload, workspace }, 'octocat'))));
 
   assert.deepEqual(FIX_ASSIGNED_CONDITION.split('\n'), ["p.kind === 'issue'", "p.state === 'open'", 'p.roles.assignee', '!workspace']);
   assert.equal(holds(assignedIssue()), true);

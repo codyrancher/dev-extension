@@ -83,6 +83,9 @@ test('a caller that can be placed is answered from their own store first, and ne
 
   assert.equal(secretFromList(two, 'GH_TOKEN', 'bob'), 'bob-token', 'the caller\'s own, with two stores and no standing owner');
   assert.equal(secretFromList(two, 'GH_TOKEN', 'bob', 'alice'), 'bob-token', 'the caller outranks the standing owner');
-  assert.equal(secretFromList(two, 'GH_TOKEN', 'carol', 'alice'), 'alice-token', 'a caller with no store falls to the standing owner');
-  assert.throws(() => secretFromList(two, 'GH_TOKEN', 'carol'), (e) => e.status === 409, 'and with none, refuses');
+  // Onboarding P3 (P-6): a caller who can be placed and has no store of their own is answered with nothing, so the
+  // action asks them for theirs; it never borrows the standing owner's or anybody else's.
+  assert.equal(secretFromList(two, 'GH_TOKEN', 'carol', 'alice'), '', 'a caller with no store is not given the standing owner\'s');
+  assert.equal(secretFromList(two, 'GH_TOKEN', 'carol'), '', 'nor anybody\'s');
+  assert.throws(() => secretFromList(two, 'GH_TOKEN', ''), (e) => e.status === 409, 'a call nobody can place, with two stores and no owner, is still refused');
 });

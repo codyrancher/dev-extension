@@ -54,7 +54,7 @@ export function queueStanding(answer) {
   const reason = String(poll.reason || '');
 
   if (/no github token/i.test(reason)) {
-    return { state: 'setup', note: 'The queue is built from GitHub, and no token is set yet. Add one in Settings and this fills with what is waiting on you.' };
+    return { state: 'setup', note: 'Connect GitHub to see the pull requests and issues waiting on you.' };
   }
   if (poll.state === 'never') {
     return { state: 'unavailable', note: `dev-api has not read your GitHub work yet: ${ reason || 'it does within seconds of starting' }.` };

@@ -39,17 +39,28 @@ export function rancherSingleApp(): Json {
     spec:       {
       description: "A Rancher server on one EC2 node, provisioned for it: the quickest Rancher of your own. GitHub login is wired to the same GitHub app the parent uses; reach it at <name>.<node ip>.sslip.io and add that /verify-auth URL to the app's callback list. Not HA: one node, one replica.",
       values:      {
-        adminPassword: "rancher-ha-changeme",
+        // No password here (P2's design section 3): Dev makes one for each instance as it creates it
+        // (instance-password.mjs) and keeps it in the instance's own Secret rancher-admin. Empty for an
+        // instance made by hand, whose Rancher then makes a random bootstrap password of its own.
+        adminPassword: "",
         cloudCredentials: "# no cloud credentials selected",
-        githubClientId: "Ov23liZrckyC1PFKoW6b",
+        // The managing Rancher's own GitHub app, read from its AuthConfig at create time (ranchers.ts,
+        // managedValues). Empty is an instance with local login only.
+        githubClientId: "",
         // Empty, and filled in at create time from the managing Rancher's own GitHub config -
         // see githubSecretValues in ranchers.ts. It used to be the literal secret, committed
         // here: every reader of this repository had an org's OAuth credential, and rotating it
         // silently broke every instance already installed, because nothing compared the two.
         githubClientSecret: "",
-        githubUserId: "55104481",
-        // Everyone else made an administrator, from dev-system/dev-instance-admins on the managing
-        // Rancher: createRancherInstance renders that ConfigMap into these two (instance-admins.mjs).
+        // Whether the instance logs in with GitHub: "false" when the managing Rancher has no GitHub
+        // app to share, which leaves the bootstrap admin (adminPassword) as the only login.
+        githubAuth: "true",
+        // Who made it, as `<login> (github)` or `<user id> (local)`, for a person reading the
+        // Installation. Set at create time; an Installation without it predates per-creator admins.
+        creator: "",
+        // The administrators, from the managing Rancher at create time: the creator, everyone in
+        // dev-system/dev-instance-admins and the organizations of the `instanceAdminOrgs` setting.
+        // createRancherInstance renders them into these two (instance-admins.mjs).
         // YAML comments rather than empty, because an empty value is an unset one and the install
         // form would ask for it.
         adminPrincipals: "      # nobody else listed",
@@ -67,7 +78,8 @@ export function rancherSingleApp(): Json {
         primeAuth: "e30=",
       },
       valueLabels: {
-        adminPassword: "Admin password",
+        adminPassword: "Admin password: made for each instance, kept in its Secret rancher-admin",
+        creator: "Who made it",
         host: "Public name this Rancher answers on, so it can be given a certificate; none for the address alone",
         image: "Rancher image",
         primeAuth: "Docker config the image is pulled with, base64; e30= (an empty config) for a community image",
@@ -170,7 +182,8 @@ roleRef:
 #
 # Rancher reads it once, on the first start of a cluster that has no admin yet, and stores a
 # hash - so changing this afterwards changes nothing, and the secret is kept only because
-# Rancher re-reads it while bootstrapping is still in progress.
+# Rancher re-reads it while bootstrapping is still in progress. Quoted, so an instance with no
+# password of its own renders an empty string (Rancher then makes one) rather than a null.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -180,7 +193,22 @@ metadata:
     app: \${install}-rancher
 type: Opaque
 stringData:
-  bootstrapPassword: \${adminPassword}
+  bootstrapPassword: "\${adminPassword}"
+---
+# The admin password as Dev reads it back to copy for the person (instance-password.mjs): the
+# same value, under the name a Rancher tool's has. Empty for an instance made before passwords
+# were its own, which is how Dev knows to offer "Set a new password"; that press sets the new
+# one on the instance and then in adminPassword, so this render follows it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: rancher-admin
+  namespace: cattle-system
+  labels:
+    app: \${install}-rancher
+type: Opaque
+stringData:
+  password: "\${adminPassword}"
 `,
         },
         {
@@ -227,7 +255,7 @@ data:
 # Every instance this App has ever built did exactly that, from its first minute. Measured in
 # the parent's own log across four instances and fifty days: 357 tunnel sessions, 318 of them
 # exactly 3 seconds, none longer than 5, every one ending in 'websocket: close 1006', reconnecting
-# on the kubelet's 5-minute CrashLoopBackOff cap for ever. otter did it 1,329 times. That is the
+# on the kubelet's 5-minute CrashLoopBackOff cap for ever. One instance did it 1,329 times. That is the
 # whole of "the instances are unstable": the management link never held for five seconds, and the
 # dashboard reported the 5-minute cycle as a Rancher flapping between ready and installing.
 #
@@ -386,7 +414,7 @@ spec:
             # It is NOT, however, what was happening here. This comment used to say the second
             # Rancher takes fleet-agent over and "the first one loses the cluster", and that was
             # read as explaining the parent's disconnected agent. Measured instead: a day after
-            # install, heron's fleet-agent is still owned by the parent and still reporting, and
+            # install, an instance's fleet-agent is still owned by the parent and still reporting, and
             # the parent's agent had already been crash-looping for 42 seconds before this app's
             # bundle even existed. The agent was dying for its own reason - see the Service note
             # in 30-service.yaml - and this sentence was the alibi.
@@ -750,15 +778,15 @@ stringData:
 #
 # so the User object can be written before anybody has ever logged in, and the login finds it
 # instead of making a second one. The GlobalRoleBinding next to it can then name that user
-# directly. Everyone besides githubUserId comes from dev-system/dev-instance-admins on the
-# managing Rancher, rendered into the adminPrincipals and adminUsers values below the same way: the
-# allow-list entry decides who may log in at all, and an admin who is not on it cannot get far
-# enough to use the binding.
+# directly. Who they are - the person who created this instance, everyone in
+# dev-system/dev-instance-admins on the managing Rancher, and the organizations its
+# instanceAdminOrgs setting names - is rendered into the adminPrincipals and adminUsers values
+# below: the allow-list entry decides who may log in at all, and an admin who is not on it cannot
+# get far enough to use the binding. With none of them, only the bootstrap admin can log in.
 #
 # The label Rancher puts on the users it creates itself is an index and is deliberately not
 # reproduced: this Rancher's own admin carries a GitHub principal without one and resolves by
 # principalIds alone, so the index is an optimisation rather than the lookup.
-# codyrancher - https://github.com/codyrancher - github user id 55104481
 #
 # Why these are a ConfigMap and a sidecar rather than resources of this bundle: they are
 # Rancher's own kinds (management.cattle.io/v3), whose CRDs exist only once the Rancher in
@@ -782,11 +810,9 @@ data:
       annotations:
         helm.sh/resource-policy: keep
     type: githubConfig
-    enabled: true
+    enabled: \${githubAuth}
     accessMode: restricted
     allowedPrincipalIds:
-      - github_user://\${githubUserId}
-      - github_org://9343010
 \${adminPrincipals}
     clientId: \${githubClientId}
     clientSecret: cattle-global-data:githubconfig-clientsecret
@@ -841,31 +867,6 @@ data:
     description: dev-extension agents
     token: \${agentToken}
   admins.yaml: |
-    apiVersion: management.cattle.io/v3
-    kind: User
-    metadata:
-      name: u-ukjm7tnoza
-    displayName: codyrancher
-    principalIds:
-      - github_user://55104481
-      - local://u-ukjm7tnoza
-    ---
-    apiVersion: management.cattle.io/v3
-    kind: GlobalRoleBinding
-    metadata:
-      name: grb-admin-u-ukjm7tnoza
-    globalRoleName: admin
-    userName: u-ukjm7tnoza
-    ---
-    # Everyone in the rancher GitHub org (id 9343010) is an administrator here:
-    # the org is in allowedPrincipalIds above so members can log in, and this binds the
-    # org group principal to the admin global role.
-    apiVersion: management.cattle.io/v3
-    kind: GlobalRoleBinding
-    metadata:
-      name: grb-admin-rancher-org
-    globalRoleName: admin
-    groupPrincipalName: github_org://9343010
 \${adminUsers}
 `,
         },
@@ -959,7 +960,7 @@ export function rancherShareApp(): Json {
         hostCluster: "Management id of the cluster the share runs on",
         ingressClass: "Ingress class of the cluster the share runs on (traefik on the sidebar's Ranchers)",
         port: "Port nginx listens on",
-        rancherUpstream: "The Rancher to front, by its in-cluster Service, e.g. http://otter-rancher.cattle-system.svc.cluster.local:80",
+        rancherUpstream: "The Rancher to front, by its in-cluster Service, e.g. http://<instance>-rancher.cattle-system.svc.cluster.local:80",
       },
       templates: [
         {
@@ -1200,7 +1201,7 @@ export function rancherMasterApp(): Json {
         hostCluster:     "Management id of the cluster it runs on",
         ingressClass:    "Ingress class of the cluster it runs on (traefik on the sidebar's Ranchers)",
         port:            "Port nginx listens on",
-        rancherUpstream: "The Rancher to front, by its in-cluster Service, e.g. http://otter-rancher.cattle-system.svc.cluster.local:80",
+        rancherUpstream: "The Rancher to front, by its in-cluster Service, e.g. http://<instance>-rancher.cattle-system.svc.cluster.local:80",
         keep:            "How many master builds to keep for going back to",
         interval:        "Seconds between looks at master",
       },

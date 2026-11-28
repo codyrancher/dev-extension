@@ -6,6 +6,7 @@
 import { ACTIONS, needsOf } from '../row-actions.mjs';
 import { pressed, NOT_PRESSED } from './next-up-press.mjs';
 import { requireSetup } from './setup-gate';
+import { requireAuthor } from '../connect';
 import {
   startPrReview, startIssueFix, startAlertFix, startDependabotReview, startCiTriage, startJiraTriage, startDiscussion,
   ensureWorkspace,
@@ -90,6 +91,11 @@ export async function startNextUp(id: string, item: Json, press: Event | null): 
   }
   const store = homeStore();
   const repo = repoOf(item);
+
+  // The first fix confirms who commits and where it is pushed, once, before the workspace is made (P3, 3.3).
+  if (['fix', 'fix-ci', 'alert-fix'].includes(id) && !(await requireAuthor(repo))) {
+    return { ok: false, cancelled: true };
+  }
   const pr = { number: item.number, title: item.data?.pr?.title || item.title || '', issue: item.data?.pr?.issue || null };
 
   try {

@@ -28,10 +28,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { LIVE_LIBRARY, LIVE_SERVE, liveConfigFiles } from '../live-tool.mjs';
 import {
-  LIVE_PLUGIN_NAME, LIVE_PLUGIN_NAMESPACE, LIVE_PLUGIN_VERSION, LIVE_PLUGIN_REPOS, LIVE_PLUGIN_RULES,
+  LIVE_PLUGIN_NAME, LIVE_PLUGIN_NAMESPACE, LIVE_PLUGIN_VERSION, livePluginRepos, LIVE_PLUGIN_RULES,
   livePluginEndpoint, livePluginNamespaceOf, livePluginBody, livePluginState, livePluginAction, livePluginWanted,
 } from '../live-plugin.mjs';
-import { LIVE_SLOT_REPOS, liveSlotRecord, liveSlotUrl } from '../dev-api/live-slot.mjs';
+import { liveSlotRepos, liveSlotRecord, liveSlotUrl } from '../dev-api/live-slot.mjs';
+import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { SITES } from './page-write-sites.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
@@ -68,6 +69,7 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'livedev-p3-'));
 process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
 fs.copyFileSync(path.join(PKG, 'live-tool.mjs'), path.join(scratch, 'live-tool.mjs'));
 fs.copyFileSync(path.join(PKG, 'live-plugin.mjs'), path.join(scratch, 'live-plugin.mjs'));
+fs.copyFileSync(path.join(PKG, 'dev-settings.mjs'), path.join(scratch, 'dev-settings.mjs'));
 fs.copyFileSync(path.join(PKG, 'live-feed.mjs'), path.join(scratch, 'live-feed.mjs'));
 // Live reload (2026-11-17), run for real: the feed hands it every push, and tests/live-reload.test.mjs holds what it does.
 for (const file of ['live-reload.mjs', 'live-menu.mjs', 'release-pin.mjs']) {
@@ -359,8 +361,12 @@ test('the UIPlugin body: the build\'s version, the tool\'s entry through the ser
   assert.equal(liveSlotRecord({ binding: { workspace: 'w', namespace: NS }, tool: { proxy: `/k8s/clusters/local/api/v1/namespaces/${ NS }/services/http:${ NS }:80/proxy/` } }).tool.entry, ENDPOINT);
   assert.equal(livePluginNamespaceOf(ENDPOINT), NS);
   assert.equal(liveSlotUrl(NS), `http://${ NS }.${ NS }.svc:80`);
-  // One repository, named the same in the page and in dev-api.
-  assert.deepEqual(LIVE_PLUGIN_REPOS, LIVE_SLOT_REPOS);
+  // One repository, named the same in the page and in dev-api: the cluster's extensionRepo setting.
+  devSettingsUse(devSettingsFrom({ extensionRepo: 'octo-org/dev-extension' }));
+  assert.deepEqual(livePluginRepos(), liveSlotRepos());
+  assert.deepEqual(livePluginRepos(), ['octo-org/dev-extension']);
+  devSettingsUse(devSettingsFrom({}));
+  assert.deepEqual(livePluginRepos(), liveSlotRepos());
   // Shell 3.0.11 loads a direct plugin from its endpoint itself (the rig runs that text).
   const loader = fs.readFileSync(path.join(PKG, '..', '..', 'node_modules', '@rancher', 'shell', 'core', 'extension-manager-impl.js'), 'utf8');
 
@@ -791,7 +797,8 @@ test('the sizes: dev-api as sent under its budget, grown by Phase 3\'s pieces an
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 332,600 since Phase 5a, whose pieces are measured out below as well.
-  assert.ok(devApiAsSent() < 410_000, `about 327,300, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24) (${ devApiAsSent() })`);
+  // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
+  assert.ok(devApiAsSent() < 420_000, `about 327,300, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24) (${ devApiAsSent() })`);
   assert.ok(share > 3_000 && share < 6_000, `Phase 3's pieces of dev-api: ${ share } bytes`);
   assert.ok(devSource.length - share - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P1_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 3's`);
   // The page's pieces are not in dev-api: no tab code, no create.

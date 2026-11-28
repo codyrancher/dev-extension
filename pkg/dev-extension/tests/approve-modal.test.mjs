@@ -9,14 +9,11 @@ import { fileURLToPath } from 'node:url';
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 
-test('Approve asks for the message and nothing else', () => {
+test('Approve is "Ship it without comments": a question naming the PR and the count, no message box, no attachments', () => {
   const rail = read('components/WorkspaceRail.vue');
-  const modal = rail.slice(rail.indexOf(':title="`Approve PR #${ status.pr }`"'), rail.indexOf('</DevModal>', rail.indexOf(':title="`Approve PR #${ status.pr }`"')));
 
-  assert.match(modal, /title="Your message"/);
-  assert.doesNotMatch(modal, /title="Attach"|From this machine|approveFile/);
-  assert.doesNotMatch(modal, /Goes on the PR as the approval's body/, 'nor the line under the box (2026-11-20)');
-  assert.match(rail, /this\.approving = \{ message: '', error: '' \};/, 'nothing listed or read when it opens');
+  assert.doesNotMatch(rail, /title="Your message"|Approve PR #/, 'no dialog of its own (2026-11-28)');
+  assert.match(rail, /if \(!await this\.askQuestion\(shipWithoutQuestion\(pr, live\.length\)\)\) \{/);
   assert.doesNotMatch(rail, /async attachFile\(|async attach\(file\)/);
   assert.doesNotMatch(read('reviews.ts'), /export async function attachToPr\(/);
 });

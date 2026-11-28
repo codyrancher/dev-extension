@@ -34,7 +34,7 @@ What moved most, in one line each:
 - Rancher v2.15.1's served dashboard (`/dashboard/js/index.2a475252.js`, read 2026-11-15), and `@rancher/shell`
   3.0.11 in the repo's `node_modules`. There is still no rancher/dashboard checkout; where Rancher's server-side
   behaviour matters and was not read, the text says so.
-- codyrancher/ai-skills-priv at `3e858310` (2026-11-12) for `layout.mjs`.
+- octo-org/skills at `3e858310` (2026-11-12) for `layout.mjs`.
 - The Extension Studio clone at `/tmp/claude-1000/extension-studio` (last commit 2026-09-05), for §3's history.
 - Read-only GETs on the local cluster, recorded in Appendix A.
 
@@ -44,8 +44,8 @@ What moved most, in one line each:
 
 **Status: Changed** (where the build runs, how a tab picks a bundle, how a live tab reaches a live dev-api). The idea is as planned.
 
-1. **An experiment is a workspace** on `codyrancher/dev-extension-priv` (an `lte-` workspace, made by `POST /workspaces`
-   and labelled since step 17 with `dev.rancher.io/repo=codyrancher__dev-extension-priv`). One experiment at a time
+1. **An experiment is a workspace** on `octo-org/dev-extension` (an `lte-` workspace, made by `POST /workspaces`
+   and labelled since step 17 with `dev.rancher.io/repo=octo-org__dev-extension`). One experiment at a time
    holds **the live slot**.
 2. **`extension-live` is a tool of that workspace** (namespace `dev-<ws>-extension-live`), started, leased and swept
    like a dev server. It builds `pkg/dev-extension` as a UMD library with webpack `--watch` and serves the **last
@@ -66,7 +66,7 @@ What moved most, in one line each:
 
 ```mermaid
 flowchart LR
-  subgraph Browser["Owner's browser (rancher.ourhome.dev)"]
+  subgraph Browser["Owner's browser (rancher.example.com)"]
     TS["tab A: channel=stable"]
     TL["tab B: channel=live"]
   end
@@ -112,7 +112,7 @@ flowchart LR
 | The bundle | UIPlugin `dev-extension` 0.3.802, `cacheState: cached`, `noAuth: true`, endpoint `http://10.43.200.80/extensions/dev-extension/0.3.802` | The main file is 5,324,541 bytes minified. Its chunks are named by id (`dev-extension-0.3.802.umd.min.<id>.js`), not by content hash. Being `noAuth`, it is listed and loaded on the login page too. |
 | Publish | `scripts/publish-local.sh` and `install-local.sh <v>`, run from the workstation | Unchanged since the plan. The build is a docker job on the workstation (`build-pkg` took 35.9 s in the last logged run, 2026-10-12). `charts` is force-pushed as one commit holding 10 versions; `dev-extension-repo` on 10.43.200.80 serves it about 15 s later; the install is forceUpdate, then `?action=upgrade`, retried until the UIPlugin flips. No CI: Actions are disabled. **The page makes no catalog upgrade today**: there is no `?action=upgrade` or `forceUpdate` anywhere in the package, so §8's hand-off is new code. |
 | Installation | The page, on every load: `installDevResources` (api.ts, from product.ts), `ensureAgent` (index.ts), `ensureCertControllers` (DevSidebar), the default and tool Apps (`ensureDefaultApp`, `lteApps`) | Four sources now: dev-api, external-services-api, ui-aggregator-api and the agent seed. Sources go through `ensureSourceConfigMap`; roles, Services and the APIService through `ensureVersioned` (C1); the agent seed and Deployment through `ensureCurrent` with the release label (0.3.780). **An older tab leaves a later release's objects alone everywhere.** dev-api ships gzipped behind a loader since 0.3.787: 318,793 bytes as the PUT carries it, of a 900,000 budget. |
-| The page's roads | ui-aggregator-api (C1-C5), APIService `v1alpha1.ui.dev-extension.ourhome.dev` | Every write to dev-api goes through `devapis/<area>/proxy`, an allowlist of about 36 entries (C4a); the hub, chat, terminal and agents' stream through `streams/<kind>/proxy` (C5); the workspace list and statuses through two resources (C3); a workspace's stop and five Kubernetes writes are made as the person (C2, C4b). Each road falls back to dev-api's service proxy on a 404 or 503 that did not come from dev-api. **The aggregator has 580 bytes of its 92,000 budget left**, it may impersonate anyone (so it is the cluster's trust base), and an unavailable APIService stops every namespace deletion on the cluster, which is why it is its own process. |
+| The page's roads | ui-aggregator-api (C1-C5), APIService `v1alpha1.$UI_AGG_GROUP` | Every write to dev-api goes through `devapis/<area>/proxy`, an allowlist of about 36 entries (C4a); the hub, chat, terminal and agents' stream through `streams/<kind>/proxy` (C5); the workspace list and statuses through two resources (C3); a workspace's stop and five Kubernetes writes are made as the person (C2, C4b). Each road falls back to dev-api's service proxy on a 404 or 503 that did not come from dev-api. **The aggregator has 580 bytes of its 92,000 budget left**, it may impersonate anyone (so it is the cluster's trust base), and an unavailable APIService stops every namespace deletion on the cluster, which is why it is its own process. |
 | dev-api's coordination | Lease `dev-system/dev-api-holder` (step 12); `lease.json` is gone (step 21) | Holder-only work reads `auto.holder` (about 30 sites): setups, removals, renders, idle stops, the status tick, automations, the seed rollout, Strata's backup, agents-api's supervision, the identity backfill. **Every write except a conversation's typing, keys, thinking and image, and Jira's pass-through, is passed to the holder**, which believes the write's first address only from a pod labelled `app=dev-api`. Still run in every process: the informer (step 10), housekeeping's sweep (it removes trees, revokes tokens and ends conversations), `restIdle`, `reconcileTeardown`, `reconcileWorkspaces`, `reapTools`, and the followers of agents-api and external-services-api. |
 | dev-api's address in the page | `DEV_API` and `devApiOn(cluster)` in api.ts (step 21) | One place. Two plain modules that node runs without the page, `ui-aggregator-write.mjs` and `ui-aggregator-stream.mjs`, keep the literal `http:dev-api:8080` path, and a test holds them equal to `DEV_API`. |
 | dev-api's downstreams | `AGENTS_API_URL` read from env (default `http://agents-api.dev-agents.svc:8111`); `EXT_SERVICES_URL` fixed at `http://external-services-api.dev-system.svc:8080` | Half of the plan's "downstreams from env" is there. |
@@ -214,10 +214,10 @@ conversations and the github-browser login live there.
 
 **Status: Changed** in its mechanics (how the slot starts, decision 6, how Ship starts). The loop itself is as planned.
 
-1. **Start.** On a workspace of `codyrancher/dev-extension-priv`, the owner presses **Start** on the Live tab (Phase 4) or, until
+1. **Start.** On a workspace of `octo-org/dev-extension`, the owner presses **Start** on the Live tab (Phase 4) or, until
    then, on the workspace's Tools list.
    - A new experiment is a workspace made the usual way (`POST /workspaces {repo, message}` through the aggregator's
-     `devapis/workspaces/proxy`), labelled `kind=other` and `repo=codyrancher__dev-extension-priv`.
+     `devapis/workspaces/proxy`), labelled `kind=other` and `repo=octo-org__dev-extension`.
    - **Start is `POST /tools/<ws>/extension-live`**, which the aggregator already forwards with the person. dev-api refuses it from
      inside a workspace: an agent never binds the slot (decision 3).
    - dev-api renders the tool. The first build waits for the workspace's own `yarn install`, as the dev-server tool does, and is
@@ -780,7 +780,7 @@ flowchart TD
 **Status: Changed** (decision 3 trims `bin/live`; layout.mjs was read).
 
 **In a dev-extension workspace** (the experiment):
-- **`bin/live`**, written by `layout.mjs` in ai-skills-priv beside `bin/tools`, only when the workspace's repo is `codyrancher/dev-extension-priv`.
+- **`bin/live`**, written by `layout.mjs` in ai-skills-priv beside `bin/tools`, only when the workspace's repo is `octo-org/dev-extension`.
   It calls dev-api's `/live` routes through `$CLAUDE_HARNESS_API`. An agent reads and waits; it never binds, switches or ships (decision 3):
 
   ```
@@ -952,9 +952,9 @@ public path) before any tab depends on them. Ship stays the workstation flow unt
 
 - **Changes:** `pkg/dev-extension/CLAUDE.md` rewritten (§10); `.claude/` added to the repo's `.gitignore`. Both are read from the checkout, so
   no release. Committed to `main`, which every new workspace clones.
-- **Verified live, positive first:** make a throwaway `lte-dx-p0-check` on `codyrancher/dev-extension-priv` from the Create Workspace dialog,
+- **Verified live, positive first:** make a throwaway `lte-dx-p0-check` on `octo-org/dev-extension` from the Create Workspace dialog,
   with no message.
-  - Its Installation carries `dev.rancher.io/repo=codyrancher__dev-extension-priv` and `dev.rancher.io/kind=other`, and `GET /workspaces/for`
+  - Its Installation carries `dev.rancher.io/repo=octo-org__dev-extension` and `dev.rancher.io/kind=other`, and `GET /workspaces/for`
     finds it. Its setup reaches ready.
   - `/workspaces/lte-dx-p0-check/dashboard/node_modules/.bin/vue-cli-service` exists: the condition Phase 1's build waits on.
   - A scratch conversation asked "how do you check a change to dev-api here?" answers with `node --test`, the budgets and "never
@@ -992,7 +992,7 @@ public path) before any tab depends on them. Ship stays the workstation flow unt
      delete. **Fixed by Phase 0b (below), with no change to the App.**
   2. **`GET /workspaces/for` cannot find a workspace of kind `other`.** It needs exactly one of `pr`, `issue` or `bug` and answers 400 to
      `?repo=` alone. A workspace on this repository is found by the Installations' label selector
-     `dev.rancher.io/repo=codyrancher__dev-extension-priv`, or by /registrar's `repo` and `identity`, which is what livep0.mjs checks.
+     `dev.rancher.io/repo=octo-org__dev-extension`, or by /registrar's `repo` and `identity`, which is what livep0.mjs checks.
   3. **The Create Workspace dialog has no repository field.** It sends `{ name, app, title: '', rancherUrl, role }` (rancherUrl only when a
      Rancher is starred) through CreateWorkspaceModal.vue, api.ts `createWorkspace` and `requestWorkspace`, so a workspace on another
      repository cannot be made from it. livep0.mjs sends that body with `repo` added, through `devapis/workspaces/proxy` as the dialog's
@@ -1089,8 +1089,8 @@ A dev-api release: dev-api clones nothing itself, but it writes what the workspa
 
 #### Phase 0 and 0b, verified (0.3.803)
 
-- Throwaway `lte-dx-p0-check` on codyrancher/dev-extension-priv, made with the dialog's body plus `repo`: labels
-  `repo=codyrancher__dev-extension-priv`, `kind=other`, `git-credentials=helper`; dev-api logged "its credential helper is laid
+- Throwaway `lte-dx-p0-check` on octo-org/dev-extension, made with the dialog's body plus `repo`: labels
+  `repo=octo-org__dev-extension`, `kind=other`, `git-credentials=helper`; dev-api logged "its credential helper is laid
   out for its first clone"; the setup reached ready in 30 s with the pod Ready (`.install-done`, so `vue-cli-service` is there).
 - Its checkout is at `main` (the Phase 0b release commit); the root CLAUDE.md's import line and the package CLAUDE.md's new
   heading are there, "Extension Studio" is not. `git-credential-dev` is 1000:1000 0755 and is git's only helper for github.com;
@@ -1111,7 +1111,7 @@ A dev-api release: dev-api clones nothing itself, but it writes what the workspa
     state, the build status) as a `WATCHABLE` topic fed by following the tool's `/events`; `POST /live/hold/<min>` (an agent's route, passed to
     the holder like any write).
   - ai-skills-priv: `bin/live` (the read verbs) for dev-extension-priv workspaces. Not a dev-extension release.
-- **Verified live, positive first,** on the Phase 0 workspace (made again), with `$B` = `https://rancher.ourhome.dev/k8s/clusters/local`:
+- **Verified live, positive first,** on the Phase 0 workspace (made again), with `$B` = `https://rancher.example.com/k8s/clusters/local`:
   - The owner starts `extension-live` from the workspace's Tools list. `/tools` shows it, and `/live` goes `building`, then `ok #1`.
   - `GET $B/api/v1/namespaces/dev-<ws>-extension-live/services/http:dev-<ws>-extension-live:80/proxy/entry.js` answers 200; it begins with
     `window.__devLiveConfig = {"build":1` and contains `dev-extension-live-1.0.0`. A chunk it names answers 200 with `immutable`, under a
@@ -1216,7 +1216,7 @@ extension-live slot is in use: <ws> (lease ends in N min). Only one runs at a ti
 - **the start refused from a workspace:** `startTool(…, req)`; for `extension-live`, before the ceiling: 403 when
   the call came from a workspace's pod (`callerOf`), 403 when no person was vouched for by the aggregator
   (`req.devCaller`: the service-proxy road says nobody), 409 when the workspace is not a checkout of
-  codyrancher/dev-extension-priv. Then the ceiling's 409 naming the holder;
+  octo-org/dev-extension. Then the ceiling's 409 naming the holder;
 - **`GET /live`:** `{kind, state, limit, bound, tool, build, following}`. `state` is off, starting, waiting,
   building, ok, failed or stopping; `build` is the tool's status read field by field (bounded: five errors of
   2,000 characters, a sha only if it is one); `tool` is podTool's, with `entry` the proxy path of `entry.js`. A
@@ -1295,12 +1295,12 @@ off) and the delete. One save can be two builds, so it waits for the tool to set
 served.
 
 **`bin/live`, proposed for ai-skills-priv** (not applied: Phase 1 does not change that repository). A file of the
-seed, `rancher-dashboard/seed/bin/live`, laid out only in a workspace of codyrancher/dev-extension-priv. Tried in
+seed, `rancher-dashboard/seed/bin/live`, laid out only in a workspace of octo-org/dev-extension. Tried in
 docker against a fake `/live`:
 
 ```bash
 #!/bin/bash
-# The live build of the Dev extension, for a workspace of codyrancher/dev-extension-priv. Laid out by the seed
+# The live build of the Dev extension, for a workspace of octo-org/dev-extension. Laid out by the seed
 # (layout.mjs) only in such a workspace; that repository's docs/live-dev/plan.md says what the slot is.
 #
 #   live              who holds the slot, the build's state and what is served
@@ -1405,7 +1405,7 @@ checkout is this repository:
 +// pkg/dev-extension, so anywhere else the command would only say that nothing there can hold it.
 +const liveRepo = (() => {
 +  try {
-+    return /[/:]codyrancher\/dev-extension-priv(\.git)?$/.test(execFileSync('git', ['-C', WORKDIR, 'config', '--get', 'remote.origin.url'], { encoding: 'utf8' }).trim());
++    return /[/:]octocat\/dev-extension-priv(\.git)?$/.test(execFileSync('git', ['-C', WORKDIR, 'config', '--get', 'remote.origin.url'], { encoding: 'utf8' }).trim());
 +  } catch {
 +    return false;
 +  }
@@ -1742,7 +1742,7 @@ other tool Apps; the live tool's App changes (its `serve.js`).
   build), **once the slot serves a build** (before that every tab would load a 503) and only when dev-api's `/live`
   says `plugin: absent`; one ask per binding per tab; a 409 is an answer (another tab got there first).
   - **Start** (`startLiveSlot`): the workspace's Tools strip, for a workspace whose repository is
-    codyrancher/dev-extension-priv and an admin (decision 5), has a "Live build" entry: who holds the slot, the
+    octo-org/dev-extension and an admin (decision 5), has a "Live build" entry: who holds the slot, the
     build, its first error, the lease, and Start, Stop, Renew the lease and Open live tab. Start is `POST
     /tools/<ws>/extension-live` through the aggregator (the route it already forwards); the tab then follows `/live`
     and creates the CR when the first build is served.
@@ -1873,12 +1873,12 @@ sign-in with the channel live (Phase 2's `--signin` pattern applies unchanged).
 
 **`.claude/rules/live.md`, proposed for ai-skills-priv** (not applied: Phase 3 does not change that repository). A rule of
 the seed, `rancher-dashboard/seed/rules/live.md`, laid out by layout.mjs only where `bin/live` is (a checkout of
-codyrancher/dev-extension-priv; the same `liveRepo` test as `bin/live`'s hook below):
+octo-org/dev-extension; the same `liveRepo` test as `bin/live`'s hook below):
 
 ```markdown
 # The live build of this extension
 
-This workspace is a checkout of codyrancher/dev-extension-priv. While the owner holds the live slot on it, every
+This workspace is a checkout of octo-org/dev-extension. While the owner holds the live slot on it, every
 save under `pkg/dev-extension/` is built again in seconds and served to any browser tab whose channel is live.
 
 ## What is live, and what is not
@@ -2026,7 +2026,7 @@ App change.
   LiveMenu.vue both call it; nothing else in the page calls `startTool` with the live kind (a test holds it). `stopLiveSlot` is the Stop
   of both. **New experiment** (`newLiveExperiment`): the name typed, `lte-` in front as the Create Workspace dialog names one
   (`identityLeasedName`), checked by `workspaceNameError`, made by the dialog's own `createWorkspace` (dev-api's `POST /workspaces`, body
-  `{name: "lte-<typed>", app: "lte-workspace", title: "", repo: "codyrancher/dev-extension-priv"}`), then the same `startLiveSlot` on the
+  `{name: "lte-<typed>", app: "lte-workspace", title: "", repo: "octo-org/dev-extension"}`), then the same `startLiveSlot` on the
   name dev-api answered. The tool waits for the new checkout's dependencies, so the section says "waiting" meanwhile.
 - **The tab's moves are channel.ts's**, exported for it: `switchToLive` (the channel set in this tab's storage, the reload marked, no URL
   parameter), `openLiveTab`, `backToStable`, `reloadPage`. The pill stays the guaranteed way back: the dropdown is drawn by whichever
@@ -2184,7 +2184,7 @@ nowhere):
   during the boot, and asserts `active: 'live'` and the build first. When `live url` says none, it does not work around it: it says
   in its report that the change was not seen in a live tab and the owner should look.
 - `layout.mjs` lays both out only when the checkout's `origin` (read from `.git/config`, not by running git, which refuses a tree
-  another user owns) is codyrancher/dev-extension-priv, in any of its URL forms. **The proof:** `tests/layout.test.mjs` (outside
+  another user owns) is octo-org/dev-extension, in any of its URL forms. **The proof:** `tests/layout.test.mjs` (outside
   `rancher-dashboard/`, so in no seed) builds the seed as dev-api's seedKeyFor does and lays it out: a dev-extension-priv checkout
   gains `bin/live`, its `.home/.local/bin` link and the rule in the tree and the checkout, and nothing else changes; a rancher/dashboard
   checkout, a tree with no clone, a fork of another owner, the public dev-extension, dev-extension-priv as `upstream` only and a
@@ -2440,7 +2440,7 @@ ways. `publish-local.sh` keeps its build, its fetch, its `DOCKER`, its push and 
   755. The same files with the same bytes either way.
 
 **The `ship` template** (`releaseRunnerShipPrompt`, `MESSAGE_TEMPLATES` gains `ship`): dev-api writes it in `templatePrompt`, for a
-workspace whose repository is codyrancher/dev-extension-priv only (another is a 400), with main's version (GitHub, as nobody in
+workspace whose repository is octo-org/dev-extension only (another is a 400), with main's version (GitHub, as nobody in
 particular) and the charts index's newest read as it is sent. Its words, in order: commit any uncommitted work; `git fetch origin main &&
 git rebase origin/main`; every `scripts/gen-*.mjs`, then `git status --porcelain` must print nothing (a file it names was stale: stop);
 `node --test pkg/dev-extension/tests/*.test.mjs`; the version one patch above the higher of main's (`git show origin/main:...`) and the
@@ -2663,7 +2663,7 @@ and an unknown sha.
   The log ended `[release] push: 9d579c6a... is on main` and `[release] pushed charts: dev-extension 0.3.814`.
 - **Published:** `/live` said published, then ready; `index.yaml` listed 0.3.814 23.6 s after the push ended, ten versions with only
   the oldest (0.3.801) dropped. From the workstation: main at the shipped sha, `charts` moved to 2453f51f, one commit with no parent.
-  Its author is `Cody Jackson <dev-api@dev-system.invalid>`: the store's `GIT_NAME` with the runner's fallback email, the same
+  Its author is `Mona Lisa <dev-api@dev-system.invalid>`: the store's `GIT_NAME` with the runner's fallback email, the same
   missing `GIT_EMAIL`.
 - **Installed from the workstation** (`install-local.sh 0.3.814`, as 5b leaves installing): the three ConfigMaps at 0.3.814, dev-api
   saying 0.3.814, My Work and the Focus deck drawn with no errors. The throwaway deleted with its tree.
@@ -3060,7 +3060,7 @@ the owner's answers above where they speak to it, else the recommendation; any o
 
 ## Appendix A: read-only facts checked on 2026-11-15
 
-Each was a GET through Rancher with the owner's token (`https://rancher.ourhome.dev/k8s/clusters/local/...` unless noted), or a read of
+Each was a GET through Rancher with the owner's token (`https://rancher.example.com/k8s/clusters/local/...` unless noted), or a read of
 code. Times are UTC: the reads ran on the evening of 2026-11-15 locally, which is 02:20-02:35Z on the 16th.
 
 1. **Rancher:** `v2.15.1` (`/rancherversion`, GitCommit `8c257d74`, not Prime). `ui-dashboard-index` is
@@ -3096,7 +3096,7 @@ code. Times are UTC: the reads ran on the evening of 2026-11-15 locally, which i
 12. **RBAC:** dev-api's ClusterRole has no rule for `catalog.cattle.io` (no `uiplugins`, no `clusterrepos`). dev-api's account is bound to
     `dev-api` and, through `dev-api-edit`, to cluster-wide `edit`.
 13. **dev-api's `GET /`** answers `{"api":"ok"}` with `X-Dev-Api-Pod`; no route reports its release. agents-api answers `X-State-Seed`.
-14. **The experiment's repo:** no Installation is labelled `dev.rancher.io/repo=codyrancher__dev-extension-priv`. The 14 Apps include
+14. **The experiment's repo:** no Installation is labelled `dev.rancher.io/repo=octo-org__dev-extension`. The 14 Apps include
     `lte-dev-server`, `lte-storybook`, `lte-rancher` and `lte-firefox`.
 15. **The agent pod** mounts `/var/lib/rancher/dev-workspaces` at `/workspaces` and its seed ConfigMap at `/seed`; the Deployment is labelled
     0.3.802. Service `agents-api` maps 8111 to 8111 and selects `app: agent`. `state-api.sh` reads `SEED`, `STATE_API_RUN` and `STATE_API_PORT`.

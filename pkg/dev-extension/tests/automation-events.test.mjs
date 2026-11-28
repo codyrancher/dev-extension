@@ -6,7 +6,7 @@ import {
   itemEvents, githubRound, stageEvents, workspaceForItem, watchQueries, makeEvent, itemsToRead, lightClock, involved, WATCH_SETS,
 } from '../dev-api/automation-events.mjs';
 
-const ME = 'cody';
+const ME = 'mona';
 const T0 = '2026-11-09T10:00:00Z';
 const T1 = '2026-11-09T10:03:00Z';
 
@@ -111,7 +111,7 @@ test('a new comment, an edit to one, and an old one coming back into the window'
 
 test('my own comment is marked as mine', () => {
   const before = base(issue());
-  const { events } = itemEvents(before, issue({ comments: { nodes: [{ id: 'c1', createdAt: T1, body: 'me', author: { login: 'Cody' } }] } }), { me: ME, now: T1 });
+  const { events } = itemEvents(before, issue({ comments: { nodes: [{ id: 'c1', createdAt: T1, body: 'me', author: { login: 'Mona' } }] } }), { me: ME, now: T1 });
 
   assert.equal(events[0].payload.self, true);
 });
@@ -226,12 +226,12 @@ test('the workspace an item belongs to', () => {
 });
 
 test('the four sets, with review requests counted the way My Work counts them', () => {
-  const q = watchQueries('cody');
+  const q = watchQueries('mona');
 
-  assert.equal(q.assigned, 'assignee:cody is:open archived:false');
-  assert.equal(q.requested, 'user-review-requested:cody -author:cody is:open is:pr archived:false');
-  assert.equal(q.reviewed, 'reviewed-by:cody -author:cody is:open is:pr archived:false');
-  assert.equal(q.authored, 'author:cody is:open is:pr archived:false');
+  assert.equal(q.assigned, 'assignee:mona is:open archived:false');
+  assert.equal(q.requested, 'user-review-requested:mona -author:mona is:open is:pr archived:false');
+  assert.equal(q.reviewed, 'reviewed-by:mona -author:mona is:open is:pr archived:false');
+  assert.equal(q.authored, 'author:mona is:open is:pr archived:false');
 });
 
 test('only items whose clock moved are read whole, unless it is a full poll', () => {

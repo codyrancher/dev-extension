@@ -216,7 +216,7 @@ export const TRIAGE_MOVES = [
     short: 'Another team',
     label: 'Not a UI bug',
     when:  ['New', 'In Triage'],
-    about: 'Set Rancher Team to whoever it belongs to and take UI off it. The doc says to raise it with Gary or Neil if you are not sure which team that is.',
+    about: 'Set Rancher Team to whoever it belongs to and take UI off it. The doc says to raise it with your triage lead if you are not sure which team that is.',
     edits: () => ({ team: '' }),
   },
   {

@@ -9,7 +9,7 @@
 // by hand (A stage held by hand, below) and shows what dev-api says.
 import { reactive } from 'vue';
 import { DEFAULT_REPO, devApi } from './reviews';
-import { JIRA_BASE } from './jira';
+import { jiraBase } from './jira';
 import { onConversations, heardConversations, conversationsHeard } from './conversations';
 import { installationRepos, readWorkspaceStatusDoc, workspaceIdentity } from './api';
 import { isLte, LTE_PREFIX, DEFAULT_APP } from './config/constants';
@@ -750,7 +750,7 @@ export function provisionalStatus(name: string): WorkspaceStatus {
     links.push({ label: `PR #${ pr }`, url: `https://github.com/${ repo }/pull/${ pr }` });
   }
   if (bug) {
-    links.push({ label: bug, url: `${ JIRA_BASE }/browse/${ bug }` });
+    links.push({ label: bug, url: `${ jiraBase() }/browse/${ bug }` });
   }
 
   return {

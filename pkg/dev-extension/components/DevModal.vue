@@ -15,6 +15,7 @@ import { RcButton } from '@components/RcButton';
 import { markRaw } from 'vue';
 import { depthOf, openLayer, pressBegan } from './layers';
 import { modalStack } from './modal-stack';
+import { visibleInsets } from '../viewport-insets.mjs';
 import SMenu from './ui/SMenu.vue';
 
 /**
@@ -113,6 +114,19 @@ export default {
       default: null,
     },
 
+    /**
+     * A view that fills the dialog and scrolls inside itself, as a conversation scrolls its transcript: the body is
+     * a flex column clipped to the panel rather than a scroller, so only the view's own scroller moves and the
+     * dialog never shows a scrollbar of its own (a focus or a landing inside cannot move it either). On a phone the
+     * dialog keeps to the visible part of the screen (`visualViewport`), so the foot of the view - a conversation's
+     * composer - rides above the keyboard. The view's root fills the body (`fill` on its Box or Stack). Off: the
+     * body scrolls what does not fit, as every other dialog's does.
+     */
+    fill: {
+      type:    Boolean,
+      default: false,
+    },
+
     /** Whether a click on the veil closes. Off for a form that would lose what was typed. */
     dismissible: {
       type:    Boolean,
@@ -189,6 +203,8 @@ export default {
       pressedOnVeil: false,
       /** ── decision sheets ── its enter animation is over: see `entered` in mounted. */
       entered: false,
+      /** `fill`: the visible viewport's insets from the window's top and bottom, in px (followViewport). */
+      viewport: null,
     };
   },
 
@@ -226,6 +242,11 @@ export default {
 
     flush() {
       return this.padded === null ? !['auto', 'medium'].includes(this.size) : !this.padded;
+    },
+
+    /** `fill`: where the visible viewport is, which a phone's dialog keeps to (the rule is in the 760px block). */
+    viewportStyle() {
+      return this.fill && this.viewport ? { '--dm-vv-top': `${ this.viewport.top }px`, '--dm-vv-bottom': `${ this.viewport.bottom }px` } : null;
     },
   },
 
@@ -291,6 +312,13 @@ export default {
         this.entered = true;
       }, reduced ? 120 : 240);
     }
+    // `fill`: a phone's keyboard shrinks the visible viewport and not the window, so the dialog follows the former.
+    if (this.fill && window.visualViewport) {
+      this.onViewport = () => this.followViewport();
+      window.visualViewport.addEventListener('resize', this.onViewport);
+      window.visualViewport.addEventListener('scroll', this.onViewport);
+      this.followViewport();
+    }
     this.returnTo = document.activeElement;
     // After paint, because the panel and everything in it has to exist to be focused. Focus
     // stays on an explicit [autofocus] field or a child that already claimed focus; otherwise
@@ -310,6 +338,10 @@ export default {
 
   beforeUnmount() {
     clearTimeout(this.enterTimer);
+    if (this.onViewport) {
+      window.visualViewport?.removeEventListener('resize', this.onViewport);
+      window.visualViewport?.removeEventListener('scroll', this.onViewport);
+    }
     this.closeLayer?.();
     if (this.size === 'page') {
       modalStack.pages = Math.max(0, modalStack.pages - 1);
@@ -328,6 +360,18 @@ export default {
   },
 
   methods: {
+    /**
+     * `fill`: how far the visible viewport is from the window's top and bottom (viewport-insets.mjs). A keyboard
+     * covers the bottom, and a phone may pan the top away to show the caret.
+     */
+    followViewport() {
+      const { top, bottom } = visibleInsets(window.innerHeight, window.visualViewport);
+
+      if (this.viewport?.top !== top || this.viewport?.bottom !== bottom) {
+        this.viewport = { top, bottom };
+      }
+    },
+
     /** The sheet header's ⋯ menu: a link opens in a new tab, and the host hears every pick. */
     pickMenu(id) {
       const item = this.menu.find((one) => one.id === id);
@@ -402,8 +446,8 @@ export default {
   <Teleport to="body">
     <div
       class="dev-modal"
-      :class="{ 'dev-focus': focus, 'dev-modal--focus': focus, [`dev-modal--${ size }`]: true, 'dev-modal--in-page': size === 'large' && inPage, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered }"
-      :style="layerStyle"
+      :class="{ 'dev-focus': focus, 'dev-modal--focus': focus, [`dev-modal--${ size }`]: true, 'dev-modal--in-page': size === 'large' && inPage, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered, 'dev-modal--fill': fill }"
+      :style="[layerStyle, viewportStyle]"
       :data-testid="testid || null"
       @pointerdown="onVeilPress"
       @click.self="onVeil"
@@ -842,6 +886,16 @@ export default {
   }
 
   /*
+   * `fill`: the view fills the body and scrolls inside itself, so the body is never a scroller. `clip` rather than
+   * `hidden`, because a hidden box still scrolls when a focus or a scrollIntoView inside asks it to. Two classes,
+   * so the phone's `overflow-x: hidden` below (one class) cannot turn the clip back into a hidden scroller.
+   */
+  &--fill &__body {
+    overflow: hidden;
+    overflow: clip;
+  }
+
+  /*
    * The action row, with the primary last. `row-reverse` rather than `flex-end`, so the order
    * the buttons are written in - the answer first, then Cancel, the way the code reads - is the
    * order they are read in, with the answer on the right where the eye ends up.
@@ -1020,6 +1074,13 @@ export default {
 
     &--wsheet &__foot { padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px)); }
     // ── end of the decision sheets ──
+
+    // `fill`: the visible viewport (followViewport), so the keyboard covers nothing of the dialog's foot.
+    &--fill {
+      top:    var(--dm-vv-top, 0px);
+      bottom: var(--dm-vv-bottom, 0px);
+      height: auto;
+    }
   }
 }
 

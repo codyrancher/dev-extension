@@ -483,11 +483,19 @@ async function rerenderIfStale(instance: Json, stamp: string): Promise<void> {
 
     return;
   }
+  // A Rancher made before its administrators were its creator's and the settings' (it has no `creator`) took the
+  // creator from the App, which no longer names anyone: rendered again, nobody could log in with GitHub. It keeps
+  // the Bundle it has until its values say who its admins are (instanceNeedsCreator).
+  if (instanceNeedsCreator(instance)) {
+    note('render', `${ instance.metadata?.name } is not rendered again`, 'It predates per-creator admins: set its creator, githubClientId, adminPrincipals and adminUsers values first.');
+
+    return;
+  }
   /*
    * Stamped only if it actually rendered.
    *
    * This was `reconcile().catch(() => {})` followed by an unconditional stamp, so a render that
-   * threw was recorded as done and never tried again. heron is how that was found: the App
+   * threw was recorded as done and never tried again. An instance is how that was found: the App
    * reached the cluster, the instance was stamped `0.3.491|5943fbd0` within seconds, and its
    * Bundle was still the one generated two days earlier - the one object the whole fix depended
    * on, marked delivered and never retried.
@@ -504,6 +512,11 @@ async function rerenderIfStale(instance: Json, stamp: string): Promise<void> {
     return;
   }
   await stampRendered(instance, stamp);
+}
+
+/** A rancher-single Installation from before its values carried its creator and admins: rendering it again would lock its people out. */
+export function instanceNeedsCreator(instance: Json): boolean {
+  return instance?.spec?.app === 'rancher-single' && !instance?.spec?.values?.creator;
 }
 
 function fingerprintOf(stamp: string): string {
@@ -641,7 +654,7 @@ const WORKSPACE_SCRIPT = [
      * repository and can be told to use this App, that was one request away.
      *
      * Matched on the repository's name rather than the whole path, because the dashboard is
-     * cloned from a fork as often as from upstream (`codyrancher/dashboard`) and both are the
+     * cloned from a fork as often as from upstream (`<login>/dashboard`) and both are the
      * same history.
      */
     'case "${repo}" in */dashboard) SAME_REPO=yes ;; *) SAME_REPO=no ;; esac',
@@ -1333,7 +1346,8 @@ export function dashboardPreviewApp(): Json {
         ref:         'master',
         kind:        'dashboard',
         base:        '/dashboard/',
-        rancherUrl:  'https://rancher.ourhome.dev',
+        // This Rancher's own address, filled in when the App is written (ensureDefaultApp, ownRancherDefaults).
+        rancherUrl:  '',
         port:        8080,
         hostCluster: 'local',
         // A build to serve instead of making one: a directory under the node's dev-workspaces
@@ -1531,7 +1545,8 @@ export function devBrowserApp(): Json {
       description: 'A Chromium with its DevTools protocol open, for agents and tests to drive and for people to watch. Shared by every workspace that points at it.',
       values:      {
         image:       'lscr.io/linuxserver/chromium:latest',
-        startUrl:    'https://rancher.ourhome.dev',
+        // This Rancher's own address, filled in when the App is written (ensureDefaultApp, ownRancherDefaults).
+        startUrl:    '',
         hostCluster: 'local',
       },
       valueLabels: {
@@ -1637,13 +1652,55 @@ export function devBrowserApp(): Json {
 }
 
 /** Create the built-in Apps that are missing. Quiet: this runs for everyone on every load. */
-export async function ensureDefaultApp(store: Store): Promise<void> {
+export async function ensureDefaultApp(store: Store, { fresh = false }: { fresh?: boolean } = {}): Promise<void> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
   if (CHANNEL === 'live') {
     return;
   }
   // The release pin (release-pin.mjs): one naming another release leaves the Apps, and the types they are in, alone.
   if (await installPinned('appsplus.io Apps (the workspace and tool templates)')) {
+    return;
+  }
+  /*
+   * A setup the administrator just consented to (P2): the Apps through the API Kubernetes serves for the CRDs,
+   * which needs no schema of Steve's. On P2's fresh Rancher 2.15 Steve had not learned the new types within the wait
+   * below, and after a removal and a reinstall the page's store still held the deleted types' schemas, so both times
+   * setup ended with no templates and nothing said so. A cluster that already has Dev takes the path below as before.
+   */
+  if (fresh) {
+    await ensureAppsPlusCrds().catch(() => false);
+    const native = `${ clusterBase('local') }/apis/appsplus.io/v1alpha1/apps`;
+    let have: Json = null;
+
+    for (let attempt = 0; attempt < 30 && !have; attempt++) {
+      have = await devFetch(native, { timeoutMs: 10_000 }).catch(() => null);
+      if (!have) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    }
+    if (!have) {
+      return;
+    }
+    const names = new Set((have.items || []).map((app: Json) => app?.metadata?.name));
+    const own = await ownServerUrl(store);
+
+    for (const body of [rancherWorkspaceApp(), dashboardPreviewApp(), devBrowserApp(), rancherSingleApp(), rancherShareApp(), rancherMasterApp(), labVpnApp(), ...lteApps()].map((app) => ownRancherDefaults(app, own))) {
+      if (names.has(body.metadata.name)) {
+        continue;
+      }
+      const fingerprint = definitionVersion(body.spec);
+
+      body.metadata.annotations = {
+        ...(body.metadata.annotations || {}),
+        [DEFINITION_ANNOTATION]:    LEGACY_FINGERPRINTS[body.metadata.name] || fingerprint,
+        [DEFINITION_ANNOTATION_V2]: LEGACY_FINGERPRINTS_V2[body.metadata.name] || fingerprint,
+        [DEFINITION_ANNOTATION_V3]: LEGACY_FINGERPRINTS_V3[body.metadata.name] || fingerprint,
+        [DEFINITION_ANNOTATION_V4]: LEGACY_FINGERPRINTS_V4[body.metadata.name] || fingerprint,
+        [DEFINITION_STAMP]:         `${ extensionVersion() }|${ fingerprint }`,
+      };
+      await devFetch(native, { method: 'POST', body: JSON.stringify(body) }).catch(() => undefined);
+    }
+
     return;
   }
 
@@ -1685,8 +1742,9 @@ export async function ensureDefaultApp(store: Store): Promise<void> {
   }
 
   const byName = new Map(apps.map((app: Json) => [app.metadata?.name, app]));
+  const own = await ownServerUrl(store);
 
-  for (const body of [rancherWorkspaceApp(), dashboardPreviewApp(), devBrowserApp(), rancherSingleApp(), rancherShareApp(), rancherMasterApp(), labVpnApp(), ...lteApps()]) {
+  for (const body of [rancherWorkspaceApp(), dashboardPreviewApp(), devBrowserApp(), rancherSingleApp(), rancherShareApp(), rancherMasterApp(), labVpnApp(), ...lteApps()].map((app) => ownRancherDefaults(app, own))) {
     // The definition's fingerprint rides on the App, so a definition that changed in this bundle
     // reaches a cluster that already has the App - the templates lesson: an App seeded once and
     // never touched again strands every workspace made after the definition moved on. Existing
@@ -1719,6 +1777,33 @@ export async function ensureDefaultApp(store: Store): Promise<void> {
       await existing.save().catch(() => {});
     }
   }
+}
+
+/**
+ * The App with the values that name this Rancher's own address (`rancherUrl`, `startUrl`) filled in where the
+ * definition leaves them empty. Filled before the fingerprint is taken, so a cluster whose address is the one an
+ * earlier release wrote in finds its Apps unchanged and renders nothing again.
+ */
+export function ownRancherDefaults(app: Json, own: string): Json {
+  const values = app?.spec?.values;
+
+  if (!own || !values) {
+    return app;
+  }
+  for (const key of ['rancherUrl', 'startUrl']) {
+    if (values[key] === '') {
+      values[key] = own;
+    }
+  }
+
+  return app;
+}
+
+/** This Rancher's `server-url`, else the page's origin: the address it gives out for itself. */
+async function ownServerUrl(store: Store): Promise<string> {
+  const setting: Json = await Promise.resolve().then(() => store.dispatch('management/find', { type: 'management.cattle.io.setting', id: 'server-url' })).catch(() => null);
+
+  return String(setting?.value || setting?.default || '').replace(/\/$/, '') || globalThis.window?.location?.origin || '';
 }
 
 /** Where an App carries the fingerprint of the definition that wrote it. */

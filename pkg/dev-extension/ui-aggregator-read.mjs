@@ -16,11 +16,17 @@
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_WORKSPACES, UI_AGG_STATUSES,
 } from './ui-aggregator-api/names.mjs';
+import { uiAggOnGroup } from './ui-aggregator-group.mjs';
 import { uiAggAbsent } from './ui-aggregator-write.mjs';
 
 /** The two lists under the cluster's apiserver, across every workspace's namespace. */
-export const UI_AGG_WORKSPACES_PATH = `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }/${ UI_AGG_WORKSPACES }`;
-export const UI_AGG_STATUSES_PATH = `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }/${ UI_AGG_STATUSES }`;
+export let UI_AGG_WORKSPACES_PATH = '';
+export let UI_AGG_STATUSES_PATH = '';
+
+uiAggOnGroup(() => {
+  UI_AGG_WORKSPACES_PATH = `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }/${ UI_AGG_WORKSPACES }`;
+  UI_AGG_STATUSES_PATH = `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }/${ UI_AGG_STATUSES }`;
+});
 
 /** The workspaces List as dev-api's /registrar document, or null when it is not a List. */
 export function uiAggRegistrarOf(list) {

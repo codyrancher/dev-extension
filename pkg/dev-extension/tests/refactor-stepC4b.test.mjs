@@ -69,7 +69,7 @@ const NS = 'dev-system';
 const SVC_NAME = `${ UI_AGG_NAME }.${ NS }.svc`;
 const BASE = `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }`;
 const AUTH_PATH = '/api/v1/namespaces/kube-system/configmaps/extension-apiserver-authentication';
-const OWNER = 'local---user-r4mdd';
+const OWNER = 'local---user-abc12';
 const STORE = `${ BASE }/namespaces/dev-system/secretstores/${ OWNER }`;
 const PROPAGATE = `${ BASE }/namespaces/cattle-global-data/cloudcredentials/cc-abc12/propagate`;
 const AGENT = `${ BASE }/namespaces/dev-agents/agentcredentials/agent-credential`;
@@ -119,11 +119,11 @@ const handshake = { hasCertificate: true, authorized: true, commonName: 'system:
 
 /** The person, as Rancher impersonates them to the apiserver and its front proxy forwards them (C1, read live). */
 const person = {
-  'X-Remote-User':                 'user-r4mdd',
+  'X-Remote-User':                 'user-abc12',
   'X-Remote-Group':                ['system:authenticated', 'system:cattle:authenticated'],
-  'X-Remote-Extra-Principalid':    ['local://user-r4mdd', 'github_user://55104481'],
+  'X-Remote-Extra-Principalid':    ['local://user-abc12', 'github_user://583231'],
   'X-Remote-Extra-Username':       'admin',
-  'X-Remote-Extra-Requesthost':    'rancher.ourhome.dev',
+  'X-Remote-Extra-Requesthost':    'rancher.example.com',
   'X-Remote-Extra-Requesttokenid': 'token-abcde',
 };
 const distinct = (headers) => Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), [].concat(value)]));
@@ -430,18 +430,18 @@ test('the guard: the person the front proxy named, and only them, whatever the r
 
     assert.equal(call.method, 'PATCH');
     assert.equal(call.path, `/api/v1/namespaces/dev-system/secrets/dev-secrets-${ OWNER }`);
-    assert.equal(call.query, '?fieldManager=ui-aggregator-api%3Auser-r4mdd&dryRun=All');
+    assert.equal(call.query, '?fieldManager=ui-aggregator-api%3Auser-abc12&dryRun=All');
     assert.equal(call.headers['content-type'][0], MERGE);
     assert.deepEqual(call.body, { metadata: { labels: { 'dev.rancher.io/kind': 'secrets', 'dev.rancher.io/owner': OWNER } }, data: { GH_TOKEN: 'bmV3' } });
-    assert.deepEqual(call.headers['impersonate-user'], ['user-r4mdd']);
+    assert.deepEqual(call.headers['impersonate-user'], ['user-abc12']);
     assert.deepEqual(call.headers['impersonate-group'], ['system:authenticated', 'system:cattle:authenticated']);
-    assert.deepEqual(call.headers['impersonate-extra-principalid'], ['local://user-r4mdd', 'github_user://55104481']);
+    assert.deepEqual(call.headers['impersonate-extra-principalid'], ['local://user-abc12', 'github_user://583231']);
     assert.deepEqual(call.headers.authorization, ['Bearer sa-token'], 'the pod\'s own token, impersonating');
     // Logged with who and what, never a value; counted as an impersonated write.
-    assert.ok(lines.some((line) => /^as user-r4mdd: PATCH \/api\/v1\/namespaces\/dev-system\/secrets\/dev-secrets-local---user-r4mdd \(1 keys \(dry run\)\) answered 200 in \d+ ms$/.test(line)), lines.join('\n'));
+    assert.ok(lines.some((line) => /^as user-abc12: PATCH \/api\/v1\/namespaces\/dev-system\/secrets\/dev-secrets-local---user-abc12 \(1 keys \(dry run\)\) answered 200 in \d+ ms$/.test(line)), lines.join('\n'));
     assert.ok(!lines.some((line) => /bmV3|b2xk/.test(line)));
     assert.equal(agg.status().impersonated.writes, 1);
-    assert.doesNotMatch(JSON.stringify(agg.status()), /user-r4mdd|bmV3/, '/status names no one and holds no value');
+    assert.doesNotMatch(JSON.stringify(agg.status()), /user-abc12|bmV3/, '/status names no one and holds no value');
     // No front proxy certificate, another CA's, or no user: 401, and the apiserver never asked.
     for (const over of [{ client: null }, { client: forgedProxy }, { headers: { 'X-Remote-Group': 'system:authenticated' } }]) {
       const refused = await ask(port, ca, { at: STORE, body: { data: { GH_TOKEN: 'bmV3' } }, ...over });
@@ -453,16 +453,16 @@ test('the guard: the person the front proxy named, and only them, whatever the r
     const someone = await ask(port, ca, { at: STORE, headers: { ...person, 'X-Remote-User': 'u-other', 'X-Remote-Extra-Principalid': 'local://u-other' }, body: { data: { GH_TOKEN: 'bmV3' } } });
 
     assert.equal(someone.status, 403);
-    assert.match(someone.body.message, /a secret store is written only by its own person: local---user-r4mdd is not one of u-other's principals/);
+    assert.match(someone.body.message, /a secret store is written only by its own person: local---user-abc12 is not one of u-other's principals/);
     assert.equal(state.seen.length, 1);
     // Signed in with GitHub: Rancher forwards that provider's principal alone, and the store the page names
-    // after the user's first principal (local://user-r4mdd) is still theirs.
-    const github = await ask(port, ca, { at: STORE, headers: { ...person, 'X-Remote-Extra-Principalid': 'github_user://55104481', 'X-Remote-Extra-Username': 'codyrancher' }, body: { data: { GH_TOKEN: 'bmV3' } } });
+    // after the user's first principal (local://user-abc12) is still theirs.
+    const github = await ask(port, ca, { at: STORE, headers: { ...person, 'X-Remote-Extra-Principalid': 'github_user://583231', 'X-Remote-Extra-Username': 'octocat' }, body: { data: { GH_TOKEN: 'bmV3' } } });
 
     assert.equal(github.status, 200, JSON.stringify(github.body));
     assert.equal(state.seen.length, 2);
     assert.equal(state.seen[1].path, `/api/v1/namespaces/dev-system/secrets/dev-secrets-${ OWNER }`);
-    // And u-other signed in with GitHub is no closer to user-r4mdd's store.
+    // And u-other signed in with GitHub is no closer to user-abc12's store.
     const otherGithub = await ask(port, ca, { at: STORE, headers: { ...person, 'X-Remote-User': 'u-other', 'X-Remote-Extra-Principalid': 'github_user://1' }, body: { data: { GH_TOKEN: 'bmV3' } } });
 
     assert.equal(otherGithub.status, 403);
@@ -516,7 +516,7 @@ test('the guard: an identity the front proxy did not vouch for is not acted as, 
 
 test('every write: its namespace, its one method, a dry run kept dry, its content type and a JSON object; refusals are never a 404 or a 503', async() => {
   const cases = [
-    [STORE.replace('dev-system', 'kube-system'), {}, 400, /secretstores\.ui\.dev-extension\.ourhome\.dev are in dev-system, not kube-system/],
+    [STORE.replace('dev-system', 'kube-system'), {}, 400, new RegExp(`secretstores\\.${ UI_AGG_GROUP.replace(/\./g, '\\.') } are in dev-system, not kube-system`)],
     [`${ BASE }/namespaces/dev-system/installations/x`, { method: 'DELETE', body: null }, 400, /are cluster-scoped/],
     [STORE, { method: 'PUT' }, 405, /take PATCH on one object, not PUT/],
     [AGENT, { method: 'PATCH' }, 405, /take PUT on one object, not PATCH/],
@@ -547,13 +547,13 @@ test('every write: its namespace, its one method, a dry run kept dry, its conten
 
 test('secretstores: only the person\'s own store, keys that are keys, base64 or null; a merge patch of the data, the store made when missing', async() => {
   // Each of the person's principals names a store they may write; no other does.
-  for (const owner of ['local---user-r4mdd', 'github-user---55104481']) {
+  for (const owner of ['local---user-abc12', 'github-user---583231']) {
     const rec = recorder();
 
     assert.equal((await write(`${ BASE }/namespaces/dev-system/secretstores/${ owner }`, { body: { data: { A: 'Yg==' } }, rec })).status, 200, owner);
     assert.equal(rec.calls[0].path.split('?')[0], `/api/v1/namespaces/dev-system/secrets/dev-secrets-${ owner }`);
   }
-  for (const owner of ['user-r4mdd', 'anonymous', 'local---user-r4mdd2', 'github-user---55104482']) {
+  for (const owner of ['user-abc12', 'anonymous', 'local---user-abc122', 'github-user---55104482']) {
     const rec = recorder();
 
     assert.equal((await write(`${ BASE }/namespaces/dev-system/secretstores/${ owner }`, { body: { data: { A: 'Yg==' } }, rec })).status, 403, owner);
@@ -598,7 +598,7 @@ test('cloudcredentials/propagate: a cloud credential by name, a boolean, and one
     assert.deepEqual(answer.body.metadata, { name: 'cc-abc12', namespace: 'cattle-global-data' });
     assert.equal(rec.calls.length, 1);
     assert.equal(rec.calls[0].method, 'PATCH');
-    assert.equal(rec.calls[0].path, '/api/v1/namespaces/cattle-global-data/secrets/cc-abc12?fieldManager=ui-aggregator-api%3Auser-r4mdd');
+    assert.equal(rec.calls[0].path, '/api/v1/namespaces/cattle-global-data/secrets/cc-abc12?fieldManager=ui-aggregator-api%3Auser-abc12');
     assert.deepEqual(rec.calls[0].body, { metadata: { annotations: { 'dev.rancher.io/propagate-to-instances': value } } });
   }
   for (const [at, body, status] of [
@@ -620,7 +620,7 @@ test('cloudcredentials/propagate: a cloud credential by name, a boolean, and one
 });
 
 test('agentcredentials: the agent pod\'s one credential, written whole from its three values, replaced or made', async() => {
-  const spec = { token: 'token-abcde:s3cr3t', user: 'user-r4mdd', tokenId: 'token-abcde' };
+  const spec = { token: 'token-abcde:s3cr3t', user: 'user-abc12', tokenId: 'token-abcde' };
   const b64 = (text) => Buffer.from(text).toString('base64');
   const secret = {
     apiVersion: 'v1', kind: 'Secret', type: 'Opaque', metadata: { namespace: 'dev-agents', name: 'agent-credential', labels: { app: 'agent' } }, data: { token: b64(spec.token), user: b64(spec.user), tokenId: b64(spec.tokenId) },
@@ -634,7 +634,7 @@ test('agentcredentials: the agent pod\'s one credential, written whole from its 
   assert.deepEqual(answer.body, { kind: 'AgentCredential', apiVersion: UI_AGG_GROUP_VERSION, metadata: { name: 'agent-credential', namespace: 'dev-agents' } });
   assert.equal(rec.calls.length, 1);
   assert.equal(rec.calls[0].method, 'PUT');
-  assert.equal(rec.calls[0].path, '/api/v1/namespaces/dev-agents/secrets/agent-credential?fieldManager=ui-aggregator-api%3Auser-r4mdd');
+  assert.equal(rec.calls[0].path, '/api/v1/namespaces/dev-agents/secrets/agent-credential?fieldManager=ui-aggregator-api%3Auser-abc12');
   assert.deepEqual(rec.calls[0].body, secret);
   assert.doesNotMatch(rec.calls[0].note, /s3cr3t/);
   // Not there: made; made by another tab meanwhile: replaced.
@@ -671,7 +671,7 @@ test('ranchercredentials: an instance\'s agent credential, made once as rancher-
   assert.equal(answer.status, 201);
   assert.deepEqual(answer.body, { kind: 'RancherCredential', apiVersion: UI_AGG_GROUP_VERSION, metadata: { name: 'r1', namespace: 'dev-agents' } });
   assert.equal(rec.calls[0].method, 'POST');
-  assert.equal(rec.calls[0].path, '/api/v1/namespaces/dev-agents/secrets?fieldManager=ui-aggregator-api%3Auser-r4mdd');
+  assert.equal(rec.calls[0].path, '/api/v1/namespaces/dev-agents/secrets?fieldManager=ui-aggregator-api%3Auser-abc12');
   assert.deepEqual(rec.calls[0].body, {
     apiVersion: 'v1', kind: 'Secret', type: 'Opaque', metadata: { namespace: 'dev-agents', name: 'rancher-r1', labels: { 'dev.rancher.io/kind': 'rancher-agent-credential', 'dev.rancher.io/rancher': 'r1' } }, data: { token: Buffer.from(`dev-agent:${ token }`).toString('base64') },
   });
@@ -757,7 +757,7 @@ test('installations: only one this product made; the cleanup finalizer put on wh
   // A dry run: every write asked as one, so nothing is changed.
   const dry = await run(instance({ 'dev.rancher.io/workspace': 'preview-lte-c4b' }), 'dryRun=All');
 
-  assert.deepEqual(dry.rec.calls.map((c) => `${ c.method } ${ c.path.split('?')[1] || '' }`), ['GET ', 'PATCH fieldManager=ui-aggregator-api%3Auser-r4mdd&dryRun=All', 'DELETE dryRun=All']);
+  assert.deepEqual(dry.rec.calls.map((c) => `${ c.method } ${ c.path.split('?')[1] || '' }`), ['GET ', 'PATCH fieldManager=ui-aggregator-api%3Auser-abc12&dryRun=All', 'DELETE dryRun=All']);
   assert.equal(dry.answer.body.dryRun, true);
   // Not a name: refused before anything is read.
   const rec = recorder();
@@ -768,7 +768,7 @@ test('installations: only one this product made; the cleanup finalizer put on wh
 
 test('what comes back: the apiserver\'s failures marked as its own; the process\'s own answers (it may not impersonate yet, it could not reach the apiserver) not', async() => {
   const answers = [
-    [{ status: 403, body: { kind: 'Status', code: 403, message: 'secrets "dev-secrets-x" is forbidden: User "user-r4mdd" cannot patch resource "secrets"' } }, 'apiserver'],
+    [{ status: 403, body: { kind: 'Status', code: 403, message: 'secrets "dev-secrets-x" is forbidden: User "user-abc12" cannot patch resource "secrets"' } }, 'apiserver'],
     [{ status: 503, body: { kind: 'Status', code: 503, message: 'the server is currently unable to handle the request' } }, 'apiserver'],
     [{ status: 422, body: { kind: 'Status', code: 422, message: 'invalid' } }, 'apiserver'],
     [{ status: 503, body: { kind: 'Status', code: 503, message: 'ui-aggregator-api may not act as its callers yet (its ClusterRole lacks impersonate): x' } }, undefined],
@@ -971,13 +971,13 @@ test('dev-api saves a definition as the page did, names who wrote it, and forget
   const def = {
     name: 'review-mine', description: 'd', prompt: '/my-pr-review', triggers: [{ type: 'manual' }], enabled: true, createdAt: '', updatedAt: 'old',
   };
-  const saved = await writes.save('review-mine', def, { devCaller: { username: 'user-r4mdd' } });
+  const saved = await writes.save('review-mine', def, { devCaller: { username: 'user-abc12' } });
   const cm = cms.store.get(`${ CMS }/dev-agent-review-mine`);
 
   assert.equal(saved.automation.name, 'review-mine');
   assert.ok(saved.automation.createdAt && saved.automation.createdAt === saved.automation.updatedAt);
   assert.deepEqual(cm.metadata, {
-    namespace: NS, name: 'dev-agent-review-mine', labels: { 'dev.rancher.io/kind': 'agent', 'dev.rancher.io/agent': 'review-mine' }, annotations: { [AUTOMATION_WRITE_BY]: 'user-r4mdd' },
+    namespace: NS, name: 'dev-agent-review-mine', labels: { 'dev.rancher.io/kind': 'agent', 'dev.rancher.io/agent': 'review-mine' }, annotations: { [AUTOMATION_WRITE_BY]: 'user-abc12' },
   });
   assert.deepEqual(JSON.parse(cm.data['agent.json']), saved.automation);
   assert.equal(AUTOMATION_WRITE_BY, 'dev.rancher.io/written-by');
@@ -1060,8 +1060,8 @@ test('dev-api\'s wiring: the two routes after mutes and team, their spec, the mo
 // ── The owner rule, shared ──────────────────────────────────────────────────────────────────────
 
 test('the owner rule: a principal named as the page has always named its store, in one module the page and the aggregator share', () => {
-  assert.equal(uiAggOwnerName('local://user-r4mdd'), 'local---user-r4mdd');
-  assert.equal(uiAggOwnerName('github_user://55104481'), 'github-user---55104481');
+  assert.equal(uiAggOwnerName('local://user-abc12'), 'local---user-abc12');
+  assert.equal(uiAggOwnerName('github_user://583231'), 'github-user---583231');
   assert.equal(uiAggOwnerName(''), 'anonymous');
   assert.equal(uiAggOwnerName('://'), 'anonymous');
   assert.equal(uiAggOwnerName('Local://User.Name-'), 'local---user.name');

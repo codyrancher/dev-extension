@@ -24,9 +24,9 @@ test('the ECM shape: password, a CRV1 challenge, then the code - and the code is
   assert.equal(r.end, false);
   r = managementStep('>PASSWORD:Need \'Auth\' username/password', s);
   assert.deepEqual(r.send, ['username "Auth" "torchiaf"', 'password "Auth" "CRV1::abc123::123456"']);
-  r = managementStep('>STATE:1731300000,CONNECTED,SUCCESS,10.8.0.6,91.193.113.211,1194,,', s, 'T');
+  r = managementStep('>STATE:1731300000,CONNECTED,SUCCESS,10.8.0.6,198.51.100.7,1194,,', s, 'T');
   assert.deepEqual(r.state, {
-    phase: 'connected', since: 'T', address: '10.8.0.6', server: '91.193.113.211', note: '',
+    phase: 'connected', since: 'T', address: '10.8.0.6', server: '198.51.100.7', note: '',
   });
   // The daily kick: asked again, nothing unused to give.
   r = managementStep('>PASSWORD:Need \'Auth\' username/password', s, 'T2');

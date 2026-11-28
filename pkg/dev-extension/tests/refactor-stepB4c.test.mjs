@@ -521,8 +521,9 @@ test('the shadow\'s code names nothing that evaluates, records into the real log
 test('the poll is as it was: its output on the fixtures and its code, against 037c7ef8', () => {
   const { first, second } = b4cPollRounds(githubRound);
 
-  // Computed with the poll at 037c7ef8 (before B4c) on these fixtures, and again after: the same.
-  assert.equal(sha(JSON.stringify({ first, second })), '8cb492fee2e65c9dd571d78a8be8d26678218eeb4d5a0409c126ff3f15e4a87f');
+  // Computed with the poll at 037c7ef8 (before B4c) on these fixtures, and again after: the same. Re-pinned 2026-11-28 when
+  // the fixtures' logins and ids became placeholders (P1): the poll's code is as it was, which the pins below hold.
+  assert.equal(sha(JSON.stringify({ first, second })), 'ac097933edbc8fde3d8d87a2464ed1fd61b4155287ea09b255f97ec5fd2e3d56');
   assert.deepEqual(second.events.map((e) => e.name).sort(), [...EVENT_NAMES.github].sort(), 'every name, once');
   assert.equal(sha(read('dev-api/automation-events.mjs')), '33c2595f1c8f407246a26552de58cfd4c0b070b1b68014f8f8f64cf17aa9995d');
   assert.equal(sha(read('dev-api/automation-rules.mjs')), '9e404ac2024e795b233af0b960516cd37db5d4812b30a671b0e50eeddfcbf849');
@@ -736,11 +737,12 @@ test('the poll is woken by the feeds that woke it before B4c, not by the ones th
 });
 
 test('the version: 5 for the shadow\'s read of the store, and only for that', async() => {
-  assert.equal(EXT_HTTP_VERSION, 5);
+  // Onboarding P3 moved the service to 6 for a credential checked before it is saved (`connections`), and only for that.
+  assert.equal(EXT_HTTP_VERSION, 6);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  assert.equal(EXT_OPENAPI.info.version, '5');
+  assert.equal(EXT_OPENAPI.info.version, '6');
   assert.deepEqual(EXT_SERVICES_SINCE, {
-    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: 5,
+    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: 5, connections: 6,
   });
   assert.equal(GH_SERVICE_VERSION, 1, 'the stream\'s frames are as they were');
   const fake = async() => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'x-external-services-api': '4', 'content-type': 'application/json' } });

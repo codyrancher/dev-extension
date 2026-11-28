@@ -13,7 +13,8 @@ export default {
 
   props: {
     /**
-     * ── workspace design ── `danger` is a destructive action: the error color on the secondary's shape. `success`
+     * ── workspace design ── `danger` is a destructive action: the error color on the secondary's shape, never filled
+     * (a finding's Delete beside its filled Mark good), an error tint under a pointer or a press. `success`
      * is a state already reached that a press undoes (a finding marked good): the done color, tinted, on that shape.
      */
     variant: {
@@ -159,10 +160,26 @@ export default {
   gap:         var(--dev-space-2);
 }
 
-.ui-button--danger,
-.ui-button--danger:hover:not(:disabled) {
+// The error color on the secondary's shape: 4.5:1 or more on the page in both themes. Over the secondary's own colors,
+// which RcButton sets as `.btn.variant-secondary` (a lone `.ui-button--danger` lost to them and drew the accent).
+.ui-button.ui-button--danger.variant-secondary,
+.ui-button.ui-button--danger.variant-secondary:hover:not(:disabled),
+.ui-button.ui-button--danger.variant-secondary:active:not(:disabled) {
   border-color: var(--status-error, var(--error));
   color:        var(--status-error, var(--error));
+}
+
+.ui-button.ui-button--danger.variant-secondary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--status-error, var(--error)) 10%, transparent);
+}
+
+.ui-button.ui-button--danger.variant-secondary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--status-error, var(--error)) 18%, transparent);
+}
+
+.ui-button.ui-button--danger.variant-secondary:focus-visible {
+  outline:        var(--dev-focus-ring);
+  outline-offset: var(--dev-focus-offset);
 }
 
 // The done color on a tint of itself: 4.5:1 or more in both themes (the tokens are chosen for it). Over the

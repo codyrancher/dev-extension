@@ -62,6 +62,9 @@ export function prefsFromStored(input) {
         at:      typeof d.at === 'string' ? d.at : '',
         // When the person last saw what its conversation answered (its changedAt then): what is newer is "New".
         ...(typeof d.seenAt === 'string' && d.seenAt ? { seenAt: d.seenAt } : {}),
+        // What the discussion is about, as it was when it started, under `anchor:<conversation>`: kept as stored, and
+        // cleaned where it is read (discussion-anchor.ts keptAnchor), so this module stays without imports.
+        ...(prefsOfObject(d.anchor) && typeof d.anchor.kind === 'string' ? { anchor: prefsOfCopy(d.anchor) } : {}),
       }]));
   } else {
     delete out.discussions;

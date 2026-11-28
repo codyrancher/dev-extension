@@ -263,17 +263,19 @@ test('the routes, the page\'s calls through the aggregator, and the prompt that 
   const prompt = read('components/GithubSignin.vue');
 
   assert.match(prompt, /const password = this\.password;\n\n\s+\/\/ Sent once and gone from the form whatever happens next\.\n\s+this\.password = '';/);
-  assert.match(prompt, /type="password"/);
+  assert.match(prompt, /<UiSecretInput\n\s+v-model="password"/, 'the password is the one masked field (onboarding P3, S-1)');
   assert.match(prompt, /data-testid="github-signin-error"/);
   assert.match(prompt, /this\.poll = setTimeout\(\(\) => this\.run\(\(\) => githubSigninOtp\(this\.attempt\?\.id\)\), MOBILE_POLL_MS\);/);
 });
 
-test('the fields are named for a password manager: GitHub\'s username, password and one-time code', () => {
+// Onboarding P3 (S-1, S-7) replaced the password-manager naming: the password and the two-factor code are the
+// masked UiSecretInput, marked data-secret, with autofill and the managers off, so nothing offers or shows them.
+test('the password and the two-factor code are masked secret fields; the username stays a plain field', () => {
   const prompt = read('components/GithubSignin.vue');
 
   assert.match(prompt, /name="github-username"\n\s+type="text"\n\s+autocomplete="username"/);
-  assert.match(prompt, /name="github-password"\n\s+type="password"\n\s+autocomplete="current-password"/);
-  assert.match(prompt, /name="github-otp"[\s\S]*?autocomplete="one-time-code"/);
-  assert.match(prompt, /<Box\n\s+ref="form"\n\s+as="form"\n\s+name="github-signin"\n\s+autocomplete="on"/);
-  assert.doesNotMatch(prompt, /v-model:value="password"/, 'not LabeledInput\'s own input, which turns autocomplete off');
+  assert.match(prompt, /<UiSecretInput\n\s+v-model="password"\n\s+connection="browser"/);
+  assert.match(prompt, /<UiSecretInput\n\s+v-model="code"\n\s+connection="browser"/);
+  assert.doesNotMatch(prompt, /autocomplete="current-password"|autocomplete="one-time-code"|type="password"/);
+  assert.doesNotMatch(prompt, /v-model:value="password"/, 'not LabeledInput');
 });

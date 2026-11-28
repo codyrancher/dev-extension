@@ -1,0 +1,438 @@
+<script>
+// Settings → Connections: the one place every credential is seen, checked, replaced and removed after it was
+// first asked for (onboarding P3, section 4; the design's section 3). No field of any kind: every change goes
+// through the same ask as the first time (connect.ts), and every row is drawn from the metadata kept beside
+// the value, never from the value.
+//
+// Three groups, each left out when empty: "Yours" (in section 3's order, with "Not connected yet (N)" folded
+// under it), "Shared on this Rancher", and "Made by Dev on your behalf" (the Rancher tokens Dev minted).
+import {
+  Stack, Row, Section, UiText, UiList, UiListRow, UiDisclosure, UiNoticeRow, UiSkeleton, UiSplitButton,
+} from '../../ui';
+import ConnectionRow from './ConnectionRow.vue';
+import {
+  connectionGroups, connectionRemoveText, connectionOf, CONNECTIONS,
+} from '../../connections.mjs';
+import {
+  ask, readConnectionStates, readMadeTokens, checkSaved, connectContext, onConnectionSaved,
+} from '../../connect';
+import { watchSetupStatus, setupHealth, refreshSetupStatus } from '../../setup-status';
+import { devFetch, DEV_API } from '../../api';
+import { vpnLogout } from '../../vpn';
+import { homeRepo } from '../../home/home-data';
+import { openAgentPanel } from '../../overlay';
+
+/** The one muted line under the heading (the design's 3.1). */
+const INTRO = 'Everything Dev signs in to for you. Each is asked for when you first need it.';
+
+export default {
+  name: 'ConnectionsSection',
+
+  components: {
+    Stack, Row, Section, UiText, UiList, UiListRow, UiDisclosure, UiNoticeRow, UiSkeleton, UiSplitButton, ConnectionRow,
+  },
+
+  props: {
+    /** Drawn inside another page's section (the setup page): no heading of its own. */
+    bare: { type: Boolean, default: false },
+  },
+
+  data() {
+    return {
+      intro:    INTRO,
+      states:   null,
+      problem:  '',
+      status:   null,
+      ctx:      connectContext(),
+      made:     [],
+      foldOpen: false,
+      busy:     '',
+      done:     '',
+      doneLabel: '',
+      /** For the rest of the visit, where a removed row was: "Removed. Revoke it at GitHub to finish." */
+      removed:  null,
+      /** A row's own sentence after Check now failed: the status changes to Needs attention with it. */
+      checked:  {},
+      stops:    [],
+      madeAll:  false,
+      /** Checks passed in this visit (Check now), so a row is Connected at once: `{ <id>: { identity, checkedAt } }`. */
+      passed:   {},
+    };
+  },
+
+  computed: {
+    groups() {
+      const states = { ...(this.states || {}) };
+
+      for (const [id, sentence] of Object.entries(this.checked)) {
+        if (states[id]) {
+          states[id] = { ...states[id], problem: sentence };
+        }
+      }
+
+      return connectionGroups(states, { admin: this.ctx.admin, settings: this.ctx.settings });
+    },
+
+    loading() {
+      return !this.states && !this.problem;
+    },
+  },
+
+  mounted() {
+    // The facts the rows take from the page (GitHub's login and verdict, the agent's sign-in) arrive after the first
+    // read: read again whenever one of them changes.
+    let facts = '';
+
+    this.stops.push(watchSetupStatus((s) => {
+      this.status = s;
+      const now = [s?.viewerLogin, (s?.steps || []).find((st) => st.id === 'github')?.state, setupHealth()?.cli?.claude?.state].join('|');
+
+      if (s?.checked && now !== facts) {
+        facts = now;
+        this.load();
+      }
+    }));
+    this.stops.push(onConnectionSaved(() => this.load()));
+    this.load();
+    this.readMade();
+    this.applyHash();
+  },
+
+  beforeUnmount() {
+    for (const stop of this.stops) {
+      stop?.();
+    }
+  },
+
+  methods: {
+    /** Read what is connected: key names, metadata and the facts the page already holds. Values stay in connect.ts. */
+    async load() {
+      this.ctx = connectContext();
+      const github = (this.status?.steps || []).find((s) => s.id === 'github');
+      const health = setupHealth();
+      const [signin, vpn] = await Promise.all([
+        devFetch(`${ DEV_API }/github/signin`).catch(() => null),
+        devFetch(`${ DEV_API }/vpn`).catch(() => null),
+      ]);
+
+      try {
+        this.states = await readConnectionStates({
+          githubLogin:     this.status?.viewerLogin || '',
+          githubFailed:    github?.state === 'failed',
+          agentSignedIn:   health?.cli?.claude?.state === 'signed-in',
+          agentAccount:    String(health?.cli?.claude?.account || ''),
+          browserSignedIn: !!signin?.signedIn,
+          browserLogin:    String(signin?.login || ''),
+          vpnConnected:    vpn?.phase === 'connected',
+          passed:          this.passed,
+        });
+        this.problem = '';
+      } catch {
+        this.problem = 'Could not read your connections. Try again.';
+      }
+    },
+
+    async readMade() {
+      this.made = await readMadeTokens().catch(() => []);
+    },
+
+    /** More than five fold to "Show all N" (the design's 3.7). */
+    madeShown() {
+      return this.madeAll || this.made.length <= 5 ? this.made : this.made.slice(0, 5);
+    },
+
+    /** `#connections/<id>` opens the fold when the row is in it, and puts the row in view. */
+    applyHash() {
+      const hash = (this.$route?.hash || (typeof window !== 'undefined' ? window.location.hash : '') || '').replace(/^#/, '');
+      const [section, id] = hash.split('/');
+
+      if (section !== 'connections') {
+        return;
+      }
+      if (id) {
+        this.foldOpen = true;
+      }
+      this.$nextTick(() => {
+        const el = id ? document.querySelector(`[data-connection="${ CSS.escape(id) }"]`) : this.$el;
+
+        el?.scrollIntoView?.({ block: 'center' });
+        el?.querySelector?.('button')?.focus?.({ preventScroll: true });
+      });
+    },
+
+    async pick(id, action) {
+      const def = connectionOf(id, this.ctx);
+      const state = this.states?.[id] || {};
+
+      if (action === 'connect') {
+        if (id === 'agent') {
+          // The sign-in is the CLI's own, in a conversation: the drawer opens one, and its sign-in card asks.
+          openAgentPanel();
+
+          return;
+        }
+        await ask(id);
+      } else if (action === 'note') {
+        await ask(id, { mode: 'note' });
+      } else if (action === 'replace') {
+        await ask(id, { mode: 'replace', current: String(state.meta?.identity || '') });
+      } else if (action === 'remove' || action === 'signout') {
+        if (await ask(id, { mode: 'remove' })) {
+          const text = connectionRemoveText(id, this.ctx);
+
+          this.removed = { id, text: text?.done || 'Removed.', url: text?.revoke?.url || '' };
+          await refreshSetupStatus(true).catch(() => {});
+        }
+      } else if (action === 'check') {
+        await this.check(id);
+      } else if (action === 'revoke-page') {
+        const url = def?.revoke?.url || (def?.base ? def.createUrl : '');
+
+        if (url) {
+          window.open(url, '_blank', 'noopener');
+        }
+      } else if (action === 'author') {
+        await ask('author', { mode: 'replace', repo: homeRepo() });
+      } else if (action === 'switch') {
+        this.$router?.push({ hash: '#cli' }).catch(() => {});
+      } else if (action === 'logout') {
+        await vpnLogout().catch(() => {});
+      } else if (action === 'change-address') {
+        await ask(id, { mode: 'replace' });
+      }
+      await this.load();
+    },
+
+    /** Check now, in place: the face is busy, then says Connected for a second, or the row turns to Needs attention. */
+    async check(id) {
+      this.busy = id;
+      try {
+        const outcome = await checkSaved(id);
+
+        // The agent's sign-in, the shared browser and the VPN are read live: checking them is reading them again.
+        if (!outcome) {
+          await this.load();
+
+          return;
+        }
+        if (outcome.state === 'unreachable' || outcome.state === 'unsupported') {
+          return;
+        }
+        if (['ok', 'missing-wanted', 'sso'].includes(outcome.state)) {
+          this.checked = Object.fromEntries(Object.entries(this.checked).filter(([k]) => k !== id));
+          this.passed = { ...this.passed, [id]: { identity: outcome.identity || '', checkedAt: new Date().toISOString() } };
+          await this.load();
+          this.done = id;
+          this.doneLabel = 'Connected';
+          setTimeout(() => {
+            this.done = '';
+          }, 1000);
+        } else {
+          this.checked = { ...this.checked, [id]: `${ CONNECTIONS[id]?.provider || 'It' } did not accept this ${ CONNECTIONS[id]?.noun || 'token' }.` };
+        }
+      } finally {
+        this.busy = '';
+      }
+    },
+
+    /** Revoke one token Dev made, after the sheet says what loses its access. */
+    async revoke(token) {
+      if (await ask('made-token', { mode: 'remove', token: { id: token.id, name: token.name } })) {
+        await this.readMade();
+      }
+    },
+
+    openRevokePage() {
+      if (this.removed?.url) {
+        window.open(this.removed.url, '_blank', 'noopener');
+      }
+    },
+  },
+};
+</script>
+
+<template>
+  <Section
+    id="connections"
+    :boxed="!bare"
+    :title="bare ? '' : 'Connections'"
+    :meta="bare ? '' : intro"
+    data-testid="settings-connections"
+  >
+    <Stack gap="5">
+      <UiNoticeRow
+        v-if="removed"
+        as="div"
+        tone="muted"
+        :message="removed.text"
+        :action="removed.url ? 'Open the revoke page' : ''"
+        data-testid="connections-removed"
+        @action="openRevokePage"
+      />
+
+      <Stack
+        v-if="loading"
+        gap="3"
+        aria-busy="true"
+      >
+        <UiSkeleton
+          v-for="n in 3"
+          :key="n"
+          size="control"
+          width="100%"
+        />
+      </Stack>
+      <UiNoticeRow
+        v-else-if="problem"
+        as="div"
+        tone="muted"
+        :message="problem"
+        action="Try again"
+        @action="load"
+      />
+
+      <template v-else>
+        <Stack
+          v-if="groups.yours.length || groups.fold.length"
+          gap="2"
+          data-testid="connections-yours"
+        >
+          <UiText
+            size="sm"
+            tone="muted"
+            uppercase
+          >
+            Yours
+          </UiText>
+          <UiList
+            v-if="groups.yours.length"
+            label="Your connections"
+          >
+            <ConnectionRow
+              v-for="row in groups.yours"
+              :key="row.id"
+              :row="row"
+              :busy="busy === row.id"
+              :done="done === row.id"
+              :done-label="doneLabel"
+              @pick="(action) => pick(row.id, action)"
+            />
+          </UiList>
+          <UiDisclosure
+            v-if="groups.fold.length"
+            :open="foldOpen"
+            data-testid="connections-fold"
+            @update:open="(v) => { foldOpen = v; }"
+          >
+            <template #summary>
+              Not connected yet ({{ groups.fold.length }})
+            </template>
+            <UiList label="Not connected yet">
+              <ConnectionRow
+                v-for="row in groups.fold"
+                :key="row.id"
+                :row="row"
+                :busy="busy === row.id"
+                @pick="(action) => pick(row.id, action)"
+              />
+            </UiList>
+          </UiDisclosure>
+        </Stack>
+
+        <Stack
+          v-if="!bare && groups.shared.length"
+          gap="2"
+          data-testid="connections-shared"
+        >
+          <UiText
+            size="sm"
+            tone="muted"
+            uppercase
+          >
+            Shared on this Rancher
+          </UiText>
+          <UiList label="Shared on this Rancher">
+            <ConnectionRow
+              v-for="row in groups.shared"
+              :key="row.id"
+              :row="row"
+              :busy="busy === row.id"
+              :done="done === row.id"
+              :done-label="doneLabel"
+              @pick="(action) => pick(row.id, action)"
+            />
+          </UiList>
+        </Stack>
+
+        <Stack
+          v-if="!bare && made.length"
+          gap="2"
+          data-testid="connections-made"
+        >
+          <UiText
+            size="sm"
+            tone="muted"
+            uppercase
+          >
+            Made by Dev on your behalf
+          </UiText>
+          <UiList label="Made by Dev on your behalf">
+            <UiListRow
+              v-for="token in madeShown()"
+              :key="token.id"
+              :data-testid="`made-${ token.id }`"
+            >
+              <template #title>
+                <Row
+                  gap="3"
+                  align="baseline"
+                  wrap
+                >
+                  <UiText weight="semibold">
+                    {{ token.name }}
+                  </UiText>
+                  <UiText
+                    size="md"
+                    tone="secondary"
+                  >
+                    {{ token.endText }}
+                  </UiText>
+                </Row>
+              </template>
+              <template #meta>
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  {{ token.line.join(' · ') }}
+                </UiText>
+              </template>
+              <template #actions>
+                <UiSplitButton
+                  variant="danger"
+                  :options="[{ id: 'revoke', label: 'Revoke' }]"
+                  value="revoke"
+                  :label="`Revoke: ${ token.name }`"
+                  :busy="busy === token.id"
+                  @pick="revoke(token)"
+                >
+                  Revoke
+                </UiSplitButton>
+              </template>
+            </UiListRow>
+          </UiList>
+          <UiDisclosure
+            v-if="made.length > 5 && !madeAll"
+            :open="false"
+            data-testid="connections-made-all"
+            @update:open="madeAll = true"
+          >
+            <template #summary>
+              Show all {{ made.length }}
+            </template>
+          </UiDisclosure>
+        </Stack>
+      </template>
+    </Stack>
+  </Section>
+</template>

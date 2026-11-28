@@ -870,6 +870,12 @@ export const POST_ROWS = [
 ];
 
 /**
+ * Approving with nothing posted, the findings kept and marked skipped: one row with these words in the pull request
+ * view's caret and in the findings section's (FindingsSection.vue), both run by the section's `shipWithout()`.
+ */
+export const SHIP_WITHOUT = { id: 'ship-without', label: 'Ship it without comments' };
+
+/**
  * The split button's caret (pr-modal design §3.3), as UiSplitButton's `menu`: `{ id, label, icon? }` rows in three
  * groups (this decision's alternatives; the agent; Open on GitHub last), `{ id, divider: true }` between two groups
  * that have rows. The face's own row never appears. `state` is prFace's, plus `{ verdict, prLevelFinding }`.
@@ -904,8 +910,10 @@ export function prMenu(state = {}) {
     if (!state.own && findings?.all && !state.prLevelFinding) {
       first.push({ id: 'add-summary', label: 'Add a summary…' });
     }
-    if (!state.own) {
-      first.push({ id: 'approve-without', label: 'Approve without comments…' });
+    // Never on the person's own pull request (GitHub refuses it), and not once every finding is skipped: that is
+    // this row already pressed.
+    if (!state.own && !(findings && !findings.all && findings.skipped)) {
+      first.push({ ...SHIP_WITHOUT });
     }
     if (state.own && (state.eligible || []).length && !replies && not('rerequest')) {
       first.push({ id: 'rerequest', label: 'Re-request review…' });
@@ -1035,6 +1043,7 @@ function threadEntry(card, ctx, parent = '') {
     key, kind: comment ? 'comment' : 'thread', parent, thread: card, at: first.at || card.at || '', lastAt, lastWho: last.who || '',
     who, more: Math.max(0, messages.length - 1), place: comment ? '' : (card.where || card.path || ''), preview: flatText(first.body || card.body),
     mark: marks[key] || '', badge: null, whole: false, fold: true, draft: false, needsYou: false, waiting: false, since: false, counted: true, resolved: false,
+    mine: !!me && messages.some((t) => !t.pending && lower(t.who) === me),
   };
 
   if (isBot(who)) {
@@ -1215,17 +1224,27 @@ export function chipCounts(entries = [], { own = false, since = null } = {}) {
     waiting:  entries.filter((e) => e.waiting).length,
     all:      entries.length,
     since:    !own && since ? entries.filter((e) => e.since).reduce((n, e) => n + said(e), 0) : null,
+    outside:  !own && since ? entries.filter(isOutside).length : null,
   };
+}
+
+/**
+ * Someone else's words since the person's last review outside the threads they are in: a thread or a comment under
+ * the pull request, never a bot, a review's header, a push or an update row, and never a thread holding their draft.
+ * The "Not in your threads" filter, and the findings section's Comments link.
+ */
+export function isOutside(e = {}) {
+  return (e.kind === 'thread' || e.kind === 'comment') && !!e.counted && !!e.since && !e.mine && !e.draft;
 }
 
 /** The filter a name means: `pending` and `unresolved`, the old index's, are Needs you now. */
 export function filterName(filter = 'all') {
-  return ['pending', 'unresolved', 'needs-you'].includes(filter) ? 'needs-you' : ['waiting', 'since-review'].includes(filter) ? filter : 'all';
+  return ['pending', 'unresolved', 'needs-you'].includes(filter) ? 'needs-you' : ['waiting', 'since-review', 'outside'].includes(filter) ? filter : 'all';
 }
 
 /**
- * The entries one filter keeps: `needs-you` (and its old names `pending`, `unresolved`), `waiting`, `since-review`
- * or `all`. Under a filter a review's header stays when one of its threads does; an entry without the feed's flags
+ * The entries one filter keeps: `needs-you` (and its old names `pending`, `unresolved`), `waiting`, `since-review`,
+ * `outside` (isOutside) or `all`. Under a filter a review's header stays when one of its threads does; an entry without the feed's flags
  * (an older index entry) is placed by saidSinceReview.
  */
 export function filterEntries(entries = [], filter = 'all', since = null) {
@@ -1234,7 +1253,7 @@ export function filterEntries(entries = [], filter = 'all', since = null) {
   if (name === 'all') {
     return entries;
   }
-  const keep = (e) => (name === 'needs-you' ? !!e.needsYou : name === 'waiting' ? !!e.waiting : (e.since === undefined ? saidSinceReview([e], since).length > 0 : !!e.since));
+  const keep = (e) => (name === 'needs-you' ? !!e.needsYou : name === 'waiting' ? !!e.waiting : name === 'outside' ? isOutside(e) : (e.since === undefined ? saidSinceReview([e], since).length > 0 : !!e.since));
   const kept = new Set(entries.filter(keep).map((e) => e.key));
 
   return entries.filter((e) => kept.has(e.key) || (e.kind === 'review' && entries.some((c) => c.parent === e.key && kept.has(c.key))));

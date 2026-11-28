@@ -1,4 +1,4 @@
-// The lab before an agent tries it (2026-11-20): agents went at the ECM lab without knowing whether it answered,
+// The lab before an agent tries it (2026-11-20): agents went at the lab without knowing whether it answered,
 // pointed at a Confluence page by hand. GET /lab reads that page's table (never its credentials), the VPN, and
 // knocks on each instance.
 import { test } from 'node:test';
@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { labInstancesFrom, labTarget, LAB_PAGE_ID } from '../dev-api/lab-status.mjs';
+import { labInstancesFrom, labTarget, labPageId } from '../dev-api/lab-status.mjs';
+import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -15,17 +16,17 @@ const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PAGE = [
   'The table below contains the links to shared instances to test Harvester.',
   'Product | Location | Version | URL | Node Name | Credentials | SSH password  |',
-  'Harvester | ECM Lab',
+  'Harvester | lab',
   ' | master-head (f050bfe1)',
   'Official Harvester master build of 2026-11-19 (Kube-OVN v1.17.0), upgraded from v1.10.0-rc1.',
   ' | https://10.0.0.5',
   ' | hp-159',
   ' | admin / not-a-password | NOTASECRET |',
-  'Harvester | ECM Lab | v1.9.0-rc4 | https://10.0.0.6',
+  'Harvester | lab | v1.9.0-rc4 | https://10.0.0.6',
   ' | hp-151',
   ' | admin / not-a-password | ALSONOTASECRET',
   ' |',
-  'Rancher  | ECM Lab | 2.15.1 | https://10.0.0.7/ |',
+  'Rancher  | lab | 2.15.1 | https://10.0.0.7/ |',
   ' | admin /not-a-password',
   ' |',
   '### Manage Harvester machine in LAB',
@@ -37,13 +38,13 @@ test('the instances, without a credential among them', () => {
 
   assert.deepEqual(found, [
     {
-      product: 'Harvester', location: 'ECM Lab', version: 'master-head (f050bfe1)', url: 'https://10.0.0.5', node: 'hp-159',
+      product: 'Harvester', location: 'lab', version: 'master-head (f050bfe1)', url: 'https://10.0.0.5', node: 'hp-159',
     },
     {
-      product: 'Harvester', location: 'ECM Lab', version: 'v1.9.0-rc4', url: 'https://10.0.0.6', node: 'hp-151',
+      product: 'Harvester', location: 'lab', version: 'v1.9.0-rc4', url: 'https://10.0.0.6', node: 'hp-151',
     },
     {
-      product: 'Rancher', location: 'ECM Lab', version: '2.15.1', url: 'https://10.0.0.7', node: '',
+      product: 'Rancher', location: 'lab', version: '2.15.1', url: 'https://10.0.0.7', node: '',
     },
   ]);
   assert.ok(!/not-a-password|SECRET/.test(JSON.stringify(found)), 'no credentials leave');
@@ -54,7 +55,11 @@ test('where to knock, and the route that does', () => {
   assert.deepEqual(labTarget('https://10.0.0.5'), { host: '10.0.0.5', port: 443 });
   assert.deepEqual(labTarget('http://x.example:8080/y'), { host: 'x.example', port: 8080 });
   assert.equal(labTarget('not a url'), null);
-  assert.equal(LAB_PAGE_ID, '1551335492');
+  // The page is the cluster's `labPage` setting: none in code.
+  devSettingsUse(devSettingsFrom({ labPage: '1000003' }));
+  assert.equal(labPageId(), '1000003');
+  devSettingsUse(devSettingsFrom({}));
+  assert.equal(labPageId(), '');
   const server = fs.readFileSync(path.join(PKG, 'dev-api/server.mjs'), 'utf8');
 
   assert.match(server, /\['GET', \/\^\\\/lab\$\/, async\(m, url\) => labStatus\(url\.searchParams\)\],/);

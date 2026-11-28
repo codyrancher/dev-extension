@@ -9,6 +9,7 @@
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `liveSlot` or
 // `LIVE_SLOT_`. fetch is handed in.
+import { devSettings, devSettingsMissing } from '../dev-settings.mjs';
 
 /** The tool kind the slot is: one for the whole cluster (tool-limits.mjs). */
 export const LIVE_SLOT_KIND = 'extension-live';
@@ -16,8 +17,13 @@ export const LIVE_SLOT_KIND = 'extension-live';
 export const LIVE_SLOT_TOOL_LABEL = 'dev.rancher.io/tool';
 export const LIVE_SLOT_OWNER_LABEL = 'dev.rancher.io/tool-of';
 export const LIVE_SLOT_LEASE = 'dev.rancher.io/lease-expires';
-/** The repositories whose checkout the slot builds: it builds pkg/dev-extension, which only these have. */
-export const LIVE_SLOT_REPOS = ['codyrancher/dev-extension-priv'];
+/**
+ * The repositories whose checkout the slot builds: it builds pkg/dev-extension, which only this extension's
+ * own repository has. The cluster's `extensionRepo` setting; none while it is unset, and live dev is off.
+ */
+export function liveSlotRepos() {
+  return devSettings().extensionRepo ? [devSettings().extensionRepo] : [];
+}
 /** The longest hold: long enough to measure a change in a tab, short enough that a forgotten one ends. */
 export const LIVE_SLOT_HOLD_MAX_MINUTES = 30;
 /** The tool pings every 15 s; three missed and the connection is taken for dead. */
@@ -177,7 +183,10 @@ export function liveSlotRecord({
  *     and the next look starts it here;
  *   - `start`: nothing holds it, so it is started here.
  */
-export function liveSlotAlwaysStep({ instance, binding } = {}) {
+export function liveSlotAlwaysStep({ instance, binding, repo = liveSlotRepos()[0] } = {}) {
+  if (!repo) {
+    return { act: 'none', why: `live dev is off: ${ devSettingsMissing('extensionRepo') }` };
+  }
   if (instance === undefined) {
     return { act: 'none', why: `${ LIVE_SLOT_WORKSPACE } could not be read` };
   }

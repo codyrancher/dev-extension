@@ -47,9 +47,9 @@ test('a marker\'s name says its place, whether it still needs you, and which is 
   if (!markersOf) {
     const src = fs.readFileSync(new URL('../review-findings.ts', import.meta.url), 'utf8');
 
-    assert.match(src, /return c\.answered \? '' : c\.status === 'approved' \? 'good' : 'todo';/);
-    assert.match(src, /return `All \$\{ tally\.all \} marked good`;/);
-    assert.match(src, /return `\$\{ tally\.good \} \$\{ short \? 'good' : 'marked good' \} · \$\{ tally\.all - tally\.good \} to go`;/);
+    assert.match(src, /return c\.answered \|\| c\.status === 'skipped' \? '' : c\.status === 'approved' \? 'good' : 'todo';/);
+    assert.match(src, /return `All \$\{ tally\.all \} marked good\$\{ skipped \}`;/);
+    assert.match(src, /return `\$\{ tally\.good \} \$\{ short \? 'good' : 'marked good' \} · \$\{ tally\.all - tally\.good \} to go\$\{ skipped \}`;/);
     assert.match(src, /const i = \(from \+ step\) % items\.length;/, 'N goes round');
 
     return;

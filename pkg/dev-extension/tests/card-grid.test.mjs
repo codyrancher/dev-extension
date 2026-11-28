@@ -96,13 +96,13 @@ test('the prep line, by type: a review\'s author, a merge\'s approval, an agent\
   const { prepLineOf } = await import('../next-up.mjs');
 
   for (const task of ['review-response', 'review-findings', 'review-post']) {
-    assert.deepEqual(prepLineOf({ task, data: { pr: { author: 'rak-phillip' } } }), { text: '@rak-phillip', login: 'rak-phillip', avatar: 'https://github.com/rak-phillip.png?size=40' }, task);
+    assert.deepEqual(prepLineOf({ task, data: { pr: { author: 'reviewer-two' } } }), { text: '@reviewer-two', login: 'reviewer-two', avatar: 'https://github.com/reviewer-two.png?size=40' }, task);
   }
   // A first review: the author and the size (decision-sources.md §1.1).
-  assert.equal(prepLineOf({ task: 'review-asked', data: { pr: { author: 'aalves08', stat: { files: 41, added: 3844, removed: 26 } } } }).text, '@aalves08 · 41 files, +3,844 −26');
+  assert.equal(prepLineOf({ task: 'review-asked', data: { pr: { author: 'reviewer-three', stat: { files: 41, added: 3844, removed: 26 } } } }).text, '@reviewer-three · 41 files, +3,844 −26');
   assert.equal(prepLineOf({ task: 'merge' }), null, 'no approvals read yet: nothing');
   // Resolve in the card: "Approved by @x: '<message>'", truncated (the merge card's content).
-  assert.equal(prepLineOf({ task: 'merge' }, { approvals: [{ author: 'nwmac', body: 'LGTM, **thanks** for [this](https://x)' }] }).text, 'Approved by @nwmac: “LGTM, thanks for this”');
+  assert.equal(prepLineOf({ task: 'merge' }, { approvals: [{ author: 'reviewer-four', body: 'LGTM, **thanks** for [this](https://x)' }] }).text, 'Approved by @reviewer-four: “LGTM, thanks for this”');
   assert.equal(prepLineOf({ task: 'dependabot', data: { kind: 'cleared' } }, { approvals: [{ author: 'a', body: '' }] }).text, 'Approved by @a');
   assert.equal(prepLineOf({ task: 'dependabot', data: { kind: 'red' } }, { approvals: [{ author: 'a' }] }), null);
   assert.equal(prepLineOf({ task: 'agent-question', data: { said: 'Which **base** branch?' } }).text, 'Which base branch?');

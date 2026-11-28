@@ -29,7 +29,7 @@ import PromptEditor from './PromptEditor.vue';
 import Facts from './ui/Facts.vue';
 import FindingsSection from './review/FindingsSection.vue';
 import {
-  FINDING_VERDICTS, FINDINGS_SECTIONS, findingsTally, markState, nextToGo, postFindings, uploadBlocker,
+  FINDING_VERDICTS, FINDINGS_SECTIONS, findingsTally, markState, nextToGo, postFindings, uploadBlocker, shipWithoutQuestion, shipWithoutComments,
 } from '../review-findings';
 import CommentDiscussion from './pr/CommentDiscussion.vue';
 import CommentAttachments from './pr/CommentAttachments.vue';
@@ -79,6 +79,9 @@ import {
   linkOf, linkedConversation, sectionFocus, sectionFallback, discussionKey, LINK_WAIT_MS, SECTION_FALLBACK_SAID,
 } from '../workspace-link.mjs';
 import { attend, announce, attended, clearAttention } from '../design/attention';
+import DiscussionContext from './code/DiscussionContext.vue';
+import { keptAnchor, lookAnchor } from '../discussion-anchor';
+import { anchorOfTitle, anchorReach, anchorShown } from '../discussion-anchor.mjs';
 import { onReadMarks, markConversationRead } from '../conversation-reads';
 import { taskDone } from '../task-done';
 import {
@@ -87,16 +90,16 @@ import {
 import { readTabOrder, writeTabOrder, orderedBy } from '../tab-order.mjs';
 import { readCommentStyle } from '../comment-style';
 import {
-  startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, rerunPrCi, ciVerdict, approvalsOf, reviewScope, holdPr, amendPrBody,
-  DEFAULT_REPO
+  startIssueFix, startPrReview, startJiraTriage, approveWithNothing, listComments, updateComment, amendPrComment, mergePr, rerunPrCi, ciVerdict,
+  approvalsOf, reviewScope, holdPr, amendPrBody, DEFAULT_REPO
 } from '../reviews';
 import {
   readSkill, saveSkill, readPrompts, savePromptTemplate, resetPromptTemplate
 } from '../skills';
 import {
-  describePr, setIssueStatus, prBodyNow
+  describePr, githubLogin, setIssueStatus, prBodyNow
 } from '../github';
-import { TRIAGE_ACTIONS, JIRA_BASE } from '../jira';
+import { TRIAGE_ACTIONS, jiraBase } from '../jira';
 import { TRIAGE_MOVES, jiraStageOf, actionForStatus } from '../jira-steps.mjs';
 import { watch } from '../events';
 import { watchGithubItem, githubStore } from '../github-store';
@@ -142,7 +145,7 @@ const JIRA_STEP_RUN = {
 const BUG_DETAIL = {
   'bug-new':         'Read it over: is it a UI bug, is it a duplicate, is it already fixed, and is there enough here for an engineer to reproduce. The process allows three business days from when it was raised.',
   'bug-triage':      'Reviewed, and somebody has to reproduce it - on the latest Rancher first, then on the version the reporter named. The process allows seven business days from when it was raised to reach To Prioritize.',
-  'bug-waiting':     'Parked on the reporter: nothing moves until they answer. One that has been here too long, or that is bouncing between the customer and engineering, is a stuck bug - the document says to raise those with Gary or Neil.',
+  'bug-waiting':     'Parked on the reporter: nothing moves until they answer. One that has been here too long, or that is bouncing between the customer and engineering, is a stuck bug - the document says to raise those with your triage lead.',
   'bug-prioritized': 'Reproduced and handed on. It has left this team\'s triage, and fixing it is ordinary development from here in this same workspace.',
   'bug-done':        'Nothing is waiting on you. The ticket and the conversations outlive the workspace.',
 };
@@ -153,7 +156,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, FindingsSection,
+    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, FindingsSection, DiscussionContext,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -205,6 +208,8 @@ export default {
 
   data() {
     return {
+      /** The GitHub login this dashboard acts as (github.ts githubLogin): whether the pull request is the person's own. */
+      ghLogin:   '',
       /** The conversations document's rows for this workspace, by id: state, event, changedAt (conversation-unread.mjs). */
       convRows:  {},
       /** The person's read marks (`discussions`) and when they began (`seenSince`). */
@@ -314,8 +319,6 @@ export default {
       inspecting:  null,
       skillDraft:  '',
       skillSaving: '',
-      /** The approval being written: its message, what is attached to it, and any trouble. */
-      approving:   null,
       /** How loudly to say what went wrong: an API that is restarting is not a failure. */
       errorTone:   'error',
       /** The second look after a change to the PR; cleared when the page goes. */
@@ -344,6 +347,13 @@ export default {
       stopSetup:      null,
       /** The conversation, in its own window over the page. */
       popped:      false,
+      /**
+       * What the discussion in the window is about, at its top (DiscussionContext): `{ id, anchor, since, missing,
+       * loading, kept }`, or null for a conversation that is not a discussion.
+       */
+      windowAnchor: null,
+      /** The pull request's anchor a link already read for the window it opened, `{ id, lookup }`, so it is read once. */
+      anchorHanded: null,
       /** The conversation being forked, by id, while its copy is being made. */
       forking:     '',
       /** Approving, for the spinner. */
@@ -695,6 +705,17 @@ export default {
     },
 
     /**
+     * Whether the pull request is the person's own, for the findings' "Ship it without comments", which GitHub refuses
+     * there: own until both the login and the author are known, so the row never shows on one's own by a race.
+     */
+    ownPr() {
+      const me = String(this.ghLogin || '').toLowerCase();
+      const author = String(this.prMeta?.author || '').toLowerCase();
+
+      return !me || !author || me === author;
+    },
+
+    /**
      * Evidence chips shown in the "For review" row — artifacts are hidden from it across all stages. Each titled as
      * it reads now (sectionTitle), so the Findings link's count moves with a finding marked good in its sheet.
      */
@@ -977,6 +998,13 @@ export default {
       return this.evidence.find((s) => s.id === this.opened) || null;
     },
 
+    /** The open section is a findings section with its findings: a sheet whose finding alone scrolls. */
+    findingsSheet() {
+      const s = this.shownSection;
+
+      return !!s && FINDINGS_SECTIONS.includes(s.id) && (s.items || []).some((i) => i.kind === 'comments');
+    },
+
     /** The open section's header, counted as its link and its count line are (sectionTitle). */
     shownTitle() {
       return sectionTitle(this.shownSection);
@@ -1039,6 +1067,14 @@ export default {
         .map((c) => ({
           ...c, alive: !!this.live[c.id], agent: this.live[c.id] || 'idle',
         }));
+    },
+
+    /** The discussion the window shows, as `<id>\n<title>`, or '' for none: what its context block is read for. */
+    windowDiscussion() {
+      const id = this.popped ? this.currentConversation : '';
+      const title = id ? (this.conversations.find((c) => c.id === id) || {}).title || '' : '';
+
+      return id && anchorOfTitle(title) ? `${ id }\n${ title }` : '';
     },
 
     /** The one the panel draws, across running and not: the picked tab, else the newest. */
@@ -1166,6 +1202,11 @@ export default {
   },
 
   watch: {
+    /** The window on a discussion: what it is about is read for its top (loadWindowAnchor). */
+    windowDiscussion() {
+      this.loadWindowAnchor();
+    },
+
     /** The conversation picked, kept for this workspace in this browser, so a reload comes back to it. */
     currentConversation(id) {
       if (id && this.workspace?.name) {
@@ -1359,6 +1400,9 @@ export default {
   },
 
   mounted() {
+    githubLogin().then((login) => {
+      this.ghLogin = login;
+    });
     this.stopReadMarks = onReadMarks(({ discussions, since }) => {
       this.readMarks = discussions || {};
       this.readSince = since;
@@ -2233,9 +2277,7 @@ export default {
         if (key && this.placeOfFinding(key)) {
           this.goToAsk({ id: named, comment: key });
         } else {
-          this.currentConversation = named;
-          this.popped = true;
-          this.$nextTick(() => setTimeout(() => this.landOnConversation(named), 400));
+          this.landAway(named, found.title);
         }
 
         return;
@@ -2278,6 +2320,8 @@ export default {
         index = nextToGo(items, -1);
       } else if (want.kind === 'first-unresolved') {
         index = items.findIndex((c) => !c.answered && !c.resolved);
+      } else if (want.kind === 'first-new') {
+        index = items.findIndex((c) => c.fresh);
       } else if (want.kind === 'finding' || want.kind === 'discussion') {
         index = this.placeOfFinding(want.id)?.section?.id === section.id ? this.placeOfFinding(want.id).index : -1;
         missed = index < 0 ? `Couldn't find that ${ noun.toLowerCase() }; showing the first to go` : '';
@@ -2335,21 +2379,43 @@ export default {
      * A finding's or a thread's discussion, open and switched to: its first reply the person has not seen,
      * under the "New" divider at the top of its scroller, else the discussion itself.
      */
-    landOnDiscussion(key, index, tries = 0) {
+    landOnDiscussion(key, index, tries = 0, raised = false) {
       const box = document.querySelector(`[data-ask="finding-${ key }"] [data-testid="code-discussion"], [data-discussion-key="${ key }"] [data-testid="code-discussion"]`)
         || [...document.querySelectorAll('[data-testid="code-discussion"]')].pop();
-      const fresh = box?.querySelector?.('[data-turn-new="first"]');
+      const id = box?.getAttribute?.('data-conversation') || this.discussSession[key] || '';
+      /*
+       * On a phone the discussion is a row that opens as a sheet over the page. An unread one comes up as it lands (the
+       * person, 2026-11-28: brought to the conversation, highlighted), with what it is about at the sheet's top; only a
+       * discussion put back without a landing stays the closed row.
+       */
+      const raise = raised || (this.narrow && !!box && ['results', 'question'].includes(this.unread[id] || ''));
 
-      if (fresh || (box && tries >= 20)) {
-        const id = box?.getAttribute?.('data-conversation') || this.discussSession[key] || '';
+      if (raise && !raised) {
+        box.dispatchEvent(new CustomEvent('dev-discussion-open'));
+      }
+      const sheet = raise ? [...document.querySelectorAll('[data-testid="discussion-sheet"]')].filter((s) => !id || s.getAttribute('data-conversation') === id).pop() : null;
+      const scope = raise ? sheet || (tries >= 20 ? box : null) : box;
+      const fresh = scope?.querySelector?.('[data-turn-new="first"]');
+      let pane = fresh?.parentElement || null;
+
+      while (pane && pane !== scope && !/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) {
+        pane = pane.parentElement;
+      }
+      // Its transcript scrolling yet: landed before it overflows, the hold would go to the sheet around it, and the
+      // transcript would pin itself to its end under the landing.
+      const settled = !!fresh && (!pane || pane === scope || pane.scrollHeight > pane.clientHeight + 1 || tries >= 10);
+
+      if (settled || (scope && tries >= 20)) {
         const kind = this.unread[id] || '';
         const title = (this.conversations.find((c) => c.id === id) || {}).title || `the discussion of ${ /^\d+$/.test(key) ? `finding ${ index + 1 }` : 'the thread' }`;
 
-        attend(fresh || box, {
+        attend(fresh || scope, {
           label:  kind === 'question' ? `The agent is asking you a question in ${ title }` : kind === 'results' ? `Unread reply from the agent in ${ title }` : title,
           block:  fresh ? 'start' : 'center',
           // The "New" divider in view above the first unread turn.
-          reveal: fresh ? box.querySelector('[data-testid="chat-new-divider"]') : null,
+          reveal: fresh ? scope.querySelector('[data-testid="chat-new-divider"]') : null,
+          // And above both, what the discussion is about: its card's code and comment (the sheet draws it at its top).
+          anchor: raise ? null : this.anchorOfDiscussion(box),
           hold:   kind === 'question' ? 'answer' : kind === 'results' ? 'read' : 'time',
           // A press or Enter on it reads it: one write (the discussion's own press is the same write, deduplicated).
           onRead: () => this.readShown(id),
@@ -2358,7 +2424,7 @@ export default {
         return;
       }
       if (tries < 75) {
-        setTimeout(() => this.landOnDiscussion(key, index, tries + 1), 200);
+        setTimeout(() => this.landOnDiscussion(key, index, tries + 1, raise), 200);
       } else {
         // Never silent: what it landed for is said even when the discussion did not draw in time.
         announce(`The discussion of ${ /^\d+$/.test(key) ? `finding ${ index + 1 }` : 'the thread' }`);
@@ -2411,6 +2477,94 @@ export default {
         // A press or Enter on it reads it, like a click on the conversation: one write (deduplicated), then cleared.
         onRead: () => this.readShown(id),
       });
+    },
+
+    /**
+     * What a discussion drawn under its finding or thread is about, for its landing (design/attention.ts `anchor`): the
+     * card, its code, and each box between the card and the discussion, outermost first.
+     */
+    anchorOfDiscussion(box) {
+      const card = box?.closest?.('[data-ask^="finding-"], article') || null;
+      const host = box?.closest?.('[data-discussion]') || box;
+
+      if (!card || !host) {
+        return null;
+      }
+      const around = [];
+
+      for (let at = host.parentElement; at && at !== card.parentElement; at = at.parentElement) {
+        around.unshift(at);
+      }
+      const code = card.querySelector('.ui-cl');
+
+      // Its code, when the code is above the discussion: the comment's lines, with the comment under them.
+      if (code && (code.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+        around.push(code);
+      }
+
+      return around;
+    },
+
+    /**
+     * A discussion whose finding or thread this page does not draw (discussion-anchor.mjs `anchorReach`): the pull
+     * request view when it still draws it, which lands there with the discussion open under it; else the window, with
+     * what it is about at the top of the conversation (DiscussionContext). Reads only, and a slow read gives up rather
+     * than hold the landing.
+     */
+    async landAway(id, title) {
+      const want = anchorOfTitle(title);
+      const key = discussionKey(title);
+      const lookup = want && this.status?.pr ? await lookAnchor(this.repo, this.status.pr, want, 4000).catch(() => null) : null;
+
+      if (key && anchorReach({ want, lookup }) === 'pr') {
+        this.modal = 'pr';
+        this.prFocus = `discussion:${ key }`;
+
+        return;
+      }
+      this.anchorHanded = lookup ? { id, lookup } : null;
+      this.currentConversation = id;
+      this.popped = true;
+      this.$nextTick(() => setTimeout(() => this.landOnConversation(id), 400));
+    },
+
+    /**
+     * What the discussion in the window is about, however the window was opened: the snapshot kept when it started,
+     * and the pull request's anchor now for what happened to it since (or for all of it, for a discussion from before
+     * snapshots). Nothing for a conversation that is not a discussion. Reads only.
+     */
+    async loadWindowAnchor() {
+      const [id, title] = String(this.windowDiscussion || '').split('\n');
+      const want = anchorOfTitle(title);
+
+      if (!id || !want) {
+        this.windowAnchor = null;
+
+        return;
+      }
+      const handed = this.anchorHanded?.id === id ? this.anchorHanded.lookup : null;
+
+      this.anchorHanded = null;
+      this.windowAnchor = {
+        id, anchor: null, since: '', missing: '', loading: true, kept: false,
+      };
+      const [kept, lookup] = await Promise.all([
+        keptAnchor(id).catch(() => null),
+        handed || (this.status?.pr ? lookAnchor(this.repo, this.status.pr, want).catch(() => null) : null),
+      ]);
+
+      if (!String(this.windowDiscussion || '').startsWith(`${ id }\n`)) {
+        return;
+      }
+      // A Jira conclusion with nothing kept is on the bug's own page; there is nothing else to read it from.
+      if (!kept && !lookup && !this.status?.pr) {
+        this.windowAnchor = null;
+
+        return;
+      }
+      this.windowAnchor = {
+        id, ...anchorShown(kept, lookup, want), loading: false, kept: !!kept,
+      };
     },
 
     /** Next up hears that a task here is finished (task-done.ts): called only once its write succeeded. */
@@ -3066,6 +3220,20 @@ export default {
      * (Restart CI only runs the jobs again), so `fix-ci` does nothing here.
      */
     onPrAction(id) {
+      // A link out of the view's findings to a section of the column ('section:your-threads@first-new'): the view
+      // closes onto it, or, at a stage without that section, lands where the view holds the same things.
+      const section = /^section:([a-z0-9-]{1,60})(?:@([a-z0-9:-]{1,80}))?$/.exec(String(id || ''));
+
+      if (section) {
+        if (this.evidence.some((e) => e.id === section[1])) {
+          this.modal = '';
+          this.followFindingsLink({ section: section[1], focus: section[2] || '' });
+        } else {
+          this.prFocus = sectionFallback(section[1], section[2] || '');
+        }
+
+        return undefined;
+      }
       const run = { 'review-new-commits': 'reviewAgain', 'address-feedback': 'answerFeedback' }[id];
 
       return run ? this.run({ run }) : undefined;
@@ -3210,10 +3378,10 @@ export default {
          * Its finding is not drawn on this stage - a discussion left from a round this view is
          * not looking at, or a comment that has since gone. There is nowhere on the page to
          * point at, so the window is the honest answer: a link that scrolls to nothing is worse
-         * than one that opens something.
+         * than one that opens something. The pull request view, when it still draws it; else the
+         * window, with what it is about at its top (landAway).
          */
-        this.currentConversation = ask.id;
-        this.popped = true;
+        this.landAway(ask.id, (this.conversations.find((c) => c.id === ask.id) || {}).title || ask.title || '');
 
         return;
       }
@@ -3314,6 +3482,8 @@ export default {
       // the place to go is the card holding it, so the pager turns to the thread the person's
       // question is actually about instead of finding nothing and staying where it is.
       const reply = /^gh(\d+)$/.exec(want);
+      // An `rd<id>` key is a reply an agent drafted into a thread: the card holding the draft, as for a `gh` reply.
+      const draft = /^rd(\d+)$/.exec(want);
 
       for (const section of this.evidence) {
         for (const item of section.items) {
@@ -3322,7 +3492,9 @@ export default {
           }
           const index = reply
             ? item.items.findIndex((c) => (c.thread || []).some((t) => t.pending && String(t.id) === reply[1]))
-            : item.items.findIndex((c) => String(c.id) === want);
+            : draft
+              ? item.items.findIndex((c) => (c.drafts || []).some((r) => String(r.id) === draft[1]))
+              : item.items.findIndex((c) => String(c.id) === want);
 
           if (index >= 0) {
             return { section, item, index };
@@ -3696,7 +3868,7 @@ export default {
         throw new Error('This workspace is not named for an issue.');
       }
       // ── onboarding: GitHub and the coding agent, asked for here if they are not set up ──
-      if (!await requireSetup(['github', 'agent'], `Fixing #${ this.issue } needs GitHub and your coding agent.`)) {
+      if (!await requireSetup(['github', 'agent', 'author'], `Fixing #${ this.issue } needs GitHub and your coding agent.`, { repo: this.repo })) {
         return;
       }
       // ── end onboarding ──
@@ -3873,7 +4045,7 @@ export default {
     },
 
     openBugInJira() {
-      window.open(`${ JIRA_BASE }/browse/${ this.bug }`, '_blank', 'noopener');
+      window.open(`${ jiraBase() }/browse/${ this.bug }`, '_blank', 'noopener');
     },
 
     /**
@@ -3978,11 +4150,28 @@ export default {
       await this.settle();
     },
 
-    /** The findings section posted them (with its own confirmation): say so, and read the stage again. */
-    async findingsPosted(notice) {
+    /**
+     * The findings section posted them (with its own confirmation), or approved without them ('review-submitted'):
+     * say so, tell Next up, and read the stage again.
+     */
+    async findingsPosted(notice, task = 'findings-posted') {
       this.notice = notice;
-      this.taskFinished('findings-posted');
+      this.taskFinished(task);
       await this.settle();
+    },
+
+    /**
+     * A findings section's Your threads or Comments link: the section it names, as a deep link lands (the pull
+     * request view's own place when this stage has no such section), or the pull request view at a focus.
+     */
+    followFindingsLink(target) {
+      if (target?.section) {
+        this.linkWant = { section: target.section, focus: target.focus || '' };
+        this.linkUntil = 0;
+        this.followLink();
+      } else if (target?.pr) {
+        this.showPullRequest(target.pr);
+      }
     },
 
     /** Try a stopped or waiting setup again now, from the step it is on. */
@@ -4010,27 +4199,46 @@ export default {
       return this.submitFindings('COMMENT');
     },
 
+    /**
+     * The Actions row's Ship it and Approve: "Ship it without comments", the findings' own (review-findings.ts
+     * shipWithoutComments). It asks first, naming the pull request and the findings that stay unposted (read fresh,
+     * whether or not their sheet is open); then approves on GitHub with nothing posted, and marks each finding skipped,
+     * kept to restore from the Findings sheet. It used to delete them (approvePr).
+     */
     async openApprove() {
-      if (!this.status?.pr) {
+      const pr = this.status?.pr;
+
+      if (!pr) {
         throw new Error('This workspace is not named for a PR.');
       }
-      this.approving = { message: '', error: '' };
-    },
-
-    async approve() {
       if (this.approveBusy) {
+        return;
+      }
+      const live = (await listComments(pr, this.repo)).filter((c) => !c.submitted_at && c.status !== 'skipped');
+
+      if (!await this.askQuestion(shipWithoutQuestion(pr, live.length))) {
         return;
       }
       this.approveBusy = 'approve';
       try {
-        const { url, discarded } = await approvePr(this.status.pr, this.approving.message.trim(), this.repo);
+        const { notice } = await shipWithoutComments(pr, this.repo, live, {
+          approve: approveWithNothing,
+          mark:    (c) => updateComment(pr, c.id, { status: 'skipped' }, this.repo).then((done) => {
+            amendPrComment(pr, c.id, done?.id ? done : null, this.repo);
 
-        this.approving = null;
+            return true;
+          }, (e) => {
+            this.error = `Not marked skipped: ${ e?.message || e }`;
+
+            return false;
+          }),
+        });
+
         this.taskFinished('review-submitted');
-        this.notice = `PR #${ this.status.pr } approved${ discarded ? `; ${ discarded } unsubmitted comment${ discarded === 1 ? '' : 's' } dropped` : '' }.${ url ? ` ${ url }` : '' }`;
+        this.notice = notice;
         await this.settle();
       } catch (e) {
-        this.approving = { ...this.approving, error: e?.message || String(e) };
+        this.error = `Not approved: ${ e?.message || e }`;
       } finally {
         this.approveBusy = '';
       }
@@ -4636,14 +4844,22 @@ export default {
         </UiEmptyState>
       </Box>
 
+      <!--
+        A findings section's sheet does not scroll (`fill`): its pager stays at the top, its links and decision at the
+        bottom, and only the finding scrolls between them (FindingsSection `pinned`).
+      -->
       <DevModal
         v-if="shownSection"
         size="large"
         :padded="true"
+        :fill="findingsSheet"
         :title="shownTitle"
         @close="opened = ''"
       >
-        <Stack gap="3">
+        <Stack
+          gap="3"
+          :fill="findingsSheet"
+        >
           <Row
             v-if="combinedItem(shownSection)"
             justify="end"
@@ -4904,6 +5120,8 @@ export default {
               :page="pageOf(shownSection, item)"
               :discussing="discussing"
               :sessions="discussSession"
+              :own="ownPr"
+              :pinned="findingsSheet"
               @page="(p, ev) => goTo(shownSection, p, ev)"
               @discuss="setDiscussing"
               @discuss-finding="(id) => toggleDiscuss({ id })"
@@ -4911,6 +5129,7 @@ export default {
               @changed="refreshStatus(false)"
               @refresh="refreshEvidence(true)"
               @posted="findingsPosted"
+              @link="followFindingsLink"
               @notice="notice = $event"
               @error="error = $event"
               @shot="openShot"
@@ -4998,56 +5217,6 @@ export default {
             />
           </Stack>
         </Grid>
-      </DevModal>
-
-      <DevModal
-        v-if="approving"
-        size="medium"
-        :title="`Approve PR #${ status.pr }`"
-        @close="approving = null"
-      >
-        <Stack gap="3">
-          <UiBanner
-            v-if="approving.error"
-            color="error"
-            :label="approving.error"
-          />
-          <UiBanner
-            v-if="findingCount"
-            color="warning"
-            :label="`${ findingCount } finding${ findingCount === 1 ? '' : 's' } here ${ findingCount === 1 ? 'has' : 'have' } not been submitted. Approving drops ${ findingCount === 1 ? 'it' : 'them' }; to send ${ findingCount === 1 ? 'it' : 'them' } instead, close this and use Ship it with comments.`"
-          />
-          <Section
-            level="4"
-            title="Your message"
-            gap="3"
-          >
-            <UiTextarea
-              v-model="approving.message"
-              placeholder="What convinced you. Markdown."
-            />
-          </Section>
-        </Stack>
-        <template #footer>
-          <UiButton
-            variant="primary"
-            :disabled="!!approveBusy"
-            @click="approve"
-          >
-            <UiSpinner
-              v-if="approveBusy === 'approve'"
-              size="sm"
-            />
-            Approve
-          </UiButton>
-          <UiButton
-            variant="tertiary"
-            :disabled="!!approveBusy"
-            @click="approving = null"
-          >
-            Cancel
-          </UiButton>
-        </template>
       </DevModal>
 
       <DevModal
@@ -5164,26 +5333,43 @@ export default {
     <DevModal
       v-if="popped"
       size="large"
+      fill
       :title="`${ workspace.name } · ${ (conversations.find((c) => c.id === currentConversation) || {}).title || 'conversation' }`"
       @close="popped = false"
     >
-      <Box
+      <!-- A discussion opened here, away from what it is about: that, at the top, and the conversation under it. -->
+      <Stack
+        gap="0"
         fill
-        :data-conversation="currentConversation || null"
-        @pointerdown.capture="readShown(currentConversation)"
-        @input.capture="readShown(currentConversation)"
       >
-        <template
-          v-for="c in conversations"
-          :key="c.id"
+        <DiscussionContext
+          v-if="windowAnchor && windowAnchor.id === currentConversation"
+          :key="windowAnchor.id"
+          :anchor="windowAnchor.anchor"
+          :since="windowAnchor.since"
+          :missing="windowAnchor.missing"
+          :loading="windowAnchor.loading"
+          :kept="windowAnchor.kept"
+        />
+        <Divider v-if="windowAnchor && windowAnchor.id === currentConversation" />
+        <Box
+          fill
+          :data-conversation="currentConversation || null"
+          @pointerdown.capture="readShown(currentConversation)"
+          @input.capture="readShown(currentConversation)"
         >
-          <StudioTerminal
-            v-if="c.id === currentConversation"
-            :session="c.id"
-            :command="c.attach.command"
-          />
-        </template>
-      </Box>
+          <template
+            v-for="c in conversations"
+            :key="c.id"
+          >
+            <StudioTerminal
+              v-if="c.id === currentConversation"
+              :session="c.id"
+              :command="c.attach.command"
+            />
+          </template>
+        </Box>
+      </Stack>
     </DevModal>
 
     <DevDialog
@@ -5196,36 +5382,25 @@ export default {
   </Box>
 
   <!--
-    A sheet over the page (Box sheet: fixed, full screen), as it was before the 0.3.861 migration
-    turned it into a box in the page's flow - where the rail above took all the height and the
-    conversation opened 0px tall below the screen (2026-11-26).
+    A sheet of the whole screen, over the page and over the workspace modal: the dialog every other conversation
+    opens in (`fill`: the chat fills it, only the transcript scrolls, and the composer rides above the keyboard),
+    with a phone sheet's header, ‹ back and the conversation's name. It is taken to the body, so it is never a box
+    in the page's flow, where the rail above took all the height and the conversation opened 0px tall below the
+    screen (2026-11-26). `data-conversation` is what a link's landing finds it by (landOnConversation).
   -->
-  <Box
+  <DevModal
     v-if="narrow && phoneChat"
-    tone="surface"
-    sheet
-    role="dialog"
-    aria-modal="true"
-    :aria-label="`Conversation: ${ phoneChatName }`"
+    size="large"
+    fill
+    sheet-header
+    :title="phoneChatName"
+    back-label="Close the conversation"
+    @close="closePhoneChat"
   >
-    <Stack
-      gap="2"
+    <Box
       fill
+      :data-conversation="phoneChat"
     >
-      <Row
-        gap="2"
-        align="center"
-      >
-        <UiIconButton
-          icon="icon-chevron-left"
-          aria-label="Close the conversation"
-          size="md"
-          @click="closePhoneChat"
-        />
-        <UiText weight="semibold">
-          {{ phoneChatName }}
-        </UiText>
-      </Row>
       <StudioTerminal
         v-if="phoneChatConversation && phoneChatConversation.alive"
         :key="phoneChat"
@@ -5246,8 +5421,8 @@ export default {
           </UiButton>
         </template>
       </UiEmptyState>
-    </Stack>
     </Box>
+  </DevModal>
   </Box>
 
   <NewConversationModal

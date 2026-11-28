@@ -67,7 +67,10 @@ export function extApiObjects({ namespace, workspacesHostPath }) {
       apiVersion: 'rbac.authorization.k8s.io/v1',
       kind:       'Role',
       metadata:   { namespace, name, labels },
-      rules:      [{ apiGroups: [''], resources: ['secrets'], verbs: ['list'] }],
+      // And the cluster's settings, one ConfigMap by name: where Jira and Confluence are.
+      rules:      [{ apiGroups: [''], resources: ['secrets'], verbs: ['list'] }, {
+        apiGroups: [''], resourceNames: ['dev-settings'], resources: ['configmaps'], verbs: ['get'],
+      }],
     },
     roleBinding: {
       apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'RoleBinding', metadata: { namespace, name, labels }, roleRef: roleRef('Role'), subjects,

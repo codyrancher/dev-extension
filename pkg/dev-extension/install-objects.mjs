@@ -1,0 +1,119 @@
+// What setup creates (P2's R22): the consent card's six items, each with the objects it is, kind and name, built from
+// the installers' own object builders and names, so the card cannot drift from what setup makes. A test compares
+// this list with the installers' sources, and the P2 run compares it with a read-only listing of a fresh Rancher
+// after setup (scratchpad compare-objects.mjs).
+//
+// Objects a cluster makes by itself are not listed: a namespace's `default` ServiceAccount and `kube-root-ca.crt`,
+// the pods and ReplicaSets of each Deployment, and the APIService Kubernetes registers for a CRD's group.
+//
+// Plain JavaScript; imports only other plain modules.
+import { uiAggregatorObjects, UI_AGG_AUTH_READER } from './ui-aggregator-install.mjs';
+import { extApiObjects, EXT_API_NAME } from './ext-api-install.mjs';
+import { UI_AGG_NAME, UI_AGG_TLS_SECRET } from './ui-aggregator-api/names.mjs';
+import { nodeFolders, NODE_WORKSPACES } from './node-folders.mjs';
+
+export const INSTALL_NS = 'dev-system';
+export const INSTALL_AGENT_NS = 'dev-agents';
+
+/** The Apps Dev makes (apps.ts's ensureDefaultApp), by name: the workspace and tool templates. */
+export const INSTALL_APPS = [
+  'dashboard-preview', 'dev-browser', 'lab-vpn', 'lte-dev-server', 'lte-e2e', 'lte-extension-live', 'lte-firefox', 'lte-rancher', 'lte-storybook', 'lte-workspace', 'rancher-dev', 'rancher-master', 'rancher-share', 'rancher-single',
+];
+
+/** The hostPath folders on the node (agent.ts, api.ts's github-browser, lte.ts's workspaces), under the names this cluster uses. */
+export const installFolders = () => nodeFolders();
+
+const obj = (kind, name, namespace = '') => ({ kind, name, namespace });
+const fromBuilder = (objects, ns) => Object.entries(objects)
+  .filter(([key, v]) => key !== 'labels' && v)
+  .map(([, v]) => (typeof v === 'function' ? v('') : v))
+  .filter((b) => b?.kind && b?.metadata?.name)
+  .map((b) => obj(b.kind, b.metadata.name, b.kind.startsWith('Cluster') || b.kind === 'APIService' ? '' : (b.metadata.namespace || ns)));
+
+/** The six items of the consent card, in its order, with their objects. */
+export function installCreates() {
+  const agg = fromBuilder(uiAggregatorObjects({ namespace: INSTALL_NS }), INSTALL_NS);
+  const ext = fromBuilder(extApiObjects({ namespace: INSTALL_NS, workspacesHostPath: NODE_WORKSPACES }), INSTALL_NS);
+
+  return [
+    {
+      id:      'agent',
+      title:   'An agent pod with full control of this cluster',
+      text:    'Where coding agents run. It is privileged and bound to cluster-admin, so anyone who can open a shell in it can do anything on this cluster.',
+      objects: [
+        obj('Namespace', INSTALL_AGENT_NS), obj('Deployment', 'agent', INSTALL_AGENT_NS), obj('ServiceAccount', 'agent', INSTALL_AGENT_NS), obj('ConfigMap', 'agent', INSTALL_AGENT_NS),
+        obj('Service', 'agents-api', INSTALL_AGENT_NS), obj('ClusterRoleBinding', 'dev-agents-cluster-admin'),
+      ],
+    },
+    {
+      id:      'api',
+      title:   'An API that Rancher serves for Dev',
+      text:    'Carries what you do in Dev to the cluster as you. If it stops answering, namespaces on this cluster can\'t finish deleting until it answers again or Dev is removed.',
+      objects: [...agg, obj('ConfigMap', UI_AGG_NAME, INSTALL_NS), obj('Secret', UI_AGG_TLS_SECRET, INSTALL_NS)],
+    },
+    {
+      id:      'services',
+      title:   'Dev\'s API and the external services API',
+      text:    'Workspaces, notes and live updates, and the calls to GitHub, Jira and Confluence.',
+      objects: [
+        obj('Namespace', INSTALL_NS),
+        obj('Deployment', 'dev-api', INSTALL_NS), obj('Service', 'dev-api', INSTALL_NS), obj('ServiceAccount', 'dev-api', INSTALL_NS), obj('ConfigMap', 'dev-api', INSTALL_NS),
+        obj('Role', 'dev-api', INSTALL_NS), obj('RoleBinding', 'dev-api', INSTALL_NS), obj('Lease', 'dev-api-holder', INSTALL_NS),
+        obj('Role', 'dev-api', 'cattle-ui-plugin-system'), obj('RoleBinding', 'dev-api', 'cattle-ui-plugin-system'),
+        obj('ClusterRole', 'dev-api'), obj('ClusterRoleBinding', 'dev-api'), obj('ClusterRoleBinding', 'dev-api-edit'),
+        obj('ConfigMap', 'dev-workspaces', INSTALL_NS), obj('ConfigMap', 'dev-prefs-<each person>', INSTALL_NS),
+        obj('Secret', 'claude-credentials', INSTALL_NS), obj('Role', 'claude-credentials', INSTALL_NS),
+        ...ext, obj('ConfigMap', EXT_API_NAME, INSTALL_NS),
+      ],
+    },
+    {
+      id:      'types',
+      title:   'Workspace types and templates',
+      text:    `What a workspace is made from: two Kubernetes types and ${ INSTALL_APPS.length } templates.`,
+      objects: [obj('CustomResourceDefinition', 'apps.appsplus.io'), obj('CustomResourceDefinition', 'appinstances.appsplus.io'), ...INSTALL_APPS.map((name) => obj('App', name))],
+    },
+    {
+      id:      'browser',
+      title:   'A shared browser',
+      text:    'Attaches screenshots and recordings to GitHub comments. 1.1 GB of the downloads above; Dev opens without waiting for it.',
+      objects: [obj('Deployment', 'github-browser', INSTALL_NS), obj('Service', 'github-browser', INSTALL_NS), obj('ConfigMap', 'github-browser-services', INSTALL_NS)],
+    },
+    {
+      id:      'folders',
+      title:   'Folders on the node',
+      text:    'Conversations and checkouts are kept under /var/lib/rancher, so they survive restarts.',
+      objects: installFolders().map((p) => obj('hostPath', p)),
+    },
+  ];
+}
+
+/** Every object, flat, as `Kind namespace/name` (or `Kind name`), for comparing with a listing. */
+export function installObjectKeys(items = installCreates()) {
+  return items.flatMap((i) => i.objects).filter((o) => o.kind !== 'hostPath').map((o) => `${ o.kind } ${ o.namespace ? `${ o.namespace }/` : '' }${ o.name }`);
+}
+
+/** An item's objects as the card's mono line: "dev-agents: Deployment agent, …; ClusterRoleBinding …". */
+export function installObjectLine(item) {
+  const groups = new Map();
+
+  for (const o of item.objects) {
+    const where = o.kind === 'hostPath' ? 'on the node' : (o.namespace || 'cluster-wide');
+
+    groups.set(where, [...(groups.get(where) || []), o.kind === 'hostPath' ? o.name : `${ o.kind } ${ o.name }`]);
+  }
+
+  return [...groups.entries()].map(([where, list]) => `${ where }: ${ list.join(', ') }`).join('; ');
+}
+
+/** "Copy the list of what's created": the six titles with their object names, as plain text for an approver. */
+export function installCreatesText(items = installCreates()) {
+  return ['Setting up Dev on this Rancher creates:', '', ...items.map((i) => `- ${ i.title }. ${ i.text }\n  ${ installObjectLine(i) }`)].join('\n');
+}
+
+/** The rows of setup (design 1.4) and the consent items each covers (R10: every item has a row). */
+export const INSTALL_ROW_COVERS = {
+  cluster: [], rbac: [], extApi: ['services'], devApi: ['services'], uiAgg: ['api'], apps: ['types'], agent: ['agent', 'folders'], browser: ['browser'],
+};
+
+/** The auth-reader binding's name, re-exported for the readiness reads. */
+export const INSTALL_AUTH_READER = UI_AGG_AUTH_READER;

@@ -18,7 +18,7 @@
 import { reactive } from 'vue';
 import { CHANNEL } from './channel';
 import {
-  setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry,
+  setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry, installState, resolveClusterChecked,
   markInstallWriting, verifyInstallNow,
 } from './install-state';
 import { WORKSPACE_API_FILES } from './workspace-api';
@@ -29,8 +29,9 @@ import {
 } from './ui-aggregator-install.mjs';
 import {
   UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS, UI_AGG_READERS, UI_AGG_WRITERS, UI_AGG_ANSWERED_BY,
-  UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_CLOUD_NAMESPACE, UI_AGG_STREAMERS,
+  UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_CLOUD_NAMESPACE, UI_AGG_STREAMERS, UI_AGG_GROUP_VERSION,
 } from './ui-aggregator-api/names.mjs';
+import { NODE_AGENT, NODE_BROWSER } from './node-folders.mjs';
 import { UI_AGG_SERVER } from './ui-aggregator-api.generated';
 import {
   uiAggReadOr, uiAggRegistrarOf, uiAggStatusesOf, UI_AGG_WORKSPACES_PATH, UI_AGG_STATUSES_PATH,
@@ -1658,11 +1659,14 @@ export async function sharedBrowserCdp(): Promise<string> {
 }
 
 const GITHUB_BROWSER_NAME = 'github-browser';
-const GITHUB_BROWSER_IMAGE = 'lscr.io/linuxserver/chromium:latest';
-// The node hostPath the extension-studio `browser` used. Reused so the github.com login a person
-// signed in once carries the move with no re-sign-in - it is node-level, so it does not matter
-// that the name still says extension-studio. Only one Chromium may use it at a time.
-const GITHUB_BROWSER_HOST_PATH = '/var/lib/rancher/extension-studio/browser-config';
+// Pinned by digest (P2's R18): two installs of one Dev version pull the same browser. It was `:latest`, which
+// linuxserver rebuild often, so two clusters set up a day apart ran different Chromiums. The digest is the multi-arch
+// index (amd64 and arm64) that `latest` named on 2026-11-28. A cluster that already has the Deployment keeps the
+// image it has: ensure() only creates.
+export const GITHUB_BROWSER_IMAGE = 'lscr.io/linuxserver/chromium@sha256:03e51eb010a4c3ff93ae0440c5b5d22ff5ae0a3c2898e292cf4d0bcd1ef9088e';
+// The node hostPath for its profile: NODE_BROWSER (node-folders.mjs). On a cluster that had the
+// extension-studio `browser`, the folder that one used, so the github.com login a person signed in once
+// carried the move with no re-sign-in. Only one Chromium may use it at a time.
 // Opens github.com on start (where a human signs in), with CDP on 127.0.0.1:9222 (cdp-proxy then
 // exposes it on the pod IP). The flags are the linuxserver/chromium container's own.
 const GITHUB_BROWSER_CHROME_CLI = 'https://github.com/ --no-first-run --start-maximized --disable-infobars --disable-session-crashed-bubble --hide-crash-restore-bubble --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --allow-insecure-localhost --ignore-certificate-errors --remote-debugging-port=9222 --allow-running-insecure-content';
@@ -1692,6 +1696,10 @@ async function ensureRules(type: string, name: string, body: Json, base = BASE):
   }
 
   const path = `${ base }/v1/${ type }/${ name }`;
+  // Its own, as ensureVersioned has: it named one that only exists inside ensureVersioned, so on a cluster without the
+  // object the create threw a ReferenceError, was recorded as a problem, and the role was never made. Only a fresh
+  // install takes that path; a cluster that already has the roles never did.
+  const stampedLabels = (labels?: Json) => ({ ...(labels || {}), [VERSION_LABEL]: OUR_VERSION });
   const existing = await devFetch(path).catch(() => null);
 
   if (!existing) {
@@ -1784,11 +1792,52 @@ export async function installDevResources(store: Store): Promise<void> {
   await probeDevApiHealth();
   markInstallStarted();
 
+  // ── P2: row 1, Cluster check (install-setup.ts): the two namespaces and a dry run of the agent pod, before any
+  // workload. A refusal stops here with nothing but the namespaces made (R11). ──
+  const { runClusterCheck, startSetupBeat } = await import('./install-setup');
+
+  if (installState.setupStartedAt && !installState.setupDoneAt) {
+    startSetupBeat();
+  }
+  if (!(await runClusterCheck())) {
+    resolveClusterChecked(false);
+    await verifyInstallNow();
+
+    return;
+  }
+  resolveClusterChecked(true);
+  // Retry setup: pods waiting out an image pull's back-off are made again now (install-readiness.ts).
+  if (installState.retrying) {
+    const { kickWaitingPods } = await import('./install-readiness');
+
+    await kickWaitingPods().catch(() => undefined);
+  }
+  // A Retry setup after the check had refused: the agent's installer (main.ts) gave up on the first pass, so it runs here.
+  if (installState.retrying) {
+    const { ensureAgent } = await import('./agent');
+
+    setInstallStep('agent', 'running');
+    ensureAgent().then(
+      () => setInstallStep('agent', 'running', 'Created; waiting for the pod to run…'),
+      (e) => setInstallStep('agent', 'failed', String(e?.message || e).slice(0, 160)),
+    );
+  }
+
   setInstallStep('rbac', 'running');
   await ensureDevRbac().then(
     () => setInstallStep('rbac', 'ready'),
     (e) => setInstallStep('rbac', 'failed', String(e?.message || e).slice(0, 160)),
   );
+
+  // P2: during a setup, the workspace types before dev-api starts. dev-api looks for them once when it starts, and on a
+  // setup made again after a removal its pod starts within seconds (its image is on the node): without them it said
+  // "this cluster has no such type" and never reconciled a workspace until it was restarted.
+  if (installState.setupStartedAt && !installState.setupDoneAt) {
+    setInstallStep('apps', 'running');
+    const { ensureAppsPlusCrds } = await import('./apps-plus');
+
+    await ensureAppsPlusCrds().catch(() => false);
+  }
 
   setInstallStep('extApi', 'running');
   setInstallStep('devApi', 'running');
@@ -1807,12 +1856,18 @@ export async function installDevResources(store: Store): Promise<void> {
     },
   );
 
-  await ensureGithubBrowser().catch(() => undefined);
+  // Its own row now (P2's R10): a failure is said, not swallowed. It never holds the gate.
+  setInstallStep('browser', 'running');
+  await ensureGithubBrowser().then(
+    () => setInstallStep('browser', 'running', 'Created; waiting for it to run…'),
+    (e) => setInstallStep('browser', 'failed', String(e?.message || e).slice(0, 160)),
+  );
 
   setInstallStep('apps', 'running');
   const { ensureDefaultApp } = await import('./apps');
 
-  await ensureDefaultApp(store).then(
+  // P2: during a setup consented to on this page, the templates go through the CRDs' own API (apps.ts).
+  await ensureDefaultApp(store, { fresh: !!installState.setupStartedAt && !installState.setupDoneAt }).then(
     () => setInstallStep('apps', 'running', 'Created; checking its CRDs…'),
     (e) => setInstallStep('apps', 'failed', String(e?.message || e).slice(0, 160)),
   );
@@ -2342,12 +2397,10 @@ const API_PORT = 8080;
  * including ones who cannot create any of it, and a page that threw here would be a page that
  * never rendered for them.
  */
-/**
- * Where Extension Studio's agent pod keeps its workspace on the node, and where this API mounts
- * it. The path is the Studio's (agent.ts, AGENT_HOST_PATH); the two have to agree, and the API
- * serves nothing from it but files a comment names.
+/*
+ * Where the agent pod keeps its workspace on the node (NODE_AGENT, node-folders.mjs, which agent.ts
+ * mounts too), and where this API mounts it. The API serves nothing from it but files a comment names.
  */
-export const AGENT_WORKSPACE_HOST_PATH = '/var/lib/rancher/extension-studio/agent';
 export const AGENT_WORKSPACE_MOUNT = '/agent-workspace';
 
 /**
@@ -2992,6 +3045,9 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
               // The shared browser, which is the only thing here holding a github.com session:
               // it is what puts a comment's screenshots and recordings on user-attachments.
               { name: 'GITHUB_BROWSER_CDP', value: GITHUB_BROWSER_CDP },
+              // The aggregator's group-version, whose discovery says whether its APIService is Available: spelled
+              // once, in ui-aggregator-api/names.mjs, and handed to dev-api rather than written into it.
+              { name: 'DEV_UI_AGG_GROUP_VERSION', value: UI_AGG_GROUP_VERSION },
             ],
             volumeMounts: [
               { name: 'seed', mountPath: '/seed', readOnly: true },
@@ -3019,7 +3075,7 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
           }],
           volumes: [
             { name: 'seed', configMap: { name: API_NAME } },
-            { name: 'agent-workspace', hostPath: { path: AGENT_WORKSPACE_HOST_PATH, type: 'DirectoryOrCreate' } },
+            { name: 'agent-workspace', hostPath: { path: NODE_AGENT, type: 'DirectoryOrCreate' } },
             { name: 'workspaces', hostPath: { path: WORKSPACES_HOST_PATH, type: 'DirectoryOrCreate' } },
           ],
         },
@@ -3109,8 +3165,12 @@ async function ensureVersioned(type: string, namespace: string | null, name: str
   }
 }
 
-/** How long after a page load the APIService is tried again while no Ready pod of this release serves it, in seconds. */
-const UI_AGG_RETRY_S = [20, 40, 80, 160];
+/**
+ * How long after a page load the APIService is tried again while no Ready pod of this release serves it, in seconds.
+ * Every 5 s for the first half minute, which is when a new installation's pod becomes Ready (its image downloaded in
+ * about 20 s on a fresh node): a first retry at 20 s that just missed it left setup waiting 40 s more (P2).
+ */
+const UI_AGG_RETRY_S = [5, 5, 5, 5, 5, 5, 10, 20, 40, 80, 160];
 let uiAggRetries = 0;
 
 /**
@@ -3395,7 +3455,7 @@ export async function ensureGithubBrowser(): Promise<void> {
           }],
           volumes: [
             // The login, on the node so it survives the pod - the same path the old browser used.
-            { name: 'config', hostPath: { path: GITHUB_BROWSER_HOST_PATH, type: 'DirectoryOrCreate' } },
+            { name: 'config', hostPath: { path: NODE_BROWSER, type: 'DirectoryOrCreate' } },
             { name: 'dshm', emptyDir: { medium: 'Memory' } },
             { name: 'services', configMap: { name: cmName, defaultMode: 0o755 } },
           ],

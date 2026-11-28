@@ -345,7 +345,7 @@ export function credentialScript({ service, gh = `${ SHARED_TOOLS }/gh-${ GH_VER
 // The workspace App's init clones any repository that is not rancher/dashboard itself, over https,
 // before anything has prepared the pod; prepare lays the helper out only once the pod is Ready, and the
 // pod is Ready only once the clone and the install are done. A public repository needs no credential,
-// so nobody noticed: a private one (codyrancher/dev-extension-priv) was refused, and the pod slept on an
+// so nobody noticed: a private one (this extension's own repository) was refused, and the pod slept on an
 // empty checkout that no later start clones again. Changing the App would re-render every workspace's
 // Bundle and restart every workspace pod, so dev-api writes the two files the clone needs into the new
 // tree itself, through its own mount of the workspaces disk, before the Installation exists: the helper,

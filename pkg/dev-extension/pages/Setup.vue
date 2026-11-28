@@ -7,43 +7,24 @@ import {
   Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiText,
 } from '../ui';
 import ClusterSetup from '../components/setup/ClusterSetup.vue';
-import GithubStep from '../components/setup/GithubStep.vue';
-import AgentStep from '../components/setup/AgentStep.vue';
-import { watchSetupStatus, refreshSetupStatus, setupLater } from '../setup-status';
-import { promptForSecret } from '../secret-prompt';
+import ConnectionsSection from '../components/connect/ConnectionsSection.vue';
+import { watchSetupStatus, refreshSetupStatus } from '../setup-status';
 import { setSecretOwner, readSecretOwnerState } from '../secret-owner';
-import { DEV_PRODUCT, BLANK_CLUSTER, STRATA_ROUTE } from '../config/constants';
-
-const BADGE = {
-  done: ['done', 'Done'], todo: ['muted', 'To do'], running: ['accent', 'In progress'], blocked: ['attention', 'Waiting'], failed: ['error', 'Needs attention'],
-};
 
 export default {
   name: 'DevSetup',
 
   components: {
-    Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiText, ClusterSetup, GithubStep, AgentStep,
+    Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiText, ClusterSetup, ConnectionsSection,
   },
 
   data() {
     return {
-      status: null, stop: null, owning: '', error: '', owners: null, strataTo: { name: STRATA_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } },
+      status: null, stop: null, owning: '', error: '', owners: null,
     };
   },
 
   computed: {
-    steps() {
-      return this.status?.steps || [];
-    },
-
-    step() {
-      return (id) => this.steps.find((s) => s.id === id) || null;
-    },
-
-    integrations() {
-      return this.steps.filter((s) => ['jira', 'figma', 'confluence', 'vpn', 'notes-backup'].includes(s.id));
-    },
-
     /** The store a call nobody can place is answered from: the one named, else the only holder. */
     standing() {
       const o = this.owners;
@@ -73,32 +54,12 @@ export default {
   },
 
   methods: {
-    badge(step) {
-      return BADGE[step?.state] || BADGE.todo;
-    },
-
     scrollToHash() {
       const id = (this.$route?.hash || '').replace(/^#/, '');
 
       if (id) {
         this.$nextTick(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }));
       }
-    },
-
-    async connect(step) {
-      if (step.id === 'notes-backup') {
-        this.$router.push(this.strataTo).catch(() => {});
-
-        return;
-      }
-      await promptForSecret(step.id);
-      await refreshSetupStatus(true);
-    },
-
-    async later(step) {
-      await setupLater(step.id).catch((e) => {
-        this.error = e?.message || String(e);
-      });
     },
 
     /** Which stores hold a token and which is named, read as the administrator from the cluster. */
@@ -133,38 +94,14 @@ export default {
     >
       <ClusterSetup page />
 
+      <!-- Your own connections: the same rows as Settings → Connections, each asked for when first needed. -->
       <Section
-        id="github"
+        id="connections-setup"
         boxed
-        title="GitHub"
+        title="Your connections"
+        meta="GitHub is the one Dev needs first. The rest are asked for when you first use what needs them."
       >
-        <template #actions>
-          <UiBadge
-            v-if="step('github')"
-            :tone="badge(step('github'))[0]"
-            size="xs"
-          >
-            {{ badge(step('github'))[1] }}
-          </UiBadge>
-        </template>
-        <GithubStep />
-      </Section>
-
-      <Section
-        id="agent"
-        boxed
-        title="Coding agent"
-      >
-        <template #actions>
-          <UiBadge
-            v-if="step('agent')"
-            :tone="badge(step('agent'))[0]"
-            size="xs"
-          >
-            {{ badge(step('agent'))[1] }}
-          </UiBadge>
-        </template>
-        <AgentStep />
+        <ConnectionsSection bare />
       </Section>
 
       <Section
@@ -238,69 +175,6 @@ export default {
           >
             Choosing restarts Dev's API, which takes a few seconds.
           </UiText>
-        </Stack>
-      </Section>
-
-      <Section
-        id="integrations"
-        boxed
-        title="Optional connections"
-        meta="Each one asks when you first use what needs it. Connect them now, or put them off."
-      >
-        <Stack gap="3">
-          <Row
-            v-for="s in integrations"
-            :key="s.id"
-            gap="3"
-            align="center"
-            wrap
-            :data-testid="`setup-integration-${ s.id }`"
-          >
-            <Stack
-              gap="1"
-              fill
-            >
-              <Row
-                gap="2"
-                align="center"
-              >
-                <UiText weight="semibold">
-                  {{ s.label }}
-                </UiText>
-                <UiBadge
-                  :tone="s.state === 'done' ? 'done' : 'muted'"
-                  size="xs"
-                >
-                  {{ s.id === 'notes-backup' ? (s.detail || (s.later ? 'Later' : 'Not chosen')) : s.state === 'done' ? 'Connected' : s.later ? 'Later' : 'Not connected' }}
-                </UiBadge>
-              </Row>
-              <UiText
-                size="sm"
-                tone="muted"
-              >
-                {{ s.why }}
-              </UiText>
-            </Stack>
-            <UiButton
-              size="small"
-              @click="connect(s)"
-            >
-              {{ s.id === 'notes-backup' ? 'Open Notes' : s.state === 'done' ? 'Replace' : 'Connect' }}
-            </UiButton>
-            <UiButton
-              v-if="s.state !== 'done' && !s.later"
-              size="small"
-              variant="tertiary"
-              @click="later(s)"
-            >
-              Later
-            </UiButton>
-          </Row>
-          <UiBanner
-            v-if="error"
-            color="error"
-            :label="error"
-          />
         </Stack>
       </Section>
     </Stack>

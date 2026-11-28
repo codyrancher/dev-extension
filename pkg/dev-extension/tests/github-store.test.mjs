@@ -279,7 +279,7 @@ test('a feed says which items moved since the last event seen, and whether any c
 /* ── Writes made through dev-api ───────────────────────────────────────────────────────────── */
 
 const W = await import('../ext-api/github-store.mjs');
-const me = { login: 'codyrancher' };
+const me = { login: 'octocat' };
 
 test('only the writes a page makes are passed to GitHub', () => {
   assert.ok(W.writeAllowed('POST', '/repos/rancher/dashboard/pulls/9/reviews'));
@@ -302,16 +302,16 @@ test('a review asking for changes is on the item at once: the review, its commen
   assert.deepEqual(effect.item, { repo: 'rancher/security-ui-exts', number: 857 });
   assert.deepEqual(effect.fetch, [{ path: '/repos/rancher/security-ui-exts/pulls/857/reviews/99/comments?per_page=100', part: 'comments' }]);
   const values = W.applyOps({
-    meta: { reviewers: ['codyrancher', 'someone'], updatedAt: '2026-11-13T14:00:00Z' }, reviews: [], comments: [],
+    meta: { reviewers: ['octocat', 'someone'], updatedAt: '2026-11-13T14:00:00Z' }, reviews: [], comments: [],
   }, effect.ops);
 
   assert.deepEqual(values.reviews, [{
-    id: 99, author: 'codyrancher', state: 'CHANGES_REQUESTED', submittedAt: '2026-11-13T15:00:37Z', said: false,
+    id: 99, author: 'octocat', state: 'CHANGES_REQUESTED', submittedAt: '2026-11-13T15:00:37Z', said: false,
   }]);
   assert.deepEqual(values.meta.reviewers, ['someone']);
   assert.equal(values.comments.length, 1);
   assert.equal(values.comments[0].body, 'Automatic removal assumes the worst');
-  assert.equal(values.comments[0].author, 'codyrancher');
+  assert.equal(values.comments[0].author, 'octocat');
   const detail = W.assemblePull('rancher/security-ui-exts', values, []);
 
   assert.deepEqual(detail.reviews.map((r) => r.state), ['CHANGES_REQUESTED'], 'what the stage reads');
@@ -321,13 +321,13 @@ test('a read that has not caught up cannot take the write back off; one that has
   const at = Date.parse('2026-11-13T15:00:38Z');
   const ops = W.writeEffect('POST', '/repos/a/b/pulls/9/reviews', {}, { id: 99, user: me, state: 'APPROVED', submitted_at: '2026-11-13T15:00:37Z' }).ops;
   const held = ops.map((op) => ({ op, at }));
-  const stale = { meta: { reviewers: ['codyrancher'], updatedAt: '2026-11-13T14:00:00Z' }, reviews: [] };
+  const stale = { meta: { reviewers: ['octocat'], updatedAt: '2026-11-13T14:00:00Z' }, reviews: [] };
   const lagging = W.withWrites(stale, held, at + 3_000);
 
   assert.equal(lagging.values.reviews.length, 1, 'still shown');
   assert.equal(lagging.held.length, 2);
   const caughtUp = W.withWrites({
-    meta: { reviewers: [], updatedAt: '2026-11-13T15:00:37Z' }, reviews: [{ id: 99, author: 'codyrancher', state: 'APPROVED', submittedAt: '2026-11-13T15:00:37Z' }],
+    meta: { reviewers: [], updatedAt: '2026-11-13T15:00:37Z' }, reviews: [{ id: 99, author: 'octocat', state: 'APPROVED', submittedAt: '2026-11-13T15:00:37Z' }],
   }, held, at + 10_000);
 
   assert.equal(caughtUp.held.length, 0, 'the read shows it: nothing held');
@@ -382,12 +382,12 @@ test('an issue\'s comment and assignees go on its own detail, and its count move
   const comment = W.writeEffect('POST', '/repos/a/b/issues/12/comments', { body: 'hi' }, {
     id: 1, user: me, body: 'hi', created_at: '2026-11-13T15:00:00Z',
   });
-  const assigned = W.writeEffect('POST', '/repos/a/b/issues/12/assignees', { assignees: ['codyrancher'] }, { assignees: [me] });
+  const assigned = W.writeEffect('POST', '/repos/a/b/issues/12/assignees', { assignees: ['octocat'] }, { assignees: [me] });
   const detail = W.applyToIssue({ meta: { state: 'open', assignees: [] }, comments: [], commentCount: 4 }, [...comment.ops, ...assigned.ops]);
 
   assert.deepEqual(detail.comments.map((c) => c.body), ['hi']);
   assert.equal(detail.commentCount, 5);
-  assert.deepEqual(detail.meta.assignees, ['codyrancher']);
+  assert.deepEqual(detail.meta.assignees, ['octocat']);
   const closed = W.applyToIssue({ meta: { state: 'open' }, comments: [] }, W.writeEffect('PATCH', '/repos/a/b/issues/12', { state: 'closed' }, { state: 'closed' }).ops);
 
   assert.equal(closed.meta.state, 'closed');

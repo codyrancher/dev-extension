@@ -13,15 +13,18 @@ import { isAdminUser } from '@shell/store/type-map';
 import { whenLoggedIn, whenDashboardStore } from './dashboard-app';
 import { whenManagementReady } from './channel';
 import { devFetch, clusterBase, DEV_SYSTEM_NAMESPACE } from './api';
-import { installState, markAdmin, markNeedsConsent } from './install-state';
+import { UI_AGG_GROUP } from './ui-aggregator-api/names.mjs';
+import {
+  installState, markAdmin, markNeedsConsent, verifyInstallNow, setInstallStep,
+} from './install-state';
+import { readSetupFacts, setupSituation, adoptHere } from './install-setup';
+import { whenInstallNamesKnown, installNames } from './install-names';
 // Registers the readiness reads with install-state, for the installers to ask for.
 import './install-readiness';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 
-/** The aggregator's group: its discovery is open to every signed-in person, and answers whether Dev was set up here. */
-const UI_AGG_DISCOVERY = '/apis/ui.dev-extension.ourhome.dev';
 
 let adminKnown: Promise<boolean> | null = null;
 let allowed: Promise<boolean> | null = null;
@@ -71,8 +74,12 @@ async function setUpBefore(): Promise<boolean> {
  * refused (403) "you have no access" from "nobody set Dev up yet".
  */
 export async function devRegistered(): Promise<boolean> {
+  // The group's discovery is open to every signed-in person, and answers whether Dev was set up here.
+  if (await whenInstallNamesKnown()) {
+    return installNames.registered;
+  }
   try {
-    await devFetch(`${ clusterBase('local') }${ UI_AGG_DISCOVERY }`, { timeoutMs: 8_000 });
+    await devFetch(`${ clusterBase('local') }/apis/${ UI_AGG_GROUP }`, { timeoutMs: 8_000 });
 
     return true;
   } catch (e: Json) {
@@ -80,9 +87,26 @@ export async function devRegistered(): Promise<boolean> {
   }
 }
 
+/** What this page found when it asked (P2): `fresh`, `leftover`, `following`, `resume`, `removing` or `set-up`. */
+export const setupFound = { kind: '' };
+
+/** Hooks the removal registers (install-remove.ts), so a page that finds a removal under way resumes it (A2). */
+let onRemoving: (() => void) | null = null;
+
+export function registerRemovalResume(fn: () => void): void {
+  onRemoving = fn;
+  if (setupFound.kind === 'removing') {
+    fn();
+  }
+}
+
 /**
- * Run `then` once this page may install: an administrator's, on a cluster that has Dev or once they
- * have said "Set up now". Never for anybody else.
+ * Run `then` once this page may install: an administrator's, on a cluster that has Dev or once they have said "Set up
+ * Dev" (or "Use what's here" after an earlier Dev, R31). Never for anybody else, never while another tab is running
+ * setup (it reads the rows instead, R12), and never while a removal is under way (A2).
+ *
+ * A cluster set up before P2 has no marker on dev-system, so it is `set-up` exactly as it was: the owner's page brings
+ * it up to date with no card. A tab that finds setup started and its tab gone carries it on with no second consent (A5).
  */
 export function whenInstallAllowed(then: () => void): void {
   if (!allowed) {
@@ -90,13 +114,83 @@ export function whenInstallAllowed(then: () => void): void {
       if (!admin) {
         return false;
       }
-      if (await setUpBefore()) {
+      let facts: Json = null;
+
+      try {
+        facts = await readSetupFacts();
+      } catch {
+        // A read that fails is doubt, and doubt keeps the behavior from before: install only where Dev was set up.
+        // Not before the names are known, though: a cluster set up with the neutral ones must never be given the first.
+        return installNames.known && setUpBefore();
+      }
+      const found = setupSituation(facts);
+
+      setupFound.kind = found.kind;
+      if (found.kind === 'removing') {
+        onRemoving?.();
+
+        return false;
+      }
+      if (found.kind === 'set-up') {
         return true;
       }
+      if (found.kind === 'following') {
+        installState.phase = 'bootstrapping';
+        installState.following = true;
+        // Every row is read from the cluster here: none is this tab's to create.
+        for (const row of installState.steps) {
+          setInstallStep(row.id, 'running');
+        }
+        installState.setupStartedAt = Number(facts.marker?.startedAt) || Date.now();
+        await verifyInstallNow();
+        // Followed until it is done, or until the tab running it goes quiet: then this one carries it on (A5).
+        if (await followSetup() !== 'resume') {
+          return false;
+        }
+        installState.following = false;
+        installState.interrupted = true;
+
+        return true;
+      }
+      if (found.kind === 'resume') {
+        installState.phase = 'bootstrapping';
+        installState.interrupted = true;
+        installState.setupStartedAt = Number(facts.marker?.startedAt) || Date.now();
+
+        return true;
+      }
+      installState.leftover = found.leftover || { kind: 'none', line: null };
       markNeedsConsent();
-      await new Promise<void>((resolve) => {
-        consent = resolve;
+      const choice = await new Promise<string>((resolve) => {
+        consent = resolve as unknown as () => void;
       });
+
+      // Somebody else started setup while this card was up (recheckBeforeConsent): follow it, never a second install.
+      if (choice === 'following') {
+        installState.phase = 'bootstrapping';
+        installState.following = true;
+        for (const row of installState.steps) {
+          setInstallStep(row.id, 'running');
+        }
+        await verifyInstallNow();
+        if (await followSetup() !== 'resume') {
+          return false;
+        }
+        installState.following = false;
+        installState.interrupted = true;
+
+        return true;
+      }
+      if (choice === 'set-up-elsewhere') {
+        installState.phase = 'idle';
+
+        return true;
+      }
+      if (choice === 'use-here') {
+        await adoptHere();
+      }
+      installState.leftover = { kind: 'none', line: null };
+      installState.setupStartedAt = Date.now();
 
       return true;
     });
@@ -108,16 +202,72 @@ export function whenInstallAllowed(then: () => void): void {
   });
 }
 
-/** Whether this page is waiting on an administrator's "Set up now". */
+/**
+ * A following tab reads the rows every ten seconds until the cluster says setup is done (`done`), or the tab running
+ * it has gone quiet (`resume`: it was closed or reloaded, and this one takes over, A5).
+ */
+async function followSetup(): Promise<'done' | 'resume'> {
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
+    const facts = await readSetupFacts().catch(() => null);
+
+    if (facts?.marker?.doneAt) {
+      return 'done';
+    }
+    if (facts && setupSituation(facts).kind === 'resume') {
+      return 'resume';
+    }
+    await verifyInstallNow();
+  }
+}
+
+/**
+ * The consent card asks the cluster again when it is drawn and before it starts anything (R12): a card that has been
+ * up since before another tab or another administrator started setup follows that setup instead of starting a second
+ * one, and one whose cluster has meanwhile been set up simply opens Dev. Answers whether the card still stands.
+ */
+export async function recheckBeforeConsent(): Promise<boolean> {
+  if (!consent || installState.phase !== 'needs-consent') {
+    return false;
+  }
+  const facts = await readSetupFacts().catch(() => null);
+
+  if (!facts) {
+    return true;
+  }
+  const found = setupSituation(facts);
+  const go = consent as unknown as (c: string) => void;
+
+  if (found.kind === 'following' || found.kind === 'resume') {
+    consent = null;
+    installState.setupStartedAt = Number(facts.marker?.startedAt) || Date.now();
+    go(found.kind === 'resume' ? 'set-up' : 'following');
+
+    return false;
+  }
+  if (found.kind === 'set-up') {
+    consent = null;
+    go('set-up-elsewhere');
+
+    return false;
+  }
+
+  return true;
+}
+
+/** Whether this page is waiting on an administrator's "Set up Dev". */
 export function awaitingConsent(): boolean {
   return !!consent && installState.phase === 'needs-consent';
 }
 
-/** The administrator's "Set up now": everything waiting in whenInstallAllowed runs. */
-export function consentToInstall(): void {
+/**
+ * The administrator's "Set up Dev" (or `use-here` for "Use what's here", R31): everything waiting in
+ * whenInstallAllowed runs.
+ */
+export function consentToInstall(choice: 'set-up' | 'use-here' = 'set-up'): void {
   installState.phase = 'bootstrapping';
-  const go = consent;
+  const go = consent as unknown as ((c: string) => void) | null;
 
   consent = null;
-  go?.();
+  go?.(choice);
 }

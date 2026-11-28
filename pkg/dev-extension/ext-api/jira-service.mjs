@@ -1,7 +1,7 @@
 // external-services-api's Jira: the token, and the calls dev-api makes with it.
 //
 // Step B2 of the data-model refactor (docs/data-model/refactor-plan.md) moved these out of dev-api,
-// which since then holds no Jira token and calls Jira only through this service. jira.suse.com is a
+// which since then holds no Jira token and calls Jira only through this service. The Jira it reaches (`jiraBase`) is a
 // Jira *Server*, its token a bearer token read from the per-person stores by the rule every reader
 // shares (atlassian.mjs).
 //
@@ -21,9 +21,7 @@
 // `jira`/`JIRA`.
 import { failure } from './github-service.mjs';
 import { atlassianToken, atlassianRestPath, atlassianBody } from './atlassian.mjs';
-
-/** jira.suse.com unless the Deployment says otherwise (DEV_JIRA_BASE), as dev-api's default was. */
-export const JIRA_BASE_DEFAULT = 'https://jira.suse.com';
+import { devSettingsMissing } from '../dev-settings.mjs';
 /**
  * The most of one attachment passed either way. A reproduction's recording is the largest thing a
  * triage step attaches, and a reporter's HAR the largest it reads; both are well under this. dev-api
@@ -64,21 +62,32 @@ export function jiraFileName(raw) {
  * @param {() => Promise<{items: object[]}>} deps.secrets the secret stores, one held LIST
  * @param {string} [deps.envOwner] this process's own DEV_SECRET_OWNER
  * @param {() => {owner?: string, secretOwner?: string}} deps.asking whose request is being served
- * @param {string} [deps.base] Jira's address
+ * @param {string | (() => string)} [deps.base] Jira's address, or what reads it (the cluster's `jiraBase` setting)
  */
 export function jiraService({
-  fetch, secrets, envOwner = '', asking = () => ({}), base = JIRA_BASE_DEFAULT,
+  fetch, secrets, envOwner = '', asking = () => ({}), base: baseOf = '',
 }) {
   const jiraTokens = atlassianToken({
     key: 'JIRA_TOKEN', secrets, envOwner, asking,
   });
+
+  /** Where Jira is, or the 400 that names the setting: there is no default Jira. */
+  function jiraBaseNow() {
+    const base = typeof baseOf === 'function' ? baseOf() : baseOf;
+
+    if (!base) {
+      throw failure(400, `Jira is not connected: ${ devSettingsMissing('jiraBase') }`);
+    }
+
+    return base;
+  }
 
   /** The caller's token, or the 400 that has said what to do about it since the harness. */
   async function jiraBearer() {
     const token = await jiraTokens.token();
 
     if (!token) {
-      throw failure(400, 'No Jira token. Add JIRA_TOKEN in Settings.');
+      throw failure(400, 'No Jira token. Connect Jira when Dev asks for it.');
     }
 
     return token;
@@ -92,6 +101,7 @@ export function jiraService({
    */
   async function jiraRest(asked) {
     const method = String(asked?.method || 'GET').toUpperCase();
+    const base = jiraBaseNow();
     const apiPath = atlassianRestPath(asked?.path, base, 'Only Jira REST paths can be proxied.');
 
     if (!JIRA_METHODS.includes(method)) {
@@ -124,6 +134,7 @@ export function jiraService({
     if (!/^\d{1,20}$/.test(String(id || ''))) {
       throw failure(400, 'An attachment\'s id is a number.');
     }
+    const base = jiraBaseNow();
     const token = await jiraBearer();
     const record = await fetch(`${ base }/rest/api/2/attachment/${ id }`, {
       headers: { authorization: `Bearer ${ token }`, accept: 'application/json' },
@@ -172,6 +183,7 @@ export function jiraService({
     if (bytes.length > JIRA_ATTACHMENT_MAX_BYTES) {
       throw failure(413, `${ filename } is ${ bytes.length } bytes; at most ${ JIRA_ATTACHMENT_MAX_BYTES } go onto a ticket from here.`);
     }
+    const base = jiraBaseNow();
     const token = await jiraBearer();
     const form = new FormData();
 
@@ -187,7 +199,9 @@ export function jiraService({
   }
 
   return {
-    base,
+    get base() {
+      return typeof baseOf === 'function' ? baseOf() : baseOf;
+    },
     tokens:     jiraTokens.values,
     rest:       jiraRest,
     attachment: jiraAttachment,

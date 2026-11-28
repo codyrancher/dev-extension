@@ -14,6 +14,7 @@
 // Mounted only while the menu is open (the popover renders its content then), so the /live watch it holds lasts as
 // long as somebody is looking; an admin's stable tab follows /live anyway (live-feed.ts), so it costs no extra read.
 import { isAdminUser } from '@shell/store/type-map';
+import { settingsSource } from '../settings-source';
 import { watch as watchApi } from '../events';
 import { releasePin, OUR_VERSION } from '../api';
 import {
@@ -87,7 +88,7 @@ export default {
 
     view() {
       return liveMenuView({
-        admin: this.admin, tab: this.tab, record: this.record, pin: this.pin, release: OUR_VERSION,
+        admin: this.admin, tab: this.tab, record: this.record, pin: this.pin, release: OUR_VERSION, off: settingsSource.read && !settingsSource.settings.extensionRepo,
       });
     },
 

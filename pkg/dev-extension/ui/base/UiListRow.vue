@@ -42,6 +42,24 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /**
+     * A state glyph in a 16px column before the title, as UiStatusLine draws it: `ok`, `warn`, `error`, `running`,
+     * `idle` (a hollow ring) or `info`. Setup's and removal's rows (P2). Below 760px the actions drop under the title
+     * so a long object name keeps the row's width.
+     */
+    state: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'ok', 'warn', 'error', 'running', 'idle', 'info'].includes(v),
+    },
+  },
+
+  computed: {
+    stateGlyph() {
+      return {
+        ok: 'icon-checkmark', warn: 'icon-warning', error: 'icon-error', info: 'icon-info-circle', running: 'icon-spinner icon-spin',
+      }[this.$props.state] || '';
+    },
   },
 };
 </script>
@@ -50,8 +68,23 @@ export default {
   <component
     :is="as"
     class="ui-list-row"
-    :class="{ 'ui-list-row--muted': muted, 'ui-list-row--lead': !!$slots.lead, 'ui-list-row--card': card, 'ui-list-row--pad-4': pad === '4', 'ui-list-row--marker': marker }"
+    :class="{ 'ui-list-row--muted': muted, 'ui-list-row--lead': !!$slots.lead || !!state, 'ui-list-row--card': card, 'ui-list-row--pad-4': pad === '4', 'ui-list-row--marker': marker, 'ui-list-row--state': !!state, [`ui-list-row--state-${ state }`]: !!state }"
+    :data-state="state || undefined"
   >
+    <span
+      v-if="state"
+      class="ui-list-row__state"
+      aria-hidden="true"
+    >
+      <i
+        v-if="stateGlyph"
+        :class="`icon ${ stateGlyph }`"
+      />
+      <span
+        v-else
+        class="ui-list-row__ring"
+      />
+    </span>
     <span
       v-if="$slots.lead"
       class="ui-list-row__lead"
@@ -164,6 +197,47 @@ export default {
   justify-content: flex-end;
   gap:             var(--dev-space-2);
   flex-wrap:       nowrap;
+}
+
+// A state row (P2's setup and removal rows): the glyph level with the title's first line, in the soft status palette.
+.ui-list-row__state {
+  display:         inline-flex;
+  align-self:      start;
+  align-items:     center;
+  justify-content: center;
+  width:           16px;
+  height:          20px;
+  font-size:       14px;
+  color:           var(--muted);
+
+  .ui-list-row--state-ok &      { color: var(--status-done); }
+  .ui-list-row--state-warn &    { color: var(--status-attention); }
+  .ui-list-row--state-error &   { color: var(--status-error); }
+  .ui-list-row--state-running & { color: var(--status-working); }
+}
+
+.ui-list-row__ring {
+  width:         12px;
+  height:        12px;
+  border:        1.5px solid var(--muted);
+  border-radius: 50%;
+}
+
+.ui-list-row--state {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items:           start;
+}
+
+.ui-list-row--state .ui-list-row__detail { grid-column: 2 / -1; }
+
+@media (max-width: 760px) {
+  .ui-list-row--state { grid-template-columns: 16px minmax(0, 1fr); }
+
+  .ui-list-row--state .ui-list-row__actions {
+    grid-column:     2;
+    justify-content: flex-start;
+    flex-wrap:       wrap;
+  }
 }
 
 // Opened under the row: it spans every column so what it shows has the row's whole width.

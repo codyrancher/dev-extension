@@ -7,7 +7,7 @@ import {
 } from '../stage-derive.mjs';
 import { identityFromName, identityOf } from '../workspace-identity.mjs';
 
-const ME = 'cody';
+const ME = 'mona';
 const T0 = '2026-11-01T10:00:00Z';
 const T1 = '2026-11-02T10:00:00Z';
 
@@ -184,7 +184,7 @@ test('bots: the [bot] mark, the known apps, and machine accounts named with a -b
   for (const login of ['dependabot[bot]', 'github-actions', 'renovate', 'codecov-commenter', 'rancher-ui-project-bot', 'Some-Team-BOT']) {
     assert.equal(isBot(login), true, login);
   }
-  for (const login of ['cody', 'robot', 'bottle', 'bot-maker', '', null, undefined]) {
+  for (const login of ['mona', 'robot', 'bottle', 'bot-maker', '', null, undefined]) {
     assert.equal(isBot(login), false, String(login));
   }
   // A -bot account's comment is nobody waiting on an answer.

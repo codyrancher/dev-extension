@@ -10,6 +10,7 @@
 // taken out of its source and run, and its handler's order is checked statically.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { wsTokenOwnerMayHand } from '../dev-api/workspace-token-owner.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -645,7 +646,7 @@ test('callerOf: a passed-on write\'s first address is believed from a dev-api po
   assert.equal((await s.callerOf(req('10.42.0.9', { [WRITE_FORWARD_HOP]: 'x', [WRITE_FORWARD_FROM]: '10.42.0.10' }))).workspace, 'lte-pr-7', 'a workspace pod claiming another\'s address is itself');
   assert.equal((await s.callerOf(req('10.42.0.60', { [WRITE_FORWARD_HOP]: 'x', [WRITE_FORWARD_FROM]: '10.42.0.10' }))).workspace, 'system', 'another dev-system pod is not believed either');
   assert.equal((await s.callerOf(req('10.42.0.50', { [WRITE_FORWARD_HOP]: 'dev-api-b' }))).workspace, 'system', 'no first address: the connection\'s');
-  assert.deepEqual(await s.callerOf({ devCaller: { username: 'user-r4mdd' }, socket: { remoteAddress: '10.42.0.50' }, headers: { [WRITE_FORWARD_HOP]: 'dev-api-b', [WRITE_FORWARD_FROM]: '10.42.0.9' } }), {
+  assert.deepEqual(await s.callerOf({ devCaller: { username: 'user-abc12' }, socket: { remoteAddress: '10.42.0.50' }, headers: { [WRITE_FORWARD_HOP]: 'dev-api-b', [WRITE_FORWARD_FROM]: '10.42.0.9' } }), {
     owner: '', repo: '', workspace: '', rancherUrl: '',
   }, 'a page\'s write is the person the gate vouched for, passed on or not');
 });
@@ -653,7 +654,7 @@ test('callerOf: a passed-on write\'s first address is believed from a dev-api po
 // ── Two dev-api-like processes ──────────────────────────────────────────────────────────────────
 
 const AGG_TOKEN = 'aggregator-token';
-const CALLER = Buffer.from(JSON.stringify({ username: 'user-r4mdd', groups: ['system:authenticated'] })).toString('base64url');
+const CALLER = Buffer.from(JSON.stringify({ username: 'user-abc12', groups: ['system:authenticated'] })).toString('base64url');
 const PAGE = { authorization: `Bearer ${ AGG_TOKEN }`, 'x-dev-caller': CALLER };
 
 /** server.mjs's holderWrite, readBody and send, built over one process's keeper and counters. */
@@ -697,6 +698,11 @@ function claimRoute({ disk, records, counts }) {
       counts.saves += 1;
       disk.set(record.name, clone(record));
     },
+    // Onboarding P3 (criterion 22): only the workspace's own person claims its mint. Every tab here is that person's.
+    k8s:                 async() => ({ metadata: { labels: { 'dev.rancher.io/owner': 'local---user-aaaaa' } } }),
+    INSTANCES:           '/apis/appsplus.io/v1alpha1/appinstances',
+    secretOwnerOf:       async() => 'local---user-aaaaa',
+    wsTokenOwnerMayHand,
   };
   const names = Object.keys(deps);
 
@@ -863,7 +869,7 @@ test('a write on the process that does not hold the lease is made by the holder:
       path:    '/workspaces/lte-pr-1/stage',
       query:   '?why=check',
       body:    { stage: 'submitted' },
-      caller:  'user-r4mdd',
+      caller:  'user-abc12',
       headers: {
         authorization: `Bearer ${ AGG_TOKEN }`, 'x-dev-caller': CALLER, 'content-type': 'application/json', 'x-extra': 'kept', [WRITE_FORWARD_HOP]: 'dev-api-b', [WRITE_FORWARD_FROM]: '127.0.0.9',
       },
@@ -1093,6 +1099,7 @@ const WRITES = [
   // An integration something found unset, for the person's page to prompt (credential-asks.mjs): kept by the holder.
   ['POST /secrets/asks', true],
   ['POST /github/signin/login', true], ['POST /github/signin/otp', true], ['POST /github/signin/cancel', true],
+  ['POST /github/signin/signout', true], ['POST /connections/check', true],
   ['POST /browser/contexts/w-1', true], ['DELETE /browser/contexts/w-1', true], ['DELETE /browser/tabs/ABC123', true],
   ['PUT /automations/team', true], ['POST /workspaces/w-1/status/refresh', true],
   ['POST /automations/runs/rabcdefghij12/stop', true], ['POST /automations/a-1/run', true], ['DELETE /automations/a-1/runs', true],

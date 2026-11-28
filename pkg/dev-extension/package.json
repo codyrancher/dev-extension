@@ -1,13 +1,13 @@
 {
   "name": "dev-extension",
-  "description": "Workspaces for rancher/dashboard pointed at any Rancher, with reviews, fixes, shares and agents",
-  "version": "0.3.866",
+  "description": "Fix issues and review pull requests in workspaces with coding agents. Needs a single-node Rancher and an administrator; Dev checks your cluster before it installs anything.",
+  "version": "0.3.867",
   "private": false,
   "rancher": {
     "annotations": {
       "catalog.cattle.io/rancher-version": ">= 2.10.0",
       "catalog.cattle.io/ui-extensions-version": ">= 3.0.0 < 5.0.0",
-      "catalog.cattle.io/display-name": "Dev Extension"
+      "catalog.cattle.io/display-name": "Dev"
     },
     "noAuth": true
   },
@@ -25,5 +25,5 @@
     "last 2 versions",
     "not dead"
   ],
-  "icon": "https://codyrancher.github.io/dev-extension/icon.svg"
+  "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB4PSIyIiB5PSIyIiB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHJ4PSIxMiIgZmlsbD0iI2ZmZmZmZiIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDggOCkgc2NhbGUoMikiPjxwYXRoIGZpbGw9IiMzZDk4ZDMiIGQ9Ik00IDNoMTZhMyAzIDAgMCAxIDMgM3YxMmEzIDMgMCAwIDEtMyAzSDRhMyAzIDAgMCAxLTMtM1Y2YTMgMyAwIDAgMSAzLTN6bTAgMmExIDEgMCAwIDAtMSAxdjEyYTEgMSAwIDAgMCAxIDFoMTZhMSAxIDAgMCAwIDEtMVY2YTEgMSAwIDAgMC0xLTF6bTIuMyAzLjYgNC40IDMuNC00LjQgMy40LTEuMi0xLjYgMi40LTEuOC0yLjQtMS44ek0xMiAxNWg2djJoLTZ6Ii8+PC9nPjwvc3ZnPg=="
 }

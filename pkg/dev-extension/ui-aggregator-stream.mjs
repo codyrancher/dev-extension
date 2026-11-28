@@ -26,10 +26,16 @@
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_NAMESPACE, UI_AGG_STREAMS, UI_AGG_PROXY,
 } from './ui-aggregator-api/names.mjs';
+import { uiAggOnGroup } from './ui-aggregator-group.mjs';
 import { uiAggKubeAbsent } from './ui-aggregator-write.mjs';
 
 /** The two roads' bases, under Rancher's proxy to the local cluster, where the agent pod and dev-api are. */
-export const UI_AGG_STREAMS_BASE = `/k8s/clusters/local/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }/namespaces/${ UI_AGG_NAMESPACE }/${ UI_AGG_STREAMS }`;
+export let UI_AGG_STREAMS_BASE = '';
+
+uiAggOnGroup(() => {
+  UI_AGG_STREAMS_BASE = `/k8s/clusters/local/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }/namespaces/${ UI_AGG_NAMESPACE }/${ UI_AGG_STREAMS }`;
+});
+
 export const UI_AGG_STREAM_DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
 
 /** The page's four streams, as the aggregator names them (ui-aggregator-api/streams.mjs). */

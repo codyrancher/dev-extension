@@ -39,7 +39,7 @@ import {
  * plainly that Jira is not here yet rather than handed a 404 that reads like Jira's own; a
  * workspace's helper reads the same header when it is refused, to say the service is older than it.
  */
-export const EXT_HTTP_VERSION = 5;
+export const EXT_HTTP_VERSION = 6;
 
 /** A person's name as a store's suffix, or a store's whole name: a DNS label, a little longer. */
 const EXT_HTTP_OWNER = /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/;
@@ -102,7 +102,7 @@ export function extHttpOwner(value) {
  * `credentials` is step B3's, whose own routes are a workspace's and served by the handler, and of
  * which dev-api gets only the counts.
  */
-export function extHttpRoutes(service, auth, calls, jira, confluence, credentials) {
+export function extHttpRoutes(service, auth, calls, jira, confluence, credentials, connections) {
   const item = '([\\w.-]+)\\/([\\w.-]+)\\/(\\d+)';
   const re = (tail) => new RegExp(`^${ tail }$`);
 
@@ -140,6 +140,8 @@ export function extHttpRoutes(service, auth, calls, jira, confluence, credential
     ['GET', re('\\/confluence\\/search'), (m, url) => confluence.search(url.searchParams)],
     ['GET', re('\\/confluence\\/pages\\/(\\d+)'), (m) => confluence.page(m[1])],
     ['GET', re('\\/confluence\\/rest'), (m, url) => confluence.rest(url.searchParams.get('path'))],
+    // A credential checked with its provider before the page saves it (onboarding P3): what it meant, never the value.
+    ['POST', re('\\/connections\\/check'), (m, url, body) => connections.check(body)],
   ];
 }
 
@@ -185,9 +187,9 @@ async function extHttpPipe(res, body, max) {
  * `credentials` is step B3's (credential-service.mjs).
  */
 export function extHttpHandler({
-  service, jira, confluence, credentials, auth, calls, asking, openapi, log = () => {},
+  service, jira, confluence, credentials, connections, auth, calls, asking, openapi, log = () => {},
 }) {
-  const routes = extHttpRoutes(service, auth, calls, jira, confluence, credentials);
+  const routes = extHttpRoutes(service, auth, calls, jira, confluence, credentials, connections);
   const head = { 'x-external-services-api': String(EXT_HTTP_VERSION), 'cache-control': 'no-store' };
   /** Every token any of the services has read: what no answer may carry. */
   const held = () => [service, jira, confluence].flatMap((one) => one?.tokens?.() || []);

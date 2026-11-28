@@ -57,10 +57,10 @@ spec:
 /**
  * What the template above resolves to when nobody says otherwise.
  *
- * `vpcId` and `subnetId` are the two that belong to this Rancher's AWS account rather than to
- * this extension, and they are here for the same reason the rest is: a default that provisions
- * beats a default that is neutral and cannot. An app deploying into a different account
- * overrides them, and the form will ask for them if they are ever blanked.
+ * `vpcId` and `subnetId` belong to an AWS account rather than to this extension, so they are
+ * empty: the driver then uses the region's default VPC and a subnet in the zone. An Installation
+ * that needs another network sets them, and an existing machine config keeps the one it was made
+ * in (applyClusterDocument).
  *
  * `cloudCredential` is deliberately absent. It is the id of a credential configured in Rancher,
  * which no default can know, so it is resolved at render time from the credentials that exist -
@@ -73,8 +73,8 @@ export const DEFAULT_CLUSTER_VALUES = {
   zone:              'a',
   instanceType:      'c5d.xlarge',
   rootSize:          '50',
-  vpcId:             'vpc-0c618e3a2ec9df47b',
-  subnetId:          'subnet-0c97a9f441ca3c895',
+  vpcId:             '',
+  subnetId:          '',
 };
 
 /** The driver a credential must be for, to build the default template's machine config. */

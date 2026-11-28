@@ -67,6 +67,7 @@ import {
   UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_AGENT_CREDENTIALS, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
   UI_AGG_STREAMS, UI_AGG_STREAMERS,
 } from './ui-aggregator-api/names.mjs';
+import { uiAggGroupEnv } from './ui-aggregator-group.mjs';
 
 /** The RoleBinding in kube-system that lets the process read the front proxy's settings. */
 export const UI_AGG_AUTH_READER = 'ui-aggregator-api-auth-reader';
@@ -218,6 +219,8 @@ export function uiAggregatorObjects({ namespace }) {
                 { name: 'PORT', value: String(UI_AGG_PORT) },
                 // The apiserver's own CA, so node verifies it rather than being told not to.
                 { name: 'NODE_EXTRA_CA_CERTS', value: '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt' },
+                // The group it serves, when it is not the first one (ui-aggregator-group.mjs).
+                ...uiAggGroupEnv(),
               ],
               volumeMounts:   [{ name: 'seed', mountPath: '/seed', readOnly: true }],
               // Over HTTPS on the serving port, so Ready means the listener answers TLS; the path says

@@ -635,20 +635,21 @@ function parentGithub() {
   })();
 
   /*
-   * The rancher org, always.
+   * The organizations the cluster's settings name, always.
    *
    * An instance is made to be shown to somebody - a share, a reviewer, whoever is being asked
    * to look at the thing - and an allow-list of one person is a Rancher only its maker can
-   * open. `github_org://9343010` is the rancher organisation, which is the same id the Apps
-   * Plus app has written into every instance it has ever made; this keeps the two paths
-   * agreeing about who gets in.
+   * open. The `instanceAdminOrgs` setting (dev-system/dev-settings) is the same list the Apps
+   * Plus app renders into every instance it makes; this keeps the two paths agreeing about who
+   * gets in. Unset, nobody is added.
    */
-  const RANCHER_ORG = 'github_org://9343010';
+  const orgs = read(['get', 'configmap', '-n', 'dev-system', 'dev-settings', '-o', 'jsonpath={.data.instanceAdminOrgs}'])
+    .split(/[\s,]+/).filter((id) => /^\d{1,12}$/.test(id)).map((id) => `github_org://${ id }`);
 
   return {
     clientId,
     clientSecret: secret ? Buffer.from(secret, 'base64').toString('utf8') : '',
-    allowed:      [...new Set([...allowed, RANCHER_ORG])],
+    allowed:      [...new Set([...allowed, ...orgs])],
   };
 }
 

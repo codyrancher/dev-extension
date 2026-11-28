@@ -1,0 +1,32 @@
+[
+  {
+    "file": "pkg/dev-extension/ranchers.ts",
+    "rule": "instance name",
+    "line": "3c7c0da5ee7361127e82240f9ad7d31b8aaff50458edfd7ce65c67fb148436b1",
+    "reason": "A neutral pool of animal names offered for new Rancher instances; two of them are also the names of instances on the first cluster this ran on."
+  },
+  {
+    "file": "pkg/dev-extension/ui-aggregator-api/names.mjs",
+    "rule": "personal domain",
+    "line": "32d501ec22fab9f398d80a201cb8433e678b7082afeb97e5c40f31ea8a4017eb",
+    "reason": "The first API group, which clusters that registered it keep until its APIService migration ships, is under the domain of the person who started this extension; new installations register the neutral one. See pkg/dev-extension/CLAUDE.md, The API group."
+  },
+  {
+    "file": "pkg/dev-extension/ui-aggregator-api/names.mjs",
+    "rule": "personal domain label",
+    "line": "32d501ec22fab9f398d80a201cb8433e678b7082afeb97e5c40f31ea8a4017eb",
+    "reason": "The first API group, which clusters that registered it keep until its APIService migration ships, is under the domain of the person who started this extension; new installations register the neutral one. See pkg/dev-extension/CLAUDE.md, The API group."
+  },
+  {
+    "file": "pkg/dev-extension/ui-aggregator-api.generated.ts",
+    "rule": "personal domain",
+    "count": 1,
+    "reason": "Generated from ui-aggregator-api/names.mjs, which spells the API group until its APIService migration ships."
+  },
+  {
+    "file": "pkg/dev-extension/ui-aggregator-api.generated.ts",
+    "rule": "personal domain label",
+    "count": 1,
+    "reason": "Generated from ui-aggregator-api/names.mjs, which spells the API group until its APIService migration ships."
+  }
+]

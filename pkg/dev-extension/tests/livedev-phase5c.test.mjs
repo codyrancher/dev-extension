@@ -37,13 +37,13 @@ import {
 import { releasePinHere, releasePinOf, releasePinLine } from '../release-pin.mjs';
 import {
   RELEASE_VERIFY_MS, RELEASE_VERIFY_SETTLING, RELEASE_VERIFY_AGGREGATOR, releaseVerifyChecks, releaseVerifyRollbackTo, releaseVerifyNext, releaseVerifyRestore,
-  releaseVerifyGitEmail, releaseVerifyShipRefusal, releaseVerifyTarget,
+  releaseVerifyGitEmail, releaseVerifyShipRefusal, releaseVerifyOwnerRefusal, RELEASE_VERIFY_OWNER_KEYS, releaseVerifyTarget,
 } from '../dev-api/release-verify.mjs';
 import * as runner from '../dev-api/release-runner.mjs';
 import { releaseCopyKeep, releaseCopyList, RELEASE_COPY_SERVICES, RELEASE_COPY_LABEL } from '../dev-api/release-copies.mjs';
 import { liveReleaseView } from '../live-release.mjs';
 import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
-import { UI_AGG_NAME, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH } from '../ui-aggregator-api/names.mjs';
+import { UI_AGG_NAME, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_APISERVICE } from '../ui-aggregator-api/names.mjs';
 import { SITES } from './page-write-sites.mjs';
 import {
   variantFile, load, stampedBy, OURS, K, VL,
@@ -566,7 +566,7 @@ test('a pin naming this release over a later release\'s cluster: this tab writes
   for (const object of ['configmaps/dev-system/dev-api', 'configmaps/dev-system/external-services-api', 'configmaps/dev-system/ui-aggregator-api', 'configmaps/dev-agents/dev-agent', 'apps.deployments/dev-agents/dev-agent']) {
     assert.equal(later.state.get(`${ K }/v1/${ object }`).metadata.labels[VL], OURS, `${ object } stamped ${ OURS } again`);
   }
-  assert.equal(later.state.get(`${ K }/v1/apiregistration.k8s.io.apiservices/v1alpha1.ui.dev-extension.ourhome.dev`).metadata.labels[VL], OURS);
+  assert.equal(later.state.get(`${ K }/v1/apiregistration.k8s.io.apiservices/${ UI_AGG_APISERVICE }`).metadata.labels[VL], OURS);
   assert.ok(later.T.writes.some((w) => w.startsWith('save app:rancher-dev')), 'an App a later release wrote, rewritten');
   assert.deepEqual(later.fns.pinnedInstalls(), [], 'nothing held back');
   // Without the pin the same cluster is left alone, as before; with it, once put back, a second load writes nothing.
@@ -845,6 +845,11 @@ test('Ship stops before it is sent when the checkout has no commit email, naming
   assert.match(no, /^Ship stopped before anything was sent: lte-x's checkout has no commit email, so its agent could not commit the release\./);
   assert.match(no, /from GIT_EMAIL in your secret stores, which is not set: set it there and open the workspace once/);
   assert.match(releaseVerifyShipRefusal({ workspace: 'lte-x', storeHas: true }), /which is set: open the workspace once so its checkout is prepared again/);
+  // The store's own values a release needs: the git identity and the attribution choice always, the VPN's server for a VPN user.
+  assert.deepEqual(RELEASE_VERIFY_OWNER_KEYS, ['GIT_NAME', 'GIT_EMAIL', 'AGENT_ATTRIBUTION']);
+  assert.equal(releaseVerifyOwnerRefusal({ GIT_NAME: true, GIT_EMAIL: true, AGENT_ATTRIBUTION: true }), '');
+  assert.match(releaseVerifyOwnerRefusal({ GIT_NAME: true }), /no GIT_EMAIL, AGENT_ATTRIBUTION, which this release reads/);
+  assert.match(releaseVerifyOwnerRefusal({ GIT_NAME: true, GIT_EMAIL: true, AGENT_ATTRIBUTION: true, VPN_USERNAME: true }), /no VPN_REMOTE, which/);
   // No address is the runner's to choose: the source stays GIT_EMAIL, the owner's open decision.
   assert.doesNotMatch(read('dev-api/release-verify.mjs'), /@(?!example\.invalid)[a-z0-9-]+\.[a-z]{2,}/i);
 });
@@ -985,6 +990,8 @@ function verifyRig({
     releaseVerifyNext,
     releaseVerifyRestore,
     releaseVerifyShipRefusal,
+    releaseVerifyOwnerRefusal,
+    RELEASE_VERIFY_OWNER_KEYS,
     k8s,
     fs,
     path,
@@ -1145,7 +1152,8 @@ test('server.mjs: the old dev-api puts its own source back from its copy when th
 
 test('server.mjs: Ship\'s check reads the checkout\'s config and its HOME\'s, never following a link, and refuses with 409 before anything is sent', async() => {
   const workspaces = freshDir('ws');
-  const rig = verifyRig({ state: { shipped: [] }, workspaces });
+  const store = {};
+  const rig = verifyRig({ state: { shipped: [] }, workspaces, store });
 
   fs.mkdirSync(path.join(workspaces, 'lte-x', 'dashboard', '.git'), { recursive: true });
   fs.writeFileSync(path.join(workspaces, 'lte-x', 'dashboard', '.git', 'config'), '[user]\n\tname = Owner\n');
@@ -1154,6 +1162,11 @@ test('server.mjs: Ship\'s check reads the checkout\'s config and its HOME\'s, ne
   fs.symlinkSync('/etc/hostname', path.join(workspaces, 'lte-x', '.home', '.gitconfig'));
   await assert.rejects(rig.releaseVerifyShipCheck('lte-x'), /no commit email/, 'a link is no answer');
   fs.writeFileSync(path.join(workspaces, 'lte-x', 'dashboard', '.git', 'config'), '[user]\n\tname = Owner\n\temail = owner@example.invalid\n');
+  // Then the shipper's own values this release reads (P1, 2026-11-28): each one missing stops it, named.
+  await assert.rejects(rig.releaseVerifyShipCheck('lte-x'), (e) => e.status === 409 && /your secret store has no GIT_NAME, GIT_EMAIL, AGENT_ATTRIBUTION,/.test(e.message));
+  Object.assign(store, { GIT_NAME: 'Mona Lisa', GIT_EMAIL: 'octocat@example.com', AGENT_ATTRIBUTION: 'none', VPN_USERNAME: 'mona' });
+  await assert.rejects(rig.releaseVerifyShipCheck('lte-x'), /your secret store has no VPN_REMOTE,/, 'a VPN user needs its server');
+  store.VPN_REMOTE = 'vpn.example.com:1194/udp';
   await rig.releaseVerifyShipCheck('lte-x');
   // Called from the ship template's branch, after the repository's check and before the prompt is written.
   const branch = server.slice(server.indexOf('async function templatePrompt('), server.indexOf('if (template === \'fix\')', server.indexOf('async function templatePrompt(')));
@@ -1228,13 +1241,14 @@ test('the Live section draws each state after ready, the install, the checks, th
   fs.writeFileSync(path.join(dir, 'api.mjs'), 'export const OUR_VERSION = \'0.3.899\'; export function releasePin() { return Promise.resolve(null); }');
   fs.writeFileSync(path.join(dir, 'channel.mjs'), 'export function switchToLive() {} export function backToStable() {} export function openLiveTab() {} export function reloadPage() {}');
   fs.writeFileSync(path.join(dir, 'constants.mjs'), 'export const DEV_PRODUCT = \'dev\'; export const BLANK_CLUSTER = \'_\'; export const WORKSPACE_ROUTE = \'w\';');
+  fs.writeFileSync(path.join(dir, 'settings.mjs'), 'export const settingsSource = { read: false, version: 0, settings: {} };');
   fs.writeFileSync(path.join(dir, 'ui.mjs'), 'export const Box = {}; export const Divider = {}; export const Row = {}; export const Stack = {}; export const UiButton = {}; export const UiDot = {}; export const UiIcon = {}; export const UiLink = {}; export const UiMenuItem = {}; export const UiText = {};');
   fs.writeFileSync(path.join(dir, 'install.mjs'), 'export async function readReleaseRecord() { globalThis.__p5cPanel.calls.push(\'read\'); return { pin: globalThis.__p5cPanel.pin, reason: \'r\', at: \'t\' }; } export async function clearReleasePin() { globalThis.__p5cPanel.calls.push(\'clear\'); globalThis.__p5cPanel.pin = \'\'; await new Promise((resolve) => setTimeout(resolve, 5)); return \'cleared\'; }');
   fs.writeFileSync(path.join(dir, 'menu.mjs'), scriptOf(vue)
     .replace('from \'@shell/store/type-map\';', 'from \'./admin.mjs\';').replace('from \'../events\';', 'from \'./events.mjs\';').replace('from \'../api\';', 'from \'./api.mjs\';')
     .replace('from \'../channel\';', 'from \'./channel.mjs\';').replace('from \'../live-menu.mjs\';', 'from \'./live-menu.mjs\';').replace('from \'../live-release.mjs\';', 'from \'./live-release.mjs\';')
     .replace('from \'../release-install\';', 'from \'./install.mjs\';').replace('from \'../live-feed.mjs\';', 'from \'./live-feed.mjs\';').replace('from \'../config/constants\';', 'from \'./constants.mjs\';')
-    .replace('from \'../ui\';', 'from \'./ui.mjs\';'));
+    .replace('from \'../ui\';', 'from \'./ui.mjs\';').replace('from \'../settings-source\';', 'from \'./settings.mjs\';'));
   globalThis.window = { location: { pathname: '/dashboard/x', search: '' } };
   try {
     const options = (await import(pathToFileURL(path.join(dir, 'menu.mjs')).href)).default;
@@ -1273,7 +1287,8 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5c\'s piece
   // owner, external-services-api's review threads, the agent seed's chat read and live guide), and the last one held to
   // Phase 5b's copy, agent-seed.generated.ts, changed for the e2e runner (CLAUDE.dev.md, 2026-11-18), so none is now.
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 410_000, `about 358,600, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24) (${ devApiAsSent() })`);
+  // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
+  assert.ok(devApiAsSent() < 420_000, `about 358,600, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24) (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5cShare(devSource);
 

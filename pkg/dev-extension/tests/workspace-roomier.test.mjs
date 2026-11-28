@@ -89,10 +89,14 @@ test('one findings section, the workspace\'s, with its decision in the sheet\'s 
   assert.match(section, /\{\{ c\.status === 'approved' \? 'Marked good' : 'Mark good' \}\}/);
   assert.match(section, /:aria-pressed="c\.status === 'approved' \? 'true' : 'false'"/);
   assert.doesNotMatch(section, />\s*Approved\s*</, '"Approved" is GitHub\'s word for something else');
-  assert.doesNotMatch(section, /variant="danger"/, 'nothing destructive in sight until ⋯ opens');
+  // A phone: Delete is in sight beside Edit and Discuss (the person, 2026-11-28), a 44 target in the error color on
+  // the secondary's shape; a desktop keeps it behind ⋯.
+  assert.match(section, /<UiButton\n\s+v-if="narrow"\n\s+size="large"\n\s+variant="danger"\n\s+:disabled="busy === c\.id"\n\s+data-testid="finding-delete"\n\s+@click="deleteFinding\(c\)"\n\s+>\n\s+Delete\n\s+<\/UiButton>\n\s+<UiMenu\n\s+v-else/);
+  assert.equal((section.match(/variant="danger"/g) || []).length, 1, 'nothing else destructive in sight');
   // Mark good goes on to the next one to go, with Undo.
   assert.match(section, /this\.undo = \{ c, at: this\.at \};\n\s+if \(this\.paged\) \{\n\s+this\.toNextToGo\(\);/);
-  assert.match(section, /'Marked good' \}\}\n\s+<\/UiText>\n\s+<UiButton\n\s+variant="link"\n\s+size="xs"\n\s+data-testid="finding-undo"/);
+  assert.match(section, /return u\?\.list && u\.list\.length > 1 \? `Marked \$\{ u\.list\.length \} good` : 'Marked good';/);
+  assert.match(section, /\{\{ undoSaid \}\}\n\s+<\/UiText>\n\s+<UiButton\n\s+variant="link"\n\s+size="xs"\n\s+data-testid="finding-undo"/);
   // J, K and N, never while typing.
   assert.match(section, /if \(t\?\.closest\?\.\('input, textarea, select, \[contenteditable="true"\], \[contenteditable=""\]'\)\) \{\n\s+return;/);
   assert.match(section, /if \(key === 'j'\) \{\n\s+this\.go\(this\.at \+ 1\);\n\s+\} else if \(key === 'k'\) \{\n\s+this\.go\(this\.at - 1\);\n\s+\} else if \(key === 'n'\) \{\n\s+this\.toNextToGo\(\);/);

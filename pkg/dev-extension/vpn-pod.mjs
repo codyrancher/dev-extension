@@ -1,5 +1,5 @@
 /**
- * The shared VPN: one OpenVPN pod in dev-system that puts the ECM lab on the node's routes.
+ * The shared VPN: one OpenVPN pod in dev-system that puts a lab's network on the node's routes.
  *
  * ONE, NOT ONE PER WORKSPACE. The lab's VPN wants a password and a one-time code, and ends every
  * session after a day. A connection per workspace would be a code per workspace; one shared
@@ -8,10 +8,11 @@
  * TRANSPARENT, ON THE NODE'S NETWORK (the person's choice, 2026-11-11). The pod is hostNetwork, so
  * the tunnel and its routes are the node's, and every pod on it - a workspace's curl and kubectl,
  * the shared browser, Firefox, a dev server pointed at a Harvester - reaches the lab with nothing
- * configured, as it did over the person's desktop VPN. It is SUSE's InfraVPN, configured as the
- * desktop has it (VPN_SERVER_DEFAULTS): the routes the server pushes are taken as the desktop takes
- * them, and its default route is not. apps-vpn.ts is the earlier, proxy-only attempt, and says why
- * it avoided this; the person decided the reach was worth it.
+ * configured, as it did over the person's desktop VPN. Which VPN is the person's profile: its server
+ * (VPN_REMOTE in their secret store, vpnRemotes), and VPN_SERVER_DEFAULTS for the cipher, digest and
+ * timers only (it names no server and no route); the routes the server pushes are taken as a desktop
+ * takes them, and its default route is not. apps-vpn.ts is the earlier, proxy-only attempt, and says
+ * why it avoided this; the person decided the reach was worth it.
  *
  * WHAT RUNS IN IT. `node:24-alpine` with openvpn added at start (there is no registry of ours to
  * push an image to - every pod here does this), and the controller below: it starts openvpn on a
@@ -31,29 +32,42 @@ export const VPN_NAME = 'dev-vpn';
 /** On the node's network, so a port nothing else there is likely to hold. */
 export const VPN_CONTROL_PORT = 18091;
 
-/** The ECM lab's server, from the profile on the person's desktop: nothing here is a secret. */
 /**
- * SUSE's InfraVPN (InfraVPN_Access_Corp_US), as NetworkManager runs it on the person's desktop,
- * which is the VPN that reaches the ECM lab: read off that connection (nmcli, 2026-11-11). Its
- * CA is /etc/openvpn/SUSE_Trust_Root.crt and its TLS key /etc/openvpn/ta.key, which the person
- * pastes into the secret store with their username and password.
+ * A profile's settings beside its server, as a desktop's NetworkManager runs a typical OpenVPN profile with a
+ * one-time code. No server: that is the person's (VPN_REMOTE), and without one there is no VPN to log in to. Its
+ * CA and TLS key are the person's too, pasted into the secret store with their username and password.
  */
 export const VPN_SERVER_DEFAULTS = {
-  remotes:      [{ host: 'us.vpn1.suse.net', port: 1194, proto: 'udp' }, { host: 'us.vpn2.suse.net', port: 1194, proto: 'udp' }],
+  remotes:      [],
   remoteRandom: true,
   auth:         'SHA512',
   cipher:       'AES-256-GCM',
   keyDirection: 1,
   ping:         10,
   pingRestart:  120,
-  // The routes the server pushes, as NetworkManager takes them: on the desktop that is 10.0.0.0/8
-  // (the lab, 10.115.0.0/16, among them), 147.2.0.0/16 and 149.44.0.0/16. Never the default route.
+  // The routes the server pushes, as NetworkManager takes them. Never the default route.
   // The cluster's own ranges stay local inside 10/8: the node's pod route (10.42.0.0/24 on cni0) is
   // the more specific, and service addresses (10.43) are rewritten to pods before routing.
   pullRoutes:   true,
   // Used only with pullRoutes off: the routes to take instead of the server's.
-  routes:       [{ network: '10.115.0.0', mask: '255.255.0.0' }],
+  routes:       [],
 };
+
+/**
+ * The servers of a VPN_REMOTE value: `host[:port][/proto]`, several separated by commas or spaces, as a profile's
+ * `remote` lines name them. Anything that is not a host name or an address is left out.
+ */
+export function vpnRemotes(text) {
+  return String(text || '').split(/[\s,]+/).map((one) => one.match(/^([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?(?:\/(udp4?|tcp4?))?$/)).filter(Boolean)
+    .map(([, host, port, proto]) => ({ host, port: Number(port) || 1194, proto: proto || 'udp' }));
+}
+
+/** A VPN_PROBE value as `{ host, port }`, or null: the lab machine that answers once the VPN is up. */
+export function vpnProbe(text) {
+  const m = String(text || '').trim().match(/^([A-Za-z0-9.-]{1,253}):(\d{1,5})$/);
+
+  return m ? { host: m[1], port: Number(m[2]) } : null;
+}
 
 /** openvpn's config for one login, the files beside it in `dir`. */
 export function vpnConfig(server, dir) {

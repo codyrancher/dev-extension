@@ -25,8 +25,10 @@ import { openBuilder, toggleBuilder, restoreBuilder } from './builder/overlay';
 import { initPageMarks } from './builder/page-marks';
 import { ADD_TO_APP_ACTION } from './config/types';
 import { ensureAgent } from './agent';
-import { setInstallStep, verifyInstallNow } from './install-state';
+import { setInstallStep, verifyInstallNow, whenClusterChecked } from './install-state';
 import { whenInstallAllowed } from './install-gate';
+import { startInstallNotice } from './install-notice';
+import './install-remove';
 import { registerAgentOverlay } from './overlay';
 import { installBrowserApi } from './public-api';
 import { countPageCalls } from './page-calls';
@@ -34,6 +36,7 @@ import { guardThemeWrites } from './theme-guard';
 import { installScrollbars } from './scrollbars';
 import { whenLoggedIn } from './dashboard-app';
 import { startLiveFeed } from './live-feed';
+import { startDevSettings } from './settings-source';
 import { CHANNEL } from './channel';
 import { hideLivePillEarly } from './live-pill';
 
@@ -67,7 +70,11 @@ export default function(plugin: IPlugin): void {
   // again.
   // ── onboarding: only an administrator's page creates it, and on a cluster that never had Dev only
   // once they said "Set up now" (install-gate.ts). Its row is ready when its pod runs (install-readiness.ts). ──
-  whenInstallAllowed(() => {
+  whenInstallAllowed(async() => {
+    // Not before the Cluster check says the cluster admits the agent pod (P2's R11).
+    if (!(await whenClusterChecked())) {
+      return;
+    }
     setInstallStep('agent', 'running');
     ensureAgent().then(
       () => {
@@ -82,10 +89,19 @@ export default function(plugin: IPlugin): void {
   // And the chord that opens a terminal into it, from any page in Rancher.
   registerAgentOverlay();
 
+  // ── P2: "Dev was added to this Rancher. Open it to set it up." in Rancher's corner, for an administrator, until setup
+  // starts (install-notice.ts); and a removal recorded on the UIPlugin carries on in any admin page (install-remove.ts). ──
+  startInstallNotice();
+  // ── end P2 ──
+
   // The live slot (live-feed.ts): in a live tab, live reload onto each new build; in an admin's stable tab, the live
   // UIPlugin once a slot serves its first build and none is there, and the release. After sign-in, like the agent:
   // the login page has nobody to ask for.
   whenLoggedIn(startLiveFeed);
+
+  // The cluster's settings (dev-system/dev-settings): which repository is Dev's own, where Jira is. After
+  // sign-in, like the live feed; every key is unset until then, which each feature already treats as off.
+  startDevSettings();
 
   // The theme is the person's, saved to their account as Rancher saves it; a theme write from script
   // alone (an agent checking a bug in light mode) stops at its own tab. See theme-pref.mjs.

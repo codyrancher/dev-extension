@@ -46,6 +46,9 @@ export { default as UiLinkAction } from './UiLinkAction.vue';
 export { default as UiModalHead } from './UiModalHead.vue';
 export { default as UiQuote } from './UiQuote.vue';
 export { default as UiDecisionStack } from './UiDecisionStack.vue';
+export { default as UiSecretInput } from './UiSecretInput.vue';
+export { default as UiResultLine } from './UiResultLine.vue';
+export { default as UiStatusLine } from './UiStatusLine.vue';
 
 // General-purpose data, overlay, and action primitives already battle-tested in the extension.
 export { default as UiTable } from '../../components/ui/DevTable.vue';

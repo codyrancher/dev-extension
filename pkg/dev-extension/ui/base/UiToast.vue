@@ -27,6 +27,17 @@ export default {
       validator: (v) => ['bottom', 'bar'].includes(v),
     },
 
+    /**
+     * `center` (bottom-center), or `end`: the bottom-right corner, 20px in, 360px wide, and full width with 16px
+     * gutters below 760px. Nothing of Rancher's lives there, so a notice drawn over any Rancher page covers no
+     * control of it (P2's "Dev is installed" notice).
+     */
+    placement: {
+      type:      String,
+      default:   'center',
+      validator: (v) => ['center', 'end'].includes(v),
+    },
+
     /** How long it stays, in ms, not counting time under the pointer or with focus inside; 0 stays until closed. */
     duration: {
       type:    Number,
@@ -103,7 +114,7 @@ export default {
   <div
     v-if="shown"
     class="ui-toast"
-    :class="[`ui-toast--tone-${ tone }`, `ui-toast--offset-${ offset }`]"
+    :class="[`ui-toast--tone-${ tone }`, `ui-toast--offset-${ offset }`, `ui-toast--placement-${ placement }`]"
     role="status"
     aria-live="polite"
     @mouseenter="hold"
@@ -111,7 +122,11 @@ export default {
     @focusin="hold"
     @focusout="release"
   >
-    <slot />
+    <span class="ui-toast__body"><slot /></span>
+    <span
+      v-if="$slots.action"
+      class="ui-toast__action"
+    ><slot name="action" /></span>
   </div>
 </template>
 
@@ -139,6 +154,25 @@ export default {
     bottom: calc(var(--dev-space-5, 24px) + 64px + env(safe-area-inset-bottom, 0px));
   }
 
+  &--placement-end {
+    left:           auto;
+    right:          calc(20px + env(safe-area-inset-right, 0px));
+    bottom:         calc(20px + env(safe-area-inset-bottom, 0px));
+    flex-direction: column;
+    align-items:    stretch;
+    width:          360px;
+    max-width:      calc(100vw - 2 * var(--dev-space-4, 16px));
+    padding:        var(--dev-space-3) var(--dev-space-4);
+    transform:      none;
+
+    @media (max-width: 760px) {
+      left:   var(--dev-space-4, 16px);
+      right:  var(--dev-space-4, 16px);
+      bottom: calc(var(--dev-space-4, 16px) + env(safe-area-inset-bottom, 0px));
+      width:  auto;
+    }
+  }
+
   &--tone-info {
     border-color: var(--dev-accent);
   }
@@ -146,5 +180,16 @@ export default {
   &--tone-success {
     border-color: var(--status-done);
   }
+}
+.ui-toast__body {
+  min-width:   0;
+  line-height: 18px;
+}
+
+.ui-toast__action {
+  display:         flex;
+  justify-content: flex-end;
+
+  .ui-toast--placement-center & { flex: none; }
 }
 </style>

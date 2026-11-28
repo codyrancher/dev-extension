@@ -92,7 +92,13 @@ export const EXCEPTIONS = {
   'downstream':   'a write on a downstream cluster, which the local aggregator cannot reach',
   'trusted-code': 'a Job with a host mount of the node\'s workspaces, tuned with the build: as an aggregator resource its pod template would join the cluster\'s trust base and every tuning would roll the process, for a write Rancher already makes as the person',
   // The onboarding work (install-onboarding 3.3a and 3.6): choices only an administrator can make, which Rancher authorizes as them.
-  'admin-choice': 'an administrator\'s choice made as that administrator through the apiserver: whose GitHub token answers calls nobody can place (DEV_SECRET_OWNER on dev-api). No release orders it by version and no aggregator route could authorize it more narrowly than the apiserver already does',
+  // P2: removing Dev (install-remove.ts).
+  'removal':      'removing Dev, pressed by an administrator after typing the word shown (P2, R25 to R29): deletes of Dev\'s own objects in a safe order, the removal\'s record on the extension\'s UIPlugin, a short-lived pod that deletes Dev\'s folders on the node, Dev\'s Rancher tokens and the extension\'s uninstall, all as that administrator through Rancher; it must work while Dev\'s services are being deleted, so no aggregator route can carry it',
+  // Onboarding P3's AWS ask: Rancher checks a key with AWS only through a cloud credential of its own.
+  'rancher-credential': 'Rancher\'s cloud credential API as the person: made to check an AWS key through Rancher\'s own signing proxy, and deleted again when AWS refuses it or the person does not keep it, so nothing unchecked stays',
+  // P2's design section 3: a provisioned Rancher's own admin password.
+  'instance-password': 'a person\'s press of "Set a new password" on a Rancher Dev made (P2\'s design section 3): once the instance\'s own Rancher took the new password, it is kept in the Installation\'s values (so its bundle renders it) and in the instance\'s Secret rancher-admin on the instance\'s own cluster, which no local aggregator route reaches',
+  'admin-choice': 'an administrator\'s choice made as that administrator through the apiserver: whose GitHub token answers calls nobody can place (DEV_SECRET_OWNER on dev-api), and since onboarding P3 the Jira or Confluence address in dev-system/dev-settings, asked of an administrator at its first use. No release orders it by version and no aggregator route could authorize it more narrowly than the apiserver already does',
 };
 export const SITES = {
   'agent-defs.ts:deleteAgent':                        ['dev-api'],
@@ -117,6 +123,18 @@ export const SITES = {
   'api.ts:setCloudCredentialPropagate':               ['aggregator'],
   'api.ts:setCloudCredentialPropagateViaSteve':       ['fallback'],
   'apps-plus.ts:ensureAppsPlusCrds':                  ['install'],
+  'install-readiness.ts:kickWaitingPods':             ['install'],
+  'instance-password.ts:keepInstancePassword':        ['instance-password'],
+  'install-remove.ts:clearRecord':                    ['removal'],
+  'install-remove.ts:del':                            ['removal'],
+  'install-remove.ts:extension':                      ['removal'],
+  'install-remove.ts:folders':                        ['removal'],
+  'install-remove.ts:record':                         ['removal'],
+  'install-remove.ts:tokens':                         ['removal'],
+  'install-setup.ts:ensureNamespace':                 ['install'],
+  'install-setup.ts:markSetupDone':                   ['install'],
+  'install-setup.ts:patchMarker':                     ['install'],
+  'install-setup.ts:runClusterCheck':                 ['install'],
   'apps.ts:createWorkspaceInstance':                  ['apps-plus'],
   'apps.ts:deleteInstance':                           ['aggregator', 'fallback'],
   'apps.ts:deleteWorkspaceInstance':                  ['aggregator', 'fallback'],
@@ -132,6 +150,15 @@ export const SITES = {
   'certs.ts:ensureOn':                                ['install'],
   'components/BuilderPanel.vue:createApp':            ['apps-plus'],
   'components/BuilderPanel.vue:save':                 ['apps-plus'],
+  // Onboarding P3's asks: a check from the cluster and the browser's sign-out through dev-api, the fork through
+  // dev-api's GitHub writes, an address only an administrator sets, and a token Dev made revoked as its person.
+  'connect.ts:checkAws':                              ['rancher-credential'],
+  'connect.ts:checkFromCluster':                      ['dev-api'],
+  'connect.ts:forgetAwsCredential':                   ['rancher-credential'],
+  'connect.ts:confirmAuthor':                         ['dev-api'],
+  'connect.ts:revokeMadeToken':                       ['norman'],
+  'connect.ts:saveClusterSetting':                    ['admin-choice'],
+  'connect.ts:signOutBrowser':                        ['dev-api'],
   'conversations.ts:createConversation':              ['dev-api'],
   'conversations.ts:forkConversation':                ['dev-api'],
   'conversations.ts:pressConversationKeys':           ['dev-api'],

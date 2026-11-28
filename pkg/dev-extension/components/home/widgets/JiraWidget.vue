@@ -11,6 +11,7 @@ import { rowActions } from '../../../row-actions.mjs';
 import { home, readJira, liveJira } from '../../../home/home-data';
 import { connect } from '../../../home/setup-gate';
 import { actionForBug, TRIAGE_ACTIONS } from '../../../jira';
+import { settingsSource } from '../../../settings-source';
 
 export default {
   name: 'HomeJiraWidget',
@@ -42,6 +43,15 @@ export default {
       return home.jira;
     },
 
+    /** The Jira server's host, from the cluster's `jiraBase` setting, for the words that name it. */
+    jiraHost() {
+      try {
+        return new URL(settingsSource.settings.jiraBase).host;
+      } catch {
+        return 'your Jira server';
+      }
+    },
+
     categories() {
       const wanted = new Set(this.widget.config.queues);
 
@@ -64,7 +74,7 @@ export default {
     },
 
     async connectJira() {
-      if (await connect('jira', 'My Work lists your team\'s SURE bugs from jira.suse.com with your Jira token.')) {
+      if (await connect('jira', `My Work lists your team's SURE bugs from ${ this.jiraHost } with your Jira token.`)) {
         readJira(true);
       }
     },
@@ -91,10 +101,17 @@ export default {
         </template>
       </UiBanner>
       <UiEmptyState
-        v-if="jira.queue && !jira.queue.configured"
+        v-if="jira.queue && !jira.queue.configured && jira.queue.reason"
+        icon="icon-warning"
+        title="Jira is not set up on this cluster"
+        :description="jira.queue.reason"
+        data-testid="my-work-jira-unset"
+      />
+      <UiEmptyState
+        v-else-if="jira.queue && !jira.queue.configured"
         icon="icon-warning"
         title="Connect Jira to see your team's SURE bugs"
-        description="Connects to jira.suse.com with your own token, stored in your Secret on this cluster. If a token is already set, Jira refused it."
+        :description="`Connects to ${ jiraHost } with your own token, stored in your Secret on this cluster. If a token is already set, Jira refused it.`"
         data-testid="my-work-jira-unconfigured"
       >
         <template #actions>

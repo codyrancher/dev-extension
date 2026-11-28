@@ -9,8 +9,12 @@ import {
   NEXT_UP_ORDER, DUTY_TASKS, TASKS, rank, groupOf, nextUp, orderFor, agentItems, workspaceItems, mineItems,
   reviewingItems, otherItems, dependabotItems, jiraItems, oneRowPerSubject, stillDone, snoozeChoices, nextUpRowActions, workspaceLinkOf, faceRuleOf,
 } from '../next-up.mjs';
-import { workClassOf, DEV_REPOS, isDevRepo } from '../work-class.mjs';
-import { LIVE_PLUGIN_REPOS } from '../live-plugin.mjs';
+import { workClassOf, devRepos, isDevRepo } from '../work-class.mjs';
+import { livePluginRepos } from '../live-plugin.mjs';
+import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
+
+// Dev's own repositories are the cluster's settings: these tests run as a cluster that names them.
+devSettingsUse(devSettingsFrom({ extensionRepo: 'octo-org/dev-extension-priv', skillsRepo: 'octo-org/skills-priv' }));
 import { ACTIONS } from '../row-actions.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -212,19 +216,19 @@ const CLASSES = [
   [{ workspace: 'lte-sure-11251', row: { name: 'lte-sure-11251', identity: { kind: 'bug', bug: 'SURE-11251' } } }, 'work'],
   [{ workspace: 'lte-scratch', row: { name: 'lte-scratch', repo: 'rancher/dashboard', identity: { kind: 'other' } } }, 'other'],
   [{ workspace: 'lte-e2e-experiment', row: { name: 'lte-e2e-experiment', role: 'developer', identity: { kind: 'other' } } }, 'other'],
-  [{ workspace: 'lte-live', row: { name: 'lte-live', repo: 'codyrancher/dev-extension-priv', identity: { kind: 'other' } } }, 'other'],
-  [{ workspace: 'lte-issue-5', row: { name: 'lte-issue-5', repo: 'codyrancher/dev-extension-priv', identity: { kind: 'fix', issue: 5 } } }, 'other'],
-  [{ workspace: 'lte-pr-12', row: { name: 'lte-pr-12', repo: 'codyrancher/dev-extension', identity: { kind: 'review', pr: 12 } } }, 'other'],
-  [{ workspace: 'lte-issue-40', row: { name: 'lte-issue-40', repo: 'codyrancher/ai-skills-priv', identity: { kind: 'fix', issue: 40 } } }, 'other'],
-  [{ repo: 'codyrancher/ai-skills' }, 'other'],
+  [{ workspace: 'lte-live', row: { name: 'lte-live', repo: 'octo-org/dev-extension-priv', identity: { kind: 'other' } } }, 'other'],
+  [{ workspace: 'lte-issue-5', row: { name: 'lte-issue-5', repo: 'octo-org/dev-extension-priv', identity: { kind: 'fix', issue: 5 } } }, 'other'],
+  [{ workspace: 'lte-pr-12', row: { name: 'lte-pr-12', repo: 'octo-org/dev-extension', identity: { kind: 'review', pr: 12 } } }, 'other'],
+  [{ workspace: 'lte-issue-40', row: { name: 'lte-issue-40', repo: 'octo-org/skills-priv', identity: { kind: 'fix', issue: 40 } } }, 'other'],
+  [{ repo: 'octo-org/skills' }, 'other'],
   [{ workspace: 'lte-x', row: { name: 'lte-x', identity: { kind: 'fix', issue: 0 } } }, 'other'],
   [{ workspace: 'share-19530', row: { name: 'share-19530', preview: true, identity: { kind: 'fix', issue: 19530 } } }, 'other'],
   [{ conversation: 'c1', kind: 'drawer', workspace: '' }, 'other'],
   [{ conversation: 'c2', kind: 'workspace', workspace: 'lte-issue-19530' }, 'work'],
   [{ conversation: 'c3', kind: 'workspace', workspace: 'lte-live' }, 'other'],
-  [{ repo: 'codyrancher/dev-extension-priv' }, 'other'],
+  [{ repo: 'octo-org/dev-extension-priv' }, 'other'],
   [{ repo: 'rancher/dashboard' }, 'work'],
-  [{ repo: 'CodyRancher/Dev-Extension' }, 'other'],
+  [{ repo: 'Octo-Org/Dev-Extension' }, 'other'],
   [{ task: 'manual' }, 'work'],
 ];
 
@@ -235,7 +239,7 @@ for (const [subject, want] of CLASSES) {
 }
 
 test('an advisory in DEV_REPOS is other, a Focus task is work in group 5', () => {
-  const [advisory] = dependabotItems({ groups: [{ slug: 'a', severity: 'critical', title: 'x' }], repo: 'codyrancher/dev-extension-priv' });
+  const [advisory] = dependabotItems({ groups: [{ slug: 'a', severity: 'critical', title: 'x' }], repo: 'octo-org/dev-extension-priv' });
 
   assert.equal(advisory.cls, 'other');
   const [task] = otherItems({ tasks: [{ id: 't1', title: 'Write the notes' }] });
@@ -244,15 +248,29 @@ test('an advisory in DEV_REPOS is other, a Focus task is work in group 5', () =>
   assert.equal(groupOf(task).id, 'smaller');
 });
 
-test('DEV_REPOS has one source and holds every LIVE_PLUGIN_REPOS entry and the skills repositories', () => {
-  for (const repo of LIVE_PLUGIN_REPOS) {
-    assert.ok(DEV_REPOS.includes(repo), `${ repo } is missing from DEV_REPOS`);
+test('Dev\'s own repositories come from the settings alone: the extension\'s, the skills\', and each one\'s public mirror', () => {
+  for (const repo of livePluginRepos()) {
+    assert.ok(devRepos().includes(repo.toLowerCase()), `${ repo } is missing from devRepos()`);
   }
-  assert.ok(isDevRepo('codyrancher/ai-skills-priv') && isDevRepo('codyrancher/ai-skills'));
+  assert.deepEqual(devRepos().sort(), ['octo-org/dev-extension', 'octo-org/dev-extension-priv', 'octo-org/skills', 'octo-org/skills-priv']);
+  assert.ok(isDevRepo('octo-org/skills-priv') && isDevRepo('octo-org/skills'));
   const sources = fs.readdirSync(path.join(here, '..')).filter((f) => /\.(mjs|ts)$/.test(f) && !/generated/.test(f));
-  const declaring = sources.filter((f) => /export const DEV_REPOS\b/.test(fs.readFileSync(path.join(here, '..', f), 'utf8')));
 
-  assert.deepEqual(declaring, ['work-class.mjs']);
+  assert.deepEqual(sources.filter((f) => /export const DEV_REPOS\b/.test(fs.readFileSync(path.join(here, '..', f), 'utf8'))), [], 'no list of repositories in code');
+});
+
+test('with no settings, no repository is Dev\'s own and work is work', () => {
+  devSettingsUse(devSettingsFrom({}));
+  try {
+    for (const repo of ['octo-org/dev-extension-priv', 'octo-org/dev-extension', 'octo-org/skills', 'rancher/dashboard', '', undefined, 'x/y']) {
+      assert.equal(isDevRepo(repo), false, String(repo));
+    }
+    assert.deepEqual(devRepos(), []);
+    assert.deepEqual(livePluginRepos(), []);
+    assert.equal(workClassOf({ workspace: 'lte-issue-5', row: { name: 'lte-issue-5', repo: 'octo-org/dev-extension-priv', identity: { kind: 'fix', issue: 5 } } }), 'work');
+  } finally {
+    devSettingsUse(devSettingsFrom({ extensionRepo: 'octo-org/dev-extension-priv', skillsRepo: 'octo-org/skills-priv' }));
+  }
 });
 
 // ── Inventory and rules (criteria 9, 10, 23) ──

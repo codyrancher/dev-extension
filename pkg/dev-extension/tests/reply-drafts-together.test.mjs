@@ -55,7 +55,7 @@ test('the panel: Mark good on each draft, no Send it, the count and Send the rep
   const section = read('components/review/FindingsSection.vue');
 
   assert.match(findings, /const good = drafts\.filter\(\(d\) => d\.status === 'approved'\)\.length;\n\n\s+return \{ all: drafts\.length, good, ready: good === drafts\.length \};/);
-  assert.match(section, /v-if="replies && replies\.ready"[\s\S]*?testid="dev-replies-send"[\s\S]*?@pick="sendReplies"/);
+  assert.match(section, /v-if="footerShown && replies && replies\.ready"[\s\S]*?testid="dev-replies-send"[\s\S]*?@pick="sendReplies"/);
   assert.match(section, /`Send \$\{ t\.all \} repl\$\{ t\.all === 1 \? 'y' : 'ies' \}` : `Mark \$\{ t\.all - t\.good \} more to send`/);
   assert.match(section, /sendReplyDrafts\(this\.prNumber, this\.repo, how === 'send' \? \{\} : \{ rerequest: how === 'rerequest' \? 'only' : true \}\)/);
   assert.match(findings, /\{ id: 'sendRerequest', label: 'Send and re-request review', icon: 'icon-github' \}/);
@@ -73,7 +73,7 @@ const { replyDraftsPlan, replyDraftsQuoted } = new Function(`${ planSource }\nre
 test('the send places each draft: in its thread, quoted under a review summary or a PR comment it answers, or refused as gone', () => {
   const pr = {
     reviewThreads: { nodes: [{ id: 'T1', comments: { nodes: [{ databaseId: 11 }, { databaseId: 12 }] } }] },
-    reviews:       { nodes: [{ databaseId: 6043251896, url: 'https://github.com/r/pull/1#pullrequestreview-6043251896', body: 'Two things left:\r\n\r\n- one\n- two\n- three', author: { login: 'aalves08' } }] },
+    reviews:       { nodes: [{ databaseId: 6043251896, url: 'https://github.com/r/pull/1#pullrequestreview-6043251896', body: 'Two things left:\r\n\r\n- one\n- two\n- three', author: { login: 'reviewer-three' } }] },
     comments:      { nodes: [{ databaseId: 77, url: 'https://github.com/r/pull/1#issuecomment-77', body: 'Retried the run.', author: { login: 'github-actions' } }] },
   };
   const drafts = [
@@ -93,7 +93,7 @@ test('the send places each draft: in its thread, quoted under a review summary o
   assert.equal(body, [
     'Thanks for the review.',
     '',
-    "> [aalves08's review](https://github.com/r/pull/1#pullrequestreview-6043251896):",
+    "> [reviewer-three's review](https://github.com/r/pull/1#pullrequestreview-6043251896):",
     '> Two things left:',
     '> - one',
     '> - two',
@@ -110,7 +110,7 @@ test('the send places each draft: in its thread, quoted under a review summary o
 });
 
 test('#19956: a review-summary draft on a pull request with no inline comments is sent, not refused', () => {
-  const pr = { reviewThreads: { nodes: [] }, reviews: { nodes: [{ databaseId: 6043251896, url: 'u', body: 'Changes', author: { login: 'aalves08' } }] }, comments: { nodes: [] } };
+  const pr = { reviewThreads: { nodes: [] }, reviews: { nodes: [{ databaseId: 6043251896, url: 'u', body: 'Changes', author: { login: 'reviewer-three' } }] }, comments: { nodes: [] } };
   const plan = replyDraftsPlan([{ id: 1, in_reply_to: 6043251896, body: 'Done.' }], pr);
 
   assert.equal(plan.lost.length, 0);

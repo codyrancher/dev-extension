@@ -32,7 +32,7 @@ import {
   githubRound, itemsToRead, watchQueries, GITHUB_NODES_QUERY,
 } from '../dev-api/automation-events.mjs';
 import {
-  JIRA_QUEUE_CATEGORIES, jiraQueueRead, jiraQueueFrom, jiraQueueSearchPath,
+  JIRA_QUEUE_CATEGORIES, jiraQueueCategories, jiraQueueRead, jiraQueueFrom, jiraQueueSearchPath,
 } from '../jira-queue.mjs';
 import {
   MY_WORK_QUEUE_PATH, queueTrouble, queueStanding, workOfQueue, scopeWork,
@@ -723,7 +723,11 @@ test('the live reads a page may ask for, and nothing else', () => {
     '/repos/o/r/issues/5/events?per_page=100&page=2', '/repos/o/r/pulls/5/comments?per_page=100', '/repos/o/r/commits/abc1234/check-runs?per_page=100&page=2']) {
     assert.equal(myWorkReadPath(ok), ok, ok);
   }
-  for (const no of ['/user', '/repos/o/r/pulls/5/merge', '/repos/o/r/issues/5', '/repos/o/r/issues/5/comments', '/repos/o/r/issues/5/events?per_page=100&page=2&x=1', '/repos/../x/pulls/5', '/repos/o/r/pulls/5/files?per_page=100&x=1', 'https://api.github.com/repos/o/r/pulls/5', '/repos/o/r/commits/main/status', '/repos/o/r/actions/runs/1/logs', '']) {
+  // Onboarding P3's first fix: the person's own profile (the author it proposes) and a repository by name (their fork).
+  for (const ok of ['/user', '/repos/octocat/dashboard']) {
+    assert.equal(myWorkReadPath(ok), ok, ok);
+  }
+  for (const no of ['/users/octocat', '/user/emails', '/repos/o/r/pulls/5/merge', '/repos/o/r/issues/5', '/repos/o/r/issues/5/comments', '/repos/o/r/issues/5/events?per_page=100&page=2&x=1', '/repos/../x/pulls/5', '/repos/o/r/pulls/5/files?per_page=100&x=1', 'https://api.github.com/repos/o/r/pulls/5', '/repos/o/r/commits/main/status', '/repos/o/r/actions/runs/1/logs', '']) {
     assert.equal(myWorkReadPath(no), '', no);
   }
 });
@@ -759,7 +763,7 @@ test('dev-api\'s routes: the queue from the snapshot, the live read refused off 
   assert.deepEqual(answer.issues[1].projectStatus, BOARDS.map['x/y#5']);
   assert.deepEqual(await fns.githubReadFor(new URL('http://d/github/read?path=%2Frepos%2Fo%2Fr%2Fpulls%2F5')), { body: 'now' });
   assert.deepEqual(ghCalls, ['GET /repos/o/r/pulls/5'], 'live, as the caller');
-  await assert.rejects(fns.githubReadFor(new URL('http://d/github/read?path=%2Fuser')), (e) => e.status === 403);
+  await assert.rejects(fns.githubReadFor(new URL('http://d/github/read?path=%2Fuser%2Femails')), (e) => e.status === 403);
   assert.deepEqual(await fns.githubIssuesFor(new URL('http://d/github/issues?repo=o/r&numbers=3,3,x,0,4')), { repo: 'o/r', issues: [{ key: 'o/r#3' }, { key: 'o/r#4' }] });
   await assert.rejects(fns.githubIssuesFor(new URL('http://d/github/issues?numbers=3')), (e) => e.status === 400);
 });
@@ -796,14 +800,23 @@ test('the Jira queue: myself and one search per filter, held a minute for every 
 
       return { name: 'me' };
     }
-    if (p.includes(encodeURIComponent('filter = 146480'))) {
+    if (p.includes(encodeURIComponent('filter = 1003'))) {
       throw failure(400, 'The filter is gone');
     }
 
     return { total: 1, issues: [{ key: 'SURE-1', fields: { summary: 'Broken', status: { name: 'New' }, created: '2026-11-01T00:00:00.000+0000', versions: [{ name: '2.13' }] } }] };
   };
+  // The team's saved filters and dashboard are the cluster's `jiraQueue` setting; placeholders here.
+  const QUEUE = {
+    filters: {
+      new: 1001, review: 1002, waiting: 1003, todo: 1004, all: 1005,
+    },
+    dashboard: 2001,
+    teamField: 'customfield_10001',
+    team:      'UI',
+  };
   const { myWorkJiraQueue } = built({
-    jiraQueueRead, jiraFetch: jira, JIRA_BASE: 'https://jira.example', businessDaysSince: () => 9,
+    jiraQueueRead, jiraFetch: jira, jiraBase: () => 'https://jira.example', devSettings: () => ({ jiraQueue: QUEUE }), businessDaysSince: () => 9,
   }, between('const JIRA_QUEUE_HOLD_MS', '/** `?repo=owner/name`'), ['myWorkJiraQueue']);
   const [a, b] = await Promise.all([myWorkJiraQueue(), myWorkJiraQueue()]);
 
@@ -811,7 +824,7 @@ test('the Jira queue: myself and one search per filter, held a minute for every 
   assert.equal(asked.length, 1 + JIRA_QUEUE_CATEGORIES.length, 'one read for both');
   assert.equal(a.configured, true);
   assert.equal(a.login, 'me');
-  assert.equal(a.dashboardUrl, 'https://jira.example/secure/Dashboard.jspa?selectPageId=57330');
+  assert.equal(a.dashboardUrl, 'https://jira.example/secure/Dashboard.jspa?selectPageId=2001');
   assert.deepEqual(a.categories.map((cat) => [cat.id, cat.total, cat.error || '']), [['new', 1, ''], ['review', 1, ''], ['waiting', 0, 'The filter is gone'], ['todo', 1, ''], ['all', 1, '']]);
   assert.deepEqual(a.categories[0].bugs[0], {
     key: 'SURE-1', url: 'https://jira.example/browse/SURE-1', summary: 'Broken', status: 'New', priority: null, assignee: null, reporter: null, created: '2026-11-01T00:00:00.000+0000', updated: '', affectsVersions: ['2.13'], fixVersions: [], labels: [], ageDays: 9, overdue: true,
@@ -822,12 +835,27 @@ test('the Jira queue: myself and one search per filter, held a minute for every 
   const fresh = await myWorkJiraQueue(true);
 
   assert.deepEqual(fresh, {
-    login: null, dashboardUrl: 'https://jira.example/secure/Dashboard.jspa?selectPageId=57330', configured: false, categories: [],
+    login: null, dashboardUrl: 'https://jira.example/secure/Dashboard.jspa?selectPageId=2001', configured: false, categories: [],
   });
   // Not answering is thrown, so a page keeps what it drew and says why.
-  await assert.rejects(jiraQueueRead({ jira: async() => { throw Object.assign(new Error('not answering'), { status: 503, unavailable: true }); }, base: 'b', daysSince: () => 0 }), /not answering/);
-  assert.equal(jiraQueueSearchPath(JIRA_QUEUE_CATEGORIES[0]), `/rest/api/2/search?jql=${ encodeURIComponent('filter = 124181') }&maxResults=200&fields=summary,status,assignee,reporter,created,updated,priority,versions,fixVersions,labels`);
+  await assert.rejects(jiraQueueRead({
+    jira: async() => { throw Object.assign(new Error('not answering'), { status: 503, unavailable: true }); }, base: 'b', daysSince: () => 0, queue: QUEUE,
+  }), /not answering/);
+  assert.equal(jiraQueueSearchPath(jiraQueueCategories(QUEUE)[0]), `/rest/api/2/search?jql=${ encodeURIComponent('filter = 1001') }&maxResults=200&fields=summary,status,assignee,reporter,created,updated,priority,versions,fixVersions,labels`);
   assert.equal(jiraQueueFrom({ myself: null, base: 'b', daysSince: () => 0 }).configured, false);
+  // No filter in code: every category's comes from the setting, and one it leaves out is not drawn.
+  assert.ok(JIRA_QUEUE_CATEGORIES.every((cat) => cat.filterId === undefined));
+  assert.deepEqual(jiraQueueCategories({ filters: { new: 7, todo: 9 } }).map((cat) => [cat.id, cat.filterId]), [['new', 7], ['todo', 9]]);
+  // Unset, nothing is asked of Jira and the answer names the setting that is missing.
+  let calls = 0;
+  const unset = await jiraQueueRead({ jira: async() => { calls++; }, base: '', daysSince: () => 0, queue: QUEUE });
+
+  assert.equal(unset.configured, false);
+  assert.match(unset.reason, /jiraBase is not set/);
+  const noQueue = await jiraQueueRead({ jira: async() => { calls++; }, base: 'https://jira.example', daysSince: () => 0, queue: null });
+
+  assert.match(noQueue.reason, /jiraQueue is not set/);
+  assert.equal(calls, 0);
 });
 
 // ── An issue's board status, set by external-services-api ─────────────────────────────────────
@@ -917,8 +945,8 @@ test('dev-api asks version 4 for a board status: a B4a service is the 503 that s
   // Step B4c moved the service to 5 for the events shadow's read of the store, and only for that.
   assert.ok(EXT_HTTP_VERSION >= 4);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  assert.deepEqual({ ...EXT_SERVICES_SINCE, githubPeek: undefined }, {
-    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: undefined,
+  assert.deepEqual({ ...EXT_SERVICES_SINCE, githubPeek: undefined, connections: undefined }, {
+    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: undefined, connections: undefined,
   });
   assert.equal(EXT_OPENAPI.info.version, String(EXT_HTTP_VERSION));
   assert.match(EXT_OPENAPI.paths['/github/write'].post.summary, /set-issue-status/);
@@ -1098,7 +1126,9 @@ test('the browser calls GitHub nowhere and reads the token nowhere but Settings'
   // Since the onboarding work, one exception, by the person's decision: the setup step checks a token with GitHub
   // before it is saved, and the saved one when setup is read, with two reads (GET /user, GET /user/orgs) and the
   // person's own token, so a refused token is said rather than saved (install-onboarding F14, F43). Nothing writes.
-  const VERIFY = ['github-token-check.ts GitHub\'s API', 'setup-status.ts the token'];
+  // Onboarding P3 adds the connect sheet's read of a token being checked (githubTokenRead), in the same file and as
+  // narrow: reads with the token the person is holding, before it is saved. Its profile and fork reads are dev-api's.
+  const VERIFY = ['github-token-check.ts GitHub\'s API', 'github-token-check.ts GitHub\'s API', 'setup-status.ts the token'];
   const elsewhere = sites.filter((site) => site.file !== 'pages/Settings.vue' && !VERIFY.includes(`${ site.file } ${ site.what }`));
 
   assert.deepEqual(elsewhere, [], 'a direct GitHub call or token read outside Settings');
@@ -1196,7 +1226,7 @@ test('the pages: a queue that cannot be had is a reason over what was drawn, nev
   // The Jira tab: a dev-api older than its route still has one, assembled by the page as before.
   const jira = read('jira.ts');
 
-  assert.match(slice('export async function jiraQueue(', jira), /if \(Number\(\(e as \{ status\?: number \}\)\?\.status\) !== 404\) \{\n\s+throw e;\n\s+\}[\s\S]*return jiraQueueRead\(\{ jira, base: JIRA_BASE, daysSince: businessDaysSince \}\)/);
+  assert.match(slice('export async function jiraQueue(', jira), /if \(Number\(\(e as \{ status\?: number \}\)\?\.status\) !== 404\) \{\n\s+throw e;\n\s+\}[\s\S]*return jiraQueueRead\(\{\n\s+jira, base: jiraBase\(\), daysSince: businessDaysSince, queue: devSettings\(\)\.jiraQueue,\n\s+\}\)/);
 });
 
 test('an old page against this dev-api: every route and topic it uses is where it was', () => {

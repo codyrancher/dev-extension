@@ -37,7 +37,7 @@ test('the fixtures hold no account and no person\'s name', () => {
       const text = fs.readFileSync(path.join(FIXTURES, dir, file), 'utf8');
 
       assert.doesNotMatch(text, /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}/, `${ dir }/${ file } has an email in it`);
-      assert.doesNotMatch(text, /codyrancher/i, `${ dir }/${ file } names an account`);
+      assert.doesNotMatch(text, /octocat/i, `${ dir }/${ file } names an account`);
     }
   }
 });

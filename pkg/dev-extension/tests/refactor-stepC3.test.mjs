@@ -158,18 +158,18 @@ const handshake = { hasCertificate: true, authorized: true, commonName: 'system:
 
 /** The person, as Rancher impersonates them to the apiserver and its front proxy forwards them (C1, read live). */
 const person = {
-  'X-Remote-User':                 'user-r4mdd',
+  'X-Remote-User':                 'user-abc12',
   'X-Remote-Group':                ['system:authenticated', 'system:cattle:authenticated', 'github_org://1, with a comma'],
-  'X-Remote-Extra-Principalid':    ['local://user-r4mdd', 'github_user://55104481'],
+  'X-Remote-Extra-Principalid':    ['local://user-abc12', 'github_user://583231'],
   'X-Remote-Extra-Username':       'admin',
-  'X-Remote-Extra-Requesthost':    'rancher.ourhome.dev',
+  'X-Remote-Extra-Requesthost':    'rancher.example.com',
   'X-Remote-Extra-Requesttokenid': 'token-abcde',
 };
 const personAsSent = {
-  username: 'user-r4mdd',
+  username: 'user-abc12',
   groups:   ['system:authenticated', 'system:cattle:authenticated', 'github_org://1, with a comma'],
   extra:    {
-    principalid: ['local://user-r4mdd', 'github_user://55104481'], username: ['admin'], requesthost: ['rancher.ourhome.dev'], requesttokenid: ['token-abcde'],
+    principalid: ['local://user-abc12', 'github_user://583231'], username: ['admin'], requesthost: ['rancher.example.com'], requesttokenid: ['token-abcde'],
   },
 };
 
@@ -369,7 +369,7 @@ test('dev-api believes a caller only beside the aggregator\'s token for its audi
   assert.equal(report.believed, 1);
   assert.equal(report.refused, refusals.length);
   assert.equal(report.from, AGGREGATOR_ACCOUNT);
-  assert.doesNotMatch(JSON.stringify(report), /token:|user-r4mdd/, 'no token and no person in the report');
+  assert.doesNotMatch(JSON.stringify(report), /token:|user-abc12/, 'no token and no person in the report');
 });
 
 test('dev-api\'s gate holds a review a minute, a refusal ten seconds, and asks again after the apiserver could not be asked', async() => {
@@ -474,7 +474,7 @@ test('the client mints its own account\'s token for dev-api\'s audience, sends i
   assert.equal(report.calls, 4);
   assert.equal(report.ok, 4);
   assert.equal(report.minted, 2);
-  assert.doesNotMatch(JSON.stringify(report), /token:|user-r4mdd/, 'no token and no person in /status');
+  assert.doesNotMatch(JSON.stringify(report), /token:|user-abc12/, 'no token and no person in /status');
 });
 
 test('the client sends only an identity the front proxy vouched for, and says why dev-api could not be read', async() => {
@@ -732,8 +732,8 @@ test('the page gets dev-api\'s own documents back, key for key, so a poll and a 
   });
   assert.equal(uiAggRegistrarOf({ kind: 'Status', code: 503 }), null);
   assert.equal(uiAggStatusesOf(null), null);
-  assert.equal(UI_AGG_WORKSPACES_PATH, '/apis/ui.dev-extension.ourhome.dev/v1alpha1/workspaces');
-  assert.equal(UI_AGG_STATUSES_PATH, '/apis/ui.dev-extension.ourhome.dev/v1alpha1/workspacestatuses');
+  assert.equal(UI_AGG_WORKSPACES_PATH, `/apis/${ UI_AGG_GROUP }/v1alpha1/workspaces`);
+  assert.equal(UI_AGG_STATUSES_PATH, `/apis/${ UI_AGG_GROUP }/v1alpha1/workspacestatuses`);
 });
 
 test('the paths, a workspace by name in its own namespace, and every read that is refused before dev-api is asked', async() => {
@@ -767,7 +767,7 @@ test('the paths, a workspace by name in its own namespace, and every read that i
   const missing = await readOf(`${ BASE }/namespaces/dev-nobody/workspaces/nobody`);
 
   assert.equal(missing.status, 404);
-  assert.equal(missing.body.message, 'workspaces.ui.dev-extension.ourhome.dev "nobody" not found');
+  assert.equal(missing.body.message, `workspaces.${ UI_AGG_GROUP } "nobody" not found`);
   assert.equal((await readOf(`${ BASE }/namespaces/dev-issue-1202/workspaces/lte-pr-19838`)).status, 404, 'a name in another workspace\'s namespace');
   assert.equal(asked.length, 5);
   // Refused before dev-api is asked.
@@ -891,7 +891,7 @@ test('the page reads through the aggregator, falls back to dev-api\'s route only
     resource: 'workspaces', path: 'ui-aggregator-api', status: 200, why: '', at: '2026-11-15T00:00:00.000Z',
   }]);
   for (const status of [404, 503]) {
-    const absent = await run({ status, message: status === 404 ? 'the server could not find the requested resource' : 'workspaces.ui.dev-extension.ourhome.dev is read from dev-api, which could not be read' });
+    const absent = await run({ status, message: status === 404 ? 'the server could not find the requested resource' : `workspaces.${ UI_AGG_GROUP } is read from dev-api, which could not be read` });
 
     assert.deepEqual(absent.outcome, REGISTRAR, `${ status }: the same document from dev-api's route`);
     assert.equal(absent.calls.fallback, 1);
@@ -899,7 +899,7 @@ test('the page reads through the aggregator, falls back to dev-api\'s route only
     assert.match(absent.notes[0].why, new RegExp(`^ui-aggregator-api answered ${ status }: `));
   }
   for (const status of [403, 401, 400, 500, 502, 504, undefined]) {
-    const said = await run({ status, message: 'workspaces.ui.dev-extension.ourhome.dev is forbidden: User "x" cannot list resource "workspaces"' });
+    const said = await run({ status, message: `workspaces.${ UI_AGG_GROUP } is forbidden: User "x" cannot list resource "workspaces"` });
 
     assert.equal(said.outcome.threw?.status, status, `${ status } is thrown`);
     assert.equal(said.calls.fallback, 0, `${ status } is not routed around`);

@@ -83,7 +83,7 @@ export function installersOf({ api, ensure, apps }) {
     pinBlock,
     ...['objectPath', 'objectExists', 'createIfAbsent'].map((name) => fnFrom(pod, name)),
     ensureTs,
-    ...['ensureDefaultApp', 'shouldRewrite', 'olderThan', 'definitionVersion'].map((name) => fnFrom(apps, name)),
+    ...['ensureDefaultApp', 'ownRancherDefaults', 'ownServerUrl', 'shouldRewrite', 'olderThan', 'definitionVersion'].map((name) => fnFrom(apps, name)),
     'T.fns = { ensureSourceConfigMap, ensureUiAggregatorApi, ensureCurrent, ensureDefaultApp, installProblems, releasePin: typeof releasePin === \'function\' ? releasePin : null, pinnedInstalls: typeof pinnedInstalls === \'function\' ? pinnedInstalls : null };',
   ].join('\n');
 }

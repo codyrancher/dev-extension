@@ -45,7 +45,7 @@ const scriptOf = (vue) => /<script>\n([\s\S]*?)<\/script>/.exec(vue)[1];
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'livedev-p3b-'));
 
 process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
-for (const file of ['live-tool.mjs', 'live-plugin.mjs', 'live-feed.mjs', 'live-menu.mjs', 'release-pin.mjs', 'live-release.mjs', 'live-reload.mjs']) {
+for (const file of ['live-tool.mjs', 'live-plugin.mjs', 'dev-settings.mjs', 'live-feed.mjs', 'live-menu.mjs', 'release-pin.mjs', 'live-release.mjs', 'live-reload.mjs']) {
   fs.copyFileSync(path.join(PKG, file), path.join(scratch, file));
 }
 fs.writeFileSync(path.join(scratch, 'channel.mjs'), stripTypeScriptTypes(read('channel.ts')));
@@ -67,6 +67,8 @@ const STUBS = {
   'stub-constants.mjs': 'export const DEFAULT_LEASE_MINUTES = 90; export const DEV_PRODUCT = \'dev\'; export const BLANK_CLUSTER = \'_\'; export const WORKSPACE_ROUTE = \'dev-c-cluster-workspaces-workspace\';',
   'stub-ui.mjs':        'export const Box = {}; export const Divider = {}; export const Row = {}; export const Stack = {}; export const UiButton = {}; export const UiDot = {}; export const UiIcon = {}; export const UiLink = {}; export const UiMenuItem = {}; export const UiText = {};',
   // Phase 5a: the release pin as api.ts's one read a load answers it, null (nothing drawn) unless a test sets one.
+  // The cluster's settings as a page holds them before the first read: every key unset, the menu shown as before.
+  'stub-settings.mjs':  'export const settingsSource = { read: false, version: 0, settings: {} };',
   'stub-api.mjs':       'export const OUR_VERSION = \'0.3.809\'; export function releasePin() { return Promise.resolve(globalThis.__3b.pin || null); }',
   // api.ts's two the feed uses, around a devFetch that records what goes on the wire.
   'api-real.mjs':       [
@@ -80,7 +82,7 @@ fs.writeFileSync(path.join(scratch, 'feed.ts.mjs'), rewire(stripTypeScriptTypes(
   '@shell/store/type-map': './stub-admin.mjs', './channel': './channel.mjs', './events': './stub-events.mjs', './api': './api-real.mjs', './dashboard-app': './stub-dashboard.mjs', './release-install': './stub-release-install.mjs', './live-reload': './live-reload.ts.mjs',
 }));
 fs.writeFileSync(path.join(scratch, 'menu.vue.mjs'), rewire(scriptOf(read('components/LiveMenu.vue')), {
-  '@shell/store/type-map': './stub-admin.mjs', '../events': './stub-events.mjs', '../api': './stub-api.mjs', '../channel': './channel.mjs', '../live-menu.mjs': './live-menu.mjs', '../live-feed.mjs': './live-feed.mjs', '../config/constants': './stub-constants.mjs', '../live-release.mjs': './live-release.mjs', '../release-install': './stub-release-install.mjs', '../ui': './stub-ui.mjs',
+  '@shell/store/type-map': './stub-admin.mjs', '../events': './stub-events.mjs', '../api': './stub-api.mjs', '../channel': './channel.mjs', '../live-menu.mjs': './live-menu.mjs', '../live-feed.mjs': './live-feed.mjs', '../config/constants': './stub-constants.mjs', '../live-release.mjs': './live-release.mjs', '../release-install': './stub-release-install.mjs', '../ui': './stub-ui.mjs', '../settings-source': './stub-settings.mjs',
 }));
 
 let copies = 0;

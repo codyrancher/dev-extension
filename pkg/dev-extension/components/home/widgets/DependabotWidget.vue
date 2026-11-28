@@ -4,7 +4,7 @@
 // Approve & merge). Read when shown and every 30 s while it stays open; collapsed, it is read once for
 // its count and not again.
 import {
-  Stack, Row, Section, UiBadge, UiText, UiLink, UiEmptyState, UiButton,
+  Stack, Row, Section, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow,
 } from '../../../ui';
 import WorkList from '../WorkList.vue';
 import WorkRow from '../WorkRow.vue';
@@ -24,7 +24,7 @@ export default {
   name: 'HomeDependabotWidget',
 
   components: {
-    Stack, Row, Section, UiBadge, UiText, UiLink, UiEmptyState, UiButton, WorkList, WorkRow,
+    Stack, Row, Section, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, WorkList, WorkRow,
   },
 
   props: {
@@ -138,22 +138,17 @@ export default {
 
 <template>
   <Stack gap="4">
-    <UiEmptyState
+    <!-- Not connected, or disconnected: one quiet line in place of the list (P3, section 7), no error tone. -->
+    <UiNoticeRow
       v-if="(github === 'todo' || github === 'failed') && !held.groups.length && !held.prs.length"
-      icon="icon-warning"
-      :title="github === 'failed' ? 'GitHub stopped accepting your token' : 'Connect GitHub to fill this in'"
-      description="Needs GitHub with access to the repository's security alerts."
-    >
-      <template #actions>
-        <UiButton
-          variant="link"
-          data-testid="home-connect-github"
-          @click="connectGithub"
-        >
-          {{ github === 'failed' ? 'Replace token' : 'Connect GitHub' }}
-        </UiButton>
-      </template>
-    </UiEmptyState>
+      as="div"
+      tone="muted"
+      quiet-message
+      :message="github === 'failed' ? 'GitHub is disconnected.' : 'Connect GitHub to see this.'"
+      :action="github === 'failed' ? 'Replace token' : ''"
+      data-testid="home-connect-github"
+      @action="connectGithub"
+    />
     <template v-else>
       <!-- An error, said as one where it happened (the notifications rules, 2026-11-27). -->
       <UiText

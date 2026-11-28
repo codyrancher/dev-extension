@@ -60,12 +60,13 @@ export function releaseInstallCompare(a, b) {
 
 /**
  * The body install-local.sh POSTs to `/v1/catalog.cattle.io.clusterrepos/dev-extension?action=upgrade`, byte for byte:
- * the tab asks Rancher for exactly what the workstation asked for.
+ * the tab asks Rancher for exactly what the workstation asked for. `repo` is the ClusterRepo the release came from
+ * (release-repo.ts, P2's R3); install-local.sh's own `dev-extension` when it is not known.
  */
-export function releaseInstallUpgradeBody(version) {
+export function releaseInstallUpgradeBody(version, repo = RELEASE_INSTALL_REPO) {
   return JSON.stringify({
     charts: [{
-      chartName: RELEASE_INSTALL_CHART, version: String(version), releaseName: RELEASE_INSTALL_CHART, namespace: RELEASE_INSTALL_NAMESPACE, annotations: { 'catalog.cattle.io/ui-source-repo': RELEASE_INSTALL_REPO, 'catalog.cattle.io/ui-source-repo-type': 'cluster' }, values: {},
+      chartName: RELEASE_INSTALL_CHART, version: String(version), releaseName: RELEASE_INSTALL_CHART, namespace: RELEASE_INSTALL_NAMESPACE, annotations: { 'catalog.cattle.io/ui-source-repo': repo || RELEASE_INSTALL_REPO, 'catalog.cattle.io/ui-source-repo-type': 'cluster' }, values: {},
     }],
     namespace: RELEASE_INSTALL_NAMESPACE,
     projectId: '',

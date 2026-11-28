@@ -146,7 +146,7 @@ export default {
     :is="as"
     v-else
     class="ui-item-card"
-    :class="[`ui-item-card--${ layout }`, `ui-item-card--${ tone }`, { 'ui-item-card--hero': hero, 'ui-item-card--flat': flat && !hero }]"
+    :class="[`ui-item-card--${ layout }`, `ui-item-card--${ tone }`, { 'ui-item-card--hero': hero, 'ui-item-card--flat': flat && !hero, 'ui-item-card--no-detail': !$slots.detail }]"
   >
     <span class="ui-item-card__body">
       <span
@@ -255,6 +255,32 @@ export default {
   &--muted     { --ui-item-card-tone: var(--muted); }
 
   /* The first item is not set apart (the person, 2026-11-27: "do this next" stuck out); its host fills its button. */
+
+  /* No detail: no empty row between the text and the button, so one 16px gap rather than two. */
+  &--no-detail {
+    grid-template-rows:  1fr auto;
+    grid-template-areas: "body" "footer";
+  }
+}
+
+/*
+ * On a phone every card is its own row: a one-line title holds one line, not two kept for a row of cards; its
+ * button keeps 24px over the 44px touch rule (design/mobile.css, !important), which centered it with a blank band
+ * under it; and the card's words sit 16px in from its outer edge, as a decision card's do, so a section's header and
+ * "Show all" line up with every card's text (ui/layout/Page.vue `--ui-cards-inset`).
+ */
+@media (max-width: 760px) {
+  .ui-item-card .ui-item-card__title {
+    min-height: 0;
+  }
+
+  .ui-item-card .ui-item-card__title :deep(button.rc-button.btn) {
+    min-height: 24px !important;
+  }
+
+  .ui-item-card:not(.ui-item-card--decision):not(.ui-item-card--outcome) {
+    padding: calc(16px - 1px);
+  }
 }
 
 .ui-item-card__body {
@@ -329,6 +355,8 @@ export default {
  * WCAG's minimum, with its text at the top.
  */
 .ui-item-card .ui-item-card__title :deep(button.rc-button.btn) {
+  /* Its text's own height: a medium button's fixed 32px clipped a title's second line. */
+  height:           auto !important;
   min-height:       24px;
   margin:           0;
   padding:          0;

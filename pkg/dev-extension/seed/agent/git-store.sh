@@ -44,7 +44,8 @@ set -u
 STORE=${STORE:-/workspaces/.store}
 MIRROR="$STORE/git/dashboard.git"
 UPSTREAM=${UPSTREAM:-https://github.com/rancher/dashboard.git}
-FORK=${FORK:-https://github.com/codyrancher/dashboard.git}
+# A fork whose branches the mirror also holds, when the pod is given one; none by default.
+FORK=${FORK:-}
 
 # Root owns this pod and the checkouts belong to the node user, which git calls dubious
 # ownership and refuses to work with.
@@ -87,8 +88,10 @@ ensure_mirror() {
   # Into a .partial name and moved when complete, so an interrupted clone is never mistaken for
   # a mirror - a half-built one would be attached to and would be missing objects.
   git clone --mirror "$UPSTREAM" "$MIRROR.partial" || { rm -rf "$MIRROR.partial"; return 1; }
-  git -C "$MIRROR.partial" remote add fork "$FORK" 2>/dev/null
-  git -C "$MIRROR.partial" fetch --no-tags fork '+refs/heads/*:refs/fork/*' || true
+  if [ -n "$FORK" ]; then
+    git -C "$MIRROR.partial" remote add fork "$FORK" 2>/dev/null
+    git -C "$MIRROR.partial" fetch --no-tags fork '+refs/heads/*:refs/fork/*' || true
+  fi
   mv "$MIRROR.partial" "$MIRROR" || return 1
   say "mirror built ($(du -sh "$MIRROR" 2>/dev/null | cut -f1))"
 }

@@ -18,6 +18,9 @@ test('WorkspacePr has no findings layout: no prop, no sheet tabs, no finding vie
 test('FindingsSection is the rail\'s alone: it reads nothing itself and holds no page or discussions of its own', () => {
   const section = read('../components/review/FindingsSection.vue');
 
-  assert.doesNotMatch(section, /gatherEvidence|recomposeEvidence|holdPr|knownStatus|openDiscussions|rememberDiscussion|this\.own\b|Look closer/);
+  assert.doesNotMatch(section, /gatherEvidence|recomposeEvidence|holdPr|knownStatus|openDiscussions|rememberDiscussion|Look closer/);
+  // Whose pull request it is comes from the host (`own`, for "Ship it without comments"); the section works out none.
+  assert.match(section, /own: \{\n\s+type: {4}Boolean,\n\s+default: false,/);
+  assert.doesNotMatch(section, /viewerLogin|githubLogin|meta\.author/);
   assert.match(section, /section: \{\n\s+type: {5}Object,\n\s+required: true,/);
 });

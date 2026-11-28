@@ -1,35 +1,21 @@
 <script>
-// Settings: the one place a secret is set, generated from what declared it.
+// Settings: Connections first (onboarding P3: every credential seen, checked, replaced and removed in one
+// place, with no field on the page; each is asked for when it is first needed, by the same sheet), then the
+// cluster's defaults - which cloud credentials new Ranchers get, the CLI new conversations start with, the
+// team - and what Dev is.
 //
-// Nothing here is written per key. The fields come from the declarations in templates.ts, global
-// ones first and then one section per template, so adding a secret is a data change in the same
-// way adding a template is. That is also what keeps this page and the sidecar cards agreeing
-// about which keys exist.
-//
-// Three rules the store's shape imposes on this page:
-//
-//   - a stored value is not in the page until it is asked for. A field shows whether its key is
-//     set, and the eye beside it fetches the value and shows it; pressing the eye again both
-//     hides it and forgets it. So a page someone left open shows nothing to whoever walks past,
-//     and the one thing a token is for - reading it, to paste it somewhere else - does not mean
-//     clearing the key and finding it again elsewhere.
-//   - saving writes only the fields that were touched, so opening this page and pressing Save
-//     cannot blank a key nobody could see.
-//   - the eye is a toggle on the box rather than a second copy of the value: once something has
-//     been typed it is what the eye shows, because it is what Save will write.
-//
-// The coding agent's login is not here: the setup page (pages/Setup.vue) shows whether it is signed in
-// and says that it is one login shared by everybody, and the status chip says when it is signed out.
+// The coding agent's sign-in is the conversation's to ask for, when its agent starts.
 import AsyncButton from '@shell/components/AsyncButton';
-import { LabeledInput } from '@components/Form/LabeledInput';
-import LabeledSelect from '@shell/components/form/LabeledSelect';
 import {
-  setSecretKeys, saveSecrets, secretValue,
+  setSecretKeys,
   listCloudCredentials, setCloudCredentialPropagate, OUR_VERSION, releasePin, pinnedInstalls,
 } from '../api';
 import { releasePinLine, releasePinStops } from '../release-pin.mjs';
 import { whoami as askWhoami } from '../ui-aggregator';
-import { GLOBAL_SECRETS, SECRET_GROUPS } from '../secrets';
+import ConnectionsSection from '../components/connect/ConnectionsSection.vue';
+import RemoveDevSection from '../components/setup/RemoveDevSection.vue';
+import DevVersionSection from '../components/version/DevVersionSection.vue';
+import { versionSheet, runnerOn } from '../release-updates';
 import { readPrefs, patchPrefs } from '../prefs';
 import { CLI_CHOICES } from '../agent-clis.mjs';
 import { readTeam, setTeam } from '../automations';
@@ -49,7 +35,7 @@ export default {
   name: 'DevSettings',
 
   components: {
-    AsyncButton, LabeledInput, LabeledSelect, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields,
+    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, RemoveDevSection, DevVersionSection,
     Page, Section, Stack, Row, Grid, Box, Divider,
     UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal,
   },
@@ -67,7 +53,6 @@ export default {
       launchChoices: null,
       launchSaving:  '',
       /** The cards that fold, shut until opened: what is in them is changed rarely. */
-      showTokens:   this.$route?.hash === '#tokens' || (typeof window !== 'undefined' && window.location.hash === '#tokens'),
       showCreds:    false,
       showCli:      false,
       /** The team, one login a row as edited, and as dev-api has it. */
@@ -89,40 +74,6 @@ export default {
       credentials:        [],
       credsSaved:         [],
       propagatedCredRows: [],
-      addingCred:         false,
-      savingNewCred: false,
-      newCredError: '',
-      newCred:      {
-        provider:        'aws',
-        name:            '',
-        propagate:       true,
-        accessKey:       '',
-        secretKey:       '',
-        defaultRegion:   'us-west-2',
-        token:           '',
-        clientId:        '',
-        clientSecret:    '',
-        subscriptionId:  '',
-        authEncodedJson: '',
-        kubeconfig:      '',
-      },
-      credProviders: [
-        { label: 'Amazon EC2 (AWS)', value: 'aws' },
-        { label: 'DigitalOcean', value: 'digitalocean' },
-        { label: 'Linode', value: 'linode' },
-        { label: 'Azure', value: 'azure' },
-        { label: 'Google (GCP)', value: 'google' },
-        { label: 'Harvester', value: 'harvester' },
-      ],
-      // Key to the string typed into its field. A key that is not in here was not touched, and
-      // is not written on Save. An empty field is never in here: clearing is what Clear is for.
-      edits:    {},
-      // Key to the stored value, for the keys whose eye has been pressed. Fetched then, not on
-      // load, and dropped again when the eye closes.
-      revealed: {},
-      // Key to whether its box is showing plain text. Separate from `revealed` because a key
-      // being typed into has nothing to fetch and still has something to show.
-      shown:    {},
       error:    '',
       /** Which Save the error is from (a section's id, `creds`, `team`), so it shows under that button; '' for none. */
       errorAt:  '',
@@ -136,6 +87,8 @@ export default {
       /**
        * The release pin as this page load read it (api.ts releasePin, one read a load), and the installers it kept from
        * writing. Asked when the page opens; the install asked first, on load, so this is its answer, not a second read.
+       * Drawn only on the owner's cluster, where the release runner's pin is the owner's own vocabulary: everyone else
+       * reads Dev version's plain words (onboarding P5, U4).
        */
       pin:         null,
       pinSkipped:  [],
@@ -170,6 +123,9 @@ export default {
     pinStops() {
       return releasePinStops(this.pin, OUR_VERSION);
     },
+
+    /** The owner's cluster, with the release runner on: the pin's line is theirs to read in About. */
+    ownerCluster: () => runnerOn(),
 
     /** `loading`, `ok` or `error`: what the About card's whoami line is showing, for a check to read. */
     whoamiState() {
@@ -215,29 +171,6 @@ export default {
       return `${ this.teamSaved.length } ${ this.teamSaved.length === 1 ? 'person' : 'people' }`;
     },
 
-    /**
-     * The sections. One, now that templates are Apps Plus apps and carry their own values: the
-     * global secrets, with a heading per group.
-     */
-    sections() {
-      const secrets = GLOBAL_SECRETS.map((secret) => this.field(secret, secret.key));
-
-      return [
-        {
-          id:     'tokens',
-          title:  'Tokens',
-          secrets,
-          // A heading per group, in the order secrets.ts declares them, and only for the groups
-          // that have a field: a heading over nothing reads as something having failed to load.
-          groups: SECRET_GROUPS
-            .map((group) => ({ ...group, secrets: secrets.filter((secret) => (secret.group || SECRET_GROUPS[0].id) === group.id) }))
-            .filter((group) => group.secrets.length),
-        },
-      ];
-    },
-    writes() {
-      return { ...this.edits };
-    },
 
   },
 
@@ -304,11 +237,6 @@ export default {
       return { model: own, effort: own, mode: cli === 'agy' ? 'auto (its own)' : 'Skip permissions (its own)' };
     },
 
-    /** How many of a section's keys have a value, which is the card's summary line. */
-    configured(section) {
-      return section.secrets.filter((secret) => secret.set).length;
-    },
-
     /** The rows, the way dev-api keeps them: no blanks, no @, no repeats whatever the case, in order. */
     teamList() {
       const seen = new Set();
@@ -345,14 +273,6 @@ export default {
       }
     },
 
-    field(secret, key) {
-      return {
-        ...secret,
-        storeKey: key,
-        set:      this.keys.includes(key),
-      };
-    },
-
     /**
      * Expand, scroll to, and highlight a section or specific secret setting referenced by
      * `#<target>` or `?focus=<target>` (for example `#GH_TOKEN`, `#tokens`, `#team`, `#cli`).
@@ -369,21 +289,18 @@ export default {
         return;
       }
 
-      const secretMatch = this.sections
-        .flatMap((s) => s.secrets)
-        .find((s) => s.storeKey.toLowerCase() === raw.toLowerCase());
-
+      // A credential's key (`#GH_TOKEN`) or the old `#tokens` is the Connections section now.
+      const secretMatch = /^[A-Z][A-Z0-9_]+$/.test(raw) || raw.toLowerCase() === 'tokens';
       let domId = '';
       let highlightKey = '';
 
       if (secretMatch) {
-        this.showTokens = true;
-        domId = `setting-${ secretMatch.storeKey }`;
-        highlightKey = secretMatch.storeKey;
+        domId = 'connections';
+        highlightKey = 'connections';
       } else {
         const lower = raw.toLowerCase();
         const sectionMap = {
-          tokens:              { id: 'tokens', open: () => { this.showTokens = true; } },
+          connections:         { id: 'connections' },
           rancher:             { id: 'rancher', open: () => { this.showCreds = true; } },
           creds:               { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
           credentials:         { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
@@ -394,6 +311,8 @@ export default {
           skills:              { id: 'skills' },
           files:               { id: 'files' },
           about:               { id: 'about' },
+          'dev-version':       { id: 'dev-version' },
+          'dev-version-history': { id: 'dev-version', open: () => { versionSheet.historyOpen = true; } },
         };
         const hit = sectionMap[lower];
 
@@ -418,11 +337,6 @@ export default {
 
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        if (secretMatch) {
-          const input = el.querySelector('input, textarea');
-
-          input?.focus?.({ preventScroll: true });
-        }
       }
     },
 
@@ -490,228 +404,6 @@ export default {
         done(false);
       }
     },
-
-    resetNewCred() {
-      this.newCredError = '';
-      this.newCred = {
-        provider:        'aws',
-        name:            '',
-        propagate:       true,
-        accessKey:       '',
-        secretKey:       '',
-        defaultRegion:   'us-west-2',
-        token:           '',
-        clientId:        '',
-        clientSecret:    '',
-        subscriptionId:  '',
-        authEncodedJson: '',
-        kubeconfig:      '',
-      };
-    },
-
-    canCreateCred() {
-      const c = this.newCred;
-
-      if (!c.name.trim()) {
-        return false;
-      }
-      if (c.provider === 'aws') {
-        return !!(c.accessKey.trim() && c.secretKey.trim());
-      }
-      if (c.provider === 'digitalocean' || c.provider === 'linode') {
-        return !!c.token.trim();
-      }
-      if (c.provider === 'azure') {
-        return !!(c.clientId.trim() && c.clientSecret.trim() && c.subscriptionId.trim());
-      }
-      if (c.provider === 'google') {
-        return !!c.authEncodedJson.trim();
-      }
-      if (c.provider === 'harvester') {
-        return !!c.kubeconfig.trim();
-      }
-
-      return false;
-    },
-
-    async createCloudCred() {
-      if (!this.canCreateCred() || this.savingNewCred) {
-        return;
-      }
-      const c = this.newCred;
-      const body = { type: 'cloudCredential', name: c.name.trim() };
-
-      if (c.provider === 'aws') {
-        body.amazonec2credentialConfig = {
-          accessKey:     c.accessKey.trim(),
-          secretKey:     c.secretKey.trim(),
-          defaultRegion: c.defaultRegion.trim() || 'us-west-2',
-        };
-      } else if (c.provider === 'digitalocean') {
-        body.digitaloceancredentialConfig = { accessToken: c.token.trim() };
-      } else if (c.provider === 'linode') {
-        body.linodecredentialConfig = { token: c.token.trim() };
-      } else if (c.provider === 'azure') {
-        body.azurecredentialConfig = {
-          clientId:       c.clientId.trim(),
-          clientSecret:   c.clientSecret.trim(),
-          subscriptionId: c.subscriptionId.trim(),
-        };
-      } else if (c.provider === 'google') {
-        body.googlecredentialConfig = { authEncodedJson: c.authEncodedJson.trim() };
-      } else if (c.provider === 'harvester') {
-        body.harvestercredentialConfig = { kubeconfigContent: c.kubeconfig.trim() };
-      }
-
-      this.savingNewCred = true;
-      this.newCredError = '';
-      try {
-        const model = await this.$store.dispatch('rancher/create', body);
-        const saved = await model.save();
-        const rawId = String(saved?.id || model?.id || '');
-        const secretId = rawId.includes(':') ? rawId.split(':').pop() : rawId;
-
-        if (c.propagate && secretId) {
-          await setCloudCredentialPropagate(secretId, true).catch(() => {});
-        }
-        const credentials = await listCloudCredentials().catch(() => []);
-
-        this.credentials = credentials.map((cred) => ({ ...cred }));
-        this.credsSaved = credentials.map((cred) => ({ ...cred }));
-        this.propagatedCredRows = credentials.filter((cred) => cred.propagate).map((cred) => cred.id);
-        this.addingCred = false;
-        this.resetNewCred();
-      } catch (e) {
-        this.newCredError = e?.message || String(e);
-      } finally {
-        this.savingNewCred = false;
-      }
-    },
-
-    /**
-     * What an empty box shows.
-     *
-     * A key that is set shows a row of dots, which is what a filled password field looks like
-     * everywhere else: the box is empty because the value is not in the page until the eye
-     * fetches it, and a sentence saying so read as a field nobody had filled in. What it is and
-     * how to replace it are on the line under the field, where the key and its state are.
-     */
-    placeholder(secret) {
-      if (secret.set) {
-        return '••••••••••••';
-      }
-
-      return secret.generated ? 'Generated when it is first needed' : 'Not set';
-    },
-
-    /**
-     * What is in the box: what was typed, or the value the eye fetched, or nothing.
-     *
-     * A key whose eye is shut shows its placeholder rather than a row of dots standing in for a
-     * value the page has not got. Typing wins over both, because it is what Save will write.
-     */
-    fieldValue(secret) {
-      return this.edits[secret.storeKey] ?? (this.shown[secret.storeKey] ? this.revealed[secret.storeKey] ?? '' : '');
-    },
-
-    /** Whether there is anything to look at: a stored value, or something typed. */
-    canReveal(secret) {
-      return secret.set || !!this.edits[secret.storeKey];
-    },
-
-    /**
-     * The eye.
-     *
-     * Opening it fetches the stored value, unless something has been typed - then the box
-     * already holds what matters and there is nothing to fetch. Shutting it forgets the value
-     * again, so a page left open on this tab is not a page holding a token.
-     */
-    async toggleShow(secret) {
-      const key = secret.storeKey;
-
-      if (this.shown[key]) {
-        this.hide(secret);
-
-        return;
-      }
-
-      this.error = '';
-
-      try {
-        if (!(key in this.edits)) {
-          this.revealed = { ...this.revealed, [key]: await secretValue(key) };
-        }
-        this.shown = { ...this.shown, [key]: true };
-      } catch (e) {
-        this.error = e.message || String(e);
-      }
-    },
-
-    hide(secret) {
-      const revealed = { ...this.revealed };
-      const shown = { ...this.shown };
-
-      delete revealed[secret.storeKey];
-      delete shown[secret.storeKey];
-      this.revealed = revealed;
-      this.shown = shown;
-    },
-
-    /**
-     * Something was typed.
-     *
-     * An empty field is never a change, whatever it was a moment ago. Typing a character into a
-     * field whose key is set and deleting it again used to leave an empty edit behind, and an
-     * empty value is a deliberate clear, so one stray keystroke and a Save destroyed a token
-     * nobody could see. Clearing has a button of its own; the field only ever sets a value.
-     */
-    edit(secret, value) {
-      const edits = { ...this.edits };
-
-      if (value === '') {
-        delete edits[secret.storeKey];
-      } else {
-        edits[secret.storeKey] = value;
-      }
-
-      this.edits = edits;
-    },
-
-    /** Whether anything in one card was typed into, which is what its Save asks. */
-    changedIn(section) {
-      return section.secrets.some((secret) => secret.storeKey in this.edits);
-    },
-
-    /**
-     * Save one card's keys, and only that card's.
-     *
-     * Each card has its own button, inside its own accordion, because that is where the fields
-     * are: a single Save at the foot of the page is a button a long way from what it acts on, and
-     * one that quietly writes the other cards' edits too. The store is still one Secret, so this
-     * is a narrower write rather than a different one.
-     */
-    async save(section, done) {
-      this.error = '';
-      this.errorAt = '';
-
-      const keys = section.secrets.map((secret) => secret.storeKey);
-      const writes = Object.fromEntries(Object.entries(this.writes).filter(([key]) => keys.includes(key)));
-
-      try {
-        await saveSecrets(writes);
-
-        // Only this card's, so an edit sitting in another card is not lost by saving this one.
-        this.edits = Object.fromEntries(Object.entries(this.edits).filter(([key]) => !keys.includes(key)));
-        this.revealed = {};
-        this.shown = {};
-        await this.refresh();
-        done(true);
-      } catch (e) {
-        this.error = e.message || String(e);
-        this.errorAt = section.id;
-        done(false);
-      }
-    },
   },
 };
 </script>
@@ -736,140 +428,10 @@ export default {
       />
 
       <!--
-        A card per section, the shape the harness's own settings page has: a mark, a name, and a
-        summary of how many of its keys are set that opens the fields when you press it. A page of
-        forty fields is one nobody reads; a card saying "5 of 7 keys configured" answers the usual
-        question without being opened at all.
+        Every credential, seen, checked, replaced and removed in one place (onboarding P3): no field here, every
+        change through the same ask as the first time.
       -->
-      <Section
-        v-for="section in sections"
-        :id="section.id"
-        :key="section.id"
-        boxed
-        collapsible
-        :open="section.id === 'tokens' ? showTokens : null"
-        :tone="highlighted === section.id ? 'accent' : 'plain'"
-        :title="section.title"
-        icon="icon-gear"
-        :meta="`${ configured(section) } of ${ section.secrets.length } keys configured`"
-        @update:open="(v) => { if (section.id === 'tokens') showTokens = v; }"
-      >
-        <!--
-          A heading per group, because these are not all the same kind of thing: the tokens that
-          reach a service as you, and the ones that get a share a certificate. One Save writes
-          them all, so they are headings in this card rather than cards of their own.
-        -->
-        <template
-          v-for="(group, gIdx) in section.groups"
-          :key="group.id"
-        >
-          <Divider v-if="gIdx > 0" />
-          <Section
-            variant="label"
-            level="4"
-            :title="group.title"
-            :meta="group.help"
-          >
-            <Box
-              v-for="secret in group.secrets"
-              :id="`setting-${ secret.storeKey }`"
-              :key="secret.storeKey"
-              :pad="highlighted === secret.storeKey ? 3 : 0"
-              :tone="highlighted === secret.storeKey ? 'raised' : 'transparent'"
-              :bordered="highlighted === secret.storeKey"
-              radius="card"
-            >
-              <Stack gap="2">
-                <!--
-                  Bound through a handler rather than with v-model, so a key is in `edits` only
-                  because something was typed into it. With v-model an input that emitted once on
-                  mount would put every key in there as an empty string, and an empty string is a
-                  deliberate clear.
-                -->
-                <LabeledInput
-                  :type="secret.multiline ? (shown[secret.storeKey] ? 'multiline' : 'multiline-password') : (shown[secret.storeKey] ? 'text' : 'password')"
-                  :value="fieldValue(secret)"
-                  :label="secret.label"
-                  :placeholder="placeholder(secret)"
-                  @update:value="(value) => edit(secret, value)"
-                >
-                  <!--
-                    The eye, where Rancher's own Password component puts it: in the field's suffix,
-                    flipping the input between password and text. A button rather than the link that
-                    used to be here, so it keeps the suffix's width whatever state it is in and the
-                    fields below it do not shift when one is opened.
-                  -->
-                  <template
-                    v-if="canReveal(secret)"
-                    #suffix
-                  >
-                    <UiIconButton
-                      :icon="shown[secret.storeKey] ? 'icon-hide' : 'icon-show'"
-                      :aria-label="shown[secret.storeKey] ? `Hide ${ secret.label }` : `Show ${ secret.label }`"
-                      size="lg"
-                      @click.prevent.stop="toggleShow(secret)"
-                    />
-                  </template>
-                </LabeledInput>
-                <Row
-                  gap="4"
-                  align="baseline"
-                  wrap
-                >
-                  <UiText
-                    size="sm"
-                    tone="muted"
-                    mono
-                  >
-                    {{ secret.storeKey }}
-                  </UiText>
-                  <UiText
-                    size="sm"
-                    :tone="secret.set ? 'done' : 'muted'"
-                  >
-                    {{ secret.set ? 'Set' : 'Not set' }}
-                  </UiText>
-                  <UiText
-                    v-if="secret.required && !secret.set"
-                    size="sm"
-                    tone="attention"
-                  >
-                    Required
-                  </UiText>
-                  <UiText
-                    v-if="secret.generated"
-                    size="sm"
-                    tone="muted"
-                  >
-                    Generated
-                  </UiText>
-                </Row>
-              </Stack>
-            </Box>
-          </Section>
-        </template>
-
-        <Stack gap="1">
-          <Row>
-            <AsyncButton
-              mode="apply"
-              action-label="Save keys"
-              :disabled="!changedIn(section)"
-              :aria-describedby="errorAt === section.id ? `settings-error-${ section.id }` : undefined"
-              @click="(done) => save(section, done)"
-            />
-          </Row>
-          <UiText
-            v-if="error && errorAt === section.id"
-            :id="`settings-error-${ section.id }`"
-            size="sm"
-            tone="error"
-            role="alert"
-          >
-            {{ error }}
-          </UiText>
-        </Stack>
-      </Section>
+      <ConnectionsSection />
 
       <!--
         Rancher instance defaults: define Rancher cloud credentials and choose which ones are
@@ -891,20 +453,12 @@ export default {
           variant="label"
           level="4"
           title="Cloud credentials"
-          meta="Select cloud credentials to copy into newly provisioned Rancher instances by default, or create a new one."
+          meta="Choose which cloud credentials are copied into newly provisioned Rancher instances by default. A new one is asked for when you first create a Rancher on it."
         >
           <template #actions>
             <UiLink href="/dashboard/c/_/manager/cloudCredential">
               Open in Rancher
             </UiLink>
-            <UiButton
-              variant="secondary"
-              size="small"
-              data-testid="settings-add-cred-toggle"
-              @click="resetNewCred(); addingCred = true"
-            >
-              Create cloud credential
-            </UiButton>
           </template>
 
           <UiText
@@ -913,7 +467,7 @@ export default {
             size="sm"
             tone="muted"
           >
-            No cloud credentials on this Rancher yet. Click <UiText weight="bold">Create cloud credential</UiText> to define one.
+            No cloud credentials on this Rancher yet. Dev asks for one the first time you create a Rancher.
           </UiText>
           <template v-else>
             <ArrayList
@@ -1100,10 +654,10 @@ export default {
       />
 
       <!--
-        This release, its pin, and who the cluster says you are. The last line is ui-aggregator-api's whoami
-        (step C1), read through Rancher's proxy and the apiserver's aggregation layer, so it names the
-        identity the aggregator will act as when it starts making changes for you. Last, and plain:
-        it is something to check, not something to set.
+        Who the cluster says you are: ui-aggregator-api's whoami (step C1), read through Rancher's proxy and the
+        apiserver's aggregation layer, so it names the identity the aggregator acts as when it makes changes for you.
+        Something to check, not to set. Dev's own version, and anything about updating it, is Dev version below; the
+        owner's cluster also keeps the release pin's line here, as the release runner says it.
       -->
       <Section
         id="about"
@@ -1113,36 +667,32 @@ export default {
         icon="icon-info"
         data-testid="settings-about"
       >
-        <UiText
-          as="p"
-          size="sm"
-          tone="muted"
-        >
-          Dev extension {{ version }}
-        </UiText>
-        <UiText
-          as="p"
-          size="sm"
-          tone="muted"
-          data-testid="settings-pin"
-          :data-state="pin ? pin.state : 'loading'"
-          :data-pin="pin ? pin.pin : ''"
-        >
-          {{ pinLine }}
-        </UiText>
-        <!-- While the pin keeps this tab from installing, what it held back: the inbox says so, this names them. -->
-        <Stack
-          v-if="pinStops && pinSkipped.length"
-          gap="1"
-        >
-          <Row
-            v-for="what in pinSkipped"
-            :key="what"
-            gap="2"
+        <!-- The owner's cluster only: the release runner's pin, in the Live section's own words. -->
+        <template v-if="ownerCluster">
+          <UiText
+            as="p"
+            size="sm"
+            tone="muted"
+            data-testid="settings-pin"
+            :data-state="pin ? pin.state : 'loading'"
+            :data-pin="pin ? pin.pin : ''"
           >
-            <UiCode>{{ what }}</UiCode>
-          </Row>
-        </Stack>
+            {{ pinLine }}
+          </UiText>
+          <!-- While the pin keeps this tab from installing, what it held back: the inbox says so, this names them. -->
+          <Stack
+            v-if="pinStops && pinSkipped.length"
+            gap="1"
+          >
+            <Row
+              v-for="what in pinSkipped"
+              :key="what"
+              gap="2"
+            >
+              <UiCode>{{ what }}</UiCode>
+            </Row>
+          </Stack>
+        </template>
         <UiText
           as="p"
           size="sm"
@@ -1154,146 +704,14 @@ export default {
           {{ whoamiText }}
         </UiText>
       </Section>
+
+      <!-- P5: Dev's version and its updates, second to last, for everyone; only administrators get its actions. -->
+      <DevVersionSection />
+
+      <!-- P2: removing Dev, last, for administrators only (components/setup/RemoveDevSection.vue). -->
+      <RemoveDevSection />
     </Stack>
 
-    <UiModal
-      v-if="addingCred"
-      title="Create cloud credential"
-      width="560px"
-      @close="addingCred = false; resetNewCred()"
-    >
-      <Stack
-        gap="3"
-        data-testid="settings-new-cred-form"
-      >
-        <UiBanner
-          v-if="newCredError"
-          color="error"
-          :label="newCredError"
-        />
-
-        <Grid
-          min-col-width="220px"
-          gap="3"
-          align="start"
-        >
-          <LabeledSelect
-            v-model:value="newCred.provider"
-            label="Provider"
-            :options="credProviders"
-            data-testid="settings-new-cred-provider"
-          />
-          <LabeledInput
-            v-model:value="newCred.name"
-            label="Name"
-            placeholder="e.g. aws-dev"
-            required
-            data-testid="settings-new-cred-name"
-          />
-        </Grid>
-
-        <template v-if="newCred.provider === 'aws'">
-          <Grid
-            min-col-width="220px"
-            gap="3"
-            align="start"
-          >
-            <LabeledInput
-              v-model:value="newCred.accessKey"
-              label="Access key"
-              required
-            />
-            <LabeledInput
-              v-model:value="newCred.secretKey"
-              type="password"
-              label="Secret key"
-              required
-            />
-          </Grid>
-          <LabeledInput
-            v-model:value="newCred.defaultRegion"
-            label="Default region"
-            placeholder="us-west-2"
-          />
-        </template>
-
-        <template v-else-if="newCred.provider === 'digitalocean' || newCred.provider === 'linode'">
-          <LabeledInput
-            v-model:value="newCred.token"
-            type="password"
-            :label="newCred.provider === 'digitalocean' ? 'Access token' : 'Personal access token'"
-            required
-          />
-        </template>
-
-        <template v-else-if="newCred.provider === 'azure'">
-          <Grid
-            min-col-width="220px"
-            gap="3"
-            align="start"
-          >
-            <LabeledInput
-              v-model:value="newCred.clientId"
-              label="Client ID"
-              required
-            />
-            <LabeledInput
-              v-model:value="newCred.clientSecret"
-              type="password"
-              label="Client secret"
-              required
-            />
-          </Grid>
-          <LabeledInput
-            v-model:value="newCred.subscriptionId"
-            label="Subscription ID"
-            required
-          />
-        </template>
-
-        <template v-else-if="newCred.provider === 'google'">
-          <LabeledInput
-            v-model:value="newCred.authEncodedJson"
-            type="multiline"
-            label="Service account JSON"
-            required
-          />
-        </template>
-
-        <template v-else-if="newCred.provider === 'harvester'">
-          <LabeledInput
-            v-model:value="newCred.kubeconfig"
-            type="multiline"
-            label="Kubeconfig content"
-            required
-          />
-        </template>
-
-        <UiCheckbox
-          v-model="newCred.propagate"
-          label="Copy into new Rancher instances by default"
-        />
-      </Stack>
-      <template #footer>
-        <UiButton
-          variant="primary"
-          size="small"
-          :disabled="!canCreateCred() || savingNewCred"
-          data-testid="settings-new-cred-save"
-          @click="createCloudCred"
-        >
-          {{ savingNewCred ? 'Creating…' : 'Create credential' }}
-        </UiButton>
-        <UiButton
-          variant="secondary"
-          size="small"
-          :disabled="savingNewCred"
-          @click="addingCred = false; resetNewCred()"
-        >
-          Cancel
-        </UiButton>
-      </template>
-    </UiModal>
 
     <UiModal
       v-if="showFiles"

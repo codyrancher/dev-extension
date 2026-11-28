@@ -40,6 +40,7 @@ import {
 import {
   terminalProtocols, terminalAsk, terminalRefusal, TERMINAL_V4, TERMINAL_BASE64,
 } from '../terminal-socket.mjs';
+import { UI_AGG_GROUP } from '../ui-aggregator-api/names.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -636,7 +637,7 @@ const PROXY = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:de
  * `proxy`. The rig's front hands an upgrade under it on as the aggregator does (streams.mjs): the route
  * after `proxy`, the ask still in its path; refactor-stepC5.test.mjs has the aggregator itself.
  */
-const STREAMS = /^\/k8s\/clusters\/local\/apis\/ui\.dev-extension\.ourhome\.dev\/v1alpha1\/namespaces\/dev-system\/streams\/(?:chat|terminal)\/proxy(?=\/)/;
+const STREAMS = new RegExp(`^/k8s/clusters/local/apis/${ UI_AGG_GROUP.replace(/\./g, '\\.') }/v1alpha1/namespaces/dev-system/streams/(?:chat|terminal)/proxy(?=/)`);
 
 /** conversations.ts's socket URL builders as they ship, for a page served from `origin`. */
 async function pageUrls(origin) {
@@ -932,7 +933,7 @@ test('the page: the push\'s URL is dev-api\'s route, through the aggregator or t
   // The ask is the last segment, since an upgrade's query does not reach dev-api through the proxy.
   assert.equal(url, `wss://rancher.example${ PROXY }/conversations/p-ws-1/chat/${ socketAskSegment(query) }`);
   // Since C5 the aggregator's road is the default, with the same route after its base.
-  assert.equal(mod.conversationChatUrl('p-ws-1', query), `wss://rancher.example/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/streams/chat/proxy/conversations/p-ws-1/chat/${ socketAskSegment(query) }`);
+  assert.equal(mod.conversationChatUrl('p-ws-1', query), `wss://rancher.example/k8s/clusters/local/apis/${ UI_AGG_GROUP }/v1alpha1/namespaces/dev-system/streams/chat/proxy/conversations/p-ws-1/chat/${ socketAskSegment(query) }`);
   assert.doesNotMatch(url, /\?/);
   assert.equal(socketAskOf(url.split('/').pop()).toString(), query);
   assert.ok(url.length < 400, `${ url.length } characters`);

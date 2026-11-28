@@ -1185,7 +1185,7 @@ test('the install: a ServiceAccount, the RBAC it uses and no more, a Deployment 
   }
   assert.equal(o.serviceAccount.metadata.name, EXT_API_NAME);
   assert.deepEqual(o.clusterRole.rules, [{ apiGroups: ['authentication.k8s.io'], resources: ['tokenreviews'], verbs: ['create'] }]);
-  assert.deepEqual(o.role.rules, [{ apiGroups: [''], resources: ['secrets'], verbs: ['list'] }], 'a LIST of the stores in dev-system, nothing cluster-wide');
+  assert.deepEqual(o.role.rules, [{ apiGroups: [''], resources: ['secrets'], verbs: ['list'] }, { apiGroups: [''], resources: ['configmaps'], resourceNames: ['dev-settings'], verbs: ['get'] }], 'a LIST of the stores in dev-system and the settings by name, nothing cluster-wide');
   assert.equal(o.role.metadata.namespace, 'dev-system');
   for (const binding of [o.clusterRoleBinding, o.roleBinding]) {
     assert.deepEqual(binding.subjects, [{ kind: 'ServiceAccount', name: EXT_API_NAME, namespace: 'dev-system' }]);

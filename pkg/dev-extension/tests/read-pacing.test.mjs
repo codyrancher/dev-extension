@@ -217,15 +217,16 @@ test('findings are posted together, from the sheet\'s footer, once every one is 
   const section = source('components/review/FindingsSection.vue');
 
   assert.match(findings, /export const FINDINGS_SECTIONS = \['findings', 'findings-so-far'\];/, 'both findings sections');
-  assert.match(findings, /return \{ all: findings\.length, good, ready: good === findings\.length \};/);
+  assert.match(findings, /all: live\.length, good, ready: live\.length > 0 && good === live\.length, skipped: findings\.length - live\.length,/, 'a skipped finding is out of play');
   // Until then the footer's one button goes to the next one to go; then it posts, after asking.
-  assert.match(section, /decide\(id = ''\) \{\n\s+const post = \/\^post:\(\.\+\)\$\/\.exec\(String\(id \|\| ''\)\);\n\n\s+if \(!this\.tally\?\.ready\) \{\n\s+this\.toNextToGo\(\);/);
+  assert.match(section, /decide\(id = ''\) \{\n\s+const post = \/\^post:\(\.\+\)\$\/\.exec\(String\(id \|\| ''\)\);\n\n\s+if \(id === SHIP_WITHOUT\.id\) \{\n\s+this\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+if \(!this\.tally\?\.ready\) \{\n\s+this\.toNextToGo\(\);/);
   assert.match(section, /`Post \$\{ t\.all \} finding\$\{ t\.all === 1 \? '' : 's' \}` : `Mark \$\{ t\.all - t\.good \} more to post`/);
   assert.match(section, /title: {8}`Post \$\{ n \} finding\$\{ n === 1 \? '' : 's' \} to #\$\{ this\.prNumber \}\?`/);
   assert.match(section, /message: {6}`They go to GitHub as one review: \$\{ words \}\. There's no unposting\.`/);
-  assert.match(section, /this\.\$emit\('posted', await postFindings\(this\.prNumber, this\.repo, event\)\);/, 'one review with every finding on it');
+  assert.match(section, /this\.\$emit\('posted', await postFindings\(this\.prNumber, this\.repo, event\), 'findings-posted'\);/, 'one review with every finding on it');
   // In the host sheet's pinned footer, never under the pager.
-  assert.match(section, /<UiModalHead :footer="!!tally">\n\s+<template #footer>/);
+  assert.match(section, /<UiModalHead :footer="footerShown \|\| linksInFoot">\n\s+<template #footer>/);
+  assert.match(section, /footerShown\(\) \{\n\s+return !!this\.tally && !\(this\.findings && !this\.findings\.all\);/, 'no footer once every finding is skipped');
   // The rail's Actions row posts through the same call.
   assert.match(source('components/WorkspaceRail.vue'), /this\.notice = await postFindings\(this\.status\.pr, this\.repo, event, note\);/);
 });
@@ -238,10 +239,10 @@ test('a review\'s findings go out from one split button: "Mark N more to post", 
 
   // The person, 2026-11-27: "The action should be a split button". No radios.
   assert.doesNotMatch(section, /UiRadioGroup|dev-findings-verdict/);
-  assert.match(section, /<UiSplitButton\n\s+v-else\n\s+ref="decide"\n\s+:options="\[decideFace\]"\n\s+:value="decideFace\.id"\n\s+:menu="decideMenu"/);
+  assert.match(section, /<UiSplitButton\n\s+v-else-if="footerShown"\n\s+ref="decide"\n\s+:options="\[decideFace\]"\n\s+:value="decideFace\.id"\n\s+:menu="decideMenu"/);
   assert.match(section, /return \{ id: `post:\$\{ this\.verdictNow \}`, label: `Post \$\{ t\.all \} finding\$\{ t\.all === 1 \? '' : 's' \} · \$\{ verdictWords\(this\.verdictNow\) \}` \};/, 'the stage\'s verdict on its face');
   assert.match(section, /label: `Post as \$\{ v\.id === 'postComments' \? 'comments' : v\.label \}`, disabled: true, what: `Mark the other \$\{ left \} good first`,/, 'waiting on the rest, and saying why');
-  assert.match(section, /return FINDING_VERDICTS\.filter\(\(v\) => v\.id !== this\.verdictNow\)/, 'the caret never repeats the face');
+  assert.match(section, /return \[\.\.\.FINDING_VERDICTS\.filter\(\(v\) => v\.id !== this\.verdictNow\)/, 'the caret never repeats the face');
   assert.match(section, /:variant="c\.status === 'approved' \? 'success' : 'primary'"/, 'Mark good turns green once marked');
   assert.match(verdicts, /id: 'requestChanges', label: 'Ask for changes', event: 'REQUEST_CHANGES'/);
   assert.match(verdicts, /id: 'shipWithComments', label: 'Ship it with comments', event: 'APPROVE'/);

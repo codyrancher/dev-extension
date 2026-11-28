@@ -27,12 +27,14 @@ import VpnLogin from '../components/VpnLogin.vue';
 import GithubSignin from '../components/GithubSignin.vue';
 import { GITHUB_SIGNIN_PATH, notifyGithubSigninDone } from '../github-signin';
 import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
-import QuickSetupModal from '../components/QuickSetupModal.vue';
-import SecretPromptModal from '../components/SecretPromptModal.vue';
+import ConnectSheet from '../components/connect/ConnectSheet.vue';
+import VersionSheets from '../components/version/VersionSheets.vue';
 import InboxBell from '../components/InboxBell.vue';
 import ClusterSetup from '../components/setup/ClusterSetup.vue';
-import SetupPromptModal from '../components/setup/SetupPromptModal.vue';
-import { setupPromptState, registerSetupPromptHost } from '../setup-prompt';
+import {
+  askState, registerAskHost, ask as askFor, dailyCheck,
+} from '../connect';
+import { pageVisit } from '../visit-gate.mjs';
 import { watchSetupStatus } from '../setup-status';
 import { answeredState, loadAnswered, markAnswered, answeredStored } from '../answered';
 import { askToPrompt, askId } from '../ask-prompt.mjs';
@@ -49,9 +51,10 @@ import {
   AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
-import { secretPromptState, promptForSecret } from '../secret-prompt';
+import { promptForSecret } from '../secret-prompt';
 import { probeDevApiHealth, currentOwner } from '../api';
 import { installState } from '../install-state';
+import { removalState } from '../install-remove';
 import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
 import { socketsWork, rancherOwnAddress } from '../sockets';
@@ -63,16 +66,14 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, GithubSignin, CreateWorkspaceModal, QuickSetupModal, SecretPromptModal, InboxBell, ClusterSetup, SetupPromptModal, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, VersionSheets, InboxBell, ClusterSetup, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
   },
 
   data() {
     return {
       drawer: false, menu: false, socketsBlocked: false, ownAddress: '',
-      showQuickSetup: false,
-      secretPrompt:   secretPromptState,
-      /** The focused GitHub or coding-agent prompt requireSetup opens (setup-prompt.ts). */
-      setupPrompt:    setupPromptState,
+      /** The one ask open over this page (connect.ts): GitHub, an integration, the first fix's confirmation. */
+      connectAsk:     askState,
       stopSetupHost:  null,
       stopSetup:      null,
       /** The setup status, so the admin-only APIService banner can read the health document. */
@@ -104,6 +105,7 @@ export default {
       vpnOpen:        false,
       signinOpen:     false,
       install:        installState,
+      removal:        removalState,
       healthTimer:    null,
       /**
        * The terminal drawer's conversations, open over the page (GlobalConversations).
@@ -244,7 +246,10 @@ export default {
     },
 
     blockingSetup() {
-      return !!this.setupPreview || ['bootstrapping', 'needs-admin', 'no-access', 'needs-consent'].includes(this.install.phase);
+      // P2: also while setup this page started (or follows) is under way, its "Dev is installed." card until Continue,
+      // and a removal and its end screen (install-remove.ts).
+      return !!this.setupPreview || ['bootstrapping', 'needs-admin', 'no-access', 'needs-consent'].includes(this.install.phase)
+        || this.install.readyCard || (!!this.install.setupStartedAt && !this.install.setupDoneAt) || this.removal.active || this.removal.done;
     },
 
     /** `?setup-gate=` draws the gate in one of its states for a visual check ('1' is the progress card), and changes nothing else. */
@@ -294,7 +299,7 @@ export default {
      * tab's mark is still the one stored a moment later: of two tabs seen at once, the last to write wins.
      */
     async pendingAsk(ask) {
-      if (!ask || this.secretPrompt.open || this.setupPrompt.open) {
+      if (!ask || this.connectAsk.open) {
         return;
       }
       if (await this.claim(`ask:${ askId(ask) }`)) {
@@ -317,7 +322,11 @@ export default {
   },
 
   async mounted() {
-    this.stopSetupHost = registerSetupPromptHost();
+    this.stopSetupHost = registerAskHost();
+    // The saved credentials checked once a day, on a person's visit (onboarding P3, section 7): never on an automated load.
+    this.stopDaily = pageVisit().onVisit(() => {
+      dailyCheck().catch(() => undefined);
+    });
     loadAnswered();
     if (this.liveTab) {
       this.stopPill = hideLivePillWhileMounted();
@@ -385,6 +394,7 @@ export default {
     clearTimeout(this.switcherSeenTimer);
     window.removeEventListener('storage', this.onSwitcherSeen);
     this.stopSetupHost?.();
+    this.stopDaily?.();
     this.stopSetup?.();
     this.stopPill?.();
     window.removeEventListener(LIVE_NOTE_EVENT, this.onLiveNote); // ── theme ──
@@ -405,8 +415,8 @@ export default {
     /**
      * Only what the address asks for. Nothing opens by itself on a first visit (the person's decision):
      * a credential is asked for when something that needs it is used (setup-status.ts, requireSetup), and
-     * the status chip and the setup page are where the rest is. `?setup=1` still opens Quick Start's
-     * shell, which e2e/specs/09-first-run.mjs renders, and `?prompt-secret=<id>` one integration's prompt.
+     * Settings → Connections is where the rest is. `?setup=1` opens the GitHub ask, which
+     * e2e/specs/09-first-run.mjs renders, and `?prompt-secret=<id>` one connection's ask (its id only, never a value).
      */
     checkQuickSetup() {
       const q = this.$route?.query || {};
@@ -416,8 +426,8 @@ export default {
 
         return;
       }
-      if (q.setup === '1') {
-        this.showQuickSetup = true;
+      if (q.setup === '1' && !this.connectAsk.open) {
+        void askFor('github');
       }
     },
 
@@ -704,23 +714,15 @@ export default {
         :status="githubSignin"
         @close="closeSignin"
       />
-      <QuickSetupModal
-        v-if="showQuickSetup"
-        @close="showQuickSetup = false"
-        @done="showQuickSetup = false"
+      <!-- The one ask (connect.ts): one credential, over the page the person is on, when something needs it. -->
+      <ConnectSheet
+        v-if="connectAsk.open && connectAsk.id"
+        :key="`connect-${ connectAsk.seq }`"
+        :connection="connectAsk.id"
+        :options="connectAsk.opts"
       />
-      <SetupPromptModal
-        v-if="setupPrompt.open"
-        :key="`setup-${ setupPrompt.seq }`"
-        :step="setupPrompt.step"
-        :why="setupPrompt.why"
-      />
-      <SecretPromptModal
-        v-if="secretPrompt.open"
-        :key="secretPrompt.seq"
-        :service-id="secretPrompt.serviceId"
-        :reason="secretPrompt.reason"
-      />
+      <!-- The update road's sheets (onboarding P5): What changed, Go back, and the one confirmation. -->
+      <VersionSheets />
     </template>
   </AppShell>
 </template>

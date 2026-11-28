@@ -13,7 +13,7 @@
 // (home/next-up-run.ts): opening, refreshing and reading only read.
 import { defineAsyncComponent } from 'vue';
 import {
-  Box, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiSkeleton, UiSplitButton, UiText,
+  Box, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText,
 } from '../../../ui';
 import {
   agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, visibleCount, groupOf, prepLineOf, agentFigure,
@@ -22,8 +22,10 @@ import {
 } from '../../../next-up.mjs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
 import {
-  home, homeRepo, dependabotOf, readDependabot, workspaceOf, prWork, refreshHome,
+  home, homeRepo, dependabotOf, readDependabot, workspaceOf, prWork, refreshHome, serviceState,
 } from '../../../home/home-data';
+import { connectionWidgetLine } from '../../../connections.mjs';
+import { ask as askConnect } from '../../../connect';
 import {
   nextUpData, watchNextUp, readContext, followJira, focusChanged, statusesChanged,
 } from '../../../home/next-up-data';
@@ -91,7 +93,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiSkeleton, UiSplitButton, UiText, WorkspaceModal,
+    Box, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText, WorkspaceModal,
   },
 
   props: {
@@ -347,9 +349,19 @@ export default {
       return home.workspaces.map((w) => w.name).join('\n');
     },
 
-    /** Why the GitHub half is missing, when it is: then a short list is not a finished one. */
+    /**
+     * Why the GitHub half is missing when GitHub could not be read: then a short list is not a finished one. No
+     * token, or a token that stopped working, is not a failure to read: it is the one quiet line below (P3).
+     */
     queueMissing() {
-      return !home.queue.work && ['unavailable', 'setup'].includes(home.queue.standing?.state) ? home.queue.standing.note : '';
+      return !home.queue.work && home.queue.standing?.state === 'unavailable' && !this.githubLine ? home.queue.standing.note : '';
+    },
+
+    /** GitHub not connected, or disconnected: "Connect GitHub to see this." or "GitHub is disconnected.", in place. */
+    githubLine() {
+      const state = serviceState('github');
+
+      return state === 'todo' || state === 'failed' ? connectionWidgetLine('github', state) : '';
     },
 
     /** What is running, for the empty list. */
@@ -459,6 +471,11 @@ export default {
     },
 
     /** Retry the GitHub read: one press, the page's own refresh. */
+    /** The quiet line's one action: the same ask as everywhere, in replace mode. */
+    replaceGithub() {
+      askConnect('github', { mode: 'replace' });
+    },
+
     async retry() {
       this.busy = 'retry';
       await refreshHome(true).catch(() => {});
@@ -1027,8 +1044,18 @@ export default {
           {{ said }}
         </UiText>
 
+        <UiNoticeRow
+          v-if="githubLine"
+          as="div"
+          tone="muted"
+          quiet-message
+          :message="githubLine"
+          :action="githubLine.startsWith('GitHub is disconnected') ? 'Replace token' : ''"
+          data-testid="next-up-github-line"
+          @action="replaceGithub"
+        />
         <UiEmptyState
-          v-if="!loading && !hero && !queueMissing"
+          v-else-if="!loading && !hero && !queueMissing"
           icon="icon-checkmark"
           title="Nothing needs you right now"
           :description="runningNow"
@@ -1305,6 +1332,7 @@ export default {
               v-if="flat.length > visible.length"
               variant="link"
               size="small"
+              flush
               @click="whole = { ...whole, all: true }"
             >
               Show {{ flat.length - visible.length }} more

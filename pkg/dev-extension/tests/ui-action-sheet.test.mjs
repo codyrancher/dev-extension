@@ -64,7 +64,11 @@ test('the split button: busy is aria-disabled, never disabled, and ignores press
 test('the sticky header: a rule only while stuck, read off a sentinel above it; sticky=false is a plain row', () => {
   assert.match(sticky, /sticky: \{\n\s+type:\s+Boolean,\n\s+default: true,/);
   assert.match(sticky, /new IntersectionObserver\(/);
-  assert.match(sticky, /rootMargin: '-1px 0px 0px 0px'/);
+  assert.match(sticky, /rootMargin: bottom \? '0px 0px -1px 0px' : '-1px 0px 0px 0px'/);
+  // P2: `edge="bottom"`, a card's action bar kept in view at the bottom of a phone's screen, its sentinel below it.
+  assert.match(sticky, /validator: \(v\) => \['top', 'bottom'\]\.includes\(v\)/);
+  assert.match(sticky, /v-if="edge === 'bottom'"\n\s+ref="sentinel"/);
+  assert.match(sticky, /\.sticky-bar--bottom \{[^}]*bottom:\s+0;/);
   assert.match(sticky, /this\.observer\.observe\(this\.\$refs\.sentinel\);/);
   assert.match(sticky, /beforeUnmount\(\) \{\n\s+this\.observer\?\.disconnect\(\);/);
   assert.match(sticky, /'sticky-bar--stuck': sticky && stuck/);

@@ -272,14 +272,15 @@ export function environmentScript({
     `touch $WS/.home/.bashrc`,
     `grep -q 'source $WS/.env' $WS/.home/.bashrc || printf '%s\\n' '# dev extension (the harness put the same in init.sh)' 'set -a; source $WS/.env; set +a' 'export PATH=$WS/bin:$PATH' >> $WS/.home/.bashrc`,
     `chown node:node $WS/.home/.bashrc`,
-    github && !helper ? `cat > $WS/.home/.config/gh/hosts.yml <<EOF
+    // Only with the token's own login: a token whose login could not be read is never written under anybody else's.
+    github && login && !helper ? `cat > $WS/.home/.config/gh/hosts.yml <<EOF
 github.com:
     oauth_token: ${ github }
-    user: ${ login || 'codyrancher' }
+    user: ${ login }
     git_protocol: https
 EOF
 chown -R node:node $WS/.home/.config/gh && chmod 600 $WS/.home/.config/gh/hosts.yml
-echo "https://${ login || 'codyrancher' }:${ github }@github.com" > $WS/.git-credentials && chown node:node $WS/.git-credentials && chmod 600 $WS/.git-credentials` : 'true',
+echo "https://${ login }:${ github }@github.com" > $WS/.git-credentials && chown node:node $WS/.git-credentials && chmod 600 $WS/.git-credentials` : 'true',
     rancher ? `cat > $WS/.kube/config <<EOF
 apiVersion: v1
 kind: Config
@@ -372,7 +373,7 @@ export function repoFromGitConfig(text) {
  * pointed at this one, which is what mends a checkout the old script set up.
  */
 export function checkoutScript({
-  name = '', email = '', fork = 'codyrancher', github = '', pr = 0, repo = '',
+  name = '', email = '', fork = '', github = '', pr = 0, repo = '',
 }) {
   const asked = REPO_SLUG.test(String(repo || '').trim()) ? String(repo).trim() : '';
 
@@ -389,7 +390,8 @@ export function checkoutScript({
     // Nothing on GitHub to read yet - the App has run git init and not added origin - is left as
     // it is: no repository is guessed at, and the PR fetch below waits for the next run.
     'if [ -n "$REPO" ]; then',
-    `  if [ "$(lower "$REPO")" = ${ FORKED_REPO } ] && [ "$(lower "$(slug origin)")" = ${ FORKED_REPO } ]; then git remote rename origin upstream; git remote add origin https://github.com/${ fork }/dashboard.git; fi`,
+    // The fork is the GitHub login's, so with no login there is no fork, and origin stays the repository itself.
+    fork ? `  if [ "$(lower "$REPO")" = ${ FORKED_REPO } ] && [ "$(lower "$(slug origin)")" = ${ FORKED_REPO } ]; then git remote rename origin upstream; git remote add origin https://github.com/${ fork }/dashboard.git; fi` : '  true',
     '  if [ "$(lower "$(slug upstream)")" != "$(lower "$REPO")" ]; then git remote set-url upstream "https://github.com/$REPO.git" 2>/dev/null || git remote add upstream "https://github.com/$REPO.git"; fi',
     'fi',
     'mkdir -p .git/info',

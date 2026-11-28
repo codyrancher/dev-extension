@@ -14,7 +14,8 @@
 
 /** The integrations a prompt exists for (secret-prompt.ts's SECRET_SERVICES), and the store key each needs. */
 export const CREDENTIAL_ASK_SERVICES = {
-  confluence: 'CONFLUENCE_TOKEN', figma: 'FIGMA_API_KEY', jira: 'JIRA_TOKEN', vpn: 'VPN_USERNAME',
+  // `author`: a fix an agent started, whose workspace has no commit author yet (onboarding P3, 3.3).
+  confluence: 'CONFLUENCE_TOKEN', figma: 'FIGMA_API_KEY', jira: 'JIRA_TOKEN', vpn: 'VPN_USERNAME', author: 'GIT_EMAIL',
 };
 
 /** How many are kept, and for how long: a nudge, not a log. */

@@ -25,9 +25,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { githubService } from './github-service.mjs';
-import { jiraService, JIRA_BASE_DEFAULT } from './jira-service.mjs';
-import { confluenceService, CONFLUENCE_BASE_DEFAULT } from './confluence-service.mjs';
+import { jiraService } from './jira-service.mjs';
+import { confluenceService } from './confluence-service.mjs';
+import {
+  devSettings, devSettingsFrom, devSettingsUse, devSettingsReader,
+} from '../dev-settings.mjs';
 import { credentialService } from './credential-service.mjs';
+import { connectionCheckService } from './connection-check.mjs';
 import { callerAuth, CALLER_AUTH_ALLOWED } from './caller-auth.mjs';
 import { extHttpHandler } from './ext-http.mjs';
 import { EXT_OPENAPI } from './ext-openapi.mjs';
@@ -41,11 +45,20 @@ const NAMESPACE = process.env.DEV_SYSTEM_NAMESPACE || 'dev-system';
 const STORE_DIR = process.env.GITHUB_STORE_DIR || '/github-store/items';
 /** One LIST of the stores, shared by every key and caller for this long: a Settings save is seen within it. */
 const SECRETS_HOLD_MS = 30_000;
-/** Where Jira and Confluence are: the names dev-api read before step B2, so a Deployment that set them still points the same way. */
-const JIRA_BASE = process.env.DEV_JIRA_BASE || JIRA_BASE_DEFAULT;
-const CONFLUENCE_BASE = process.env.DEV_CONFLUENCE_BASE || CONFLUENCE_BASE_DEFAULT;
-const JIRA_HOST = new URL(JIRA_BASE).host;
-const CONFLUENCE_HOST = new URL(CONFLUENCE_BASE).host;
+/**
+ * Where Jira and Confluence are: the cluster's `jiraBase` and `confluenceBase` settings (dev-settings.mjs), with the
+ * names dev-api read before step B2 (DEV_JIRA_BASE, DEV_CONFLUENCE_BASE) winning, so a Deployment that set them still
+ * points the same way. Unset, neither is connected.
+ */
+devSettingsUse(devSettingsFrom({}, process.env));
+
+const hostOf = (base) => {
+  try {
+    return base ? new URL(base).host : '';
+  } catch {
+    return '';
+  }
+};
 
 /*
  * Every call this process makes, counted by kind a minute at a time and served on GET
@@ -72,10 +85,10 @@ function keyOfCall(method, url) {
   }
   // By the hosts this process was pointed at rather than by name, so a Jira somewhere else is
   // still counted as Jira. An attachment's bytes are on Jira's host and are a Jira call too.
-  if (u.host === JIRA_HOST) {
+  if (u.host && u.host === hostOf(devSettings().jiraBase)) {
     return `jira:rest ${ method }`;
   }
-  if (u.host === CONFLUENCE_HOST) {
+  if (u.host && u.host === hostOf(devSettings().confluenceBase)) {
     return `confluence:rest ${ method }`;
   }
 
@@ -121,6 +134,12 @@ async function k8s(apiPath, init = {}) {
   return body;
 }
 
+/** The cluster's settings (dev-system/dev-settings), read now and every DEV_SETTINGS_HOLD_MS after; a failed read keeps the last. */
+const settingsRefresh = devSettingsReader({ get: (p) => k8s(p), env: process.env });
+
+settingsRefresh().catch(() => {});
+setInterval(() => settingsRefresh().catch(() => {}), 30_000).unref?.();
+
 /** The per-person secret stores, one LIST held for SECRETS_HOLD_MS; a failed LIST is not kept. */
 let secretsHeld = { at: 0, value: null, loading: null };
 
@@ -159,14 +178,14 @@ const jira = jiraService({
   secrets:  secretStores,
   envOwner: process.env.DEV_SECRET_OWNER || '',
   asking:   () => asking.getStore() || {},
-  base:     JIRA_BASE,
+  base:     () => devSettings().jiraBase,
 });
 const confluence = confluenceService({
   fetch:    countedFetch,
   secrets:  secretStores,
   envOwner: process.env.DEV_SECRET_OWNER || '',
   asking:   () => asking.getStore() || {},
-  base:     CONFLUENCE_BASE,
+  base:     () => devSettings().confluenceBase,
 });
 
 /*
@@ -196,10 +215,14 @@ const auth = callerAuth({
   })).status,
 });
 
+// A credential checked with its provider before the page saves it (onboarding P3).
+const connections = connectionCheckService({ fetch: countedFetch, settings: () => devSettings() });
+
 const server = http.createServer(extHttpHandler({
   service,
   jira,
   confluence,
+  connections,
   auth,
   credentials,
   calls:   outboundCalls,

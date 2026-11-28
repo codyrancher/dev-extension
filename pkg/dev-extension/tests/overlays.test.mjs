@@ -223,5 +223,5 @@ test('a dialog\'s pile entry and its z-index are two names, not one computed sha
 
     assert.doesNotMatch(computed, /^ {4}layer\(\) \{/m, `${ file }: a computed named layer would swallow this.layer = {...}`);
   }
-  assert.match(source('components/DevModal.vue'), /:style="layerStyle"/);
+  assert.match(source('components/DevModal.vue'), /:style="\[layerStyle, viewportStyle\]"/);
 });

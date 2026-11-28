@@ -89,6 +89,7 @@ import {
 } from './pod';
 import { agentPod, sessionCommand } from './agent';
 import { taskDone } from './task-done';
+import { connectionLooksSecret } from './connections.mjs';
 import type { SessionMode } from './agent';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -972,6 +973,23 @@ export function useConversation(source: () => ConversationSource) {
   });
 
   const canSend = computed(() => !!draft.value.trim() && !sending.value);
+  /** The draft looks like a token and was held (S-8); `secretAllowed` is Send anyway's one pass. */
+  const secretWarning = ref(false);
+  let secretAllowed = false;
+
+  /** Send anyway: the one message the warning held goes as it is. */
+  function sendAnyway(): Promise<void> {
+    secretAllowed = true;
+
+    return send();
+  }
+
+  /** Clear it: the draft goes, and the warning with it. */
+  function clearSecretDraft(): void {
+    draft.value = '';
+    secretWarning.value = false;
+  }
+
   const working = computed(() => pane.value.busy);
 
   /**
@@ -1644,6 +1662,16 @@ export function useConversation(source: () => ConversationSource) {
     if (!canSend.value) {
       return;
     }
+    // A message that looks like a credential is held, with the warning above the box (onboarding P3, S-8): a
+    // token goes where Dev asks for it, masked, never into a transcript. Send anyway lets one that only looks
+    // like it through.
+    if (!secretAllowed && connectionLooksSecret(draft.value)) {
+      secretWarning.value = true;
+
+      return;
+    }
+    secretAllowed = false;
+    secretWarning.value = false;
 
     sending.value = true;
     // What puts the message back if it does not go: set once it has left the box.
@@ -3578,6 +3606,9 @@ export function useConversation(source: () => ConversationSource) {
     start,
     show,
     send,
+    sendAnyway,
+    clearSecretDraft,
+    secretWarning,
     ask,
     resend,
     discard,

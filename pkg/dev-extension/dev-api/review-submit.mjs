@@ -238,7 +238,8 @@ export function reviewSubmitFor({
       // It never reached GitHub, or GitHub has no review carrying its key: nothing was posted.
       docs.write(repo, num, 'submit.json', { pending: null, last });
     }
-    const comments = (docs.read(repo, num, 'comments.json') || []).filter((c) => !c.submitted_at);
+    // A skipped finding (approved without comments) stays unposted until it is restored.
+    const comments = (docs.read(repo, num, 'comments.json') || []).filter((c) => !c.submitted_at && c.status !== 'skipped');
 
     if (!comments.length) {
       if (askedKey && last?.key === askedKey) {

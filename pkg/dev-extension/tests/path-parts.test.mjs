@@ -26,7 +26,7 @@ test('the known compound extensions, a compressed file and a plain one', () => {
   assert.deepEqual(name('product-side-nav-highlighting.spec.ts').slice(0, 2), ['product-side-nav-', 'highlighting']);
   assert.equal(name('shell.d.ts')[2], '.d.ts');
   assert.equal(name('Button.stories.ts')[2], '.stories.ts');
-  assert.equal(name('admin@charts.json.br')[2], '.json.br');
+  assert.equal(name('admin-charts.json.br')[2], '.json.br');
   assert.equal(name('Group.vue')[2], '.vue');
   assert.equal(name('archive.tar.gz')[2], '.tar.gz');
   assert.equal(name('settings.list.ts')[2], '.ts', 'a word that is not a known compound stays with the name');

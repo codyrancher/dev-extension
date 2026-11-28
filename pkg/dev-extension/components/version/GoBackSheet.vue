@@ -1,0 +1,128 @@
+<script>
+// Go back to an earlier version by choice (onboarding P5, U29, the design's 2.5; F9's "Finish going back" with A3's
+// copy): what going back does, that updates pause until Resume updates, and whether the agent restarts, all before the
+// press. Opening it only reads. The face is the danger variant: it restarts Dev's services.
+import {
+  Row, Stack, UiModal, UiRadioGroup, UiStatusLine, UiText,
+} from '../../ui';
+import SetupAction from '../setup/SetupAction.vue';
+
+export default {
+  name: 'GoBackSheet',
+
+  components: {
+    Row, Stack, UiModal, UiRadioGroup, UiStatusLine, UiText, SetupAction,
+  },
+
+  props: {
+    /** The version this Rancher runs now. */
+    installed: { type: String, required: true },
+    /** `[{ version, ran, restarts }]`: the versions this Rancher ran that the chart site still lists, newest first. */
+    choices: { type: Array, required: true },
+    /** The pages already run the version (F9): only the services go back. */
+    servicesOnly: { type: Boolean, default: false },
+    /** Running conversations on this Rancher, or null when unread. */
+    conversations: { type: Number, default: null },
+    /** "Versions older than X are no longer on the chart site.", when some were dropped. */
+    dropped: { type: String, default: '' },
+    busy: { type: Boolean, default: false },
+  },
+
+  emits: ['close', 'pick'],
+
+  data() {
+    return { chosen: this.choices[0]?.version || '' };
+  },
+
+  computed: {
+    choice() {
+      return this.choices.find((c) => c.version === this.chosen) || this.choices[0] || { version: '' };
+    },
+
+    agentLine() {
+      const r = this.choice.restarts;
+
+      if (r === false) {
+        return { state: 'info', text: 'The agent does not restart. Running conversations continue.' };
+      }
+      if (this.conversations === null || r === null || r === undefined) {
+        return { state: 'warn', text: 'The agent may restart. Any running conversations will stop; they can be resumed afterwards.' };
+      }
+      if (!this.conversations) {
+        return { state: 'info', text: 'The agent restarts. No conversations are running now.' };
+      }
+
+      return { state: 'warn', text: `The agent restarts. ${ this.conversations === 1 ? '1 conversation is running now and will stop; it can be resumed afterwards.' : `${ this.conversations } conversations are running now and will stop; they can be resumed afterwards.` }` };
+    },
+
+    options() {
+      return this.choices.map((c) => ({ value: c.version, label: `${ c.version }${ c.ran ? ` · ${ c.ran }` : '' }` }));
+    },
+  },
+};
+</script>
+
+<template>
+  <UiModal
+    :title="`Go back to Dev ${ choice.version }?`"
+    width="sm"
+    data-testid="go-back-sheet"
+    @close="$emit('close')"
+  >
+    <Stack gap="4">
+      <Stack gap="2">
+        <UiStatusLine
+          state="info"
+          :spoken="''"
+          strong
+        >
+          {{ servicesOnly ? `Puts Dev's services back on ${ choice.version }. About a minute.` : `Installs ${ choice.version } again and restarts Dev's services. About a minute.` }}
+        </UiStatusLine>
+        <UiStatusLine
+          state="info"
+          :spoken="''"
+          strong
+        >
+          Dev stays on {{ choice.version }} until you press Resume updates.
+        </UiStatusLine>
+        <UiStatusLine
+          :state="agentLine.state"
+          :spoken="''"
+          data-testid="go-back-agent"
+        >
+          {{ agentLine.text }}
+        </UiStatusLine>
+      </Stack>
+      <UiRadioGroup
+        v-if="choices.length > 1"
+        v-model="chosen"
+        :options="options"
+        data-testid="go-back-choices"
+      />
+      <UiText
+        v-if="dropped"
+        size="sm"
+        tone="muted"
+        data-testid="go-back-dropped"
+      >
+        {{ dropped }}
+      </UiText>
+    </Stack>
+    <template #footer>
+      <Row
+        justify="end"
+        fill
+      >
+        <SetupAction
+          :face="{ id: 'go-back', label: `Go back to ${ choice.version }` }"
+          :menu="[{ id: 'stay', label: `Stay on ${ installed }` }]"
+          variant="danger"
+          :busy="busy"
+          :about="`Going back to ${ choice.version }`"
+          testid="go-back-face"
+          @pick="(id) => $emit('pick', id === 'go-back' ? { id, version: choice.version } : { id })"
+        />
+      </Row>
+    </template>
+  </UiModal>
+</template>

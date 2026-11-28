@@ -367,7 +367,7 @@ async function bodyOf(req) {
 // The conversation dev-api's workspace service answers an Ask with (Phase 4's drawer: Ask).
 const RIG_ASKED = 'p-lte-rig_live-1';
 const RIG_EXPERIMENT = {
-  name: 'lte-rig', repo: 'codyrancher/dev-extension-priv', app: 'lte-workspace', identity: { kind: 'other', leased: true }, cluster: 'local', namespace: 'dev-lte-rig', state: 'running',
+  name: 'lte-rig', repo: 'octo-org/dev-extension', app: 'lte-workspace', identity: { kind: 'other', leased: true }, cluster: 'local', namespace: 'dev-lte-rig', state: 'running',
 };
 const RIG_OTHER = {
   name: 'lte-pr-1', repo: 'rancher/dashboard', app: 'lte-workspace', identity: { kind: 'review', pr: 1, leased: true }, cluster: 'local', namespace: 'dev-lte-pr-1', state: 'running',
@@ -510,7 +510,7 @@ const server = http.createServer(async(req, res) => {
 
     res.writeHead(viaAggregator ? 404 : refused ? 409 : 200, { 'content-type': 'application/json' });
     res.end(viaAggregator ? '{"error":"the rig serves nothing here"}' : refused ? JSON.stringify({ error: rigShipRefusal }) : JSON.stringify({
-      name: asked.name, created: false, app: 'lte-workspace', repo: 'codyrancher/dev-extension-priv', conversation: { id: RIG_ASKED, title: 'Live dev', reused: false, delivery: 'queued' }, setup: null,
+      name: asked.name, created: false, app: 'lte-workspace', repo: 'octo-org/dev-extension', conversation: { id: RIG_ASKED, title: 'Live dev', reused: false, delivery: 'queued' }, setup: null,
     }));
   } else if (p === RIG_RELEASE_PATH) {
     // dev-release (Phase 5a's pin, read once a page load by the installers; Phase 5c's install record, read and written by

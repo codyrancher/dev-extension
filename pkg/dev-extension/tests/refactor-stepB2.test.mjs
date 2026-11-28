@@ -22,8 +22,9 @@ import path from 'node:path';
 import http from 'node:http';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath } from 'node:url';
-import { jiraService, jiraIssueKey, jiraFileName, JIRA_ATTACHMENT_MAX_BYTES, JIRA_BASE_DEFAULT } from '../ext-api/jira-service.mjs';
-import { confluenceService, CONFLUENCE_BASE_DEFAULT } from '../ext-api/confluence-service.mjs';
+import { jiraService, jiraIssueKey, jiraFileName, JIRA_ATTACHMENT_MAX_BYTES } from '../ext-api/jira-service.mjs';
+import { confluenceService } from '../ext-api/confluence-service.mjs';
+import { devSettingsMissing } from '../dev-settings.mjs';
 import { atlassianToken, atlassianRestPath } from '../ext-api/atlassian.mjs';
 import {
   extHttpHandler, extHttpRoutes, EXT_HTTP_VERSION, EXT_HTTP_JIRA_BYTES, EXT_HTTP_JIRA_ATTACH,
@@ -163,7 +164,7 @@ function fakeAtlassian() {
         return json(200, {
           key:    'SURE-1',
           fields: {
-            summary: 'The list is empty', status: { name: 'New' }, created: '2026-11-01T10:00:00.000+0000', updated: '2026-11-02T10:00:00.000+0000', description: 'It is.', labels: ['ui'], versions: [], fixVersions: [], comment: { comments: [{ id: '1', author: { displayName: 'Rep' }, body: 'Still empty' }] }, attachment: [{ id: '7', filename: 'shot.png', mimeType: 'image/png', size: 8, author: { name: 'rep' } }], customfield_23900: [{ value: 'UI' }],
+            summary: 'The list is empty', status: { name: 'New' }, created: '2026-11-01T10:00:00.000+0000', updated: '2026-11-02T10:00:00.000+0000', description: 'It is.', labels: ['ui'], versions: [], fixVersions: [], comment: { comments: [{ id: '1', author: { displayName: 'Rep' }, body: 'Still empty' }] }, attachment: [{ id: '7', filename: 'shot.png', mimeType: 'image/png', size: 8, author: { name: 'rep' } }], customfield_10001: [{ value: 'UI' }],
           },
         });
       }
@@ -272,11 +273,12 @@ test('a Jira call is made with the caller\'s token, the standing owner\'s for no
 
   own.ctx.current = { secretOwner: 'bob' };
   assert.equal((await own.jira.rest({ path: '/rest/api/2/myself' })).body.name, 'alice:jira', 'this process\'s own DEV_SECRET_OWNER outranks dev-api\'s');
-  // A caller whose own store holds no Jira token is answered with the standing owner's.
+  // A caller whose own store holds no Jira token is not answered with anybody else's (onboarding P3, P-6): no token,
+  // the 400 that asks them to connect theirs.
   const one = made({ names: ['alice'] });
 
   one.ctx.current = { owner: 'carol', secretOwner: 'alice' };
-  assert.equal((await one.jira.rest({ path: '/rest/api/2/myself' })).body.name, 'alice:jira');
+  await assert.rejects(one.jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 400 && /No Jira token/.test(e.message));
   assert.ok([...fake.calls, ...own.fake.calls, ...one.fake.calls].every((c) => c.who !== 'unknown'));
 });
 
@@ -310,8 +312,8 @@ test('a token is held a minute per caller and standing owner, never one for ever
 test('no token is the 400 that has always said what to do, for each', async() => {
   const { jira, confluence, fake } = made({ names: ['alice'], keys: [] });
 
-  await assert.rejects(jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 400 && e.message === 'No Jira token. Add JIRA_TOKEN in Settings.');
-  await assert.rejects(confluence.search(new URLSearchParams({ q: 'x' })), (e) => e.status === 400 && e.message === 'No Confluence token. Add CONFLUENCE_TOKEN in Settings.');
+  await assert.rejects(jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 400 && e.message === 'No Jira token. Connect Jira when Dev asks for it.');
+  await assert.rejects(confluence.search(new URLSearchParams({ q: 'x' })), (e) => e.status === 400 && e.message === 'No Confluence token. Connect Confluence when Dev asks for it.');
   assert.equal(fake.calls.length, 0, 'nothing was sent without one');
 });
 
@@ -402,8 +404,14 @@ test('Confluence: a search is words as words with links on Confluence\'s own add
   await assert.rejects(confluence.page('43'), (e) => e.status === 404 && /Confluence answered 404/.test(e.message));
   await assert.rejects(confluence.page('x'), (e) => e.status === 400);
   assert.ok(fake.calls.every((c) => c.method === 'GET'), 'read-only');
-  assert.equal(JIRA_BASE_DEFAULT, 'https://jira.suse.com');
-  assert.equal(CONFLUENCE_BASE_DEFAULT, 'https://confluence.suse.com');
+  // No default server: with the setting unset, each answers 400 naming it, and asks nothing of anybody.
+  const unset = { fetch: async() => assert.fail('nothing is fetched'), secrets: async() => ({ items: [] }) };
+
+  await assert.rejects(confluenceService(unset).search(new URLSearchParams('q=fleet')), (e) => e.status === 400 && /confluenceBase is not set/.test(e.message));
+  await assert.rejects(confluenceService({ ...unset, base: () => '' }).page('42'), (e) => e.status === 400 && /confluenceBase/.test(e.message));
+  await assert.rejects(jiraService(unset).rest({ path: '/rest/api/2/myself' }), (e) => e.status === 400 && /Jira is not connected: jiraBase is not set/.test(e.message));
+  await assert.rejects(jiraService(unset).attachment('7'), (e) => e.status === 400 && /jiraBase/.test(e.message));
+  assert.doesNotMatch(read('ext-api/jira-service.mjs') + read('ext-api/confluence-service.mjs'), /BASE_DEFAULT|https:\/\/(jira|confluence)\./);
 });
 
 // ── Over HTTP ─────────────────────────────────────────────────────────────────────────────────
@@ -540,7 +548,11 @@ test('the spec and the routes agree for Jira and Confluence', () => {
 
 test('the service counts its Jira and Confluence calls by the hosts it was pointed at', () => {
   const keyOfCall = built({
-    ROOT: 'https://kubernetes.default.svc', k8sCall, shapeOf, JIRA_HOST: 'jira.example', CONFLUENCE_HOST: 'confluence.example',
+    ROOT:        'https://kubernetes.default.svc',
+    k8sCall,
+    shapeOf,
+    hostOf:      (base) => (base ? new URL(base).host : ''),
+    devSettings: () => ({ jiraBase: JIRA, confluenceBase: CONFLUENCE }),
   }, slice('function keyOfCall(', extServer), 'keyOfCall');
 
   assert.equal(keyOfCall('GET', `${ JIRA }/rest/api/2/search?jql=x`), 'jira:rest GET');
@@ -548,10 +560,11 @@ test('the service counts its Jira and Confluence calls by the hosts it was point
   assert.equal(keyOfCall('GET', `${ JIRA }/secure/attachment/7/shot.png`), 'jira:rest GET', 'an attachment\'s bytes are a Jira call');
   assert.equal(keyOfCall('GET', `${ CONFLUENCE }/rest/api/content/search`), 'confluence:rest GET');
   assert.equal(keyOfCall('POST', 'https://api.github.com/graphql'), 'github:graphql');
-  assert.match(extServer, /const JIRA_HOST = new URL\(JIRA_BASE\)\.host;/);
-  assert.match(extServer, /const JIRA_BASE = process\.env\.DEV_JIRA_BASE \|\| JIRA_BASE_DEFAULT;/);
-  assert.match(extServer, /const CONFLUENCE_BASE = process\.env\.DEV_CONFLUENCE_BASE \|\| CONFLUENCE_BASE_DEFAULT;/);
-  assert.match(extServer, /jira,\n\s+confluence,\n\s+auth,/, 'both are handed to the HTTP layer');
+  // Where each is, the cluster's settings, read when a call is made: DEV_JIRA_BASE and DEV_CONFLUENCE_BASE still win (dev-settings.mjs).
+  assert.match(extServer, /base: {5}\(\) => devSettings\(\)\.jiraBase,/);
+  assert.match(extServer, /base: {5}\(\) => devSettings\(\)\.confluenceBase,/);
+  assert.match(extServer, /devSettingsUse\(devSettingsFrom\(\{\}, process\.env\)\);/);
+  assert.match(extServer, /jira,\n\s+confluence,\n(\s+connections,\n)?\s+auth,/, 'both are handed to the HTTP layer');
 });
 
 test('the version: the service says 2 or later, GitHub\'s frames keep 1, and dev-api wants 2 for Jira and Confluence and 1 for GitHub', () => {
@@ -683,10 +696,15 @@ function devApiJira({ extServices, owner = '', disk = {} }) {
     WORKSPACES_ROOT:    '/nowhere',
     workspaceMediaPath: disk.media || (() => ''),
     console:            { error: () => {} },
+    // The cluster's settings as this cluster would have them: placeholders for the team's field, value and triage lead.
+    devSettings:        () => ({
+      jiraBase: 'https://jira.example.com', jiraQueue: { teamField: 'customfield_10001', team: 'UI' }, jiraTriageOwner: { login: 'triage-lead', label: 'Triage Lead' },
+    }),
+    devSettingsMissing,
   };
   const client = between('// ── Jira and Confluence, through external-services-api', '// The versions a Rancher can be made from');
   const triage = between('// ── Jira triage: the steps the team\'s process runs a bug through', '// ── GitHub, through external-services-api');
-  const names = ['JIRA_BASE', 'JIRA_ATTACHMENT_MAX', 'atlassianCall', 'jiraFetch', 'jiraOr', 'confluenceCall', 'jiraKey', 'jiraTeamOf', 'jiraStateChecks', 'businessDaysSince', 'TEAM_FIELD', 'TRIAGE_OWNER', 'TRIAGE_OWNER_LABEL', 'TEAM', 'attachJiraFile', 'jiraChanges'];
+  const names = ['jiraBase', 'JIRA_ATTACHMENT_MAX', 'atlassianCall', 'jiraFetch', 'jiraOr', 'confluenceCall', 'jiraKey', 'jiraTeamOf', 'jiraStateChecks', 'businessDaysSince', 'jiraTeamField', 'jiraTeam', 'jiraTriageOwner', 'attachJiraFile', 'jiraChanges'];
 
   return built(stubs, `${ client }\n${ triage }`, `{ ${ names.join(', ') } }`);
 }
@@ -747,7 +765,7 @@ test('end to end: a dev-api route through its client, the caller check and the s
     const detail = await devApiRoute('[\'GET\', /^\\/my-work\\/jira\\/([A-Za-z]+-\\d+)\\/detail$/', fns)(['', 'sure-1']);
 
     assert.deepEqual(Object.keys(detail), ['key', 'url', 'summary', 'status', 'priority', 'assignee', 'reporter', 'created', 'updated', 'description', 'labels', 'components', 'affectsVersions', 'fixVersions', 'resolution', 'links', 'team', 'ageDays', 'checks', 'comments', 'attachments']);
-    assert.equal(detail.url, 'https://jira.suse.com/browse/SURE-1');
+    assert.equal(detail.url, 'https://jira.example.com/browse/SURE-1');
     assert.equal(detail.team, 'UI');
     assert.deepEqual(detail.attachments.map((a) => a.url), ['/jira-attachment/7/shot.png'], 'still this service\'s route for the bytes');
     assert.deepEqual(detail.comments.map((c) => c.body), ['Still empty']);
@@ -758,7 +776,7 @@ test('end to end: a dev-api route through its client, the caller check and the s
 
     assert.deepEqual(options.transitions, [{ id: '11', name: 'In Triage' }]);
     assert.deepEqual(options.linkTypes, [], 'what Jira refused falls back, as before');
-    assert.deepEqual(options.defaults, { assignee: 'gak', assigneeLabel: 'gary korhonen', team: 'UI' });
+    assert.deepEqual(options.defaults, { assignee: 'triage-lead', assigneeLabel: 'Triage Lead', team: 'UI' });
 
     const search = await devApiRoute('[\'GET\', /^\\/confluence\\/search$/', fns)([], new URL('http://dev-api/confluence/search?q=fleet&limit=2'));
 
@@ -847,19 +865,19 @@ test('dev-api reads neither token and calls neither service itself', () => {
   const bundle = devApiSource();
 
   assert.doesNotMatch(server, /JIRA_TOKEN'\)|CONFLUENCE_TOKEN'\)/, 'no read of either key');
-  assert.doesNotMatch(bundle, /jiraToken|confluenceTokenCache|confluenceFetch|X-Atlassian-Token|CONFLUENCE_BASE/);
+  assert.doesNotMatch(bundle, /jiraToken|confluenceTokenCache|confluenceFetch|X-Atlassian-Token|\bCONFLUENCE_BASE\b/);
   assert.doesNotMatch(bundle, /searchCql|pageText|pageAnswer/, 'Confluence\'s helpers left dev-api\'s bundle');
   assert.doesNotMatch(server, /from '\.\/confluence\.mjs'/);
   assert.ok(!fs.existsSync(path.join(here, '..', 'dev-api', 'confluence.mjs')));
   // The counters still name both, so a call made from here after all would show as what it is.
   const keyOfServerCall = built({ ROOT: 'https://kubernetes.default.svc', k8sCall, shapeOf }, slice('function keyOfServerCall('), 'keyOfServerCall');
 
-  assert.equal(keyOfServerCall('GET', 'https://jira.suse.com/rest/api/2/myself'), 'jira:rest');
-  assert.equal(keyOfServerCall('GET', 'https://confluence.suse.com/rest/api/space'), 'confluence:rest');
+  assert.equal(keyOfServerCall('GET', 'https://jira.example.com/rest/api/2/myself'), 'jira:rest');
+  assert.equal(keyOfServerCall('GET', 'https://confluence.example.com/rest/api/space'), 'confluence:rest');
   assert.equal(keyOfServerCall('POST', 'http://external-services-api.dev-system.svc:8080/jira/rest'), 'http:external-services-api.dev-system.svc');
-  // The only Jira address left in dev-api is for the links an answer carries, and no Confluence one.
-  assert.equal((bundle.match(/https:\/\/jira\.suse\.com/g) || []).length, 1);
-  assert.equal((bundle.match(/https:\/\/confluence\.suse\.com/g) || []).length, 0);
+  // No Jira or Confluence address in dev-api at all: the links an answer carries are built from the jiraBase setting.
+  assert.equal((bundle.match(/https:\/\/jira\./g) || []).length, 0);
+  assert.equal((bundle.match(/https:\/\/confluence\./g) || []).length, 0);
 });
 
 // ── The page, the install, the sizes ──────────────────────────────────────────────────────────
@@ -891,7 +909,8 @@ test('the page: a queue already drawn stays drawn when the service is not answer
 test('the install needs no new rights: the one LIST of the stores already carries both keys', () => {
   const o = extApiObjects({ namespace: 'dev-system', workspacesHostPath: '/var/lib/rancher/dev-workspaces' });
 
-  assert.deepEqual(o.role.rules, [{ apiGroups: [''], resources: ['secrets'], verbs: ['list'] }]);
+  // And since P1 (2026-11-28) the cluster's settings, one ConfigMap by name, for where Jira and Confluence are.
+  assert.deepEqual(o.role.rules, [{ apiGroups: [''], resources: ['secrets'], verbs: ['list'] }, { apiGroups: [''], resources: ['configmaps'], resourceNames: ['dev-settings'], verbs: ['get'] }]);
   assert.deepEqual(o.clusterRole.rules, [{ apiGroups: ['authentication.k8s.io'], resources: ['tokenreviews'], verbs: ['create'] }]);
   const env = o.deployment.spec.template.spec.containers[0].env;
 

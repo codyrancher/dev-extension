@@ -1,7 +1,7 @@
 // external-services-api's Confluence: the token, the client, and what an agent asks of it.
 //
 // Step B2 of the data-model refactor (docs/data-model/refactor-plan.md) moved all of this out of
-// dev-api. confluence.suse.com is a Confluence *Server*, its token a bearer token read from the
+// dev-api. The Confluence it reaches is a Confluence *Server*, its token a bearer token read from the
 // per-person stores by the rule every reader shares (atlassian.mjs), and it is only ever read: what
 // was asked for is the agents looking things up in the docs.
 //
@@ -16,9 +16,7 @@
 import { failure } from './github-service.mjs';
 import { atlassianToken, atlassianRestPath } from './atlassian.mjs';
 import { searchCql, searchLimit, searchResult, pageAnswer } from './confluence.mjs';
-
-/** confluence.suse.com unless the Deployment says otherwise (DEV_CONFLUENCE_BASE), as dev-api's default was. */
-export const CONFLUENCE_BASE_DEFAULT = 'https://confluence.suse.com';
+import { devSettingsMissing } from '../dev-settings.mjs';
 
 /**
  * @param {object} deps
@@ -26,11 +24,22 @@ export const CONFLUENCE_BASE_DEFAULT = 'https://confluence.suse.com';
  * @param {() => Promise<{items: object[]}>} deps.secrets the secret stores, one held LIST
  * @param {string} [deps.envOwner] this process's own DEV_SECRET_OWNER
  * @param {() => {owner?: string, secretOwner?: string}} deps.asking whose request is being served
- * @param {string} [deps.base] Confluence's address
+ * @param {string | (() => string)} [deps.base] Confluence's address, or what reads it (the `confluenceBase` setting)
  */
 export function confluenceService({
-  fetch, secrets, envOwner = '', asking = () => ({}), base = CONFLUENCE_BASE_DEFAULT,
+  fetch, secrets, envOwner = '', asking = () => ({}), base: baseOf = '',
 }) {
+  /** Where Confluence is, or the 400 that names the setting: there is no default Confluence. */
+  function confluenceBaseNow() {
+    const base = typeof baseOf === 'function' ? baseOf() : baseOf;
+
+    if (!base) {
+      throw failure(400, `Confluence is not connected: ${ devSettingsMissing('confluenceBase') }`);
+    }
+
+    return base;
+  }
+
   const confluenceTokens = atlassianToken({
     key: 'CONFLUENCE_TOKEN', secrets, envOwner, asking,
   });
@@ -40,11 +49,12 @@ export function confluenceService({
    * refusal is thrown with its status and what it said, as dev-api's confluenceFetch threw it.
    */
   async function confluenceGet(pathAndQuery) {
+    const base = confluenceBaseNow();
     const apiPath = atlassianRestPath(pathAndQuery, base, 'Only Confluence REST paths can be proxied.');
     const token = await confluenceTokens.token();
 
     if (!token) {
-      throw failure(400, 'No Confluence token. Add CONFLUENCE_TOKEN in Settings.');
+      throw failure(400, 'No Confluence token. Connect Confluence when Dev asks for it.');
     }
     const answer = await fetch(`${ base }${ apiPath }`, {
       headers: { authorization: `Bearer ${ token }`, accept: 'application/json' },
@@ -66,6 +76,7 @@ export function confluenceService({
       throw failure(400, 'Say what to search for: ?q=<words>, optionally &space=<KEY>, or ?cql=<CQL>.');
     }
     const found = await confluenceGet(`/rest/api/content/search?cql=${ encodeURIComponent(cql) }&limit=${ searchLimit(params) }&expand=space,version`);
+    const base = confluenceBaseNow();
 
     return { cql, total: Number(found?.totalSize ?? found?.size ?? 0), results: (found?.results || []).map((item) => searchResult(item, base)) };
   }
@@ -76,11 +87,15 @@ export function confluenceService({
       throw failure(400, 'A page\'s id is a number.');
     }
 
-    return pageAnswer(await confluenceGet(`/rest/api/content/${ id }?expand=body.view,space,version,ancestors`), base);
+    const page = await confluenceGet(`/rest/api/content/${ id }?expand=body.view,space,version,ancestors`);
+
+    return pageAnswer(page, confluenceBaseNow());
   }
 
   return {
-    base,
+    get base() {
+      return typeof baseOf === 'function' ? baseOf() : baseOf;
+    },
     tokens: confluenceTokens.values,
     rest:   confluenceGet,
     search: confluenceSearch,

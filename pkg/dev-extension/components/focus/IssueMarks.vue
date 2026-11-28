@@ -43,7 +43,7 @@ const tags = computed(() => issueTags(props.issue));
       Somebody *else* already has it: the one fact that makes "start the fix" the wrong button.
 
       It drew whenever `issue.assignee` was set, and these cards are built from the viewer's own
-      assigned issues - so it said "codyrancher has it" on 6 of 6 of them, in `--warning`, to the
+      assigned issues - so it said "<your login> has it" on 6 of 6 of them, in `--warning`, to the
       person it was naming. `readArtifacts` takes the reader out of the list now (see `assignee` on
       PoolIssue); what is left is the case worth the colour, and "also" is why.
     -->

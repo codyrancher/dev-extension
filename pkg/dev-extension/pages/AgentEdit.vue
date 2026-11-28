@@ -117,7 +117,7 @@ export default {
 
   data() {
     return {
-      // The skills' names, from codyrancher/ai-skills-priv through dev-api: not in this bundle.
+      // The skills' names, from the skills repository through dev-api: not in this bundle.
       skillNames: [],
       /** What the Authors and Repositories dropdowns offer: the team, and the workspaces' repositories. */
       teamLogins:     [],

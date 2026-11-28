@@ -19,7 +19,7 @@ export const EXT_OPENAPI = {
   openapi: '3.0.3',
   info:    {
     title:       'external-services-api',
-    version:     '5',
+    version:     '6',
     description: [
       'Every outside service the Dev extension uses, and the tokens it uses them with. Since step B1 of the data-model',
       'refactor this is GitHub: the GitHub store, the writes a page makes, CI and Dependabot, and the narrow calls dev-api',
@@ -66,5 +66,6 @@ export const EXT_OPENAPI = {
     '/confluence/search': { get: { summary: 'Search Confluence: `?q=` words, `&space=`, `&type=blogpost`, `&limit=` up to 50; or `?cql=`. 400 with no CONFLUENCE_TOKEN.', responses: extOpenapiJson('{cql, total, results: [{id, title, space, updated, url}]}') } },
     '/confluence/pages/{pageId}': { get: { summary: 'One page, as text.', parameters: [{ name: 'pageId', in: 'path', required: true, schema: { type: 'integer' } }], responses: extOpenapiJson('{id, title, space, version, updated, url, ancestors, text, truncated}') } },
     '/confluence/rest': { get: { summary: 'One GET of Confluence\'s own API, `?path=` under `/rest/`, answered with its JSON; its refusal is this route\'s status.', parameters: [{ name: 'path', in: 'query', required: true, schema: { type: 'string' } }], responses: extOpenapiJson('Confluence\'s JSON.') } },
+    '/connections/check': { post: { summary: 'Check a credential with its provider before the page saves it (version 6): body `{ id, value, base, username }`, id one of github, jira, confluence, figma, registry, jira-address, confluence-address. Answers what it meant, `{ state, identity, version, host, expiresAt }`, never the value or the provider\'s words.', responses: extOpenapiJson('The check\'s outcome.') } },
   },
 };

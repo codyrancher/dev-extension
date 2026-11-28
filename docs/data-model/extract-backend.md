@@ -61,7 +61,7 @@ server.mjs:1819); AG = agent pod's /workspace mounted read-only at `/agent-works
 | GET | `/agent-seed` | baked seed `/seed/seed.json.gz.b64`; ai-skills-priv tarball (cached, see 5.1); CM `dev-skills` overrides | - | 7489, 2111 |
 | GET | `/agent-seed/version` | `seedVersion()` = fnv(baked) + repo sha + `dev-skills` resourceVersion | - | 7490, 2126 |
 | GET | `/skills` | same three sources | - | 7491 |
-| GET/PUT | `/skills/{name}` | seed + overrides | CM `dev-skills` key `skill__<n>`/`file__<n>__<path>`; optionally GitHub `PUT /repos/codyrancher/ai-skills-priv/contents/...` (commit) then re-pulls tarball | 7585-7586, 4019, 3986 |
+| GET/PUT | `/skills/{name}` | seed + overrides | CM `dev-skills` key `skill__<n>`/`file__<n>__<path>`; optionally GitHub `PUT /repos/octo-org/skills/contents/...` (commit) then re-pulls tarball | 7585-7586, 4019, 3986 |
 | POST | `/skills/{name}/reset` | - | removes override key in `dev-skills` | 7587 |
 | GET | `/prompts` | CM `dev-skills` keys `prompt__*` | - | 7492, 3924 |
 | PUT/DELETE | `/prompts/{key}` | - | CM `dev-skills` `prompt__<key>` | 7495, 7505, 3948 |
@@ -105,7 +105,7 @@ server.mjs:1819); AG = agent pod's /workspace mounted read-only at `/agent-works
 
 | Method | Path | Reads | Writes | Line |
 |---|---|---|---|---|
-| GET/PUT/POST | `/jira/rest/...` (raw passthrough) | jira.suse.com with JIRA_TOKEN | Jira | 13997 |
+| GET/PUT/POST | `/jira/rest/...` (raw passthrough) | jira.example.com with JIRA_TOKEN | Jira | 13997 |
 | GET (raw) | `/jira-attachment/{id}` | Jira attachment meta + bytes | - | 14049 |
 | GET | `/my-work/jira/{KEY}/detail` | Jira issue (fields incl. comments, attachments) | - | 8150 |
 | GET | `/my-work/jira/{KEY}/options` | Jira editmeta, transitions, assignable users, resolutions, link types (5 calls) | - | 8195 |
@@ -115,7 +115,7 @@ server.mjs:1819); AG = agent pod's /workspace mounted read-only at `/agent-works
 | POST | `/my-work/jira/{KEY}/attach` | artifact file | Jira attachment upload; changes.json | 8480, 1166 |
 | GET/POST | `/my-work/jira/{KEY}/run/{action}` | WS `.artifacts/jira-<KEY>/run-<action>.json` | same | 8489, 8498 |
 | GET/DELETE | `/my-work/jira/changes?days=` | WS `.artifacts/.jira/changes.json` (cap 2000) | same | 8530, 8539, 1006 |
-| GET | `/confluence/search?q=&space=&cql=` | confluence.suse.com search | - | 7891, 589 |
+| GET | `/confluence/search?q=&space=&cql=` | confluence.example.com search | - | 7891, 589 |
 | GET | `/confluence/pages/{id}` | content with body.view | - | 7892 |
 | GET (raw) | `/confluence/rest/...` | passthrough GET | - | 14015 |
 
@@ -404,11 +404,11 @@ checks), `/ci` (REST meta + checks, no ETag), dependabot review-context (REST me
 
 | Service | How | Cadence / cache | Line |
 |---|---|---|---|
-| Jira (`DEV_JIRA_BASE`, jira.suse.com) | `jiraFetch` bearer PAT; `/rest/` only; passthrough proxy + triage routes + attachments | on demand, **no cache**, no store | 513-561, 13997, 14049 |
-| Confluence (confluence.suse.com) | `confluenceFetch` GET only | on demand | 567-600 |
+| Jira (`DEV_JIRA_BASE`, jira.example.com) | `jiraFetch` bearer PAT; `/rest/` only; passthrough proxy + triage routes + attachments | on demand, **no cache**, no store | 513-561, 13997, 14049 |
+| Confluence (confluence.example.com) | `confluenceFetch` GET only | on demand | 567-600 |
 | Rancher charts/registries (charts.optimus.rancher.io, registry.rancher.com, stgregistry.suse.com, registry-1.docker.io) | `textOf`, `registryTags`, `imageExists` | versions cached 10 min | 610-660; rancher-images.mjs |
 | rancher-master pod (`https|http://<host>/.rancher-master.json`) | fetch, 6 s timeout each scheme | every `/tools/{ws}` and `/rancher-master` read (10 s when watched) | 5778 |
-| VPN pod controller (`http://<VPN_NAME>.dev-system.svc:<VPN_CONTROL_PORT>`) + TCP probe to lab 10.115.252.105:443 | fetch / net.connect | every `/vpn` read (5 s when watched) | 13644-13700 |
+| VPN pod controller (`http://<VPN_NAME>.dev-system.svc:<VPN_CONTROL_PORT>`) + TCP probe to lab 10.20.252.105:443 | fetch / net.connect | every `/vpn` read (5 s when watched) | 13644-13700 |
 | Anthropic plan usage | indirectly: exec `node /seed/plan-usage.mjs` in agent pod | <=5 min | 14216 |
 
 ### 5.3 Kubernetes and pods

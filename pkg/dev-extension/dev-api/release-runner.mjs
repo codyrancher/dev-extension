@@ -22,12 +22,18 @@
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `releaseRunner` or
 // `RELEASE_RUNNER_`, and nothing is imported but local modules: fs and the clock come in from the caller.
-import { LIVE_SLOT_REPOS } from './live-slot.mjs';
+import { liveSlotRepos } from './live-slot.mjs';
+import { devSettingsMissing } from '../dev-settings.mjs';
 import { RELEASE_COPY_VERSION, releaseCopyCompare } from './release-copies.mjs';
 import { RELEASE_VERIFY_SETTLING } from './release-verify.mjs';
 
-/** The repository the experiments are checkouts of, and the one the release is built from and published to. */
-export const RELEASE_RUNNER_REPO = LIVE_SLOT_REPOS[0];
+/**
+ * The repository the experiments are checkouts of, and the one the release is built from and published to: the
+ * cluster's `extensionRepo` setting, '' while it is unset (and the runner refuses, releaseRunnerRefusal).
+ */
+export function releaseRunnerRepo() {
+  return liveSlotRepos()[0] || '';
+}
 /** The package a release is. */
 export const RELEASE_RUNNER_PKG = 'dev-extension';
 /** Beside the source copies in `/dev-workspaces/.release/` (release-copies.mjs sweeps only version-named directories). */
@@ -37,6 +43,30 @@ export const RELEASE_RUNNER_STATE = 'runner.json';
 export const RELEASE_RUNNER_INDEX = 'http://dev-extension-repo.dev-system.svc/index.yaml';
 /** What the chart's endpoints name, as publish-local.sh's default: Rancher's process reaches this cluster IP and no DNS name. */
 export const RELEASE_RUNNER_REPO_URL = 'http://10.43.200.80';
+
+/**
+ * Where a release's chart points Rancher for the plugin (onboarding P5, moved from P2): the in-cluster repository's
+ * address as its own Service says (`service`, the `dev-extension-repo` Service read now), so a cluster whose service
+ * range is not k3s's still gets a chart Rancher can fetch; `override` (dev-api's DEV_RELEASE_REPO_URL) when the owner
+ * sets one. Only with neither is it publish-local.sh's default above, which is what the owner's cluster's Service
+ * names anyway. Only the owner's release runner asks: a Rancher that installed Dev from a chart site has no runner,
+ * and nothing it runs reads this.
+ */
+export function releaseRunnerRepoUrlOf(service, override = '') {
+  if (/^https?:\/\/[^\s'"]+$/.test(String(override || ''))) {
+    return String(override).replace(/\/+$/, '');
+  }
+  const ip = String(service?.spec?.clusterIP || '');
+
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+    return `http://${ ip }`;
+  }
+  if (/^[0-9a-f:]+$/i.test(ip) && ip.includes(':')) {
+    return `http://[${ ip }]`;
+  }
+
+  return RELEASE_RUNNER_REPO_URL;
+}
 /** How many versions `charts` keeps, as publish-local.sh does. */
 export const RELEASE_RUNNER_KEEP = 10;
 /** The experiment workspace's own account (lte.ts's rbac.yaml binds it to `edit` in its namespace). */
@@ -142,7 +172,7 @@ export function releaseRunnerShipPrompt({ workspace = '', main = '', newest = ''
   const seen = main || newest ? ` When this was sent, main said ${ main || '?' } and the index's newest was ${ newest || '?' }, so ${ releaseRunnerNext(main, newest) }; read both again after the rebase.` : '';
 
   return [
-    `Ship this experiment${ workspace ? ` (${ workspace })` : '' }: the owner pressed Ship in the Live tab. Push it to ${ RELEASE_RUNNER_REPO }'s main as a release, then tell dev-api, which builds and publishes it in the cluster. Stop at the first step that fails, say which and why, and push nothing.`,
+    `Ship this experiment${ workspace ? ` (${ workspace })` : '' }: the owner pressed Ship in the Live tab. Push it to ${ releaseRunnerRepo() }'s main as a release, then tell dev-api, which builds and publishes it in the cluster. Stop at the first step that fails, say which and why, and push nothing.`,
     '',
     '1. In the checkout ($WS/dashboard), commit any work that is not committed yet, with a message that says what it changes.',
     '2. `git fetch origin main && git rebase origin/main`. A conflict: stop and say where.',
@@ -161,6 +191,9 @@ export function releaseRunnerShipPrompt({ workspace = '', main = '', newest = ''
  * from the pod of the workspace that holds the live slot, which is the experiment the owner pressed Ship on.
  */
 export function releaseRunnerShippedRefusal({ sha = '', binding = null, callerWorkspace = '' } = {}) {
+  if (!releaseRunnerRepo()) {
+    return { status: 409, message: `Nothing is released from here: ${ devSettingsMissing('extensionRepo') }` };
+  }
   if (!RELEASE_RUNNER_SHA.test(String(sha || ''))) {
     return { status: 400, message: 'Send the commit you pushed to main, whole: {"sha": "<40 hex characters>"} (git rev-parse HEAD).' };
   }
@@ -415,7 +448,7 @@ export const RELEASE_RUNNER_PUSH = [
  * (workspace-credential.mjs credentialHelperSource), `remote` where git fetches and pushes (GitHub's https URL).
  */
 export function releaseRunnerJob({
-  version, sha, workspace, helper, remote = `https://github.com/${ RELEASE_RUNNER_REPO }.git`, gitName = '', gitEmail = '',
+  version, sha, workspace, helper, remote = `https://github.com/${ releaseRunnerRepo() }.git`, gitName = '', gitEmail = '', repoUrl = RELEASE_RUNNER_REPO_URL,
 }) {
   const name = releaseRunnerJobName(version);
   const labels = { app: 'dev-release', 'dev.rancher.io/release': version, 'dev.rancher.io/workspace': workspace };
@@ -423,7 +456,7 @@ export function releaseRunnerJob({
   const env = (more = []) => [
     { name: 'SHA', value: sha },
     { name: 'VERSION', value: version },
-    { name: 'REPO', value: RELEASE_RUNNER_REPO },
+    { name: 'REPO', value: releaseRunnerRepo() },
     { name: 'REMOTE', value: remote },
     { name: 'PKG', value: RELEASE_RUNNER_PKG },
     ...more,
@@ -468,7 +501,7 @@ export function releaseRunnerJob({
             }),
             step('site', RELEASE_RUNNER_IMAGES.helm, RELEASE_RUNNER_SITE, {
               env: env([
-                { name: 'KEEP', value: String(RELEASE_RUNNER_KEEP) }, { name: 'REPO_URL', value: RELEASE_RUNNER_REPO_URL },
+                { name: 'KEEP', value: String(RELEASE_RUNNER_KEEP) }, { name: 'REPO_URL', value: repoUrl },
                 { name: 'GIT_NAME', value: author.name }, { name: 'GIT_EMAIL', value: author.email },
               ]),
               volumeMounts: [release],

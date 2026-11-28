@@ -28,7 +28,7 @@ import { setReleaseInstallProbe } from './page-calls';
 import { RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME } from './release-pin.mjs';
 import {
   RELEASE_INSTALL_REPO, RELEASE_INSTALL_CHART, RELEASE_INSTALL_NAMESPACE, RELEASE_INSTALL_ATTEMPTS, RELEASE_INSTALL_REFRESH_WAIT_MS,
-  RELEASE_INSTALL_POLL_MS, RELEASE_INSTALL_POLLS, RELEASE_INSTALL_PAUSE_MS, RELEASE_INSTALL_BEAT_MS,
+  RELEASE_INSTALL_POLL_MS, RELEASE_INSTALL_POLLS, RELEASE_INSTALL_PAUSE_MS, RELEASE_INSTALL_BEAT_MS, RELEASE_INSTALL_STALE_MS,
   releaseInstallCompare, releaseInstallUpgradeBody, releaseInstallOf, releaseInstallWanted, releaseInstallDecide, releaseInstallClaim,
   releaseInstallData, releaseInstallLoadDue, releaseInstallNews,
 } from './release-install.mjs';
@@ -42,6 +42,29 @@ const REPO = `${ clusterBase('local') }/v1/catalog.cattle.io.clusterrepos/${ REL
 const PLUGIN = `${ clusterBase('local') }/v1/catalog.cattle.io.uiplugins/${ RELEASE_INSTALL_NAMESPACE }/${ RELEASE_INSTALL_CHART }`;
 /** The catalog's action on Rancher's own Steve, where install-local.sh and the shell's Extensions page ask for it. */
 const UPGRADE = `/v1/catalog.cattle.io.clusterrepos/${ RELEASE_INSTALL_REPO }?action=upgrade`;
+
+/**
+ * The ClusterRepo this release came from when it is not named `dev-extension` (P2's R3): a person who added the chart
+ * repository from Rancher's UI may have called it anything. Asked only after the usual name answered 404, so a cluster
+ * whose repository has that name makes exactly the calls it always did.
+ */
+async function installedRepo(): Promise<string> {
+  const { findChartRepo } = await import('./release-repo');
+
+  return findChartRepo().catch(() => RELEASE_INSTALL_REPO);
+}
+
+const repoPath = (path: string, repo: string) => path.replace(`/catalog.cattle.io.clusterrepos/${ RELEASE_INSTALL_REPO }`, `/catalog.cattle.io.clusterrepos/${ repo }`);
+
+/**
+ * On a Rancher with no release runner (onboarding P5) the repository is read first and asked for by its name, so a
+ * press makes exactly one catalog call (criterion 5); the owner's cluster keeps install-local.sh's calls as they were.
+ */
+let knownRepo = '';
+
+export function useChartRepo(name: string): void {
+  knownRepo = name || '';
+}
 
 /** This page load, as the record names whoever holds a claim: its release, and something no other load shares. */
 export const RELEASE_INSTALL_TAB = `${ OUR_VERSION }/${ Date.now().toString(36) }-${ Math.random().toString(36).slice(2, 8) }`;
@@ -97,7 +120,7 @@ export async function readReleaseRecord(): Promise<{ configMap: Json; record: Js
  * it was taken, false when somebody wrote it in between (409), which is how a second tab loses. Install in step C4's
  * table: a live build never writes it.
  */
-async function writeReleaseRecord(configMap: Json, data: Record<string, string>): Promise<boolean> {
+export async function writeReleaseRecord(configMap: Json, data: Record<string, string>): Promise<boolean> {
   if (CHANNEL === 'live') {
     return false;
   }
@@ -122,15 +145,30 @@ async function writeReleaseRecord(configMap: Json, data: Record<string, string>)
   }
 }
 
-/** install-local.sh's refresh: the ClusterRepo told to read its index again, so the upgrade can find the version. */
-async function refreshChartRepo(): Promise<void> {
+/**
+ * install-local.sh's refresh: the ClusterRepo told to read its index again, so the upgrade can find the version. Also
+ * P5's Check for updates, the one forced refresh a person presses for (U2).
+ */
+export async function refreshChartRepo(): Promise<void> {
   if (CHANNEL === 'live') {
     return;
   }
-  await devFetch(REPO, {
+  const patch = (path: string) => devFetch(path, {
     method:  'PATCH',
     headers: { 'Content-Type': 'application/merge-patch+json' },
     body:    JSON.stringify({ spec: { forceUpdate: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z') } }),
+  });
+
+  if (knownRepo) {
+    await patch(repoPath(REPO, knownRepo));
+
+    return;
+  }
+  await patch(REPO).catch(async(e: Json) => {
+    if (Number(e?.status) !== 404) {
+      throw e;
+    }
+    await patch(repoPath(REPO, await installedRepo()));
   });
 }
 
@@ -140,7 +178,19 @@ async function askUpgrade(version: string): Promise<{ status: number; said: stri
     return { status: 0, said: 'a live build installs nothing' };
   }
   try {
-    await devFetch(UPGRADE, { method: 'POST', body: releaseInstallUpgradeBody(version), timeoutMs: 60_000 });
+    if (knownRepo) {
+      await devFetch(repoPath(UPGRADE, knownRepo), { method: 'POST', body: releaseInstallUpgradeBody(version, knownRepo), timeoutMs: 60_000 });
+
+      return { status: 201, said: '' };
+    }
+    await devFetch(UPGRADE, { method: 'POST', body: releaseInstallUpgradeBody(version), timeoutMs: 60_000 }).catch(async(e: Json) => {
+      if (Number(e?.status) !== 404) {
+        throw e;
+      }
+      const repo = await installedRepo();
+
+      await devFetch(repoPath(UPGRADE, repo), { method: 'POST', body: releaseInstallUpgradeBody(version, repo), timeoutMs: 60_000 });
+    });
 
     return { status: 201, said: '' };
   } catch (e) {
@@ -242,6 +292,11 @@ async function installAs(wanted: Json): Promise<Json> {
     const asked = await askUpgrade(wanted.version);
 
     step(`upgrade attempt ${ attempt }`, `HTTP ${ asked.status || 'none' }${ asked.said ? `: ${ asked.said }` : '' }`);
+    // A person's press that Rancher refuses for their account (P5's F3) is said at once: five more tries would be
+    // refused the same way.
+    if (wanted.press && (asked.status === 401 || asked.status === 403)) {
+      return { state: 'failed', why: `refused: ${ asked.said || `HTTP ${ asked.status }` }`, refused: asked.said || `HTTP ${ asked.status }` };
+    }
     if (asked.status === 200 || asked.status === 201) {
       for (let poll = 1; poll <= RELEASE_INSTALL_POLLS; poll++) {
         const got = await pluginVersion();
@@ -330,6 +385,80 @@ async function handOff(wanted: Json, key: string): Promise<void> {
   }
 }
 
+/**
+ * A person's press (onboarding P5): Update, Try again, Go back. The same claim and the same loop as the hand-off, with
+ * `extra` written into dev-release with the claim (the versions listed, a hold), so two pages pressing together make
+ * one catalog call: the second is told the claim is held. Answers what happened: `installed`, `failed` (with why and,
+ * when Rancher refused the person, `refused`), `held` (another page has it) or `lost`.
+ */
+export async function installByPress(wanted: { version: string; purpose: 'release' | 'rollback' }, extra: Record<string, string> = {}): Promise<{ outcome: string; why: string; refused?: string }> {
+  if (CHANNEL === 'live') {
+    return { outcome: 'lost', why: 'a live build installs nothing' };
+  }
+  const read = await readReleaseRecord();
+  const decision: Json = releaseInstallDecide({ record: read.record, wanted: wanted as Json, now: Date.now() });
+
+  if (decision.act === 'held') {
+    return { outcome: 'held', why: decision.why };
+  }
+  // Another page's fresh claim holds whatever version it names: a press here never replaces it (U6, F12). Found on
+  // p5-fresh: a second tab whose index was a few seconds behind pressed an older version over the first tab's claim,
+  // and both tabs asked Rancher to upgrade.
+  const other = read.record;
+
+  if (other?.state === 'installing' && other.by !== RELEASE_INSTALL_TAB && Date.now() - (Date.parse(other.at) || 0) < RELEASE_INSTALL_STALE_MS) {
+    return { outcome: 'held', why: `${ other.by || 'another page' } is installing ${ other.version }` };
+  }
+  // A press is a new install, even of the version a failed record names: its claim replaces that record.
+  const claim = releaseInstallClaim({
+    wanted, tab: RELEASE_INSTALL_TAB, from: OUR_VERSION, took: decision.act === 'claim' ? decision.took : '',
+  });
+
+  if (!await writeReleaseRecord(read.configMap, { ...releaseInstallData(read.configMap?.data, claim), ...extra })) {
+    return { outcome: 'held', why: 'another page took the claim first' };
+  }
+  step('pressed', `${ wanted.purpose } ${ wanted.version }`);
+  const key = `${ wanted.purpose } ${ wanted.version }`;
+
+  runningFor = key;
+  try {
+    const outcome = await installAs({ ...wanted, press: true });
+
+    if (!outcome) {
+      return { outcome: 'lost', why: 'another page took the claim over' };
+    }
+    for (let i = 0; i < 3; i++) {
+      const now = await readReleaseRecord();
+
+      if (!now.record || now.record.by !== RELEASE_INSTALL_TAB) {
+        break;
+      }
+      const record = {
+        ...now.record, state: outcome.state === 'skipped' ? 'installed' : outcome.state, why: outcome.why, at: new Date().toISOString(),
+      };
+
+      if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, record))) {
+        step(`recorded ${ record.state }`, outcome.why);
+        break;
+      }
+    }
+
+    return { outcome: outcome.state === 'skipped' ? 'installed' : outcome.state, why: outcome.why, refused: outcome.refused };
+  } finally {
+    runningFor = '';
+  }
+}
+
+/**
+ * Continue a claim whose page closed mid-install (P5: "Continuing an install another page started"), or the install
+ * back a rollback asks for, on a Rancher with no runner: the hand-off's own road, from dev-release's tracking keys in
+ * /live's shape (release-track.mjs). A press is never made here: this only carries on what was pressed, or what the
+ * checks asked for.
+ */
+export function releaseCarryOn(release: Json): void {
+  releaseHandOff(release);
+}
+
 /** The first page of the release just installed: say so, once, so the runner's checks have their ten minutes from here. */
 async function sayLoaded(release: Json): Promise<void> {
   const key = `${ release.state } ${ release.version } ${ release.rollback?.to || '' }`;
@@ -379,7 +508,7 @@ export function releaseHandOff(release: Json): void {
   }
   const wanted = releaseInstallWanted(release);
 
-  if (!wanted || running) {
+  if (!wanted || running || runningFor) {
     return;
   }
   const key = `${ wanted.purpose } ${ wanted.version }`;

@@ -1,0 +1,301 @@
+{
+  "about": [
+    "Salted SHA-256 digests of identifiers that must never appear in this repository: one person's logins, name, email,",
+    "domains, Rancher ids, cloud account, instances, addresses and credentials, and the names of colleagues.",
+    "Never the strings: personal-data-guard.mjs compares digests. A digest of a short string can be recovered by guessing,",
+    "so this keeps the identifiers out of the text of the repository; it is not encryption.",
+    "len is the identifier's length, pre a 16-bit hash of its first three characters (the scan's prefilter), edge how it may sit",
+    "in a word (part: anywhere, alnum: a whole word, digit: between non-digits). Add one with",
+    "`printf %s \"<value>\" | node pkg/dev-extension/tests/personal-data-guard.mjs --digest --label \"<label>\" --edge part`."
+  ],
+  "salt": "265d8ed554ddd6d58d2f0e59eae27aea",
+  "identifiers": [
+    {
+      "label": "github login",
+      "len": 11,
+      "pre": 60130,
+      "edge": "part",
+      "digest": "93bb6c0a11302969647964ad988b101036a348b39b6d581896140c3a31a7d1cf"
+    },
+    {
+      "label": "first name",
+      "len": 4,
+      "pre": 60130,
+      "edge": "part",
+      "digest": "f5b179698564295d5ab4db4e3b7ad70abe46ca21367d88441eec9a9d67c290a5"
+    },
+    {
+      "label": "surname",
+      "len": 7,
+      "pre": 38874,
+      "edge": "part",
+      "digest": "4fd1a6e66b5544fa1d3a6f3884167506379ecfa23308aced3002aa3d7ad1a387"
+    },
+    {
+      "label": "full name",
+      "len": 12,
+      "pre": 60130,
+      "edge": "part",
+      "digest": "be251ef028242d6ebe276f6b277b0b1a2d2264185e19977a157bdd914cc1539f"
+    },
+    {
+      "label": "email address",
+      "len": 19,
+      "pre": 27086,
+      "edge": "part",
+      "digest": "8198a4c2d1e418885975a19e05f71bde63c595697087e8ae428e820d97bbf5b2"
+    },
+    {
+      "label": "email local part and domain label",
+      "len": 15,
+      "pre": 27086,
+      "edge": "part",
+      "digest": "675a33a728bc01069c2a2a9170b4d32c837bb05e8ff2f2a1cf7524fea8b713ab"
+    },
+    {
+      "label": "email domain",
+      "len": 12,
+      "pre": 64219,
+      "edge": "part",
+      "digest": "2fefa8b7a7f8cde6717560dcd7f37d63ae9279055a140add06f84f6f6a8f2436"
+    },
+    {
+      "label": "email domain label",
+      "len": 8,
+      "pre": 64219,
+      "edge": "part",
+      "digest": "65bb7d8e97cef54ebedb77465db4d778240bf1bfd32dd5727fea4bb9fc55a242"
+    },
+    {
+      "label": "personal domain",
+      "len": 11,
+      "pre": 37649,
+      "edge": "part",
+      "digest": "a10fcd807e982a989c5b542ba5dba8b8659f01b86aeea65aaf8851716f278043"
+    },
+    {
+      "label": "personal domain label",
+      "len": 7,
+      "pre": 37649,
+      "edge": "part",
+      "digest": "6a717e28f787076ac8f87626002e47aceb51b843d084de691b51e64ee194e36b"
+    },
+    {
+      "label": "github user id",
+      "len": 8,
+      "pre": 63092,
+      "edge": "digit",
+      "digest": "d768a260ad8311311ca9a7762915b4cd96d6110272cdb49047dbfab6716a1f77"
+    },
+    {
+      "label": "rancher user id",
+      "len": 5,
+      "pre": 54056,
+      "edge": "part",
+      "digest": "522d63d88beac8a50654e8a5d03b139bb60a7f975122782c145b0a3510224af6"
+    },
+    {
+      "label": "rancher user id",
+      "len": 12,
+      "pre": 44451,
+      "edge": "part",
+      "digest": "57ce9bd0db43e8ff2bf65b479b0abf5e5309a1c928cdb8f3cea548151b12b48c"
+    },
+    {
+      "label": "rancher user id",
+      "len": 12,
+      "pre": 50361,
+      "edge": "part",
+      "digest": "ba848a51c2bc3346cc5cfb3c6698f3b2ecb3503a2ea361de5af2e6206ba68db1"
+    },
+    {
+      "label": "rancher user id",
+      "len": 12,
+      "pre": 50361,
+      "edge": "part",
+      "digest": "6dbbecc41ab10c008e96d2cc5f046f01537e8783f0ce98dfb1a6505c341ebf2f"
+    },
+    {
+      "label": "cloud credential id",
+      "len": 8,
+      "pre": 21314,
+      "edge": "part",
+      "digest": "31a512bf48e0489352602d30ab3f633e1c7d3a30f3e3ca283762a00669504d6b"
+    },
+    {
+      "label": "cloud credential id",
+      "len": 8,
+      "pre": 21314,
+      "edge": "part",
+      "digest": "d6391f197071209aae96d736337f6104d56c604a52d5786c72428d9ba67a0895"
+    },
+    {
+      "label": "downstream cluster id",
+      "len": 12,
+      "pre": 11637,
+      "edge": "part",
+      "digest": "cce09fd9d75d89b89a9dd13e1d4dfcafcc6003850eed40ba7168c2300445e6b1"
+    },
+    {
+      "label": "rancher token name",
+      "len": 11,
+      "pre": 21287,
+      "edge": "part",
+      "digest": "9c94a1926fcd127d40a67787f54fc00ccfded1276b535867a9c5a103d16f259c"
+    },
+    {
+      "label": "instance name",
+      "len": 5,
+      "pre": 38918,
+      "edge": "alnum",
+      "digest": "76616ba965657517e2c45fafb88b743827e17a00567a321fa3cd74c0f5bcd9e3"
+    },
+    {
+      "label": "instance name",
+      "len": 5,
+      "pre": 51103,
+      "edge": "alnum",
+      "digest": "e36de166bc5d92e83b6a7e7cc2fe636100568d3a4d321ed9ee16289613436c63"
+    },
+    {
+      "label": "public address",
+      "len": 13,
+      "pre": 10348,
+      "edge": "digit",
+      "digest": "2716e26644dff1ab4b394f4e38085f7891b09e5c01543fbd9577f7753258974b"
+    },
+    {
+      "label": "public address",
+      "len": 14,
+      "pre": 27299,
+      "edge": "digit",
+      "digest": "a8e61b080dd7fcf61042feba6aa5dbc6646b2f33515c65dbc9d843f6a213bad3"
+    },
+    {
+      "label": "node address",
+      "len": 10,
+      "pre": 8106,
+      "edge": "digit",
+      "digest": "b4114dd0f3a02683d1ca313c74ad534c93f42e74eff64f6c073d876fa972127c"
+    },
+    {
+      "label": "vpc id",
+      "len": 21,
+      "pre": 35911,
+      "edge": "part",
+      "digest": "992bfa6fea06c063b16f36dfd2f8ce0077cecce55e93bf7db75b7422d20ceb2a"
+    },
+    {
+      "label": "subnet id",
+      "len": 24,
+      "pre": 38493,
+      "edge": "part",
+      "digest": "a02a6873abb30adcdf76ebd8db9a4c6606cd9357708aa934d3246a989fbef896"
+    },
+    {
+      "label": "colleague login",
+      "len": 3,
+      "pre": 7298,
+      "edge": "alnum",
+      "digest": "3c73f9a9802386f2b96d819d77b18d42fbac3402d0d0fd37a39d2b44c0d4a936"
+    },
+    {
+      "label": "colleague name",
+      "len": 4,
+      "pre": 28679,
+      "edge": "alnum",
+      "digest": "dc1445449f7c21fa4b4ece96d1c4f59d063c136efae8fdb1061ff56a9f836c69"
+    },
+    {
+      "label": "colleague name",
+      "len": 8,
+      "pre": 24434,
+      "edge": "part",
+      "digest": "91d01322e2209639e8d4512a79f87f4fe6050ac1aca330e7c1707e2e3b034dbb"
+    },
+    {
+      "label": "colleague name",
+      "len": 13,
+      "pre": 28679,
+      "edge": "part",
+      "digest": "caead3272e6d6cf587a903b31e704f7d69f7da275accb461901c01e7b27df8a2"
+    },
+    {
+      "label": "colleague name",
+      "len": 4,
+      "pre": 4561,
+      "edge": "alnum",
+      "digest": "e29180a8a988474e4f0b6f42809e1b35232559f20d3bc4de74efd7feeecec558"
+    },
+    {
+      "label": "colleague login",
+      "len": 11,
+      "pre": 22301,
+      "edge": "part",
+      "digest": "ed2bd9ac22a7e51c1aa5732438e6757c522260f29a5546d199a83de271fa54b9"
+    },
+    {
+      "label": "colleague login",
+      "len": 15,
+      "pre": 18989,
+      "edge": "part",
+      "digest": "06193f88ed7234a4fab7f8317aba1ae5c641f4e1ce324368f7119537985cbf69"
+    },
+    {
+      "label": "colleague login",
+      "len": 8,
+      "pre": 57492,
+      "edge": "part",
+      "digest": "f807cf428f4e50047bbc59fb8dac23f0834c19f360680fbcdf161f90269a499b"
+    },
+    {
+      "label": "colleague login",
+      "len": 5,
+      "pre": 28990,
+      "edge": "part",
+      "digest": "04c26aff39a6431a267fcc369f2eea9a417f54be0dd24de2bf5e84aac6fbdbcf"
+    },
+    {
+      "label": "colleague login",
+      "len": 11,
+      "pre": 8495,
+      "edge": "part",
+      "digest": "510d05611ce96de0a077fd53d404eb625f8d41586cbc6139eb257e36c2e05570"
+    },
+    {
+      "label": "colleague login",
+      "len": 8,
+      "pre": 15295,
+      "edge": "part",
+      "digest": "71332434c25b7a6e1e4a7b3a99735f2f5a9e763afaa4ebc424bc7d39be98498e"
+    },
+    {
+      "label": "oauth client id",
+      "len": 20,
+      "pre": 15532,
+      "edge": "part",
+      "digest": "866eeae24ca69df97bb845f3c6b3edf47799c178063a73ca78390c394f6793f4"
+    },
+    {
+      "label": "oauth client secret",
+      "len": 40,
+      "pre": 52799,
+      "edge": "part",
+      "digest": "b273f7cd5dfba5376396156d2b5d1af1d8b842031aea2dea2a85646dec466c1f"
+    },
+    {
+      "label": "employer confluence page id",
+      "len": 10,
+      "pre": 34958,
+      "edge": "digit",
+      "digest": "2851312732d1c16a156e6e751c818c88ba6ce8b3395d189cce0818de04b8f270"
+    },
+    {
+      "label": "shared default password",
+      "len": 19,
+      "pre": 12740,
+      "edge": "part",
+      "digest": "e38d1cb4ce997004fc48d140d72b24315988b55d825d52d9474067f19703a5d6"
+    }
+  ]
+}

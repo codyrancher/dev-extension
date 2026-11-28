@@ -43,6 +43,10 @@ import { livedevP5bShare, LIVEDEV_P5B_SCATTERED, LIVEDEV_P5A_DEV_API } from './l
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
 import { siteRig, compareSites, siteFiles, siteHas } from './livedev-p5b-site.mjs';
+import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
+
+// The runner builds the cluster's own repository, its `extensionRepo` setting: these tests run as a cluster that names one.
+devSettingsUse(devSettingsFrom({ extensionRepo: 'octo-org/dev-extension' }));
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -240,7 +244,8 @@ test('the ship template: named in MESSAGE_TEMPLATES, accepted on POST /workspace
   // dev-api writes it for an experiment only, with the two versions read as it is sent.
   const branch = slice('async function templatePrompt(');
 
-  assert.match(branch, /if \(template === 'ship'\) \{\n[^\n]*\n {4}if \(repo !== RELEASE_RUNNER_REPO\) \{\n {6}throw failure\(400,/);
+  // No repository set, nothing is shipped (409, naming the setting); another repository's checkout is refused (400).
+  assert.match(branch, /if \(template === 'ship'\) \{\n[^\n]*\n {4}if \(!releaseRunnerRepo\(\)\) \{\n {6}throw failure\(409, `Nothing is shipped from here: \$\{ devSettingsMissing\('extensionRepo'\) \}`\);\n {4}\}\n {4}if \(repo !== releaseRunnerRepo\(\)\) \{\n {6}throw failure\(400,/);
   assert.match(branch, /const \[main, index\] = await Promise\.all\(\[releaseRunnerVersionAt\('main'\)\.catch\(\(\) => ''\), releaseRunnerIndex\(\{ fresh: true \}\)\]\);\n\n {4}return releaseRunnerShipPrompt\(\{ workspace, main, newest: index\.newest \}\);/);
   assert.ok(branch.indexOf("template === 'ship'") < branch.indexOf('pr > 0'), 'before the pull-request check: a ship is about no pull request');
 });
@@ -467,7 +472,7 @@ test('the runner: a shipped sha newer than the index takes the lock and makes Jo
   assert.equal(answer.release.state, 'building');
   assert.equal(answer.release.job, 'dev-release-0-3-812');
   assert.match(answer.note, /^Building 0\.3\.812 from aaaaaaaaaaaa in Job dev-release-0-3-812 \(dev-lte-dx-exp\)\./);
-  assert.deepEqual(rig.github.reads.filter((p) => p.includes('contents')), [`/repos/codyrancher/dev-extension-priv/contents/pkg/dev-extension/package.json?ref=${ SHA }`]);
+  assert.deepEqual(rig.github.reads.filter((p) => p.includes('contents')), [`/repos/octo-org/dev-extension/contents/pkg/dev-extension/package.json?ref=${ SHA }`]);
   assert.equal(rig.state().main.sha, SHA, 'main\'s head as the backstop read it, beside the shipped sha');
 
   // Its pod, step by step: the log streams into the record, and every change is pushed on /live.
@@ -823,7 +828,7 @@ function stepRepos() {
 
   /** One step's script as the Job runs it, with the scratch emptyDir as R and the stand-ins first on the PATH. */
   const run = (script, env) => sh(top, script, {
-    PATH: `${ bin }:${ process.env.PATH }`, REAL_NODE: process.execPath, REPO: 'codyrancher/dev-extension-priv', REMOTE: remote, PKG: 'dev-extension', KEEP: '10', REPO_URL: 'http://10.43.200.80', GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid', ...env,
+    PATH: `${ bin }:${ process.env.PATH }`, REAL_NODE: process.execPath, REPO: 'octo-org/dev-extension', REMOTE: remote, PKG: 'dev-extension', KEEP: '10', REPO_URL: 'http://10.43.200.80', GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid', ...env,
   });
 
   return {
@@ -948,7 +953,7 @@ test('the Job\'s steps, run: a sha not on main, a failing test, a moved charts, 
   const unknown = repos.run(RELEASE_RUNNER_FETCH, { RELEASE_DIR: path.join(repos.top, 'release-unknown'), SHA: 'e'.repeat(40), VERSION: '0.3.812' });
 
   assert.equal(unknown.status, 1);
-  assert.equal(failedLine(unknown.stdout), `[release] FAILED: ${ 'e'.repeat(40) } could not be fetched from codyrancher/dev-extension-priv: is it pushed?; nothing was published`);
+  assert.equal(failedLine(unknown.stdout), `[release] FAILED: ${ 'e'.repeat(40) } could not be fetched from octo-org/dev-extension: is it pushed?; nothing was published`);
 });
 
 // ── 7. /live's release field ────────────────────────────────────────────────────────────────────────
@@ -1041,7 +1046,8 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5b\'s piece
 
   assert.equal(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length - AFTER_P5B_AGGREGATOR, 91_420, 'ui-aggregator-api as the PUT carries it: 580 bytes left of 92,000, untouched (what came after Phase 5b measured out)');
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 410_000, `about 348,400, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24) (${ devApiAsSent() })`);
+  // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
+  assert.ok(devApiAsSent() < 420_000, `about 348,400, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24) (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5bShare(devSource);
 

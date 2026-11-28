@@ -718,6 +718,13 @@ export default class AppInstance extends SteveModel {
     const existing = await this.findClusterObject(type, namespace, name);
 
     if (existing) {
+      // A network the template leaves empty is the cloud's default for a new machine config, and the one it was made
+      // in for an existing one: a machine config whose network changed would replace its machines.
+      for (const key of ['vpcId', 'subnetId']) {
+        if (key in body && !body[key] && existing[key]) {
+          body[key] = existing[key];
+        }
+      }
       Object.assign(existing, body);
 
       return existing.save();

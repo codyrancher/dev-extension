@@ -1,7 +1,7 @@
 /**
  * Talking to OpenVPN's management interface: the part of the shared VPN that answers its questions.
  *
- * The ECM lab's VPN asks for a password and then, separately, for a one-time code: OpenVPN's
+ * A lab's VPN asks for a password and then, separately, for a one-time code: OpenVPN's
  * dynamic challenge/response. The server refuses the first login with
  * `CRV1:R,E:<state id>:<base64 username>:<prompt>`, and the client logs in again with the username
  * from the challenge and the password `CRV1::<state id>::<code>`. A server can instead announce a

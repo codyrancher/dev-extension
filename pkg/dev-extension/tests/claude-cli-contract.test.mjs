@@ -14,6 +14,7 @@ import {
 import { chatHookAsks } from '../chat-state.mjs';
 import { canonicalTool } from '../chat-format.mjs';
 import { hookAsks } from '../agent-activity.mjs';
+import { scanText, compileIdentifiers, loadDigests } from './personal-data-guard.mjs';
 
 test('every screen claude draws reads as the dialog it is (tests/fixtures/claude/screens)', () => {
   assert.deepEqual(verifyScreens(), []);
@@ -33,7 +34,8 @@ test('every word the readers key on is in a fixture or the code that reads it, s
 test('the fixtures hold nobody\'s data: no login, no address, no token', () => {
   const all = ['screens', 'transcripts', 'hooks'].flatMap((d) => fs.readdirSync(path.join(FIXTURES, d)).map((f) => fs.readFileSync(path.join(FIXTURES, d, f), 'utf8'))).join('\n');
 
-  assert.doesNotMatch(all, /codyrancher|cjackson|[\w.-]+@[\w-]+\.(com|dev|io)|sk-ant-|ghp_|oauth\/authorize\?(?!REDACTED)/);
+  assert.deepEqual(scanText(all, { compiled: compileIdentifiers(loadDigests()) }).map((h) => `line ${ h.line }: ${ h.rule }`), []);
+  assert.doesNotMatch(all, /[\w.-]+@[\w-]+\.(com|dev|io)|sk-ant-|ghp_|oauth\/authorize\?(?!REDACTED)/);
 });
 
 test('the chat and the conversation listing agree on which hook firings ask the person', () => {

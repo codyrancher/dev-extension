@@ -1,31 +1,32 @@
 <script>
-// Get set up: what is left before Dev can start work for this person, from setup-status.ts (which owns
-// every step and how each is started), and the way to the first piece of real work. My Work hosts it
-// and owns none of it: each step's button is the step's own `start()`, which prompts in place.
+// Get set up: on a first visit, one card that asks for the one thing Dev needs first, GitHub (onboarding P3,
+// decision D1), and once that is connected, the way to the first piece of real work. My Work hosts it and owns
+// none of it: the button is the GitHub step's own `start()`, the one ask (connect.ts).
 //
-// Four states: the cluster is still being set up (progress); required steps are open (a checklist);
-// all done ("You're set up", with Hide); and a required step broke (it comes back on top, and the
-// layout will not let it be removed until it is fixed).
+// Four states: the cluster is still being set up (progress); GitHub is not connected (one card: Connect
+// GitHub); its saved token stopped working (the same card: GitHub is disconnected, Replace token); and done
+// ("You're set up", with Hide, and the first piece of work). The coding agent, Jira, Figma, Confluence and the
+// VPN are never offered here: each is asked for when something that needs it is pressed.
 import {
-  Stack, Row, Box, UiText, UiButton, UiIcon, UiChip, UiInput, UiLink, UiProgressBar, UiSkeleton, UiSpinner,
+  Stack, Row, Box, UiText, UiButton, UiIcon, UiInput, UiLink, UiProgressBar, UiSkeleton, UiHeading, UiSplitButton,
 } from '../../../ui';
+import { NarrowMixin } from '../../../design/narrow';
 import { firstWork, parseWorkLink } from '../../../row-actions.mjs';
 import { home, homeRepo, serviceState } from '../../../home/home-data';
 import { connect } from '../../../home/setup-gate';
-import { openInbox } from '../../../inbox';
 import { runAction } from '../../../home/run-action';
 import { openCreateWorkspace } from '../../../create-workspace';
-import { DEV_PRODUCT, BLANK_CLUSTER, SETUP_ROUTE } from '../../../config/constants';
-
-const REQUIRED = ['cluster', 'github', 'agent'];
-const OPTIONAL = ['jira', 'figma', 'confluence', 'vpn', 'notes-backup'];
+import { DEV_PRODUCT, BLANK_CLUSTER, TOOLS_ROUTE, STRATA_ROUTE } from '../../../config/constants';
+import { ask as askConnect } from '../../../connect';
 
 export default {
   name: 'HomeSetupWidget',
 
   components: {
-    Stack, Row, Box, UiText, UiButton, UiIcon, UiChip, UiInput, UiLink, UiProgressBar, UiSkeleton, UiSpinner,
+    Stack, Row, Box, UiText, UiButton, UiIcon, UiInput, UiLink, UiProgressBar, UiSkeleton, UiHeading, UiSplitButton,
   },
+
+  mixins: [NarrowMixin],
 
   props: {
     widget: {
@@ -43,6 +44,15 @@ export default {
   },
 
   computed: {
+    /** Tools and Notes, linked from the first-visit line: the pages the side menu shows only as icons. */
+    toolsLink() {
+      return { name: TOOLS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
+    },
+
+    notesLink() {
+      return { name: STRATA_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
+    },
+
     status() {
       return home.setup;
     },
@@ -59,26 +69,22 @@ export default {
       return this.step('cluster');
     },
 
-    /** The required steps, and first-work once GitHub is done. Without a setup module, GitHub alone. */
-    checklist() {
+    /** GitHub's step: the one required step a person has (decision D1). Without a setup module, from the queue. */
+    githubStep() {
       if (this.status?.untracked) {
         const github = serviceState('github');
 
-        return github === 'done' || github === 'unknown' ? [] : [{
-          id: 'github', label: 'Connect GitHub', required: true, state: github === 'failed' ? 'failed' : 'todo', why: 'Dev reads the pull requests and issues waiting on you, and your agents push branches with it.',
-        }];
+        return github === 'done' || github === 'unknown' ? null : {
+          id: 'github', label: 'Connect GitHub', required: true, state: github === 'failed' ? 'failed' : 'todo', why: '', detail: 'Your GitHub token stopped working.',
+        };
       }
+      const step = this.step('github');
 
-      return (this.status?.steps || []).filter((one) => REQUIRED.includes(one.id) && one.id !== 'cluster');
+      return step && step.state !== 'done' ? step : null;
     },
 
     ready() {
-      return this.checklist.every((one) => one.state === 'done') && !this.installing && this.phase !== 'needs-admin';
-    },
-
-    /** The first required step not done: its button is the primary one on the page. */
-    next() {
-      return this.checklist.find((one) => one.state !== 'done')?.id || '';
+      return !this.githubStep && !this.installing && this.phase !== 'needs-admin';
     },
 
     showFirstWork() {
@@ -92,93 +98,24 @@ export default {
       return firstWork(home.queue.work);
     },
 
-    access() {
-      const access = this.step('access');
-
-      return access && access.state !== 'done' ? access : null;
-    },
-
-    optional() {
-      return (this.status?.steps || []).filter((one) => OPTIONAL.includes(one.id));
-    },
-
-    done() {
-      return this.checklist.filter((one) => one.state === 'done').length;
-    },
-
     poolUrl() {
       return `https://github.com/${ homeRepo() }/issues?q=${ encodeURIComponent('is:open is:issue no:assignee') }`;
-    },
-
-    setupTo() {
-      return { name: SETUP_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
     },
   },
 
   methods: {
-    openInbox,
-
-    // ── notifications (onboarding implementer, 2026-11-27): a step's problem or note is the inbox's to say ──
-    /**
-     * The bell's item a step points to instead of repeating it: its failure, a signed-out agent, or a done step's
-     * note the inbox also lists (a GitHub token without the `project` scope). Empty when the step says its own.
-     */
-    inboxLinkOf(one) {
-      if (['failed', 'blocked'].includes(one.state) || (one.detail && one.state !== 'done' && ['github', 'agent', 'cli'].includes(one.id))) {
-        return this.inboxIdOf(one);
-      }
-      if (one.id === 'github' && one.state === 'done' && /`project` scope/.test(one.detail || '')) {
-        return 'github-scope';
-      }
-
-      return '';
-    },
-
-    openInboxAt(one) {
-      openInbox(this.inboxLinkOf(one));
-    },
-    // ── end notifications ──
-
-    /** The bell's item for a step's problem (inbox.ts's stable ids). */
-    inboxIdOf(one) {
-      if (one.id === 'github') {
-        return home.setup?.sharedStoreConflict ? 'github-default' : 'github';
-      }
-
-      return { agent: 'cli', cli: 'cli' }[one.id] || `setup-${ one.id }`;
-    },
-
     step(id) {
       return (this.status?.steps || []).find((one) => one.id === id) || null;
-    },
-
-    icon(state) {
-      return {
-        done: 'icon-checkmark', failed: 'icon-warning', blocked: 'icon-warning', running: 'icon-spinner',
-      }[state] || 'icon-dot-open';
-    },
-
-    tone(state) {
-      return { done: 'done', failed: 'error', blocked: 'attention' }[state] || 'muted';
-    },
-
-    buttonLabel(one) {
-      if (one.id === 'github') {
-        return one.state === 'failed' ? 'Replace token' : 'Connect GitHub';
-      }
-      if (one.id === 'agent') {
-        return 'Choose your coding agent';
-      }
-
-      return one.label;
     },
 
     async start(one) {
       this.busy = one.id;
       try {
-        if (one.start) {
+        if (one.state === 'failed') {
+          await askConnect('github', { mode: 'replace' });
+        } else if (one.start) {
           await one.start();
-        } else if (one.id === 'github') {
+        } else {
           await connect('github', one.why);
         }
       } finally {
@@ -276,87 +213,59 @@ export default {
       </UiText>
     </Stack>
 
-    <!-- B and D: required steps open, or one broke. -->
-    <Stack
-      v-else-if="!ready"
-      gap="3"
+    <!--
+      B and D: GitHub is not connected yet, or its saved token stopped working. One card, one sentence, one button
+      (onboarding P3, the design's 2.1 and 4.2): nothing else is asked for here, and nothing is in an error tone.
+    -->
+    <Row
+      v-else-if="!ready && githubStep"
+      gap="4"
+      align="center"
+      justify="between"
+      wrap
+      data-testid="home-setup-github-card"
     >
-      <UiText
-        v-if="!status.untracked"
-        size="sm"
-        tone="muted"
+      <Stack
+        gap="2"
+        fill
       >
-        {{ done }} of {{ checklist.length }} done
-      </UiText>
-      <Row
-        v-for="one in checklist"
-        :key="one.id"
-        gap="3"
-        align="start"
-      >
-        <UiIcon
-          :name="icon(one.state)"
-          :tone="tone(one.state)"
-          size="md"
-        />
-        <Stack
-          gap="1"
-          fill
+        <UiHeading :level="3">
+          {{ githubStep.state === 'failed' ? 'GitHub is disconnected' : 'Connect GitHub' }}
+        </UiHeading>
+        <UiText
+          v-if="githubStep.state === 'failed'"
+          as="p"
         >
-          <UiText weight="semibold">
-            {{ one.label }}
-          </UiText>
-          <!--
-            A problem is the inbox's to say (the notifications rules, 2026-11-27: one fact in one place), so a
-            failed or blocked step links to its item in the bell rather than repeating it. Progress stays here.
-          -->
-          <!-- notifications (onboarding implementer): a short link at the step's text, not a full-width button. -->
-          <Row v-if="inboxLinkOf(one)">
-            <UiLink
-              href="#notifications"
-              :data-testid="`home-setup-${ one.id }-inbox`"
-              @click.prevent="openInboxAt(one)"
-            >
-              {{ one.state === 'done' ? 'See the note in notifications' : 'See what is wrong in notifications' }}
-            </UiLink>
-          </Row>
-          <UiText
-            v-else-if="one.detail"
-            size="sm"
-            tone="muted"
-          >
-            {{ one.detail }}
-          </UiText>
-          <UiText
-            v-if="one.state !== 'done' && one.why"
-            size="sm"
-            tone="muted"
-          >
-            {{ one.why }}
-          </UiText>
-          <Row
-            v-if="one.state !== 'done'"
-            gap="2"
-            align="center"
-            wrap
-          >
-            <UiButton
-              :variant="one.id === next ? 'primary' : 'secondary'"
-              :disabled="busy === one.id || one.state === 'blocked'"
-              :data-testid="`home-setup-${ one.id }`"
-              @click="start(one)"
-            >
-              {{ busy === one.id ? 'Opening…' : buttonLabel(one) }}
-            </UiButton>
-            <UiLink
-              v-if="one.tokenUrl"
-              :href="one.tokenUrl"
-              external
-            >Create a token</UiLink>
-          </Row>
-        </Stack>
-      </Row>
-    </Stack>
+          {{ githubStep.detail }}
+        </UiText>
+        <!-- What works before GitHub, with the two pages as links: the side menu's icons have no words. -->
+        <UiText
+          v-else
+          as="p"
+          data-testid="home-setup-works-now"
+        >
+          Dev works now: open <UiLink
+            :to="toolsLink"
+            data-testid="home-setup-tools"
+          >Tools</UiLink> and <UiLink
+            :to="notesLink"
+            data-testid="home-setup-notes"
+          >Notes</UiLink> from the side menu. Connect GitHub to see your pull requests and issues.
+        </UiText>
+      </Stack>
+      <UiSplitButton
+        variant="primary"
+        :options="[{ id: 'github', label: githubStep.state === 'failed' ? 'Replace token' : 'Connect GitHub' }]"
+        value="github"
+        :label="githubStep.state === 'failed' ? 'Replace token' : 'Connect GitHub'"
+        :busy="busy === 'github'"
+        :block="narrow"
+        testid="home-setup-github"
+        @pick="start(githubStep)"
+      >
+        {{ githubStep.state === 'failed' ? 'Replace token' : 'Connect GitHub' }}
+      </UiSplitButton>
+    </Row>
 
     <!-- C: done. -->
     <Row
@@ -390,7 +299,7 @@ export default {
 
     <!-- Start your first piece of work: through the same gate as every row. -->
     <Box
-      v-if="status && status.checked && showFirstWork && !installing && phase !== 'needs-admin'"
+      v-if="status && status.checked && ready && showFirstWork && !installing && phase !== 'needs-admin'"
       pad="3"
       tone="sunk"
       radius="card"
@@ -483,47 +392,5 @@ export default {
       </Stack>
     </Box>
 
-    <Row
-      v-if="access"
-      gap="3"
-      align="center"
-      wrap
-    >
-      <UiText size="sm">
-        Let others use Dev
-      </UiText>
-      <UiButton
-        variant="tertiary"
-        size="small"
-        @click="$router.push(setupTo)"
-      >
-        Open setup
-      </UiButton>
-    </Row>
-
-    <Row
-      v-if="optional.length && !installing"
-      gap="2"
-      align="center"
-      wrap
-    >
-      <UiText
-        size="sm"
-        tone="muted"
-      >
-        Optional, when you need them:
-      </UiText>
-      <UiChip
-        v-for="one in optional"
-        :key="one.id"
-        :selected="one.state === 'done'"
-        :tone="one.state === 'failed' ? 'error' : undefined"
-        :title="one.detail || one.why"
-        :disabled="busy === one.id"
-        @click="start(one)"
-      >
-        {{ one.label }}{{ one.state === 'done' ? ' ✓' : (one.later ? ' (later)' : '') }}
-      </UiChip>
-    </Row>
   </Stack>
 </template>

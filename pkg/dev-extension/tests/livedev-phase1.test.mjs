@@ -246,7 +246,10 @@ test('every existing App is unchanged: its fingerprint from the source is the on
     'lte-workspace':  '0.3.532|cd06f021',
     'lte-dev-server': '0.3.677|b8192775',
     'lte-storybook':  '0.3.478|3bf55518',
-    'lte-rancher':    '0.3.242|bfee3766',
+    // The Rancher tool's admin password, made for each tool since 2026-11-28 rather than one literal default
+    // (tool-password.mjs): its App moved on purpose. No lte-rancher Installation existed on the cluster then,
+    // so nothing renders again.
+    'lte-rancher':    '0.3.867|bd52277d',
     'lte-firefox':    '0.3.453|aa7204e5',
   };
 
@@ -257,9 +260,9 @@ test('every existing App is unchanged: its fingerprint from the source is the on
   assert.equal(renderFingerprint(APPS.lteWorkspaceApp(), {
     metadata: { name: 'lte-e2e-experiment', labels: {} },
     spec:     {
-      app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.ourhome.dev' },
+      app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com' },
     },
-  }), '1.2b95de70.14d398f6');
+  }), '1.2b95de70.d097087b');
   // The new App's own, so a later change to it is a change someone meant.
   assert.match(definitionVersion(APPS.extensionLiveToolApp().spec), /^[0-9a-f]{1,8}$/);
 });
@@ -331,7 +334,7 @@ function starting({ caller = '', instance = {}, holders = [] } = {}) {
 }
 
 test('the keeper\'s start of the slot goes to the ceiling and renders; every other kind starts as before; the routes refuse the slot', async() => {
-  const priv = { spec: { values: { repo: 'codyrancher/dev-extension-priv' } } };
+  const priv = { spec: { values: { repo: 'octo-org/dev-extension' } } };
   const keeper = starting({ instance: priv });
 
   assert.deepEqual(await keeper.startTool('lte-live', 'extension-live', {}, null), { kind: 'extension-live', workspace: 'lte-live', running: true });
@@ -1207,8 +1210,10 @@ test('dev-api stays under its budget, grown by Phase 1\'s pieces and little else
   const share = livedevP1Share(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 410_000, 'about 325,500, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24)');
-  assert.ok(share > 10_000 && share < 16_000, `Phase 1's pieces of dev-api: ${ share } bytes`);
+  // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
+  assert.ok(devApiAsSent() < 420_000, 'about 325,500, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24)');
+  // Under 16,500 since P1 put the live slot's repository read from the settings into it (2026-11-28).
+  assert.ok(share > 10_000 && share < 16_500, `Phase 1's pieces of dev-api: ${ share } bytes`);
   assert.ok(devSource.length - share - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P0B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 1's`);
   for (const name of ['async function followLiveSlot(', 'async function liveSlotAnswer(', 'async function liveSlotHold(', 'function liveSlotAlwaysStep(', 'async function liveSlotFollow(']) {
     assert.ok(devSource.includes(name), name);

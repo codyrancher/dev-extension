@@ -240,7 +240,7 @@ test('the wiring: the readers share secretStores, and the VPN login forgets it f
   assert.doesNotMatch(fnOf('async function secretFromStores('), /k8s\(/, 'no LIST of its own');
   assert.ok(!server.includes('vpnSecretsHeld'), 'the per-caller VPN hold went with it');
   assert.match(fnOf('async function vpnSecrets('), /if \(fresh\) \{\n\s*secretStores\.forget\(\);/);
-  assert.match(fnOf('async function vpnLogin('), /await vpnSecrets\(await ownerOfCaller\(req\), true\)/);
+  assert.match(fnOf('async function vpnLogin('), /await vpnSecrets\(await secretOwnerOf\(req\), true\)/);
 });
 
 // ── /vpn ─────────────────────────────────────────────────────────────────────────────────────
@@ -356,7 +356,7 @@ test('/vpn: a secret store that could not be read is not known rather than four 
   // The login reads the store fresh, and a store it cannot read is said as that - never "set them in Settings".
   const login = fnOf('async function vpnLogin(');
 
-  assert.match(login, /await vpnSecrets\(await ownerOfCaller\(req\), true\)\.catch\(\(e\) => \{\n\s*throw failure\(Number\(e\?\.status\) === 409 \? 409 : 503, `Your secret store could not be read/);
+  assert.match(login, /await vpnSecrets\(await secretOwnerOf\(req\), true\)\.catch\(\(e\) => \{\n\s*throw failure\(Number\(e\?\.status\) === 409 \? 409 : 503, `Your secret store could not be read/);
   assert.doesNotMatch(fnOf('async function vpnSecrets('), /\.catch\(/, 'a failed read is not an empty key');
 });
 

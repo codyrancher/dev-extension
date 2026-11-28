@@ -3,7 +3,7 @@
 // reviewed them and they are still open), or the ones you wrote. One row each, with one button for the
 // next step; the list, its order, its details and its actions are the widget's config (home-layout.mjs).
 import {
-  Stack, Row, UiBadge, UiText, UiLink, UiEmptyState, UiButton,
+  Stack, Row, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow,
 } from '../../../ui';
 import WorkList from '../WorkList.vue';
 import WorkRow from '../WorkRow.vue';
@@ -23,7 +23,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Stack, Row, UiBadge, UiText, UiLink, UiEmptyState, UiButton, WorkList, WorkRow,
+    Stack, Row, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, WorkList, WorkRow,
   },
 
   props: {
@@ -123,7 +123,7 @@ export default {
 
 <template>
   <WorkList
-    :rows="rows"
+    :rows="github === 'failed' ? [] : rows"
     :limit="config.rows"
     :loading="loading"
     :label="widget.title"
@@ -209,24 +209,17 @@ export default {
       </WorkRow>
     </template>
     <template #empty>
-      <UiEmptyState
+      <!-- Not connected, or disconnected: one quiet line in place of the list (P3, section 7), no error tone. -->
+      <UiNoticeRow
         v-if="github === 'todo' || github === 'failed'"
-        icon="icon-git"
-        :title="github === 'failed' ? 'GitHub stopped accepting your token' : 'Connect GitHub to fill this in'"
-        :description="mine
-          ? 'Your open pull requests show up here, with Fix CI when one goes red and Merge once it is approved.'
-          : 'Pull requests where someone asks for your review, or that are assigned to you, show up here, with a Review button that starts an agent on them.'"
-      >
-        <template #actions>
-          <UiButton
-            variant="link"
-            data-testid="home-connect-github"
-            @click="connectGithub"
-          >
-            {{ github === 'failed' ? 'Replace token' : 'Connect GitHub' }}
-          </UiButton>
-        </template>
-      </UiEmptyState>
+        as="div"
+        tone="muted"
+        quiet-message
+        :message="github === 'failed' ? 'GitHub is disconnected.' : 'Connect GitHub to see this.'"
+        :action="github === 'failed' ? 'Replace token' : ''"
+        data-testid="home-connect-github"
+        @action="connectGithub"
+      />
       <UiEmptyState
         v-else-if="unavailable"
         icon="icon-warning"

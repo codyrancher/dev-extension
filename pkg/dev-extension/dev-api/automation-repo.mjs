@@ -1,4 +1,4 @@
-// Automations in the skills repository (codyrancher/ai-skills-priv): layout, parsing, diffing and
+// Automations in the skills repository (the `skillsRepo` setting): layout, parsing, diffing and
 // atomic commits through GitHub's Git Data API.
 //
 // Each automation lives in its own folder under `<root>/automations/<name>/`:

@@ -1,7 +1,7 @@
 // What Jira's and Confluence's clients share (jira-service.mjs, confluence-service.mjs): how their
 // tokens are read, and which paths they may be sent to.
 //
-// Both are Atlassian *Server* products - jira.suse.com and confluence.suse.com - whose personal
+// Both are Atlassian *Server* products - the cluster's `jiraBase` and `confluenceBase` - whose personal
 // access token is a bearer token rather than Jira Cloud's `email:token`, and whose whole API is
 // under `/rest/`. Step B2 of the data-model refactor (docs/data-model/refactor-plan.md) moved both
 // tokens here from dev-api, beside GitHub's.

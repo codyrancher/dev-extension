@@ -5,7 +5,11 @@
 import { Box, Section, UiIcon, UiText } from '../../ui';
 import { WIDGETS } from '../../home/widgets';
 import { WIDGET_TYPES } from '../../home-layout.mjs';
-import { home } from '../../home/home-data';
+import { home, serviceState } from '../../home/home-data';
+import { setupCardTitle } from '../../setup-status.mjs';
+
+/** The widgets whose content is GitHub's. */
+const GITHUB_WIDGETS = ['next-up', 'pr-list', 'issue-list', 'dependabot'];
 
 export default {
   name: 'HomeFrame',
@@ -37,12 +41,28 @@ export default {
     },
 
     count() {
+      // A widget that lists GitHub's work counts nothing before GitHub is connected, or once its token stopped
+      // working: its one line says so, and a number beside it would contradict it (onboarding P3, the design's 2.2).
+      const github = serviceState('github');
+
+      if (GITHUB_WIDGETS.includes(this.widget.type) && (github === 'todo' || github === 'failed')) {
+        return null;
+      }
+
       return this.entry?.count(this.widget) ?? null;
+    },
+
+    /**
+     * The title, and for Get set up what is left: "Last step · Connect GitHub" on a first visit, the count of open
+     * steps otherwise (setup-status.mjs, setupCardTitle). A saved token that stopped working is the card's own heading.
+     */
+    title() {
+      return this.widget.type === 'setup' ? setupCardTitle(this.widget.title, home.setup?.steps) : this.widget.title;
     },
 
     /** "GitHub as of 2 min ago", in Next up's header rather than a line of its own (the audit's N6). */
     githubAge() {
-      if (this.widget.type !== 'next-up') {
+      if (this.widget.type !== 'next-up' || ['todo', 'failed'].includes(serviceState('github'))) {
         return '';
       }
       const at = Date.parse(home.queue.checkedAt || home.queue.standing?.checkedAt || '') || 0;
@@ -90,7 +110,7 @@ export default {
       boxed
       collapsible
       :level="2"
-      :title="widget.title"
+      :title="title"
       :count="count"
       :open="open"
       :head-testid="`home-widget-head-${ widget.id }`"

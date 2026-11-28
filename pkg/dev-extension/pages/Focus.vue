@@ -2032,7 +2032,7 @@ async function describeIt(task: FocusTask) {
 /** Take an issue out of the pool: assign it, then start the fix the way the Create page would. */
 async function takeIssue(task: FocusTask, issue: PoolIssue) {
   // ── onboarding: GitHub and the coding agent, asked for here if they are not set up ──
-  if (!await requireSetup(['github', 'agent'], `Fixing #${ issue.number } needs GitHub and your coding agent.`)) {
+  if (!await requireSetup(['github', 'agent', 'author'], `Fixing #${ issue.number } needs GitHub and your coding agent.`, { repo: issue.repo || DEFAULT_REPO })) {
     return;
   }
   // ── end onboarding ──
@@ -2136,7 +2136,7 @@ async function pickUpTheIssue(task: FocusTask): Promise<string> {
     return '';
   }
   // ── onboarding: the just-in-time setup gate ──
-  if (!await requireSetup(['github', 'agent'], `Fixing #${ issue } needs GitHub and your coding agent.`)) {
+  if (!await requireSetup(['github', 'agent', 'author'], `Fixing #${ issue } needs GitHub and your coding agent.`, { repo })) {
     return '';
   }
   // ── end onboarding ──

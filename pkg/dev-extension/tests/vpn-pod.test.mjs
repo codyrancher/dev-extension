@@ -1,5 +1,5 @@
 // The shared VPN's controller, run for real against a fake openvpn that speaks the management
-// interface the way the ECM lab does: password, a CRV1 challenge, the code, connected - and then,
+// interface the way the lab does: password, a CRV1 challenge, the code, connected - and then,
 // a day later, a password query nobody can answer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import {
-  vpnControllerSource, vpnStartScript, vpnObjects, vpnConfig,
+  vpnControllerSource, vpnStartScript, vpnObjects, vpnConfig, vpnRemotes, vpnProbe, VPN_SERVER_DEFAULTS,
 } from '../vpn-pod.mjs';
 
 const b64 = (s) => Buffer.from(s).toString('base64');
@@ -38,7 +38,7 @@ const server = net.createServer((c) => {
         step++;
         if (step === 1) { say(">PASSWORD:Verification Failed: 'Auth' ['CRV1:R,E:st42:" + Buffer.from('torchiaf').toString('base64') + ":Enter OTP']"); say('>PASSWORD:Need \\'Auth\\' username/password'); }
         else if (line.includes('CRV1::st42::') && !line.includes('::000000')) {
-          say('>STATE:1700000000,CONNECTED,SUCCESS,10.8.0.6,91.193.113.211,1194,,');
+          say('>STATE:1700000000,CONNECTED,SUCCESS,10.8.0.6,198.51.100.7,1194,,');
           setTimeout(() => say('>PASSWORD:Need \\'Auth\\' username/password'), 600);
         } else { say(">PASSWORD:Verification Failed: 'Auth'"); }
       }
@@ -130,10 +130,20 @@ test('a code the VPN refuses is a failed login, and says to use a fresh one', as
 });
 
 test('config, start script and objects: the shape dev-api applies', () => {
-  const conf = vpnConfig({}, '/run/vpn');
+  // No server in code: the defaults name no host and no route, and a profile with none names none.
+  assert.deepEqual([VPN_SERVER_DEFAULTS.remotes, VPN_SERVER_DEFAULTS.routes], [[], []]);
+  assert.doesNotMatch(JSON.stringify(VPN_SERVER_DEFAULTS), /host|network|\d+\.\d+\.\d+/);
+  // The person's VPN_REMOTE is the server, as their profile has it.
+  assert.equal(vpnConfig({}, '/run/vpn').match(/^remote .*$/gm), null);
+  assert.deepEqual(vpnRemotes('vpn-a.example.com:1194/udp, vpn-b.example.com bad/host!'), [
+    { host: 'vpn-a.example.com', port: 1194, proto: 'udp' }, { host: 'vpn-b.example.com', port: 1194, proto: 'udp' },
+  ]);
+  assert.deepEqual(vpnRemotes(''), []);
+  assert.deepEqual(vpnProbe('10.20.0.5:443'), { host: '10.20.0.5', port: 443 });
+  assert.equal(vpnProbe(''), null);
+  const conf = vpnConfig({ remotes: vpnRemotes('vpn-a.example.com:1194/udp,vpn-b.example.com:1194/udp') }, '/run/vpn');
 
-  // SUSE's InfraVPN, as NetworkManager has it on the desktop.
-  assert.deepEqual(conf.match(/^remote .*$/gm), ['remote us.vpn1.suse.net 1194 udp', 'remote us.vpn2.suse.net 1194 udp']);
+  assert.deepEqual(conf.match(/^remote .*$/gm), ['remote vpn-a.example.com 1194 udp', 'remote vpn-b.example.com 1194 udp']);
   assert.match(conf, /^remote-random$/m);
   assert.match(conf, /^auth SHA512$/m);
   assert.match(conf, /^data-ciphers AES-256-GCM$/m);
@@ -147,10 +157,11 @@ test('config, start script and objects: the shape dev-api applies', () => {
   assert.match(conf, /^management \/run\/vpn\/mgmt\.sock unix$/m, 'a socket in the pod\'s files, not a port on the node\'s network');
   assert.doesNotMatch(conf, /auth-nocache/, 'the server\'s session token carries reconnects without a new code');
   // With the server's routes off: none of them, and only the ones given.
-  const fixed = vpnConfig({ pullRoutes: false }, '/run/vpn');
+  const fixed = vpnConfig({ pullRoutes: false, routes: [{ network: '10.20.0.0', mask: '255.255.0.0' }] }, '/run/vpn');
 
   assert.match(fixed, /^route-nopull$/m);
-  assert.deepEqual(fixed.match(/^route .*$/gm), ['route 10.115.0.0 255.255.0.0']);
+  assert.deepEqual(fixed.match(/^route .*$/gm), ['route 10.20.0.0 255.255.0.0']);
+  assert.equal(vpnConfig({ pullRoutes: false }, '/run/vpn').match(/^route .*$/gm), null, 'and no route of anybody\'s by default');
   assert.match(vpnStartScript(), /apk add --no-cache openvpn .*\n.*\nexec node \/app\/controller\.mjs/);
   const objs = vpnObjects({ namespace: 'dev-system', token: 't' });
 

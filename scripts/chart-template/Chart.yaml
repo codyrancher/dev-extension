@@ -7,13 +7,17 @@ annotations:
   catalog.cattle.io/ui-component: plugins
   catalog.cattle.io/rancher-version: '>= 2.10.0'
   catalog.cattle.io/ui-extensions-version: '>= 3.0.0 < 5.0.0'
-  catalog.cattle.io/display-name: Dev Extension
+  catalog.cattle.io/display-name: Dev
 apiVersion: v2
 appVersion: __VERSION__
 description: >-
-  Workspaces for rancher/dashboard pointed at any Rancher, with reviews, fixes,
-  shares and agents
+  Fix issues and review pull requests in workspaces with coding agents. Needs a
+  single-node Rancher and an administrator; Dev checks your cluster before it
+  installs anything.
 name: dev-extension
 type: application
 version: __VERSION__
+# Rancher fetches a chart's icon itself (`?link=icon` on the ClusterRepo) and draws its generic one for a data URI,
+# which its fetch cannot read (seen on 2.15.3 during P2's label pass): so the site's own file, fetched by Rancher's
+# server, never by the browser.
 icon: __REPO_URL__/icon.svg

@@ -9,7 +9,8 @@
 //   dismissInboxItem(item), restoreInboxItem(item), markInboxRead() (the open panel's items seen, its FYI read)
 //
 // Item ids are stable: dev-api, apiservice, service-<id>, setup-<row>, github, github-default, cli, credential,
-// ask-<service>, vpn, github-signin, upgrading, github-scope, release, release-next, pin, live-differs,
+// ask-<service>, vpn, github-signin, github-scope, dev-version (onboarding P5: every state of Dev's version, in one
+// slot, replacing release, release-next, release-failed, release-rollback, pin and upgrading), live-differs,
 // announcement-<id>. Which items exist is inbox-items.mjs's; what was read and dismissed is inbox-state.mjs's, kept in
 // the person's preferences (`prefs.inbox`) and in this browser until dev-api keeps that field.
 import { reactive, watch as vueWatch } from 'vue';
@@ -19,6 +20,7 @@ import { watchSetupStatus, setupHealth } from './setup-status';
 import { releaseNotice, watchReleaseNotice } from './release-notice';
 import { readAgentCredential, renewAgentCredential } from './credential';
 import { openSetupPrompt } from './setup-prompt';
+import { ask as askConnect, readConnectionMeta } from './connect';
 import { promptForSecret } from './secret-prompt';
 import { onPrefs, readPrefs, patchPrefs, PrefsOp } from './prefs';
 import { watch as watchApi } from './events';
@@ -28,6 +30,7 @@ import { inboxStateMerge, inboxStateMark, inboxStateCarryOver, inboxSeen } from 
 import { liveDiffers } from './live-differs.mjs';
 import { releasePinLine, releasePinStops } from './release-pin.mjs';
 import { onReleaseNews } from './release-install';
+import { updates, updatesView, watchUpdates } from './release-updates';
 import { LIVE_FEED_EVERY_MS } from './live-feed.mjs';
 import { VPN_PATH } from './vpn';
 import { GITHUB_SIGNIN_PATH } from './github-signin';
@@ -55,11 +58,11 @@ export const inboxState = reactive<{
 });
 
 const src = reactive<{
-  setup: Json; credential: Json; live: Json; asks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string;
+  setup: Json; credential: Json; live: Json; asks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string; connections: Json;
   owner: string; local: Record<string, Mark>; prefs: Record<string, Mark> | null; asked: Record<string, { at: string; reason: string }>; now: number;
   releaseNews: Json[];
 }>({
-  setup: null, credential: null, live: null, asks: [], vpnStatus: null, signinStatus: null, pin: '', owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [],
+  setup: null, credential: null, live: null, asks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [],
 });
 
 const listeners = new Set<(view: Json) => void>();
@@ -108,6 +111,34 @@ export function liveDiffNow(): { differs: boolean; why: string; fp: string } {
   return src.live ? liveDiffers(src.live, installedVersion()) : { differs: false, why: '', fp: '' };
 }
 
+/** The one item about Dev's version (release-updates.ts), or null; `?update=<id>` draws a preview's, as Settings does. */
+function versionItem(): Json {
+  try {
+    const preview = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('update') || '' : '';
+
+    return updatesView(preview).inbox || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A1: what was read or dismissed under the ids the version item replaced stays read or dismissed. The `release` item
+ * of a version ("<v>:current", "<v>:older") answers for `dev-version`'s "installed:<v>" and "reload:<v>", so an
+ * update that ships P5 never brings back a release the person already put away.
+ */
+function carriedMarks(items: Json[], marks: Record<string, Mark>): Record<string, Mark> {
+  const item = items.find((i) => i.id === 'dev-version');
+  const old = marks.release;
+  const version = String(item?.fp || '').replace(/^(installed|reload):/, '');
+
+  if (!item || marks['dev-version']?.fp === String(item.fp) || !old || !/^(installed|reload):/.test(String(item.fp)) || !String(old.fp || '').startsWith(`${ version }:`)) {
+    return marks;
+  }
+
+  return { ...marks, 'dev-version': { ...old, fp: String(item.fp) } };
+}
+
 function recompute(): void {
   const vpnAsk = src.asked.vpn;
   const signinAsk = src.asked.signin;
@@ -117,6 +148,7 @@ function recompute(): void {
     health:        src.setup ? setupHealth() : null,
     update:        { ours: OUR_VERSION, installed: releaseNotice.installed, release: releaseNotice.release },
     credential:    src.credential,
+    connections:   src.connections,
     asks:          src.asks.filter((a: Json) => (src.setup?.steps || []).find((s: Json) => s.id === a.service)?.state !== 'done'),
     vpn:           vpnAsk && src.vpnStatus?.phase !== 'connected' ? vpnAsk : null,
     signin:        signinAsk && !src.signinStatus?.signedIn ? signinAsk : null,
@@ -125,6 +157,7 @@ function recompute(): void {
     live:          CHANNEL === 'live',
     liveDiff:      liveDiffNow(),
     announcements: shippedAnnouncements(),
+    version:       versionItem(),
     now:           src.now,
   });
 
@@ -138,7 +171,7 @@ function recompute(): void {
       seen = timed.seen as Record<string, { fp: string; at: string }>;
       writeKept(seenKey(), JSON.stringify(seen));
     }
-    inboxState.view = viewOf(timed.items, inboxStateMerge(src.prefs || {}, src.local), src.now);
+    inboxState.view = viewOf(timed.items, carriedMarks(timed.items, inboxStateMerge(src.prefs || {}, src.local) as Record<string, Mark>), src.now);
   }
   for (const listener of [...listeners]) {
     try {
@@ -202,12 +235,17 @@ function start(): void {
   }
   started = true;
   watchReleaseNotice();
+  watchUpdates();
   // The release hand-off's news, which used to be a growl (release-install.ts).
   onReleaseNews((news: Json) => {
     src.releaseNews = [...src.releaseNews.filter((n: Json) => n.kind !== news.kind), news];
   });
   watchSetupStatus((s) => {
     src.setup = s;
+    // What each saved connection said about itself (its expiry): metadata only, never a value.
+    readConnectionMeta().then((meta) => {
+      src.connections = meta;
+    }).catch(() => undefined);
   });
   onPrefs((prefs: Json) => {
     src.prefs = prefs?.inbox && typeof prefs.inbox === 'object' ? prefs.inbox : {};
@@ -296,6 +334,13 @@ function start(): void {
     src.now = Date.now();
   }, 60_000);
   vueWatch([() => installState.phase, () => installState.devApiReachable, () => installState.steps.map((s) => `${ s.status }${ s.stuck }`).join(), () => releaseNotice.installed, () => releaseNotice.release, src], recompute, { deep: true });
+  // The version item moves with its own reads (release-updates.ts); only a change to what it says is a recompute.
+  vueWatch(() => {
+    void updates.now;
+    const item = versionItem();
+
+    return item ? `${ item.group }|${ item.fp }|${ item.title }|${ item.action?.id || '' }` : '';
+  }, recompute);
   vueWatch(() => src.prefs, carryOver);
   recompute();
 }
@@ -468,6 +513,15 @@ export async function runInboxAction(item: Json): Promise<boolean> {
     await closeInbox();
 
     return openSetupPrompt('github');
+  case 'github-replace':
+    await closeInbox();
+
+    // Over the page the person is on, with the reason already said and the field empty (the design's 4.1).
+    return askConnect('github', { mode: 'replace', reason: 'This token has expired or was revoked.' });
+  case 'connection-replace':
+    await closeInbox();
+
+    return askConnect(action.service, { mode: 'replace' });
   case 'signin': {
     await closeInbox();
     const { openAgentPanel } = await import('./overlay');

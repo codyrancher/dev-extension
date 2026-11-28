@@ -30,6 +30,7 @@ import { ago } from '../workspace-rail';
 import { listRanchers } from '../ranchers';
 import { globalBrowserUrl } from '../api';
 import VpnLogin from '../components/VpnLogin.vue';
+import SharedBrowserState from '../components/setup/SharedBrowserState.vue';
 import { BROWSER_CONTEXTS_PATH, browserContextClose, browserTabClose } from '../browser-contexts';
 import { watch as watchApi } from '../events';
 import {
@@ -64,7 +65,7 @@ export default {
   name: 'DevTools',
 
   components: {
-    Box, LabeledSelect, Page, Row, Section, Spacer, Stack, UiBadge, UiBanner, UiButton, UiCode, UiDot, UiFacts, UiIconButton, UiLink, UiSpinner, UiTable, UiText, VpnLogin
+    Box, LabeledSelect, Page, Row, Section, Spacer, Stack, UiBadge, UiBanner, UiButton, UiCode, UiDot, UiFacts, UiIconButton, UiLink, UiSpinner, UiTable, UiText, VpnLogin, SharedBrowserState
   },
 
   /**
@@ -273,6 +274,18 @@ export default {
       }
     },
 
+    /** Whether there is a VPN to speak of: anything of a profile saved, or something asking for one. */
+    vpnKnown() {
+      const v = this.vpn;
+
+      if (!v) {
+        return false;
+      }
+      const none = ['VPN_REMOTE', 'VPN_USERNAME', 'VPN_PASSWORD'].every((k) => (v.missing || []).includes(k));
+
+      return !(v.configured === false && none && !(v.asks || []).length);
+    },
+
     /** One line on where the VPN stands: since when it is up, or who is waiting, or what it last said. */
     vpnFacts() {
       const v = this.vpn;
@@ -287,7 +300,7 @@ export default {
         return `Waiting for a login: ${ v.asks.map((a) => `${ a.who } asked ${ ago(a.at) }`).join('; ') }.`;
       }
       if (v.configured === false && v.missing?.length) {
-        return `Not set up: ${ v.missing.join(', ') } go in Settings → VPN.`;
+        return 'Not connected yet. Connect a VPN when something needs it.';
       }
 
       return v.note || '';
@@ -499,11 +512,13 @@ export default {
     </Box>
 
     <!--
-      The shared VPN into the ECM lab. Not one of the leased tools: one connection for everybody,
+      The shared VPN into a lab. Not one of the leased tools: one connection for everybody,
       logged into by the person once a day, and asked for by a workspace with `tools vpn`.
     -->
+    <!-- Not drawn before a VPN profile exists (onboarding P3, 3.9): a person who never connected one never reads the word. -->
     <Stack gap="4">
       <Section
+        v-if="vpnKnown()"
         boxed
         title="VPN"
         icon="icon-lock"
@@ -551,7 +566,7 @@ export default {
           as="p"
           tone="muted"
         >
-          SUSE's InfraVPN on the node's network: its routes (10.0.0.0/8, the ECM lab's Harvesters among them) are every pod's, so workspaces, the browsers and dev servers reach them with nothing to set up. It ends a session after a day; something asking for it while it is down puts a login prompt on every page. From a workspace: <UiCode>tools vpn</UiCode>.
+          Your VPN profile on the node's network: the routes its server pushes are every pod's, so workspaces, the browsers and dev servers reach the lab with nothing to set up. It ends a session after a day; something asking for it while it is down puts a login prompt on every page. From a workspace: <UiCode>tools vpn</UiCode>.
         </UiText>
         <UiText
           as="p"
@@ -645,6 +660,8 @@ export default {
           v-if="tool.kind === 'browser'"
           gap="3"
         >
+          <!-- P2's A3: a shared browser that did not start during setup is said here, with Retry. -->
+          <SharedBrowserState />
           <UiText
             as="p"
             tone="muted"

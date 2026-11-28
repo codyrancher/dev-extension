@@ -51,11 +51,11 @@ test('findings posted, replies sent, a review submitted, merged, marked ready, r
 
   // The rail's own (the Actions row's) posting, and the findings section's, which the rail hears as `posted`.
   assert.match(rail, /this\.notice = await postFindings\(this\.status\.pr, this\.repo, event, note\);\n\s+this\.taskFinished\('findings-posted'\);/);
-  assert.match(rail, /async findingsPosted\(notice\) \{\n\s+this\.notice = notice;\n\s+this\.taskFinished\('findings-posted'\);/);
-  assert.match(section, /this\.\$emit\('posted', await postFindings\(this\.prNumber, this\.repo, event\)\);/, 'only after the post resolved');
+  assert.match(rail, /async findingsPosted\(notice, task = 'findings-posted'\) \{\n\s+this\.notice = notice;\n\s+this\.taskFinished\(task\);/);
+  assert.match(section, /this\.\$emit\('posted', await postFindings\(this\.prNumber, this\.repo, event\), 'findings-posted'\);/, 'only after the post resolved');
   assert.match(section, /if \(done\.sent\) \{\n\s+taskDone\(\{ task: 'replies-sent'/);
   assert.match(section, /if \(done\.rerequested\?\.length\) \{\n\s+taskDone\(\{ task: 'reviewers-requested'/);
-  assert.match(rail, /this\.approving = null;\n\s+this\.taskFinished\('review-submitted'\);/);
+  assert.match(rail, /const \{ notice \} = await shipWithoutComments\(pr, this\.repo, live, \{[\s\S]{0,600}\}\);\n\n\s+this\.taskFinished\('review-submitted'\);/, 'the Actions row\'s Approve, after the approval');
   assert.match(rail, /if \(runs\) \{\n\s+this\.taskFinished\('ci-rerun'\);/, 'nothing failed, nothing rerun, nothing said');
   assert.match(rail, /await mergePr\(pr, this\.repo\);\n\s+this\.taskFinished\('merged'\);/);
   assert.match(rail, /if \(!done\.ok\) \{\n\s+throw new Error\(done\.error\);\n\s+\}\n\s+this\.taskFinished\('marked-ready'\);/);
@@ -66,8 +66,10 @@ test('findings posted, replies sent, a review submitted, merged, marked ready, r
   assert.match(pr, /await mergePr\(number\.value, repo\.value\);\n\s+finished\('merged'\);/);
   // The pull request view: an approval, the findings posted and the checks re-run, each after its write; the replies
   // are sent by its tracker's FindingsSection, which says so itself (above).
-  assert.match(pr, /const r = await approvePr\(number\.value, approveText\.value\.trim\(\), repo\.value\);\n\n\s+approveOpen\.value = false;\n\s+approveText\.value = '';\n\s+finished\('review-submitted'\);/);
-  assert.match(pr, /function findingsPosted\(notice: string\) \{\n\s+toast\(notice\);\n\s+finished\('findings-posted'\);/);
+  assert.match(pr, /const r = await approveWithNothing\(number\.value, repo\.value\);\n\n\s+finished\('review-submitted'\);/);
+  // "Ship it without comments" from the findings: the section says which task it finished, and both hosts pass it on.
+  assert.match(read('components/review/FindingsSection.vue'), /this\.\$emit\('posted', notice, 'review-submitted'\);/);
+  assert.match(pr, /function findingsPosted\(notice: string, task: 'findings-posted' \| 'review-submitted' = 'findings-posted'\) \{\n\s+toast\(notice\);\n\s+finished\(task\);/);
   assert.match(pr, /@posted="findingsPosted"/);
   assert.match(pr, /const runs = await rerunPrCi\(number\.value, repo\.value\);\n\n\s+if \(runs\) \{\n\s+finished\('ci-rerun'\);/);
   assert.doesNotMatch(pr, /sendReplyDrafts|submitReview/, 'one implementation of each send: FindingsSection\'s');

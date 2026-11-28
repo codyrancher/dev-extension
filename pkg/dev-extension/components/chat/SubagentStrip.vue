@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /**
  * What is running beside the conversation, said once, on one line above the composer (design
- * consult, section 6): "⟳ Waiting on 6 subagents · 22 done · Designer consult, Rebuild the Pull…
- * Show ▾". It was three things saying the same - a chip over the transcript, a line in it, and a
- * bordered box that read as a text field - at three sizes in three places (2026-11-27).
+ * consult, section 6): "⟳ Working Show ▾", or "✓ Done Show ▾" once nothing is going. One word, in a
+ * slot as wide as "Working", so the line is the same length whatever runs and Show never moves (the
+ * person, 2026-11-28); the counts are in Show's name and at the top of what it opens. It was three
+ * things saying the same - a chip over the transcript, a line in it, and a bordered box that read as a
+ * text field - at three sizes in three places (2026-11-27).
  *
  * Opened, a list of at most 200 pixels that scrolls inside itself, a row each on fixed columns -
  * icon, state, title, View - so every View lines up; at its foot, the whole panel (SubagentPanel:
@@ -17,9 +19,11 @@ import {
   Box, Row, Stack, UiButton, UiIcon, UiText,
 } from '../../ui';
 import {
-  STATE_LOOK, STATE_WORD, rowDetail, stripLine, stripList,
+  STATE_LOOK, STATE_WORD, rowDetail, stripList,
 } from '../../subagents.mjs';
-import { showLabel } from '../../subagent-show.mjs';
+import {
+  STRIP_STATE_RESERVE, showLabel, stripCounts, stripState,
+} from '../../subagent-show.mjs';
 
 const props = defineProps<{
   rows: any[];
@@ -27,8 +31,6 @@ const props = defineProps<{
   viewable?: boolean;
   /** A host with the panel: the list's foot opens it. */
   listed?: boolean;
-  /** The CLI's own turn is over: it is waiting on these. */
-  waiting?: boolean;
   /** When the person's current turn began: what ended before it is the panel's, not the list's. */
   turnAt?: string;
   /** The opened list's height at most: 200 pixels, or what the host has room for when that is less. */
@@ -60,9 +62,12 @@ const ownId = `subagent-strip-list-${ Math.random().toString(36).slice(2, 9) }`;
 const listId = computed(() => props.listId || ownId);
 let tick: ReturnType<typeof setInterval> | null = null;
 
-const line = computed(() => stripLine(props.rows, !!props.waiting));
-/** What Show opens, said in its name: "Show the 6 subagents", with the noun the line uses. */
+/** The line's one word, Working or Done. */
+const state = computed(() => stripState(props.rows));
+/** What Show opens, said in its name with the counts: "Show the 6 tasks, 2 working, 3 done". */
 const showName = computed(() => showLabel(props.rows, open.value));
+/** The counts, at the top of the opened list. */
+const counts = computed(() => stripCounts(props.rows));
 const list = computed(() => (open.value ? stripList(props.rows, props.turnAt || '') : []));
 const look = (row: any) => STATE_LOOK[row.state as keyof typeof STATE_LOOK] || STATE_LOOK.working;
 const title = (row: any) => [row.name, rowDetail(row, now.value)].filter(Boolean).join(' · ');
@@ -106,6 +111,7 @@ function close() {
       @keydown.escape.stop="close"
     >
       <Stack gap="1">
+        <UiText size="xs" tone="muted" data-testid="subagent-strip-counts">{{ counts }}</UiText>
         <Box v-for="r in list" :key="`strip-${ r.id }`" min-height="28px" data-testid="subagent-strip-row" :data-state="r.state">
           <Row gap="2" align="center">
             <UiIcon :name="look(r).icon" size="xs" :tone="look(r).tone" :spin="look(r).spin" />
@@ -129,14 +135,14 @@ function close() {
       <UiButton variant="link" size="xs" data-testid="subagent-strip-all" @click="emit('all', ($event as Event).currentTarget as Element | null)">All background work ({{ rows.length }})</UiButton>
     </Row>
     <!--
-      The line as wide as its words, and Show right after them (6 apart), outside the status so a press
-      is not read out as news. A long line truncates; Show stays whole.
+      The word in its slot, and Show right after it (6 apart), outside the status so a press is not read
+      out as news. The slot keeps the width of "Working", so Show is in one place in every state.
     -->
     <Box v-if="!lineless" min-height="24px" data-testid="subagent-strip-summary-row">
       <Row gap="3" align="center">
         <Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">
-          <UiIcon v-if="line.live" name="icon-spinner" size="sm" tone="accent" spin />
-          <UiText size="sm" tone="muted" truncate :title="line.text">{{ line.text }}</UiText>
+          <UiIcon :name="state.icon" size="sm" :tone="state.tone" :spin="state.spin" />
+          <UiText size="sm" :tone="state.tone" :reserve="STRIP_STATE_RESERVE">{{ state.word }}</UiText>
         </Row>
         <UiButton
           ref="toggle"

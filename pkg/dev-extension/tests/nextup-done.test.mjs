@@ -251,3 +251,25 @@ test('a report ages from the agent\'s last turn, never changedAt; viewing it cle
   // A workspace's own tab is never a "Read the discussion" card: only the person's discussions are.
   assert.deepEqual(discussionItems([{ ...base, hookAt: t(5), changedAt: t(1), event: 'Stop' }], { discussions: {}, seenSince: NOW - 3600_000 }), []);
 });
+
+// ── Shipped without comments (2026-11-28): skipped findings are neither pending nor to post ──
+
+test('skipped findings are not counted: "Go through 9 findings" never follows "Ship it without comments", and an all-skipped review has no card', async() => {
+  const { findingsCounts, workspaceItems: items } = await import('../next-up.mjs');
+  const comments = [
+    { id: 1, status: 'skipped' }, { id: 2, status: 'skipped' }, { id: 3, status: 'approved' }, { id: 4 }, { id: 5, status: 'skipped', submitted_at: '2026-11-28T00:00:00Z' },
+  ];
+
+  assert.deepEqual(findingsCounts(comments), { pending: 1, good: 1, skipped: 2 }, 'a submitted one is none of them');
+  assert.deepEqual(findingsCounts(Array.from({ length: 9 }, (_, id) => ({ id, status: 'skipped' }))), { pending: 0, good: 0, skipped: 9 });
+  const statuses = { 'lte-pr-1': { kind: 'review', stage: 'findings', pr: 1, title: 'A PR' } };
+  const workspaces = [{ name: 'lte-pr-1', repo: 'rancher/dashboard' }];
+  const card = (ctx) => items({ statuses, workspaces, context: { 'rancher/dashboard#1': ctx } }).map((i) => [i.task, i.data?.pending ?? null]);
+
+  assert.deepEqual(card({ findingsPending: 0, findingsGood: 0, findingsSkipped: 9 }), [], 'all skipped: no card');
+  assert.deepEqual(card({ findingsPending: 0, findingsGood: 0, findingsSkipped: 0 }), [['review-findings', null]], 'no findings at all: still "Finish the review"');
+  assert.deepEqual(card({ findingsPending: 2, findingsGood: 0, findingsSkipped: 7 }), [['review-findings', 2]], 'only the ones still to go are counted');
+  // The page counts through it, wherever it reads findings.
+  assert.match(fs.readFileSync(new URL('../home/next-up-data.ts', import.meta.url), 'utf8'), /const counts = findingsCounts\(d\.localComments \|\| \[\]\);/);
+  assert.doesNotMatch(fs.readFileSync(new URL('../home/next-up-data.ts', import.meta.url), 'utf8'), /c\.status !== 'approved'/);
+});

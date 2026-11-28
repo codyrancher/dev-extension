@@ -57,13 +57,14 @@ function liveMenuError(build) {
  * compile failed) or `off`.
  */
 export function liveMenuView({
-  admin = false, tab = null, record = undefined, pin = null, release = '',
+  admin = false, tab = null, record = undefined, pin = null, release = '', off = false,
 } = {}) {
   const view = {
     show: false, kind: 'none', tone: 'off', title: '', detail: '', workspace: '', serving: 0, ready: 0, actions: [], pin: '', pinStops: false,
   };
 
-  if (!admin) {
+  // `off`: the cluster names no repository of its own (the `extensionRepo` setting), so there is no live build.
+  if (!admin || off) {
     return view;
   }
   view.show = true;

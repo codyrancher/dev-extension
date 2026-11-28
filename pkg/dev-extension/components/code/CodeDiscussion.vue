@@ -30,13 +30,21 @@
  *
  * `session` is emitted once there is a conversation, with the title it was given; `close` from ×,
  * which leaves the conversation running.
+ *
+ * `anchor` is what the discussion is about, kept with it when it starts (discussion-anchor.ts): the comment and the
+ * code around it, so a link to the discussion can show them after they change or go. On a phone the sheet covers that
+ * place, so the sheet draws it at its top (DiscussionContext).
+ *
+ * A landing raises it with a `dev-discussion-open` event on its box (WorkspaceRail landOnDiscussion): on a phone its
+ * sheet comes up without taking the cursor, so the landing can light its first unread turn.
  */
 import {
   computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch,
 } from 'vue';
 import {
-  Box, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiModal, UiSpinner, UiText, UiTextarea,
+  Box, Divider, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiModal, UiSpinner, UiText, UiTextarea,
 } from '../../ui';
+import DiscussionContext from './DiscussionContext.vue';
 import StudioTerminal from '../StudioTerminal.vue';
 import { focusConversation } from '../../chat-focus';
 import { paneCommand, listConversations, onConversations } from '../../conversations';
@@ -46,6 +54,8 @@ import { startDiscussion } from '../../reviews';
 import { isNarrow, onNarrowChange } from '../../design/narrow';
 import type { ConversationOrigin } from '../../agent';
 import { requireSetup } from '../../setup-status';
+import { keepAnchor, keptAnchor, lookAnchor } from '../../discussion-anchor';
+import { anchorShown, anchorSnapshot } from '../../discussion-anchor.mjs';
 
 const props = withDefaults(defineProps<{
   /** The workspace whose conversations this joins. */
@@ -76,8 +86,10 @@ const props = withDefaults(defineProps<{
   sheetOnMount?: boolean;
   /** Start as its one row, the conversation drawn once the person presses Open. */
   collapsed?: boolean;
+  /** What it is about, as discussion-anchor.mjs `anchorSnapshot` takes it: kept with the conversation it starts. */
+  anchor?: Record<string, unknown> | null;
 }>(), {
-  titleFor: null, from: '', initialMessage: '', session: '', reuse: false, opener: false, placeholder: 'What do you want to know?', fill: false, sheetOnMount: true, collapsed: false,
+  titleFor: null, from: '', initialMessage: '', session: '', reuse: false, opener: false, placeholder: 'What do you want to know?', fill: false, sheetOnMount: true, collapsed: false, anchor: null,
 });
 
 const emit = defineEmits<{
@@ -160,6 +172,8 @@ async function start(message = props.initialMessage || '') {
 
     current.value = conversation.id;
     draft.value = '';
+    // Kept as it is now, once: the comment or the code may change or go before the discussion is read again.
+    keepAnchor(conversation.id, props.anchor).catch(() => false);
     emit('session', conversation.id, title);
     focusConversation(conversation.id);
   } catch (e) {
@@ -203,6 +217,48 @@ watch(() => props.collapsed, (now) => {
   if (!now && asRow.value) {
     asRow.value = false;
     wake(false);
+  }
+});
+
+/** A landing's raise: on a phone, the sheet up and the conversation drawn, the cursor left to the landing. */
+function raise() {
+  if (!narrow.value) {
+    return;
+  }
+  openSheet();
+  if (asRow.value) {
+    asRow.value = false;
+    wake(false);
+  }
+}
+
+/**
+ * What the sheet says it is about, at its top: the snapshot kept when the discussion started, else the pull request's
+ * anchor now, else what the caller drew; with what happened to it since. Reads only, once per sheet.
+ */
+const sheetAnchor = ref<any>(null);
+
+async function readSheetAnchor() {
+  const given: any = anchorSnapshot(props.anchor || null);
+  const comment = given && ['finding', 'draft', 'reply', 'thread'].includes(given.kind);
+  const want = comment
+    ? { kind: given.kind, id: Number(given.commentId) }
+    : given?.kind === 'lines' ? {
+      kind: 'lines', path: given.path, line: given.line, startLine: given.startLine || null, side: given.side,
+    } : null;
+  const [kept, lookup] = await Promise.all([
+    current.value ? keptAnchor(current.value).catch(() => null) : null,
+    want && given?.pr ? lookAnchor(given.repo, given.pr, want, 4000).catch(() => null) : null,
+  ]);
+  const shown = anchorShown(kept, lookup, want);
+  const anchor = shown.anchor || given;
+
+  sheetAnchor.value = anchor ? { anchor, since: shown.since, kept: !!kept } : null;
+}
+
+watch(sheet, (up) => {
+  if (up) {
+    readSheetAnchor();
   }
 });
 
@@ -259,6 +315,7 @@ onMounted(() => {
     }
   });
   window.addEventListener('popstate', onSheetPop);
+  (root.value?.$el || root.value)?.addEventListener?.('dev-discussion-open', raise);
   if (narrow.value && props.sheetOnMount) {
     nextTick(openSheet);
   }
@@ -269,6 +326,7 @@ onBeforeUnmount(() => {
   stopMarks();
   stopNarrow();
   window.removeEventListener('popstate', onSheetPop);
+  (root.value?.$el || root.value)?.removeEventListener?.('dev-discussion-open', raise);
   // Closed (×) while it was up: the entry it pushed goes with it, or back would land on nothing.
   if (sheetInHistory) {
     sheetInHistory = false;
@@ -429,6 +487,7 @@ onBeforeUnmount(() => {
     v-if="narrow && sheet"
     size="large"
     :padded="false"
+    fill
     :title="`Discussion: ${ where }`"
     @close="closeSheet"
   >
@@ -453,64 +512,84 @@ onBeforeUnmount(() => {
     <template #head>
       <slot name="actions" />
     </template>
-    <UiBanner
-      v-if="error"
-      color="error"
-      :label="error"
-    />
-    <Box
-      v-if="waiting"
-      pad="3"
+    <!-- What it is about over the conversation, which keeps the rest of the height and alone scrolls its history. -->
+    <Stack
+      gap="0"
+      fill
+      data-testid="discussion-sheet"
+      :data-conversation="current || null"
     >
-      <Stack gap="2">
-        <UiTextarea
-          v-model="draft"
-          :rows="3"
-          :placeholder="placeholder"
-          :aria-label="`Your question about ${ where }`"
-          @keydown.enter.ctrl.prevent="send"
+      <template v-if="sheetAnchor">
+        <DiscussionContext
+          :anchor="sheetAnchor.anchor"
+          :since="sheetAnchor.since"
+          :kept="sheetAnchor.kept"
         />
-        <Row gap="2">
+        <Divider />
+      </template>
+      <UiBanner
+        v-if="error"
+        color="error"
+        :label="error"
+      />
+      <Box
+        v-if="waiting"
+        pad="3"
+      >
+        <Stack gap="2">
+          <UiTextarea
+            v-model="draft"
+            :rows="3"
+            :placeholder="placeholder"
+            :aria-label="`Your question about ${ where }`"
+            @keydown.enter.ctrl.prevent="send"
+          />
+          <Row gap="2">
+            <UiButton
+              size="small"
+              variant="primary"
+              :disabled="!draft.trim()"
+              @click="send"
+            >
+              Ask
+            </UiButton>
+          </Row>
+        </Stack>
+      </Box>
+      <Box
+        v-else-if="!current"
+        pad="4"
+      >
+        <Row
+          gap="3"
+          align="center"
+          justify="center"
+        >
+          <UiSpinner
+            v-if="starting"
+            size="sm"
+            :label="`Opening a conversation about ${ where }…`"
+          />
           <UiButton
-            size="small"
+            v-else-if="error"
             variant="primary"
-            :disabled="!draft.trim()"
-            @click="send"
+            size="small"
+            @click="start()"
           >
-            Ask
+            Try again
           </UiButton>
         </Row>
-      </Stack>
-    </Box>
-    <Box
-      v-else-if="!current"
-      pad="4"
-    >
-      <Row
-        gap="3"
-        align="center"
-        justify="center"
+      </Box>
+      <Box
+        v-else
+        fill
       >
-        <UiSpinner
-          v-if="starting"
-          size="sm"
-          :label="`Opening a conversation about ${ where }…`"
+        <StudioTerminal
+          :key="current"
+          :session="current"
+          :command="paneCommand(workspace, current)"
         />
-        <UiButton
-          v-else-if="error"
-          variant="primary"
-          size="small"
-          @click="start()"
-        >
-          Try again
-        </UiButton>
-      </Row>
-    </Box>
-    <StudioTerminal
-      v-else
-      :key="current"
-      :session="current"
-      :command="paneCommand(workspace, current)"
-    />
+      </Box>
+    </Stack>
   </UiModal>
 </template>

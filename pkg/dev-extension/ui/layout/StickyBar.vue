@@ -7,6 +7,10 @@
  *
  * Stuck is read off a zero-height sentinel just above the bar: once the sentinel has scrolled out of the
  * top of the scroller, the bar is pinned. `sticky=false` is a plain heading row (desktop's group headers).
+ *
+ * `edge="bottom"` is the other use: a card's action bar on a phone, kept in view at the bottom of the screen
+ * while the card above it is taller than the screen (P2's setup card). Its sentinel sits just below it, its rule
+ * is above it while stuck, and it holds its content at full width.
  */
 export default {
   name: 'StickyBar',
@@ -37,6 +41,12 @@ export default {
       default:   '',
       validator: (v) => ['', 'raised'].includes(v),
     },
+    /** Which edge of its scroller it sticks to: 'top' (a heading) or 'bottom' (an action bar). */
+    edge: {
+      type:      String,
+      default:   'top',
+      validator: (v) => ['top', 'bottom'].includes(v),
+    },
   },
 
   data() {
@@ -45,6 +55,9 @@ export default {
 
   watch: {
     sticky() {
+      this.observe();
+    },
+    edge() {
       this.observe();
     },
   },
@@ -65,10 +78,12 @@ export default {
       if (!this.sticky || typeof IntersectionObserver === 'undefined' || !this.$refs.sentinel) {
         return;
       }
-      // The sentinel leaves the scroller's top edge exactly when the bar starts to stick.
+      // The sentinel leaves the scroller's edge exactly when the bar starts to stick.
+      const bottom = this.edge === 'bottom';
+
       this.observer = new IntersectionObserver(([entry]) => {
-        this.stuck = !entry.isIntersecting && entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0) + 1;
-      }, { rootMargin: '-1px 0px 0px 0px', threshold: [0] });
+        this.stuck = !entry.isIntersecting && (bottom ? entry.boundingClientRect.top > (entry.rootBounds?.bottom ?? Infinity) - 1 : entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0) + 1);
+      }, { rootMargin: bottom ? '0px 0px -1px 0px' : '-1px 0px 0px 0px', threshold: [0] });
       this.observer.observe(this.$refs.sentinel);
     },
   },
@@ -77,17 +92,24 @@ export default {
 
 <template>
   <div
+    v-if="edge === 'top'"
     ref="sentinel"
     class="sticky-bar__sentinel"
     aria-hidden="true"
   />
   <div
     class="sticky-bar"
-    :class="{ 'sticky-bar--sticky': sticky, 'sticky-bar--stuck': sticky && stuck, 'sticky-bar--controls': controls, 'sticky-bar--raised': tone === 'raised' }"
+    :class="{ 'sticky-bar--sticky': sticky, 'sticky-bar--stuck': sticky && stuck, 'sticky-bar--controls': controls, 'sticky-bar--raised': tone === 'raised', 'sticky-bar--bottom': edge === 'bottom' }"
     v-bind="$attrs"
   >
     <slot />
   </div>
+  <div
+    v-if="edge === 'bottom'"
+    ref="sentinel"
+    class="sticky-bar__sentinel"
+    aria-hidden="true"
+  />
 </template>
 
 <style lang="scss" scoped>
@@ -133,5 +155,19 @@ export default {
 /* After the rules above, so it wins over both grounds they paint. */
 .sticky-bar--raised {
   background: var(--dev-card-bg);
+}
+
+/* An action bar: its content at full width, and its rule above it while something passes under it. */
+.sticky-bar--bottom {
+  display:       block;
+  top:           auto;
+  bottom:        0;
+  padding:       var(--dev-space-2) 0;
+  border-top:    1px solid transparent;
+  border-bottom: 0;
+
+  &.sticky-bar--stuck {
+    border-top-color: var(--border);
+  }
 }
 </style>

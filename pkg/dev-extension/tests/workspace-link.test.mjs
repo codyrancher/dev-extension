@@ -244,8 +244,9 @@ test('conversation-unread.md: unread until clicked, a question until answered, m
   assert.match(read('components/ChatPane.vue'), /if \(!since\) \{\n\s+return '';\n\s+\}/, 'no divider without a time to put it after');
   assert.match(rail, /:unread="unread\[tab\.name\] \|\| ''"/);
   assert.match(read('components/tabbed/ConversationTabbed.vue'), /li\.tab:not\(\.active\) a:has\(\[data-unread\]\) \{\n\s+background-color: color-mix\(in srgb, var\(--dev-accent\) 12%, transparent\);/);
-  // Whatever the stage: a discussion is landed beside its anchor when it is on the page, else on its own.
-  assert.match(rail, /if \(key && this\.placeOfFinding\(key\)\) \{\n\s+this\.goToAsk\(\{ id: named, comment: key \}\);\n\s+\} else \{\n\s+this\.currentConversation = named;\n\s+this\.popped = true;/);
+  // Whatever the stage: a discussion is landed beside its anchor when it is on the page, else where its anchor still is
+  // (the pull request view) or on its own with what it is about at its top (landAway, discussion-anchor.mjs).
+  assert.match(rail, /if \(key && this\.placeOfFinding\(key\)\) \{\n\s+this\.goToAsk\(\{ id: named, comment: key \}\);\n\s+\} else \{\n\s+this\.landAway\(named, found\.title\);/);
   // The "New" divider over what is unread, in a discussion and in the strip.
   assert.match(discussion, /provide\('devTurnsNewSince', newSince\);/);
   assert.match(rail, /provide\(\) \{\n\s+return \{ devTurnsNewSince: computed\(\(\) => this\.newSinceShown\) \};/);
@@ -260,8 +261,8 @@ test('a landing wins over the transcript pinning itself to the bottom, and a tal
 
   assert.match(attention, /const HOLD_SCROLL_MS = 5000;/);
   assert.match(attention, /const start = opts\.block === 'start' \|\| span > b\.height;/, 'taller than the scroller: its top at the top');
-  assert.match(attention, /new ResizeObserver\(\(\) => \{\n\s+if \(held\?\.box === box && Date\.now\(\) < held\.until\) \{\n\s+place\('auto'\);/);
-  assert.match(attention, /\['wheel', 'touchmove', 'pointerdown', 'keydown'\]\.forEach\(\(type\) => box\.addEventListener\(type, mine/, 'until the person scrolls or presses');
+  assert.match(attention, /new ResizeObserver\(\(\) => \{\n\s+if \(held\?\.box === lead && Date\.now\(\) < held\.until\) \{\n\s+place\('auto'\);/);
+  assert.match(attention, /scrollers\.forEach\(\(s\) => \['wheel', 'touchmove', 'pointerdown', 'keydown'\]\.forEach\(\(type\) => s\.addEventListener\(type, mine/, 'until the person scrolls or presses, in either scroller');
   const pane = read('components/ChatPane.vue');
 
   assert.match(pane, /if \(!user && scrollHeld\(el\)\) \{\n\s+return;/);
@@ -280,9 +281,9 @@ test('findings stage: a link to a finding\'s discussion opens the Findings sheet
   const disc = rail.slice(rail.indexOf('    landOnDiscussion('), rail.indexOf('    landOnConversation('));
 
   assert.match(disc, /\[data-ask="finding-\$\{ key \}"\] \[data-testid="code-discussion"\]/, 'the discussion under that finding');
-  assert.match(disc, /const fresh = box\?\.querySelector\?\.\('\[data-turn-new="first"\]'\);/, 'switched to its first unread turn');
+  assert.match(disc, /const fresh = scope\?\.querySelector\?\.\('\[data-turn-new="first"\]'\);/, 'switched to its first unread turn');
   assert.match(disc, /kind === 'results' \? `Unread reply from the agent in \$\{ title \}`/, 'announced');
-  assert.match(disc, /reveal: fresh \? box\.querySelector\('\[data-testid="chat-new-divider"\]'\) : null,/, 'the divider in view');
+  assert.match(disc, /reveal: fresh \? scope\.querySelector\('\[data-testid="chat-new-divider"\]'\) : null,/, 'the divider in view');
   assert.match(disc, /hold: {3}kind === 'question' \? 'answer' : kind === 'results' \? 'read' : 'time',/, 'held until read');
   // The finding's card is where the discussion is drawn, and carries the key the landing looks for.
   const section = read('components/review/FindingsSection.vue');

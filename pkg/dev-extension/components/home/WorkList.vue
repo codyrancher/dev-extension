@@ -162,6 +162,7 @@ export default {
         <UiButton
           variant="tertiary"
           size="small"
+          flush
           :aria-expanded="String(all)"
           @click="all = !all; page = 1"
         >

@@ -64,7 +64,7 @@ function uiAggOid(dotted) {
   return uiAggDer(0x06, Buffer.from(out));
 }
 
-/** RFC 5280 4.1.2.5: UTCTime through 2049, GeneralizedTime from 2050, seconds and a Z in both. */
+/** RFC 5280 section 4.1.2.5: UTCTime through 2049, GeneralizedTime from 2050, seconds and a Z in both. */
 function uiAggTime(ms) {
   const date = new Date(ms);
   const digits = date.toISOString().replace(/[-:T]/g, '').slice(0, 14);

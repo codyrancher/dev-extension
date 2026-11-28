@@ -19,7 +19,7 @@ import {
 } from '../ui';
 import Facts from './ui/Facts.vue';
 import {
-  jiraOptions, jiraProposal, jiraApply, dismissJiraRecommendation, amendJiraRecommendation, jiraEmbed, JIRA_BASE
+  jiraOptions, jiraProposal, jiraApply, dismissJiraRecommendation, amendJiraRecommendation, jiraEmbed, jiraBase
 } from '../jira';
 import { devFetch, workspaceMediaListUrl, workspaceMediaFileUrl } from '../api';
 import { artifactKind } from '../artifact-kind';
@@ -268,7 +268,7 @@ export default {
     },
 
     jiraUrl() {
-      return `${ JIRA_BASE }/browse/${ this.bug }`;
+      return `${ jiraBase() }/browse/${ this.bug }`;
     },
   },
 

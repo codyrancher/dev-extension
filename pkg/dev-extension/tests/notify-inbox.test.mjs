@@ -37,7 +37,7 @@ const everything = () => items({
   health:        { services: [{ id: 'aggregator-apiservice', label: 'UI aggregator APIService', state: 'down', reason: 'FailedDiscoveryCheck' }, { id: 'agent', label: 'Agent pod', state: 'missing', reason: 'not created' }] },
   setup:         setup({ github: { fatal: true, detail: 'GitHub refused this token (401: Bad credentials).' }, health: { github: { conflict: true }, cli: { claude: { state: 'signed-out', detail: 'Claude is signed out.' } } } }),
   update:        { ours: '0.3.899', installed: '0.3.900', release: { state: 'ready', version: '0.3.901' } },
-  credential:    { userName: 'cody', expiresAt: '2026-11-27T11:00:00Z', expired: true },
+  credential:    { userName: 'mona', expiresAt: '2026-11-27T11:00:00Z', expired: true },
   asks:          [{ service: 'confluence', reason: 'A conversation tried to search Confluence, and no Confluence token is set.', at: '2026-11-27T11:50:00Z' }],
   vpn:           { at: '2026-11-27T11:55:00Z', reason: 'lte-pr-1 needs the lab' },
   signin:        { at: '2026-11-27T11:56:00Z', reason: '' },
@@ -48,8 +48,12 @@ const everything = () => items({
   ],
   liveDiff:      { differs: true, why: 'Live has changes not in stable: its checkout has uncommitted changes.' },
   announcements: [{
-    id: 'inbox', title: 'Dev\'s notifications are in one place now.', body: 'The bell lists what needs you.', since: '0.3.900', until: '',
+    id: 'inbox', title: 'Dev\'s notifications are in one place now.', body: 'The bell lists what needs you.', since: '0.3.900', until: '', action: { label: 'Open My Work', route: 'dev-c-cluster-my-work' },
   }],
+  // Onboarding P5: the one item about Dev's version (release-updates.mjs), here a failed install that needs a press.
+  version:       {
+    id: 'dev-version', group: 'needs', title: 'Dev 0.3.901 couldn\'t be installed, so this Rancher stays on 0.3.900. Nothing changed. Press Try again.', action: { id: 'update', label: 'Try again', version: '0.3.901' }, menu: [{ id: 'dismiss', label: 'Dismiss' }], fp: 'install-timeout:0.3.901:', declineInCaret: true,
+  },
 });
 
 // ── The inbox: groups, badge, buttons (criteria 8 to 10) ─────────────────────────────────────
@@ -67,7 +71,10 @@ test('items come Blocking, then Needs you, then For your information, each with 
   assert.match(panel, /blocking: \{ icon: 'icon-error', tone: 'error', label: INBOX_GROUP_LABEL\.blocking \}/);
   assert.match(panel, /needs: {4}\{ icon: 'icon-warning', tone: 'attention', label: INBOX_GROUP_LABEL\.needs \}/);
   assert.match(panel, /fyi: {6}\{ icon: 'icon-info', tone: 'muted', label: INBOX_GROUP_LABEL\.fyi \}/);
-  assert.match(panel, /<UiNoticeRow\n\s+v-for="item in view\.shown"/, 'one list, in the view\'s order');
+  assert.match(panel, /<template\n\s+v-for="item in view\.shown"/, 'one list, in the view\'s order');
+  // The version item (onboarding P5) is the same row with its split button in place of the action and Dismiss words.
+  assert.match(panel, /<UiNoticeRow\n\s+v-if="item\.id === 'dev-version'"/);
+  assert.match(panel, /<UiNoticeRow\n\s+v-else\n\s+:icon="severity\[item\.group\]\.icon"/);
   // Empty: one line, "Nothing new.", with a check (v2 check 10); the bell has no badge then (criterion 8).
   assert.match(panel, /<UiNoticeRow\n\s+v-if="!view\.shown\.length"\n\s+as="div"\n\s+icon="icon-checkmark"\n\s+tone="done"\n\s+message="Nothing new\."/);
   assert.doesNotMatch(panel, /group\.label|view\.heading|dev-inbox-summary|<UiBadge/);
@@ -91,7 +98,7 @@ test('the badge counts unread Blocking and Needs you items, is red with anything
 });
 
 test('with nothing to do but news unread, the bell shows a neutral count of it, and its name says every count in words', () => {
-  const news = items({ setup: setup({ health: { github: { conflict: false } } }), pin: 'Pinned to 0.3.898: 0.3.899 failed its checks.', announcements: [{ id: 'a', title: 'T.', body: 'B.', since: '0.3.900' }] });
+  const news = items({ setup: setup({ health: { github: { conflict: false } } }), announcements: [{ id: 'a', title: 'T.', body: 'B.', since: '0.3.900' }, { id: 'b', title: 'U.', body: 'C.', since: '0.3.899' }] });
   const view = inboxView(news, {}, NOW);
 
   assert.equal(view.badge, 0, 'nothing needs you');
@@ -201,7 +208,8 @@ test('each item has at most one action and the word "Dismiss", never an icon, an
 test('opening reads FYI items; Needs you stays unread until fixed or dismissed; a dismissal holds until the item changes', () => {
   const all = everything();
   const fyi = all.find((i) => i.group === 'fyi' && i.dismissible);
-  const needs = all.find((i) => i.id === 'credential');
+  // The VPN's ask (onboarding P3 moved the drawer's token out of the inbox, sign-off F).
+  const needs = all.find((i) => i.id === 'vpn');
   let state = {};
 
   state = { ...state, [fyi.id]: inboxStateMark(state[fyi.id], fyi, 'read', NOW), [needs.id]: inboxStateMark(state[needs.id], needs, 'read', NOW) };
@@ -212,14 +220,14 @@ test('opening reads FYI items; Needs you stays unread until fixed or dismissed; 
   state = { ...state, [needs.id]: inboxStateMark(state[needs.id], needs, 'dismissed', NOW) };
   assert.equal(inboxView(all, state, NOW).shown.some((i) => i.id === needs.id), false);
   // A new expiry is a new item: the old dismissal does not hide it (criterion 14).
-  const renewed = items({ credential: { userName: 'cody', expiresAt: '2026-11-27T12:30:00Z' } });
+  const renewed = items({ vpn: { at: '2026-11-27T12:30:00Z', reason: 'lte-pr-2 needs the lab' } });
 
-  assert.ok(inboxView(renewed, state, NOW).shown.some((i) => i.id === 'credential'));
+  assert.ok(inboxView(renewed, state, NOW).shown.some((i) => i.id === 'vpn'));
   // Show dismissed lists the last 30 days, and Restore brings an item back (criterion 15).
-  assert.deepEqual(inboxView(all, state, NOW).dismissed.map((i) => i.id), ['credential']);
+  assert.deepEqual(inboxView(all, state, NOW).dismissed.map((i) => i.id), ['vpn']);
   assert.deepEqual(inboxView(all, state, NOW + 31 * 24 * 3600_000).dismissed, []);
   state = { ...state, [needs.id]: inboxStateMark(state[needs.id], needs, 'restored', NOW + 1) };
-  assert.ok(inboxView(all, state, NOW).shown.some((i) => i.id === 'credential'));
+  assert.ok(inboxView(all, state, NOW).shown.some((i) => i.id === 'vpn'));
 });
 
 test('marks from the person\'s preferences and from this browser are read together, the newer winning, and carried over once', () => {
@@ -252,9 +260,9 @@ test('every ask is a Needs you item with a Connect, as are the VPN and the share
   assert.equal(all.find((i) => i.id === 'ask-confluence').action.id, 'connect');
   assert.equal(all.find((i) => i.id === 'vpn').group, 'needs');
   assert.equal(all.find((i) => i.id === 'github-signin').group, 'needs');
-  // The release hand-off's news, which was a growl: a failed install needs you, a rollback is news with Reload.
-  assert.equal(all.find((i) => i.id === 'release-failed').group, 'needs');
-  assert.equal(all.find((i) => i.id === 'release-rollback').action.id, 'reload');
+  // Since onboarding P5 the release hand-off's news is the one version item: a failed install needs you.
+  assert.equal(all.find((i) => i.id === 'dev-version').group, 'needs');
+  assert.ok(!all.some((i) => ['release', 'release-next', 'release-failed', 'release-rollback', 'pin', 'upgrading'].includes(i.id)), 'the five ids and upgrading fold into dev-version (A1)');
   assert.doesNotMatch(read('release-install.ts'), /growl\//);
   assert.match(read('inbox.ts'), /function rememberAsk\(kind: 'vpn' \| 'signin', asks: Json\[\], done: boolean\): void \{/, 'remembered after Not now, until it is done or dismissed');
 });
@@ -281,19 +289,24 @@ test('announcement files: checked, one per release, past their until nowhere, au
   assert.match(read('CLAUDE.md'), /\*\*Announcements\*\* are how a release tells people something/);
 });
 
-test('one release item: "What changed" when notes exist, Reload only in a tab on an older bundle, and none with nothing to say', () => {
-  const older = items({ update: { ours: '0.3.899', installed: '0.3.900' }, announcements: [{ id: 'a', title: 'T.', body: 'B.', since: '0.3.900' }] }).filter((i) => i.id === 'release');
+test('one version item (onboarding P5): passed through whole, and a release\'s plain announcement is read under its What changed', () => {
+  const version = {
+    id: 'dev-version', group: 'fyi', title: 'Dev 0.3.900 is installed. Reload this page to use it.', action: { id: 'reload', label: 'Reload page' }, menu: [{ id: 'changed', label: 'What changed' }, { divider: true }, { id: 'dismiss', label: 'Dismiss' }], fp: 'reload:0.3.900',
+  };
+  const older = items({ update: { ours: '0.3.899', installed: '0.3.900' }, version, announcements: [{ id: 'a', title: 'T.', body: 'B.', since: '0.3.900' }] });
 
-  assert.equal(older.length, 1);
-  assert.equal(older[0].action.label, 'Reload page');
-  assert.match(older[0].notes, /T\. B\./);
-  const notes = [{ id: 'a', title: 'T.', body: 'B.', since: '0.3.900' }];
-  const current = items({ announcements: notes }).find((i) => i.id === 'release');
+  assert.equal(older.filter((i) => i.id === 'dev-version').length, 1);
+  assert.equal(older.find((i) => i.id === 'dev-version').action.label, 'Reload page');
+  assert.ok(!older.some((i) => i.id === 'announcement-a'), 'a plain announcement is under What changed (U22)');
+  const notes = [{ id: 'a', title: 'T.', body: 'B.', since: '0.3.900' }, { id: 'b', title: 'Go.', body: 'B.', since: '0.3.900', action: { label: 'Open My Work', route: 'dev-c-cluster-my-work' } }];
 
-  assert.equal(current.action.id, 'notes', 'no Reload when this tab is on it: "What changed" opens the notes');
-  assert.equal(current.title, 'Dev 0.3.900 is out.', 'the news is the sentence\'s own words');
-  assert.equal(items().find((i) => i.id === 'release'), undefined, 'no notes, and this tab is on it: no item, rather than "No notes were written"');
-  assert.equal(items({ live: true, update: { ours: '0.3.899', installed: '0.3.900' }, announcements: notes }).find((i) => i.id === 'release').action.id, 'notes', 'a live tab follows the build');
+  assert.ok(items({ version: null, announcements: notes }).some((i) => i.id === 'announcement-b'), 'one with an action keeps its own item');
+  assert.equal(items().find((i) => i.id === 'dev-version'), undefined, 'nothing about versions to say: no item');
+  // The version item does not add to the bell's neutral count (U38): only a failure that needs a press counts.
+  const quiet = inboxView(items({ version: { ...version, quiet: true } }), {}, NOW);
+
+  assert.equal(quiet.fyiUnread, 0);
+  assert.equal(quiet.unseen, 1, 'the bell still pulses for it');
   assert.match(read('components/InboxPanel.vue'), /if \(item\.action\?\.id === 'notes'\) \{\n\s+this\.expanded = \{ \.\.\.this\.expanded, \[item\.id\]: !this\.expanded\[item\.id\] \};/);
 });
 
@@ -307,10 +320,10 @@ test('every item has a time: its own, or when this browser first saw it at its c
 
   assert.equal(later.changed, false);
   assert.deepEqual(later.items.map((i) => i.at), first.items.map((i) => i.at), 'the same item keeps its time');
-  const moved = all.map((i) => (i.id === 'pin' ? { ...i, fp: 'changed' } : i));
+  const moved = all.map((i) => (i.id === 'dev-version' ? { ...i, fp: 'changed' } : i));
   const after = inboxSeen(moved, first.seen, NOW + 60_000);
 
-  assert.equal(after.items.find((i) => i.id === 'pin').at, new Date(NOW + 60_000).toISOString(), 'a changed item is dated again');
+  assert.equal(after.items.find((i) => i.id === 'dev-version').at, new Date(NOW + 60_000).toISOString(), 'a changed item is dated again');
   assert.equal(after.items.find((i) => i.id === 'vpn').at, all.find((i) => i.id === 'vpn').at, 'an item with its own time keeps it');
   assert.match(read('inbox.ts'), /const timed = inboxSeen\(items, seen, Date\.now\(\)\);/);
 });
@@ -333,13 +346,20 @@ test('each item is one sentence of at most 120 characters, saying what is wrong 
   for (const item of states.flat()) {
     const text = item.title;
 
+    // The version item (onboarding P5, the design's 1.1 and 1.2) says the fact, then the release's summary or the fix:
+    // its own words are held by tests/p5-updates.test.mjs.
+    if (item.id === 'dev-version') {
+      continue;
+    }
     assert.ok(text.length <= 120, `${ item.id }: ${ text.length } characters`);
     assert.equal(item.why, '', `${ item.id }: no subtitle`);
     assert.match(text, /^[A-Z][^]*\.$/, `${ item.id }: one sentence`);
     assert.equal((text.match(/[.?!](\s|$)/g) || []).length, 1, `${ item.id }: one sentence: ${ text }`);
     assert.doesNotMatch(text, /\b[45]\d\d\b|ui-aggregator-api|APIService|dev-api|status chip|\b(ago|just now)\b|\d{1,2}:\d{2}/i, `${ item.id }: ${ text }`);
     assert.doesNotMatch(text, /!|successfully/);
-    if (!/^(release|announcement-)/.test(item.id)) {
+    // A credential that stopped working is said in onboarding P3's words (its section 8.3): what stopped, and why in
+    // brackets; its one action says what to do.
+    if (!/^(release|announcement-|connection-)/.test(item.id) && item.id !== 'cli') {
       assert.match(text, /, so |, and | and | before | because /, `${ item.id } says its effect: ${ text }`);
     }
   }
@@ -474,10 +494,16 @@ test('the desktop panel hangs 8px under the bar the bell sits in, not into it', 
   assert.match(read('components/DevPopover.vue'), /\.\.\.\(this\.gap !== null \? \{ gap: this\.gap \} : \{\}\)/);
 });
 
-test('Get set up points at the inbox with a short link at the step\'s text, and never repeats the token\'s scope note', () => {
+// Onboarding P3 (the design's 2.1, 4.2): Get set up is one card with one button, Connect GitHub, or Replace token when a
+// saved token stopped working; the one item for that is the inbox's, and the card repeats no scope note.
+test('Get set up is one card, Connect GitHub or Replace token, with nothing else offered on it', () => {
   const widget = read('components/home/widgets/SetupWidget.vue');
 
-  assert.match(widget, /<Row v-if="inboxLinkOf\(one\)">\n\s+<UiLink\n\s+href="#notifications"/);
-  assert.match(widget, /if \(one\.id === 'github' && one\.state === 'done' && \/`project` scope\/\.test\(one\.detail \|\| ''\)\) \{\n\s+return 'github-scope';/);
-  assert.doesNotMatch(widget, /What is wrong, in the bell/);
+  assert.match(widget, /data-testid="home-setup-github-card"/);
+  assert.match(widget, /githubStep\.state === 'failed' \? 'GitHub is disconnected' : 'Connect GitHub'/);
+  // What works before GitHub, and what GitHub adds (the coordinator's wording after P2's final cold reader).
+  assert.match(widget, /Dev works now: open <UiLink\s+:to="toolsLink"\s+data-testid="home-setup-tools"\s+>Tools<\/UiLink> and <UiLink\s+:to="notesLink"\s+data-testid="home-setup-notes"\s+>Notes<\/UiLink> from the side menu\. Connect GitHub to see your pull requests and issues\./);
+  assert.match(widget, /toolsLink\(\) \{\n\s+return \{ name: TOOLS_ROUTE, params: \{ product: DEV_PRODUCT, cluster: BLANK_CLUSTER \} \};/);
+  assert.match(widget, /notesLink\(\) \{\n\s+return \{ name: STRATA_ROUTE, params: \{ product: DEV_PRODUCT, cluster: BLANK_CLUSTER \} \};/);
+  assert.doesNotMatch(widget, /UiChip|Optional, when you need them|Choose your coding agent|What is wrong, in the bell|of \{\{ checklist/);
 });

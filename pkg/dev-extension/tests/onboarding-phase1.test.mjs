@@ -155,8 +155,12 @@ test('a row running past twice its typical time is stuck, and a lasting failure 
 test('the waiting phases hold until dev-api answers this person, and unreachable while installing is bootstrapping', () => {
   for (const phase of ['needs-consent', 'needs-admin', 'no-access']) {
     assert.equal(installPhaseNext({ phase, reachable: false, checked: true, steps: [row('rbac', 'running')] }, 1).phase, phase);
+  }
+  for (const phase of ['needs-admin', 'no-access']) {
     assert.equal(installPhaseNext({ phase, reachable: true, checked: true, steps: [] }, 1).phase, 'ready', `${ phase } lifts when dev-api answers`);
   }
+  // P2's R31: an administrator's consent holds even where an earlier Dev's services still answer.
+  assert.equal(installPhaseNext({ phase: 'needs-consent', reachable: true, checked: true, steps: [] }, 1).phase, 'needs-consent');
   assert.equal(installPhaseNext({
     phase: 'idle', reachable: false, checked: true, steps: [row('rbac', 'running')],
   }, 1).phase, 'bootstrapping');
@@ -299,7 +303,10 @@ test('GitHub: todo with no token, failed when GitHub refused it, done with the l
 
   assert.equal(signedOut.state, 'todo');
   assert.match(signedOut.label, /Sign Claude Code in/);
-  assert.match(stepOf(setupStatusOf(base()), 'agent').why, /shared by everyone on this Rancher; per-person logins are coming/, 'the login is said to be shared');
+  // Onboarding P3 (decision D1): the coding agent is not a setup step; its sign-in is asked when it first starts.
+  assert.match(stepOf(setupStatusOf(base()), 'agent').why, /asks you to sign in when it first starts/);
+  assert.equal(stepOf(setupStatusOf(base()), 'agent').required, false);
+  assert.equal(setupStatusOf(base({ prefs: {} })).ready, true, 'no agent choice is needed to be set up');
   assert.equal(setupStatusOf(base()).ready, true);
   assert.equal(setupStatusOf(base({ keys: [] })).ready, false);
 });
@@ -342,14 +349,15 @@ test('requireSetup: never throws, never navigates, lets the action run where nob
   const fn = gate.slice(gate.indexOf('export async function requireSetup('), gate.indexOf('\n}\n', gate.indexOf('export async function requireSetup(')));
 
   assert.match(fn, /if \(!setupPromptHosted\(\)\) \{\n\s+return true;/);
-  assert.match(fn, /openSetupPrompt\(need, why\)/);
+  assert.match(fn, /openSetupPrompt\('github', why\)/);
+  assert.match(fn, /if \(need === 'agent' \|\| !step \|\| step\.state === 'done'\) \{\n\s+continue;/, 'the agent is never asked before it starts (P3, D1)');
   assert.match(fn, /promptForSecret\(need, why\)/);
   assert.match(fn, /\} catch \{[\s\S]*return true;/);
   assert.doesNotMatch(fn, /router|\$router|location/);
   for (const [file, needs] of [
     ['pages/Focus.vue', /requireSetup\(\['github', 'agent'\]/], ['components/WorkspaceRail.vue', /requireSetup\(\['github', 'agent'\]/],
     ['components/AgentPanel.vue', /requireSetup\(\['agent'\]/], ['components/GlobalConversations.vue', /requireSetup\(\['agent'\]/],
-    ['components/CreateWorkspaceModal.vue', /requireSetup\(\['github'\]/],
+    ['components/CreateWorkspaceModal.vue', /requireSetup\(\['github', 'author'\]/],
   ]) {
     assert.match(read(file), needs, file);
   }
@@ -379,14 +387,14 @@ test('GitHub\'s answer as a verdict: refused, no repo, no project, fine-grained,
   assert.match(githubTokenVerdict({ status: 200, scopes: 'repo, read:user, project', body: {} }, { status: 200, sso: 'partial-results; organizations=1,2' }).detail, /single sign-on/);
   assert.equal(githubTokenVerdict({ status: 0 }).state, 'unreachable');
   assert.match(read('github-token.mjs'), /scopes=repo,read:user,project/, 'the link asks for project, not read:project');
-  assert.doesNotMatch(read('components/setup/GithubStep.vue') + read('secrets.ts') + read('secret-prompt.ts'), /read:project/);
+  assert.doesNotMatch(read('connections.mjs') + read('secrets.ts') + read('secret-prompt.ts'), /read:project/);
 });
 
-test('the GitHub step saves nothing GitHub has not answered for, and nothing over the shared-queue conflict', () => {
-  const step = read('components/setup/GithubStep.vue');
+// Onboarding P3 replaced the GitHub step with the connect sheet: a save follows an accepted check, and nothing else.
+test('the GitHub ask saves nothing GitHub has not answered for', () => {
+  const sheet = read('components/connect/ConnectSheet.vue');
 
-  assert.match(step, /canSave\(\) \{\n\s+return this\.status\?\.canAct && this\.verdictCurrent && !this\.verdict\.fatal && !this\.conflict && !this\.saving;/);
-  assert.match(step, /Ask an administrator to choose the default first\. Your token is not saved until then\./);
+  assert.match(sheet, /if \(outcome\.state === 'ok' && \(outcome\.canSave \|\| outcome\.signedIn\)\) \{\n\s+await this\.save\(outcome\);/);
   assert.match(read('secret-owner.ts'), /application\/strategic-merge-patch\+json/);
 });
 
@@ -401,12 +409,13 @@ test('nothing in the page can make or bind a role that grants Dev: the GlobalRol
   assert.equal(fs.existsSync(path.join(PKG, 'access-role.mjs')), false);
   assert.equal(fs.existsSync(path.join(PKG, 'access.ts')), false);
   assert.match(read('pages/Setup.vue'), /Only Rancher administrators can use Dev on this Rancher for now\. Per-person access is coming/);
-  assert.match(read('components/setup/ClusterSetup.vue'), /Only Rancher administrators can use Dev on this Rancher for now; per-person access is coming/);
+  // P2's design 1.6: the card says administrators only, and promises nothing more.
+  assert.match(read('components/setup/ClusterSetup.vue'), /Only Rancher administrators can use Dev on this Rancher for now\./);
   assert.doesNotMatch(read('components/setup/ClusterSetup.vue') + read('setup-status.mjs'), /Dev user role|opens by itself within/);
-  for (const file of ['components/setup/GithubStep.vue', 'secret-prompt.ts']) {
+  for (const file of ['connections.mjs', 'secret-prompt.ts']) {
     assert.doesNotMatch(read(file), /which Rancher administrators can read|Stored privately|never shared with other users/, `${ file } says only what is true of who can read a token`);
   }
-  assert.match(read('secret-prompt.ts'), /and so can the conversations in Dev\\'s agent pod, which run as cluster-admin/);
+  assert.match(read('connections.mjs'), /Saved to your own Secret on this Rancher\. Its administrators and Dev\\'s agents can read it\./);
 });
 
 // ── 9. The status chip became the inbox: its tests are in notify-inbox.test.mjs ──
@@ -419,8 +428,10 @@ test('nothing opens by itself: Quick Start only for ?setup=1, closable; no "Noth
 
   assert.doesNotMatch(check, /setSecretKeys|readPrefs|setupDone/);
   assert.match(check, /q\.setup === '1'/);
-  assert.doesNotMatch(read('components/QuickSetupModal.vue'), /:closable="false"/);
-  for (const file of ['pages/DevShell.vue', 'components/setup/ClusterSetup.vue', 'components/QuickSetupModal.vue']) {
+  // Onboarding P3: Quick Start is gone; ?setup=1 opens the one GitHub ask, which is closable like every ask.
+  assert.equal(fs.existsSync(path.join(PKG, 'components/QuickSetupModal.vue')), false);
+  assert.match(check, /void askFor\('github'\);/);
+  for (const file of ['pages/DevShell.vue', 'components/setup/ClusterSetup.vue', 'components/connect/ConnectSheet.vue']) {
     assert.doesNotMatch(read(file), /Nothing can fail/);
   }
   assert.doesNotMatch(read('release-install.ts').split('\n').filter((l) => !/^\s*(\*|\/\/|\/\*)/.test(l)).join('\n'), /install-local/);
@@ -434,10 +445,13 @@ test('admin is asked once management has loaded, never assumed; only an admin\'s
   assert.match(gate, /whenManagementReady\(store, \(\) => \{/);
   assert.match(gate, /\} catch \{\n\s+admin = false;/);
   assert.match(product, /whenInstallAllowed\(\(\) => \{\n\s+installDevResources\(store\)/);
-  assert.match(read('main.ts'), /whenInstallAllowed\(\(\) => \{\n\s+setInstallStep\('agent', 'running'\);\n\s+ensureAgent\(\)/);
+  // P2's R11: the agent waits for the Cluster check (the dry run of its pod) before it is created.
+  assert.match(read('main.ts'), /whenInstallAllowed\(async\(\) => \{\n[\s\S]*?if \(!\(await whenClusterChecked\(\)\)\) \{\n\s+return;\n\s+\}\n\s+setInstallStep\('agent', 'running'\);\n\s+ensureAgent\(\)/);
   assert.doesNotMatch(read('main.ts'), /whenLoggedIn\(\(\) => \{\n\s+setInstallStep\('agent'/);
   assert.match(gate, /return Number\(e\?\.status\) !== 404;/, 'only a missing dev-api Deployment asks for consent');
-  assert.match(read('components/setup/ClusterSetup.vue'), /A privileged agent pod bound to cluster-admin/);
+  // P2: the consent card's items come from install-objects.mjs, which the installers' own builders feed.
+  assert.match(read('install-objects.mjs'), /An agent pod with full control of this cluster/);
+  assert.match(read('install-objects.mjs'), /privileged and bound to cluster-admin/);
 });
 
 // ── 11. The queue's login without a second read of the queue ─────────────────────────────────
@@ -576,9 +590,10 @@ test('every agent-starting entry point asks for setup first, and forks say why t
   for (const file of ['components/WorkspaceRail.vue', 'components/AgentPanel.vue', 'components/GlobalConversations.vue']) {
     assert.match(read(file), /Not gated on setup: a fork continues a conversation whose CLI already ran/, file);
   }
-  assert.match(read('secret-prompt.ts'), /if \(serviceId === 'github'\) \{\n\s+return openSetupPrompt\('github', reason\);/, '?prompt-secret=github is checked with GitHub');
+  assert.match(read('secret-prompt.ts'), /github: +\{ id: 'github' \}/, '?prompt-secret=github is the GitHub ask, checked with GitHub');
   assert.match(read('github-token-check.ts'), /signal:  stop\.signal,/, 'the GitHub check gives up');
-  assert.match(read('components/setup/ClusterSetup.vue'), /async retry\(\) \{\n\s+if \(this\.preview\) \{\n\s+return;/);
+  // A preview's Retry setup (P2: the split button's pick) changes nothing.
+  assert.match(read('components/setup/ClusterSetup.vue'), /async pickProgress\(id\) \{\n\s+if \(this\.preview\) \{\n\s+return;/);
   assert.match(read('pages/Focus.vue'), /<InboxBell \/>/, 'the Focus deck has the inbox');
 });
 

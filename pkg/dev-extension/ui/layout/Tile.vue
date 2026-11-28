@@ -28,6 +28,13 @@ export default {
   min-width:  0;
   box-sizing: border-box;
 
+  /* A widget that draws nothing takes no room and no frame: no empty strip, no gap. */
+  &:empty,
+  &:has(> :only-child:empty) {
+    display: none;
+  }
+
+
   &--full {
     flex: 1 1 100%;
   }

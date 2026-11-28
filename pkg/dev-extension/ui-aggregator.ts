@@ -16,6 +16,8 @@ import { notePageWrite } from './page-calls';
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_WHOAMI, UI_AGG_WORKSPACES, UI_AGG_SCALE,
 } from './ui-aggregator-api/names.mjs';
+import { uiAggOnGroup } from './ui-aggregator-group.mjs';
+import { whenInstallNamesKnown } from './install-names';
 import { uiAggWriteOr } from './ui-aggregator-write.mjs';
 
 /** Who the apiserver says the person is, as ui-aggregator-api heard it. */
@@ -28,8 +30,12 @@ export interface WhoAmI {
   frontProxy: string;
 }
 
-/** The resource's path under the cluster's apiserver. */
-export const WHOAMI_PATH = `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }/${ UI_AGG_WHOAMI }`;
+/** The resource's path under the cluster's apiserver, in the group the cluster uses. */
+export let WHOAMI_PATH = '';
+
+uiAggOnGroup(() => {
+  WHOAMI_PATH = `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }/${ UI_AGG_WHOAMI }`;
+});
 
 /**
  * GET whoami. Throws with the apiserver's own message when it cannot be answered: a 404 while the
@@ -37,6 +43,7 @@ export const WHOAMI_PATH = `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }/${ UI_AG
  * installed and not available, a 403 for a person whose rights do not reach it.
  */
 export async function whoami(): Promise<WhoAmI> {
+  await whenInstallNamesKnown();
   const answer = await devFetch(`${ clusterBase('local') }${ WHOAMI_PATH }`, { timeoutMs: 10_000 });
   const info = answer?.status?.userInfo;
 

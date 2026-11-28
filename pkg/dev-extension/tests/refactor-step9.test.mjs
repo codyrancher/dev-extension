@@ -214,10 +214,10 @@ test('PUT /workspaces/<name>/stage merges one workspace\'s record into the store
   const review = toDerived('fix', { stage: 'review' }, 9, REPO);
   const choose = routeOver(writerOf(store), { 'lte-issue-1': review });
 
-  const answer = await choose('lte-issue-1', { stage: 'feedback', by: 'someone-else' }, caller('user-r4mdd'));
+  const answer = await choose('lte-issue-1', { stage: 'feedback', by: 'someone-else' }, caller('user-abc12'));
 
   assert.deepEqual(answer.record, {
-    stage: 'feedback', stageLabel: 'Feedback', manual: true, hard: true, round: 1, reviewed: false, pr: 9, repo: REPO, at: T1, basis: basisOf(review), by: 'user-r4mdd',
+    stage: 'feedback', stageLabel: 'Feedback', manual: true, hard: true, round: 1, reviewed: false, pr: 9, repo: REPO, at: T1, basis: basisOf(review), by: 'user-abc12',
   });
   assert.deepEqual(answer.status, { name: 'lte-issue-1' }, 'the tick\'s status comes back with it');
   const after = store.stages();
@@ -228,7 +228,7 @@ test('PUT /workspaces/<name>/stage merges one workspace\'s record into the store
   assert.deepEqual(store.calls, [`GET /api/v1/namespaces/${ NS }/configmaps/${ MAP }`, `PUT /api/v1/namespaces/${ NS }/configmaps/${ MAP }`], 'one read, one write carrying its version');
 
   // Let go: what the rules say now stands at once, with no hold, no basis and no name on it.
-  const released = await choose('lte-issue-1', { stage: null }, caller('user-r4mdd'));
+  const released = await choose('lte-issue-1', { stage: null }, caller('user-abc12'));
 
   assert.deepEqual(released.record, {
     stage: 'review', stageLabel: undefined, manual: false, hard: true, round: 1, reviewed: false, pr: 9, repo: REPO, at: T1,
@@ -282,8 +282,8 @@ test('two tabs at once: both writes land, neither is lost, and the one that met 
 
   store.hold = lineUp('GET', 2);
   const [a, b] = await Promise.all([
-    choose('lte-issue-1', { stage: 'review' }, caller('user-r4mdd')),
-    choose('lte-issue-2', { stage: 'draft' }, caller('user-r4mdd')),
+    choose('lte-issue-1', { stage: 'review' }, caller('user-abc12')),
+    choose('lte-issue-2', { stage: 'draft' }, caller('user-abc12')),
   ]);
   const after = store.stages();
 
@@ -377,7 +377,7 @@ test('a manual choice records stage.changed as it is written, and an automation 
   const rig = eventsRig({ 'lte-issue-1': fixRecord('code'), 'lte-issue-2': fixRecord('draft') });
   const choose = routeOver((records) => rig.writeDerivedStages(records), { 'lte-issue-1': toDerived('fix', { stage: 'code', soft: true }, 0, REPO) });
 
-  await choose('lte-issue-1', { stage: 'review' }, caller('user-r4mdd'));
+  await choose('lte-issue-1', { stage: 'review' }, caller('user-abc12'));
   assert.equal(rig.recorded.length, 1);
   const [event] = rig.recorded;
 
@@ -456,7 +456,7 @@ test('the writer and the events are wired where the tick and the route write', (
 
 test('the tick derives a bug\'s stage with jiraStageOf, stores it, and says the ticket\'s own status (CO-12)', () => {
   const { deriveBugStatus } = fromServer(['function deriveBugStatus('], {
-    JIRA_BASE: 'https://jira.example', jiraStageOf, reconcileRecord, STAGE_TONE, DEFAULT_REPO: REPO,
+    jiraBase: () => 'https://jira.example', jiraStageOf, reconcileRecord, STAGE_TONE, DEFAULT_REPO: REPO,
   }, ['deriveBugStatus']);
   const w = { name: 'lte-sure-12', repo: REPO };
   const at = (ticket, stored = {}) => deriveBugStatus(w, { ticket, detailAt: 5, error: '' }, 'idle', stored, T1, 'SURE-12');

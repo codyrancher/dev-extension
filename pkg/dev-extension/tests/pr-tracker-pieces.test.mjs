@@ -76,7 +76,8 @@ test('UiTabBar: a count takes countTone (or tone), accent among them, and may be
 
 test('FindingsSection: a heading leads the position row, drawn even for one item, on the raised ground and padded 10', () => {
   assert.match(section, /heading: \{\n\s+type: {4}String,\n\s+default: '',/);
-  assert.match(section, /positioned\(\) \{\n\s+return !!this\.heading \|\| this\.paged \|\| !!this\.tally;/);
+  // The count line rather than the tally: with every finding skipped there is no count, and no row for it.
+  assert.match(section, /positioned\(\) \{\n\s+return !!this\.heading \|\| this\.paged \|\| !!this\.count;/);
   assert.match(section, /<StickyBar\n\s+v-if="positioned"\n\s+controls\n\s+:tone="heading \? 'raised' : ''"\n\s+data-testid="findings-position"\n\s+v-bind="positionAttrs"/);
   assert.match(section, /:pad-inline="heading \? 4 : null"/);
   // Heading, ·, count, then 20 (gap 5) to the boxes; on a phone the heading's line takes a row of its own.
@@ -93,7 +94,7 @@ test('FindingsSection: a heading leads the position row, drawn even for one item
 
 test('FindingsSection: decision="host" draws no footer, listens only on itself, and exposes its decisions', () => {
   assert.match(section, /decision: \{\n\s+type: {6}String,\n\s+default: {3}'footer',\n\s+validator: \(v\) => \['footer', 'host'\]\.includes\(v\),/);
-  assert.match(section, /<template v-if="!host">\n\s+<UiModalHead :footer="!!tally">/);
+  assert.match(section, /<template v-if="!host">\n\s+<UiModalHead :footer="footerShown \|\| linksInFoot">/);
   assert.match(section, /if \(!this\.host\) \{\n\s+this\.onKeys = \(event\) => this\.keys\(event\);\n\s+document\.addEventListener\('keydown', this\.onKeys\);/);
   assert.match(section, /@keydown="onOwnKeys"/);
   assert.match(section, /onOwnKeys\(event\) \{\n\s+if \(this\.host\) \{\n\s+this\.keys\(event, true\);/);
@@ -109,10 +110,10 @@ test('FindingsSection: decision="host" draws no footer, listens only on itself, 
   assert.match(section, /async markAll\(\) \{/);
   assert.match(section, /c\.status = 'approved';\n\s+if \(await this\.change\(c, \(\) => updateComment\(this\.prNumber, c\.id, \{ status: 'approved' \}, this\.repo\)\) === false\) \{/, 'one write each, the press\'s path');
   assert.match(section, /this\.undo = \{ list: marked, at: this\.at \};/);
-  assert.match(section, /`Marked \$\{ undo\.list\.length \} good`/);
+  assert.match(section, /`Marked \$\{ u\.list\.length \} good`/);
   // The counts, emitted as they change, for a host that draws its own face.
   assert.match(section, /tallyKey: \{\n\s+immediate: true,\n\s+handler\(\) \{\n\s+this\.\$emit\('tally', this\.tally\);/);
-  assert.match(section, /emits: \[[^\]]*'tally'\]/);
+  assert.match(section, /emits: \[[^\]]*'tally'[^\]]*\]/);
 });
 
 test('FindingsSection: the host\'s hooks, the code switch, asking markers and gone drafts that count as to go', () => {
@@ -178,31 +179,31 @@ test('ThreadCard: a gone draft says why, offers only Discard (asking first), and
 
 test('reviewerStrip: one state each, the author left out, "you", and who a review can be asked of again', () => {
   const rows = reviewerStrip({
-    asked:    ['nwmac', 'richard-cox'],
-    approved: ['aalves08'],
+    asked:    ['reviewer-four', 'reviewer-five'],
+    approved: ['reviewer-three'],
     reviewed: [
-      { who: 'rak-phillip', state: 'DISMISSED' },
-      { who: 'marcelofukumoto', state: 'CHANGES_REQUESTED' },
-      { who: 'codyrancher', state: 'COMMENTED' },
-      { who: 'richard-cox', state: 'COMMENTED' },
+      { who: 'reviewer-two', state: 'DISMISSED' },
+      { who: 'reviewer-one', state: 'CHANGES_REQUESTED' },
+      { who: 'octocat', state: 'COMMENTED' },
+      { who: 'reviewer-five', state: 'COMMENTED' },
       { who: 'author-person', state: 'COMMENTED' },
-      { who: 'momesgin', state: 'COMMENTED' },
+      { who: 'reviewer-six', state: 'COMMENTED' },
     ],
     author: 'author-person',
-    viewer: 'codyrancher',
+    viewer: 'octocat',
   });
   const by = Object.fromEntries(rows.map((r) => [r.who, r]));
 
-  assert.deepEqual(rows.map((r) => r.who), ['aalves08', 'marcelofukumoto', 'rak-phillip', 'codyrancher', 'richard-cox', 'momesgin', 'nwmac'], 'approved, the other verdicts, then asked');
+  assert.deepEqual(rows.map((r) => r.who), ['reviewer-three', 'reviewer-one', 'reviewer-two', 'octocat', 'reviewer-five', 'reviewer-six', 'reviewer-four'], 'approved, the other verdicts, then asked');
   assert.equal(by['author-person'], undefined, 'the author is left out');
-  assert.equal(by.aalves08.state, 'approved');
-  assert.equal(by.marcelofukumoto.state, 'changes');
-  assert.equal(by['rak-phillip'].state, 'dismissed');
-  assert.equal(by.nwmac.state, 'awaiting', 'asked, not reviewed: requested');
-  assert.equal(by['richard-cox'].state, 'again', 'reviewed, then asked again');
-  assert.equal(by.codyrancher.you, true);
-  assert.deepEqual(rows.filter((r) => r.eligible).map((r) => r.who), ['marcelofukumoto', 'rak-phillip', 'momesgin'], 'changes, dismissed or commented, not asked now, not the viewer');
-  assert.equal(by.nwmac.reviewed, false, 'a requested reviewer links to their profile');
+  assert.equal(by['reviewer-three'].state, 'approved');
+  assert.equal(by['reviewer-one'].state, 'changes');
+  assert.equal(by['reviewer-two'].state, 'dismissed');
+  assert.equal(by['reviewer-four'].state, 'awaiting', 'asked, not reviewed: requested');
+  assert.equal(by['reviewer-five'].state, 'again', 'reviewed, then asked again');
+  assert.equal(by.octocat.you, true);
+  assert.deepEqual(rows.filter((r) => r.eligible).map((r) => r.who), ['reviewer-one', 'reviewer-two', 'reviewer-six'], 'changes, dismissed or commented, not asked now, not the viewer');
+  assert.equal(by['reviewer-four'].reviewed, false, 'a requested reviewer links to their profile');
 });
 
 test('reviewerStrip: the latest verdict wins over approved, and a strip\'s own request reads "asked again" at once', () => {

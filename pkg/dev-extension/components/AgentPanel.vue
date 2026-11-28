@@ -53,8 +53,9 @@ import { readPrefs } from '../prefs';
 import SIcon from './ui/SIcon.vue';
 import SMenu from './ui/SMenu.vue';
 import {
-  Box, DockPanel, Row, Spacer, UiBanner, UiEmptyState, UiText
+  Box, DockPanel, Row, Spacer, UiBanner, UiEmptyState, UiNoticeRow, UiText
 } from '../ui';
+import { agentCredentialGone } from '../credential';
 import {
   // `agentSessions` as well as `panelSessions`: `pollStates` has always called it and it has
   // never been imported, so every tick threw `agentSessions is not defined` into a `catch`
@@ -126,7 +127,7 @@ export default {
   name: 'AgentPanel',
 
   components: {
-    Box, DockPanel, Row, Spacer, UiBanner, UiEmptyState, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal
+    Box, DockPanel, Row, Spacer, UiBanner, UiEmptyState, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal
   },
 
   data() {
@@ -135,6 +136,8 @@ export default {
     return {
       /** Which CLI the plain press makes, from the preference; '' reads as claude. */
       defaultCli: '',
+      /** The drawer's Rancher token ran out while it was open (sign-off F): said here once, never in the inbox. */
+      tokenEnded: false,
       /** The new-conversation dialog, open (NewConversationModal). */
       choosing:   false,
       /** The tabs in the order they were dragged into, in this browser (tab-order.mjs). */
@@ -284,6 +287,8 @@ export default {
   },
 
   beforeUnmount() {
+    clearInterval(this.tokenTimer);
+    clearTimeout(this.tokenFirst);
     // Rancher keeps rendering after this panel is gone, so anything it was told to reserve has
     // to be given back or the dashboard keeps a strip of empty space for ever.
     document.getElementById(RESERVATION_ID)?.remove();
@@ -308,6 +313,29 @@ export default {
      * leaves the credential to ensureAgentCredential's half-hour rule rather than minting
      * again, or every page load with the drawer left open rotated the pod's token (credential.ts).
      */
+    /**
+     * Half a minute after opening (the open mints one) and every five minutes after: is the token the drawer's agents
+     * act with gone, its Secret missing or the token revoked or run out? Reopening mints another.
+     */
+    watchToken() {
+      clearInterval(this.tokenTimer);
+      clearTimeout(this.tokenFirst);
+      const look = async() => {
+        if (!this.open || this.tokenEnded) {
+          clearInterval(this.tokenTimer);
+
+          return;
+        }
+        if (await agentCredentialGone().catch(() => false)) {
+          this.tokenEnded = true;
+          clearInterval(this.tokenTimer);
+        }
+      };
+
+      this.tokenFirst = setTimeout(look, 30_000);
+      this.tokenTimer = setInterval(look, 5 * 60_000);
+    },
+
     setOpen(open, { restored = false } = {}) {
       if (!this.admin) {
         return;
@@ -317,8 +345,10 @@ export default {
       this.remember();
 
       if (open) {
+        this.tokenEnded = false;
         this.refresh({ remint: !restored });
         this.startPolling();
+        this.watchToken();
       } else {
         this.stopPolling();
       }
@@ -838,12 +868,21 @@ export default {
           over two lines in the tab bar, which holds tabs only (design consult, section 6, D4).
         -->
         <Box
-          v-if="error && session.id === active"
+          v-if="(error || tokenEnded) && session.id === active"
           gutter
           pad="1"
           compact
         >
+          <!-- The drawer's token is gone (sign-off F): said once, at the top of what the person is looking at. -->
+          <UiNoticeRow
+            v-if="tokenEnded"
+            as="div"
+            tone="muted"
+            message="Reopen this panel to continue."
+            data-testid="agent-panel-token-ended"
+          />
           <UiBanner
+            v-if="error"
             color="error"
             :label="error"
             closable
@@ -858,6 +897,13 @@ export default {
         />
       </Tab>
     </ConversationTabbed>
+    <UiNoticeRow
+      v-if="tokenEnded && !orderedSessions.length"
+      as="div"
+      tone="muted"
+      message="Reopen this panel to continue."
+      data-testid="agent-panel-token-ended"
+    />
     <UiBanner
       v-if="error && !orderedSessions.length"
       color="error"

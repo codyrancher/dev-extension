@@ -15,9 +15,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LIVE_BUILD_SCRIPT, LIVE_DONE_PLUGIN } from '../live-tool.mjs';
 import {
-  liveSlotAlwaysStep, LIVE_SLOT_WORKSPACE, LIVE_SLOT_ALWAYS_ON, LIVE_SLOT_REPOS,
+  liveSlotAlwaysStep, LIVE_SLOT_WORKSPACE, LIVE_SLOT_ALWAYS_ON, liveSlotRepos,
 } from '../dev-api/live-slot.mjs';
 import { liveMenuView } from '../live-menu.mjs';
+import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -43,6 +44,7 @@ async function until(what, check, ms = 15_000) {
 // ── dev-api's keeper ────────────────────────────────────────────────────────────────────────────
 
 test('the keeper: lte-live made when it is not there, the slot moved there, started when nothing holds it', () => {
+  devSettingsUse(devSettingsFrom({ extensionRepo: 'octo-org/dev-extension' }));
   const ws = { deleting: false, uid: 'u1' };
   const at = (workspace, removing = false) => ({ workspace, namespace: `dev-${ workspace }-extension-live`, removing });
 
@@ -56,7 +58,17 @@ test('the keeper: lte-live made when it is not there, the slot moved there, star
   assert.equal(liveSlotAlwaysStep({ instance: ws, binding: null }).act, 'start');
   assert.equal(liveSlotAlwaysStep({ instance: ws, binding: at('lte-live') }).act, 'none');
   assert.match(LIVE_SLOT_ALWAYS_ON, /always on/);
-  assert.deepEqual(LIVE_SLOT_REPOS, ['codyrancher/dev-extension-priv']);
+  assert.deepEqual(liveSlotRepos(), ['octo-org/dev-extension']);
+
+  // With no extensionRepo set there is no live build: nothing is made, started or moved, and the reason names the key.
+  devSettingsUse(devSettingsFrom({}));
+  assert.deepEqual(liveSlotRepos(), []);
+  for (const instance of [null, ws, undefined]) {
+    const step = liveSlotAlwaysStep({ instance, binding: null });
+
+    assert.equal(step.act, 'none');
+    assert.match(step.why, /live dev is off: extensionRepo is not set/);
+  }
 });
 
 test('dev-api: the routes refuse the slot, the sweep never ends its lease, the holder keeps it on a clock', () => {
@@ -69,7 +81,7 @@ test('dev-api: the routes refuse the slot, the sweep never ends its lease, the h
   const tick = server.slice(server.indexOf('async function liveAlwaysTick('), server.indexOf('function liveAlwaysSoon('));
 
   assert.match(tick, /if \(!auto\.holder \|\| liveAlwaysHeld\.running\) \{/, 'the Lease holder only, one look at a time');
-  assert.match(tick, /workspaceRequest\(\{\n\s+name: LIVE_SLOT_WORKSPACE, repo: LIVE_SLOT_REPOS\[0\], title: LIVE_SLOT_TITLE, role: 'other',\n\s+\}, null\)/);
+  assert.match(tick, /workspaceRequest\(\{\n\s+name: LIVE_SLOT_WORKSPACE, repo: liveSlotRepos\(\)\[0\], title: LIVE_SLOT_TITLE, role: 'other',\n\s+\}, null\)/);
   assert.match(tick, /await stopTool\(step\.from, LIVE_SLOT_KIND\);/);
   assert.match(tick, /await startTool\(LIVE_SLOT_WORKSPACE, LIVE_SLOT_KIND, \{\}, null\);/);
   // startTool no longer asks who is starting the slot: the routes refuse it, and the keeper is the only caller.

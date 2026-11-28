@@ -17,7 +17,7 @@ test('D1, design 6: one status line, directly above the composer, says what is r
 
   assert.ok(strip > 0 && composer > strip && pane.slice(strip, composer).split('<SubagentStrip').length === 2, 'just before the composer');
   assert.ok(strip > pane.indexOf('data-testid="chat-stop"'), 'out of the transcript');
-  assert.match(pane, /<Box\n\s*v-show="subagents\.length && view === 'main'"\n\s*ref="stripBox"\n\s*gutter="transcript"\n\s*compact\n\s*>\n\s*<SubagentStrip\n\s*:rows="subagents"\n\s*:waiting="!working && !pane\.dialog"\n\s*:turn-at="turnAt"\n\s*:max-list="stripListMax"\n\s*:open="stripOpen"\n\s*:list-id="stripListId"\n\s*lineless\n\s*viewable\n\s*listed\n\s*@view="viewSubagent"\n\s*@all="openPanel"\n\s*@update:open="closeStrip"/);
+  assert.match(pane, /<Box\n\s*v-show="subagents\.length && view === 'main'"\n\s*ref="stripBox"\n\s*gutter="transcript"\n\s*compact\n\s*>\n\s*<SubagentStrip\n\s*:rows="subagents"\n\s*:turn-at="turnAt"\n\s*:max-list="stripListMax"\n\s*:open="stripOpen"\n\s*:list-id="stripListId"\n\s*lineless\n\s*viewable\n\s*listed\n\s*@view="viewSubagent"\n\s*@all="openPanel"\n\s*@update:open="closeStrip"/);
   // Its line is the status row's (below): the strip's own line is only where no host draws one.
   assert.ok(pane.indexOf('ref="stripBox"') < pane.indexOf('data-testid="chat-status-row"'), 'the list just above the status row');
   assert.doesNotMatch(pane, /data-testid="chat-subagents-toggle"/, 'no chip: the count is said in one element');
@@ -36,7 +36,7 @@ test('D1, design 6: one status line, directly above the composer, says what is r
 
   const turns = source('components/chat/ChatTurns.vue');
 
-  assert.match(turns, /<SubagentStrip v-if="subagents\?\.length" :rows="subagents" :waiting="!working" :turn-at="turnAt" listed @all="emit\('subagents', \$event\)" \/>/);
+  assert.match(turns, /<SubagentStrip v-if="subagents\?\.length" :rows="subagents" :turn-at="turnAt" listed @all="emit\('subagents', \$event\)" \/>/);
   for (const file of ['components/focus/FocusChatBar.vue', 'components/focus/InlineChat.vue']) {
     const text = source(file);
 
@@ -51,12 +51,12 @@ test('D1, design 6: one status line, directly above the composer, says what is r
 test('design 6: the line is 24 pixels with Show; opened, a list of at most 200 that scrolls, on fixed columns so every View lines up', () => {
   const strip = source('components/chat/SubagentStrip.vue');
 
-  assert.match(strip, /const line = computed\(\(\) => stripLine\(props\.rows, !!props\.waiting\)\);/);
-  // The line as wide as its words, Show right after it and outside the status (workspace-roomier.md §4.9).
+  assert.match(strip, /const state = computed\(\(\) => stripState\(props\.rows\)\);/);
+  // One word in a slot as wide as "Working", Show right after it and outside the status (the person, 2026-11-28).
   assert.match(strip, /<Box v-if="!lineless" min-height="24px" data-testid="subagent-strip-summary-row">\n\s+<Row gap="3" align="center">\n\s+<Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">/);
   assert.match(strip, /:aria-label="showName"/);
   assert.match(strip, /max-width="var\(--dev-prose-max\)"\n\s+data-testid="subagent-strip-list"/, 'the opened list at most 720 wide');
-  assert.match(strip, /<UiIcon v-if="line\.live" name="icon-spinner" size="sm" tone="accent" spin \/>/, 'the spinner in a tone that is 3:1 on the light theme');
+  assert.match(strip, /<UiIcon :name="state\.icon" size="sm" :tone="state\.tone" :spin="state\.spin" \/>\n\s*<UiText size="sm" :tone="state\.tone" :reserve="STRIP_STATE_RESERVE">\{\{ state\.word \}\}<\/UiText>/, 'the spinner and the word in the working tone, 4.5:1 on the light theme');
   assert.match(strip, /:aria-expanded="String\(open\)"\n\s*:aria-controls="listId"/);
   assert.match(strip, /tone="subtle"\n\s*radius="xs"\n\s*pad="2"\n\s*scroll="y"\n\s*:max-height="maxList \|\| '200px'"/);
   const pane = source('components/ChatPane.vue');
@@ -169,7 +169,9 @@ test('design 6, D4: an error is a closable banner at the top of the conversation
   const extras = panel.slice(panel.indexOf('#tab-row-extras'), panel.indexOf('<Tab\n'));
 
   assert.doesNotMatch(extras, /\{\{ error \}\}/);
-  assert.match(panel, /v-if="error && session\.id === active"[\s\S]{0,120}<UiBanner\n\s*color="error"\n\s*:label="error"\n\s*closable/);
+  // The box at the top of the open conversation also holds the drawer's "Reopen this panel to continue." line
+  // (onboarding P3, sign-off F), so it shows for either; the banner in it is the error's, as it was.
+  assert.match(panel, /v-if="\(error \|\| tokenEnded\) && session\.id === active"[\s\S]{0,500}<UiBanner\n\s*v-if="error"\n\s*color="error"\n\s*:label="error"\n\s*closable/);
 });
 
 test('workspace spec 8, 26: the status line is one control row (24) and its links are xs; nothing under 24; the terminal\'s state is not hung over the chat', () => {
@@ -196,7 +198,7 @@ test('workspace spec 8: one status row, one control row tall, role="status": the
   assert.match(pane, /<UiText\n\s*v-if="sessionCost"\n\s*size="xs"\n\s*tone="muted"\n\s*tabular\n\s*nowrap/, 'tabular, not mono, beside the model chip');
   assert.match(pane, /:aria-label="showName"\n\s*:aria-expanded="String\(stripOpen\)"/);
   assert.match(pane, /<Box\n\s*gutter="transcript"\n\s*pad="3"\n\s*compact\n\s*>/, '6 above and below: 36');
-  assert.match(row, /\{\{ stripWords\.text \}\}/);
+  assert.match(row, /\{\{ stripWord\.word \}\}/);
   assert.match(row, /data-testid="chat-resting"/);
   assert.ok(pane.indexOf('v-if="sessionCost"') > pane.indexOf("@click=\"toggleMenu('model')\""), 'the cost after the model chip');
   assert.match(pane, /data-testid="subagent-strip-open"\n\s*@click="toggleStrip"/);
@@ -211,7 +213,7 @@ test('one inset around the whole conversation: no bleed, the scroller gives back
 
   assert.match(box, /this\.gutter === 'transcript' \? 'var\(--dev-transcript-inset, 16px\)'/);
   assert.match(box, /style\.paddingRight = `max\(0px, calc\(var\(--dev-transcript-inset, 16px\) - \$\{ this\.scrollbarWidth \}px\)\)`;/, 'the inset less the scrollbar');
-  assert.match(box, /&--gutter-stable {4}\{ scrollbar-gutter: stable; \}/);
+  assert.match(box, /&--gutter-stable {4}\{ scrollbar-gutter: stable; position: relative; \}/);
   assert.match(box, /el\.offsetWidth - el\.clientWidth - \(parseFloat\(cs\.borderLeftWidth\) \|\| 0\) - \(parseFloat\(cs\.borderRightWidth\) \|\| 0\)/);
   assert.match(box, /&--bordered-clear {3}\{ border: 1px solid transparent; \}/);
   const pane = source('components/ChatPane.vue');
@@ -234,8 +236,8 @@ test('a conversation\'s text fills its turn: UiRichText `transcript`, no 720 cap
   assert.match(source('design/tokens.css'), /--dev-transcript-lh-sm: 18px;\n\s+--dev-transcript-lh-md: 20px;\n\s+--dev-transcript-lh-lg: 22px;/);
 });
 
-test('the status row wraps on a phone rather than pushing the page wider than the screen', () => {
-  // The left takes at least half the row, so the row wraps only in a narrow box, the cost and controls going right.
-  assert.match(source('components/ChatPane.vue'), /<Row\n\s*gap="2"\n\s*align="center"\n\s*justify="end"\n\s*wrap\n\s*>\n\s*<Box\n\s*v-if="statusLeft"\n\s*fill\n\s*min-width="50%"\n\s*>/);
+test('the status row is one line on a phone: its words truncate rather than wrap, and only an error wraps it', () => {
+  // The left takes what the controls leave; an error, which has to be read whole, takes at least half and wraps the row.
+  assert.match(source('components/ChatPane.vue'), /<Row\n\s*gap="2"\n\s*align="center"\n\s*justify="end"\n\s*:wrap="!!error"\n\s*>\n\s*<Box\n\s*v-if="statusLeft"\n\s*fill\n\s*:min-width="error \? '50%' : ''"\n\s*>/);
   assert.match(source('components/chat/SubagentStrip.vue'), /tone="subtle"\n\s*radius="xs"/, 'the opened list on a ground that shows in both themes');
 });

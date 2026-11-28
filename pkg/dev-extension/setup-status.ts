@@ -25,6 +25,7 @@ import { setupStatusOf } from './setup-status.mjs';
 import { checkSavedGithubToken, GithubTokenVerdict } from './github-token-check';
 import { answeredState, loadAnswered, markAnswered } from './answered';
 import { openSetupPrompt, setupPromptHosted } from './setup-prompt';
+import { requireAuthor } from './connect';
 import { promptForSecret } from './secret-prompt';
 import { dashboardApp } from './dashboard-app';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETUP_ROUTE } from './config/constants';
@@ -32,7 +33,7 @@ import { DEV_PRODUCT, BLANK_CLUSTER, SETUP_ROUTE } from './config/constants';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 
-export type SetupNeed = 'github' | 'agent' | 'jira' | 'figma' | 'confluence' | 'vpn';
+export type SetupNeed = 'github' | 'agent' | 'jira' | 'figma' | 'confluence' | 'vpn' | 'author';
 export type SetupState = 'done' | 'todo' | 'running' | 'blocked' | 'failed';
 /** Who can use Dev: administrators only, until per-person access ships (the person's decision). */
 export type AccessChoice = 'admins';
@@ -325,7 +326,7 @@ export async function setupLater(id: SetupStepId): Promise<void> {
  * person cancels one. With no page mounted that can draw a prompt (the drawer opened on a Rancher page),
  * the action goes ahead as it did before the gate.
  */
-export async function requireSetup(needs: SetupNeed[], why: string): Promise<boolean> {
+export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?: string } = {}): Promise<boolean> {
   try {
     start();
     if (!setupPromptHosted()) {
@@ -335,18 +336,26 @@ export async function requireSetup(needs: SetupNeed[], why: string): Promise<boo
       await refreshSetupStatus();
     }
     for (const need of needs) {
-      const step = current.steps.find((s) => s.id === need);
-
-      if (!step || step.state === 'done') {
+      // Anything that will commit: the first time, who commits and where it is pushed are confirmed (P3, 3.3).
+      if (need === 'author') {
+        if (!await requireAuthor(ctx.repo || 'rancher/dashboard')) {
+          return false;
+        }
         continue;
       }
-      if (need === 'github' || need === 'agent') {
-        if (!await openSetupPrompt(need, why)) {
+      const step = current.steps.find((s) => s.id === need);
+
+      // The coding agent is never asked before it starts (decision D1): Claude Code is the default, and its
+      // sign-in is asked by the conversation that starts it, while the workspace is still being made.
+      if (need === 'agent' || !step || step.state === 'done') {
+        continue;
+      }
+      if (need === 'github') {
+        if (!await openSetupPrompt('github', why)) {
           return false;
         }
         await refreshSetupStatus(true);
-        // The agent prompt decides for itself: a new sign-in takes minutes to be read, and the person saw it.
-        if (need === 'github' && current.steps.find((s) => s.id === 'github')?.state !== 'done') {
+        if (current.steps.find((s) => s.id === 'github')?.state !== 'done') {
           return false;
         }
       } else {

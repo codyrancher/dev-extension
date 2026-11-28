@@ -281,44 +281,44 @@ function making({ early = 'laid', refuse = null } = {}) {
 test('dev-api lays it out before it makes the Installation, for those workspaces only, and takes it back when the Installation is refused', async() => {
   const fresh = making();
 
-  await fresh.make('lte-dx-p0-check', { app: 'lte-workspace', repo: 'codyrancher/dev-extension-priv', name: 'lte-dx-p0-check', role: 'other' }, 'cody', []);
+  await fresh.make('lte-dx-p0-check', { app: 'lte-workspace', repo: 'octo-org/dev-extension', name: 'lte-dx-p0-check', role: 'other' }, 'mona', []);
   assert.deepEqual(fresh.calls.map((c) => c[0]), ['early', 'create'], 'the files, then the Installation: nothing can render its pod before they are there');
   assert.equal(fresh.calls[0][1], 'lte-dx-p0-check');
   const made = fresh.calls[1][1];
 
   assert.equal(made.metadata.labels[CREDENTIAL_HELPER_LABEL], CREDENTIAL_HELPER_VALUE);
   assert.deepEqual(made.spec, {
-    app: 'lte-workspace', namespace: 'dev-lte-dx-p0-check', targets: [{ clusterName: 'local' }], values: { repo: 'codyrancher/dev-extension-priv', hostCluster: 'local' }, provisionCluster: { enabled: false },
+    app: 'lte-workspace', namespace: 'dev-lte-dx-p0-check', targets: [{ clusterName: 'local' }], values: { repo: 'octo-org/dev-extension', hostCluster: 'local' }, provisionCluster: { enabled: false },
   }, 'the Installation itself is what it always was');
   assert.deepEqual(made.metadata.finalizers, ['appsplus.io/cleanup']);
 
   const dev = making();
 
-  await dev.make('issue-4', { app: 'rancher-dev', name: 'issue-4' }, 'cody', []);
+  await dev.make('issue-4', { app: 'rancher-dev', name: 'issue-4' }, 'mona', []);
   assert.deepEqual(dev.calls.map((c) => c[0]), ['early', 'create']);
 
   const preview = making();
 
-  await preview.make('preview-x', { app: 'dashboard-preview', name: 'preview-x' }, 'cody', []);
+  await preview.make('preview-x', { app: 'dashboard-preview', name: 'preview-x' }, 'mona', []);
   assert.deepEqual(preview.calls.map((c) => c[0]), ['create'], 'a preview\'s tree is not a checkout\'s');
 
   // Refused: the tree it laid out goes; one that was there already, or one it could not lay out, stays.
   const refusal = Object.assign(new Error('the apiserver said no'), { status: 422 });
   const refused = making({ refuse: refusal });
 
-  await assert.rejects(refused.make('lte-a', { app: 'lte-workspace', name: 'lte-a' }, 'cody', []), /the apiserver said no/);
+  await assert.rejects(refused.make('lte-a', { app: 'lte-workspace', name: 'lte-a' }, 'mona', []), /the apiserver said no/);
   assert.deepEqual(refused.calls.map((c) => c[0]), ['early', 'create', 'remove']);
   assert.deepEqual(refused.calls[2], ['remove', 'housekeeping', '/dev-workspaces', 'lte-a']);
   for (const early of ['exists', '']) {
     const kept = making({ early, refuse: refusal });
 
-    await assert.rejects(kept.make('lte-a', { app: 'lte-workspace', name: 'lte-a' }, 'cody', []));
+    await assert.rejects(kept.make('lte-a', { app: 'lte-workspace', name: 'lte-a' }, 'mona', []));
     assert.deepEqual(kept.calls.map((c) => c[0]), ['early', 'create'], `${ early || 'failed' }: nothing of dev-api's to take back`);
   }
   // An unknown App is refused before anything is written.
   const unknown = making();
 
-  await assert.rejects(unknown.make('lte-b', { app: 'no-such-app' }, 'cody', []), (e) => e.status === 400);
+  await assert.rejects(unknown.make('lte-b', { app: 'no-such-app' }, 'mona', []), (e) => e.status === 400);
   assert.deepEqual(unknown.calls, []);
 });
 
@@ -483,24 +483,25 @@ test('the workspace App is unchanged: its render fingerprint for the cluster\'s 
 
   assert.equal(app.metadata.name, 'lte-workspace');
   assert.equal(RENDER_VERSION, 1);
-  // Two of the 31 lte-workspace Installations on the cluster on 2026-11-15 (release 0.3.802), as read, with
-  // the `dev.rancher.io/rendered-inputs` stamp each carried; all 31 matched this computation then. The App's
-  // half, 2b95de70, is what every one of them carries: a different one would render all 31 again and
-  // restart every workspace pod.
+  // Two of the 31 lte-workspace Installations on the cluster on 2026-11-15 (release 0.3.802), with the
+  // `dev.rancher.io/rendered-inputs` stamp each carried; all 31 matched this computation then. Since 2026-11-28
+  // their values here are placeholders (rancherUrl), so the Installation's half is the placeholders' while the
+  // App's half, 2b95de70, is still what every one of them carries: a different one would render all 31 again
+  // and restart every workspace pod.
   const stamped = [
     {
       name: 'lte-pr-1253',
       spec: {
-        app: 'lte-workspace', namespace: 'dev-lte-pr-1253', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.ourhome.dev', repo: 'harvester/harvester-ui-extension' },
+        app: 'lte-workspace', namespace: 'dev-lte-pr-1253', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com', repo: 'harvester/harvester-ui-extension' },
       },
-      stamp: '1.2b95de70.d4e3bc32',
+      stamp: '1.2b95de70.b33667bb',
     },
     {
       name: 'lte-e2e-experiment',
       spec: {
-        app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.ourhome.dev' },
+        app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com' },
       },
-      stamp: '1.2b95de70.14d398f6',
+      stamp: '1.2b95de70.d097087b',
     },
   ];
 
@@ -643,7 +644,7 @@ test('the repository\'s root CLAUDE.md imports the package\'s, and nothing in a 
   const lines = root.split('\n').filter(Boolean);
 
   assert.equal(lines.length, 2, 'one line saying what this is, and the import');
-  assert.match(lines[0], /dev-extension-priv/);
+  assert.match(lines[0], /^This repository: the dev-extension Rancher UI extension/, 'what it is, naming no owner');
   assert.equal(lines[1], '@pkg/dev-extension/CLAUDE.md', 'Claude Code\'s import, relative to this file');
   assert.ok(fs.existsSync(path.join(REPO, 'pkg', 'dev-extension', 'CLAUDE.md')));
   // The layout writes CLAUDE.md at the tree's root, one directory up, never in the checkout; a workspace's
@@ -662,7 +663,8 @@ test('dev-api stays under its budget, grown by Phase 0b\'s pieces and little els
   const share = livedevP0bShare(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 410_000, 'about 320,000, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24)');
+  // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
+  assert.ok(devApiAsSent() < 420_000, 'about 320,000, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24)');
   assert.ok(share > 2_000 && share < 4_000, `Phase 0b's pieces of dev-api: ${ share } bytes`);
   assert.ok(devSource.length - share - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P0A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 0b's`);
   for (const name of ['async function credentialLayEarly(', 'function credentialEarlyWanted(', 'async function wsCredentialsEarly(', 'function credentialGitconfig(']) {

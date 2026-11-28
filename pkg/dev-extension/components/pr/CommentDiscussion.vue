@@ -18,6 +18,7 @@ import CodeDiscussion from '../code/CodeDiscussion.vue';
 import { Box } from '../../ui';
 import { discussPrompt, linesPrompt, conclusionPrompt, DEFAULT_REPO } from '../../reviews';
 import { discussionTitle } from '../../branch-review.mjs';
+import { rowsOfRail } from '../../discussion-anchor.mjs';
 
 /*
  * When the person last pressed anything. A discussion that mounts right after a press was asked for -
@@ -178,6 +179,40 @@ export default {
       return { repo: this.repo, pr: this.pr, key: `${ prefix }${ this.comment.id }` };
     },
 
+    /**
+     * What it is about, kept with the conversation when it starts (discussion-anchor.ts): the comment, where it is, and
+     * the code the caller drew around it (a finding's card has its hunk; the rest is read from the pull request).
+     */
+    anchor() {
+      if (this.conclusion) {
+        return { kind: 'conclusion', bug: this.bug, body: this.conclusion.recommendation?.reason || '' };
+      }
+      if (this.lines) {
+        return {
+          kind: 'lines', repo: this.repo, pr: this.pr, path: this.lines.path, line: this.lines.line, startLine: this.lines.startLine, side: this.lines.side,
+        };
+      }
+      const c = this.comment;
+
+      if (!c?.id) {
+        return null;
+      }
+
+      return {
+        kind:      ({ github: 'reply', draft: 'draft', thread: 'thread' })[this.lives] || 'finding',
+        repo:      this.repo,
+        pr:        this.pr,
+        path:      c.path || '',
+        line:      c.line || 0,
+        startLine: c.start_line || c.startLine || 0,
+        side:      c.side || 'RIGHT',
+        commentId: c.id,
+        author:    c.author || c.who || '',
+        body:      c.body || '',
+        rows:      rowsOfRail(c.rows || []),
+      };
+    },
+
     /** The file and the line go into the conversation's id as well (conversation-id.mjs). */
     from() {
       if (this.conclusion) {
@@ -211,6 +246,7 @@ export default {
       :reuse="!!conclusion"
       :sheet-on-mount="pressed && !collapsed"
       :collapsed="collapsed"
+      :anchor="anchor"
       @session="(id) => $emit('session', id)"
       @close="$emit('close')"
     >

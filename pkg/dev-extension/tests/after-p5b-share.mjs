@@ -21,7 +21,7 @@
 //   - the shared browser's GitHub sign-in asked for, as the VPN's login is (2026-11-19): server.mjs's
 //     `GITHUB_SIGNIN_DOC` to the end of `browserContextsSweep`, which since the same day also holds the sign-in made
 //     from the prompt (`githubLogin`) and a browser context per workspace (`BROWSER_CONTEXTS_DOC` on);
-//   - the lab before an agent tries it (2026-11-20): lab-status.mjs, `LAB_PAGE_ID` to the end of `labTarget`, and
+//   - the lab before an agent tries it (2026-11-20): lab-status.mjs, `labPageId` to the end of `labTarget`, and
 //     server.mjs's `labPages` to the end of `labStatus`;
 //   - the comment-style profile (2026-11-20): comment-style.mjs, `COMMENT_STYLE_DEFAULT` to the end of
 //     `commentStyleProblems`, and server.mjs's `COMMENT_STYLE_DOC` to the end of `commentStyleSave`;
@@ -36,12 +36,25 @@
 //     contexts' pure half (browser-contexts.mjs: `BROWSER_CONTEXT_IDLE_MS` to the end of `browserContextsSweepPlan`).
 //   - an Antigravity conversation's last word and open question in the listing (2026-11-26): agy-listing.mjs,
 //     `agyPendingQuestion` to the end of `agyListingDetail`.
+//   - token intake, one at a time (P3 of the onboarding program, 2026-11-28): whose store a page's request is answered
+//     from (server.mjs's `secretOwnerOf`, and secret-stores.mjs, `SECRET_STORE_OWNER_MAX` to the end of
+//     `secretOwnerForPerson`), the shared browser's sign-out (`githubBrowserSignOut`), and whose Rancher token a
+//     workspace may run on (workspace-token-owner.mjs, `wsTokenOwnerSources` to the end of `wsTokenOwnerMap`).
+//   - no one's data in the code (P1 of the onboarding program, 2026-11-28): the cluster's settings (dev-settings.mjs,
+//     `DEV_SETTINGS_NAMESPACE` to the end of `devSettingsReader`), a Rancher tool's own admin password
+//     (tool-password.mjs, `TOOL_PASSWORD_SECRET` to the end of `toolPasswordOf`), and the person's VPN profile
+//     (vpn-pod.mjs, `vpnRemotes` to the end of `vpnProbe`).
 //   - GET /system/health, the status chip's source (the onboarding work, 2026-11-26): system-health.mjs,
 //     `SYSTEM_HEALTH_HOLD_MS` to the end of `systemHealthOf`; the readiness rules it shares with the page,
 //     service-readiness.mjs, `SERVICE_READINESS_BROKEN` to the end of `serviceReadinessApiService`; and server.mjs's
 //     reader, `UI_AGG_HEALTH_GROUP` to the end of `readSystemHealth`; and the asks a page prompts for at first use,
 //     credential-asks.mjs, `CREDENTIAL_ASK_SERVICES` to the end of `credentialAskList`, with server.mjs's
 //     `credentialAskNote`.
+//   - updates on a Rancher with no release runner (P5 of the onboarding program, 2026-11-28): the same checks and
+//     rollback driven by an administrator's press, kept in dev-release (release-track.mjs, `RELEASE_TRACK_VERIFY` to the
+//     end of `releaseTrackActive`, and server.mjs's `releaseTrackHeld` to the end of `releaseTrackLook`), and the
+//     runner's chart address read from the in-cluster repository's Service rather than assumed
+//     (release-runner.mjs's `releaseRunnerRepoUrlOf`, server.mjs's `releaseRunnerRepoUrlLook`).
 //
 // The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
@@ -97,9 +110,15 @@
  * MY_WORK_PR_FIELDS, `myReviewState` on the show and the row, the show's version and myWorkMyReview's note, outside
  * its whole piece (about 790): about 32,540 in all. Then the poll reading a batch GitHub could not answer again in
  * sevens, outside myWorkNodesRead's whole piece: its import, the loop's call and `unread`, and the queue row's
- * `fresh` (2026-11-28, about 650): about 33,190 in all. Held a little above.
+ * `fresh` (2026-11-28, about 650): about 33,190 in all. Then P1's settings where code already was: the readers in the
+ * live slot, the release runner, the skills, Jira's team field, triage owner and queue, the VPN's server and probe, the
+ * fork with no login, the tool password's read in podTool and its make in renderTool, and the settings' clock (2,537):
+ * about 35,730 in all. Then onboarding P3 where code already was: the credential check's and the sign-out's routes and
+ * OpenAPI entries, githubOwner, a new workspace's owner and the VPN login by secretOwnerOf, the checkout's author from
+ * the workspace's own person, the profile and repository among a page's live reads, the services' version 6 and the
+ * reworded VPN and browser sentences (about 2,000): about 37,700 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 33_500;
+export const AFTER_P5B_SCATTERED = 38_000;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -110,9 +129,12 @@ export const AFTER_P5B_SCATTERED = 33_500;
  * (`reply-drafts/send` among a pull request's POSTs), 18: 151. Then CI's rerun by dev-api (`ci/rerun` beside it), an
  * agent's own browser context closed from Tools (`(/:id)?`) and the comment-style profile saved from Settings
  * (`PUT /comment-style`), 38: 189. Then Settings' CLI defaults saved beside it (`PUT /(comment-style|agent-defaults)`),
- * 17: 206. The pins that hold it as step 14 left it subtract this.
+ * 17: 206. Then onboarding P3's two page writes, the shared browser's sign-out (`|signout`) and a credential checked
+ * from the cluster before it is saved (`POST /connections/check`), 35: 241. Then onboarding P2's API group, chosen at
+ * setup: the first and the neutral group, and the process taking its group from its Deployment's env (names.mjs),
+ * 306: 547. The pins that hold it as step 14 left it subtract this.
  */
-export const AFTER_P5B_AGGREGATOR = 206;
+export const AFTER_P5B_AGGREGATOR = 547;
 
 /** The bytes of `src` from `from` to the end of the function that starts at `last`, which must come after it. */
 function afterP5bPiece(src, from, last) {
@@ -157,7 +179,7 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const COMMENT_STYLE_DEFAULT = ', 'function commentStyleProblems(')
     + afterP5bPiece(src, 'const COMMENT_STYLE_DOC = ', 'async function commentStyleSave(')
     + afterP5bPiece(src, 'const PR_CONTEXT_FIELDS = ', 'async function prContext(')
-    + afterP5bPiece(src, 'const LAB_PAGE_ID = ', 'function labTarget(')
+    + afterP5bPiece(src, 'function labPageId(', 'function labTarget(')
     + afterP5bPiece(src, 'const labPages = ', 'async function labStatus(')
     + afterP5bPiece(src, 'const BROWSER_CONTEXT_IDLE_MS = ', 'function browserContextsSweepPlan(')
     + afterP5bPiece(src, 'const GITHUB_LOGIN_TTL_MS = ', 'function githubLoginDriver(')
@@ -172,18 +194,39 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const CREDENTIAL_ASK_SERVICES = ', 'function credentialAskList(')
     + afterP5bPiece(src, 'function credentialAskNote(', 'function credentialAskNote(')
     + afterP5bPiece(src, 'function myWorkMyReview(', 'function myWorkMyReview(')
-    + afterP5bPiece(src, 'const MY_WORK_NODES_RETRY = ', 'async function myWorkNodesRead(');
+    + afterP5bPiece(src, 'const MY_WORK_NODES_RETRY = ', 'async function myWorkNodesRead(')
+    + afterP5bPiece(src, 'const DEV_SETTINGS_NAMESPACE = ', 'function devSettingsReader(')
+    + afterP5bPiece(src, 'const TOOL_PASSWORD_SECRET = ', 'function toolPasswordOf(')
+    + afterP5bPiece(src, 'function vpnRemotes(', 'function vpnProbe(')
+    + afterP5bPiece(src, 'async function secretOwnerOf(', 'async function secretOwnerOf(')
+    + afterP5bPiece(src, 'async function githubBrowserSignOut(', 'async function githubBrowserSignOut(')
+    + afterP5bPiece(src, 'const SECRET_STORE_OWNER_MAX = ', 'function secretOwnerForPerson(')
+    + afterP5bPiece(src, 'function wsTokenOwnerSources(', 'function wsTokenOwnerMap(')
+    + afterP5bPiece(src, 'const RELEASE_TRACK_VERIFY = ', 'function releaseTrackActive(')
+    + afterP5bPiece(src, 'const releaseTrackHeld = ', 'async function releaseTrackLook(')
+    + afterP5bPiece(src, 'function releaseRunnerRepoUrlOf(', 'function releaseRunnerRepoUrlOf(')
+    + afterP5bPiece(src, 'async function releaseRunnerRepoUrlLook(', 'async function releaseRunnerRepoUrlLook(');
 }
+
 
 // external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole
 // piece is `GH_THREADS_QUERY` to the end of `threadsFrom` (github-store.mjs); what it changed inside code that was
 // already there - the read in readPullItem, a review's `said`, the threads on the assembled pull request, the reviews'
 // shape and the import - is AFTER_P5B_EXT_SCATTERED. The pins that hold it as B4c left it subtract both.
 
-/** The bytes the threads read changed inside external-services-api's existing code: 657 when it was built. Held a little above. */
-export const AFTER_P5B_EXT_SCATTERED = 700;
+/**
+ * The bytes the threads read changed inside external-services-api's existing code: 657 when it was built. Then P1's
+ * Jira and Confluence addresses read from the cluster's settings rather than written in (875): 1,532. Then onboarding
+ * P3's credential check where code already was - its route, the handler's argument, the server's wiring and import,
+ * its OpenAPI entry and version 6, the fork among the page's GitHub writes, and the two no-token sentences (about
+ * 750): about 2,280. Held a little above.
+ */
+export const AFTER_P5B_EXT_SCATTERED = 2_300;
 
-/** The bytes of `src` (external-services-api's shipped server) that the threads read's whole piece is. */
+/** The bytes of `src` (external-services-api's shipped server) that the threads read's and P1's settings' whole pieces are. */
 export function afterP5bExtShare(src) {
-  return afterP5bPiece(src, 'const GH_THREADS_QUERY = ', 'function threadsFrom(');
+  return afterP5bPiece(src, 'const GH_THREADS_QUERY = ', 'function threadsFrom(')
+    + afterP5bPiece(src, 'const DEV_SETTINGS_NAMESPACE = ', 'function devSettingsReader(')
+    + afterP5bPiece(src, 'const CONNECTION_CHECK_TIMEOUT_MS = ', 'function connectionCheckService(')
+    + afterP5bPiece(src, 'const SECRET_STORE_OWNER_MAX = ', 'function secretOwnerForPerson(');
 }

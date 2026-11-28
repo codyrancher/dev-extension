@@ -22,7 +22,8 @@
  *                                 `your-threads`, `since-review`, ...: workspace-rail.ts's ids), its sheet open;
  *                                 `focus` is where in it (sectionFocus): `first-to-go`, `finding:<id>`,
  *                                 `discussion:<key>` (a finding's or a thread's discussion, open and switched
- *                                 to), `post` (the sheet's Post), `first-unsent`, `first-unresolved`. A section
+ *                                 to), `post` (the sheet's Post), `first-unsent`, `first-unresolved`, `first-new`
+ *                                 (the first thread with a reply since the person's review). A section
  *                                 this stage does not have opens the pull request view instead (sectionFallback)
  *   ?open=conversation            the conversation window; `focus` is a conversation's id, `asking` for
  *                                 the one waiting on an answer, or `stopped` for the last one that stopped.
@@ -63,12 +64,12 @@ export function linkOf(query) {
 
 /**
  * Where in a section a link goes (`?open=section:<id>&focus=`), or null for nothing it knows: `{ kind, id }`
- * with `kind` one of first-to-go, finding, discussion, post, first-unsent, first-unresolved.
+ * with `kind` one of first-to-go, finding, discussion, post, first-unsent, first-unresolved, first-new.
  */
 export function sectionFocus(focus) {
   const text = String(focus || '');
 
-  if (['first-to-go', 'post', 'first-unsent', 'first-unresolved'].includes(text)) {
+  if (['first-to-go', 'post', 'first-unsent', 'first-unresolved', 'first-new'].includes(text)) {
     return { kind: text, id: '' };
   }
   const one = /^(finding|discussion):([a-z]{0,2}\d{1,12})$/.exec(text);
@@ -106,7 +107,7 @@ export function sectionFallback(section, focus) {
     return `discussion:${ want.id }`;
   }
   if (THREAD_SECTIONS.includes(id)) {
-    return ({ 'first-unsent': 'first:draft', 'first-unresolved': 'first:needs-you' })[want.kind] || '';
+    return ({ 'first-unsent': 'first:draft', 'first-unresolved': 'first:needs-you', 'first-new': 'first:needs-you' })[want.kind] || '';
   }
   if (FINDING_SECTIONS.includes(id)) {
     if (want.kind === 'finding') {

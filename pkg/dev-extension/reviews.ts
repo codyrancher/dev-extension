@@ -99,7 +99,7 @@ export interface LocalComment {
   start_line: number | null;
   side: string;
   body: string;
-  status: 'pending' | 'approved';
+  status: 'pending' | 'approved' | 'skipped';
   author: string;
   level: 'pr' | 'line';
   created_at: string;

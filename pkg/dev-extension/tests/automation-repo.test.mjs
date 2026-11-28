@@ -242,7 +242,7 @@ test('automationWritesFor commits before writing ConfigMap and skips commit for 
     },
     namespace:    'dev-system',
     failure:      (status, message) => Object.assign(new Error(message), { status }),
-    callerName:   () => 'cody',
+    callerName:   () => 'mona',
     forget:       () => events.push('forget'),
     dropRuns:     (n) => events.push(`dropRuns:${ n }`),
     commitSave:   async(name) => {

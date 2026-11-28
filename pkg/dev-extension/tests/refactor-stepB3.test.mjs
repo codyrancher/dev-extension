@@ -690,6 +690,8 @@ function preparing({ helper, owner = 'alice' }) {
     identityOf,
     identityContext:      (identity) => ({ issue: identity.issue || null, pr: identity.pr || null }),
     secretFromStores:     async() => '',
+    // Onboarding P3: a fix whose person has no commit author yet asks them on their page, once.
+    credentialAskNote:    () => true,
     k8s:                  async() => ({ metadata: { labels: { 'dev.rancher.io/owner': owner } }, spec: { values: { repo: 'rancher/dashboard' } } }),
     INSTANCES:            '/apis/appsplus.io/v1alpha1/appinstances',
     checkoutScript:       (o) => {
@@ -1164,8 +1166,10 @@ test('the version: the service says 3 or later and serves the credentials from 3
   assert.ok(EXT_HTTP_VERSION >= 3);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
   // B4b added the board status (4) and B4c the events shadow's read of the store (5): later steps'.
-  assert.deepEqual({ ...EXT_SERVICES_SINCE, issueStatus: undefined, githubPeek: undefined }, {
-    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: undefined, githubPeek: undefined,
+  assert.deepEqual({
+    ...EXT_SERVICES_SINCE, issueStatus: undefined, githubPeek: undefined, connections: undefined,
+  }, {
+    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: undefined, githubPeek: undefined, connections: undefined,
   });
   assert.equal(EXT_OPENAPI.info.version, String(EXT_HTTP_VERSION));
   for (const [p, verb] of [[CRED_GIT_PATH, 'post'], [CRED_GH_PATH, 'get'], [CRED_WHOAMI_PATH, 'get'], ['/system/credentials', 'get']]) {

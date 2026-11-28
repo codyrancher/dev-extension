@@ -28,6 +28,10 @@ import { encodeFrame, closeFrame, decodeFrames, joinFrames, handshakeResponse, c
 import { terminalProtocols, terminalAsk, terminalRefusal, TERMINAL_V4 } from '../terminal-socket.mjs';
 import { chatSocketAsk, chatSocketQuery, chatSocketRefusal } from '../chat-socket.mjs';
 import { socketAskParams } from '../socket-ask.mjs';
+import { toolPasswordValues, toolPasswordOf, TOOL_PASSWORD_SECRET } from '../tool-password.mjs';
+import {
+  devSettings, devSettingsFrom, devSettingsUse, devSettingsReader, devSettingsMissing, DEV_SETTINGS_HOLD_MS,
+} from '../dev-settings.mjs';
 import { newsOf } from './news.mjs';
 import {
   HUB_LINGER_MS, vpnWatchEvery, toolsWatchEvery, hubReadIn, heldFor, SECRET_STORES_HOLD_MS, RANCHER_MASTER_HOLD_MS,
@@ -88,10 +92,12 @@ import {
 } from './workspace-setup.mjs';
 import { forkTitle } from '../pane-fork.mjs';
 import { withoutReviewAction } from '../automation-scripts.mjs';
-import { VPN_NAME, VPN_CONTROL_PORT, vpnObjects } from '../vpn-pod.mjs';
+import {
+  VPN_NAME, VPN_CONTROL_PORT, vpnObjects, vpnRemotes, vpnProbe,
+} from '../vpn-pod.mjs';
 import { TOOL_LIMITS, toolLimit, toolSlotRefusal } from '../tool-limits.mjs';
 import {
-  LIVE_SLOT_KIND, LIVE_SLOT_IDLE_MS, LIVE_SLOT_REPOS, LIVE_SLOT_WORKSPACE, LIVE_SLOT_TITLE, LIVE_SLOT_ALWAYS_EVERY_MS, LIVE_SLOT_ALWAYS_ON,
+  LIVE_SLOT_KIND, LIVE_SLOT_IDLE_MS, liveSlotRepos, LIVE_SLOT_WORKSPACE, LIVE_SLOT_TITLE, LIVE_SLOT_ALWAYS_EVERY_MS, LIVE_SLOT_ALWAYS_ON,
   liveSlotBinding, liveSlotUrl, liveSlotRecord, liveSlotAlwaysStep, liveSlotHoldRefusal, liveSlotRetry, liveSlotFollow,
 } from './live-slot.mjs';
 import {
@@ -136,23 +142,27 @@ import {
   writeForwardWanted, writeForwardHeaders, writeForwardAnswerHeaders, writeForwardBusy, writeForwardServed, writeForwardBody, writeForwardSend, writeForwardCounter,
   WRITE_FORWARD_HOP, WRITE_FORWARD_FROM, WRITE_FORWARD_POD, WRITE_FORWARD_BUSY, WRITE_FORWARD_DRAIN_MS,
 } from './write-forward.mjs';
-import { secretFromList } from '../secret-stores.mjs';
+import { secretFromList, secretOwnerForPerson } from '../secret-stores.mjs';
+import { wsTokenOwnerSources, wsTokenOwnerMayHand, wsTokenOwnerMap } from './workspace-token-owner.mjs';
 import {
   RELEASE_COPY_DIR, RELEASE_COPY_KEEP, RELEASE_COPY_EVERY_MS, RELEASE_COPY_SERVICES, RELEASE_COPY_LABEL, RELEASE_COPY_VERSION,
   releaseCopyMount, releaseCopyRunning, releaseCopyOfConfigMap, releaseCopyHas, releaseCopyKeep, releaseCopySweep, releaseCopyList,
 } from './release-copies.mjs';
 import {
-  RELEASE_RUNNER_REPO, RELEASE_RUNNER_PKG, RELEASE_RUNNER_LOCK, RELEASE_RUNNER_STATE, RELEASE_RUNNER_INDEX, RELEASE_RUNNER_BACKSTOP_MS, RELEASE_RUNNER_FOLLOW_MS,
+  releaseRunnerRepo, RELEASE_RUNNER_PKG, RELEASE_RUNNER_LOCK, RELEASE_RUNNER_STATE, RELEASE_RUNNER_INDEX, RELEASE_RUNNER_BACKSTOP_MS, RELEASE_RUNNER_FOLLOW_MS,
   RELEASE_RUNNER_LISTED_MS, RELEASE_RUNNER_HISTORY_MAX, releaseRunnerVersions, releaseRunnerJobName, releaseRunnerShipPrompt, releaseRunnerShippedRefusal,
   releaseRunnerTake, releaseRunnerDecide, releaseRunnerLockStale, releaseRunnerJob, releaseRunnerSteps, releaseRunnerOutcome, releaseRunnerLog,
-  releaseRunnerView, releaseRunnerNote,
+  releaseRunnerView, releaseRunnerNote, releaseRunnerRepoUrlOf,
 } from './release-runner.mjs';
 import {
   RELEASE_VERIFY_SETTLING, RELEASE_VERIFY_CHECK_MS, RELEASE_VERIFY_AGGREGATOR, RELEASE_VERIFY_RESTORE_MS,
-  releaseVerifyTarget, releaseVerifyNext, releaseVerifyRestore, releaseVerifyShipRefusal,
+  releaseVerifyTarget, releaseVerifyNext, releaseVerifyRestore, releaseVerifyShipRefusal, releaseVerifyOwnerRefusal, RELEASE_VERIFY_OWNER_KEYS,
 } from './release-verify.mjs';
 import { releaseInstallOf } from '../release-install.mjs';
 import { RELEASE_PIN_NAME, releasePinOf } from '../release-pin.mjs';
+import {
+  RELEASE_TRACK_ROWS, releaseTrackOf, releaseTrackRelease, releaseTrackRows, releaseTrackPodReason, releaseTrackApply, releaseTrackActive,
+} from '../release-track.mjs';
 import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
 } from './external-services.mjs';
@@ -164,7 +174,7 @@ import {
   SHADOW_RULES, SHADOW_TOLERANCE_MS, shadowInScope, shadowInvolved, shadowItemEvents, shadowCompare,
 } from './automation-shadow.mjs';
 import {
-  BROWSER_CONTEXT_IDLE_MS, BROWSER_CONTEXT_TOUCH_MS, BROWSER_CONTEXT_NAME, BROWSER_AGENT_NAME, BROWSER_TARGET_ID, githubCookieParams, githubSessionValue, browserCookieParams,
+  BROWSER_CONTEXT_IDLE_MS, BROWSER_CONTEXT_TOUCH_MS, GITHUB_SESSION_COOKIES, BROWSER_CONTEXT_NAME, BROWSER_AGENT_NAME, BROWSER_TARGET_ID, githubCookieParams, githubSessionValue, browserCookieParams,
   browserContextsView, browserContextsSweepPlan, browserHomeNeeded, BROWSER_HOME_URL,
 } from './browser-contexts.mjs';
 import { githubLoginDriver } from './github-login.mjs';
@@ -174,7 +184,7 @@ import {
   launchDefaultsOf, launchFor, launchProblem, launchModels, LAUNCH_CLIS, LAUNCH_EFFORTS, LAUNCH_MODES,
 } from '../launch-options.mjs';
 import {
-  LAB_PAGE_ID, LAB_PAGE_TTL_MS, labInstancesFrom, labTarget,
+  labPageId, LAB_PAGE_TTL_MS, labInstancesFrom, labTarget,
 } from './lab-status.mjs';
 import {
   CI_FLAKES_SEED, ciAssertionText, ciFlakeMatch, ciFlakeInvalid, ciRunOf, ciVerdictOf,
@@ -472,6 +482,11 @@ function podExec(namespace, pod, container, command, waitMs = EXEC_WAIT_MS) {
   });
 }
 
+/** The cluster's settings, read at most every DEV_SETTINGS_HOLD_MS; the env's DEV_* names win over the ConfigMap. */
+const devSettingsRefresh = devSettingsReader({ get: (p) => k8s(p), env: process.env });
+
+devSettingsUse(devSettingsFrom({}, process.env));
+
 async function k8sText(path) {
   const response = await fetch(`${ ROOT }${ path }`, { headers: { authorization: `Bearer ${ TOKEN }` } });
   const text = await response.text();
@@ -669,6 +684,19 @@ async function ownerOfCaller(req) {
 }
 
 /**
+ * Whose secret store answers a request (onboarding P3, P-6): a page's own person, by the principals the
+ * aggregator vouched for (secret-stores.mjs, secretOwnerForPerson), else the workspace the call came from.
+ * So "as you" is true on a cluster with two people, and a person with no token of their own is asked for theirs.
+ */
+async function secretOwnerOf(req) {
+  if (req?.devCaller) {
+    return secretOwnerForPerson((await secretStores.get().catch(() => null))?.items || [], req.devCaller);
+  }
+
+  return ownerOfCaller(req);
+}
+
+/**
  * The stores themselves: one LIST, shared by every key and every caller for SECRET_STORES_HOLD_MS.
  *
  * Each key used to be a LIST of its own - the VPN's status alone was four every 30 s - for objects
@@ -704,7 +732,7 @@ async function workspaceGithubToken() {
 
 // ── Jira and Confluence, through external-services-api ───────────────────────────────────────
 //
-// jira.suse.com and confluence.suse.com, lifted from the harness (api-service/src/jira.ts), which
+// Jira and Confluence (the cluster's jiraBase and confluenceBase settings), lifted from the harness (api-service/src/jira.ts), which
 // reached them the same way: a *Server* personal access token is a bearer token, not Jira Cloud's
 // `email:token` basic auth. Neither sends CORS headers, so a browser cannot call them; the page and
 // the agents ask dev-api, by the same routes as ever.
@@ -720,8 +748,10 @@ async function workspaceGithubToken() {
 // Whose token a call is made with is still dev-api's to say, by the rule GitHub's calls use
 // (githubOwner): the owner of the workspace an agent called from, '' for a page.
 
-/** jira.suse.com, for the links an answer carries; the calls themselves are external-services-api's. */
-const JIRA_BASE = process.env.DEV_JIRA_BASE || 'https://jira.suse.com';
+/** Where Jira is, for the links an answer carries (the `jiraBase` setting); the calls themselves are external-services-api's. */
+function jiraBase() {
+  return devSettings().jiraBase;
+}
 /**
  * The most of one file that goes onto a ticket: external-services-api's JIRA_ATTACHMENT_MAX_BYTES,
  * checked here before the file is read so a recording too long to send is a 413 that says so. A
@@ -835,8 +865,8 @@ function labKnock(target, ms = 2_500) {
 
 /** GET /lab: `{ vpn, instances: [{ product, location, version, url, node, reachable }], page, pageError, checkedAt }`. */
 async function labStatus(params) {
-  const pageId = /^\d+$/.test(params?.get('page') || '') ? params.get('page') : LAB_PAGE_ID;
-  let page = labPages.get(pageId);
+  const pageId = /^\d+$/.test(params?.get('page') || '') ? params.get('page') : labPageId();
+  let page = pageId ? labPages.get(pageId) : { at: Date.now(), read: { error: `No lab page is set: ${ devSettingsMissing('labPage') }` } };
 
   if (!page || Date.now() - page.at > LAB_PAGE_TTL_MS) {
     page = { at: Date.now(), read: await confluenceCall(`/confluence/pages/${ pageId }`).catch((e) => ({ error: e.message || String(e) })) };
@@ -930,12 +960,22 @@ function failure(status, message) {
 // `.artifacts/jira-<KEY>/`, for the reason given at `reviewPaths`: one place, on the disk,
 // that outlives the workspace and that a person can read.
 
-/** "Rancher Team" - the field triage sets to UI so the bug lands on this team. */
-const TEAM_FIELD = process.env.DEV_JIRA_TEAM_FIELD || 'customfield_23900';
-const TEAM = 'UI';
-/** Who a new bug is put on when a UI engineer has to handle it. */
-const TRIAGE_OWNER = process.env.DEV_JIRA_TRIAGE_OWNER || 'gak';
-const TRIAGE_OWNER_LABEL = process.env.DEV_JIRA_TRIAGE_OWNER_LABEL || 'gary korhonen';
+/**
+ * The team field triage sets so the bug lands on the team, and the team's value in it: the `jiraQueue` setting's
+ * `teamField` and `team` (DEV_JIRA_TEAM_FIELD still wins for the field). Either unset, triage leaves the team alone.
+ */
+function jiraTeamField() {
+  return process.env.DEV_JIRA_TEAM_FIELD || devSettings().jiraQueue?.teamField || '';
+}
+
+function jiraTeam() {
+  return jiraTeamField() ? devSettings().jiraQueue?.team || '' : '';
+}
+
+/** Who a new bug is put on when an engineer has to handle it: the `jiraTriageOwner` setting, or nobody, and the step asks. */
+function jiraTriageOwner() {
+  return devSettings().jiraTriageOwner || { login: '', label: '' };
+}
 const DASHBOARD_REPO = 'rancher/dashboard';
 /** The repository's own bug form with nothing filled in: where "file the issue" goes with no draft. */
 const BLANK_ISSUE_URL = `https://github.com/${ DASHBOARD_REPO }/issues/new?template=bug_report.md`;
@@ -990,7 +1030,10 @@ function jiraHasTeam(raw, want) {
  * editmeta before every write.
  */
 async function setJiraTeam(key, team) {
-  const body = (value) => JSON.stringify({ fields: { [TEAM_FIELD]: value } });
+  if (!jiraTeamField()) {
+    throw failure(409, `The team field is not set: ${ devSettingsMissing('jiraQueue') }`);
+  }
+  const body = (value) => JSON.stringify({ fields: { [jiraTeamField()]: value } });
 
   try {
     await jiraFetch(`/rest/api/2/issue/${ key }`, { method: 'PUT', body: body({ value: team }) });
@@ -1059,14 +1102,14 @@ function jiraSla(status) {
  */
 function jiraStateChecks(f, ageDays) {
   const status = f.status?.name || '';
-  const team = jiraTeamOf(f[TEAM_FIELD]);
+  const team = jiraTeamOf(f[jiraTeamField()]);
   const out = [];
 
-  if (!jiraHasTeam(f[TEAM_FIELD], TEAM)) {
+  if (jiraTeam() && !jiraHasTeam(f[jiraTeamField()], jiraTeam())) {
     out.push({
       field:   'team',
       problem: team
-        ? `Rancher Team is "${ team }", not ${ TEAM }. It will drop out of this team's filters - if it is genuinely another team's bug, reassign it to them; otherwise set it back to ${ TEAM }.`
+        ? `Rancher Team is "${ team }", not ${ jiraTeam() }. It will drop out of this team's filters - if it is genuinely another team's bug, reassign it to them; otherwise set it back to ${ jiraTeam() }.`
         : 'Rancher Team is unset. The team\'s saved filters select on this field, so nobody sees it here.',
     });
   }
@@ -1476,7 +1519,7 @@ const extServices = extServicesClient({
 
 /** Whose GitHub token a call is made with: `asked` when it is said ('' for nobody's), else the caller's. */
 async function githubOwner(asked) {
-  return asked ?? await ownerOfCaller(callerRequest.getStore());
+  return asked ?? await secretOwnerOf(callerRequest.getStore());
 }
 
 /**
@@ -2520,7 +2563,19 @@ function bakedSeed() {
 // committing writes it to the repository, where it replaces the override.
 
 const SKILLS_MAP = process.env.DEV_SKILLS_MAP || 'dev-skills';
-const AI_SKILLS_REPO = process.env.DEV_AI_SKILLS_REPO || 'codyrancher/ai-skills-priv';
+/** The skills repository: the cluster's `skillsRepo` setting (DEV_AI_SKILLS_REPO still wins), '' while it is unset. */
+function aiSkillsRepo() {
+  return devSettings().skillsRepo;
+}
+
+/** The repository, or a 409 that names the setting: there is no default repository of skills. */
+function aiSkillsRepoOrRefuse() {
+  if (!aiSkillsRepo()) {
+    throw failure(409, `No skills repository is set: ${ devSettingsMissing('skillsRepo') }`);
+  }
+
+  return aiSkillsRepo();
+}
 const AI_SKILLS_REF = process.env.DEV_AI_SKILLS_REF || 'main';
 const AI_SKILLS_ROOT = process.env.DEV_AI_SKILLS_ROOT || 'rancher-dashboard';
 const AI_SKILLS_SNAPSHOT = 'dev-ai-skills';
@@ -2653,10 +2708,11 @@ async function aiSkillsFiles(force = false) {
   }
   aiSkillsInFlight = (async() => {
     try {
-      // Through external-services-api, which holds the token: the skills live in a private
+      aiSkillsRepoOrRefuse();
+      // Through external-services-api, which holds the token: the skills may live in a private
       // repository, so without one this fails as before, with the service's "no token" 503.
-      const head = await githubRaw(`/repos/${ AI_SKILLS_REPO }/commits/${ encodeURIComponent(AI_SKILLS_REF) }`, 'application/vnd.github.sha').catch((e) => {
-        throw e.github ? failure(502, `GitHub could not resolve ${ AI_SKILLS_REPO }@${ AI_SKILLS_REF }: ${ e.github }`) : e;
+      const head = await githubRaw(`/repos/${ aiSkillsRepo() }/commits/${ encodeURIComponent(AI_SKILLS_REF) }`, 'application/vnd.github.sha').catch((e) => {
+        throw e.github ? failure(502, `GitHub could not resolve ${ aiSkillsRepo() }@${ AI_SKILLS_REF }: ${ e.github }`) : e;
       });
       const sha = (await head.text()).trim();
 
@@ -2668,8 +2724,8 @@ async function aiSkillsFiles(force = false) {
 
         return aiSkills;
       }
-      const tarball = await githubRaw(`/repos/${ AI_SKILLS_REPO }/tarball/${ sha }`, 'application/vnd.github+json').catch((e) => {
-        throw e.github ? failure(502, `GitHub would not send ${ AI_SKILLS_REPO }@${ sha.slice(0, 12) }: ${ e.github }`) : e;
+      const tarball = await githubRaw(`/repos/${ aiSkillsRepo() }/tarball/${ sha }`, 'application/vnd.github+json').catch((e) => {
+        throw e.github ? failure(502, `GitHub would not send ${ aiSkillsRepo() }@${ sha.slice(0, 12) }: ${ e.github }`) : e;
       });
       const tarFiles = untar(Buffer.from(await tarball.arrayBuffer()));
       const files = {};
@@ -2684,18 +2740,18 @@ async function aiSkillsFiles(force = false) {
       const automations = automationRepoParse(tarFiles, AI_SKILLS_ROOT);
 
       if (!Object.keys(files).some((k) => /^skills\/[^/]+\/SKILL\.md$/.test(k))) {
-        throw failure(502, `${ AI_SKILLS_REPO }@${ sha.slice(0, 12) } has no skills under ${ AI_SKILLS_ROOT }/.claude/skills.`);
+        throw failure(502, `${ aiSkillsRepo() }@${ sha.slice(0, 12) } has no skills under ${ AI_SKILLS_ROOT }/.claude/skills.`);
       }
       // The step that lays a workspace out is one of the repository's files now. A seed without
       // it cannot be laid out at all, so a commit that lost it is refused like one with no skills.
       if (!files['layout.mjs']) {
-        throw failure(502, `${ AI_SKILLS_REPO }@${ sha.slice(0, 12) } has no ${ AI_SKILLS_ROOT }/seed/layout.mjs.`);
+        throw failure(502, `${ aiSkillsRepo() }@${ sha.slice(0, 12) } has no ${ AI_SKILLS_ROOT }/seed/layout.mjs.`);
       }
       aiSkills = {
         sha, files, automations, checkedAt: Date.now(),
       };
       await saveAiSkillsSnapshot({ sha, files, automations }).catch((e) => console.error('[dev-api] could not keep the ai-skills snapshot:', e.message || e));
-      console.log(`[dev-api] skills from ${ AI_SKILLS_REPO }@${ sha.slice(0, 12) }: ${ Object.keys(files).length } files, ${ Object.keys(automations.defs).length } automations`);
+      console.log(`[dev-api] skills from ${ aiSkillsRepo() }@${ sha.slice(0, 12) }: ${ Object.keys(files).length } files, ${ Object.keys(automations.defs).length } automations`);
 
       return aiSkills;
     } catch (e) {
@@ -2707,7 +2763,7 @@ async function aiSkillsFiles(force = false) {
 
         return aiSkills;
       }
-      throw e.status ? e : failure(503, `The skills could not be fetched from ${ AI_SKILLS_REPO }: ${ e.message || e }`);
+      throw e.status ? e : failure(503, `The skills could not be fetched from ${ aiSkillsRepo() }: ${ e.message || e }`);
     } finally {
       aiSkillsInFlight = null;
     }
@@ -3533,7 +3589,7 @@ const OPENAPI = {
         summary:     'Memory and disk on the node this runs on.',
         description: [
           'The two numbers behind the resource bars, from the same sources the harness at',
-          'code.ourhome.dev used: `/proc/meminfo` for memory (MemTotal less MemAvailable, so the',
+          'the harness used: `/proc/meminfo` for memory (MemTotal less MemAvailable, so the',
           'page cache is not counted as used) and `df -B1` for the disk.',
           '',
           'The disk is the workspaces mount, which is the node hostPath every checkout lives on -',
@@ -4334,7 +4390,7 @@ const OPENAPI = {
     '/vpn': {
       get: {
         operationId: 'vpnStatus',
-        summary:     'The shared VPN into the ECM lab (Harvester, 10.115.0.0/16), on the node\'s routes so every pod reaches the lab while it is up: phase (connected, connecting, need-login, failed, down, starting, off), since, the asks waiting for a login, and whether the secret store holds what a login needs.',
+        summary:     'The shared VPN into a lab (the person\'s profile: VPN_REMOTE and the routes its server pushes), on the node\'s routes so every pod reaches the lab while it is up: phase (connected, connecting, need-login, failed, down, starting, off), since, the asks waiting for a login, and whether the secret store holds what a login needs.',
         responses:   { 200: { description: '{ phase, note, since, configured, missing, asks }' } },
       },
     },
@@ -4348,7 +4404,7 @@ const OPENAPI = {
     '/vpn/login': {
       post: {
         operationId: 'vpnLogin',
-        summary:     'The person\'s login: { otp }. The username, password and profile come from their secret store (VPN_USERNAME, VPN_PASSWORD, VPN_CA, VPN_TLS_AUTH). Answers the VPN\'s state once it settles.',
+        summary:     'The person\'s login: { otp }. The server, username, password and profile come from their secret store (VPN_REMOTE, VPN_USERNAME, VPN_PASSWORD, VPN_CA, VPN_TLS_AUTH). Answers the VPN\'s state once it settles.',
         responses:   { 200: { description: '{ phase, note, since }' } },
       },
     },
@@ -4360,7 +4416,7 @@ const OPENAPI = {
       post: { operationId: 'credentialAsk', summary: 'Ask the person for an integration\'s token, as an agent that needs it (a design review needing Figma): body { service: confluence|figma|jira|vpn, reason?, from? }. Their Dev page opens that integration\'s prompt.', responses: { 200: { description: '{ asked, note }' }, 400: { description: 'An unknown service.' } } },
     },
     '/github/signin': {
-      get: { operationId: 'githubSigninStatus', summary: 'Whether the shared browser is signed in to GitHub, and who is waiting for it to be: { signedIn, reachable, detail, asks: [{ who, reason, at }] }. Signed in, the asks are cleared.', responses: { 200: { description: 'The sign-in and its asks.' } } },
+      get: { operationId: 'githubSigninStatus', summary: 'Whether the shared browser is signed in to GitHub, as whom, and who is waiting for it to be: { signedIn, login, reachable, detail, asks: [{ who, reason, at }] }. Signed in, the asks are cleared.', responses: { 200: { description: 'The sign-in and its asks.' } } },
     },
     '/github/signin/request': {
       post: { operationId: 'githubSigninRequest', summary: 'Ask the person to sign the shared browser in to GitHub, as an agent whose evidence cannot be uploaded: every Dev page shows them a prompt. Body { reason?, from? }; ?wait= up to 600 seconds for it.', responses: { 200: { description: '{ signedIn, waiting?, note }' } } },
@@ -4376,6 +4432,12 @@ const OPENAPI = {
     },
     '/github/signin/cancel': {
       post: { operationId: 'githubSigninCancel', summary: 'Throw away the sign-in being made.', responses: { 200: { description: '{ state: cancelled }' } } },
+    },
+    '/github/signin/signout': {
+      post: { operationId: 'githubSigninSignout', summary: 'Sign the shared browser out of github.com for everyone on this Rancher: its session cookies are dropped. GitHub\'s own session list keeps it until it is ended there.', responses: { 200: { description: '{ signedOut, cookies }' } } },
+    },
+    '/connections/check': {
+      post: { operationId: 'connectionCheck', summary: 'Check a credential with its provider before the page saves it, from the cluster (external-services-api, version 6): body { id, value, base, username }, id one of github, jira, confluence, figma, registry, jira-address, confluence-address. Answers { state: ok|refused|expired|unreachable|not-found, identity, version, host, expiresAt }, never the value or the provider\'s words.', responses: { 200: { description: 'What the check meant.' } } },
     },
     '/browser/contexts': {
       get: { operationId: 'browserContexts', summary: 'The shared browser\'s contexts: each workspace\'s { workspace, id, created, used, live, closes, tabs: [{ id, title, url }] }, the contexts nobody filed (others), and the default context\'s tabs (shared). An idle workspace\'s context is closed with its tabs.', responses: { 200: { description: '{ reachable, idleMs, contexts, others, shared }' } } },
@@ -4806,7 +4868,7 @@ const OPENAPI = {
       },
     },
     '/lab': {
-      get: { operationId: 'labStatus', summary: 'The lab before you try it: the VPN\'s state, the shared instances the Confluence page lists (product, location, version, url, node - never their credentials; `?page=` another page), and whether each answers a TCP connect now. When the VPN is down, `tools vpn` asks the person to log in.', responses: { 200: { description: '{ vpn: { phase, connected, note }, instances: [{ product, location, version, url, node, reachable }], page, pageError, checkedAt }' } } },
+      get: { operationId: 'labStatus', summary: 'The lab before you try it: the VPN\'s state, the shared instances the Confluence page lists (the labPage setting; product, location, version, url, node - never their credentials; `?page=` another page), and whether each answers a TCP connect now. When the VPN is down, `tools vpn` asks the person to log in.', responses: { 200: { description: '{ vpn: { phase, connected, note }, instances: [{ product, location, version, url, node, reachable }], page, pageError, checkedAt }' } } },
     },
     '/agent-defaults': {
       get: { operationId: 'agentDefaults', summary: 'What a new conversation\'s CLI starts with when its creator does not say: `{ cli, claude: { model, effort, mode }, agy: { ... } }`, \'\' for the CLI\'s own default. POST /conversations and a workspace message take `model`, `effort` and `mode` to start one otherwise.', responses: { 200: { description: 'The defaults.' } } },
@@ -4963,7 +5025,7 @@ const OPENAPI = {
       get: {
         operationId: 'jiraDetail',
         summary:     'The whole ticket: the report as the customer wrote it, every comment, and the attachments.',
-        description: 'The attachments are where the HAR files and screenshots that decide a reproduction live; each carries a `url` on this service, because jira.suse.com wants a token no browser can attach.',
+        description: 'The attachments are where the HAR files and screenshots that decide a reproduction live; each carries a `url` on this service, because Jira wants a token no browser can attach.',
         responses:   { 200: { description: 'The ticket.' } },
       },
     },
@@ -5083,7 +5145,7 @@ const OPENAPI = {
     '/confluence/search': {
       get: {
         operationId: 'confluenceSearch',
-        summary:     'Search confluence.suse.com.',
+        summary:     'Search the Confluence server the confluenceBase setting names.',
         description: '`?q=` words to find, `&space=` a space key, `&type=blogpost` for blog posts, `&limit=` up to 50 (default 10); or `?cql=` for anything else. Each result has the `id` that `/confluence/pages/{id}` reads. 400 until somebody sets CONFLUENCE_TOKEN in Settings; 503 while external-services-api, which makes the call, is not answering.',
         responses:   { 200: { description: '`{ cql, total, results: [{ id, title, space, updated, url }] }`.' } },
       },
@@ -5111,7 +5173,7 @@ const OPENAPI = {
       get: {
         operationId: 'jiraAttachment',
         summary:     "One Jira attachment's bytes.",
-        description: 'The reporter\'s screenshots, HARs and logs. Fetched through here with the token (external-services-api holds it), because jira.suse.com wants a bearer token and a browser has no way to attach one to an <img>. 503 while external-services-api is not answering.',
+        description: 'The reporter\'s screenshots, HARs and logs. Fetched through here with the token (external-services-api holds it), because Jira wants a bearer token and a browser has no way to attach one to an <img>. 503 while external-services-api is not answering.',
         responses:   { 200: { description: 'The file.' } },
       },
     },
@@ -5413,8 +5475,10 @@ async function commitSkill(name, content, message, path = 'SKILL.md') {
   const filePath = `${ AI_SKILLS_ROOT }/.claude/skills/${ name }/${ path }`;
   let sha = '';
 
+  aiSkillsRepoOrRefuse();
+
   try {
-    const current = await ghRest('GET', `/repos/${ AI_SKILLS_REPO }/contents/${ filePath }?ref=${ encodeURIComponent(AI_SKILLS_REF) }`);
+    const current = await ghRest('GET', `/repos/${ aiSkillsRepo() }/contents/${ filePath }?ref=${ encodeURIComponent(AI_SKILLS_REF) }`);
 
     sha = current.sha || '';
     if (Buffer.from(current.content || '', 'base64').toString('utf8') === content) {
@@ -5425,7 +5489,7 @@ async function commitSkill(name, content, message, path = 'SKILL.md') {
       throw e;
     }
   }
-  const result = await ghRest('PUT', `/repos/${ AI_SKILLS_REPO }/contents/${ filePath }`, {
+  const result = await ghRest('PUT', `/repos/${ aiSkillsRepo() }/contents/${ filePath }`, {
     message: message || `Skill ${ name }: ${ path === 'SKILL.md' ? 'updated' : `${ path } updated` } from the Dev extension`,
     content: Buffer.from(content, 'utf8').toString('base64'),
     branch:  AI_SKILLS_REF,
@@ -5603,7 +5667,7 @@ function artifactFile(given, num = null) {
 // Over raw CDP rather than playwright, which is not installed here and would be
 // most of a gigabyte to add for one call. Node 24's global WebSocket drives a
 // single tab well enough, and the page-side half is the same script the
-// `my-pr-create` skill runs (codyrancher/ai-skills-priv, rancher-dashboard/.claude/skills/my-pr-create/upload-github-assets.mjs)
+// `my-pr-create` skill runs (the skills repository's rancher-dashboard/.claude/skills/my-pr-create/upload-github-assets.mjs)
 // - keep the two in step.
 
 const GITHUB_BROWSER_CDP = process.env.GITHUB_BROWSER_CDP || 'http://github-browser.dev-system.svc.cluster.local:9222';
@@ -5676,14 +5740,51 @@ async function githubBrowserSession() {
     // `user_session` cookie can outlive the session it names.
     const loggedIn = mine.find((c) => c.name === 'logged_in');
     const signedIn = loggedIn ? loggedIn.value === 'yes' : named.has('user_session');
+    // Whose session it is, for Settings' row (onboarding P3): GitHub names the login in `dotcom_user`.
+    const login = signedIn ? String(mine.find((c) => c.name === 'dotcom_user')?.value || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 39) : '';
 
     return {
       signedIn,
+      login,
       reachable: true,
-      detail:    signedIn ? '' : 'The shared browser is signed out of GitHub. Open it from Settings and sign in; evidence is uploaded as you, through its session.',
+      detail:    signedIn ? '' : 'The shared browser is signed out of github.com. Sign in when Dev asks; recordings are uploaded through its session.',
     };
   } catch (e) {
     return { signedIn: false, reachable: true, detail: `The shared browser could not be asked: ${ e?.message || e }` };
+  } finally {
+    session.close?.();
+  }
+}
+
+/**
+ * Sign the shared browser out of github.com, for everyone on this Rancher (onboarding P3, decision D5): its
+ * session cookies in the default context are set to have expired, which the browser drops. Workspaces' own
+ * contexts keep the copy they were given until they are closed. GitHub's session list keeps the session until
+ * the person ends it there, which is why the page links github.com/settings/sessions.
+ */
+async function githubBrowserSignOut() {
+  const base = await cdpBase();
+  const info = await fetch(`${ base }/json/version`, { signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+
+  if (!info?.webSocketDebuggerUrl) {
+    throw failure(503, 'The shared browser is not answering.');
+  }
+  const session = cdpSession(info.webSocketDebuggerUrl);
+
+  try {
+    const { cookies } = await session.send('Storage.getCookies', {});
+    const gone = (cookies || []).filter((c) => String(c.domain || '').endsWith('github.com') && GITHUB_SESSION_COOKIES.includes(c.name));
+
+    if (gone.length) {
+      await session.send('Storage.setCookies', {
+        cookies: gone.map((c) => ({
+          name: c.name, value: '', domain: c.domain, path: c.path || '/', secure: !!c.secure, httpOnly: !!c.httpOnly, sameSite: c.sameSite, expires: 1,
+        })),
+      });
+    }
+    hubPublish((p) => p === '/github/signin');
+
+    return { signedOut: true, cookies: gone.length };
   } finally {
     session.close?.();
   }
@@ -7182,10 +7283,12 @@ async function podTool(workspace, kind, fresh = false) {
     return { kind, workspace, running: false };
   }
 
-  const [deployment, service, pods] = await Promise.all([
+  const [deployment, service, pods, admin] = await Promise.all([
     k8s(`/apis/apps/v1/namespaces/${ namespace }/deployments/${ namespace }`).catch(() => null),
     k8s(`/api/v1/namespaces/${ namespace }/services/${ namespace }`).catch(() => null),
     k8s(`/api/v1/namespaces/${ namespace }/pods`).catch(() => ({ items: [] })),
+    // A Rancher tool's login: the password made for it as it started (tool-password.mjs), read from its own Secret.
+    kind === 'rancher' ? k8s(`/api/v1/namespaces/${ namespace }/secrets/${ TOOL_PASSWORD_SECRET }`).catch(() => null) : null,
   ]);
 
   const pod = (pods.items || [])[0] || null;
@@ -7242,6 +7345,7 @@ async function podTool(workspace, kind, fresh = false) {
     // And how a person reaches it: this Rancher's service proxy, which is the only way in to
     // the host cluster from outside. The page puts the Rancher's own address in front.
     proxy:    `/k8s/clusters/local/api/v1/namespaces/${ namespace }/services/${ scheme }:${ namespace }:${ port }/proxy/`,
+    ...(kind === 'rancher' ? { login: { username: 'admin', password: toolPasswordOf(admin), secret: `${ namespace }/${ TOOL_PASSWORD_SECRET }` } } : {}),
     detail:   podTrouble(pod, deployment, ready),
   };
 }
@@ -7435,7 +7539,8 @@ async function renderTool(workspace, kind, app, owner, body) {
   const appId = TOOL_APPS[kind];
   const namespace = toolNs(workspace, kind);
   const lease = leaseUntil(body.minutes);
-  const values = {
+  // A Rancher tool's admin password is made here, one for each tool, and kept in its Secret (tool-password.mjs).
+  const values = toolPasswordValues(kind, {
     ...(app.spec?.values || {}),
     ...(body.values || {}),
     workspace,
@@ -7443,7 +7548,7 @@ async function renderTool(workspace, kind, app, owner, body) {
     install:  `${ workspace }-${ kind }`,
     app:      appId,
     instance: `${ workspace }-${ kind }`,
-  };
+  }, (n) => crypto.randomBytes(n));
 
   for (const t of app.spec?.templates || []) {
     let object;
@@ -7788,7 +7893,7 @@ async function liveAlwaysTick() {
 
     if (step.act === 'make-workspace') {
       await workspaceRequest({
-        name: LIVE_SLOT_WORKSPACE, repo: LIVE_SLOT_REPOS[0], title: LIVE_SLOT_TITLE, role: 'other',
+        name: LIVE_SLOT_WORKSPACE, repo: liveSlotRepos()[0], title: LIVE_SLOT_TITLE, role: 'other',
       }, null);
     } else if (step.act === 'move') {
       await stopTool(step.from, LIVE_SLOT_KIND);
@@ -8065,6 +8170,92 @@ async function releaseVerifyRestoreLook() {
   console.log(`[dev-api] release: ${ decision.why }: put ${ mine }'s own source back from ${ dir }`);
 }
 
+// -- Updates with no release runner (onboarding P5) ---------------------------------------------
+//
+// A Rancher that installed Dev from a chart site has no release runner (no `extensionRepo`), so nothing above looks at
+// an update an administrator pressed. The holder does here, with the same rules: the install record the press wrote,
+// the four checks once a page of the new version has loaded, the pin to the last good version when they still fail
+// after ten minutes, and the pin cleared when a later version passes. What the runner keeps on its disk is kept in
+// dev-release beside the record instead (release-track.mjs), where an administrator's page reads it through Rancher
+// and draws it in plain words. dev-api still makes no catalog call: the page installs, as the person.
+
+/** One look at a time, on the holder, while the owner's runner is off. */
+const releaseTrackHeld = { running: false };
+
+/** Each row's pod's own reason, for a person's sentence and the quote under it (release-track.mjs's rows). */
+async function releaseTrackReasons() {
+  const reasons = {};
+
+  for (const row of RELEASE_TRACK_ROWS) {
+    const namespace = row.namespace === 'dev-agents' ? AGENT_NAMESPACE : NAMESPACE;
+    const pods = await k8s(`/api/v1/namespaces/${ namespace }/pods?labelSelector=${ encodeURIComponent(`app=${ row.app }`) }`).catch(() => null);
+
+    reasons[row.id] = releaseTrackPodReason(pods?.items || []);
+  }
+
+  return reasons;
+}
+
+async function releaseTrackLook() {
+  if (!auto.holder || releaseRunnerRepo() || releaseTrackHeld.running) {
+    return;
+  }
+  releaseTrackHeld.running = true;
+  try {
+    const configMap = await releaseVerifyRead();
+
+    if (!configMap || !releaseTrackActive(configMap)) {
+      return;
+    }
+    const record = releaseInstallOf(configMap);
+    const track = releaseTrackOf(configMap);
+    const pin = releasePinOf(configMap);
+    const release = releaseTrackRelease({ record, verify: track.verify });
+
+    if (!release) {
+      return;
+    }
+    const target = releaseVerifyTarget(release);
+    const installed = !!record && record.version === target.version && record.purpose === target.purpose && record.state === 'installed';
+    const facts = installed ? { ...(await releaseVerifyFacts()), reasons: await releaseTrackReasons() } : null;
+    const now = Date.now();
+    const next = releaseVerifyNext({
+      release, record, facts, pin: pin.state === 'pin' ? pin.pin : '', now, good: track.good, versions: track.listed, mine: releaseCopyState.release,
+    });
+    const rows = facts ? releaseTrackRows(target.version, facts, track.verify && release.cycle === track.verify.cycle && (release.rollbackCycle || '') === (track.verify.rollbackCycle || '') ? track.verify.rows : {}, now) : null;
+    const data = releaseTrackApply({
+      data: configMap.data || {}, release, next, rows, record, now,
+    });
+
+    if (data) {
+      // A conflict is a page writing beside it (a claim, a press): the next look reads it again.
+      await k8s(RELEASE_VERIFY_RECORD, { method: 'PUT', body: JSON.stringify({ ...configMap, data }) }).catch((e) => {
+        if (e.status !== 409) {
+          throw e;
+        }
+      });
+    }
+    if (next.said) {
+      console.log(`[dev-api] updates: ${ next.said }`);
+    }
+  } finally {
+    releaseTrackHeld.running = false;
+  }
+}
+
+/**
+ * Where a release's chart points Rancher for the plugin (P5, from P2): the in-cluster repository's address as its
+ * Service says (releaseRunnerRepoUrlOf), read on the holder while the runner is on, so the Job never assumes one.
+ */
+async function releaseRunnerRepoUrlLook() {
+  if (!auto.holder || !releaseRunnerRepo()) {
+    return;
+  }
+  const service = await k8s(`/api/v1/namespaces/${ NAMESPACE }/services/dev-extension-repo`).catch(() => null);
+
+  releaseRunnerHeld.repoUrl = releaseRunnerRepoUrlOf(service, process.env.DEV_RELEASE_REPO_URL || '');
+}
+
 /** Ship's check (POST /workspaces with the ship template): the experiment's checkout must be able to commit. */
 async function releaseVerifyShipCheck(workspace) {
   const small = (file) => {
@@ -8084,6 +8275,17 @@ async function releaseVerifyShipCheck(workspace) {
   if (refusal) {
     throw failure(409, refusal);
   }
+  // And the shipper's own values this release reads, which the release before it carried in code.
+  const store = {};
+
+  for (const key of [...RELEASE_VERIFY_OWNER_KEYS, 'VPN_USERNAME', 'VPN_REMOTE']) {
+    store[key] = !!(await secretFromStores(key).catch(() => ''));
+  }
+  const owner = releaseVerifyOwnerRefusal(store);
+
+  if (owner) {
+    throw failure(409, owner);
+  }
 }
 
 // -- The release runner (live dev, Phase 5b) ---------------------------------------------------
@@ -8102,7 +8304,7 @@ const RELEASE_RUNNER_STATE_FILE = path.join(RELEASE_ROOT, RELEASE_RUNNER_STATE);
 
 /** This process's runner: the look running and whether another was asked for meanwhile, its timer, the index as last read, the Job's logs by step. */
 const releaseRunnerHeld = {
-  running: null, again: false, timer: null, index: null, indexAt: 0, logs: {}, logsFor: '', saved: '',
+  running: null, again: false, timer: null, index: null, indexAt: 0, logs: {}, logsFor: '', saved: '', repoUrl: '',
 };
 
 function releaseRunnerRead(file) {
@@ -8175,7 +8377,10 @@ async function releaseRunnerIndex({ fresh = false } = {}) {
 
 /** The version pkg/dev-extension/package.json names at `ref`, from GitHub through external-services-api, as nobody in particular. */
 async function releaseRunnerVersionAt(ref) {
-  const resp = await githubRaw(`/repos/${ RELEASE_RUNNER_REPO }/contents/pkg/${ RELEASE_RUNNER_PKG }/package.json?ref=${ encodeURIComponent(ref) }`, 'application/vnd.github.raw', { owner: '' });
+  if (!releaseRunnerRepo()) {
+    throw failure(409, devSettingsMissing('extensionRepo'));
+  }
+  const resp = await githubRaw(`/repos/${ releaseRunnerRepo() }/contents/pkg/${ RELEASE_RUNNER_PKG }/package.json?ref=${ encodeURIComponent(ref) }`, 'application/vnd.github.raw', { owner: '' });
 
   return String(JSON.parse(await resp.text())?.version || '');
 }
@@ -8249,7 +8454,7 @@ async function releaseRunnerLook() {
     return;
   }
   // The backstop's read of main's head, while a shipped sha waits: shown beside it, never a reason to build.
-  const head = await githubRaw(`/repos/${ RELEASE_RUNNER_REPO }/commits/main`, 'application/vnd.github.sha', { owner: '' }).then((r) => r.text()).catch(() => '');
+  const head = !releaseRunnerRepo() ? '' : await githubRaw(`/repos/${ releaseRunnerRepo() }/commits/main`, 'application/vnd.github.sha', { owner: '' }).then((r) => r.text()).catch(() => '');
 
   if (/^[0-9a-f]{40}$/.test(head.trim()) && state.main?.sha !== head.trim()) {
     state.main = { sha: head.trim(), at: now };
@@ -8305,6 +8510,7 @@ async function releaseRunnerStart(state, entry) {
       version:  lock.version,
       sha:      lock.sha,
       workspace: lock.workspace,
+      repoUrl:  releaseRunnerHeld.repoUrl || undefined,
       helper:   credentialHelperSource({ service: EXT_SERVICES_URL }),
       gitName:  await secretFromStores('GIT_NAME').catch(() => ''),
       gitEmail: await secretFromStores('GIT_EMAIL').catch(() => ''),
@@ -10039,7 +10245,7 @@ async function commitAutomationChange({ name, def, remove = false }) {
   const result = await automationRepoCommit({
     gh:     ghRest,
     hash:   gitBlobSha,
-    repo:   AI_SKILLS_REPO,
+    repo:   aiSkillsRepoOrRefuse(),
     branch: AI_SKILLS_REF,
     root:   AI_SKILLS_ROOT,
     name,
@@ -10074,7 +10280,7 @@ async function syncAutomationsFromRepo() {
   lastSyncedAutomationsSha = fresh.sha;
   if (plan.upsert.length || plan.remove.length) {
     hubPublish((p) => p === '/automations/defs');
-    console.log(`[dev-api] automations synced from ${ AI_SKILLS_REPO }@${ fresh.sha.slice(0, 12) }: ${ plan.upsert.length } updated, ${ plan.remove.length } removed`);
+    console.log(`[dev-api] automations synced from ${ aiSkillsRepo() }@${ fresh.sha.slice(0, 12) }: ${ plan.upsert.length } updated, ${ plan.remove.length } removed`);
   }
 }
 
@@ -10124,7 +10330,7 @@ const routes = [
   /*
    * What the machine has left, in the two numbers worth a bar.
    *
-   * The same two sources the harness at code.ourhome.dev read, deliberately: `/proc/meminfo` for
+   * The same two sources the harness read, deliberately: `/proc/meminfo` for
    * memory and `df -B1` for the disk, reported as totals and used bytes so the browser does the
    * same arithmetic it did there. A pod shares the node's `/proc`, so the memory here is the
    * node's - which is the machine a person is actually watching when they wonder whether to
@@ -10304,7 +10510,7 @@ const routes = [
   }],
   ['GET', /^\/templates$/, async() => ({ templates: await apps() })],
   // What a workspace is laid out from: the extension's own files, with the skills, rules and
-  // CLAUDE.md from codyrancher/ai-skills-priv over them. Served because an exec command is URL
+  // CLAUDE.md from the skills repository over them. Served because an exec command is URL
   // arguments and this is most of a megabyte.
   ['GET', /^\/agent-seed$/, async() => agentSeed()],
   ['GET', /^\/agent-seed\/version$/, async() => ({ version: await seedVersion() })],
@@ -10658,6 +10864,12 @@ const routes = [
     if ((await callerOf(req).catch(() => ({}))).workspace) {
       throw failure(403, 'A token is handed over by a dashboard, not from inside a workspace.');
     }
+    // Only by the person whose workspace it is (onboarding P3, criterion 22): a workspace never runs on another's token.
+    const owned = await k8s(`${ INSTANCES }/${ m[1] }`).catch(() => null);
+
+    if (!wsTokenOwnerMayHand(owned?.metadata?.labels?.['dev.rancher.io/owner'], await secretOwnerOf(req).catch(() => ''))) {
+      throw failure(403, 'Only the person whose workspace it is hands it a Rancher token.');
+    }
     const token = String(body?.token || '');
 
     if (!/^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/.test(token)) {
@@ -10686,6 +10898,14 @@ const routes = [
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/rancher-token\/claim$/, async(m, url, body, req) => {
     if ((await callerOf(req).catch(() => ({}))).workspace) {
       throw failure(403, 'A token is minted by a dashboard, not from inside a workspace.');
+    }
+    // Somebody else's tab never mints for this workspace: losing the claim is the answer, so it waits for its own person.
+    const claimed = await k8s(`${ INSTANCES }/${ m[1] }`).catch(() => null);
+
+    if (!wsTokenOwnerMayHand(claimed?.metadata?.labels?.['dev.rancher.io/owner'], await secretOwnerOf(req).catch(() => ''))) {
+      return {
+        name: m[1], claimed: false, retryInMs: 10 * 60_000, why: 'Only the person whose workspace it is mints its Rancher token.',
+      };
     }
     const by = String(body?.by || '');
 
@@ -10857,6 +11077,12 @@ const routes = [
   ['POST', /^\/github\/signin\/login$/, async(m, url, body) => githubLogin.start(body || {})],
   ['POST', /^\/github\/signin\/otp$/, async(m, url, body) => githubLogin.otp(body || {})],
   ['POST', /^\/github\/signin\/cancel$/, async() => githubLogin.cancel()],
+  ['POST', /^\/github\/signin\/signout$/, async() => githubBrowserSignOut()],
+  // A credential checked with its provider before the page saves it (onboarding P3, P-5): external-services-api
+  // asks the provider from the cluster, and the answer is what it meant, never the value or the provider's words.
+  ['POST', /^\/connections\/check$/, async(m, url, body) => extServices.call('/connections/check', {
+    what: 'connections', method: 'POST', body: { id: String(body?.id || ''), value: String(body?.value || ''), base: String(body?.base || ''), username: String(body?.username || '') }, owner: '', timeoutMs: 20_000,
+  })],
   ['GET', /^\/browser\/contexts$/, async() => browserContextsList()],
   ['POST', /^\/browser\/contexts\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/, async(m, url, body, req) => browserContextFor(req, m[1], m[2] || '')],
   ['DELETE', /^\/browser\/contexts\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/, async(m) => browserContextClose(m[2] ? `${ m[1] }/${ m[2] }` : m[1])],
@@ -10944,7 +11170,8 @@ const routes = [
       if (typeof body.body === 'string' && body.body.trim()) {
         existing.body = body.body.trim();
       }
-      if (body.status === 'approved' || body.status === 'pending') {
+      // 'skipped': set aside by "Ship it without comments", kept here and never posted; 'pending' restores it.
+      if (body.status === 'approved' || body.status === 'pending' || body.status === 'skipped') {
         existing.status = body.status;
       }
       if (Number.isFinite(body.line)) {
@@ -11144,13 +11371,13 @@ const routes = [
   // helpers above for what moved in the port.
   ['GET', /^\/my-work\/jira\/([A-Za-z]+-\d+)\/detail$/, async(m) => {
     const key = jiraKey(m[1]);
-    const issue = await jiraFetch(`/rest/api/2/issue/${ key }?fields=summary,status,assignee,reporter,priority,created,updated,description,comment,attachment,versions,fixVersions,labels,components,resolution,issuelinks,${ TEAM_FIELD }`);
+    const issue = await jiraFetch(`/rest/api/2/issue/${ key }?fields=summary,status,assignee,reporter,priority,created,updated,description,comment,attachment,versions,fixVersions,labels,components,resolution,issuelinks${ jiraTeamField() ? `,${ jiraTeamField() }` : '' }`);
     const f = issue.fields || {};
     const ageDays = businessDaysSince(f.created || '');
 
     return {
       key:             issue.key,
-      url:             `${ JIRA_BASE }/browse/${ issue.key }`,
+      url:             `${ jiraBase() }/browse/${ issue.key }`,
       summary:         f.summary || '',
       status:          f.status?.name || 'Unknown',
       priority:        f.priority?.name || null,
@@ -11169,13 +11396,13 @@ const routes = [
         key:     l.outwardIssue?.key || l.inwardIssue?.key || '',
         summary: l.outwardIssue?.fields?.summary || l.inwardIssue?.fields?.summary || '',
       })).filter((l) => l.key),
-      team:        jiraTeamOf(f[TEAM_FIELD]),
+      team:        jiraTeamOf(f[jiraTeamField()]),
       ageDays,
       checks:      jiraStateChecks(f, ageDays),
       comments:    (f.comment?.comments || []).map((c) => ({
         id: c.id, author: c.author?.displayName || c.author?.name || 'unknown', created: c.created || '', updated: c.updated || '', body: c.body || '',
       })),
-      // Served through here: jira.suse.com needs the token, and a browser has no way to attach
+      // Served through here: Jira needs the token, and a browser has no way to attach
       // one to an <img>.
       attachments: (f.attachment || []).map((a) => ({
         id: a.id, filename: a.filename, mimeType: a.mimeType || '', size: a.size || 0, created: a.created || '', author: a.author?.displayName || a.author?.name || '', url: `/jira-attachment/${ a.id }/${ encodeURIComponent(a.filename) }`,
@@ -11202,14 +11429,14 @@ const routes = [
     return {
       key,
       transitions:     (transitions?.transitions || []).map((t) => ({ id: t.id, name: t.to?.name || t.name })),
-      teams:           allowed(TEAM_FIELD),
+      teams:           jiraTeamField() ? allowed(jiraTeamField()) : [],
       fixVersions:     allowed('fixVersions'),
       affectsVersions: allowed('versions'),
       labels:          allowed('labels'),
       resolutions:     (Array.isArray(resolutions) ? resolutions : []).map((r) => r.name).filter(Boolean),
       linkTypes:       (linkTypes?.issueLinkTypes || []).map((t) => t.name).filter(Boolean),
       assignees:       (users || []).map((u) => ({ name: u.name, label: u.displayName || u.name })),
-      defaults:        { assignee: TRIAGE_OWNER, assigneeLabel: TRIAGE_OWNER_LABEL, team: TEAM },
+      defaults:        { assignee: jiraTriageOwner().login, assigneeLabel: jiraTriageOwner().label, team: jiraTeam() },
     };
   }],
   /*
@@ -11270,12 +11497,12 @@ const routes = [
   ['GET', /^\/my-work\/jira\/([A-Za-z]+-\d+)\/recommendation$/, async(m) => {
     const key = jiraKey(m[1]);
     const [issue, transitions] = await Promise.all([
-      jiraFetch(`/rest/api/2/issue/${ key }?fields=status,assignee,versions,fixVersions,labels,resolution,issuelinks,${ TEAM_FIELD }`),
+      jiraFetch(`/rest/api/2/issue/${ key }?fields=status,assignee,versions,fixVersions,labels,resolution,issuelinks${ jiraTeamField() ? `,${ jiraTeamField() }` : '' }`),
       jiraFetch(`/rest/api/2/issue/${ key }/transitions`).catch(jiraOr(null)),
     ]);
     const f = issue?.fields || {};
     const assignee = f.assignee?.name || null;
-    const team = jiraTeamOf(f[TEAM_FIELD]);
+    const team = jiraTeamOf(f[jiraTeamField()]);
     const rec = jiraRecommendationOut(pendingJiraRecommendation(key), key);
 
     if (rec?.assignee) {
@@ -11306,13 +11533,13 @@ const routes = [
       recommendation: rec,
       transitions:    (transitions?.transitions || []).map((t) => ({ id: t.id, name: t.to?.name || t.name })),
       extras:         {
-        assignee:      isNew && assignee !== TRIAGE_OWNER ? TRIAGE_OWNER : null,
-        assigneeLabel: TRIAGE_OWNER_LABEL,
-        team:          isNew && team !== TEAM ? TEAM : null,
+        assignee:      isNew && jiraTriageOwner().login && assignee !== jiraTriageOwner().login ? jiraTriageOwner().login : null,
+        assigneeLabel: jiraTriageOwner().label,
+        team:          isNew && jiraTeam() && team !== jiraTeam() ? jiraTeam() : null,
       },
       // Who the bug belongs to between steps: a reproduce pass borrows it and hands it straight
       // back, so a panel uses this to leave the assignee alone on the way to To Prioritize.
-      owner: { name: TRIAGE_OWNER, label: TRIAGE_OWNER_LABEL },
+      owner: { name: jiraTriageOwner().login, label: jiraTriageOwner().label },
     };
   }],
   /*
@@ -14304,7 +14531,9 @@ async function myWorkJiraQueue(fresh = false) {
   if (!fresh && jiraQueueHeld.answer && Date.now() - jiraQueueHeld.at < JIRA_QUEUE_HOLD_MS) {
     return jiraQueueHeld.answer;
   }
-  jiraQueueHeld.flight ||= jiraQueueRead({ jira: (pathAndQuery) => jiraFetch(pathAndQuery), base: JIRA_BASE, daysSince: businessDaysSince })
+  jiraQueueHeld.flight ||= jiraQueueRead({
+    jira: (pathAndQuery) => jiraFetch(pathAndQuery), base: jiraBase(), daysSince: businessDaysSince, queue: devSettings().jiraQueue,
+  })
     .then((answer) => {
       Object.assign(jiraQueueHeld, { at: Date.now(), answer });
 
@@ -15426,7 +15655,7 @@ function deriveWorkspaceStatus(w, i, agent, stored, now) {
  */
 function deriveBugStatus(w, i, agent, stored, now, bug) {
   const shown = {
-    kind: 'jira', bug, pr: 0, links: [{ label: bug, url: `${ JIRA_BASE }/browse/${ bug }` }], agent, reviewed: false, round: 1, manual: false, readAt: i.detailAt || 0,
+    kind: 'jira', bug, pr: 0, links: [{ label: bug, url: `${ jiraBase() }/browse/${ bug }` }], agent, reviewed: false, round: 1, manual: false, readAt: i.detailAt || 0,
   };
   const ticket = i.ticket;
 
@@ -17669,8 +17898,10 @@ async function wsRancherToken(target, workspace, host) {
   const held = wsSetup.tokens.get(workspace);
   const handed = held && Date.now() - held.at < WS_TOKEN_KEEP_MS ? held : null;
   const found = handed ? [{ token: handed.token, at: Infinity }] : [];
+  // Only the same person's other workspaces (onboarding P3, criterion 22): never a token minted for somebody else.
+  const owners = wsTokenOwnerMap(await k8s(INSTANCES).catch(() => null));
 
-  for (const dir of workspaceDirs() || []) {
+  for (const dir of wsTokenOwnerSources(workspace, workspaceDirs() || [], owners)) {
     try {
       const file = path.join(WORKSPACES_ROOT, dir, '.env');
       const token = /^RANCHER_TOKEN=(\S+)$/m.exec(fs.readFileSync(file, 'utf8'))?.[1] || '';
@@ -17802,14 +18033,25 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
   if (!checkout) {
     return;
   }
-  const name = await secretFromStores('GIT_NAME').catch(() => '');
-  const email = await secretFromStores('GIT_EMAIL').catch(() => '');
+  // The commit author is the workspace's own person's (onboarding P3, 3.3): what they confirmed before their first
+  // fix, from their own store, never the standing owner's. A workspace with no owner label keeps the old rule.
+  const authorOwner = String(instance?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+  const name = await secretFromStores('GIT_NAME', authorOwner).catch(() => '');
+  const email = await secretFromStores('GIT_EMAIL', authorOwner).catch(() => '');
+
+  // A fix nobody confirmed an author for (one an agent started, from no page): the person is asked on their Dev page,
+  // once, with the same confirmation as the first Start fix; the checkout carries on and commits wait for it.
+  if (authorOwner && (!name || !email)) {
+    credentialAskNote({
+      service: 'author', owner: authorOwner, reason: `${ workspace } will commit and push: confirm who commits and where it is pushed.`, from: workspace,
+    });
+  }
   // The pull request is fetched from the repository the Installation names: rancher/dashboard's
   // pull/<n> is somebody else's work for any other one. With none named, the script reads it off
   // the clone, which the pod made from the same value.
   const repo = String(instance?.spec?.values?.repo || '').trim();
   const script = checkoutScript({
-    name, email, fork: login || 'codyrancher', github, pr: ctx.pr || 0, repo,
+    name, email, fork: String(login ?? ''), github, pr: ctx.pr || 0, repo,
   });
 
   say('setting up the checkout');
@@ -18041,8 +18283,11 @@ async function templatePrompt(template, {
 }) {
   if (template === 'ship') {
     // Live dev Phase 5b: the Live tab's Ship, for an experiment, with the two versions its bump is above as read now.
-    if (repo !== RELEASE_RUNNER_REPO) {
-      throw failure(400, `A "ship" message is for a checkout of ${ RELEASE_RUNNER_REPO }, and ${ workspace } is one of ${ repo }.`);
+    if (!releaseRunnerRepo()) {
+      throw failure(409, `Nothing is shipped from here: ${ devSettingsMissing('extensionRepo') }`);
+    }
+    if (repo !== releaseRunnerRepo()) {
+      throw failure(400, `A "ship" message is for a checkout of ${ releaseRunnerRepo() }, and ${ workspace } is one of ${ repo }.`);
     }
     // Phase 5c: a checkout that cannot commit stops Ship here, said in the Live tab, rather than at the agent's step 6.
     await releaseVerifyShipCheck(workspace);
@@ -18185,7 +18430,8 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
       if (!asked.create) {
         throw failure(404, `There is no workspace called ${ name }.`);
       }
-      instance = await wsMakeInstallation(name, { ...asked, app }, await ownerOfCaller(req).catch(() => ''), instances);
+      // The person who made it, by their own principals when the page asked (P3, P-6): its pushes and its token are theirs.
+      instance = await wsMakeInstallation(name, { ...asked, app }, await secretOwnerOf(req).catch(() => ''), instances);
       created = true;
     } else if (asked.role && instance.metadata?.labels?.[LABEL_ROLE] !== asked.role) {
       await workspaceRole(name, asked.role).catch(() => {});
@@ -18381,9 +18627,23 @@ function kickSeedRollout() {
         console.error('[dev-api] skill rollout: the seed\'s version could not be read:', seedRolloutError);
       }
     });
-    syncAutomationsFromRepo().catch((e) => console.error('[dev-api] automations sync failed:', e.message || e));
+    // Only with a skills repository set, and a failure said once until it changes: unset is quiet (P2's R20 found
+    // this line every minute on a fresh install).
+    if (aiSkillsRepo()) {
+      syncAutomationsFromRepo().then(() => {
+        automationsSyncError = '';
+      }, (e) => {
+        if (String(e?.message || e) !== automationsSyncError) {
+          automationsSyncError = String(e?.message || e);
+          console.error('[dev-api] automations sync failed:', automationsSyncError);
+        }
+      });
+    }
   }
 }
+
+/** The last reason the automations sync failed, said once. */
+let automationsSyncError = '';
 
 /** Where the rollout is: this process's own if it holds the lease, else what the holder wrote. */
 function seedRolloutAnswer() {
@@ -18918,12 +19178,12 @@ function addressFeedbackOnce(workspace, repo, number) {
 
 // ── The shared VPN ───────────────────────────────────────────────────────────────────────
 //
-// One OpenVPN pod in dev-system (vpn-pod.mjs) on the node's network, which puts the ECM lab's range on
+// One OpenVPN pod in dev-system (vpn-pod.mjs) on the node's network, which puts a lab's range on
 // the node's routes: every pod reaches it with nothing configured. The lab wants a password and a
 // one-time code and ends each session after a day, so a
 // login is the person's: a workspace or an agent *asks* (POST /vpn/request), the ask is kept here,
 // and every Dev page shows a login prompt while one is waiting and the tunnel is down. The person's
-// username, password and the profile's CA and TLS key are in their secret store (Settings → VPN);
+// profile's server, username, password, CA and TLS key are in their secret store (Settings → Connections);
 // a login sends them, with the code, to the pod's controller for that one session.
 
 const VPN_DOC = 'dev-vpn-state';
@@ -18931,21 +19191,26 @@ const VPN_DOC_KEY = 'vpn.json';
 /** An ask waits this long for a login before it lapses and stops prompting. */
 const VPN_ASK_MS = 60 * 60_000;
 const VPN_SECRETS = {
-  username: 'VPN_USERNAME', password: 'VPN_PASSWORD', ca: 'VPN_CA', ta: 'VPN_TLS_AUTH',
+  remote: 'VPN_REMOTE', username: 'VPN_USERNAME', password: 'VPN_PASSWORD', ca: 'VPN_CA', ta: 'VPN_TLS_AUTH',
 };
 let vpnTokenHeld = '';
 let vpnAppliedAt = 0;
 
 /**
- * A lab machine to knock on: whether the lab answers from here, by whatever route. The node's
- * egress is every pod's, so another way in (the person's desktop VPN, while the cluster's node runs
- * on that desktop) reaches it too - and then nobody needs to be asked to log in to this one.
+ * A lab machine to knock on (VPN_PROBE in the secret store, host:port): whether the lab answers from here, by
+ * whatever route. The node's egress is every pod's, so another way in (the person's desktop VPN, while the
+ * cluster's node runs on that desktop) reaches it too - and then nobody needs to be asked to log in to this one.
+ * With no probe set, the lab is never taken to answer by another route.
  */
-const VPN_LAB_PROBE = { host: '10.115.252.105', port: 443 };
+async function labAnswers(timeoutMs = 3_000) {
+  const probe = vpnProbe(await secretFromStores('VPN_PROBE').catch(() => ''));
 
-function labAnswers(timeoutMs = 3_000) {
+  if (!probe) {
+    return false;
+  }
+
   return new Promise((resolve) => {
-    const socket = net.connect(VPN_LAB_PROBE.port, VPN_LAB_PROBE.host);
+    const socket = net.connect(probe.port, probe.host);
     const done = (ok) => {
       socket.destroy();
       resolve(ok);
@@ -19018,7 +19283,7 @@ async function vpnSecrets(caller = '', fresh = false) {
 
 /** The secret store's keys a login needs and it does not hold. */
 function vpnMissing(secrets) {
-  return Object.entries(VPN_SECRETS).filter(([name]) => !secrets[name]).map(([, key]) => key);
+  return Object.entries(VPN_SECRETS).filter(([name]) => !secrets[name] || (name === 'remote' && !vpnRemotes(secrets[name]).length)).map(([, key]) => key);
 }
 
 /**
@@ -19088,7 +19353,7 @@ async function vpnRequest(req, body = {}, waitSeconds = 0) {
   let status = await vpnStatus();
 
   if (status.phase === 'connected') {
-    return { connected: true, since: status.since, note: `The VPN is up (since ${ status.since }): the lab (10.115.0.0/16) is reachable from every pod.` };
+    return { connected: true, since: status.since, note: `The VPN is up (since ${ status.since }): the lab is reachable from every pod.` };
   }
   if (await labAnswers()) {
     return { connected: true, via: 'another route', note: 'The lab already answers from here (another VPN is up), so nobody was asked to log in.' };
@@ -19112,7 +19377,7 @@ async function vpnRequest(req, body = {}, waitSeconds = 0) {
     connected: false,
     waiting:   true,
     note:      status.configured === false
-      ? `The VPN is down and cannot be logged in to yet: ${ status.missing.join(', ') } ${ status.missing.length === 1 ? 'is' : 'are' } not in the secret store (Settings → VPN). The person has been asked.`
+      ? `The VPN is down and cannot be logged in to yet: ${ status.missing.join(', ') } ${ status.missing.length === 1 ? 'is' : 'are' } not in the secret store yet. The person has been asked to connect a VPN.`
       : 'The VPN is down. The person has been asked to log in on the dashboard; ask again (or pass ?wait=) once they have.',
   };
 }
@@ -19124,13 +19389,13 @@ async function vpnLogin(req, body = {}) {
   if (!/^[0-9A-Za-z]{4,12}$/.test(otp)) {
     throw failure(400, 'Send the one-time code: {otp}.');
   }
-  const secrets = await vpnSecrets(await ownerOfCaller(req), true).catch((e) => {
+  const secrets = await vpnSecrets(await secretOwnerOf(req), true).catch((e) => {
     throw failure(Number(e?.status) === 409 ? 409 : 503, `Your secret store could not be read, so nothing was sent to the VPN: ${ e?.message || e }`);
   });
   const missing = vpnMissing(secrets);
 
   if (missing.length) {
-    throw failure(409, `Set ${ missing.join(', ') } in Settings → VPN first.`);
+    throw failure(409, `Connect a VPN first: ${ missing.join(', ') } ${ missing.length === 1 ? 'is' : 'are' } not saved.`);
   }
   // Said now and again at the end, and read on the short floor in between: the pod starting and the
   // tunnel coming up are steps nothing here is told about.
@@ -19146,7 +19411,7 @@ async function vpnLogin(req, body = {}) {
       await new Promise((resolve) => setTimeout(resolve, 2_000));
     }
     const state = await vpnControl('POST', '/login', {
-      username: secrets.username, password: secrets.password, ca: secrets.ca, ta: secrets.ta, otp, waitMs: 45_000,
+      username: secrets.username, password: secrets.password, ca: secrets.ca, ta: secrets.ta, otp, waitMs: 45_000, server: { remotes: vpnRemotes(secrets.remote) },
     }, 60_000);
 
     if (state.phase === 'connected') {
@@ -19332,7 +19597,7 @@ const server = http.createServer(async(req, res) => {
   // token and streamed back; `?meta=1` answers with the type alone, for choosing <img> or
   // <video> before anything is loaded. Only GitHub's own asset hosts.
   /*
-   * Jira, proxied. `/jira/rest/...` is forwarded to jira.suse.com with the token attached - since
+   * Jira, proxied. `/jira/rest/...` is forwarded to the jiraBase server with the token attached - since
    * step B2 by external-services-api, which holds the token (jiraFetch).
    *
    * The path after `/jira` is passed through whole, so this is Jira's own API rather than a
@@ -19359,7 +19624,7 @@ const server = http.createServer(async(req, res) => {
   /*
    * A Jira attachment's bytes, fetched with the token so an <img>, a player or a download in the
    * page works. This is customer data - a HAR of their cluster, a screenshot of their console -
-   * and it is the same arrangement as the GitHub asset route above: jira.suse.com wants a bearer
+   * and it is the same arrangement as the GitHub asset route above: Jira wants a bearer
    * token, and a cross-site <img> carries none.
    */
   // Confluence's own API, for what search and pages do not cover. GET only, and the path is
@@ -19623,8 +19888,12 @@ const PLAN_USAGE_KEY = 'usage.json';
 const PLAN_USAGE_EVERY_MS = 5 * 60_000;
 const planUsage = { at: 0, value: null, reading: null, loaded: false };
 
-/** The aggregator's group and version, whose discovery answers whether its APIService is Available. */
-const UI_AGG_HEALTH_GROUP = 'ui.dev-extension.ourhome.dev/v1alpha1';
+/**
+ * The aggregator's group and version, whose discovery answers whether its APIService is Available: handed in by the
+ * page that installs dev-api (DEV_UI_AGG_GROUP_VERSION, from the aggregator's own names), so it is spelled once.
+ * Without it the APIService's state is unknown, never guessed.
+ */
+const UI_AGG_HEALTH_GROUP = process.env.DEV_UI_AGG_GROUP_VERSION || '';
 
 /**
  * GET /system/health, read for everybody at most every SYSTEM_HEALTH_HOLD_MS. Each read that fails is
@@ -19636,7 +19905,7 @@ async function readSystemHealth() {
   const [deployments, pods, apiServiceStatus, agentDeployment, agentPods, stores] = await Promise.all([
     maybe(k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments`).then((l) => (l.items || []).filter((d) => SYSTEM_HEALTH_DEPLOYMENTS.some((s) => s.id === d.metadata?.name)))),
     maybe(k8s(`/api/v1/namespaces/${ NAMESPACE }/pods`).then((l) => l.items || [])),
-    k8s(`/apis/${ UI_AGG_HEALTH_GROUP }`).then(() => 200, (e) => Number(e?.status) || 0),
+    UI_AGG_HEALTH_GROUP ? k8s(`/apis/${ UI_AGG_HEALTH_GROUP }`).then(() => 200, (e) => Number(e?.status) || 0) : Promise.resolve(undefined),
     k8s(`/apis/apps/v1/namespaces/${ AGENT_NAMESPACE }/deployments/${ AGENT_APP }`).catch((e) => (e?.status === 404 ? null : undefined)),
     maybe(k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/pods?labelSelector=app%3D${ AGENT_APP }`).then((l) => l.items || [])),
     maybe(secretStores.get().then((l) => l.items || [])),
@@ -19809,6 +20078,11 @@ function scheduleHousekeeping(delay) {
 server.listen(PORT, () => {
   console.log(`[dev-api] listening on :${ PORT }`);
 
+  // The cluster's settings (dev-system/dev-settings), read now and kept current, so a loop below that needs one
+  // (the live build's extensionRepo, the skills' skillsRepo) finds it set or knows it is not.
+  devSettingsRefresh().catch(() => {});
+  setInterval(() => devSettingsRefresh().catch(() => {}), DEV_SETTINGS_HOLD_MS);
+
   // The objects the loops below read, listed and then watched (step 10): started first, so the first
   // ticks find a copy to read rather than each LISTing for themselves.
   watchKubernetes();
@@ -19887,6 +20161,10 @@ server.listen(PORT, () => {
   // the Lease is taken, and the backstop looks at what an experiment shipped every few minutes.
   setTimeout(releaseRunnerKick, 20_000);
   setInterval(releaseRunnerKick, RELEASE_RUNNER_BACKSTOP_MS);
+  // Onboarding P5: an update pressed on a Rancher with no runner, checked and rolled back the same way.
+  setInterval(() => releaseTrackLook().catch((e) => console.error('[dev-api] updates look failed:', e.message || e)), RELEASE_VERIFY_CHECK_MS);
+  setTimeout(() => releaseRunnerRepoUrlLook().catch(() => {}), 20_000);
+  setInterval(() => releaseRunnerRepoUrlLook().catch(() => {}), RELEASE_RUNNER_BACKSTOP_MS);
   // Live dev Phase 5c: every process looks whether the pin names its release while its successor never became Ready.
   setInterval(() => releaseVerifyRestoreLook().catch((e) => console.error('[dev-api] release restore look failed:', e.message || e)), RELEASE_VERIFY_RESTORE_MS);
   setTimeout(kickGithubWanted, 10_000);

@@ -86,8 +86,8 @@ export default {
       default: '',
     },
     /**
-     * `primary` or `secondary` to draw both halves as the buttons beside them, or '' for this
-     * component's own bare look.
+     * `primary` or `secondary` to draw both halves as the buttons beside them, `danger` for a destructive
+     * action (the secondary's shape in the error color), or '' for this component's own bare look.
      *
      * Drawn from the design system's TOKENS rather than from RcButton. Three ways were tried
      * and this is the one that works. Rancher's older `btn role-secondary` is a different
@@ -106,7 +106,7 @@ export default {
     variant: {
       type:      String,
       default:   '',
-      validator: (v) => ['', 'primary', 'secondary'].includes(v),
+      validator: (v) => ['', 'primary', 'secondary', 'danger'].includes(v),
     },
     /** As wide as its container: the main half takes the room, the caret keeps its size (a card's action row on a phone). */
     block: {
@@ -191,6 +191,12 @@ export default {
      * the bare look. Which is the bug the prop was added to fix, shipped twice.
      */
     look() {
+      // `danger` is a destructive action (the person, 2026-11-28: "The delete button should have the destructive
+      // color"): the secondary's shape in the error color, as UiButton's `danger` is.
+      if (this.variant === 'danger') {
+        return 'split-btn__secondary split-btn__danger';
+      }
+
       return ['primary', 'secondary'].includes(this.variant) ? `split-btn__${ this.variant }` : 'split-btn__plain';
     },
 
@@ -417,6 +423,15 @@ export default {
   color:      var(--on-secondary, var(--primary));
 
   &:hover:not(:disabled) { background: var(--secondary-hover, transparent); color: var(--on-secondary, var(--body-text)); }
+}
+
+/* A destructive action: the error color on the secondary's shape, tinted under a pointer and a press (UiButton's `danger`). */
+.split-btn__secondary.split-btn__danger {
+  border-color: var(--status-error, var(--error));
+  color:        var(--status-error, var(--error));
+
+  &:hover:not(:disabled) { background: color-mix(in srgb, var(--status-error, var(--error)) 10%, transparent); color: var(--status-error, var(--error)); }
+  &:active:not(:disabled) { background: color-mix(in srgb, var(--status-error, var(--error)) 18%, transparent); }
 }
 
 /*

@@ -240,7 +240,7 @@ export default {
       const name = this.finalName;
 
       // ── onboarding: a workspace clones its repository with the person's token, asked for here if it is not set ──
-      if (!await requireSetup(['github'], 'A workspace clones its repository with your GitHub token.')) {
+      if (!await requireSetup(['github', 'author'], 'A workspace clones its repository with your GitHub token.')) {
         done(false);
 
         return;

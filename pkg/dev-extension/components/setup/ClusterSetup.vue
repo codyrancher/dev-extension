@@ -1,100 +1,411 @@
 <script>
-// Dev on this cluster: what setting it up creates, asked before anything is (install-onboarding 3.2,
-// F6, AC 6), then each service's real state while it comes up (F7, F8, AC 7 and 8). And for somebody
-// who is not an administrator, which of three things is in the way: nobody set Dev up yet, their
-// account has no access, or Dev's services are not answering (F36, AC 33 and 34).
+// Dev on this cluster (P2's design 1.2 to 2.5): the consent card that checks this Rancher before it offers setup and
+// lists what setup creates; the rows while it comes up, each saying what to do when it stalls; "Dev is installed." with
+// Continue; the removal's rows and its end screen; and for somebody who is not an administrator, which of three things
+// is in the way.
 //
-// Drawn by DevShell's full-page gate while Dev cannot be used yet, and at the top of the setup page.
+// Drawn by DevShell's full-page gate while Dev cannot be used yet, and at the top of the setup page. `?setup-gate=`
+// draws any state from install-previews.mjs and install-checks.mjs's previews, and changes nothing else.
 import {
-  Card, Divider, Row, Spacer, Stack, UiBanner, UiButton, UiCode, UiDisclosure, UiDot, UiHeading, UiIcon, UiLink, UiProgressBar, UiText,
+  Card, Divider, Row, Stack, UiHeading, UiLink, UiProgressBar, UiStatusLine, UiText,
 } from '../../ui';
+import SetupAction from './SetupAction.vue';
+import SetupRows from './SetupRows.vue';
+import RemoveDevSheet from './RemoveDevSheet.vue';
+import InstallNotice from './InstallNotice.vue';
 import { installState, retryClusterInstall } from '../../install-state';
-import { probeDevApiHealth } from '../../api';
-import { consentToInstall } from '../../install-gate';
+import { probeDevApiHealth, OUR_VERSION } from '../../api';
+import { releaseNotice, watchReleaseNotice } from '../../release-notice';
+import { releaseInstallCompare } from '../../release-install.mjs';
+import { consentToInstall, recheckBeforeConsent } from '../../install-gate';
+import { checksState, runInstallChecks } from '../../install-checks';
+import {
+  installChecksFrom, installCheckPreview, installChecksSummary, installCheckedWhen, installMeasuredWords, INSTALL_MEASURED,
+} from '../../install-checks.mjs';
+import { installCreates, installObjectLine, installCreatesText } from '../../install-objects.mjs';
+import {
+  installRowSlow, installHeading, installCounter, installDuration, installTypical,
+} from '../../install-messages.mjs';
+import { previewSetupRows, previewRemovalRows } from '../../install-previews.mjs';
+import { removalEnd, removalStays } from '../../install-removal.mjs';
+import { removalState, retryRemoval, finishKeepingFolders } from '../../install-remove';
+import { DEV_PRODUCT, BLANK_CLUSTER, MY_WORK_ROUTE } from '../../config/constants';
+import { refreshSetupStatus } from '../../setup-status';
 
-/** What setting Dev up creates, for the consent card: by kind and name, the risky ones named first. */
-const CREATES = [
-  { what: 'A privileged agent pod bound to cluster-admin', where: 'dev-agents: Deployment agent, ServiceAccount agent, ClusterRoleBinding dev-agents-cluster-admin, Service agents-api', why: 'Where coding agents run. Anyone who can exec into it acts as cluster-admin, so the agent drawer is for administrators.' },
-  { what: 'An aggregated API, ui-aggregator-api', where: 'APIService v1alpha1.ui.dev-extension.ourhome.dev, Deployment and Service in dev-system, a ClusterRole that may impersonate users', why: 'Carries your writes to Dev as you. While its APIService is unavailable, no namespace on this cluster finishes deleting.' },
-  { what: 'Dev\'s API and the external services API', where: 'dev-system: Deployments dev-api and external-services-api, their Services, ServiceAccounts and roles; ClusterRoleBinding dev-api-edit (edit, cluster-wide)', why: 'Workspaces, automations, notes and the live events every page follows; GitHub, Jira and Confluence calls.' },
-  { what: 'Apps Plus types and workspace templates', where: 'CRDs apps.appsplus.io and appinstances.appsplus.io, and about nine Apps', why: 'What a workspace is made from.' },
-  { what: 'A shared browser', where: 'dev-system: Deployment github-browser (about 1.5 GB image)', why: 'Attaches screenshots and recordings to GitHub comments.' },
-  { what: 'Files on the node', where: 'hostPath directories under /var/lib/rancher for the agent\'s home and each workspace\'s tree', why: 'Conversations and checkouts survive a pod restart. Dev assumes a single-node Rancher.' },
-];
+const ORIGIN = () => window.location.origin;
+
+/** P3's Connect GitHub button on My Work's first card (SetupWidget.vue), which Continue hands the keyboard to. */
+const CONNECT_GITHUB = '[data-testid="home-setup-github"]';
+
+/** Focus `selector` once it is drawn, for up to `ms`: the page it is on mounts after the route changes. */
+function focusWhenDrawn(selector, ms = 8_000) {
+  const until = Date.now() + ms;
+  const look = () => {
+    const el = document.querySelector(selector);
+
+    if (el) {
+      el.focus();
+    } else if (Date.now() < until) {
+      setTimeout(look, 100);
+    }
+  };
+
+  look();
+}
 
 export default {
   name: 'ClusterSetup',
 
   components: {
-    Card, Divider, Row, Spacer, Stack, UiBanner, UiButton, UiCode, UiDisclosure, UiDot, UiHeading, UiIcon, UiLink, UiProgressBar, UiText,
+    Card, Divider, Row, Stack, UiHeading, UiLink, UiProgressBar, UiStatusLine, UiText, SetupAction, SetupRows, RemoveDevSheet, InstallNotice,
   },
 
   props: {
     /** On the setup page rather than the full-page gate: a ready cluster is one line, not a card. */
     page: { type: Boolean, default: false },
-    /**
-     * Draw one state as it would look, for a visual check: `?setup-gate=` progress, consent, not-set-up,
-     * no-access or down. It changes what is drawn and nothing else; Set up now does nothing in it.
-     */
+    /** `?setup-gate=`: a state to draw for a visual check (install-previews.mjs's SETUP_PREVIEWS). */
     preview: { type: String, default: '' },
   },
 
   data() {
     return {
-      install: installState, creates: CREATES, now: Date.now(), timer: null, copied: false, showCreates: false,
+      install: installState, checks: checksState, removal: removalState, now: Date.now(), timer: null, copied: '', showNames: false, removeSheet: false, removeReinstall: false, removeFrom: '', continuing: false, starting: false, notice: releaseNotice,
     };
   },
 
   computed: {
-    phase() {
-      return {
-        consent: 'needs-consent', 'not-set-up': 'needs-admin', down: 'needs-admin', 'no-access': 'no-access', progress: 'bootstrapping',
-      }[this.preview] || this.install.phase;
+    creates() {
+      return installCreates();
     },
 
-    status() {
-      return { down: 503, 'not-set-up': 404 }[this.preview] ?? this.install.devApiStatus;
+    /** Which card: blocked (not an administrator), consent, progress, ready, removing, removed. */
+    view() {
+      const p = this.preview;
+
+      if (p) {
+        if (p === 'notice' || p === 'remove-review') {
+          return p;
+        }
+        if (['not-set-up', 'no-access', 'down'].includes(p)) {
+          return 'blocked';
+        }
+        if (p === 'consent' || p.startsWith('checks-')) {
+          return 'consent';
+        }
+        if (p.startsWith('progress')) {
+          return 'progress';
+        }
+        if (p.startsWith('ready')) {
+          return 'ready';
+        }
+        if (p.startsWith('removing')) {
+          return 'removing';
+        }
+        if (p.startsWith('removed')) {
+          return 'removed';
+        }
+      }
+      if (this.removal.done) {
+        return 'removed';
+      }
+      if (this.removal.active) {
+        return 'removing';
+      }
+      if (this.install.readyCard) {
+        return 'ready';
+      }
+      if (this.blocked) {
+        return 'blocked';
+      }
+      if (this.install.phase === 'needs-consent') {
+        return 'consent';
+      }
+      // While setup this page started (or follows) is under way, the rows stay up even once dev-api answers.
+      if (this.install.phase === 'bootstrapping' || (this.install.setupStartedAt && !this.install.setupDoneAt) || (this.page && this.install.admin)) {
+        return 'progress';
+      }
+
+      return '';
     },
 
-    readyCount() {
-      return this.install.steps.filter((s) => s.status === 'ready').length;
+    /** Rancher has installed a newer Dev than this page runs (P5, U8). */
+    newerInstalled() {
+      return !!this.notice.installed && releaseInstallCompare(this.notice.installed, OUR_VERSION) > 0;
     },
 
-    progress() {
-      return Math.round((this.readyCount / (this.install.steps.length || 1)) * 100);
-    },
-
-    /**
-     * Not an administrator, and dev-api does not answer them: why, in their words. For now only
-     * administrators use Dev (the person's decision, 2026-11-27), so nothing here promises access or says
-     * the page opens by itself: it would not.
-     */
+    /** Not an administrator, and dev-api does not answer them: which of three things is in the way (1.6). */
     blocked() {
-      if (this.phase === 'needs-admin' && (this.status >= 500 || this.status === 0)) {
+      const phase = { 'not-set-up': 'needs-admin', down: 'needs-admin', 'no-access': 'no-access' }[this.preview] || this.install.phase;
+      const status = { down: 503, 'not-set-up': 404, 'no-access': 403 }[this.preview] ?? this.install.devApiStatus;
+      const link = `${ ORIGIN() }/dashboard/dev/c/_/my-work`;
+
+      if (phase === 'needs-admin' && (status >= 500 || status === 0)) {
         return {
-          title: 'Dev\'s services aren\'t answering', text: 'Dev is installed, but its API is not answering right now. An administrator can see why in the dev-system namespace.', retry: true,
+          title: 'Dev\'s services aren\'t answering', text: ['Dev is installed, but its services are not answering right now. A Rancher administrator can see why by opening Dev.'], face: { id: 'retry', label: 'Try again' }, menu: [{ id: 'copy', label: 'Copy a note for your administrator' }, { id: 'back', label: 'Back to Rancher' }], note: `Dev's services on this Rancher aren't answering. Could you open ${ link }? It shows which one is stuck and how to fix it.`,
         };
       }
-      if (this.phase === 'no-access' || this.phase === 'needs-admin') {
+      if (phase === 'needs-admin') {
         return {
-          title: 'Dev is for administrators for now',
-          text:  `Only Rancher administrators can use Dev on this Rancher for now; per-person access is coming.${ this.phase === 'needs-admin' ? ' It has not been set up here yet either.' : '' } Nothing has been set up or saved for your account.`,
-          copy:  'Copy a note for your administrator',
+          title: 'Dev is for administrators for now', text: ['Dev hasn\'t been set up on this Rancher yet. A Rancher administrator sets it up by opening Dev once.', 'Nothing has been set up or saved for your account.'], face: { id: 'copy', label: 'Copy a note for your administrator' }, menu: [{ id: 'back', label: 'Back to Rancher' }], note: `Dev is installed on this Rancher but not set up yet. Could you open ${ link } and press Set up Dev? It takes about ${ installMeasuredWords() } and needs a Rancher administrator.`,
+        };
+      }
+      if (phase === 'no-access') {
+        return {
+          title: 'Dev is for administrators for now', text: ['Only Rancher administrators can use Dev on this Rancher for now.', 'Nothing has been set up or saved for your account.'], face: { id: 'copy', label: 'Copy a note for your administrator' }, menu: [{ id: 'back', label: 'Back to Rancher' }], note: `I tried to open Dev on this Rancher (${ link }). It is for administrators only for now. Could you let me know when I can use it?`,
         };
       }
 
       return null;
     },
 
-    showProgress() {
-      return this.phase === 'bootstrapping' || (this.page && this.install.admin && this.phase !== 'needs-consent');
+    // ── Consent (1.2, 1.3, 1.7) ──────────────────────────────────────────────────────────────────────────
+
+    previewChecks() {
+      const id = this.preview.startsWith('checks-') ? this.preview.slice(7) : '';
+
+      return id || this.preview === 'consent' ? installCheckPreview(id || 'none') : null;
     },
+
+    leftover() {
+      return this.previewChecks ? this.previewChecks.leftover : this.install.leftover;
+    },
+
+    /** Dev was here before (1.7): the card offers its choice instead of the ordinary list. */
+    reinstall() {
+      return ['services', 'newer', 'terminating'].includes(this.leftover?.kind);
+    },
+
+    lines() {
+      if (this.previewChecks) {
+        return installChecksFrom(this.previewChecks.reads, { leftover: this.leftover, sizeWarnOnly: this.reinstall });
+      }
+
+      return this.checks.lines;
+    },
+
+    summary() {
+      return installChecksSummary(this.lines);
+    },
+
+    checkedWhen() {
+      if (this.previewChecks) {
+        return this.preview === 'checks-running' ? 'Checking this Rancher…' : 'Checked just now';
+      }
+
+      return this.checks.running ? 'Checking this Rancher…' : installCheckedWhen(this.checks.at, this.now);
+    },
+
+    consentFace() {
+      if (this.leftover?.kind === 'terminating') {
+        return { id: 'remove-first', label: 'Remove everything first…' };
+      }
+      if (this.summary.blocking) {
+        return { id: 'check', label: 'Check again' };
+      }
+      if (this.reinstall) {
+        return { id: 'use-here', label: 'Use what\'s here' };
+      }
+
+      return { id: 'set-up', label: 'Set up Dev' };
+    },
+
+    consentMenu() {
+      const names = { id: 'names', label: this.showNames ? 'Hide the object names' : 'Show the object names' };
+      const copy = { id: 'copy-list', label: 'Copy the list of what\'s created' };
+      const notNow = { id: 'not-now', label: 'Not now' };
+
+      if (this.leftover?.kind === 'terminating') {
+        return [{ id: 'check', label: 'Check again' }, { id: 'd1', divider: true }, notNow];
+      }
+      if (this.reinstall) {
+        return [{ id: 'remove-first', label: 'Remove everything first…' }, { id: 'check', label: 'Check again' }, { id: 'd1', divider: true }, notNow];
+      }
+      if (this.summary.running) {
+        return [names, notNow];
+      }
+      if (this.summary.blocking) {
+        return [names, copy, { id: 'd1', divider: true }, notNow];
+      }
+
+      return [names, copy, { id: 'check', label: 'Check again' }, ...(this.leftover?.kind === 'folders' ? [{ id: 'remove-first', label: 'Remove everything first…' }] : []), { id: 'd1', divider: true }, notNow];
+    },
+
+    // ── Progress (1.4) ───────────────────────────────────────────────────────────────────────────────────
+
+    rows() {
+      if (this.preview.startsWith('progress') || this.preview.startsWith('ready')) {
+        const phase = this.preview === 'progress' || this.preview === 'progress-interrupted' ? 'progress' : this.preview.replace(/^progress-/, '');
+
+        return previewSetupRows(phase, this.now);
+      }
+
+      return this.install.steps;
+    },
+
+    tally() {
+      const failed = this.rows.filter((r) => r.status === 'failed').length;
+      const slow = this.rows.filter((r) => installRowSlow({ state: r.status, startedAt: r.startedAt, typicalMs: r.typicalMs }, this.now)).length;
+      const done = this.rows.filter((r) => r.status === 'ready').length;
+
+      return {
+        failed, slow, done, total: this.rows.length,
+      };
+    },
+
+    heading() {
+      // The setup page on a cluster that is set up (no setup under way): the rows are a report, not a setup.
+      if (this.page && !this.preview && this.install.phase !== 'bootstrapping' && !(this.install.setupStartedAt && !this.install.setupDoneAt) && !this.tally.failed) {
+        return { title: 'Dev\'s services', text: 'Each row is read from the cluster, with a link to its object in Rancher.' };
+      }
+
+      return installHeading({ failed: this.blocking.failed, slow: this.blocking.slow });
+    },
+
+    /**
+     * The rows that hold setup (not the shared browser's): what the heading and the Retry setup face follow, so a
+     * browser that failed while a blocking row still starts does not say "Setup needs a fix" (the P2 PM's run).
+     */
+    blocking() {
+      const rows = this.rows.filter((r) => !r.optional);
+
+      return {
+        failed: rows.filter((r) => r.status === 'failed').length,
+        slow:   rows.filter((r) => installRowSlow({ state: r.status, startedAt: r.startedAt, typicalMs: r.typicalMs }, this.now)).length,
+      };
+    },
+
+    counter() {
+      return installCounter(this.tally);
+    },
+
+    percent() {
+      return Math.round((this.tally.done / (this.tally.total || 1)) * 100);
+    },
+
+    started() {
+      return this.preview ? this.now - 130_000 : (this.install.setupStartedAt || 0);
+    },
+
+    clock() {
+      const usual = INSTALL_MEASURED.seconds * 1000;
+
+      return this.started ? `${ installDuration(this.now - this.started) } so far, usually about ${ installTypical(usual) }` : '';
+    },
+
+    interrupted() {
+      return this.preview === 'progress-interrupted' || this.install.interrupted;
+    },
+
+    trouble() {
+      const rows = this.rows.filter((r) => !r.optional);
+
+      return rows.find((r) => r.status === 'failed') || rows.find((r) => installRowSlow({ state: r.status, startedAt: r.startedAt, typicalMs: r.typicalMs }, this.now));
+    },
+
+    progressMenu() {
+      const menu = [];
+
+      if (this.trouble?.href && this.trouble.href !== '#') {
+        menu.push({ id: 'open-object', label: `Open ${ this.trouble.resourceLabel } in Rancher` });
+      }
+      menu.push({ id: 'copy-details', label: 'Copy the details' }, { id: 'd1', divider: true }, { id: 'remove-created', label: 'Remove what was created…' });
+
+      return menu;
+    },
+
+    // ── Ready (1.5) ──────────────────────────────────────────────────────────────────────────────────────
+
+    browserRow() {
+      return this.rows.find((r) => r.id === 'browser');
+    },
+
+    /** Whole minutes the shared browser usually still needs, at least 1: its row's usual time less what has gone. */
+    browserMinutes() {
+      const row = this.browserRow;
+      const since = row?.firstStartedAt || row?.startedAt || this.now;
+
+      return Math.max(1, Math.ceil(((row?.typicalMs || 90_000) - (this.now - since)) / 60_000));
+    },
+
+    held() {
+      return this.rows.filter((r) => !r.optional);
+    },
+
+    took() {
+      if (this.preview) {
+        return '1 min 10 s';
+      }
+
+      return installDuration((this.install.setupDoneAt || this.now) - (this.install.setupStartedAt || this.now));
+    },
+
+    // ── Removal (2.3 to 2.5) ─────────────────────────────────────────────────────────────────────────────
+
+    removalRows() {
+      if (this.preview.startsWith('removing') || this.preview.startsWith('removed')) {
+        return previewRemovalRows(this.preview.startsWith('removed') ? 'removed' : this.preview, this.now);
+      }
+
+      return this.removal.rows;
+    },
+
+    removalTally() {
+      const failed = this.removalRows.filter((r) => r.status === 'failed').length;
+      const slow = this.removalRows.filter((r) => installRowSlow({ state: r.status, startedAt: r.startedAt, typicalMs: r.typicalMs }, this.now)).length;
+
+      return {
+        failed, slow, done: this.removalRows.filter((r) => r.status === 'ready').length, total: this.removalRows.length, removal: true,
+      };
+    },
+
+    removalHeading() {
+      return installHeading({ ...this.removalTally, removal: true });
+    },
+
+    removalFailed() {
+      return this.removalRows.find((r) => r.status === 'failed');
+    },
+
+    removalMenu() {
+      const menu = [{ id: 'copy-details', label: 'Copy the details' }];
+
+      if (this.removalFailed?.id === 'folders') {
+        menu.push({ id: 'keep-folders', label: 'Finish without deleting the folders' });
+      }
+
+      return menu;
+    },
+
+    end() {
+      const reinstall = this.preview === 'removed-reinstall' || !!this.removal.choices.reinstall;
+      const stays = this.preview ? removalStays({ repo: 'dev', keepFolders: false }) : this.removal.stays;
+
+      return removalEnd({
+        tookMs: this.preview ? 150_000 : this.removal.finishedAt - this.removal.startedAt, reinstall, stays, from: this.removal.choices.from || '',
+      });
+    },
+  },
+
+  watch: {
+    view: {
+      immediate: true,
+      handler(view) {
+        if (view === 'consent' && !this.preview) {
+          recheckBeforeConsent().catch(() => undefined);
+          this.check();
+        }
+      },
+    },
+
   },
 
   mounted() {
     this.timer = setInterval(() => {
       this.now = Date.now();
     }, 1000);
+    // P5 (U8): a page a person cannot use Dev from still says when a newer Dev is installed, from what Rancher tells
+    // every signed-in person (/v1/uiplugins), and offers the reload; it reads nothing else and writes nothing.
+    watchReleaseNotice();
   },
 
   beforeUnmount() {
@@ -102,67 +413,173 @@ export default {
   },
 
   methods: {
-    setUpNow() {
+    installObjectLine,
+    installDuration,
+
+    /** The shared browser's own retry, on its row: runs the installers again, which make again only what is missing. */
+    retryBrowser() {
       if (!this.preview) {
-        consentToInstall();
+        retryClusterInstall();
       }
     },
 
-    async retry() {
+    /** Resolves once no check is running, or after 30 s. */
+    afterChecks() {
+      const until = Date.now() + 30_000;
+
+      return new Promise((resolve) => {
+        const look = () => ((!this.checks.running && !this.summary.running) || Date.now() > until ? resolve() : setTimeout(look, 200));
+
+        look();
+      });
+    },
+
+    check() {
+      if (!this.preview) {
+        runInstallChecks({ leftover: this.leftover, sizeWarnOnly: this.reinstall });
+      }
+    },
+
+    async copy(text, what) {
+      try {
+        await navigator.clipboard.writeText(text);
+        this.copied = what;
+        setTimeout(() => {
+          this.copied = '';
+        }, 1500);
+      } catch {
+        this.copied = '';
+      }
+    },
+
+    back() {
+      window.location.assign(`${ ORIGIN() }/dashboard/home`);
+    },
+
+    pickBlocked(id) {
+      if (id === 'reload') {
+        window.location.reload();
+      } else if (id === 'copy') {
+        this.copy(this.blocked.note, 'note');
+      } else if (id === 'back') {
+        this.back();
+      } else if (id === 'retry' && !this.preview) {
+        probeDevApiHealth();
+      }
+    },
+
+    pickConsent(id) {
+      if (this.preview) {
+        if (id === 'names') {
+          this.showNames = !this.showNames;
+        }
+
+        return;
+      }
+      if (id === 'set-up' || id === 'use-here') {
+        // Asked again first: another tab may have started setup since this card was drawn (R12). The face is busy
+        // while it asks, so a second press is not needed (the P2 cold reader pressed twice when it said nothing). A
+        // press while the checks still run is kept, not dropped: it goes on once they answer, unless one blocks.
+        if (this.starting) {
+          return;
+        }
+        this.starting = true;
+        this.afterChecks().then(() => (this.summary.blocking ? false : recheckBeforeConsent())).then((stands) => {
+          if (stands) {
+            consentToInstall(id);
+          }
+        }).finally(() => {
+          this.starting = false;
+        });
+      } else if (id === 'check') {
+        this.check();
+      } else if (id === 'names') {
+        this.showNames = !this.showNames;
+      } else if (id === 'copy-list') {
+        this.copy(installCreatesText(this.creates), 'list');
+      } else if (id === 'remove-first') {
+        this.removeReinstall = true;
+        this.removeFrom = '';
+        this.removeSheet = true;
+      } else if (id === 'not-now') {
+        try {
+          window.localStorage.setItem('dev.installed-notice', 'dismissed');
+        } catch {}
+        this.back();
+      }
+    },
+
+    async pickProgress(id) {
       if (this.preview) {
         return;
       }
-      await retryClusterInstall();
-      await probeDevApiHealth();
-    },
-
-    async copy() {
-      const link = `${ window.location.origin }/dashboard/dev/c/_/setup`;
-      const text = `I tried to open Dev on this Rancher (${ link }). It is for administrators only for now; per-person access is coming. Could you let me know when I can use it?`;
-
-      try {
-        await navigator.clipboard.writeText(text);
-        this.copied = true;
-      } catch {
-        this.copied = false;
+      if (id === 'retry') {
+        await retryClusterInstall();
+        await probeDevApiHealth();
+      } else if (id === 'open-object' && this.trouble?.href) {
+        window.open(this.trouble.href, '_blank', 'noopener');
+      } else if (id === 'copy-details') {
+        this.copy(this.details(this.rows, 'setup'), 'details');
+      } else if (id === 'remove-created') {
+        this.removeReinstall = true;
+        this.removeFrom = 'failed';
+        this.removeSheet = true;
       }
     },
 
-    elapsed(step) {
-      if (!step.startedAt) {
-        return '';
+    async pickReady(id) {
+      if (this.preview) {
+        return;
       }
-      const s = Math.max(0, Math.round((this.now - step.startedAt) / 1000));
-
-      return s >= 60 ? `${ Math.floor(s / 60) }m ${ s % 60 }s` : `${ s }s`;
+      if (id === 'continue') {
+        // What My Work's first card says (P3's "Get set up") is read again now that Dev's services answer, so it
+        // lands on Connect GitHub rather than on what the page read while setup was running.
+        this.continuing = true;
+        await refreshSetupStatus(true).catch(() => undefined);
+        this.continuing = false;
+        this.install.readyCard = false;
+        this.$router.push({ name: MY_WORK_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } })
+          .then(() => focusWhenDrawn(CONNECT_GITHUB))
+          .catch(() => undefined);
+      } else if (id === 'retry-browser') {
+        retryClusterInstall();
+      }
     },
 
-    word(step) {
-      if (step.status === 'ready') {
-        return 'Ready';
+    async pickRemoval(id) {
+      if (this.preview) {
+        return;
       }
-      if (step.status === 'failed') {
-        return 'Failed';
+      if (id === 'retry') {
+        await retryRemoval();
+      } else if (id === 'keep-folders') {
+        await finishKeepingFolders();
+      } else if (id === 'copy-details') {
+        this.copy(this.details(this.removalRows, 'removal'), 'details');
       }
-      if (step.stuck) {
-        return 'Stuck';
-      }
-
-      return step.status === 'running' ? 'Waiting' : 'Not started';
     },
 
-    tone(step) {
-      if (step.status === 'ready') {
-        return 'done';
+    pickEnd(id) {
+      if (this.preview) {
+        return;
       }
-      if (step.status === 'failed') {
-        return 'error';
+      if (id === 'reload') {
+        window.location.assign(`${ ORIGIN() }/dashboard/home`);
+      } else if (id === 'set-up') {
+        window.location.reload();
+      } else if (id === 'repos') {
+        window.location.assign(`${ ORIGIN() }/dashboard/c/local/apps/catalog.cattle.io.clusterrepo`);
+      } else if (id === 'copy-summary') {
+        this.copy([this.end.title, this.end.text, '', 'Left on purpose:', ...this.end.stays.map((s) => `- ${ s }`)].join('\n'), 'summary');
       }
-      if (step.stuck) {
-        return 'attention';
-      }
+    },
 
-      return step.status === 'running' ? 'accent' : 'muted';
+    /** "Copy the details": every slow or failed row, its words, the quoted reason, and Dev's version. */
+    details(rows, what) {
+      const version = require('../../package.json').version;
+      const bad = rows.filter((r) => r.status === 'failed' || installRowSlow({ state: r.status, startedAt: r.startedAt, typicalMs: r.typicalMs }, this.now));
+
+      return [`Dev ${ version }, ${ what } on ${ window.location.host }`, ...bad.map((r) => `- ${ r.label }: ${ r.failure?.what || 'taking longer than usual' }${ r.failure?.quote || r.reason ? `\n  ${ r.failure?.quote || r.reason }` : '' }${ r.failure?.fix ? `\n  ${ r.failure.fix }` : '' }`)].join('\n');
     },
   },
 };
@@ -172,10 +589,21 @@ export default {
   <Stack
     gap="4"
     data-testid="dev-cluster-setup"
+    :data-view="view"
   >
-    <!-- Not an administrator, and Dev cannot be used: which of three reasons. -->
+    <!-- The gate hides Rancher's own header and side menu: the way back, which leaves Dev as it is (a cold reader did
+         not know where they were or how to return). -->
+    <Row v-if="['consent', 'progress', 'ready', 'blocked'].includes(view)">
+      <UiLink
+        href="/dashboard/home"
+        data-testid="dev-setup-back"
+      >
+        Back to Rancher
+      </UiLink>
+    </Row>
+    <!-- Not an administrator: which of three things is in the way (1.6). The bundle writes nothing for them. -->
     <Card
-      v-if="blocked"
+      v-if="view === 'blocked'"
       pad="5"
       gap="3"
       tone="raised"
@@ -185,33 +613,35 @@ export default {
         {{ blocked.title }}
       </UiHeading>
       <UiText
+        v-for="t in blocked.text"
+        :key="t"
         as="p"
         tone="muted"
       >
-        {{ blocked.text }}
+        {{ t }}
       </UiText>
-      <Row
-        gap="2"
-        align="center"
+      <UiStatusLine
+        v-if="newerInstalled"
+        state="info"
+        data-testid="dev-setup-blocked-newer"
       >
-        <UiButton
-          v-if="blocked.copy"
-          @click="copy"
-        >
-          {{ copied ? 'Copied' : blocked.copy }}
-        </UiButton>
-        <UiButton
-          v-if="blocked.retry"
-          @click="retry"
-        >
-          Retry
-        </UiButton>
-      </Row>
+        Dev {{ notice.installed }} is installed. Reload this page to use it.
+      </UiStatusLine>
+      <SetupAction
+        :face="blocked.face"
+        :menu="newerInstalled ? [...blocked.menu, { divider: true }, { id: 'reload', label: 'Reload page' }] : blocked.menu"
+        variant="secondary"
+        :done="copied === 'note'"
+        done-label="Copied"
+        about="Dev on this Rancher"
+        testid="dev-setup-blocked-face"
+        @pick="pickBlocked"
+      />
     </Card>
 
-    <!-- An administrator, on a cluster where Dev was never set up: what it will create, before it does. -->
+    <!-- An administrator, before anything is created: the checks, what setup creates, and the one control (1.2, 1.7). -->
     <Card
-      v-else-if="phase === 'needs-consent'"
+      v-else-if="view === 'consent'"
       pad="5"
       gap="4"
       tone="raised"
@@ -224,186 +654,390 @@ export default {
         as="p"
         tone="muted"
       >
-        Dev runs a few services in this cluster. Setting up takes about three minutes on a node with no cached images, and needs a Rancher administrator: you are one. Nothing has been created yet.
+        {{ reinstall ? 'Dev runs a few services in this Rancher\'s own cluster. An earlier Dev left them here; nothing new has been created.' : 'Dev runs a few services in this Rancher\'s own cluster. Nothing has been created yet.' }}
       </UiText>
-      <Stack gap="3">
+      <Stack gap="2">
         <Row
-          v-for="c in creates"
-          :key="c.what"
+          justify="between"
+          align="baseline"
           gap="2"
-          align="start"
         >
-          <UiDot tone="muted" />
-          <Stack gap="1">
+          <UiText
+            size="sm"
+            weight="semibold"
+            tone="muted"
+          >
+            Checks
+          </UiText>
+          <UiText
+            size="sm"
+            tone="muted"
+            data-testid="dev-setup-checked"
+          >
+            {{ checkedWhen }}
+          </UiText>
+        </Row>
+        <Stack
+          gap="2"
+          data-testid="dev-setup-checks"
+        >
+          <UiStatusLine
+            v-for="line in lines"
+            :key="line.id"
+            :state="line.state"
+            :data-check="line.id"
+          >
+            {{ line.text }}
+            <template
+              v-if="line.quote"
+              #quote
+            >
+              {{ line.quote }}
+            </template>
+            <template
+              v-if="line.fix"
+              #fix
+            >
+              {{ line.fix }}
+            </template>
+          </UiStatusLine>
+        </Stack>
+      </Stack>
+      <Divider />
+      <Stack gap="3">
+        <UiText
+          size="sm"
+          weight="semibold"
+          tone="muted"
+        >
+          {{ reinstall ? 'Your choice' : 'What setup creates' }}
+        </UiText>
+        <template v-if="reinstall">
+          <Stack
+            v-if="leftover.kind !== 'terminating'"
+            gap="1"
+          >
             <UiText weight="semibold">
-              {{ c.what }}
+              Use what's here
             </UiText>
             <UiText
               size="sm"
               tone="muted"
             >
-              {{ c.why }}
-            </UiText>
-            <UiText
-              v-if="showCreates"
-              size="xs"
-              mono
-            >
-              {{ c.where }}
+              Keeps your workspaces, conversations, settings and saved connections, and brings the services to this version. Nothing new is asked.
             </UiText>
           </Stack>
-        </Row>
+          <Stack gap="1">
+            <UiText weight="semibold">
+              Remove everything first
+            </UiText>
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              Deletes all of it, then sets Dev up as new. You see the full list and confirm before anything is deleted.
+            </UiText>
+          </Stack>
+        </template>
+        <template v-else>
+          <Stack
+            v-for="item in creates"
+            :key="item.id"
+            gap="1"
+            :data-create="item.id"
+          >
+            <UiText weight="semibold">
+              {{ item.title }}
+            </UiText>
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              {{ item.text }}
+            </UiText>
+            <UiText
+              v-if="showNames"
+              size="xs"
+              mono
+              data-testid="dev-setup-object-names"
+            >
+              {{ installObjectLine(item) }}
+            </UiText>
+          </Stack>
+        </template>
       </Stack>
-      <Row
-        gap="2"
-        align="center"
-        wrap
-      >
-        <UiButton
-          variant="primary"
-          data-testid="dev-setup-now"
-          @click="setUpNow"
-        >
-          Set up now
-        </UiButton>
-        <UiButton
-          variant="link"
-          @click="showCreates = !showCreates"
-        >
-          {{ showCreates ? 'Hide the object names' : 'What exactly is created?' }}
-        </UiButton>
-      </Row>
       <UiText
         size="sm"
         tone="muted"
       >
-        To remove Dev later, uninstall the extension and delete the APIService before the dev-system and dev-agents namespaces.
+        You can remove all of it later from Settings → Remove Dev. Uninstalling the extension on Rancher's Extensions page alone leaves these services running.
       </UiText>
+      <SetupAction
+        :face="consentFace"
+        :menu="consentMenu"
+        :variant="summary.blocking ? 'secondary' : 'primary'"
+        :busy="starting"
+        :done="copied === 'list'"
+        done-label="Copied"
+        :hint="summary.text"
+        about="Dev on this Rancher"
+        testid="dev-setup-now"
+        @pick="pickConsent"
+      />
     </Card>
 
-    <!-- Coming up, or (on the setup page) how each service stands. -->
+    <!-- Coming up (1.4): read from the cluster, so a reload, a second tab or another administrator sees these rows. -->
     <Card
-      v-else-if="showProgress"
+      v-else-if="view === 'progress'"
       pad="5"
       gap="4"
       tone="raised"
       data-testid="dev-bootstrap-gate"
     >
       <UiHeading :level="2">
-        {{ phase === 'bootstrapping' ? 'Setting up Dev…' : 'Dev\'s services' }}
+        {{ heading.title }}
       </UiHeading>
       <UiText
-        v-if="phase === 'bootstrapping'"
         as="p"
         tone="muted"
       >
-        Each row turns ready when the cluster says it runs. Pulling images takes most of the time; a row that takes more than twice its usual time says so, with the reason the cluster gives. Dev opens as soon as its API answers, and the agent pod can finish after.
+        {{ heading.text }}
       </UiText>
-      <Row
-        justify="between"
-        align="center"
+      <UiStatusLine
+        v-if="interrupted && !tally.failed"
+        state="info"
+        data-testid="dev-setup-interrupted"
       >
-        <UiText
-          size="sm"
-          tone="muted"
-        >
-          {{ readyCount }} of {{ install.steps.length }} ready
-        </UiText>
-        <UiText
-          size="sm"
-          tone="muted"
-        >
-          {{ progress }}%
-        </UiText>
-      </Row>
-      <UiProgressBar :value="progress" />
-      <Stack gap="3">
+        Setup was interrupted. It is continuing now.
+      </UiStatusLine>
+      <UiStatusLine
+        v-else-if="install.following"
+        state="info"
+      >
+        Another tab is setting Dev up. This one follows it.
+      </UiStatusLine>
+      <Stack gap="2">
         <Row
-          v-for="s in install.steps"
-          :key="s.id"
+          justify="between"
+          align="center"
           gap="2"
-          align="start"
-          :data-testid="`dev-setup-row-${ s.id }`"
+          wrap
         >
-          <UiDot
-            :tone="tone(s)"
-            :pulse="s.status === 'running' && !s.stuck"
-          />
-          <Stack
-            gap="1"
-            fill
+          <UiText
+            size="sm"
+            tone="muted"
+            data-testid="dev-setup-counter"
           >
-            <Row
-              gap="2"
-              align="baseline"
-              wrap
-            >
-              <UiText weight="medium">
-                {{ s.label }}
-              </UiText>
-              <UiText
-                size="xs"
-                :tone="s.stuck ? 'attention' : s.status === 'failed' ? 'error' : 'muted'"
-              >
-                {{ word(s) }}<template v-if="s.status === 'running'">
-                  · {{ elapsed(s) }}
-                </template>
-              </UiText>
-              <Spacer />
-              <UiLink
-                v-if="s.href"
-                :href="s.href"
-                external
-                :title="`Open ${ s.resourceLabel } in Rancher`"
-              >
-                <Row
-                  gap="1"
-                  align="center"
-                >
-                  <UiText
-                    size="xs"
-                    mono
-                    tone="accent"
-                  >
-                    {{ s.resourceLabel }}
-                  </UiText>
-                  <UiIcon
-                    name="icon-external-link"
-                    size="xs"
-                    tone="accent"
-                  />
-                </Row>
-              </UiLink>
-            </Row>
-            <UiText
-              v-if="s.stuck"
-              size="sm"
-              tone="attention"
-            >
-              Taking longer than usual{{ s.reason ? `: ${ s.reason }` : '' }}.
-            </UiText>
-            <UiText
-              v-else-if="s.detail"
-              size="sm"
-              :tone="s.status === 'failed' ? 'error' : 'muted'"
-            >
-              {{ s.detail }}
-            </UiText>
-          </Stack>
+            {{ counter }}
+          </UiText>
+          <UiText
+            size="sm"
+            tone="muted"
+          >
+            {{ clock }}
+          </UiText>
         </Row>
+        <UiProgressBar :value="percent" />
       </Stack>
-      <Row justify="end">
-        <UiButton
-          v-if="install.admin"
-          variant="secondary"
-          size="small"
-          :disabled="install.retrying"
-          data-testid="dev-setup-retry"
-          @click="retry"
-        >
-          {{ install.retrying ? 'Retrying…' : 'Retry setup' }}
-        </UiButton>
-      </Row>
+      <SetupRows
+        :rows="rows"
+        :now="now"
+        :retrying="install.retrying"
+        @retry="retryBrowser"
+      />
+      <SetupAction
+        v-if="trouble && install.admin !== false"
+        :face="{ id: 'retry', label: 'Retry setup' }"
+        :menu="progressMenu"
+        variant="primary"
+        :busy="install.retrying"
+        :done="copied === 'details'"
+        done-label="Copied"
+        about="setup"
+        testid="dev-setup-retry"
+        @pick="pickProgress"
+      />
     </Card>
+
+    <!-- Ready (1.5): in this tab, with no reload and no press. -->
+    <Card
+      v-else-if="view === 'ready'"
+      pad="5"
+      gap="4"
+      tone="raised"
+      data-testid="dev-setup-ready"
+    >
+      <UiHeading :level="2">
+        Dev is installed.
+      </UiHeading>
+      <UiText
+        as="p"
+        tone="muted"
+      >
+        Set up in {{ took }}. Everything it created is listed in Settings → Remove Dev.
+      </UiText>
+      <Stack gap="2">
+        <!-- "Everything" only once the shared browser is up too: while it downloads, Dev is ready and says how long the rest
+             takes (the final cold reader read "Everything Dev needs is running" beside a browser still downloading). -->
+        <UiStatusLine
+          v-if="browserRow && !['ready', 'failed'].includes(browserRow.status)"
+          state="ok"
+          strong
+          data-testid="dev-setup-browser"
+        >
+          Dev is ready. The shared browser finishes downloading in the background (about {{ browserMinutes }} min).
+        </UiStatusLine>
+        <UiStatusLine
+          v-else
+          state="ok"
+          strong
+        >
+          {{ browserRow && browserRow.status === 'failed' ? 'Dev is ready.' : 'Everything Dev needs is running.' }}
+        </UiStatusLine>
+        <UiStatusLine
+          v-if="browserRow && browserRow.status === 'failed'"
+          state="warn"
+          data-testid="dev-setup-browser"
+        >
+          The shared browser did not start. Dev works without it; it is only needed to attach recordings to GitHub.
+          <template #fix>
+            Retry it from the menu here, or later on Tools, under the shared browser.
+          </template>
+        </UiStatusLine>
+      </Stack>
+      <SetupRows
+        v-if="showNames"
+        :rows="rows"
+        :now="now"
+      />
+      <UiText as="p">
+        Next, connect GitHub so Dev can show your work.
+      </UiText>
+      <SetupAction
+        :face="{ id: 'continue', label: 'Continue' }"
+        :menu="[{ id: 'names', label: showNames ? 'Hide what was set up' : 'Show what was set up' }, ...(browserRow && browserRow.status === 'failed' ? [{ id: 'retry-browser', label: 'Retry the shared browser' }] : [])]"
+        variant="primary"
+        :busy="continuing"
+        about="Dev"
+        testid="dev-setup-continue"
+        @pick="(id) => id === 'names' ? (showNames = !showNames) : pickReady(id)"
+      />
+    </Card>
+
+    <!-- Removing (2.3, 2.4): the same rows, read from the cluster; the state is on the extension's UIPlugin (A2). -->
+    <Card
+      v-else-if="view === 'removing'"
+      pad="5"
+      gap="4"
+      tone="raised"
+      data-testid="dev-removal"
+    >
+      <UiHeading :level="2">
+        {{ removalHeading.title }}
+      </UiHeading>
+      <UiText
+        as="p"
+        tone="muted"
+      >
+        {{ removalHeading.text }}
+      </UiText>
+      <Stack gap="2">
+        <Row
+          justify="between"
+          align="center"
+        >
+          <UiText
+            size="sm"
+            tone="muted"
+          >
+            {{ removalTally.done }} of {{ removalTally.total }} removed{{ removalTally.failed ? ` · ${ removalTally.failed } failed` : '' }}
+          </UiText>
+          <UiText
+            size="sm"
+            tone="muted"
+          >
+            {{ removal.startedAt || preview ? `${ preview ? '1 min 5 s' : installDuration(now - removal.startedAt) } so far` : '' }}
+          </UiText>
+        </Row>
+        <UiProgressBar :value="Math.round((removalTally.done / (removalTally.total || 1)) * 100)" />
+      </Stack>
+      <SetupRows
+        :rows="removalRows"
+        :now="now"
+        removal
+      />
+      <SetupAction
+        v-if="removalFailed"
+        :face="{ id: 'retry', label: 'Retry removal' }"
+        :menu="removalMenu"
+        variant="primary"
+        :busy="removal.retrying"
+        :done="copied === 'details'"
+        done-label="Copied"
+        about="removal"
+        testid="dev-removal-retry"
+        @pick="pickRemoval"
+      />
+    </Card>
+
+    <!-- Removed (2.5): drawn by the page code in memory, with no call to any Dev service. -->
+    <Card
+      v-else-if="view === 'removed'"
+      pad="5"
+      gap="4"
+      tone="raised"
+      data-testid="dev-removed"
+    >
+      <UiHeading :level="2">
+        {{ end.title }}
+      </UiHeading>
+      <UiText
+        as="p"
+        tone="muted"
+      >
+        {{ end.text }}
+      </UiText>
+      <Stack gap="2">
+        <UiText
+          size="sm"
+          weight="semibold"
+          tone="muted"
+        >
+          Left on purpose
+        </UiText>
+        <UiStatusLine
+          v-for="s in end.stays"
+          :key="s"
+          state="info"
+        >
+          {{ s }}
+        </UiStatusLine>
+      </Stack>
+      <SetupAction
+        :face="end.face === 'Reload' ? { id: 'reload', label: 'Reload' } : { id: 'set-up', label: 'Set up Dev' }"
+        :menu="[{ id: 'repos', label: 'Open Repositories' }, { id: 'copy-summary', label: 'Copy this summary' }]"
+        variant="primary"
+        :done="copied === 'summary'"
+        done-label="Copied"
+        about="Dev"
+        testid="dev-removed-face"
+        @pick="pickEnd"
+      />
+    </Card>
+
+    <RemoveDevSheet
+      v-if="removeSheet"
+      :reinstall="removeReinstall"
+      :from="removeFrom"
+      @close="removeSheet = false"
+    />
+    <RemoveDevSheet
+      v-if="view === 'remove-review'"
+      :preview-facts="{ workspaces: 3, previews: 1, shares: 2, unpushed: [{ name: 'lte-issue-14202', what: 'uncommitted changes' }, { name: 'lte-pr-15001', what: '2 unpushed commits' }], people: 2, roles: 19, tokens: 7, keepTypes: true, repo: 'dev', clouds: [{ name: 'demo', type: 't3.xlarge', region: 'us-west-2' }, { name: 'scratch', type: 't3.large', region: 'us-west-2' }] }"
+    />
+    <InstallNotice
+      v-if="view === 'notice'"
+      preview
+    />
   </Stack>
 </template>

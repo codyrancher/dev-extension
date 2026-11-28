@@ -21,9 +21,13 @@ export function init($plugin: IPlugin, store: any) {
   // `inStore: 'management'` because this product owns no cluster: its CRDs live in the local
   // cluster alongside Rancher's own, which is what the management store is. `to` is where the
   // side-menu button lands, and it has to carry the blank cluster param the route declares.
+  //
+  // `ifHaveType`: only on a Rancher that has Apps Plus's types, so Rancher's side menu does not offer it right
+  // after Dev is installed and before anybody set Dev up (P2); Dev's setup creates them.
   const productOpts: Record<string, unknown> = {
     icon:                'flask',
     inStore:             'management',
+    ifHaveType:          APP,
     removable:           false,
     showClusterSwitcher: false,
     weight:              98,
