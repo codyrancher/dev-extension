@@ -531,7 +531,9 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
   // separate reviews(last: 100) timed the poll out at GitHub in 0.3.864): rancher/security-ui-exts#867.
   assert.equal(sha(GITHUB_NODES_QUERY), '1af0e384769b90fc910b4a6f426e1ba8c6fa48e5dae82b1e79f7571b1cb32d51', 'GITHUB_NODES_QUERY is still read');
   const pins = {
-    'async function pollGithubEvents(': '2b3689a21ac06aff9b791b388998e91682b274d1f957c09884b39072acfb4870',
+    // Re-pinned 2026-11-28: a batch GitHub could not answer (cut off, ~29s) is read again in sevens (myWorkNodesRead),
+    // and the status counts what came back with nothing (`unread`); the poll is otherwise as it was.
+    'async function pollGithubEvents(': '325d4446eaff056d112e822646e6aa24bf134e2bc989d21942be0356e137bfee',
     'async function lightGithubRead(':  '3bc5e34d140ad8e1a62451901c5855dba5bbc051787f604042b0f692b1054427',
     'async function recordAutoEvents(': '681a555dfa2445b008efdc1e6d1df3c3a0be4cd2165f79b8c2a574505cd0148f',
     'function autoAppend(':             '2c5ebf4c4ec7160c5420d6fb40547ef6dd3ee1446f2f1d3490c5d2ddea78ac2d',

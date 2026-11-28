@@ -95,9 +95,11 @@
  * prefs-patch.mjs's `interruptDuty` field with PREFS_PATCH_CHOICES and its check (319): about 31,750 in all. Then the
  * person's own review read from the PR's reviews (rancher/security-ui-exts#867, 2026-11-27): the reviews in
  * MY_WORK_PR_FIELDS, `myReviewState` on the show and the row, the show's version and myWorkMyReview's note, outside
- * its whole piece (about 790): about 32,540 in all. Held a little above.
+ * its whole piece (about 790): about 32,540 in all. Then the poll reading a batch GitHub could not answer again in
+ * sevens, outside myWorkNodesRead's whole piece: its import, the loop's call and `unread`, and the queue row's
+ * `fresh` (2026-11-28, about 650): about 33,190 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 32_900;
+export const AFTER_P5B_SCATTERED = 33_500;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -169,7 +171,8 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const UI_AGG_HEALTH_GROUP = ', 'async function readSystemHealth(')
     + afterP5bPiece(src, 'const CREDENTIAL_ASK_SERVICES = ', 'function credentialAskList(')
     + afterP5bPiece(src, 'function credentialAskNote(', 'function credentialAskNote(')
-    + afterP5bPiece(src, 'function myWorkMyReview(', 'function myWorkMyReview(');
+    + afterP5bPiece(src, 'function myWorkMyReview(', 'function myWorkMyReview(')
+    + afterP5bPiece(src, 'const MY_WORK_NODES_RETRY = ', 'async function myWorkNodesRead(');
 }
 
 // external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole

@@ -741,9 +741,12 @@ export function reviewingItems(reviewing = [], assignedPrs = [], { context = {} 
       continue;
     } else {
       task = 'review-asked';
-      // Someone took a side on it, and the queue cannot say the person did not (a dev-api before `myReviewState`
-      // read their review from latestReviews, which leaves out a reviewer asked again): wait for the PR's reviews.
-      base.data.checking = !('myReviewState' in pr) && ['APPROVED', 'CHANGES_REQUESTED'].includes(pr.reviewDecision) && !(context?.[subject] && 'mine' in context[subject]);
+      // "Never reviewed" is the queue's word only from a row read with the current shape (`fresh`, dev-api 0.3.866):
+      // 0.3.865's rows kept an older show, whose empty review offered a start on an approved PR (#867). And on a PR
+      // anyone has reviewed (a decision), the PR's own reviews confirm it first. Until then a placeholder, no start.
+      const known = !!context?.[subject] && 'mine' in context[subject];
+
+      base.data.checking = !known && (pr.fresh !== true || !!pr.reviewDecision || !!pr.approved);
     }
     out.push({
       ...base, task, needs: task === 'review-response' && base.data.again ? 'Asked again: new commits since your review' : TASKS[task].label, why: pr.author ? `by @${ pr.author }` : '',

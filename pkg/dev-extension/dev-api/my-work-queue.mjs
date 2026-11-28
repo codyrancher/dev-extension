@@ -289,6 +289,68 @@ export function myWorkShow(node, me = '') {
   };
 }
 
+/** How many items a batch the poll could not read whole is read again in: about a quarter of its DETAIL_BATCH. */
+export const MY_WORK_NODES_RETRY = 7;
+
+/**
+ * One batch of the poll's whole reads, as `{ nodes, notFound, unread }`: `nodes` in the batch's order, null where
+ * nothing came back (left as it was, and read again next poll); `notFound` the indexes GitHub said do not exist;
+ * `unread` how many came back with nothing. `read(ids)` is the query's call (graphqlPartial).
+ *
+ * A batch GitHub could not answer - a 5xx, or a 2xx with no nodes, which is what a reply cut off mid-body parses to
+ * (external-services-api reads a body that is not JSON as {}) - is read again once in chunks of MY_WORK_NODES_RETRY.
+ * Twenty-five pull requests heavy with reviews took GitHub ~29s and came back cut off, every poll, so their `show`
+ * stayed stale after 0.3.865 while the poll said ok; in sevens each answered in ~5s. The query is not made heavier.
+ */
+export async function myWorkNodesRead(read, ids, { chunk = MY_WORK_NODES_RETRY } = {}) {
+  const none = (part) => ({ nodes: part.map(() => null), notFound: new Set() });
+  const once = async(part) => {
+    let answer;
+
+    try {
+      answer = await read(part);
+    } catch (e) {
+      // GitHub timed out or failed on its side: worth reading smaller. Anything else (no token, refused) is the poll's error.
+      if (/^GitHub (5\d\d|undefined)\b/.test(String(e?.message || ''))) {
+        return null;
+      }
+      throw e;
+    }
+    const nodes = answer?.data?.nodes;
+
+    if (!Array.isArray(nodes) || nodes.length !== part.length) {
+      return null;
+    }
+
+    return { nodes, notFound: new Set((answer.errors || []).filter((e) => e?.type === 'NOT_FOUND' && e.path?.[0] === 'nodes').map((e) => e.path[1])) };
+  };
+  const whole = await once(ids);
+  const parts = [];
+
+  if (whole) {
+    parts.push([0, whole]);
+  } else if (ids.length <= chunk) {
+    parts.push([0, none(ids)]);
+  } else {
+    for (let i = 0; i < ids.length; i += chunk) {
+      const part = ids.slice(i, i + chunk);
+
+      parts.push([i, (await once(part)) || none(part)]);
+    }
+  }
+  const out = { nodes: [], notFound: new Set(), unread: 0 };
+
+  for (const [at, got] of parts) {
+    got.nodes.forEach((node) => {
+      out.nodes.push(node);
+    });
+    got.notFound.forEach((i) => out.notFound.add(at + i));
+  }
+  out.unread = out.nodes.filter((node, i) => !node && !out.notFound.has(i)).length;
+
+  return out;
+}
+
 /** Whether a held item has to be read whole again for what a row draws: none kept, or an older shape. */
 export function myWorkShowStale(held) {
   return held?.show?.v !== MY_WORK_SHOW_VERSION;
@@ -435,6 +497,9 @@ export function myWorkQueue({
       pushedAt:       show.pushedAt || '',
       reviewedAt:     show.reviewedAt || '',
       myReviewState:  show.myReviewState || '',
+      // Whether this row's show is of the current shape: only then are its empty reviewedAt and myReviewState a
+      // "never reviewed" (Next up's start), rather than not read yet.
+      fresh:          !myWorkShowStale(s),
       reviewRequested: requested,
       commentedAt:    show.commentedAt || '',
       reviewers:      show.reviewers || [],

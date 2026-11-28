@@ -12,6 +12,7 @@ import { myWorkShow, myWorkMyReview, MY_WORK_PR_FIELDS, MY_WORK_SHOW_VERSION, my
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel) => fs.readFileSync(path.join(here, '..', rel), 'utf8');
+const read2 = read;
 const ME = 'codyrancher';
 const APPROVED_AT = '2026-11-19T15:22:00Z';
 const PUSHED_AT = '2026-11-27T21:16:00Z';
@@ -73,10 +74,91 @@ test('approved by the person with nothing new: no start; asked again with nothin
   assert.ok(!actions.menu.some((m) => m.id === 'look-first'));
 });
 
-test('never reviewed and asked: Start the review', () => {
-  assert.deepEqual(cards([{ ...PR, reviewDecision: 'REVIEW_REQUIRED', reviewedAt: '', myReviewState: '' }]), [['review-asked', 'Start the review']]);
-  // Another reviewer approved; the queue (with myReviewState) says the person did not.
-  assert.deepEqual(cards([{ ...PR, reviewedAt: '', myReviewState: '' }]), [['review-asked', 'Start the review']]);
+test('never reviewed and asked: Start the review, from a fresh row, or once the PR\'s own reviews confirm it', () => {
+  const subject = 'rancher/security-ui-exts#867';
+  const never = { ...PR, reviewDecision: '', approved: false, reviewedAt: '', myReviewState: '', fresh: true };
+
+  assert.deepEqual(cards([never]), [['review-asked', 'Start the review']], 'a fresh row on a PR nobody has reviewed');
+  // Another reviewer approved, or the repository wants a review: the PR's reviews confirm it first.
+  for (const decided of [{ reviewDecision: 'APPROVED', approved: true }, { reviewDecision: 'REVIEW_REQUIRED' }]) {
+    assert.deepEqual(cards([{ ...never, ...decided }]), [['review-asked', '']], `${ decided.reviewDecision }: a placeholder first`);
+    assert.deepEqual(cards([{ ...never, ...decided }], { context: { [subject]: { mine: null } } }), [['review-asked', 'Start the review']]);
+  }
+});
+
+test('a row whose show is stale (dev-api 0.3.865) is never taken for "never reviewed", whatever it says', () => {
+  const subject = 'rancher/security-ui-exts#867';
+  // #867 on the installed 0.3.865: the show read before v3, so reviewedAt and myReviewState came back empty.
+  const stale = { ...PR, reviewedAt: '', myReviewState: '', fresh: false };
+
+  for (const row of [stale, { ...stale, fresh: undefined }, { ...stale, reviewDecision: '', approved: false }]) {
+    const [card] = reviewingItems([row]);
+
+    assert.deepEqual([card.task, nextUpRowActions(card).primary.label, nextUpRowActions(card).primary.disabled], ['review-asked', '', true]);
+  }
+  assert.deepEqual(cards([stale], { context: { [subject]: { mine: { at: APPROVED_AT, state: 'APPROVED' } } } }), [['review-response', 'See the new commits']]);
+  // rancher/dashboard#16169 (the HPA fix): asked, two reviews by others, none the person's - a start, once confirmed.
+  const hpa = { ...PR, key: 'rancher/dashboard#16169', repo: 'rancher/dashboard', number: 16169, reviewDecision: 'REVIEW_REQUIRED', approved: false, reviewedAt: '', myReviewState: '', fresh: false };
+
+  assert.deepEqual(cards([hpa], { context: { 'rancher/dashboard#16169': { mine: null } } }), [['review-asked', 'Start the review']]);
+});
+
+test('dev-api: a batch GitHub could not answer is read again in sevens, never taken for one with nothing in it', async () => {
+  const { myWorkNodesRead, MY_WORK_NODES_RETRY, myWorkQueue } = await import('../dev-api/my-work-queue.mjs');
+  const ids = Array.from({ length: 25 }, (_, i) => `n${ i }`);
+  const node = (id) => ({ id, __typename: 'PullRequest' });
+  const calls = [];
+  // The whole batch comes back cut off (external-services-api parses it as {}); sevens answer, one with a NOT_FOUND.
+  const read = async(part) => {
+    calls.push(part.length);
+    if (part.length > MY_WORK_NODES_RETRY) {
+      return {};
+    }
+
+    return part.includes('n8') ? { data: { nodes: part.map((id) => (id === 'n8' ? null : node(id))) }, errors: [{ type: 'NOT_FOUND', path: ['nodes', 1] }] } : { data: { nodes: part.map(node) } };
+  };
+  const got = await myWorkNodesRead(read, ids);
+
+  assert.deepEqual(calls, [25, 7, 7, 7, 4], 'once whole, then in sevens');
+  assert.deepEqual(got.nodes.map((n) => n?.id || null), ids.map((id) => (id === 'n8' ? null : id)));
+  assert.deepEqual([...got.notFound], [8], 'gone where GitHub said so, at its place in the batch');
+  assert.equal(got.unread, 0);
+  // A 5xx is read smaller too; a seven that fails again is left as it was (unread), for the next poll.
+  const flaky = async(part) => {
+    if (part.length > MY_WORK_NODES_RETRY || part[0] === 'n7') {
+      throw new Error('GitHub 504: no answer');
+    }
+
+    return { data: { nodes: part.map(node) } };
+  };
+  const partly = await myWorkNodesRead(flaky, ids);
+
+  assert.equal(partly.unread, 7);
+  assert.deepEqual(partly.nodes.slice(7, 14), Array(7).fill(null));
+  // A batch that answers whole is one read; an error that is not GitHub's (no token) is still the poll's.
+  calls.length = 0;
+  await myWorkNodesRead(async(part) => {
+    calls.push(part.length);
+
+    return { data: { nodes: part.map(node) } };
+  }, ids);
+  assert.deepEqual(calls, [25]);
+  await assert.rejects(myWorkNodesRead(async() => {
+    throw new Error('No GitHub token, or GitHub would not say whose it is.');
+  }, ids), /No GitHub token/);
+  // The poll uses it, and the queue says which rows were read with the current show.
+  const server = read2('dev-api/server.mjs');
+
+  assert.match(server, /const answer = await myWorkNodesRead\(\(part\) => graphqlPartial\(GITHUB_NODES_QUERY, \{ ids: part \}\), batch\);/);
+  const github = {
+    login: ME, members: { requested: ['a', 'b'] },
+    items: {
+      a: { id: 'a', kind: 'pr', repo: 'o/r', number: 1, show: { v: MY_WORK_SHOW_VERSION, author: 'x' } },
+      b: { id: 'b', kind: 'pr', repo: 'o/r', number: 2, show: { v: 2, author: 'x' } },
+    },
+  };
+
+  assert.deepEqual(myWorkQueue({ github, status: {} }).reviewing.map((r) => [r.number, r.fresh]), [[1, true], [2, false]]);
 });
 
 test('an older dev-api (no myReviewState): a decided PR waits for its own reviews before any start, then follows them', () => {

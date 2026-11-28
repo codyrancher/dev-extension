@@ -157,7 +157,7 @@ import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
 } from './external-services.mjs';
 import {
-  MY_WORK_SETS, myWorkShow, myWorkShowStale, myWorkQueue, myWorkReads, myWorkReadPath,
+  MY_WORK_SETS, myWorkShow, myWorkShowStale, myWorkQueue, myWorkReads, myWorkReadPath, myWorkNodesRead,
 } from './my-work-queue.mjs';
 import { jiraQueueRead } from '../jira-queue.mjs';
 import {
@@ -14138,15 +14138,19 @@ async function pollGithubEvents(force = false) {
     const moved = new Set(itemsToRead(held.items, light.nodes));
     const nodes = [];
     const gone = [];
+    let unread = 0;
 
     auto.polls++;
     for (let i = 0; i < ids.length; i += DETAIL_BATCH) {
       const batch = ids.slice(i, i + DETAIL_BATCH);
-      const answer = await graphqlPartial(GITHUB_NODES_QUERY, { ids: batch });
-      const found = answer.data?.nodes || [];
+      // A batch GitHub could not answer is read again smaller (myWorkNodesRead), rather than taken for one with nothing in it.
+      const answer = await myWorkNodesRead((part) => graphqlPartial(GITHUB_NODES_QUERY, { ids: part }), batch);
+      const found = answer.nodes;
       // Gone only when GitHub says so. An item that errored for any other reason - a timeout on
       // one node, a field it would not resolve - is left as it was and read again next time.
-      const notFound = new Set((answer.errors || []).filter((e) => e.type === 'NOT_FOUND' && e.path?.[0] === 'nodes').map((e) => e.path[1]));
+      const notFound = answer.notFound;
+
+      unread += answer.unread;
 
       batch.forEach((id, at) => {
         if (found[at]?.id) {
@@ -14187,7 +14191,7 @@ async function pollGithubEvents(force = false) {
     };
     await recordAutoEvents(round.events);
     auto.state.status.github = {
-      ok: true, error: '', at: now, items: Object.keys(round.items).length, counts: light.counts, read: ids.length, full, found: round.events.length, login: me, rate: auto.rate,
+      ok: true, error: '', at: now, items: Object.keys(round.items).length, counts: light.counts, read: ids.length, unread, full, found: round.events.length, login: me, rate: auto.rate,
     };
   } catch (e) {
     if (e?.unavailable && extServices.waiting()) {

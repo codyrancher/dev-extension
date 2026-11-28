@@ -340,6 +340,8 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     reviewedAt:      '',
     // Since 2026-11-27: the person's own review's side, from their reviews (rancher/security-ui-exts#867).
     myReviewState:   '',
+    // Since 2026-11-28: read with the current show, so its empty review is a "never reviewed".
+    fresh:           true,
     reviewRequested: true,
     commentedAt:     '2026-11-10T00:00:00Z',
     reviewers:       [ME, 'ui'],
