@@ -10,7 +10,7 @@
  * Opened, a list of at most 200 pixels that scrolls inside itself, a row each on fixed columns -
  * icon, state, title, View - so every View lines up; at its foot, the whole panel (SubagentPanel:
  * sections, a filter, what ended before this turn), which the host opens. The drawer's ChatPane and
- * the Focus chats' ChatTurns draw the same one.
+ * ChatTurns draw the same one.
  */
 import {
   computed, nextTick, onBeforeUnmount, onMounted, ref,

@@ -95,8 +95,7 @@ export default {
      * verdict looked like and what this prop exists to fix. Copying RcButton's own class on to
      * a button of ours gets the class and none of the colour, because its styles are scoped to
      * it. And rendering the halves AS RcButtons through `<component :is>` drew nothing at all:
-     * an Actions row that had read "Ask for changes ▾ · Focus · …" came back reading
-     * "Focus · …", with the control taking no space whatever.
+     * the split button vanished from its Actions row, taking no space whatever.
      *
      * The tokens are the part of the design system that is public, and `--primary` is the same
      * `--primary` the variant classes read. Which leaves this component painting its halves,

@@ -2,17 +2,14 @@
 /**
  * One conversation, inside a card.
  *
- * The third skin over chat-conversation.ts, after the drawer's pane and the deck's bar. The
- * composable already holds the transcript, the live state, the send path, the queue and the
- * questions, so what is here is layout: history, the question when there is one, and a box to
- * type in - at the size of a thing that sits inside a card rather than over the page.
+ * The second skin over chat-conversation.ts, after the drawer's pane. The composable already
+ * holds the transcript, the live state, the send path, the queue and the questions, so what is
+ * here is layout: history, the question when there is one, and a box to type in - at the size of
+ * a thing that sits inside a card rather than over the page.
  *
- * Why a third skin rather than the bar again. The bar is *one* conversation for the whole deck:
- * a question asked from a card arrived in whatever thread the bar happened to be on, and the
- * card's own answer - "Sent to the conversation below" - pointed somewhere else on the page.
- * Here the conversation belongs to the thing it is about. Several can be open at once, because
- * each one is its own component with its own composable, and an agent waiting on an answer can
- * be answered where the question is rather than by leaving Focus for the workspace page.
+ * The conversation belongs to the thing it is about. Several can be open at once, because each
+ * one is its own component with its own composable, and an agent waiting on an answer can be
+ * answered where the question is rather than by leaving for the workspace page.
  *
  * What makes several affordable is `live`. A poll is an exec into a pod every 1.5 seconds, so a
  * chat that is collapsed or scrolled off reads nothing at all; the host says which one the

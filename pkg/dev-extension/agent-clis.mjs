@@ -1,7 +1,7 @@
 /**
  * The agent CLIs a conversation can be held with, and how to read what each one wrote.
  *
- * Everything in the chat view - the turns, the tool calls, the state dot, the deck's cards - is
+ * Everything in the chat view - the turns, the tool calls, the state dot, Next up's cards - is
  * built on one shape: ChatMessage, out of parseTranscript. That shape is not claude's; it is
  * ours. What IS claude's is the file it comes from: JSONL whose lines are `{type: 'user' |
  * 'assistant', message: {content}}`. So supporting a second CLI starts here, with the one place

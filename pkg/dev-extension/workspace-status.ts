@@ -812,9 +812,9 @@ export async function workspaceStatuses(workspaces: { name: string; cluster?: st
    *
    * Fire-and-forget made every caller's answer depend on a race. The sidebar polls this call for
    * as long as standard mode is on screen, so `agents` is warm by the time anything else asks;
-   * a page loaded cold asks first and is told every agent is `none`. Focus ranks its deck from
-   * exactly this - so the same queue came out two different ways, one deck for a click out of
-   * standard mode and another for a reload, decided by which call got there first.
+   * a page loaded cold asks first and is told every agent is `none`. A queue ranked from exactly
+   * this came out two different ways, one for a click out of standard mode and another for a
+   * reload, decided by which call got there first.
    *
    * It costs one GET, and only on a cold tab or one whose socket is down: after that the document
    * is pushed, and one in-flight read is shared by every caller.

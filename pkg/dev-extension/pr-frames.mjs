@@ -12,7 +12,7 @@
 //   - the review document, `/my-work/pr/{owner}/{name}/{n}/review` (dev-api/review-docs.mjs): the
 //     findings, the drafted replies, the run, the submission;
 // and `prCompose` lays them together in the shape the composite always had, so every reader of it
-// (stage-derive.mjs, the rail's column, the PR tab, Focus's cards) is unchanged. A holder keeps both
+// (stage-derive.mjs, the rail's column, the PR tab, Next up) is unchanged. A holder keeps both
 // subscriptions while anything uses the pull request and a minute after, so a page that reads it again
 // is answered from what was pushed, which is current by construction, rather than from a timed copy.
 //
@@ -24,7 +24,7 @@ export const PR_FRAMES_LINGER_MS = 60_000;
 
 /**
  * How many pull requests nobody uses are followed at once. Each is two of the page's topics, and dev-api
- * takes 64 a page: a deck that reads twenty pull requests in a minute must not crowd out the rest.
+ * takes 64 a page: a page that reads twenty pull requests in a minute must not crowd out the rest.
  */
 export const PR_FRAMES_LINGER_MAX = 12;
 

@@ -7,8 +7,8 @@
 // only its tooltip to go by.
 //
 // A jaw and a handle, both solid, at the weight of the glyphs beside it: an outlined drawing
-// loses its gap at 16px, which is where this is actually seen. `currentColor` and 1em, like
-// FocusMark, so it takes the row's colour and size with no case of its own.
+// loses its gap at 16px, which is where this is actually seen. `currentColor` and 1em, so it
+// takes the row's colour and size with no case of its own.
 export default { name: 'ToolMark' };
 </script>
 

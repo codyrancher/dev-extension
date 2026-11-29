@@ -7,7 +7,7 @@
  * named for an issue or a PR, so it has no stages".
  *
  * It was known only once somebody noted it: the sidebar's poll, or the workspace's own page. A
- * tab that read a workspace's status before either had - Focus, My Work's queue, a workspace page
+ * tab that read a workspace's status before either had - My Work's queue, a workspace page
  * opened from a link - asked rancher/dashboard about lte-pr-850 (rancher/security-ui-exts), was
  * told #850 there is merged, and stored the workspace as Merged. So a read that finds nothing
  * noted asks the workspace's own record (resolveRepo), and a reader that does not know the

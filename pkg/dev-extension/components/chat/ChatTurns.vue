@@ -129,8 +129,8 @@ function toNewest(): void {
  *
  * The drawer has had this for a while and it is the quickest way back to a question you asked
  * twenty turns ago - the agent's answers are long, yours are short, and scrolling past them is
- * most of the work of finding one. The deck's chats render through this component, so putting it
- * here gives it to the bar and to every inline chat at once.
+ * most of the work of finding one. Inline chats render through this component, so putting it
+ * here gives it to every one of them at once.
  */
 const mineAt = ref(-1);
 
@@ -155,10 +155,9 @@ function stepMine(direction: number): void {
   /*
    * The log's own scrollTop, not `scrollIntoView`.
    *
-   * `scrollIntoView` walks every scrollable ancestor, and this component is inside a card
-   * inside a deck: it moved the whole page and left it somewhere it would not come back from,
-   * which is the fault `showInPane` was written for in ChangeSet. Here the scroller is known,
-   * so the sum is simple and nothing outside it moves. On a phone's card that scroller is the card.
+   * `scrollIntoView` walks every scrollable ancestor, and this component is often inside a card
+   * inside a page: it moved the whole page and left it somewhere it would not come back from.
+   * Here the scroller is known, so the sum is simple and nothing outside it moves.
    */
   const outer = outerScroller(el);
 

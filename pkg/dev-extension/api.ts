@@ -2236,7 +2236,7 @@ async function secretStoreName(): Promise<string> {
 /**
  * The last read of the store, briefly, so one page load does not fetch it once per GitHub call.
  *
- * Measured on a cold Focus deck: the same Secret fetched nine times, because `githubToken()` goes
+ * Measured on a cold page load: the same Secret fetched nine times, because `githubToken()` goes
  * through `secretValue` and nothing between them remembered anything.
  *
  * The promise is shared, not the value, so calls that arrive together make one request. Short,

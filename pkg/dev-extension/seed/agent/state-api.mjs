@@ -8,7 +8,7 @@
  *
  * Nothing in the Kubernetes API can say what is happening inside this pod - which panes exist,
  * what each agent is doing - so the browser found out the only way it could: `pods/exec`, one
- * WebSocket per command, a process forked in this container for each one. A Focus page with two
+ * WebSocket per command, a process forked in this container for each one. A page with two
  * live chats opened about eighty of those a minute, for ever, and every one of them paid for a
  * socket handshake and a fork to learn something that had not changed.
  *
@@ -1896,8 +1896,8 @@ const ROUTES = [
   }],
   /*
    * What a conversation's pane shows: its last `lines` lines (4 to 400), as printable text, and
-   * whether there is a pane at all (`running`). The page reads a verdict off it (reviews.ts) and a
-   * card's preview (focus-artifacts.ts); it exec'd `tmux capture-pane` itself until step A4b.
+   * whether there is a pane at all (`running`). The page reads a verdict off it (reviews.ts); it
+   * exec'd `tmux capture-pane` itself until step A4b.
    * Uncached: it is read when somebody wants what is there now.
    */
   ['/conversations/screen', async(url) => {
