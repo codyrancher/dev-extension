@@ -39,7 +39,7 @@ test('Order v2: one work item of every task and one other item of each kind come
   assert.ok(ranked.slice(-other.length).every((i) => i.cls === 'other'));
 });
 
-test('Order v2, property: whatever the ages, Focus weights or scores, no item of group n+1 is above one of group n', () => {
+test('Order v2, property: whatever the ages or scores, no item of group n+1 is above one of group n', () => {
   const tasks = allTasks();
 
   for (let round = 0; round < 200; round++) {

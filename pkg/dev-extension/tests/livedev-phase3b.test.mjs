@@ -508,7 +508,7 @@ test('the section is in the Dev dropdown, drawn by LiveMenu for an admin; no pag
 
   // Since the onboarding work it is also told whether live differs from stable, which DevShell follows (live-differs.mjs).
   assert.match(popover, /<LiveMenu\s+:live-diff="liveDiff"\s+@close="menu = false"\s+\/>/);
-  assert.ok(popover.indexOf('<LiveMenu') > popover.indexOf('Focus') && popover.indexOf('<LiveMenu') < popover.indexOf('Back to Rancher'), 'after Focus, before the way back to Rancher');
+  assert.ok(popover.indexOf('<LiveMenu') > popover.indexOf('label="Interrupt duty"') && popover.indexOf('<LiveMenu') < popover.indexOf('Back to Rancher'), 'after Interrupt duty, before the way back to Rancher');
   const menuScript = scriptOf(read('components/LiveMenu.vue'));
 
   assert.match(menuScript, /if \(!this\.\$store\.state\?\.managementReady\) \{\n\s+return false;/, 'admin only once the store is ready');

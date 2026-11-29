@@ -1104,7 +1104,7 @@ test('sendToPane: one call for a running pane; a stopped one started, waited for
 
   rig.answers.push({ said: 'SENT' });
   await mod.sendToPane('p-ws-2', '1');
-  assert.deepEqual(asked(rig), [['POST', '/dev-api/conversations/p-ws-2/type', { text: '1' }]], 'Focus\'s answer to a dialog: one request');
+  assert.deepEqual(asked(rig), [['POST', '/dev-api/conversations/p-ws-2/type', { text: '1' }]], 'an inline chat\'s answer to a dialog: one request');
 
   rig.calls.length = 0;
   rig.answers.push({ said: 'NOPANE' }, { id: 'p-ws-2', started: true }, { ready: false, text: 'NOTREADY' }, { ready: true, text: 'READY' }, { said: 'SENT' });

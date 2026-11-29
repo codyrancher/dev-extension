@@ -172,8 +172,7 @@ test('one zoom: the viewers use UiZoomStage and none zooms on its own', () => {
 });
 
 test('what this replaced is gone', () => {
-  for (const gone of ['components/strata/ImageViewer.vue', 'components/tabbed/TabMenu.vue', 'components/focus/popover.ts',
-    'components/focus/overlay.ts', 'components/ConfirmDeleteWorkspace.vue']) {
+  for (const gone of ['components/strata/ImageViewer.vue', 'components/tabbed/TabMenu.vue', 'components/ConfirmDeleteWorkspace.vue']) {
     assert.equal(fs.existsSync(path.join(root, gone)), false, gone);
   }
   for (const file of vueFiles()) {

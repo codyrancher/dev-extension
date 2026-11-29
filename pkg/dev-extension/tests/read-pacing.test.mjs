@@ -253,11 +253,9 @@ test('a review\'s findings go out from one split button: "Mark N more to post", 
   assert.match(rail, /:verdict="findingVerdict"/);
 });
 
-test('the actions row has no Focus, no second Full review and no Demo the change', () => {
-  const rail = source('components/WorkspaceRail.vue');
+test('the actions row has no second Full review and no Demo the change', () => {
   const skills = source('workspace-rail.ts');
 
-  assert.doesNotMatch(rail, /label: 'Focus', run: 'openFocus'/);
   assert.doesNotMatch(skills, /label: 'Demo the change'/);
   assert.doesNotMatch(skills, /label: 'Full review', skill: 'my-pr-full-review'/, 'the stage\'s own primary is the review');
 });

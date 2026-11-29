@@ -1090,7 +1090,7 @@ const SCENARIOS = [
 
       expect(out.mounted === `mounted ${ STABLE_ID }`, `DevShell from the stable product (${ out.mounted })`);
       expect(out.idle.live?.kind === 'idle' && out.idle.live.state === 'Start live dev' && JSON.stringify(out.idle.live.starts) === '["lte-rig"]' && JSON.stringify(out.idle.live.actions) === '["new"]', `idle: the experiment of this repository only, and New experiment (${ JSON.stringify(out.idle.live) })`);
-      expect(out.idle.items.includes('Focus') && out.idle.items.includes('Back to Rancher'), `the menu's own entries around it (${ JSON.stringify(out.idle.items) })`);
+      expect(out.idle.items.includes('Dev') && out.idle.items.includes('Back to Rancher'), `the menu's own entries around it (${ JSON.stringify(out.idle.items) })`);
       expect(out.pressed && out.startedIn >= 0, 'Start pressed, and the start reached dev-api');
       expect(out.starting.live?.kind === 'starting' && out.starting.live.state === 'Live · lte-rig', `starting (${ JSON.stringify(out.starting.live) })`);
       const starts = writesTo(/^POST .*\/tools\/(proxy\/)?lte-rig\/extension-live$/);
@@ -1181,7 +1181,7 @@ const SCENARIOS = [
     },
     verify: (out, expect) => {
       expect(out.mounted === `mounted ${ STABLE_ID }`, `DevShell mounted (${ out.mounted })`);
-      expect(out.menu.open && out.menu.items.includes('Focus') && out.menu.items.includes('Back to Rancher'), `the menu opened with its entries, the positive case first (${ JSON.stringify(out.menu.items) })`);
+      expect(out.menu.open && out.menu.items.includes('Dev') && out.menu.items.includes('Back to Rancher'), `the menu opened with its entries, the positive case first (${ JSON.stringify(out.menu.items) })`);
       expect(out.menu.live === null, `no Live section (${ JSON.stringify(out.menu.live) })`);
       expect(out.after.pill === null && out.after.store?.managementReady && !out.after.store?.admin, `no pill; the store loaded, not an admin (${ JSON.stringify(out.after.store) })`);
       expect(out.liveReads === 0, `nothing follows /live (${ out.liveReads } reads)`);
@@ -1220,7 +1220,7 @@ const SCENARIOS = [
       expect(m.live?.rect.right <= 390 && m.live?.wider === 0, `nothing in the section past the window's edge (${ JSON.stringify(m.live?.rect) }, ${ m.live?.wider } wider)`);
       // One height for every row, the link as well as the buttons: an anchor is content-box unless told, and was 56 px here.
       expect(m.live?.rows.length >= 4 && m.live.rows.every((h) => h >= 44) && new Set(m.live.rows).size === 1, `every row at least 44 px, all one height (${ JSON.stringify(m.live?.rows) })`);
-      expect(m.heights.length >= 7 && new Set(m.heights).size === 1 && m.heights[0] >= 44, `the menu's own rows the same: Dev, Focus, Back to Rancher and the Live rows (${ JSON.stringify(m.items) } ${ JSON.stringify(m.heights) })`);
+      expect(m.heights.length >= 6 && new Set(m.heights).size === 1 && m.heights[0] >= 44, `the menu's own rows the same: Dev, Back to Rancher and the Live rows (${ JSON.stringify(m.items) } ${ JSON.stringify(m.heights) })`);
       expect(/^ok #3 · #4 failed: pkg\/dev-extension\/components\/SomeVery/.test(m.live?.detail || ''), `the failed compile's first error, wrapped (${ m.live?.detail })`);
     },
   },

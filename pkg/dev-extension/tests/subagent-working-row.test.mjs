@@ -1,6 +1,6 @@
 // Where the chat draws the work running beside a conversation: the chip in the view switch's row,
 // the capped live strip under the working row, the panel, the launch rows and the one-line
-// completion notes - the same in the drawer, the Focus bar and the inline chat.
+// completion notes - the same in the drawer and the inline chat.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
