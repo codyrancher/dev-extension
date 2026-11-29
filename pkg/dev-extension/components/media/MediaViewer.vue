@@ -19,11 +19,11 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CardMedia } from '../../focus-artifacts';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import ArtifactThumb from '../pr/ArtifactThumb.vue';
 import { highlight } from '../../highlight';
 import { artifactLanguage } from '../../artifact-kind';
-import IconButton from './IconButton.vue';
+import IconButton from '../icons/IconButton.vue';
 import { UiModal as DevModal } from '../../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import VideoPlayer from '../VideoPlayer.vue';
 import { firstFrame, still } from './media';

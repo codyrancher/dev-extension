@@ -9,8 +9,8 @@
  */
 import { computed } from 'vue';
 import { Row, UiButton, UiText } from '../../ui';
-import AppIcon from './AppIcon.vue';
-import type { IconName } from './icons';
+import AppIcon from '../icons/AppIcon.vue';
+import type { IconName } from '../icons/icons';
 
 const props = withDefaults(defineProps<{
   variant?: 'primary' | 'ghost' | 'quiet' | 'kind';

@@ -24,7 +24,7 @@ import {
   Box, Card, Row, Stack, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiText,
 } from '../../ui';
 import FocusCard from './FocusCard.vue';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import { overlayOpen } from '../layers';
 import { isNarrow, onNarrowChange } from '../../design/narrow';
 import {

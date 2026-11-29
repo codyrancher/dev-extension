@@ -30,7 +30,7 @@
  * out of a hunk goes at the end of the hunk, which is where a diff puts it everywhere else.
  */
 import { computed, ref } from 'vue';
-import AppIcon from '../focus/AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import {
   Box, Divider, Row, Stack, UiButton, UiCode, UiText,
 } from '../../ui';

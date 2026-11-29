@@ -21,7 +21,7 @@ import {
   Box, Divider, Row, Stack, UiCode, UiText,
 } from '../../ui';
 import AppButton from './AppButton.vue';
-import InlineChat from './InlineChat.vue';
+import InlineChat from '../chat/InlineChat.vue';
 import { paneCommand } from '../../conversations';
 import SectionHead from './SectionHead.vue';
 import Markdown from './Markdown.vue';

@@ -12,8 +12,8 @@
  */
 import { computed } from 'vue';
 import type { CardMedia } from '../../focus-artifacts';
-import AppIcon from './AppIcon.vue';
-import { firstFrame, still } from './media';
+import AppIcon from '../icons/AppIcon.vue';
+import { firstFrame, still } from '../media/media';
 import {
   Card, Row, UiChip, UiText,
 } from '../../ui';

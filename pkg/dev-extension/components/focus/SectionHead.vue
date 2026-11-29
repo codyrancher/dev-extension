@@ -11,8 +11,8 @@
  * So: the title on the left, a count beside it in the quiet colour, and whatever the component
  * wants on the right through the default slot - a hint, a warning, a number that matters.
  */
-import AppIcon from './AppIcon.vue';
-import type { IconName } from './icons';
+import AppIcon from '../icons/AppIcon.vue';
+import type { IconName } from '../icons/icons';
 import { Row, Spacer, UiText } from '../../ui';
 
 withDefaults(defineProps<{

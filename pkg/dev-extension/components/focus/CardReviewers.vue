@@ -24,7 +24,7 @@ import {
   Box, Card, Row, Stack, UiBadge, UiText,
 } from '../../ui';
 import AppButton from './AppButton.vue';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import SectionHead from './SectionHead.vue';
 import type { Reviewers } from '../../focus-artifacts';
 

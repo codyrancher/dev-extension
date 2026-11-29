@@ -18,7 +18,7 @@
  */
 import { computed, ref } from 'vue';
 import { Box, Row, UiChip } from '../../ui';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import CheckList from './CheckList.vue';
 import DevPopover from '../DevPopover.vue';
 import type { CardCheck, CardCi } from '../../focus-artifacts';

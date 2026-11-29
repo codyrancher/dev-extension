@@ -16,7 +16,7 @@ import {
   Box, Grid, Row, Stack, UiBadge, UiCode, UiText,
 } from '../../ui';
 import SectionHead from './SectionHead.vue';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import Markdown from './Markdown.vue';
 import type { AdvisoryFacts, BumpFacts } from '../../focus-artifacts';
 

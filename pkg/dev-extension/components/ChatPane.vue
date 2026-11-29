@@ -36,7 +36,7 @@ import { scrollHeld } from '../design/attention';
 import PodFileViewer from './PodFileViewer.vue';
 import DevDialog from './DevDialog.vue';
 import { UiModal as DevModal } from '../ui'; // ── workspace design ── the library's modal from its index, never by file
-import MediaViewer from './focus/MediaViewer.vue';
+import MediaViewer from './media/MediaViewer.vue';
 import ChatQuestion from './chat/ChatQuestion.vue';
 import SubagentStrip from './chat/SubagentStrip.vue';
 import SubagentPanel from './chat/SubagentPanel.vue';

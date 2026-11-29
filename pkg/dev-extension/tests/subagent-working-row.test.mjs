@@ -37,7 +37,7 @@ test('D1, design 6: one status line, directly above the composer, says what is r
   const turns = source('components/chat/ChatTurns.vue');
 
   assert.match(turns, /<SubagentStrip v-if="subagents\?\.length" :rows="subagents" :turn-at="turnAt" listed @all="emit\('subagents', \$event\)" \/>/);
-  for (const file of ['components/focus/FocusChatBar.vue', 'components/focus/InlineChat.vue']) {
+  for (const file of ['components/focus/FocusChatBar.vue', 'components/chat/InlineChat.vue']) {
     const text = source(file);
 
     assert.match(text, /const subagentRows = computed\(\(\) => chat\.subagents\.value\);/, file);

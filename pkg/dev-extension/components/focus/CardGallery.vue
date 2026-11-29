@@ -18,7 +18,7 @@ import {
   Card, Grid, Row, Spacer, Stack, UiBadge, UiIconButton, UiText,
 } from '../../ui';
 import MiniCard from './MiniCard.vue';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import type { CardDef, FocusTask } from '../../focus';
 
 const props = defineProps<{

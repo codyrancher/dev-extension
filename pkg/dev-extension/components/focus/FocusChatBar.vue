@@ -30,7 +30,7 @@ import {
 import {
   Box, Card, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiCode, UiDot, UiText,
 } from '../../ui';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import ChatTurns from '../chat/ChatTurns.vue';
 import SubagentPanel from '../chat/SubagentPanel.vue';
 import ChatComposer from '../chat/ChatComposer.vue';

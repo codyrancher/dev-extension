@@ -11,7 +11,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch as vueWatch } from 'vue
 import { watch } from '../../events';
 import { runPath, stopRun, duration, stamp } from '../../automations';
 import type { RunAnswer } from '../../automations';
-import InlineChat from '../focus/InlineChat.vue';
+import InlineChat from '../chat/InlineChat.vue';
 import {
   Box,
   Card,

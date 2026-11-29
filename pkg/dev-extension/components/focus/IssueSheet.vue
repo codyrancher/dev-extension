@@ -13,7 +13,7 @@ import { computed, onMounted, ref } from 'vue';
 import TextModal from './TextModal.vue';
 import GithubIssue from './GithubIssue.vue';
 import CommentBody from './CommentBody.vue';
-import MediaViewer from './MediaViewer.vue';
+import MediaViewer from '../media/MediaViewer.vue';
 import { issueBody, githubLogin } from '../../github';
 import { ghAssetUrl } from '../../reviews';
 import type { PoolIssue } from '../../focus-artifacts';

@@ -21,7 +21,7 @@ import {
 } from '../../ui';
 import CodeView from '../code/CodeView.vue';
 import { fromDiffLines, highlighted } from '../code/rows';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import SectionHead from './SectionHead.vue';
 import AppButton from './AppButton.vue';
 import Markdown from './Markdown.vue';

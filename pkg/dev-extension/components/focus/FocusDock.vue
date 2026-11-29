@@ -6,10 +6,10 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 import {
   Box, Card, Divider, Row, Spacer, Stack, UiBadge, UiChip, UiDot, UiText,
 } from '../../ui';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import DevPopover from '../DevPopover.vue';
 import { hoverOpen } from '../hover-open';
-import type { IconName } from './icons';
+import type { IconName } from '../icons/icons';
 import type { DockRow, DockSection } from './dock';
 
 const props = withDefaults(defineProps<{

@@ -10,7 +10,7 @@ import {
   Box, Card, Row, Spacer, Stack, UiButton, UiChip, UiCode, UiLink, UiText,
 } from '../../ui';
 import SectionHead from './SectionHead.vue';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import CodeView from '../code/CodeView.vue';
 import FileModal from '../code/FileModal.vue';
 import { fromText } from '../code/rows';

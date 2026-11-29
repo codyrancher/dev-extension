@@ -10,7 +10,7 @@
 import type { PoolIssue } from '../../focus-artifacts';
 import CommentBody from './CommentBody.vue';
 import IssueMarks from './IssueMarks.vue';
-import MediaViewer from './MediaViewer.vue';
+import MediaViewer from '../media/MediaViewer.vue';
 import { ghAssetUrl } from '../../reviews';
 import type { NoteMedia } from '../../focus-review';
 import { ref } from 'vue';

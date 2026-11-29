@@ -41,7 +41,7 @@ import { componentsIn } from './card-modules';
 import type { LoadedCard } from '../../focus-cards';
 
 import AppButton from './AppButton.vue';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import KindChip from './KindChip.vue';
 import Markdown from './Markdown.vue';
 import TextModal from './TextModal.vue';
@@ -50,7 +50,7 @@ import StatPill from './StatPill.vue';
 import IssueMarks from './IssueMarks.vue';
 import CheckList from './CheckList.vue';
 import CommentBody from './CommentBody.vue';
-import MediaViewer from './MediaViewer.vue';
+import MediaViewer from '../media/MediaViewer.vue';
 import ReviewPass from './ReviewPass.vue';
 import CardTabs from './CardTabs.vue';
 import GithubPr from './GithubPr.vue';

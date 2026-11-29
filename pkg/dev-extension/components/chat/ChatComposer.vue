@@ -17,7 +17,7 @@ import {
 } from 'vue';
 import type { ChatCommand } from '../../chat-conversation';
 import { markImages, useImageFont } from '../../draft-images.mjs';
-import AppIcon from '../focus/AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import {
   Box, Row, Stack, UiChip, UiMenuItem, UiText, UiTextarea,
 } from '../../ui';

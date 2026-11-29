@@ -23,7 +23,7 @@ import {
 import type { FocusTask, CardAction } from '../../focus';
 import { isAgentic, promptKeyOf, promptTemplate, actionPrompt } from '../../focus';
 import PromptEditor from '../PromptEditor.vue';
-import InlineChat from './InlineChat.vue';
+import InlineChat from '../chat/InlineChat.vue';
 import ChatComposer from '../chat/ChatComposer.vue';
 import { conversationHandle, paneCommand } from '../../conversations';
 import { requestWorkspace } from '../../workspace-service';
@@ -35,7 +35,7 @@ import {
 } from '../../ui';
 import AppButton from './AppButton.vue';
 import KindChip from './KindChip.vue';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import Markdown from './Markdown.vue';
 import TextModal from './TextModal.vue';
 import DevPopover from '../DevPopover.vue';

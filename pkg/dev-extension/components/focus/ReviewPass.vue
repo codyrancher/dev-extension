@@ -18,12 +18,12 @@ import CodeView from '../code/CodeView.vue';
 import { fromDiffLines, highlighted } from '../code/rows';
 import CommentBody from './CommentBody.vue';
 import TextModal from './TextModal.vue';
-import MediaViewer from './MediaViewer.vue';
+import MediaViewer from '../media/MediaViewer.vue';
 import {
   ghAssetUrl, discussPrompt, startDiscussion, quietContext
 } from '../../reviews';
 import type { NoteMedia } from '../../focus-review';
-import InlineChat from './InlineChat.vue';
+import InlineChat from '../chat/InlineChat.vue';
 import { paneCommand } from '../../conversations';
 import { startAgentSession, stageSessionContext } from '../../agent';
 import type { ConversationOrigin } from '../../agent';

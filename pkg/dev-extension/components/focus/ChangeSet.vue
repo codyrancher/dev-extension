@@ -23,10 +23,10 @@ import {
   Box, Card, Divider, Row, Spacer, SplitLayout, Stack, UiBadge, UiButton, UiChip, UiInput, UiText,
 } from '../../ui';
 import AppButton from './AppButton.vue';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import CodeView from '../code/CodeView.vue';
 import { fromDiffLines, highlighted } from '../code/rows';
-import InlineChat from './InlineChat.vue';
+import InlineChat from '../chat/InlineChat.vue';
 import Markdown from './Markdown.vue';
 import { isNarrow, onNarrowChange } from '../../design/narrow';
 import { listConversations, conversationHandle, paneCommand } from '../../conversations';

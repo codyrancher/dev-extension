@@ -14,8 +14,8 @@ import {
 } from 'vue';
 import type { PrSummary } from '../../focus-artifacts';
 import CommentBody from './CommentBody.vue';
-import AppIcon from './AppIcon.vue';
-import MediaViewer from './MediaViewer.vue';
+import AppIcon from '../icons/AppIcon.vue';
+import MediaViewer from '../media/MediaViewer.vue';
 import { ghAssetUrl } from '../../reviews';
 import type { NoteMedia } from '../../focus-review';
 import {

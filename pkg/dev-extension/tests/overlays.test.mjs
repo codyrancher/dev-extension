@@ -167,7 +167,7 @@ test('the menus are SMenu on DevPopover; the pop-out is a DevModal', () => {
 });
 
 test('one zoom: the viewers use UiZoomStage and none zooms on its own', () => {
-  for (const file of ['components/focus/MediaViewer.vue', 'components/pr/ArtifactViewer.vue', 'components/PodFileViewer.vue']) {
+  for (const file of ['components/media/MediaViewer.vue', 'components/pr/ArtifactViewer.vue', 'components/PodFileViewer.vue']) {
     const text = source(file);
 
     assert.match(text, /<UiZoomStage\b/, file);

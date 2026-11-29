@@ -34,8 +34,8 @@ import { computed, ref } from 'vue';
 import {
   Row, Stack, UiButton, UiChip, UiDot, UiLink, UiText,
 } from '../../ui';
-import AppIcon from './AppIcon.vue';
-import MediaViewer from './MediaViewer.vue';
+import AppIcon from '../icons/AppIcon.vue';
+import MediaViewer from '../media/MediaViewer.vue';
 import MediaStrip from './MediaStrip.vue';
 import DevPopover from '../DevPopover.vue';
 import type { CardArtifacts } from '../../focus-artifacts';

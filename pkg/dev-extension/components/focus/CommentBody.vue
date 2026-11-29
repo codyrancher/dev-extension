@@ -7,7 +7,7 @@ import {
   Card, Row, Stack, UiText,
 } from '../../ui';
 import Markdown from './Markdown.vue';
-import AppIcon from './AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import type { NoteMedia } from '../../focus-review';
 
 const props = defineProps<{
