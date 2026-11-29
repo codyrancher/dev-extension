@@ -71,7 +71,7 @@ export default {
 
     /**
      * The repository the workspace is a checkout of. The live build runs on a checkout of this extension's own
-     * repository (lte-live, always on: docs/live-dev/plan.md, "Always on"), and that workspace's strip carries one
+     * repository (lte-live, always on: agents/docs/live-dev/plan.md, "Always on"), and that workspace's strip carries one
      * more entry, the live build.
      */
     repo: {

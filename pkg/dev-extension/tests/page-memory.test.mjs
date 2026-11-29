@@ -2,7 +2,7 @@
 // memory only, so a refresh, a phone reloading a tab, or the view being drawn again took what had been typed;
 // and a phone's open conversation list, the conversation open over it, and a workspace's picked conversation
 // came back closed. page-memory.mjs keeps them; every conversation's box (chat-conversation.ts) - the drawer,
-// a workspace, the phone's list, a discussion, the Focus bar - keeps its draft through it.
+// a workspace, the phone's list, a discussion, an inline chat - keeps its draft through it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -11,7 +11,7 @@
 // than it needs: into the agent pod's agents-api, the one place that runs it (copied flat into
 // /seed by gen-seed.mjs), and into dev-api for the settle window (inlined into one file by
 // gen-dev-api.mjs, where every top-level name of a module lands in the server's scope). There were
-// four copies of these rules and they drifted; see docs/data-model/critique-dedupe.md, finding 2.
+// four copies of these rules and they drifted (DD-2 in agents/docs/data-model/proposed-model.md).
 // The browser ran one until step A3, and takes each state from dev-api's document now.
 
 /**

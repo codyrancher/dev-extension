@@ -2931,8 +2931,6 @@ export default {
       if (!this.action) {
         return [];
       }
-      // No Focus here any more, at the user's word: the deck is a page of its own, reached from
-      // the sidebar, and a button on every stage's row was one more thing to read past.
       /*
        * A stage may have no primary at all, and that is a real state rather than a gap.
        *
@@ -3832,8 +3830,7 @@ export default {
       if (this.issue && this.current === 'assess') {
         setIssueStatus(this.repo, this.issue).catch(() => null);
       }
-      // Where it goes and how is stage-actions.ts's, so the Focus deck sends the same way; the
-      // strip on show is the first choice, which is what "into the conversation" means here.
+      // Where it goes and how is stage-actions.ts's; the strip on show is the first choice, which is what "into the conversation" means here.
       const { conversation, running, started } = await sayInWorkspace(this.workspace.name, title, text, {
         reuse, from, focused: this.liveShown, current: this.currentConversation, pr: this.status?.pr || 0,
       });

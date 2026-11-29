@@ -1,6 +1,6 @@
 // external-services-api's Confluence: the token, the client, and what an agent asks of it.
 //
-// Step B2 of the data-model refactor (docs/data-model/refactor-plan.md) moved all of this out of
+// Step B2 of the data-model refactor (agents/docs/data-model/refactor-plan.md) moved all of this out of
 // dev-api. The Confluence it reaches is a Confluence *Server*, its token a bearer token read from the
 // per-person stores by the rule every reader shares (atlassian.mjs), and it is only ever read: what
 // was asked for is the agents looking things up in the docs.

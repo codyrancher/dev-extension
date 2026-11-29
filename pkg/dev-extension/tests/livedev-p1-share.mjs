@@ -1,4 +1,4 @@
-// How much of dev-api's shipped bundle live dev's Phase 1 (docs/live-dev/plan.md: the `extension-live` build slot)
+// How much of dev-api's shipped bundle live dev's Phase 1 (agents/docs/live-dev/plan.md: the `extension-live` build slot)
 // added, by the pieces it added whole:
 //
 //   - live-slot.mjs as the bundle inlines it: the record, the feed's parser and follower, and the rules for a

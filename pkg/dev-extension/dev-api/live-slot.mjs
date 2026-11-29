@@ -1,4 +1,4 @@
-// The live slot, as dev-api serves it (docs/live-dev/plan.md, §6.1, §6.5 and Phase 1): GET /live, the record of
+// The live slot, as dev-api serves it (agents/docs/live-dev/plan.md, §6.1, §6.5 and Phase 1): GET /live, the record of
 // which workspace holds the one `extension-live` tool, what the tool is doing and where its build is; the feed
 // that keeps it current, which is the tool's own /events followed over one connection by every dev-api process
 // (each pushes to the pages on its own hub, as each follows external-services-api's stream); and the rules that keep

@@ -22,7 +22,7 @@ import {
   devFetch, DEV_API, listAllWorkspaces
 } from './api';
 import {
-  listConversations, endConversation, queuePrompt, conversationHandle, Attachment, ProjectConversation
+  listConversations, endConversation, conversationHandle, Attachment, ProjectConversation
 } from './conversations';
 import type { ConversationOrigin } from './agent';
 import { sessionPane } from './agent';
@@ -290,18 +290,6 @@ export async function ciFailureDetail(num: number, checkId: number, repo = DEFAU
   return api(prPath(repo, num, `/ci/${ checkId }`));
 }
 
-/**
- * The whole of one failing job's log, for reading past the excerpt on the card.
- *
- * Up to a quarter of a megabyte of text, so this is behind a press and never part of what a card
- * loads: `ciFailureDetail` above is the one that is called for every red card the deck draws, and
- * it returns the window around the failure instead. Same cleaning and the same line numbering, so
- * the line the card marked is the line this can be opened on.
- */
-export async function ciFailureLog(num: number, checkId: number, repo = DEFAULT_REPO): Promise<Json> {
-  return api(prPath(repo, num, `/ci/${ checkId }/log`));
-}
-
 // ── GitHub, through dev-api ─────────────────────────────────────────────────────────────────
 
 async function gh(method: string, path: string, body?: Json, item?: { repo: string; number: number } | null): Promise<Json> {
@@ -375,24 +363,6 @@ export async function approveWithNothing(num: number, repo = DEFAULT_REPO): Prom
   const review = await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, { event: 'APPROVE' });
 
   return { url: review?.html_url || null, unsent };
-}
-
-/**
- * A review that is words and a verdict and nothing else: what the Focus PR sheet posts.
- *
- * Not `submitReview`, which posts the workspace's findings and stamps them sent - a review typed
- * into the sheet has nothing to do with those, and must not sweep them up or mark them gone.
- * GitHub wants words for a comment and for a request for changes; an approval may be bare.
- */
-export async function reviewWithBody(num: number, repo: string, event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES', body: string): Promise<string> {
-  const said = String(body || '').trim();
-
-  if (!said && event !== 'APPROVE') {
-    throw new Error('a comment or a request for changes needs something said in it');
-  }
-  const review = await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, { event, ...(said ? { body: said } : {}) });
-
-  return review?.html_url || '';
 }
 
 /** Reply to a comment on GitHub. There is no draft for a reply: it lands in the thread now. */
@@ -877,8 +847,8 @@ export async function startPrReview(store: Store, pr: { number: number; title?: 
  */
 export async function startIssueFix(store: Store, issue: { number: number; title: string }, repo = DEFAULT_REPO): Promise<Started> {
   // The board says somebody has picked it up: Working, unless it is already past that (see
-  // setIssueStatus). Here rather than in one page, because a fix is started from My Work, from
-  // Focus and from the workspace itself, and the board should not depend on which. Asked for
+  // setIssueStatus). Here rather than in one page, because a fix is started from My Work and from
+  // the workspace itself, and the board should not depend on which. Asked for
   // first and awaited last, so it costs the button no time; it never fails the fix.
   const boardSoon = setIssueStatus(repo, issue.number).then(
     (board) => ({ board, boardError: '' }),
@@ -1025,7 +995,7 @@ export function quietContext(text: string): string {
 /**
  * Typed to the four fields it reads, so a caller that has a note rather than a comment can pass one.
  *
- * It took a whole `LocalComment`, and the Focus deck's Discuss has a `ReviewNote` - so that call
+ * It took a whole `LocalComment`, and one caller had a note rather than a comment - so that call
  * site cast with `as never`, and the cast silenced the argument check as well as the shape check.
  * Its arguments were the wrong way round: the comment went in as `num` and the pull request number
  * went in as `comment`. Every Discuss on every review card sent the agent "pending review comment
@@ -1183,11 +1153,6 @@ export async function startDiscussion(workspace: string, title: string, context:
  */
 export async function prepareWorkspace(workspace: string): Promise<void> {
   await prepareWorkspaceNow(workspace);
-}
-
-/** Say something into a running conversation: queued the same way, read by the pane's runner. */
-export async function sayInConversation(conversation: ProjectConversation, message: string): Promise<void> {
-  await queuePrompt(conversation.attach, message);
 }
 
 /**

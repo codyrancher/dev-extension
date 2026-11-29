@@ -209,7 +209,7 @@ function installAudit() {
     // or a nav row is told by its words and its own state marks (the current row's accent bar), not by a box.
     for (const el of root.querySelectorAll('button, input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea, select, .ui-chip')) {
       // A subtle chip is drawn borderless on purpose, like a text button: its words or its glyph say what it
-      // is, and its state (the Focus deck's current card) is in what it holds.
+      // is, and its state is in what it holds.
       if (!opacityOf(el) || exempt(el) || el.matches('[role=tab], [role=menuitem], [role=option], .ui-nav-item, .ui-chip--subtle')) {
         continue;
       }
@@ -425,7 +425,6 @@ function installAudit() {
 const SURFACES = {
   'my-work':       { path: 'my-work' },
   workspaces:      { path: 'workspaces' },
-  focus:           { path: 'focus' },
   settings:        { path: 'settings' },
   setup:           { path: 'setup' },
   tools:           { path: 'tools' },

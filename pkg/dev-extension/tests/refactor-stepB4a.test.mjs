@@ -1,5 +1,5 @@
 // Step B4a of the data-model refactor: GitHub targeted reads (proposed-model.md §6, step 15), in
-// external-services-api's GitHub store (docs/data-model/refactor-plan.md, step B).
+// external-services-api's GitHub store (agents/docs/data-model/refactor-plan.md, step B).
 //
 // What is pinned here:
 //   - the event-to-part map, whole: every event type and pull request action it names, an unknown

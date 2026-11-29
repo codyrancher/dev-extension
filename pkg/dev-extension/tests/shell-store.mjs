@@ -1,6 +1,6 @@
 // A stand-in for @rancher/shell 3.0.11's Vuex store, as much of it as the entry gate, the pill and the live feed read,
 // shared by the live dev tests. Since Phase 3b it models the one property of the real store that decides whether a
-// watcher ever runs again (docs/live-dev/plan.md, "Phase 3b, as built"):
+// watcher ever runs again (agents/docs/live-dev/plan.md, "Phase 3b, as built"):
 //
 // - `state.managementReady` is reactive: a watcher that read it runs again when loadManagement commits it true
 //   (store/index.js's managementChanged, after the schemas are in).

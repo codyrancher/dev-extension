@@ -1,4 +1,4 @@
-// The live UIPlugin, `dev-extension-live` (docs/live-dev/plan.md §6.2, decision A, and Phase 3): the object that
+// The live UIPlugin, `dev-extension-live` (agents/docs/live-dev/plan.md §6.2, decision A, and Phase 3): the object that
 // makes Rancher load the extension-live tool's build on every page, what it must say, and who changes it when.
 //
 // Decision A: the owner's tab creates it, as the person, through Steve, the way the page's installers write; dev-api

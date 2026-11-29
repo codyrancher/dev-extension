@@ -161,7 +161,7 @@ export async function startNextUp(id: string, item: Json, press: Event | null): 
   }
 }
 
-/** Snooze until a time, or Done: Focus's own marks, so the deck and Next up stay in step. */
+/** Snooze until a time, or Done: kept in the person's preferences, so every tab agrees. */
 export async function markNextUp(item: Json, mark: { snoozeUntil?: string; done?: boolean }, press: Event | null): Promise<NextUpResult> {
   if (!pressed(press)) {
     return NOT_PRESSED;

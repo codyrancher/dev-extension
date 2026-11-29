@@ -82,7 +82,7 @@ test('ChatPane\'s row: the word in its reserved slot, Show after it, no counts, 
   }
 });
 
-test('the strip\'s own line, in the Focus chats, says the same word in the same slot', () => {
+test('the strip\'s own line, in the inline chats, says the same word in the same slot', () => {
   const strip = source('components/chat/SubagentStrip.vue');
 
   assert.match(strip, /<Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">\n\s*<UiIcon :name="state\.icon" size="sm" :tone="state\.tone" :spin="state\.spin" \/>\n\s*<UiText size="sm" :tone="state\.tone" :reserve="STRIP_STATE_RESERVE">\{\{ state\.word \}\}<\/UiText>\n\s*<\/Row>\n\s*<UiButton\n\s*ref="toggle"/);

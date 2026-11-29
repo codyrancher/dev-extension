@@ -1,4 +1,4 @@
-// dev-api's copies of each release's source (docs/live-dev/plan.md §9, "Phase 5a, as built").
+// dev-api's copies of each release's source (agents/docs/live-dev/plan.md §9, "Phase 5a, as built").
 //
 // A rollback puts an older release's source back. The page cannot do it for dev-api once a newer release is in: the
 // version order stops an older tab writing, the pin only stops a newer one, and the kubelet has already swapped the

@@ -105,6 +105,19 @@ widgets:
   assert.equal(layout.landing, 'my-work');
 });
 
+test('a layout written for the Focus deck still draws, its two Next up keys left out without a word', () => {
+  const layout = yaml(`
+v: 1
+widgets:
+  - type: next-up
+    config: { useFocusScope: false, respectFocus: true, repos: [o/r] }
+`);
+
+  assert.deepEqual(layout.problems, []);
+  assert.deepEqual(layout.widgets[0].config.repos, ['o/r']);
+  assert.ok(!('useFocusScope' in layout.widgets[0].config) && !('respectFocus' in layout.widgets[0].config));
+});
+
 test('a document that is not a layout draws the default, and says so', () => {
   assert.deepEqual(layoutOf('just words', ready).problems, ['the layout is not a YAML mapping; showing the default layout']);
   assert.equal(layoutOf('just words', ready).widgets[0].title, 'Next up');

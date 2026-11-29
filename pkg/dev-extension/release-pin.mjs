@@ -1,4 +1,4 @@
-// The release pin (docs/live-dev/plan.md §9, "Phase 5a, as built" and "Phase 5c, as built"): a ConfigMap
+// The release pin (agents/docs/live-dev/plan.md §9, "Phase 5a, as built" and "Phase 5c, as built"): a ConfigMap
 // `dev-system/dev-release` whose `pin` key names a release. Every installer that orders by version reads it before it
 // writes, as api.ts's installPinned: no pin keeps today's rule; a pin naming another release makes that installer
 // write nothing; and since Phase 5c a pin naming this tab's own release lets it write over a *later* release's stamp

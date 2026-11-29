@@ -241,7 +241,7 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
   }
 }
 
-/** Next up's verbs, on a queue item rather than a list row. Snooze and Done are Focus's own marks. */
+/** Next up's verbs, on a queue item rather than a list row. Snooze and Done are kept in the preferences. */
 async function runNextUp(id: string, item: Json, ctx: ActionContext, store: Json): Promise<ActionResult> {
   const subject = subjectOf(item);
   const repo = subject.repo || homeRepo();

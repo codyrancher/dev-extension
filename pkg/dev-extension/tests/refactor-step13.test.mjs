@@ -10,7 +10,7 @@
 //     routes and the floor for /prefs/<owner>, over the hub (pump, hubPublish, join) on a fake clock, with
 //     two tabs of the same person watching;
 //   - the page: prefs.ts run for real (node's type stripping) over stubs of devFetch and the socket, the
-//     seen marks' block of workspace-status.ts over Vue's own reactivity, and focus.ts's operations;
+//     seen marks' block of workspace-status.ts over Vue's own reactivity;
 //   - statically: every page site that writes the preferences, the aggregator's allowlist, step 12's
 //     forwarding, and the sizes.
 import { test } from 'node:test';
@@ -178,9 +178,8 @@ const LIVE_LIKE = {
   defaultRancher: '',
   trackedIssues:  [],
   cli:            'claude',
-  focus:          {
-    pinned: [], snoozed: {}, done: {}, awaiting: { 'ws:lte-a': { conversation: 'agent-1', stops: 1, asks: 0, epoch: 'e', bornAt: 'b', at: '2026-11-15T00:00:00.000Z' }, 'ws:lte-b': { conversation: 'agent-2', stops: 0, asks: 0, epoch: 'e', bornAt: 'b', at: '2026-11-15T00:00:00.000Z' } },
-  },
+  focus:          { snoozed: {}, done: {} },
+  inbox:          { 'ws:lte-a': { conversation: 'agent-1', stops: 1, asks: 0, epoch: 'e', bornAt: 'b', at: '2026-11-15T00:00:00.000Z' }, 'ws:lte-b': { conversation: 'agent-2', stops: 0, asks: 0, epoch: 'e', bornAt: 'b', at: '2026-11-15T00:00:00.000Z' } },
   seen:      { 'lte-a': 1, 'lte-b': 2, 'lte-c': 3 },
   seenSince: 1_700_000_000_000,
 };
@@ -207,27 +206,27 @@ test('the operations: set, delete, add and remove, on a field, a list, a map and
   assert.deepEqual(prefsPatchApply(before, [{ op: 'delete', path: 'seen.nope' }, { op: 'delete', path: 'focus.done.x' }]), before);
   assert.deepEqual(prefsPatchApply({}, [{ op: 'delete', path: 'seen.x' }]), {}, 'no map is made to delete from');
   // add and remove: a set of strings, in the order added; an add of a member keeps it where it is.
-  const pinned = prefsPatchApply(before, [
-    { op: 'add', path: 'focus.pinned', value: 'ws:lte-a' }, { op: 'add', path: 'focus.pinned', value: 'github:rancher/dash.board#1' }, { op: 'add', path: 'focus.pinned', value: 'ws:lte-a' },
+  const later = prefsPatchApply(before, [
+    { op: 'add', path: 'setupLater', value: 'ws:lte-a' }, { op: 'add', path: 'setupLater', value: 'github:rancher/dash.board#1' }, { op: 'add', path: 'setupLater', value: 'ws:lte-a' },
   ]);
 
-  assert.deepEqual(pinned.focus.pinned, ['ws:lte-a', 'github:rancher/dash.board#1']);
-  assert.deepEqual(prefsPatchApply(pinned, [{ op: 'remove', path: 'focus.pinned', value: 'ws:lte-a' }]).focus.pinned, ['github:rancher/dash.board#1']);
+  assert.deepEqual(later.setupLater, ['ws:lte-a', 'github:rancher/dash.board#1']);
+  assert.deepEqual(prefsPatchApply(later, [{ op: 'remove', path: 'setupLater', value: 'ws:lte-a' }]).setupLater, ['github:rancher/dash.board#1']);
   assert.deepEqual(prefsPatchApply({}, [{ op: 'remove', path: 'trackedIssues', value: 'x' }]), { trackedIssues: [] });
   // Idempotent: every operation applied twice is the same as once.
-  for (const op of [set('cli', 'x'), set('seen.lte-z', 9), { op: 'delete', path: 'seen.lte-a' }, { op: 'add', path: 'focus.pinned', value: 'k' }, { op: 'remove', path: 'focus.pinned', value: 'k' }, set('focus.awaiting.ws:lte-a', { at: 'T' })]) {
+  for (const op of [set('cli', 'x'), set('seen.lte-z', 9), { op: 'delete', path: 'seen.lte-a' }, { op: 'add', path: 'setupLater', value: 'k' }, { op: 'remove', path: 'setupLater', value: 'k' }, set('inbox.ws:lte-a', { at: 'T' })]) {
     assert.deepEqual(prefsPatchApply(prefsPatchApply(before, [op]), [op]), prefsPatchApply(before, [op]), JSON.stringify(op));
   }
   // Nothing the caller holds is changed or shared.
   const value = { conversation: 'agent-3' };
-  const out = prefsPatchApply(before, [set('focus.awaiting.ws:lte-c', value)]);
+  const out = prefsPatchApply(before, [set('inbox.ws:lte-c', value)]);
 
   value.conversation = 'moved';
-  assert.equal(out.focus.awaiting['ws:lte-c'].conversation, 'agent-3');
+  assert.equal(out.inbox['ws:lte-c'].conversation, 'agent-3');
   assert.equal(JSON.stringify(before), frozen);
   // Read back by path, which is all a check needs.
   assert.equal(prefsPatchGet(before, 'seen.lte-b'), 2);
-  assert.equal(prefsPatchGet(before, 'focus.awaiting.ws:lte-a').conversation, 'agent-1');
+  assert.equal(prefsPatchGet(before, 'inbox.ws:lte-a').conversation, 'agent-1');
   assert.equal(prefsPatchGet(before, 'seen.nope'), undefined);
   assert.equal(prefsPatchGet(before, 'nope'), undefined);
 });
@@ -235,24 +234,24 @@ test('the operations: set, delete, add and remove, on a field, a list, a map and
 test('what is refused, before anything is read: an op not one of four, a path not in the table, add or remove off a list or of a non-string, a set of the wrong kind, too many, `__proto__`', () => {
   // And the open discussions since 2026-11-19, the person's rather than a browser's (open-discussions.ts), and Next
   // up's interrupt duty since 2026-11-27 (home/interrupt-duty.ts).
-  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.pinned', 'focus.snoozed', 'focus.done', 'focus.awaiting', 'discussions', 'setupDone', 'githubUser', 'notesBackup', 'setupLater', 'inbox', 'interruptDuty', 'firstSteps']);
-  // A map's key is whatever follows its name: Focus's keys have colons, slashes and dots.
-  assert.deepEqual(prefsPatchPath('focus.awaiting.github:rancher/ui.plugins#12'), { field: 'focus.awaiting', key: 'github:rancher/ui.plugins#12' });
+  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.snoozed', 'focus.done', 'discussions', 'setupDone', 'githubUser', 'notesBackup', 'setupLater', 'inbox', 'interruptDuty', 'firstSteps']);
+  // A map's key is whatever follows its name: Next up's keys have colons, slashes and dots.
+  assert.deepEqual(prefsPatchPath('focus.snoozed.github:rancher/ui.plugins#12'), { field: 'focus.snoozed', key: 'github:rancher/ui.plugins#12' });
   assert.deepEqual(prefsPatchPath('seen.lte-pr-1'), { field: 'seen', key: 'lte-pr-1' });
-  assert.deepEqual(prefsPatchPath('focus.pinned'), { field: 'focus.pinned', key: '' });
-  for (const p of ['focus', 'focus.pinned.x', 'cli.x', 'seen.', 'seen.__proto__', 'other', '', `seen.${ 'k'.repeat(301) }`]) {
+  assert.deepEqual(prefsPatchPath('setupLater'), { field: 'setupLater', key: '' });
+  for (const p of ['focus', 'focus.pinned', 'setupLater.x', 'cli.x', 'seen.', 'seen.__proto__', 'other', '', `seen.${ 'k'.repeat(301) }`]) {
     assert.equal(prefsPatchPath(p), null, p);
   }
-  assert.equal(prefsPatchCheck([set('seen.lte-a', 1), { op: 'add', path: 'focus.pinned', value: 'k' }, { op: 'delete', path: 'focus.snoozed.k' }, set('seen', {}), set('trackedIssues', ['a'])]), '');
+  assert.equal(prefsPatchCheck([set('seen.lte-a', 1), { op: 'add', path: 'setupLater', value: 'k' }, { op: 'delete', path: 'focus.snoozed.k' }, set('seen', {}), set('trackedIssues', ['a'])]), '');
   for (const [ops, why] of [
     [undefined, /at least one/], [[], /at least one/], [{ ops: [] }, /at least one/],
     [Array.from({ length: PREFS_PATCH_MAX + 1 }, () => set('cli', 'x')), /at most 500/],
     [[{ op: 'replace', path: 'cli', value: 'x' }], /op is one of set, delete, add, remove/],
     [[set('focus', {})], /is not a preference/], [[set('seen.__proto__', {})], /is not a preference/], [[set('theme', 'dark')], /is not a preference/],
     [[{ op: 'add', path: 'seen', value: 'x' }], /only on a list/], [[{ op: 'add', path: 'seen.x', value: 'x' }], /only on a list/],
-    [[{ op: 'add', path: 'focus.pinned', value: 3 }], /takes a string/], [[{ op: 'remove', path: 'focus.pinned' }], /takes a string/],
+    [[{ op: 'add', path: 'setupLater', value: 3 }], /takes a string/], [[{ op: 'remove', path: 'setupLater' }], /takes a string/],
     [[{ op: 'set', path: 'cli' }], /takes a string or a number/], [[set('cli', { a: 1 })], /takes a string or a number/],
-    [[set('focus.pinned', 'k')], /takes a list of strings/], [[set('trackedIssues', [1])], /takes a list of strings/],
+    [[set('setupLater', 'k')], /takes a list of strings/], [[set('trackedIssues', [1])], /takes a list of strings/],
     [[set('seen', [1])], /takes an object/], [[{ op: 'set', path: 'seen.x' }], /takes a value/],
   ]) {
     assert.match(prefsPatchCheck(ops), why, JSON.stringify(ops)?.slice(0, 80));
@@ -286,7 +285,7 @@ test('made with C4a\'s labels and the writer\'s annotation, written over the ver
   const api = apiserver();
   const w = writer(api);
 
-  assert.deepEqual(await w.patch('me', { ops: [{ op: 'add', path: 'focus.pinned', value: 'k' }] }, person), { prefs: { focus: { pinned: ['k'] } }, tries: 1 });
+  assert.deepEqual(await w.patch('me', { ops: [{ op: 'add', path: 'setupLater', value: 'k' }] }, person), { prefs: { setupLater: ['k'] }, tries: 1 });
   assert.deepEqual(api.meta('me'), {
     namespace: NS, name: 'dev-prefs-me', labels: { 'dev.rancher.io/kind': 'prefs', 'dev.rancher.io/owner': 'me' }, annotations: { [CALLER_WRITE_PREFS_BY]: 'user-abc12' }, resourceVersion: '101',
   });
@@ -294,17 +293,17 @@ test('made with C4a\'s labels and the writer\'s annotation, written over the ver
   await w.patch('me', { ops: [set('cli', 'agy')] }, {});
   assert.deepEqual(api.meta('me').annotations, { other: 'kept' }, 'a write by nobody known names nobody');
   assert.equal(api.meta('me').resourceVersion, '102');
-  // The same pin again: nothing moved, so no write and no publish.
+  // The same entry again: nothing moved, so no write and no publish.
   const calls = api.calls.length;
 
-  assert.deepEqual(await w.patch('me', { ops: [{ op: 'add', path: 'focus.pinned', value: 'k' }] }, person), { prefs: { focus: { pinned: ['k'] }, cli: 'agy' }, tries: 1 });
+  assert.deepEqual(await w.patch('me', { ops: [{ op: 'add', path: 'setupLater', value: 'k' }] }, person), { prefs: { setupLater: ['k'], cli: 'agy' }, tries: 1 });
   assert.deepEqual(api.calls.slice(calls), ['GET cm/dev-prefs-me']);
   assert.deepEqual(w.published, ['me', 'me']);
   // A stored text that does not parse is no preferences, as the page reads it.
   assert.deepEqual(prefsWriteStored({ data: { 'prefs.json': 'not json' } }), {});
   assert.deepEqual(prefsWriteStored({ data: { 'prefs.json': '[1]' } }), {});
   assert.deepEqual(await w.read('nobody'), { prefs: {} });
-  assert.deepEqual(await w.read('me'), { prefs: { focus: { pinned: ['k'] }, cli: 'agy' } });
+  assert.deepEqual(await w.read('me'), { prefs: { setupLater: ['k'], cli: 'agy' } });
 });
 
 test('two PATCHes at once on different keys from one process both land: they take turns, so neither needs a retry', async() => {
@@ -344,7 +343,7 @@ test('two PATCHes at once on different keys from two processes (the holder and a
   assert.deepEqual((a.tries === 2 ? a : b).prefs, api.stored(ME));
 });
 
-test('two pins added at once both stay pinned: from two tabs on one process, and from two processes', async() => {
+test('two entries added to a list at once both stay: from two tabs on one process, and from two processes', async() => {
   for (const two of [false, true]) {
     const api = apiserver({ readDelay: 10 });
     const first = writer(api);
@@ -352,11 +351,11 @@ test('two pins added at once both stay pinned: from two tabs on one process, and
 
     api.put(ME, LIVE_LIKE);
     await Promise.all([
-      first.patch(ME, { ops: [{ op: 'add', path: 'focus.pinned', value: 'ws:lte-a' }] }, person),
-      second.patch(ME, { ops: [{ op: 'add', path: 'focus.pinned', value: 'github:rancher/dashboard#16000' }] }, person),
+      first.patch(ME, { ops: [{ op: 'add', path: 'setupLater', value: 'ws:lte-a' }] }, person),
+      second.patch(ME, { ops: [{ op: 'add', path: 'setupLater', value: 'github:rancher/dashboard#16000' }] }, person),
     ]);
-    assert.deepEqual([...api.stored(ME).focus.pinned].sort(), ['github:rancher/dashboard#16000', 'ws:lte-a'], two ? 'two processes' : 'one process');
-    assert.deepEqual(api.stored(ME).focus.awaiting, LIVE_LIKE.focus.awaiting);
+    assert.deepEqual([...api.stored(ME).setupLater].sort(), ['github:rancher/dashboard#16000', 'ws:lte-a'], two ? 'two processes' : 'one process');
+    assert.deepEqual(api.stored(ME).inbox, LIVE_LIKE.inbox);
   }
 });
 
@@ -373,11 +372,11 @@ test('a writer elsewhere between the read and the write (an older tab\'s whole-f
       api.put(ME, { ...api.stored(ME), seen: { ...LIVE_LIKE.seen, 'lte-old-tab': 7 } });
     }
   };
-  const answer = await w.patch(ME, { ops: [{ op: 'add', path: 'focus.pinned', value: 'k' }] }, person);
+  const answer = await w.patch(ME, { ops: [{ op: 'add', path: 'setupLater', value: 'k' }] }, person);
 
   assert.equal(answer.tries, 2);
   assert.equal(api.stored(ME).seen['lte-old-tab'], 7, 'theirs');
-  assert.deepEqual(api.stored(ME).focus.pinned, ['k'], 'ours');
+  assert.deepEqual(api.stored(ME).setupLater, ['k'], 'ours');
   assert.deepEqual(answer.prefs, api.stored(ME));
 });
 
@@ -533,7 +532,7 @@ test('server.mjs: the instance and its publish, the PATCH and GET routes (C4a\'s
   assert.match(server, /\['PATCH', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => prefsWrites\.patch\(m\[1\], body, req\)\],/);
   assert.match(server, /\['GET', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m\) => prefsWrites\.read\(m\[1\]\)\],/);
   assert.match(server, /\[\/\^\\\/prefs\\\/\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\$\/, 300_000\],/);
-  const spec = server.slice(server.indexOf("'/prefs/{owner}': {"), server.indexOf("'/focus': {"));
+  const spec = server.slice(server.indexOf("'/prefs/{owner}': {"), server.indexOf('\n    },\n    ', server.indexOf("'/prefs/{owner}': {")));
 
   assert.match(spec, /^'\/prefs\/\{owner\}': \{\n\s+patch: \{\n\s+operationId: 'patchPrefs',[\s\S]*get: \{\n\s+operationId: 'readPrefs',/);
   assert.doesNotMatch(spec, /writePrefs|put: \{/);
@@ -630,26 +629,26 @@ test('the page: one PATCH per save and no read; its own change shown at once and
     assert.equal((await prefs.readPrefs()).seen['lte-step13-check'], 42);
     assert.deepEqual(it.calls, [ROUTE], 'the answer is the copy');
 
-    // While a pin is on its way, every reader and listener has it; the answer keeps it.
+    // While a change is on its way, every reader and listener has it; the answer keeps it.
     let release;
 
     it.hold = new Promise((resolve) => {
       release = resolve;
     });
     heard.length = 0;
-    const pinning = prefs.patchPrefs([{ op: 'add', path: 'focus.pinned', value: 'ws:lte-a' }]);
+    const adding = prefs.patchPrefs([{ op: 'add', path: 'setupLater', value: 'ws:lte-a' }]);
 
     await flush();
-    assert.deepEqual((await prefs.readPrefs()).focus.pinned, ['ws:lte-a'], 'shown before the answer');
-    assert.deepEqual(heard.map((p) => p.focus.pinned), [['ws:lte-a']]);
-    // A push from another tab that predates the pin does not take it away.
+    assert.deepEqual((await prefs.readPrefs()).setupLater, ['ws:lte-a'], 'shown before the answer');
+    assert.deepEqual(heard.map((p) => p.setupLater), [['ws:lte-a']]);
+    // A push from another tab that predates the change does not take it away.
     it.watched[0].listener({ prefs: { ...LIVE_LIKE, cli: 'agy' } });
-    assert.deepEqual(heard.at(-1).focus.pinned, ['ws:lte-a']);
+    assert.deepEqual(heard.at(-1).setupLater, ['ws:lte-a']);
     assert.equal(heard.at(-1).cli, 'agy');
     it.hold = null;
     release();
-    await pinning;
-    assert.deepEqual((await prefs.readPrefs()).focus.pinned, ['ws:lte-a']);
+    await adding;
+    assert.deepEqual((await prefs.readPrefs()).setupLater, ['ws:lte-a']);
     assert.deepEqual(it.calls.filter((c) => c.startsWith('PATCH')).length, 2);
 
     // A write that fails: the rejection says so, and every listener is handed the stored document back.
@@ -745,68 +744,12 @@ test('the page\'s seen marks: one PATCH per batch, a key per workspace; a push f
   assert.match(ws, /patchPrefs\(\[\{ op: 'set', path: 'seenSince', value: seenSince \}\]\)/);
 });
 
-test('Focus: each action is its own operations and the sweep\'s deletes, in one save, applied on the page as dev-api applies them', async() => {
-  const focus = read('focus.ts');
-  const code = ['const DONE_HOURS', 'const AWAIT_HOURS'].map((h) => lineOf(focus, h)).join('\n') + '\n' +
-    ['export function focusApplied(', 'export async function saveFocusOps(', 'export function sweepOps('].map((h) => fnOf(focus, h)).join('\n');
-  const saved = [];
-  const now = Date.parse('2026-11-15T12:00:00.000Z');
-  const deps = {
-    prefsPatchApply, patchPrefs: async(ops) => saved.push(ops), Date: { now: () => now, parse: Date.parse },
-  };
-  // eslint-disable-next-line no-new-func
-  const f = new Function(...Object.keys(deps), `${ js(code) }\nreturn { focusApplied, saveFocusOps, sweepOps };`)(...Object.values(deps));
-  const state = {
-    pinned:   ['ws:lte-a'],
-    snoozed:  { 'ws:over': '2026-11-15T11:00:00.000Z', 'ws:later': '2026-11-16T00:00:00.000Z' },
-    done:     { 'ws:old': '2026-11-14T00:00:00.000Z', 'ws:fresh': '2026-11-15T11:00:00.000Z' },
-    awaiting: { 'ws:stale': { at: '2026-11-11T00:00:00.000Z' }, 'ws:held': { at: '2026-11-15T11:00:00.000Z' } },
-  };
-  const pin = [{ op: 'add', path: 'focus.pinned', value: 'github:rancher/dashboard#1' }];
-  const next = f.focusApplied(state, pin);
-
-  assert.deepEqual(next.pinned, ['ws:lte-a', 'github:rancher/dashboard#1']);
-  assert.deepEqual(next.snoozed, state.snoozed);
-  await f.saveFocusOps(next, pin);
-  assert.equal(saved.length, 1, 'one save');
-  assert.deepEqual(saved[0], [
-    ...pin, { op: 'delete', path: 'focus.snoozed.ws:over' }, { op: 'delete', path: 'focus.done.ws:old' }, { op: 'delete', path: 'focus.awaiting.ws:stale' },
-  ]);
-  assert.equal(prefsPatchCheck(saved[0]), '', 'every one is an operation dev-api applies');
-  // Applied by dev-api to a stored state with another tab's pin made meanwhile: both pins, the swept keys gone.
-  const stored = prefsPatchApply({ focus: { ...state, pinned: ['ws:lte-a', 'ws:other-tab'] } }, saved[0]).focus;
-
-  assert.deepEqual(stored.pinned, ['ws:lte-a', 'ws:other-tab', 'github:rancher/dashboard#1']);
-  assert.deepEqual(Object.keys(stored.snoozed), ['ws:later']);
-  assert.deepEqual(Object.keys(stored.done), ['ws:fresh']);
-  assert.deepEqual(Object.keys(stored.awaiting), ['ws:held']);
-
-  // Focus.vue: every action writes its own operation through remember, and the push replaces the state.
-  const page = read('pages/Focus.vue');
-  const remember = fnOf(page, 'function remember(ops: PrefsOp[]): Promise<void> {');
-
-  assert.match(remember, /const next = focusApplied\(state\.value, ops\);\n\n\s+state\.value = next;\n\n\s+return saveFocusOps\(next, ops\)\.catch\(/);
-  for (const action of [
-    /await remember\(\[\{\n\s+op: {4}'set',\n\s+path: {2}`focus\.awaiting\.\$\{ task\.key \}`,/,
-    /void remember\(\[\{ op: 'add', path: 'focus\.pinned', value: task\.key \}\]\);/,
-    /void remember\(\[\{ op: 'remove', path: 'focus\.pinned', value: task\.key \}\]\);/,
-    /await remember\(\[\{ op: 'set', path: `focus\.snoozed\.\$\{ task\.key \}`, value: until\.toISOString\(\) \}\]\);/,
-    /await remember\(\[\{ op: 'set', path: `focus\.done\.\$\{ task\.key \}`, value: new Date\(\)\.toISOString\(\) \}\]\);/,
-    /@click="remember\(\[\{ op: 'delete', path: 'focus\.snoozed\.' \+ key \}\]\)"/,
-  ]) {
-    assert.match(page, action);
-  }
-  assert.equal((page.match(/remember\(/g) || []).length, 7, 'the six actions and the definition');
-  assert.match(page, /const stopPrefs = onPrefs\(\(prefs\) => \{\n\s+if \(JSON\.stringify\(prefs\.focus\) !== JSON\.stringify\(state\.value\)\) \{\n\s+state\.value = prefs\.focus;/);
-  assert.match(page, /stopPrefs\(\);/);
-});
-
 test('every page site that writes the preferences makes one patchPrefs per save, by key; nothing writes them whole, and nothing through Steve', () => {
   const sites = {
     'ranchers.ts': [/export async function setDefaultRancher\(url: string\): Promise<void> \{\n\s+await patchPrefs\(\[\{ op: 'set', path: 'defaultRancher', value: url\.replace\(\/\\\/\$\/, ''\) \}\]\);\n\}/],
     'pages/Settings.vue': [/await patchPrefs\(\[\{ op: 'set', path: 'cli', value: id \}\]\)\.catch\(/],
     // My Work since 2026-11-26 (its layout is a ConfigMap an agent edits, not prefs): a follow from the
-    // issues widget, and the row actions' unfollow and Next up's Snooze and Done (Focus's own marks).
+    // issues widget, and the row actions' unfollow and Next up's Snooze and Done (kept under `focus`).
     'components/home/widgets/IssueListWidget.vue': [/await patchPrefs\(\[\{ op: 'add', path: 'trackedIssues', value: key \}\]\);/],
     'home/run-action.ts': [
       /await patchPrefs\(\[\{ op: 'remove', path: 'trackedIssues', value: row\.key \}\]\);/,
@@ -814,7 +757,6 @@ test('every page site that writes the preferences makes one patchPrefs per save,
       /await patchPrefs\(\[\{ op: 'set', path: `focus\.done\.\$\{ item\.key \}`, value: new Date\(\)\.toISOString\(\) \}\]\);/,
     ],
     'workspace-status.ts': [/patchPrefs\(\[\{ op: 'set', path: 'seenSince', value: seenSince \}\]\)/, /return patchPrefs\(names\.map\(\(n\) => \(\{ op: 'set' as const, path: `seen\.\$\{ n \}`, value: seen\[n\] \}\)\)\)\.catch\(/],
-    'focus.ts': [/await patchPrefs\(\[\.\.\.ops, \.\.\.sweepOps\(state\)\]\);/],
     // The open discussions, by key (2026-11-19): a browser's old list moved in, one remembered, one forgotten.
     // A conversation read (conversation-unread.md): its changedAt then, beside the open discussions, on a click.
     'conversation-reads.ts': [
@@ -849,7 +791,7 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     'first-steps-ask.ts': [/await patchPrefs\(firstStepsMarkOps\('ask', new Date\(\)\.toISOString\(\)\) as Json\);/],
     // Next up's interrupt duty (2026-11-27): the toggle's press, one key; a dev-api that refuses it keeps it in this browser.
     'home/interrupt-duty.ts': [/const prefs = await patchPrefs\(\[\{ op: 'set', path: 'interruptDuty', value \}\]\);/],
-    // Next up's Done, Snooze and Unsnooze (2026-11-27): Focus's own marks, by key, each only on a press.
+    // Next up's Done, Snooze and Unsnooze (2026-11-27): kept under `focus`, by key, each only on a press.
     'home/next-up-run.ts': [
       /await patchPrefs\(\[\{ op: 'set', path: `focus\.done\.\$\{ item\.key \}`, value: new Date\(\)\.toISOString\(\) \}\]\);/,
       /await patchPrefs\(\[\{ op: 'set', path: `focus\.snoozed\.\$\{ item\.key \}`, value: mark\.snoozeUntil \}\]\);/,

@@ -1,4 +1,4 @@
-// How much of dev-api's shipped bundle live dev's Phase 0b (docs/live-dev/plan.md: a new workspace's
+// How much of dev-api's shipped bundle live dev's Phase 0b (agents/docs/live-dev/plan.md: a new workspace's
 // credential helper laid out before its pod, so a private repository clones) added, by the pieces it
 // added whole:
 //

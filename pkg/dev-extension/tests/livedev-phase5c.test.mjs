@@ -1,4 +1,4 @@
-// Live dev Phase 5c (docs/live-dev/plan.md §8 and §9, "Phase 5c, as built"): the install hand-off, the runner's checks
+// Live dev Phase 5c (agents/docs/live-dev/plan.md §8 and §9, "Phase 5c, as built"): the install hand-off, the runner's checks
 // after it, and the pin rollback.
 //
 //   1. The hand-off's rules (release-install.mjs): install-local.sh's body and loop, the record in dev-release, who

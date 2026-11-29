@@ -5,7 +5,7 @@
  * own copy of vue-router, whose composables look for a router in that copy's injection context,
  * find none, and return undefined - so New note did nothing and the note and label pages drew
  * nothing in the installed plugin, while all of it worked on the dev server, where there is one
- * vue-router. `$router` and `$route` on the instance are the host's, always (pages/Focus.vue).
+ * vue-router. `$router` and `$route` on the instance are the host's, always.
  */
 import { computed, getCurrentInstance } from 'vue';
 import type { ComputedRef } from 'vue';

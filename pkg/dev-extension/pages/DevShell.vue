@@ -22,7 +22,6 @@ import DevSidebar from '../components/DevSidebar.vue';
 import GlobalConversations from '../components/GlobalConversations.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
 import ClaudeLogo from '../components/ClaudeLogo.vue';
-import FocusMark from '../components/FocusMark.vue';
 import VpnLogin from '../components/VpnLogin.vue';
 import GithubSignin from '../components/GithubSignin.vue';
 import { GITHUB_SIGNIN_PATH, notifyGithubSigninDone } from '../github-signin';
@@ -62,14 +61,14 @@ import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
 import { socketsWork, rancherOwnAddress } from '../sockets';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, FOCUS_ROUTE, HOME_ROUTE
+  DEV_PRODUCT, BLANK_CLUSTER, HOME_ROUTE
 } from '../config/constants';
 
 export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
   },
 
   data() {
@@ -154,18 +153,6 @@ export default {
       return this.signinOpen || this.inbox.forced === 'github-signin';
     },
 
-    /**
-     * Whether the page in this shell wants the whole window.
-     *
-     * One page does: the deck. It is a single card meant to be the only thing you are looking
-     * at, and a sidebar of everything else beside it is the argument against reading it. So on
-     * that route the bar and the nav go, and the page gets the window - its own header carries
-     * the way back.
-     */
-    bare() {
-      return this.$route.name === FOCUS_ROUTE;
-    },
-
     /** Who is signed in, the way the shell's own header reads it. */
     principal() {
       return this.$store.getters['rancher/byId']('principal', this.$store.getters['auth/principalId']) || {};
@@ -177,18 +164,6 @@ export default {
       return { name: HOME_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
     },
     // ── end My Work landing ──
-
-    /**
-     * The deck.
-     *
-     * It is in this menu rather than in the sidebar's icon row because of what it does: the
-     * route takes the whole window, closing the nav it would have been launched from. A way out
-     * of the chrome belongs beside the other one - the way back to Rancher - and not among the
-     * pages that keep the chrome.
-     */
-    focusTo() {
-      return { name: FOCUS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
-    },
 
     /**
      * Dev cannot be used on this page yet: an administrator has not said "Set up now", it is being set
@@ -504,7 +479,7 @@ export default {
 
 <template>
   <AppShell
-    :bare="bare || blockingSetup"
+    :bare="blockingSetup"
     :drawer-open="drawer"
     @close-drawer="drawer = false"
   >
@@ -571,16 +546,6 @@ export default {
                     <ClaudeLogo />
                   </template>
                   Dev
-                </UiMenuItem>
-                <UiMenuItem
-                  :to="focusTo"
-                  data-testid="dev-menu-focus"
-                  @click="menu = false"
-                >
-                  <template #icon>
-                    <FocusMark />
-                  </template>
-                  Focus
                 </UiMenuItem>
                 <!-- Interrupt duty: the person's Dev-wide state, set here and nowhere else (home/interrupt-duty.ts). -->
                 <UiSwitch

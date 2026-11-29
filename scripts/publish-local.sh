@@ -17,7 +17,7 @@
 # downloads the plugin from when it installs it.
 #
 # The layout and that commit are scripts/release-site.sh's, which live dev's release Job runs too
-# (docs/live-dev/plan.md, Phase 5b), so a release published from an experiment is laid out by the
+# (agents/docs/live-dev/plan.md, Phase 5b), so a release published from an experiment is laid out by the
 # same code as one published from here.
 set -euo pipefail
 

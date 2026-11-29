@@ -952,9 +952,8 @@ interface Sources {
  * The state a pull request of yours gets stuck in most quietly is open, green, and nobody
  * asked - and the column showed none of it: the facts strip said "draft", and finding a
  * reviewer meant opening GitHub and picking from a list that does not know who has touched
- * these files. The candidates are built the way the Focus deck's card builds them (reviewersOf
- * in focus-artifacts.ts): whoever has commented on the diff, then on the pull request, then
- * reviewed it before - in that order, because that is how well each of them knows the change.
+ * these files. The candidates are whoever has commented on the diff, then on the pull request,
+ * then reviewed it before - in that order, because that is how well each of them knows the change.
  *
  * Anyone already asked or already approving is left out of the suggestions rather than listed
  * twice, and the asking is a press on the row.

@@ -23,7 +23,7 @@ to run; the rules below still say what a workspace must never do.
 
 ## Where things are (from the checkout)
 
-After this list, a path is under `pkg/dev-extension/` unless it starts with `cards/`, `docs/` or
+After this list, a path is under `pkg/dev-extension/` unless it starts with `agents/`, `e2e/` or
 `scripts/`.
 
 - `pkg/dev-extension/`: **the page**, Vue 3 and TypeScript: `index.ts` (the entry gate, which decides
@@ -45,18 +45,18 @@ After this list, a path is under `pkg/dev-extension/` unless it starts with `car
   pod's own files: `boot.sh`, `sessions.sh`, and `state-api.mjs`, which is agents-api on 8111.
   `pkg/dev-extension/agent-seed/CLAUDE.dev.md` is what a workspace's CLAUDE.md says about this
   environment.
-- `cards/` (at the repository's root): the Focus cards, each a module.
 - `pkg/dev-extension/*.generated.ts`: **generated**, packed copies of the above that the page ships and
   writes into ConfigMaps. Never edit one by hand; run its generator.
-- `docs/`: `data-model/refactor-plan.md` (how the services came to be as they are, each step's checks
-  and sizes), `live-dev/plan.md` (live dev, below), `conversation-watcher.md`, `focus-load-time.md`.
-- `scripts/`: the generators, the owner's `publish-local.sh` and `install-local.sh`, and the Focus
-  design checks.
+- `agents/docs/`: the reference an agent working here reads beside this guide.
+  `data-model/refactor-plan.md` is how the services came to be as they are, each step's checks and sizes;
+  `data-model/proposed-model.md` is the design those steps carry out, and where the code's finding ids
+  (`DD-n`, `CA-n`, `CO-n`) are explained; `live-dev/plan.md` is live dev (below), phase by phase.
+- `scripts/`: the generators, and the owner's `publish-local.sh` and `install-local.sh`.
 
 ## After a change: the generators
 
 Run from the checkout's root. Each writes the same bytes for the same source, so when unsure run all
-seven.
+of them.
 
 | Changed | Run | Writes |
 |---|---|---|
@@ -65,7 +65,6 @@ seven.
 | `ui-aggregator-api/` | `node scripts/gen-ui-aggregator-api.mjs` | `ui-aggregator-api.generated.ts` |
 | `seed/`, or a module in gen-seed.mjs's `SHARED` | `node scripts/gen-seed.mjs` | `seed.generated.ts` |
 | `agent-seed/` | `node scripts/gen-agent-seed.mjs` | `agent-seed.generated.ts` |
-| `cards/` | `node scripts/gen-cards.mjs` | `cards.generated.ts` |
 | `certs/control.mjs` | `node scripts/gen-certs.mjs` | `certs.generated.ts` |
 | `announcements/` | `node scripts/gen-announcements.mjs` | `announcements.generated.ts` |
 | `release-notes.txt`, or the agent's boot (`seed/agent/boot.sh`, `seed/terminal-tools.sh`, `seed/tmux.conf`, `agent-mcp.ts`'s `withMcpBoot`) | `node scripts/gen-release-notes.mjs` | `release-notes.generated.ts`, `scripts/release-notes.generated.tsv` |
@@ -268,7 +267,7 @@ Every change to this extension must be evaluated against three user journeys bef
   own release (`&& !pinnedHere()`): that pin is a rollback to this release, which puts it back over a
   later release's stamp. `tests/livedev-phase5c.test.mjs` holds each comparison to it.
 
-## Live dev (Phases 1 to 5c and "Always on" of `docs/live-dev/plan.md`)
+## Live dev (Phases 1 to 5c and "Always on" of `agents/docs/live-dev/plan.md`)
 
 The `extension-live` tool builds one checkout's `pkg/dev-extension`, **`/workspaces/lte-live/dashboard`** (workspace
 `lte-live`, a checkout of dev-extension-priv), with webpack `--watch` in a pod of its own (`dev-lte-live-extension-live`),

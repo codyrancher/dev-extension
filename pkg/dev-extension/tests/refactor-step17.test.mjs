@@ -178,7 +178,7 @@ test('a workspace is made with what the request says it is for: its context, els
 
 /*
  * The seven places that read a workspace's numbers out of its name before step 17, copied as they were
- * (critique-consistency.md CO-10; a.k.a. the `(?:-|$)` rule, the open-ended rule and the `$`-anchored rule),
+ * (CO-10 in proposed-model.md; a.k.a. the `(?:-|$)` rule, the open-ended rule and the `$`-anchored rule),
  * with the nav group's and the stage kind's and the leased prefix's.
  */
 const OLD = {
@@ -914,7 +914,6 @@ test('the page as Chrome runs it: the sidebar\'s groups, the workspace column, t
     'rancher/dashboard#18062':      'issue-18062',
     'rancher/dashboard#5 location': { app: 'lte-workspace', name: 'issue-5' },
   });
-  assert.deepEqual(out.startTheFix, ['issue:rancher/other#19999'], 'the started issue with a fix workspace under a long name is not "Start the fix"; another repository\'s number is');
   assert.equal(out.goneStage.stage, 'review');
 });
 

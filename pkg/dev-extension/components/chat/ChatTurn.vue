@@ -4,9 +4,8 @@
  *
  * The prototype's shape - your own words on the right in the accent's wash, claude's on the
  * left in a sunk bubble, a quiet line of who and when above each. That shape used to be 155
- * lines of stylesheet over the drawer's chat, keyed on `.mc-chat--skin-loop`, which only worked
- * while the bar embedded the drawer (design/focus-chat.css, deleted with this change). It is a
- * component now, so a turn in the bar and a turn in the drawer are two renderings of the same
+ * lines of stylesheet over the drawer's chat, keyed on `.mc-chat--skin-loop`. It is a component
+ * now, so a turn in an inline chat and a turn in the drawer are two renderings of the same
  * `ConversationTurn` rather than one rendering with a skin over it.
  *
  * `queued`, `inQueue` and `failed` are not this file's judgement: they come from the

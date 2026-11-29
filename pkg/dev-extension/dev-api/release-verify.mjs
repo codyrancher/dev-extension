@@ -1,4 +1,4 @@
-// After the install (docs/live-dev/plan.md §8 and §9, "Phase 5c, as built"): the release runner's checks that each
+// After the install (agents/docs/live-dev/plan.md §8 and §9, "Phase 5c, as built"): the release runner's checks that each
 // piece really took the release, the pin rollback when they fail, dev-api restoring its own source under a pin, and
 // Ship's check that the experiment can commit at all.
 //

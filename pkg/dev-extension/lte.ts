@@ -1031,7 +1031,7 @@ function extensionLiveSpec(): string {
 }
 
 /**
- * The Dev extension itself, built live from a dev-extension-priv workspace (docs/live-dev/plan.md, §6.1).
+ * The Dev extension itself, built live from a dev-extension-priv workspace (agents/docs/live-dev/plan.md, §6.1).
  *
  * New in Phase 1, and an App of its own rather than a change to any other: a change to an App's spec renders
  * every Installation of it again (step 11), and this reaches no tab yet. Two containers in one pod. `build`

@@ -2,14 +2,11 @@
 /**
  * What a button sends, shown and editable, for every button that sets an agent working.
  *
- * Middle-clicking one of those buttons opens this. It was written for the workspace rail and
- * lived inside it; Focus has the same buttons and had no way to see what they send, so it is a
- * component now and the two places differ only in what they hand it.
+ * Middle-clicking one of those buttons in the workspace rail opens this.
  *
- * Deliberately knows nothing about *how* a prompt is stored or expanded. The two callers do not
- * agree on either: the rail writes `{{ name }}` and expands against a workspace, the deck writes
- * `{name}` and expands against the card's own item. So the dialect arrives as `token`, and
- * saving is the host's - this owns the draft and the warnings, which is the part that was worth
+ * Deliberately knows nothing about *how* a prompt is stored or expanded: the rail writes
+ * `{{ name }}` and expands against a workspace. So the dialect arrives as `token`, and saving is
+ * the host's - this owns the draft and the warnings, which is the part that was worth
  * not writing twice.
  */
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
@@ -25,7 +22,7 @@ const props = withDefaults(defineProps<{
   /** What it shipped with, so "edited" is a fact rather than a guess and reset has a target. */
   shipped: string;
   vars: EditorVar[];
-  /** How this caller writes a variable - `{{ name }}` in the rail, `{name}` in the deck. */
+  /** How this caller writes a variable - `{{ name }}` in the rail. */
   token: (name: string) => string;
   /** The skill the prompt invokes, when it invokes one. */
   skill?: string;

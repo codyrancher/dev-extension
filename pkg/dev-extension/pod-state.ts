@@ -11,8 +11,8 @@
  *
  * ── What this is worth ──────────────────────────────────────────────────────────────────────
  *
- * An exec is a WebSocket handshake and a forked process per command. A Focus page with two live
- * chats opened about eighty of those a minute, for ever. A GET is neither, and the pod coalesces
+ * An exec is a WebSocket handshake and a forked process per command. A page with two live chats
+ * opened about eighty of those a minute, for ever. A GET is neither, and the pod coalesces
  * callers behind one run of the script, so a dozen tabs asking at once cost one fork instead of
  * a dozen.
  *

@@ -1,5 +1,5 @@
 // What a page does with the live build's record (`GET /live`, pushed on dev-api's hub), as plain rules the tests
-// run without a page (docs/live-dev/plan.md §6.2 and "Always on"). live-feed.ts is where the page wires them.
+// run without a page (agents/docs/live-dev/plan.md §6.2 and "Always on"). live-feed.ts is where the page wires them.
 //
 // The pill's news (liveNewsOf) and the lease a visible live tab renewed (liveRenewDue) went when the build became
 // always on (the owner's word, 2026-11-16): dev-api keeps it running on lte-live, nothing leases it, and a live tab's

@@ -5,8 +5,8 @@
  * pointer down a list does not flash a card per row; long enough on the way out that the pointer
  * can cross the gap between the row and the card without the card closing under it.
  *
- * One pair for every hover card. The rows' cards waited 350ms and 250ms and the Focus view's
- * corner card 280ms and 240ms, from two copies of the same two timers that had drifted.
+ * One pair for every hover card: two copies of the same two timers had drifted to 350ms and
+ * 250ms in one place and 280ms and 240ms in another.
  */
 const SHOW_MS = 300;
 const HIDE_MS = 250;

@@ -1,6 +1,6 @@
 /*
  * The product: everything a page gets once the entry gate (index.ts) lets this bundle start. This was
- * index.ts itself until the gate (docs/live-dev/plan.md §6.3). It is reached only by the gate's
+ * index.ts itself until the gate (agents/docs/live-dev/plan.md §6.3). It is reached only by the gate's
  * `require`, and webpack evaluates a module on its first `require`, so a bundle whose gate returns
  * early evaluates none of this: no stylesheet below is injected and nothing imported here starts.
  */

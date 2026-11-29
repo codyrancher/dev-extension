@@ -1,4 +1,4 @@
-// Step A4b of the data-model refactor: the page's half of A4 (docs/data-model/refactor-plan.md).
+// Step A4b of the data-model refactor: the page's half of A4 (agents/docs/data-model/refactor-plan.md).
 //
 // Until A4b the page made, renamed, ended, forked and started conversations, queued their messages,
 // staged their context, marked who started them and read what their panes showed, all by exec in
@@ -1148,7 +1148,6 @@ test('no lifecycle or read path of the agent pod execs, or falls back to exec', 
   assert.match(innerFn(chat, '  async function start('), /if \(inAgentPod\.value\) \{\s+await startConversationPane\(paneId\.value/);
   // A list that could not be read keeps what was there, and starts nothing.
   assert.match(read('components/AgentPanel.vue'), /\} catch \(e\) \{\s+\/\/ A list that could not be read is not a pod with no conversations/);
-  assert.match(fnOf(read('focus-agent.ts'), 'export async function panelConversation('), /const sessions = await agentSessions\(\);/);
   // And no queue file is written from the page.
   for (const file of browserSources()) {
     assert.doesNotMatch(read(file), /\/\.queue\/\$\{|AGENT_QUEUE/, file);

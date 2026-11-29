@@ -3,7 +3,7 @@
 # commit the `charts` branch holds. The middle of a publish, shared by the two things that publish:
 #
 #   scripts/publish-local.sh       the workstation: it builds, fetches `charts` into <work>/site, runs this, pushes
-#   live dev's release Job         dev-api's runner (docs/live-dev/plan.md §8, Phase 5b): its `site` step runs this
+#   live dev's release Job         dev-api's runner (agents/docs/live-dev/plan.md §8, Phase 5b): its `site` step runs this
 #                                  in alpine/helm over what its `fetch` and `build` steps left, and its `push` step
 #                                  pushes the commit
 #

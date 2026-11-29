@@ -1,5 +1,5 @@
 /**
- * Which build a tab runs, stable or live: the entry gate's logic (docs/live-dev/plan.md §6.3 and §6.4).
+ * Which build a tab runs, stable or live: the entry gate's logic (agents/docs/live-dev/plan.md §6.3 and §6.4).
  *
  * Rancher loads every listed extension on every page, the released `dev-extension` and the always-on
  * live build on lte-live, `dev-extension-live`. Both are this package, so a page that let both

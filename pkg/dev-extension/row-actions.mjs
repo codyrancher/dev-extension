@@ -311,49 +311,6 @@ export function alertRows(groups, minSeverity = 'low') {
     .sort((a, b) => severityAt(a.severity) - severityAt(b.severity) || Number(!!b.patchedVersion) - Number(!!a.patchedVersion) || String(a.title || '').localeCompare(String(b.title || '')));
 }
 
-// ── Next up ─────────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * Next up's button for each rule of the queue (priority.ts RULES), taken from the first action of the
- * Focus card that owns the rule (cards/*.js) where that action is one of the six this page can run:
- * review, fix, open workspace, merge, fix CI and open a link. A card whose first action is something
- * else (an agent prompt, a review pass) opens the workspace the work is in, or its link.
- */
-export const NEXT_UP = {
-  'agent-question':    { verb: 'open-workspace', label: 'Answer the agent', view: { open: 'conversation', focus: 'asking' } },
-  'agent-stopped':     { verb: 'open-workspace', label: 'See what it did', view: { open: 'conversation', focus: 'stopped' } },
-  'review-findings':   { verb: 'open-workspace', label: 'Go through findings', view: { open: 'section:findings' } },
-  'fix-feedback':      { verb: 'address-feedback', label: 'Address feedback', view: { open: 'pr', focus: 'filter:unresolved' } },
-  'review-response':   { verb: 'open-workspace', label: 'See the new commits', view: { open: 'section:since-review' } },
-  'fix-draft':         { verb: 'open-workspace', label: 'Read the draft', view: { open: 'pr' } },
-  'mine-approved':     { verb: 'merge', label: 'Merge it' },
-  'bot-cleared':       { verb: 'merge', label: 'Merge it' },
-  'mine-red':          { verb: 'fix-ci', label: 'Fix CI', checks: true },
-  'mine-unasked':      { verb: 'url', label: 'Open it on GitHub' },
-  'mine-thin':         { verb: 'url', label: 'Open it on GitHub' },
-  'fix-no-pr':         { verb: 'open-workspace', label: 'Open the workspace' },
-  'pick-up':           { verb: 'url', label: 'Open the search on GitHub' },
-  'reviewing-pushed':  { verb: 'review', label: 'Start the review' },
-  'reviewing-asked':   { verb: 'review', label: 'Start the review' },
-  'review-agent':      { verb: 'review', label: 'Start the review' },
-  'reviewing-open':    { verb: 'review', label: 'Start the review' },
-  'issue-started':     { verb: 'fix', label: 'Start the fix' },
-  stalled:             { verb: 'open-workspace', label: 'See what happened', view: { open: 'conversation', focus: 'stopped' } },
-  'bot-stopped':       { verb: 'open-workspace', label: 'Read why it stopped', view: { open: 'conversation', focus: 'stopped' } },
-  'mine-draft-green':  { verb: 'open-workspace', label: 'Read the draft', view: { open: 'pr' } },
-  'advisory-critical': { verb: 'fix', label: 'Take the patch' },
-  'advisory-high':     { verb: 'fix', label: 'Take the patch' },
-  'advisory-medium':   { verb: 'fix', label: 'Take the patch' },
-  'advisory-low':      { verb: 'fix', label: 'Take the patch' },
-  'bot-pile':          { verb: 'url', label: 'Open them on GitHub' },
-  'bot-green':         { verb: 'url', label: 'Open the pull request' },
-  'bot-red':           { verb: 'url', label: 'Open the pull request' },
-  manual:              { verb: 'done', label: 'Done' },
-};
-
-/** The verbs Next up runs in phase 1, plus Done for a task somebody wrote themselves. */
-export const NEXT_UP_VERBS = ['review', 'fix', 'open-workspace', 'merge', 'fix-ci', 'url', 'done', 'address-feedback'];
-
 /**
  * What an item is about, from its link and its `what`: `{ repo, pr, issue, alert }`. A link names the
  * repository; `PR #n` and `Issue #n` name the number when there is no link.
@@ -367,41 +324,6 @@ export function subjectOf(item) {
   const alert = String(item?.key || '').startsWith('alert:') ? String(item.key).slice('alert:'.length) : '';
 
   return { repo: link?.[1] || '', pr, issue, alert };
-}
-
-/**
- * A Next up item's actions. The rule's verb, when what it needs is there (a merge needs a pull request,
- * opening a workspace needs one), else the workspace, else the link, else Done. Snooze and Done are
- * always behind the caret, since they are what the deck offers on every card.
- */
-export function nextUpActions(item) {
-  const rule = NEXT_UP[item?.rule] || { verb: 'open-workspace', label: 'Open workspace' };
-  const subject = subjectOf(item);
-  const can = {
-    review:           !!subject.pr,
-    fix:              !!(subject.issue || subject.alert),
-    'fix-ci':         !!subject.pr,
-    merge:            !!subject.pr,
-    'open-workspace': !!item?.workspace,
-    url:              !!item?.url,
-    done:             true,
-  };
-  // The rule's own button, landing in the dialog its work is in (workspace-link.mjs) when it has one.
-  const primary = can[rule.verb]
-    ? act(rule.verb === 'url' ? 'url' : rule.verb, { label: rule.label, ...(rule.view && item?.workspace ? { view: rule.view } : {}) })
-    : (item?.workspace ? act('open-workspace') : (item?.url ? act('url') : act('done')));
-  const checks = rule.checks && (item?.workspace
-    ? act('open-checks', { view: { open: 'pr', focus: 'tab:checks' } })
-    : (item?.url && act('url', { label: 'See the checks on GitHub', href: `${ item.url }/checks` })));
-  const menu = [
-    checks,
-    item?.workspace && primary.id !== 'open-workspace' && act('open-workspace'),
-    item?.url && primary.id !== 'url' && !(checks && checks.id === 'url') && act('url', { label: 'Open on GitHub' }),
-    act('snooze'),
-    primary.id !== 'done' && act('done'),
-  ].filter(Boolean);
-
-  return { primary, menu };
 }
 
 /**

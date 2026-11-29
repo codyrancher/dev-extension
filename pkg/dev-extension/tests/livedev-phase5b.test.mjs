@@ -1,4 +1,4 @@
-// Live dev Phase 5b: the release runner and Job (docs/live-dev/plan.md §8, "Phase 5b, as built").
+// Live dev Phase 5b: the release runner and Job (agents/docs/live-dev/plan.md §8, "Phase 5b, as built").
 //
 // What is checked here, in node:
 //   - scripts/release-site.sh is publish-local.sh's middle: publish-local.sh as it was before this phase and as it is

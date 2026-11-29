@@ -1,31 +1,23 @@
 <script setup lang="ts">
 /**
- * The box you type into, in one of two shapes.
- *
- * `single` is one line - the Focus bar when it is shut, where the whole point is that you can
- * type into the thing that is already on screen instead of pressing it to reveal a chat. Open,
- * it is the same component grown to a few lines with the controls under it. Same keys, same
- * typeahead, same send: a second composer that only had half of those is the thing the deck's
- * bar used to draw, which is why the bar's own note said "two boxes, one of them worse".
+ * The box you type into: it grows to a few lines, with the send beside it.
  *
  * What it does *not* own is the draft or the sending. Those belong to the conversation (see
- * chat-conversation.ts), so what you type in the bar and what you type in the drawer go the
- * same way, are reconciled against the transcript the same way, and show up as the same turn.
+ * chat-conversation.ts), so what you type here and what you type in the drawer go the same way,
+ * are reconciled against the transcript the same way, and show up as the same turn.
  */
 import {
   computed, nextTick, onMounted, ref, watch,
 } from 'vue';
 import type { ChatCommand } from '../../chat-conversation';
 import { markImages, useImageFont } from '../../draft-images.mjs';
-import AppIcon from '../focus/AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import {
   Box, Row, Stack, UiChip, UiMenuItem, UiText, UiTextarea,
 } from '../../ui';
 
 const props = defineProps<{
   modelValue: string;
-  /** One line, no control row: the bar when it is shut. */
-  single?: boolean;
   placeholder?: string;
   /** claude is mid-turn: what is typed now joins its input queue, and the box says so. */
   busy?: boolean;
@@ -45,8 +37,6 @@ const emit = defineEmits<{
   (e: 'caret', at: number): void;
   (e: 'pick', command: ChatCommand): void;
   (e: 'paste', event: ClipboardEvent): void;
-  /** The one-line field wants to be the panel: somebody put the cursor in it, or sent. */
-  (e: 'expand'): void;
 }>();
 
 const box = ref<HTMLTextAreaElement | { $el?: HTMLTextAreaElement } | null>(null);
@@ -104,13 +94,13 @@ const menu = computed(() => !!props.typing && !dismissed.value && !!props.matche
  *
  * Height to `auto` first, or scrollHeight only ever reports the height it already has and the
  * box grows and never shrinks. Driven by a watcher on the value rather than by the input
- * handler, so text put in from somewhere else - a card in the deck asking something, a pasted
- * path, the box cleared after a send - sizes it too.
+ * handler, so text put in from somewhere else - a shortcut's question, a pasted path, the box
+ * cleared after a send - sizes it too.
  */
 function autoGrow(): void {
   const el = elOf(box.value);
 
-  if (!el || props.single) {
+  if (!el) {
     return;
   }
   el.style.height = 'auto';
@@ -143,8 +133,6 @@ watch(() => props.modelValue, (now, before) => {
     scrollSelected();
   });
 });
-
-watch(() => props.single, () => nextTick(autoGrow));
 
 function onInput(event: Event): void {
   const el = event.target as HTMLTextAreaElement;
@@ -205,14 +193,7 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-/**
- * Send, and - from the one-line shape - open, because the reply has to land somewhere you can
- * see it. Asking first and showing second is what the bar is for.
- */
 function send(): void {
-  if (props.single) {
-    emit('expand');
-  }
   emit('send');
 }
 
@@ -230,7 +211,7 @@ defineExpose({ focus, autoGrow });
   >
     <!--
       The commands, while one is being typed. Floating above the box rather than pushing the log,
-      because the box is at the bottom of the page in both shapes and a menu under it would be off-screen.
+      because the box is at the bottom of the page and a menu under it would be off-screen.
     -->
     <Box
       v-if="menu"
@@ -259,9 +240,9 @@ defineExpose({ focus, autoGrow });
     </Box>
 
     <Box
-      :bordered="!single"
-      :focus-ring="!single && focused"
-      :tone="single ? 'transparent' : 'sunk'"
+      bordered
+      :focus-ring="focused"
+      tone="sunk"
       radius="ctl"
       pad="1"
     >
@@ -273,7 +254,6 @@ defineExpose({ focus, autoGrow });
           <UiTextarea
             ref="box"
             borderless
-            :single-line="single"
             data-testid="chat-bar-input"
             :rows="1"
             :model-value="modelValue"
@@ -286,7 +266,7 @@ defineExpose({ focus, autoGrow });
             @select="onCaret"
             @paste="emit('paste', $event)"
             @scroll="syncLayer"
-            @focus="focused = true; emit('expand')"
+            @focus="focused = true"
             @blur="focused = false"
           />
           <!--

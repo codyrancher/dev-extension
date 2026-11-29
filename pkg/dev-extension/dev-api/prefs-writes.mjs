@@ -2,9 +2,9 @@
 //
 // C4a moved the page's preference saves from Steve to dev-api's `PUT /prefs/<owner>`, and kept their
 // meaning: each save replaced whole top-level fields from the tab's own copy, so a seen mark made in one
-// tab erased another tab's, and a second Focus tab dropped the first one's pins, snoozes and awaiting
-// entries. Here a save names the keys it changes (prefs-patch.mjs: `seen.<workspace>` set, a card added
-// to `focus.pinned`), and dev-api applies them to what is stored at that moment:
+// tab erased another tab's, and a second tab dropped the first one's snoozes. Here a save names the keys
+// it changes (prefs-patch.mjs: `seen.<workspace>` set, one snooze set in `focus.snoozed`), and dev-api
+// applies them to what is stored at that moment:
 //
 //   PATCH /prefs/<owner>   { ops: [{ op, path, value? }] }: applied to dev-prefs-<owner> under the version
 //                          read; answers `{ prefs, tries }`, the whole merged document, and publishes

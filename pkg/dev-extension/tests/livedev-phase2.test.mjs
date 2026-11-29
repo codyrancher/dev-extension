@@ -1,4 +1,4 @@
-// Live dev Phase 2: the entry gate (docs/live-dev/plan.md §6.3, §6.4 and "Phase 2, as built").
+// Live dev Phase 2: the entry gate (agents/docs/live-dev/plan.md §6.3, §6.4 and "Phase 2, as built").
 //
 // What is checked here, in node (the Chrome rig, scripts/livedev-p2-rig.sh, runs the real bundles):
 //   - channel.ts run for real against a stand-in browser whose every host function refuses a wrong `this`, as

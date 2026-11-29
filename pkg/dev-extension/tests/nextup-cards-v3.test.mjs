@@ -109,7 +109,7 @@ test('the caret (nextup-workspace-modal.md §2.3): putting it off, then leaving;
     }
     // Every card, a conversation's too, has the four Snooze lengths and Done (the person, 2026-11-27).
     assert.equal(menu.filter((m) => String(m.id).startsWith('snooze')).length, 4, task);
-    assert.ok(task === 'my-task' || menu.some((m) => m.id === 'done'), `${ task } has Done`);
+    assert.ok(menu.some((m) => m.id === 'done'), `${ task } has Done`);
   }
   assert.ok(isAgentCard({ task: 'stalled' }) && snoozeChoices({ task: 'stalled' }).length === 4, 'a stalled agent is an agent card, snoozed like any');
   assert.ok(!isAgentCard({ task: 'draft-to-read' }));

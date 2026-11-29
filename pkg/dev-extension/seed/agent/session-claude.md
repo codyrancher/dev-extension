@@ -189,9 +189,8 @@ The types and their `config` (defaults first):
   updated, issue, draft]` for mine); `rows: 5` (3, 5, 10 or 25); `actions:` which row actions are
   offered (default: all of the source's; review has `review`, mine has `fix-ci`, `merge` and
   `mark-ready`; `open-github` is always offered). Leave a key out and it takes its source's default.
-- `next-up` (one only): the ranked queue, first by default. `rows: 5`; `useFocusScope: true` (the Focus
-  deck's repositories), else `repos` and `without`; `showWhy: true`; `respectFocus: true` (leave out what
-  is snoozed or done on the deck); `hideRules: []` (Next up rule names, such as `bot-green`).
+- `next-up` (one only): the ranked queue, first by default. `rows: 5`; `repos: []` and `without: []`
+  (owner/name); `showWhy: true`; `hideRules: []` (Next up rule names, such as `bot-green`).
 - `issue-list`: issues. `source: assigned-followed|assigned|followed|unassigned`; `status: ''` and
   `milestone: ''` (a board status or milestone name to keep); `showStages: true`; `columns:` any of
   `repo, status, milestone, age, assigned, labels`; `rows: 5`; `actions`.

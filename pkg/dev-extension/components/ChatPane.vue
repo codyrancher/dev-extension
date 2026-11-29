@@ -15,12 +15,11 @@
 // What is left in this file is the drawer's *skin*. Everything that is not drawn - reading the
 // transcript, deriving what the conversation is doing, the send path, the queue, the pending
 // messages, the questions, the subagents, the model options - moved to chat-conversation.ts,
-// because the Focus deck's bar had to become a chat rather than a button that opens one, and
-// there are only two other ways to do that: embed this whole component in a bar, which drags
-// the drawer's layout onto it, or write the send path a second time, which drifts. There are
-// four places in here that know what "claude has not recorded this message yet" means and two
+// so that a chat drawn somewhere else need not embed this whole component, which drags the
+// drawer's layout along, or write the send path a second time, which drifts. There are four
+// places in here that know what "claude has not recorded this message yet" means and two
 // copies of them would disagree within a week. So: one conversation, two skins. See
-// components/focus/FocusChatBar.vue for the other one.
+// components/chat/InlineChat.vue for the other one.
 //
 // This component is also three slots now - `transcript`, `message` and `composer` - each
 // defaulting to exactly the markup it drew before. A host that wants the same conversation in
@@ -36,7 +35,7 @@ import { scrollHeld } from '../design/attention';
 import PodFileViewer from './PodFileViewer.vue';
 import DevDialog from './DevDialog.vue';
 import { UiModal as DevModal } from '../ui'; // ── workspace design ── the library's modal from its index, never by file
-import MediaViewer from './focus/MediaViewer.vue';
+import MediaViewer from './media/MediaViewer.vue';
 import ChatQuestion from './chat/ChatQuestion.vue';
 import SubagentStrip from './chat/SubagentStrip.vue';
 import SubagentPanel from './chat/SubagentPanel.vue';
@@ -1902,7 +1901,7 @@ export default {
     </Box>
 
     <!--
-      What the pane is asking: one renderer for every dialog, the Focus bar's and this drawer's
+      What the pane is asking: one renderer for every dialog, an inline chat's and this drawer's
       (components/chat/ChatQuestion.vue). What a choice presses is the conversation's business.
     -->
     <Box

@@ -1,7 +1,7 @@
 // Step 6 of the data-model refactor: a versioned status document - each status with its rev, gen and
 // error, the document with when, by whom and why it is behind - and one versionedStore that every
-// page store of dev-api's records takes them through (docs/data-model/refactor-plan.md,
-// proposed-model.md §6, critique-consistency.md finding 7 and rule 4).
+// page store of dev-api's records takes them through (agents/docs/data-model/refactor-plan.md,
+// proposed-model.md §6, CO-7 and CO rule 4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

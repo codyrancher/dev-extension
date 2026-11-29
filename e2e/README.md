@@ -1,8 +1,7 @@
 # Dev Extension Standard-Mode E2E & Fresh-Install Validation
 
-Zero-dependency Node 24 + CDP end-to-end validation suite for the Dev extension's **standard mode**
-(Focus mode is intentionally excluded), plus a clean-Rancher fresh-install validator and optional
-presentation video recorder.
+Zero-dependency Node 24 + CDP end-to-end validation suite for the Dev extension's **standard mode**,
+plus a clean-Rancher fresh-install validator and optional presentation video recorder.
 
 ## 1. Validate Standard-Mode Features (Live or Installed)
 

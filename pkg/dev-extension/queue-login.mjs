@@ -1,6 +1,6 @@
 // Whose token the My Work queue runs with, learned without a read of its own: the `login` of the queue's
 // first frame from the page's watch of it (events.ts shares one watch per path, and dev-api sends the held
-// frame on subscribe), so a page that already watches the queue, My Work or Focus, fetches its ~150 KB once
+// frame on subscribe), so a page that already watches the queue, as My Work does, fetches its ~150 KB once
 // and not twice. The watch is let go after that frame; with none within `wait`, the queue is read once.
 //
 // Pure, with its roads handed in, for node tests; setup-status.ts gives it github.ts's watchMyWorkQueue and

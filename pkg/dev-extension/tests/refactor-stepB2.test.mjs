@@ -1,5 +1,5 @@
 // Step B2 of the data-model refactor: Jira and Confluence, and their tokens, moved out of dev-api into
-// external-services-api, which step B1 made for GitHub (docs/data-model/refactor-plan.md, step B).
+// external-services-api, which step B1 made for GitHub (agents/docs/data-model/refactor-plan.md, step B).
 //
 // What is pinned here:
 //   - Jira's and Confluence's clients in their new home, run whole against a fake Jira and a fake

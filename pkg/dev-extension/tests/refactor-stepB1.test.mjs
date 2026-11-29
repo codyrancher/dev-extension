@@ -1,5 +1,5 @@
 // Step B1 of the data-model refactor: external-services-api, which owns GitHub and its token, and
-// dev-api consuming it over HTTP (docs/data-model/refactor-plan.md, step B).
+// dev-api consuming it over HTTP (agents/docs/data-model/refactor-plan.md, step B).
 //
 // What is pinned here:
 //   - the GitHub store's behaviour in its new home, run whole against a fake GitHub: parts and their

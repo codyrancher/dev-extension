@@ -43,7 +43,6 @@ import { AGENT_FILES } from './seed.generated';
 // agents-api's since step A4b; see pane-fork.mjs for the order its three steps have to happen in.
 import { forkTitle } from './pane-fork.mjs';
 import { MCP_GUIDANCE, mcpSeedFiles, withMcpBoot } from './agent-mcp';
-import { cardSeedFiles } from './agent-cards';
 import { devFetch, OUR_VERSION, VERSION_LABEL } from './api';
 // One name, from the module that owns the Secret; credential.ts imports nothing from here, so
 // this is not a cycle.
@@ -111,7 +110,7 @@ const AGENT_EXT_MOUNT = `${ AGENT_WORKSPACE }/extensions`;
  * section appended to what the agent is told. See agent-mcp.ts.
  */
 export function agentSourceFiles(): Record<string, string> {
-  const files: Record<string, string> = { ...AGENT_FILES, ...mcpSeedFiles(), ...cardSeedFiles() };
+  const files: Record<string, string> = { ...AGENT_FILES, ...mcpSeedFiles() };
 
   files['boot.sh'] = withMcpBoot(files['boot.sh'] || '');
   // Appended rather than replaced: the file is the agent's, and this is one more thing in it.

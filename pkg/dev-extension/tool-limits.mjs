@@ -13,7 +13,7 @@
 /**
  * Ceilings, by tool kind. A kind not listed has none.
  *
- * `extension-live` is the live build of the Dev extension (docs/live-dev/plan.md, Phase 1): one for the whole
+ * `extension-live` is the live build of the Dev extension (agents/docs/live-dev/plan.md, Phase 1): one for the whole
  * cluster, and a slot of its own outside the agents' three dev servers, so an experiment never waits on them
  * and they never wait on it (the owner's decisions 2 and 8). `e2e` is two: each runner is Cypress and a
  * browser, a few gigabytes while a spec runs.

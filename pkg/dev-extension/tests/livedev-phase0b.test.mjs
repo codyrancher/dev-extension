@@ -1,4 +1,4 @@
-// Live dev, Phase 0b (docs/live-dev/plan.md, "Phase 0, as built"): a workspace on a private repository
+// Live dev, Phase 0b (agents/docs/live-dev/plan.md, "Phase 0, as built"): a workspace on a private repository
 // clones, with no change to the workspace App, and a conversation in a dev-extension-priv checkout reads
 // the package's CLAUDE.md from the start.
 //

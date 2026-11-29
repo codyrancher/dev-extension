@@ -3,7 +3,7 @@
  * step 16): what is waiting on the person, grouped by their part in it, with what a row draws.
  *
  * Until B4b the page asked GitHub for this itself, with the person's own token: five searches every
- * thirty seconds while My Work was open, the same searches again for Focus, and a board-status query
+ * thirty seconds while My Work was open, the same searches again for another view, and a board-status query
  * beside them. dev-api already asked GitHub the same four questions every three minutes - the events
  * poll's sets (automation-events.mjs, watchQueries) - so the two kept separate answers to "what was I
  * asked to review", read on separate clocks with separate tokens. Now there is one answer: the poll's
@@ -524,8 +524,8 @@ export function myWorkQueue({
     }
   }
   // Pull requests assigned to the person, not their own: My Work's "PRs assigned to me" reads them
-  // beside `reviewing`. A list of their own, so Focus's ranking of `reviewing` is as it was. The
-  // assigned set's members not read are counted once, with the issues below.
+  // beside `reviewing`. A list of their own, so what reads `reviewing` is as it was. The assigned
+  // set's members not read are counted once, with the issues below.
   const assignedPrs = ids('assigned').map((id) => items[id])
     .filter((s) => s && s.kind === 'pr' && !(login && myWorkSame(s.show?.author, login)))
     .map((s) => ({ ...prRow(s, false), assigned: true }));

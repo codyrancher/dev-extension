@@ -57,7 +57,7 @@ test('every hover card points at its row, carries its actions in its title row, 
   const list = source('components/DevList.vue');
   const button = source('ui/base/UiIconButton.vue');
 
-  assert.match(card, /:holds="false"\n\s*pointer\n/);
+  assert.match(card, /:anchor="card\.anchor"\n\s*pointer\n/);
   assert.match(card, /min-width="240px"/);
   assert.doesNotMatch(card, /<Divider/, 'no rule inside a card');
   assert.match(card, /justify="between"\n\s*>\n\s*<UiText\n\s*v-if="card\.title"[\s\S]*?<slot name="actions" \/>/, 'the actions end the title row');

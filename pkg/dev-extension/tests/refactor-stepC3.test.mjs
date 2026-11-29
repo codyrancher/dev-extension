@@ -1,5 +1,5 @@
 // Step C3 of the data-model refactor: the page's reads of dev-api go through ui-aggregator-api, the
-// workspace list and the statuses first (docs/data-model/refactor-plan.md, "Step C").
+// workspace list and the statuses first (agents/docs/data-model/refactor-plan.md, "Step C").
 //
 // What is checked here:
 //   - the aggregator to dev-api: a token minted for dev-api's audience from the aggregator's own

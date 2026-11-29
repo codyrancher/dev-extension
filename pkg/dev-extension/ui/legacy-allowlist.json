@@ -7,7 +7,6 @@
     "components/DevDialog.vue",
     "components/DevModal.vue",
     "components/DevPopover.vue",
-    "components/FocusMark.vue",
     "components/SplitButton.vue",
     "components/StrataMark.vue",
     "components/ToolMark.vue",

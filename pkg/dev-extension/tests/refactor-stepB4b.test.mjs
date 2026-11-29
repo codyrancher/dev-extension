@@ -1,5 +1,5 @@
 // Step B4b of the data-model refactor: My Work's queues from dev-api, and the browser stops calling
-// GitHub (proposed-model.md §6, step 16; docs/data-model/refactor-plan.md, step B).
+// GitHub (proposed-model.md §6, step 16; agents/docs/data-model/refactor-plan.md, step B).
 //
 // What is pinned here:
 //   - the grouping: the events poll's whole read of each item, with the fields a row draws, folded
@@ -7,8 +7,6 @@
 //     searches (myWorkQueue), against fixtures - the order, the request winning over the review, no
 //     own pull request among the reviews, issues only among the assigned, the board statuses, the
 //     checks deduplicated, the failing runs, what is missing said rather than dropped;
-//   - the ranking: My Work and Focus build priorityQueue's input with one rankInputs, and the weights
-//     are passed, not left in the module for the next caller;
 //   - the routes against fakes: the side reads and the pickers with their caches, the live reads'
 //     allowlist, the Jira queue's minute, a page's write pulling the poll forward, and an issue's board
 //     status set by external-services-api (version 4; an older one is the 503 that says so);
@@ -35,7 +33,7 @@ import {
   JIRA_QUEUE_CATEGORIES, jiraQueueCategories, jiraQueueRead, jiraQueueFrom, jiraQueueSearchPath,
 } from '../jira-queue.mjs';
 import {
-  MY_WORK_QUEUE_PATH, queueTrouble, queueStanding, workOfQueue, scopeWork,
+  MY_WORK_QUEUE_PATH, queueTrouble, queueStanding, workOfQueue,
 } from '../my-work-standing.mjs';
 import { newsOf } from '../dev-api/news.mjs';
 import { HUB_LINGER_MS, hubReadIn } from '../dev-api/hub-pace.mjs';
@@ -69,9 +67,6 @@ import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import {
   extServicesClient, EXT_SERVICES_VERSION, EXT_SERVICES_SINCE,
 } from '../dev-api/external-services.mjs';
-
-// priority.ts is TypeScript whose imports are types and one .mjs, so Node strips its types and runs it.
-const { priorityQueue, rankInputs, weightOf, manualTaskItem } = await import('../priority.ts');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -482,107 +477,6 @@ test('the side reads\' answers: the pool as issues, the board statuses by key, a
   assert.equal(myWorkBoardsError('Your token has not been granted the required scopes to execute this query. The \'projectItems\' field requires one of the following scopes: [\'read:project\']'), 'The GitHub token needs the read:project scope to show board status.');
   assert.match(myWorkBoardsError('boom'), /^Board status unavailable: boom/);
   assert.match(myWorkTrackedQuery([3, 12]), /i3: issue\(number: 3\) \{ \.\.\.tracked \}\n\s+i12: issue\(number: 12\)/);
-});
-
-// ── The ranking ───────────────────────────────────────────────────────────────────────────────
-
-const STATUSES = {
-  'lte-pr-3': {
-    kind: 'review', stage: 'findings', pr: 3, round: 1, agent: 'idle', title: 'Pull 3', links: [{ label: 'PR #3', url: 'https://github.com/o/r/pull/3' }],
-  },
-  scratch: {
-    kind: 'other', stage: '', pr: 0, round: 1, agent: 'none', title: 'Scratch', links: [],
-  },
-};
-
-function sources(over = {}) {
-  const q = myWorkQueue({
-    github: polled(), status: STATUS_OK, pool: POOL, boards: BOARDS, now: NOW,
-  });
-
-  return {
-    work:       workOfQueue(q),
-    statuses:   STATUSES,
-    workspaces: [{ name: 'lte-pr-3' }, 'scratch'],
-    dependabot: { groups: [{ slug: 'ghsa-1', ghsaId: 'GHSA-1', severity: 'high', packages: ['x'], prs: [] }], prs: [{ number: 50, packageName: 'y', fromVersion: '1', toVersion: '2', ci: { failing: 0, pending: 0 } }] },
-    botReviews: {},
-    repo:       'rancher/dashboard',
-    agentOf:    (name) => (name === 'scratch' ? 'input' : STATUSES[name]?.agent || 'none'),
-    ...over,
-  };
-}
-
-test('one ranking: rankInputs over the queue\'s work, the stages, the agents as they are now, the advisories and the bumps', () => {
-  const ranked = priorityQueue(rankInputs(sources()));
-
-  assert.deepEqual(ranked.map((i) => [i.key, i.rule, i.score]), [
-    ['ws:scratch', 'agent-question', 100],
-    ['ws:lte-pr-3', 'review-findings', 90],
-    ['pr:o/r#2', 'reviewing-pushed', 58],
-    ['pr:o/r#1', 'reviewing-asked', 56],
-    ['issue:x/y#5', 'issue-started', 48],
-    ['mine:o/r#4', 'mine-draft-green', 40],
-    ['alert:ghsa-1', 'advisory-high', 32],
-    ['pool:unassigned', 'pick-up', 20],
-    ['bot:50', 'bot-green', 15],
-  ]);
-  const keys = ranked.map((i) => i.key);
-
-  assert.equal(keys[0], 'ws:scratch', 'the agent read at ranking time: a question outranks everything');
-  assert.ok(keys.includes('ws:lte-pr-3') && !keys.includes('pr:o/r#3'), 'a workspace speaks for its pull request, once');
-  assert.ok(keys.indexOf('pr:o/r#1') < keys.indexOf('alert:ghsa-1'), 'asked by name before a high advisory');
-  assert.ok(ranked.find((i) => i.key === 'pr:o/r#2')?.rule === 'reviewing-pushed', 'pushed since the review, and asked again');
-  assert.ok(!keys.includes('pr:o/r#7'), 'an assigned pull request is not a review');
-});
-
-test('the weights are handed in, not left in the module: one ranking with them does not change the next without', () => {
-  const heavy = priorityQueue(rankInputs(sources({ weights: { 'pick-up': 999 } })));
-
-  assert.equal(heavy[0].key, 'pool:unassigned');
-  const plain = priorityQueue(rankInputs(sources()));
-
-  assert.equal(plain.find((i) => i.key === 'pool:unassigned').score, 20, 'the next caller is not told the last one\'s weights');
-  assert.equal(weightOf('pick-up'), 20);
-  assert.equal(weightOf('pick-up', { 'pick-up': 7 }), 7);
-  assert.doesNotMatch(read('priority.ts'), /^let weights/m, 'no module state');
-  // A manual task is worth what the weights say a manual task is, unless it says itself.
-  const task = {
-    id: 't1', title: 'Write it up', needs: 'Do it', why: 'you said so', score: Number.NaN, kind: 'signal', url: '', workspace: '', created: T0,
-  };
-
-  assert.equal(manualTaskItem(task, { manual: 61 }).score, 61);
-  assert.equal(manualTaskItem({ ...task, score: 3 }, { manual: 61 }).score, 3);
-  const withTask = priorityQueue(rankInputs(sources({ tasks: [task], weights: { manual: 61 } })));
-
-  assert.ok(withTask.some((i) => i.key === 'manual:t1' && i.score === 61));
-});
-
-test('Focus\'s repositories narrow the queue, the pool aside; and both pages rank through rankInputs', () => {
-  const only = rankInputs(sources({ repos: ['X/Y'] }));
-
-  assert.deepEqual(only.work.issues.map((i) => i.key), ['x/y#5'], 'compared without case');
-  assert.deepEqual(only.work.reviewing, []);
-  assert.equal(only.work.unassigned.length, 1, 'the pool is one repository\'s and never scoped');
-  const not = rankInputs(sources({ without: ['o/r'] }));
-
-  assert.deepEqual(not.work.mine, []);
-  assert.deepEqual(not.work.issues.map((i) => i.key), ['x/y#5']);
-  assert.equal(scopeWork(null, ['a/b']), null);
-
-  const focus = read('pages/Focus.vue');
-  // My Work's Priority tab is the Next up widget since the editable home: Focus's weights and tasks, and
-  // Focus's repositories unless the widget is set to its own.
-  const page = read('components/home/widgets/NextUpWidget.vue');
-
-  assert.match(focus, /priorityQueue\(rankInputs\(\{[\s\S]{0,400}agentOf,\n\s+weights:\s+cfg\.weights,\n\s+tasks:\s+cfg\.tasks,\n\s+repos:\s+cfg\.repos,\n\s+without:\s+cfg\.without,/);
-  // Since Next up's Order v2 (2026-11-27) its order is next-up.mjs's one table, not Focus's weights (the spec's A4):
-  // it keeps Focus's repositories and tasks, and the deck alone ranks through rankInputs.
-  assert.match(page, /\.\.\.this\.scope, hideRules: this\.config\.hideRules \|\| \[\]/);
-  assert.match(page, /\{ repos: focus\.repos \|\| \[\], without: focus\.without \|\| \[\] \}/);
-  assert.match(page, /tasks: this\.data\.focus\?\.tasks \|\| \[\]/);
-  assert.doesNotMatch(page, /priorityQueue\(|weights/);
-  assert.equal((focus.match(/priorityQueue\(/g) || []).length, 1, 'one call, through rankInputs');
-  assert.match(read('focus.ts'), /released\(item, state, agents, config\.weights\)/);
 });
 
 // ── The routes, against fakes ─────────────────────────────────────────────────────────────────
@@ -1191,15 +1085,13 @@ test('how an answer stands: fresh, stale with what it last read, setup for no to
   assert.equal(MY_WORK_QUEUE_PATH, '/my-work/queue');
 });
 
-test('the pages: a queue that cannot be had is a reason over what was drawn, never an empty table or deck', () => {
+test('the pages: a queue that cannot be had is a reason over what was drawn, never an empty table', () => {
   const github = read('github.ts');
   // My Work since the editable home: the page, its one store, and the widgets that draw the queue.
   const page = read('pages/MyWork.vue');
   const store = read('home/home-data.ts');
   const prs = read('components/home/widgets/PrListWidget.vue');
   const next = read('components/home/widgets/NextUpWidget.vue');
-  const focus = read('pages/Focus.vue');
-  const deck = read('components/focus/FocusDeck.vue');
 
   // The read never throws: a failure is `unavailable` with the reason.
   assert.match(slice('export async function readMyWorkQueue(', github), /try \{\n\s+return queueOf\(await devApi\(MY_WORK_QUEUE_PATH\)\);\n\s+\} catch \(e\) \{\n\s+return queueOf\(null, e\);/);
@@ -1219,11 +1111,6 @@ test('the pages: a queue that cannot be had is a reason over what was drawn, nev
   for (const text of [page, store, prs, next]) {
     assert.doesNotMatch(text, /import \{[^}]*\bmyWork\b[^}]*\} from '[./]+\/github'/, 'the page\'s own searches are not read');
   }
-  // Focus: no token is the setup it asks for; anything else is said where the empty state would be.
-  assert.match(focus, /setupNeeded\.value = queue\.standing\.state === 'setup' \? queue\.standing\.note : '';\n\s+queueUnavailable\.value = queue\.standing\.state === 'unavailable' \? queue\.standing\.note : '';/);
-  assert.match(focus, /:unavailable="queueUnavailable"/);
-  assert.match(focus, /unwatchQueue = watchMyWorkQueue\(\(queue\) => queuePushed\?\.\(queue\)\);/);
-  assert.match(deck, /<UiEmptyState\n\s+v-else-if="setup"[\s\S]*<UiEmptyState\n\s+v-else-if="unavailable"\n\s+:key="'unavailable'"\n\s+data-testid="focus-queue-unavailable"/);
   // The Jira tab: a dev-api older than its route still has one, assembled by the page as before.
   const jira = read('jira.ts');
 

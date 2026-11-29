@@ -53,7 +53,7 @@ test('the library itself, its catalog sources and a shim that says why are not f
 
   assert.deepEqual(checkLibraryImports('ui/base/UiButton.vue', src), []);
   assert.deepEqual(checkLibraryImports('components/DevModal.vue', src, librarySources), []);
-  assert.deepEqual(checkLibraryImports('components/focus/card-modules.ts', `${ src } // ui-lint-allow: a card asks for it by name`), []);
+  assert.deepEqual(checkLibraryImports('components/Shim.ts', `${ src } // ui-lint-allow: a module asks for it by name`), []);
   assert.deepEqual(checkLibraryImports('components/Fine.vue', "import { UiModal as DevModal, UiButton } from '../ui';"), []);
 });
 

@@ -1,4 +1,4 @@
-// How much of dev-api's shipped bundle live dev's Phase 5b (docs/live-dev/plan.md §8, "Phase 5b, as built": the
+// How much of dev-api's shipped bundle live dev's Phase 5b (agents/docs/live-dev/plan.md §8, "Phase 5b, as built": the
 // release runner and Job) added, by the pieces it added whole:
 //
 //   - release-runner.mjs as the bundle inlines it: the rules, the ship template, the Job and its four steps' scripts,

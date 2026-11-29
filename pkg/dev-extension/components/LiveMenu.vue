@@ -1,5 +1,5 @@
 <script>
-// The Dev menu's Live section (docs/live-dev/plan.md, "Phase 3b" and "Always on"): the live build's state, switching this
+// The Dev menu's Live section (agents/docs/live-dev/plan.md, "Phase 3b" and "Always on"): the live build's state, switching this
 // tab to live and back, opening a live tab, and a newer build ready in a live tab; and the release dev-api's runner is on
 // (Phases 5b and 5c: its build, its install by an admin page, the checks after it, a rollback) with the release pin and
 // the owner's Clear, which the drawer's Ship view drew until the Live tab went. The owner's alone (decision 5: admins

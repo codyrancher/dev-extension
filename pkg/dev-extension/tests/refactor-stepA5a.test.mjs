@@ -1,5 +1,5 @@
 // Step A5a of the data-model refactor: a conversation's pane is agents-api's
-// (docs/data-model/refactor-plan.md, step A5, split into A5a, A5b and A5c).
+// (agents/docs/data-model/refactor-plan.md, step A5, split into A5a, A5b and A5c).
 //
 // Until A5a the page typed into an agent-pod pane, pressed its keys, wrote an image beside it and
 // read its MCP servers, its files, a command's description, what it showed and whether it had come
@@ -1104,7 +1104,7 @@ test('sendToPane: one call for a running pane; a stopped one started, waited for
 
   rig.answers.push({ said: 'SENT' });
   await mod.sendToPane('p-ws-2', '1');
-  assert.deepEqual(asked(rig), [['POST', '/dev-api/conversations/p-ws-2/type', { text: '1' }]], 'Focus\'s answer to a dialog: one request');
+  assert.deepEqual(asked(rig), [['POST', '/dev-api/conversations/p-ws-2/type', { text: '1' }]], 'an inline chat\'s answer to a dialog: one request');
 
   rig.calls.length = 0;
   rig.answers.push({ said: 'NOPANE' }, { id: 'p-ws-2', started: true }, { ready: false, text: 'NOTREADY' }, { ready: true, text: 'READY' }, { said: 'SENT' });

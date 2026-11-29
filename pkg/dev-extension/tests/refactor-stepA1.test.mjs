@@ -1,7 +1,7 @@
 // Step A1 of the data-model refactor: agents-api (the agent pod's state service) reached by dev-api
 // over a Service, supervised by dev-api's lease holder, and the one place each conversation's state
-// is computed - with the one copy of the rules, agent-activity.mjs (docs/data-model/refactor-plan.md,
-// step A; critique-dedupe.md finding 2).
+// is computed - with the one copy of the rules, agent-activity.mjs (agents/docs/data-model/refactor-plan.md,
+// step A; DD-2 in proposed-model.md).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';

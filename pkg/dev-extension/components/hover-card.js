@@ -2,8 +2,7 @@
 //
 // A mixin rather than a composable because the lists that use it are options-API components,
 // and because what it provides is a few handlers and one piece of state - the shape a mixin is
-// actually good at. The timing is hover-open.ts, which the Focus view's corner card shares;
-// where the card goes is HoverCard's.
+// actually good at. The timing is hover-open.ts; where the card goes is HoverCard's.
 import { hoverOpen } from './hover-open';
 
 export default {

@@ -1,6 +1,6 @@
 // external-services-api's Jira: the token, and the calls dev-api makes with it.
 //
-// Step B2 of the data-model refactor (docs/data-model/refactor-plan.md) moved these out of dev-api,
+// Step B2 of the data-model refactor (agents/docs/data-model/refactor-plan.md) moved these out of dev-api,
 // which since then holds no Jira token and calls Jira only through this service. The Jira it reaches (`jiraBase`) is a
 // Jira *Server*, its token a bearer token read from the per-person stores by the rule every reader
 // shares (atlassian.mjs).

@@ -22,15 +22,13 @@
  * raises most often is what the rest of the function looks like.
  *
  * That control used to be a chip floated into a header, and the header drew whenever *either* a
- * label or the chip was there. `ChangeSet` passes no label, so on all seven diff cards in the deck
- * `.cv__head` measured `{h: 39, label: "", kids: 1}`: a full-width band of `--surface-raised` with
- * nothing in it but one right-floated chip, sitting on top of every piece of code in the view. On
- * the open-pr card the whole code pane was 99px, so 39% of it was an empty strip, and in all four
- * diff screenshots it read as a rendering failure. A header draws when there is a heading; the way
+ * label or the chip was there, so a caller that passed no label got a full-width band with nothing
+ * in it but one right-floated chip, sitting on top of every piece of code in the view: it read as
+ * a rendering failure. A header draws when there is a heading; the way
  * out of a hunk goes at the end of the hunk, which is where a diff puts it everywhere else.
  */
 import { computed, ref } from 'vue';
-import AppIcon from '../focus/AppIcon.vue';
+import AppIcon from '../icons/AppIcon.vue';
 import {
   Box, Divider, Row, Stack, UiButton, UiCode, UiText,
 } from '../../ui';

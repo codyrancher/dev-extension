@@ -72,7 +72,6 @@ export default {
     role="dialog"
     :aria-label="card.label || card.title || 'Details'"
     :anchor="card.anchor"
-    :holds="false"
     pointer
     @close="$emit('drop')"
     @mouseenter="$emit('keep')"

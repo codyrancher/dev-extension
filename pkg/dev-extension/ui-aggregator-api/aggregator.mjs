@@ -1,6 +1,6 @@
 // ui-aggregator-api: a Kubernetes aggregated API that knows who is calling (step C1).
 //
-// The owner's partition (docs/data-model/refactor-plan.md): ui-aggregator-api becomes the only thing
+// The owner's partition (agents/docs/data-model/refactor-plan.md): ui-aggregator-api becomes the only thing
 // the extension talks to for extension-specific actions, registered as an APIService so the apiserver
 // authenticates the person and forwards who they are. It runs as its own process (server.mjs, its own
 // Deployment), not in dev-api's: while its APIService is unavailable, discovery of its group fails,

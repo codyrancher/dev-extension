@@ -137,63 +137,6 @@ export interface ConversationNow {
   cost?: number | null;
 }
 
-export interface ConversationSnapshot {
-  epoch: string;
-  /** The loop has stopped; everything here is history. Not the same as a failed exec. */
-  stale: boolean;
-  /** The last listing failed. The states are old rather than wrong - say so, do not act on it. */
-  ok: boolean;
-  detail: string;
-  podSettled: boolean;
-  conversations: Record<string, ConversationNow>;
-}
-
-/**
- * A snapshot out of dev-api's own answer: the guard and the shape, in one place.
- *
- * This exists because `/conversations` is now watched on the page's socket, and a watched path
- * delivers dev-api's answer *verbatim* - the route's `conversations` is an array, sorted by when
- * each last changed, while a `ConversationSnapshot` keys them by id because every consumer looks
- * one up by id. Normalising inside `conversationSnapshot` alone was fine while a fetch was the
- * only way in; it is not fine now, and a subscriber that assigned the frame straight through got
- * an array under the Record's type and silently missed on every lookup. So both ways in - the
- * fetch below and a push - come through here, and the guard travels with the shape rather than
- * being the thing a second caller forgets.
- *
- * `null` for an answer that is not saying anything. See the fetch below for why empty is not the
- * same as nothing there.
- */
-export function snapshotFromAnswer(answer: Json): ConversationSnapshot | null {
-  /*
-   * Nothing to say is not the same as nothing there.
-   *
-   * The guard used to be `!answer?.conversations`, and an empty array is truthy - so for the half
-   * minute after dev-api restarted, before its first listing had run, this answered "a snapshot
-   * with no conversations" and the deck drew every agent as gone. So a snapshot is only used when
-   * it is actually saying something: empty, stale, or a listing that failed leave Focus with what
-   * it held. What each conversation is DOING, for every other surface, is `heardConversations`
-   * below, which keeps the document whatever it says and lets the page say how old it is.
-   */
-  if (!answer?.conversations?.length || answer.stale || answer.ok === false) {
-    return null;
-  }
-
-  return {
-    epoch:         String(answer.epoch || ''),
-    stale:         false,
-    ok:            answer.ok !== false,
-    detail:        String(answer.detail || ''),
-    podSettled:    answer.podSettled !== false,
-    conversations: Object.fromEntries((answer.conversations as Json[]).map((c) => [String(c.id), c as ConversationNow])),
-  };
-}
-
-export async function conversationSnapshot(): Promise<ConversationSnapshot | null> {
-  const answer = await devFetch(`${ DEV_API }/conversations`).catch(() => null);
-
-  return snapshotFromAnswer(answer);
-}
-
 /** Look now, for a caller that has just changed something. One call, best effort. */
 export function refreshConversations(): Promise<void> {
   return devFetch(`${ DEV_API }/conversations/refresh`, { method: 'POST' }).then(() => undefined).catch(() => undefined);
@@ -359,7 +302,7 @@ export async function startConversationPane(id: string, { cli = '' }: { cli?: st
 // dev-api's to say, and nobody else's. agents-api works each conversation's state out with the one
 // copy of the rules (agent-activity.mjs), dev-api folds it into its `/conversations` document and
 // pushes that on the page's socket, and every surface here draws from that one document: the
-// sidebar's dot (workspace-status.ts), the rail's tabs, the drawer's, Focus. The page used to read
+// sidebar's dot (workspace-status.ts), the rail's tabs, the drawer's, Next up. The page used to read
 // the pod's raw signals and run the rules itself, in three places, and the copies were how a dot
 // and a tab came to say different things about one conversation.
 //

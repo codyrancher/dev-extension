@@ -1,4 +1,4 @@
-// Live reload (the owner's word, 2026-11-17: "Can we get live reload working?"; docs/live-dev/plan.md, "Live reload"):
+// Live reload (the owner's word, 2026-11-17: "Can we get live reload working?"; agents/docs/live-dev/plan.md, "Live reload"):
 // a live tab reloads itself onto each build the tool serves, never under the person, and a tab that wanted live and
 // fell back to stable goes live again on a build it has not tried. Each build is tried once per tab.
 //

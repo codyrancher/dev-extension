@@ -473,8 +473,8 @@ export function renderPlain(text: string, parts?: PromptPart[]): string {
      * One element per line, so a wrap can be told from a newline.
      *
      * A pasted line is often one very long line - a prompt, a stack trace, a summary written as
-     * a paragraph - and it ran off the right edge of the Focus chat, which draws these `pre`
-     * with `white-space: pre`. Wrapping it is the easy half. The hard half is that a wrapped
+     * a paragraph - and it ran off the right edge of a chat that draws these `pre` with
+     * `white-space: pre`. Wrapping it is the easy half. The hard half is that a wrapped
      * line and two real lines then look identical, which for pasted text is a change of meaning.
      *
      * CSS cannot mark a soft wrap: there is no selector for "where the browser broke this", and

@@ -25,7 +25,7 @@ import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import Underline from '@tiptap/extension-underline';
 import Placeholder from '@tiptap/extension-placeholder';
-import MediaViewer from '../focus/MediaViewer.vue';
+import MediaViewer from '../media/MediaViewer.vue';
 import LabelSearchInput from './LabelSearchInput.vue';
 import TitleBar from './TitleBar.vue';
 import EditorToolbar from './EditorToolbar.vue';

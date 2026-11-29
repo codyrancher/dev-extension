@@ -1,4 +1,4 @@
-// The release runner (docs/live-dev/plan.md §8, "Phase 5b"): what an experiment's Ship becomes once its agent has
+// The release runner (agents/docs/live-dev/plan.md §8, "Phase 5b"): what an experiment's Ship becomes once its agent has
 // pushed `main` with a version bump. dev-api's Lease holder builds and publishes it in the cluster, in a Job in the
 // experiment workspace's namespace, as that workspace's own account (decision D); installing it stays the owner's:
 // since Phase 5c an open admin tab installs it as the person (release-install.mjs), and release-verify.mjs checks it.
@@ -84,7 +84,7 @@ export const RELEASE_RUNNER_IMAGES = {
 export const RELEASE_RUNNER_STEPS = ['fetch', 'build', 'site', 'push'];
 /**
  * What each step may use. `build` from a measurement of this repository's own install, tests and build-pkg in
- * node:24 at nice 19 under a three-core quota (docs/live-dev/plan.md, "Phase 5b, as built"): install 18 s and 0.8 GiB
+ * node:24 at nice 19 under a three-core quota (agents/docs/live-dev/plan.md, "Phase 5b, as built"): install 18 s and 0.8 GiB
  * of working set with the cache warm (37 s and 1.0 GiB cold); the tests 93 s and 0.4 GiB; build-pkg 44 to 62 s and
  * 4.0 to 6.9 GiB, its thread-loader and terser workers one per core the node has, whatever the quota. So three cores
  * (it held about 2.2 on average and touched the quota), and 10Gi, half again over the worst build seen. The others

@@ -1,11 +1,9 @@
 // What Next up reads, beyond the page's own sources (home-data.ts): the agent conversations, the workspace
-// statuses, Focus's tasks and scope (read again when they change, not once a bundle: defect 9), the Jira
-// queue only on interrupt duty, and, for the rows on show, what their PR holds (drafted replies, findings,
+// statuses, the Jira queue only on interrupt duty, and, for the rows on show, what their PR holds (drafted replies, findings,
 // the CI verdict), at most 8 subjects and each at most once a minute. It only reads.
 import { reactive, watch } from 'vue';
 import { onConversations } from '../conversations';
 import { workspaceStatuses, statusDoc } from '../workspace-status';
-import { readFocusConfig } from '../focus';
 import { devApi, ciVerdict, approvalsOf } from '../reviews';
 import { topReviewers } from '../github';
 import { sinceYourReview } from './next-up-since.mjs';
@@ -29,7 +27,6 @@ export const nextUpData = reactive({
   /** The workspace names (sorted, one per line) the last status read was for, and whether dev-api's document had landed by then. */
   statusesFor:   null as string | null,
   statusesDoc:   false,
-  focus:         null as Json,
   /** What each subject's PR holds, by `owner/repo#n` (next-up.mjs workspaceItems / mineItems `context`). */
   context:       {} as Record<string, Json>,
   /**
@@ -92,10 +89,6 @@ async function readStatuses() {
   nextUpData.statusesDoc = !!statusDoc.at || !!statusDoc.failed;
 }
 
-async function readFocus() {
-  nextUpData.focus = await readFocusConfig().catch(() => nextUpData.focus);
-}
-
 /** Follow everything Next up draws while it is on the page; the last one out stops. */
 export function watchNextUp(): () => void {
   if (!watchers++) {
@@ -117,7 +110,6 @@ export function watchNextUp(): () => void {
       watch(() => statusDoc.at || statusDoc.failed, () => readStatuses()),
     ];
     readStatuses();
-    readFocus();
   }
 
   return () => {
@@ -127,11 +119,6 @@ export function watchNextUp(): () => void {
       stopJira();
     }
   };
-}
-
-/** Focus's tasks and scope again: when the prefs push says Focus changed (a task written on the deck). */
-export function focusChanged() {
-  return readFocus();
 }
 
 let jiraStop: (() => void) | null = null;

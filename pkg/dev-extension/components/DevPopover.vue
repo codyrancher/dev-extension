@@ -11,9 +11,8 @@
 // This is all of that once:
 //
 //   - teleported to the body, because every one of them is opened from inside something that
-//     clips - a scrolling tab row, a card that is `overflow: hidden` four boxes deep and
-//     transformed by the deck besides, a column in a dialog - and no z-index reaches out of a
-//     clipping ancestor;
+//     clips - a scrolling tab row, a card that is `overflow: hidden` four boxes deep, a column
+//     in a dialog - and no z-index reaches out of a clipping ancestor;
 //   - placed by menu-place.mjs from what the control and the panel actually measure, after the
 //     panel has rendered (it is hidden for that one frame rather than drawn somewhere and
 //     moved), and placed again on any scroll or resize while it is open, because the panel is
@@ -77,16 +76,6 @@ export default {
       default: 'below',
     },
 
-    /**
-     * In the Focus view's look rather than the dashboard's. Its tokens are declared on
-     * `.dev-focus`, and this is on the body, outside that element - so the class travels with
-     * the panel, as it does with DevModal's `focus`.
-     */
-    focus: {
-      type:    Boolean,
-      default: false,
-    },
-
     /** Along the bottom of the screen rather than beside the anchor: the shape a phone wants. */
     sheet: {
       type:    Boolean,
@@ -101,11 +90,6 @@ export default {
     pointer: {
       type:    Boolean,
       default: false,
-    },
-    /** False for a hover card. See `holds` in layers.ts. */
-    holds: {
-      type:    Boolean,
-      default: true,
     },
 
     role: {
@@ -196,7 +180,6 @@ export default {
       }
       this.placed = false;
       this.layer = {
-        holds:     this.holds,
         // The sheet's scrim is its own: a tap there closes it on the click, so the click lands on nothing underneath.
         contains:  (node) => !!(this.$refs.panel?.contains(node) || this.anchorEl()?.contains(node) || this.$refs.scrim?.contains(node)),
         onOutside: () => this.$emit('close', 'outside'),
@@ -338,36 +321,28 @@ export default {
       aria-hidden="true"
       @click="$emit('close', 'scrim')"
     />
-    <!-- The Focus view's popovers ease in; the dashboard's menus are simply there. -->
-    <Transition
-      name="dev-popover"
-      :css="focus"
+    <div
+      v-if="open"
+      ref="panel"
+      v-bind="$attrs"
+      class="dev-popover"
+      :class="{
+        'dev-popover--above': at.above,
+        'dev-popover--capped': !!at.maxHeight && !sheet,
+        'dev-popover--sheet': sheet,
+        [`dev-popover--point-${ point.edge }`]: !!point.edge && !sheet,
+      }"
+      :role="role"
+      :style="placement"
     >
       <div
-        v-if="open"
-        ref="panel"
-        v-bind="$attrs"
-        class="dev-popover"
-        :class="{
-          'dev-focus': focus,
-          'dev-popover--focus': focus,
-          'dev-popover--above': at.above,
-          'dev-popover--capped': !!at.maxHeight && !sheet,
-          'dev-popover--sheet': sheet,
-          [`dev-popover--point-${ point.edge }`]: !!point.edge && !sheet,
-        }"
-        :role="role"
-        :style="placement"
-      >
-        <div
-          v-if="sheet"
-          class="dev-popover__grabber"
-          aria-hidden="true"
-          @pointerdown="dragStart"
-        />
-        <slot />
-      </div>
-    </Transition>
+        v-if="sheet"
+        class="dev-popover__grabber"
+        aria-hidden="true"
+        @pointerdown="dragStart"
+      />
+      <slot />
+    </div>
   </Teleport>
 </template>
 
@@ -399,19 +374,6 @@ export default {
   &--sheet {
     overflow-y:          auto;
     overscroll-behavior: contain;
-  }
-
-  // The Focus view's: its surface, its stronger edge, its larger radius and its own padding.
-  &--focus {
-    min-width:     220px;
-    max-width:     min(420px, 80vw);
-    padding:       var(--s3);
-    background:    var(--surface);
-    color:         var(--text);
-    border-color:  var(--border-strong);
-    border-radius: var(--r-lg);
-    box-shadow:    var(--shadow-3);
-    font-family:   var(--font);
   }
 
   // The point: a square turned to a diamond, half of it out past the edge facing the anchor, in the
@@ -474,8 +436,4 @@ export default {
   background: var(--dev-scrim);
 }
 
-.dev-popover-enter-active { transition: opacity var(--fast) var(--ease-out), transform var(--fast) var(--ease-out); }
-.dev-popover-leave-active { transition: opacity var(--fast) linear; }
-.dev-popover-enter-from,
-.dev-popover-leave-to { opacity: 0; transform: translateY(-4px); }
 </style>

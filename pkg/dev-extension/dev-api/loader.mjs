@@ -2,7 +2,7 @@
 // `node /seed/server.mjs` starts. The server itself sits beside it in the same mount as
 // `server.mjs.gz.b64`, gzipped and then base64'd, because the page writes that ConfigMap with one
 // PUT through Rancher's proxy, the proxy refuses a body over 1 MiB, and the plain source was heading
-// for that (docs/data-model/refactor-plan.md, "The dev-api source outgrew Rancher's proxy").
+// for that (agents/docs/data-model/refactor-plan.md, "The dev-api source outgrew Rancher's proxy").
 //
 // The command cannot point anywhere else: the page creates the Deployment once and never rewrites
 // it, so every cluster runs `/seed/server.mjs` for ever, and the name has to stay the entry point.

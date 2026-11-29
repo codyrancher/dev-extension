@@ -50,7 +50,7 @@ const VUE_BUILTINS = new Set([
   'template', 'slot', 'component', 'transition', 'transition-group', 'keep-alive', 'teleport', 'suspense',
 ]);
 
-const DOMAIN_IMPORT_RE = /(?:from\s+['"]|import\s*\(\s*['"])\.\.?\/.*(?:api|github|reviews|workspace|rancher|jira|strata|focus|prefs|events|recent|agent|chat|pod|lte|certs|secrets|my-work|pages\/)/i;
+const DOMAIN_IMPORT_RE = /(?:from\s+['"]|import\s*\(\s*['"])\.\.?\/.*(?:api|github|reviews|workspace|rancher|jira|strata|prefs|events|recent|agent|chat|pod|lte|certs|secrets|my-work|pages\/)/i;
 const HARDCODED_COLOR_RE = /#[0-9a-fA-F]{3,8}\b|rgba?\s*\(/;
 
 function lineCol(source, index) {

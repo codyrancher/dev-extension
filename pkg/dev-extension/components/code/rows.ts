@@ -1,18 +1,60 @@
 // One row of code, whatever is drawing it.
 //
-// Four places in this extension draw lines of code and until now each had its own idea of what a
+// Three places in this extension draw lines of code and until now each had its own idea of what a
 // line is: the pull request tab's `DiffRow` (a table with expand rows and comment anchors), the
-// review tab's copy of it, the rail's copy of that, and the Focus deck's `DiffLine`. The markup
-// and the add/delete colours had been copied three times and had started to drift - one of them
-// wrapped, two scrolled sideways, one highlighted syntax and the others did not.
+// review tab's copy of it, and the rail's copy of that. The markup and the add/delete colours had
+// been copied and had started to drift - one of them wrapped, two scrolled sideways, one
+// highlighted syntax and the others did not.
 //
 // So: one row type, one renderer (CodeView), and adapters at the edges. A caller keeps the shape
 // its API gave it and converts here; nothing has to change its data model to be drawn properly.
 
-import { parsePatch } from '../../focus-review';
-import type { DiffLine } from '../../focus-review';
 import { highlightLines, escapeHtml } from '../pr/diff';
 import type { DiffRow } from '../pr/diff';
+
+/** One line of a unified diff, with the numbers from both sides. */
+interface PatchLine {
+  type: 'context' | 'add' | 'del';
+  old?: number;
+  new?: number;
+  text: string;
+}
+
+/**
+ * A patch, as lines with both sides' numbers.
+ *
+ * GitHub's patch is one string of unified diff with `@@` headers; the new side's numbers are what a
+ * line is found by, and only the headers know them.
+ */
+function parsePatch(patch: string): PatchLine[] {
+  const out: PatchLine[] = [];
+  let oldNo = 0;
+  let newNo = 0;
+
+  for (const raw of String(patch || '').split('\n')) {
+    const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+
+    if (header) {
+      oldNo = Number(header[1]);
+      newNo = Number(header[2]);
+      continue;
+    }
+    if (raw.startsWith('+')) {
+      out.push({ type: 'add', new: newNo++, text: raw.slice(1) });
+    } else if (raw.startsWith('-')) {
+      out.push({ type: 'del', old: oldNo++, text: raw.slice(1) });
+    } else if (raw.startsWith('\\')) {
+      // "\ No newline at end of file": not a line of the file.
+      continue;
+    } else {
+      out.push({
+        type: 'context', old: oldNo++, new: newNo++, text: raw.replace(/^ /, ''),
+      });
+    }
+  }
+
+  return out;
+}
 
 /**
  * What a row is, for drawing.
@@ -72,17 +114,6 @@ export function fromRailRows(rows: RailRow[]): CodeRow[] {
 const KIND: Record<string, CodeRow['kind']> = {
   add: 'add', del: 'del', context: 'ctx', ctx: 'ctx', hunk: 'hunk', expand: 'expand',
 };
-
-/** The Focus deck's lines (focus-review.ts), as rows. */
-export function fromDiffLines(lines: DiffLine[]): CodeRow[] {
-  return (lines || []).map((line) => ({
-    kind: KIND[line.type] || 'ctx',
-    old:  line.old ?? null,
-    new:  line.new ?? null,
-    text: line.text,
-    meta: line,
-  }));
-}
 
 /** The pull request tab's rows (components/pr/diff.ts), as rows. */
 export function fromDiffRows(rows: DiffRow[]): CodeRow[] {

@@ -76,4 +76,4 @@ export const RELEASE_NOTES: ReleaseNote[] = [
 ];
 
 /** What this bundle's agent pod boots, as the chart's `dev.rancher.io/agent-boot` annotation says it. */
-export const RELEASE_AGENT_BOOT = "85771aa4502cb6d5";
+export const RELEASE_AGENT_BOOT = "784e4c497b803d4d";

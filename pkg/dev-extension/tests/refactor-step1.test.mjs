@@ -1,4 +1,4 @@
-// Step 1 of the data-model refactor: correctness hotfixes (docs/data-model/refactor-plan.md).
+// Step 1 of the data-model refactor: correctness hotfixes (agents/docs/data-model/refactor-plan.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -75,25 +75,7 @@ test('a changed conversation write moves the stage now and is pushed now', () =>
   assert.match(body, /kickStatusTick\(\);\n\s*hubPublish\(\(p\) => p === '\/conversations'\);/);
 });
 
-test('a Focus card reads and acts on its own repository, not rancher/dashboard by default', () => {
-  const artifacts = source('focus-artifacts.ts');
-  const focus = source('pages/Focus.vue');
-  const subjectOf = artifacts.slice(artifacts.indexOf('export function subjectOf('), artifacts.indexOf('\n}\n', artifacts.indexOf('export function subjectOf(')));
-
-  assert.match(subjectOf, /github\\\.com\\\/\(\[\^\/\\s\]\+\\\/\[\^\/\\s#\?\]\+\)\\\/\(\?:pull\|issues\)\\\//, 'the repository off the card\'s link');
-  assert.match(subjectOf, /repo:\s+linked \|\| \(task\.workspace \? repoOf\(task\.workspace\) : DEFAULT_REPO\),/);
-  assert.match(artifacts, /prDetail\(subject\.pr, subject\.repo\)/);
-  assert.match(artifacts, /ciOf\(subject\.pr, subject\.repo, detail,/);
-  assert.match(artifacts, /ciFailures\(pr, repo\)/);
-  assert.match(artifacts, /ciFailureDetail\(pr, Number\(pick\.id\), repo\)/);
-  assert.doesNotMatch(artifacts, /issueBody\(DEFAULT_REPO,/);
-  assert.doesNotMatch(artifacts, /`(Pull request|Issue): \$\{ DEFAULT_REPO \}#/);
-  assert.match(focus, /startPrReview\(store, \{ number: pr, title: task\.title \}, repo\)/);
-  assert.match(focus, /startIssueFix\(store, \{ number: issue, title: task\.title \}, repo\)/);
-});
-
 test('a conversation\'s pane is read in the agent pod, where it runs', () => {
   assert.doesNotMatch(source('workspace-tools.ts'), /conversationPane/, 'the workspace-pod reader is gone');
   assert.match(source('reviews.ts'), /await sessionPane\(attach\.id, 80\)/);
-  assert.match(source('focus-artifacts.ts'), /await sessionPane\(session\.id, 40\)/);
 });

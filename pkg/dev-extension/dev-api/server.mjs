@@ -196,7 +196,7 @@ const ROOT = 'https://kubernetes.default.svc';
 
 /*
  * Every call this process makes, counted by kind a minute at a time and served on GET
- * /system/calls: the measure each step of the data-model refactor is checked against (docs/
+ * /system/calls: the measure each step of the data-model refactor is checked against (agents/docs/
  * data-model/refactor-plan.md, step 0). Everything outbound goes through `fetch` - the apiserver,
  * the in-cluster services, the registries - so wrapping it once counts them all; execs are
  * counted in podExec and the hub's reads and frames in pump and hubPublish. GitHub is not among
@@ -2387,7 +2387,7 @@ const WORKSPACES_ROOT = process.env.WORKSPACES_ROOT || '/dev-workspaces';
 
 // ── This release, and a copy of its source ──────────────────────────────────────────────────
 //
-// Live dev's Phase 5a (docs/live-dev/plan.md §9, "Phase 5a, as built"): which release this process
+// Live dev's Phase 5a (agents/docs/live-dev/plan.md §9, "Phase 5a, as built"): which release this process
 // runs, read once at start from its own mount, which GET / names; and a copy of each release's
 // source on the workspaces disk, so a rollback has an older release's source to put back after the
 // kubelet has swapped the mount to a newer one. The rules are release-copies.mjs's.
@@ -2962,113 +2962,6 @@ async function readSkill(name) {
   };
 }
 
-// ── Focus ───────────────────────────────────────────────────────────────────────────────────
-//
-// One ConfigMap, three keys. Written whole rather than merged key by key, because the three are
-// edited one at a time by whoever is editing them - the weights panel writes weights, the card
-// editor writes cards - and a PUT carrying one of them must not drop the other two.
-
-const FOCUS_MAP = process.env.DEV_FOCUS_MAP || 'dev-focus';
-
-async function readFocus() {
-  try {
-    const map = await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ FOCUS_MAP }`);
-    const read = (key) => {
-      try {
-        return JSON.parse(map.data?.[key] || 'null');
-      } catch {
-        return null;
-      }
-    };
-
-    return {
-      cards:   read('cards.json'),
-      weights: read('weights.json'),
-      tasks:   read('tasks.json'),
-      /*
-       * Which repositories the queue may look in.
-       *
-       * The personal searches behind the queue - `author:@me`, `assignee:@me`,
-       * `user-review-requested:@me` - mean something across the whole of GitHub, so with nothing here
-       * the deck fills with work from every repository the person has ever touched. Empty means
-       * all of them, which is what it did before anyone could say otherwise.
-       */
-      repos:   read('repos.json'),
-      /*
-       * And which it may not, which is the other half of the same question.
-       *
-       * Separate from `repos` because they are not opposites of one shape: that one is "only
-       * here" and needs every repository you want named, this one is "not there" and needs one.
-       * A deck drawing from five repositories where one is noise is the ordinary case, and it
-       * is the case the allow-list cannot express without naming the other four.
-       */
-      without: read('without.json'),
-      version: map.metadata?.resourceVersion || '',
-    };
-  } catch (e) {
-    if (e.status === 404) {
-      return {
-        cards: null, weights: null, tasks: null, version: '',
-      };
-    }
-    throw e;
-  }
-}
-
-async function writeFocus(body) {
-  const data = {};
-
-  if (Array.isArray(body?.cards)) {
-    data['cards.json'] = JSON.stringify(body.cards, null, 2);
-  }
-  if (body?.weights && typeof body.weights === 'object') {
-    data['weights.json'] = JSON.stringify(body.weights, null, 2);
-  }
-  if (Array.isArray(body?.tasks)) {
-    data['tasks.json'] = JSON.stringify(body.tasks, null, 2);
-  }
-  // `owner/name` only, both ways: anything else is a search qualifier somebody typed by
-  // accident, and a malformed one makes GitHub reject the whole query rather than ignore the
-  // bad part.
-  const named = (list) => list.filter((repo) => REPO_NAME.test(String(repo || '').trim()));
-
-  if (Array.isArray(body?.repos)) {
-    data['repos.json'] = JSON.stringify(named(body.repos), null, 2);
-  }
-  /*
-   * The exclusions, which this route used to drop on the floor.
-   *
-   * It wrote `weights`, `tasks` and `repos` and ignored anything else, silently - so Remove in
-   * the UI sent `{ repos, without }`, got an `ok: true` for the half it understood, and the
-   * page re-read a document that had never heard of the other half. The button looked broken
-   * because nothing it did survived the round trip.
-   */
-  if (Array.isArray(body?.without)) {
-    data['without.json'] = JSON.stringify(named(body.without), null, 2);
-  }
-  if (!Object.keys(data).length) {
-    throw failure(400, 'Nothing to write: send weights, tasks, repos or without.');
-  }
-
-  const p = `/api/v1/namespaces/${ NAMESPACE }/configmaps/${ FOCUS_MAP }`;
-
-  try {
-    await k8s(p, { method: 'PATCH', body: JSON.stringify({ data }) });
-  } catch (e) {
-    if (e.status !== 404) {
-      throw e;
-    }
-    await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps`, {
-      method: 'POST',
-      body:   JSON.stringify({
-        apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace: NAMESPACE, name: FOCUS_MAP, labels: { 'dev.rancher.io/kind': 'focus' } }, data,
-      }),
-    });
-  }
-
-  return { ok: true, ...(await readFocus()) };
-}
-
 // ── The spec ─────────────────────────────────────────────────────────────────────
 //
 // This API is used by agents, and an agent given a URL and a sentence invents the rest. So the
@@ -3084,7 +2977,7 @@ const OPENAPI = {
   info:    {
     title:       'Dev extension API',
     version:     '1',
-    description: 'Workspaces, the harness my-work routes, and the Focus deck\'s cards. Served by the dev-api Deployment in dev-system. Writes are made by the process holding its lease and carry `servedBy`; for the seconds that changes hands (a release) a write may be answered 503 with `Retry-After` and `retryInMs`, and nothing was written: send it again.',
+    description: 'Workspaces and the harness my-work routes. Served by the dev-api Deployment in dev-system. Writes are made by the process holding its lease and carry `servedBy`; for the seconds that changes hands (a release) a write may be answered 503 with `Retry-After` and `retryInMs`, and nothing was written: send it again.',
   },
   paths: {
     /*
@@ -3980,8 +3873,8 @@ const OPENAPI = {
         operationId: 'patchPrefs',
         summary:     'A person\'s preferences changed by key: {ops: [{op: set|delete|add|remove, path, value?}]}, applied to what is stored.',
         description: [
-          'Since step 13 the page\'s one write of them. A path is a field (defaultRancher, cli, seenSince, trackedIssues, focus.pinned) or a map\'s',
-          '<field>.<key> (seen, focus.snoozed, focus.done, focus.awaiting); add and remove are a list\'s. Applied under the version read, again on a 409;',
+          'Since step 13 the page\'s one write of them. A path is a field (defaultRancher, cli, seenSince, trackedIssues) or a map\'s',
+          '<field>.<key> (seen, focus.snoozed, focus.done); add and remove are a list\'s. Applied under the version read, again on a 409;',
           'the other fields and keys stay as stored. Published on the hub as /prefs/{owner}. The last writer ui-aggregator-api named is kept',
           'in the ConfigMap\'s dev.rancher.io/written-by annotation.',
         ].join('\n'),
@@ -3991,74 +3884,6 @@ const OPENAPI = {
         operationId: 'readPrefs',
         summary:     'A person\'s preferences as stored: {prefs}. Watchable on the hub, pushed by every PATCH.',
         responses:   { 200: { description: '{prefs}: {} when there are none.' } },
-      },
-    },
-    '/focus': {
-      get: {
-        operationId: 'readFocus',
-        summary:     'The Focus document: queue weights and hand-written tasks.',
-        description: 'Cards are not in here. A card is a module - bundled with the extension, or held in its own ConfigMap under /focus/cards.',
-        responses:   { 200: { description: 'The document.' } },
-      },
-      put: {
-        operationId: 'writeFocus',
-        summary:     'Write weights or tasks. Each key is optional; the others keep what they were.',
-        responses:   { 200: { description: 'The document as written.' }, 400: { description: 'Nothing to write.' } },
-      },
-    },
-    '/focus/cards': {
-      get: {
-        operationId: 'listCards',
-        summary:     'Every card somebody has edited, newest first.',
-        description: 'Only the edited ones. A card not listed here is whatever the extension ships, which is the normal case.',
-        responses:   { 200: { description: 'ids, versions and sizes.' } },
-      },
-    },
-    '/focus/cards/{id}': {
-      parameters: [{
-        name: 'id', in: 'path', required: true, schema: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]*$' }, description: "The card's id, as declared inside the module.",
-      }],
-      get: {
-        operationId: 'readCard',
-        summary:     "One card's module source, or an empty string when it is the shipped one.",
-        responses:   { 200: { description: '{ id, source, version }' } },
-      },
-      put: {
-        operationId: 'writeCard',
-        summary:     'Write a card. It takes effect in any open deck within a couple of seconds, with no reload.',
-        description: [
-          'A card is a CommonJS module. The minimum:',
-          '',
-          "  module.exports = {",
-          "    id: 'my-card',",
-          "    label: 'What this card is', kind: 'review', summary: '{why}',",
-          "    rules: ['some-rule-id'],",
-          "    wants: ['stat'],",
-          "    template: '<CardSurface :api=\"api\" />',",
-          "    setup(api) { return { api }; },",
-          "    actions: [{ label: 'Open it', verb: 'url' }],",
-          "  };",
-          '',
-          '`rules` is the join to the queue and a card without them never reaches the deck. `require`',
-          'reaches any module in the extension; Vue is handed in as `api.vue` rather than imported.',
-          'Refused unless it exports something, claims rules and draws something.',
-        ].join('\n'),
-        requestBody: {
-          required: true,
-          content:  {
-            'application/json': {
-              schema: {
-                type: 'object', required: ['source'], properties: { source: { type: 'string', description: 'The module, as text.' } },
-              },
-            },
-          },
-        },
-        responses: { 200: { description: 'The card as written.' }, 400: { description: 'Why it was refused.' } },
-      },
-      delete: {
-        operationId: 'deleteCard',
-        summary:     'Drop the edit and go back to the card the extension ships.',
-        responses:   { 200: { description: 'Dropped.' } },
       },
     },
     /*
@@ -5298,134 +5123,6 @@ const OPENAPI = {
     },
   },
 };
-
-// ── Cards ──────────────────────────────────────────────────────────────────────────────
-//
-// A card is a module, and a card somebody has edited is one ConfigMap: `dev-card-<id>`, labelled
-// so the browser can watch the set rather than poll a list of names. One map per card buys a
-// resourceVersion per card, no shared 1MiB ceiling and no sibling to corrupt - see focus-cards.ts
-// in the extension, which reads these.
-//
-// These routes exist because the agents edit cards. "Make me a card for X" should end in a PUT
-// here rather than a pull request against the extension, and an agent is pointed at
-// /openapi.json rather than at this file.
-
-const CARD_LABEL_KEY = 'dev.rancher.io/kind';
-const CARD_LABEL_VALUE = 'focus-card';
-const CARD_KEY = 'card.js';
-const CARD_ID = /^[a-z0-9][a-z0-9-]*$/;
-
-const cardMapName = (id) => `dev-card-${ id }`;
-
-function cardId(id) {
-  if (!CARD_ID.test(String(id || ''))) {
-    throw failure(400, 'A card id is lower-case letters, digits and dashes.');
-  }
-
-  return String(id);
-}
-
-/** Every card somebody has edited, newest first. Not the bundled ones: those are in the image. */
-async function listCards() {
-  const selector = encodeURIComponent(`${ CARD_LABEL_KEY }=${ CARD_LABEL_VALUE }`);
-  const list = await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps?labelSelector=${ selector }`);
-
-  return {
-    cards: (list.items || []).map((map) => ({
-      id:      String(map.metadata?.name || '').replace(/^dev-card-/, ''),
-      version: map.metadata?.resourceVersion || '',
-      changed: map.metadata?.creationTimestamp || '',
-      bytes:   String(map.data?.[CARD_KEY] || '').length,
-    })).sort((a, b) => String(b.changed).localeCompare(String(a.changed))),
-  };
-}
-
-async function readCard(id) {
-  const card = cardId(id);
-
-  try {
-    const map = await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ cardMapName(card) }`);
-
-    return { id: card, source: String(map.data?.[CARD_KEY] || ''), version: map.metadata?.resourceVersion || '' };
-  } catch (e) {
-    if (e.status === 404) {
-      // Not an error: it means this card is whatever the extension ships, which is the normal case.
-      return { id: card, source: '', version: '' };
-    }
-    throw e;
-  }
-}
-
-/**
- * Write a card.
- *
- * Checked here and not only in the browser, because the browser is not the only writer: an agent
- * posting a card with no `module.exports` would otherwise get a card that loads to an error
- * message with no hint which end was wrong. These three are what make a module a card at all - it
- * exports something, it claims rules, it draws something - and they are cheap to check on text.
- * Anything subtler is the loader's job and shows on the card itself.
- */
-async function writeCard(id, body) {
-  const card = cardId(id);
-  const source = String(body?.source ?? '');
-
-  if (!source.trim()) {
-    throw failure(400, 'Nothing to write: send { "source": "module.exports = { ... }" }.');
-  }
-  if (!/module\.exports\s*=/.test(source)) {
-    throw failure(400, 'A card is a CommonJS module: it has to `module.exports = { ... }`.');
-  }
-  if (!/\brules\s*:/.test(source)) {
-    throw failure(400, 'A card needs `rules`, the rule ids whose work it draws. Without them it claims nothing and never reaches the deck.');
-  }
-  if (!/\b(?:template|component)\s*:/.test(source)) {
-    throw failure(400, 'A card needs `template` (or `component`): the body it draws.');
-  }
-
-  // Either quote. It was `'` only, and a card written `id: "other"` was accepted under another
-  // name - caught by the test for this check, which is the sort of thing the check exists for.
-  const declared = /\bid\s*:\s*['"]([^'"]+)['"]/.exec(source);
-
-  if (declared && declared[1] !== card) {
-    throw failure(400, `This card declares id '${ declared[1] }' but is being written as '${ card }'. The deck matches on the declared id, so the two have to agree.`);
-  }
-
-  const name = cardMapName(card);
-  const data = { [CARD_KEY]: source };
-  const metadata = { labels: { [CARD_LABEL_KEY]: CARD_LABEL_VALUE } };
-  const where = `/api/v1/namespaces/${ NAMESPACE }/configmaps/${ name }`;
-
-  try {
-    await k8s(where, { method: 'PATCH', body: JSON.stringify({ metadata, data }) });
-  } catch (e) {
-    if (e.status !== 404) {
-      throw e;
-    }
-    await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps`, {
-      method: 'POST',
-      body:   JSON.stringify({
-        apiVersion: 'v1', kind: 'ConfigMap', metadata: { name, namespace: NAMESPACE, ...metadata }, data,
-      }),
-    });
-  }
-
-  return { ok: true, ...(await readCard(card)) };
-}
-
-/** Drop the edit. The extension puts the bundled card back in its place; see `forget` there. */
-async function deleteCard(id) {
-  const card = cardId(id);
-
-  try {
-    await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ cardMapName(card) }`, { method: 'DELETE' });
-  } catch (e) {
-    if (e.status !== 404) {
-      throw e;
-    }
-  }
-
-  return { ok: true, id: card, source: '' };
-}
 
 /** The edited prompt templates, by the action's key: what a button sends before the variables go in. */
 async function promptOverrides() {
@@ -8773,8 +8470,8 @@ const STALE_MS = 150_000;
 /**
  * How long a conversation is kept after its directory has gone.
  *
- * Not dropped the moment it disappears, because disappearing is itself the news: a deck holding a
- * card until a conversation moved, and told nothing, holds it for ever. `sessions.sh end` removes
+ * Not dropped the moment it disappears, because disappearing is itself the news: a reader waiting
+ * for a conversation to move, and told nothing, waits for ever. `sessions.sh end` removes
  * the directory as well as the session, so this is the only record that it ever existed.
  */
 const GONE_TTL_MS = 6 * 3600_000;
@@ -9523,7 +9220,7 @@ async function absorb(records, pod, podStartedMs, started) {
      * The id ended and was handed out again since this row was written: a new conversation, which
      * inherits nothing from the row - not its counters, not its hook stamp - and is adopted, not
      * announced (foldOne with nothing before it). Its `bornAt` moves, which is how a client holding
-     * the old one's counters learns they are not this one's (agent-await.mjs).
+     * the old one's counters learns they are not this one's.
      */
     const reborn = agentsListingReborn(items[row.id], record);
     const before = reborn ? null : items[row.id] || null;
@@ -9547,8 +9244,8 @@ async function absorb(records, pod, podStartedMs, started) {
     const next = foldOne(base, row, state, now);
 
     if (SETTLED.has(state) && (!before || before.state !== state)) {
-      // What it last said, read once, here. `agentTurnOf` in the browser costs up to five execs
-      // for this and the deck prefetches two neighbours; the transcript is on this mount already.
+      // What it last said, read once, here: the browser reading it costs up to five execs, and the
+      // transcript is on this mount already.
       Object.assign(next, detailOf(row));
     }
     changed = changed || !before || next.stops !== before.stops || next.asks !== before.asks ||
@@ -10563,18 +10260,6 @@ const routes = [
 
     return { ok: true };
   }],
-  // ── The Focus view's own document ─────────────────────────────────────────────────────────
-  //
-  // Three things, in one ConfigMap: the cards (what a kind of work looks like when it is in
-  // front of you), the weights (what each rule in the priority queue is worth) and the tasks
-  // somebody wrote by hand. All three are data rather than code so they can be changed from the
-  // page - and, more to the point, by an agent: "make a card for X" is a thing to ask for, and
-  // what comes back is a PUT here rather than a pull request.
-  //
-  // Defaults live in the browser (focus.ts), the way the skills' do: an empty document means
-  // the shipped cards, not an empty page.
-  ['GET', /^\/focus$/, async() => readFocus()],
-  ['PUT', /^\/focus$/, async(m, url, body) => writeFocus(body)],
   /*
    * Who is calling, as far as this service can tell.
    *
@@ -10634,10 +10319,6 @@ const routes = [
     };
   }],
   ['GET', /^\/openapi.json$/, async() => OPENAPI],
-  ['GET', /^\/focus\/cards$/, async() => listCards()],
-  ['GET', /^\/focus\/cards\/([a-z0-9-]+)$/, async(m) => readCard(m[1])],
-  ['PUT', /^\/focus\/cards\/([a-z0-9-]+)$/, async(m, url, body) => writeCard(m[1], body)],
-  ['DELETE', /^\/focus\/cards\/([a-z0-9-]+)$/, async(m) => deleteCard(m[1])],
   ['GET', /^\/skills\/([a-z0-9-]+)$/, async(m) => readSkill(m[1])],
   ['PUT', /^\/skills\/([a-z0-9-]+)$/, async(m, url, body) => {
     const saved = await saveSkill(m[1], body);
@@ -13020,7 +12701,6 @@ const WATCHABLE = [
   // The live slot: pushed by every status the tool says and by the tool namespaces moving (liveSlotMoved), so
   // the floor is only for a change neither announced.
   [/^\/live$/, 30_000],
-  [/^\/focus$/, 10_000],
   // A person's preferences: pushed by every PATCH (step 13), so the floor is only for a change that came
   // another way (a hand edit, a write the other pod made in a roll), and is as late as a tab's
   // copy of them used to be allowed to get.
@@ -14479,8 +14159,8 @@ async function pollGithubEvents(force = false) {
 
 // ── My Work's queues ────────────────────────────────────────────────────────────────────────
 //
-// Step B4b of the data-model refactor (proposed-model.md, step 16): My Work and Focus read the
-// person's GitHub queue from here rather than asking GitHub themselves with the person's token, and
+// Step B4b of the data-model refactor (proposed-model.md, step 16): My Work reads the
+// person's GitHub queue from here rather than asking GitHub itself with the person's token, and
 // My Work's Jira queue is assembled here once a minute for every page rather than by each page.
 //
 // The GitHub queue is the events poll's answer (pollGithubEvents above): its four searches decide who

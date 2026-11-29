@@ -1,5 +1,5 @@
-// Counting calls, so the data-model refactor can show what each step saves (docs/data-model,
-// refactor-plan.md step 0). One module for both halves: dev-api serves it on GET /system/calls and
+// Counting calls, so the data-model refactor can show what each step saves (agents/docs/data-model/
+// refactor-plan.md, step 0). One module for both halves: dev-api serves it on GET /system/calls and
 // the browser on `window.__devCalls`.
 //
 // A call is counted under a key - `k8s:list pods`, `github:graphql`, `exec:agents sessions.sh

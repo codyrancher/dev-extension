@@ -4,7 +4,7 @@
 // A view opened over the page rather than instead of it: the rail keeps the conversation and the
 // evidence where they are, and the Review, PR, Browser and Share views come up in front of them,
 // closed by the button, the veil or Esc. Confirmations, forms, the file and artifact viewers and
-// the Focus view's settings, prose and whole-file dialogs are all this too.
+// the whole-file and prose dialogs are all this too.
 //
 // There were fourteen of these. Five used this; the rest each had a veil, a panel, a close
 // button and an Escape listener of their own, at seven different z-indexes, three of which
@@ -90,18 +90,6 @@ export default {
       type:      String,
       default:   'auto',
       validator: (v) => ['auto', 'medium', 'wide', 'large', 'full', 'page'].includes(v),
-    },
-
-    /**
-     * In the Focus view's own look rather than the dashboard's.
-     *
-     * Its tokens - palette, spacing, type - are declared on `.dev-focus`, and a dialog moved to
-     * the end of the document is outside that element. So the class travels with it, and with
-     * it the frosted veil and the larger radius that view's dialogs have.
-     */
-    focus: {
-      type:    Boolean,
-      default: false,
     },
 
     /**
@@ -260,7 +248,7 @@ export default {
      *
      * Both keys come through the pile of open layers (layers.ts), which hands them to whatever is
      * on top: a menu open over this takes Escape first, and a dialog opened over this one takes
-     * both. Being on the pile is also what tells the Focus deck to leave its arrow keys alone.
+     * both.
      */
     this.layer = {
       onKey: (e) => {
@@ -275,8 +263,8 @@ export default {
           return false;
         }
         if (e.key === 'Escape') {
-          // Stopped: the deck and the page under this have Escape bindings of their own, and
-          // the keypress was this dialog's.
+          // Stopped: the page under this has Escape bindings of its own, and the keypress was
+          // this dialog's.
           e.stopPropagation();
           if (this.closable) {
             this.$emit('close', 'escape');
@@ -446,7 +434,7 @@ export default {
   <Teleport to="body">
     <div
       class="dev-modal"
-      :class="{ 'dev-focus': focus, 'dev-modal--focus': focus, [`dev-modal--${ size }`]: true, 'dev-modal--in-page': size === 'large' && inPage, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered, 'dev-modal--fill': fill }"
+      :class="{ [`dev-modal--${ size }`]: true, 'dev-modal--in-page': size === 'large' && inPage, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered, 'dev-modal--fill': fill }"
       :style="[layerStyle, viewportStyle]"
       :data-testid="testid || null"
       @pointerdown="onVeilPress"
@@ -641,7 +629,7 @@ export default {
 }
 
 .dev-modal {
-  // The dashboard's look. The Focus view's is the same names pointed at its own tokens, below.
+  // The dashboard's look.
   --dm-bg:      var(--body-bg);
   --dm-text:    var(--body-text);
   --dm-muted:   var(--muted);
@@ -667,22 +655,6 @@ export default {
   backdrop-filter: var(--dm-blur);
   color:           var(--dm-text);
   animation:       dev-modal-veil .16s ease-out;
-
-  &--focus {
-    --dm-bg:      var(--surface);
-    --dm-text:    var(--text);
-    --dm-muted:   var(--text-muted);
-    --dm-border:  var(--border);
-    --dm-edge:    var(--border-strong);
-    --dm-head:    var(--surface-sunk);
-    --dm-radius:  var(--r-xl);
-    --dm-shadow:  var(--shadow-3);
-    --dm-veil:    var(--dev-veil-deck);
-    --dm-blur:    blur(4px);
-    --dm-full-bg: color-mix(in srgb, var(--ground-deep) 88%, transparent);
-
-    font-family: var(--font);
-  }
 
   &__panel {
     display:        flex;
@@ -814,10 +786,10 @@ export default {
    *
    * From the head down, and with RcButton's size class, because RcButton sizes itself with
    * `button.btn-medium:not(.btn-sm)` and a one-class rule loses to that. The radius is stated
-   * because the Focus view resets every button's radius to 0 and the shell's `.btn` that would
-   * have given it 4px loses to that reset. And the filled look RcButton gives a focused button is
-   * kept for the keyboard only: the dialog focuses its first control when it opens, which is
-   * usually this one, and a close button that opens already lit reads as pressed.
+   * rather than left to the shell's `.btn`, so no reset in a host can take it to 0. And the
+   * filled look RcButton gives a focused button is kept for the keyboard only: the dialog focuses
+   * its first control when it opens, which is usually this one, and a close button that opens
+   * already lit reads as pressed.
    */
   /* The sheet header's controls are a phone's only: wider, the dialog keeps × and its head links. */
   &__back,

@@ -1,5 +1,5 @@
 // Step 3 of the data-model refactor: the workspace list is written and pushed only when it changes,
-// and pages take the pushed rows instead of reading the list back (docs/data-model/refactor-plan.md).
+// and pages take the pushed rows instead of reading the list back (agents/docs/data-model/refactor-plan.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

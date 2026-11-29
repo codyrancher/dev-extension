@@ -3,7 +3,7 @@
  *
  * Every page in this product reads the same handful of things from the same handful of places,
  * and several of them ask at once: the workspace status and the rail's first column both want
- * the same pull request within a second of each other; a cold Focus deck fetched one Secret nine
+ * the same pull request within a second of each other; a cold page load fetched one Secret nine
  * times, because `githubToken()` goes through `secretValue` and nothing between them remembered
  * anything.
  *

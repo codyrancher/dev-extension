@@ -1,9 +1,9 @@
 import { PluginRouteRecordRaw } from '@shell/core/types';
 import {
   BLANK_CLUSTER,
-  DEV_PRODUCT, WORKSPACES_PAGE, MY_WORK_PAGE, FOCUS_PAGE, SETTINGS_PAGE, AGENTS_PAGE,
+  DEV_PRODUCT, WORKSPACES_PAGE, MY_WORK_PAGE, SETTINGS_PAGE, AGENTS_PAGE,
   DEV_SHELL_ROUTE, WORKSPACES_ROUTE, WORKSPACE_ROUTE,
-  MY_WORK_ROUTE, TOOLS_ROUTE, TOOLS_PAGE, FOCUS_ROUTE, SETTINGS_ROUTE, AGENTS_ROUTE, AGENT_EDIT_PAGE, AGENT_EDIT_ROUTE,
+  MY_WORK_ROUTE, TOOLS_ROUTE, TOOLS_PAGE, SETTINGS_ROUTE, AGENTS_ROUTE, AGENT_EDIT_PAGE, AGENT_EDIT_ROUTE,
   SKILLS_PAGE, SKILLS_ROUTE, STRATA_PAGE, STRATA_ROUTE, STRATA_NOTE_PAGE, STRATA_NOTE_ROUTE,
   STRATA_LABEL_PAGE, STRATA_LABEL_ROUTE
 } from '../config/constants';
@@ -14,7 +14,6 @@ import Workspaces from '../pages/Workspaces.vue';
 import WorkspaceDetail from '../pages/WorkspaceDetail.vue';
 import MyWork from '../pages/MyWork.vue';
 import Tools from '../pages/Tools.vue';
-import Focus from '../pages/Focus.vue';
 import Settings from '../pages/Settings.vue';
 import Agents from '../pages/Agents.vue';
 // ── My Work: the landing route ──
@@ -85,10 +84,6 @@ const devRoutes: PluginRouteRecordRaw[] = [
         },
         {
           name: TOOLS_ROUTE, path: TOOLS_PAGE, component: Tools, meta: devMeta
-        },
-        // The deck: the same queue My Work ranks, one card at a time. See pages/Focus.vue.
-        {
-          name: FOCUS_ROUTE, path: FOCUS_PAGE, component: Focus, meta: devMeta
         },
         {
           name: SETTINGS_ROUTE, path: SETTINGS_PAGE, component: Settings, meta: devMeta

@@ -1,4 +1,4 @@
-// How much of dev-api's shipped bundle live dev's Phase 3 (docs/live-dev/plan.md: the live UIPlugin, decision A)
+// How much of dev-api's shipped bundle live dev's Phase 3 (agents/docs/live-dev/plan.md: the live UIPlugin, decision A)
 // added, by the pieces it added whole:
 //
 //   - live-plugin.mjs as the bundle inlines it: the UIPlugin's name, namespace and version, its endpoint, the body a
