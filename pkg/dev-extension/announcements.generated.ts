@@ -35,7 +35,7 @@ export const ANNOUNCEMENTS: Announcement[] = [
   {
     "id": "guided-setup",
     "title": "Setting Dev up and connecting your accounts are guided step by step.",
-    "since": "0.3.867",
+    "since": "0.3.868",
     "until": "",
     "audience": "everyone",
     "action": null,

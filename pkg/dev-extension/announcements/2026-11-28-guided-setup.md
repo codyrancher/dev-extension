@@ -1,7 +1,7 @@
 ---
 id: guided-setup
 title: Setting Dev up and connecting your accounts are guided step by step.
-since: 0.3.867
+since: 0.3.868
 ---
 Dev asks for each account only when you first need it, checks it, and shows whose it is. Settings → Connections lists every one, with Replace and Remove.
 

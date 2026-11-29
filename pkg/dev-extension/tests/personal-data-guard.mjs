@@ -437,11 +437,18 @@ export function trackedFiles(root = REPO_ROOT) {
   return out.toString('utf8').split('\0').filter(Boolean);
 }
 
+/**
+ * The guard's own rule source: it has to spell the organization terms its clear-text rules look for (the
+ * identifiers themselves are only digests). Not scanned, or the guard flags its own rules; it was untracked until it
+ * was first committed, which is how the first release run (0.3.867) found it.
+ */
+export const GUARD_SELF = ['pkg/dev-extension/tests/personal-data-guard.mjs'];
+
 /** Every hit in the repository's tracked files, each with its `file`. */
 export function scanRepo({ root = REPO_ROOT, compiled = compileIdentifiers(loadDigests()), files = trackedFiles(root) } = {}) {
   const hits = [];
 
-  for (const file of files) {
+  for (const file of files.filter((f) => !GUARD_SELF.includes(f))) {
     let buf;
 
     try {

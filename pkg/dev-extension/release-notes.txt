@@ -8,7 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
-0.3.867 2026-11-28 Setting Dev up, updating it and connecting your accounts are guided step by step, and Next up, reviews and chat windows are easier to work in.
+0.3.868 2026-11-29 Setting Dev up, updating it and connecting your accounts are guided step by step, and Next up, reviews and chat windows are easier to work in.
 0.3.866 2026-11-28 My Work reads every pull request again, and never offers to start on a pull request you reviewed.
 0.3.865 2026-11-28 My Work no longer stops waiting for GitHub on a slow read.
 0.3.864 2026-11-27 Next up opens the workspace in a large window on what needs you, and the Pull request view is redesigned.
