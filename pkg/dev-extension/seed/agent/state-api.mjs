@@ -1,6 +1,6 @@
 /**
  * A small HTTP service in the agent pod, so the browser and dev-api can ask it things instead of
- * shelling in. It is agents-api in docs/data-model/refactor-plan.md: dev-api reaches it over the
+ * shelling in. It is agents-api in agents/docs/data-model/refactor-plan.md: dev-api reaches it over the
  * pod network through the `dev-agents/agents-api` Service the install step makes (agent.ts) and
  * keeps it running (dev-api/agents-api.mjs), and passes the browser's reads through to it.
  *
@@ -549,7 +549,7 @@ function body(held, extra = {}) {
  *
  * This file used to answer only reads, on the grounds that a write through exec had an exit code
  * and an audit trail and that a bug here could then cost nobody a conversation. The owner's
- * partition (docs/data-model/refactor-plan.md) settled it the other way: agents-api owns
+ * partition (agents/docs/data-model/refactor-plan.md) settled it the other way: agents-api owns
  * everything in the agent pod, writes included, and everything else reaches the pod through it
  * over HTTP. What made exec safe is kept rather than given up. A write runs the same seed script
  * the exec ran, as the same user, so it does exactly what it did; its exit code and the first line
@@ -2276,7 +2276,7 @@ async function paneForks() {
 /* ── A conversation's pane ──────────────────────────────────────────────────────────────────
  *
  * Typing into it, pressing its keys, starting it detached, writing an image where it can be
- * attached, and the reads the chat makes in its place (step A5a, docs/data-model/refactor-plan.md).
+ * attached, and the reads the chat makes in its place (step A5a, agents/docs/data-model/refactor-plan.md).
  * The page did each of these by exec until then - one WebSocket and one forked process per key
  * press, and an image went in as a hundred `printf` chunks - and dev-api typed into a pane and
  * started one the same way. Each is the same command here, run as the pane's user as the exec ran
@@ -2879,7 +2879,7 @@ function watchdog() {
 
 /* ── A conversation's terminal ──────────────────────────────────────────────────────────────
  *
- * Step A5b (docs/data-model/refactor-plan.md): the page's terminal on a conversation, which until
+ * Step A5b (agents/docs/data-model/refactor-plan.md): the page's terminal on a conversation, which until
  * then was the apiserver's exec subresource, opened from the browser into this pod. dev-api passes
  * the page's WebSocket through to `GET /conversations/terminal?id=&mode=&cols=&rows=` here with its
  * token, and this attaches the conversation's pane as that exec did - `shell.sh <id> <workdir> <home>
@@ -3250,7 +3250,7 @@ function closeTerminals() {
 
 /* ── A conversation's chat, pushed ─────────────────────────────────────────────────────────
  *
- * Step A5c (docs/data-model/refactor-plan.md). An open chat was a poll: every 1.5 seconds the page
+ * Step A5c (agents/docs/data-model/refactor-plan.md). An open chat was a poll: every 1.5 seconds the page
  * asked `/chat` from the offset it held, through dev-api, and this ran the chat's read for each ask -
  * about forty a minute per open chat, with nothing new in nearly all of them. Now the page opens a
  * WebSocket that dev-api passes through to `GET /conversations/chat?id=&off=&soff=&sub=&proj=&home=&cli=`

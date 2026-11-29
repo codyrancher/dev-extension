@@ -3,7 +3,7 @@
 //
 // Both are Atlassian *Server* products - the cluster's `jiraBase` and `confluenceBase` - whose personal
 // access token is a bearer token rather than Jira Cloud's `email:token`, and whose whole API is
-// under `/rest/`. Step B2 of the data-model refactor (docs/data-model/refactor-plan.md) moved both
+// under `/rest/`. Step B2 of the data-model refactor (agents/docs/data-model/refactor-plan.md) moved both
 // tokens here from dev-api, beside GitHub's.
 //
 // Inlined into server.mjs by scripts/gen-ext-api.mjs, so its top-level names are the server's:

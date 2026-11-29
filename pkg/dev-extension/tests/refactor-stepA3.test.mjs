@@ -1,7 +1,7 @@
 // Step A3 of the data-model refactor: the browser takes agent state from dev-api's pushes (the
 // `/conversations` document, and the status's `agent`), and reads the agent pod through dev-api -
 // a read-only pass-through to agents-api - rather than through the apiserver's pods proxy with a
-// service it started itself (docs/data-model/refactor-plan.md, step A). The hook rings dev-api's
+// service it started itself (agents/docs/data-model/refactor-plan.md, step A). The hook rings dev-api's
 // doorbell when a turn starts, so the document is `working` without waiting for agents-api's tick.
 //
 // server.mjs cannot be imported (it reads a service account token at load), and the browser's

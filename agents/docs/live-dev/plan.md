@@ -1,7 +1,9 @@
 # Live dev for dev-extension: hosting and live-editing the extension inside its own cluster
 
+> The Focus page this mentions was removed from main; the `focus` branch keeps it.
+
 **Refreshed 2026-11-15 against 0.3.802.** The proposal below was written on 2026-11-14/15 at 0.3.777, before
-most of the data-model refactor landed (`docs/data-model/refactor-plan.md`: A, B, C1-C5, 9, 10, 11, 12, 13, 14,
+most of the data-model refactor landed (`agents/docs/data-model/refactor-plan.md`: A, B, C1-C5, 9, 10, 11, 12, 13, 14,
 17 and 21). This pass checked every part against the code at `2d887d3c` and against the cluster (read-only
 GETs), folded in the owner's decisions of §15 where the body still contradicted them, and rewrote the phases
 (§14) and the appendix. No code and no cluster object was changed. Each section now opens with its status:
@@ -968,7 +970,7 @@ public path) before any tab depends on them. Ship stays the workstation flow unt
 - **`pkg/dev-extension/CLAUDE.md`** is rewritten for an agent in an `lte-` checkout of dev-extension-priv, in 138 lines: where it is (the
   checkout is `/workspaces/<ws>/dashboard` for every repository, the pod runs nothing, the tree root's CLAUDE.md is layout.mjs's
   rancher/dashboard text and this file overrides it about this repository); where things are (the page, dev-api with the Lease and write
-  forwarding, ui-aggregator-api as the trust base, external-services-api, the agent seed, the generated files, `docs/`); the seven generators,
+  forwarding, ui-aggregator-api as the trust base, external-services-api, the agent seed, the generated files, `agents/docs/`); the seven generators,
   `--check`, and the inlining rules (unique top-level names, no `import { a as b }`, only `node:` imports left); how to test (1,669 tests,
   the budgets: dev-api 900,000 as sent and 3,000,000 unpacked, ui-aggregator-api 92,000, external-services-api 350,000, and the OpenAPI and
   allowlist tests); that page code runs in Chrome (step 14's lesson, never a host function as a property); the rules (no publish-local.sh
@@ -1301,7 +1303,7 @@ docker against a fake `/live`:
 ```bash
 #!/bin/bash
 # The live build of the Dev extension, for a workspace of octo-org/dev-extension. Laid out by the seed
-# (layout.mjs) only in such a workspace; that repository's docs/live-dev/plan.md says what the slot is.
+# (layout.mjs) only in such a workspace; that repository's agents/docs/live-dev/plan.md says what the slot is.
 #
 #   live              who holds the slot, the build's state and what is served
 #   live wait [min]   wait for a build that started after your last save in pkg/dev-extension (10 min by

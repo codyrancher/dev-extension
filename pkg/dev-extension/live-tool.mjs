@@ -1,4 +1,4 @@
-// The extension-live tool's own files (docs/live-dev/plan.md, §6.1 and Phase 1): what its pod runs.
+// The extension-live tool's own files (agents/docs/live-dev/plan.md, §6.1 and Phase 1): what its pod runs.
 //
 // lte.ts puts these into the tool's `live-config` ConfigMap, the way the dev-server tool carries `dev-config`,
 // and dev-api renders that into `dev-<workspace>-extension-live` when the owner starts the slot. They are kept

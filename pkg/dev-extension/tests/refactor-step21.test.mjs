@@ -1,5 +1,5 @@
 // Step 21 of the data-model refactor: one artifact keeper, hygiene, a workspace's Rancher token deleted
-// with it, and the earlier steps' one-release leftovers out (docs/data-model/refactor-plan.md, step 21).
+// with it, and the earlier steps' one-release leftovers out (agents/docs/data-model/refactor-plan.md, step 21).
 //
 // What is held here:
 //   - the artifact keeper: removeTree and the sweep keep a tree's artifacts with housekeeping.mjs's

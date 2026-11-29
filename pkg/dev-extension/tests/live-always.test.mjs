@@ -1,4 +1,4 @@
-// Live dev, always on (docs/live-dev/plan.md, "Always on"; the owner's word, 2026-11-16): the build runs on lte-live
+// Live dev, always on (agents/docs/live-dev/plan.md, "Always on"; the owner's word, 2026-11-16): the build runs on lte-live
 // and nobody starts, stops or leases it; the Live tab is gone; a live tab's badge says "Live" in the top-right corner
 // and a stable tab draws nothing; and a build that stays broken goes back to its last commit, then to main.
 //

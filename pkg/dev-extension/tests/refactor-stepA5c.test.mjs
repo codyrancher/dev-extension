@@ -1,5 +1,5 @@
 // Step A5c of the data-model refactor: an open chat is pushed to the page rather than polled
-// (docs/data-model/refactor-plan.md, step A5).
+// (agents/docs/data-model/refactor-plan.md, step A5).
 //
 // Until A5c an open chat asked `/agents-api/chat` through dev-api every 1.5 seconds, and dev-api asked
 // agents-api, which ran the chat's read: about forty requests a minute each way per open chat, and a

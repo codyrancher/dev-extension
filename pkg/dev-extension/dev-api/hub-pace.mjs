@@ -1,6 +1,6 @@
 /**
  * How often the hub reads a path that is pushed when it changes, and the memo that keeps the reads
- * it still makes cheap (step 5 of the data-model refactor, docs/data-model/proposed-model.md §6).
+ * it still makes cheap (step 5 of the data-model refactor, agents/docs/data-model/proposed-model.md §6).
  *
  * `/vpn` and `/tools/<ws>` are published by the routes that change them, so their read on a timer
  * is only a floor: how stale a change nobody announced can get. Most of the time nothing is moving

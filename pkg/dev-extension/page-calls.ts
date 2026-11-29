@@ -6,7 +6,7 @@
  * served each (step C3), and `window.__devCalls.streams()` the latest streams opened and the road each
  * took (step C5), and `window.__devCalls.prefs(path)` what this tab has heard of the person's
  * preferences (step 13), and `window.__devCalls.pin()` the release pin this load read (live dev
- * Phase 5a). The browser half of the data-model refactor's measure (docs/data-model/refactor-plan.md,
+ * Phase 5a). The browser half of the data-model refactor's measure (agents/docs/data-model/refactor-plan.md,
  * step 0); dev-api's half is GET /system/calls.
  *
  * Counted where the requests leave the page rather than at each call site - fifteen-odd places

@@ -1,4 +1,4 @@
-// The Dev menu's Live section (docs/live-dev/plan.md, "Phase 3b" and "Always on"): what it says and what it offers, as
+// The Dev menu's Live section (agents/docs/live-dev/plan.md, "Phase 3b" and "Always on"): what it says and what it offers, as
 // plain rules the tests run without a page. components/LiveMenu.vue draws it and channel.ts moves the tab, so nothing
 // here does anything.
 //

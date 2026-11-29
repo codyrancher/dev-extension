@@ -1,6 +1,6 @@
 // Step 5 of the data-model refactor: /vpn and /tools pushed by the routes that change them and read
 // on an adaptive floor, one secret-store LIST for every key, rancher-master held, and hub loops that
-// linger after their last page (docs/data-model/refactor-plan.md, proposed-model.md §6).
+// linger after their last page (agents/docs/data-model/refactor-plan.md, proposed-model.md §6).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

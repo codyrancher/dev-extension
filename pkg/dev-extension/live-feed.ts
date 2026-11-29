@@ -1,5 +1,5 @@
 /**
- * The live build from the product's side (docs/live-dev/plan.md §6.2 and "Always on"): what a page does with
+ * The live build from the product's side (agents/docs/live-dev/plan.md §6.2 and "Always on"): what a page does with
  * dev-api's `/live` record, pushed on its hub. live-feed.mjs has the rules as plain functions; this wires them.
  *
  * - **The live UIPlugin is a person's to create** (decision A). dev-api keeps the live build running on `lte-live`

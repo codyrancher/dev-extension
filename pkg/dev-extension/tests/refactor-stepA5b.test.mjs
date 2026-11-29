@@ -1,5 +1,5 @@
 // Step A5b of the data-model refactor: a conversation's terminal goes from the page through dev-api
-// to a PTY in agents-api (docs/data-model/refactor-plan.md, step A5).
+// to a PTY in agents-api (agents/docs/data-model/refactor-plan.md, step A5).
 //
 // Until A5b the page opened the apiserver's exec subresource into the agent pod with shell.sh's argv
 // on a TTY, one WebSocket per terminal, and the kubelet left each one's tmux client running after the

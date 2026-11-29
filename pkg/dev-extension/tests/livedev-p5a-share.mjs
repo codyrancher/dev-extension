@@ -1,4 +1,4 @@
-// How much of dev-api's shipped bundle live dev's Phase 5a (docs/live-dev/plan.md §9, "Phase 5a, as built": rollback
+// How much of dev-api's shipped bundle live dev's Phase 5a (agents/docs/live-dev/plan.md §9, "Phase 5a, as built": rollback
 // prepared) added, by the pieces it added whole:
 //
 //   - release-copies.mjs as the bundle inlines it: where the copies are, how many are kept, the mount read as one

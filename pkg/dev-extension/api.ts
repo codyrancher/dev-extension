@@ -2446,7 +2446,7 @@ export interface ReleasePin {
 }
 
 /*
- * The release pin, read once a page load and shared by every installer that orders by version (docs/live-dev/plan.md
+ * The release pin, read once a page load and shared by every installer that orders by version (agents/docs/live-dev/plan.md
  * §9, "Phase 5a, as built"). Once, because the installers run in one pass on load and their answers must agree: two
  * reads could straddle the owner's write of the pin, and half an install would follow each. A pin set or cleared
  * after the read is seen by the next load, which is when the installers run again anyway.
@@ -2550,8 +2550,8 @@ const RESTART_ANNOTATION = 'dev.rancher.io/restarted-at';
  * any other strategy would not be.
  *
  * Two of this API running for those few seconds is a thing the design already allows for. It
- * cannot assume one writer in any case - `replicas: 1` is not a lock, and the watcher's documents
- * are written to be idempotent for precisely this - see docs/conversation-watcher.md.
+ * cannot assume one writer in any case - `replicas: 1` is not a lock, and the conversation
+ * watcher's documents are written to be idempotent for precisely this.
  *
  * Best effort, and it falls back to the delete it replaces. A roll that cannot be asked for is
  * better ended as an API running the old script for twenty seconds than as one running it until

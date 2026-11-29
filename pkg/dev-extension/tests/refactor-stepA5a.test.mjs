@@ -1,5 +1,5 @@
 // Step A5a of the data-model refactor: a conversation's pane is agents-api's
-// (docs/data-model/refactor-plan.md, step A5, split into A5a, A5b and A5c).
+// (agents/docs/data-model/refactor-plan.md, step A5, split into A5a, A5b and A5c).
 //
 // Until A5a the page typed into an agent-pod pane, pressed its keys, wrote an image beside it and
 // read its MCP servers, its files, a command's description, what it showed and whether it had come

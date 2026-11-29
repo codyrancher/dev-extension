@@ -1,5 +1,5 @@
 // Step C4b of the data-model refactor: the page's remaining Kubernetes writes, outside installation,
-// become narrow writes ui-aggregator-api makes as the person (docs/data-model/refactor-plan.md,
+// become narrow writes ui-aggregator-api makes as the person (agents/docs/data-model/refactor-plan.md,
 // "C4b, as built"), and an automation's definition becomes dev-api's to write.
 //
 // What is checked here:

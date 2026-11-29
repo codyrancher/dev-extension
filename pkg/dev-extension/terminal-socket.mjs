@@ -1,6 +1,6 @@
 // A conversation's terminal on a WebSocket: what the page, dev-api and agents-api agree on.
 //
-// Until step A5b of the data-model refactor (docs/data-model/refactor-plan.md) a page's terminal on
+// Until step A5b of the data-model refactor (agents/docs/data-model/refactor-plan.md) a page's terminal on
 // one of the agent pod's conversations was the apiserver's exec subresource, opened from the
 // browser into the pod. Now the page opens `/conversations/{id}/terminal` on dev-api, dev-api passes
 // the socket through to agents-api's `/conversations/terminal`, and agents-api attaches the

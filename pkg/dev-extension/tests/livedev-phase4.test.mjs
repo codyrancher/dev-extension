@@ -1,4 +1,4 @@
-// Live dev Phase 4: the Live tab in the drawer (docs/live-dev/plan.md §11, "Phase 4, as built").
+// Live dev Phase 4: the Live tab in the drawer (agents/docs/live-dev/plan.md §11, "Phase 4, as built").
 //
 // The Live tab went when the live build became always on (the owner's word, 2026-11-16): the drawer's pinned tab
 // (LivePanel.vue), its Changes view (LiveChanges.vue), its roads and rules (live-tab.ts, live-panel.mjs) and the phone

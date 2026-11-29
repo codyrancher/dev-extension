@@ -1,5 +1,5 @@
 // Step C1 of the data-model refactor: ui-aggregator-api, a Kubernetes aggregated API that knows who is
-// calling, as a process of its own (docs/data-model/refactor-plan.md, "Step C").
+// calling, as a process of its own (agents/docs/data-model/refactor-plan.md, "Step C").
 //
 // What is checked here:
 //   - the front proxy's authentication over real TLS handshakes with real certificates: the allowed

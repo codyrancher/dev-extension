@@ -1,5 +1,5 @@
 #!/bin/sh
-# Live dev Phase 2's Chrome rig (docs/live-dev/plan.md, "Phase 2, as built"): the entry gate, run the way
+# Live dev Phase 2's Chrome rig (agents/docs/live-dev/plan.md, "Phase 2, as built"): the entry gate, run the way
 # Chrome runs it. Builds three bundles of this package and loads them in headless Chrome through a fake of
 # @rancher/shell 3.0.11's plugin loader, whose loadPluginAsync and loadAsync are the shell's own text:
 #

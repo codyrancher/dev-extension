@@ -1,4 +1,4 @@
-// Live dev, Phase 1 (docs/live-dev/plan.md, "Phase 1" and its "as built" notes): the `extension-live` build slot,
+// Live dev, Phase 1 (agents/docs/live-dev/plan.md, "Phase 1" and its "as built" notes): the `extension-live` build slot,
 // which reaches no tab yet.
 //
 // What is pinned here:

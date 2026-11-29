@@ -1,4 +1,4 @@
-// The install hand-off (docs/live-dev/plan.md §8, "Install, as the current user", and "Phase 5c, as built"): what an
+// The install hand-off (agents/docs/live-dev/plan.md §8, "Install, as the current user", and "Phase 5c, as built"): what an
 // open admin tab does once dev-api's release runner has published a release and dev-extension-repo lists it. The tab
 // installs it as the person (decision 5) with install-local.sh's loop ported to the page (decision 9: installation
 // stays in the browser), and dev-api gains no catalog rights. The same road takes a pin rollback back to the pinned

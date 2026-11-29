@@ -195,7 +195,7 @@ const ROOT = 'https://kubernetes.default.svc';
 
 /*
  * Every call this process makes, counted by kind a minute at a time and served on GET
- * /system/calls: the measure each step of the data-model refactor is checked against (docs/
+ * /system/calls: the measure each step of the data-model refactor is checked against (agents/docs/
  * data-model/refactor-plan.md, step 0). Everything outbound goes through `fetch` - the apiserver,
  * the in-cluster services, the registries - so wrapping it once counts them all; execs are
  * counted in podExec and the hub's reads and frames in pump and hubPublish. GitHub is not among
@@ -2386,7 +2386,7 @@ const WORKSPACES_ROOT = process.env.WORKSPACES_ROOT || '/dev-workspaces';
 
 // ── This release, and a copy of its source ──────────────────────────────────────────────────
 //
-// Live dev's Phase 5a (docs/live-dev/plan.md §9, "Phase 5a, as built"): which release this process
+// Live dev's Phase 5a (agents/docs/live-dev/plan.md §9, "Phase 5a, as built"): which release this process
 // runs, read once at start from its own mount, which GET / names; and a copy of each release's
 // source on the workspaces disk, so a rollback has an older release's source to put back after the
 // kubelet has swapped the mount to a newer one. The rules are release-copies.mjs's.

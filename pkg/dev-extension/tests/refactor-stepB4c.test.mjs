@@ -1,5 +1,5 @@
 // Step B4c of the data-model refactor: the store-backed automation events, in shadow (proposed-model.md
-// §6, step 20; docs/data-model/refactor-plan.md, step B).
+// §6, step 20; agents/docs/data-model/refactor-plan.md, step B).
 //
 // What is pinned here:
 //   - the store-diff rules: for every GitHub event name, the same change rendered as the poll's GraphQL

@@ -1,5 +1,5 @@
 // Live dev Phase 3: the live UIPlugin, the served wrapper's fallback check, the badge and the switch
-// (docs/live-dev/plan.md §6.2-6.5, decision A, "Phase 3, as built" and "Always on").
+// (agents/docs/live-dev/plan.md §6.2-6.5, decision A, "Phase 3, as built" and "Always on").
 //
 // What is checked here, in node (the Chrome rig, scripts/livedev-p2-rig.sh, runs the real bundles):
 //   - the URL fix first: `?dev-channel=` taken out of the route the shell navigates to first, so its router never

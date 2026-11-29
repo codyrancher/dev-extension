@@ -1,4 +1,4 @@
-// Step A4b of the data-model refactor: the page's half of A4 (docs/data-model/refactor-plan.md).
+// Step A4b of the data-model refactor: the page's half of A4 (agents/docs/data-model/refactor-plan.md).
 //
 // Until A4b the page made, renamed, ended, forked and started conversations, queued their messages,
 // staged their context, marked who started them and read what their panes showed, all by exec in

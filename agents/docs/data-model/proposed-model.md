@@ -1,14 +1,19 @@
 # dev-extension: the proposed data model
 
+> Kept as the design behind the code's step numbers and finding ids. The analysis it was built on (a
+> description of the model at 0.3.749 and three critiques of it) is no longer kept: what of it matters is
+> restated here, under the ids below. The Focus page it mentions was removed from main; the `focus`
+> branch keeps it.
+
 Source snapshot: `/tmp/claude-1000/dx-model/pkg/dev-extension` (read-only). All `file:line` cites are relative to
-that directory; `server.mjs` means `dev-api/server.mjs`. This document builds on `current-model.md` and the three
-critiques in the same folder. They are cited as:
-- **DD-n**: `critique-dedupe.md` finding n.
-- **CA-n**: `critique-calls.md` finding n.
-- **CO-n**: `critique-consistency.md` finding n.
+that directory; `server.mjs` means `dev-api/server.mjs`. This document builds on a description of the model at
+that snapshot (the "current model") and three critiques of it. They are cited as:
+- **DD-n**: the deduplication critique's finding n.
+- **CA-n**: the service-calls critique's finding n.
+- **CO-n**: the consistency critique's finding n.
 
 Goals: deduplicate, make fewer service calls, and improve consistency, without losing a feature. Every number
-below uses the assumptions of `current-model.md` §3.3, made precise as "scenario S" in CA §0:
+below uses the current model's assumptions (its §3.3), made precise as "scenario S" in CA §0:
 - one visible tab on a workspace page (sidebar, WorkspaceDetail, WorkspaceRail, inline WorkspaceTools);
 - 30 local workspaces;
 - 3 clusters;
@@ -57,7 +62,7 @@ below uses the assumptions of `current-model.md` §3.3, made precise as "scenari
 
 Each one follows from the principles below and is marked *(new)* where it appears.
 - **state-api is started by the agent pod.** `seed/agent/boot.sh` has no step for it today; a browser exec starts it
-  (pod-state.ts:217-227). That makes it a browser reconciler (current-model §6.7).
+  (pod-state.ts:217-227). That makes it a browser reconciler (the current model's §6.7).
 - **The first message counts as delivered when the `UserPromptSubmit` doorbell for that `id@born` arrives.** Today it
   is an exec every 3 s for up to 120 s (server.mjs:12788-12828). A slow check for `nopane` remains, and so does
   the 120 s type-in fallback.
@@ -65,7 +70,7 @@ Each one follows from the principles below and is marked *(new)* where it appear
   (`branchState`, server.mjs:11487). The rail then runs `git log` only when `head` moves.
 - **Step 0 instruments calls**, so that every later step proves its saving.
 
-### 0.4 Corrections to `current-model.md` this proposal relies on
+### 0.4 Corrections to the current model this proposal relies on
 
 - `conversationPane` reads tmux in the workspace pod, which is the wrong one (DD §0.5).
 - Focus's `ciOf` drops the repo (DD §0.6).
@@ -388,7 +393,7 @@ Line counts are estimates: the critiques' where they gave one, mine otherwise.
 
 ### (i) Proposed system and storage map
 
-Drawn to compare with `current-model.md` §5(i). The browser no longer reaches past dev-api for agent state, GitHub,
+Drawn to compare with the current model's §5(i). The browser no longer reaches past dev-api for agent state, GitHub,
 stages, prefs or reconciliation. Its remaining direct arrows are the cluster sweep, the token mint, the open chat
 and terminals.
 
@@ -602,7 +607,7 @@ erDiagram
 
 ### (iii) Proposed flows
 
-These are the same flows as `current-model.md` §4: (a) dashboard load, (b) creation with a first message, (c) an
+These are the same flows as the current model's §4: (a) dashboard load, (b) creation with a first message, (c) an
 agent's turn, (d) a GitHub write, (e) an automation, and (f) a stage change.
 
 #### (a) Dashboard load and the steady state
@@ -745,7 +750,7 @@ sequenceDiagram
 
 #### (e) A GitHub event, an automation run and a workspace request (after step 20)
 
-Until step 20, the first four messages are today's 3-minute poll and its node snapshot (current-model §4e).
+Until step 20, the first four messages are today's 3-minute poll and its node snapshot (the current model's §4e).
 
 ```mermaid
 sequenceDiagram

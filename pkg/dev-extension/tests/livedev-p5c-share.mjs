@@ -1,4 +1,4 @@
-// How much of dev-api's shipped bundle live dev's Phase 5c (docs/live-dev/plan.md §8 and §9, "Phase 5c, as built": the
+// How much of dev-api's shipped bundle live dev's Phase 5c (agents/docs/live-dev/plan.md §8 and §9, "Phase 5c, as built": the
 // install hand-off, the checks after it and the pin rollback) added, by the pieces it added whole:
 //
 //   - release-verify.mjs as the bundle inlines it: the checks, the rollback's target and next step, the restore's

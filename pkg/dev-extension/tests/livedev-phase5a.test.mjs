@@ -1,4 +1,4 @@
-// Live dev Phase 5a: rollback prepared (docs/live-dev/plan.md §9, "Phase 5a, as built").
+// Live dev Phase 5a: rollback prepared (agents/docs/live-dev/plan.md §9, "Phase 5a, as built").
 //
 // What is checked here, in node:
 //   - dev-api's GET / names its release: the route, its spec, the readiness probe that reads it, and the release

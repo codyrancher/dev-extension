@@ -178,7 +178,7 @@ test('a workspace is made with what the request says it is for: its context, els
 
 /*
  * The seven places that read a workspace's numbers out of its name before step 17, copied as they were
- * (critique-consistency.md CO-10; a.k.a. the `(?:-|$)` rule, the open-ended rule and the `$`-anchored rule),
+ * (CO-10 in proposed-model.md; a.k.a. the `(?:-|$)` rule, the open-ended rule and the `$`-anchored rule),
  * with the nav group's and the stage kind's and the leased prefix's.
  */
 const OLD = {

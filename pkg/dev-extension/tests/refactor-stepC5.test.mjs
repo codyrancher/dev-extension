@@ -1,5 +1,5 @@
 // Step C5 of the data-model refactor: the page's streams go through ui-aggregator-api, which carries the
-// person to dev-api's existing pass-throughs (docs/data-model/refactor-plan.md, "Step C").
+// person to dev-api's existing pass-throughs (agents/docs/data-model/refactor-plan.md, "Step C").
 //
 // What is checked here:
 //   - discovery: `streams` as a verbless parent and `streams/proxy` saying `get` alone, nothing a

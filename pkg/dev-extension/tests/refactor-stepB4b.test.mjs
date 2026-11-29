@@ -1,5 +1,5 @@
 // Step B4b of the data-model refactor: My Work's queues from dev-api, and the browser stops calling
-// GitHub (proposed-model.md §6, step 16; docs/data-model/refactor-plan.md, step B).
+// GitHub (proposed-model.md §6, step 16; agents/docs/data-model/refactor-plan.md, step B).
 //
 // What is pinned here:
 //   - the grouping: the events poll's whole read of each item, with the fields a row draws, folded

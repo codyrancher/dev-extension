@@ -1,4 +1,4 @@
-// The release dev-api's runner is on, as the Dev menu's Live section draws it (docs/live-dev/plan.md, Phases 5b and 5c,
+// The release dev-api's runner is on, as the Dev menu's Live section draws it (agents/docs/live-dev/plan.md, Phases 5b and 5c,
 // and "Always on"): from /live's `release`, its build, its install by an admin page, the checks after it, a rollback and
 // the pin. It was the drawer's Ship view's until the Live tab went (the owner's word, 2026-11-16: the build is always
 // on and an agent ships when the person asks, by POST /live/shipped); LiveMenu.vue draws it now.

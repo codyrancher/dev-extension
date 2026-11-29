@@ -1,5 +1,5 @@
 // Step A4a of the data-model refactor: a conversation's lifecycle is agents-api's
-// (docs/data-model/refactor-plan.md, step A4). agents-api makes, names and ends a conversation,
+// (agents/docs/data-model/refactor-plan.md, step A4). agents-api makes, names and ends a conversation,
 // stages its context, queues its first message and marks who started it, over HTTP, running the
 // sessions.sh verbs dev-api ran by exec, one write at a time per conversation; dev-api calls those
 // routes instead of exec'ing. A queued message is appended rather than written whole, so a second

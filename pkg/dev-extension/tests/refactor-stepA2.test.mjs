@@ -1,6 +1,6 @@
 // Step A2 of the data-model refactor: dev-api's conversation listing and the hook's doorbell read
 // agents-api over HTTP - its list, its change stream, and `/conversations/now` for the doorbell -
-// rather than exec'ing `sessions.sh states-all` in the agent pod (docs/data-model/refactor-plan.md,
+// rather than exec'ing `sessions.sh states-all` in the agent pod (agents/docs/data-model/refactor-plan.md,
 // step A). Each state is agents-api's; dev-api keeps the history in `dev-conversations`.
 //
 // server.mjs cannot be imported (it reads a service account token at load), so the listing's

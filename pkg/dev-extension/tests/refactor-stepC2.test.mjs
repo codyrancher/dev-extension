@@ -1,5 +1,5 @@
 // Step C2 of the data-model refactor: ui-aggregator-api makes its first change as the caller
-// (docs/data-model/refactor-plan.md, "Step C").
+// (agents/docs/data-model/refactor-plan.md, "Step C").
 //
 // What is checked here:
 //   - the Impersonate-* headers are built from the identity the front proxy vouched for on the request,

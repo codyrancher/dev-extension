@@ -23,7 +23,8 @@ to run; the rules below still say what a workspace must never do.
 
 ## Where things are (from the checkout)
 
-After this list, a path is under `pkg/dev-extension/` unless it starts with `docs/` or `scripts/`.
+After this list, a path is under `pkg/dev-extension/` unless it starts with `agents/`, `e2e/` or
+`scripts/`.
 
 - `pkg/dev-extension/`: **the page**, Vue 3 and TypeScript: `index.ts` (the entry gate, which decides
   whether this bundle starts; `channel.ts` is its logic), `main.ts` (the product it starts), `product.ts` (the nav), `routing/index.ts`, `pages/`, `components/`, `models/`, `design/` (read its
@@ -46,8 +47,10 @@ After this list, a path is under `pkg/dev-extension/` unless it starts with `doc
   environment.
 - `pkg/dev-extension/*.generated.ts`: **generated**, packed copies of the above that the page ships and
   writes into ConfigMaps. Never edit one by hand; run its generator.
-- `docs/`: `data-model/refactor-plan.md` (how the services came to be as they are, each step's checks
-  and sizes), `live-dev/plan.md` (live dev, below), `conversation-watcher.md`.
+- `agents/docs/`: the reference an agent working here reads beside this guide.
+  `data-model/refactor-plan.md` is how the services came to be as they are, each step's checks and sizes;
+  `data-model/proposed-model.md` is the design those steps carry out, and where the code's finding ids
+  (`DD-n`, `CA-n`, `CO-n`) are explained; `live-dev/plan.md` is live dev (below), phase by phase.
 - `scripts/`: the generators, and the owner's `publish-local.sh` and `install-local.sh`.
 
 ## After a change: the generators
@@ -264,7 +267,7 @@ Every change to this extension must be evaluated against three user journeys bef
   own release (`&& !pinnedHere()`): that pin is a rollback to this release, which puts it back over a
   later release's stamp. `tests/livedev-phase5c.test.mjs` holds each comparison to it.
 
-## Live dev (Phases 1 to 5c and "Always on" of `docs/live-dev/plan.md`)
+## Live dev (Phases 1 to 5c and "Always on" of `agents/docs/live-dev/plan.md`)
 
 The `extension-live` tool builds one checkout's `pkg/dev-extension`, **`/workspaces/lte-live/dashboard`** (workspace
 `lte-live`, a checkout of dev-extension-priv), with webpack `--watch` in a pod of its own (`dev-lte-live-extension-live`),

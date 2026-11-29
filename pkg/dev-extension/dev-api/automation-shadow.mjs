@@ -23,7 +23,7 @@ import { EVENT_NAMES, eventHash, makeEvent } from './automation-events.mjs';
  * Every GitHub event name, and how much of it the store makes: `store` every case the poll does,
  * `part` some (the note says which stay on the poll). A note is what the comparison's reader needs to
  * judge an `only-poll`, a latency or a payload; the rules are served with the comparison. What each
- * rule reads of the detail is in docs/data-model/refactor-plan.md, B4c.
+ * rule reads of the detail is in agents/docs/data-model/refactor-plan.md, B4c.
  */
 const SHADOW_EDIT = 'Seen at the next read of the item\'s comments: when its clock or feed moves it, else at the hourly revalidation, since an edit moves no counter.';
 const SHADOW_FIRST = 'The store reads a pull request\'s first hundred; on one with more, a new one is not in it.';

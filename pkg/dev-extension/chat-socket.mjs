@@ -1,6 +1,6 @@
 // A conversation's chat, pushed on a WebSocket: what the page, dev-api and agents-api agree on.
 //
-// Until step A5c of the data-model refactor (docs/data-model/refactor-plan.md) an open chat was read
+// Until step A5c of the data-model refactor (agents/docs/data-model/refactor-plan.md) an open chat was read
 // by asking. Every 1.5 seconds the page asked dev-api for `/agents-api/chat` from the offset it held,
 // dev-api asked agents-api, and agents-api ran the chat's read (chat-read.mjs): about forty requests
 // a minute each way per open chat, nearly all of them answered with nothing new. Now the page opens

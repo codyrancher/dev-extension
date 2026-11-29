@@ -2,7 +2,7 @@
 // the page PUTs it through Rancher's proxy, which refuses a request body over 1 MiB with a 500, and a
 // write that fails is a release that never runs (api.ts, ensureSourceConfigMap). It is held far under
 // that on purpose: this process should stay small and boring, since every change to it rolls it and a
-// process that does not come up stalls namespace deletion on the cluster (docs/data-model/
+// process that does not come up stalls namespace deletion on the cluster (agents/docs/data-model/
 // refactor-plan.md, "Step C"). A step that needs more than this budget should say why.
 //
 // 60 KB until step C4a, which raised it to 70 KB: C4a adds the one resource every page write to dev-api

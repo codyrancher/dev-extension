@@ -1,6 +1,6 @@
 // Step B3 of the data-model refactor: a workspace's git and gh get GitHub's token from
 // external-services-api when they need it, rather than from a token written into the workspace
-// (docs/data-model/refactor-plan.md, step B).
+// (agents/docs/data-model/refactor-plan.md, step B).
 //
 // What is pinned here:
 //   - who is let in: a workspace's own account (`dev-workspace` in `dev-<name>`) as that workspace,

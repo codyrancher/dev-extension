@@ -1,4 +1,4 @@
-// Step 2 of the data-model refactor: a hidden tab does no timed work (docs/data-model/refactor-plan.md).
+// Step 2 of the data-model refactor: a hidden tab does no timed work (agents/docs/data-model/refactor-plan.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

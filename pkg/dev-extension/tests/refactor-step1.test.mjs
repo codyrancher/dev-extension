@@ -1,4 +1,4 @@
-// Step 1 of the data-model refactor: correctness hotfixes (docs/data-model/refactor-plan.md).
+// Step 1 of the data-model refactor: correctness hotfixes (agents/docs/data-model/refactor-plan.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -1,5 +1,5 @@
 // Live dev Phase 3b: the pill's offer that never drew in the real dashboard, and live dev in the Dev menu
-// (docs/live-dev/plan.md, "Phase 3b, as built").
+// (agents/docs/live-dev/plan.md, "Phase 3b, as built").
 //
 // What is checked here, in node (the Chrome rig, scripts/livedev-p2-rig.sh, runs the real bundles):
 //   - the trap, in a stand-in store with the shell's reactivity at its worst (tests/shell-store.mjs): the

@@ -3,7 +3,7 @@
 // ensureExternalServicesApi; the objects are ext-api-install.mjs); this file is the source, packed by
 // scripts/gen-ext-api.mjs into ext-api.generated.ts.
 //
-// Step B1 of the data-model refactor (docs/data-model/refactor-plan.md) made it, for GitHub: the
+// Step B1 of the data-model refactor (agents/docs/data-model/refactor-plan.md) made it, for GitHub: the
 // token, the client, the GitHub store and the writes a page makes all moved here from dev-api, which
 // now reaches GitHub only through this service and follows its change stream to push what moved to
 // the pages. Step B2 moved Jira and Confluence and their tokens the same way. Step B3 gave the

@@ -1,6 +1,6 @@
 // external-services-api's GitHub: the token, the client, the store, and what is read with them.
 //
-// Step B1 of the data-model refactor (docs/data-model/refactor-plan.md) moved all of this out of
+// Step B1 of the data-model refactor (agents/docs/data-model/refactor-plan.md) moved all of this out of
 // dev-api, which since then reaches GitHub only through this service: the GitHub store with its
 // feeds, clock, ETags, revalidation and detail reads (github-store.mjs beside this says what keeps
 // it current); the writes a page makes, put on the store at once; CI and Dependabot, which are

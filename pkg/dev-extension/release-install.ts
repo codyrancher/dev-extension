@@ -1,5 +1,5 @@
 /**
- * The install hand-off in the page (docs/live-dev/plan.md §8, "Install, as the current user", and "Phase 5c, as
+ * The install hand-off in the page (agents/docs/live-dev/plan.md §8, "Install, as the current user", and "Phase 5c, as
  * built"): install-local.sh's loop, ported, run by an open admin tab as the person (decisions 5 and 9). dev-api's
  * release runner publishes; this installs; dev-api never makes a catalog call and gains no catalog rights.
  *

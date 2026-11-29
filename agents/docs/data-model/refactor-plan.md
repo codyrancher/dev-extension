@@ -1,9 +1,12 @@
 # The data-model refactor: plan and progress
 
-The plan for moving dev-extension from the current model (`current-model.md`) to the proposed one
+> The Focus page this mentions was removed from main; the `focus` branch keeps it. The analysis documents
+> the plan started from are no longer kept, except `proposed-model.md` beside this file.
+
+The plan for moving dev-extension from the model as it stood at 0.3.749 to the proposed one
 (`proposed-model.md`), with the service partition the owner chose on 2026-11-14. Each step ships on its
-own and is verified live before the next one starts. The analysis documents in this folder were written
-against snapshot 0.3.749 (commit 73dd63d8); their `file:line` cites refer to that commit.
+own and is verified live before the next one starts. The analysis documents were written against
+snapshot 0.3.749 (commit 73dd63d8); their `file:line` cites refer to that commit.
 
 ## Checkpoint: `refactor-backup`
 

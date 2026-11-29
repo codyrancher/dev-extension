@@ -1,6 +1,6 @@
 // Step C4a of the data-model refactor: the page's writes to dev-api go through ui-aggregator-api, which
 // tells dev-api who the person is, and dev-api records them where each write is recorded
-// (docs/data-model/refactor-plan.md, "Step C").
+// (agents/docs/data-model/refactor-plan.md, "Step C").
 //
 // What is checked here:
 //   - discovery: `devapis` as a verbless parent with its kind, and `devapis/proxy` listed as the

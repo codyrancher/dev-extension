@@ -1,5 +1,5 @@
 /*
- * The entry gate (docs/live-dev/plan.md §6.3): which of this package's two bundles starts on a page.
+ * The entry gate (agents/docs/live-dev/plan.md §6.3): which of this package's two bundles starts on a page.
  *
  * Rancher loads the released bundle on every page and, beside it, the always-on live build of the same
  * package (lte-live's). This file decides, and imports nothing that does anything

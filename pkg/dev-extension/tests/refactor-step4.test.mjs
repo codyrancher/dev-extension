@@ -1,5 +1,5 @@
 // Step 4 of the data-model refactor: dead and per-tab paths deleted, pod names memoised, the
-// sidebar's sweep trimmed (docs/data-model/refactor-plan.md, proposed-model.md §6).
+// sidebar's sweep trimmed (agents/docs/data-model/refactor-plan.md, proposed-model.md §6).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
