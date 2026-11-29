@@ -7,7 +7,7 @@
  *
  * `/conversations` has one. It carries `ageMs` - how long ago the listing that produced it ran -
  * so two reads of a completely idle cluster differ, every tick, forever. dev-api pushed a full
- * snapshot to every subscribed tab every five seconds, and the page re-ranked its deck on every
+ * snapshot to every subscribed tab every five seconds, and the page re-ranked its queue on every
  * one of them. It read as working, too: three revisions in fifteen seconds looks exactly like a
  * busy cluster rather than like broken change detection.
  *

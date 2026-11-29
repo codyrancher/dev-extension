@@ -4,17 +4,16 @@
 // applies the same operations to its own copy while the write is on its way (prefs.ts), so what a tab
 // shows before the answer is what the answer will say.
 //
-// Why operations on keys. A save used to send a whole field - all 68 seen marks, the whole Focus object -
-// from the tab's own copy, so two tabs or two devices undid each other's marks, pins, snoozes and
-// awaiting entries (CO-8). An operation names the one thing that changed: `seen.<workspace>` set, one
-// card added to `focus.pinned`. Two of them on different keys commute, and every one is idempotent (a
+// Why operations on keys. A save used to send a whole field - all 68 seen marks, every snooze - from the
+// tab's own copy, so two tabs or two devices undid each other's marks and snoozes (CO-8). An operation
+// names the one thing that changed: `seen.<workspace>` set, one key set in `focus.snoozed`. Two of them on different keys commute, and every one is idempotent (a
 // set, a delete, an add of what is there, a remove of what is not), so applying one twice, or applying a
 // tab's own pending one over an answer that already has it, changes nothing.
 //
 // Why this shape and not JSON Patch (RFC 6902). It is the same idea with less: four operations, a dotted
 // path, and no array indexes, because the lists here are sets of keys and an index is exactly the
 // per-tab snapshot that loses updates. The paths are a fixed table, not any dotted string, for two
-// reasons: Focus's keys contain dots and colons (`ws:lte-x`, a repository's name), so a key is whatever
+// reasons: Next up's keys contain dots and colons (`ws:lte-x`, a repository's name), so a key is whatever
 // follows a known map's name rather than another split; and a path nobody writes is refused, so a
 // typo cannot grow a field the page never reads.
 //
@@ -32,10 +31,9 @@ export const PREFS_PATCH_FIELDS = {
   seenSince:        'value',
   trackedIssues:    'list',
   seen:             'map',
-  'focus.pinned':   'list',
+  // Next up's Snooze and Done, by card key (home/next-up-run.ts), under the name they were first kept by.
   'focus.snoozed':  'map',
   'focus.done':     'map',
-  'focus.awaiting': 'map',
   // The discussions open under findings and threads, by `<repo>#<pr>:<comment>` (open-discussions.ts).
   discussions:      'map',
   // First-run onboarding state: quick setup completion, preferred GitHub login, and Notes backup opt-in.
@@ -140,7 +138,7 @@ export function prefsPatchApply(prefs, ops) {
       continue;
     }
     const [top, sub] = at.field.split('.');
-    // `focus.pinned` lives in `focus`; the rest are top-level fields.
+    // `focus.snoozed` lives in `focus`; the rest are top-level fields.
     const parent = sub ? (out[top] = prefsPatchObject(out[top]) || {}) : out;
     const name = sub || top;
     const value = o.value === undefined ? undefined : JSON.parse(JSON.stringify(o.value));

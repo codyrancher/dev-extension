@@ -290,18 +290,6 @@ export async function ciFailureDetail(num: number, checkId: number, repo = DEFAU
   return api(prPath(repo, num, `/ci/${ checkId }`));
 }
 
-/**
- * The whole of one failing job's log, for reading past the excerpt on the card.
- *
- * Up to a quarter of a megabyte of text, so this is behind a press and never part of what a card
- * loads: `ciFailureDetail` above is the one that is called for every red check a view draws, and
- * it returns the window around the failure instead. Same cleaning and the same line numbering, so
- * the line the card marked is the line this can be opened on.
- */
-export async function ciFailureLog(num: number, checkId: number, repo = DEFAULT_REPO): Promise<Json> {
-  return api(prPath(repo, num, `/ci/${ checkId }/log`));
-}
-
 // ── GitHub, through dev-api ─────────────────────────────────────────────────────────────────
 
 async function gh(method: string, path: string, body?: Json, item?: { repo: string; number: number } | null): Promise<Json> {
@@ -1007,7 +995,7 @@ export function quietContext(text: string): string {
 /**
  * Typed to the four fields it reads, so a caller that has a note rather than a comment can pass one.
  *
- * It took a whole `LocalComment`, and the Focus deck's Discuss has a `ReviewNote` - so that call
+ * It took a whole `LocalComment`, and one caller had a note rather than a comment - so that call
  * site cast with `as never`, and the cast silenced the argument check as well as the shape check.
  * Its arguments were the wrong way round: the comment went in as `num` and the pull request number
  * went in as `comment`. Every Discuss on every review card sent the agent "pending review comment

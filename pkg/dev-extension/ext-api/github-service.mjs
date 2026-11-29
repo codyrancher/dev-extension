@@ -628,13 +628,13 @@ export function githubService({
   /**
    * The whole of the log the excerpt came out of.
    *
-   * The card shows the failure and the twenty lines around it; this is the second look, behind a
-   * press. A route of its own rather than a flag on the detail call, because of what it costs: a
-   * quarter of a megabyte of text where the detail call is made for every red card the deck draws
-   * and prefetched for the two either side of it.
+   * The pull request view shows the failure and the twenty lines around it; this is the second
+   * look, behind a press. A route of its own rather than a flag on the detail call, because of what
+   * it costs: a quarter of a megabyte of text where the detail call is made for every red check a
+   * view draws.
    *
    * Numbered the same way as the excerpt - same tail, same cleaning, same `LOG_TAIL_BYTES` - so the
-   * line the card marked is the line this opens on. `truncated` says the job printed more than is
+   * line the excerpt marked is the line this opens on. `truncated` says the job printed more than is
    * kept, in which case line 1 here is wherever the retained tail happens to begin rather than the
    * start of the job.
    */
@@ -1628,7 +1628,7 @@ export function githubService({
   /**
    * GET /github/ci/{o}/{r}/{n}: a pull request's failing checks, from the store since step B4a. It
    * read the pull request and both check resources on every call before - three REST calls for each
-   * red card Focus draws, each neighbour it prefetches and each look an agent's ci-triage takes - for
+   * red check a view draws and each look an agent's ci-triage takes - for
    * runs the store already held without their ids.
    *
    * A pull request nothing holds is read whole and held from then on, like a page's read of it, so a

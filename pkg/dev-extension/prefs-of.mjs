@@ -38,13 +38,9 @@ export function prefsFromStored(input) {
   out.cli = typeof stored.cli === 'string' ? stored.cli : '';
   out.focus = {
     ...prefsOfCopy(focus),
-    pinned:  prefsOfStrings(focus.pinned),
     snoozed: prefsOfStringMap(focus.snoozed),
     done:    prefsOfStringMap(focus.done),
   };
-  if (!prefsOfObject(focus.awaiting)) {
-    delete out.focus.awaiting;
-  }
 
   if (prefsOfObject(stored.seen)) {
     out.seen = Object.fromEntries(Object.entries(stored.seen).filter(([, v]) => typeof v === 'number'));

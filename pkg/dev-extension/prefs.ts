@@ -15,32 +15,16 @@ import { prefsPatchApply, prefsPatchGet } from './prefs-patch.mjs';
 import { prefsFromStored } from './prefs-of.mjs';
 
 /**
- * What the Focus view keeps per person: what has been pulled out of the deck, what has been put
- * off, and what has been dealt with.
+ * Next up's Snooze and Done, by a card's key: one person's, so every tab and device agrees.
  *
- * Here rather than in focus.ts so that file can import it without this one importing that one -
- * and because it is a preference in exactly the sense the rest of this file means: one person's
- * arrangement of a thing everybody can see.
+ * Kept under the preferences' `focus` key, where they were first stored; a field this does not
+ * name (an older release's) is kept as stored and not read.
  */
-export interface FocusPrefs {
-  /** Queue keys pinned beside the deck. */
-  pinned: string[];
-  /** Queue key to the ISO time it comes back. */
+export interface NextUpMarks {
+  /** Card key to the ISO time it comes back. */
   snoozed: Record<string, string>;
-  /** Queue key to when it was dealt with, so it does not come straight back. */
+  /** Card key to when it was dealt with, so it does not come straight back. */
   done: Record<string, string>;
-  /**
-   * Cards put aside until an agent stops, by queue key.
-   *
-   * The person's, not the browser's, because it changes the deck's ranking and has to be the same
-   * on every tab and after a reload - which is the whole point of it. What is stored is the
-   * conversation and the counters it was at when the work was handed over: the card is held back
-   * until one of them moves, and `stops`/`asks` move on the way OUT of a turn and never on the way
-   * in, which is why they are what is kept rather than a revision. `epoch` and `bornAt` are the two
-   * ways the thing being counted can be replaced underneath - a deleted document, and
-   * `sessions.sh new` handing the same ordinal to somebody else's conversation.
-   */
-  awaiting?: Record<string, { conversation: string; stops: number; asks: number; epoch: string; bornAt: string; at: string }>;
 }
 
 export interface DevPrefs {
@@ -65,7 +49,7 @@ export interface DevPrefs {
    * restart, which is what the sixth line of the pane record is for (seed/shell.sh).
    */
   cli: string;
-  focus: FocusPrefs;
+  focus: NextUpMarks;
   /**
    * When each workspace was last opened, by name (ms), and when that started being recorded.
    *

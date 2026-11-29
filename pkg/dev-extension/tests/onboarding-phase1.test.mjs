@@ -69,10 +69,10 @@ test('a known field of the wrong shape is its empty value, and an absent optiona
   assert.deepEqual(out.trackedIssues, []);
   assert.equal('notesBackup' in out, false);
   assert.equal('setupLater' in out, false);
-  assert.deepEqual(out.focus.pinned, ['k']);
+  assert.deepEqual(out.focus.pinned, [1, 'k'], 'a field nothing reads any more is kept as stored');
   assert.deepEqual(out.focus.snoozed, { b: 'x' });
   assert.deepEqual(prefsFromStored(null), {
-    defaultRancher: '', trackedIssues: [], cli: '', focus: { pinned: [], snoozed: {}, done: {} },
+    defaultRancher: '', trackedIssues: [], cli: '', focus: { snoozed: {}, done: {} },
   });
 });
 
