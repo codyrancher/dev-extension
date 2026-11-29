@@ -8,19 +8,19 @@ Dev is a Rancher extension for fixing issues and reviewing pull requests in isol
 
 Adding the extension repository in Rancher, installing Dev, and running the one-click cluster setup to reach **My Work**.
 
-https://github.com/user-attachments/assets/db4a3e2d-44a3-46fd-ac52-a6c7becd5383
+https://github.com/user-attachments/assets/21dda42d-e2ca-41df-a96e-3e0766bc528f
 
 ### 2. Fix your first issue
 
 Picking an issue from **First steps** on **My Work**, having the coding agent reproduce and fix it in an isolated workspace, reviewing the diff and verification report, and opening a draft pull request.
 
-https://github.com/user-attachments/assets/5d9a0c77-43bb-4f3d-9581-09f91370336b
+https://github.com/user-attachments/assets/b7099563-40e2-49af-ac62-a53427de2f4e
 
 ### 3. Review your first pull request
 
 Starting a pull request review from **My Work**, inspecting the agent's draft findings and evidence, keeping or editing the ones you agree with, and posting the review to GitHub.
 
-https://github.com/user-attachments/assets/803a49e2-224b-4e59-90a5-c72b360aac48
+https://github.com/user-attachments/assets/b0c10d93-5ef3-4557-bfe5-e84458f621a6
 
 ## Install
 
