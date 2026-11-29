@@ -92,7 +92,8 @@ export function livePluginBody({ namespace, annotations = {} }) {
 }
 
 /**
- * The rules of dev-api's Role in cattle-ui-plugin-system: read, move and remove the live UIPlugin, by its name.
+ * The rules of dev-api's Role in cattle-ui-plugin-system: read, move and remove the live UIPlugin, by its name, and
+ * read Dev's own.
  * No `create`: a create cannot be narrowed by name (the apiserver authorizes it before the object has one), so it
  * would let dev-api's account make any UIPlugin, which is a script in every Rancher page. Keys in the order the
  * apiserver hands them back, so the page's comparison does not see a change on every load.
@@ -100,6 +101,11 @@ export function livePluginBody({ namespace, annotations = {} }) {
 export const LIVE_PLUGIN_RULES = [
   {
     apiGroups: ['catalog.cattle.io'], resourceNames: [LIVE_PLUGIN_NAME], resources: ['uiplugins'], verbs: ['delete', 'get', 'patch'],
+  },
+  // Read only, Dev's own UIPlugin: the default skills repository its published chart names (dev-settings.mjs,
+  // onboarding P4). Never written.
+  {
+    apiGroups: ['catalog.cattle.io'], resourceNames: ['dev-extension'], resources: ['uiplugins'], verbs: ['get'],
   },
 ];
 

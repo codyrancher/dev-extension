@@ -44,8 +44,20 @@ export const RELEASE_UPDATES_TYPICAL = {
   },
 };
 
+/** Under "Updates are paused", for whoever can press Resume updates (the PM's grade of the re-grade). */
+export const RELEASE_UPDATES_RESUME_NOTE = 'Resume updates installs nothing. It only lets new versions be offered again.';
+
 /** How long Settings says "Running" after the checks passed, before it says "Up to date" again. */
 export const RELEASE_UPDATES_RUNNING_MS = 30 * 60_000;
+
+/** The checks' window from the first administrator page of a new version (release-verify.mjs's RELEASE_VERIFY_MS). */
+export const RELEASE_UPDATES_CHECK_MS = 10 * 60_000;
+
+/**
+ * A service is late past twice its usual time, and never before this: a pod that restarts takes about this long even
+ * when nothing is wrong, and "taking longer than usual" from the inbox is not said for a roll that is merely slow.
+ */
+export const RELEASE_UPDATES_LATE_MIN_MS = 60_000;
 
 /** How long Rancher may report a version installed while still serving the old page code before it is F13. */
 export const RELEASE_UPDATES_BUNDLE_MS = 3 * 60_000;
@@ -191,6 +203,28 @@ export function releaseUpdatesShortFailure(rowId, reason, old = '') {
   return plain.startsWith('it ') ? `${ label } ${ plain.slice(3) }` : plain.startsWith('its ') ? `${ label }'s ${ plain.slice(4) }` : `${ label }: ${ plain }`;
 }
 
+/**
+ * A service past twice its usual time while a new version is checked, said where a person looks without opening
+ * Settings (the inbox) and in the section: what is late and why, then the fix, last. `back` is the version Go back
+ * offers ('' when there is none), `left` how long the checks still wait before Dev goes back by itself.
+ */
+export function releaseUpdatesLate(rowId, { version = '', old = '', reason = '', back = '', left = 0 } = {}) {
+  const label = RELEASE_TRACK_ROWS.find((r) => r.id === rowId)?.label || 'One of Dev\'s services';
+  const without = {
+    devApi:   `Dev's API is taking longer than usual to start on ${ version }.`,
+    extApi:   `External services are taking longer than usual to start on ${ version }.`,
+    pageData: `Page data is taking longer than usual: it still answers as ${ old || 'the earlier version' }.`,
+    agent:    `Agent setup is taking longer than usual to take ${ version }.`,
+  }[rowId] || `${ label } is taking longer than usual.`;
+  const text = reason ? `${ label } ${ rowId === 'extApi' ? 'are' : 'is' } taking longer than usual: ${ releaseUpdatesPlainReason(reason) }.` : without;
+  const wait = left > 60_000 ? `in ${ releaseUpdatesDuration(Math.ceil(left / 60_000) * 60_000) }` : 'within a minute';
+
+  return {
+    text,
+    fix: back ? `Press Go back to ${ back } now, or wait: Dev goes back by itself ${ wait }.` : `Wait: Dev says what to do next ${ wait } if it still hasn't started.`,
+  };
+}
+
 /** The notes for an administrator (the design's section 4), with this Rancher's address. */
 export function releaseUpdatesNote(kind, { origin = '', version = '', from = '', message = '' } = {}) {
   const page = `${ origin }/dashboard/dev/c/_/settings#dev-version`;
@@ -283,34 +317,52 @@ export function releaseUpdatesFailed(history) {
 /** Versions this Rancher ran, newest first: what Go back can offer (U29). */
 export function releaseUpdatesRanHere(history, installed) {
   const ran = new Set();
+  const lastCheck = new Map();
 
   for (const h of history || []) {
-    if (['verified', 'returned', 'left'].includes(h.outcome)) {
+    // Ran properly here: its checks passed (verified, or returned to), or a later version's update started from it.
+    if (['verified', 'returned'].includes(h.outcome)) {
       ran.add(h.version);
     }
-    if (h.from && ['verified', 'rolled-back', 'left', 'returned'].includes(h.outcome)) {
+    if (h.from && h.outcome === 'verified') {
       ran.add(h.from);
+    }
+    if (['verified', 'returned', 'rolled-back'].includes(h.outcome)) {
+      lastCheck.set(h.version, h.outcome);
     }
   }
 
   // "Back" is to an earlier version that ran properly here: a later one this Rancher left is an update again, and one
-  // its checks rolled back is never a place to go back to.
-  const failed = releaseUpdatesFailed(history);
-
-  return [...ran].filter((v) => RELEASE_UPDATES_VERSION.test(v) && later(installed, v) && !failed.has(v)).sort((a, b) => releaseInstallCompare(b, a));
+  // whose checks last rolled it back is never a place to go back to, Resume updates or not (the re-grade's cold reader
+  // was offered 0.3.973, which had gone back after 10 min). A version left before its checks passed never ran properly.
+  return [...ran].filter((v) => RELEASE_UPDATES_VERSION.test(v) && later(installed, v) && lastCheck.get(v) !== 'rolled-back').sort((a, b) => releaseInstallCompare(b, a));
 }
 
 /**
  * Version history's marks (U24, the design's 2.6), for each version: `{ mark, tone, box }` from what ran here.
  */
 export function releaseUpdatesMark(version, {
-  history = [], installed = '', tooNew = false, rancherFloor = '', me = '',
+  history = [], installed = '', tooNew = false, rancherFloor = '', me = '', checking = '',
 } = {}) {
+  // The installed version is "Running now" only once its checks passed: while the head says Updating or Going back, the
+  // history says the same thing (the cold reader of P5's pass 11 read "Running now" under "Updating" as a contradiction).
+  if (version === installed && checking === 'checking') {
+    return { mark: 'Being checked', tone: 'working', box: '' };
+  }
+  if (version === installed && checking === 'failing') {
+    return { mark: 'Didn\'t start properly', tone: 'attention', box: '' };
+  }
+  if (version === installed && checking === 'leaving') {
+    return { mark: 'Going back from it', tone: 'muted', box: '' };
+  }
   if (version === installed) {
     return { mark: 'Running now', tone: 'done', box: '' };
   }
   const own = (history || []).filter((h) => h.version === version);
-  const rolled = [...own].reverse().find((h) => h.outcome === 'rolled-back');
+  // The newest of what happened to it decides: a version gone back from and later installed again ran here since (the
+  // cold reader of P5's re-grade read "went back from it" for a version installed again afterwards).
+  const lastEnd = [...own].reverse().find((h) => ['rolled-back', 'left', 'verified', 'returned', 'resumed'].includes(h.outcome));
+  const rolled = lastEnd?.outcome === 'rolled-back' ? lastEnd : null;
 
   if (rolled) {
     const rows = String(rolled.why || '').split(',').filter(Boolean);
@@ -318,12 +370,12 @@ export function releaseUpdatesMark(version, {
 
     return { mark: 'Went back after 10 min', tone: 'attention', box: `${ first ? first.label : 'One of Dev\'s services' } didn't start properly, so Dev went back by itself.` };
   }
-  const left = [...own].reverse().find((h) => h.outcome === 'left');
+  const left = lastEnd?.outcome === 'left' ? lastEnd : null;
 
   if (left) {
     return { mark: `${ left.by && left.by !== me ? `${ left.by } went` : 'You went' } back from it on ${ releaseUpdatesDate(left.at) }`, tone: 'muted', box: '' };
   }
-  const ranAt = own.find((h) => ['verified', 'returned'].includes(h.outcome))?.at || (history || []).find((h) => h.from === version)?.at;
+  const ranAt = [...own].reverse().find((h) => ['verified', 'returned'].includes(h.outcome))?.at || (history || []).find((h) => h.from === version)?.at;
 
   if (ranAt || (history || []).some((h) => h.from === version)) {
     const after = (history || []).find((h) => h.from === version && Date.parse(h.at) >= Date.parse(ranAt || 0));
@@ -438,7 +490,11 @@ export function releaseUpdatesView(facts) {
 
     return !a || !b ? null : a !== b;
   };
-  const ranAll = releaseUpdatesRanHere(history, installed);
+  // The version an update left ran here, even when nothing before it was recorded (the first install was Rancher's own):
+  // it is where Go back goes while the new one is still being checked.
+  const leftFrom = !f.owner && record && record.purpose === 'release' && record.version === installed && RELEASE_UPDATES_VERSION.test(String(record.from || '')) ? String(record.from) : '';
+  const ranAll = [...new Set([...releaseUpdatesRanHere(history, installed), ...(leftFrom && later(installed, leftFrom) && !failed.has(leftFrom) ? [leftFrom] : [])])]
+    .sort((a, b) => releaseInstallCompare(b, a));
   const ranHere = ranAll.filter((v) => !index || index.some((e) => e.version === v));
   const oldestListed = index && index.length ? index[index.length - 1].version : '';
   const dropped = index && ranAll.some((v) => !index.some((e) => e.version === v)) && oldestListed ? `Versions older than ${ oldestListed } are no longer on the chart site.` : '';
@@ -527,7 +583,10 @@ export function releaseUpdatesView(facts) {
     state = 'installed';
   } else if (later(ours, installed)) {
     state = vState === 'rolled-back' || pin ? 'went-back' : 'installed';
-  } else if (vState === 'verifying' || (record?.state === 'installed' && record.purpose === 'release' && record.version === installed && !vNow && !f.owner && now - (Date.parse(record.at) || 0) < 2 * 60_000) || f.phase === 'upgrading') {
+  } else if (vState === 'verifying' || (record?.state === 'installed' && record.purpose === 'release' && record.version === installed && !vNow && !f.owner && now - (Date.parse(record.at) || 0) < 2 * 60_000)
+    // Services rolling after a go-back are that go-back's, not an update: "Updating to" there flipped to "paused" a
+    // moment later in front of the re-grade's cold reader.
+    || (f.phase === 'upgrading' && record?.purpose !== 'rollback')) {
     state = !admin && record?.state === 'installed' && !record.loadedAt ? 'member-first' : 'rolling';
   } else if (recentlyVerified && !offerable.length) {
     // "Running" for the rest of the visit, until a newer version is listed: then that is the news.
@@ -635,11 +694,49 @@ export function releaseUpdatesView(facts) {
       view.blocks.push({ kind: 'status', state: 'info', text: `Dev ${ version } is installed. Its services finish updating the next time an administrator opens Dev.`, fix: 'Copy a note for your administrator; it says which page to open.' });
       view.face = face('copy-member-first', 'Copy a note for your administrator');
     } else if (!admin) {
-      view.blocks.push({ kind: 'status', state: 'running', text: 'Dev is updating its services, so actions may pause for a few seconds.' });
-    } else {
-      view.blocks.push(releaseUpdatesRollBlock({
+      const slowNow = releaseUpdatesRollBlock({
         verify: vNow, record, version, old: record?.from || '', now, slow: f.preview === 'rolling-slow',
-      }));
+      }).rows.some((r) => r.status === 'slow');
+
+      view.lateMember = slowNow ? 'Dev\'s services are taking longer than usual to update.' : '';
+      view.lateMemberFix = `If they haven't started ten minutes after the update, Dev goes back to ${ record?.from || 'the earlier version' } by itself.`;
+      view.blocks.push(slowNow ? {
+        kind: 'status', state: 'warn', text: view.lateMember, fix: view.lateMemberFix,
+      } : { kind: 'status', state: 'running', text: 'Dev is updating its services, so actions may pause for a few seconds.' });
+    } else {
+      const from = record?.from || vNow?.from || '';
+      const unchanged = [
+        ...(from && bootOf(from) && bootOf(version) && bootOf(from) === bootOf(version) ? ['agent'] : []),
+        ...((f.stampedOnly || []).includes('external-services-api') ? ['extApi'] : []),
+      ];
+      const roll = releaseUpdatesRollBlock({
+        verify: vNow, record, version, old: record?.from || '', now, slow: f.preview === 'rolling-slow', unchanged,
+      });
+      const lateRow = roll.rows.find((r) => r.status === 'slow');
+      const loaded = Date.parse(record?.loadedAt || vNow?.install?.loadedAt || '') || 0;
+      const deadline = Date.parse(vNow?.deadline || '') || (loaded ? loaded + RELEASE_UPDATES_CHECK_MS : 0);
+
+      // Past twice its usual time, the late service and the way out come first, above the rows (gap 3 of P5's pass 11).
+      if (lateRow) {
+        view.late = releaseUpdatesLate(lateRow.id, {
+          version, old: record?.from || '', reason: lateRow.reason, back: backTo, left: deadline ? deadline - now : RELEASE_UPDATES_CHECK_MS,
+        });
+        view.tone = 'attention';
+        view.blocks.push({
+          kind: 'status', state: 'warn', text: view.late.text, quote: lateRow.message || '', fix: view.late.fix, id: 'late',
+        });
+        // One instruction: the late line above says what to do, so the row does not add "It may still finish".
+        roll.rows = roll.rows.map((r) => (r.status === 'slow' ? { ...r, under: '' } : r));
+      }
+      view.blocks.push(roll);
+    }
+    // Going back is one press away once a service is late: a person facing a broken version need not wait the ten
+    // minutes the checks allow (gap 1 of P5's pass 11), and the sheet says what it does before anything happens. Not
+    // during a roll that is going as usual: the re-grade's cold reader read a red Go back beside "1 of 4 updated" as a
+    // sign the update had failed.
+    if (admin && backTo && view.late) {
+      view.face = { ...face('go-back', `Go back to ${ backTo }…`, 'danger'), version: backTo };
+      view.caret = caretOf([history_]);
     }
     break;
   }
@@ -675,7 +772,7 @@ export function releaseUpdatesView(facts) {
       view.blocks.push({ kind: 'status', state: 'running', text: `Dev is going back to ${ to }. Pages may pause for a minute.` });
     } else {
       view.blocks.push(releaseUpdatesBackBlock({
-        verify: vNow, record, to, left, chosen: chosen || (!vNow && claim?.purpose === 'rollback'), rows: plainRows(left, to), now,
+        verify: vNow, record, to, left, chosen: chosen || (!vNow && claim?.purpose === 'rollback'), rows: plainRows(left, to), now, ours,
       }));
     }
     // Installed back, and this tab still runs the version left: its reload is what puts the services back.
@@ -708,6 +805,8 @@ export function releaseUpdatesView(facts) {
     if (bootOf(left) && bootOf(to) && bootOf(left) !== bootOf(to)) {
       view.blocks.push({ kind: 'agent', tone: 'muted', icon: 'icon-info', text: 'The agent restarted. Conversations that were running stopped; open one to resume it. Nothing else of yours changed.' });
     }
+    // Resume updates is in the caret here: what it does, said where the pause is.
+    view.blocks.push({ kind: 'note', text: RELEASE_UPDATES_RESUME_NOTE });
     // A version newer than this one that did not fail is offered as usual; installing it ends the pause (U26).
     const offer = offerable[0];
 
@@ -743,6 +842,7 @@ export function releaseUpdatesView(facts) {
       break;
     }
     view.blocks.push({ kind: 'note', text: `Dev stays on ${ installed } until you press Resume updates.` });
+    view.blocks.push({ kind: 'note', text: RELEASE_UPDATES_RESUME_NOTE });
     view.face = face('resume', 'Resume updates', 'primary');
     view.caret = caretOf([newest ? { id: 'update', label: `Update to ${ newest.version }`, version: newest.version } : null, check, history_]);
     view.pausedBy = who(track.holdBy);
@@ -790,9 +890,12 @@ export function releaseUpdatesView(facts) {
   // Version history (U24, the design's 2.6): the last 30 releases this page knows, each marked by what it did here.
   const floor = tooNew[0] ? releaseUpdatesRancherFloor(tooNew[0].rancherRange) : '';
 
+  const goingFrom = ['going-back', 'waiting-admin'].includes(state) && installed !== (rollbackTo || claim?.version);
+  const checking = ['rolling', 'member-first'].includes(state) ? 'checking' : goingFrom ? (chosen || claim?.purpose === 'rollback' && !vNow ? 'leaving' : 'failing') : '';
+
   view.history = releaseUpdatesBetween('', '', { notes: f.notes, index: index || [], announcements: f.announcements }).slice(0, 30).map((r) => {
     const m = releaseUpdatesMark(r.version, {
-      history, installed, tooNew: tooNew.some((e) => e.version === r.version), rancherFloor: floor, me: f.me || '',
+      history, installed, tooNew: tooNew.some((e) => e.version === r.version), rancherFloor: floor, me: f.me || '', checking,
     });
 
     return {
@@ -809,7 +912,7 @@ export function releaseUpdatesView(facts) {
 
 /** The service roll (the design's 2.3): four rows, a counter and a bar. */
 export function releaseUpdatesRollBlock({
-  verify = null, record = null, version, old = '', now = Date.now(), slow = false,
+  verify = null, record = null, version, old = '', now = Date.now(), slow = false, unchanged = [],
 }) {
   const start = Date.parse(record?.loadedAt || verify?.install?.loadedAt || '') || now;
   // Only this version's checks: the rows of the version before it say nothing about this one.
@@ -819,14 +922,19 @@ export function releaseUpdatesRollBlock({
     const typical = RELEASE_UPDATES_TYPICAL.rows[row.id];
     const running = now - start;
 
+    // A service this update did not change (the same agent boot, or the same code under a new version stamp): said
+    // so, muted, never a green "Updated · took 0 s" for a restart that did not happen.
+    if (r.ok && unchanged.includes(row.id)) {
+      return { ...row, status: 'same', words: 'No change needed' };
+    }
     if (r.ok) {
       return {
         ...row, status: 'ready', words: `Updated · took ${ releaseUpdatesDuration((Date.parse(r.doneAt) || now) - start) }`,
       };
     }
-    if (slow || running > typical * 2) {
+    if (slow || running > Math.max(typical * 2, RELEASE_UPDATES_LATE_MIN_MS)) {
       return {
-        ...row, status: 'slow', words: `Taking longer than usual · ${ releaseUpdatesDuration(running) }, usually ${ releaseUpdatesDuration(typical) }`, under: `It may still finish. Open ${ row.object } to see what it is waiting for.`,
+        ...row, status: 'slow', words: `Taking longer than usual · ${ releaseUpdatesDuration(running) }, usually ${ releaseUpdatesDuration(typical) }`, under: `It may still finish. Open ${ row.object } to see what it is waiting for.`, reason: r.reason || '', message: r.message || '',
       };
     }
 
@@ -834,7 +942,7 @@ export function releaseUpdatesRollBlock({
       ...row, status: 'running', words: `Restarting · ${ releaseUpdatesDuration(running) }, usually ${ releaseUpdatesDuration(typical) }`,
     };
   });
-  const done = rows.filter((r) => r.status === 'ready').length;
+  const done = rows.filter((r) => ['ready', 'same'].includes(r.status)).length;
 
   return {
     kind:     'rows',
@@ -849,7 +957,7 @@ export function releaseUpdatesRollBlock({
 
 /** Going back (the design's 2.4): the failed row first, the install back, then each service. */
 export function releaseUpdatesBackBlock({
-  verify = null, record = null, to, left, chosen = false, rows = [], now = Date.now(),
+  verify = null, record = null, to, left, chosen = false, rows = [], now = Date.now(), ours = '',
 }) {
   const started = Date.parse(verify?.rollback?.at || record?.startedAt || '') || now;
   const installing = record?.purpose === 'rollback' && record.version === to ? record : null;
@@ -870,8 +978,12 @@ export function releaseUpdatesBackBlock({
   for (const row of RELEASE_TRACK_ROWS) {
     const r = back[row.id];
 
+    // Installed back while this page still runs the version left: the reload is what puts a service back, so it waits
+    // for that, rather than counting time as if it were under way (the re-grade's cold reader did not know which).
+    const waitsForReload = installing?.state === 'installed' && ours && ours !== to;
+
     out.push({
-      ...row, status: r?.ok ? 'ready' : installing?.state === 'installed' ? 'running' : 'pending', words: r?.ok ? `Back on ${ to }` : installing?.state === 'installed' ? `Going back to ${ to } · ${ releaseUpdatesDuration(now - (Date.parse(installing.at) || now)) }` : 'Waiting',
+      ...row, status: r?.ok ? 'ready' : waitsForReload ? 'pending' : installing?.state === 'installed' ? 'running' : 'pending', words: r?.ok ? `Back on ${ to }` : waitsForReload ? 'Goes back when this page reloads' : installing?.state === 'installed' ? `Going back to ${ to } · ${ releaseUpdatesDuration(now - (Date.parse(installing.at) || now)) }` : 'Waiting',
     });
   }
   const done = out.filter((r) => r.status === 'ready').length;
@@ -1005,6 +1117,20 @@ export function releaseUpdatesInbox(view, ctx) {
       title: `Dev ${ installed } is installed. Reload this page to use it.`, strong: `Dev ${ installed } is installed.`, action: { id: 'reload', label: 'Reload page' }, menu: [{ id: 'changed', label: 'What changed' }, DIVIDER, { id: 'dismiss', label: 'Dismiss' }], fp: `reload:${ installed }`,
     });
   case 'rolling':
+    // A late service is news of its own: the item says what and why, with the way out as its face, and its new
+    // fingerprint pulses the bell again. It is still not counted (U38): the checks go back by themselves.
+    if (view.late && admin) {
+      // The whole of it, the fix last: the version item wraps rather than cutting at two lines (InboxPanel).
+      return item({
+        title: `${ view.late.text } ${ view.late.fix }`, strong: view.late.text, icon: 'icon-warning', tone: 'attention', dismissible: false, action: view.face?.id === 'go-back' ? { ...view.face } : { id: 'show-progress', label: 'Show progress' }, menu: view.face?.id === 'go-back' ? [{ id: 'show-progress', label: 'Show progress' }] : [], fp: `rolling-late:${ installed }`,
+      });
+    }
+    if (view.lateMember) {
+      return item({
+        title: `${ view.lateMember } ${ view.lateMemberFix }`, icon: 'icon-warning', tone: 'attention', dismissible: false, action: null, fp: `rolling-late:${ installed }`,
+      });
+    }
+
     return item({
       title: admin ? 'Updating Dev\'s services…' : 'Dev is updating its services, so actions may pause for a few seconds.', spinner: true, dismissible: false, action: admin ? { id: 'show-progress', label: 'Show progress' } : null, fp: `rolling:${ installed }`,
     });
@@ -1107,6 +1233,18 @@ export function releaseUpdatesAllCopy() {
   for (const id of Object.keys(RELEASE_UPDATES_STILL_WORKS)) {
     out.push(RELEASE_UPDATES_STILL_WORKS[id], releaseUpdatesRowFailure(id, '0.3.871', '0.3.870', 'CrashLoopBackOff'));
   }
+  for (const id of Object.keys(RELEASE_UPDATES_STILL_WORKS)) {
+    for (const reason of ['', 'CrashLoopBackOff']) {
+      for (const back of ['', '0.3.870']) {
+        const late = releaseUpdatesLate(id, {
+          version: '0.3.871', old: '0.3.870', reason, back, left: 7 * 60_000,
+        });
+
+        out.push(late.text, late.fix);
+      }
+    }
+  }
+  out.push(RELEASE_UPDATES_RESUME_NOTE, 'No change needed', 'Goes back when this page reloads');
   for (const kind of ['available', 'member-first', 'going-back', 'refused']) {
     out.push(releaseUpdatesNote(kind, { origin: 'https://rancher.example', version: '0.3.871', from: '0.3.870', message: 'forbidden' }));
   }

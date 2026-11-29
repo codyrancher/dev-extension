@@ -30,6 +30,9 @@ import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
 import ConnectSheet from '../components/connect/ConnectSheet.vue';
 import VersionSheets from '../components/version/VersionSheets.vue';
 import InboxBell from '../components/InboxBell.vue';
+import ChatMark from '../components/ChatMark.vue';
+import { toggleAgentPanel } from '../overlay';
+import { drawerLive } from '../drawer';
 import ClusterSetup from '../components/setup/ClusterSetup.vue';
 import {
   askState, registerAskHost, ask as askFor, dailyCheck,
@@ -66,12 +69,12 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, VersionSheets, InboxBell, ClusterSetup, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
   },
 
   data() {
     return {
-      drawer: false, menu: false, socketsBlocked: false, ownAddress: '',
+      drawer: false, menu: false, socketsBlocked: false, ownAddress: '', drawerLive,
       /** The one ask open over this page (connect.ts): GitHub, an integration, the first fix's confirmation. */
       connectAsk:     askState,
       stopSetupHost:  null,
@@ -408,6 +411,11 @@ export default {
   },
 
   methods: {
+    /** Ask Dev: the agent panel opens (or closes), as the chord does. */
+    askDev() {
+      toggleAgentPanel();
+    },
+
     closeCreate() {
       closeCreateWorkspace();
     },
@@ -646,6 +654,23 @@ export default {
           @click="openDutyMenu"
         />
         <Spacer />
+        <!--
+          Ask Dev (onboarding P4, R15): the agent panel, which was only the chord. Words and glyph on a desktop, the
+          glyph alone on a phone; the chord in its hover text. Immediately before the bell, which stays last.
+        -->
+        <UiIconButton
+          size="bar"
+          label="Ask Dev"
+          aria-label="Ask Dev"
+          hint="Ask Dev's agent · Ctrl+Shift+`"
+          aria-keyshortcuts="Control+Shift+Backquote"
+          :aria-expanded="drawerLive.open ? 'true' : 'false'"
+          :active="drawerLive.open"
+          data-testid="dev-ask"
+          @click="askDev"
+        >
+          <ChatMark />
+        </UiIconButton>
         <!-- The inbox, the last control on the right (the notifications spec, B2). -->
         <InboxBell />
       </Row>

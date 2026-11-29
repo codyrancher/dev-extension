@@ -31,6 +31,7 @@ import { socketAskParams } from '../socket-ask.mjs';
 import { toolPasswordValues, toolPasswordOf, TOOL_PASSWORD_SECRET } from '../tool-password.mjs';
 import {
   devSettings, devSettingsFrom, devSettingsUse, devSettingsReader, devSettingsMissing, DEV_SETTINGS_HOLD_MS,
+  devSettingsSkills, devSettingsSkillsDefault, DEV_SETTINGS_PLUGIN,
 } from '../dev-settings.mjs';
 import { newsOf } from './news.mjs';
 import {
@@ -2563,9 +2564,22 @@ function bakedSeed() {
 // committing writes it to the repository, where it replaces the override.
 
 const SKILLS_MAP = process.env.DEV_SKILLS_MAP || 'dev-skills';
-/** The skills repository: the cluster's `skillsRepo` setting (DEV_AI_SKILLS_REPO still wins), '' while it is unset. */
+/** The default the published chart put on Dev's UIPlugin (dev-settings.mjs), read with the settings; '' for none. */
+let aiSkillsDefaultRepo = '';
+/** Why the last read of the repository failed while a saved copy was used instead; '' when it did not. */
+let aiSkillsFailure = '';
+
+async function aiSkillsDefaultRefresh() {
+  const plugin = await k8s(`/apis/catalog.cattle.io/v1/namespaces/${ DEV_SETTINGS_PLUGIN.namespace }/uiplugins/${ DEV_SETTINGS_PLUGIN.name }`).catch((e) => (e.status === 404 ? null : undefined));
+
+  if (plugin !== undefined) {
+    aiSkillsDefaultRepo = devSettingsSkillsDefault(plugin);
+  }
+}
+
+/** The skills repository in use: the cluster's choice (DEV_AI_SKILLS_REPO, then `skillsRepo`), else the default. */
 function aiSkillsRepo() {
-  return devSettings().skillsRepo;
+  return devSettingsSkills(devSettings(), aiSkillsDefaultRepo).repo;
 }
 
 /** The repository, or a 409 that names the setting: there is no default repository of skills. */
@@ -2750,6 +2764,7 @@ async function aiSkillsFiles(force = false) {
       aiSkills = {
         sha, files, automations, checkedAt: Date.now(),
       };
+      aiSkillsFailure = '';
       await saveAiSkillsSnapshot({ sha, files, automations }).catch((e) => console.error('[dev-api] could not keep the ai-skills snapshot:', e.message || e));
       console.log(`[dev-api] skills from ${ aiSkillsRepo() }@${ sha.slice(0, 12) }: ${ Object.keys(files).length } files, ${ Object.keys(automations.defs).length } automations`);
 
@@ -2758,6 +2773,7 @@ async function aiSkillsFiles(force = false) {
       const last = aiSkills || await aiSkillsSnapshot();
 
       if (last) {
+        aiSkillsFailure = String(e.message || e);
         console.error(`[dev-api] keeping skills from ${ last.sha.slice(0, 12) }: ${ e.message || e }`);
         aiSkills = { ...last, checkedAt: Date.now() };
 
@@ -3478,10 +3494,11 @@ const OPENAPI = {
     '/skills': {
       get: {
         operationId: 'listSkills',
-        summary:     'Every skill the agents run on, and which are overridden here.',
+        summary:     'Every skill the agents run on, which are overridden here, and the repository: {skills, version, repo, source, failure}.',
         description: [
           'Read from the skills repository and cached; an override is a copy kept in this',
-          'cluster that wins over the repository\'s. See skills.ts.',
+          'cluster that wins over the repository\'s. See skills.ts. `source` is chosen (skillsRepo) or default (the',
+          'published chart\'s); `failure` is why the last read failed while a saved copy is used. ?check=1 reads it now.',
         ].join('\n'),
         responses: { 200: { description: 'The skills.' } },
       },
@@ -10516,7 +10533,18 @@ const routes = [
   ['GET', /^\/agent-seed\/version$/, async() => ({ version: await seedVersion() })],
   // Where the rollout of the last seed that moved is: pushed as each workspace is prepared.
   ['GET', /^\/agent-seed\/rollout$/, async() => seedRolloutAnswer()],
-  ['GET', /^\/skills$/, async() => ({ skills: await listSkills(), version: await seedVersion() })],
+  // Which repository and where it came from (Settings → Skills); `?check=1` reads it again now.
+  ['GET', /^\/skills$/, async(m, url) => {
+    if (url?.searchParams?.get('check')) {
+      await devSettingsRefresh(true);
+      await aiSkillsDefaultRefresh();
+      await aiSkillsFiles(true);
+    }
+
+    return {
+      skills: await listSkills(), version: await seedVersion(), ...devSettingsSkills(devSettings(), aiSkillsDefaultRepo), default: aiSkillsDefaultRepo, failure: aiSkillsFailure,
+    };
+  }],
   ['GET', /^\/prompts$/, async() => ({ prompts: await promptOverrides() })],
   // A key is a skill's name or an action's method name, and the methods are camelCase
   // (`reviewAgain`), so a lowercase-only pattern answered every action's save with a 404.
@@ -20082,6 +20110,8 @@ server.listen(PORT, () => {
   // (the live build's extensionRepo, the skills' skillsRepo) finds it set or knows it is not.
   devSettingsRefresh().catch(() => {});
   setInterval(() => devSettingsRefresh().catch(() => {}), DEV_SETTINGS_HOLD_MS);
+  aiSkillsDefaultRefresh().catch(() => {});
+  setInterval(() => aiSkillsDefaultRefresh().catch(() => {}), DEV_SETTINGS_HOLD_MS);
 
   // The objects the loops below read, listed and then watched (step 10): started first, so the first
   // ticks find a copy to read rather than each LISTing for themselves.

@@ -222,7 +222,8 @@ test('findings are posted together, from the sheet\'s footer, once every one is 
   assert.match(section, /decide\(id = ''\) \{\n\s+const post = \/\^post:\(\.\+\)\$\/\.exec\(String\(id \|\| ''\)\);\n\n\s+if \(id === SHIP_WITHOUT\.id\) \{\n\s+this\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+if \(!this\.tally\?\.ready\) \{\n\s+this\.toNextToGo\(\);/);
   assert.match(section, /`Post \$\{ t\.all \} finding\$\{ t\.all === 1 \? '' : 's' \}` : `Mark \$\{ t\.all - t\.good \} more to post`/);
   assert.match(section, /title: {8}`Post \$\{ n \} finding\$\{ n === 1 \? '' : 's' \} to #\$\{ this\.prNumber \}\?`/);
-  assert.match(section, /message: {6}`They go to GitHub as one review: \$\{ words \}\. There's no unposting\.`/);
+  // Onboarding P4 (R27, signoff 4): the message is the effect line, what GitHub will record.
+  assert.match(section, /message: {6}`\$\{ postEffectLine\(verdict, n, this\.prNumber\) \} There's no unposting\.`/);
   assert.match(section, /this\.\$emit\('posted', await postFindings\(this\.prNumber, this\.repo, event\), 'findings-posted'\);/, 'one review with every finding on it');
   // In the host sheet's pinned footer, never under the pager.
   assert.match(section, /<UiModalHead :footer="footerShown \|\| linksInFoot">\n\s+<template #footer>/);
@@ -241,8 +242,8 @@ test('a review\'s findings go out from one split button: "Mark N more to post", 
   assert.doesNotMatch(section, /UiRadioGroup|dev-findings-verdict/);
   assert.match(section, /<UiSplitButton\n\s+v-else-if="footerShown"\n\s+ref="decide"\n\s+:options="\[decideFace\]"\n\s+:value="decideFace\.id"\n\s+:menu="decideMenu"/);
   assert.match(section, /return \{ id: `post:\$\{ this\.verdictNow \}`, label: `Post \$\{ t\.all \} finding\$\{ t\.all === 1 \? '' : 's' \} · \$\{ verdictWords\(this\.verdictNow\) \}` \};/, 'the stage\'s verdict on its face');
-  assert.match(section, /label: `Post as \$\{ v\.id === 'postComments' \? 'comments' : v\.label \}`, disabled: true, what: `Mark the other \$\{ left \} good first`,/, 'waiting on the rest, and saying why');
-  assert.match(section, /return \[\.\.\.FINDING_VERDICTS\.filter\(\(v\) => v\.id !== this\.verdictNow\)/, 'the caret never repeats the face');
+  assert.match(section, /label: `Post as \$\{ v\.id === 'postComments' \? 'comments' : v\.label \}`, disabled: true, what: `Mark the other \$\{ left \} good first`, description: postEffect\(v\.id, t\.all\),/, 'waiting on the rest, and saying why');
+  assert.match(section, /return \[\.\.\.this\.verdicts\.filter\(\(v\) => v\.id !== this\.verdictNow\)/, 'the caret never repeats the face');
   assert.match(section, /:variant="c\.status === 'approved' \? 'success' : 'primary'"/, 'Mark good turns green once marked');
   assert.match(verdicts, /id: 'requestChanges', label: 'Ask for changes', event: 'REQUEST_CHANGES'/);
   assert.match(verdicts, /id: 'shipWithComments', label: 'Ship it with comments', event: 'APPROVE'/);

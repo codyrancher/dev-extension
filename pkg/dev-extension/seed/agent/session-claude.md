@@ -134,14 +134,19 @@ demo on v2.15.1".
 
 My Work (`/dashboard/dev/c/_/my-work`, where Dev opens) is a column of widgets, and nobody edits it on
 the page. Its layout is YAML under the key `layout.yaml` of the ConfigMap `dev-system/dev-my-work` on the
-local cluster. Its Customize card suggests asking you for changes, like "On My Work, move Dependabot
+local cluster. Its Customize card puts a change in your box, like "On My Work, move My pull requests
 above Next up". With no ConfigMap the page draws its default; an open page reads the ConfigMap every
 few seconds, so a change shows without a reload. A mistake is shown on the page in one quiet line, and
 only the part it is in falls back to its default. One layout serves the whole cluster. Each person's
 page reads it with their own Rancher access, so someone who cannot read ConfigMaps in `dev-system` (a
-403) gets the default; writing it needs the right to create and update ConfigMaps there. Keep a `README`
-key beside `layout.yaml` with the reference a conversation started from the page's card carries, so the
-next change can be made from the ConfigMap alone.
+403) gets the default; writing it needs the right to create and update ConfigMaps there. Before writing, run `kubectl auth can-i
+update configmap/dev-my-work -n dev-system`; on `no`, write nothing and answer only "You cannot change My
+Work's layout on this Rancher: it is shared, and only someone who can edit Dev's settings can change it."
+
+A new person's `setup` widget is their First steps list. Asked to show it again after Hide first steps:
+`curl -s -X PATCH "$API/prefs/<owner>" -H 'Content-Type: application/json' -d
+'{"ops":[{"op":"delete","path":"firstSteps.hidden"}]}'`, `<owner>` being the end of their
+`dev-system/dev-prefs-<owner>` ConfigMap's name.
 
 ```bash
 kubectl -n dev-system get configmap dev-my-work -o jsonpath='{.data.layout\.yaml}'   # NotFound: the default

@@ -33,6 +33,7 @@ import { readDrawerState } from './drawer';
 import { startAgentSession } from './agent';
 import { writeDraft } from './page-memory.mjs';
 import { dashboardApp, dashboardStore, whenDashboardStore } from './dashboard-app';
+import { listenFirstStepsAsk } from './first-steps-ask';
 
 /**
  * Put the drawer back the way this browser left it.
@@ -219,6 +220,11 @@ export async function openAgentPanel(session = ''): Promise<void> {
   }
 }
 
+/** Open the panel, or close it when it is open: Dev's header's Ask Dev, as the chord does. */
+export function toggleAgentPanel(): void {
+  panelInstance().toggle?.();
+}
+
 /**
  * A new conversation in the panel with `prompt` waiting in its box, unsent: the cursor is in the
  * box (the panel's `show`), so Enter sends it and anything else edits it first. The prompt is the
@@ -252,8 +258,11 @@ export function registerAgentOverlay(): () => void {
   listening = true;
   window.addEventListener('keydown', onKeyDown);
   restoreDrawer();
+  // First steps' third row is done by the first message sent here, on whatever page (onboarding P4).
+  const stopAsk = listenFirstStepsAsk();
 
   return () => {
+    stopAsk();
     stopWaitingForAdmin?.();
 
     stopWaitingForApp?.();

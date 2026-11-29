@@ -4,26 +4,26 @@
 // none of it: the button is the GitHub step's own `start()`, the one ask (connect.ts).
 //
 // Four states: the cluster is still being set up (progress); GitHub is not connected (one card: Connect
-// GitHub); its saved token stopped working (the same card: GitHub is disconnected, Replace token); and done
-// ("You're set up", with Hide, and the first piece of work). The coding agent, Jira, Figma, Confluence and the
-// VPN are never offered here: each is asked for when something that needs it is pressed.
+// GitHub); its saved token stopped working (the same card: GitHub is disconnected, Replace token); and done. Done
+// is First steps for a person who connected GitHub with no workspace (onboarding P4, FirstSteps.vue), and for
+// everyone else "You're set up", with Hide, when the layout keeps the widget. The coding agent, Jira, Figma,
+// Confluence and the VPN are never offered here: each is asked for when something that needs it is pressed.
 import {
-  Stack, Row, Box, UiText, UiButton, UiIcon, UiInput, UiLink, UiProgressBar, UiSkeleton, UiHeading, UiSplitButton,
+  Stack, Row, UiText, UiButton, UiIcon, UiLink, UiProgressBar, UiSkeleton, UiHeading, UiSplitButton,
 } from '../../../ui';
 import { NarrowMixin } from '../../../design/narrow';
-import { firstWork, parseWorkLink } from '../../../row-actions.mjs';
-import { home, homeRepo, serviceState } from '../../../home/home-data';
+import { home, serviceState } from '../../../home/home-data';
 import { connect } from '../../../home/setup-gate';
-import { runAction } from '../../../home/run-action';
-import { openCreateWorkspace } from '../../../create-workspace';
 import { DEV_PRODUCT, BLANK_CLUSTER, TOOLS_ROUTE, STRATA_ROUTE } from '../../../config/constants';
-import { ask as askConnect } from '../../../connect';
+import { ask as askConnect, onConnectionSaved } from '../../../connect';
+import { firstStepsShown, startFirstStepsIfNew } from '../../../home/first-steps';
+import FirstSteps from './FirstSteps.vue';
 
 export default {
   name: 'HomeSetupWidget',
 
   components: {
-    Stack, Row, Box, UiText, UiButton, UiIcon, UiInput, UiLink, UiProgressBar, UiSkeleton, UiHeading, UiSplitButton,
+    Stack, Row, UiText, UiButton, UiIcon, UiLink, UiProgressBar, UiSkeleton, UiHeading, UiSplitButton, FirstSteps,
   },
 
   mixins: [NarrowMixin],
@@ -38,9 +38,20 @@ export default {
   emits: ['remove'],
 
   data() {
-    return {
-      link: '', linkError: '', starting: '', busy: '',
-    };
+    return { busy: '' };
+  },
+
+  // Connecting GitHub here, with no workspace yet, is what starts First steps (G-8: nobody else gets the list).
+  mounted() {
+    this.stopSaved = onConnectionSaved((id) => {
+      if (id === 'github') {
+        startFirstStepsIfNew();
+      }
+    });
+  },
+
+  beforeUnmount() {
+    this.stopSaved?.();
   },
 
   computed: {
@@ -87,19 +98,8 @@ export default {
       return !this.githubStep && !this.installing && this.phase !== 'needs-admin';
     },
 
-    showFirstWork() {
-      const github = this.step('github') || { state: serviceState('github') === 'done' ? 'done' : 'todo' };
-      const first = this.step('first-work');
-
-      return (first ? first.state !== 'done' : home.workspacesLoaded && !home.workspaces.length) && github.state !== 'blocked';
-    },
-
-    offers() {
-      return firstWork(home.queue.work);
-    },
-
-    poolUrl() {
-      return `https://github.com/${ homeRepo() }/issues?q=${ encodeURIComponent('is:open is:issue no:assignee') }`;
+    firstSteps() {
+      return firstStepsShown();
     },
   },
 
@@ -121,43 +121,6 @@ export default {
       } finally {
         this.busy = '';
       }
-    },
-
-    async begin(offer) {
-      this.starting = offer.kind === 'review' ? `review-${ offer.row.number }` : `fix-${ offer.row.number }`;
-      try {
-        await runAction(offer.kind === 'review' ? 'review' : 'issue', offer.kind === 'review' ? 'review' : 'fix', offer.row, { router: this.$router });
-      } finally {
-        this.starting = '';
-      }
-    },
-
-    async beginLink() {
-      this.linkError = '';
-      const work = parseWorkLink(this.link);
-
-      if (!work) {
-        this.linkError = 'Paste a link to a pull request or an issue on GitHub.';
-
-        return;
-      }
-      this.starting = 'link';
-      try {
-        const row = { number: work.number, repo: work.repo, title: '' };
-        const result = await runAction(work.kind === 'pr' ? 'review' : 'issue', work.kind === 'pr' ? 'review' : 'fix', row, { router: this.$router });
-
-        if (result.ok) {
-          this.link = '';
-        } else if (result.error) {
-          this.linkError = result.error;
-        }
-      } finally {
-        this.starting = '';
-      }
-    },
-
-    create() {
-      openCreateWorkspace();
     },
   },
 };
@@ -267,7 +230,8 @@ export default {
       </UiSplitButton>
     </Row>
 
-    <!-- C: done. -->
+    <!-- C: done. First steps for a person new to Dev (onboarding P4); otherwise as before, when the layout keeps it. -->
+    <FirstSteps v-else-if="firstSteps" />
     <Row
       v-else
       gap="3"
@@ -296,101 +260,5 @@ export default {
         Hide
       </UiButton>
     </Row>
-
-    <!-- Start your first piece of work: through the same gate as every row. -->
-    <Box
-      v-if="status && status.checked && ready && showFirstWork && !installing && phase !== 'needs-admin'"
-      pad="3"
-      tone="sunk"
-      radius="card"
-    >
-      <Stack gap="2">
-        <UiText weight="semibold">
-          Start your first piece of work
-        </UiText>
-        <UiText
-          size="sm"
-          tone="muted"
-        >
-          Pick something real. Dev makes a workspace with a checkout and starts your agent on it.
-        </UiText>
-        <Row
-          v-if="offers.length"
-          gap="2"
-          wrap
-        >
-          <UiButton
-            v-for="offer in offers"
-            :key="offer.label"
-            variant="secondary"
-            :disabled="!!starting"
-            @click="begin(offer)"
-          >
-            {{ offer.label }}
-          </UiButton>
-        </Row>
-        <Box
-          as="form"
-          @submit.prevent="beginLink"
-        >
-          <Row
-            gap="2"
-            align="center"
-            wrap
-          >
-            <Box
-              max-width="420px"
-              fill
-            >
-              <UiInput
-                v-model="link"
-                placeholder="Paste a pull request or issue link"
-                aria-label="A GitHub pull request or issue link to start on"
-                :disabled="!!starting"
-              />
-            </Box>
-            <UiButton
-              variant="secondary"
-              type="submit"
-              :disabled="!!starting || !link.trim()"
-            >
-              {{ starting === 'link' ? 'Starting…' : 'Start' }}
-            </UiButton>
-          </Row>
-        </Box>
-        <UiText
-          v-if="linkError"
-          size="sm"
-          tone="error"
-        >
-          {{ linkError }}
-        </UiText>
-        <Row
-          v-if="!offers.length"
-          gap="3"
-          align="center"
-          wrap
-        >
-          <UiText
-            size="sm"
-            tone="muted"
-          >
-            Nothing assigned?
-          </UiText>
-          <UiLink
-            :href="poolUrl"
-            external
-          >Browse unassigned issues</UiLink>
-          <UiButton
-            variant="tertiary"
-            size="small"
-            @click="create"
-          >
-            Create a workspace
-          </UiButton>
-        </Row>
-      </Stack>
-    </Box>
-
   </Stack>
 </template>

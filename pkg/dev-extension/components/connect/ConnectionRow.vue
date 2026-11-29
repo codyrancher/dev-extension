@@ -17,7 +17,7 @@ export default {
   mixins: [NarrowMixin],
 
   props: {
-    /** connections.mjs's connectionRow(): `{ id, name, statusText, tone, line, face, caret }`. */
+    /** connections.mjs's connectionRow(): `{ id, name, statusText, tone, line, face, caret }`, and `note`, a sentence under them. */
     row: { type: Object, required: true },
     busy: { type: Boolean, default: false },
     done: { type: Boolean, default: false },
@@ -62,16 +62,28 @@ export default {
       </Row>
     </template>
     <template
-      v-if="row.line && row.line.length"
+      v-if="(row.line && row.line.length) || row.note"
       #meta
     >
-      <UiText
-        size="sm"
-        tone="muted"
-        :data-testid="`connection-${ row.id }-line`"
-      >
-        {{ row.line.join(' · ') }}
-      </UiText>
+      <Stack gap="1">
+        <UiText
+          v-if="row.line && row.line.length"
+          size="sm"
+          tone="muted"
+          :data-testid="`connection-${ row.id }-line`"
+        >
+          {{ row.line.join(' · ') }}
+        </UiText>
+        <!-- A row that is not a credential (Settings → Skills) says why it is in its state in a sentence of its own. -->
+        <UiText
+          v-if="row.note"
+          as="p"
+          size="md"
+          :data-testid="`connection-${ row.id }-note`"
+        >
+          {{ row.note }}
+        </UiText>
+      </Stack>
     </template>
     <!-- One split button: right-aligned beside the row on a desktop, full width under it on a phone (the design's 3.3). -->
     <template

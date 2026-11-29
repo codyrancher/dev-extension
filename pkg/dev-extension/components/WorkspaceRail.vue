@@ -50,6 +50,10 @@ import { openConversation } from '../reviews';
 import { requireSetup } from '../setup-status';
 // ── end onboarding ──
 import { stageAction, sayInWorkspace } from '../stage-actions';
+import WorkspaceSetupStage from './WorkspaceSetupStage.vue';
+import { postEffect } from '../review-post.mjs';
+import { applicableAction, actionApplies } from '../action-applies.mjs';
+import { stageFacts } from '../stage-facts.mjs';
 import { setTask } from '../pr-body.mjs';
 import { isProjectConversationId } from '../conversation-id.mjs';
 // Which conversation an action's prompt goes to, and what counts as a discussion rather than one
@@ -152,11 +156,16 @@ const BUG_DETAIL = {
 
 const GITHUB_VERDICTS = ['requestChanges', 'shipWithComments', 'openApprove', 'postComments'];
 
+/** What a verdict of the Actions row records on GitHub, as its second line (review-post.mjs, R27). */
+function verdictEffect(run, findings = 0) {
+  return run === 'openApprove' ? postEffect('ship', 0) : postEffect(run, Number(findings) || 0);
+}
+
 export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, FindingsSection, DiscussionContext,
+    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, FindingsSection, DiscussionContext, WorkspaceSetupStage,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -704,6 +713,13 @@ export default {
       return pr ? githubStore.items[`${ this.repo }#${ pr }`]?.detail || null : null;
     },
 
+    /** What decides which of the stage's actions are offered now (action-applies.mjs): the status and the pull request read. */
+    actionFacts() {
+      return stageFacts({
+        status: this.status, detail: this.prDetail, viewer: this.ghLogin, findings: this.findingCount,
+      });
+    },
+
     /**
      * Whether the pull request is the person's own, for the findings' "Ship it without comments", which GitHub refuses
      * there: own until both the login and the author are known, so the row never shows on one's own by a race.
@@ -908,7 +924,10 @@ export default {
         isPrimary: verdicts.some((a) => a.isPrimary),
         chosen:    verdicts[0],
         value:     verdicts[0].run,
-        options:   verdicts.map((a) => ({ id: a.run, label: a.label, icon: 'icon-github' })),
+        // Each with what it records on GitHub on its second line (onboarding P4, R27).
+        options:   verdicts.map((a) => ({
+          id: a.run, label: a.label, icon: 'icon-github', description: verdictEffect(a.run, this.findingCount),
+        })),
       };
       // Where the first of them was, so the row keeps the order the stage decided.
       const at = ordered.findIndex((a) => GITHUB_VERDICTS.includes(a.run));
@@ -936,7 +955,7 @@ export default {
       const lead = row[at];
       const others = row.filter((_, i) => i !== at);
       const asActions = (a) => (a.split ? (a.actions || a.options.map((o) => ({
-        key: o.id, run: o.id, label: o.label, icon: o.icon
+        key: o.id, run: o.id, label: o.label, icon: o.icon, description: o.description || '',
       }))) : [a]);
       // Every action in the one split button: the face first, then the rest of the row in its order.
       const actions = [...asActions(lead), ...others.flatMap(asActions)];
@@ -951,7 +970,7 @@ export default {
           value:     lead.split ? lead.value : lead.key,
           actions,
           options:   actions.map((a) => ({
-            id: a.key, label: a.label, icon: a.icon || (a.ai ? 'icon-ai' : ''), what: a.title || '',
+            id: a.key, label: a.label, icon: a.icon || (a.ai ? 'icon-ai' : ''), what: a.title || '', description: a.description || '',
           })),
         },
         rest: [],
@@ -1197,7 +1216,8 @@ export default {
         };
       }
 
-      return stageAction(s, stage, this.issue);
+      // Only what makes sense now (the person, 2026-11-29): no Restart CI over a passing CI, no Merge before it can merge.
+      return applicableAction(stageAction(s, stage, this.issue), this.actionFacts);
     },
   },
 
@@ -2899,7 +2919,7 @@ export default {
 
     /** The skills worth running where the work is; each one is a prompt into its conversation. */
     skillButtons() {
-      return this.status ? skillsFor(this.status.kind, this.shown) : [];
+      return this.status ? skillsFor(this.status.kind, this.shown).filter((b) => actionApplies(b.skill, this.actionFacts)) : [];
     },
 
     /**
@@ -4344,30 +4364,16 @@ export default {
     >
       {{ notice }}
     </UiText>
-    <UiBanner
+    <!-- Setup (onboarding P4, design 4.3): its steps, the current one, a measured estimate, and that it can be closed. -->
+    <WorkspaceSetupStage
       v-if="setupBanner"
-      :color="setupBanner.color"
+      :setup="setup"
+      :repo="repo"
+      :kind="status && status.kind === 'review' ? 'review' : 'fix'"
+      :retrying="retryingSetup"
       data-testid="dev-setup-banner"
-    >
-      <Row
-        gap="3"
-        align="center"
-        wrap
-      >
-        <UiText as="p">
-          {{ setupBanner.text }}
-        </UiText>
-        <UiButton
-          v-if="setupBanner.retry"
-          variant="secondary"
-          size="small"
-          :disabled="retryingSetup"
-          @click="retrySetupNow"
-        >
-          {{ retryingSetup ? 'Retrying…' : 'Retry now' }}
-        </UiButton>
-      </Row>
-    </UiBanner>
+      @retry="retrySetupNow"
+    />
     <Row
       v-if="loading && !status"
       gap="2"
@@ -4531,9 +4537,11 @@ export default {
         person, 2026-11-27: "they will always be a split button with the most likely action the primary button"):
         its face is the stage's main action, and every other action of the row is in its caret, in the row's order.
         One action alone is the face with no caret, as a Next up card's. On a phone it is the row's full width, 44.
+        With nothing that makes sense to press (action-applies.mjs), a phone has no row at all rather than an empty one.
       -->
       <component
         :is="narrow ? 'Stack' : 'Row'"
+        v-if="!narrow || (actionLayout.lead && steps.length)"
         :gap="narrow ? 4 : 5"
         :align="narrow ? 'stretch' : 'center'"
         :justify="narrow ? undefined : 'between'"

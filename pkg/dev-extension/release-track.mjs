@@ -216,7 +216,8 @@ export function releaseTrackApply({
 
   if (ended) {
     let history = track.history;
-    const failing = Object.entries(verify.rows || {}).filter(([, r]) => !r.ok).map(([id]) => id);
+    // A rollback's rows check the version gone back to by the time it ends: which service failed is in failedRows.
+    const failing = Object.entries(verify.failedRows || verify.rows || {}).filter(([, r]) => !r.ok).map(([id]) => id);
 
     if (verify.state === 'verified') {
       history = releaseTrackHistoryAdd(history, {

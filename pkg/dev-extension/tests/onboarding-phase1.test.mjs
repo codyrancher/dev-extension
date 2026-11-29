@@ -42,7 +42,7 @@ test('every key the patch route accepts comes back out of prefsOf, and a key thi
       pinned: ['k'], snoozed: { k: 'x' }, done: { d: 'y' }, awaiting: { a: { conversation: 'c' } },
     },
     discussions: { 'r#1:2': { session: 's', at: 't' } },
-    setupDone: 'done', githubUser: 'octo', notesBackup: 'disabled', setupLater: ['jira'], interruptDuty: 'on', inbox: { github: { fp: 'none', dismissed: 1 } },
+    setupDone: 'done', githubUser: 'octo', notesBackup: 'disabled', setupLater: ['jira'], interruptDuty: 'on', inbox: { github: { fp: 'none', dismissed: 1 } }, firstSteps: { since: '2026-11-29T00:00:00.000Z' },
     fromANewerRelease: { kept: true, deep: { x: 1 } },
   };
   const out = prefsFromStored(stored);

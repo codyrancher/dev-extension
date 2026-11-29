@@ -14,6 +14,14 @@
 // here throws, everything is validated on the way out, and the caller treats what comes back as
 // a preference rather than as state.
 
+import { reactive } from 'vue';
+
+/**
+ * Whether the panel is open in this tab, as the page's controls draw it (Ask Dev in Dev's header is `active` while it
+ * is): the panel sets it, everything else reads it. Not stored: the stored state below is what the next load restores.
+ */
+export const drawerLive = reactive({ open: false });
+
 /** Namespaced, because this is Rancher's own origin and it is shared with the dashboard. */
 const KEY = 'extension-studio.agent.drawer';
 

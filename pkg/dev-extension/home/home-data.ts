@@ -43,6 +43,8 @@ export interface HomeWorkspace {
   createdAt: string;
   state: string;
   title: string;
+  /** The App it was made from; '' for a tree left after its workspace was deleted. */
+  app?: string;
 }
 
 export const home = reactive({
@@ -90,6 +92,8 @@ let found = new Map<string, string>();
 function takeWorkspaces(list: Json[]) {
   home.workspaces = (list || []).map((w: Json) => ({
     name: w.name, repo: w.repo || '', identity: w.identity, createdAt: w.createdAt || '', state: w.state || '', title: w.title || '',
+    // '' for a tree left on disk after its workspace was deleted ("on disk; nothing running"); absent when not said.
+    ...(typeof w.app === 'string' ? { app: w.app } : {}),
   }));
   home.workspacesLoaded = true;
   found = new Map();

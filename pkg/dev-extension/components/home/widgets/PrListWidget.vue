@@ -7,13 +7,15 @@ import {
 } from '../../../ui';
 import WorkList from '../WorkList.vue';
 import WorkRow from '../WorkRow.vue';
+import PasteLink from '../PasteLink.vue';
 import { prRows, rowActions, waitingOnMe } from '../../../row-actions.mjs';
+import { emptySentence } from '../../../first-run-copy.mjs';
 import {
   home, homeRepo, workspaceOf, prWork, serviceState, refreshHome,
 } from '../../../home/home-data';
 import { NarrowMixin } from '../../../design/narrow';
 import { connect } from '../../../home/setup-gate';
-import { workspaceRoute } from '../../../home/run-action';
+import { workspaceRoute, runAction } from '../../../home/run-action';
 import { knownStatus } from '../../../workspace-status';
 import { ago } from '../../../chat-state.mjs';
 
@@ -23,7 +25,11 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Stack, Row, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, WorkList, WorkRow,
+    Stack, Row, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, WorkList, WorkRow, PasteLink,
+  },
+
+  data() {
+    return { pasting: false };
   },
 
   props: {
@@ -40,6 +46,11 @@ export default {
 
     mine() {
       return this.config.source === 'mine';
+    },
+
+    /** What the list is and what fills it, when it is empty (onboarding P4, R10). */
+    emptySentence() {
+      return emptySentence(this.widget);
     },
 
     rows() {
@@ -76,6 +87,20 @@ export default {
   },
 
   methods: {
+    /** A pasted pull request link that passed its check: the review starts, and its workspace opens (G-5). */
+    async startReview(link) {
+      const result = await runAction('review', 'review', link, { router: this.$router });
+      const made = result.ok ? home.notice?.workspace || '' : '';
+
+      if (made) {
+        home.notice = null;
+        this.pasting = false;
+        this.$router.push(workspaceRoute(made));
+      }
+
+      return result;
+    },
+
     workspace(pr) {
       return workspaceOf(prWork(pr).context, pr.repo);
     },
@@ -241,17 +266,23 @@ export default {
         title="Nothing matches this widget's settings"
         :description="`${ total } ${ total === 1 ? 'is' : 'are' } left out by its settings in the layout. To change them, ask an agent: Customize, at the top, suggests how.`"
       />
-      <UiEmptyState
-        v-else-if="mine"
-        icon="icon-git"
-        title="You have no open pull requests."
-        description="Start a fix from an issue, and the pull request your agent opens lands here."
+      <!-- Day one (onboarding P4, R10): what the list is and what makes something appear in it, muted. -->
+      <UiNoticeRow
+        v-else-if="mine || !pasting"
+        as="div"
+        tone="muted"
+        quiet-message
+        :message="emptySentence"
+        :action="mine ? '' : 'Paste a pull request link'"
+        data-testid="home-pr-list-empty"
+        @action="pasting = true"
       />
-      <UiEmptyState
+      <PasteLink
         v-else
-        icon="icon-checkmark"
-        title="Nobody is waiting on your review."
-        description="When someone asks for your review or assigns you a pull request, it shows up here."
+        kind="pr"
+        :start="startReview"
+        testid="home-pr-list-paste"
+        @cancel="pasting = false"
       />
     </template>
   </WorkList>

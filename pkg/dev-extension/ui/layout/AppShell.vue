@@ -2,6 +2,8 @@
 // Application shell layout: viewport-locked header + collapsible sidebar + full-height main area.
 // Integrates cleanly with Rancher's dashboard-root / main-layout grid so nested flex-height views
 // (such as workspace conversations and terminals) always receive exact viewport height.
+import { pageKeysScroller, pageKeysTop } from './page-keys.mjs';
+
 export default {
   name: 'AppShell',
 
@@ -20,6 +22,64 @@ export default {
   },
 
   emits: ['close-drawer'],
+
+  mounted() {
+    window.addEventListener('pointerdown', this.onPagePress);
+    window.addEventListener('keydown', this.onPageKeyHeard, true);
+  },
+
+  beforeUnmount() {
+    window.removeEventListener('pointerdown', this.onPagePress);
+    window.removeEventListener('keydown', this.onPageKeyHeard, true);
+    window.removeEventListener('keydown', this.onPageKey);
+  },
+
+  methods: {
+    /**
+     * With nothing focused the browser scrolls from the last press, and the page keys start there too. Only noted:
+     * a press outside something is the layer pile's business (layers.ts), and nothing here closes on one.
+     */
+    onPagePress(event) {
+      this.pagePressed = event.target;
+    },
+
+    /**
+     * Heard first and answered last: each key moves the page's handler to the end of the window's listeners, so
+     * every other handler (a pager's keys, a deck's Space) has the key first and can take it.
+     */
+    onPageKeyHeard() {
+      window.removeEventListener('keydown', this.onPageKey);
+      window.addEventListener('keydown', this.onPageKey);
+    },
+
+    /** End, Home, PageDown, PageUp and Space scroll the page whatever its scroller is (page-keys.mjs). */
+    onPageKey(event) {
+      const scroller = pageKeysScroller(event, {
+        doc:     document,
+        view:    window,
+        main:    this.$refs.main,
+        chrome:  [this.drawerOpen ? null : this.$refs.nav, this.$refs.header],
+        pressed: this.pagePressed,
+      });
+
+      if (!scroller) {
+        return;
+      }
+      event.preventDefault();
+      // A key pressed again while the last one's scroll is still on its way goes on from where that one is going,
+      // as the browser's own steps add up.
+      const going = this.pageGoing;
+      const now = scroller.scrollTop;
+      const onItsWay = going && going.el === scroller && Date.now() - going.at < 1500 && now >= Math.min(going.from, going.top) && now <= Math.max(going.from, going.top);
+      const top = pageKeysTop(event.key, event.shiftKey, { scrollTop: onItsWay ? going.top : now, scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight });
+      const still = event.repeat || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      this.pageGoing = {
+        el: scroller, from: now, top, at: Date.now()
+      };
+      scroller.scrollTo({ top, behavior: still ? 'auto' : 'smooth' });
+    },
+  },
 };
 </script>
 
@@ -34,6 +94,7 @@ export default {
     >
       <header
         v-if="!bare && ($slots.header || $slots['mobile-toggle'])"
+        ref="header"
         class="ui-shell__header"
       >
         <div
@@ -47,6 +108,7 @@ export default {
 
       <aside
         v-if="!bare && $slots.nav"
+        ref="nav"
         class="default-side-nav ui-shell__nav"
         :class="{ 'ui-shell__nav--open': drawerOpen }"
       >
@@ -60,7 +122,10 @@ export default {
         @click="$emit('close-drawer')"
       />
 
-      <main class="main-layout ui-shell__main">
+      <main
+        ref="main"
+        class="main-layout ui-shell__main"
+      >
         <slot />
       </main>
     </div>

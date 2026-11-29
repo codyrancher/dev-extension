@@ -1191,9 +1191,32 @@ export function connectionAuthorErrors({ name = '', email = '' } = {}) {
   };
 }
 
+/**
+ * Whether the fix pushes to a branch of the repository itself rather than to a fork: the repository is under the
+ * person's own login (onboarding P4, R19), so there is nothing to fork and no fork is made or named.
+ */
+export function connectionOwnRepo(login = '', repo = '') {
+  const owner = String(repo || '').split('/')[0] || '';
+
+  return !!login && !!owner && owner.toLowerCase() === String(login).toLowerCase();
+}
+
+/** The author sheet's why line: a branch of the repository itself, or a fork (R19). */
+export function connectionAuthorWhy(own) {
+  return own ? 'Commits need an author, and the fix needs a branch to push to.' : CONNECTIONS.author.why;
+}
+
 /** "Commits from your workspaces will be authored as <name> <<email>> and pushed to your fork <login>/<repo>." */
-export function connectionAuthorSentence({ name = '', email = '', login = '', repo = '' } = {}) {
+export function connectionAuthorSentence({
+  name = '', email = '', login = '', repo = '',
+} = {}) {
   const repoName = String(repo || '').split('/')[1] || repo;
+
+  if (connectionOwnRepo(login, repo)) {
+    return {
+      lead: 'Commits from your workspaces will be authored as ', who: `${ name } <${ email }>`, mid: ' and pushed to a branch of ', fork: repo, tail: '.', noFork: '', own: true,
+    };
+  }
 
   return {
     lead:  'Commits from your workspaces will be authored as ',

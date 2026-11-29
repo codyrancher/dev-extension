@@ -36,6 +36,7 @@ import {
 } from '../../review-findings';
 import { findingsLinkRows } from '../../rail-links.mjs';
 import { SHIP_WITHOUT } from '../pr/pr-view.mjs';
+import { postEffect, postEffectLine, OWN_PR_REASON } from '../../review-post.mjs';
 import { swipeDirection, isSwipeExcluded } from '../../design/swipe-page.mjs';
 import { taskDone } from '../../task-done';
 import { NarrowMixin } from '../../design/narrow';
@@ -46,6 +47,12 @@ import {
   Box, Divider, Row, Spacer, Stack, StickyBar, UiActionSheet, UiButton, UiDialog, UiDisclosure, UiIconButton, UiLinkAction, UiMenu, UiModalHead,
   UiPager, UiSplitButton, UiText, UiTextarea, UiToast,
 } from '../../ui';
+
+/**
+ * `?post-preview=marked|own` draws the footer as if every finding were marked good (and, `own`, on the person's own
+ * pull request), from this page's own findings and writing nothing: a capture's way to see each way to post.
+ */
+const POST_PREVIEW = typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('post-preview') || '');
 
 /** A verdict in the words a post's label uses: "Ask for changes", "Ship it with comments", "Comments". */
 function verdictWords(id) {
@@ -256,7 +263,14 @@ export default {
     },
 
     findings() {
-      return this.isFindings ? findingsTally([...this.counted, ...this.skippedItems]) : null;
+      const t = this.isFindings ? findingsTally([...this.counted, ...this.skippedItems]) : null;
+
+      return t && ['marked', 'own'].includes(POST_PREVIEW) ? { ...t, good: t.all, ready: t.all > 0 } : t;
+    },
+
+    /** The person's own pull request (or the `own` preview). */
+    ownPr() {
+      return this.own || POST_PREVIEW === 'own';
     },
 
     /** Every finding skipped, none left in play: the approval went, and that is what the section says. */
@@ -321,9 +335,30 @@ export default {
       return this.sessions;
     },
 
-    /** The stage's own verdict (the rail's Actions row), else asking for changes. */
+    /** The stage's own verdict (the rail's Actions row), else asking for changes; comments on the person's own PR. */
     verdictNow() {
+      if (this.ownPr) {
+        return 'postComments';
+      }
+
       return FINDING_VERDICTS.some((v) => v.id === this.verdict) ? this.verdict : FINDING_VERDICTS[0].id;
+    },
+
+    /** The ways to post offered: all three, or on the person's own pull request only comments (R27). */
+    verdicts() {
+      return this.ownPr ? FINDING_VERDICTS.filter((v) => v.id === 'postComments') : FINDING_VERDICTS;
+    },
+
+    /** What the face records on GitHub, before it is pressed: the footer's effect line (R27). */
+    effectLine() {
+      const t = this.findings;
+
+      if (!t?.ready || this.replies?.ready) {
+        return this.ownPr && t?.all ? OWN_PR_REASON : '';
+      }
+      const effect = postEffectLine(this.verdictNow, t.all, this.prNumber);
+
+      return this.ownPr ? `${ OWN_PR_REASON } ${ effect }` : effect;
     },
 
     /** The footer's face: on to the next one to go, or post them all with the stage's verdict. */
@@ -347,24 +382,26 @@ export default {
       if (!t || !t.all) {
         return [];
       }
-      const ship = this.own ? [] : [{ id: 'ship-divider', divider: true }, { ...SHIP_WITHOUT }];
+      const ship = this.ownPr ? [] : [{ id: 'ship-divider', divider: true }, { ...SHIP_WITHOUT, description: postEffect('ship', t.all) }];
 
       if (!t.ready) {
         const left = t.all - t.good;
 
-        return [...FINDING_VERDICTS.map((v) => ({
-          id: `post:${ v.id }`, label: `Post as ${ v.id === 'postComments' ? 'comments' : v.label }`, disabled: true, what: `Mark the other ${ left } good first`,
+        return [...this.verdicts.map((v) => ({
+          id: `post:${ v.id }`, label: `Post as ${ v.id === 'postComments' ? 'comments' : v.label }`, disabled: true, what: `Mark the other ${ left } good first`, description: postEffect(v.id, t.all),
         })), ...ship];
       }
 
-      return [...FINDING_VERDICTS.filter((v) => v.id !== this.verdictNow).map((v) => ({
-        id: `post:${ v.id }`, label: `Post ${ t.all } finding${ t.all === 1 ? '' : 's' } · ${ verdictWords(v.id) }`,
+      return [...this.verdicts.filter((v) => v.id !== this.verdictNow).map((v) => ({
+        id: `post:${ v.id }`, label: `Post ${ t.all } finding${ t.all === 1 ? '' : 's' } · ${ verdictWords(v.id) }`, description: postEffect(v.id, t.all),
       })), ...ship];
     },
 
     /** The phone's sheet of the caret's rows: a waiting row says what it waits on, a divider stays one. */
     decideSheetRows() {
-      return this.decideMenu.map((row) => (row.divider ? { id: row.id, divider: true } : { id: row.id, label: row.disabled ? `${ row.label } (${ row.what })` : row.label, disabled: row.disabled }));
+      return this.decideMenu.map((row) => (row.divider ? { id: row.id, divider: true } : {
+        id: row.id, label: row.disabled ? `${ row.label } (${ row.what })` : row.label, disabled: row.disabled, description: row.description,
+      }));
     },
 
     /** "Marked good", "Marked 3 good" or "Restored 2", over Undo. */
@@ -792,7 +829,8 @@ export default {
 
       if (!await this.askQuestion({
         title:        `Post ${ n } finding${ n === 1 ? '' : 's' } to #${ this.prNumber }?`,
-        message:      `They go to GitHub as one review: ${ words }. There's no unposting.`,
+        // The effect line as the message (signoff 4): what GitHub records, before the one press that cannot be undone.
+        message:      `${ postEffectLine(verdict, n, this.prNumber) } There's no unposting.`,
         confirmLabel: words,
       })) {
         return;
@@ -803,7 +841,7 @@ export default {
     async post(verdict) {
       const event = FINDING_VERDICTS.find((v) => v.id === verdict)?.event;
 
-      if (this.posting || !event || !this.prNumber) {
+      if (this.posting || !event || !this.prNumber || POST_PREVIEW) {
         return;
       }
       this.posting = verdict;
@@ -1320,6 +1358,15 @@ export default {
                 </UiLinkAction>
               </Row>
             </Box>
+            <!-- What the face records on GitHub, before it is pressed (R27); on the person's own PR, why only comments. -->
+            <UiText
+              v-if="footerShown && effectLine"
+              size="sm"
+              tone="muted"
+              data-testid="findings-effect"
+            >
+              {{ effectLine }}
+            </UiText>
             <UiSplitButton
               v-if="footerShown && replies && replies.ready"
               ref="decide"

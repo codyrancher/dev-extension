@@ -16,6 +16,7 @@ import { actionForBug, TRIAGE_ACTIONS } from '../jira';
 import { ANSWER_FEEDBACK_TEMPLATE } from '../review-prompt.mjs';
 import { homeStore, homeRepo, noteWorkspace } from './home-data';
 import { credentialOf } from './run-action';
+import { skillsGateCheck } from '../skills-gate';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -91,6 +92,12 @@ export async function startNextUp(id: string, item: Json, press: Event | null): 
   }
   const store = homeStore();
   const repo = repoOf(item);
+  // The skills the press runs must be there before anything is made (onboarding P4, design 7.3: S1 to S5).
+  const noSkills = await skillsGateCheck(id).catch(() => '');
+
+  if (noSkills) {
+    return { ok: false, error: noSkills };
+  }
 
   // The first fix confirms who commits and where it is pushed, once, before the workspace is made (P3, 3.3).
   if (['fix', 'fix-ci', 'alert-fix'].includes(id) && !(await requireAuthor(repo))) {

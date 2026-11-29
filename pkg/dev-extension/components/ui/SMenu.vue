@@ -24,7 +24,8 @@ export default {
 
   props: {
     /**
-     * `{ id, label, icon?, mark?, note?, what?, danger?, disabled?, divider?, testid? }` per line.
+     * `{ id, label, icon?, mark?, note?, what?, description?, danger?, disabled?, divider?, testid? }` per line.
+     * `description` is a second line under the label, smaller and muted (what a post records on GitHub).
      * `icon` is an SIcon name or a font class (`icon-edit`); `mark` is a CLI's mark instead of an
      * icon; `what` is the row's tooltip; `testid` its `data-testid`, for a test that drives the
      * menu. A row with no id and no `divider` is dropped, so a list that failed to build draws as a
@@ -316,7 +317,13 @@ export default {
                 :size="13"
               />
             </span>
-            <span class="s-menu__item-label">{{ item.label }}</span>
+            <span
+              class="s-menu__item-label"
+              :class="{ 's-menu__item-label--two': item.description }"
+            >{{ item.label }}<span
+              v-if="item.description"
+              class="s-menu__item-description"
+            >{{ item.description }}</span></span>
             <span
               v-if="item.note"
               class="s-menu__item-note"
@@ -420,6 +427,20 @@ export default {
   min-width:     0;
   overflow:      hidden;
   text-overflow: ellipsis;
+}
+
+// A row with a second line (`description`): the label on its line, what it does under it, wrapping.
+.s-menu__item-label--two {
+  display:        flex;
+  flex-direction: column;
+  gap:            2px;
+  white-space:    normal;
+}
+
+.s-menu__item-description {
+  font-size:   12px;
+  line-height: 16px;
+  color:       var(--muted);
 }
 
 .s-menu__item-note {

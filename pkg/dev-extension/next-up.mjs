@@ -16,6 +16,9 @@
 import { workClassOf, workspaceClass } from './work-class.mjs';
 import { IDENTITY_DEFAULT_REPO as DEFAULT_REPO } from './workspace-identity.mjs';
 import { unreadByWorkspace, conversationReadAt } from './conversation-unread.mjs';
+import { actionApplies } from './action-applies.mjs';
+import { queueFacts } from './stage-facts.mjs';
+import { workspaceItemName } from './first-run-copy.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
@@ -37,7 +40,7 @@ export const TASKS = {
   'discussion-question': { label: 'An agent in a discussion asks you', primary: { id: 'open-source', label: 'Answer the agent\'s question', opens: true } },
   'review-post':       { label: 'Every finding is marked good', primary: { id: 'open-source', label: 'Post the review', opens: true } },
   'review-findings':   { label: 'Findings waiting for your pass', primary: { id: 'open-source', label: 'Go through findings', opens: true } },
-  'review-response':   { label: 'New commits since your review', primary: { id: 'review-again', label: 'Review the new commits', starts: true } },
+  'review-response':   { label: 'New commits since your review', primary: { id: 'review-again', label: 'See the new commits', starts: true } },
   'review-look-again': { label: 'Asked to look again', primary: { id: 'open-source', label: 'Look again', opens: true } },
   'review-asked':      { label: 'Review requested', primary: { id: 'review', label: 'Start the review', starts: true } },
   'review-unstarted':  { label: 'Your review has not started', primary: { id: 'review', label: 'Start the review', starts: true } },
@@ -226,22 +229,24 @@ export function plainLine(text) {
 const REVIEWS_OF_OTHERS = new Set(['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-asked', 'review-unstarted', 'reviewing-open']);
 
 /**
- * A row's facts after its state and age (desktop.md §2.3): `#n`, `in <workspace>` when there is one, the
- * author for a review of someone else's PR, and the repository only when it is not the default one. A bug
+ * A row's facts after its state and age (desktop.md §2.3): `#n`, the author for a review of someone else's PR, and
+ * the repository only when it is not the default one; with no number, `in <its workspace's item>` (never the
+ * workspace object's name, onboarding P4). A bug
  * says its key and priority; anything else its place.
  */
 export function factsOf(item) {
   if (item?.origin === 'bug') {
     return [item.data?.bug?.key, item.data?.bug?.priority].filter(Boolean).join(' · ');
   }
+  // Where it is, as a person names it (`place`, "Fix #1 · <title>"), never the workspace object's name (P4, R24).
   if (!item?.number) {
-    return item?.workspace ? `in ${ item.workspace }` : (item?.where || '');
+    return item?.place ? `in ${ item.place }` : (item?.workspace ? '' : (item?.where || ''));
   }
   const author = REVIEWS_OF_OTHERS.has(item.task) ? item.data?.pr?.author : '';
 
   return [
     `#${ item.number }`,
-    item.workspace ? `in ${ item.workspace }` : '',
+
     author ? `@${ author }` : '',
     item.repo && lower(item.repo) !== lower(DEFAULT_REPO) ? item.repo : '',
   ].filter(Boolean).join(' · ');
@@ -306,6 +311,14 @@ export function rank(items, order = NEXT_UP_ORDER) {
 /** The registrar row of a workspace by name, for its class. */
 const rowsByName = (workspaces) => new Map((workspaces || []).map((w) => [w.name, w]));
 
+/**
+ * Where an item is, in a person's words (onboarding P4, R24): its workspace named by its item ("Fix #1 · <title>"),
+ * never the workspace object's name.
+ */
+function placeOf(workspace, row = null, status = null) {
+  return workspace ? workspaceItemName({ ...(row || {}), name: workspace, title: status?.title || row?.title || '' }) : '';
+}
+
 // ── Stopped-agent titles (resolve-in-card.md, the person 2026-11-27) ──
 /** A workspace's own name is not a subject: `lte-issue-19530`, `issue-18062`, `lte-pr-1107`. */
 const WORKSPACE_NAME = /^lte-[\w-]+$|^(issue|pr|bug)-\d+[\w-]*$/i;
@@ -365,7 +378,7 @@ function lastTurnOf(c) {
 const HANDS_OVER = /\b(left (for|to) you|over to you|up to you|for you to|your (review|call|turn|decision)|ready for (your )?review|you can (now )?(review|merge|mark|send|test))\b/i;
 
 export function agentItems(conversations = [], {
-  statuses = {}, workspaces = [], now = Date.now(), discussions = {},
+  statuses = {}, workspaces = [], now = Date.now(), discussions = {}, workspacesLoaded = false,
 } = {}) {
   const out = [];
   const rows = rowsByName(workspaces);
@@ -375,6 +388,12 @@ export function agentItems(conversations = [], {
 
   for (const c of conversations || []) {
     if (!c?.id || c.resting || ['working', 'none'].includes(c.state) || discussing.has(c.id)) {
+      continue;
+    }
+    // A workspace's conversation outlives its workspace in the listing (an ended one stays as news for a while): once
+    // the workspace list is read and the workspace is not on it, it was deleted, and its cards go with it.
+    // A tree left on disk after its workspace was deleted (its row says no app) is not a workspace with work in it either.
+    if (c.workspace && ((workspacesLoaded && !rows.has(c.workspace)) || rows.get(c.workspace)?.app === '')) {
       continue;
     }
     const stage = statuses[c.workspace]?.stage || '';
@@ -416,7 +435,8 @@ export function agentItems(conversations = [], {
       origin:       drawer ? 'drawer' : 'workspace',
       // The work's subject, never the workspace's name (agentTitle).
       title:        agentTitle(c, { status: statuses[c.workspace], row: rows.get(c.workspace), drawer }),
-      where:        drawer ? 'drawer' : `in ${ c.workspace }`,
+      where:        drawer ? 'drawer' : `in ${ placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]) }`,
+      place:        drawer ? '' : placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]),
       needs:        TASKS[task].label,
       why:          c.said ? String(c.said).slice(0, 300) : '',
       // A report's time is its agent's last turn: what Done holds it to, and what a newer turn moves.
@@ -500,7 +520,8 @@ export function discussionItems(conversations = [], {
       origin:       'workspace',
       cls:          workClassOf({ conversation: c.id, kind: c.kind, workspace, row }),
       title:        statuses[workspace]?.title || row?.title || (number ? `#${ number }` : workspace),
-      where:        `in ${ workspace }`,
+      where:        `in ${ placeOf(workspace, row, statuses[workspace]) }`,
+      place:        placeOf(workspace, row, statuses[workspace]),
       needs:        TASKS[task].label,
       why:          '',
       at:           c.changedAt || '',
@@ -573,7 +594,7 @@ export function workspaceItems({
     const subject = s.pr ? prKey(repo, s.pr) : `ws:${ w.name }`;
     const at = new Date(s.othersAt || s.readAt || 0).getTime() ? new Date(s.othersAt || s.readAt).toISOString() : (w.createdAt || '');
     const base = {
-      workspace: w.name, repo, number: s.pr || 0, subject, key: subject, title: s.title || w.title || w.name, where: `in ${ w.name }`,
+      workspace: w.name, repo, number: s.pr || 0, subject, key: subject, title: s.title || w.title || w.name, where: `in ${ placeOf(w.name, w, s) }`, place: placeOf(w.name, w, s),
       at, changedAt: at, url: s.links?.find((l) => /^PR/.test(l.label))?.url || '', origin: 'workspace', cls: workspaceClass(w), data: { label: s.label || '', status: s },
     };
     const push = (task, extra = {}) => out.push({ ...base, task, needs: TASKS[task].label, why: s.label || '', ...extra, data: { ...base.data, ...(extra.data || {}) } });
@@ -668,22 +689,25 @@ export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = 
       // rancher/dashboard#19667: a review dismissed and nobody asked since. Asking them again, not new reviewers.
       push('rerequest', { why: 'Reviewed before, and nobody is asked to look again.', data: { reviewedBefore: true, again } });
     }
-    if (pr.mergeState === 'DIRTY') {
+    // What the pull request view and the workspace's actions row would offer, by the same rule (action-applies.mjs).
+    const facts = queueFacts(pr);
+
+    if (actionApplies('resolve-conflicts', facts)) {
       push('conflicts', { why: 'CI means nothing until it merges.' });
     }
-    if (pr.checks?.failing) {
+    if (actionApplies('fix-ci', facts)) {
       push('pr-red', { why: `${ pr.checks.failing } check${ pr.checks.failing === 1 ? '' : 's' } failing`, data: { verdict: context[subject]?.verdict || null } });
     }
     if (!pr.draft && !asked && !changes && pr.reviewDecision !== 'APPROVED' && !again.length) {
       push('needs-reviewers', { why: 'Open, and nobody is asked to look at it.' });
     }
-    if (pr.draft && ciGreen(pr.checks)) {
+    if (actionApplies('mark-ready', facts)) {
       push('draft-green', { why: 'The draft\'s checks are green.' });
     }
-    if (pr.approved && !pr.draft && ciGreen(pr.checks) && pr.mergeState !== 'DIRTY') {
+    if (actionApplies('merge', facts)) {
       push('merge', { why: 'Approved, and every check is green.' });
     }
-    if (pr.mergeState === 'BEHIND') {
+    if (actionApplies('update-branch', facts)) {
       push('behind', { why: 'The base branch has moved on.' });
     }
     if (!pr.draft && String(pr.body || '').trim().length < 40) {

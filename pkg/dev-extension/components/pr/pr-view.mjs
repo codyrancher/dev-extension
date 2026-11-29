@@ -6,6 +6,7 @@
 // whether it can be merged, what the checks say, and in what order everything was said - and the
 // conversation's feed, with what each entry counts under and whether it is drawn whole or folded.
 import { isBot } from '../../stage-derive.mjs';
+import { actionApplies, ciStateOf } from '../../action-applies.mjs';
 
 /** The pull request's state as GitHub labels it: a draft is open, but it is the draft that matters. */
 export function prState(meta = {}) {
@@ -759,6 +760,33 @@ function toGo(tally) {
 }
 
 /**
+ * What the view has read, as the facts the one rule of what makes sense now reads (action-applies.mjs), so this header
+ * and the workspace's actions row offer the same things. Checks not counted read as none, as they always have here.
+ */
+function viewFacts(state) {
+  const m = state.meta || {};
+  const reviewers = state.reviewers || [];
+
+  return {
+    open:       !closedOrMerged(m),
+    ci:         ciStateOf(m.ci ?? null),
+    cancelled:  Number(m.ci?.cancelled) || 0,
+    draft:      !!m.draft,
+    approved:   approvers(state).length > 0,
+    merge:      String(m.mergeableState || '').toLowerCase(),
+    asked:      requestedNow(reviewers).length,
+    again:      (state.eligible || []).length,
+    feedback:   (Number(state.needsYou) || 0) + reviewers.filter((r) => r.state === 'CHANGES_REQUESTED').length,
+    findings:   state.findings?.all || 0,
+    replies:    state.replies?.all || 0,
+    reviewed:   !!state.myReview,
+    newCommits: state.since?.shas?.length || 0,
+    running:    !!state.runActive,
+    own:        !!state.own,
+  };
+}
+
+/**
  * The header's split button's face: the one most likely press (pr-modal design §3.2), the first matching row wins.
  * `{ id, label, variant, external, href? }`; `variant` is primary when the press writes or decides, secondary when it
  * goes somewhere. `state` is prStatusLine's, plus
@@ -778,6 +806,8 @@ function faceOf(state) {
   const m = state.meta || {};
   const url = m.url || '';
   const ci = m.ci || {};
+  const facts = viewFacts(state);
+  const can = (id) => actionApplies(id, facts);
   const github = away('open-github', 'Open on GitHub', url);
   const otherwise = state.githubPending ? away('finish-github', 'Finish on GitHub', `${ url }/files`) : github;
   const replies = state.replies;
@@ -802,7 +832,8 @@ function faceOf(state) {
     if (reply) {
       return reply;
     }
-    if (m.draft) {
+    // A draft whose checks have not passed is not ready: what to do about its CI comes first (action-applies.mjs).
+    if (m.draft && can('mark-ready')) {
       return { id: 'ready', label: 'Mark ready for review', variant: 'primary', external: false };
     }
     if (conflicted(m)) {
@@ -816,19 +847,16 @@ function faceOf(state) {
     }
     const asked = requestedNow(state.reviewers || []).length;
 
-    if ((state.eligible || []).length && !asked) {
+    if (can('rerequest') && !asked) {
       return { id: 'rerequest', label: 'Re-request review…', variant: 'primary', external: false };
     }
     if (!asked && !state.everReviewed) {
       return { id: 'request-reviewers', label: 'Request reviewers…', variant: 'primary', external: false };
     }
-    const merge = String(m.mergeableState || '').toLowerCase();
-    const approved = approvers(state).length > 0;
-
-    if (approved && (merge === 'clean' || merge === 'has_hooks') && !ci.failing && !ci.pending) {
+    if (can('merge')) {
       return { id: 'merge', label: 'Squash and merge', variant: 'primary', external: false };
     }
-    if (approved && merge === 'behind') {
+    if (facts.approved && can('update-branch')) {
       return away('update-branch', 'Update branch on GitHub', url);
     }
 
@@ -889,14 +917,13 @@ export function prMenu(state = {}) {
   const not = (id) => face.id !== id;
   const findings = state.findings;
   const replies = state.replies;
-  const reviewers = state.reviewers || [];
-  const merge = String(m.mergeableState || '').toLowerCase();
-  const approved = approvers(state).length > 0;
+  const facts = viewFacts(state);
+  const can = (id) => actionApplies(id, facts);
   const first = [];
   const agent = [];
 
   if (open) {
-    if (replies?.all && !toGo(replies)) {
+    if (replies?.all && !toGo(replies) && can('rerequest')) {
       first.push({ id: 'send-rerequest', label: 'Send and re-request review' }, { id: 'rerequest-only', label: 'Re-request review only…' });
     }
     if (findings && toGo(findings) >= 2) {
@@ -915,19 +942,19 @@ export function prMenu(state = {}) {
     if (!state.own && !(findings && !findings.all && findings.skipped)) {
       first.push({ ...SHIP_WITHOUT });
     }
-    if (state.own && (state.eligible || []).length && !replies && not('rerequest')) {
+    if (state.own && can('rerequest') && !replies && not('rerequest')) {
       first.push({ id: 'rerequest', label: 'Re-request review…' });
     }
-    if (state.own && ci.failing) {
-      if (not('see-checks')) {
-        first.push({ id: 'see-checks', label: 'See failing checks' });
-      }
+    if (state.own && ci.failing && not('see-checks')) {
+      first.push({ id: 'see-checks', label: 'See failing checks' });
+    }
+    if (state.own && can('restart-ci')) {
       first.push({ id: 'rerun-failed', label: 'Re-run failed checks' });
     }
-    if (state.own && approved && (merge === 'clean' || merge === 'has_hooks') && !ci.failing && !ci.pending && not('merge')) {
+    if (state.own && can('merge') && not('merge')) {
       first.push({ id: 'merge', label: 'Squash and merge' });
     }
-    if (state.own && m.draft && not('ready')) {
+    if (state.own && can('mark-ready') && not('ready')) {
       first.push({ id: 'ready', label: 'Mark ready for review' });
     }
     if (state.githubPending && not('finish-github')) {
@@ -936,19 +963,17 @@ export function prMenu(state = {}) {
       });
     }
     if (state.own) {
-      const changes = reviewers.some((r) => r.state === 'CHANGES_REQUESTED');
-
-      if (state.hosted && (state.needsYou || changes)) {
+      if (state.hosted && can('address-feedback')) {
         agent.push({ id: 'address-feedback', label: 'Address feedback with the agent' });
       }
-      if (state.hosted && ci.failing) {
+      if (state.hosted && can('fix-ci')) {
         agent.push({ id: 'fix-ci', label: 'Fix CI with the agent' });
       }
     } else {
       if (state.hosted && !state.myReview && !state.filed && !state.runExists && not('start-review')) {
         agent.push({ id: 'start-review', label: 'Start the review' });
       }
-      if (state.hosted && state.myReview && state.since?.shas?.length && not('review-new-commits')) {
+      if (state.hosted && can('review-again') && not('review-new-commits')) {
         agent.push({ id: 'review-new-commits', label: 'See the new commits' });
       }
       if (state.runExists && not('show-agent') && not('hide-agent')) {

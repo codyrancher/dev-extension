@@ -1,0 +1,185 @@
+// A workspace's setup stage (onboarding P4, design 4.3, R21): its steps in a person's words, the one being done, a
+// measured estimate for the whole, and that the person can close it; a step past twice its usual time says so. From
+// dev-api's setup record (dev-api/workspace-setup.mjs: `step`, `state`, `done` step -> ISO, `requestedAt`,
+// `finishedAt`, `error`). Pure, for node tests; components/WorkspaceSetupStage.vue draws it.
+
+/** dev-api's steps, grouped into the four a person is shown. */
+export const SETUP_STAGE_ROWS = [
+  { id: 'make', steps: ['bundle', 'namespace'] },
+  { id: 'checkout', steps: ['pod'] },
+  { id: 'prepare', steps: ['prepare'] },
+  { id: 'start', steps: ['conversation', 'delivered'] },
+];
+
+/**
+ * What each row usually takes, in seconds, until this Rancher has finished setups of its own: measured on the mock
+ * repository on 2026-11-29 (three fix workspaces, request to first message 43, 37 and 38 s). The whole is their sum.
+ */
+export const SETUP_STAGE_USUAL = {
+  make: 3, checkout: 22, prepare: 9, start: 6,
+};
+
+/** How many finished setups of the same repository the estimate is the median of. */
+export const SETUP_STAGE_HISTORY = 5;
+
+const SETUP_STAGE_ALL = SETUP_STAGE_ROWS.flatMap((r) => r.steps);
+
+function setupStageMedian(list) {
+  const sorted = [...list].sort((a, b) => a - b);
+
+  return sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : 0;
+}
+
+/** "About 40 seconds", "About 1 minute", "About 3 minutes": what the stage and First steps both say. */
+export function setupStageEstimate(seconds) {
+  const s = Math.max(1, Number(seconds) || 0);
+
+  if (s < 55) {
+    return `About ${ Math.max(10, Math.round(s / 10) * 10) } seconds`;
+  }
+  const min = Math.round(s / 60);
+
+  return min <= 1 ? 'About 1 minute' : `About ${ min } minutes`;
+}
+
+/** "1 min 40 s", "35 s". */
+export function setupStageDuration(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+
+  return s < 60 ? `${ s } s` : `${ Math.floor(s / 60) } min${ s % 60 ? ` ${ s % 60 } s` : '' }`;
+}
+
+/** When each row ended in a finished setup, in seconds from its start, or null for a row it has no time for. */
+function setupStageRowTimes(record) {
+  const t0 = Date.parse(record?.requestedAt || '');
+  const done = record?.done || {};
+
+  if (!Number.isFinite(t0)) {
+    return null;
+  }
+  let from = t0;
+
+  return SETUP_STAGE_ROWS.map((row) => {
+    const end = Math.max(...row.steps.map((s) => Date.parse(done[s] || '') || 0));
+
+    if (!end) {
+      return null;
+    }
+    const took = (end - from) / 1000;
+
+    from = end;
+
+    return took;
+  });
+}
+
+/**
+ * What each row and the whole usually take on this Rancher: the median of the last SETUP_STAGE_HISTORY finished
+ * setups of `repo`, row by row; the shipped measurement for anything with no history.
+ */
+export function setupStageUsual(history = [], repo = '') {
+  const same = (history || [])
+    .filter((r) => r && r.state === 'done' && r.finishedAt && (!repo || String(r.repo || '').toLowerCase() === String(repo).toLowerCase()))
+    .sort((a, b) => String(b.finishedAt).localeCompare(String(a.finishedAt)))
+    .slice(0, SETUP_STAGE_HISTORY)
+    .map(setupStageRowTimes)
+    .filter(Boolean);
+  const usual = {};
+
+  SETUP_STAGE_ROWS.forEach((row, i) => {
+    const times = same.map((t) => t[i]).filter((t) => Number.isFinite(t) && t >= 0);
+
+    usual[row.id] = times.length ? Math.max(1, setupStageMedian(times)) : SETUP_STAGE_USUAL[row.id];
+  });
+
+  return { rows: usual, total: Object.values(usual).reduce((a, b) => a + b, 0), measured: same.length };
+}
+
+function setupStageLabel(id, repo) {
+  return {
+    make:     'Make the workspace',
+    checkout: `Check out ${ repo || 'the repository' } and install its dependencies`,
+    prepare:  'Prepare the agent',
+    start:    'Start the agent',
+  }[id];
+}
+
+/** What a failed step could not do, after "Dev could not". */
+function setupStageFailed(id, repo) {
+  return {
+    make:     'make the workspace',
+    checkout: `check out ${ repo || 'the repository' } and install its dependencies`,
+    prepare:  'prepare the agent',
+    start:    'start the agent',
+  }[id];
+}
+
+/**
+ * The stage: `{ heading, line, rows: [{ id, label, state, time }], estimate, slow, problem, retry }`, or null once
+ * setup is done. `kind` is the work (`fix`, `review`), for what Next up will show; `history` every setup the page
+ * knows, for the estimate.
+ */
+export function setupStageView(record, {
+  repo = '', kind = 'fix', history = [], now = Date.now(),
+} = {}) {
+  if (!record || record.state === 'done') {
+    return null;
+  }
+  const usual = setupStageUsual(history, repo || record.repo);
+  const t0 = Date.parse(record.requestedAt || '') || Number(now);
+  const done = record.done || {};
+  const current = SETUP_STAGE_ROWS.findIndex((row) => row.steps.includes(record.step));
+  const failed = record.state === 'failed';
+  const waiting = record.state === 'waiting';
+  let from = t0;
+  let slow = false;
+  const rows = SETUP_STAGE_ROWS.map((row, i) => {
+    const end = Math.max(...row.steps.map((s) => Date.parse(done[s] || '') || 0));
+    const label = setupStageLabel(row.id, repo || record.repo);
+
+    if (i < current || (end && i !== current)) {
+      const took = end ? (end - from) / 1000 : 0;
+
+      from = end || from;
+
+      return {
+        id: row.id, label, state: 'ok', time: end ? setupStageDuration(took) : '',
+      };
+    }
+    if (i === current) {
+      const elapsed = (Number(now) - from) / 1000;
+
+      slow = !failed && !waiting && elapsed > 2 * usual.rows[row.id];
+
+      return {
+        id:    row.id,
+        label,
+        state: failed ? 'error' : (waiting || slow ? 'warn' : 'running'),
+        time:  slow ? `Taking longer than usual · ${ setupStageDuration(elapsed) }` : setupStageDuration(elapsed),
+      };
+    }
+
+    return {
+      id: row.id, label, state: 'idle', time: '',
+    };
+  });
+  const after = kind === 'review' ? 'when the findings are ready' : 'when your agent needs you or when the fix is ready';
+  const estimate = setupStageEstimate(usual.total);
+  const at = SETUP_STAGE_ROWS[current] || SETUP_STAGE_ROWS[0];
+  const problem = failed
+    ? { sentence: `Dev could not ${ setupStageFailed(at.id, repo || record.repo) }.`, quote: String(record.error || '').slice(0, 400) }
+    : (waiting ? { sentence: 'Setup is waiting on something before it can go on.', quote: String(record.error || '').slice(0, 400) } : null);
+
+  return {
+    heading:  'Setting up the workspace',
+    line:     failed ? 'Setup stopped. Retry it, or open a terminal to look.' : `${ slow ? 'This is taking longer than usual.' : `${ estimate }.` } You can close this. Next up shows it ${ after }.`,
+    rows,
+    estimate,
+    slow,
+    problem,
+    retry:    failed || waiting || slow,
+    measured: usual.measured,
+    elapsed:  Math.max(0, Math.round((Number(now) - t0) / 1000)),
+    all:      SETUP_STAGE_ALL,
+  };
+}

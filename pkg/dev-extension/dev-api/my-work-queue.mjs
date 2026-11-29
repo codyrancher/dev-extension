@@ -747,6 +747,8 @@ export function myWorkReadPath(asked) {
     // whether they have a fork of the repository, by its name under their login.
     /^\/user$/,
     new RegExp(`^\\/repos\\/${ repo }$`),
+    // First steps' pasted link (onboarding P4, 1.4): the issue or pull request, for its kind and whether it is open.
+    new RegExp(`^\\/repos\\/${ repo }\\/issues\\/\\d+$`),
   ];
 
   return p.length < 300 && !p.includes('..') && allowed.some((re) => re.test(p)) ? p : '';

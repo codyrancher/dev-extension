@@ -217,7 +217,7 @@ test('a version the checks rolled back is not offered again by the inbox; Settin
   assert.equal(later.face.id, 'update');
   assert.equal(later.face.version, '0.3.872');
   assert.equal(later.inbox.version, '0.3.872', 'the inbox offers the newer version, never the failed one');
-  assert.match(later.blocks.find((b) => b.kind === 'note').text, /^0\.3\.872 did not fail here\. Installing it ends the pause/);
+  assert.match(later.blocks.find((b) => b.kind === 'note' && /did not fail/.test(b.text)).text, /^0\.3\.872 did not fail here\. Installing it ends the pause/);
   assert.ok(later.caret.some((r) => r.id === 'try-again') && later.caret.some((r) => r.id === 'resume'));
   // And one between the version gone back to and the failed one is offered too, the failed one not.
   const between = releaseUpdatesView({
@@ -302,11 +302,15 @@ test('a bad version is rolled back at ten minutes: the pin to the version before
   assert.equal(track.verify.state, 'rolled-back');
   assert.equal(data.pin, '0.3.922', 'paused: the pin stays until a later version is installed');
   assert.deepEqual(track.history.map((h) => [h.version, h.outcome]), [['0.3.923', 'rolled-back'], ['0.3.922', 'returned']]);
+  // Which service failed is kept in the history, though the rows check 0.3.922 by now (P5's re-grade found the
+  // history saying "One of Dev's services").
+  assert.equal(track.history[0].why, 'devApi');
   const view = releaseUpdatesView({
     role: 'admin', ours: '0.3.922', installed: '0.3.922', record: JSON.parse(data.install), track, pin: { pin: data.pin, at: data.at }, index: [{ version: '0.3.923', summary: 'x' }, { version: '0.3.922', summary: 'y' }], notes: [], now: NOW + 16 * 60_000,
   });
 
   assert.equal(view.state, 'went-back');
+  assert.match(view.history.find((r) => r.version === '0.3.923').box, /^Dev's API didn't start properly, so Dev went back by itself\.$/);
   assert.match(view.blocks[0].text, /^Dev went back to 0\.3\.922 because 0\.3\.923 didn't start properly: Dev's API kept stopping\.$/);
   assert.equal(view.blocks[0].fix, 'Updates are paused. A newer version will be offered when it is published.');
 });
@@ -473,6 +477,41 @@ test('Go back never offers a version the checks rolled back here', async() => {
   ];
 
   assert.deepEqual(releaseUpdatesRanHere(history, '0.3.954'), ['0.3.951', '0.3.950']);
+  // Not after Resume updates either, and not a version left before its checks passed (the re-grade's history: 0.3.973
+  // rolled back then resumed, 0.3.976 gone back from during its checks).
+  const regrade = [
+    { version: '0.3.972', outcome: 'verified', from: '0.3.970' }, { version: '0.3.973', outcome: 'rolled-back', from: '' }, { version: '0.3.972', outcome: 'returned', from: '0.3.973' },
+    { version: '0.3.974', outcome: 'verified', from: '0.3.972' }, { version: '0.3.973', outcome: 'resumed', from: '' }, { version: '0.3.975', outcome: 'verified', from: '0.3.974' },
+    { version: '0.3.976', outcome: 'left', from: '' }, { version: '0.3.975', outcome: 'returned', from: '0.3.976' },
+  ];
+
+  assert.deepEqual(releaseUpdatesRanHere(regrade, '0.3.977'), ['0.3.975', '0.3.974', '0.3.972', '0.3.970']);
+});
+
+test('installed back while this page still runs the version left: the services wait for the reload, said so', () => {
+  const view = releaseUpdatesView({
+    role:   'admin', ours: '0.3.976', installed: '0.3.975', index: [], notes: [], now: NOW,
+    record: {
+      version: '0.3.975', purpose: 'rollback', state: 'installed', from: '0.3.976', startedAt: iso(60_000), at: iso(30_000),
+    },
+    track: { verify: { state: 'rolling-back', version: '0.3.976', cycle: iso(60_000), rollbackCycle: iso(60_000), rollback: { to: '0.3.975', chosen: true } }, history: [] },
+    pin:   { pin: '0.3.975', at: iso(60_000) },
+  });
+  const rows = view.blocks.find((b) => b.kind === 'rows').rows.filter((r) => r.object);
+
+  assert.ok(rows.every((r) => r.words === 'Goes back when this page reloads' && r.status === 'pending'));
+  // After the reload, while the services roll back, the head says going back, never "Updating to".
+  const after = releaseUpdatesView({
+    role: 'admin', ours: '0.3.975', installed: '0.3.975', index: [], notes: [], now: NOW, phase: 'upgrading',
+    record: {
+      version: '0.3.975', purpose: 'rollback', state: 'installed', from: '0.3.976', startedAt: iso(60_000), at: iso(30_000),
+    },
+    track: { verify: null, history: [], hold: 'choice' },
+    pin:   { pin: '0.3.975', at: iso(60_000) },
+  });
+
+  assert.notEqual(after.state, 'rolling');
+  assert.doesNotMatch(after.statusText, /^Updating/);
 });
 
 test('F9 only when nothing Dev did explains older pages: a go-back that finished is not a downgrade from Rancher\'s page', () => {
@@ -493,4 +532,116 @@ test('"Running" belongs to the visit that went through the update; a page opened
 
   assert.equal(later.state, 'current');
   assert.equal(later.face.id, 'check');
+});
+
+// ── The cold reader's three gaps (P5 pass 11, task 2) ───────────────────────────────────────────────────────
+
+test('Go back is one press away, in the danger variant, once a service is late while a new version is checked; a member is handed none', () => {
+  // A roll going as usual has no button (the cold reader read a red Go back there as a failed update).
+  assert.equal(releaseUpdatesView(releaseUpdatesPreviewFacts('rolling', { now: NOW })).face, null);
+  const facts = releaseUpdatesPreviewFacts('rolling-slow', { now: NOW });
+  const view = releaseUpdatesView(facts);
+
+  assert.equal(view.state, 'rolling');
+  assert.deepEqual([view.face.id, view.face.variant, view.face.version], ['go-back', 'danger', '0.3.870']);
+  assert.match(view.face.label, /^Go back to 0\.3\.870…$/);
+  assert.ok(view.ranHere.includes('0.3.870'), 'the sheet offers it');
+  // An update from a first install Rancher made itself has no history: the version it left is still where Go back goes.
+  const first = releaseUpdatesView({ ...facts, track: { ...facts.track, history: [] } });
+
+  assert.equal(first.face.version, '0.3.870');
+  assert.equal(releaseUpdatesView({ ...facts, role: 'member' }).face, null);
+  // The owner's cluster keeps what it had: no new Go back from the record there.
+  assert.equal(releaseUpdatesView({ ...facts, owner: true, track: { ...facts.track, history: [] } }).ranHere.includes('0.3.870'), false);
+});
+
+test('Version history says "Being checked" for the version being checked, never "Running now" under Updating', () => {
+  const rolling = releaseUpdatesView(releaseUpdatesPreviewFacts('rolling', { now: NOW }));
+  const row = rolling.history.find((r) => r.version === '0.3.871');
+
+  assert.match(row.mark, /Being checked$/);
+  assert.equal(row.markTone, 'working');
+  assert.ok(!rolling.history.some((r) => /Running now/.test(r.mark)));
+  const back = releaseUpdatesView(releaseUpdatesPreviewFacts('going-back', { now: NOW }));
+
+  assert.match(back.history.find((r) => r.version === '0.3.871').mark, /Didn't start properly$/);
+  const running = releaseUpdatesView(releaseUpdatesPreviewFacts('running', { now: NOW }));
+
+  assert.match(running.history.find((r) => r.version === '0.3.871').mark, /Running now$/);
+});
+
+test('a late service is said in the inbox and the section, with why and the fix last; a roll that is merely slow is not', () => {
+  const late = releaseUpdatesView(releaseUpdatesPreviewFacts('rolling-slow', { now: NOW }));
+
+  assert.equal(late.blocks[0].id, 'late');
+  assert.equal(late.blocks[0].text, 'Dev\'s API is taking longer than usual: it kept stopping.');
+  assert.match(late.blocks[0].quote, /^CrashLoopBackOff/);
+  assert.match(late.blocks[0].fix, /^Press Go back to 0\.3\.870 now, or wait: Dev goes back by itself in \d+ min\.$/);
+  assert.equal(late.inbox.title, `${ late.blocks[0].text } ${ late.blocks[0].fix }`, 'one sentence and the fix last, wrapped whole');
+  // One instruction: the slow row adds no "It may still finish" of its own.
+  assert.ok(late.blocks.find((b) => b.kind === 'rows').rows.every((r) => !r.under));
+  assert.deepEqual([late.inbox.group, late.inbox.quiet, late.inbox.action.id, late.inbox.action.variant], ['fyi', true, 'go-back', 'danger']);
+  assert.notEqual(late.inbox.fp, releaseUpdatesView(releaseUpdatesPreviewFacts('rolling', { now: NOW })).inbox.fp, 'its own fingerprint pulses the bell again');
+  // Under a minute nothing is late, whatever the usual time.
+  const healthy = releaseUpdatesView(releaseUpdatesPreviewFacts('rolling', { now: NOW }));
+
+  assert.equal(healthy.late, undefined);
+  assert.equal(healthy.inbox.action.id, 'show-progress');
+  assert.equal(healthy.inbox.title, 'Updating Dev\'s services…');
+  const member = releaseUpdatesView({ ...releaseUpdatesPreviewFacts('rolling-slow', { now: NOW }), role: 'member' });
+
+  assert.match(member.inbox.title, /taking longer than usual.*goes back to 0\.3\.870 by itself\.$/);
+  assert.equal(member.inbox.action, null);
+  assert.deepEqual(releaseUpdatesForbidden(releaseUpdatesAllCopy()), []);
+});
+
+test('a member\'s page Dev answers reads the chart repository too, so Settings says a newer version exists (criterion 3)', () => {
+  const source = read('release-updates.ts');
+  const member = source.slice(source.indexOf('} else if (updates.role === \'member\''), source.indexOf('function schedule'));
+
+  assert.match(member, /await readRepo\(\);/);
+  assert.match(source, /installState\.devApiReachable\) \{\n\s+await Promise\.all\(\[readRecord\(\), readRepo\(\{ withIndex: true \}\)\]\)/);
+  assert.match(releaseUpdatesView(releaseUpdatesPreviewFacts('member-available', { now: NOW })).blocks.at(-1).text, /^A Rancher administrator can install it\.$/);
+});
+
+test('an update made on Rancher\'s page while updates are paused ends the pause, and this load\'s installers run again', () => {
+  const source = read('release-updates.ts');
+  const adopt = source.slice(source.indexOf('async function adoptOutsideUpdate'), source.indexOf('/** Above zero when'));
+
+  assert.match(adopt, /cleared = !!pin && releaseUpdatesLater\(OUR_VERSION, pin\);/);
+  assert.match(adopt, /pin: '', reason: `cleared: \$\{ OUR_VERSION \} was installed from Rancher's Extensions page/);
+  assert.match(adopt, /if \(cleared && pinnedInstalls\(\)\.length\) \{\n\s+forgetReleasePin\(\);\n\s+await retryClusterInstall\(\)/);
+  assert.match(read('api.ts'), /export function forgetReleasePin\(\): void \{\n\s+releasePinRead = null;\n\s+releasePinKnown = null;\n\s+releasePinSkips\.clear\(\);/);
+});
+
+test('Version history marks a version by the newest thing that happened to it: gone back from, then installed again, ran here', async() => {
+  const { releaseUpdatesMark } = await import('../release-updates.mjs');
+  const history = [
+    { version: '0.3.974', outcome: 'verified', at: iso(600_000), from: '0.3.972' }, { version: '0.3.974', outcome: 'left', at: iso(500_000), by: 'Default Admin' },
+    { version: '0.3.972', outcome: 'returned', at: iso(480_000), from: '0.3.974' }, { version: '0.3.974', outcome: 'verified', at: iso(400_000), from: '0.3.972' },
+    { version: '0.3.975', outcome: 'verified', at: iso(100_000), from: '0.3.974' },
+  ];
+
+  assert.match(releaseUpdatesMark('0.3.974', { history, installed: '0.3.975', me: 'p5-reader' }).mark, /^Ran here/);
+  assert.match(releaseUpdatesMark('0.3.974', { history: history.slice(0, 3), installed: '0.3.972', me: 'p5-reader' }).mark, /^Default Admin went back from it on /);
+});
+
+test('a service the update did not change says "No change needed", muted, never "Updated · took 0 s"; paused says what Resume does', async() => {
+  const facts = releaseUpdatesPreviewFacts('rolling', { now: NOW });
+  const rows = (view) => view.blocks.find((b) => b.kind === 'rows').rows;
+  // The preview's agent boot does not change between 0.3.870 and 0.3.871; external-services-api got the same code.
+  const view = releaseUpdatesView({ ...facts, stampedOnly: ['external-services-api'] });
+
+  assert.deepEqual(rows(view).filter((r) => r.status === 'same').map((r) => [r.id, r.words]), [['extApi', 'No change needed'], ['agent', 'No change needed']]);
+  assert.match(view.blocks.find((b) => b.kind === 'rows').counter, /^2 of 4 updated$/);
+  const changed = releaseUpdatesView({ ...facts, index: facts.index.map((e) => (e.version === '0.3.871' ? { ...e, boot: 'boot-z' } : e)) });
+
+  assert.equal(rows(changed).find((r) => r.id === 'agent').status, 'ready');
+  const { RELEASE_UPDATES_RESUME_NOTE } = await import('../release-updates.mjs');
+
+  for (const id of ['paused', 'went-back']) {
+    assert.ok(releaseUpdatesView(releaseUpdatesPreviewFacts(id, { now: NOW })).blocks.some((b) => b.text === RELEASE_UPDATES_RESUME_NOTE), id);
+  }
+  assert.equal(RELEASE_UPDATES_RESUME_NOTE, 'Resume updates installs nothing. It only lets new versions be offered again.');
+  assert.match(read('api.ts'), /await noteStampedOnly\(base, namespace, EXT_API_NAME, \{ 'server\.mjs': EXT_API_SERVER \}\)\.catch\(\(\) => undefined\);\n\s+if \(await ensureSourceConfigMap\(base, namespace, EXT_API_NAME/);
 });

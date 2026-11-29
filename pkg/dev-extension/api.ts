@@ -2512,6 +2512,16 @@ export function pinnedInstalls(): string[] {
 }
 
 /**
+ * Read the pin again before the installers run again on this load: the page itself has just cleared it (an update
+ * made on Rancher's Extensions page while updates were paused, release-updates.ts), so what it skipped can be written.
+ */
+export function forgetReleasePin(): void {
+  releasePinRead = null;
+  releasePinKnown = null;
+  releasePinSkips.clear();
+}
+
+/**
  * Whether this load's pin names this tab's own release (live dev's Phase 5c, plan §9): then an installer writes over a
  * *later* release's stamp, which the version order would otherwise leave, since a pin on this release is a rollback to
  * it. Asked after installPinned, which has read the pin; every other tab writes nothing while a pin is set.
@@ -2675,6 +2685,36 @@ async function reconcileApiMounts(namespace: string, base = BASE): Promise<void>
  * compared one by one; the version is stamped as a label as well as a key; and kubectl's
  * `last-applied-configuration` annotation is dropped rather than carried forward.
  */
+/**
+ * The services whose source this load rewrote with the same code (only the version stamp moved), for Settings → Dev
+ * version: "No change needed" instead of a restart that never happened (P5's re-grade).
+ */
+const sourcesStampedOnly = new Set<string>();
+
+export function stampedOnlySources(): string[] {
+  return [...sourcesStampedOnly];
+}
+
+/**
+ * Whether this release leaves a service's code as it was (only its version stamp moves), read before its source is
+ * written: once per release on the first page of it, a slim read otherwise.
+ */
+async function noteStampedOnly(base: string, namespace: string, name: string, code: Record<string, string>): Promise<void> {
+  const url = `${ base }/v1/configmaps/${ namespace }/${ name }`;
+  const slim = await devFetch(`${ url }?exclude=data&exclude=metadata.annotations`).catch(() => null);
+  const stamped = String(slim?.metadata?.labels?.[VERSION_LABEL] || '');
+
+  // Read only: a tab older than the stamp compares too, and only ever adds a note to this page's own view.
+  if (!slim || !stamped || stamped === OUR_VERSION) {
+    return;
+  }
+  const existing = await devFetch(url).catch(() => null);
+
+  if (existing && Object.keys(code).every((key) => (existing.data || {})[key] === code[key])) {
+    sourcesStampedOnly.add(name);
+  }
+}
+
 async function ensureSourceConfigMap(base: string, namespace: string, name: string, labels: Record<string, string>, data: Record<string, string>): Promise<boolean> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
   if (CHANNEL === 'live') {
@@ -3295,6 +3335,7 @@ export async function ensureExternalServicesApi(cluster = ''): Promise<void> {
 
   // The source first, since a Deployment naming an absent ConfigMap never starts; rolled only when
   // this tab wrote it (ensureSourceConfigMap).
+  await noteStampedOnly(base, namespace, EXT_API_NAME, { 'server.mjs': EXT_API_SERVER }).catch(() => undefined);
   if (await ensureSourceConfigMap(base, namespace, EXT_API_NAME, objects.labels, { 'server.mjs': EXT_API_SERVER, version: OUR_VERSION })) {
     await rollDeployment(namespace, EXT_API_NAME, base);
   }

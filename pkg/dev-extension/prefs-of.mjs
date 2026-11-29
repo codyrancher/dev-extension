@@ -92,5 +92,9 @@ export function prefsFromStored(input) {
   } else {
     delete out.inbox;
   }
+  // First steps' record (first-steps.mjs): a plain object, kept as stored; anything else reads as none.
+  if (!prefsOfObject(stored.firstSteps)) {
+    delete out.firstSteps;
+  }
   return out;
 }

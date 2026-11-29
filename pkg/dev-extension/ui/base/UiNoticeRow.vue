@@ -4,7 +4,7 @@
 // the list's own close. Three distinct type steps so nothing blends: the sentence 14/400 body color, the action
 // 13/600 accent, Dismiss 13/400 muted. On a phone the sentence is 15/22 and both words are 44px targets.
 //
-// The sentence is clamped to two lines with the whole of it in `title`. `label` is said before it to a screen reader
+// The sentence is clamped to two lines with the whole of it in `title`, unless `wrap` asks for all of it. `label` is said before it to a screen reader
 // only (its severity), and `description` after it (when it began); neither is drawn. `unread` puts the accent dot on
 // the icon's corner and says "New".
 let ids = 0;
@@ -39,6 +39,12 @@ export default {
 
     /** The sentence in the muted color: an empty state's "Nothing new." */
     quietMessage: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** The whole sentence, wrapped, rather than two lines: one whose last sentence is the fix (Dev's version item). */
+    wrap: {
       type:    Boolean,
       default: false,
     },
@@ -141,7 +147,7 @@ export default {
       <span
         v-if="message"
         class="ui-notice-row__message"
-        :class="{ 'ui-notice-row__message--quiet': quietMessage }"
+        :class="{ 'ui-notice-row__message--quiet': quietMessage, 'ui-notice-row__message--wrap': wrap }"
         :title="message"
       ><span
         v-if="label || unread"
@@ -258,6 +264,7 @@ export default {
   overflow-wrap:      anywhere;
 
   &--quiet { color: var(--muted); }
+  &--wrap { display: block; -webkit-line-clamp: unset; overflow: visible; }
 }
 
 .ui-notice-row__unseen {

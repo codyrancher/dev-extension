@@ -126,21 +126,20 @@ test('the toggle writes only from setDuty, one PATCH per press, falls back to th
 
 // ── Mark ready, shared (criterion 24) ──
 
-test('mark ready\'s plan: every task box ticked, and the issue whose board moves (the workspace\'s, else the one the description closes)', () => {
+test('mark ready\'s plan: no task box ticked that the person did not tick (onboarding P4), and the issue whose board moves (the workspace\'s, else the one the description closes)', () => {
   const body = '## Checklist\n- [ ] Tests\n- [x] Docs\n\nFixes #42';
   const plan = readyPlan({ repo: 'rancher/dashboard', issue: 0, body });
 
-  assert.equal(plan.tick, true);
-  assert.doesNotMatch(plan.body, /- \[ \]/);
+  assert.equal(plan.tick, false, 'the description is not written');
+  assert.equal(plan.body, body, 'the unticked box stays unticked');
   assert.deepEqual(plan.issueRef, { repo: 'rancher/dashboard', number: 42 });
   assert.deepEqual(readyPlan({ repo: 'rancher/dashboard', issue: 7, body }).issueRef, { repo: 'rancher/dashboard', number: 7 }, 'the workspace\'s own issue first');
-  assert.equal(readyPlan({ repo: 'r/r', body: '- [x] done' }).tick, false, 'nothing to tick, nothing written');
   assert.equal(readyPlan({ repo: 'r/r', body: 'no refs' }).issueRef, null);
   assert.deepEqual(READY_BOARD_STATUSES, ['review', 'in review']);
-  assert.equal(readyNotice({ number: 5 }), 'PR #5 checklist checked and marked ready for review.');
+  assert.equal(readyNotice({ number: 5 }), 'PR #5 is marked ready for review.');
   assert.equal(
     readyNotice({ number: 5, issueRef: { number: 42 }, board: { changed: true, name: 'Review', project: 'UI' } }),
-    'PR #5 checklist checked and marked ready for review. #42 is now Review on UI.',
+    'PR #5 is marked ready for review. #42 is now Review on UI.',
   );
   assert.match(readyNotice({ number: 5, issueRef: { number: 42 }, boardError: 'no project' }), /Issue #42 board status could not be set to Review: no project$/);
 });

@@ -90,8 +90,8 @@
     },
     "Section": {
       "source": "design/Section.vue",
-      "purpose": "Heading paired with content (boxed, collapsible, inline, strip)",
-      "props": ["title", "variant", "boxed", "collapsible", "open", "inline", "tone", "icon", "meta"],
+      "purpose": "Heading paired with content (boxed, collapsible, inline, strip); `description` is the head's hover text and accessible description, never drawn",
+      "props": ["title", "variant", "boxed", "collapsible", "open", "inline", "tone", "icon", "meta", "description"],
       "replaces": ["section"]
     },
     "Card": {
@@ -128,8 +128,8 @@
     },
     "UiIconButton": {
       "source": "ui/base/UiIconButton.vue",
-      "purpose": "Accessible square icon-only button, router-link or external link; `size=\"bar\"` is a top-bar control (44px on a phone), `badge` a small count on its corner, `pulse` breathes (an accent tint and halo, the glyph in the accent) while something is unseen",
-      "props": ["icon", "ariaLabel", "to", "href", "size", "tone", "active", "bleed", "disabled", "badge", "badgeTone", "pulse"],
+      "purpose": "Accessible square icon-only button, router-link or external link; `size=\"bar\"` is a top-bar control (44px on a phone), `badge` a small count on its corner, `pulse` breathes (an accent tint and halo, the glyph in the accent) while something is unseen; `label` adds words after the glyph at `size=\"bar\"` on a desktop (dropped under 760px), `hint` is hover text that says more than the name",
+      "props": ["icon", "ariaLabel", "label", "hint", "to", "href", "size", "tone", "active", "bleed", "disabled", "badge", "badgeTone", "pulse"],
       "slots": ["default"],
       "replaces": ["button (icon-only)"]
     },
@@ -217,8 +217,8 @@
     },
     "UiNoticeRow": {
       "source": "ui/base/UiNoticeRow.vue",
-      "purpose": "One notice in a short list of things wrong or new: a 16px severity icon, one clamped sentence, and at most one text action and a muted Dismiss word (never an icon), on three distinct type steps; the unseen dot on the icon; severity and time said, not drawn",
-      "props": ["as", "icon", "tone", "message", "quietMessage", "label", "description", "unread", "action", "quietAction", "actionExpanded", "busy", "done", "dismiss", "actionTestid", "dismissTestid"],
+      "purpose": "One notice in a short list of things wrong or new: a 16px severity icon, one clamped sentence (whole with `wrap`), and at most one text action and a muted Dismiss word (never an icon), on three distinct type steps; the unseen dot on the icon; severity and time said, not drawn",
+      "props": ["as", "icon", "tone", "message", "quietMessage", "wrap", "label", "description", "unread", "action", "quietAction", "actionExpanded", "busy", "done", "dismiss", "actionTestid", "dismissTestid"],
       "slots": ["default"],
       "replaces": ["li", "div"]
     },
@@ -353,8 +353,8 @@
     },
     "UiSplitButton": {
       "source": "components/SplitButton.vue",
-      "purpose": "Primary action with secondary dropdown menu; `menu` gives the caret rows of its own (dividers kept, never the face), `menuMin`/`menuMax` bound its width, `faceDisabled` disables the face alone, `rightIcon` follows the face's label; `variant` danger is a destructive action (the secondary's shape in the error color, tinted under a pointer and a press)",
-      "props": ["label", "options", "value", "variant", "disabled", "block", "busy", "done", "doneLabel", "moreSheet", "moreLabel", "small", "menu", "menuMin", "menuMax", "faceDisabled", "rightIcon"],
+      "purpose": "Primary action with secondary dropdown menu; `menu` gives the caret rows of its own (dividers kept, never the face), `menuMin`/`menuMax` bound its width, `faceDisabled` disables the face alone, `rightIcon` follows the face's label; `pulse` breathes the whole control (an accent halo) while what it opens is unseen; `variant` danger is a destructive action (the secondary's shape in the error color, tinted under a pointer and a press)",
+      "props": ["label", "options", "value", "variant", "disabled", "block", "busy", "done", "doneLabel", "moreSheet", "moreLabel", "small", "menu", "menuMin", "menuMax", "faceDisabled", "rightIcon", "pulse"],
       "replaces": ["div.split-btn"]
     },
     "UiNavItem": {

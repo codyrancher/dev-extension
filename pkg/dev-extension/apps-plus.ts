@@ -50,9 +50,15 @@ export async function ensureAppsPlusCrds(): Promise<boolean> {
       continue;
     }
 
-    const existing = await devFetch(`${ base }/${ name }`, { timeoutMs: 8000 }).catch(() => null);
+    const existing = await devFetch(`${ base }/${ name }`, { timeoutMs: 8000 }).catch((e: Json) => ({ status: Number(e?.status) || 0 }));
 
     if (existing?.metadata?.name === name) {
+      continue;
+    }
+    // Only a type the cluster says is not there is created. Somebody who may not even read it (a member's page, 403)
+    // would only be refused the create, and a page that writes on load is what P5's quiet hour caught on 0.3.970.
+    if (existing?.status !== 404) {
+      all = false;
       continue;
     }
 

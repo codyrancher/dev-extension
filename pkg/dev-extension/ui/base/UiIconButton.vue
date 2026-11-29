@@ -14,6 +14,21 @@ export default {
       required: true,
     },
 
+    /**
+     * Words after the glyph, at `size="bar"` on a desktop ("Ask Dev"); under 760px they are dropped and the control
+     * is the glyph alone, named by `ariaLabel`.
+     */
+    label: {
+      type:    String,
+      default: '',
+    },
+
+    /** The hover text when it says more than the name (a keyboard chord); the name otherwise. */
+    hint: {
+      type:    String,
+      default: '',
+    },
+
     to: {
       type:    [String, Object],
       default: null,
@@ -102,9 +117,9 @@ export default {
     :rel="tag === 'a' ? 'noopener noreferrer' : undefined"
     :type="tag === 'button' ? 'button' : undefined"
     class="ui-icon-btn"
-    :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed, 'ui-icon-btn--pulse': pulse }]"
+    :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed, 'ui-icon-btn--pulse': pulse, 'ui-icon-btn--labeled': !!label }]"
     :aria-label="ariaLabel"
-    :title="ariaLabel"
+    :title="hint || ariaLabel"
     :disabled="tag === 'button' ? disabled : undefined"
   >
     <i
@@ -112,6 +127,11 @@ export default {
       :class="`icon ${ icon }`"
     />
     <slot v-else />
+    <span
+      v-if="label"
+      class="ui-icon-btn__label"
+      aria-hidden="true"
+    >{{ label }}</span>
     <span
       v-if="badge !== '' && badge !== 0"
       class="ui-icon-btn__badge"
@@ -151,6 +171,26 @@ export default {
 
   @media (max-width: 760px) {
     &--bar { width: 44px; height: 44px; }
+  }
+
+  // A glyph and its words on a desktop (Ask Dev); the glyph alone, 44 square, on a phone.
+  &--labeled.ui-icon-btn--bar {
+    width:     auto;
+    height:    32px;
+    padding:   0 10px;
+    gap:       6px;
+  }
+
+  &__label {
+    font-size:   var(--dev-font-md, 14px);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 760px) {
+    &--labeled.ui-icon-btn--bar { width: 44px; height: 44px; padding: 0; }
+    &__label { display: none; }
   }
 
   position: relative;

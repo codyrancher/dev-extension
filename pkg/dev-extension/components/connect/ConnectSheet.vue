@@ -15,7 +15,7 @@ import {
 import { NarrowMixin } from '../../design/narrow';
 import {
   connectionOf, connectionUnlocksLine, connectionWrongKind, connectionEmptyLine, connectionHint, connectionRemoveText,
-  connectionAdminNote, connectionAuthorSentence, connectionAuthorErrors, connectionSuccess, CONNECTIONS, CONNECTION_SECRET_KINDS,
+  connectionAdminNote, connectionAuthorSentence, connectionAuthorWhy, connectionAuthorErrors, connectionSuccess, CONNECTIONS, CONNECTION_SECRET_KINDS,
   CONNECTION_ATTRIBUTION, CONNECTION_AWS_POLICY, CONNECTION_STORED_OWN, CONNECTION_STORED_SHARED, connectionAwsChoices,
   CONNECTION_AWS_REGIONS, connectionAwsRegionValid, connectionAwsReuseChoices,
 } from '../../connections.mjs';
@@ -344,6 +344,11 @@ export default {
       return connectionAuthorSentence({
         name: this.values.GIT_NAME, email: this.values.GIT_EMAIL, login: this.author.login, repo: this.options?.repo || '',
       });
+    },
+
+    /** Why the sheet asks: a branch of the repository itself when it is the person's own, else their fork (P4, R19). */
+    authorWhy() {
+      return connectionAuthorWhy(!!this.authorText?.own);
     },
 
     /** The attribution choice: shown to a person with nothing saved, and always when opened from Connections (sign-off A). */
@@ -1039,7 +1044,7 @@ function connectionCheckRefused(id) {
         :id="ids.why"
         as="p"
       >
-        {{ def.why }}
+        {{ authorWhy }}
       </UiText>
       <Stack
         v-if="!author"
@@ -1092,7 +1097,7 @@ function connectionCheckRefused(id) {
             {{ authorText.lead }}<UiText weight="semibold">{{ authorText.who }}</UiText>{{ authorText.mid }}<UiText weight="semibold">{{ authorText.fork }}</UiText>{{ authorText.tail }}
           </UiText>
           <UiText
-            v-if="author.fork === false && authorText"
+            v-if="author.fork === false && authorText && !authorText.own"
             as="p"
             size="md"
             tone="secondary"

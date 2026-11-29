@@ -8,7 +8,7 @@
 import { reactive } from 'vue';
 import {
   CONNECTIONS, CONNECTION_ORDER, CONNECTION_META_KEY, connectionGithubOutcome, connectionCheckOutcome, connectionMetaRead,
-  connectionMetaWrite, connectionHint, connectionHostOf, connectionMadeTokens, connectionAuthorFrom, connectionAwsVpcs,
+  connectionMetaWrite, connectionHint, connectionHostOf, connectionMadeTokens, connectionAuthorFrom, connectionOwnRepo, connectionAwsVpcs,
   connectionAwsRefusal, connectionSuccess, CONNECTION_AWS_REGION, connectionDailyDue, connectionAwsRegionGuess, connectionAccountShown,
 } from './connections.mjs';
 import {
@@ -497,11 +497,23 @@ export async function signOutBrowser(): Promise<void> {
 }
 
 /** An administrator sets one of the cluster's addresses (`jiraBase`, `confluenceBase`) in dev-system/dev-settings. */
-export async function saveClusterSetting(key: 'jiraBase' | 'confluenceBase', value: string): Promise<void> {
-  await devFetch(`${ clusterBase('local') }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/configmaps/${ DEV_SETTINGS_MAP }`, {
+export async function saveClusterSetting(key: 'jiraBase' | 'confluenceBase' | 'skillsRepo', value: string): Promise<void> {
+  const base = `${ clusterBase('local') }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/configmaps`;
+  const data = { [key]: value.replace(/\/+$/, '') };
+
+  await devFetch(`${ base }/${ DEV_SETTINGS_MAP }`, {
     method:  'PATCH',
     headers: { 'Content-Type': 'application/merge-patch+json' },
-    body:    JSON.stringify({ data: { [key]: value.replace(/\/+$/, '') } }),
+    body:    JSON.stringify({ data }),
+  }).catch((e: Json) => {
+    // A Rancher with no settings yet (a new installation that never needed one): this key makes it.
+    if (Number(e?.status) !== 404) {
+      throw e;
+    }
+
+    return devFetch(base, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: DEV_SETTINGS_MAP, namespace: DEV_SYSTEM_NAMESPACE }, data }),
+    });
   });
   await readDevSettings();
 }
@@ -675,7 +687,10 @@ export async function authorNeed(repo: string): Promise<AuthorNeed> {
   let fork: boolean | null = null;
   const repoName = String(repo || '').split('/')[1] || '';
 
-  if (profile.login && repoName) {
+  if (profile.login && connectionOwnRepo(profile.login, repo)) {
+    // The person's own repository (onboarding P4, R19): the fix goes to a branch of it, and there is no fork to make.
+    fork = true;
+  } else if (profile.login && repoName) {
     if (forksFound.has(`${ profile.login }/${ repoName }`)) {
       fork = true;
     } else {

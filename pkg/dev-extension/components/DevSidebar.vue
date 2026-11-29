@@ -46,7 +46,7 @@ import RancherPicker from './RancherPicker.vue';
 import ClaudeLogo from './ClaudeLogo.vue';
 import { isAdminUser } from '@shell/store/type-map';
 import { NarrowMixin } from '../design/narrow';
-import { makePrompt } from '../make-prompts.mjs';
+import { headingPromptNow, refreshPromptFacts } from '../drawer-prompts';
 import { onConversations } from '../conversations';
 import { workspaceCostIn } from '../conversation-cost.mjs';
 import { startAgentConversationWith } from '../overlay';
@@ -679,9 +679,15 @@ export default {
      * (make-prompts.mjs). On focus as well as hover, so the suggestion is not the pointer's alone.
      */
     showMakePrompt(kind, event) {
-      const made = makePrompt(kind, { rancherVersion: DEFAULT_RANCHER_VERSION });
+      const made = headingPromptNow(kind, DEFAULT_RANCHER_VERSION);
 
       this.openCard({ id: `make:${ kind }`, kind, make: made }, event, { label: `New ${ made.what }` });
+      // The person's own top issue, read once My Work's data is in: the card names it rather than a literal (P4, R16).
+      refreshPromptFacts().then(() => {
+        if (this.card?.item?.id === `make:${ kind }`) {
+          this.card.item.make = headingPromptNow(kind, DEFAULT_RANCHER_VERSION);
+        }
+      });
     },
 
     /** "prompting an agent": a new conversation in the panel with the card's prompt in its box, ready to send. */

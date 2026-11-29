@@ -434,7 +434,8 @@ test('the pill is never drawn on a Dev page, from the first draw and on every ro
 test('the bell is the last control on the right of the Dev bar and of the Focus deck', () => {
   const shell = read('pages/DevShell.vue');
 
-  assert.match(shell, /<Spacer \/>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
+  // Ask Dev (onboarding P4, R15) sits immediately before it; the bell stays last.
+  assert.match(shell, /<Spacer \/>\n[\s\S]{0,400}<UiIconButton\n\s+size="bar"\n\s+label="Ask Dev"[\s\S]{0,500}<\/UiIconButton>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
   assert.match(read('pages/Focus.vue'), /<InboxBell \/>\n\s+<!-- ── end onboarding ── -->\n\s+<\/Row>/);
   assert.equal(fs.existsSync(path.join(PKG, 'components', 'StatusChip.vue')), false, 'the chip it replaces is gone');
 });

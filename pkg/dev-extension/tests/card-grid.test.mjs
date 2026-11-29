@@ -81,7 +81,8 @@ test('what a card no longer draws is the title\'s hidden description, and never 
   assert.match(row, /\{ id: '__facts', label: this\.factsLine, icon: 'icon-info' \}/);
   // Only one filled button on the page, behind one flag.
   assert.match(next, /const HERO_FILLED = true;/);
-  assert.match(next, /:variant="item === hero && HERO_FILLED \? 'primary' : 'secondary'"/);
+  // While First steps is drawn its row holds the one primary (onboarding P4, R7), so the hero is secondary then.
+  assert.match(next, /:variant="item === hero && HERO_FILLED && !firstStepsShown \? 'primary' : 'secondary'"/);
   assert.doesNotMatch(row, /variant="primary"/);
 });
 
@@ -89,7 +90,10 @@ test('the facts name the repository only when it is not rancher/dashboard', () =
   assert.equal(factsOf({ number: 5, repo: 'rancher/dashboard', task: 'pr-red' }), '#5');
   assert.equal(factsOf({ number: 5, repo: 'Rancher/Dashboard', task: 'pr-red' }), '#5');
   assert.equal(factsOf({ number: 7, repo: 'harvester/harvester-ui-extension', task: 'review-asked', data: { pr: { author: 'a' } } }), '#7 · @a · harvester/harvester-ui-extension');
-  assert.equal(factsOf({ number: 9, repo: 'rancher/dashboard', task: 'pr-red', workspace: 'lte-issue-9' }), '#9 · in lte-issue-9');
+  // Never the workspace object's name (onboarding P4, R24): the number says it, and with none the item's place does.
+  assert.equal(factsOf({ number: 9, repo: 'rancher/dashboard', task: 'pr-red', workspace: 'lte-issue-9' }), '#9');
+  assert.equal(factsOf({ workspace: 'lte-issue-9', place: 'Fix #9 · A title' }), 'in Fix #9 · A title');
+  assert.equal(factsOf({ workspace: 'lte-issue-9' }), '');
 });
 
 test('the prep line, by type: a review\'s author, a merge\'s approval, an agent\'s words, nothing for the rest', async() => {

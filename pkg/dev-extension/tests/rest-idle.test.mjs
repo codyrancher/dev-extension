@@ -168,5 +168,6 @@ test('the drawer: closing the last conversation leaves it empty rather than star
 
   assert.doesNotMatch(close, /startNew/);
   assert.match(panel, /if \(!this\.sessions\.length\) \{\s+return;\s+\}/);
-  assert.match(panel, /v-if="!loading && !sessions\.length"[\s\S]*No conversations/);
+  // Empty, it offers three prompts that fill a new conversation's box without sending (onboarding P4, R16).
+  assert.match(panel, /v-if="!loading && !sessions\.length"\n\s+pad="4"\n\s+data-testid="agent-panel-start"[\s\S]*?@click="pickPrompt\(prompt\)"/);
 });

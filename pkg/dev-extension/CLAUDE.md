@@ -356,7 +356,9 @@ tests, the version one patch above main's and the charts index's newest, one com
 then `POST $CLAUDE_HARNESS_API/live/shipped {"sha": ...}` from `lte-live`'s pod. dev-api's release runner then builds
 that commit in Job `dev-release-<version>` in `lte-live`'s namespace, as its account: the tests, `build-pkg`,
 `scripts/release-site.sh`, and a push of `charts`, but only if the commit is on main. `/live`'s `release` follows
-it. Commit only with a commit email in the checkout (`git config user.email`, which provisioning sets from GIT_EMAIL in
+it. Last, and by hand: once `/live` says the release is `verified`, promote it to the public chart site
+(`scripts/promote-release.mjs`, "Promotion to the public site" above) and push the site's commit; a release that is not
+promoted stays on this cluster only, and nothing promotes by itself. Commit only with a commit email in the checkout (`git config user.email`, which provisioning sets from GIT_EMAIL in
 the owner's secret stores): with none, stop and tell the person rather than commit as nobody. Never run
 publish-local.sh or install-local.sh.
 

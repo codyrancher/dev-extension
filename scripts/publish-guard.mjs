@@ -5,6 +5,7 @@
 // that names one person, may reach it.
 //
 //   node scripts/publish-guard.mjs --tree <checkout> --dist <dist-pkg/dev-extension-<v>> --archive <x.tgz> [...]
+//                                  [--allow-value <owner/name>]
 //
 // Each hit is printed as `<where>: <file>:<line>: <rule>`, never the matched text, and any hit exits 1. `--tree`
 // runs the repository check with its allowlist, exactly as tests/no-personal-data.test.mjs does. The built output
@@ -14,6 +15,9 @@
 //     blanked, so anything else in the same rule, the same domain included, still fails;
 //   - a file byte for byte the same as one of Rancher's own shell assets (its logos and illustrations, whose SVG
 //     path numbers look like addresses): Rancher publishes those, and they are not this repository's;
+//   - `--allow-value`, the default skills repository release-site.sh put into the chart (onboarding P4, D1): blanked
+//     only on the one chart line that carries it (`dev.rancher.io/default-skills-repo: <it>`), so the same name
+//     anywhere else in the bundle, the chart or the tree is still a hit;
 //   - publish-guard-allowlist.json: a file (its version written `<v>`), a rule, the exact number of hits allowed and a
 //     reason of 20 or more characters. Third-party code bundled from node_modules is what it is for. An entry that
 //     allows nothing fails, as the tree's allowlist does, and there may be at most eight.
@@ -132,8 +136,22 @@ async function guardOf(pkg = PKG) {
   return { guard, mask: [names.UI_AGG_GROUP] };
 }
 
+/** The chart key whose value `--allow-value` excuses, and the shape that value must have. */
+export const PUBLISH_SKILLS_KEY = 'dev.rancher.io/default-skills-repo';
+export const PUBLISH_ALLOW_VALUE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+
+/** `text` with `value` blanked on the default skills repository's chart line only, quoted or not; else unchanged. */
+export function publishGuardUnline(text, value = '') {
+  if (!value || !PUBLISH_ALLOW_VALUE.test(value)) {
+    return text;
+  }
+  const esc = (v) => v.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
+  return text.replace(new RegExp(`^(\\s*${ esc(PUBLISH_SKILLS_KEY) }:\\s*)(["']?)${ esc(value) }\\2[ \\t]*$`, 'gm'), '$1');
+}
+
 /** The hits in every file under `dir`, as `{ file, line, rule, set, decoded }`, with the built output's one mask. */
-export async function publishGuardScanDir(dir, { pkg = PKG, vendor = publishGuardVendorHashes() } = {}) {
+export async function publishGuardScanDir(dir, { pkg = PKG, vendor = publishGuardVendorHashes(), allowValue = '' } = {}) {
   const { guard, mask } = await guardOf(pkg);
   const compiled = guard.compileIdentifiers(guard.loadDigests(path.join(pkg, 'tests', 'personal-data-digests.json')));
   const hits = [];
@@ -144,7 +162,7 @@ export async function publishGuardScanDir(dir, { pkg = PKG, vendor = publishGuar
     if (guard.isBinary(buf) || vendor.has(sha256(buf))) {
       continue;
     }
-    for (const h of guard.scanText(buf.toString('utf8'), { compiled, mask })) {
+    for (const h of guard.scanText(publishGuardUnline(buf.toString('utf8'), allowValue), { compiled, mask })) {
       hits.push({ file, ...h });
     }
   }
@@ -167,7 +185,7 @@ export async function publishGuardScanArchive(archive, opts = {}) {
 
 /** The whole check: `{ lines, ok }`, each line naming where, file, line and rule. */
 export async function publishGuard({
-  tree = '', dist = '', archives = [], pkg = PKG, allowlist = JSON.parse(fs.readFileSync(PUBLISH_ALLOWLIST_FILE, 'utf8')), vendor = publishGuardVendorHashes(), treeAllowlist = null,
+  tree = '', dist = '', archives = [], pkg = PKG, allowlist = JSON.parse(fs.readFileSync(PUBLISH_ALLOWLIST_FILE, 'utf8')), vendor = publishGuardVendorHashes(), treeAllowlist = null, allowValue = '',
 } = {}) {
   const { guard } = await guardOf(pkg);
   const lines = [];
@@ -197,7 +215,7 @@ export async function publishGuard({
     (await publishGuardScanDir(dist, { pkg, vendor })).forEach((h) => built.push({ ...h, where: 'dist' }));
   }
   for (const archive of archives) {
-    (await publishGuardScanArchive(archive, { pkg, vendor })).forEach((h) => built.push({ ...h, where: `archive ${ path.basename(archive) }`, file: `${ path.basename(archive).replace(/\d+\.\d+\.\d+/g, '<v>') }:${ h.file }` }));
+    (await publishGuardScanArchive(archive, { pkg, vendor, allowValue })).forEach((h) => built.push({ ...h, where: `archive ${ path.basename(archive) }`, file: `${ path.basename(archive).replace(/\d+\.\d+\.\d+/g, '<v>') }:${ h.file }` }));
   }
   if (dist || archives.length) {
     const { remaining, problems } = publishApplyAllowlist(built, allowlist);
@@ -221,6 +239,8 @@ async function main(argv) {
       opts.dist = value;
     } else if (flag === '--archive') {
       opts.archives.push(value);
+    } else if (flag === '--allow-value' && PUBLISH_ALLOW_VALUE.test(String(value || ''))) {
+      opts.allowValue = value;
     } else {
       console.error(`publish-guard: unknown argument ${ flag }`);
 

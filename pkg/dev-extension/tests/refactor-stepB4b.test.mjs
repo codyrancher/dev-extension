@@ -724,10 +724,11 @@ test('the live reads a page may ask for, and nothing else', () => {
     assert.equal(myWorkReadPath(ok), ok, ok);
   }
   // Onboarding P3's first fix: the person's own profile (the author it proposes) and a repository by name (their fork).
-  for (const ok of ['/user', '/repos/octocat/dashboard']) {
+  // Onboarding P4's pasted link: the issue or pull request itself, for its kind and whether it is open.
+  for (const ok of ['/user', '/repos/octocat/dashboard', '/repos/o/r/issues/5']) {
     assert.equal(myWorkReadPath(ok), ok, ok);
   }
-  for (const no of ['/users/octocat', '/user/emails', '/repos/o/r/pulls/5/merge', '/repos/o/r/issues/5', '/repos/o/r/issues/5/comments', '/repos/o/r/issues/5/events?per_page=100&page=2&x=1', '/repos/../x/pulls/5', '/repos/o/r/pulls/5/files?per_page=100&x=1', 'https://api.github.com/repos/o/r/pulls/5', '/repos/o/r/commits/main/status', '/repos/o/r/actions/runs/1/logs', '']) {
+  for (const no of ['/users/octocat', '/user/emails', '/repos/o/r/pulls/5/merge', '/repos/o/r/issues/5/comments', '/repos/o/r/issues/5/events?per_page=100&page=2&x=1', '/repos/../x/pulls/5', '/repos/o/r/pulls/5/files?per_page=100&x=1', 'https://api.github.com/repos/o/r/pulls/5', '/repos/o/r/commits/main/status', '/repos/o/r/actions/runs/1/logs', '']) {
     assert.equal(myWorkReadPath(no), '', no);
   }
 });

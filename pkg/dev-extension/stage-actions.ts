@@ -51,6 +51,9 @@ export interface StageAction {
  * @param stage the stage being looked at - the current one, or a past one looked back at
  * @param issue the issue a fix workspace is named for, 0 for none
  */
+/** What a working agent's stage says (onboarding P4, R22): the person need not watch. */
+const WORKING_LINE = 'You do not need to watch. Next up shows this when your agent needs you or when the fix is ready.';
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 /** Restart CI: the failed jobs of every workflow run behind a failing check, run again. A fix's In review, Feedback and Approved. */
 const RESTART_CI: StageButton = { label: 'Restart CI', run: 'rerunCi', title: 'Run the failed jobs of every workflow run behind a failing check again' };
@@ -75,30 +78,39 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
       }
       if (s.agent === 'input') {
         return {
-          headline: 'The agent is waiting for an answer', detail: 'It asked something in its conversation and stopped until it hears back.', primary: { label: 'Answer it', run: 'openTab', arg: 'conversations' }, tools: [{ label: 'Fix it', run: 'startFix' }],
+          headline: 'Your agent has a question', detail: 'It is waiting for your answer.', primary: { label: 'Reply', run: 'openTab', arg: 'conversations' }, tools: [{ label: 'Fix it', run: 'startFix' }],
         };
       }
+      // Onboarding P4 (design 4.4): the person need not watch, and nothing asks for them while the agent works.
       if (s.agent === 'working') {
         return {
-          headline: 'The agent is looking at the issue', detail: 'Follow along in the conversation, or tell it to go ahead and fix it.', primary: { label: 'Fix it', run: 'startFix' }, tools: [],
+          headline: 'Your agent is working', detail: WORKING_LINE, primary: null, tools: [{ label: 'Fix it', run: 'startFix' }],
+        };
+      }
+      if (s.agent !== 'none') {
+        // Stopped while still assessing: it changed nothing, and its report says why (R29).
+        return {
+          headline: 'Your agent stopped without a change', detail: 'It did not change any file. Its report says why.', primary: { label: 'Reply', run: 'openTab', arg: 'conversations' }, tools: [{ label: 'Start over', run: 'startFix' }],
         };
       }
 
       return {
-        headline: s.agent === 'none' ? 'Nothing has started on this issue' : 'The agent stopped before opening a PR', detail: 'Fix it starts a conversation that reproduces the issue, fixes it, verifies the fix and opens a draft PR.', primary: { label: 'Fix it', run: 'startFix' }, tools: [],
+        headline: 'Nothing has started on this issue', detail: 'Fix it starts a conversation that reproduces the issue, fixes it, verifies the fix and opens a draft PR.', primary: { label: 'Fix it', run: 'startFix' }, tools: [],
       };
     case 'code':
       if (s.agent === 'input') {
         return {
-          headline: 'The agent is waiting for an answer', detail: 'It asked something in its conversation and stopped until it hears back.', primary: { label: 'Answer it', run: 'openTab', arg: 'conversations' }, tools: [],
+          headline: 'Your agent has a question', detail: 'It is waiting for your answer.', primary: { label: 'Reply', run: 'openTab', arg: 'conversations' }, tools: [],
         };
       }
 
-      // Stopped with the work on the branch and no PR: putting it up is the one thing to press.
+      // Stopped with the work in the checkout and no PR: the change is the person's to read, and opening the draft
+      // pull request is the one thing to press (onboarding P4, design 4.5). The branch is pushed by that press, so
+      // nothing is on GitHub before it.
       return {
-        headline: s.agent === 'working' ? 'The agent is working on the fix' : 'The agent stopped before opening a PR',
-        detail:   s.agent === 'working' ? 'Follow along in the conversation, or ask it something below.' : 'Read its report on the left. Put it up for review pushes the branch, uploads the recordings and opens a draft PR; or ask the agent to carry on, or to change course, below.',
-        primary:  s.agent === 'working' ? null : { label: 'Put it up for review', run: 'openPr' },
+        headline: s.agent === 'working' ? 'Your agent is working' : 'The fix is ready for you',
+        detail:   s.agent === 'working' ? WORKING_LINE : 'Nothing is on GitHub yet. Read the change, then open a draft pull request: that pushes the branch, attaches the recordings and opens it as a draft.',
+        primary:  s.agent === 'working' ? null : { label: 'Open draft pull request', run: 'openPr' },
         tools:    [],
       };
     case 'draft':
@@ -106,7 +118,9 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
         // No "Ask for a change" beside it: the conversation is on this page, under this
         // bar, with its own box to type in. A button whose whole job is to move the cursor
         // into a box the reader can already see is a button that reads as another decision.
-        headline: 'The draft PR is ready for you to read', detail: 'Read the description and the change on the left. Marking it ready checks off the checklist and takes it out of draft; Add reviewer requests one or more reviewers; Restart CI runs the failed jobs again.', primary: { label: 'Mark ready for review', run: 'markReady' }, tools: [{ label: 'Add reviewer', run: 'openAddReviewer' }, RESTART_CI],
+        headline: s.pr ? `Draft pull request #${ s.pr } is open.` : 'The draft pull request is open.',
+        detail: 'Checks are running. Next up brings this back if a check fails or someone comments. Mark ready for review takes it out of draft on GitHub, which notifies its reviewers; the description is left as it is.',
+        primary: { label: 'Mark ready for review', run: 'markReady' }, tools: [{ label: 'Add reviewer', run: 'openAddReviewer' }, RESTART_CI],
       };
     // From In review on, a red CI is restarted here rather than on GitHub (2026-11-19): it was Approved's
     // alone, and a flake on a PR waiting for review or answering feedback had to be rerun by hand. A draft's
@@ -154,7 +168,7 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
       // stopped" offered Full review twice and never "Review this PR".
       if (s.agent === 'none' || ((s.agent === 'idle' || s.agent === 'finished') && s.label === 'not started')) {
         return {
-          headline: 'No review has run yet', detail: 'Starts a review conversation over the PR; its findings land on the left as it goes.', primary: { label: 'Review this PR', run: 'startReview' }, tools: [],
+          headline: 'No review has run yet', detail: 'Starts a review conversation over the PR; its findings land on the left as it goes.', primary: { label: 'Start the review', run: 'startReview' }, tools: [],
         };
       }
 
@@ -171,12 +185,12 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
        * running. `working` on the tone is what the run record set.
        */
       return {
-        headline: s.agent === 'working' || s.tone === 'working' ? 'The agent is reviewing' : 'The agent stopped',
+        headline: s.agent === 'working' || s.tone === 'working' ? 'Your agent is reviewing the change' : 'The agent stopped',
         // What has landed so far, where the status counted it: a pass an hour in with six
         // findings on the left said nothing here about either. Only the running pass's own
         // label, which is that count - the other labels this stage carries ("not started")
         // are not a number of anything.
-        detail:   s.tone === 'working' && s.label ? `${ s.label } on the left; go through them once it is done.` : 'Its findings land on the left as it goes; go through them once it is done.',
+        detail:   `${ s.tone === 'working' && s.label ? `${ s.label } so far. ` : '' }You can close this. Next up shows it when the findings are ready.`,
         primary:  { label: 'Full review', run: 'startReview' },
         tools:    [],
       };
@@ -191,8 +205,9 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
       // nothing to carry. The pass is still yours: ship it, or send the agent round again.
       if (s.label === 'nothing left to go through') {
         return {
-          headline: 'Nothing left from the agent\'s pass',
-          detail:   'Its findings have all been read and cleared. Ship the PR, or ask for another look.',
+          // Zero findings is an outcome, not an empty page (onboarding P4, R28): found none, or every one set aside.
+          headline: 'Nothing to post from your agent\'s pass',
+          detail:   'Your agent found nothing to raise, or every finding was set aside. Read the change yourself, then post. Nothing is posted until you post the review.',
           primary:  { label: 'Ship it', run: 'openApprove' },
           tools:    [
             { label: 'Review this PR again', run: s.reviewed ? 'reviewAgain' : 'startReview' },
@@ -201,8 +216,8 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
       }
 
       return {
-        headline: s.reviewed ? 'A new pass over what the agent found in the developer\'s changes' : 'The agent\'s findings are ready for your pass',
-        detail:   s.reviewed ? 'The findings are on the left, under them what the agent looked at, then the commits and threads of this round.' : 'Go through them on the left: keep the ones you agree with, then send them back or approve.',
+        headline: s.reviewed ? 'A new pass over what the agent found in the developer\'s changes' : 'The findings are ready for you',
+        detail:   s.reviewed ? 'The findings are on the left, under them what the agent looked at, then the commits and threads of this round.' : 'These are your agent\'s draft comments. Nothing is posted until you post the review. Keep, edit or delete each one.',
         primary:  { label: 'Ask for changes', run: 'requestChanges' },
         tools:    [
           { label: 'Ship it with comments', run: 'shipWithComments' },
@@ -210,7 +225,7 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
           // Filing what is pending without a verdict on the pull request - the third thing
           // a finished pass can do, and the only one that was not on this row.
           { label: 'Post comments', run: 'postComments' },
-          ...(s.reviewed ? [{ label: 'Review the new commits again', run: 'reviewAgain' }] : []),
+          ...(s.reviewed ? [{ label: 'See the new commits', run: 'reviewAgain' }] : []),
           // No "Ask the agent" at this stage, on either round. The conversation is on the
           // page under these buttons, and the row here is for deciding what happens to the
           // findings - a general "ask it something" is not one of those decisions.
@@ -227,15 +242,15 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
         // merge of main, and the stage used to take any of them for an answer.
         detail:   s.pushedSince
           ? 'They have pushed since your review but have not answered your comments or asked for another look, so this is still with them. You can review the new commits anyway.'
-          : 'This moves on when they reply to your comments or ask you to look again. Your comments are on the left; the PR and its diff are a click away.',
+          : 'Waiting for the author. Next up brings this back when they push or reply. Your comments are on the left.',
         primary: { label: 'Approve', run: 'openApprove' },
-        tools:   s.pushedSince ? [{ label: 'Review the new commits', run: 'reviewAgain' }] : [],
+        tools:   s.pushedSince ? [{ label: 'See the new commits', run: 'reviewAgain' }] : [],
       };
     case 'response':
       // Nothing is filed yet: what the agent finds puts the rail back on Your pass, which
       // is where findings are gone through, whichever round it is.
       return {
-        headline: 'The developer responded', detail: 'New commits and replies since your review are on the left. The agent can review what changed against your comments; what it finds comes back here as a second pass.', primary: { label: 'Review the new commits', run: 'reviewAgain' }, tools: [{ label: 'Approve', run: 'openApprove' }],
+        headline: 'The developer responded', detail: 'New commits and replies since your review are on the left. The agent can review what changed against your comments; what it finds comes back here as a second pass.', primary: { label: 'See the new commits', run: 'reviewAgain' }, tools: [{ label: 'Approve', run: 'openApprove' }],
       };
     case 'approved':
       // Your part is over: merging is the author's, so what is left here is to watch it land (its CI

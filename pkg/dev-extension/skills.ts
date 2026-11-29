@@ -31,8 +31,13 @@ export interface Skill {
   files: SkillFile[];
 }
 
-export async function listSkills(): Promise<{ skills: SkillSummary[]; version: string }> {
-  return devApi('/skills');
+/**
+ * The skills, and where they come from (onboarding P4): `repo`, `source` (`chosen` is the cluster's skillsRepo,
+ * `default` the published chart's), `default` (the chart's, '' for none) and `failure` (why the last read failed
+ * while a saved copy is used). `check` reads the repository again now.
+ */
+export async function listSkills(check = false): Promise<{ skills: SkillSummary[]; version: string; repo?: string; source?: string; default?: string; failure?: string }> {
+  return devApi(check ? '/skills?check=1' : '/skills');
 }
 
 export async function readSkill(name: string): Promise<Skill> {

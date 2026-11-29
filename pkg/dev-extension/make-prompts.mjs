@@ -11,14 +11,30 @@
  * The card for `kind` ('workspace' or 'rancher'), or null for any other kind: `what` it makes, for
  * "To create a new <what> you can try prompting an agent with:", and the `prompt`. "prompting an
  * agent" opens a new conversation with the prompt in its box; the prompt itself copies.
+ *
+ * Nothing in a prompt is a literal of anybody's (onboarding P4, R16): a workspace's names the person's own top open
+ * issue (`issue`, `{ repo, number }`) when there is one, else the default repository, read at run time.
  */
-export function makePrompt(kind, { rancherVersion = '' } = {}) {
+export function makePrompt(kind, { rancherVersion = '', issue = null, defaultRepo = '' } = {}) {
   if (kind === 'workspace') {
-    return { what: 'workspace', prompt: 'Create a workspace to fix rancher/dashboard#12345' };
+    if (issue?.repo && Number(issue.number) > 0) {
+      return { what: 'workspace', prompt: `Create a workspace to fix ${ issue.repo }#${ Number(issue.number) }` };
+    }
+
+    return { what: 'workspace', prompt: defaultRepo ? `Create a workspace in ${ defaultRepo }` : 'Create a workspace for an issue I name' };
   }
   if (kind === 'rancher') {
     return { what: 'Rancher', prompt: `Create a Rancher called demo on ${ rancherVersion || 'the latest release' }` };
   }
 
   return null;
+}
+
+/** What the agent panel offers before its first message (R16): orient, change the page, make something. */
+export function drawerPrompts({ customize = '', issue = null, defaultRepo = '' } = {}) {
+  return [
+    'What should I work on first?',
+    customize || 'On My Work, move My pull requests above Next up',
+    makePrompt('workspace', { issue, defaultRepo }).prompt,
+  ];
 }

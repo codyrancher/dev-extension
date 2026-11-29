@@ -15,7 +15,7 @@ const red = { state: 'FAILURE', failing: 2, pending: 0, total: 3 };
 const pending = { state: 'PENDING', failing: 0, pending: 1, total: 3 };
 
 test('a pull request waiting on me: findings, then an open review, then Review; Start workspace only behind the caret', () => {
-  const pr = { number: 1, runs: [{ id: 1 }], url: 'u' };
+  const pr = { number: 1, runs: [{ id: 1 }], url: 'u', checks: red };
 
   assert.equal(rowActions('review', pr).primary.id, 'review');
   assert.deepEqual(ids(rowActions('review', pr)), ['review', 'start-workspace', 'rerun', 'open-github', 'copy-link']);
@@ -31,19 +31,65 @@ test('my pull request: Fix CI when red, Merge when approved and green and not a 
 
   assert.equal(rowActions('mine', { ...pr, checks: red, runs: [{ id: 9 }] }).primary.id, 'fix-ci');
   assert.ok(!ids(rowActions('mine', { ...pr, checks: red, approved: true })).includes('merge'), 'no Merge on a red row, not even disabled');
-  assert.equal(rowActions('mine', { ...pr, checks: green, approved: true }).primary.id, 'merge');
+  assert.equal(rowActions('mine', { ...pr, checks: green, approved: true, mergeState: 'CLEAN' }).primary.id, 'merge');
   assert.equal(ACTIONS.merge.confirm, true, 'Merge asks first');
   assert.equal(rowActions('mine', { ...pr, checks: pending, approved: true }).primary.id, 'open-github');
   assert.equal(rowActions('mine', { ...pr, checks: green, approved: true, draft: true }).primary.id, 'open-github');
-  assert.ok(ids(rowActions('mine', { ...pr, draft: true })).includes('mark-ready'));
+  assert.ok(ids(rowActions('mine', { ...pr, draft: true, checks: green })).includes('mark-ready'));
   assert.equal(rowActions('mine', { ...pr, checks: green }, { workspace: 'issue-5' }).primary.id, 'open-workspace');
   assert.ok(ids(rowActions('mine', pr)).includes('start-workspace'));
-  for (const row of [pr, { ...pr, checks: red }, { ...pr, checks: green, approved: true }, { ...pr, draft: true }]) {
+  for (const row of [pr, { ...pr, checks: red }, { ...pr, checks: green, approved: true, mergeState: 'CLEAN' }, { ...pr, draft: true, checks: green }]) {
     const actions = rowActions('mine', row);
 
     assert.ok(!actions.primary.disabled && actions.menu.every((m) => !m.disabled), 'nothing is offered disabled');
     assert.equal(new Set(ids(actions)).size, ids(actions).length, 'no action twice');
   }
+});
+
+// The person, 2026-11-29: "Only show actions if they make sense given the context." The rule is action-applies.mjs,
+// read with the row's own facts (stage-facts.mjs queueFacts), as the workspace page and the pull request view read it.
+test('my pull request\'s row actions only when they make sense: Mark ready, Merge, Fix CI and Rerun by the row\'s state', () => {
+  const pr = {
+    number: 6, runs: [], approved: false, draft: false, url: 'u',
+  };
+  const has = (row, id) => ids(rowActions('mine', row)).includes(id);
+
+  // Mark ready: a draft whose checks pass; not while they fail, run or are not read.
+  assert.ok(has({ ...pr, draft: true, checks: green }, 'mark-ready'));
+  assert.ok(!has({ ...pr, draft: true, checks: red, runs: [{ id: 1 }] }, 'mark-ready'), 'a red draft: no Mark ready');
+  assert.ok(!has({ ...pr, draft: true, checks: pending }, 'mark-ready'));
+  assert.ok(!has({ ...pr, draft: true }, 'mark-ready'), 'checks not read');
+  assert.ok(!has({ ...pr, checks: green }, 'mark-ready'), 'not a draft');
+  assert.equal(rowActions('mine', { ...pr, draft: true, checks: red, runs: [{ id: 1 }] }).primary.id, 'fix-ci', 'a red draft fixes its CI first');
+  // Fix CI and Rerun failed jobs: a red CI only.
+  assert.ok(!has({ ...pr, checks: green }, 'fix-ci') && !has({ ...pr, checks: green, runs: [{ id: 1 }] }, 'rerun'));
+  assert.ok(!has({ ...pr, checks: pending, runs: [{ id: 1 }] }, 'rerun'), 'not while running');
+  assert.ok(has({ ...pr, checks: red, runs: [{ id: 1 }] }, 'fix-ci') && has({ ...pr, checks: red, runs: [{ id: 1 }] }, 'rerun'));
+  // Merge: approved, green and mergeable as GitHub says, never a draft.
+  const approved = { ...pr, approved: true, checks: green };
+
+  assert.ok(has({ ...approved, mergeState: 'CLEAN' }, 'merge'));
+  assert.ok(has({ ...approved, mergeState: 'HAS_HOOKS' }, 'merge'));
+  for (const mergeState of ['BLOCKED', 'BEHIND', 'DIRTY', 'UNKNOWN', '']) {
+    assert.ok(!has({ ...approved, mergeState }, 'merge'), mergeState || 'not read');
+  }
+  assert.ok(!has({ ...approved, mergeState: 'CLEAN', draft: true }, 'merge'));
+  assert.ok(!has({ ...approved, mergeState: 'CLEAN', checks: pending }, 'merge'));
+  // Nothing applies: the row's one control is the always-there link, never an empty or disabled one.
+  const none = rowActions('mine', { ...pr, checks: green });
+
+  assert.deepEqual(ids(none), ['open-github', 'start-workspace', 'copy-link']);
+  assert.ok(!none.primary.disabled && none.menu.every((m) => !m.disabled));
+});
+
+test('a pull request waiting on me: Start the review only when the person has not reviewed it, Rerun only on red', () => {
+  const pr = { number: 8, runs: [{ id: 1 }], url: 'u', checks: red };
+
+  assert.equal(rowActions('review', pr).primary.id, 'review');
+  assert.equal(rowActions('review', { ...pr, reviewedAt: '2026-11-20T00:00:00Z' }).primary.id, 'open-github', 'reviewed: no fresh review');
+  assert.ok(!ids(rowActions('review', { ...pr, myReviewState: 'APPROVED' })).includes('review'));
+  assert.ok(!ids(rowActions('review', { ...pr, checks: green })).includes('rerun'), 'green: nothing to rerun');
+  assert.ok(ids(rowActions('review', pr)).includes('rerun'));
 });
 
 test('an issue: its workspace when there is one, else Start fix; Unfollow for a followed one', () => {

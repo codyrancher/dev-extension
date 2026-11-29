@@ -251,11 +251,12 @@ export default {
         <UiNoticeRow
           v-if="item.id === 'dev-version'"
           :icon="versionIcon(item)"
-          :tone="item.icon === 'icon-checkmark' ? 'done' : severity[item.group].tone"
+          :tone="item.tone || (item.icon === 'icon-checkmark' ? 'done' : severity[item.group].tone)"
           :label="severity[item.group].label"
           :message="item.title"
           :description="since(item)"
           :unread="item.group === 'fyi' && item.unread"
+          wrap
           :data-inbox-item="item.id"
           :data-state="item.fp"
           :data-testid="`dev-inbox-item-${ item.id }`"

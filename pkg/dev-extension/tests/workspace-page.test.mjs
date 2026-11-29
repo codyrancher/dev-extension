@@ -45,7 +45,8 @@ test('the setup banner, with Retry now, is on the rail - so on every workspace',
   const rail = source('components/WorkspaceRail.vue');
 
   assert.match(rail, /data-testid="dev-setup-banner"/);
-  assert.match(rail, /@click="retrySetupNow"/);
+  // Onboarding P4 (design 4.3): the setup stage, whose Retry is the same retry.
+  assert.match(rail, /<WorkspaceSetupStage\n\s+v-if="setupBanner"[\s\S]*?@retry="retrySetupNow"/);
   assert.match(rail, /this\.setup = await retrySetup\(this\.workspace\.name\) \|\| this\.setup;/);
 });
 

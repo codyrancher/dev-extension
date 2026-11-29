@@ -3,13 +3,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makePrompt } from '../make-prompts.mjs';
+import { makePrompt, drawerPrompts } from '../make-prompts.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+const read = source;
 
 test('each heading suggests a prompt naming what it makes', () => {
-  assert.deepEqual(makePrompt('workspace'), { what: 'workspace', prompt: 'Create a workspace to fix rancher/dashboard#12345' });
+  assert.deepEqual(makePrompt('workspace', { issue: { repo: 'octocat/reading-list', number: 1 } }), { what: 'workspace', prompt: 'Create a workspace to fix octocat/reading-list#1' });
+  assert.deepEqual(makePrompt('workspace', { defaultRepo: 'octocat/reading-list' }), { what: 'workspace', prompt: 'Create a workspace in octocat/reading-list' });
+  assert.doesNotMatch(read('make-prompts.mjs'), /rancher\/dashboard|#12345/, 'no literal repository or number (onboarding P4, R16)');
+  assert.deepEqual(drawerPrompts({ customize: 'On My Work, hide Dependabot', defaultRepo: 'octocat/reading-list' }), ['What should I work on first?', 'On My Work, hide Dependabot', 'Create a workspace in octocat/reading-list']);
   assert.deepEqual(makePrompt('rancher', { rancherVersion: 'v2.15.1' }), { what: 'Rancher', prompt: 'Create a Rancher called demo on v2.15.1' });
   assert.match(makePrompt('rancher').prompt, /on the latest release$/, 'no version known still reads as a prompt');
   assert.equal(makePrompt('cluster'), null);

@@ -2,20 +2,20 @@
 // Recent workspaces: the ones you were last in, most recent first, one press away. What Dev opening
 // straight into your last workspace used to give, kept on the page that Dev opens on now.
 import {
-  UiText, UiLink, UiEmptyState, UiButton, UiBadge, UiItemCard, UiSplitButton,
+  UiText, UiLink, UiNoticeRow, UiBadge, UiItemCard, UiSplitButton,
 } from '../../../ui';
+import { emptySentence, workspaceItemName } from '../../../first-run-copy.mjs';
 import WorkList from '../WorkList.vue';
 import { home } from '../../../home/home-data';
 import { workspaceRoute } from '../../../home/run-action';
 import { knownStatus, statusLine } from '../../../workspace-status';
-import { openCreateWorkspace } from '../../../create-workspace';
 import { ago } from '../../../chat-state.mjs';
 
 export default {
   name: 'HomeWorkspacesWidget',
 
   components: {
-    UiText, UiLink, UiEmptyState, UiButton, UiBadge, UiItemCard, UiSplitButton, WorkList,
+    UiText, UiLink, UiNoticeRow, UiBadge, UiItemCard, UiSplitButton, WorkList,
   },
 
   props: {
@@ -36,12 +36,19 @@ export default {
 
       return home.workspaces
         .filter((w) => this.config.includeStopped || w.state !== 'stopped')
-        .map((w) => ({ ...w, key: w.name, openedAt: seen[w.name] || 0 }))
+        .map((w) => ({
+          ...w, key: w.name, openedAt: seen[w.name] || 0, label: workspaceItemName(w),
+        }))
         .sort((a, b) => b.openedAt - a.openedAt || String(b.createdAt).localeCompare(String(a.createdAt)));
     },
 
     loading() {
       return !home.workspacesLoaded;
+    },
+
+    /** What a workspace is and what makes one, when there is none (onboarding P4, R10). */
+    emptySentence() {
+      return emptySentence(this.widget);
     },
   },
 
@@ -60,9 +67,6 @@ export default {
       return row.openedAt ? `opened ${ ago(new Date(row.openedAt).toISOString()) }` : `made ${ ago(row.createdAt) }`;
     },
 
-    create() {
-      openCreateWorkspace();
-    },
   },
 };
 </script>
@@ -85,7 +89,7 @@ export default {
             :to="route(row.name)"
             :aria-describedby="`workspace-facts-${ row.name }`"
           >
-            {{ row.title || row.name }}
+            {{ row.label }}
           </UiLink>
           <!-- At rest only the title and the action (2026-11-27); the facts are the title's description. -->
           <UiText
@@ -101,7 +105,7 @@ export default {
             variant="secondary"
             :options="[{ id: 'open', label: 'Open' }]"
             value="open"
-            :label="`Open ${ row.title || row.name }`"
+            :label="`Open ${ row.label }`"
             @pick="$router.push(route(row.name))"
           >
             Open
@@ -110,20 +114,14 @@ export default {
       </UiItemCard>
     </template>
     <template #empty>
-      <UiEmptyState
-        icon="icon-folder"
-        title="No workspaces yet."
-        description="Start a fix or a review and its workspace appears here."
-      >
-        <template #actions>
-          <UiButton
-            variant="secondary"
-            @click="create"
-          >
-            Create a workspace
-          </UiButton>
-        </template>
-      </UiEmptyState>
+      <!-- Day one (onboarding P4, R10): what a workspace is and what makes one, muted, with nothing to press. -->
+      <UiNoticeRow
+        as="div"
+        tone="muted"
+        quiet-message
+        :message="emptySentence"
+        data-testid="home-workspaces-empty"
+      />
     </template>
   </WorkList>
 </template>

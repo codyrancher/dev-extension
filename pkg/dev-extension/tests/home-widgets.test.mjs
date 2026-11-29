@@ -66,19 +66,14 @@ test('nothing on the page edits the layout: no edit mode, no prefs writes, no dr
   assert.match(read('pages/Home.vue'), /const landing = layoutOf\(layoutSource\.doc, \{ setupReady: true \}\)\.landing;/);
 });
 
-test('Customize is a card of prompts for an agent, opened on hover, focus and tap, like the nav headings; a dialog on a phone', () => {
-  const prompts = read('components/home/LayoutPrompts.vue');
-
-  assert.match(page, /@mouseenter="showCustomize"\n\s+@mouseleave="hideCard"\n\s+@focus="showCustomize"\n\s+@blur="hideCard"/);
-  assert.match(page, /<LayoutPrompts\n\s+:prompts="prompts"\n\s+:hint="hint"\n\s+@ask="promptAgent"/, 'the card beside the button');
-  assert.match(page, /<UiModal\n\s+v-if="customizeOpen"\n\s+title="Change My Work"/, 'and a dialog on a phone, where there is no room beside it');
-  assert.match(prompts, /To change My Work you can try\n\s+<UiButton\n\s+variant="link"[\s\S]*?prompting an agent\n\s+<\/UiButton>\n\s+with:/, 'a button, so a phone gets a finger-sized target');
-  assert.match(prompts, /<UiCopyText\n\s+:text="prompt"\n\s+mono\n\s+label="Copy the prompt"/);
-  assert.match(prompts, /min-width="44px"\n\s+:aria-label="`Ask an agent: \$\{ prompt \}`"/);
-  assert.equal((prompts.match(/\{\{ hint \}\}/g) || []).length, 1, 'where the layout is, said once under the prompts');
+test('Customize is one card at the end of the column, naming widgets on the page, opening the agent with it unsent (onboarding P4, R14)', () => {
+  assert.ok(!exists('components/home/LayoutPrompts.vue'), 'the copy rows are gone');
+  assert.doesNotMatch(page, /HoverCard|customizeOpen|@mouseenter="showCustomize"/, 'no hover card and no phone dialog');
+  assert.match(page, /<Card\n\s+v-if="layoutSource\.read && widgets\.length"\n\s+data-testid="my-work-customize-card"/);
+  assert.match(page, /:options="\[\{ id: 'face', label: customize\.face \}\]"\n\s+:menu="customizeCaret"/);
   assert.match(page, /if \(!await requireSetup\(\['agent'\], 'An agent changes My Work\\'s layout for you\.'\)\) \{\n\s+return;\n\s+\}/);
-  assert.match(page, /await startAgentConversationWith\(layoutPrompt\(prompt, layoutYaml\(layoutSource\.doc \|\| defaultLayout\(\)\)\), 'my-work-layout'\);/);
-  assert.match(page, /mixins: \[NarrowMixin, hoverCard\]/);
+  assert.match(page, /await startAgentConversationWith\(prompt, 'my-work-layout'\);/);
+  assert.doesNotMatch(page, /label: 'Customize'/, 'not in the phone\'s page menu either');
 });
 
 test('the widgets wait for the first read of the layout, so the page never draws the default first and an anchor finds the layout\'s own ids', () => {
@@ -147,7 +142,7 @@ test('every widget teaches when it is empty, and connects a credential in place 
   for (const name of ['PrListWidget', 'IssueListWidget', 'NextUpWidget', 'WorkspacesWidget', 'DependabotWidget', 'JiraWidget']) {
     const text = read(`components/home/widgets/${ name }.vue`);
 
-    assert.match(text, /<UiEmptyState|#empty/, `${ name } has an empty state`);
+    assert.match(text, /<UiEmptyState|#empty|data-testid="next-up-nothing"/, `${ name } has an empty state`);
     assert.doesNotMatch(text, /Go to Settings|SETTINGS_ROUTE/, `${ name } sends nobody to Settings`);
   }
   for (const name of ['PrListWidget', 'IssueListWidget', 'DependabotWidget']) {
@@ -169,10 +164,12 @@ test('Get set up: each step is started by the setup work\'s own start(), and the
   const setup = read('components/home/widgets/SetupWidget.vue');
 
   assert.match(setup, /await one\.start\(\);/);
-  assert.match(setup, /await runAction\(offer\.kind === 'review' \? 'review' : 'issue', offer\.kind === 'review' \? 'review' : 'fix', offer\.row, \{ router: this\.\$router \}\);/);
-  assert.match(setup, /const work = parseWorkLink\(this\.link\);/);
-  assert.match(setup, /Browse unassigned issues/);
-  assert.match(setup, /Create a workspace/);
+  // Onboarding P4: the first piece of work is First steps, whose starts go through the same gate as every row.
+  assert.match(setup, /<FirstSteps v-else-if="firstSteps" \/>/);
+  const steps = read('components/home/widgets/FirstSteps.vue');
+
+  assert.match(steps, /await runAction\(kind, action, \{ \.\.\.item \}, \{ router: this\.\$router \}\);/);
+  assert.doesNotMatch(setup, /Start your first piece of work/, 'the old first-work box is gone');
 });
 
 test('the header says whose GitHub work this is when it is not the viewer\'s; two tokens and no default is the inbox\'s', () => {
@@ -184,7 +181,7 @@ test('the header says whose GitHub work this is when it is not the viewer\'s; tw
 });
 
 test('no template attribute holds a backslash-quote, which ends the attribute and blanks the page with no error', () => {
-  const files = ['pages/MyWork.vue', 'pages/Home.vue', 'components/home/HomeFrame.vue', 'components/home/WorkRow.vue', 'components/home/WorkList.vue', 'components/home/LayoutPrompts.vue',
+  const files = ['pages/MyWork.vue', 'pages/Home.vue', 'components/home/HomeFrame.vue', 'components/home/WorkRow.vue', 'components/home/WorkList.vue', 'components/home/PasteLink.vue',
     ...fs.readdirSync(new URL('../components/home/widgets/', import.meta.url)).map((f) => `components/home/widgets/${ f }`)];
 
   for (const file of files) {

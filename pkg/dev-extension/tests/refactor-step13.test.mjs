@@ -235,7 +235,7 @@ test('the operations: set, delete, add and remove, on a field, a list, a map and
 test('what is refused, before anything is read: an op not one of four, a path not in the table, add or remove off a list or of a non-string, a set of the wrong kind, too many, `__proto__`', () => {
   // And the open discussions since 2026-11-19, the person's rather than a browser's (open-discussions.ts), and Next
   // up's interrupt duty since 2026-11-27 (home/interrupt-duty.ts).
-  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.pinned', 'focus.snoozed', 'focus.done', 'focus.awaiting', 'discussions', 'setupDone', 'githubUser', 'notesBackup', 'setupLater', 'inbox', 'interruptDuty']);
+  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.pinned', 'focus.snoozed', 'focus.done', 'focus.awaiting', 'discussions', 'setupDone', 'githubUser', 'notesBackup', 'setupLater', 'inbox', 'interruptDuty', 'firstSteps']);
   // A map's key is whatever follows its name: Focus's keys have colons, slashes and dots.
   assert.deepEqual(prefsPatchPath('focus.awaiting.github:rancher/ui.plugins#12'), { field: 'focus.awaiting', key: 'github:rancher/ui.plugins#12' });
   assert.deepEqual(prefsPatchPath('seen.lte-pr-1'), { field: 'seen', key: 'lte-pr-1' });
@@ -839,6 +839,14 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     'pages/Strata.vue': [
       /await patchPrefs\(\[\{ op: 'set', path: 'notesBackup', value: enable \? 'enabled' : 'disabled' \}\]\)\.catch\(/,
     ],
+    // First steps (onboarding P4, first-steps.mjs): started by the Connect GitHub press, marked on a person's visit when the
+    // page sees a step happen, hidden on a press; and the drawer's first message, from any page.
+    'home/first-steps.ts': [
+      /await patchPrefs\(firstStepsStartOps\(\) as Json\);/,
+      /return patchPrefs\(firstStepsMarkOps\(key, value\) as Json\)\.catch\(\(\) => undefined\);/,
+      /pageVisit\(\)\.onVisit\(\(\) => \{\n\s+patchPrefs\(ops\)\.catch\(/,
+    ],
+    'first-steps-ask.ts': [/await patchPrefs\(firstStepsMarkOps\('ask', new Date\(\)\.toISOString\(\)\) as Json\);/],
     // Next up's interrupt duty (2026-11-27): the toggle's press, one key; a dev-api that refuses it keeps it in this browser.
     'home/interrupt-duty.ts': [/const prefs = await patchPrefs\(\[\{ op: 'set', path: 'interruptDuty', value \}\]\);/],
     // Next up's Done, Snooze and Unsnooze (2026-11-27): Focus's own marks, by key, each only on a press.

@@ -139,7 +139,7 @@ export function releaseUpdatesPreviewFacts(id, base = {}) {
     set({
       ours: '0.3.871', installed: '0.3.871', pluginSpec: '0.3.871', index: upTo('0.3.871'), record, phase: 'upgrading', lastRan: N,
       track: {
-        ...f.track, verify: verify({ state: 'verifying', cycle: record.startedAt, rows: releaseUpdatesPreviewRows(now, id === 'rolling' ? ['extApi', 'agent'] : ['extApi']) }),
+        ...f.track, verify: verify({ state: 'verifying', cycle: record.startedAt, rows: id === 'rolling' ? releaseUpdatesPreviewRows(now, ['extApi', 'agent']) : releaseUpdatesPreviewRows(now, ['extApi', 'pageData', 'agent'], 'devApi') }),
       },
     });
     break;

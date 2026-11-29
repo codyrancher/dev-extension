@@ -23,6 +23,9 @@ import { SPACE, spaceVar } from './tokens';
 
 const step = (value) => value === null || SPACE.includes(Number(value));
 
+/** Ids for the descriptions, unique on the page. */
+let sectionSeq = 0;
+
 export default {
   name: 'Section',
 
@@ -126,12 +129,23 @@ export default {
       type:    String,
       default: '',
     },
+
+    /**
+     * What the section is, in one sentence: the head's hover text and its accessible description, never drawn, so a
+     * full page gains no line (onboarding P4, R11).
+     */
+    description: {
+      type:    String,
+      default: '',
+    },
   },
 
   emits: ['update:open', 'go'],
 
   data() {
-    return { openHere: false };
+    sectionSeq += 1;
+
+    return { openHere: false, descriptionId: `dev-section-description-${ sectionSeq }` };
   },
 
   computed: {
@@ -224,6 +238,8 @@ export default {
       :tabindex="pressable ? 0 : undefined"
       :aria-expanded="collapsible ? String(shown) : undefined"
       :data-testid="headTestid || undefined"
+      :title="description || undefined"
+      :aria-describedby="description ? descriptionId : undefined"
       @click="onClick"
       @keydown.enter="onKey"
       @keydown.space="onKey"
@@ -248,6 +264,11 @@ export default {
             class="dev-section__count"
           >{{ count }}</span>
           <slot name="badges" />
+          <span
+            v-if="description"
+            :id="descriptionId"
+            class="dev-section__description"
+          >{{ description }}</span>
         </div>
         <p
           v-if="meta || $slots.meta"
@@ -282,6 +303,16 @@ export default {
 </template>
 
 <style lang="scss" scoped>
+// Read by assistive technology as the head's description; the hover text says it to everyone else.
+.dev-section__description {
+  position:    absolute;
+  width:       1px;
+  height:      1px;
+  overflow:    hidden;
+  clip:        rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 .dev-section {
   display:        flex;
   flex-direction: column;

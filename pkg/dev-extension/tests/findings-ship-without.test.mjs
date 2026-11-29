@@ -36,9 +36,9 @@ test('the caret offers "Ship it without comments" at any time on someone else\'s
 
 test('the findings footer\'s caret: the same row with the same words, after a divider, unless the pull request is the person\'s', () => {
   assert.match(section, /import \{ SHIP_WITHOUT \} from '\.\.\/pr\/pr-view\.mjs';/);
-  assert.match(section, /const ship = this\.own \? \[\] : \[\{ id: 'ship-divider', divider: true \}, \{ \.\.\.SHIP_WITHOUT \}\];/);
-  assert.match(section, /what: `Mark the other \$\{ left \} good first`,\n\s+\}\)\), \.\.\.ship\];/, 'while findings are still to go');
-  assert.match(section, /label: `Post \$\{ t\.all \} finding\$\{ t\.all === 1 \? '' : 's' \} · \$\{ verdictWords\(v\.id\) \}`,\n\s+\}\)\), \.\.\.ship\];/, 'once every one is marked good');
+  assert.match(section, /const ship = this\.ownPr \? \[\] : \[\{ id: 'ship-divider', divider: true \}, \{ \.\.\.SHIP_WITHOUT, description: postEffect\('ship', t\.all\) \}\];/);
+  assert.match(section, /what: `Mark the other \$\{ left \} good first`, description: postEffect\(v\.id, t\.all\),\n\s+\}\)\), \.\.\.ship\];/, 'while findings are still to go');
+  assert.match(section, /label: `Post \$\{ t\.all \} finding\$\{ t\.all === 1 \? '' : 's' \} · \$\{ verdictWords\(v\.id\) \}`, description: postEffect\(v\.id, t\.all\),\n\s+\}\)\), \.\.\.ship\];/, 'once every one is marked good');
   assert.match(section, /if \(id === SHIP_WITHOUT\.id\) \{\n\s+this\.shipWithout\(\);/, 'its press, from the menu or the phone\'s sheet');
   // The phone's sheet keeps the divider and the row.
   assert.match(section, /decideSheetRows\(\) \{\n\s+return this\.decideMenu\.map\(\(row\) => \(row\.divider \? \{ id: row\.id, divider: true \}/);
@@ -133,7 +133,7 @@ test('the links line: links at the end of the findings, the counts in their name
   // its right, claimed while there are links even with nothing left to decide. A host's: the section's last row.
   assert.match(section, /linksInFoot\(\) \{\n\s+return !this\.host && this\.linkRows\.length > 0;/);
   assert.match(section, /<UiModalHead :footer="footerShown \|\| linksInFoot">/);
-  assert.match(section, /data-testid="findings-foot"\n\s+>\n[\s\S]{0,200}<Box\n\s+v-if="linksInFoot"\n\s+:fill="!narrow"\n\s+:min-width="narrow \? '100%' : ''"\n\s+>\n\s+<Row\n\s+gap="4"[\s\S]{0,400}<UiLinkAction\n\s+v-for="row in linkRows"[\s\S]{0,600}<\/Row>\n\s+<\/Box>\n\s+<UiSplitButton\n\s+v-if="footerShown && replies && replies\.ready"/);
+  assert.match(section, /data-testid="findings-foot"\n\s+>\n[\s\S]{0,200}<Box\n\s+v-if="linksInFoot"\n\s+:fill="!narrow"\n\s+:min-width="narrow \? '100%' : ''"\n\s+>\n\s+<Row\n\s+gap="4"[\s\S]{0,400}<UiLinkAction\n\s+v-for="row in linkRows"[\s\S]{0,600}<\/Row>\n\s+<\/Box>\n[\s\S]{0,500}?data-testid="findings-effect"[\s\S]{0,200}?<UiSplitButton\n\s+v-if="footerShown && replies && replies\.ready"/, 'then the effect line (onboarding P4, R27), then the decision');
   assert.match(section, /<UiSplitButton\n\s+v-else-if="footerShown"\n\s+ref="decide"/);
   assert.match(section, /<template v-if="linkRows\.length && !linksInFoot">\n\s+<Divider \/>\n\s+<Box :pad-inline="heading \? 4 : null">\n\s+<Row\n\s+gap="4"\n\s+row-gap="0"\n\s+align="center"\n\s+wrap/);
   assert.match(section, /import \{ findingsLinkRows \} from '\.\.\/\.\.\/rail-links\.mjs';/, 'the workspace links\' own words and pills');

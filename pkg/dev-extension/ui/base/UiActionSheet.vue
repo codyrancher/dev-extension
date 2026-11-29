@@ -28,7 +28,8 @@ export default {
       default: '',
     },
     /**
-     * The actions: `{ id, label, icon?, children? }`; a row with children opens them in place. `{ id, divider: true }`
+     * The actions: `{ id, label, icon?, description?, children? }` (`description` a second line under the label); a
+     * row with children opens them in place. `{ id, divider: true }`
      * is a rule between two groups, as a split button's menu draws one.
      */
     items: {
@@ -239,7 +240,10 @@ export default {
                 :class="row.icon"
                 aria-hidden="true"
               />
-              <span class="ui-action-sheet__label">{{ row.label }}</span>
+              <span class="ui-action-sheet__label">{{ row.label }}<span
+                v-if="row.description"
+                class="ui-action-sheet__description"
+              >{{ row.description }}</span></span>
               <i
                 v-if="row.children && row.children.length"
                 class="icon icon-chevron-right ui-action-sheet__icon"
@@ -376,6 +380,15 @@ export default {
   font-size:     15px;
   line-height:   20px;
   overflow-wrap: anywhere;
+}
+
+// A row's second line (`description`): what it does, under its label.
+.ui-action-sheet__description {
+  display:     block;
+  margin-top:  2px;
+  font-size:   13px;
+  line-height: 18px;
+  color:       var(--muted);
 }
 
 .ui-action-sheet__cancel {

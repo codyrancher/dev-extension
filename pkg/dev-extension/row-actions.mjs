@@ -7,13 +7,15 @@
  * holds everything else that applies. "Start a workspace without an agent" is one of those, said in
  * words, rather than a second button beside the one that starts an agent.
  */
+import { actionApplies } from './action-applies.mjs';
+import { queueFacts } from './stage-facts.mjs';
 
 /**
  * Every action a row can offer. `starts` marks the ones that start work (a workspace, an agent), which
  * ask the setup gate first for what they `need`; `confirm` asks before anything is sent.
  */
 export const ACTIONS = {
-  review:            { label: 'Review', icon: 'icon-show', starts: true, needs: ['github', 'agent'] },
+  review:            { label: 'Start the review', icon: 'icon-show', starts: true, needs: ['github', 'agent'] },
   'go-findings':     { label: 'Go through findings', icon: 'icon-comment' },
   'open-review':     { label: 'Open review', icon: 'icon-folder' },
   'open-workspace':  { label: 'Open workspace', icon: 'icon-folder' },
@@ -25,7 +27,7 @@ export const ACTIONS = {
   'mark-ready':      { label: 'Mark ready for review', icon: 'icon-checkmark', confirm: true, needs: ['github'] },
   // ── Next up's (2026-11-27): the starts and the decisions its rows add ──
   'address-feedback':  { label: 'Address feedback', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
-  'review-again':      { label: 'Review the new commits', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
+  'review-again':      { label: 'See the new commits', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   'create-pr':         { label: 'Create the PR', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   'resolve-conflicts': { label: 'Resolve conflicts', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   describe:            { label: 'Describe it', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
@@ -73,6 +75,9 @@ export function ciGreen(checks) {
  */
 export function rowActions(kind, row, ctx = {}, shown = null) {
   const offer = (id) => !shown || shown.includes(id);
+  // A pull request's actions only when they make sense now, by the rule the workspace and the pull request view use
+  // (action-applies.mjs): no Mark ready on a red or running draft, no rerun on a green one.
+  const can = (id) => actionApplies(id, queueFacts(row));
   const ws = ctx.workspace || '';
   let chain = [];
   let rest = [];
@@ -81,26 +86,26 @@ export function rowActions(kind, row, ctx = {}, shown = null) {
     chain = [
       ws && ctx.findings && act('go-findings', { view: { open: 'section:findings' } }),
       ws && act('open-review', { view: { open: 'pr' } }),
-      offer('review') && act('review'),
+      offer('review') && can('review') && act('review'),
     ];
     rest = [
       !ws && offer('start-workspace') && act('start-workspace'),
-      row.runs?.length && offer('rerun') && act('rerun'),
+      row.runs?.length && can('rerun') && offer('rerun') && act('rerun'),
       act('open-github'),
       offer('copy-link') && act('copy-link'),
     ];
   } else if (kind === 'mine') {
-    const failing = !!row.checks?.failing;
+    const failing = can('fix-ci');
 
     chain = [
       failing && offer('fix-ci') && act('fix-ci'),
-      row.approved && !row.draft && ciGreen(row.checks) && offer('merge') && act('merge'),
+      can('merge') && offer('merge') && act('merge'),
       ws && offer('open-workspace') && act('open-workspace'),
     ];
     rest = [
       failing && ws && act('open-checks', { view: { open: 'pr', focus: 'tab:checks' } }),
-      row.runs?.length && offer('rerun') && act('rerun'),
-      row.draft && offer('mark-ready') && act('mark-ready'),
+      row.runs?.length && can('rerun') && offer('rerun') && act('rerun'),
+      can('mark-ready') && offer('mark-ready') && act('mark-ready'),
       !ws && offer('start-workspace') && act('start-workspace'),
       ws && offer('open-workspace') && act('open-workspace'),
       act('open-github'),
@@ -319,7 +324,7 @@ export const NEXT_UP = {
   'agent-stopped':     { verb: 'open-workspace', label: 'See what it did', view: { open: 'conversation', focus: 'stopped' } },
   'review-findings':   { verb: 'open-workspace', label: 'Go through findings', view: { open: 'section:findings' } },
   'fix-feedback':      { verb: 'address-feedback', label: 'Address feedback', view: { open: 'pr', focus: 'filter:unresolved' } },
-  'review-response':   { verb: 'open-workspace', label: 'Review the new commits', view: { open: 'section:since-review' } },
+  'review-response':   { verb: 'open-workspace', label: 'See the new commits', view: { open: 'section:since-review' } },
   'fix-draft':         { verb: 'open-workspace', label: 'Read the draft', view: { open: 'pr' } },
   'mine-approved':     { verb: 'merge', label: 'Merge it' },
   'bot-cleared':       { verb: 'merge', label: 'Merge it' },
@@ -328,10 +333,10 @@ export const NEXT_UP = {
   'mine-thin':         { verb: 'url', label: 'Open it on GitHub' },
   'fix-no-pr':         { verb: 'open-workspace', label: 'Open the workspace' },
   'pick-up':           { verb: 'url', label: 'Open the search on GitHub' },
-  'reviewing-pushed':  { verb: 'review', label: 'Start a review workspace' },
-  'reviewing-asked':   { verb: 'review', label: 'Start a review workspace' },
+  'reviewing-pushed':  { verb: 'review', label: 'Start the review' },
+  'reviewing-asked':   { verb: 'review', label: 'Start the review' },
   'review-agent':      { verb: 'review', label: 'Start the review' },
-  'reviewing-open':    { verb: 'review', label: 'Start a review workspace' },
+  'reviewing-open':    { verb: 'review', label: 'Start the review' },
   'issue-started':     { verb: 'fix', label: 'Start the fix' },
   stalled:             { verb: 'open-workspace', label: 'See what happened', view: { open: 'conversation', focus: 'stopped' } },
   'bot-stopped':       { verb: 'open-workspace', label: 'Read why it stopped', view: { open: 'conversation', focus: 'stopped' } },

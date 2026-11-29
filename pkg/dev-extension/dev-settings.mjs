@@ -164,6 +164,36 @@ export function devSettingsOwnRepos(settings = devSettingsNow) {
   return [...out];
 }
 
+// ── The default skills repository (onboarding P4, D1) ──────────────────────────────────────────────────────────
+//
+// A new installation's agents follow a default skills repository whose name is put into the chart when a release is
+// published (scripts/release-site.sh, DEFAULT_SKILLS_REPO) and is never in this tree. Helm writes it onto Dev's own
+// UIPlugin as plugin metadata, where dev-api reads it. The cluster's `skillsRepo` (or DEV_AI_SKILLS_REPO) replaces it
+// outright; with neither, agents have no skills and a Start says so (S1).
+
+/** The UIPlugin metadata key the published chart carries the default under. */
+export const DEV_SETTINGS_SKILLS_DEFAULT_KEY = 'dev.rancher.io/default-skills-repo';
+/** Dev's own UIPlugin, where Rancher installs the chart. */
+export const DEV_SETTINGS_PLUGIN = { namespace: 'cattle-ui-plugin-system', name: 'dev-extension' };
+
+/** The default skills repository a UIPlugin's chart named, or '' for none or one not shaped owner/name. */
+export function devSettingsSkillsDefault(plugin) {
+  return devSettingsRepo(String(plugin?.spec?.plugin?.metadata?.[DEV_SETTINGS_SKILLS_DEFAULT_KEY] ?? '').trim());
+}
+
+/**
+ * The skills repository in use and where it came from: `chosen` (the cluster's `skillsRepo`, or DEV_AI_SKILLS_REPO,
+ * which wins over it), `default` (the published chart's), or none (`repo` '' and `source` '').
+ */
+export function devSettingsSkills(settings = devSettingsNow, defaultRepo = '') {
+  if (settings?.skillsRepo) {
+    return { repo: settings.skillsRepo, source: 'chosen' };
+  }
+  const repo = devSettingsRepo(String(defaultRepo || ''));
+
+  return repo ? { repo, source: 'default' } : { repo: '', source: '' };
+}
+
 /**
  * A reader for a service: `get(path)` answers the ConfigMap (or throws, with `status` 404 when there
  * is none), and the answer is held DEV_SETTINGS_HOLD_MS and taken as the process's settings. A
@@ -173,8 +203,9 @@ export function devSettingsReader({ get, env = {}, now = () => Date.now() }) {
   let at = -Infinity;
   let pending = null;
 
-  return async function read() {
-    if (now() - at < DEV_SETTINGS_HOLD_MS) {
+  // `force` reads it now: a check right after a page saved a key (Settings → Skills' change) must see the new value.
+  return async function read(force = false) {
+    if (!force && now() - at < DEV_SETTINGS_HOLD_MS) {
       return devSettingsNow;
     }
     if (!pending) {

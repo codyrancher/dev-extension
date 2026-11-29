@@ -50,6 +50,8 @@ export const PREFS_PATCH_FIELDS = {
   // Whether the person is on interrupt duty: Next up shows Jira bugs only while it is 'on' (home/interrupt-duty.ts).
   interruptDuty:    'value',
   // ── end ──
+  // First steps (onboarding P4, first-steps.mjs): one record per person, `since`, `fix`, `review`, `ask`, `hidden`, `closed`.
+  firstSteps:       'map',
 };
 
 /** The values a `value` field may be set to, where it is a choice rather than any string (a typo is refused, not kept). */

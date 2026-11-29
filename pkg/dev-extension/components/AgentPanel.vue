@@ -53,8 +53,11 @@ import { readPrefs } from '../prefs';
 import SIcon from './ui/SIcon.vue';
 import SMenu from './ui/SMenu.vue';
 import {
-  Box, DockPanel, Row, Spacer, UiBanner, UiEmptyState, UiNoticeRow, UiText
+  Box, DockPanel, Row, Spacer, Stack, UiBanner, UiLinkAction, UiNoticeRow, UiText
 } from '../ui';
+import { writeDraft } from '../page-memory.mjs';
+import { NarrowMixin } from '../design/narrow';
+import { panelPrompts } from '../drawer-prompts';
 import { agentCredentialGone } from '../credential';
 import {
   // `agentSessions` as well as `panelSessions`: `pollStates` has always called it and it has
@@ -70,7 +73,7 @@ import { conversationLabel } from '../conversation-id.mjs';
 import { ensureAgentCredential } from '../credential';
 import { requireSetup } from '../setup-status';
 import {
-  readDrawerState, writeDrawerState, arrange, PLACEMENTS, DEFAULT_PLACEMENT, MIN_SIZE, VIEWPORT_MARGIN,
+  readDrawerState, writeDrawerState, arrange, PLACEMENTS, DEFAULT_PLACEMENT, MIN_SIZE, VIEWPORT_MARGIN, drawerLive,
 } from '../drawer';
 
 /** The id of the one stylesheet this panel reserves the dashboard's room with. */
@@ -126,8 +129,10 @@ const PLACEMENT_CHOICES = [
 export default {
   name: 'AgentPanel',
 
+  mixins: [NarrowMixin],
+
   components: {
-    Box, DockPanel, Row, Spacer, UiBanner, UiEmptyState, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal
+    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal
   },
 
   data() {
@@ -145,6 +150,8 @@ export default {
       open:     false,
       /** [{ id, title, state }], as the pod reports them. `state` drives the tab's status dot. */
       sessions: [],
+      /** What the empty panel offers (drawer-prompts.ts), built when it opens. */
+      prompts:  [],
       active:   '',
       /** The interval re-reading the conversations' states while the panel is open, or null. */
       statesTimer: null,
@@ -342,9 +349,13 @@ export default {
       }
 
       this.open = open;
+      drawerLive.open = open;
       this.remember();
 
       if (open) {
+        panelPrompts().then((prompts) => {
+          this.prompts = prompts;
+        });
         this.tokenEnded = false;
         this.refresh({ remint: !restored });
         this.startPolling();
@@ -640,6 +651,28 @@ export default {
      * told: it takes its default tab only when none is active, so `select` alone left a new tab behind the old.
      * On the next tick, when the new tab is one the strip has heard of.
      */
+    /**
+     * A prompt from the empty panel (onboarding P4, R16): a new conversation with it in the box, unsent, so the
+     * person changes it or sends it. The same as "+", with a draft.
+     */
+    async pickPrompt(prompt) {
+      this.error = '';
+      if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.')) {
+        return;
+      }
+      try {
+        const id = await startAgentSession('panel', 'first-prompt');
+
+        writeDraft(id, prompt);
+        this.sessions = [...this.sessions, {
+          id, title: conversationLabel(id), state: 'none', cli: '',
+        }];
+        this.show(id);
+      } catch (e) {
+        this.error = e?.message || String(e);
+      }
+    },
+
     show(id) {
       this.select(id);
       this.$nextTick(() => this.$refs.tabs?.select?.(id));
@@ -846,6 +879,16 @@ export default {
           >
             Reading the pod
           </UiText>
+          <!-- The chord that opens and closes this panel, said where the panel is (P4, R15); a phone has no keyboard. -->
+          <UiText
+            v-if="!narrow"
+            size="xs"
+            tone="muted"
+            mono
+            data-testid="agent-panel-chord"
+          >
+            Ctrl+Shift+`
+          </UiText>
 
           <SMenu
             :items="menuItems"
@@ -912,11 +955,32 @@ export default {
       data-testid="agent-panel-error"
       @close="error = ''"
     />
-    <UiEmptyState
+    <!-- No conversation yet: what this agent is, and three prompts that fill the box without sending (P4, R16). -->
+    <Box
       v-if="!loading && !sessions.length"
-      title="No conversations"
-      description="Start one with the + above."
-    />
+      pad="4"
+      data-testid="agent-panel-start"
+    >
+      <Stack gap="3">
+        <UiText
+          as="p"
+          size="md"
+          tone="secondary"
+        >
+          This agent can see everything in Dev on this Rancher and acts as you, with your access. Pick a prompt to put it in the box, then change it or send it.
+        </UiText>
+        <Stack gap="1">
+          <UiLinkAction
+            v-for="prompt in prompts"
+            :key="prompt"
+            data-testid="agent-panel-prompt"
+            @click="pickPrompt(prompt)"
+          >
+            {{ prompt }}
+          </UiLinkAction>
+        </Stack>
+      </Stack>
+    </Box>
     <NewConversationModal
       v-if="choosing"
       :initial-cli="defaultCli"

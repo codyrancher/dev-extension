@@ -3,8 +3,9 @@
 // or the unassigned pool. Each row opens to the stages its fix goes through, the same stepper the
 // workspace rail draws. Following one by number is at the foot of the widget.
 import {
-  Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, UiInput, UiDisclosure,
+  Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, UiInput, UiDisclosure, UiModal,
 } from '../../../ui';
+import { emptySentence } from '../../../first-run-copy.mjs';
 import WorkList from '../WorkList.vue';
 import WorkRow from '../WorkRow.vue';
 import StageSteps from '../../StageSteps.vue';
@@ -33,7 +34,7 @@ export default {
   name: 'HomeIssueListWidget',
 
   components: {
-    Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, UiInput, UiDisclosure, WorkList, WorkRow, StageSteps,
+    Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, UiInput, UiDisclosure, UiModal, WorkList, WorkRow, StageSteps,
   },
 
   props: {
@@ -45,7 +46,7 @@ export default {
 
   data() {
     return {
-      stages: {}, adding: '', addError: '', following: false, opened: {},
+      stages: {}, adding: '', addError: '', following: false, opened: {}, browsing: false,
     };
   },
 
@@ -88,6 +89,20 @@ export default {
 
     poolUrl() {
       return `https://github.com/${ homeRepo() }/issues?q=${ encodeURIComponent('is:open is:issue no:assignee') }`;
+    },
+
+    /** What the list is and what fills it, when it is empty (onboarding P4, R10). */
+    emptySentence() {
+      return emptySentence(this.widget);
+    },
+
+    /** Browse's list: this widget on the unassigned pool, ten rows, Start fix on each. */
+    browseWidget() {
+      return {
+        id: `${ this.widget.id }-browse`, type: 'issue-list', title: '', size: 'full', collapsed: false, config: {
+          ...this.config, source: 'unassigned', showStages: false, columns: ['age'], rows: 10, actions: ['fix', 'open-github'],
+        },
+      };
     },
   },
 
@@ -275,19 +290,17 @@ export default {
           title="Nobody has left anything unassigned."
           :description="`Open issues in ${ homeRepo() } that nobody has taken show up here.`"
         />
-        <UiEmptyState
+        <!-- Day one (onboarding P4, R10): what the list is, and Browse, which names the default repository. -->
+        <UiNoticeRow
           v-else
-          icon="icon-checkmark"
-          title="No issues are assigned to you."
-          description="Pick one from the unassigned issues, or follow one by number below."
-        >
-          <template #actions>
-            <UiLink
-              :href="poolUrl"
-              external
-            >Browse unassigned issues</UiLink>
-          </template>
-        </UiEmptyState>
+          as="div"
+          tone="muted"
+          quiet-message
+          :message="emptySentence"
+          :action="`Browse open issues in ${ homeRepo() }`"
+          data-testid="home-issue-list-empty"
+          @action="browsing = true"
+        />
       </template>
     </WorkList>
     <UiDisclosure v-if="config.source !== 'unassigned'">
@@ -334,5 +347,23 @@ export default {
         </Row>
       </Box>
     </UiDisclosure>
+    <!-- Browse (R3): this same widget, on the default repository's open, unassigned issues. -->
+    <UiModal
+      v-if="browsing"
+      width="lg"
+      :title="`Open issues in ${ homeRepo() }`"
+      testid="home-issue-list-browse"
+      @close="browsing = false"
+    >
+      <Stack gap="3">
+        <UiText
+          as="p"
+          tone="secondary"
+        >
+          Open issues nobody is assigned to. Start fix makes a workspace and starts your agent.
+        </UiText>
+        <HomeIssueListWidget :widget="browseWidget" />
+      </Stack>
+    </UiModal>
   </Stack>
 </template>

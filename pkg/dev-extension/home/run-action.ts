@@ -4,6 +4,7 @@
 import { ACTIONS, needsOf, subjectOf } from '../row-actions.mjs';
 import { requireSetup } from './setup-gate';
 import { requireAuthor } from '../connect';
+import { skillsGateCheck } from '../skills-gate';
 import {
   startPrReview, startIssueFix, startAlertFix, startDependabotReview, startCiTriage, startJiraTriage,
   mergePr, approveAndMerge, rerunFailedJobs, ensureWorkspace, closeDependabotReview,
@@ -93,6 +94,12 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
 
   if ((ACTIONS as Record<string, { starts?: boolean }>)[id]?.starts && !(await requireSetup(needsOf(id) as never, whyOf(id, row)))) {
     return { ok: false, cancelled: true };
+  }
+  // The skills the press runs must be there before anything is made (onboarding P4, design 7.3: S1 to S5).
+  const noSkills = await skillsGateCheck(id).catch(() => '');
+
+  if (noSkills) {
+    return { ok: false, error: noSkills };
   }
   // The first fix confirms who commits and where it is pushed, once, before the workspace is made (P3, 3.3).
   if (COMMITS.includes(id) && !(await requireAuthor(repo))) {

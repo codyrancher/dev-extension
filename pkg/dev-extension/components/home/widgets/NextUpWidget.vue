@@ -18,9 +18,11 @@ import {
 import {
   agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, visibleCount, groupOf, prepLineOf, agentFigure,
   snoozeKeyOf, doneMatches,
-  orderSettled, ORDER_HOLD_MS,
+  orderSettled, ORDER_HOLD_MS, TASKS,
 } from '../../../next-up.mjs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
+import { emptySentence, whyWithFirstTime } from '../../../first-run-copy.mjs';
+import { firstStepsShown } from '../../../home/first-steps';
 import {
   home, homeRepo, dependabotOf, readDependabot, workspaceOf, prWork, refreshHome, serviceState,
 } from '../../../home/home-data';
@@ -198,7 +200,9 @@ export default {
       const workspaceOfPr = (pr) => workspaceOf(prWork(pr).context, pr.repo);
 
       const discussions = home.prefs?.discussions || {};
-      const agents = agentItems(this.data.conversations, { statuses, workspaces: home.workspaces, discussions });
+      const agents = agentItems(this.data.conversations, {
+        statuses, workspaces: home.workspaces, discussions, workspacesLoaded: home.workspacesLoaded,
+      });
 
       return [
         ...agents,
@@ -365,6 +369,16 @@ export default {
     },
 
     /** What is running, for the empty list. */
+    /** First steps is on the page: its row holds My Work's one primary (onboarding P4, R7), so the hero is secondary. */
+    firstStepsShown() {
+      return firstStepsShown();
+    },
+
+    /** What Next up is, said when it is empty (first-run-copy.mjs). */
+    emptySentence() {
+      return emptySentence(this.widget);
+    },
+
     runningNow() {
       const n = this.data.conversations.filter((c) => c.state === 'working').length;
 
@@ -467,7 +481,15 @@ export default {
         return `Started in ${ this.started[item.key].workspace } · working`;
       }
 
-      return group.id === 'other' && this.isAsking(item) ? `Asking · ${ item.needs }` : item.needs;
+      const line = group.id === 'other' && this.isAsking(item) ? `Asking · ${ item.needs }` : item.needs;
+
+      // Until the person's first workspace exists, a card whose press makes one says so (onboarding P4, R12).
+      return whyWithFirstTime(line, { starts: !!this.startsWork(item), hasWorkspace: !!home.workspaces?.length || !home.workspacesLoaded });
+    },
+
+    /** Whether the card's face starts work, which makes a workspace when there is none. */
+    startsWork(item) {
+      return TASKS[item.task]?.primary?.starts && !item.workspace;
     },
 
     /** Retry the GitHub read: one press, the page's own refresh. */
@@ -1054,11 +1076,13 @@ export default {
           data-testid="next-up-github-line"
           @action="replaceGithub"
         />
-        <UiEmptyState
+        <!-- Empty (onboarding P4, R10): what Next up is and what a card's press does, then that nothing waits. -->
+        <UiNoticeRow
           v-else-if="!loading && !hero && !queueMissing"
-          icon="icon-checkmark"
-          title="Nothing needs you right now"
-          :description="runningNow"
+          as="div"
+          tone="muted"
+          quiet-message
+          :message="emptySentence"
           data-testid="next-up-nothing"
         />
 
@@ -1255,7 +1279,7 @@ export default {
                 <UiDecisionStack>
                   <UiSplitButton
                     block
-                    :variant="item === hero && HERO_FILLED ? 'primary' : 'secondary'"
+                    :variant="item === hero && HERO_FILLED && !firstStepsShown ? 'primary' : 'secondary'"
                     :options="[{ id: '__primary', label: primaryOf(item).label }]"
                     value="__primary"
                     :menu="menuOf(item)"

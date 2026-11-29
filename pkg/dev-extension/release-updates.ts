@@ -16,9 +16,9 @@
  */
 import { reactive } from 'vue';
 import {
-  devFetch, clusterBase, DEV_API, OUR_VERSION, currentOwner,
+  devFetch, clusterBase, DEV_API, OUR_VERSION, currentOwner, forgetReleasePin, pinnedInstalls, stampedOnlySources,
 } from './api';
-import { installState } from './install-state';
+import { installState, retryClusterInstall } from './install-state';
 import { whenAdminKnown } from './install-gate';
 import { releaseNotice, watchReleaseNotice } from './release-notice';
 import { settingsSource, startDevSettings } from './settings-source';
@@ -273,6 +273,7 @@ function facts(): Json {
     visitStart:    VISIT_START,
     lastRan:       updates.lastRan,
     phase:         installState.phase,
+    stampedOnly:   stampedOnlySources(),
     origin:        typeof window !== 'undefined' ? window.location.origin : '',
     now:           updates.now,
   };
@@ -311,14 +312,33 @@ async function adoptOutsideUpdate(): Promise<void> {
   const at = new Date().toISOString();
   const listed = releaseUpdatesListed((updates.index || []).map((e: Json) => e.version));
 
-  await rewrite((data) => ({
-    ...data,
-    install: JSON.stringify({
-      version: OUR_VERSION, purpose: 'release', state: 'installed', by: RELEASE_INSTALL_TAB, from: track.good || before, startedAt: at, at, attempt: 0, loadedAt: '', loadedBy: '', why: 'installed from Rancher\'s Extensions page', took: '',
-    }),
-    ...(listed.length ? { listed: JSON.stringify(listed) } : {}),
-  }));
+  let cleared = false;
+
+  await rewrite((data) => {
+    // An update made on Rancher's page while updates were paused ends the pause, as Dev's own Update does
+    // (release-install.mjs, releaseInstallData): a pin to an earlier version would keep this version's installers from
+    // writing, and it could never pass its checks (P5's re-grade: 0.3.974 installed on Rancher's page after a rollback).
+    const pin = String(data.pin || '').trim();
+
+    cleared = !!pin && releaseUpdatesLater(OUR_VERSION, pin);
+
+    return {
+      ...data,
+      install: JSON.stringify({
+        version: OUR_VERSION, purpose: 'release', state: 'installed', by: RELEASE_INSTALL_TAB, from: track.good || before, startedAt: at, at, attempt: 0, loadedAt: '', loadedBy: '', why: 'installed from Rancher\'s Extensions page', took: '',
+      }),
+      ...(listed.length ? { listed: JSON.stringify(listed) } : {}),
+      ...(cleared ? {
+        pin: '', reason: `cleared: ${ OUR_VERSION } was installed from Rancher's Extensions page after the pin to ${ pin }`, at, hold: '', holdBy: '',
+      } : {}),
+    };
+  });
   await readRecord();
+  // This load's installers read the pin before it was cleared and wrote nothing: they run again, now with no pin.
+  if (cleared && pinnedInstalls().length) {
+    forgetReleasePin();
+    await retryClusterInstall().catch(() => undefined);
+  }
 }
 
 /** Above zero when `a` is the later version. */
@@ -376,6 +396,9 @@ async function tick(): Promise<void> {
   } else if (updates.role === 'member' && installState.devApiReachable && (busy || looks % 2 === 0)) {
     // A member Dev answers (one Dev lets in) reads the record as Rancher allows; one Dev is closed to reads nothing.
     await readRecord();
+    // And the chart repository, which Rancher lets every user read: Settings tells a member a newer version exists and
+    // when Rancher last checked, as it tells an administrator (criterion 3), with the index at the same 15-minute pace.
+    await readRepo();
   }
 }
 
@@ -433,7 +456,7 @@ export function watchUpdates(): void {
       }
       tick().catch(() => undefined);
     } else if (installState.devApiReachable) {
-      await readRecord();
+      await Promise.all([readRecord(), readRepo({ withIndex: true })]).catch(() => undefined);
     }
     schedule();
   }).catch(() => undefined);

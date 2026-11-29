@@ -70,7 +70,8 @@ test('Settings is Sections: the head that folds is written once, in Section, and
   const settings = template('pages/Settings.vue');
 
   assert.match(settings, /<Section[^>]*\bboxed\b[^>]*\bcollapsible\b/);
-  assert.match(settings, /<Section\n\s*boxed\n\s*title="Skills"\n\s*icon="icon-file"\n\s*:to="skillsTo"/, 'Skills is a link');
+  // Onboarding P4: Skills is one row saying where they come from (SkillsRow), and its Open skills is the page.
+  assert.match(settings, /<Section\n\s*boxed\n\s*title="Skills"\n\s*icon="icon-file"[\s\S]{0,200}>\n\s*<SkillsRow \/>/, 'Skills is its row');
   assert.match(settings, /<Section\n\s*boxed\n\s*go\n\s*title="Filesystem"[\s\S]*?@go="showFiles = true"/, 'Filesystem opens its dialog');
   assert.match(settings, /variant="label"/, 'a group of fields is headed by a caption');
   assert.doesNotMatch(settings, /role="button"|@keydown\.space|dev-settings__card|dev-settings__group-title/);
@@ -133,7 +134,8 @@ test('the workspace page has one actions row, not captioned strips, and the phon
   assert.match(rail, /<Stack\n\s*v-if="narrow"\n\s*gap="0"\n\s*role="list"\n\s*aria-label="Conversations"/);
   assert.doesNotMatch(rail, /title="Actions"/);
   assert.doesNotMatch(rail, /'For review' : 'Reading…'/);
-  assert.match(rail, /:is="narrow \? 'Stack' : 'Row'"\n\s*:gap="narrow \? 4 : 5"[\s\S]{0,200}data-testid="dev-stage-row"/, 'the row lays out in a Row (a Stack on a phone)');
+  // On a phone, with nothing that makes sense to press (action-applies.mjs), there is no row at all.
+  assert.match(rail, /:is="narrow \? 'Stack' : 'Row'"\n\s*v-if="!narrow \|\| \(actionLayout\.lead && steps\.length\)"\n\s*:gap="narrow \? 4 : 5"[\s\S]{0,200}data-testid="dev-stage-row"/, 'the row lays out in a Row (a Stack on a phone)');
   // No Tools strip (2026-11-26): the static site share is one of the review links, and nothing else of it is drawn.
   assert.doesNotMatch(template('components/WorkspaceTools.vue'), /title="Tools"/);
   assert.match(template('components/WorkspaceTools.vue'), /^<template>\n(?:\s*<!--[\s\S]*?-->\n)?\s*<UiLinkAction\n\s*:title="sharesEntry\.what"/);

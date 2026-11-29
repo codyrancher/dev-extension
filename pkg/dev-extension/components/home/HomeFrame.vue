@@ -7,6 +7,8 @@ import { WIDGETS } from '../../home/widgets';
 import { WIDGET_TYPES } from '../../home-layout.mjs';
 import { home, serviceState } from '../../home/home-data';
 import { setupCardTitle } from '../../setup-status.mjs';
+import { firstStepsNow } from '../../home/first-steps';
+import { widgetDescription } from '../../first-run-copy.mjs';
 
 /** The widgets whose content is GitHub's. */
 const GITHUB_WIDGETS = ['next-up', 'pr-list', 'issue-list', 'dependabot'];
@@ -57,7 +59,21 @@ export default {
      * steps otherwise (setup-status.mjs, setupCardTitle). A saved token that stopped working is the card's own heading.
      */
     title() {
+      if (this.widget.type === 'setup' && this.firstSteps) {
+        return this.firstSteps.closing ? 'First steps' : this.firstSteps.heading;
+      }
+
       return this.widget.type === 'setup' ? setupCardTitle(this.widget.title, home.setup?.steps) : this.widget.title;
+    },
+
+    /** First steps, when the setup widget draws it (onboarding P4): its heading and "0 of 3 done". */
+    firstSteps() {
+      return this.widget.type === 'setup' ? firstStepsNow() : null;
+    },
+
+    /** What the section is, as its title's hover text and accessible description (R11). */
+    description() {
+      return widgetDescription(this.widget);
     },
 
     /** "GitHub as of 2 min ago", in Next up's header rather than a line of its own (the audit's N6). */
@@ -111,6 +127,7 @@ export default {
       collapsible
       :level="2"
       :title="title"
+      :description="description"
       :count="count"
       :open="open"
       :head-testid="`home-widget-head-${ widget.id }`"
@@ -130,15 +147,24 @@ export default {
         />
       </template>
       <template
-        v-if="githubAge"
+        v-if="githubAge || (firstSteps && !firstSteps.closing)"
         #actions
       >
         <UiText
+          v-if="githubAge"
           size="sm"
           tone="muted"
           data-testid="next-up-github-age"
         >
           {{ githubAge }}
+        </UiText>
+        <UiText
+          v-else
+          size="md"
+          tone="muted"
+          data-testid="first-steps-count"
+        >
+          {{ firstSteps.count }}
         </UiText>
       </template>
       <component

@@ -17,6 +17,7 @@
 import {
   Box, Stack, Row, SplitLayout, PageHeader, UiLoading, UiBanner, UiButton, UiDialog, UiInput, UiField, UiTextarea, UiText, UiDot, UiBadge, UiChip, UiEmptyState, UiIcon
 } from '../ui';
+import { skillsRowReason, skillsRowSource } from '../skills-row.mjs';
 import NavRow from '../components/NavRow.vue';
 import NavHead from '../components/NavHead.vue';
 import HoverCard from '../components/HoverCard.vue';
@@ -66,6 +67,7 @@ export default {
       loadingSkill:  false,
       busy:          '',
       error:         '',
+      origin:        '',
       notice:        '',
       /** Which button just finished (`save`, `commit`, `reset`): it says so on itself for two seconds. */
       doneWhat:      '',
@@ -123,12 +125,15 @@ export default {
   methods: {
     async load() {
       try {
-        const { skills, version } = await listSkills();
+        const { skills, version, repo, source } = await listSkills();
 
         this.skills = skills;
         this.version = version;
+        // Where they come from (onboarding P4): the repository and "The default for Dev" or "Chosen on this Rancher".
+        this.origin = repo ? `${ repo } · ${ skillsRowSource(source) }` : '';
       } catch (e) {
-        this.error = e?.message || String(e);
+        // Never the setting's name: the row's own sentence, and Settings → Skills to choose one (design 7.1).
+        this.error = skillsRowReason({ status: e?.status, message: e?.message || String(e) });
       }
       if (!this.selected && this.skills.length && !this.$route.query.skill) {
         this.open(this.skills[0].name);
@@ -276,6 +281,14 @@ export default {
         color="error"
         :label="error"
       />
+      <UiText
+        v-if="origin"
+        size="sm"
+        tone="muted"
+        data-testid="skills-origin"
+      >
+        {{ origin }}
+      </UiText>
       <!-- What the save reached, in place under its buttons' header rather than as a banner: the button says it is done. -->
       <UiText
         v-if="notice"

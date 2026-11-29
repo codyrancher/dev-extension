@@ -21,6 +21,9 @@
 #   HELM=helm                  the helm command. Run from <work>, with paths relative to it, so a containerised
 #                              helm that mounts <work> as its working directory (publish-local.sh's) is the same
 #   GIT_NAME, GIT_EMAIL        the commit's author
+#   DEFAULT_SKILLS_REPO        owner/name of the skills repository a new installation's agents follow (onboarding P4,
+#                              D1): written into the chart as the plugin's `dev.rancher.io/default-skills-repo`, which
+#                              dev-api reads off Dev's UIPlugin. Never in the tree; unset, the chart names none.
 #
 # Nothing here reaches the network: fetching the branch and pushing the commit are the caller's, which is what
 # lets the two callers fetch and push their own ways (the workstation with its own credentials, the Job with the
@@ -54,6 +57,17 @@ mkdir -p "$CHART"
 cp -R "$ROOT/scripts/chart-template/." "$CHART/"
 rm -f "$CHART/icon.svg"
 sed -i "s#__VERSION__#$V#g; s#__REPO_URL__#$REPO_URL#g" "$CHART/Chart.yaml" "$CHART/values.yaml"
+# The default skills repository, when the publisher names one: one line under plugin.metadata, checked to be there.
+DEFAULT_SKILLS_REPO=${DEFAULT_SKILLS_REPO:-}
+if [ -n "$DEFAULT_SKILLS_REPO" ]; then
+  echo "$DEFAULT_SKILLS_REPO" | grep -Eq '^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$' \
+    || { echo "refused: DEFAULT_SKILLS_REPO is not owner/name" >&2; exit 1; }
+  awk -v line="    dev.rancher.io/default-skills-repo: \"$DEFAULT_SKILLS_REPO\"" '{ print } /^  metadata:$/ { print line }' \
+    "$CHART/values.yaml" > "$CHART/values.yaml.skills"
+  mv "$CHART/values.yaml.skills" "$CHART/values.yaml"
+  [ "$(grep -c '^    dev.rancher.io/default-skills-repo: ' "$CHART/values.yaml")" = 1 ] \
+    || { echo "the chart template has no single plugin.metadata block for the default skills repository" >&2; exit 1; }
+fi
 # What the release changes and what its agent pod boots (onboarding P5, U10 and U17), from the tree's
 # scripts/release-notes.generated.tsv (scripts/gen-release-notes.mjs): two chart annotations, so Rancher's index carries
 # them and Dev can say what a newer version changes, and whether it restarts the agent, before it is installed. An
@@ -90,7 +104,7 @@ case "$REPO_URL" in
   https://*)
     command -v node >/dev/null || { echo "refused: $REPO_URL is an https site and node is not here to run scripts/publish-guard.mjs" >&2; exit 1; }
     node "$ROOT/scripts/publish-guard.mjs" --tree "${GUARD_TREE:-$ROOT}" --dist "$ROOT/dist-pkg/$PKG-$V" \
-      --archive "$SITE/assets/$PKG/$PKG-$V.tgz" >&2 \
+      --archive "$SITE/assets/$PKG/$PKG-$V.tgz" ${DEFAULT_SKILLS_REPO:+--allow-value "$DEFAULT_SKILLS_REPO"} >&2 \
       || { rm -rf "${EXT:?}/$V" "$EXT/$V.tgz" "$SITE/assets/$PKG/$PKG-$V.tgz"; echo "refused: the publish guard found hits; $V is not laid out" >&2; exit 1; }
     ;;
 esac

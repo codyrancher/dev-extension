@@ -1,0 +1,124 @@
+// Settings → Skills (onboarding P4, design 7.1 and 7.2, the administrator's column): one row that says where the
+// agents' skills come from and whether they can be used, in ConnectionRow's shape, and the change sheet's words.
+// From dev-api's GET /skills: `{ skills, repo, source, default, failure }` (source `chosen` or `default`), or the
+// error it answered. Pure, for node tests; components/connect/SkillsRow.vue draws it.
+
+export const SKILLS_ROW_COPY = {
+  name:      'Skills',
+  why:       'Agents on this Rancher follow the skills in this GitHub repository when they fix an issue or review a pull request.',
+  scope:     'Applies to everyone on this Rancher. Conversations that are already running keep the skills they started with.',
+  field:     'Repository (owner/name)',
+  none:      'Skills are the instructions an agent follows to fix an issue or review a pull request. This Rancher has none.',
+  enterRepo: 'Enter a repository as owner/name.',
+};
+
+const SKILLS_ROW_REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+
+/** Whether `text` is shaped owner/name. */
+export function skillsRowRepoOk(text) {
+  return SKILLS_ROW_REPO.test(String(text || '').trim());
+}
+
+/** Where the repository came from, in the row's words. */
+export function skillsRowSource(source) {
+  return source === 'default' ? 'The default for Dev' : 'Chosen on this Rancher';
+}
+
+/**
+ * Why the skills cannot be used, in one sentence (design 7.3, S1 to S5 without "Nothing was started."), from the
+ * status and message dev-api answered. `repo` is the one in use when known.
+ */
+export function skillsRowReason({ status = 0, message = '' } = {}, repo = '') {
+  const text = String(message || '');
+  const named = repo || (/([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)(?:@| has| could| would|:)/.exec(text) || [])[1] || 'The skills repository';
+
+  if (Number(status) === 409 || /No skills repository is set/.test(text)) {
+    return SKILLS_ROW_COPY.none;
+  }
+  if (/layout\.mjs/.test(text)) {
+    return `${ named } has no workspace layout (seed/layout.mjs), so Dev cannot set up a workspace from it.`;
+  }
+  if (/has no skills/.test(text)) {
+    return `${ named } has no skills, so your agent would have nothing to follow.`;
+  }
+  if (/could not resolve|would not send|Not Found|\b404\b|\b403\b/i.test(text)) {
+    return `${ named } does not exist on GitHub, or your GitHub token cannot read it.`;
+  }
+
+  return `Could not reach github.com from this Rancher to read the skills in ${ named }.`;
+}
+
+/**
+ * The row: `{ id, name, statusText, tone, line, note, face, caret, repo }`, as ConnectionRow draws it. `answer` is
+ * GET /skills' answer, or null with `failure` `{ status, message }` when it failed.
+ */
+export function skillsRowOf({ answer = null, failure = null } = {}) {
+  const base = { id: 'skills', name: SKILLS_ROW_COPY.name };
+  const useDefault = (def) => (def ? [{ id: 'use-default', label: `Use the default (${ def })` }] : []);
+
+  // A dev-api from before this release answers the skills with no repository: they are there, so they are ready.
+  if (answer && (answer.repo || Array.isArray(answer.skills))) {
+    const repo = answer.repo || '';
+    const count = Array.isArray(answer.skills) ? answer.skills.length : 0;
+    const github = { id: 'github', label: 'Open on GitHub', href: `https://github.com/${ repo }` };
+    const fallback = answer.source === 'chosen' && answer.default && answer.default !== repo ? useDefault(answer.default) : [];
+
+    if (answer.failure) {
+      return {
+        ...base,
+        repo,
+        statusText: 'Using a saved copy',
+        tone:       'attention',
+        line:       [repo, skillsRowSource(answer.source)],
+        note:       'Could not reach github.com from this Rancher. Agents use the copy Dev saved when it last read the repository.',
+        face:       { id: 'check', label: 'Check now' },
+        caret:      [{ id: 'change', label: 'Change the skills repository…' }, { id: 'open', label: 'Open skills' }],
+      };
+    }
+
+    return {
+      ...base,
+      repo,
+      statusText: 'Ready',
+      tone:       'done',
+      line:       [repo, skillsRowSource(answer.source), `${ count } skill${ count === 1 ? '' : 's' }`].filter(Boolean),
+      note:       '',
+      face:       { id: 'open', label: 'Open skills' },
+      caret:      [{ id: 'check', label: 'Check now' }, { id: 'change', label: 'Change the skills repository…' }, ...(repo ? [github] : []), ...(fallback.length ? [{ divider: true }, ...fallback] : [])],
+    };
+  }
+  if (!failure || Number(failure.status) === 409) {
+    return {
+      ...base,
+      repo:       '',
+      statusText: 'Agents cannot start',
+      tone:       'error',
+      line:       ['No skills repository'],
+      note:       SKILLS_ROW_COPY.none,
+      face:       { id: 'change', label: 'Choose a skills repository' },
+      caret:      [],
+    };
+  }
+
+  return {
+    ...base,
+    repo:       '',
+    statusText: 'Agents cannot start',
+    tone:       'error',
+    line:       [],
+    note:       skillsRowReason(failure),
+    face:       { id: 'change', label: 'Change the skills repository' },
+    caret:      [{ id: 'check', label: 'Check now' }],
+  };
+}
+
+/** The change sheet's result line after a check: the count, or the reason with "Nothing was saved." */
+export function skillsRowSaved(answer) {
+  const count = Array.isArray(answer?.skills) ? answer.skills.length : 0;
+
+  return `${ count } skill${ count === 1 ? '' : 's' } in ${ answer?.repo || 'the repository' }. Saved.`;
+}
+
+export function skillsRowRefused(failure, repo) {
+  return `${ skillsRowReason(failure, repo) } Nothing was saved.`;
+}

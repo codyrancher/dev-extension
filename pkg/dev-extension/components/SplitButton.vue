@@ -177,6 +177,14 @@ export default {
       type:    String,
       default: '',
     },
+    /**
+     * Something behind the face is unseen (pulse until seen, the person's rule): the control breathes, a 3px accent
+     * halo, until it is hovered, focused or pressed; still under reduced motion, a 1px accent edge.
+     */
+    pulse: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['pick', 'more'],
@@ -261,7 +269,7 @@ export default {
 <template>
   <div
     class="split-btn"
-    :class="{ 'split-btn--block': block, 'split-btn--small': small }"
+    :class="{ 'split-btn--block': block, 'split-btn--small': small, 'split-btn--pulse': pulse && !busy && !disabled }"
   >
     <button
       type="button"
@@ -337,6 +345,30 @@ export default {
   position:    relative;
   display:     inline-flex;
   align-items: stretch;
+}
+
+// Unseen: the whole control breathes in the accent until the person reaches it.
+.split-btn--pulse {
+  border-radius: var(--border-radius, 4px);
+  animation:     split-btn-unseen 2.4s ease-in-out var(--dev-unseen-cycles, infinite);
+
+  &:hover,
+  &:focus-within {
+    animation: none;
+  }
+}
+
+@keyframes split-btn-unseen {
+  0%,
+  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--dev-accent) 0%, transparent); }
+  50%  { box-shadow: 0 0 0 3px color-mix(in srgb, var(--dev-accent) 45%, transparent); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .split-btn--pulse {
+    animation:  none;
+    box-shadow: 0 0 0 1px var(--dev-accent);
+  }
 }
 
 /* `block`: the whole width, the main half growing and wrapping its words rather than spilling. */

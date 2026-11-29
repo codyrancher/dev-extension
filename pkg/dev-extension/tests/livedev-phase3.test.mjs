@@ -529,10 +529,13 @@ test('dev-api patches and deletes the UIPlugin by its name only, on the Lease ho
   await k.keep();
   assert.deepEqual(k.calls, [], 'not the holder: not a writer');
 
-  // Every UIPlugin request in dev-api names the one object; none is a create or a list.
+  // Every UIPlugin request in dev-api names one object: the live one, or Dev's own, which it only reads (onboarding
+  // P4, the default skills repository); none is a create or a list.
   const uses = [...server.matchAll(/\/uiplugins[^`'\n]*/g)].map((m) => m[0]);
 
-  assert.deepEqual([...new Set(uses)], ['/uiplugins/${ LIVE_PLUGIN_NAME }']);
+  assert.deepEqual([...new Set(uses)].sort(), ['/uiplugins/${ DEV_SETTINGS_PLUGIN.name }', '/uiplugins/${ LIVE_PLUGIN_NAME }']);
+  assert.equal((server.match(/uiplugins\/\$\{ DEV_SETTINGS_PLUGIN\.name \}/g) || []).length, 1, 'read once, in aiSkillsDefaultRefresh');
+  assert.match(server, /const plugin = await k8s\(`\/apis\/catalog\.cattle\.io\/v1\/namespaces\/\$\{ DEV_SETTINGS_PLUGIN\.namespace \}\/uiplugins\/\$\{ DEV_SETTINGS_PLUGIN\.name \}`\)\.catch/, 'a GET, no method');
   assert.doesNotMatch(server, /method: 'POST'[^\n]*uiplugins|uiplugins[^\n]*method: 'POST'/);
 });
 
@@ -553,6 +556,10 @@ test('the Role: get, patch and delete on the one name in cattle-ui-plugin-system
   assert.deepEqual(LIVE_PLUGIN_RULES, [
     {
       apiGroups: ['catalog.cattle.io'], resourceNames: ['dev-extension-live'], resources: ['uiplugins'], verbs: ['delete', 'get', 'patch'],
+    },
+    // Onboarding P4: read only, Dev's own UIPlugin, for the default skills repository its chart names.
+    {
+      apiGroups: ['catalog.cattle.io'], resourceNames: ['dev-extension'], resources: ['uiplugins'], verbs: ['get'],
     },
   ]);
   for (const rule of LIVE_PLUGIN_RULES) {

@@ -13,6 +13,7 @@ import {
 import { releasePinLine, releasePinStops } from '../release-pin.mjs';
 import { whoami as askWhoami } from '../ui-aggregator';
 import ConnectionsSection from '../components/connect/ConnectionsSection.vue';
+import SkillsRow from '../components/connect/SkillsRow.vue';
 import RemoveDevSection from '../components/setup/RemoveDevSection.vue';
 import DevVersionSection from '../components/version/DevVersionSection.vue';
 import { versionSheet, runnerOn } from '../release-updates';
@@ -35,7 +36,7 @@ export default {
   name: 'DevSettings',
 
   components: {
-    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, RemoveDevSection, DevVersionSection,
+    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, SkillsRow, RemoveDevSection, DevVersionSection,
     Page, Section, Stack, Row, Grid, Box, Divider,
     UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal,
   },
@@ -100,6 +101,13 @@ export default {
   watch: {
     '$route.hash'() {
       this.applyFocusTarget();
+    },
+    // A page loaded at #dev-version (Reload page, an inbox action from another tab) is scrolled there once the page
+    // is drawn: the call refresh() makes runs while the loading state still stands in for it, and found nothing.
+    '$fetchState.pending'(pending) {
+      if (!pending) {
+        this.$nextTick(() => this.applyFocusTarget());
+      }
     },
     '$route.query.focus'() {
       this.applyFocusTarget();
@@ -337,7 +345,35 @@ export default {
 
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        this.holdInView(el);
       }
+    },
+
+    /**
+     * Keep `el` in view while the sections above it fill in (Connections reads each account after the page is drawn,
+     * which moved Dev version out of sight: P5's pass, Reload page). Until the person scrolls, presses or types, or
+     * for ten seconds.
+     */
+    holdInView(el) {
+      if (typeof ResizeObserver === 'undefined' || !this.$el?.nodeType || this.$el.nodeType !== 1) {
+        return;
+      }
+      const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+      const observer = new ResizeObserver(() => {
+        const top = el.isConnected ? el.getBoundingClientRect().top : 0;
+
+        if (top < 0 || top > window.innerHeight * 0.6) {
+          el.scrollIntoView({ block: 'center' });
+        }
+      });
+      const stop = () => {
+        observer.disconnect();
+        events.forEach((name) => window.removeEventListener(name, stop, true));
+      };
+
+      observer.observe(this.$el);
+      events.forEach((name) => window.addEventListener(name, stop, true));
+      setTimeout(stop, 10_000);
     },
 
     async refresh() {
@@ -620,16 +656,18 @@ export default {
       </Section>
 
       <!-- Skills lives here rather than as a rail shortcut of its own: it is something you set up,
-           like the secrets, not somewhere you go often. -->
+           like the secrets, not somewhere you go often. Onboarding P4: one row says where they come from and
+           whether agents can use them, and Open skills is the page itself. -->
       <Section
         boxed
         title="Skills"
         icon="icon-file"
-        :to="skillsTo"
         id="skills"
         :tone="highlighted === 'skills' ? 'accent' : 'plain'"
         data-testid="settings-skills"
-      />
+      >
+        <SkillsRow />
+      </Section>
 
       <!--
         The disk itself.

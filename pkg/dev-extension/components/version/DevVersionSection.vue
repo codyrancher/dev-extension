@@ -94,7 +94,7 @@ export default {
 
     rowState(row) {
       return {
-        ready: 'ok', running: 'running', slow: 'warn', failed: 'error', pending: 'idle',
+        ready: 'ok', running: 'running', slow: 'warn', failed: 'error', pending: 'idle', same: 'info',
       }[row.status] || 'idle';
     },
 
@@ -280,6 +280,7 @@ export default {
               v-for="row in block.rows"
               :key="row.id"
               :state="rowState(row)"
+              :muted="row.status === 'same'"
               :data-row="row.id"
               :data-status="row.status"
               data-testid="dev-version-row"
@@ -315,11 +316,10 @@ export default {
                     align="center"
                   >
                     <UiText
-                      size="xs"
-                      mono
+                      size="sm"
                       tone="accent"
                     >
-                      {{ row.object }}
+                      See it in Rancher
                     </UiText>
                     <UiIcon
                       name="icon-external-link"

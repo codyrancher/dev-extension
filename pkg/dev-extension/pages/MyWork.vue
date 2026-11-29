@@ -2,28 +2,27 @@
 // My Work: the page Dev opens on. A column of widgets (home/widgets.ts) whose order and settings are a
 // YAML layout in a ConfigMap (home-layout.mjs, MY_WORK_LAYOUT) that an agent changes when asked: the page
 // reads it every few seconds while it is seen, so a change shows without a reload. Nothing here edits the
-// layout. Customize is a card, like the nav headings', suggesting what to ask an agent and opening a
-// conversation with that prompt and the layout's schema in its box.
+// layout. Customize is a card at the end of the column (onboarding P4, R14): its button opens the agent with a
+// change naming widgets on the page in its box, unsent.
 //
 // The old tabs' addresses (`#reviewing`, `#dependabot`, ...) scroll to the widget that replaced them. The
 // queue is the cluster default owner's GitHub work, one person per cluster as dev-api has always read it,
 // so the header says whose it is when that is not the viewer's.
 import { NarrowMixin } from '../design/narrow';
 import {
-  Page, Stack, Row, Tiles, Tile, UiButton, UiIconButton, UiMenu, UiText, UiDialog, UiSplitButton,
-  UiSkeleton, UiEmptyState, UiModal,
+  Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiIconButton, UiMenu, UiText, UiDialog, UiSplitButton,
+  UiSkeleton, UiEmptyState,
 } from '../ui';
-import HoverCard from '../components/HoverCard.vue';
-import hoverCard from '../components/hover-card';
 import HomeFrame from '../components/home/HomeFrame.vue';
-import LayoutPrompts from '../components/home/LayoutPrompts.vue';
 import {
-  layoutOf, widgetForHash, defaultLayout, LAYOUT_PROMPTS, LAYOUT_HINT, layoutPrompt, MY_WORK_LAYOUT,
+  layoutOf, widgetForHash, LAYOUT_HINT, MY_WORK_LAYOUT,
 } from '../home-layout.mjs';
+import { customizePrompts, FIRST_RUN_CUSTOMIZE } from '../first-run-copy.mjs';
+import { firstStepsShown, firstStepsRecordNow } from '../home/first-steps';
 import {
   home, useSources, setHomeStore, refreshHome, serviceState,
 } from '../home/home-data';
-import { layoutSource, watchLayout, layoutYaml } from '../home/layout-source';
+import { layoutSource, watchLayout } from '../home/layout-source';
 import { requireSetup } from '../home/setup-gate';
 import { WIDGETS } from '../home/widgets';
 import { startAgentConversationWith } from '../overlay';
@@ -42,10 +41,10 @@ const PAGE_SOURCES = ['prefs', 'setup', 'queue', 'workspaces'];
 export default {
   name: 'DevMyWork',
 
-  mixins: [NarrowMixin, hoverCard],
+  mixins: [NarrowMixin],
 
   components: {
-    Page, Stack, Row, Tiles, Tile, UiButton, UiIconButton, UiMenu, UiText, UiDialog, UiSplitButton, UiSkeleton, UiEmptyState, UiModal, HoverCard, HomeFrame, LayoutPrompts,
+    Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiIconButton, UiMenu, UiText, UiDialog, UiSplitButton, UiSkeleton, UiEmptyState, HomeFrame,
   },
 
   data() {
@@ -58,12 +57,9 @@ export default {
       dismissed:    {},
       /** Setup had a required step open during this visit: it stays to say "You're set up". */
       setupWasOpen: false,
-      prompts:      LAYOUT_PROMPTS,
-      hint:         LAYOUT_HINT,
       emptyPrompt:  EMPTY_PROMPT,
       cardError:    '',
-      /** The prompts' dialog, a phone's Customize. */
-      customizeOpen: false,
+      customize:    FIRST_RUN_CUSTOMIZE,
     };
   },
 
@@ -87,10 +83,24 @@ export default {
       return step ? step.state === 'done' : !!home.jira.queue?.configured;
     },
 
+    /** First steps is drawn (onboarding P4): the setup widget stays first, open, whatever the layout says. */
+    firstSteps() {
+      return firstStepsShown();
+    },
+
     layout() {
       return layoutOf(layoutSource.doc, {
-        setupReady: this.setupReady, setupJustDone: this.setupWasOpen && this.setupReady, jiraConnected: this.jiraConnected,
+        setupReady: this.setupReady && !this.firstSteps, setupJustDone: this.setupWasOpen && this.setupReady, jiraConnected: this.jiraConnected,
       });
+    },
+
+    /** Customize's prompts, naming widgets on the page: the face's first, then the caret's (first-run-copy.mjs). */
+    customizePrompts() {
+      return customizePrompts(this.widgets);
+    },
+
+    customizeCaret() {
+      return this.customizePrompts.slice(1).map((prompt, i) => ({ id: `prompt-${ i + 1 }`, label: prompt }));
     },
 
     widgets() {
@@ -152,11 +162,10 @@ export default {
       return home.queue.checkedAt ? ago(home.queue.checkedAt) : '';
     },
 
-    /** The phone's page menu: what the header's split and Customize hold on a desktop. */
+    /** The phone's page menu: what the header's split holds on a desktop. */
     pageMenu() {
       return [
         { id: 'github', label: 'Read GitHub now', icon: 'icon-git' },
-        { id: 'customize', label: 'Customize', icon: 'icon-edit' },
       ];
     },
 
@@ -223,7 +232,14 @@ export default {
 
   methods: {
     isOpen(widget) {
-      return this.opened[widget.id] ?? !widget.collapsed;
+      return this.opened[widget.id] ?? (!widget.collapsed || this.openForFirstReview(widget));
+    },
+
+    /** "PRs assigned to me" is drawn open until the person's first review is posted (onboarding P4, R25). */
+    openForFirstReview(widget) {
+      const record = firstStepsRecordNow();
+
+      return !!record && !record.review && widget.type === 'pr-list' && widget.config?.source === 'review';
     },
 
     setOpen(widget, open) {
@@ -288,43 +304,30 @@ export default {
       this.stopHold = stop;
     },
 
-    // ── Customize: a card of prompts, as the nav headings have ──
+    // ── Customize: one card at the end of the column ──
 
     pageMenuPick(id) {
-      if (id === 'customize') {
-        this.customizeOpen = true;
-      } else {
-        this.refresh(id);
-      }
+      this.refresh(id);
     },
 
-    showCustomize(event) {
-      this.openCard({ id: 'my-work-layout' }, event, { label: 'Change My Work' });
-    },
+    customizePick(id) {
+      const n = id === 'face' ? 0 : Number(String(id).replace('prompt-', ''));
 
-    /** A tap has no hover: it opens the card at once. Escape or a press elsewhere closes it. */
-    toggleCustomize(event) {
-      const anchor = event?.currentTarget;
-
-      if (!this.card && anchor?.getBoundingClientRect) {
-        this.cardHover.cancel();
-        this.card = { item: { id: 'my-work-layout' }, label: 'Change My Work', anchor };
-      }
+      this.promptAgent(this.customizePrompts[n] || this.customizePrompts[0]);
     },
 
     /**
-     * "prompting an agent": a new conversation in the drawer with the prompt in its box, and the layout's
-     * schema and the layout drawn now under it, so the agent can write it even with no ConfigMap yet.
-     * The agent is the one thing this needs, so the setup gate asks for it first.
+     * A new conversation in the drawer with the prompt in its box, unsent: the agent's own guide carries the layout's
+     * reference and how to read the layout drawn now (seed/agent/session-claude.md, "Changing My Work"). The agent
+     * is the one thing this needs, so the setup gate asks for it first.
      */
     async promptAgent(prompt) {
-      this.dropCard();
       this.cardError = '';
       if (!await requireSetup(['agent'], 'An agent changes My Work\'s layout for you.')) {
         return;
       }
       try {
-        await startAgentConversationWith(layoutPrompt(prompt, layoutYaml(layoutSource.doc || defaultLayout())), 'my-work-layout');
+        await startAgentConversationWith(prompt, 'my-work-layout');
       } catch (e) {
         this.cardError = e?.message || String(e);
       }
@@ -399,21 +402,6 @@ export default {
         >
           {{ home.queue.reading ? 'Reading…' : 'Refresh' }}
         </UiSplitButton>
-        <UiButton
-          v-if="!narrow"
-          variant="secondary"
-          left-icon="edit"
-          aria-haspopup="dialog"
-          :aria-expanded="String(!!card)"
-          data-testid="my-work-customize"
-          @click="toggleCustomize"
-          @mouseenter="showCustomize"
-          @mouseleave="hideCard"
-          @focus="showCustomize"
-          @blur="hideCard"
-        >
-          Customize
-        </UiButton>
       </Row>
     </template>
 
@@ -506,37 +494,51 @@ export default {
           />
         </Tile>
       </Tiles>
+
+      <!-- Customize (onboarding P4, R14): what can change, how, and that the layout is everyone's. -->
+      <Card
+        v-if="layoutSource.read && widgets.length"
+        data-testid="my-work-customize-card"
+      >
+        <Row
+          gap="4"
+          align="center"
+          justify="between"
+          wrap
+        >
+          <Stack
+            gap="1"
+            fill
+          >
+            <UiHeading :level="3">
+              {{ customize.heading }}
+            </UiHeading>
+            <UiText
+              as="p"
+              size="md"
+              tone="secondary"
+            >
+              {{ customize.text }}
+            </UiText>
+          </Stack>
+          <UiSplitButton
+            variant="secondary"
+            :options="[{ id: 'face', label: customize.face }]"
+            :menu="customizeCaret"
+            value="face"
+            :label="customize.face"
+            :block="narrow"
+            menu-max="360px"
+            more-label="More ways to customize My Work"
+            testid="my-work-customize"
+            @pick="customizePick"
+          >
+            {{ customize.face }}
+          </UiSplitButton>
+        </Row>
+      </Card>
     </Stack>
 
-    <HoverCard
-      v-if="card"
-      :card="card"
-      @keep="keepCard"
-      @hide="hideCard"
-      @drop="dropCard"
-    >
-      <template #body>
-        <LayoutPrompts
-          :prompts="prompts"
-          :hint="hint"
-          @ask="promptAgent"
-        />
-      </template>
-    </HoverCard>
-
-    <!-- A phone has no hover, and a card beside the button has no room: the same prompts in a dialog. -->
-    <UiModal
-      v-if="customizeOpen"
-      title="Change My Work"
-      testid="my-work-customize-dialog"
-      @close="customizeOpen = false"
-    >
-      <LayoutPrompts
-        :prompts="prompts"
-        :hint="hint"
-        @ask="customizeOpen = false; promptAgent($event)"
-      />
-    </UiModal>
 
     <!-- No toast (the notifications rules, 2026-11-27): a row says what its press did, on its own button. -->
     <UiDialog

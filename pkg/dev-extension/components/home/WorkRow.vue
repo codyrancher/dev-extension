@@ -98,7 +98,7 @@ export default {
         subject:   r.key || `${ kind }:${ r.number || r.slug || r.id }`,
         task,
         title:     this.shownTitle,
-        needs:     this.state || this.actions?.primary?.label || '',
+        needs:     this.$props.state || this.actions?.primary?.label || '',
         repo:      r.repo || '',
         number:    Number(r.number) || 0,
         url:       r.url || this.href || '',
@@ -137,7 +137,10 @@ export default {
     factsLine() {
       const r = this.row || {};
 
-      return [r.number ? `#${ r.number }` : (r.key || ''), r.repo && r.repo !== 'rancher/dashboard' ? r.repo : '', this.state].filter(Boolean).join(' · ');
+      // `this.$props.state`, never `this.state`: Rancher's shell gives every component a `state` of its own (its fetch
+      // mixin's `{ pending, error, timestamp }`), which wins over a prop of that name in script, and the menu read
+      // "#19204 · [object Object]".
+      return [r.number ? `#${ r.number }` : (r.key || ''), r.repo && r.repo !== 'rancher/dashboard' ? r.repo : '', this.$props.state].filter((part) => typeof part === 'string' && part).join(' · ');
     },
 
     label() {
