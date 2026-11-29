@@ -915,7 +915,7 @@ test('the page: prDetail is the composed frames, the 25-second cache and every f
   assert.match(submit, /api\(prPath\(repo, num, '\/review\/submit'\), \{ method: 'POST', body: JSON\.stringify\(\{ event, note \}\) \}\)/);
   assert.match(submit, /prFrames\.take\(repo, num, answer\.review\);/);
   assert.doesNotMatch(submit, /submitted_at|comments\/|resolveAnchors|upload/);
-  for (const file of ['components/WorkspacePr.vue', 'components/WorkspaceRail.vue', 'focus-artifacts.ts', 'focus-review.ts', 'pages/Focus.vue', 'components/focus/PrSheet.vue']) {
+  for (const file of ['components/WorkspacePr.vue', 'components/WorkspaceRail.vue']) {
     assert.doesNotMatch(read(file), /forgetPrDetail|commentsRevision|comments\/revision/, file);
   }
   // The PR tab follows the two pushes; it polls nothing and reads nothing on an item push.
@@ -923,9 +923,6 @@ test('the page: prDetail is the composed frames, the 25-second cache and every f
 
   assert.match(tab, /stopPr = holdPr\(repo\.value, number\.value, \(d\) => pushed\(d\)\);/);
   assert.doesNotMatch(tab, /watchGithubItem|watchPath|review-run`/);
-  // The writes a page makes name the repository wherever the page knows it.
-  assert.match(read('pages/Focus.vue'), /updateComment\(note\.pr, note\.commentId, \{ status: 'approved' \}, cardRepo\(\)\)/);
-  assert.match(read('focus-review.ts'), /listComments\(pr, repo\)/);
   // A finding is deleted in the workspace's FindingsSection, which the pull request view's tracker draws.
   assert.match(read('components/review/FindingsSection.vue'), /deleteComment\(this\.prNumber, c\.id, this\.repo\)/);
 });

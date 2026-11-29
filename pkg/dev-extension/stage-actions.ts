@@ -1,12 +1,7 @@
 /**
  * What can be done to a piece of work at the stage it is at - one definition for every view.
  *
- * The workspace's standard view (the rail) and the Focus deck both offer actions on the same work,
- * and they were written twice: the rail's per stage, the deck's per card. So a draft PR read
- * "Mark ready for review" and a skill in one place and "Mark it ready for review, Open the pull
- * request, Walk me through it, Request changes, Open the build" in the other - two answers to the
- * one question "what can I do about this now". This is the rail's answer, moved here unchanged,
- * and both views ask it.
+ * The rail's answer to "what can I do about this now", kept apart from the page that draws it:
  *
  *   - `stageAction` is the stage's headline, detail, primary and tools, for a fix or a review;
  *   - `stageRow` is the row the rail draws from it: the primary first, then your decisions, then
@@ -19,7 +14,7 @@
  */
 import type { WorkspaceStatus } from './workspace-status';
 import {
-  skillsFor, ACTION_TEMPLATES, promptVars, expandPrompt, contextClause, skillPrompt,
+  skillsFor, ACTION_TEMPLATES,
 } from './workspace-rail';
 import type { SkillButton } from './workspace-rail';
 import { pickConversation, isDiscussion } from './conversation-pick.mjs';
@@ -292,50 +287,6 @@ export function stageRow(s: WorkspaceStatus | any, stage: string, issue = 0): St
   const all = [...mine, ...theirs, ...skills];
 
   return [...all.filter((a) => a.isPrimary), ...all.filter((a) => !a.isPrimary)];
-}
-
-/** The stages of a fix where what the agent made is there to be changed: on the branch, or up. */
-const CHANGEABLE = new Set(['code', 'draft', 'review', 'feedback']);
-
-/**
- * The row a Focus card draws: the rail's, and "Request a change" where a fix has work to change.
- *
- * The one difference between the two views, and on purpose. The rail has the workspace's
- * conversation on the page with its own box to type in - which is why the draft stage above has no
- * "Ask for a change" - and a card has no such box. So the card offers the request as a button, the
- * text is typed on the card, and it goes to the conversation the rail would have sent it to
- * (`sayInWorkspace`). Not while the agent is asking something: the answer comes first.
- */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function cardRow(s: WorkspaceStatus | any, stage: string, issue = 0): StageRowItem[] {
-  const row = stageRow(s, stage, issue);
-
-  if (s?.kind !== 'fix' || !CHANGEABLE.has(stage) || s.agent === 'input') {
-    return row;
-  }
-
-  const request: StageRowItem = {
-    key: 'agent:Request a change', label: 'Request a change', run: 'requestChange', isPrimary: false, ai: true, title: 'Say what should change: it goes to the workspace\'s conversation and the agent starts on it',
-  };
-  // First of the agent's: the open-ended one, before the stage's named skills.
-  const at = row.findIndex((item) => item.ai && !item.isPrimary);
-
-  return at < 0 ? [...row, request] : [...row.slice(0, at), request, ...row.slice(at)];
-}
-
-/**
- * The prompt an agent's action sends, filled in: the person's edited template where there is one
- * (the rail's middle-click editor, keyed by skill or by run), the shipped one where not. '' for a
- * decision, which sends nothing.
- */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function stagePrompt(item: { run: string; skill?: SkillButton }, s: WorkspaceStatus | any, issue: number, workspace: string, repo: string, edited: Record<string, string> = {}): string {
-  if (item.skill) {
-    return skillPrompt(item.skill, s, issue, workspace, edited[item.skill.skill] || '', repo);
-  }
-  const template = edited[item.run] || ACTION_TEMPLATES[item.run] || '';
-
-  return template ? expandPrompt(template, [...promptVars(s, issue, workspace, repo), contextClause(s)]) : '';
 }
 
 /**

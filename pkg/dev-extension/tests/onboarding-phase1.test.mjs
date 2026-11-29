@@ -355,7 +355,7 @@ test('requireSetup: never throws, never navigates, lets the action run where nob
   assert.match(fn, /\} catch \{[\s\S]*return true;/);
   assert.doesNotMatch(fn, /router|\$router|location/);
   for (const [file, needs] of [
-    ['pages/Focus.vue', /requireSetup\(\['github', 'agent'\]/], ['components/WorkspaceRail.vue', /requireSetup\(\['github', 'agent'\]/],
+    ['components/WorkspaceRail.vue', /requireSetup\(\['github', 'agent'\]/],
     ['components/AgentPanel.vue', /requireSetup\(\['agent'\]/], ['components/GlobalConversations.vue', /requireSetup\(\['agent'\]/],
     ['components/CreateWorkspaceModal.vue', /requireSetup\(\['github', 'author'\]/],
   ]) {
@@ -581,9 +581,7 @@ test('live differs when its checkout has uncommitted changes or its commit is no
 test('every agent-starting entry point asks for setup first, and forks say why they do not', () => {
   for (const [file, re] of [
     ['components/WorkspaceRail.vue', /async focusAsk\(\) \{\n\s+if \(!this\.conversations\.length\) \{\n[^\n]*\n\s+if \(!await requireSetup\(\['agent'\]/],
-    ['components/code/CodeDiscussion.vue', /requireSetup\(\['agent'\]/], ['focus-agent.ts', /requireSetup\(\['agent'\]/],
-    ['components/focus/FocusCard.vue', /requireSetup\(\['agent'\]/], ['components/focus/ChangeSet.vue', /requireSetup\(\['agent'\]/],
-    ['components/focus/ReviewPass.vue', /requireSetup\(\['agent'\]/], ['components/DevSidebar.vue', /requireSetup\(\['agent'\]/],
+    ['components/code/CodeDiscussion.vue', /requireSetup\(\['agent'\]/], ['components/DevSidebar.vue', /requireSetup\(\['agent'\]/],
   ]) {
     assert.match(read(file), re, file);
   }
@@ -594,64 +592,7 @@ test('every agent-starting entry point asks for setup first, and forks say why t
   assert.match(read('github-token-check.ts'), /signal:  stop\.signal,/, 'the GitHub check gives up');
   // A preview's Retry setup (P2: the split button's pick) changes nothing.
   assert.match(read('components/setup/ClusterSetup.vue'), /async pickProgress\(id\) \{\n\s+if \(this\.preview\) \{\n\s+return;/);
-  assert.match(read('pages/Focus.vue'), /<InboxBell \/>/, 'the Focus deck has the inbox');
 });
-
-// ── 14. Focus's "Ask the agent" on a workspace card (round 3) ──────────────────────────────────
-
-test('Focus asks for setup only when a workspace card\'s question would start the workspace\'s first conversation', async() => {
-  const { stripTypeScriptTypes } = await import('node:module');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'focus-agent-'));
-  const calls = [];
-
-  // The roads, stubbed: whether the workspace has conversations, and what the gate answers, are the test's.
-  fs.writeFileSync(path.join(dir, 'reviews.mjs'), `
-export const listConversations = async (ws) => { globalThis.fa.calls.push('list ' + ws); if (globalThis.fa.listFails) throw new Error('no'); return globalThis.fa.held; };
-export const openConversation = async (ws) => { globalThis.fa.calls.push('open ' + ws); return { id: 'p-' + ws + '-1' }; };
-export const sayInConversation = async (c, p) => { globalThis.fa.calls.push('say ' + c.id + ' ' + p); };
-`);
-  fs.writeFileSync(path.join(dir, 'agent.mjs'), `
-export const agentSessions = async () => [];
-export const startAgentSession = async () => 'agent-1';
-export const queueSessionPrompt = async () => {};
-`);
-  fs.writeFileSync(path.join(dir, 'setup.mjs'), `
-export const requireSetup = async (needs) => { globalThis.fa.calls.push('gate ' + needs.join()); return globalThis.fa.allow; };
-`);
-  fs.writeFileSync(path.join(dir, 'focus-agent.mjs'), stripTypeScriptTypes(read('focus-agent.ts'))
-    .replace("from './reviews';", "from './reviews.mjs';").replace("from './agent';", "from './agent.mjs';")
-    .replace("from './setup-status';", "from './setup.mjs';"));
-  globalThis.fa = {
-    calls, held: [], allow: false, listFails: false,
-  };
-  const { conversationFor, queueForLater } = await import(path.join(dir, 'focus-agent.mjs'));
-  const task = { workspace: 'ws' };
-
-  // No conversation yet, and the person cancels: nothing is made, and the caller is told.
-  await assert.rejects(conversationFor(task), /coding agent is not set up/);
-  await assert.rejects(queueForLater(task, 'hi'), /coding agent is not set up/);
-  assert.deepEqual(calls, ['list ws', 'gate agent', 'list ws', 'gate agent']);
-  // They finish it: the conversation is made, and the prompt goes in.
-  calls.length = 0;
-  globalThis.fa.allow = true;
-  assert.deepEqual(await conversationFor(task), { id: 'p-ws-1', workspace: 'ws' });
-  await queueForLater(task, 'hi');
-  assert.deepEqual(calls, ['list ws', 'gate agent', 'open ws', 'list ws', 'gate agent', 'open ws', 'say p-ws-1 hi']);
-  // One already there: no gate at all, since nothing new starts.
-  calls.length = 0;
-  globalThis.fa.allow = false;
-  globalThis.fa.held = [{ id: 'p-ws-1' }];
-  assert.deepEqual(await conversationFor(task), { id: 'p-ws-1', workspace: 'ws' });
-  assert.deepEqual(calls, ['list ws', 'open ws']);
-  // A list that cannot be read asks nothing, as before the gate.
-  calls.length = 0;
-  globalThis.fa.listFails = true;
-  await conversationFor(task);
-  assert.deepEqual(calls, ['list ws', 'open ws']);
-  fs.rmSync(dir, { recursive: true, force: true });
-  delete globalThis.fa;
-});
-
 
 test('live differing from stable pulses the switcher and the Live entries slowly, and holds still under reduced motion', () => {
   // Since 2026-11-27 the pulse is the design consult's unseen pulse (design/tokens.css `dev-unseen`, `dev-halo`): a

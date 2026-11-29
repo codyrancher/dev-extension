@@ -7,11 +7,7 @@
  * pull request instead of the picker. The dialog kept a list of menu class names to stand aside
  * for; anything not on the list - the reviewer picker, the comment pop-out - was closed with
  * whatever was under it. Here the order something opened in is the order Escape takes them back.
- *
- * Also the deck's question - is anything open over it? - because a pile of open things answers
- * it already. See `overlayOpen`.
  */
-import { computed, ref } from 'vue';
 
 export interface Layer {
   /**
@@ -27,22 +23,12 @@ export interface Layer {
   onOutside?: (event: PointerEvent) => void;
   /** Whether a press landed in it: its panel, and the control that opened it. */
   contains?: (node: Node) => boolean;
-  /**
-   * Whether the Focus deck should leave the arrow keys and the wheel alone while this is open.
-   * Everything but a hover card, which opens under a resting pointer and should not take the
-   * wheel from somebody who has only moved it.
-   */
-  holds?: boolean;
 }
 
 const stack: Layer[] = [];
-const held = ref(0);
 
 /** The layer that was on top when the current press began. See `pressBegan`. */
 let pressedOn: Layer | null = null;
-
-/** Whether anything that holds the deck's keys is open. */
-export const overlayOpen = computed(() => held.value > 0);
 
 /*
  * What a control inside a layer opens on the body without being a layer of ours: the shell's
@@ -76,8 +62,8 @@ function onPress(event: PointerEvent) {
  * Put a layer on the pile; the answer takes it off again.
  *
  * Listened for on the window in the capture phase, so the pile hears a key or a press before
- * anything on the page does - which is the point: the page's own Escape bindings (the deck's, a
- * terminal's) are under whatever is open over them.
+ * anything on the page does - which is the point: the page's own Escape bindings (a terminal's)
+ * are under whatever is open over them.
  */
 export function openLayer(layer: Layer): () => void {
   // Nothing to put on the pile: a null there would take every key after it down with it.
@@ -89,9 +75,6 @@ export function openLayer(layer: Layer): () => void {
     window.addEventListener('pointerdown', onPress, true);
   }
   stack.push(layer);
-  if (layer.holds !== false) {
-    held.value += 1;
-  }
 
   return () => {
     const at = stack.indexOf(layer);
@@ -100,9 +83,6 @@ export function openLayer(layer: Layer): () => void {
       return;
     }
     stack.splice(at, 1);
-    if (layer.holds !== false) {
-      held.value = Math.max(0, held.value - 1);
-    }
     if (!stack.length) {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('pointerdown', onPress, true);

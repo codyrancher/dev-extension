@@ -4,8 +4,7 @@
  *
  * A hunk is six lines either side of a change, and the question it raises most often is what the
  * rest of it looks like - whether the thing being called is defined above, whether the branch
- * being removed is the only one. Going and finding out meant leaving for GitHub, and coming back
- * to a deck that had moved on.
+ * being removed is the only one. Going and finding out meant leaving for GitHub.
  *
  * So the run that was on screen stays marked, the file opens scrolled to it, and the same
  * renderer draws it as drew the hunk - the same places, the same colours, the same width. The
@@ -101,10 +100,8 @@ watch(() => [props.path, props.mark?.[0]], read);
 </script>
 
 <template>
-  <!-- DevModal, the one dialog: the veil, the teleport out of the deck's transform, Escape and
-       the phone's full screen are its. -->
+  <!-- DevModal, the one dialog: the veil, the teleport, Escape and the phone's full screen are its. -->
   <DevModal
-    focus
     size="large"
     :title="path"
     :subtitle="at"

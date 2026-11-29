@@ -102,16 +102,14 @@ function overflows(node, within) {
 
 /**
  * The thing, over the page: a DevModal of its own, taken down when it closes.
- *
- * In the Focus view's look when the comment was in that view, the way the view's own dialogs are.
  */
-function openOver(html, label, focus) {
+function openOver(html, label) {
   sheet();
 
   const host = document.createElement('div');
   const app = createApp({
     render: () => h(DevModal, {
-      title: label, size: 'large', padded: true, focus, onClose: shut,
+      title: label, size: 'large', padded: true, onClose: shut,
     }, {
       // Already rendered markdown that was sanitised on the way in, handed over as it is.
       default: () => h('div', { class: 'md-popover__body', innerHTML: html }),
@@ -160,7 +158,7 @@ export function scanPopouts(root) {
     button.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      openOver(node.outerHTML, node.tagName === 'TABLE' ? 'Table' : 'Block', !!wrap.closest('.dev-focus'));
+      openOver(node.outerHTML, node.tagName === 'TABLE' ? 'Table' : 'Block');
     });
     wrap.appendChild(button);
   }

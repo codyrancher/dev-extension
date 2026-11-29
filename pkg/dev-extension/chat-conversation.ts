@@ -5,13 +5,13 @@
 // queue, the pending messages, the questions, the tool calls, the subagents, the model options -
 // lifted out so that *where* a conversation is drawn is a separate question from *what* it is.
 //
-// It was lifted because the Focus deck's bar needed to be a chat rather than a button that
-// opens one, and the only two ways to do that from a 4,137-line component are to embed the
-// component (which drags its drawer, its toggle and its own idea of layout onto a bar) or to
-// write the send path a second time (which drifts: there are four places in here that know what
-// "claude has not recorded this message yet" means, and two copies of them would disagree
-// within a week). So neither: one conversation, two skins. ChatPane.vue is the drawer's skin and
-// components/focus/FocusChatBar.vue is the bar's, and both of them call this.
+// It was lifted because a second view needed to be a chat rather than a button that opens one,
+// and the only two ways to do that from a 4,137-line component are to embed the component (which
+// drags its drawer, its toggle and its own idea of layout along) or to write the send path a
+// second time (which drifts: there are four places in here that know what "claude has not
+// recorded this message yet" means, and two copies of them would disagree within a week). So
+// neither: one conversation, two skins. ChatPane.vue is the drawer's skin and
+// components/chat/InlineChat.vue is the compact one, and both of them call this.
 //
 // Two things feed it, both read out of the pod the pane runs in - see chat.ts for the detail:
 //
@@ -114,10 +114,9 @@ export interface ConversationSource {
   /**
    * Whether to read at all.
    *
-   * Reading is a socket held open (the push, step A5c) or a read every 1.5 seconds, and the Focus
-   * bar exists on the page from the moment it loads while the conversation behind it is not made
-   * until somebody opens or asks something. So a host says when it wants reading to start, and a
-   * host that does not care leaves this alone.
+   * Reading is a socket held open (the push, step A5c) or a read every 1.5 seconds, and a chat can
+   * be on the page before anybody looks at it. So a host says when it wants reading to start, and
+   * a host that does not care leaves this alone.
    */
   enabled?: boolean;
 }
@@ -461,8 +460,7 @@ export type Conversation = ReturnType<typeof useConversation>;
  * One conversation, read and written.
  *
  * `source` is a getter rather than a plain object so a host can change which conversation this
- * is - the Focus bar switches from the panel's own to a workspace's when a card is asked about -
- * without tearing the composable down. Everything derived from it recomputes, and the watcher
+ * is without tearing the composable down. Everything derived from it recomputes, and the watcher
  * below throws away the transcript that belonged to the old one.
  */
 export function useConversation(source: () => ConversationSource) {
@@ -1653,9 +1651,8 @@ export function useConversation(source: () => ConversationSource) {
   /**
    * Send what is in the draft.
    *
-   * The one send path. Everything that puts words into this conversation - the drawer's box, the
-   * Focus bar collapsed, the Focus bar open, a card's "ask the agent" button - ends here, which
-   * is the point of the whole file: there is one definition of what happens between pressing
+   * The one send path. Everything that puts words into this conversation - the drawer's box, an
+   * inline chat's box, a shortcut's question - ends here, which is the point of the whole file: there is one definition of what happens between pressing
    * Enter and the message being accounted for.
    */
   async function send(): Promise<void> {
@@ -1830,27 +1827,6 @@ export function useConversation(source: () => ConversationSource) {
     if (images === draftImages.value) {
       draftImages.value = {};
     }
-  }
-
-  /**
-   * Put a prompt into this conversation from somewhere that is not the box.
-   *
-   * A Focus card's "ask the agent" buttons used to queue their prompt through the agent API and
-   * then open a terminal drawer over the card you had asked about. They come through here now, so
-   * what a card asks is accounted for exactly like something typed: it appears in the log as
-   * yours, it is reconciled against the transcript, and it is in the conversation the bar is
-   * already showing. See pages/Focus.vue.
-   */
-  async function ask(prompt: string): Promise<boolean> {
-    const text = String(prompt || '').trim();
-
-    if (!text) {
-      return false;
-    }
-    draft.value = text;
-    await send();
-
-    return !error.value;
   }
 
   /** Send a message the pane never recorded, again. */
@@ -3421,8 +3397,7 @@ export function useConversation(source: () => ConversationSource) {
   /**
    * The conversation changed under us: a different pane id is a different transcript, a different
    * queue and a different set of pending messages, and carrying any of them across would show one
-   * conversation's words inside another. The Focus bar does exactly this when a card with a
-   * workspace is asked about.
+   * conversation's words inside another.
    */
   /**
    * Everything read about the conversation dropped and read again from nothing: another conversation in this
@@ -3477,8 +3452,8 @@ export function useConversation(source: () => ConversationSource) {
       return;
     }
     // Each conversation its own draft: the one being left keeps what was typed in it, and this one gets
-    // back its own. From no conversation at all to one (the Focus bar typed into before its conversation
-    // is made), what was typed was for this one, and stays in the box.
+    // back its own. From no conversation at all to one (a box typed into before its conversation is
+    // made), what was typed was for this one, and stays in the box.
     draftSaving.cancel();
     if (before) {
       keepDraft(before);
@@ -3491,9 +3466,8 @@ export function useConversation(source: () => ConversationSource) {
   /**
    * Reading starts when the host says it may, not at mount.
    *
-   * The Focus bar is on the page from the moment it loads and the conversation behind it is not
-   * made until somebody opens or asks something, so a poll on mount would be an exec every 1.5
-   * seconds into a pane that does not exist. `immediate` so a host that is enabled from the start
+   * A chat can be on the page before the conversation behind it is made, so a poll on mount would
+   * be an exec every 1.5 seconds into a pane that does not exist. `immediate` so a host that is enabled from the start
    * - every chat in the drawer - behaves exactly as it did when this was `mounted()`.
    */
   watch(enabled, (on) => {
@@ -3609,7 +3583,6 @@ export function useConversation(source: () => ConversationSource) {
     sendAnyway,
     clearSecretDraft,
     secretWarning,
-    ask,
     resend,
     discard,
     sendCommand,

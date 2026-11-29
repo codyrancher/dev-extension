@@ -1,5 +1,5 @@
 /**
- * What My Work, Focus and the pull request pages know of GitHub, and the changes they make to it.
+ * What My Work and the pull request pages know of GitHub, and the changes they make to it.
  *
  * From dev-api, not from GitHub. Until step B4b of the data-model refactor this file asked
  * api.github.com itself with the person's own token - the queue's five searches, the board
@@ -16,7 +16,7 @@ import {
 } from './github-store';
 import { watch } from './events';
 import {
-  MY_WORK_QUEUE_PATH, queueStanding, queueTrouble, workOfQueue, scopeWork
+  MY_WORK_QUEUE_PATH, queueStanding, queueTrouble, workOfQueue
 } from './my-work-standing.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -267,14 +267,6 @@ export function watchMyWorkQueue(onQueue: (queue: GithubQueue) => void): () => v
 }
 
 /**
- * The work as Focus draws it: the queue, narrowed to the repositories its config names (`repos`, and
- * not `without`). Null with the queue's standing when there is nothing to draw.
- */
-export function scopedWork(queue: GithubQueue, repos?: string[], without?: string[]): GithubWork | null {
-  return queue.work ? scopeWork(queue.work, repos, without) as GithubWork : null;
-}
-
-/**
  * Move an issue's board Status forward to the first of `wanted` its board offers, and answer the
  * status it ends up with (`changed` says whether this moved it), or null for an issue on no board
  * with such a column. Made by dev-api (POST /github/write, `set-issue-status`) since step B4b, as
@@ -296,21 +288,6 @@ export async function rerunFailed(repo: string, run: GithubRun, pr = 0): Promise
   // Through dev-api, which reads the pull request's checks again as they start rather than when the
   // clock next looks.
   await writeGithub('POST', `/repos/${ repo }/actions/runs/${ run.id }/rerun-failed-jobs`, undefined, pr > 0 ? { repo, number: pr } : null);
-}
-
-/**
- * The queue's sections, scoped as `repos` and `without` say - what the page's own searches answered
- * before step B4b. Throws the reason when the queue cannot be had, as those searches did.
- */
-export async function myWork(repos?: string[], without?: string[]): Promise<GithubWork> {
-  const queue = await readMyWorkQueue();
-  const work = scopedWork(queue, repos, without);
-
-  if (!work) {
-    throw new Error(queue.standing.note);
-  }
-
-  return work;
 }
 
 // ── One pull request, and the rest of GitHub ───────────────────────────────────────────────
@@ -701,18 +678,16 @@ export async function issueBody(repo: string, number: number): Promise<{
   /**
    * And what was actually said, which is where an issue's evidence usually is.
    *
-   * This returned `comments` - the count - and nothing else, so the Focus card that asks you to
-   * commit a workspace to one issue printed "2 comments" in its header and had no way to open
-   * them. On #13888 that withheld the entire content of the issue: its body is "There is clearly a
+   * This returned `comments` - the count - and nothing else, so a view of the issue printed
+   * "2 comments" in its header and had no way to open them. On #13888 that withheld the entire content of the issue: its body is "There is clearly a
    * margin error. Check the screenshot." and the screenshot is in MSpencer87's reply. Same
    * selection set as the body, so it is one round trip either way.
    *
-   * Twenty, newest last, which is how a thread reads. A long thread is a different problem and not
-   * this card's.
+   * Twenty, newest last, which is how a thread reads. A long thread is a different problem.
    */
   comments_list: { author: string; body: string; at: string }[];
   createdAt: string;
-  /** Every assignee. Who counts as "somebody else" is the caller's business; see readArtifacts. */
+  /** Every assignee. Who counts as "somebody else" is the caller's business. */
   assignees: string[];
 }> {
   // From dev-api's GitHub store, which holds the issues the workspaces are about and keeps them

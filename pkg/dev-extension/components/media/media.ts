@@ -1,8 +1,31 @@
+/** One thing an agent left behind, as the viewer draws it: a picture, a recording, or a file to read. */
+export interface MediaItem {
+  /**
+   * Not everything an agent leaves behind is a picture.
+   *
+   * The artifacts directory holds its notes and briefs as well as its screenshots, and with only
+   * two kinds here every one of those was drawn as an image: a broken \`<img>\` where the preview
+   * should be, under the word "Image". `text` is the third kind, so a file that is read rather
+   * than looked at can be drawn as one.
+   */
+  kind: 'image' | 'video' | 'text';
+  label: string;
+  src: string;
+  caption: string;
+  /** ISO, so the newest can come first and the viewer can say how old it is. */
+  at: string;
+  /**
+   * The top-level directory it was written into, which is what it was recorded for: `verify` is
+   * the fix working, `reproduce` is the bug. Empty for a loose file and for anything that did
+   * not come out of a workspace.
+   */
+  dir?: string;
+}
+
 /**
  * A recording's still, in two steps, because one of them is not enough.
  *
- * Shared by everything that draws a recording small: the tiles in MediaViewer and the thumbnails
- * on a card's facts row (MediaStrip).
+ * For everything that draws a recording small, such as the tiles in MediaViewer.
  *
  * **The fragment paints something.** `preload="metadata"` fetches the header and nothing else,
  * which is what keeps a grid of five recordings the cost of five headers rather than five

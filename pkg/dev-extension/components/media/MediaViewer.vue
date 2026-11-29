@@ -2,10 +2,10 @@
 /**
  * The full view of a thumbnail.
  *
- * On a card, media is small on purpose - it is evidence, not the point - so the thumbnail has
- * to open into something you can actually read: an image you can zoom into and drag around, a
- * video you can scrub. Everything the card holds is in here, so moving between the three shots
- * an agent attached does not mean closing one and finding the next.
+ * Media in a conversation or a note is small on purpose - it is evidence, not the point - so the
+ * thumbnail has to open into something you can actually read: an image you can zoom into and drag
+ * around, a video you can scrub. Everything the caller hands over is in here, so moving between
+ * the three shots an agent attached does not mean closing one and finding the next.
  *
  * An image zooms and pans the way every picture in the product does: see UiZoomStage.
  *
@@ -18,7 +18,6 @@
  * what is new is that you can choose.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { CardMedia } from '../../focus-artifacts';
 import AppIcon from '../icons/AppIcon.vue';
 import ArtifactThumb from '../pr/ArtifactThumb.vue';
 import { highlight } from '../../highlight';
@@ -27,13 +26,14 @@ import IconButton from '../icons/IconButton.vue';
 import { UiModal as DevModal } from '../../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import VideoPlayer from '../VideoPlayer.vue';
 import { firstFrame, still } from './media';
+import type { MediaItem } from './media';
 import '../hljs-theme.scss';
 import {
   Box, Card, Grid, Row, Stack, UiChip, UiCode, UiText, UiZoomStage,
 } from '../../ui';
 
 const props = defineProps<{
-  items: CardMedia[];
+  items: MediaItem[];
   start?: number;
   /** A test id for the dialog, and `<id>-close` for its close button. */
   testid?: string;
@@ -48,12 +48,8 @@ const emit = defineEmits<{ (e: 'close'): void }>();
  *
  *   - one artifact is not a set. A grid of one is a thumbnail you have to click to see the
  *     thing you asked for, so it opens on the thing.
- *   - a caller that names a `start` has picked. `CommentBody` hands over the thumbnail somebody
- *     clicked inside a review comment, and `ReviewPass` passes it straight through; the grid
- *     there would be one click back to where they already were.
- *
- * Which leaves the card's own `n recordings` pill, where "show me what it recorded" is exactly
- * the question a grid answers. See CardEvidence.
+ *   - a caller that names a `start` has picked: it hands over the thumbnail somebody clicked,
+ *     and the grid there would be one click back to where they already were.
  */
 const grid = ref(props.items.length > 1 && props.start === undefined);
 
@@ -74,7 +70,7 @@ const item = computed(() => props.items[at.value]);
 const scale = ref(1);
 const zoom = ref<InstanceType<typeof UiZoomStage>>();
 
-/** What a tile says it is. The card calls the set "recordings"; a tile has to be exact. */
+/** What a tile says it is, exactly: a recording is never called an image. */
 const KIND = { image: 'Image', video: 'Recording', text: 'Text' } as const;
 
 /** A text file says what it is by its extension, which is more use than the word "Text". */
@@ -84,8 +80,8 @@ const TEXT_LABEL: Record<string, string> = {
 };
 
 const extOf = (name: string) => (/\.([a-z0-9]+)$/i.exec(name)?.[1] || '').toLowerCase();
-const kindLabel = (shot: CardMedia) => (shot.kind === 'text' ? (TEXT_LABEL[extOf(shot.label)] || extOf(shot.label).toUpperCase() || 'Text') : KIND[shot.kind]);
-const kindIcon = (kind: CardMedia['kind']) => (kind === 'video' ? 'play' : kind === 'text' ? 'document' : 'image');
+const kindLabel = (shot: MediaItem) => (shot.kind === 'text' ? (TEXT_LABEL[extOf(shot.label)] || extOf(shot.label).toUpperCase() || 'Text') : KIND[shot.kind]);
+const kindIcon = (kind: MediaItem['kind']) => (kind === 'video' ? 'play' : kind === 'text' ? 'document' : 'image');
 
 /** The opened file, marked up in its own language. Empty while it is still being read. */
 const bodyHtml = computed(() => (body.value ? highlight(body.value, artifactLanguage(item.value?.label || '')) : ''));
@@ -143,7 +139,7 @@ async function readText() {
 
 watch(item, readText, { immediate: true });
 
-/** How old the evidence is, in the deck's own shorthand. Same scale as CardCommits' `when`. */
+/** How old it is: hours up to two days, then days. */
 function when(iso: string) {
   const ms = Date.now() - Date.parse(iso || '');
 
@@ -185,10 +181,7 @@ function onKey(event: KeyboardEvent) {
   }
 }
 
-/*
- * The deck also listens on the window, and it turns on the arrow keys. While this is open the
- * arrows belong to the pictures; DevModal tells the deck to keep its hands down.
- */
+// While this is open the arrow keys belong to the pictures.
 onMounted(() => window.addEventListener('keydown', onKey));
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
@@ -199,7 +192,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     being looked at. Its header carries the way back, the name and the zoom; the close is its own.
   -->
   <DevModal
-    focus
     size="full"
     :title="grid ? 'Artifacts' : item.label"
     :testid="testid"
@@ -242,9 +234,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     <Box pad="4" fill>
       <Stack gap="3" fill>
         <!--
-          All of them at once: the picker, and the view this opens on when a card hands over a set.
-          Nothing plays here - a tile is the frame the recording opens on, for the reason CommentBody
-          gives: five players in a dialog is five things making noise about where you have not looked.
+          All of them at once: the picker, and the view this opens on when it is handed a set.
+          Nothing plays here - a tile is the frame the recording opens on: five players in a dialog
+          is five things making noise about where you have not looked.
         -->
         <Box v-if="grid" fill scroll="y" pad="1" @click.self="emit('close')">
           <Grid min-col-width="220px" gap="4">

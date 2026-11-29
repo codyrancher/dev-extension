@@ -1254,7 +1254,7 @@ onMounted(async() => {
   // After the dialog round this has put itself on the pile, so this is above it: its Escape is
   // asked here first.
   await nextTick();
-  closeLayer = openLayer({ holds: false, onKey });
+  closeLayer = openLayer({ onKey });
   // A reload does not unmount this, so the view is written as the page goes.
   window.addEventListener('pagehide', saveView);
   await resolveRepo();

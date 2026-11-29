@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Where colors are defined, per theme. */
-const TOKEN_FILES = new Set(['design/tokens.css', 'design/code-tokens.css', 'design/studio.css', 'design/focus.css', 'strata/strata.css']);
+const TOKEN_FILES = new Set(['design/tokens.css', 'design/code-tokens.css', 'design/studio.css', 'strata/strata.css']);
 
 /**
  * Literals that are not colors anybody sees: a mask's gradient is an alpha ramp, and `#000` in it means

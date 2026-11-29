@@ -40,7 +40,7 @@ function vueFiles(dir = root, out = []) {
 // The pile listens on the window; a bare EventTarget is enough of one for it.
 globalThis.window = globalThis.window || new EventTarget();
 
-const { openLayer, depthOf, pressBegan, overlayOpen } = await import('../components/layers.ts');
+const { openLayer, depthOf, pressBegan } = await import('../components/layers.ts');
 
 const key = (name) => Object.assign(new Event('keydown', { cancelable: true }), { key: name });
 const press = (target) => {
@@ -105,28 +105,15 @@ test('a press outside goes to the top layer alone, and the dialog under it knows
   shutDialog();
 });
 
-test('the deck is held while a dialog or a menu is open, and not by a hover card', () => {
-  assert.equal(overlayOpen.value, false);
-  const shutCard = openLayer({ holds: false });
-
-  assert.equal(overlayOpen.value, false);
-  const shutMenu = openLayer({});
-
-  assert.equal(overlayOpen.value, true);
-  shutMenu();
-  shutCard();
-  assert.equal(overlayOpen.value, false);
-});
-
 /* ── The components ────────────────────────────────────────────────────────────────────────── */
 
 test('only DevModal and DevPopover teleport, place and listen for outside presses', () => {
-  // A toast is not anchored to anything and closes itself; a card in flight is an animation. The action
+  // A toast is not anchored to anything and closes itself. The action
   // sheet (2026-11-27, a card's caret on a phone) is a dialog over a scrim along the bottom: DevModal draws
   // every size as the whole screen on a phone, and DevPopover's sheet has no scrim and closes on Tab, as a
   // menu does. It goes on the same layer pile (openLayer, depthOf, pressBegan) and listens for nothing itself.
   const allowed = new Set([
-    'components/DevModal.vue', 'components/DevPopover.vue', 'components/strata/UndoToast.vue', 'components/focus/CardFlight.vue', 'ui/base/UiActionSheet.vue',
+    'components/DevModal.vue', 'components/DevPopover.vue', 'components/strata/UndoToast.vue', 'ui/base/UiActionSheet.vue',
   ]);
   const teleporting = vueFiles().filter((file) => /<Teleport\b/.test(source(file)));
 
@@ -154,9 +141,7 @@ test('the menus are SMenu on DevPopover; the pop-out is a DevModal', () => {
   assert.match(source('components/ui/SMenu.vue'), /<DevPopover\b/);
   assert.match(source('components/SplitButton.vue'), /<SMenu\b/);
   assert.match(source('components/tabbed/ConversationTab.vue'), /<SMenu\b/);
-  for (const file of ['components/pr/Reviewers.vue', 'components/focus/CardChecks.vue', 'components/focus/CardEvidence.vue',
-    'components/focus/FocusCard.vue', 'components/focus/FocusDock.vue', 'components/HoverCard.vue',
-    'components/strata/LineLabelPopover.vue', 'pages/DevShell.vue']) {
+  for (const file of ['components/pr/Reviewers.vue', 'components/HoverCard.vue', 'components/strata/LineLabelPopover.vue', 'pages/DevShell.vue']) {
     assert.match(source(file), /<(?:Dev|Ui)Popover\b/, file);
   }
 
@@ -197,7 +182,7 @@ test('what this replaced is gone', () => {
 });
 
 test('no z-index of four digits outside the token scale', () => {
-  for (const file of [...vueFiles(), 'design/focus.css', 'design/mobile.css', 'md-popout.mjs']) {
+  for (const file of [...vueFiles(), 'design/mobile.css', 'md-popout.mjs']) {
     const text = source(file).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
 
     assert.doesNotMatch(text, /z-index:\s*\d{4}/, file);

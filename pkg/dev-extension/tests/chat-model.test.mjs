@@ -337,7 +337,7 @@ test('read-only surfaces say in words what a ~ would mean', () => {
   assert.equal(modelInfo({ state: { ...opus, pendingModel: 'claude-sonnet-5' } }).spelled, 'Sonnet 5 · high (from the next reply)');
   assert.equal(modelInfo().spelled, '');
 
-  for (const file of ['components/focus/FocusChatBar.vue', 'components/chat/InlineChat.vue']) {
+  for (const file of ['components/chat/InlineChat.vue']) {
     const source = readFileSync(new URL(`../${ file }`, import.meta.url), 'utf8');
 
     assert.match(source, /\{\{ modelInfo\.spelled \}\}/, file);

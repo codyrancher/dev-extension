@@ -113,7 +113,7 @@ test('the boxes: both take the picture face and draw the thumbnails on a layer o
 
   assert.match(composer, /onMounted\(\(\) => useImageFont\(elOf\(box\.value\)\)\);/);
   assert.match(composer, /v-if="pictured"\n\s+ref="layer"\n\s+aria-hidden="true"\n\s+v-html="pictured"/);
-  for (const host of ['components/focus/FocusChatBar.vue', 'components/chat/InlineChat.vue']) {
+  for (const host of ['components/chat/InlineChat.vue']) {
     assert.match(read(host), /:images="draftImages"/, host);
   }
 });

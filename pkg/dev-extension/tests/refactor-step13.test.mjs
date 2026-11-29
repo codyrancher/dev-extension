@@ -745,68 +745,12 @@ test('the page\'s seen marks: one PATCH per batch, a key per workspace; a push f
   assert.match(ws, /patchPrefs\(\[\{ op: 'set', path: 'seenSince', value: seenSince \}\]\)/);
 });
 
-test('Focus: each action is its own operations and the sweep\'s deletes, in one save, applied on the page as dev-api applies them', async() => {
-  const focus = read('focus.ts');
-  const code = ['const DONE_HOURS', 'const AWAIT_HOURS'].map((h) => lineOf(focus, h)).join('\n') + '\n' +
-    ['export function focusApplied(', 'export async function saveFocusOps(', 'export function sweepOps('].map((h) => fnOf(focus, h)).join('\n');
-  const saved = [];
-  const now = Date.parse('2026-11-15T12:00:00.000Z');
-  const deps = {
-    prefsPatchApply, patchPrefs: async(ops) => saved.push(ops), Date: { now: () => now, parse: Date.parse },
-  };
-  // eslint-disable-next-line no-new-func
-  const f = new Function(...Object.keys(deps), `${ js(code) }\nreturn { focusApplied, saveFocusOps, sweepOps };`)(...Object.values(deps));
-  const state = {
-    pinned:   ['ws:lte-a'],
-    snoozed:  { 'ws:over': '2026-11-15T11:00:00.000Z', 'ws:later': '2026-11-16T00:00:00.000Z' },
-    done:     { 'ws:old': '2026-11-14T00:00:00.000Z', 'ws:fresh': '2026-11-15T11:00:00.000Z' },
-    awaiting: { 'ws:stale': { at: '2026-11-11T00:00:00.000Z' }, 'ws:held': { at: '2026-11-15T11:00:00.000Z' } },
-  };
-  const pin = [{ op: 'add', path: 'focus.pinned', value: 'github:rancher/dashboard#1' }];
-  const next = f.focusApplied(state, pin);
-
-  assert.deepEqual(next.pinned, ['ws:lte-a', 'github:rancher/dashboard#1']);
-  assert.deepEqual(next.snoozed, state.snoozed);
-  await f.saveFocusOps(next, pin);
-  assert.equal(saved.length, 1, 'one save');
-  assert.deepEqual(saved[0], [
-    ...pin, { op: 'delete', path: 'focus.snoozed.ws:over' }, { op: 'delete', path: 'focus.done.ws:old' }, { op: 'delete', path: 'focus.awaiting.ws:stale' },
-  ]);
-  assert.equal(prefsPatchCheck(saved[0]), '', 'every one is an operation dev-api applies');
-  // Applied by dev-api to a stored state with another tab's pin made meanwhile: both pins, the swept keys gone.
-  const stored = prefsPatchApply({ focus: { ...state, pinned: ['ws:lte-a', 'ws:other-tab'] } }, saved[0]).focus;
-
-  assert.deepEqual(stored.pinned, ['ws:lte-a', 'ws:other-tab', 'github:rancher/dashboard#1']);
-  assert.deepEqual(Object.keys(stored.snoozed), ['ws:later']);
-  assert.deepEqual(Object.keys(stored.done), ['ws:fresh']);
-  assert.deepEqual(Object.keys(stored.awaiting), ['ws:held']);
-
-  // Focus.vue: every action writes its own operation through remember, and the push replaces the state.
-  const page = read('pages/Focus.vue');
-  const remember = fnOf(page, 'function remember(ops: PrefsOp[]): Promise<void> {');
-
-  assert.match(remember, /const next = focusApplied\(state\.value, ops\);\n\n\s+state\.value = next;\n\n\s+return saveFocusOps\(next, ops\)\.catch\(/);
-  for (const action of [
-    /await remember\(\[\{\n\s+op: {4}'set',\n\s+path: {2}`focus\.awaiting\.\$\{ task\.key \}`,/,
-    /void remember\(\[\{ op: 'add', path: 'focus\.pinned', value: task\.key \}\]\);/,
-    /void remember\(\[\{ op: 'remove', path: 'focus\.pinned', value: task\.key \}\]\);/,
-    /await remember\(\[\{ op: 'set', path: `focus\.snoozed\.\$\{ task\.key \}`, value: until\.toISOString\(\) \}\]\);/,
-    /await remember\(\[\{ op: 'set', path: `focus\.done\.\$\{ task\.key \}`, value: new Date\(\)\.toISOString\(\) \}\]\);/,
-    /@click="remember\(\[\{ op: 'delete', path: 'focus\.snoozed\.' \+ key \}\]\)"/,
-  ]) {
-    assert.match(page, action);
-  }
-  assert.equal((page.match(/remember\(/g) || []).length, 7, 'the six actions and the definition');
-  assert.match(page, /const stopPrefs = onPrefs\(\(prefs\) => \{\n\s+if \(JSON\.stringify\(prefs\.focus\) !== JSON\.stringify\(state\.value\)\) \{\n\s+state\.value = prefs\.focus;/);
-  assert.match(page, /stopPrefs\(\);/);
-});
-
 test('every page site that writes the preferences makes one patchPrefs per save, by key; nothing writes them whole, and nothing through Steve', () => {
   const sites = {
     'ranchers.ts': [/export async function setDefaultRancher\(url: string\): Promise<void> \{\n\s+await patchPrefs\(\[\{ op: 'set', path: 'defaultRancher', value: url\.replace\(\/\\\/\$\/, ''\) \}\]\);\n\}/],
     'pages/Settings.vue': [/await patchPrefs\(\[\{ op: 'set', path: 'cli', value: id \}\]\)\.catch\(/],
     // My Work since 2026-11-26 (its layout is a ConfigMap an agent edits, not prefs): a follow from the
-    // issues widget, and the row actions' unfollow and Next up's Snooze and Done (Focus's own marks).
+    // issues widget, and the row actions' unfollow and Next up's Snooze and Done (kept under `focus`).
     'components/home/widgets/IssueListWidget.vue': [/await patchPrefs\(\[\{ op: 'add', path: 'trackedIssues', value: key \}\]\);/],
     'home/run-action.ts': [
       /await patchPrefs\(\[\{ op: 'remove', path: 'trackedIssues', value: row\.key \}\]\);/,
@@ -814,7 +758,6 @@ test('every page site that writes the preferences makes one patchPrefs per save,
       /await patchPrefs\(\[\{ op: 'set', path: `focus\.done\.\$\{ item\.key \}`, value: new Date\(\)\.toISOString\(\) \}\]\);/,
     ],
     'workspace-status.ts': [/patchPrefs\(\[\{ op: 'set', path: 'seenSince', value: seenSince \}\]\)/, /return patchPrefs\(names\.map\(\(n\) => \(\{ op: 'set' as const, path: `seen\.\$\{ n \}`, value: seen\[n\] \}\)\)\)\.catch\(/],
-    'focus.ts': [/await patchPrefs\(\[\.\.\.ops, \.\.\.sweepOps\(state\)\]\);/],
     // The open discussions, by key (2026-11-19): a browser's old list moved in, one remembered, one forgotten.
     // A conversation read (conversation-unread.md): its changedAt then, beside the open discussions, on a click.
     'conversation-reads.ts': [
@@ -841,7 +784,7 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     ],
     // Next up's interrupt duty (2026-11-27): the toggle's press, one key; a dev-api that refuses it keeps it in this browser.
     'home/interrupt-duty.ts': [/const prefs = await patchPrefs\(\[\{ op: 'set', path: 'interruptDuty', value \}\]\);/],
-    // Next up's Done, Snooze and Unsnooze (2026-11-27): Focus's own marks, by key, each only on a press.
+    // Next up's Done, Snooze and Unsnooze (2026-11-27): kept under `focus`, by key, each only on a press.
     'home/next-up-run.ts': [
       /await patchPrefs\(\[\{ op: 'set', path: `focus\.done\.\$\{ item\.key \}`, value: new Date\(\)\.toISOString\(\) \}\]\);/,
       /await patchPrefs\(\[\{ op: 'set', path: `focus\.snoozed\.\$\{ item\.key \}`, value: mark\.snoozeUntil \}\]\);/,

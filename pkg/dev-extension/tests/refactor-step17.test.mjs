@@ -914,7 +914,6 @@ test('the page as Chrome runs it: the sidebar\'s groups, the workspace column, t
     'rancher/dashboard#18062':      'issue-18062',
     'rancher/dashboard#5 location': { app: 'lte-workspace', name: 'issue-5' },
   });
-  assert.deepEqual(out.startTheFix, ['issue:rancher/other#19999'], 'the started issue with a fix workspace under a long name is not "Start the fix"; another repository\'s number is');
   assert.equal(out.goneStage.stage, 'review');
 });
 

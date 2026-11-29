@@ -97,13 +97,6 @@ test('criterion 5: no error is shown in a toast or a banner that goes away by it
     }
   }
   assert.doesNotMatch(read('ui/base/UiToast.vue'), /'error'\]\.includes|tone-error/, 'UiToast has no error tone at all');
-  // Focus's refusals and failures are `refuse`, kept above the card; `say` is for outcomes.
-  const focus = read('pages/Focus.vue');
-
-  for (const line of ['Nothing here can hold a conversation yet.', 'Start the dev server first; then this opens the running build.']) {
-    assert.ok(focus.includes(`refuse('${ line }')`), line);
-  }
-  assert.match(focus, /<UiBanner\n\s+v-if="error"\n\s+color="error"\n\s+closable/);
   // The PR view and the change view keep an error in place, not in a growl or a toast.
   assert.match(read('components/WorkspacePr.vue'), /if \(kind === 'error'\) \{\n\s+prError\.value = /);
   assert.match(read('components/WorkspaceReview.vue'), /if \(kind === 'error'\) \{\n\s+error\.value = message;/);
@@ -118,6 +111,5 @@ test('criterion 6: one toast at a time, six seconds paused on hover and focus, a
   assert.match(toast, /if \(current && current !== this\) \{\n\s+current\.dismiss\(\);/, 'a newer toast puts the older one away');
   assert.match(toast, /validator: \(v\) => \['default', 'info', 'success'\]\.includes\(v\)/, 'what callers pass is accepted');
   // Callers leave the timing to it.
-  assert.doesNotMatch(read('pages/Focus.vue'), /notice\.value = '';\n\s+\}\n\s+\}, 3200\);/);
   assert.doesNotMatch(read('components/strata/UndoToast.vue'), /setTimeout/);
 });

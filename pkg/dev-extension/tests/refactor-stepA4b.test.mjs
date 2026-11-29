@@ -1148,7 +1148,6 @@ test('no lifecycle or read path of the agent pod execs, or falls back to exec', 
   assert.match(innerFn(chat, '  async function start('), /if \(inAgentPod\.value\) \{\s+await startConversationPane\(paneId\.value/);
   // A list that could not be read keeps what was there, and starts nothing.
   assert.match(read('components/AgentPanel.vue'), /\} catch \(e\) \{\s+\/\/ A list that could not be read is not a pod with no conversations/);
-  assert.match(fnOf(read('focus-agent.ts'), 'export async function panelConversation('), /const sessions = await agentSessions\(\);/);
   // And no queue file is written from the page.
   for (const file of browserSources()) {
     assert.doesNotMatch(read(file), /\/\.queue\/\$\{|AGENT_QUEUE/, file);

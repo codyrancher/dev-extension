@@ -1,6 +1,6 @@
 // The page's readers of what a workspace is for, run the way Chrome runs them: workspace-identity.mjs,
 // workspace-roles.mjs (the sidebar's groups), issue-table.js (My Work's and the tracker's workspace
-// column), priority.ts (the queue's started issues) and issue-stage.mjs (a gone workspace's stage), fed
+// column) and issue-stage.mjs (a gone workspace's stage), fed
 // the rows dev-api's /registrar frame carries since step 17. Not a test file itself:
 // tests/refactor-step17.test.mjs runs it in a child process, so the browser globals it installs (a window,
 // a document, Chrome's timers) stay out of the other tests, and prints what it saw as one JSON line.
@@ -39,7 +39,7 @@ globalThis.document = { visibilityState: 'visible', addEventListener() {} };
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'step17-page-'));
 const copy = (file, as = file, edit = (t) => t) => fs.writeFileSync(path.join(dir, as), edit(fs.readFileSync(path.join(PKG, file), 'utf8')));
 
-for (const file of ['workspace-identity.mjs', 'workspace-roles.mjs', 'issue-stage.mjs', 'my-work-standing.mjs', 'priority.ts']) {
+for (const file of ['workspace-identity.mjs', 'workspace-roles.mjs', 'issue-stage.mjs']) {
   copy(file);
 }
 // issue-table.js imports CREATE_ROUTE from config/constants, which has never exported it: webpack binds a
@@ -68,7 +68,6 @@ try {
   const { identityOf } = await import(pathToFileURL(path.join(dir, 'workspace-identity.mjs')).href);
   const { roleOf } = await import(pathToFileURL(path.join(dir, 'workspace-roles.mjs')).href);
   const { issueWorkspaceName, issueWorkspaceLocation } = await import(pathToFileURL(path.join(dir, 'issue-table.mjs')).href);
-  const { priorityQueue } = await import(pathToFileURL(path.join(dir, 'priority.ts')).href);
   const { issueStage } = await import(pathToFileURL(path.join(dir, 'issue-stage.mjs')).href);
 
   out.roles = Object.fromEntries(rows.map((row) => [row.name, roleOf(row)]));
@@ -79,19 +78,6 @@ try {
     'rancher/dashboard#18062':      issueWorkspaceName(rows, { number: 18062, repo: 'rancher/dashboard' }),
     'rancher/dashboard#5 location': issueWorkspaceLocation(rows, { number: 5, repo: 'rancher/dashboard' }).query,
   };
-  const issue = (number, repo) => ({
-    key: `${ repo }#${ number }`, number, repo, title: `#${ number }`, url: '', projectStatus: { name: 'In Progress' },
-  });
-  const queue = priorityQueue({
-    work:       { issues: [issue(19999, 'rancher/dashboard'), issue(19999, 'rancher/other'), issue(18062, 'rancher/dashboard')] },
-    statuses:   {},
-    workspaces: rows,
-    alerts:     [],
-    botPrs:     [],
-    botReviews: {},
-  });
-
-  out.startTheFix = queue.filter((item) => item.rule === 'issue-started').map((item) => item.key).sort();
   out.goneStage = issueStage({ number: 19999 }, { stages: { [LONG]: { stage: 'review', round: 2 } } });
   // A tick of the page's own clock in between, as Chrome would run one.
   await new Promise((resolve) => setTimeout(resolve, 5));

@@ -49,7 +49,4 @@ test('every opener shows the conversation on its tab and asks for the cursor', (
   // CommentDiscussion is CodeDiscussion with a comment's title and context (2026-11-26): the reattach is there.
   assert.match(discussion, /<CodeDiscussion[\s\S]{0,200}:session="session"/);
   assert.match(read('components/code/CodeDiscussion.vue'), /if \(current\.value\) \{\n\s+if \(pressed\) \{\n\s+focusConversation\(current\.value\);/, 'a discussion opened again');
-  for (const file of ['components/focus/FocusCard.vue', 'components/focus/ChangeSet.vue']) {
-    assert.match(read(file), /focusConversation\((made|conversation)\.id\);/, file);
-  }
 });

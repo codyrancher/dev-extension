@@ -431,11 +431,10 @@ test('the pill is never drawn on a Dev page, from the first draw and on every ro
   assert.match(read('main.ts'), /if \(CHANNEL === 'live'\) \{\n\s+hideLivePillEarly\(\);/, 'an earlier release\'s gate: taken out at the live bundle\'s start');
 });
 
-test('the bell is the last control on the right of the Dev bar and of the Focus deck', () => {
+test('the bell is the last control on the right of the Dev bar', () => {
   const shell = read('pages/DevShell.vue');
 
   assert.match(shell, /<Spacer \/>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
-  assert.match(read('pages/Focus.vue'), /<InboxBell \/>\n\s+<!-- ── end onboarding ── -->\n\s+<\/Row>/);
   assert.equal(fs.existsSync(path.join(PKG, 'components', 'StatusChip.vue')), false, 'the chip it replaces is gone');
 });
 
