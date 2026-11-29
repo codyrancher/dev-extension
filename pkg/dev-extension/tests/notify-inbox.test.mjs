@@ -435,7 +435,7 @@ test('the bell is the last control on the right of the Dev bar', () => {
   const shell = read('pages/DevShell.vue');
 
   // Ask Dev (onboarding P4, R15) sits immediately before it; the bell stays last.
-  assert.match(shell, /<Spacer \/>\n[\s\S]{0,400}<UiIconButton\n\s+size="bar"\n\s+label="Ask Dev"[\s\S]{0,500}<\/UiIconButton>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
+  assert.match(shell, /<Spacer \/>\n[\s\S]{0,400}<UiIconButton\n\s+v-if="!narrow"\n\s+size="bar"\n\s+(?:label="Ask Dev"\n\s+)?aria-label="Ask Dev"[\s\S]{0,500}<\/UiIconButton>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
   assert.equal(fs.existsSync(path.join(PKG, 'components', 'StatusChip.vue')), false, 'the chip it replaces is gone');
 });
 

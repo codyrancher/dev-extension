@@ -200,14 +200,14 @@ export default {
 
 @media (max-width: 760px) {
   // ── workspace design ── On a phone the strip is one row that scrolls inside itself, with the short
-  // labels ("Files", not "Files changed"), so four tabs fit 390px and none wraps to a second row alone.
-  .ui-tab-bar { flex-wrap: nowrap; overflow-x: auto; }
+  // labels ("Files", not "Files changed"), so tabs fit 390px and none wraps to a second row alone.
+  .ui-tab-bar { flex-wrap: nowrap; overflow-x: auto; gap: var(--dev-space-1); }
 
   .ui-tab-bar__label--long { display: none; }
   .ui-tab-bar__label--short { display: inline; }
 
   // A tab is a finger's width tall on a phone.
-  .ui-tab-bar__tab { min-height: 44px; padding: 0 var(--dev-space-4); }
+  .ui-tab-bar__tab { min-height: 44px; padding: 0 var(--dev-space-2); gap: var(--dev-space-1); }
   .ui-tab-bar--sm .ui-tab-bar__tab { min-height: 44px; }
 }
 </style>

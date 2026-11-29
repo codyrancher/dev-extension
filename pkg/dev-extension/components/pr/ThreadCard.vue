@@ -111,6 +111,7 @@ const c = computed(() => props.thread || {});
  * or send it into, so it shows why and offers only Discard.
  */
 const gone = computed(() => c.value.gone === true);
+const placeShown = computed(() => !props.bare && !gone.value && !(c.value.local && !c.value.path));
 /** Whether a reply can be written here: a thread on GitHub, on a pull request this page knows. */
 const replyable = computed(() => !c.value.local && !!props.pr && !props.bare && !gone.value && props.threadActions);
 
@@ -501,6 +502,7 @@ defineExpose({ quoteReply });
       />
       <Box
         v-if="!bare && !gone"
+        v-show="placeShown"
         pad="2"
         tone="raised"
         bordered
@@ -786,7 +788,7 @@ defineExpose({ quoteReply });
               @keydown.enter="emit('shot', $event)"
             />
             <Row
-              v-if="editingMsg !== t.id && styleNotes(t).length"
+              v-if="!narrow && editingMsg !== t.id && styleNotes(t).length"
               gap="1"
               align="center"
               data-testid="dev-comment-style"

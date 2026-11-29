@@ -131,7 +131,7 @@ test('the workspace page has one actions row, not captioned strips, and the phon
   // before the conversation; the actions and the review links are one row now, and a phone's
   // conversations are a list of rows rather than a captioned box of split buttons.
   assert.equal((rail.match(/<Section\n\s*(v-if="[^"]*"\n\s*)?boxed\n\s*inline\n\s*variant="label"/g) || []).length, 0, 'no captioned strips');
-  assert.match(rail, /<Stack\n\s*v-if="narrow"\n\s*gap="0"\n\s*role="list"\n\s*aria-label="Conversations"/);
+  assert.match(rail, /<Stack\n\s*v-if="narrow"\n\s*gap="3"\n\s*role="list"\n\s*aria-label="Conversations"/);
   assert.doesNotMatch(rail, /title="Actions"/);
   assert.doesNotMatch(rail, /'For review' : 'Reading…'/);
   // On a phone, with nothing that makes sense to press (action-applies.mjs), there is no row at all.

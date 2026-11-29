@@ -27,6 +27,8 @@ import type { ConversationTurn } from '../../chat-conversation';
 
 const props = defineProps<{
   turn: ConversationTurn;
+  /** Whether this is the latest turn in the transcript. */
+  latest?: boolean;
   /** Show the time it was written. */
   times?: boolean;
   /** Tool input and output open without being asked. */
@@ -238,7 +240,7 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
       />
       <!-- The subagents this turn started, said where they were started and kept live (SubagentLaunch). -->
       <SubagentLaunch v-for="l in launches" :key="`launch-${ l.call.id }`" :row="l.row" :data-launch="l.call.id" />
-      <CredentialWait v-for="w in waits" :key="`wait-${ w.service }`" :wait="w" />
+      <CredentialWait v-for="w in waits" :key="`wait-${ w.service }`" :wait="w" :latest="latest" />
 
       <!--
         A summary folds; everything else is the body. `UiRichText` styles markdown, links, code

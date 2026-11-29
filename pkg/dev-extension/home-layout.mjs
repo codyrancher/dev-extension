@@ -27,7 +27,7 @@ const ROW_CHOICES = [
 export const PR_COLUMNS = [
   { value: 'repo', label: 'Repository' },
   { value: 'author', label: 'Author' },
-  { value: 'ci', label: 'CI' },
+  { value: 'ci', label: 'Checks' },
   { value: 'updated', label: 'Updated' },
   { value: 'issue', label: 'Issue it fixes' },
   { value: 'draft', label: 'Draft' },
@@ -56,16 +56,16 @@ export const LIST_ACTIONS = {
     { value: 'review', label: 'Review' },
     { value: 'open-workspace', label: 'Open the workspace' },
     { value: 'start-workspace', label: 'Start a workspace without an agent' },
-    { value: 'rerun', label: 'Rerun failed jobs' },
+    { value: 'rerun', label: 'Re-run failed checks' },
     { value: 'copy-link', label: 'Copy link' },
   ],
   mine: [
     { value: 'open-github', label: 'Open on GitHub' },
-    { value: 'fix-ci', label: 'Fix CI' },
+    { value: 'fix-ci', label: 'Fix checks' },
     { value: 'merge', label: 'Merge' },
     { value: 'open-workspace', label: 'Open the workspace' },
     { value: 'start-workspace', label: 'Start a workspace without an agent' },
-    { value: 'rerun', label: 'Rerun failed jobs' },
+    { value: 'rerun', label: 'Re-run failed checks' },
     { value: 'mark-ready', label: 'Mark ready for review' },
     { value: 'copy-link', label: 'Copy link' },
   ],
@@ -285,9 +285,10 @@ export const WIDGET_TYPES = {
  */
 export function defaultLayout() {
   return {
-    v:       HOME_SCHEMA,
-    landing: 'my-work',
-    widgets: [
+    v:          HOME_SCHEMA,
+    landing:    'my-work',
+    editOption: true,
+    widgets:    [
       { id: 'setup', type: 'setup', config: { hideWhenReady: true } },
       { id: 'next', type: 'next-up' },
       // Collapsed to their header and count (the person, 2026-11-27): Next up already ranks what they list.
@@ -305,7 +306,7 @@ const plain = (value) => (value && typeof value === 'object' && !Array.isArray(v
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 const ID = /^[a-z][\w-]{0,40}$/i;
 const ENTRY_KEYS = ['id', 'type', 'title', 'size', 'collapsed', 'config'];
-const TOP_KEYS = ['v', 'landing', 'widgets'];
+const TOP_KEYS = ['v', 'landing', 'editOption', 'widgets'];
 const show = (value) => JSON.stringify(value);
 
 /** The title a widget shows: the layout's own, or its type's for what it shows. */
@@ -459,6 +460,10 @@ export function layoutOf(doc, ctx = {}) {
   if (!LANDINGS.includes(landing)) {
     problems.push(`landing must be one of ${ LANDINGS.join(', ') }; using my-work`);
   }
+  const editOption = source.editOption === undefined ? true : source.editOption !== false;
+  if (source.editOption !== undefined && typeof source.editOption !== 'boolean') {
+    problems.push('editOption must be true or false; using true');
+  }
 
   const widgets = [];
   const unknown = [];
@@ -556,7 +561,7 @@ export function layoutOf(doc, ctx = {}) {
   }
 
   return {
-    widgets, unknown, hidden, problems, landing: LANDINGS.includes(landing) ? landing : 'my-work', fromDefault: doc === undefined || doc === null,
+    widgets, unknown, hidden, problems, landing: LANDINGS.includes(landing) ? landing : 'my-work', editOption: typeof source.editOption === 'boolean' ? editOption : true, fromDefault: doc === undefined || doc === null,
   };
 }
 
@@ -613,7 +618,7 @@ export function layoutReadme() {
     `  kubectl -n ${ ns } delete configmap ${ name }`,
     'Keep this text as the ConfigMap\'s README key when you write it.',
     '',
-    'Shape: v: 1. landing: my-work or last-workspace (where pressing Dev opens; default my-work). widgets: a list, top to bottom; a layout that names widgets draws only those. Each widget: id (optional; letters, digits and dashes; /my-work#<id> scrolls to it), type, title (optional; the type\'s own otherwise), size (full or half: two halves share a row on a wide screen), collapsed (true or false: starts collapsed), config. Any config key left out takes its default.',
+    'Shape: v: 1. landing: my-work or last-workspace (where pressing Dev opens; default my-work). editOption: true or false (shows the Edit My Work option in the Refresh menu; default true). widgets: a list, top to bottom; a layout that names widgets draws only those. Each widget: id (optional; letters, digits and dashes; /my-work#<id> scrolls to it), type, title (optional; the type\'s own otherwise), size (full or half: two halves share a row on a wide screen), collapsed (true or false: starts collapsed), config. Any config key left out takes its default.',
     '',
     'Types, and each config key:',
     ...types,
@@ -623,7 +628,7 @@ export function layoutReadme() {
 /** The prompts My Work's card suggests; the card says where the layout is once, under them. */
 export const LAYOUT_PROMPTS = [
   'On My Work, move Dependabot above Next up',
-  'On My Work, hide the CI column in PRs assigned to me',
+  'On My Work, hide the Checks column in PRs assigned to me',
   'On My Work, add a half-width list of my pull requests in rancher/rancher',
 ];
 

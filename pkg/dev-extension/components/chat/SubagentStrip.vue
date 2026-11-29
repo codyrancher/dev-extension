@@ -13,20 +13,22 @@
  * ChatTurns draw the same one.
  */
 import {
-  computed, nextTick, onBeforeUnmount, onMounted, ref,
+  computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
 import {
-  Box, Row, Stack, UiButton, UiIcon, UiText,
+  Box, Row, Stack, UiButton, UiDot, UiIcon, UiText,
 } from '../../ui';
 import {
-  STATE_LOOK, STATE_WORD, rowDetail, stripList,
+  STATE_LOOK, STATE_WORD, isLive, rowDetail, stripList,
 } from '../../subagents.mjs';
 import {
-  STRIP_STATE_RESERVE, showLabel, stripCounts, stripState,
+  showLabel, stripCounts, workingLabel,
 } from '../../subagent-show.mjs';
 
 const props = defineProps<{
   rows: any[];
+  /** Whether the main agent is currently working. */
+  working?: boolean;
   /** A host that can show a subagent's own transcript: each row gets a View. */
   viewable?: boolean;
   /** A host with the panel: the list's foot opens it. */
@@ -48,6 +50,8 @@ const emit = defineEmits<{
   (e: 'view', id: string): void;
   /** The whole panel, hung from the control that asked. */
   (e: 'all', from: Element | null): void;
+  /** Stop the running turn. */
+  (e: 'stop'): void;
   /** Opened or closed: a host sizes the list before it is drawn. */
   (e: 'toggle', open: boolean): void;
   /** Closed from inside, with Escape, when the host holds whether it is open. */
@@ -62,15 +66,25 @@ const ownId = `subagent-strip-list-${ Math.random().toString(36).slice(2, 9) }`;
 const listId = computed(() => props.listId || ownId);
 let tick: ReturnType<typeof setInterval> | null = null;
 
-/** The line's one word, Working or Done. */
-const state = computed(() => stripState(props.rows));
-/** What Show opens, said in its name with the counts: "Show the 6 tasks, 2 working, 3 done". */
+/** Whether the agent or any subagent/background task is currently working. */
+const anyWorking = computed(() => !!(props.working || props.rows.some((r) => r && isLive(r))));
+/** Whether there are working subagents/tasks for the person to inspect. */
+const hasWorkingSubagents = computed(() => props.rows.some((r) => r && isLive(r)));
+/** The unified working label: "Working for <duration>" across the agent and its subagents. */
+const workingWords = computed(() => workingLabel({ since: props.turnAt || '', rows: props.rows, now: now.value }));
+/** What the link opens, said in its name with the counts: "Show the 6 tasks, 2 working, 3 done". */
 const showName = computed(() => showLabel(props.rows, open.value));
 /** The counts, at the top of the opened list. */
 const counts = computed(() => stripCounts(props.rows));
 const list = computed(() => (open.value ? stripList(props.rows, props.turnAt || '') : []));
 const look = (row: any) => STATE_LOOK[row.state as keyof typeof STATE_LOOK] || STATE_LOOK.working;
 const title = (row: any) => [row.name, rowDetail(row, now.value)].filter(Boolean).join(' · ');
+
+watch(hasWorkingSubagents, (now) => {
+  if (!now && own.value) {
+    own.value = false;
+  }
+});
 
 onMounted(() => {
   tick = setInterval(() => {
@@ -97,9 +111,9 @@ function close() {
 </script>
 
 <template>
-  <Stack v-if="rows.length" gap="1" data-testid="subagent-strip">
+  <Stack v-if="rows.length || (!lineless && anyWorking)" gap="1" data-testid="subagent-strip">
     <Box
-      v-if="open"
+      v-if="open && rows.length"
       :id="listId"
       tone="subtle"
       radius="xs"
@@ -131,30 +145,40 @@ function close() {
       </Stack>
     </Box>
     <!-- Under the list rather than at its end, where a short list had scrolled it out of sight. -->
-    <Row v-if="open && listed">
+    <Row v-if="open && listed && rows.length">
       <UiButton variant="link" size="xs" data-testid="subagent-strip-all" @click="emit('all', ($event as Event).currentTarget as Element | null)">All background work ({{ rows.length }})</UiButton>
     </Row>
     <!--
-      The word in its slot, and Show right after it (6 apart), outside the status so a press is not read
-      out as news. The slot keeps the width of "Working", so Show is in one place in every state.
+      One unified working indicator for the conversation and its subagents: "Working for <duration>",
+      a link to inspect the subagents when any are working, and Stop while the conversation is mid-turn.
     -->
-    <Box v-if="!lineless" min-height="24px" data-testid="subagent-strip-summary-row">
+    <Box v-if="!lineless && anyWorking" min-height="24px" data-testid="subagent-strip-summary-row">
       <Row gap="3" align="center">
         <Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">
-          <UiIcon :name="state.icon" size="sm" :tone="state.tone" :spin="state.spin" />
-          <UiText size="sm" :tone="state.tone" :reserve="STRIP_STATE_RESERVE">{{ state.word }}</UiText>
+          <UiDot tone="working" pulse />
+          <UiButton
+            v-if="hasWorkingSubagents"
+            ref="toggle"
+            variant="link"
+            size="xs"
+            :aria-label="showName"
+            :aria-expanded="String(open)"
+            :aria-controls="listId"
+            data-testid="subagent-strip-open"
+            @click="setOpen(!open)"
+          >
+            {{ workingWords }}
+          </UiButton>
+          <UiText v-else size="sm" tone="muted">{{ workingWords }}</UiText>
         </Row>
         <UiButton
-          ref="toggle"
+          v-if="working"
           variant="link"
           size="xs"
-          :aria-label="showName"
-          :aria-expanded="String(open)"
-          :aria-controls="listId"
-          data-testid="subagent-strip-open"
-          @click="setOpen(!open)"
+          data-testid="chat-stop"
+          @click="emit('stop')"
         >
-          {{ open ? 'Hide ▴' : 'Show ▾' }}
+          Stop
         </UiButton>
       </Row>
     </Box>

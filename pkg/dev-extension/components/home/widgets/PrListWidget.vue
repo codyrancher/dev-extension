@@ -121,10 +121,10 @@ export default {
         out.push({ label: `${ checks.failing } failing`, tone: 'error' });
       }
       if (checks.pending) {
-        out.push({ label: `${ checks.pending } pending`, tone: 'attention' });
+        out.push({ label: `${ checks.pending } running`, tone: 'attention' });
       }
 
-      return out.length ? out : [{ label: 'CI green', tone: 'done' }];
+      return out.length ? out : [{ label: 'Checks passing', tone: 'done' }];
     },
 
     ago(when) {

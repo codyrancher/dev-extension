@@ -19,6 +19,11 @@ export default {
       default: '',
     },
 
+    tooltip: {
+      type:    String,
+      default: '',
+    },
+
     required: {
       type:    Boolean,
       default: false,
@@ -32,6 +37,7 @@ export default {
     <label
       v-if="label"
       class="ui-field__label"
+      v-clean-tooltip="tooltip || undefined"
     >
       {{ label }}
       <span

@@ -71,7 +71,7 @@ export default {
     type="button"
     class="ui-brand-button"
     :class="{ 'ui-brand-button--open': open, 'ui-brand-button--pulse': pulse && !live, 'ui-brand-button--live': live, 'ui-brand-button--waiting': liveState === 'waiting', 'ui-brand-button--failed': liveState === 'failed' }"
-    :title="liveState ? liveNote : undefined"
+    v-clean-tooltip="liveState ? liveNote : undefined"
     :aria-expanded="showChevron ? (open ? 'true' : 'false') : undefined"
     :aria-haspopup="showChevron ? 'true' : undefined"
   >

@@ -58,5 +58,5 @@ test('dev-api: the verdict, the rerun counting the flakes it reruns, the registr
   assert.match(server, /return Array\.isArray\(doc\?\.flakes\) \? doc\.flakes : CI_FLAKES_SEED;/, 'seeded until written');
   assert.ok(uiAggDevApiAllowed('POST', '/my-work/pr/rancher/dashboard/19838/ci/rerun'));
   assert.ok(!uiAggDevApiAllowed('POST', '/ci/flakes'), 'the registry is triage\'s, not a page\'s');
-  assert.match(read('components/WorkspaceRail.vue'), /label: `CI \$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · known flake' : '' \}`,/);
+  assert.match(read('components/WorkspaceRail.vue'), /label: `Checks \$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · known flake' : '' \}`,/);
 });

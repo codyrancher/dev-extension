@@ -10,6 +10,7 @@ import {
   CONNECTIONS, CONNECTION_ORDER, CONNECTION_META_KEY, connectionGithubOutcome, connectionCheckOutcome, connectionMetaRead,
   connectionMetaWrite, connectionHint, connectionHostOf, connectionMadeTokens, connectionAuthorFrom, connectionOwnRepo, connectionAwsVpcs,
   connectionAwsRefusal, connectionSuccess, CONNECTION_AWS_REGION, connectionDailyDue, connectionAwsRegionGuess, connectionAccountShown,
+  connectionRancherOauthOutcome, connectionWrongKind, connectionEmptyLine,
 } from './connections.mjs';
 import {
   saveSecrets, readSecretStore, forgetSecretStore, devFetch, DEV_API, clusterBase, DEV_SYSTEM_NAMESPACE, listCloudCredentials,
@@ -27,7 +28,7 @@ type Json = any;
 const DEFS = CONNECTIONS as Record<string, Json>;
 const settingsNow = (): Record<string, Json> => devSettings() as Record<string, Json>;
 
-export type ConnectId = 'github' | 'agent' | 'jira' | 'confluence' | 'figma' | 'vpn' | 'aws' | 'registry' | 'browser' | 'jira-address' | 'confluence-address' | 'author' | 'made-token';
+export type ConnectId = 'github' | 'agent' | 'jira' | 'confluence' | 'figma' | 'vpn' | 'aws' | 'registry' | 'browser' | 'jira-address' | 'confluence-address' | 'rancher-oauth' | 'cert-email' | 'author' | 'made-token';
 
 export interface AskOptions {
   /** `replace` keeps the current credential in use until the new one passes, and says so. */
@@ -143,6 +144,9 @@ function announceSaved(id: string): void {
   // What the page draws from the setup status (the card, the widgets' lines, the inbox's item) is read again at once,
   // so a replacement clears them without a reload.
   import('./setup-status').then((m) => m.refreshSetupStatus(true)).catch(() => undefined);
+  if (id === 'cert-email') {
+    import('./certs').then((m) => m.resetCertControllers?.()).catch(() => undefined);
+  }
   for (const cb of [...savedListeners]) {
     try {
       cb(id);
@@ -431,6 +435,19 @@ export async function checkSaved(id: ConnectId): Promise<Outcome | null> {
     outcome = await checkFromCluster(id, { base: settings[DEFS[id].setting] });
   } else if (id === 'aws') {
     outcome = await checkAwsSaved(store.AWS_NETWORK || '');
+  } else if (id === 'rancher-oauth') {
+    const ghAuth = await devFetch('/v3/authconfigs/github').catch(() => null);
+    const savedId = String(store.GITHUB_OAUTH_CLIENT_ID || ghAuth?.clientId || '').trim();
+    let savedSecret = String(store.GITHUB_OAUTH_CLIENT_SECRET || '').trim();
+
+    if (!savedSecret) {
+      const ghSecret = await devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null);
+
+      try {
+        savedSecret = ghSecret?.data?.clientsecret ? atob(String(ghSecret.data.clientsecret)).trim() : '';
+      } catch {}
+    }
+    outcome = connectionRancherOauthOutcome(savedId, savedSecret) as Outcome;
   }
   if (outcome && ['ok', 'missing-wanted', 'sso'].includes(outcome.state) && !id.endsWith('-address')) {
     await noteChecked(id, outcome).catch(() => {});
@@ -496,8 +513,8 @@ export async function signOutBrowser(): Promise<void> {
   announceSaved('browser');
 }
 
-/** An administrator sets one of the cluster's addresses (`jiraBase`, `confluenceBase`) in dev-system/dev-settings. */
-export async function saveClusterSetting(key: 'jiraBase' | 'confluenceBase' | 'skillsRepo', value: string): Promise<void> {
+/** An administrator sets one of the cluster's addresses (`jiraBase`, `confluenceBase`) or settings (`skillsRepo`, `instanceAdminOrgs`) in dev-system/dev-settings. */
+export async function saveClusterSetting(key: 'jiraBase' | 'confluenceBase' | 'skillsRepo' | 'instanceAdminOrgs', value: string): Promise<void> {
   const base = `${ clusterBase('local') }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/configmaps`;
   const data = { [key]: value.replace(/\/+$/, '') };
 
@@ -544,6 +561,8 @@ export async function readConnectionStates(facts: {
   /** The account the agent CLI says it is signed in as (dev-api's read of its sign-in), shown masked. */
   agentAccount?: string;
   browserSignedIn?: boolean; browserLogin?: string; vpnConnected?: boolean; vpnCheckedAt?: string;
+  /** The managing Rancher's own GitHub AuthConfig clientId and masked secret hint, when configured on this Rancher. */
+  rancherOauthClientId?: string; rancherOauthSecretHint?: string;
   /** Checks passed in this visit (Check now), `{ <id>: { identity, checkedAt } }`, over what the store says. */
   passed?: Record<string, { identity?: string; checkedAt: string }>;
 } = {}): Promise<Record<string, ConnectionState>> {
@@ -585,26 +604,15 @@ export async function readConnectionStates(facts: {
         // Whose account the shared login is, as the CLI recorded it at sign-in, masked (connectionAccountShown).
         kept.identity = connectionAccountShown(facts.agentAccount || '');
       }
-      extra.push(DEFS.browser.stored);
     }
     // The VPN is checked by being up: a session the pod holds now.
     if (id === 'vpn' && set && facts.vpnConnected) {
       kept.checkedAt = facts.vpnCheckedAt || new Date().toISOString();
     }
-    if ((id === 'jira' || id === 'confluence') && set) {
-      const host = connectionHostOf(settings[def.setting]);
-
-      if (host) {
-        extra.push(host);
-      }
-    }
     if (id === 'aws') {
       set = aws.length > 0;
-      if (set) {
-        extra.push(`${ aws.length } cloud credential${ aws.length === 1 ? '' : 's' }`);
-        if (store.LETSENCRYPT_EMAIL) {
-          extra.push(`Certificates for ${ store.LETSENCRYPT_EMAIL }`);
-        }
+      if (set && store.LETSENCRYPT_EMAIL) {
+        extra.push(`Certificates for ${ store.LETSENCRYPT_EMAIL }`);
       }
     }
     if (kept.problem && !problem) {
@@ -623,9 +631,37 @@ export async function readConnectionStates(facts: {
   out.browser = {
     set: !!facts.browserSignedIn, meta: { identity: facts.browserLogin ? `@${ facts.browserLogin }` : '', checkedAt: facts.browserSignedIn ? new Date().toISOString() : '' }, problem: '', extra: [],
   };
+  const savedOauthId = String(store.GITHUB_OAUTH_CLIENT_ID || '').trim();
+  const savedOauthSecret = String(store.GITHUB_OAUTH_CLIENT_SECRET || '').trim();
+  const hasSavedOauth = !!savedOauthId && !!savedOauthSecret;
+  const hasRancherOauth = !!facts.rancherOauthClientId && !!facts.rancherOauthSecretHint;
+  const oauthKept = meta['rancher-oauth'] || {};
+  const oauthPassed = facts.passed?.['rancher-oauth'];
+
+  out['rancher-oauth'] = {
+    set:   hasSavedOauth || hasRancherOauth,
+    meta:  hasSavedOauth
+      ? { identity: savedOauthId, hint: connectionHint('last4', savedOauthSecret), checkedAt: oauthPassed?.checkedAt || oauthKept.checkedAt || '', extra: 'Saved in your Dev secret store' }
+      : (hasRancherOauth
+        ? { identity: String(facts.rancherOauthClientId), hint: String(facts.rancherOauthSecretHint), checkedAt: oauthPassed?.checkedAt || oauthKept.checkedAt || '', extra: 'From this Rancher\'s GitHub login', fromRancher: true }
+        : { identity: String(facts.rancherOauthClientId || '') }),
+    problem: '',
+    extra:   [],
+  };
+  const certEmail = String(store.LETSENCRYPT_EMAIL || '').trim();
+
+  out['cert-email'] = {
+    set: !!certEmail, meta: { identity: certEmail }, problem: '', extra: [],
+  };
   for (const id of ['jira-address', 'confluence-address']) {
+    const baseId = id === 'jira-address' ? 'jira' : 'confluence';
+    const baseCheckedAt = out[baseId]?.meta?.checkedAt && !out[baseId]?.problem ? String(out[baseId].meta.checkedAt) : '';
+
     out[id] = {
-      set: true, meta: facts.passed?.[id] || {}, problem: '', extra: [],
+      set:     true,
+      meta:    facts.passed?.[id] || (baseCheckedAt ? { checkedAt: baseCheckedAt } : {}),
+      problem: '',
+      extra:   [],
     };
   }
 
@@ -652,6 +688,337 @@ export async function readMadeTokens(): Promise<Json[]> {
 /** Revoke one of them: the person's own token, deleted in Rancher as them. */
 export async function revokeMadeToken(id: string): Promise<void> {
   await devFetch(`/v3/tokens/${ encodeURIComponent(id) }`, { method: 'DELETE' });
+}
+
+/**
+ * Read the saved secret values for a connection when the person explicitly asks to view them in Settings → Connections.
+ * Returns `[{ label, value }]`.
+ */
+export async function readConnectionSecret(id: ConnectId): Promise<{ label: string; value: string }[]> {
+  const store = await storeNow();
+
+  if (id === 'github' && store.GH_TOKEN) {
+    return [{ label: 'GitHub token', value: String(store.GH_TOKEN) }];
+  }
+  if (id === 'jira' && store.JIRA_TOKEN) {
+    return [{ label: 'Jira token', value: String(store.JIRA_TOKEN) }];
+  }
+  if (id === 'confluence' && store.CONFLUENCE_TOKEN) {
+    return [{ label: 'Confluence token', value: String(store.CONFLUENCE_TOKEN) }];
+  }
+  if (id === 'figma' && store.FIGMA_API_KEY) {
+    return [{ label: 'Figma token', value: String(store.FIGMA_API_KEY) }];
+  }
+  if (id === 'registry' && (store.PRIME_REGISTRY_USER || store.PRIME_REGISTRY_PASSWORD)) {
+    return [
+      ...(store.PRIME_REGISTRY_USER ? [{ label: 'Username', value: String(store.PRIME_REGISTRY_USER) }] : []),
+      ...(store.PRIME_REGISTRY_PASSWORD ? [{ label: 'Password', value: String(store.PRIME_REGISTRY_PASSWORD) }] : []),
+    ];
+  }
+  if (id === 'vpn' && (store.VPN_USERNAME || store.VPN_PASSWORD)) {
+    return [
+      ...(store.VPN_REMOTE ? [{ label: 'Servers', value: String(store.VPN_REMOTE) }] : []),
+      ...(store.VPN_USERNAME ? [{ label: 'Username', value: String(store.VPN_USERNAME) }] : []),
+      ...(store.VPN_PASSWORD ? [{ label: 'Password', value: String(store.VPN_PASSWORD) }] : []),
+    ];
+  }
+  if (id === 'rancher-oauth') {
+    const savedId = String(store.GITHUB_OAUTH_CLIENT_ID || '').trim();
+    const savedSecret = String(store.GITHUB_OAUTH_CLIENT_SECRET || '').trim();
+
+    if (savedId || savedSecret) {
+      return [
+        ...(savedId ? [{ label: 'Client ID', value: savedId }] : []),
+        ...(savedSecret ? [{ label: 'Client secret', value: savedSecret }] : []),
+      ];
+    }
+    const [ghAuth, ghSecret] = await Promise.all([
+      devFetch('/v3/authconfigs/github').catch(() => null),
+      devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null),
+    ]);
+    let fallbackSecret = '';
+
+    try {
+      fallbackSecret = ghSecret?.data?.clientsecret ? atob(String(ghSecret.data.clientsecret)).trim() : '';
+    } catch {}
+
+    return [
+      ...(ghAuth?.clientId ? [{ label: 'Client ID', value: String(ghAuth.clientId) }] : []),
+      ...(fallbackSecret ? [{ label: 'Client secret', value: fallbackSecret }] : []),
+    ];
+  }
+  if (id === 'aws') {
+    const list = await devFetch('/v3/cloudcredentials').catch(() => null);
+    const awsCreds = (list?.data || []).filter((c: Json) => c?.amazonec2credentialConfig);
+    const out: { label: string; value: string }[] = [];
+
+    for (const c of awsCreds) {
+      const name = String(c.name || c.id || 'AWS credential');
+      const region = String(c.amazonec2credentialConfig?.defaultRegion || '');
+      const accessKey = String(c.amazonec2credentialConfig?.accessKey || '');
+      const rawId = String(c.id || '');
+      const secretName = rawId.includes(':') ? rawId.split(':')[1] : rawId;
+      const secretDoc = secretName ? await devFetch(`/v1/secrets/cattle-global-data/${ encodeURIComponent(secretName) }`).catch(() => null) : null;
+      let secretKey = '';
+
+      try {
+        const b64 = secretDoc?.data?.['amazonec2credentialConfig-secretKey'];
+
+        secretKey = b64 ? atob(String(b64)).trim() : '';
+      } catch {}
+      out.push({ label: `${ name } (${ region || 'us-east-1' }) — Access key ID`, value: accessKey || secretName });
+      if (secretKey) {
+        out.push({ label: `${ name } — Secret access key`, value: secretKey });
+      }
+    }
+
+    return out;
+  }
+
+  return [];
+}
+
+/**
+ * Read the initial field values for inline display and editing of a connection row in Settings → Connections.
+ */
+export async function readConnectionInlineInit(id: ConnectId): Promise<Record<string, string>> {
+  const store = await storeNow();
+  const settings = settingsNow();
+
+  if (id === 'github') {
+    return { GH_TOKEN: String(store.GH_TOKEN || '') };
+  }
+  if (id === 'jira') {
+    return {
+      jiraBase:   String(settings.jiraBase || ''),
+      JIRA_TOKEN: String(store.JIRA_TOKEN || ''),
+    };
+  }
+  if (id === 'confluence') {
+    return {
+      confluenceBase:   String(settings.confluenceBase || ''),
+      CONFLUENCE_TOKEN: String(store.CONFLUENCE_TOKEN || ''),
+    };
+  }
+  if (id === 'figma') {
+    return { FIGMA_API_KEY: String(store.FIGMA_API_KEY || '') };
+  }
+  if (id === 'jira-address') {
+    return { jiraBase: String(settings.jiraBase || '') };
+  }
+  if (id === 'confluence-address') {
+    return { confluenceBase: String(settings.confluenceBase || '') };
+  }
+  if (id === 'registry') {
+    return {
+      PRIME_REGISTRY_USER:     String(store.PRIME_REGISTRY_USER || ''),
+      PRIME_REGISTRY_PASSWORD: String(store.PRIME_REGISTRY_PASSWORD || ''),
+    };
+  }
+  if (id === 'vpn') {
+    return {
+      VPN_USERNAME: String(store.VPN_USERNAME || ''),
+      VPN_PASSWORD: String(store.VPN_PASSWORD || ''),
+    };
+  }
+  if (id === 'rancher-oauth') {
+    const savedId = String(store.GITHUB_OAUTH_CLIENT_ID || '').trim();
+    const savedSecret = String(store.GITHUB_OAUTH_CLIENT_SECRET || '').trim();
+
+    if (savedId && savedSecret) {
+      return {
+        GITHUB_OAUTH_CLIENT_ID:     savedId,
+        GITHUB_OAUTH_CLIENT_SECRET: savedSecret,
+      };
+    }
+    const [ghAuth, ghSecret] = await Promise.all([
+      devFetch('/v3/authconfigs/github').catch(() => null),
+      devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null),
+    ]);
+    let fallbackSecret = '';
+
+    try {
+      fallbackSecret = ghSecret?.data?.clientsecret ? atob(String(ghSecret.data.clientsecret)).trim() : '';
+    } catch {}
+
+    return {
+      GITHUB_OAUTH_CLIENT_ID:     savedId || String(ghAuth?.clientId || ''),
+      GITHUB_OAUTH_CLIENT_SECRET: savedSecret || fallbackSecret,
+    };
+  }
+  if (id === 'aws') {
+    const list = await devFetch('/v3/cloudcredentials').catch(() => null);
+    const first = (list?.data || []).find((c: Json) => c?.amazonec2credentialConfig);
+
+    if (!first) {
+      return { AWS_ACCESS_KEY_ID: '', AWS_SECRET_ACCESS_KEY: '' };
+    }
+    const accessKey = String(first.amazonec2credentialConfig?.accessKey || '');
+    const rawId = String(first.id || '');
+    const secretName = rawId.includes(':') ? rawId.split(':')[1] : rawId;
+    const secretDoc = secretName ? await devFetch(`/v1/secrets/cattle-global-data/${ encodeURIComponent(secretName) }`).catch(() => null) : null;
+    let secretKey = '';
+
+    try {
+      const b64 = secretDoc?.data?.['amazonec2credentialConfig-secretKey'];
+
+      secretKey = b64 ? atob(String(b64)).trim() : '';
+    } catch {}
+
+    return {
+      AWS_ACCESS_KEY_ID:     accessKey,
+      AWS_SECRET_ACCESS_KEY: secretKey,
+    };
+  }
+
+  return {};
+}
+
+/**
+ * Check and save a connection edited inline in Settings → Connections.
+ */
+export async function saveConnectionInline(id: ConnectId, values: Record<string, string>, currentLogin = ''): Promise<Outcome> {
+  const settings = settingsNow();
+  const baseOutcome: Outcome = {
+    state: 'refused', tone: 'error', sentence: '', link: null, canSave: false, saveAnyway: false, clearField: false, identity: '', scopes: [], expiresAt: '', differentLogin: '',
+  };
+
+  if (id === 'github') {
+    const token = String(values.GH_TOKEN || '').trim();
+
+    if (!token) {
+      return { ...baseOutcome, sentence: connectionEmptyLine({ kind: 'token' }) };
+    }
+    const wrong = connectionWrongKind('github', token);
+
+    if (wrong) {
+      return { ...baseOutcome, sentence: wrong };
+    }
+    const outcome = await checkGithub(token, currentLogin);
+
+    if (outcome.state === 'ok' && outcome.canSave) {
+      await saveConnection('github', { GH_TOKEN: token }, outcome, token);
+    }
+
+    return outcome;
+  }
+  if (id === 'jira' || id === 'confluence' || id === 'figma') {
+    const key = DEFS[id].keys[0];
+    const token = String(values[key] || '').trim();
+    const settingKey = DEFS[id].setting as 'jiraBase' | 'confluenceBase' | undefined;
+    const base = settingKey ? String(values[settingKey] ?? settings[settingKey] ?? '').trim() : '';
+
+    if (settingKey && base && base !== String(settings[settingKey] || '')) {
+      const addrId = `${ id }-address` as ConnectId;
+      const addrOut = await checkFromCluster(addrId, { base });
+
+      if (addrOut.state !== 'ok') {
+        return addrOut;
+      }
+      await saveClusterSetting(settingKey, base);
+    }
+    if (!token) {
+      return { ...baseOutcome, sentence: connectionEmptyLine({ kind: 'token' }) };
+    }
+    const wrong = connectionWrongKind(id, token);
+
+    if (wrong) {
+      return { ...baseOutcome, sentence: wrong };
+    }
+    const outcome = await checkFromCluster(id, { value: token, base });
+
+    if (outcome.state === 'ok' && outcome.canSave) {
+      await saveConnection(id, { [key]: token }, outcome, token);
+    }
+
+    return outcome;
+  }
+  if (id === 'jira-address' || id === 'confluence-address') {
+    const key = DEFS[id].setting as 'jiraBase' | 'confluenceBase';
+    const base = String(values[key] || '').trim();
+
+    if (!base) {
+      return { ...baseOutcome, sentence: connectionEmptyLine({ kind: 'url', label: DEFS[id].name }) };
+    }
+    const outcome = await checkFromCluster(id, { base });
+
+    if (outcome.state === 'ok') {
+      await saveClusterSetting(key, base);
+      announceSaved(id);
+
+      return { ...outcome, canSave: true };
+    }
+
+    return outcome;
+  }
+  if (id === 'registry') {
+    const username = String(values.PRIME_REGISTRY_USER || '').trim();
+    const password = String(values.PRIME_REGISTRY_PASSWORD || '').trim();
+
+    if (!username) {
+      return { ...baseOutcome, sentence: connectionEmptyLine({ kind: 'text', label: 'Username' }) };
+    }
+    if (!password) {
+      return { ...baseOutcome, sentence: connectionEmptyLine({ kind: 'password' }) };
+    }
+    const outcome = await checkFromCluster('registry', { value: password, username });
+
+    if (outcome.state === 'ok' && outcome.canSave) {
+      await saveConnection('registry', { PRIME_REGISTRY_USER: username, PRIME_REGISTRY_PASSWORD: password }, outcome, password);
+    }
+
+    return outcome;
+  }
+  if (id === 'rancher-oauth') {
+    const clientId = String(values.GITHUB_OAUTH_CLIENT_ID || '').trim();
+    const clientSecret = String(values.GITHUB_OAUTH_CLIENT_SECRET || '').trim();
+    const outcome = connectionRancherOauthOutcome(clientId, clientSecret) as Outcome;
+
+    if (outcome.state === 'ok' && outcome.canSave) {
+      await saveConnection('rancher-oauth', { GITHUB_OAUTH_CLIENT_ID: clientId, GITHUB_OAUTH_CLIENT_SECRET: clientSecret }, outcome, clientSecret);
+    }
+
+    return outcome;
+  }
+  if (id === 'vpn') {
+    const username = String(values.VPN_USERNAME || '').trim();
+    const password = String(values.VPN_PASSWORD || '').trim();
+
+    if (!username) {
+      return { ...baseOutcome, sentence: connectionEmptyLine({ kind: 'text', label: 'Username' }) };
+    }
+    if (!password) {
+      return { ...baseOutcome, sentence: connectionEmptyLine({ kind: 'password' }) };
+    }
+    const outcome: Outcome = {
+      ...baseOutcome, state: 'ok', tone: 'done', canSave: true, identity: username, sentence: 'Saved VPN login.',
+    };
+
+    await saveConnection('vpn', { VPN_USERNAME: username, VPN_PASSWORD: password }, outcome, password);
+
+    return outcome;
+  }
+  if (id === 'aws') {
+    const accessKey = String(values.AWS_ACCESS_KEY_ID || '').trim();
+    const secretKey = String(values.AWS_SECRET_ACCESS_KEY || '').trim();
+
+    if (!accessKey) {
+      return { ...baseOutcome, sentence: connectionEmptyLine({ kind: 'text', label: 'Access key ID' }) };
+    }
+    if (!secretKey) {
+      return { ...baseOutcome, sentence: connectionEmptyLine({ kind: 'password' }) };
+    }
+    const start = await awsAskStart();
+    const outcome = await checkAws(accessKey, secretKey, start.region);
+
+    if (outcome.state === 'ok' && outcome.canSave) {
+      await saveConnection('aws', { AWS_NETWORK: JSON.stringify({ credential: outcome.carry?.credential || '', region: start.region, vpc: 'default' }) }, outcome, accessKey);
+    }
+
+    return outcome;
+  }
+
+  return { ...baseOutcome, sentence: 'Use the setup dialog to update this connection.' };
 }
 
 // ── The first fix: author, fork and agent credit (section 3.3, 3.4) ──
@@ -755,6 +1122,69 @@ export async function requireAuthor(repo: string): Promise<boolean> {
     }
 
     return await ask('author', { repo });
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The AWS gate: true when an Amazon EC2 cloud credential exists on this Rancher, asking Connect AWS in place
+ * when none does; false for Not now. Never throws.
+ */
+export async function requireAws(): Promise<boolean> {
+  try {
+    const creds = await awsCredentials();
+
+    if (creds.length > 0) {
+      return true;
+    }
+
+    return await ask('aws');
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The GitHub OAuth app gate for provisioned Rancher instances: true when a Client ID and secret are saved in
+ * Dev's store or configured on this Rancher's GitHub AuthConfig, asking Set up GitHub OAuth app in place when
+ * neither is; false for Not now. Never throws.
+ */
+export async function requireRancherOauth(): Promise<boolean> {
+  try {
+    const store = await storeNow();
+
+    if (String(store.GITHUB_OAUTH_CLIENT_ID || '').trim() && String(store.GITHUB_OAUTH_CLIENT_SECRET || '').trim()) {
+      return true;
+    }
+    const [ghAuth, ghSecret] = await Promise.all([
+      devFetch('/v3/authconfigs/github').catch(() => null),
+      devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null),
+    ]);
+
+    if (ghAuth?.enabled && ghAuth?.clientId && ghSecret?.data?.clientsecret) {
+      return true;
+    }
+
+    return await ask('rancher-oauth');
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The share certificate email gate: true when a Let's Encrypt contact email is saved, asking Set up share
+ * certificates in place when it is not; false for Not now. Never throws.
+ */
+export async function requireCertEmail(): Promise<boolean> {
+  try {
+    const store = await storeNow();
+
+    if (String(store.LETSENCRYPT_EMAIL || '').trim()) {
+      return true;
+    }
+
+    return await ask('cert-email');
   } catch {
     return true;
   }

@@ -32,7 +32,8 @@ export default {
   <Section
     v-if="install.admin === true"
     id="remove-dev"
-    boxed
+    variant="label"
+    level="4"
     title="Remove Dev"
     data-testid="settings-remove-dev"
   >

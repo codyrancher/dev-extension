@@ -422,7 +422,7 @@ test('a start is one press behind the gate: each rule-2 face is a start in row-a
     assert.ok(ACTIONS[primary.id]?.starts, `${ primary.id } is not a start in row-actions.mjs`);
   }
   // Feedback and red CI start only where there is no workspace yet; with one, the face reads it there.
-  for (const [task, start, read] of [['fix-feedback', 'Address feedback', 'Read the feedback'], ['changes-requested', 'Address feedback', 'Read the feedback'], ['pr-red', 'Fix CI', 'See the failing checks']]) {
+  for (const [task, start, read] of [['fix-feedback', 'Address feedback', 'Read the feedback'], ['changes-requested', 'Address feedback', 'Read the feedback'], ['pr-red', 'Fix checks', 'See the failing checks']]) {
     assert.equal(nextUpRowActions(item(task, { number: 3, repo: 'rancher/dashboard' })).primary.label, start);
     assert.ok(ACTIONS[nextUpRowActions(item(task, { number: 3, repo: 'rancher/dashboard' })).primary.id]?.starts, task);
     assert.equal(nextUpRowActions(item(task, { workspace: 'lte-pr-3' })).primary.label, read);

@@ -31,7 +31,7 @@ test('Approved offers Merge and Restart CI; Merged offers neither, and a closed 
   const merged = actions.slice(actions.indexOf("    case 'merged':"), actions.indexOf('  if (s.kind === \'review\') {'));
 
   assert.match(approved, /primary: \{ label: 'Merge', run: 'merge' \}, tools: \[RESTART_CI\]/);
-  assert.match(actions, /const RESTART_CI: StageButton = \{ label: 'Restart CI', run: 'rerunCi', title: 'Run the failed jobs of every workflow run behind a failing check again' \};/);
+  assert.match(actions, /const RESTART_CI: StageButton = \{ label: 'Re-run failed checks', run: 'rerunCi', title: 'Run the failed jobs of every workflow run behind a failing check again' \};/);
   assert.match(merged, /headline: s\.stageLabel === 'Closed' \? 'Closed' : 'Merged'/);
   assert.match(merged, /primary: null, tools: \[\{ label: 'Delete the workspace', run: 'remove' \}\]/);
   assert.doesNotMatch(merged, /Approved|run: 'merge'/);
@@ -56,7 +56,7 @@ test('For review shows the CI and the approval, and an approved fix lets its dev
   assert.match(links, /data-testid="dev-for-review-ci"/);
   assert.match(links, /data-testid="dev-for-review-approval"/);
   assert.match(rail, /:ci="ciChip"\n\s*:approval="approvalChip"/);
-  assert.match(rail, /label: `CI \$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · known flake' : '' \}`,\n\s+badge: `\$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · flake' : '' \}`,\n\s+tone:  'error',/);
+  assert.match(rail, /label: `Checks \$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · known flake' : '' \}`,\n\s+badge: `\$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · flake' : '' \}`,\n\s+tone:  'error',/);
   assert.match(rail, /return this\.status\?\.kind === 'fix' && \['review', 'approved', 'merged'\]\.includes\(this\.status\?\.stage\);/);
   assert.match(rail, /const idle = \['review', 'approved', 'merged'\];/);
 });

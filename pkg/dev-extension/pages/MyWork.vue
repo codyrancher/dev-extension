@@ -164,16 +164,52 @@ export default {
 
     /** The phone's page menu: what the header's split holds on a desktop. */
     pageMenu() {
-      return [
+      const items = [
         { id: 'github', label: 'Read GitHub now', icon: 'icon-git' },
+      ];
+
+      if (this.layout.editOption !== false) {
+        items.push(
+          { id: 'divider-edit', divider: true },
+          ...this.editSamplePrompts.map((prompt, i) => ({
+            id:          `edit-${ i }`,
+            label:       i === 0 ? 'Edit My Work' : prompt,
+            description: i === 0 ? prompt : undefined,
+            icon:        i === 0 ? 'icon-edit' : undefined,
+          })),
+        );
+      }
+
+      return items;
+    },
+
+    /** Sample prompts for the Refresh split button's Edit My Work option: the first removes the edit option itself. */
+    editSamplePrompts() {
+      return [
+        'On My Work, remove the Edit My Work option',
+        ...this.customizePrompts,
       ];
     },
 
     refreshOptions() {
-      return [
+      const items = [
         { id: 'refresh', label: 'Refresh', icon: 'icon-refresh' },
         { id: 'github', label: 'Read GitHub now (can take a minute)', icon: 'icon-git' },
       ];
+
+      if (this.layout.editOption !== false) {
+        items.push(
+          { id: 'divider-edit', divider: true },
+          ...this.editSamplePrompts.map((prompt, i) => ({
+            id:          `edit-${ i }`,
+            label:       i === 0 ? 'Edit My Work' : prompt,
+            description: i === 0 ? prompt : undefined,
+            icon:        i === 0 ? 'icon-edit' : undefined,
+          })),
+        );
+      }
+
+      return items;
     },
   },
 
@@ -253,6 +289,13 @@ export default {
     },
 
     refresh(id) {
+      if (typeof id === 'string' && id.startsWith('edit-')) {
+        const idx = Number(id.slice('edit-'.length)) || 0;
+
+        this.promptAgent(this.editSamplePrompts[idx] || this.editSamplePrompts[0]);
+
+        return;
+      }
       refreshHome(id === 'github');
     },
 

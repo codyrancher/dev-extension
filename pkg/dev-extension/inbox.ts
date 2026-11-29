@@ -542,9 +542,11 @@ export async function runInboxAction(item: Json): Promise<boolean> {
   case 'vpn':
   case 'github-signin':
     await closeInbox();
-    inboxState.forced = action.id;
+    if (action.id === 'vpn') {
+      return askConnect('vpn');
+    }
 
-    return false;
+    return askConnect('browser');
   case 'reload':
     window.location.reload();
 

@@ -281,9 +281,10 @@ defineExpose({ scrollToEnd, atBottom });
         <UiText v-if="!turns.length && empty" as="p" size="sm" tone="muted">{{ empty }}</UiText>
 
         <ChatTurn
-          v-for="turn in turns"
+          v-for="(turn, idx) in turns"
           :key="turn.key"
           :turn="turn"
+          :latest="idx === turns.length - 1"
           :times="times"
           :tool-io="toolIo"
           :thoughts="thoughts"
@@ -294,13 +295,8 @@ defineExpose({ scrollToEnd, atBottom });
           @discard="emit('discard', $event)"
         />
 
-        <!-- Working: said where the next message will appear, moving, so it reads as happening. -->
-        <Row v-if="working" gap="3" align="center">
-          <UiSpinner size="sm" :label="status || 'Working'" />
-          <UiButton variant="link" size="small" @click="emit('stop')">Stop</UiButton>
-        </Row>
-        <!-- What is still going beside it: a row each for one or two, else one line that opens to three (SubagentStrip). -->
-        <SubagentStrip v-if="subagents?.length" :rows="subagents" :turn-at="turnAt" listed @all="emit('subagents', $event)" />
+        <!-- One unified working indicator for the conversation and all of its subagents (SubagentStrip). -->
+        <SubagentStrip v-if="working || subagents?.length" :rows="subagents || []" :working="working" :turn-at="turnAt" listed @stop="emit('stop')" @all="emit('subagents', $event)" />
       </Stack>
     </Box>
 

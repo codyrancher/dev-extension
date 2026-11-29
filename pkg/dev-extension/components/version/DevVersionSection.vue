@@ -129,7 +129,8 @@ export default {
 <template>
   <Section
     id="dev-version"
-    boxed
+    variant="label"
+    level="4"
     title="Dev version"
     data-testid="settings-dev-version"
     :data-state="view.state"

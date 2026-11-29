@@ -481,10 +481,10 @@ export async function mergePr(num: number, repo = DEFAULT_REPO): Promise<{ sha: 
     const ci = ciFromRest(checks, status);
 
     if (ci?.failing) {
-      throw new Error('CI is red on this PR. Fix or re-run it first.');
+      throw new Error('Checks are failing on this PR. Fix or re-run them first.');
     }
     if (ci?.pending) {
-      throw new Error('CI is still running on this PR. Wait for it.');
+      throw new Error('Checks are still running on this PR. Wait for them.');
     }
   }
 

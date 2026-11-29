@@ -1306,7 +1306,7 @@ const UNRECORDED_AFTER = 20000;
  * that pane, and if the person typed one there directly, the message did go in.
  */
 export function reconcilePending(pending, {
-  entries = [], hook = null, queue = [], gone = false, now = Date.now(),
+  entries = [], hook = null, queue = [], gone = false, busy = false, queuedCount = 0, now = Date.now(),
 } = {}) {
   if (!pending.length) {
     return pending;
@@ -1317,8 +1317,21 @@ export function reconcilePending(pending, {
   }
   const records = promptRecords(entries, hook, queue, now);
   const spent = new Set();
+  const matchesKey = (recordKey, wantedKey) => {
+    if (wantedKey === null) {
+      return true;
+    }
+    if (recordKey === wantedKey) {
+      return true;
+    }
+    // A queued line read off a narrow pane (`▸ ...`) can be truncated at the right margin: a
+    // non-trivial prefix match (>= 24 chars) is the same queued prompt.
+    const shorter = Math.min(recordKey.length, wantedKey.length);
+
+    return shorter >= 24 && (recordKey.startsWith(wantedKey.slice(0, shorter)) || wantedKey.startsWith(recordKey.slice(0, shorter)));
+  };
   const claim = (from, wanted) => {
-    const hit = records.findIndex((r, i) => !spent.has(i) && r.at >= from - GRACE && (wanted === null || r.key === wanted));
+    const hit = records.findIndex((r, i) => !spent.has(i) && r.at >= from - GRACE && matchesKey(r.key, wanted));
 
     if (hit >= 0) {
       spent.add(hit);
@@ -1330,8 +1343,17 @@ export function reconcilePending(pending, {
   // nothing to wait for; it is not this list's business.
   const waiting = pending.map((p) => ({ p, key: promptKey(p.text) })).filter((w) => !!w.key);
   const left = waiting.filter((w) => !claim(w.p.sentAt, w.key)).map((w) => w.p);
+  // While the agent is busy in a turn or reports items in its input queue (`queuedCount > 0`), a
+  // sent message that is not yet in the transcript is waiting in the CLI's queue rather than lost.
+  const holdInQueue = busy || queuedCount > 0;
   const still = left.filter((p) => !claim(p.sentAt, null))
-    .map((p) => (now - p.sentAt > UNRECORDED_AFTER && !p.failed ? { ...p, failed: true } : p));
+    .map((p) => {
+      if (holdInQueue) {
+        return p.inQueue && !p.failed ? p : { ...p, inQueue: true, failed: false };
+      }
+
+      return now - p.sentAt > UNRECORDED_AFTER && !p.failed ? { ...p, failed: true } : p;
+    });
 
   return same(pending, still);
 }

@@ -31,6 +31,7 @@ export default {
     about: { type: String, default: '' },
     hint: { type: String, default: '' },
     hintTone: { type: String, default: 'muted' },
+    faceMin: { type: String, default: '' },
   },
 
   emits: ['pick'],
@@ -118,6 +119,7 @@ export default {
       <Spacer />
       <UiSplitButton
         :variant="variant"
+        :face-min="faceMin || (rows.length ? '136px' : '168px')"
         :options="[face]"
         :value="face.id"
         :menu="menu"

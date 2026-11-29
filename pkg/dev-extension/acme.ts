@@ -56,7 +56,7 @@ export function acmeWanted(config: AcmeConfig): boolean {
 /** Why a host cannot be certified, or '' when it can. */
 export function acmeRefusal(host: string, config: AcmeConfig): string {
   if (!acmeWanted(config)) {
-    return 'No Let\'s Encrypt account email is set, so this share keeps the ingress controller\'s own certificate. Settings > Tokens > Let\'s Encrypt.';
+    return 'No Let\'s Encrypt account email is set, so this share keeps the ingress controller\'s own certificate. Settings → Connections → Share certificates.';
   }
   if (!host) {
     return 'This share is served through this Rancher rather than on a public name, so it uses this Rancher\'s certificate.';

@@ -32,6 +32,16 @@ export default {
       type:    String,
       default: '280px',
     },
+    /** A bordered group box with horizontal padding around its divided rows (Settings → Connections). */
+    boxed: {
+      type:    Boolean,
+      default: false,
+    },
+    /** A vertical stack of bordered card rows (`UiListRow card`) on a narrow screen: no outer border, 8px gap. */
+    cards: {
+      type:    Boolean,
+      default: false,
+    },
   },
 };
 </script>
@@ -39,7 +49,7 @@ export default {
 <template>
   <ul
     class="ui-list"
-    :class="{ 'ui-list--grid': grid, 'ui-list--capped': grid && maxCols > 0 }"
+    :class="{ 'ui-list--grid': grid, 'ui-list--capped': grid && maxCols > 0, 'ui-list--boxed': boxed && !grid, 'ui-list--cards': cards && !grid }"
     :style="grid ? { '--ui-list-min-card': minCard, '--ui-list-max-cols': maxCols || 1 } : undefined"
     role="list"
     :aria-label="label || undefined"
@@ -56,6 +66,23 @@ export default {
   margin:         0;
   padding:        0;
   list-style:     none;
+}
+
+.ui-list--boxed {
+  padding:       0 var(--dev-space-5);
+  border:        1px solid var(--dev-card-border, var(--border));
+  border-radius: var(--dev-r-md);
+}
+
+.ui-list--cards {
+  padding: 0;
+  border:  0;
+}
+
+@media (max-width: 760px) {
+  .ui-list--boxed {
+    padding: 0 var(--dev-space-4);
+  }
 }
 
 .ui-list--grid {

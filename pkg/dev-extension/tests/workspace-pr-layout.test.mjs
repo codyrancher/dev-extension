@@ -26,7 +26,7 @@ test('one component: the tracker is FindingsSection, and LocalComment and PrInde
   assert.match(template, /ref="findingsRef"[\s\S]{0,700}decision="host"\n\s+:position-attrs="\{ 'data-pr-tracker': 'findings' \}"/);
   assert.match(template, /ref="repliesRef"[\s\S]{0,700}decision="host"\n\s+:position-attrs="\{ 'data-pr-tracker': 'replies' \}"/);
   assert.match(template, /:section="\{ id: 'pr-replies', title: repliesHeading \}"/);
-  assert.match(template, /v-if="detail && trackerShown"[\s\S]{0,300}data-pr-tracker-box/);
+  assert.match(template, /v-if="detail && trackerShown && \(tab === 'findings' \|\| tab === 'replies' \|\| \(!findingsBox && !repliesBox && pendingOnGithub\)\)"[\s\S]{0,300}data-pr-tracker-box/);
   // Findings come from the rail's own builder, so both hosts draw the same objects.
   assert.match(pr, /findingsItem\(\{ \.\.\.detail\.value, localComments: localComments\.value \}, \{ pr: number\.value, repo: repo\.value, kinds: kinds\.value \}\)/);
 });
@@ -58,7 +58,7 @@ test('one scroller, the bands in order, the tab bar in a StickyBar, Files as tal
   assert.match(template, /<Box\n\s+ref="scrollEl"\n\s+scroll="y"\n\s+fill\n\s+scroll-pad-top="42"/);
   assert.ok(at('data-testid="pr-status"') < at('data-pr-tracker-box'), 'the sentence before the tracker');
   assert.ok(at('data-testid="pr-status"') < at('layout="strip"'), 'the sentence, then the reviewers');
-  assert.ok(at('data-pr-tracker-box') < at('<StickyBar'), 'the tracker before the tabs');
+  assert.ok(at('<StickyBar') < at('data-pr-tracker-box'), 'the tabs before the tracker');
   assert.match(template, /<StickyBar\n\s+v-if="detail"\n\s+controls\n\s+>\n\s+<UiTabBar[\s\S]{0,100}size="sm"/);
   assert.match(template, /:min-height="`\$\{ filesHeight \}px`"\n\s+:max-height="`\$\{ filesHeight \}px`"/);
   assert.match(pr, /filesHeight\.value = Math\.max\(240, el\.clientHeight - 32 - 10\);/);
@@ -70,7 +70,7 @@ test('the status block: the sentence as a status row, the reviewers strip with e
   // Every non-author review's state, DISMISSED included: #19667 said "No reviewers assigned yet" because it was dropped.
   assert.match(pr, /reviewed: reviewerRows\.value\.filter\(\(r: Json\) => r\.state !== 'REQUESTED' && keep\(r\.login\)\)/);
   assert.match(pr, /reviewerSuggestions\(detail\.value, /);
-  assert.match(template, /<UiFacts\n\s+v-if="detailsOpen"/);
+  assert.match(template, /<UiFacts\n\s+v-if="!sheetNarrow \|\| detailsOpen"/);
 });
 
 test('the conversation: chips in a group, the ⓘ popover, the description clamped, review bodies clamped, rows folded', () => {
@@ -96,7 +96,7 @@ test('every write asks first: approve, the summary, re-run, ready, merge', () =>
   assert.match(pr, /if \(findingsRef\.value\) \{\n\s+await findingsRef\.value\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+if \(!await ask\(shipWithoutQuestion\(number\.value, 0\)\)\) \{/);
   assert.doesNotMatch(template, /v-if="approveOpen"/, 'no second approve dialog, and none that deletes the findings');
   assert.match(template, /<UiModal\n\s+v-if="summaryOpen"[\s\S]{0,600}:rows="6"/);
-  assert.match(pr, /title: `Re-run the failed jobs on #\$\{ number\.value \}\?`/);
+  assert.match(pr, /title: `Re-run the failed checks on #\$\{ number\.value \}\?`/);
   assert.match(pr, /title: `Mark #\$\{ number\.value \} ready for review\?`/);
   assert.match(pr, /title: `Squash and merge #\$\{ number\.value \}\?`/);
 });

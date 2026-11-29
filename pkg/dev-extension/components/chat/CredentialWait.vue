@@ -5,19 +5,28 @@
  * its copy in place, and Connect opens the same prompt: the secret's for a token, the inbox's for the
  * VPN and the shared browser's GitHub sign-in.
  */
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import {
   Row, UiButton, UiIcon, UiText,
 } from '../../ui';
 import { promptForSecret } from '../../secret-prompt';
 import { runInboxAction } from '../../inbox';
-import { ask } from '../../connect';
+import { ask, askState, askedByItself } from '../../connect';
 
-const props = defineProps<{ wait: { service: string; label: string; action: string } }>();
+const props = defineProps<{ wait: { service: string; label: string; action: string }; latest?: boolean }>();
 const emit = defineEmits<{ (e: 'connected', service: string): void }>();
 
 const busy = ref(false);
 const done = ref(false);
+
+onMounted(() => {
+  const key = `wait:${ props.wait.service }`;
+
+  if (props.latest && !askedByItself.has(key) && !askState.open) {
+    askedByItself.add(key);
+    void connect();
+  }
+});
 
 async function connect(): Promise<void> {
   busy.value = true;

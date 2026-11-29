@@ -444,6 +444,48 @@ export const CONNECTIONS = {
     setting:  'confluenceBase',
     stored:   CONNECTION_STORED_SHARED,
   },
+  'rancher-oauth': {
+    id:         'rancher-oauth',
+    name:       'GitHub OAuth app',
+    provider:   'GitHub',
+    service:    'GitHub OAuth app',
+    host:       'github.com',
+    title:      'Set up GitHub OAuth app',
+    why:        'Ranchers and share hosts Dev provisions use this GitHub OAuth app so you and your reviewers can sign in with GitHub.',
+    unlocks:    'GitHub sign-in on provisioned Ranchers and shares.',
+    create:     'Open GitHub\'s OAuth Apps page',
+    createUrl:  'https://github.com/settings/developers',
+    steps:      [{ id: 'token', fields: [{ key: 'GITHUB_OAUTH_CLIENT_ID', label: 'Client ID', kind: 'text' }, { key: 'GITHUB_OAUTH_CLIENT_SECRET', label: 'Client secret', kind: 'token' }] }],
+    keys:       ['GITHUB_OAUTH_CLIENT_ID', 'GITHUB_OAUTH_CLIENT_SECRET'],
+    hint:       'last4',
+    noun:       'client secret',
+    credential: 'GitHub OAuth app client secret',
+    stops:      'New Ranchers and share hosts will fall back to this Rancher\'s own GitHub login secret (if any), or local login only.',
+    revoke:     { url: 'https://github.com/settings/developers', label: 'github.com/settings/developers', page: 'Open GitHub\'s OAuth Apps page' },
+    group:      'shared',
+    checks:     'browser',
+    expects:    ['unknown'],
+    stored:     CONNECTION_STORED_OWN,
+  },
+  'cert-email': {
+    id:         'cert-email',
+    name:       'Share certificates',
+    provider:   'Let\'s Encrypt',
+    service:    'Share certificates',
+    title:      'Set up share certificates',
+    why:        'Dev requests Let\'s Encrypt HTTPS certificates for public share links on your provisioned Ranchers.',
+    unlocks:    'Trusted HTTPS links for workspace and Storybook shares.',
+    steps:      [{ id: 'email', fields: [{ key: 'LETSENCRYPT_EMAIL', label: 'Let\'s Encrypt contact email', kind: 'email' }] }],
+    keys:       ['LETSENCRYPT_EMAIL'],
+    hint:       'saved',
+    noun:       'email address',
+    credential: 'Let\'s Encrypt contact email',
+    stops:      'New public shares will use the ingress controller\'s self-signed certificate.',
+    group:      'shared',
+    checks:     'browser',
+    expects:    ['unknown'],
+    stored:     CONNECTION_STORED_OWN,
+  },
   author: {
     id:       'author',
     name:     'Commit author',
@@ -464,7 +506,7 @@ export const CONNECTION_ORDER = ['github', 'agent', 'jira', 'confluence', 'figma
 export const CONNECTION_SECRET_KINDS = ['token', 'password', 'code', 'pem'];
 
 /** Every store key that holds a secret: lint-ui and the tests refuse a plain input bound to one. */
-export const CONNECTION_SECRET_KEYS = ['GH_TOKEN', 'JIRA_TOKEN', 'CONFLUENCE_TOKEN', 'FIGMA_API_KEY', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH', 'PRIME_REGISTRY_PASSWORD', 'RANCHER_PASSWORD', 'AWS_SECRET_ACCESS_KEY'];
+export const CONNECTION_SECRET_KEYS = ['GH_TOKEN', 'JIRA_TOKEN', 'CONFLUENCE_TOKEN', 'FIGMA_API_KEY', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH', 'PRIME_REGISTRY_PASSWORD', 'RANCHER_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'GITHUB_OAUTH_CLIENT_SECRET'];
 
 /** One connection, with its `<host>` filled from the cluster's settings; null for an id that is not one. */
 export function connectionOf(id, ctx = {}) {
@@ -750,6 +792,8 @@ export function connectionSuccess(id, found = {}, expiresAt = '', now = Date.now
     vpn:                  `Connected to ${ found.server || 'the VPN' } as ${ who }.`,
     'jira-address':       `Found Jira ${ found.version || '' } at ${ found.host || '' }.`.replace('Jira  at', 'Jira at'),
     'confluence-address': `Found Confluence at ${ found.host || '' }.`,
+    'rancher-oauth':      `Saved GitHub OAuth app ${ who }.`,
+    'cert-email':         `Certificates will use ${ who }.`,
   };
   const line = lines[id] || `Connected as ${ who }.`;
   const date = expiresAt ? connectionDate(expiresAt, now) : '';
@@ -920,21 +964,16 @@ export function connectionRow(id, {
     if (meta?.identity && checked) {
       line.push(meta.identity);
     }
-    // A token's last four say which one is saved; "Saved" beside "Saved, not checked yet" says nothing.
-    if (meta?.hint && !(status === 'saved' && meta.hint === 'Saved')) {
-      line.push(meta.hint);
-    }
-    const checkedAgo = connectionAgo(meta?.checkedAt, now);
-
-    if (checkedAgo) {
-      line.push(`Checked ${ checkedAgo }`);
-    }
     if (meta?.expiresAt) {
       line.push(`Expires ${ connectionDate(meta.expiresAt, now) }`);
     }
     line.push(...(extra || []).filter(Boolean));
   }
-  const revoke = def.revoke?.page && (def.revoke.url || def.base) ? [{ id: 'revoke-page', label: def.revoke.page }] : [];
+  const revokeUrl = def.revoke?.url || (def.base ? def.createUrl || def.base : '') || def.createUrl || '';
+  const revoke = def.revoke?.page && revokeUrl ? [{ id: 'revoke-page', label: def.revoke.page }] : [];
+  const sourceHost = connectionHostOf(revokeUrl) || def.host || '';
+  const sourceLabel = sourceHost || def.provider || '';
+  const canView = set && ['github', 'jira', 'confluence', 'figma', 'vpn', 'aws', 'registry'].includes(id);
   const extras = connectionExtras(id, { set, admin });
   let face;
   let caret;
@@ -942,20 +981,61 @@ export function connectionRow(id, {
   if (status === 'not-connected') {
     face = missingAddress && !admin ? { id: 'note', label: 'Copy a note for your administrator' } : { id: 'connect', label: id === 'agent' ? 'Sign in' : 'Connect' };
     caret = [];
-  } else if (status === 'connected' || status === 'saved') {
-    face = { id: 'check', label: 'Check now' };
-    caret = [{ id: 'replace', label: 'Replace' }, { id: 'remove', label: 'Remove' }, ...revoke];
   } else {
-    face = { id: 'replace', label: 'Replace' };
+    face = { id: 'edit', label: 'Edit' };
     caret = [{ id: 'check', label: 'Check now' }, { id: 'remove', label: 'Remove' }, ...revoke];
   }
   if (extras.length && status !== 'not-connected') {
     caret = [...caret, { id: 'divider-extras', divider: true }, ...extras];
   }
 
+  const tooltip = [def.why, def.unlocks ? `Unlocks: ${ def.unlocks }` : ''].filter(Boolean).join(' ');
+
   return {
-    id, name: def.name, status, statusText, tone, line, face, caret, unlocks: def.unlocks,
+    id, name: def.name, status, statusText, tone, line, face, caret, unlocks: def.unlocks, tooltip, sourceUrl: revokeUrl, sourceLabel, canView, fields: connectionInlineFields(id),
   };
+}
+
+/** Inline editable fields for a connection row in Settings → Connections (`[{ key, label, kind, tooltip }]`). */
+export function connectionInlineFields(id) {
+  return {
+    github: [
+      { key: 'GH_TOKEN', label: 'Personal access token', kind: 'token', tooltip: 'Used to read your pull requests and issues on My Work, push branches from workspaces, and back up Notes.' },
+    ],
+    jira: [
+      { key: 'jiraBase', label: 'Jira address', kind: 'url', tooltip: 'Base URL of the Jira instance Dev connects to for bug lists and triage.' },
+      { key: 'JIRA_TOKEN', label: 'Personal access token', kind: 'token', tooltip: 'Used to read and update your Jira bugs on My Work and in Triage.' },
+    ],
+    'jira-address': [
+      { key: 'jiraBase', label: 'Jira address (https://…)', kind: 'url', tooltip: 'Base URL of the Jira instance Dev connects to for bug lists and triage.' },
+    ],
+    confluence: [
+      { key: 'confluenceBase', label: 'Confluence address', kind: 'url', tooltip: 'Base URL of the Confluence instance your agents search and read.' },
+      { key: 'CONFLUENCE_TOKEN', label: 'Personal access token', kind: 'token', tooltip: 'Used by your agents to search and read Confluence documentation pages as you.' },
+    ],
+    'confluence-address': [
+      { key: 'confluenceBase', label: 'Confluence address (https://…)', kind: 'url', tooltip: 'Base URL of the Confluence instance your agents search and read.' },
+    ],
+    figma: [
+      { key: 'FIGMA_API_KEY', label: 'Personal access token', kind: 'token', tooltip: 'Used by your agents to inspect Figma frames linked in issues and pull requests for design fidelity checks.' },
+    ],
+    'rancher-oauth': [
+      { key: 'GITHUB_OAUTH_CLIENT_ID', label: 'Client ID', kind: 'text', tooltip: 'OAuth Client ID configured on provisioned Rancher instances and public share hosts for GitHub sign-in.' },
+      { key: 'GITHUB_OAUTH_CLIENT_SECRET', label: 'Client secret', kind: 'token', tooltip: 'OAuth Client secret paired with the Client ID to enable GitHub authentication on provisioned Ranchers and shares.' },
+    ],
+    registry: [
+      { key: 'PRIME_REGISTRY_USER', label: 'Username', kind: 'text', tooltip: 'SUSE registry username used to pull Rancher Prime images.' },
+      { key: 'PRIME_REGISTRY_PASSWORD', label: 'Password', kind: 'password', tooltip: 'SUSE registry password used to pull Rancher Prime images.' },
+    ],
+    vpn: [
+      { key: 'VPN_USERNAME', label: 'Username', kind: 'text', tooltip: 'VPN username used to reach internal hosts from workspaces and agents.' },
+      { key: 'VPN_PASSWORD', label: 'Password', kind: 'password', tooltip: 'VPN password paired with your username to authenticate the tunnel.' },
+    ],
+    aws: [
+      { key: 'AWS_ACCESS_KEY_ID', label: 'Access key ID', kind: 'text', tooltip: 'AWS IAM access key ID used to provision EC2 instances for Ranchers and clusters.' },
+      { key: 'AWS_SECRET_ACCESS_KEY', label: 'Secret access key', kind: 'password', tooltip: 'AWS IAM secret access key paired with the access key ID for EC2 provisioning.' },
+    ],
+  }[id] || [];
 }
 
 /** The rows a connection adds after a divider in its caret (the design's 3.3, sign-off A and B). */
@@ -973,9 +1053,10 @@ export function connectionExtras(id, { set = false } = {}) {
 }
 
 /**
- * Settings → Connections' groups, from a `{ <id>: state }` map: "Yours" (in use, in section 3's order),
- * the fold under it (everything not connected), and "Shared on this Rancher". With nothing connected at all,
- * GitHub sits outside the fold (the design's 3.6).
+ * Settings → Connections' groups, from a `{ <id>: state }` map:
+ *   - `yours`, `fold`, `shared` kept for compatibility with existing callers/tests
+ *   - `services`: grouped by source/service (`GitHub`, `Coding agent`, `Atlassian`, `Design & network`, `Infrastructure & provisioning`),
+ *     with any unconnected personal connections folded under `Not connected yet (N)`.
  */
 export function connectionGroups(states = {}, { admin = false, settings = {}, now = Date.now() } = {}) {
   const rows = CONNECTION_ORDER.map((id) => connectionRow(id, { ...(states[id] || {}), admin, settings, now })).filter(Boolean);
@@ -986,17 +1067,68 @@ export function connectionGroups(states = {}, { admin = false, settings = {}, no
     yours = fold.filter((r) => r.id === 'github');
     fold = fold.filter((r) => r.id !== 'github');
   }
-  const shared = ['browser', 'jira-address', 'confluence-address']
-    .filter((id) => id === 'browser' ? !!states.browser : true)
+  const shared = ['browser', 'rancher-oauth', 'jira-address', 'confluence-address']
+    .filter((id) => ['browser', 'rancher-oauth'].includes(id) ? !!states[id] : true)
     .map((id) => connectionSharedRow(id, {
       ...(states[id] || {}), admin, settings, now,
     }))
     .filter(Boolean);
 
-  return { yours, fold, shared };
+  const byId = Object.fromEntries([...yours, ...shared].map((r) => [r.id, r]));
+  const pickRows = (ids) => ids.map((id) => byId[id]).filter(Boolean);
+  const services = [
+    { id: 'github', label: 'GitHub', rows: pickRows(['github', 'browser', 'rancher-oauth']) },
+    { id: 'agent', label: 'Coding agent', rows: pickRows(['agent']) },
+    { id: 'jira', label: 'Jira', rows: pickRows(byId.jira ? ['jira'] : ['jira-address']) },
+    { id: 'confluence', label: 'Confluence', rows: pickRows(byId.confluence ? ['confluence'] : ['confluence-address']) },
+    { id: 'figma', label: 'Figma', rows: pickRows(['figma']) },
+    { id: 'vpn', label: 'VPN', rows: pickRows(['vpn']) },
+    { id: 'aws', label: 'AWS', rows: pickRows(['aws']) },
+    { id: 'registry', label: 'SUSE registry', rows: pickRows(['registry']) },
+  ].filter((g) => g.rows.length > 0);
+
+  return {
+    yours, fold, shared, services,
+  };
 }
 
-/** A row of "Shared on this Rancher": the browser session, or an address only an administrator sets. */
+/** Validate a GitHub OAuth app Client ID and client secret for provisioned Ranchers and share hosts. */
+export function connectionRancherOauthOutcome(clientId = '', clientSecret = '') {
+  const id = String(clientId || '').trim();
+  const secret = String(clientSecret || '').trim();
+  const base = {
+    canSave: false, saveAnyway: false, clearField: false, identity: '', scopes: [], expiresAt: '', link: null, differentLogin: '',
+  };
+
+  if (!/^[A-Za-z0-9._-]{8,64}$/.test(id)) {
+    return { ...base, state: 'refused', tone: 'error', sentence: 'Enter the GitHub OAuth app\'s Client ID.' };
+  }
+  if (!/^[A-Za-z0-9._-]{20,120}$/.test(secret)) {
+    return { ...base, state: 'refused', tone: 'error', sentence: 'Enter the GitHub OAuth app\'s client secret.' };
+  }
+
+  return {
+    ...base, state: 'ok', tone: 'done', canSave: true, identity: id, sentence: connectionSuccess('rancher-oauth', { identity: id }),
+  };
+}
+
+/** Validate a Let's Encrypt contact email for public share certificates. */
+export function connectionCertEmailOutcome(email = '') {
+  const clean = String(email || '').trim();
+  const base = {
+    canSave: false, saveAnyway: false, clearField: false, identity: '', scopes: [], expiresAt: '', link: null, differentLogin: '',
+  };
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+    return { ...base, state: 'refused', tone: 'error', sentence: 'Enter an email address with an @.' };
+  }
+
+  return {
+    ...base, state: 'ok', tone: 'done', canSave: true, identity: clean, sentence: connectionSuccess('cert-email', { identity: clean }),
+  };
+}
+
+/** A row of "Shared on this Rancher": the browser session, provisioning OAuth/certificates, or an address only an administrator sets. */
 export function connectionSharedRow(id, {
   set = false, meta = {}, admin = false, settings = {}, now = Date.now(),
 } = {}) {
@@ -1007,17 +1139,63 @@ export function connectionSharedRow(id, {
   }
   const checkedAgo = connectionAgo(meta?.checkedAt, now);
 
+  const tooltip = [def.why, def.unlocks ? `Unlocks: ${ def.unlocks }` : ''].filter(Boolean).join(' ');
+
   if (id === 'browser') {
+    return {
+      id,
+      name:        def.name,
+      status:      set ? 'connected' : 'not-connected',
+      statusText:  set ? 'Connected' : 'Signed out',
+      tone:        set ? 'done' : 'secondary',
+      line:        [set && meta?.identity ? meta.identity : ''].filter(Boolean),
+      face:        set ? { id: 'edit', label: 'Edit' } : { id: 'connect', label: 'Sign in' },
+      caret:       set ? [{ id: 'check', label: 'Check now' }, { id: 'signout', label: 'Sign out' }, { id: 'revoke-page', label: def.revoke.page }] : [],
+      unlocks:     def.unlocks,
+      tooltip,
+      sourceUrl:   def.revoke?.url || '',
+      sourceLabel: 'github.com',
+      canView:     false,
+      fields:      [],
+    };
+  }
+  if (id === 'rancher-oauth') {
     return {
       id,
       name:       def.name,
       status:     set ? 'connected' : 'not-connected',
-      statusText: set ? 'Connected' : 'Signed out',
+      statusText: set ? 'Connected' : 'Not connected',
       tone:       set ? 'done' : 'secondary',
-      line:       [set && meta?.identity ? meta.identity : '', set && checkedAgo ? `Checked ${ checkedAgo }` : '', CONNECTION_STORED_SHARED].filter(Boolean),
-      face:       set ? { id: 'check', label: 'Check now' } : { id: 'connect', label: 'Sign in' },
-      caret:      set ? [{ id: 'signout', label: 'Sign out' }, { id: 'revoke-page', label: def.revoke.page }] : [],
-      unlocks:    def.unlocks,
+      line:       set
+        ? [meta?.identity || ''].filter(Boolean)
+        : [def.unlocks],
+      face:    set ? { id: 'edit', label: 'Edit' } : { id: 'connect', label: 'Set up' },
+      caret:   set
+        ? [{ id: 'check', label: 'Check now' }, ...(meta?.fromRancher ? [] : [{ id: 'remove', label: 'Remove' }]), { id: 'revoke-page', label: def.revoke.page }]
+        : [{ id: 'revoke-page', label: def.revoke.page }],
+      unlocks:     def.unlocks,
+      tooltip,
+      sourceUrl:   def.revoke?.url || '',
+      sourceLabel: 'github.com/settings/developers',
+      canView:     set,
+      fields:      connectionInlineFields(id),
+    };
+  }
+  if (id === 'cert-email') {
+    return {
+      id,
+      name:       def.name,
+      status:     set ? 'connected' : 'not-connected',
+      statusText: set ? 'Connected' : 'Not set',
+      tone:       set ? 'done' : 'secondary',
+      line:       set
+        ? [meta?.identity || '', 'Let\'s Encrypt contact for public share links'].filter(Boolean)
+        : [def.unlocks],
+      face:    set ? { id: 'edit', label: 'Edit' } : { id: 'connect', label: 'Set email' },
+      caret:   set ? [{ id: 'remove', label: 'Remove' }] : [],
+      unlocks: def.unlocks,
+      tooltip,
+      fields:  [],
     };
   }
   const base = String(settings?.[def.setting] || '');
@@ -1027,14 +1205,19 @@ export function connectionSharedRow(id, {
     // An address is Connected once Dev reached it this visit; until then it is only set.
     return {
       id,
-      name:       def.name,
-      status:     checkedAgo ? 'connected' : 'saved',
-      statusText: checkedAgo ? 'Connected' : 'Saved, not checked yet',
-      tone:       checkedAgo ? 'done' : 'secondary',
-      line:       [host, 'Set by an administrator', checkedAgo ? `Checked ${ checkedAgo }` : ''].filter(Boolean),
-      face:       { id: 'check', label: 'Check now' },
-      caret:      admin ? [{ id: 'change-address', label: 'Change address' }] : [],
-      unlocks:    def.unlocks,
+      name:        def.name,
+      status:      checkedAgo ? 'connected' : 'saved',
+      statusText:  checkedAgo ? 'Connected' : 'Saved, not checked yet',
+      tone:        checkedAgo ? 'done' : 'secondary',
+      line:        [host].filter(Boolean),
+      face:        admin ? { id: 'edit', label: 'Edit' } : { id: 'check', label: 'Check now' },
+      caret:       admin ? [{ id: 'check', label: 'Check now' }, { id: 'change-address', label: 'Change address' }] : [],
+      unlocks:     def.unlocks,
+      tooltip,
+      sourceUrl:   base,
+      sourceLabel: host,
+      canView:     false,
+      fields:      admin ? connectionInlineFields(id) : [],
     };
   }
 
@@ -1048,6 +1231,7 @@ export function connectionSharedRow(id, {
     face:       admin ? { id: 'connect', label: def.title } : { id: 'note', label: 'Copy a note for your administrator' },
     caret:      [],
     unlocks:    def.unlocks,
+    tooltip,
   };
 }
 

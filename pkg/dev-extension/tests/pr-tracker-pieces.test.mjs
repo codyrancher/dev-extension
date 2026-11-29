@@ -78,7 +78,7 @@ test('FindingsSection: a heading leads the position row, drawn even for one item
   assert.match(section, /heading: \{\n\s+type: {4}String,\n\s+default: '',/);
   // The count line rather than the tally: with every finding skipped there is no count, and no row for it.
   assert.match(section, /positioned\(\) \{\n\s+return !!this\.heading \|\| this\.paged \|\| !!this\.count;/);
-  assert.match(section, /<StickyBar\n\s+v-if="positioned"\n\s+controls\n\s+:tone="heading \? 'raised' : ''"\n\s+data-testid="findings-position"\n\s+v-bind="positionAttrs"/);
+  assert.match(section, /<StickyBar\n\s+v-if="positioned[^\n]*"\n\s+controls\n\s+:tone="heading \? 'raised' : ''"\n\s+data-testid="findings-position"\n\s+v-bind="positionAttrs"/);
   assert.match(section, /:pad-inline="heading \? 4 : null"/);
   // Heading, ·, count, then 20 (gap 5) to the boxes; on a phone the heading's line takes a row of its own.
   assert.match(section, /:gap="heading && !narrow \? 5 : 4"/);
@@ -225,13 +225,12 @@ test('Reviewers strip: its hooks, one line on a desktop, wrapping 44 rows and a 
   // A name opens their reviews; someone asked who has not reviewed links to GitHub.
   assert.match(reviewers, /if \(!row\.reviewed\) \{\n\s+return;\n\s+\}\n\s+event\.preventDefault\(\);\n\s+this\.\$emit\('reviews', row\.who\);/);
   assert.match(reviewers, /\{\{ row\.you \? 'you' : `@\$\{ row\.who \}` \}\}/);
-  // One badge each, in the design's words and tones.
+  // GitHub-style reviewer widget: avatar badge, handle, state icon, and re-request refresh icon button.
   for (const [state, words, tone] of [['approved', 'approved', 'done'], ['changes', 'changes requested', 'error'], ['commented', 'commented', 'muted'], ['dismissed', 'dismissed', 'muted'], ['awaiting', 'requested', 'attention'], ['again', 'asked again', 'attention']]) {
     assert.match(reviewers, new RegExp(`${ state }: +\\{\\n\\s+icon: [^\\n]*badge: '${ words }', badgeTone: '${ tone }'`), state);
   }
   assert.match(reviewers, /icon="icon-gear"\n\s+size="md"\n\s+:tone="open \? 'accent' : 'muted'"\n\s+aria-label="Edit reviewers"/);
-  assert.match(reviewers, /variant="link"\n\s+size="small"\n\s+flush\n\s+:busy="busy === row\.who"/);
-  assert.match(reviewers, /\{\{ busy === row\.who \? 'Asking…' : 'Re-request' \}\}/);
+  assert.match(reviewers, /:icon="busy === row\.who \? 'icon-spinner' : 'icon-refresh'"\n\s+size="sm"\n\s+tone="muted"/);
   assert.match(reviewers, /v-if="eligible\.length > 1"[\s\S]{0,300}Re-request all \(\{\{ eligible\.length \}\}\)/);
   // A phone: the same line wrapping in 44 rows (#19961's three reviewers took 191 px as a row each, now two rows):
   // each reviewer one group, the name a 44 tall link, Edit at the right of the row it lands on.
@@ -239,8 +238,8 @@ test('Reviewers strip: its hooks, one line on a desktop, wrapping 44 rows and a 
 
   assert.match(phone, /^<Row\n\s+v-else\n\s+gap="4"\n\s+row-gap="0"\n\s+align="center"\n\s+wrap\n\s+>\n\s+<UiText size="md">\n\s+Reviewers/);
   assert.doesNotMatch(phone, /StickyBar|<Stack/, 'no row per reviewer');
-  assert.match(phone, /<Row\n\s+v-for="row in stripRows"\n\s+:key="row\.who"\n\s+gap="2"\n\s+align="center"\n\s+:data-reviewer="row\.who"\n\s+>\n\s+<UiLink\n\s+:href="`https:\/\/github\.com\/\$\{ row\.who \}`"\n\s+:external="!row\.reviewed"\n\s+touch\n/);
-  assert.match(phone, /variant="link"\n\s+size="small"\n\s+flush\n\s+:busy="busy === row\.who"[\s\S]{0,200}data-testid="pr-reviewer-rerequest"/);
+  assert.match(phone, /<Row\n\s+v-for="row in stripRows"\n\s+:key="row\.who"\n\s+gap="2"\n\s+align="center"\n\s+:data-reviewer="row\.who"\n\s+>\n\s+<UiBadge\n\s+size="xs"\n\s+tone="muted"\n\s+>\n\s+\{\{ initial\(row\.who\) \}\}\n\s+<\/UiBadge>\n\s+<UiLink\n\s+:href="`https:\/\/github\.com\/\$\{ row\.who \}`"\n\s+:external="!row\.reviewed"\n\s+touch\n/);
+  assert.match(phone, /:icon="busy === row\.who \? 'icon-spinner' : 'icon-refresh'"[\s\S]{0,200}data-testid="pr-reviewer-rerequest"/);
   assert.match(phone, /data-testid="pr-reviewer-state"/);
   assert.match(phone, /data-testid="pr-reviewers-rerequest-all"/);
   assert.match(phone, /<Row\n\s+fill\n\s+justify="end"\n\s+>\n\s+<UiButton\n\s+ref="trigger"\n\s+variant="tertiary"\n\s+size="small"\n\s+left-icon="gear"\n\s+aria-label="Edit reviewers"[\s\S]{0,200}data-testid="pr-reviewers-edit"[\s\S]{0,80}Edit\n\s+<\/UiButton>\n\s+<\/Row>\n\s+<\/Row>\n\s+$/);

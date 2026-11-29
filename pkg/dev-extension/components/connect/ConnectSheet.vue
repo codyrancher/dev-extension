@@ -17,7 +17,7 @@ import {
   connectionOf, connectionUnlocksLine, connectionWrongKind, connectionEmptyLine, connectionHint, connectionRemoveText,
   connectionAdminNote, connectionAuthorSentence, connectionAuthorWhy, connectionAuthorErrors, connectionSuccess, CONNECTIONS, CONNECTION_SECRET_KINDS,
   CONNECTION_ATTRIBUTION, CONNECTION_AWS_POLICY, CONNECTION_STORED_OWN, CONNECTION_STORED_SHARED, connectionAwsChoices,
-  CONNECTION_AWS_REGIONS, connectionAwsRegionValid, connectionAwsReuseChoices,
+  CONNECTION_AWS_REGIONS, connectionAwsRegionValid, connectionAwsReuseChoices, connectionRancherOauthOutcome, connectionCertEmailOutcome,
 } from '../../connections.mjs';
 import { ovpnParse, ovpnSummary, ovpnStoreValues, ovpnFirstHost } from '../../ovpn-profile.mjs';
 import {
@@ -300,7 +300,7 @@ export default {
         return { id: 'save-as', label: `Save as @${ this.outcome.differentLogin }` };
       }
       // AWS's key was checked on step 1; its network step only saves the choice.
-      if (this.connection === 'aws' && this.current.id === 'network') {
+      if ((this.connection === 'aws' && this.current.id === 'network') || this.connection === 'rancher-oauth' || this.connection === 'cert-email') {
         return { id: 'save', label: 'Save' };
       }
 
@@ -384,6 +384,16 @@ export default {
     this.keys = await setSecretKeys().catch(() => []);
     if (this.authoring) {
       await this.loadAuthor();
+    }
+    if (this.connection === 'rancher-oauth' && this.options?.current) {
+      const cleanId = String(this.options.current).replace(/^Client ID\s+/i, '').trim();
+
+      if (cleanId && !this.values.GITHUB_OAUTH_CLIENT_ID) {
+        this.values = { ...this.values, GITHUB_OAUTH_CLIENT_ID: cleanId };
+      }
+    }
+    if (this.connection === 'cert-email' && this.options?.current && !this.values.LETSENCRYPT_EMAIL) {
+      this.values = { ...this.values, LETSENCRYPT_EMAIL: String(this.options.current).trim() };
     }
     if (this.connection === 'aws') {
       const start = await awsAskStart().catch(() => null);
@@ -786,6 +796,12 @@ export default {
         }
         if (id === 'vpn') {
           return await this.vpnStep(value);
+        }
+        if (id === 'rancher-oauth') {
+          return connectionRancherOauthOutcome(String(this.values.GITHUB_OAUTH_CLIENT_ID || '').trim(), value);
+        }
+        if (id === 'cert-email') {
+          return connectionCertEmailOutcome(value);
         }
       } catch {
         return null;

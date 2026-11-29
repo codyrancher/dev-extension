@@ -119,7 +119,7 @@ export default {
     class="ui-icon-btn"
     :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed, 'ui-icon-btn--pulse': pulse, 'ui-icon-btn--labeled': !!label }]"
     :aria-label="ariaLabel"
-    :title="hint || ariaLabel"
+    v-clean-tooltip="hint || ariaLabel"
     :disabled="tag === 'button' ? disabled : undefined"
   >
     <i
@@ -173,12 +173,12 @@ export default {
     &--bar { width: 44px; height: 44px; }
   }
 
-  // A glyph and its words on a desktop (Ask Dev); the glyph alone, 44 square, on a phone.
+  // A glyph and its words on a desktop (Ask Dev): matches the bell beside it, with no border or button box; hidden on a phone.
   &--labeled.ui-icon-btn--bar {
-    width:     auto;
-    height:    32px;
-    padding:   0 10px;
-    gap:       6px;
+    width:   auto;
+    height:  34px;
+    padding: 0 10px;
+    gap:     6px;
   }
 
   &__label {
@@ -189,7 +189,7 @@ export default {
   }
 
   @media (max-width: 760px) {
-    &--labeled.ui-icon-btn--bar { width: 44px; height: 44px; padding: 0; }
+    &--labeled.ui-icon-btn--bar { display: none; }
     &__label { display: none; }
   }
 
@@ -224,14 +224,22 @@ export default {
   &--tone-accent  { color: var(--dev-accent); }
   &--tone-error   { color: var(--status-error); }
 
-  &--active {
-    background: var(--nav-hover, var(--accent-btn));
-    color:      var(--dev-accent);
+  &--active:not(.ui-icon-btn--bar) {
+    color: var(--dev-accent);
   }
 
-  &:hover:not(:disabled),
-  &:focus-visible:not(:disabled) {
+  &--bar {
+    background: transparent !important;
+  }
+
+  &:hover:not(:disabled):not(.ui-icon-btn--bar),
+  &:focus-visible:not(:disabled):not(.ui-icon-btn--bar) {
     background: var(--nav-hover, var(--accent-btn));
+  }
+
+  &--bar:hover:not(:disabled),
+  &--bar:focus-visible:not(:disabled) {
+    background: transparent;
   }
 
   &--tone-muted:hover:not(:disabled),
@@ -239,7 +247,7 @@ export default {
     color: var(--body-text);
   }
 
-  &--active:hover:not(:disabled) {
+  &--active:not(.ui-icon-btn--bar):hover:not(:disabled) {
     color: var(--dev-accent);
   }
 
@@ -252,6 +260,11 @@ export default {
   &--pulse:not(:disabled) {
     color:     var(--dev-accent);
     animation: dev-unseen-bar 2.4s ease-in-out var(--dev-unseen-cycles);
+  }
+
+  &--bar.ui-icon-btn--pulse:not(:disabled) {
+    color:     var(--muted);
+    animation: none;
   }
 
   // Hovered, focused or pressed open, it is the control in its normal state.

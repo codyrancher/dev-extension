@@ -6,10 +6,38 @@
  * nothing beside it moves while the person scrolls on a phone (the person, 2026-11-28). The counts are in
  * what Show opens and in Show's name.
  */
-import { isLive } from './subagents.mjs';
+import { elapsedText, isLive } from './subagents.mjs';
 
 /** The longest word the line says: its slot keeps this width, so Show never moves when the word changes. */
 export const STRIP_STATE_RESERVE = 'Working';
+
+/**
+ * The one working indicator's label for the conversation and all of its subagents:
+ * `Working for 2m 04s` when a start timestamp is known, else `Working`.
+ *
+ * @param {object} [opts]
+ * @param {string} [opts.since] When the main turn began (ISO string).
+ * @param {{ state?: string, runFrom?: string, startedAt?: string }[]} [opts.rows] Subagent/task rows.
+ * @param {number} [opts.now] Current epoch ms.
+ * @returns {string}
+ */
+export function workingLabel({ since = '', rows = [], now = Date.now() } = {}) {
+  let startMs = since ? Date.parse(since) || 0 : 0;
+
+  if (!startMs && Array.isArray(rows)) {
+    for (const r of rows) {
+      if (r && isLive(r)) {
+        const at = Date.parse(r.runFrom || r.startedAt || '') || 0;
+
+        if (at && (!startMs || at < startMs)) {
+          startMs = at;
+        }
+      }
+    }
+  }
+
+  return startMs > 0 && now >= startMs ? `Working for ${ elapsedText(now - startMs) }` : 'Working';
+}
 
 /** "subagents" while every row is one, else "tasks": background shells and Monitors are among them. */
 function stripNoun(list, n) {

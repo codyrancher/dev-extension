@@ -15,8 +15,8 @@ const pr = (ci, extra = {}) => ({
 });
 
 test('In review takes its colour from CI: running is working, failed is asking, done is waiting (or attention without a reviewer)', () => {
-  assert.deepEqual(fixWork(pr({ pending: 12, failing: 0, total: 40 }), 'none'), { label: 'CI 12 running', tone: 'working', stage: 'review' });
-  assert.deepEqual(fixWork(pr({ pending: 3, failing: 1, total: 40 }), 'none'), { label: 'CI 1 failing', tone: 'asking', stage: 'review' }, 'red wins over running');
+  assert.deepEqual(fixWork(pr({ pending: 12, failing: 0, total: 40 }), 'none'), { label: 'Checks 12 running', tone: 'working', stage: 'review' });
+  assert.deepEqual(fixWork(pr({ pending: 3, failing: 1, total: 40 }), 'none'), { label: 'Checks 1 failing', tone: 'asking', stage: 'review' }, 'red wins over running');
   assert.deepEqual(fixWork(pr({ pending: 0, failing: 0, total: 40 }), 'none'), { label: 'waiting for a reviewer', tone: 'waiting', stage: 'review' });
   assert.deepEqual(fixWork(pr({ pending: 0, failing: 0, total: 40 }, { reviewers: [] }), 'none'), {
     label: 'needs a reviewer', tone: 'attention', stage: 'review', stageLabel: 'Needs reviewer',
@@ -30,5 +30,5 @@ test('a failed CI goes to the top with an agent\'s question, and the dot says wh
   assert.equal(attentionRank(fixWork(pr({ pending: 5, failing: 0, total: 40 }), 'none')), ATTENTION_RANK.moving);
   const status = fs.readFileSync(path.join(PKG, 'workspace-status.ts'), 'utf8');
 
-  assert.match(status, /if \(status\.stage === 'review' && \/\^CI \\d\+ \(failing\|running\)\$\/\.test\(status\.label \|\| ''\)\) \{\n\s+return status\.tone === 'asking' \? `\$\{ status\.label \}: restart it or fix it`/);
+  assert.match(status, /if \(status\.stage === 'review' && \/\^\(CI\|Checks\) \\d\+ \(failing\|running\)\$\/\.test\(status\.label \|\| ''\)\) \{\n\s+return status\.tone === 'asking' \? `\$\{ status\.label \}: restart them or fix them`/);
 });

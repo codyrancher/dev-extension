@@ -58,6 +58,7 @@ export default {
     class="ui-bar-pill"
     :class="shortLabel ? 'ui-bar-pill--short' : 'ui-bar-pill--compact'"
     v-bind="$attrs"
+    v-clean-tooltip="hint || undefined"
     :aria-describedby="hint ? hintId : undefined"
     @click="$emit('click', $event)"
   >

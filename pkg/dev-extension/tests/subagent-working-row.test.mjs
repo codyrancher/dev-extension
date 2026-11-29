@@ -16,7 +16,7 @@ test('D1, design 6: one status line, directly above the composer, says what is r
   const composer = pane.indexOf('name="composer"');
 
   assert.ok(strip > 0 && composer > strip && pane.slice(strip, composer).split('<SubagentStrip').length === 2, 'just before the composer');
-  assert.ok(strip > pane.indexOf('data-testid="chat-stop"'), 'out of the transcript');
+  assert.doesNotMatch(pane.slice(0, strip), /data-testid="chat-stop"/, 'no duplicate working row in the transcript');
   assert.match(pane, /<Box\n\s*v-show="subagents\.length && view === 'main'"\n\s*ref="stripBox"\n\s*gutter="transcript"\n\s*compact\n\s*>\n\s*<SubagentStrip\n\s*:rows="subagents"\n\s*:turn-at="turnAt"\n\s*:max-list="stripListMax"\n\s*:open="stripOpen"\n\s*:list-id="stripListId"\n\s*lineless\n\s*viewable\n\s*listed\n\s*@view="viewSubagent"\n\s*@all="openPanel"\n\s*@update:open="closeStrip"/);
   // Its line is the status row's (below): the strip's own line is only where no host draws one.
   assert.ok(pane.indexOf('ref="stripBox"') < pane.indexOf('data-testid="chat-status-row"'), 'the list just above the status row');
@@ -36,7 +36,7 @@ test('D1, design 6: one status line, directly above the composer, says what is r
 
   const turns = source('components/chat/ChatTurns.vue');
 
-  assert.match(turns, /<SubagentStrip v-if="subagents\?\.length" :rows="subagents" :turn-at="turnAt" listed @all="emit\('subagents', \$event\)" \/>/);
+  assert.match(turns, /<SubagentStrip v-if="working \|\| subagents\?\.length" :rows="subagents \|\| \[\]" :working="working" :turn-at="turnAt" listed @stop="emit\('stop'\)" @all="emit\('subagents', \$event\)" \/>/);
   for (const file of ['components/chat/InlineChat.vue']) {
     const text = source(file);
 
@@ -48,15 +48,15 @@ test('D1, design 6: one status line, directly above the composer, says what is r
   }
 });
 
-test('design 6: the line is 24 pixels with Show; opened, a list of at most 200 that scrolls, on fixed columns so every View lines up', () => {
+test('design 6: the line is 24 pixels with Working for <duration>; opened, a list of at most 200 that scrolls, on fixed columns so every View lines up', () => {
   const strip = source('components/chat/SubagentStrip.vue');
 
-  assert.match(strip, /const state = computed\(\(\) => stripState\(props\.rows\)\);/);
-  // One word in a slot as wide as "Working", Show right after it and outside the status (the person, 2026-11-28).
-  assert.match(strip, /<Box v-if="!lineless" min-height="24px" data-testid="subagent-strip-summary-row">\n\s+<Row gap="3" align="center">\n\s+<Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">/);
+  assert.match(strip, /const workingWords = computed\(\(\) => workingLabel\(\{ since: props\.turnAt \|\| '', rows: props\.rows, now: now\.value \}\)\);/);
+  // One unified working indicator for the conversation and its subagents, a link when subagents are working.
+  assert.match(strip, /<Box v-if="!lineless && anyWorking" min-height="24px" data-testid="subagent-strip-summary-row">\n\s+<Row gap="3" align="center">\n\s+<Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">/);
   assert.match(strip, /:aria-label="showName"/);
   assert.match(strip, /max-width="var\(--dev-prose-max\)"\n\s+data-testid="subagent-strip-list"/, 'the opened list at most 720 wide');
-  assert.match(strip, /<UiIcon :name="state\.icon" size="sm" :tone="state\.tone" :spin="state\.spin" \/>\n\s*<UiText size="sm" :tone="state\.tone" :reserve="STRIP_STATE_RESERVE">\{\{ state\.word \}\}<\/UiText>/, 'the spinner and the word in the working tone, 4.5:1 on the light theme');
+  assert.match(strip, /<UiDot tone="working" pulse \/>/);
   assert.match(strip, /:aria-expanded="String\(open\)"\n\s*:aria-controls="listId"/);
   assert.match(strip, /tone="subtle"\n\s*radius="xs"\n\s*pad="2"\n\s*scroll="y"\n\s*:max-height="maxList \|\| '200px'"/);
   const pane = source('components/ChatPane.vue');
@@ -183,14 +183,13 @@ test('workspace spec 8, 26: the status line is one control row (24) and its link
   assert.match(source('components/PodTerminal.vue'), /v-if="state !== 'open' && view === 'terminal'"\n\s*anchor="bottom-right"/);
 });
 
-test('workspace spec 8: one status row, one control row tall, role="status": the subagents\' line, resting, the cost; the announcer is not a status', () => {
+test('workspace spec 8: one status row, one control row tall, role="status": the unified working indicator, resting, the cost; the announcer is not a status', () => {
   const pane = source('components/ChatPane.vue');
   const row = pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('@click="login"'));
 
-  // The words are the status, a row centered on the control row; Show and the cost are outside it (§4).
-  // The subagents' line, then its Show, then what the conversation is doing, each its own status (the PM, 2026-11-27).
-  assert.match(pane, /data-testid="chat-status-row"\n\s*>\n\s*<Row\n\s*v-if="view === 'main' && subagents\.length"\n\s*gap="2"\n\s*align="center"\n\s*role="status"/);
-  assert.ok(pane.indexOf('data-testid="subagent-strip-open"') < pane.indexOf('data-testid="chat-status-state"'), 'Show before the resting or error words');
+  // One unified working indicator for all agents/subagents in the status row, a link when subagents are working, Stop beside it.
+  assert.match(pane, /data-testid="chat-status-row"\n\s*>\n\s*<Row\n\s*v-if="view === 'main' && anyWorking"\n\s*gap="2"\n\s*align="center"\n\s*role="status"/);
+  assert.ok(pane.indexOf('data-testid="subagent-strip-open"') < pane.indexOf('data-testid="chat-status-state"'), 'the working link before the resting or error words');
   assert.match(pane, /role="status"\n\s*data-testid="chat-status-state"/);
   const status = pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('data-testid="subagent-strip-open"'));
 
@@ -198,7 +197,7 @@ test('workspace spec 8: one status row, one control row tall, role="status": the
   assert.match(pane, /<UiText\n\s*v-if="sessionCost"\n\s*size="xs"\n\s*tone="muted"\n\s*tabular\n\s*nowrap/, 'tabular, not mono, beside the model chip');
   assert.match(pane, /:aria-label="showName"\n\s*:aria-expanded="String\(stripOpen\)"/);
   assert.match(pane, /<Box\n\s*gutter="transcript"\n\s*pad="3"\n\s*compact\n\s*>/, '6 above and below: 36');
-  assert.match(row, /\{\{ stripWord\.word \}\}/);
+  assert.match(row, /\{\{ workingWords \}\}/);
   assert.match(row, /data-testid="chat-resting"/);
   assert.ok(pane.indexOf('v-if="sessionCost"') > pane.indexOf("@click=\"toggleMenu('model')\""), 'the cost after the model chip');
   assert.match(pane, /data-testid="subagent-strip-open"\n\s*@click="toggleStrip"/);

@@ -758,7 +758,7 @@ export default {
         const said = (read?.failing || []).map((f) => `${ f.name }: ${ f.flake ? `known flake (${ f.flake.note.split('.')[0] })` : f.assertion || 'no assertion in its log' }`);
 
         return {
-          label: `CI ${ ci.failing } failing${ read?.flakesOnly ? ' · known flake' : '' }`,
+          label: `Checks ${ ci.failing } failing${ read?.flakesOnly ? ' · known flake' : '' }`,
           badge: `${ ci.failing } failing${ read?.flakesOnly ? ' · flake' : '' }`,
           tone:  'error',
           url:   ci.failingUrl || checks,
@@ -767,12 +767,12 @@ export default {
       }
       if (ci.pending) {
         return {
-          label: `CI ${ ci.pending } running`, badge: `${ ci.pending } running`, tone: 'working', url: checks, title: `${ ci.pending } of ${ ci.total } checks still running`,
+          label: `Checks ${ ci.pending } running`, badge: `${ ci.pending } running`, tone: 'working', url: checks, title: `${ ci.pending } of ${ ci.total } checks still running`,
         };
       }
 
       return {
-        label: 'CI passing', badge: 'passing', tone: 'done', url: checks, title: `All ${ ci.total } checks passed`,
+        label: 'Checks passing', badge: 'passing', tone: 'done', url: checks, title: `All ${ ci.total } checks passed`,
       };
     },
 
@@ -4298,7 +4298,7 @@ export default {
       if (runs) {
         this.taskFinished('ci-rerun');
       }
-      this.notice = runs ? `Restarted the failed jobs of ${ runs } workflow run${ runs === 1 ? '' : 's' } on PR #${ pr }. CI under For review follows them.` : `Nothing has failed on PR #${ pr }: there is no CI to restart.`;
+      this.notice = runs ? `Re-ran the failed checks of ${ runs } workflow run${ runs === 1 ? '' : 's' } on PR #${ pr }. Checks under For review follows them.` : `Nothing has failed on PR #${ pr }: there are no checks to re-run.`;
     },
 
     /** Merging, for a fix whose PR is the person's own. A reviewer never sees this. */
@@ -4306,13 +4306,13 @@ export default {
       const pr = this.status?.pr;
 
       if (!pr || !await this.askQuestion({
-        title: `Merge PR #${ pr }?`, confirmLabel: 'Merge',
+        title: `Squash and merge #${ pr }?`, confirmLabel: 'Squash and merge',
       })) {
         return;
       }
       await mergePr(pr, this.repo);
       this.taskFinished('merged');
-      this.notice = `PR #${ pr } merged.`;
+      this.notice = `PR #${ pr } squashed and merged.`;
       await this.settle();
     },
 
@@ -4606,28 +4606,25 @@ export default {
       </component>
 
       <!--
-        ── workspace design ── On a phone, one row per conversation, each opening its sheet, its other
-        actions behind ⋯, and New as the last row (it asks which agent). It was a captioned box of split
-        buttons.
+        ── workspace design ── On a phone, one row per conversation, each a split button whose press opens
+        its sheet and whose caret renames, forks or ends it, and a "New conversation" split button under
+        them (matching GlobalConversations).
       -->
       <Stack
         v-if="narrow"
-        gap="0"
+        gap="3"
         role="list"
         aria-label="Conversations"
         data-ask="live"
       >
-        <Box
-          v-for="(c, n) in railConversations"
+        <Row
+          v-for="c in railConversations"
           :key="c.id"
+          gap="2"
+          align="center"
           role="listitem"
         >
-          <Divider v-if="n" />
-          <Row
-            v-if="phoneRenaming === c.id"
-            gap="2"
-            align="center"
-          >
+          <template v-if="phoneRenaming === c.id">
             <UiInput
               ref="phoneRenameInput"
               v-model="phoneRenameDraft"
@@ -4642,67 +4639,61 @@ export default {
             >
               Save
             </UiButton>
-          </Row>
-          <Row
+          </template>
+          <SplitButton
             v-else
-            gap="1"
+            variant="secondary"
+            block
+            :label="c.title || 'Conversation'"
+            testid="dev-conversation-row-phone"
+            :options="CONVERSATION_ACTIONS"
+            :disabled="forking === c.id"
+            value="open"
+            @pick="(what) => conversationAction(c, what)"
+          >
+            <Row
+              gap="2"
+              align="center"
+              fill
+            >
+              <UiDot
+                :tone="c.state === 'working' ? 'working' : c.state === 'waiting' ? 'waiting' : c.state === 'error' ? 'error' : 'muted'"
+              />
+              <UiText truncate>
+                {{ c.title || 'Conversation' }}
+              </UiText>
+              <Spacer />
+              <UiIcon
+                :name="forking === c.id ? 'icon-spinner' : 'icon-chevron-right'"
+                :spin="forking === c.id"
+                size="sm"
+                tone="muted"
+              />
+            </Row>
+          </SplitButton>
+        </Row>
+        <SplitButton
+          variant="secondary"
+          block
+          label="New conversation"
+          testid="dev-conversation-new-phone"
+          :value="defaultCli"
+          :options="NEW_CONVERSATION_CHOICES"
+          :disabled="starting"
+          @pick="newConversation"
+        >
+          <Row
+            gap="2"
             align="center"
           >
-            <Box fill>
-              <UiNavItem
-                as="button"
-                list-row
-                :title="`Open ${ c.title || 'this conversation' }`"
-                data-testid="dev-conversation-row-phone"
-                @click="conversationAction(c, 'open')"
-              >
-                <template #glyph>
-                  <UiDot
-                    size="sm"
-                    :tone="c.state === 'working' ? 'working' : c.state === 'waiting' ? 'waiting' : c.state === 'error' ? 'error' : 'muted'"
-                  />
-                </template>
-                <template #name>
-                  {{ c.title || 'Conversation' }}
-                </template>
-                <template #trail>
-                  <UiIcon
-                    name="icon-chevron-right"
-                    size="sm"
-                  />
-                </template>
-              </UiNavItem>
-            </Box>
-            <UiMenu
-              :items="CONVERSATION_ACTIONS.filter((a) => a.id !== 'open')"
-              :aria-label="`More for ${ c.title || 'this conversation' }`"
-              @select="(what) => conversationAction(c, what)"
-            />
-          </Row>
-        </Box>
-        <Divider v-if="railConversations.length" />
-        <UiNavItem
-          as="button"
-          list-row
-          data-testid="dev-conversation-new-phone"
-          :disabled="starting"
-          @click="newConversation('choose')"
-        >
-          <template #glyph>
-            <UiSpinner
-              v-if="starting"
-              size="sm"
-            />
             <UiIcon
-              v-else
-              name="icon-plus"
+              :name="starting ? 'icon-spinner' : 'icon-plus'"
+              :spin="starting"
               size="sm"
             />
-          </template>
-          <template #name>
-            New conversation
-          </template>
-        </UiNavItem>
+            <UiText>New conversation</UiText>
+          </Row>
+        </SplitButton>
       </Stack>
 
       <!-- ── workspace design ── on a phone the review links come last, as a list of rows. -->

@@ -25,7 +25,7 @@ import { setupStatusOf } from './setup-status.mjs';
 import { checkSavedGithubToken, GithubTokenVerdict } from './github-token-check';
 import { answeredState, loadAnswered, markAnswered } from './answered';
 import { openSetupPrompt, setupPromptHosted } from './setup-prompt';
-import { requireAuthor } from './connect';
+import { requireAuthor, requireAws, requireRancherOauth, requireCertEmail } from './connect';
 import { promptForSecret } from './secret-prompt';
 import { dashboardApp } from './dashboard-app';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETUP_ROUTE } from './config/constants';
@@ -33,7 +33,7 @@ import { DEV_PRODUCT, BLANK_CLUSTER, SETUP_ROUTE } from './config/constants';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 
-export type SetupNeed = 'github' | 'agent' | 'jira' | 'figma' | 'confluence' | 'vpn' | 'author';
+export type SetupNeed = 'github' | 'agent' | 'jira' | 'figma' | 'confluence' | 'vpn' | 'author' | 'aws' | 'registry' | 'rancher-oauth' | 'cert-email';
 export type SetupState = 'done' | 'todo' | 'running' | 'blocked' | 'failed';
 /** Who can use Dev: administrators only, until per-person access ships (the person's decision). */
 export type AccessChoice = 'admins';
@@ -340,6 +340,33 @@ export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?
       if (need === 'author') {
         if (!await requireAuthor(ctx.repo || 'rancher/dashboard')) {
           return false;
+        }
+        continue;
+      }
+      if (need === 'aws') {
+        if (!await requireAws()) {
+          return false;
+        }
+        continue;
+      }
+      if (need === 'rancher-oauth') {
+        if (!await requireRancherOauth()) {
+          return false;
+        }
+        continue;
+      }
+      if (need === 'cert-email') {
+        if (!await requireCertEmail()) {
+          return false;
+        }
+        continue;
+      }
+      if (need === 'registry') {
+        if (!(sources.keys?.includes('PRIME_REGISTRY_USER') && sources.keys?.includes('PRIME_REGISTRY_PASSWORD'))) {
+          if (!await promptForSecret('registry', why)) {
+            return false;
+          }
+          await refreshSetupStatus(true);
         }
         continue;
       }

@@ -152,7 +152,7 @@ export default {
       data-testid="dev-for-review-ci"
       :title="ci.title"
     >
-      CI
+      Checks
     </UiLinkAction>
     <UiLinkAction
       v-if="approval"

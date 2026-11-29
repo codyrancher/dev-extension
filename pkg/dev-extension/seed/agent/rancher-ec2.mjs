@@ -42,8 +42,9 @@ const TAG = 'dev.rancher.io/rancher';
  * no second store to rotate, and nothing here ever prints it.
  */
 function credential(name) {
+  const clean = String(name || '').replace(/^cattle-global-data:/, '').trim();
   const raw = execFileSync('kubectl', [
-    'get', 'secret', '-n', 'cattle-global-data', name, '-o', 'json',
+    'get', 'secret', '-n', 'cattle-global-data', clean, '-o', 'json',
   ], { encoding: 'utf8' });
   const data = JSON.parse(raw).data || {};
   const get = (key) => Buffer.from(data[`amazonec2credentialConfig-${ key }`] || '', 'base64').toString('utf8').trim();
@@ -265,11 +266,16 @@ function registryAuth(registry) {
  * group of this tool's own. A caller that knows better still passes RANCHER_EC2_SUBNET and
  * RANCHER_EC2_SG and none of this runs.
  */
-async function defaultNetwork(cred) {
-  const vpcs = await ec2(cred, {
-    Action: 'DescribeVpcs', 'Filter.1.Name': 'isDefault', 'Filter.1.Value.1': 'true',
-  });
-  const vpcId = one(vpcs, 'vpcId');
+async function defaultNetwork(cred, wantedVpcId = '') {
+  let vpcId = String(wantedVpcId || '').trim();
+
+  if (!vpcId) {
+    const vpcs = await ec2(cred, {
+      Action: 'DescribeVpcs', 'Filter.1.Name': 'isDefault', 'Filter.1.Value.1': 'true',
+    });
+
+    vpcId = one(vpcs, 'vpcId');
+  }
 
   if (!vpcId) {
     throw new Error('no default VPC in this region; set RANCHER_EC2_SUBNET and RANCHER_EC2_SG');
@@ -332,7 +338,7 @@ async function create(cred, name, opts) {
   let { subnet, securityGroup: sg } = opts;
 
   if (!subnet || !sg) {
-    const net = await defaultNetwork(cred);
+    const net = await defaultNetwork(cred, opts.vpcId);
 
     subnet = subnet || net.subnet;
     sg = sg || await securityGroup(cred, net.vpcId);
@@ -619,9 +625,25 @@ function parentGithub() {
       return '';
     }
   };
-  const clientId = read(['get', 'authconfig', 'github', '-o', 'jsonpath={.clientId}']);
+  const savedSecrets = (() => {
+    try {
+      const doc = JSON.parse(read(['get', 'secrets', '-n', 'dev-system', '-l', 'dev.rancher.io/kind=secrets', '-o', 'json']) || '{}');
+
+      for (const item of doc.items || []) {
+        const id = item?.data?.GITHUB_OAUTH_CLIENT_ID ? Buffer.from(item.data.GITHUB_OAUTH_CLIENT_ID, 'base64').toString('utf8').trim() : '';
+        const sec = item?.data?.GITHUB_OAUTH_CLIENT_SECRET ? Buffer.from(item.data.GITHUB_OAUTH_CLIENT_SECRET, 'base64').toString('utf8').trim() : '';
+
+        if (id && sec) {
+          return { clientId: id, clientSecret: sec };
+        }
+      }
+    } catch {}
+
+    return null;
+  })();
+  const clientId = savedSecrets?.clientId || read(['get', 'authconfig', 'github', '-o', 'jsonpath={.clientId}']);
   const principals = read(['get', 'authconfig', 'github', '-o', 'jsonpath={.allowedPrincipalIds}']);
-  const secret = read([
+  const secret = savedSecrets?.clientSecret ? '' : read([
     'get', 'secret', '-n', 'cattle-global-data', 'githubconfig-clientsecret',
     '-o', 'jsonpath={.data.clientsecret}',
   ]);
@@ -648,7 +670,7 @@ function parentGithub() {
 
   return {
     clientId,
-    clientSecret: secret ? Buffer.from(secret, 'base64').toString('utf8') : '',
+    clientSecret: savedSecrets?.clientSecret || (secret ? Buffer.from(secret, 'base64').toString('utf8') : ''),
     allowed:      [...new Set([...allowed, ...orgs])],
   };
 }
@@ -856,10 +878,34 @@ async function checkImage(registry, image) {
   }
 }
 
+function savedAwsNetwork() {
+  try {
+    const raw = execFileSync('kubectl', ['get', 'secrets', '-n', 'dev-system', '-l', 'dev.rancher.io/kind=secrets', '-o', 'json'], { encoding: 'utf8' });
+    const doc = JSON.parse(raw || '{}');
+
+    for (const item of doc.items || []) {
+      const b64 = item?.data?.AWS_NETWORK;
+
+      if (b64) {
+        const net = JSON.parse(Buffer.from(b64, 'base64').toString('utf8').trim() || '{}');
+
+        if (net && typeof net === 'object') {
+          return net;
+        }
+      }
+    }
+  } catch {}
+
+  return {};
+}
+
 async function main() {
   const [verb, name] = process.argv.slice(2);
+  const awsNet = savedAwsNetwork();
   const opts = {
-    credential:    process.env.RANCHER_EC2_CREDENTIAL || '',
+    credential:    process.env.RANCHER_EC2_CREDENTIAL || String(awsNet.credential || ''),
+    region:        process.env.AWS_REGION || String(awsNet.region || ''),
+    vpcId:         process.env.RANCHER_EC2_VPC || String(awsNet.vpc || ''),
     type:          process.env.RANCHER_EC2_TYPE || 't3.xlarge',
     rootSize:      process.env.RANCHER_EC2_ROOT || '100',
     image:         process.env.RANCHER_EC2_IMAGE || rancherImage(process.env.RANCHER_EC2_VERSION, process.env.RANCHER_EC2_REGISTRY),
@@ -876,6 +922,10 @@ async function main() {
     throw new Error('RANCHER_EC2_CREDENTIAL must name a cattle-global-data secret (a cc-xxxxx)');
   }
   const cred = credential(opts.credential);
+
+  if (opts.region) {
+    cred.region = opts.region;
+  }
 
   if (verb === 'create') {
     if (!name) {

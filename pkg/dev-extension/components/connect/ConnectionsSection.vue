@@ -9,12 +9,14 @@
 import {
   Stack, Row, Section, UiText, UiList, UiListRow, UiDisclosure, UiNoticeRow, UiSkeleton, UiSplitButton,
 } from '../../ui';
+import { NarrowMixin } from '../../design/narrow';
 import ConnectionRow from './ConnectionRow.vue';
 import {
-  connectionGroups, connectionRemoveText, connectionOf, CONNECTIONS,
+  connectionGroups, connectionRemoveText, connectionOf, CONNECTIONS, connectionInlineFields,
 } from '../../connections.mjs';
 import {
-  ask, readConnectionStates, readMadeTokens, checkSaved, connectContext, onConnectionSaved,
+  ask, readConnectionStates, readMadeTokens, checkSaved, connectContext, onConnectionSaved, readConnectionSecret,
+  readConnectionInlineInit, saveConnectionInline,
 } from '../../connect';
 import { watchSetupStatus, setupHealth, refreshSetupStatus } from '../../setup-status';
 import { devFetch, DEV_API } from '../../api';
@@ -31,6 +33,8 @@ export default {
   components: {
     Stack, Row, Section, UiText, UiList, UiListRow, UiDisclosure, UiNoticeRow, UiSkeleton, UiSplitButton, ConnectionRow,
   },
+
+  mixins: [NarrowMixin],
 
   props: {
     /** Drawn inside another page's section (the setup page): no heading of its own. */
@@ -57,6 +61,16 @@ export default {
       madeAll:  false,
       /** Checks passed in this visit (Check now), so a row is Connected at once: `{ <id>: { identity, checkedAt } }`. */
       passed:   {},
+      /** Auto-checked once on mount for saved items that have never been checked yet. */
+      autoChecked:  false,
+      /** Active inline editing state per connection id (`{ <id>: true }`). */
+      editing:      {},
+      /** Inline editing field values per connection id (`{ <id>: { <key>: value } }`). */
+      editValues:   {},
+      /** Initial saved values per connection id (`{ <id>: { <key>: value } }`) for read-only display. */
+      inlineInit:   {},
+      /** Inline editing check/save outcomes per connection id (`{ <id>: { tone, sentence } }`). */
+      editOutcome:  {},
     };
   },
 
@@ -110,25 +124,73 @@ export default {
       this.ctx = connectContext();
       const github = (this.status?.steps || []).find((s) => s.id === 'github');
       const health = setupHealth();
-      const [signin, vpn] = await Promise.all([
+      const [signin, vpn, ghAuth, ghSecret] = await Promise.all([
         devFetch(`${ DEV_API }/github/signin`).catch(() => null),
         devFetch(`${ DEV_API }/vpn`).catch(() => null),
+        devFetch('/v3/authconfigs/github').catch(() => null),
+        devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null),
       ]);
+      const rancherOauthClientId = ghAuth?.enabled && ghAuth?.clientId ? String(ghAuth.clientId) : '';
+      let rancherOauthSecretHint = '';
+
+      if (ghSecret?.data?.clientsecret) {
+        try {
+          const decoded = atob(String(ghSecret.data.clientsecret)).trim();
+
+          if (decoded.length > 8) {
+            rancherOauthSecretHint = `••••${ decoded.slice(-4) }`;
+          }
+        } catch {}
+      }
 
       try {
-        this.states = await readConnectionStates({
-          githubLogin:     this.status?.viewerLogin || '',
-          githubFailed:    github?.state === 'failed',
-          agentSignedIn:   health?.cli?.claude?.state === 'signed-in',
-          agentAccount:    String(health?.cli?.claude?.account || ''),
-          browserSignedIn: !!signin?.signedIn,
-          browserLogin:    String(signin?.login || ''),
-          vpnConnected:    vpn?.phase === 'connected',
-          passed:          this.passed,
-        });
+        const [states] = await Promise.all([
+          readConnectionStates({
+            githubLogin:          this.status?.viewerLogin || '',
+            githubFailed:         github?.state === 'failed',
+            agentSignedIn:        health?.cli?.claude?.state === 'signed-in',
+            agentAccount:         String(health?.cli?.claude?.account || ''),
+            browserSignedIn:      !!signin?.signedIn,
+            browserLogin:         String(signin?.login || ''),
+            vpnConnected:         vpn?.phase === 'connected',
+            rancherOauthClientId,
+            rancherOauthSecretHint,
+            passed:               this.passed,
+          }),
+          this.loadInlineDefaults(rancherOauthClientId),
+        ]);
+
+        this.states = states;
         this.problem = '';
+        if (!this.autoChecked) {
+          this.autoChecked = true;
+          this.checkUnchecked();
+        }
       } catch {
         this.problem = 'Could not read your connections. Try again.';
+      }
+    },
+
+    /** Quietly check saved connections that have never been checked yet (such as a pre-existing AWS cloud credential or cluster address). */
+    async checkUnchecked() {
+      const states = this.states || {};
+      const unchecked = ['aws', 'jira-address', 'confluence-address'].filter((id) => states[id]?.set && !states[id]?.meta?.checkedAt && !states[id]?.problem);
+
+      if (!unchecked.length) {
+        return;
+      }
+      let changed = false;
+
+      for (const id of unchecked) {
+        const outcome = await checkSaved(id).catch(() => null);
+
+        if (outcome && ['ok', 'missing-wanted', 'sso'].includes(outcome.state)) {
+          this.passed = { ...this.passed, [id]: { identity: outcome.identity || '', checkedAt: new Date().toISOString() } };
+          changed = true;
+        }
+      }
+      if (changed) {
+        await this.load();
       }
     },
 
@@ -174,7 +236,19 @@ export default {
         await ask(id);
       } else if (action === 'note') {
         await ask(id, { mode: 'note' });
-      } else if (action === 'replace') {
+      } else if (action === 'edit' || action === 'replace' || action === 'change-address') {
+        const fields = connectionInlineFields(id);
+
+        if (fields.length) {
+          await this.startInlineEdit(id);
+
+          return;
+        }
+        if (id === 'agent') {
+          openAgentPanel();
+
+          return;
+        }
         await ask(id, { mode: 'replace', current: String(state.meta?.identity || '') });
       } else if (action === 'remove' || action === 'signout') {
         if (await ask(id, { mode: 'remove' })) {
@@ -197,10 +271,94 @@ export default {
         this.$router?.push({ hash: '#cli' }).catch(() => {});
       } else if (action === 'logout') {
         await vpnLogout().catch(() => {});
-      } else if (action === 'change-address') {
-        await ask(id, { mode: 'replace' });
+      } else if (action === 'cert-email') {
+        await ask('cert-email', { mode: 'replace', current: String(this.states?.['cert-email']?.meta?.identity || '') });
       }
       await this.load();
+    },
+
+    async loadInlineDefaults(rancherOauthClientId = '') {
+      const ids = ['github', 'jira', 'jira-address', 'confluence', 'confluence-address', 'figma', 'rancher-oauth', 'registry', 'vpn', 'aws'];
+      const entries = await Promise.all(ids.map(async(id) => [id, await readConnectionInlineInit(id).catch(() => ({}))]));
+      const map = Object.fromEntries(entries);
+
+      if (rancherOauthClientId && !map['rancher-oauth']?.GITHUB_OAUTH_CLIENT_ID) {
+        map['rancher-oauth'] = { ...(map['rancher-oauth'] || {}), GITHUB_OAUTH_CLIENT_ID: rancherOauthClientId };
+      }
+      this.inlineInit = map;
+    },
+
+    async revealInlineField(id) {
+      const init = await readConnectionInlineInit(id).catch(() => ({}));
+
+      this.inlineInit = { ...this.inlineInit, [id]: init };
+    },
+
+    async startInlineEdit(id) {
+      if (this.editing[id]) {
+        this.cancelInlineEdit(id);
+
+        return;
+      }
+      const init = await readConnectionInlineInit(id).catch(() => ({}));
+
+      this.inlineInit = { ...this.inlineInit, [id]: init };
+      this.editValues = { ...this.editValues, [id]: { ...init } };
+      this.editOutcome = { ...this.editOutcome, [id]: null };
+      this.editing = { ...this.editing, [id]: true };
+    },
+
+    updateInlineField(id, { key, value }) {
+      this.editValues = {
+        ...this.editValues,
+        [id]: { ...(this.editValues[id] || {}), [key]: value },
+      };
+      if (this.editOutcome[id]) {
+        this.editOutcome = { ...this.editOutcome, [id]: null };
+      }
+    },
+
+    cancelInlineEdit(id) {
+      const nextEditing = { ...this.editing };
+      const nextValues = { ...this.editValues };
+      const nextOutcome = { ...this.editOutcome };
+
+      delete nextEditing[id];
+      delete nextValues[id];
+      delete nextOutcome[id];
+      this.editing = nextEditing;
+      this.editValues = nextValues;
+      this.editOutcome = nextOutcome;
+    },
+
+    async saveInlineEdit(id) {
+      const state = this.states?.[id] || {};
+      const currentLogin = String(state.meta?.identity || '').replace(/^@/, '');
+
+      this.busy = id;
+      this.editOutcome = { ...this.editOutcome, [id]: null };
+      try {
+        const outcome = await saveConnectionInline(id, this.editValues[id] || {}, currentLogin);
+
+        if (outcome.state === 'ok' && (outcome.canSave || outcome.signedIn)) {
+          this.cancelInlineEdit(id);
+          this.checked = Object.fromEntries(Object.entries(this.checked).filter(([k]) => k !== id));
+          this.passed = { ...this.passed, [id]: { identity: outcome.identity || '', checkedAt: new Date().toISOString() } };
+          if (id === 'github') {
+            await refreshSetupStatus(true).catch(() => {});
+          }
+          await this.load();
+          this.done = id;
+          this.doneLabel = 'Saved';
+          setTimeout(() => {
+            this.done = '';
+          }, 1000);
+        } else {
+          this.editOutcome = { ...this.editOutcome, [id]: { tone: outcome.tone || 'error', sentence: outcome.sentence || 'Could not save.' } };
+        }
+      } finally {
+        this.busy = '';
+      }
     },
 
     /** Check now, in place: the face is busy, then says Connected for a second, or the row turns to Needs attention. */
@@ -293,7 +451,7 @@ export default {
 
       <template v-else>
         <Stack
-          v-if="groups.yours.length || groups.fold.length"
+          v-if="bare && (groups.yours.length || groups.fold.length)"
           gap="2"
           data-testid="connections-yours"
         >
@@ -306,6 +464,7 @@ export default {
           </UiText>
           <UiList
             v-if="groups.yours.length"
+            boxed
             label="Your connections"
           >
             <ConnectionRow
@@ -315,12 +474,20 @@ export default {
               :busy="busy === row.id"
               :done="done === row.id"
               :done-label="doneLabel"
+              :editing="!!editing[row.id]"
+              :edit-values="editing[row.id] ? (editValues[row.id] || {}) : (inlineInit[row.id] || {})"
+              :edit-outcome="editOutcome[row.id] || null"
               @pick="(action) => pick(row.id, action)"
+              @reveal-field="revealInlineField(row.id)"
+              @update-field="(payload) => updateInlineField(row.id, payload)"
+              @save-inline="saveInlineEdit(row.id)"
+              @cancel-inline="cancelInlineEdit(row.id)"
             />
           </UiList>
           <UiDisclosure
             v-if="groups.fold.length"
             :open="foldOpen"
+            boxed
             data-testid="connections-fold"
             @update:open="(v) => { foldOpen = v; }"
           >
@@ -339,33 +506,67 @@ export default {
           </UiDisclosure>
         </Stack>
 
-        <Stack
-          v-if="!bare && groups.shared.length"
-          gap="2"
-          data-testid="connections-shared"
-        >
-          <UiText
-            size="sm"
-            tone="muted"
-            uppercase
+        <template v-else-if="!bare">
+          <Stack
+            v-for="group in groups.services"
+            :key="group.id"
+            gap="2"
+            :data-testid="`connections-group-${ group.id }`"
           >
-            Shared on this Rancher
-          </UiText>
-          <UiList label="Shared on this Rancher">
-            <ConnectionRow
-              v-for="row in groups.shared"
-              :key="row.id"
-              :row="row"
-              :busy="busy === row.id"
-              :done="done === row.id"
-              :done-label="doneLabel"
-              @pick="(action) => pick(row.id, action)"
-            />
-          </UiList>
-        </Stack>
+            <UiText
+              size="sm"
+              tone="muted"
+              uppercase
+            >
+              {{ group.label }}
+            </UiText>
+            <UiList
+              boxed
+              :label="group.label"
+            >
+              <ConnectionRow
+                v-for="row in group.rows"
+                :key="row.id"
+                :row="row"
+                :busy="busy === row.id"
+                :done="done === row.id"
+                :done-label="doneLabel"
+                :editing="!!editing[row.id]"
+                :edit-values="editing[row.id] ? (editValues[row.id] || {}) : (inlineInit[row.id] || {})"
+                :edit-outcome="editOutcome[row.id] || null"
+                @pick="(action) => pick(row.id, action)"
+                @reveal-field="revealInlineField(row.id)"
+                @update-field="(payload) => updateInlineField(row.id, payload)"
+                @save-inline="saveInlineEdit(row.id)"
+                @cancel-inline="cancelInlineEdit(row.id)"
+              />
+            </UiList>
+          </Stack>
+
+          <UiDisclosure
+            v-if="groups.fold.length"
+            :open="foldOpen"
+            boxed
+            data-testid="connections-fold"
+            @update:open="(v) => { foldOpen = v; }"
+          >
+            <template #summary>
+              Not connected yet ({{ groups.fold.length }})
+            </template>
+            <UiList label="Not connected yet">
+              <ConnectionRow
+                v-for="row in groups.fold"
+                :key="row.id"
+                :row="row"
+                :busy="busy === row.id"
+                @pick="(action) => pick(row.id, action)"
+              />
+            </UiList>
+          </UiDisclosure>
+        </template>
 
         <Stack
-          v-if="!bare && made.length"
+          v-if="false && !bare && made.length"
           gap="2"
           data-testid="connections-made"
         >
@@ -376,14 +577,33 @@ export default {
           >
             Made by Dev on your behalf
           </UiText>
-          <UiList label="Made by Dev on your behalf">
+          <UiList
+            boxed
+            label="Made by Dev on your behalf"
+          >
             <UiListRow
               v-for="token in madeShown()"
               :key="token.id"
+              pad="4"
               :data-testid="`made-${ token.id }`"
             >
               <template #title>
+                <Stack
+                  v-if="narrow"
+                  gap="1"
+                >
+                  <UiText weight="semibold">
+                    {{ token.name }}
+                  </UiText>
+                  <UiText
+                    size="md"
+                    tone="secondary"
+                  >
+                    {{ token.endText }}
+                  </UiText>
+                </Stack>
                 <Row
+                  v-else
                   gap="3"
                   align="baseline"
                   wrap
@@ -407,9 +627,29 @@ export default {
                   {{ token.line.join(' · ') }}
                 </UiText>
               </template>
-              <template #actions>
+              <template
+                v-if="!narrow"
+                #actions
+              >
                 <UiSplitButton
                   variant="danger"
+                  :options="[{ id: 'revoke', label: 'Revoke' }]"
+                  face-min="168px"
+                  value="revoke"
+                  :label="`Revoke: ${ token.name }`"
+                  :busy="busy === token.id"
+                  @pick="revoke(token)"
+                >
+                  Revoke
+                </UiSplitButton>
+              </template>
+              <template
+                v-else
+                #detail
+              >
+                <UiSplitButton
+                  variant="danger"
+                  block
                   :options="[{ id: 'revoke', label: 'Revoke' }]"
                   value="revoke"
                   :label="`Revoke: ${ token.name }`"
@@ -424,6 +664,7 @@ export default {
           <UiDisclosure
             v-if="made.length > 5 && !madeAll"
             :open="false"
+            boxed
             data-testid="connections-made-all"
             @update:open="madeAll = true"
           >

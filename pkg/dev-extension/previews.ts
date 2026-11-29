@@ -22,6 +22,7 @@ import { defaultRancher, ownRancherUrl, listRanchers } from './ranchers';
 import {
   acmeConfig, acmeRefusal, certState, EMPTY_ACME, CertState
 } from './acme';
+import { requireSetup } from './setup-status';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -235,6 +236,10 @@ export async function shareWorkspace(store: Store, workspace: string, kind: Shar
   const branch = ref || current.branch;
   const remote = !!host.ip;
   const hostname = shareHostname(workspace, kind, host);
+
+  if (remote) {
+    await requireSetup(['cert-email'], 'A public share asks Let\'s Encrypt for an HTTPS certificate.');
+  }
 
   // A build is routed for where it will be served: /dashboard/ on a public name, the proxied
   // path here. So moving a share is a rebuild. `ref` is a branch of the checkout to build

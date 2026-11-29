@@ -76,7 +76,7 @@ function whyOf(id: string, row: Json): string {
   return {
     review:            `To review${ n }, Dev makes a workspace and starts your coding agent on it.`,
     fix:               `To fix${ n }, Dev makes a workspace and starts your coding agent on it.`,
-    'fix-ci':          `To fix CI on${ n }, Dev makes a workspace and starts your coding agent on it.`,
+    'fix-ci':          `To fix the checks on${ n }, Dev makes a workspace and starts your coding agent on it.`,
     'alert-fix':       'To fix this advisory, Dev makes a workspace and starts your coding agent on it.',
     'bot-review':      `To review the Dependabot bump${ n }, Dev starts your coding agent on it.`,
     'jira-triage':     `To triage${ n }, Dev reads it from Jira and starts your coding agent on it.`,
@@ -164,12 +164,12 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
     }
     case 'rerun':
       await rerunFailedJobs(row);
-      announce(`Asked GitHub to run #${ row.number }'s failed jobs again.`);
+      announce(`Asked GitHub to re-run #${ row.number }'s failed checks.`);
       break;
     case 'fix-ci': {
       const started = await startCiTriage(store, row, repo);
 
-      announce(`Triaging CI on #${ row.number } in ${ started.workspace }.`, started.workspace);
+      announce(`Triaging checks on #${ row.number } in ${ started.workspace }.`, started.workspace);
       break;
     }
     case 'merge':
@@ -268,11 +268,11 @@ async function runNextUp(id: string, item: Json, ctx: ActionContext, store: Json
   case 'fix-ci': {
     const started = await startCiTriage(store, { number: subject.pr, title: item.title }, repo);
 
-    announce(`Triaging CI on ${ item.what } in ${ started.workspace }.`, started.workspace);
+    announce(`Triaging checks on ${ item.what } in ${ started.workspace }.`, started.workspace);
     break;
   }
   case 'merge': {
-    if (!await confirmAction({ title: `Merge ${ item.what }?`, message: item.title || '', confirmLabel: 'Merge' })) {
+    if (!await confirmAction({ title: `Squash and merge ${ item.what }?`, message: item.title || '', confirmLabel: 'Squash and merge' })) {
       return { ok: false, cancelled: true };
     }
     if (String(item.key || '').startsWith('bot:')) {

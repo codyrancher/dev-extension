@@ -44,6 +44,8 @@ import PodTerminal from './PodTerminal';
 import { UiSplitButton as SplitButton } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
+import ConnectSheet from './connect/ConnectSheet.vue';
+import { askState, askHosted } from '../connect';
 import { focusConversation } from '../chat-focus';
 import { readTabOrder, writeTabOrder, orderedBy } from '../tab-order.mjs';
 import Tab from '@shell/components/Tabbed/Tab';
@@ -132,13 +134,14 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal
+    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet
   },
 
   data() {
     const stored = readDrawerState();
 
     return {
+      connectAsk: askState,
       /** Which CLI the plain press makes, from the preference; '' reads as claude. */
       defaultCli: '',
       /** The drawer's Rancher token ran out while it was open (sign-off F): said here once, never in the inbox. */
@@ -251,6 +254,11 @@ export default {
      * somewhere to put a transcript - belongs in this list rather than in a second control
      * beside it, which is how a strip ends up with five icons nobody can tell apart.
      */
+    /** Whether DevShell is not mounted on the current page, so this overlay hosts ConnectSheet itself. */
+    ownConnectSheet() {
+      return !askHosted();
+    },
+
     menuItems() {
       return [{
         id: 'placement', label: 'Placement', choices: PLACEMENT_CHOICES, value: this.placement,
@@ -879,16 +887,6 @@ export default {
           >
             Reading the pod
           </UiText>
-          <!-- The chord that opens and closes this panel, said where the panel is (P4, R15); a phone has no keyboard. -->
-          <UiText
-            v-if="!narrow"
-            size="xs"
-            tone="muted"
-            mono
-            data-testid="agent-panel-chord"
-          >
-            Ctrl+Shift+`
-          </UiText>
 
           <SMenu
             :items="menuItems"
@@ -986,6 +984,12 @@ export default {
       :initial-cli="defaultCli"
       @start="(asked) => startNew(asked.cli, asked)"
       @close="choosing = false"
+    />
+    <ConnectSheet
+      v-if="ownConnectSheet && connectAsk.open && connectAsk.id"
+      :key="`connect-${ connectAsk.seq }`"
+      :connection="connectAsk.id"
+      :options="connectAsk.opts"
     />
   </DockPanel>
 </template>

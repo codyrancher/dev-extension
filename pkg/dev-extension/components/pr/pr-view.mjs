@@ -967,7 +967,7 @@ export function prMenu(state = {}) {
         agent.push({ id: 'address-feedback', label: 'Address feedback with the agent' });
       }
       if (state.hosted && can('fix-ci')) {
-        agent.push({ id: 'fix-ci', label: 'Fix CI with the agent' });
+        agent.push({ id: 'fix-ci', label: 'Fix checks with the agent' });
       }
     } else {
       if (state.hosted && !state.myReview && !state.filed && !state.runExists && not('start-review')) {

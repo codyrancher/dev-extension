@@ -51,7 +51,7 @@ const WORKING_LINE = 'You do not need to watch. Next up shows this when your age
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 /** Restart CI: the failed jobs of every workflow run behind a failing check, run again. A fix's In review, Feedback and Approved. */
-const RESTART_CI: StageButton = { label: 'Restart CI', run: 'rerunCi', title: 'Run the failed jobs of every workflow run behind a failing check again' };
+const RESTART_CI: StageButton = { label: 'Re-run failed checks', run: 'rerunCi', title: 'Run the failed jobs of every workflow run behind a failing check again' };
 
 export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0): StageAction | null {
   if (s.kind === 'fix') {
@@ -122,7 +122,7 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
     // CI runs too, and a red one is what stops it being marked ready, so Draft PR has it as well (2026-11-20).
     case 'review':
       return {
-        headline: 'Waiting for a reviewer', detail: 'Nothing here is yours until someone comments. Restart CI runs the failed jobs again.', primary: null, tools: [RESTART_CI],
+        headline: 'Waiting for a reviewer', detail: 'Nothing here is yours until someone comments. Re-run failed checks runs the failed jobs again.', primary: null, tools: [RESTART_CI],
       };
     case 'feedback':
       return {
@@ -132,7 +132,7 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
       // Approved and not merged: the merge is the person's, and it waits on CI. Merge refuses while
       // CI is red or still running, so a red run is restarted here rather than on GitHub.
       return {
-        headline: 'Approved, and ready to merge', detail: 'The review is done. Merging squashes the branch once CI is green; Restart CI runs the failed jobs again. The CI state is under For review.', primary: { label: 'Merge', run: 'merge' }, tools: [RESTART_CI],
+        headline: 'Approved, and ready to merge', detail: 'The review is done. Merging squashes the branch once checks pass; Re-run failed checks runs the failed jobs again. The checks state is under For review.', primary: { label: 'Merge', run: 'merge' }, tools: [RESTART_CI],
       };
     case 'merged':
       // Merged is not the end of the conversation. The agent that did the work is the one
@@ -251,7 +251,7 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
       // Your part is over: merging is the author's, so what is left here is to watch it land (its CI
       // and the approval are under For review) or to let the workspace go.
       return {
-        headline: 'Approved', detail: 'Your review is done and the author merges; the CI it is waiting on is under For review. The agent is still here for anything you want to ask about it.', primary: null, tools: [{ label: 'Delete the workspace', run: 'remove' }],
+        headline: 'Approved', detail: 'Your review is done and the author merges; the checks it is waiting on are under For review. The agent is still here for anything you want to ask about it.', primary: null, tools: [{ label: 'Delete the workspace', run: 'remove' }],
       };
     case 'merged':
       // The conversations and the PR outlive the workspace.

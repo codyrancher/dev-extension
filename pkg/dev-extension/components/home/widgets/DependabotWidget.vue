@@ -97,12 +97,12 @@ export default {
         return [];
       }
       if (!ci.failing && !ci.pending) {
-        return [{ label: 'CI green', tone: 'done' }];
+        return [{ label: 'Checks passing', tone: 'done' }];
       }
 
       return [
         ci.failing && { label: `${ ci.failing } failing`, tone: 'error' },
-        ci.pending && { label: `${ ci.pending } pending`, tone: 'attention' },
+        ci.pending && { label: `${ ci.pending } running`, tone: 'attention' },
       ].filter(Boolean);
     },
 

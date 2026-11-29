@@ -333,16 +333,16 @@ export function fixWork(d, agent, coded = false) {
   if (m.draft) {
     return { label: 'read it and mark it ready', tone: 'attention', stage: 'draft' };
   }
-  // CI while the PR waits for its reviewer (2026-11-20): running reads as work under way, the agent's blue;
+  // Checks while the PR waits for its reviewer (2026-11-20): running reads as work under way, the agent's blue;
   // red as something for the person to act on, an agent's question's orange - a failed check does not wait
   // for the reviewer, and the row said "waiting for a reviewer" over it in the same colour as a quiet one.
-  const ci = m.ci || {};
+  const ciCounts = m.ci || {};
 
-  if (ci.failing) {
-    return { label: `CI ${ ci.failing } failing`, tone: 'asking', stage: 'review' };
+  if (ciCounts.failing) {
+    return { label: `Checks ${ ciCounts.failing } failing`, tone: 'asking', stage: 'review' };
   }
-  if (ci.pending) {
-    return { label: `CI ${ ci.pending } running`, tone: 'working', stage: 'review' };
+  if (ciCounts.pending) {
+    return { label: `Checks ${ ciCounts.pending } running`, tone: 'working', stage: 'review' };
   }
   // A PR ready for review with no human reviewer requested (and no human review yet) still needs
   // the author to assign someone: yellow attention tone and "Needs reviewer" stage label so it

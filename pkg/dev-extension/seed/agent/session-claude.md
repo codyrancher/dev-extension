@@ -160,6 +160,7 @@ The shape:
 ```yaml
 v: 1
 landing: my-work          # where pressing Dev opens: my-work, or last-workspace
+editOption: true          # shows the Edit My Work option in the Refresh menu (set false to remove it)
 widgets:                  # top to bottom
   - id: next              # optional: letters, digits, dashes; /my-work#next scrolls to it
     type: next-up

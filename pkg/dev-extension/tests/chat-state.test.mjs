@@ -405,6 +405,24 @@ test('a message still in the queue is still unsent, whatever else the CLI queued
   assert.equal(left.length, 1);
 });
 
+test('a pending message sent while agy is busy or has queued items is marked inQueue and never fails after 20s', () => {
+  const pending = [{ text: 'edit should always be the default', sentAt: 1000 }];
+  const after30s = reconcilePending(pending, {
+    entries: [], hook: null, queue: [], busy: true, queuedCount: 1, now: 31_000,
+  });
+
+  assert.equal(after30s.length, 1);
+  assert.equal(after30s[0].inQueue, true);
+  assert.equal(after30s[0].failed, false);
+
+  // Once the pane queue line (`▸ ...`) is read into queue, the pending duplicate is retired.
+  const retired = reconcilePending(after30s, {
+    entries: [], hook: null, queue: ['edit should always be the default'], busy: true, queuedCount: 1, now: 32_000,
+  });
+
+  assert.deepEqual(retired, []);
+});
+
 // ── Which model and effort ran: read off real transcripts, field for field ─────────────────
 
 let uuid = 0;

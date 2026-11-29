@@ -10,7 +10,7 @@
 import { installState } from '../install-state';
 import { promptForSecret, SECRET_SERVICES } from '../secret-prompt';
 
-export type SetupNeed = 'github' | 'agent' | 'jira' | 'figma' | 'confluence' | 'vpn' | 'author';
+export type SetupNeed = 'github' | 'agent' | 'jira' | 'figma' | 'confluence' | 'vpn' | 'author' | 'aws' | 'registry' | 'rancher-oauth' | 'cert-email';
 export type SetupState = 'done' | 'todo' | 'running' | 'blocked' | 'failed';
 
 export interface SetupStep {

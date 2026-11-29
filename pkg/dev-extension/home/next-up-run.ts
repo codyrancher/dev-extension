@@ -44,7 +44,7 @@ function whyOf(id: string, item: Json): string {
     review:              `To review ${ n }, Dev makes a workspace and starts your coding agent on it.`,
     'review-again':      `To review the new commits on ${ n }, Dev starts your coding agent in its workspace.`,
     fix:                 `To fix ${ n }, Dev makes a workspace and starts your coding agent on it.`,
-    'fix-ci':            `To fix CI on ${ n }, Dev makes a workspace and starts your coding agent on it.`,
+    'fix-ci':            `To fix the checks on ${ n }, Dev makes a workspace and starts your coding agent on it.`,
     'address-feedback':  `To address the feedback on ${ n }, Dev starts your coding agent in its workspace.`,
     'create-pr':         'To put the work up for review, Dev starts your coding agent in its workspace.',
     'resolve-conflicts': `To resolve the conflicts on ${ n }, Dev starts your coding agent in its workspace.`,

@@ -578,13 +578,25 @@ export const CREDENTIAL_WAITS = [
   {
     re: /signed in to GitHub\?|not signed in to GitHub|GitHub sign[- ]in (?:is )?(?:needed|required)|sign in to GitHub in the shared browser/i, service: 'github-signin', label: 'GitHub sign-in in the shared browser', action: 'github-signin',
   },
+  {
+    re: /No AWS cloud credential|RANCHER_EC2_CREDENTIAL must name|Connect AWS/i, service: 'aws', label: 'an AWS cloud credential',
+  },
+  {
+    re: /Only half of the [^\n]*login is set|Sign in to the SUSE registry/i, service: 'registry', label: 'a SUSE registry login',
+  },
+  {
+    re: /no clientId\/secret to copy|GITHUB_OAUTH_CLIENT_SECRET|Set up GitHub OAuth app/i, service: 'rancher-oauth', label: 'the GitHub OAuth app',
+  },
+  {
+    re: /No Let's Encrypt account email is set|LETSENCRYPT_EMAIL/i, service: 'cert-email', label: 'a Let\'s Encrypt contact email',
+  },
 ];
 
 /** The waits a stretch of what the agent said or a tool answered shows, each once. */
 export function credentialWaits(text) {
   const s = String(text || '');
 
-  if (!/token|VPN|GitHub|Figma|credentials|401/i.test(s)) {
+  if (!/token|VPN|GitHub|Figma|credentials|401|AWS|RANCHER_EC2_CREDENTIAL|registry|clientId|Let's Encrypt|LETSENCRYPT_EMAIL/i.test(s)) {
     return [];
   }
 

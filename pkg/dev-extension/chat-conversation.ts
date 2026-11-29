@@ -1614,7 +1614,12 @@ export function useConversation(source: () => ConversationSource) {
     // Cast because chat-state.mjs is JavaScript: its `{ entries = [], … }` default makes TS
     // infer the parameter as `never[]`, so a real transcript line is not assignable to it.
     pending.value = reconcilePending(pending.value, {
-      entries: entries.value, hook: hook.value, queue: state.value.queue, gone: pane.value.gone,
+      entries:     entries.value,
+      hook:        hook.value,
+      queue:       state.value.queue,
+      gone:        pane.value.gone,
+      busy:        cli.value === 'agy' && state.value.phase === 'working',
+      queuedCount: Number((state.value as any).agyQueued) || 0,
     } as any) as any[];
   }
 
@@ -3529,6 +3534,7 @@ export function useConversation(source: () => ConversationSource) {
     alive,
     polledAt,
     pushed,
+    clock,
     error,
     turns,
     view,

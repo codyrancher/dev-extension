@@ -211,6 +211,7 @@ export default {
       :badge="badge || ''"
       :badge-tone="badgeTone"
       :pulse="pulse"
+      :active="inbox.open"
       :aria-label="label"
       :aria-expanded="inbox.open ? 'true' : 'false'"
       aria-haspopup="dialog"

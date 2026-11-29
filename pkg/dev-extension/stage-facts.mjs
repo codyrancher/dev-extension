@@ -28,7 +28,7 @@ export function stageFacts({
   return {
     pr:         Number(s.pr) || 0,
     open:       m ? !m.merged && String(m.state || '').toUpperCase() !== 'CLOSED' : undefined,
-    ci:         m ? ciStateOf(m.ci ?? null) : (/^CI \d+ failing$/.test(label) ? 'failing' : ''),
+    ci:         m ? ciStateOf(m.ci ?? null) : (/^(CI|Checks) \d+ failing$/.test(label) ? 'failing' : ''),
     cancelled:  Number(m?.ci?.cancelled) || 0,
     draft:      !!m?.draft,
     approved:   !!m?.approved,

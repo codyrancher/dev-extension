@@ -49,7 +49,7 @@ test('the status row: the line as wide as its words with Show after it, the cost
   const pane = read('components/ChatPane.vue');
   const left = pane.slice(pane.indexOf('v-if="statusLeft"'), pane.indexOf('&#8593; mine'));
 
-  assert.match(left, /data-testid="chat-status-row"[\s\S]*<\/Row>\n\s+<UiButton\n\s+v-if="subagents\.length && view === 'main'"/, 'Show right after the words, outside the status');
+  assert.match(left, /data-testid="chat-status-row"[\s\S]*data-testid="subagent-strip-open"[\s\S]*<\/Row>\n\s+<UiButton\n\s+v-if="view === 'main' && working"/, 'the unified working indicator, a link when subagents are working, Stop after it');
   assert.match(pane, /<!-- What this conversation has cost so far, beside the model that is costing it \(2026-11-27\)\. -->\n\s+<UiText\n\s+v-if="sessionCost"/);
   assert.match(read('ui/base/UiText.vue'), /&--tabular \{\n\s+font-variant-numeric: tabular-nums;/);
 });
@@ -83,7 +83,7 @@ test('one findings section, the workspace\'s, with its decision in the sheet\'s 
   assert.doesNotMatch(read('components/WorkspacePr.vue'), /findingsLayout|layout === 'findings'/, 'no second findings component');
   assert.doesNotMatch(rail, /<ThreadCard|<Pager|postAllFindings|findingsToPost/, 'the rail draws no second copy');
   // Where you are at the top, sticky; one finding's actions with Delete behind ⋯ and asking first.
-  assert.match(section, /<StickyBar\n\s+v-if="positioned"\n\s+controls/);
+  assert.match(section, /<StickyBar\n\s+v-if="positioned[^\n]*"\n\s+controls/);
   assert.match(section, /:items="\[\{ id: 'delete', label: 'Delete finding', icon: 'icon-delete', danger: true, testid: 'finding-delete' \}\]"/);
   assert.match(section, /title: {8}'Delete this finding\?',\n\s+message: {6}'It hasn\\'t been posted, and deleting it can\\'t be undone\.',/);
   assert.match(section, /\{\{ c\.status === 'approved' \? 'Marked good' : 'Mark good' \}\}/);

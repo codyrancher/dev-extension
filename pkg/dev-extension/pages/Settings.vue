@@ -21,6 +21,8 @@ import { readPrefs, patchPrefs } from '../prefs';
 import { CLI_CHOICES } from '../agent-clis.mjs';
 import { readTeam, setTeam } from '../automations';
 import { readAgentDefaults, saveAgentDefaults, readAgentChoices } from '../launch-defaults';
+import { devSettings } from '../dev-settings.mjs';
+import { saveClusterSetting } from '../connect';
 import LaunchFields from '../components/LaunchFields.vue';
 import ArrayList from '@shell/components/form/ArrayList';
 import GithubLoginInput from '../components/GithubLoginInput.vue';
@@ -75,6 +77,9 @@ export default {
       credentials:        [],
       credsSaved:         [],
       propagatedCredRows: [],
+      // GitHub organization IDs whose members are administrators of every newly provisioned Rancher instance (dev-system/dev-settings).
+      adminOrgRows:       [],
+      adminOrgsSaved:     [],
       error:    '',
       /** Which Save the error is from (a section's id, `creds`, `team`), so it shows under that button; '' for none. */
       errorAt:  '',
@@ -313,6 +318,7 @@ export default {
           creds:               { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
           credentials:         { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
           'cloud-credentials': { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
+          'instance-admins':   { id: 'instance-admins', open: () => { this.showCreds = true; } },
           cli:                 { id: 'cli', open: () => { this.showCli = true; } },
           'agent-cli':         { id: 'cli', open: () => { this.showCli = true; } },
           team:                { id: 'team', open: () => { this.showTeam = true; } },
@@ -401,6 +407,37 @@ export default {
       this.credentials = credentials.map((cred) => ({ ...cred }));
       this.credsSaved = credentials.map((cred) => ({ ...cred }));
       this.propagatedCredRows = credentials.filter((cred) => cred.propagate).map((cred) => cred.id);
+      const orgs = devSettings().instanceAdminOrgs || [];
+
+      this.adminOrgsSaved = [...orgs];
+      this.adminOrgRows = [...orgs];
+    },
+
+    /** Unique valid numeric GitHub organization IDs from the ArrayList rows. */
+    selectedAdminOrgs() {
+      return [...new Set(this.adminOrgRows.map((id) => String(id || '').trim()).filter((id) => /^\d{1,12}$/.test(id)))];
+    },
+
+    adminOrgsChanged() {
+      return this.selectedAdminOrgs().join(',') !== this.adminOrgsSaved.join(',');
+    },
+
+    async saveAdminOrgs(done) {
+      this.error = '';
+      this.errorAt = '';
+
+      try {
+        const next = this.selectedAdminOrgs();
+
+        await saveClusterSetting('instanceAdminOrgs', next.join(','));
+        this.adminOrgsSaved = [...next];
+        this.adminOrgRows = [...next];
+        done(true);
+      } catch (e) {
+        this.error = e.message || String(e);
+        this.errorAt = 'admin-orgs';
+        done(false);
+      }
     },
 
     /** Unique selected credential ids from the ArrayList rows. */
@@ -543,6 +580,43 @@ export default {
               </UiText>
             </Stack>
           </template>
+        </Section>
+
+        <Section
+          id="instance-admins"
+          variant="label"
+          level="4"
+          title="Instance admin organizations"
+          meta="GitHub organization numeric IDs whose members can sign in as administrators on every newly provisioned Rancher instance and share host. When unset, only the creator can sign in."
+        >
+          <ArrayList
+            v-model:value="adminOrgRows"
+            :protip="false"
+            add-label="Add organization ID"
+            remove-label="Remove"
+            value-placeholder="Numeric GitHub organization ID"
+            data-testid="settings-admin-orgs-list"
+          />
+          <Stack gap="1">
+            <Row>
+              <AsyncButton
+                mode="apply"
+                action-label="Save organizations"
+                :disabled="!adminOrgsChanged()"
+                :aria-describedby="errorAt === 'admin-orgs' ? 'settings-error-admin-orgs' : undefined"
+                @click="saveAdminOrgs"
+              />
+            </Row>
+            <UiText
+              v-if="error && errorAt === 'admin-orgs'"
+              id="settings-error-admin-orgs"
+              size="sm"
+              tone="error"
+              role="alert"
+            >
+              {{ error }}
+            </UiText>
+          </Stack>
         </Section>
       </Section>
 
@@ -700,54 +774,58 @@ export default {
       <Section
         id="about"
         boxed
-        :tone="highlighted === 'about' ? 'accent' : 'plain'"
+        :tone="highlighted === 'about' || highlighted === 'dev-version' ? 'accent' : 'plain'"
         title="About"
         icon="icon-info"
         data-testid="settings-about"
       >
-        <!-- The owner's cluster only: the release runner's pin, in the Live section's own words. -->
-        <template v-if="ownerCluster">
-          <UiText
-            as="p"
-            size="sm"
-            tone="muted"
-            data-testid="settings-pin"
-            :data-state="pin ? pin.state : 'loading'"
-            :data-pin="pin ? pin.pin : ''"
-          >
-            {{ pinLine }}
-          </UiText>
-          <!-- While the pin keeps this tab from installing, what it held back: the inbox says so, this names them. -->
-          <Stack
-            v-if="pinStops && pinSkipped.length"
-            gap="1"
-          >
-            <Row
-              v-for="what in pinSkipped"
-              :key="what"
-              gap="2"
+        <Stack gap="4">
+          <template v-if="false">
+            <!-- The owner's cluster only: the release runner's pin, in the Live section's own words. -->
+            <template v-if="ownerCluster">
+              <UiText
+                as="p"
+                size="sm"
+                tone="muted"
+                data-testid="settings-pin"
+                :data-state="pin ? pin.state : 'loading'"
+                :data-pin="pin ? pin.pin : ''"
+              >
+                {{ pinLine }}
+              </UiText>
+              <!-- While the pin keeps this tab from installing, what it held back: the inbox says so, this names them. -->
+              <Stack
+                v-if="pinStops && pinSkipped.length"
+                gap="1"
+              >
+                <Row
+                  v-for="what in pinSkipped"
+                  :key="what"
+                  gap="2"
+                >
+                  <UiCode>{{ what }}</UiCode>
+                </Row>
+              </Stack>
+            </template>
+            <UiText
+              as="p"
+              size="sm"
+              tone="muted"
+              data-testid="settings-whoami"
+              :data-state="whoamiState"
+              :data-username="whoami ? whoami.username : ''"
             >
-              <UiCode>{{ what }}</UiCode>
-            </Row>
-          </Stack>
-        </template>
-        <UiText
-          as="p"
-          size="sm"
-          tone="muted"
-          data-testid="settings-whoami"
-          :data-state="whoamiState"
-          :data-username="whoami ? whoami.username : ''"
-        >
-          {{ whoamiText }}
-        </UiText>
+              {{ whoamiText }}
+            </UiText>
+          </template>
+
+          <!-- P5: Dev's version and its updates, for everyone; only administrators get its actions. -->
+          <DevVersionSection />
+
+          <!-- P2: removing Dev, for administrators only (components/setup/RemoveDevSection.vue). -->
+          <RemoveDevSection />
+        </Stack>
       </Section>
-
-      <!-- P5: Dev's version and its updates, second to last, for everyone; only administrators get its actions. -->
-      <DevVersionSection />
-
-      <!-- P2: removing Dev, last, for administrators only (components/setup/RemoveDevSection.vue). -->
-      <RemoveDevSection />
     </Stack>
 
 

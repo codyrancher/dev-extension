@@ -81,7 +81,7 @@ test('C3: Three video slots are present in order under ## See it in action and f
   let lastIndex = -1;
 
   for (const slot of slots) {
-    const idx = lines.findIndex((l) => l === slot.marker || /^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]+$/.test(l) || /^https?:\/\/\S+\.(?:mp4|webm|mov)$/.test(l));
+    const idx = lines.findIndex((l, i) => i > lastIndex && (l === slot.marker || /^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]+$/.test(l) || /^https?:\/\/\S+\.(?:mp4|webm|mov)$/.test(l)));
 
     assert.ok(idx > lastIndex, `Video slot for ${ slot.marker } not found in order`);
     assert.equal(lines[idx - 1], '', `Expected blank line immediately above ${ lines[idx] }`);

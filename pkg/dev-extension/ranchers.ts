@@ -8,7 +8,7 @@
 
 import { instancePasswordValues, newInstanceRandomBytes } from './instance-password';
 import {
-  devFetch, clusterBase, cloudCredentialsManifest, secretValue, readClusters, DEV_SYSTEM_NAMESPACE, DEV_API,
+  devFetch, clusterBase, cloudCredentialsManifest, secretValue, readSecretStore, readClusters, DEV_SYSTEM_NAMESPACE, DEV_API,
 } from './api';
 import { CHANNEL } from './channel';
 import { APP_INSTANCE } from './config/constants';
@@ -18,6 +18,7 @@ import { rancherVersions, RancherVersion } from './github';
 import { DEFAULT_RANCHER_VERSION } from './apps-rancher';
 import { devSettings } from './dev-settings.mjs';
 import { INSTANCE_ADMINS_CONFIGMAP, instanceAdminValues } from './instance-admins.mjs';
+import { requireSetup } from './setup-status';
 import { removeInstallation } from './apps';
 import { notePageWrite } from './page-calls';
 import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
@@ -543,12 +544,36 @@ async function storeAgentBearerViaSteve(name: string, token: string): Promise<vo
 
 async function managedValues(): Promise<Record<string, string>> {
   const values: Record<string, string> = {};
+  const store = await readSecretStore().catch(() => ({} as Record<string, string>));
+  const savedClientId = String(store.GITHUB_OAUTH_CLIENT_ID || '').trim();
+  const savedClientSecret = String(store.GITHUB_OAUTH_CLIENT_SECRET || '').trim();
+  const savedAwsNetwork = String(store.AWS_NETWORK || '').trim();
 
-  // The GitHub app this Rancher logs in with, which the instance shares (the description says so).
-  const github = await devFetch('/v3/authconfigs/github').catch(() => null) as Json;
+  if (savedAwsNetwork) {
+    try {
+      const net = JSON.parse(savedAwsNetwork) || {};
 
-  if (github?.enabled && /^[A-Za-z0-9.]{8,64}$/.test(String(github.clientId || ''))) {
-    values.githubClientId = String(github.clientId);
+      if (net.credential) {
+        values.cloudCredential = String(net.credential);
+      }
+      if (net.region) {
+        values.region = String(net.region);
+      }
+      if (net.vpc) {
+        values.vpcId = String(net.vpc);
+      }
+    } catch { /* an unreadable AWS_NETWORK leaves the App's own defaults */ }
+  }
+
+  if (/^[A-Za-z0-9._-]{8,64}$/.test(savedClientId)) {
+    values.githubClientId = savedClientId;
+  } else {
+    // The GitHub app this Rancher logs in with, which the instance shares (the description says so).
+    const github = await devFetch('/v3/authconfigs/github').catch(() => null) as Json;
+
+    if (github?.enabled && /^[A-Za-z0-9._-]{8,64}$/.test(String(github.clientId || ''))) {
+      values.githubClientId = String(github.clientId);
+    }
   }
 
   const version = await devFetch('/v3/settings/k3s-default-version').catch(() => null) as Json;
@@ -558,13 +583,17 @@ async function managedValues(): Promise<Record<string, string>> {
     values.kubernetesVersion = want.startsWith('v') ? want : `v${ want }`;
   }
 
-  const secret = await devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null) as Json;
-  const encoded = secret?.data?.clientsecret;
+  if (savedClientSecret) {
+    values.githubClientSecret = savedClientSecret;
+  } else {
+    const secret = await devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null) as Json;
+    const encoded = secret?.data?.clientsecret;
 
-  if (encoded) {
-    try {
-      values.githubClientSecret = atob(String(encoded));
-    } catch { /* a Secret shaped unexpectedly is one to leave alone */ }
+    if (encoded) {
+      try {
+        values.githubClientSecret = atob(String(encoded));
+      } catch { /* a Secret shaped unexpectedly is one to leave alone */ }
+    }
   }
 
   return values;
@@ -694,6 +723,9 @@ export async function createRancherInstance(store: Store, name: string, app = RA
 
   if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(clean)) {
     throw new Error('A Rancher\'s name is lowercase letters, digits and dashes, up to 32 characters.');
+  }
+  if (!await requireSetup(['aws', 'rancher-oauth'], 'Creating a Rancher provisions an EC2 instance in your AWS account.')) {
+    return;
   }
   // The cloud credentials chosen in Settings, copied into the instance so it can provision
   // clusters on the same clouds. Read live at provision time, so there is nothing to keep in

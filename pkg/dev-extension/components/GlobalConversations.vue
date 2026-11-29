@@ -383,6 +383,7 @@ export default {
           <UiSplitButton
             v-else
             variant="secondary"
+            block
             :label="s.title || 'Conversation'"
             :options="ACTIONS"
             :disabled="forking === s.id"
@@ -410,6 +411,7 @@ export default {
         </Row>
         <UiSplitButton
           variant="secondary"
+          block
           label="New conversation"
           :value="defaultCli"
           :options="NEW_CONVERSATION_CHOICES"

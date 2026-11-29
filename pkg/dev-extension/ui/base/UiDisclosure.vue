@@ -37,6 +37,11 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /** A bordered disclosure box around its summary and expanded body (Settings → Connections' "Not connected yet (N)"). */
+    boxed: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['toggle', 'update:open'],
@@ -55,7 +60,7 @@ export default {
     class="ui-disclosure"
     :class="[
       `ui-disclosure--tone-${ tone }`,
-      { 'ui-disclosure--bordered': bordered, 'ui-disclosure--open': open, 'ui-disclosure--flush': flush, 'ui-disclosure--row': row },
+      { 'ui-disclosure--bordered': bordered, 'ui-disclosure--open': open, 'ui-disclosure--flush': flush, 'ui-disclosure--row': row, 'ui-disclosure--boxed': boxed },
     ]"
   >
     <button
@@ -171,6 +176,43 @@ export default {
 
   @media (max-width: 760px) {
     &--row &__head { min-height: 44px; }
+  }
+
+  &--boxed {
+    border:        1px solid var(--dev-card-border, var(--border));
+    border-radius: var(--dev-r-md);
+  }
+
+  &--boxed &__head {
+    align-items: center;
+    min-height:  44px;
+    padding:     var(--dev-space-2) var(--dev-space-5);
+    color:       var(--link);
+    font-size:   var(--dev-font-md);
+    font-weight: 500;
+    line-height: var(--dev-font-md-lh);
+
+    &:hover {
+      color: var(--link);
+    }
+  }
+
+  &--boxed &__chev {
+    color: var(--link);
+  }
+
+  &--boxed &__body {
+    margin-top: 0;
+    padding:    0 var(--dev-space-5);
+    border-top: 1px solid var(--dev-card-border, var(--border));
+  }
+
+  @media (max-width: 760px) {
+    &--boxed &__head,
+    &--boxed &__body {
+      padding-left:  var(--dev-space-4);
+      padding-right: var(--dev-space-4);
+    }
   }
 
   &__icon {

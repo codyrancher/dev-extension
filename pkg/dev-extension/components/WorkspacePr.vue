@@ -188,7 +188,7 @@ let stopPr: (() => void) | null = null;
 let unmounted = false;
 
 /** The tab on show, and the views' extra reads: each review's words, every check, each thread's state. */
-const tab = ref<'conversation' | 'commits' | 'checks' | 'files'>('conversation');
+const tab = ref<'findings' | 'replies' | 'conversation' | 'commits' | 'checks' | 'files'>('conversation');
 const ghReviews = ref<Json[] | null>(null);
 const runs = ref<Json[] | null>(null);
 const threadList = ref<Json[]>([]);
@@ -374,9 +374,9 @@ async function begin() {
   begun = true;
   restoreUiState();
   await load();
-  // With something unsent the view opens as the rule says, not as it was left: the conversation, where it opens.
+  // With something unsent the view opens on the first unsent section tab (findings, else replies), not as it was left.
   if (trackerShown.value && !props.focus) {
-    tab.value = 'conversation';
+    tab.value = findingsBox.value ? 'findings' : repliesBox.value ? 'replies' : 'conversation';
     filter.value = '';
   }
   readCommentStyle().then((style: Json) => {
@@ -1188,7 +1188,7 @@ async function triageCi() {
   if (triaging.value) {
     return;
   }
-  if (!await requireSetup(['github', 'agent', 'author'], `Fixing #${ number.value }'s CI needs GitHub and your coding agent.`, { repo: repo.value })) {
+  if (!await requireSetup(['github', 'agent', 'author'], `Fixing #${ number.value }'s checks needs GitHub and your coding agent.`, { repo: repo.value })) {
     return;
   }
   triaging.value = true;
@@ -1196,9 +1196,9 @@ async function triageCi() {
     const started = await startCiTriage(store, { number: number.value, issue: props.issue ? { number: props.issue } : null }, repo.value, props.workspace.name);
 
     finished('agent-started', started?.conversation?.id || '');
-    toast(`CI triage opened as "${ started.conversation.title }" in Conversations. It decides whether the failures are this PR's and fixes or re-runs accordingly.`);
+    toast(`Checks triage opened as "${ started.conversation.title }" in Conversations. It decides whether the failures are this PR's and fixes or re-runs accordingly.`);
   } catch (e: Json) {
-    toast(`Could not start CI triage: ${ e?.message || e }`, 'error');
+    toast(`Could not start checks triage: ${ e?.message || e }`, 'error');
   } finally {
     triaging.value = false;
   }
@@ -1217,7 +1217,7 @@ const mergeBlocker = computed(() => {
     return `${ ci.failing } check${ ci.failing === 1 ? '' : 's' } failing`;
   }
   if (ci.pending) {
-    return `Waiting for CI - ${ ci.pending } check${ ci.pending === 1 ? '' : 's' } still running`;
+    return `Waiting for checks - ${ ci.pending } check${ ci.pending === 1 ? '' : 's' } still running`;
   }
 
   return null;
@@ -1262,6 +1262,10 @@ async function shipWithout() {
   }
   if (!await requireSetup(['github'], `Approving #${ number.value } is done on GitHub as you.`)) {
     return;
+  }
+  if (findingsBox.value && !findingsRef.value) {
+    tab.value = 'findings';
+    await nextTick();
   }
   if (findingsRef.value) {
     await findingsRef.value.shipWithout();
@@ -1317,7 +1321,7 @@ async function rerunFailed() {
     return;
   }
   if (!await ask({
-    title: `Re-run the failed jobs on #${ number.value }?`, message: 'GitHub runs each failed job again on the same commit.', confirmLabel: 'Re-run failed checks',
+    title: `Re-run the failed checks on #${ number.value }?`, message: 'GitHub runs each failed job again on the same commit.', confirmLabel: 'Re-run failed checks',
   })) {
     return;
   }
@@ -1586,7 +1590,7 @@ function restoreUiState() {
     if (s.showReviewPanel) {
       showReviewPanel.value = true;
     }
-    if (['conversation', 'commits', 'checks', 'files'].includes(s.tab)) {
+    if (['findings', 'replies', 'conversation', 'commits', 'checks', 'files'].includes(s.tab)) {
       tab.value = s.tab;
     }
     for (const [key, session] of s.threads || []) {
@@ -2300,11 +2304,17 @@ const detailFacts = computed(() => {
   if (!m) {
     return [];
   }
-  const rows: Json[] = [{
-    k: 'Branches', v: `${ m.headRef } → ${ m.baseRef }`, slot: 'branches', bare: true,
-  }];
+  const rows: Json[] = [];
 
-  if (ownPr.value) {
+  if (!sheetNarrow.value && !ownPr.value && m.author) {
+    rows.push({
+      k: 'By', v: `@${ m.author }`, slot: 'author',
+    });
+  }
+  rows.push({
+    k: 'Branches', v: `${ m.headRef } → ${ m.baseRef }`, slot: 'branches', bare: true,
+  });
+  if (!sheetNarrow.value || ownPr.value) {
     rows.push({
       k: 'Changes', v: `+${ m.additions } −${ m.deletions }`, slot: 'changes', bare: true,
     });
@@ -2335,15 +2345,18 @@ function openOutside(href: string) {
   }
 }
 
-/** "Go through N": the tracker brought up, and the next item to go after the one shown, its Mark good focused. */
+/** "Go through N": switch to the tracker's section tab and focus the next item to go's Mark good. */
 function goThrough(kind: 'findings' | 'replies') {
-  const box = elOf(trackerEl.value);
-  const scroller = elOf(scrollEl.value);
+  tab.value = kind;
+  nextTick(() => {
+    const box = elOf(trackerEl.value);
+    const scroller = elOf(scrollEl.value);
 
-  if (box && scroller) {
-    scroller.scrollTo({ top: scroller.scrollTop + box.getBoundingClientRect().top - scroller.getBoundingClientRect().top, behavior: 'smooth' });
-  }
-  (kind === 'findings' ? findingsRef : repliesRef).value?.next?.();
+    if (box && scroller) {
+      scroller.scrollTo({ top: scroller.scrollTop + box.getBoundingClientRect().top - scroller.getBoundingClientRect().top, behavior: 'smooth' });
+    }
+    (kind === 'findings' ? findingsRef : repliesRef).value?.next?.();
+  });
 }
 
 /** A press on the face or a caret row, by its id (pr-view.mjs prFace and prMenu). */
@@ -2356,7 +2369,8 @@ function runAction(id: string) {
     return;
   }
   if (id.startsWith('post:')) {
-    findingsRef.value?.decide?.(id.slice('post:'.length));
+    tab.value = 'findings';
+    nextTick(() => findingsRef.value?.decide?.(id.slice('post:'.length)));
 
     return;
   }
@@ -2368,19 +2382,24 @@ function runAction(id: string) {
     goThrough('findings');
     break;
   case 'send-replies':
-    repliesRef.value?.send?.('send');
+    tab.value = 'replies';
+    nextTick(() => repliesRef.value?.send?.('send'));
     break;
   case 'send-rerequest':
-    repliesRef.value?.send?.('sendRerequest');
+    tab.value = 'replies';
+    nextTick(() => repliesRef.value?.send?.('sendRerequest'));
     break;
   case 'rerequest-only':
-    repliesRef.value?.send?.('rerequest');
+    tab.value = 'replies';
+    nextTick(() => repliesRef.value?.send?.('rerequest'));
     break;
   case 'post-findings':
-    findingsRef.value?.decide?.(props.verdict || 'requestChanges');
+    tab.value = 'findings';
+    nextTick(() => findingsRef.value?.decide?.(props.verdict || 'requestChanges'));
     break;
   case 'mark-all':
-    findingsRef.value?.markAll?.();
+    tab.value = 'findings';
+    nextTick(() => findingsRef.value?.markAll?.());
     break;
   case 'add-summary':
     summaryOpen.value = true;
@@ -2389,10 +2408,18 @@ function runAction(id: string) {
     shipWithout();
     break;
   case 'rerequest':
-    reviewersRef.value?.rerequest?.();
+    if (sheetNarrow.value) {
+      tab.value = 'conversation';
+      detailsOpen.value = true;
+    }
+    nextTick(() => reviewersRef.value?.rerequest?.());
     break;
   case 'request-reviewers':
-    reviewersRef.value?.show?.();
+    if (sheetNarrow.value) {
+      tab.value = 'conversation';
+      detailsOpen.value = true;
+    }
+    nextTick(() => reviewersRef.value?.show?.());
     break;
   case 'ready':
     readyForReview();
@@ -2535,6 +2562,7 @@ function trackerSaid(spot: { kind: 'findings' | 'replies'; index: number }): str
 
 /** Show one tracker item and land on it: its Mark good focused, or a gone draft's Discard. */
 function landTracker(spot: { kind: 'findings' | 'replies'; index: number }, said = '', tries = 0) {
+  tab.value = spot.kind;
   trackerPage[spot.kind] = spot.index;
   nextTick(() => setTimeout(() => {
     const section = elOf(rootEl.value)?.querySelector?.(`[data-testid="findings-section"][data-section="${ spot.kind === 'findings' ? 'findings' : 'pr-replies' }"]`);
@@ -2685,12 +2713,16 @@ function landFaceOr(ids: string[], said: string) {
 
 /** A "Re-request" in the strip, when there is one. */
 function rerequestButton(strip: Element | null): HTMLElement | null {
-  return ([...(strip?.querySelectorAll?.('button') || [])] as HTMLElement[]).find((b) => /^\s*Re-request\s*$/.test(b.textContent || '')) || null;
+  return (strip?.querySelector?.('[data-testid="pr-reviewer-rerequest"]') as HTMLElement | null) || null;
 }
 
 /** The reviewers strip: its first Re-request; with nobody asked and nobody reviewed, the picker; else the gear. */
 function landReviewers() {
   whenRead(() => {
+    if (sheetNarrow.value) {
+      tab.value = 'conversation';
+      detailsOpen.value = true;
+    }
     const rows = reviewerRows.value;
     const said = `Reviewers: ${ rows.length ? rows.map((r: Json) => `@${ r.login }, ${ r.label }`).join('; ') : 'nobody yet' }.`;
     const nobody = !rows.length;
@@ -2823,7 +2855,7 @@ function jumpToKey(key: string) {
   if (key.startsWith('tab:')) {
     const name = key.slice('tab:'.length);
 
-    if (['conversation', 'commits', 'checks', 'files'].includes(name)) {
+    if (['findings', 'replies', 'conversation', 'commits', 'checks', 'files'].includes(name)) {
       tab.value = name as typeof tab.value;
     }
     if (name === 'checks') {
@@ -2899,11 +2931,14 @@ function jumpToKey(key: string) {
     return;
   }
   if (key === 'your-review') {
-    whenRead(() => landEl(
-      () => elOf(trackerEl.value)?.querySelector?.('[data-testid="findings-position"]') as HTMLElement | null,
-      String(elOf(trackerEl.value)?.querySelector?.('[data-testid="findings-position"]')?.textContent || '').replace(/\s+/g, ' ').trim(),
-      (el) => el.querySelector('button'),
-    ));
+    whenRead(() => {
+      tab.value = findingsBox.value ? 'findings' : repliesBox.value ? 'replies' : tab.value;
+      landEl(
+        () => elOf(trackerEl.value)?.querySelector?.('[data-testid="findings-position"]') as HTMLElement | null,
+        String(elOf(trackerEl.value)?.querySelector?.('[data-testid="findings-position"]')?.textContent || '').replace(/\s+/g, ' ').trim(),
+        (el) => el.querySelector('button'),
+      );
+    });
 
     return;
   }
@@ -3140,8 +3175,8 @@ const stopSheetNarrow = onNarrowChange((now) => {
 onBeforeUnmount(stopSheetNarrow);
 
 /**
- * The tabs (§6): a count only for what needs attention (the Needs you count, the commits new since the person's
- * review, the failing or running checks), never a total; the totals are each tab's title.
+ * The tabs (§6): a count only for what needs attention (the findings/replies still to go, the Needs you count, the
+ * commits new since the person's review, the failing or running checks), never a total; the totals are each tab's title.
  */
 const tabs = computed(() => {
   const d = detail.value;
@@ -3151,21 +3186,37 @@ const tabs = computed(() => {
   const commits = (d?.commits || []).length;
   const files = (d?.files || []).length;
   const passed = Math.max(0, (ci.total || 0) - (ci.failing || 0) - (ci.pending || 0));
+  const f = findingsCount.value;
+  const r = repliesCount.value;
+  const fToGo = f ? Math.max(0, f.all - f.good) : 0;
+  const rToGo = r ? Math.max(0, r.all - r.good) : 0;
 
   return [
+    ...(findingsBox.value ? [{
+      id: 'findings', label: 'Findings', count: fToGo ? (sheetNarrow.value ? fToGo : `${ fToGo } to go`) : (f?.all ? (sheetNarrow.value ? '✓' : 'ready') : ''), countTone: fToGo ? 'attention' : 'done', title: f ? `${ f.all } finding${ f.all === 1 ? '' : 's' }: ${ f.good } marked good, ${ fToGo } to go` : 'Findings',
+    }] : []),
+    ...(repliesBox.value ? [{
+      id: 'replies', label: 'Replies', count: rToGo ? (sheetNarrow.value ? rToGo : `${ rToGo } to go`) : (r?.all ? (sheetNarrow.value ? '✓' : 'ready') : ''), countTone: rToGo ? 'attention' : 'done', title: r ? `${ r.all } drafted repl${ r.all === 1 ? 'y' : 'ies' }: ${ r.good } marked good, ${ rToGo } to go` : 'Replies',
+    }] : []),
     {
       id: 'conversation', label: 'Conversation', count: c.needsYou || '', countTone: 'attention', title: `${ c.needsYou } need${ c.needsYou === 1 ? 's' : '' } you · ${ c.waiting } waiting on others · ${ c.all } in all`,
     },
     {
-      id: 'commits', label: 'Commits', count: fresh ? `${ fresh } new` : '', countTone: 'accent', title: `${ commits } commit${ commits === 1 ? '' : 's' }`,
+      id: 'commits', label: 'Commits', count: fresh ? (sheetNarrow.value ? fresh : `${ fresh } new`) : '', countTone: 'accent', title: `${ commits } commit${ commits === 1 ? '' : 's' }`,
     },
     {
-      id: 'checks', label: 'Checks', count: ci.failing ? `${ ci.failing } failing` : ci.pending ? `${ ci.pending } running` : '', countTone: ci.failing ? 'error' : 'attention', title: ci.total ? `${ ci.total } checks: ${ passed } passed, ${ ci.failing || 0 } failing, ${ ci.pending || 0 } running` : 'No checks have reported',
+      id: 'checks', label: 'Checks', count: ci.failing ? (sheetNarrow.value ? ci.failing : `${ ci.failing } failing`) : ci.pending ? (sheetNarrow.value ? ci.pending : `${ ci.pending } running`) : '', countTone: ci.failing ? 'error' : 'attention', title: ci.total ? `${ ci.total } checks: ${ passed } passed, ${ ci.failing || 0 } failing, ${ ci.pending || 0 } running` : 'No checks have reported',
     },
     {
       id: 'files', label: 'Files changed', short: 'Files', title: `${ files } file${ files === 1 ? '' : 's' }`,
     },
   ];
+});
+
+watch(tabs, (list) => {
+  if (list.length && !list.some((t) => t.id === tab.value)) {
+    tab.value = list[0].id as typeof tab.value;
+  }
 });
 
 watch(tab, () => persistUiState());
@@ -3288,7 +3339,7 @@ function commitUrl(sha: string): string {
         -->
         <UiModalHead
           :label="`Pull request #${ number }${ detail ? `: ${ detail.meta.title }` : '' }`"
-          :footer="sheetNarrow && !!detail"
+          :footer="sheetNarrow && !!detail && !(tab === 'findings' && face.id === 'go-findings' && (findingsCount?.all || 0) <= 1) && !(tab === 'replies' && face.id === 'go-replies' && (repliesCount?.all || 0) <= 1)"
         >
           <template #title>
             <UiText
@@ -3306,7 +3357,7 @@ function commitUrl(sha: string): string {
             </UiBadge>
           </template>
           <template #subtitle>
-            {{ sheetNarrow ? (workspace.name ? `#${ number } · ${ workspace.name }` : `#${ number }`) : '' }}
+            {{ sheetNarrow ? (detail ? `#${ number } · @${ detail.meta.author } · +${ detail.meta.additions } −${ detail.meta.deletions } in ${ detail.meta.changedFiles } files` : `#${ number }`) : '' }}
           </template>
           <template #head>
             <SplitButton
@@ -3360,106 +3411,78 @@ function commitUrl(sha: string): string {
           data-testid="pr-body"
         >
           <Stack gap="4">
-            <!-- ── The status block (§4): the sentence naming the blocker, then the people line ── -->
+            <!-- ── The status block (§4): the sentence naming the blocker, the reviewers strip, and the metadata strip ── -->
             <Stack
               v-if="detail"
               gap="2"
               data-testid="pr-status-block"
             >
-              <!-- The dot beside one run of text, so the sentence wraps as a sentence on a phone. -->
               <Row
-                role="status"
-                gap="2"
-                align="baseline"
-                data-testid="pr-status"
-                data-pr-focus="status"
+                gap="3"
+                align="center"
+                justify="between"
+                wrap
               >
-                <UiDot :tone="statusLine.tone" />
-                <Box>
-                  <UiText weight="semibold">
-                    {{ statusLine.lead }}
-                  </UiText>
-                  <template
-                    v-for="(c, i) in statusLine.clauses"
-                    :key="c.text"
-                  >
-                    {{ ' ' }}
-                    <UiLink
-                      v-if="c.to"
-                      href="#"
-                      :data-clause="c.to"
-                      @click.prevent="goClause(c.to)"
+                <!-- The dot beside one run of text, so the sentence wraps as a sentence on a phone. -->
+                <Row
+                  role="status"
+                  gap="2"
+                  align="baseline"
+                  data-testid="pr-status"
+                  data-pr-focus="status"
+                >
+                  <UiDot :tone="statusLine.tone" />
+                  <Box>
+                    <UiText weight="semibold">
+                      {{ statusLine.lead }}
+                    </UiText>
+                    <template
+                      v-for="(c, i) in statusLine.clauses"
+                      :key="c.text"
                     >
-                      <UiText :tone="c.tone">
+                      {{ ' ' }}
+                      <UiLink
+                        v-if="c.to"
+                        href="#"
+                        :data-clause="c.to"
+                        @click.prevent="goClause(c.to)"
+                      >
+                        <UiText :tone="c.tone">
+                          {{ c.text }}{{ i < statusLine.clauses.length - 1 ? '.' : '' }}
+                        </UiText>
+                      </UiLink>
+                      <UiText
+                        v-else
+                        :tone="c.tone"
+                      >
                         {{ c.text }}{{ i < statusLine.clauses.length - 1 ? '.' : '' }}
                       </UiText>
-                    </UiLink>
-                    <UiText
-                      v-else
-                      :tone="c.tone"
-                    >
-                      {{ c.text }}{{ i < statusLine.clauses.length - 1 ? '.' : '' }}
-                    </UiText>
-                  </template>
-                </Box>
+                    </template>
+                  </Box>
+                </Row>
+                <Reviewers
+                  v-if="!sheetNarrow"
+                  ref="reviewersRef"
+                  layout="strip"
+                  :repo="repo"
+                  :pr="number"
+                  :asked="reviewerProps.asked"
+                  :approved="reviewerProps.approved"
+                  :reviewed="reviewerProps.reviewed"
+                  :suggested="suggestions"
+                  :author="reviewerProps.author"
+                  :viewer="viewerLogin()"
+                  @changed="reviewersChanged"
+                  @asked="finished('reviewers-requested')"
+                  @error="reviewerError = $event"
+                  @reviews="openReviewsOf"
+                />
               </Row>
-              <!-- Someone else's pull request: who wrote it and how big it is, on a line of its own on a phone. -->
-              <Row
-                v-if="!ownPr && sheetNarrow"
-                gap="1"
-                align="center"
-                wrap
-              >
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  By
-                </UiText>
-                <UiLink
-                  :href="`https://github.com/${ detail.meta.author }`"
-                  external
-                >
-                  <UiText size="xs">
-                    @{{ detail.meta.author }}
-                  </UiText>
-                </UiLink>
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  · +{{ detail.meta.additions }} −{{ detail.meta.deletions }} in {{ detail.meta.changedFiles }} files
-                </UiText>
-              </Row>
-              <component
-                :is="sheetNarrow ? Stack : Row"
-                :gap="sheetNarrow ? '0' : '2'"
-                :align="sheetNarrow ? 'stretch' : 'center'"
-                wrap
+              <Stack
+                v-if="sheetNarrow && tab === 'conversation' && (reviewerProps.asked.length || reviewerProps.approved.length || reviewerProps.reviewed.length || detailsOpen)"
+                gap="0"
                 data-testid="pr-people"
               >
-                <template v-if="!ownPr && !sheetNarrow">
-                  <UiText
-                    size="xs"
-                    tone="muted"
-                  >
-                    By
-                  </UiText>
-                  <UiLink
-                    :href="`https://github.com/${ detail.meta.author }`"
-                    external
-                  >
-                    <UiText size="xs">
-                      @{{ detail.meta.author }}
-                    </UiText>
-                  </UiLink>
-                  <UiText
-                    size="xs"
-                    tone="muted"
-                  >
-                    · +{{ detail.meta.additions }} −{{ detail.meta.deletions }} in {{ detail.meta.changedFiles }} files ·
-                  </UiText>
-                </template>
                 <Reviewers
                   ref="reviewersRef"
                   layout="strip"
@@ -3476,11 +3499,9 @@ function commitUrl(sha: string): string {
                   @error="reviewerError = $event"
                   @reviews="openReviewsOf"
                 />
-                <Spacer v-if="!sheetNarrow" />
-                <Box>
+                <Box v-if="detailFacts.length">
                   <UiDisclosure
-                    :flush="!sheetNarrow"
-                    :row="sheetNarrow"
+                    row
                     :open="detailsOpen"
                     data-testid="pr-details"
                     @update:open="detailsOpen = $event"
@@ -3490,7 +3511,7 @@ function commitUrl(sha: string): string {
                     </template>
                   </UiDisclosure>
                 </Box>
-              </component>
+              </Stack>
               <UiText
                 v-if="reviewerError"
                 as="p"
@@ -3499,13 +3520,22 @@ function commitUrl(sha: string): string {
               >
                 {{ reviewerError }}
               </UiText>
-              <!-- Details (§4.5): what nothing is decided by, only while opened. -->
+              <!-- Metadata strip: always shown as a single compact strip on desktop; behind Details on a phone. -->
               <UiFacts
-                v-if="detailsOpen"
+                v-if="!sheetNarrow || detailsOpen"
+                v-show="!sheetNarrow || tab === 'conversation'"
                 layout="strip"
                 :rows="detailFacts"
                 data-testid="pr-facts"
               >
+                <template #value:author>
+                  <UiLink
+                    :href="`https://github.com/${ detail.meta.author }`"
+                    external
+                  >
+                    @{{ detail.meta.author }}
+                  </UiLink>
+                </template>
                 <template #value:branches>
                   <UiCode>{{ detail.meta.headRef }}</UiCode> → <UiCode>{{ detail.meta.baseRef }}</UiCode>
                 </template>
@@ -3522,19 +3552,29 @@ function commitUrl(sha: string): string {
                   >
                     −{{ detail.meta.deletions }}
                   </UiText>
+                  <UiText
+                    v-if="!sheetNarrow"
+                    tone="muted"
+                  >
+                    in {{ detail.meta.changedFiles }} file{{ detail.meta.changedFiles === 1 ? '' : 's' }}
+                  </UiText>
                 </template>
                 <template #value:closes>
                   <UiLink
                     v-for="ref in linkedIssues"
                     :key="`${ ref.repo }#${ ref.number }`"
                     :href="`https://github.com/${ ref.repo }/issues/${ ref.number }`"
+                    external
                     title="The issue this closes when it merges"
                   >
                     {{ ref.repo === repo ? '' : ref.repo }}#{{ ref.number }}
                   </UiLink>
                 </template>
                 <template #value:milestone>
-                  <UiLink :href="ghMeta.milestone.url">
+                  <UiLink
+                    :href="ghMeta.milestone.url"
+                    external
+                  >
                     {{ ghMeta.milestone.title }}
                   </UiLink>
                 </template>
@@ -3620,12 +3660,26 @@ function commitUrl(sha: string): string {
               </UiText>
             </Row>
 
+            <!-- The tabs (§6): attention counts only, the totals in each tab's title; the bar sticks at the top. -->
+            <StickyBar
+              v-if="detail"
+              controls
+            >
+              <UiTabBar
+                v-model="tab"
+                :tabs="tabs"
+                size="sm"
+                aria-label="Views of the pull request"
+                id-prefix="pr-view"
+              />
+            </StickyBar>
+
             <!--
               ── The tracker (§5): only while something of the person's is unsent. The workspace's own FindingsSection
               once per kind, their decisions made by the header's face through refs (`decision="host"`).
             -->
             <Box
-              v-if="detail && trackerShown"
+              v-if="detail && trackerShown && (tab === 'findings' || tab === 'replies' || (!findingsBox && !repliesBox && pendingOnGithub))"
               ref="trackerEl"
               as="section"
               tone="raised"
@@ -3637,7 +3691,7 @@ function commitUrl(sha: string): string {
             >
               <Stack gap="0">
                 <FindingsSection
-                  v-if="findingsBox"
+                  v-if="findingsBox && tab === 'findings'"
                   ref="findingsRef"
                   :workspace="workspace.name || ''"
                   :pr="number"
@@ -3669,9 +3723,8 @@ function commitUrl(sha: string): string {
                   @error="toast($event, 'error')"
                   @shot="emit('shot', $event)"
                 />
-                <Divider v-if="findingsBox && repliesBox" />
                 <FindingsSection
-                  v-if="repliesBox"
+                  v-if="repliesBox && tab === 'replies'"
                   ref="repliesRef"
                   :workspace="workspace.name || ''"
                   :pr="number"
@@ -3698,7 +3751,7 @@ function commitUrl(sha: string): string {
                   @error="toast($event, 'error')"
                   @shot="emit('shot', $event)"
                 />
-                <Divider v-if="pendingOnGithub && (findingsBox || repliesBox)" />
+                <Divider v-if="pendingOnGithub && ((findingsBox && tab === 'findings') || (repliesBox && tab === 'replies'))" />
                 <!-- Comments in the person's unsubmitted review on GitHub: said apart, never added to dev-api's counts. -->
                 <Box
                   v-if="pendingOnGithub"
@@ -3717,20 +3770,6 @@ function commitUrl(sha: string): string {
                 </Box>
               </Stack>
             </Box>
-
-            <!-- The tabs (§6): attention counts only, the totals in each tab's title; the bar sticks at the top. -->
-            <StickyBar
-              v-if="detail"
-              controls
-            >
-              <UiTabBar
-                v-model="tab"
-                :tabs="tabs"
-                size="sm"
-                aria-label="Views of the pull request"
-                id-prefix="pr-view"
-              />
-            </StickyBar>
 
             <!-- ── Conversation (§7): the chips, then the description and everything said, settled things folded ── -->
             <Stack
@@ -3751,7 +3790,7 @@ function commitUrl(sha: string): string {
                 <UiChip
                   v-for="c in chips"
                   :key="c.id"
-                  :size="sheetNarrow ? 'md' : 'sm'"
+                  size="sm"
                   :selected="filterNow === c.id"
                   :aria-pressed="filterNow === c.id ? 'true' : 'false'"
                   :data-filter="c.id"
@@ -3759,8 +3798,9 @@ function commitUrl(sha: string): string {
                 >
                   {{ c.label }} {{ c.count }}
                 </UiChip>
-                <Spacer />
+                <Spacer v-if="!sheetNarrow" />
                 <UiIconButton
+                  v-if="!sheetNarrow"
                   ref="keysButton"
                   icon="icon-info"
                   size="md"
@@ -3809,6 +3849,7 @@ function commitUrl(sha: string): string {
                 aria-label="The conversation, oldest first"
               >
                 <Box
+                  v-if="!sheetNarrow || descOpen || firstReview"
                   as="article"
                   aria-label="Description"
                   tabindex="-1"
@@ -3858,6 +3899,33 @@ function commitUrl(sha: string): string {
                     />
                   </Stack>
                 </Box>
+                <UiDisclosure
+                  v-else
+                  row
+                  :open="descOpen"
+                  data-anchor="description"
+                  @update:open="descOpen = $event"
+                >
+                  <template #summary>
+                    <Row
+                      gap="2"
+                      align="center"
+                    >
+                      <UiText
+                        size="sm"
+                        weight="semibold"
+                      >
+                        Description
+                      </UiText>
+                      <UiText
+                        size="xs"
+                        tone="muted"
+                      >
+                        by @{{ detail.meta.author }}
+                      </UiText>
+                    </Row>
+                  </template>
+                </UiDisclosure>
                 <template
                   v-for="e in shownFeed"
                   :key="e.key"
@@ -4192,10 +4260,14 @@ function commitUrl(sha: string): string {
                   wrap
                   title="Press a commit to pick it, Shift+press another for the run between."
                 >
-                  <UiText size="sm">
+                  <UiText
+                    v-if="!sheetNarrow"
+                    size="sm"
+                  >
                     Files changed shows
                   </UiText>
                   <UiText
+                    v-if="!sheetNarrow"
                     size="sm"
                     weight="bold"
                   >
@@ -4298,6 +4370,7 @@ function commitUrl(sha: string): string {
                   </UiText>
                   <Spacer />
                   <UiText
+                    v-if="!sheetNarrow"
                     size="xs"
                     tone="muted"
                     nowrap
@@ -4305,6 +4378,7 @@ function commitUrl(sha: string): string {
                     {{ c.login || c.author }} · {{ ago(c.date) }}
                   </UiText>
                   <UiLink
+                    v-if="!sheetNarrow"
                     :href="commitUrl(c.sha)"
                     external
                     tone="muted"
@@ -4363,7 +4437,7 @@ function commitUrl(sha: string): string {
                     title="A conversation that decides whether the failures are this PR's and fixes or re-runs accordingly"
                     @click="triageCi"
                   >
-                    {{ triaging ? 'Opening…' : 'Fix CI with the agent' }}
+                    {{ triaging ? 'Opening…' : 'Fix checks with the agent' }}
                   </UiButton>
                 </Row>
                 <UiText
@@ -4406,6 +4480,7 @@ function commitUrl(sha: string): string {
                       {{ row.name }}
                     </UiText>
                     <UiText
+                      v-if="!sheetNarrow"
                       size="xs"
                       tone="muted"
                     >
@@ -4490,6 +4565,7 @@ function commitUrl(sha: string): string {
                 wrap
               >
                 <UiChip
+                  v-if="!sheetNarrow"
                   size="xs"
                   :title="'Which commits the diff shows'"
                   @click="tab = 'commits'"
@@ -4504,9 +4580,10 @@ function commitUrl(sha: string): string {
                   :title="'The commits pushed after your last review, as one diff'"
                   @click="selectSinceReview"
                 >
-                  Changed since your review: {{ sinceReview.shas.length }} commit{{ sinceReview.shas.length === 1 ? '' : 's' }}
+                  {{ sheetNarrow ? `Since review (${ sinceReview.shas.length })` : `Changed since your review: ${ sinceReview.shas.length } commit${ sinceReview.shas.length === 1 ? '' : 's' }` }}
                 </UiChip>
                 <UiText
+                  v-if="!sheetNarrow"
                   size="xs"
                   tone="muted"
                 >
@@ -4527,14 +4604,14 @@ function commitUrl(sha: string): string {
                   title="The previous file ([)"
                   @click="stepFile(-1)"
                 >
-                  ‹ Previous file
+                  {{ sheetNarrow ? '‹ Prev' : '‹ Previous file' }}
                 </UiButton>
                 <UiButton
                   size="xs"
                   title="The next file (])"
                   @click="stepFile(1)"
                 >
-                  Next file ›
+                  {{ sheetNarrow ? 'Next ›' : 'Next file ›' }}
                 </UiButton>
               </Row>
               <UiText

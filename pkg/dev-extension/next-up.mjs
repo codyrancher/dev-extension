@@ -55,15 +55,15 @@ export const TASKS = {
   'issue-not-started': { label: 'Assigned, not started', primary: { id: 'fix', label: 'Start fix', starts: true } },
   'pick-up':           { label: 'Pick up unassigned work', primary: { id: 'open-source', label: 'Pick one', opens: true } },
   conflicts:           { label: 'Conflicts with the base branch', primary: { id: 'resolve-conflicts', label: 'Resolve conflicts', starts: true } },
-  'pr-red':            { label: 'Your PR is red', primary: { id: 'fix-ci', label: 'Fix CI', starts: true } },
+  'pr-red':            { label: 'Checks failing', primary: { id: 'fix-ci', label: 'Fix checks', starts: true } },
   'needs-reviewers':   { label: 'Needs reviewers', primary: { id: 'open-source', label: 'Request reviewers', opens: true } },
   'no-pr':             { label: 'Finished work with no PR', primary: { id: 'create-pr', label: 'Create the PR', starts: true } },
   'draft-to-read':     { label: 'The agent\'s draft PR to read', primary: { id: 'open-source', label: 'Mark ready', opens: true } },
-  'draft-green':       { label: 'Draft is green', primary: { id: 'open-source', label: 'Mark ready', opens: true } },
+  'draft-green':       { label: 'Draft checks passing', primary: { id: 'open-source', label: 'Mark ready', opens: true } },
   behind:              { label: 'Behind the base branch', primary: { id: 'open-source', label: 'Update branch', opens: true } },
   thin:                { label: 'PR says nothing about itself', primary: { id: 'describe', label: 'Describe it', starts: true } },
   dependabot:          { label: 'Dependabot', primary: { id: 'bot-review', label: 'Review', starts: true } },
-  merge:               { label: 'Approved and green', primary: { id: 'open-source', label: 'Merge', opens: true } },
+  merge:               { label: 'Approved and checks passing', primary: { id: 'open-source', label: 'Merge', opens: true } },
 };
 
 /** A discussion's place in its pull request's sheets, from its key's comment (`<repo>#<pr>:<comment>`). */
@@ -691,7 +691,7 @@ export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = 
     const facts = queueFacts(pr);
 
     if (actionApplies('resolve-conflicts', facts)) {
-      push('conflicts', { why: 'CI means nothing until it merges.' });
+      push('conflicts', { why: 'Checks mean nothing until it merges.' });
     }
     if (actionApplies('fix-ci', facts)) {
       push('pr-red', { why: `${ pr.checks.failing } check${ pr.checks.failing === 1 ? '' : 's' } failing`, data: { verdict: context[subject]?.verdict || null } });
@@ -700,10 +700,10 @@ export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = 
       push('needs-reviewers', { why: 'Open, and nobody is asked to look at it.' });
     }
     if (actionApplies('mark-ready', facts)) {
-      push('draft-green', { why: 'The draft\'s checks are green.' });
+      push('draft-green', { why: 'The draft\'s checks are passing.' });
     }
     if (actionApplies('merge', facts)) {
-      push('merge', { why: 'Approved, and every check is green.' });
+      push('merge', { why: 'Approved, and every check is passing.' });
     }
     if (actionApplies('update-branch', facts)) {
       push('behind', { why: 'The base branch has moved on.' });
@@ -1101,7 +1101,7 @@ export const PREP_LINE = {
   'needs-reviewers':   () => text('Nobody is asked to review it'),
   'no-pr':             () => null,
   'draft-to-read':     (item) => text(item.data?.status?.label || 'The agent’s draft'),
-  'draft-green':       (item) => text(Number(item.data?.pr?.checks?.total) ? `CI green · ${ n(Number(item.data.pr.checks.total), 'check passes', 'checks pass') }` : 'CI green'),
+  'draft-green':       (item) => text(Number(item.data?.pr?.checks?.total) ? `Checks passing · ${ n(Number(item.data.pr.checks.total), 'check passes', 'checks pass') }` : 'Checks passing'),
   behind:              () => text('Behind its base branch · no conflicts expected'),
   thin:                (item) => text(String(item.data?.pr?.body || '').trim() ? 'The description is short' : 'The description is empty'),
   dependabot:          (item) => {
@@ -1432,7 +1432,7 @@ function faceLabel(item, rule) {
   case 'fix-feedback':
     return rule === 'start' ? 'Address feedback' : 'Read the feedback';
   case 'pr-red':
-    return rule === 'start' ? 'Fix CI' : 'See the failing checks';
+    return rule === 'start' ? 'Fix checks' : 'See the failing checks';
   case 'conflicts':
     return 'See the conflicts';
   case 'behind':

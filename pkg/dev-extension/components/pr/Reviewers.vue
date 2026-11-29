@@ -627,6 +627,12 @@ export default {
           align="center"
           :data-reviewer="row.who"
         >
+          <UiBadge
+            size="xs"
+            tone="muted"
+          >
+            {{ initial(row.who) }}
+          </UiBadge>
           <UiLink
             :href="`https://github.com/${ row.who }`"
             :external="!row.reviewed"
@@ -637,27 +643,23 @@ export default {
               {{ row.you ? 'you' : `@${ row.who }` }}
             </UiText>
           </UiLink>
-          <UiBadge
+          <UiIcon
+            :name="$options.STATES[row.state].icon"
             size="sm"
-            :tone="$options.STATES[row.state].badgeTone"
-            :title="$options.STATES[row.state].title"
+            :tone="$options.STATES[row.state].tone"
+            :label="$options.STATES[row.state].title"
             data-testid="pr-reviewer-state"
-          >
-            {{ $options.STATES[row.state].badge }}
-          </UiBadge>
-          <UiButton
+          />
+          <UiIconButton
             v-if="row.eligible"
-            variant="link"
-            size="small"
-            flush
-            :busy="busy === row.who"
+            :icon="busy === row.who ? 'icon-spinner' : 'icon-refresh'"
+            size="sm"
+            tone="muted"
             :disabled="!!busy && busy !== row.who"
             :aria-label="`Re-request review from ${ row.who }`"
             data-testid="pr-reviewer-rerequest"
             @click="rerequestOne(row.who)"
-          >
-            {{ busy === row.who ? 'Asking…' : 'Re-request' }}
-          </UiButton>
+          />
         </Row>
         <UiButton
           v-if="eligible.length > 1"
@@ -706,6 +708,12 @@ export default {
           align="center"
           :data-reviewer="row.who"
         >
+          <UiBadge
+            size="xs"
+            tone="muted"
+          >
+            {{ initial(row.who) }}
+          </UiBadge>
           <UiLink
             :href="`https://github.com/${ row.who }`"
             :external="!row.reviewed"
@@ -716,26 +724,23 @@ export default {
               {{ row.you ? 'you' : `@${ row.who }` }}
             </UiText>
           </UiLink>
-          <UiBadge
+          <UiIcon
+            :name="$options.STATES[row.state].icon"
             size="sm"
-            :tone="$options.STATES[row.state].badgeTone"
+            :tone="$options.STATES[row.state].tone"
+            :label="$options.STATES[row.state].title"
             data-testid="pr-reviewer-state"
-          >
-            {{ $options.STATES[row.state].badge }}
-          </UiBadge>
-          <UiButton
+          />
+          <UiIconButton
             v-if="row.eligible"
-            variant="link"
-            size="small"
-            flush
-            :busy="busy === row.who"
+            :icon="busy === row.who ? 'icon-spinner' : 'icon-refresh'"
+            size="sm"
+            tone="muted"
             :disabled="!!busy && busy !== row.who"
             :aria-label="`Re-request review from ${ row.who }`"
             data-testid="pr-reviewer-rerequest"
             @click="rerequestOne(row.who)"
-          >
-            {{ busy === row.who ? 'Asking…' : 'Re-request' }}
-          </UiButton>
+          />
         </Row>
         <UiButton
           v-if="eligible.length > 1"

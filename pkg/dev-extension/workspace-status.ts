@@ -302,9 +302,9 @@ export function attentionReason(status: Pick<WorkspaceStatus, 'tone' | 'agent'> 
   if (status.agent === 'working') {
     return 'An agent is working';
   }
-  // CI under a PR waiting for review (stage-derive.mjs's fixWork): the label says how many checks.
-  if (status.stage === 'review' && /^CI \d+ (failing|running)$/.test(status.label || '')) {
-    return status.tone === 'asking' ? `${ status.label }: restart it or fix it` : `${ status.label }`;
+  // Checks under a PR waiting for review (stage-derive.mjs's fixWork): the label says how many checks.
+  if (status.stage === 'review' && /^(CI|Checks) \d+ (failing|running)$/.test(status.label || '')) {
+    return status.tone === 'asking' ? `${ status.label }: restart them or fix them` : `${ status.label }`;
   }
   if (status.stage === 'review' && status.label === 'needs a reviewer') {
     return 'No reviewer assigned - request a reviewer';

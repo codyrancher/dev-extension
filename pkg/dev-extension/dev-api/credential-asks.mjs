@@ -16,6 +16,7 @@
 export const CREDENTIAL_ASK_SERVICES = {
   // `author`: a fix an agent started, whose workspace has no commit author yet (onboarding P3, 3.3).
   confluence: 'CONFLUENCE_TOKEN', figma: 'FIGMA_API_KEY', jira: 'JIRA_TOKEN', vpn: 'VPN_USERNAME', author: 'GIT_EMAIL',
+  aws: 'AWS_NETWORK', registry: 'PRIME_REGISTRY_PASSWORD', 'rancher-oauth': 'GITHUB_OAUTH_CLIENT_SECRET', 'cert-email': 'LETSENCRYPT_EMAIL',
 };
 
 /** How many are kept, and for how long: a nudge, not a log. */

@@ -353,7 +353,7 @@ test('the face: the first matching row wins (§3.2), and the caret groups the re
   const a = { ...own, replies: { all: 4, good: 1, ready: false }, needsYou: 4 };
 
   assert.deepEqual(prFace(a), { id: 'go-replies', label: 'Go through 3 replies', variant: 'secondary', external: false });
-  assert.deepEqual(labels(prMenu(a)), ['See failing checks', 'Re-run failed checks', '┊', 'Address feedback with the agent', 'Fix CI with the agent', '┊', 'Open on GitHub']);
+  assert.deepEqual(labels(prMenu(a)), ['See failing checks', 'Re-run failed checks', '┊', 'Address feedback with the agent', 'Fix checks with the agent', '┊', 'Open on GitHub']);
   const aGood = { ...a, replies: { all: 4, good: 4, ready: true } };
 
   assert.deepEqual(prFace(aGood), { id: 'send-replies', label: 'Send 4 replies', variant: 'primary', external: false });

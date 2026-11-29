@@ -462,3 +462,26 @@ test('the real question screen with the prompt echoed above it, and its 200x50 f
     assert.ok(!lines.slice(echo + 1).some((l) => /^>\s*$/.test(l)), `${ name }: and there is no empty composer anywhere below it`);
   }
 });
+
+test('queued messages drawn above the composer rule (`▸ ...`) populate screen.queue and state.queue', () => {
+  const rule = '─'.repeat(100);
+  const pane = [
+    '● Running command... 18s',
+    '▸ all pages should be full width /workspace/.images/agent-1/2026-11-29T15-45-21-161Z.png',
+    '▸ edit should always be the default (alt+m to send immediately)',
+    rule,
+    '>',
+    rule,
+    '  Press up to edit queued messages                                     auto · Gemini 4 Argon · medium',
+  ].join('\n');
+  const s = agyScreen(pane);
+
+  assert.deepEqual(s.queue, [
+    'all pages should be full width /workspace/.images/agent-1/2026-11-29T15-45-21-161Z.png',
+    'edit should always be the default',
+  ]);
+  const state = agyState(base('working'), { entries: steps('01-turn-multicall-reminder.jsonl').slice(0, 4), paneText: pane, now: NOW });
+
+  assert.deepEqual(state.queue, s.queue);
+  assert.equal(state.agyQueued, 2);
+});

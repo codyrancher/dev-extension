@@ -693,7 +693,10 @@ export default {
     /** "prompting an agent": a new conversation in the panel with the card's prompt in its box, ready to send. */
     async promptAgent(item) {
       this.dropCard();
-      // ── onboarding: the coding agent, asked for here if it is not set up ──
+      // ── onboarding: the coding agent (and AWS / GitHub OAuth for a Rancher), asked for here if not set up ──
+      if (item?.kind === 'rancher' && !await requireSetup(['aws', 'rancher-oauth'], 'Creating a Rancher provisions an EC2 instance in your AWS account.')) {
+        return;
+      }
       if (!await requireSetup(['agent'], 'Prompting an agent starts your coding agent.')) {
         return;
       }

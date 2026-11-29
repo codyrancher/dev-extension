@@ -21,8 +21,8 @@ export const ACTIONS = {
   'open-workspace':  { label: 'Open workspace', icon: 'icon-folder' },
   'open-checks':     { label: 'See the failing checks', icon: 'icon-error' },
   'start-workspace': { label: 'Start a workspace without an agent', icon: 'icon-folder', starts: true, needs: ['github'] },
-  rerun:             { label: 'Rerun failed jobs', icon: 'icon-refresh', needs: ['github'] },
-  'fix-ci':          { label: 'Fix CI', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
+  rerun:             { label: 'Re-run failed checks', icon: 'icon-refresh', needs: ['github'] },
+  'fix-ci':          { label: 'Fix checks', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   merge:             { label: 'Merge', icon: 'icon-checkmark', confirm: true, needs: ['github'] },
   'mark-ready':      { label: 'Mark ready for review', icon: 'icon-checkmark', confirm: true, needs: ['github'] },
   // ── Next up's (2026-11-27): the starts and the decisions its rows add ──

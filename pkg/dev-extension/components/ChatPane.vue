@@ -43,9 +43,9 @@ import SubagentLaunch from './chat/SubagentLaunch.vue';
 import SubagentAnnouncer from './chat/SubagentAnnouncer.vue';
 import CredentialWait from './chat/CredentialWait.vue';
 import { credentialWaits } from '../chat-transcript.mjs';
-import { STRIP_STATE_RESERVE, showLabel, stripState } from '../subagent-show.mjs';
+import { STRIP_STATE_RESERVE, showLabel, stripState, workingLabel } from '../subagent-show.mjs';
 import {
-  STATE_WORD, rowElapsed, costText, launchRow, LAUNCH_TOOLS,
+  STATE_WORD, rowElapsed, costText, launchRow, LAUNCH_TOOLS, isLive,
 } from '../subagents.mjs';
 import ask from './ask';
 import './hljs-theme.scss';
@@ -274,7 +274,7 @@ export default {
     /** What each message was refused for want of, by its key: what the agent said and what its tools answered. */
     credentialWaitsByKey() {
       const out = {};
-      let github = '';
+      const latestByService = {};
 
       for (const m of this.rendered) {
         if (m.role !== 'assistant' && m.role !== 'note') {
@@ -284,24 +284,40 @@ export default {
 
         if (waits.length) {
           out[m.key] = waits;
-          if (waits.some((w) => w.service === 'github')) {
-            github = m.key;
+          for (const w of waits) {
+            latestByService[w.service] = m.key;
           }
         }
       }
-      // GitHub refusing the token is one question, on the latest message that met it, not one per failed call.
+      // Each credential wait is shown once, on the latest message that met it, and pops up its modal on that latest turn.
       for (const key of Object.keys(out)) {
-        if (key !== github) {
-          out[key] = out[key].filter((w) => w.service !== 'github');
-        }
+        out[key] = out[key].filter((w) => latestByService[w.service] === key);
       }
 
       return out;
+    },
+    /** The key of the very last rendered turn, so only a live wait at the bottom of the transcript pops up automatically. */
+    lastTurnKey() {
+      const list = this.rendered || [];
+
+      return list.length ? list[list.length - 1].key : '';
     },
 
     /** The status row's one word for the work beside the conversation: Working, or Done once nothing is going. */
     stripWord() {
       return stripState(this.subagents);
+    },
+    /** Whether the agent or any subagent/background task is currently working. */
+    anyWorking() {
+      return !!(this.working || this.subagents.some((r) => r && isLive(r)));
+    },
+    /** Whether there are working subagents/tasks for the person to inspect. */
+    hasWorkingSubagents() {
+      return this.subagents.some((r) => r && isLive(r));
+    },
+    /** The unified working label: "Working for <duration>" across the agent and its subagents. */
+    workingWords() {
+      return workingLabel({ since: this.state?.since || this.turnAt || '', rows: this.subagents, now: this.clock || Date.now() });
     },
     /** The width the word's slot keeps, so Show is in one place whichever word it says. */
     stripReserve: () => STRIP_STATE_RESERVE,
@@ -315,7 +331,7 @@ export default {
     },
     /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
     statusLeft() {
-      return !!((this.view === 'main' && this.subagents.length) || this.error || this.pasting || (this.state.phase === 'absent' && this.messages.length) || this.pane.gone);
+      return !!((this.view === 'main' && this.anyWorking) || this.error || this.pasting || (this.state.phase === 'absent' && this.messages.length) || this.pane.gone);
     },
     /** The subagent whose transcript is on show. */
     viewedRow() {
@@ -437,6 +453,12 @@ export default {
     working(now) {
       if (now) {
         this.$nextTick(() => this.scrollToEnd());
+      }
+    },
+
+    hasWorkingSubagents(now) {
+      if (!now && this.stripOpen) {
+        this.stripOpen = false;
       }
     },
 
@@ -1777,6 +1799,7 @@ export default {
               v-for="w in (credentialWaitsByKey[m.key] || [])"
               :key="`wait-${ m.key }-${ w.service }`"
               :wait="w"
+              :latest="m.key === lastTurnKey"
               @connected="credentialReplaced"
             />
           </template>
@@ -1804,30 +1827,6 @@ export default {
               @click="pathError = null"
             >
               Close
-            </UiButton>
-          </Row>
-          <Row
-            v-if="working"
-            gap="2"
-            align="center"
-          >
-            <UiDot
-              tone="working"
-              pulse
-            />
-            <UiText
-              size="sm"
-              tone="muted"
-            >
-              {{ pane.status || 'Working' }}
-            </UiText>
-            <UiButton
-              variant="link"
-              size="small"
-              data-testid="chat-stop"
-              @click="stop"
-            >
-              Stop
             </UiButton>
           </Row>
         </Stack>
@@ -1982,38 +1981,45 @@ export default {
             data-testid="chat-status-row"
           >
             <Row
-              v-if="view === 'main' && subagents.length"
+              v-if="view === 'main' && anyWorking"
               gap="2"
               align="center"
               role="status"
               data-testid="chat-status-work"
             >
-              <UiIcon
-                :name="stripWord.icon"
-                size="sm"
-                :tone="stripWord.tone"
-                :spin="stripWord.spin"
+              <UiDot
+                tone="working"
+                pulse
               />
+              <UiButton
+                v-if="hasWorkingSubagents"
+                variant="link"
+                size="xs"
+                :aria-label="showName"
+                :aria-expanded="String(stripOpen)"
+                :aria-controls="stripListId"
+                data-testid="subagent-strip-open"
+                @click="toggleStrip"
+              >
+                {{ workingWords }}
+              </UiButton>
               <UiText
+                v-else
                 size="sm"
-                :tone="stripWord.tone"
-                :reserve="stripReserve"
+                tone="muted"
                 data-testid="subagent-strip-summary"
               >
-                {{ stripWord.word }}
+                {{ workingWords }}
               </UiText>
             </Row>
             <UiButton
-              v-if="subagents.length && view === 'main'"
+              v-if="view === 'main' && working"
               variant="link"
               size="xs"
-              :aria-label="showName"
-              :aria-expanded="String(stripOpen)"
-              :aria-controls="stripListId"
-              data-testid="subagent-strip-open"
-              @click="toggleStrip"
+              data-testid="chat-stop"
+              @click="stop"
             >
-              {{ stripOpen ? 'Hide ▴' : 'Show ▾' }}
+              Stop
             </UiButton>
             <!-- What is left of the line: its words truncate here, with the whole of them in their title. -->
             <Box

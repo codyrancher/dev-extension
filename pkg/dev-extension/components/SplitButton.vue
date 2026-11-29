@@ -184,6 +184,11 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /** Minimum width of the face button (for example `'136px'` so rows in Settings → Connections align in a column). */
+    faceMin: {
+      type:    String,
+      default: '',
+    },
   },
 
   emits: ['pick', 'more'],
@@ -208,11 +213,11 @@ export default {
     },
 
     choices() {
-      return Array.isArray(this.options) ? this.options.filter((option) => option?.id) : [];
+      return Array.isArray(this.options) ? this.options.filter((option) => option?.id || option?.divider) : [];
     },
 
     chosen() {
-      return this.choices.find((option) => option.id === this.value) || this.choices[0] || {};
+      return this.choices.find((option) => option.id && option.id === this.value) || this.choices.find((option) => option.id) || {};
     },
 
     /** The menu's rows: `menu` as given, else the choices, a dot for one with neither a glyph nor a mark of its own. */
@@ -221,7 +226,7 @@ export default {
         return this.extra;
       }
 
-      return this.choices.map((option) => (option.icon || option.mark ? option : { ...option, icon: 'icon-dot' }));
+      return this.choices.map((option) => (option.divider || option.icon || option.mark ? option : { ...option, icon: 'icon-dot' }));
     },
 
     /** The caret's own rows (`menu`), the rows that are neither a divider nor empty left out when nothing else is there. */
@@ -274,11 +279,12 @@ export default {
       type="button"
       class="split-btn__main"
       :class="[mainClass, look, { 'split-btn__main--face-disabled': faceDisabled && !disabled }]"
+      :style="!block && faceMin ? { minWidth: faceMin } : undefined"
       :disabled="disabled"
       :aria-disabled="busy || faceDisabled ? 'true' : undefined"
       :aria-label="label || chosen.label"
       :aria-busy="busy ? 'true' : undefined"
-      :title="chosen.what || chosen.label"
+      v-clean-tooltip="chosen.what || undefined"
       :data-testid="testid || null"
       @click="pressFace"
     >

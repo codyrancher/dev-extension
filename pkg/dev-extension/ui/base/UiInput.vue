@@ -34,6 +34,11 @@ export default {
       default: false,
     },
 
+    readonly: {
+      type:    Boolean,
+      default: false,
+    },
+
     ariaLabel: {
       type:    String,
       default: '',
@@ -103,6 +108,7 @@ export default {
       :value="modelValue"
       :placeholder="placeholder"
       :disabled="disabled"
+      :readonly="readonly || undefined"
       :multiple="multiple || undefined"
       :aria-label="ariaLabel || placeholder || undefined"
       @input="$emit('update:modelValue', $event.target.value)"
@@ -166,6 +172,13 @@ export default {
     &:disabled {
       opacity: 0.55;
       cursor:  not-allowed;
+    }
+
+    &:read-only:not(:disabled) {
+      border-color: var(--dev-card-border, var(--border));
+      background:   color-mix(in srgb, var(--body-text) 3%, var(--input-bg, var(--body-bg)));
+      color:        var(--dev-text-secondary, var(--body-text));
+      cursor:       default;
     }
   }
 

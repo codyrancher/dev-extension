@@ -209,6 +209,9 @@ const AGY_ROW = /^\s*(>|❯|›|▸|▶)?\s*(\d{1,2})\.\s+(.*\S)\s*$/;
 const AGY_BOX = /^(\[[ xX✓✔×]\]|☐|☑|☒|□|■|◻|◼|○|●)\s*/;
 const AGY_TICKED = /^(\[[xX✓✔×]\]|☑|☒|■|◼|●)/;
 const AGY_WRITE_IN = /^Write-in\b/i;
+const AGY_RULE = /^\s*[─━═]{10,}\s*$/;
+const AGY_QUEUED = /^\s*▸\s+(.*\S)\s*$/;
+const AGY_QUEUED_HINT = /\s*\(alt\+m to send immediately\)\s*$/i;
 // agy's own permission prompts, as its binary spells them; an agent's reply asking "Do you want to
 // proceed?" over a numbered list is not one (the PM's adversarial case, 2026-11-26).
 const AGY_PERMISSION = /^\s*(Run this command\?|Allow access to this URL\?|Allow calling this tool\?)\s*$/m;
@@ -362,6 +365,58 @@ function agyListScreen(lines) {
 }
 
 /**
+ * Messages waiting in agy's input queue, drawn as `▸ <text>` lines immediately above the composer's
+ * top rule (`───`), with `(alt+m to send immediately)` appended to the last one.
+ *
+ * agy writes no `queue-operation` lines to its transcript while a turn is running; these lines on
+ * the pane (together with `pending_input_count` in `<pane>.agy.json`) are the only record of what
+ * was queued until the running turn finishes.
+ *
+ * @param {string[]} shown non-empty lines of the pane
+ * @returns {string[]}
+ */
+export function agyQueuedScreen(shown) {
+  let close = -1;
+
+  for (let i = shown.length - 1; i >= Math.max(0, shown.length - 10); i--) {
+    if (AGY_RULE.test(shown[i])) {
+      close = i;
+      break;
+    }
+  }
+  if (close < 1) {
+    return [];
+  }
+  let open = -1;
+
+  for (let i = close - 1; i >= Math.max(0, close - 12); i--) {
+    if (AGY_RULE.test(shown[i])) {
+      open = i;
+      break;
+    }
+  }
+  if (open < 1 || !/^\s*(>|❯)/.test(shown[open + 1] || '')) {
+    return [];
+  }
+  const queued = [];
+
+  for (let i = open - 1; i >= 0; i--) {
+    const m = AGY_QUEUED.exec(shown[i]);
+
+    if (!m) {
+      break;
+    }
+    const text = m[1].replace(AGY_QUEUED_HINT, '').trim();
+
+    if (text) {
+      queued.unshift(text);
+    }
+  }
+
+  return queued;
+}
+
+/**
  * Everything the pane says that the transcript does not: the footer, whether a turn is running,
  * the status line above the prompt, and any dialog or error drawn there.
  *
@@ -378,15 +433,17 @@ export function agyScreen(paneText) {
   const all = shown.slice(-40).join('\n');
   const tasks = Number(/·\s*(\d+)\s+task\(s\)/.exec(footer)?.[1] || 0);
   const subagents = Number(/·\s*(\d+)\s+(?:sub)?agent\(s\)/.exec(footer)?.[1] || 0);
+  const queue = agyQueuedScreen(shown);
   const out = {
-    drawn:       !!footer,
+    drawn:         !!footer,
     // `? for shortcuts` is agy at an empty prompt; with words in the composer the footer is the model
     // alone, and agy is at its prompt all the same (a busy agy says `esc to cancel` either way).
-    idle:        /^\? for shortcuts\b/.test(footer) || /^(?:(?:auto|plan|accept-edits) · )?(?:Gemini|Claude|GPT|Gemma|Orchestrator)\b.* · (?:low|medium|high|xhigh|max)\b/.test(footer),
-    busy:        /^esc to cancel\b/.test(footer) || /\(esc to cancel\)/.test(bottom),
+    idle:          /^\? for shortcuts\b/.test(footer) || /^(?:(?:auto|plan|accept-edits) · )?(?:Gemini|Claude|GPT|Gemma|Orchestrator)\b.* · (?:low|medium|high|xhigh|max)\b/.test(footer),
+    busy:          /^esc to cancel\b/.test(footer) || /\(esc to cancel\)/.test(bottom),
     tasks,
     subagents,
-    running:     /^\s*●\s+\[\d{2}:\d{2}:\d{2}\].*\brunning\b/m.test(bottom),
+    queue,
+    running:       /^\s*●\s+\[\d{2}:\d{2}:\d{2}\].*\brunning\b/m.test(bottom),
     verb:        '',
     steps:       '',
     question:    agyQuestionScreen(paneText),
@@ -680,6 +737,8 @@ export function agyState(base, {
   const startedMs = Date.parse(started) || 0;
   const stopped = hook?.event === 'Stop' && hookAt >= startedMs - 2000 ? hook : null;
 
+  state.queue = screen.queue;
+  state.agyQueued = Math.max(status?.queued || 0, screen.queue.length);
   state.agyTasks = status?.tasks || screen.tasks;
   // Said on screen and nowhere else: the conversation open in a second agy, and a message Esc stopped.
   state.agyWarning = screen.openElsewhere ? 'This conversation is also open in another Antigravity on this pod: messages from both may conflict.' : '';

@@ -20,6 +20,7 @@ import { everyWhileShown } from '../read-pacing.mjs';
 import { talksToDefault, defaultRancher, listRanchers } from '../ranchers';
 import { workspaceRepo } from '../workspace-status';
 import { DEFAULT_REPO } from '../reviews';
+import { ask } from '../connect';
 
 const REFRESH_MS = 8000;
 
@@ -339,6 +340,12 @@ export default {
       return state.certRefusal || 'The share is asking Let\'s Encrypt for a certificate; until it has one the ingress controller answers with its own.';
     },
 
+    async askCertEmail() {
+      if (await ask('cert-email')) {
+        await this.refresh();
+      }
+    },
+
     host(url) {
       try {
         return new URL(url).host;
@@ -639,6 +646,14 @@ export default {
                     >
                       {{ certLabel(stateOf(k.kind)) }}
                     </UiBadge>
+                    <UiButton
+                      v-if="stateOf(k.kind).host && stateOf(k.kind).certRefusal && /Let's Encrypt account email/.test(stateOf(k.kind).certRefusal)"
+                      variant="tertiary"
+                      size="small"
+                      @click="askCertEmail"
+                    >
+                      Set certificate email
+                    </UiButton>
                   </Row>
                   <Row
                     v-if="stateOf(k.kind).direct && stateOf(k.kind).state === 'serving'"

@@ -504,9 +504,9 @@ function prRows(d: Json): { k: string; v: string; tone?: string }[] {
   ];
 
   if (ci.total) {
-    const state = ci.failing ? `${ ci.failing } failing` : ci.pending ? `${ ci.pending } running` : 'green';
+    const state = ci.failing ? `${ ci.failing } failing` : ci.pending ? `${ ci.pending } running` : 'passing';
 
-    rows.push({ k: 'CI', v: `${ state } · ${ ci.total } jobs`, tone: ci.failing ? 'bad' : ci.pending ? '' : 'ok' });
+    rows.push({ k: 'Checks', v: `${ state } · ${ ci.total } checks`, tone: ci.failing ? 'bad' : ci.pending ? '' : 'ok' });
   }
   const list = checklist(m.body || '');
 

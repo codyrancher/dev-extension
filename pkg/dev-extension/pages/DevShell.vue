@@ -620,14 +620,14 @@ export default {
         />
         <Spacer />
         <!--
-          Ask Dev (onboarding P4, R15): the agent panel, which was only the chord. Words and glyph on a desktop, the
-          glyph alone on a phone; the chord in its hover text. Immediately before the bell, which stays last.
+          Ask Dev (onboarding P4, R15): the agent panel, which was only the chord. Words and glyph on a desktop, hidden
+          on a phone; the chord to toggle it in its hover text. Immediately before the bell, which stays last.
         -->
         <UiIconButton
+          v-if="!narrow"
           size="bar"
-          label="Ask Dev"
           aria-label="Ask Dev"
-          hint="Ask Dev's agent · Ctrl+Shift+`"
+          hint="Toggle Ask Dev (Ctrl+Shift+`)"
           aria-keyshortcuts="Control+Shift+Backquote"
           :aria-expanded="drawerLive.open ? 'true' : 'false'"
           :active="drawerLive.open"

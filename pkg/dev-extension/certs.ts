@@ -284,6 +284,11 @@ export async function ensureCertController(cluster: string): Promise<void> {
 /** The clusters this page load has already put the controller on, so a poll does not re-check. */
 const done = new Set<string>();
 
+/** Clear the per-load certificate controller cache so the next sidebar refresh updates the email on every cluster. */
+export function resetCertControllers(): void {
+  done.clear();
+}
+
 /**
  * Keep the controller on every cluster that serves a public share.
  *

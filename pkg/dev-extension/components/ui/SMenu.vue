@@ -276,7 +276,7 @@ export default {
                 class="s-menu__choice"
                 :class="{ 's-menu__choice--on': choice.id === item.value }"
                 :aria-checked="choice.id === item.value"
-                :title="choice.label"
+                v-clean-tooltip="choice.label"
                 :aria-label="choice.label"
                 @click="chooseOption(item, choice)"
               >
@@ -297,7 +297,7 @@ export default {
               's-menu__item--disabled': item.disabled,
               's-menu__item--on': value && item.id === value,
             }"
-            :title="item.what || null"
+            v-clean-tooltip="item.what || undefined"
             :disabled="item.disabled"
             :data-testid="item.testid || null"
             @click.stop="choose(item)"

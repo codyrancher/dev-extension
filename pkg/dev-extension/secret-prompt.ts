@@ -5,16 +5,18 @@ import { ask, ConnectId } from './connect';
 
 /** The services an ask exists for, by the names callers use, and the connection each opens. */
 export const SECRET_SERVICES: Record<string, { id: ConnectId }> = {
-  github:     { id: 'github' },
-  jira:       { id: 'jira' },
-  confluence: { id: 'confluence' },
-  figma:      { id: 'figma' },
-  vpn:        { id: 'vpn' },
-  rancher:    { id: 'registry' },
-  registry:   { id: 'registry' },
-  aws:        { id: 'aws' },
+  github:          { id: 'github' },
+  jira:            { id: 'jira' },
+  confluence:      { id: 'confluence' },
+  figma:           { id: 'figma' },
+  vpn:             { id: 'vpn' },
+  rancher:         { id: 'registry' },
+  registry:        { id: 'registry' },
+  aws:             { id: 'aws' },
+  'rancher-oauth': { id: 'rancher-oauth' },
+  'cert-email':    { id: 'cert-email' },
   // A fix an agent started with no commit author yet (dev-api's ask): the first fix's confirmation.
-  author:     { id: 'author' },
+  author:          { id: 'author' },
 };
 
 /** Open the ask for `serviceId`; true once it is saved, false for Not now or a service with no ask. */

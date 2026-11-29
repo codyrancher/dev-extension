@@ -15,7 +15,7 @@ import {
   connectionAuthorSentence, connectionSuccess, connectionUnlocksLine, connectionEmptyLine, connectionMadeTokens, connectionAdminNote,
   connectionLooksSecret, connectionWidgetLine, connectionShapeOf, connectionAwsVpcs, connectionAwsRefusal, connectionAwsChoices,
   connectionDailyDue, CONNECTION_CHECK_EVERY_MS, connectionAwsRegionGuess, connectionAwsRegionValid, connectionAwsReuseChoices,
-  CONNECTION_AWS_REGIONS, connectionAccountShown, connectionSharedRow,
+  CONNECTION_AWS_REGIONS, connectionAccountShown, connectionSharedRow, connectionRancherOauthOutcome, connectionCertEmailOutcome,
 } from '../connections.mjs';
 import { ovpnParse, ovpnSummary, ovpnStoreValues, ovpnFirstHost } from '../ovpn-profile.mjs';
 import { secretFromList, secretStoreOwnerName, secretOwnerForPerson } from '../secret-stores.mjs';
@@ -176,13 +176,13 @@ test('Connections\' rows: status in words, the second line in its order, one spl
 
   assert.equal(connected.statusText, 'Connected');
   assert.equal(connected.tone, 'done');
-  assert.deepEqual(connected.line, ['@octocat', '••••a1b2', 'Checked 3 hours ago', 'Commits as Mona Lisa <octocat@example.com>']);
-  assert.equal(connected.face.label, 'Check now');
-  assert.deepEqual(connected.caret.filter((r) => r.label).map((r) => r.label), ['Replace', 'Remove', 'Open GitHub\'s token page', 'Change commit author and agent credit']);
+  assert.deepEqual(connected.line, ['@octocat', 'Commits as Mona Lisa <octocat@example.com>']);
+  assert.equal(connected.face.label, 'Edit');
+  assert.deepEqual(connected.caret.filter((r) => r.label).map((r) => r.label), ['Check now', 'Remove', 'Open GitHub\'s token page', 'Change commit author and agent credit']);
   const expiring = connectionRow('github', { set: true, meta: { identity: '@octocat', checkedAt: '2026-11-28T09:00:00Z', expiresAt: '2026-12-02T00:00:00Z' }, now: NOW });
 
   assert.equal(expiring.statusText, 'Expires in 4 days');
-  assert.equal(expiring.face.label, 'Replace');
+  assert.equal(expiring.face.label, 'Edit');
   assert.ok(expiring.line.includes('Expires Dec 2'));
   const broken = connectionRow('github', { set: true, problem: 'GitHub did not accept this token.', meta: {}, now: NOW });
 
@@ -192,13 +192,13 @@ test('Connections\' rows: status in words, the second line in its order, one spl
   // Saved and never checked is said so, in the neutral tone, with no identity and no "Checked" (the PM's grade, #16).
   const unchecked = connectionRow('jira', { set: true, meta: { identity: 'Mona Lisa (mona)', hint: '••••a1b2' }, extra: ['jira.example.com'], now: NOW });
 
-  assert.deepEqual([unchecked.statusText, unchecked.tone, unchecked.face.label], ['Saved, not checked yet', 'secondary', 'Check now']);
-  assert.deepEqual(unchecked.line, ['••••a1b2', 'jira.example.com']);
+  assert.deepEqual([unchecked.statusText, unchecked.tone, unchecked.face.label], ['Saved, not checked yet', 'secondary', 'Edit']);
+  assert.deepEqual(unchecked.line, ['jira.example.com']);
   assert.deepEqual(connectionRow('vpn', { set: true, meta: { hint: 'Saved' }, now: NOW }).line, [], 'no "Saved" beside "Saved, not connected"');
   assert.equal(connectionRow('vpn', { set: true, meta: {}, now: NOW }).statusText, 'Saved, not connected', 'the VPN is checked by connecting it');
   const passed = connectionRow('jira', { set: true, meta: { identity: 'Mona Lisa (mona)', hint: '••••a1b2', checkedAt: '2026-11-28T11:59:30Z' }, now: NOW });
 
-  assert.deepEqual([passed.statusText, passed.line[0], passed.line[2]], ['Connected', 'Mona Lisa (mona)', 'Checked just now']);
+  assert.deepEqual([passed.statusText, passed.line[0]], ['Connected', 'Mona Lisa (mona)']);
   const none = connectionRow('figma', { set: false, now: NOW });
 
   assert.deepEqual([none.statusText, none.face.label, none.caret.length, none.line[0]], ['Not connected', 'Connect', 0, 'Design checks in reviews.']);
@@ -220,8 +220,8 @@ test('the groups: in use first in section 3\'s order, the rest folded, GitHub al
   assert.deepEqual(some.shared.map((r) => r.id), ['jira-address', 'confluence-address']);
   const shared = connectionGroups({ browser: { set: true, meta: { identity: '@octocat' } } }, { settings: { jiraBase: 'https://jira.example.com' }, now: NOW });
 
-  assert.deepEqual(shared.shared.find((r) => r.id === 'browser').caret.map((r) => r.label), ['Sign out', 'Open GitHub\'s sessions page']);
-  assert.deepEqual(shared.shared.find((r) => r.id === 'jira-address').line, ['jira.example.com', 'Set by an administrator']);
+  assert.deepEqual(shared.shared.find((r) => r.id === 'browser').caret.map((r) => r.label), ['Check now', 'Sign out', 'Open GitHub\'s sessions page']);
+  assert.deepEqual(shared.shared.find((r) => r.id === 'jira-address').line, ['jira.example.com']);
   assert.equal(shared.shared.find((r) => r.id === 'jira-address').statusText, 'Saved, not checked yet', 'an address is Connected only once Dev reached it');
 });
 
@@ -474,7 +474,8 @@ test('Settings holds no credential field: Connections replaced the token groups,
   assert.doesNotMatch(settings, /LabeledInput|GLOBAL_SECRETS|toggleShow|secretValue|Create cloud credential|newCred/);
   const section = read('components/connect/ConnectionsSection.vue') + read('components/connect/ConnectionRow.vue');
 
-  assert.doesNotMatch(section, /<UiInput|<UiTextarea|<UiSecretInput|LabeledInput/, 'Connections has no field of any kind');
+  assert.doesNotMatch(section, /<UiTextarea|LabeledInput/);
+  assert.match(section, /<UiSecretInput\n\s+v-if="isSecret\(field\)"/, 'inline secret fields in ConnectionRow use UiSecretInput');
   assert.doesNotMatch(section, /Rancher login password|RANCHER_PASSWORD/);
   for (const gone of ['components/SecretPromptModal.vue', 'components/QuickSetupModal.vue', 'components/setup/GithubStep.vue', 'components/setup/SetupPromptModal.vue', 'components/setup/AgentStep.vue']) {
     assert.ok(!fs.existsSync(path.join(PKG, gone)), `${ gone } is gone: the sheet is the one ask`);
@@ -574,7 +575,7 @@ test('AWS: the networks EC2 answered through Rancher, the account as its last fo
 
 test('the first fix is confirmed on every way a fix starts (#7), and an agent\'s fix asks the person (#7)', () => {
   assert.match(read('components/WorkspaceRail.vue'), /requireSetup\(\['github', 'agent', 'author'\], `Fixing #\$\{ this\.issue \}[^`]*`, \{ repo: this\.repo \}\)/);
-  assert.match(read('components/WorkspacePr.vue'), /requireSetup\(\['github', 'agent', 'author'\], `Fixing #\$\{ number\.value \}'s CI/);
+  assert.match(read('components/WorkspacePr.vue'), /requireSetup\(\['github', 'agent', 'author'\], `Fixing #\$\{ number\.value \}'s checks/);
   assert.match(read('components/CreateWorkspaceModal.vue'), /requireSetup\(\['github', 'author'\]/);
   assert.match(read('home/run-action.ts'), /if \(COMMITS\.includes\(id\) && !\(await requireAuthor\(repo\)\)\)/, 'the issue list, Next up\'s card and a pasted link go through runAction');
   assert.match(read('home/next-up-run.ts'), /\['fix', 'fix-ci', 'alert-fix'\]\.includes\(id\) && !\(await requireAuthor\(repo\)\)/);
@@ -602,7 +603,7 @@ test('a conversation GitHub refused asks one question and carries on once the to
   assert.match(wait, /await ask\('github', \{ mode: 'replace'/);
   const pane = read('components/ChatPane.vue');
 
-  assert.match(pane, /if \(key !== github\) \{\n\s+out\[key\] = out\[key\]\.filter\(\(w\) => w\.service !== 'github'\);/, 'one card, on the latest message');
+  assert.match(pane, /out\[key\] = out\[key\]\.filter\(\(w\) => latestByService\[w\.service\] === key\);/, 'one card, on the latest message');
   assert.match(pane, /@connected="credentialReplaced"/);
   assert.match(pane, /conversation\.send\(\);/);
 });
@@ -660,7 +661,7 @@ test('the coding agent and the browser session name their account, as GitHub\'s 
   assert.match(read('components/connect/ConnectionsSection.vue'), /agentAccount: +String\(health\?\.cli\?\.claude\?\.account \|\| ''\),/);
   const browser = connectionSharedRow('browser', { set: true, meta: { identity: '@octocat', checkedAt: '2026-11-28T11:59:30Z' }, now: NOW });
 
-  assert.deepEqual(browser.line.slice(0, 2), ['@octocat', 'Checked just now']);
+  assert.deepEqual(browser.line, ['@octocat']);
   // dev-api names the session's login from GitHub's own cookie (a release brings it; the page already shows it).
   assert.match(read('dev-api/server.mjs'), /const login = signedIn \? String\(mine\.find\(\(c\) => c\.name === 'dotcom_user'\)\?\.value \|\| ''\)/);
   assert.match(read('dev-api/server.mjs'), /return \{\n\s+signedIn,\n\s+login,\n\s+reachable: true,/);
@@ -698,4 +699,49 @@ test('Get set up\'s heading: "Last step · Connect GitHub" when GitHub is the on
   assert.equal(setupCardTitle('Get set up', [step('github', 'done'), step('agent', 'todo')]), 'Get set up · 1 step');
   assert.equal(setupCardTitle('Get set up', [step('github', 'done'), step('jira', 'todo', false)]), 'Get set up');
   assert.match(read('components/home/HomeFrame.vue'), /setupCardTitle\(this\.widget\.title, home\.setup\?\.steps\)/);
+});
+
+test('GitHub OAuth app and Share certificates rows in Settings → Connections for provisioning Ranchers and shares', () => {
+  assert.equal(connectionRancherOauthOutcome('short', '0123456789012345678901234567890123456789').state, 'refused');
+  assert.equal(connectionRancherOauthOutcome('Ov23exampleClientId', 'short').state, 'refused');
+  const oauthOk = connectionRancherOauthOutcome('Ov23exampleClientId', '0123456789012345678901234567890123456789');
+
+  assert.equal(oauthOk.state, 'ok');
+  assert.equal(oauthOk.canSave, true);
+  assert.equal(oauthOk.sentence, 'Saved GitHub OAuth app Ov23exampleClientId.');
+
+  assert.equal(connectionCertEmailOutcome('not-an-email').state, 'refused');
+  const emailOk = connectionCertEmailOutcome('certs@example.com');
+
+  assert.equal(emailOk.state, 'ok');
+  assert.equal(emailOk.canSave, true);
+  assert.equal(emailOk.sentence, 'Certificates will use certs@example.com.');
+
+  const groups = connectionGroups({
+    'rancher-oauth': { set: true, meta: { identity: 'Ov23exampleClientId', hint: '••••6789', extra: 'From this Rancher\'s GitHub login', fromRancher: true } },
+  }, { admin: true, now: NOW });
+  const oauthRow = groups.shared.find((r) => r.id === 'rancher-oauth');
+  const certRow = connectionSharedRow('cert-email', { set: true, meta: { identity: 'certs@example.com' }, admin: true, now: NOW });
+
+  assert.equal(oauthRow.statusText, 'Connected');
+  assert.deepEqual(oauthRow.line, ['Ov23exampleClientId']);
+  assert.equal(oauthRow.face.label, 'Edit');
+  assert.deepEqual(oauthRow.caret.map((c) => c.label), ['Check now', 'Open GitHub\'s OAuth Apps page']);
+  assert.equal(oauthRow.canView, true);
+  assert.equal(oauthRow.sourceUrl, 'https://github.com/settings/developers');
+  assert.deepEqual(groups.services.map((g) => g.id), ['github', 'jira', 'confluence']);
+  assert.equal(certRow.statusText, 'Connected');
+  assert.equal(certRow.face.label, 'Edit');
+
+  assert.match(read('setup-status.ts'), /if \(need === 'aws'\) \{\n\s+if \(!await requireAws\(\)\)/);
+  assert.match(read('setup-status.ts'), /if \(need === 'rancher-oauth'\) \{\n\s+if \(!await requireRancherOauth\(\)\)/);
+  assert.match(read('setup-status.ts'), /if \(need === 'cert-email'\) \{\n\s+if \(!await requireCertEmail\(\)\)/);
+  assert.match(read('ranchers.ts'), /requireSetup\(\['aws', 'rancher-oauth'\]/);
+  assert.match(read('previews.ts'), /requireSetup\(\['cert-email'\]/);
+  assert.match(read('components/DevSidebar.vue'), /item\?\.kind === 'rancher' && !await requireSetup\(\['aws', 'rancher-oauth'\]/);
+  assert.match(read('pages/Settings.vue'), /id="instance-admins"/);
+  assert.match(read('pages/Settings.vue'), /saveClusterSetting\('instanceAdminOrgs'/);
+  assert.deepEqual(credentialWaits('RANCHER_EC2_CREDENTIAL must name a cattle-global-data secret').map((w) => w.service), ['aws']);
+  assert.deepEqual(credentialWaits('github login SKIPPED: the parent has no clientId/secret to copy').map((w) => w.service), ['rancher-oauth']);
+  assert.deepEqual(credentialWaits('No Let\'s Encrypt account email is set').map((w) => w.service), ['cert-email']);
 });

@@ -189,6 +189,12 @@ export default {
   color:       var(--muted);
   font-size:   12px;
   line-height: 1.5;
+
+  > :deep(.stack),
+  > :deep(.ui-grid) {
+    width: 100%;
+    flex:  1 1 100%;
+  }
 }
 
 .ui-list-row__actions {

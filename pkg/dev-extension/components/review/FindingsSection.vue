@@ -294,8 +294,12 @@ export default {
       return !this.host && this.linkRows.length > 0;
     },
 
-    /** Your threads and Comments (findingsLinkRows). */
+    /** Your threads and Comments (findingsLinkRows); hidden on a phone when hosted in the PR view, where its tab bar is pinned above. */
     linkRows() {
+      if (this.host && this.narrow) {
+        return [];
+      }
+
       return this.isFindings ? findingsLinkRows(this.links || this.it?.links || null) : [];
     },
 
@@ -957,7 +961,7 @@ export default {
         side; on a phone the heading's line, then the boxes on a row of their own, stuck together.
       -->
       <StickyBar
-        v-if="positioned"
+        v-if="positioned && !(host && narrow && !paged && !shippedSaid)"
         controls
         :tone="heading ? 'raised' : ''"
         data-testid="findings-position"
