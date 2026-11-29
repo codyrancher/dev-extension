@@ -108,7 +108,7 @@ test('the prep line, by type: a review\'s author, a merge\'s approval, an agent\
   assert.equal(prepLineOf({ task: 'agent-question', data: { said: 'Which **base** branch?' } }).text, 'Which base branch?');
   assert.equal(prepLineOf({ task: 'agent-stopped', data: { said: 'Done; see [PR](https://x).' } }).text, 'Done; see PR.');
   // With nothing to say, nothing is drawn; an agent's card always has a line for its mark, its task's words.
-  for (const task of ['pick-up', 'no-pr', 'issue-in-progress', 'jira-bug', 'my-task']) {
+  for (const task of ['pick-up', 'no-pr', 'issue-in-progress', 'jira-bug']) {
     assert.equal(prepLineOf({ task, data: {} }), null, task);
   }
   assert.deepEqual(prepLineOf({ task: 'agent-stuck', data: {} }), { text: 'Errored or stuck' });

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  ACTIONS, needsOf, rowActions, prRows, issueRows, alertRows, sortReviewing, nextUpActions, NEXT_UP, NEXT_UP_VERBS, waitingOnMe,
+  ACTIONS, needsOf, rowActions, prRows, issueRows, alertRows, sortReviewing, waitingOnMe,
   subjectOf, parseIssueKey, parseWorkLink, firstWork, inRepos,
 } from '../row-actions.mjs';
 import { LIST_ACTIONS } from '../home-layout.mjs';
@@ -158,29 +158,6 @@ test('advisories order critical, high, medium, low, and stop at the lowest sever
 
   assert.deepEqual(alertRows(groups).map((g) => g.severity), ['critical', 'high', 'medium', 'medium', 'low']);
   assert.deepEqual(alertRows(groups, 'high').map((g) => g.severity), ['critical', 'high']);
-});
-
-test('Next up: every rule of the queue has a button from its Focus card, in the six verbs, with Snooze and Done behind it', () => {
-  const priority = fs.readFileSync(new URL('../priority.ts', import.meta.url), 'utf8');
-  const table = priority.slice(priority.indexOf('export const RULES'), priority.indexOf('\n};\n', priority.indexOf('export const RULES')));
-  const rules = [...table.matchAll(/^\s{2}'?([\w-]+)'?:\s*\{/gm)].map((m) => m[1]);
-
-  assert.ok(rules.length > 20, 'the rules were read');
-  for (const rule of rules) {
-    assert.ok(NEXT_UP[rule], `${ rule } has a Next up button`);
-    assert.ok(NEXT_UP_VERBS.includes(NEXT_UP[rule].verb), `${ rule }: ${ NEXT_UP[rule].verb }`);
-  }
-
-  const red = nextUpActions({ rule: 'mine-red', what: 'PR #5', url: 'https://github.com/o/r/pull/5', workspace: '' });
-
-  assert.equal(red.primary.id, 'fix-ci');
-  assert.deepEqual(red.menu.map((m) => m.id), ['url', 'snooze', 'done']);
-  assert.equal(nextUpActions({ rule: 'review-findings', what: 'PR #5', workspace: 'pr-5' }).primary.label, 'Go through findings');
-  assert.equal(nextUpActions({ rule: 'review-findings', what: 'PR #5', url: 'https://github.com/o/r/pull/5' }).primary.id, 'url', 'no workspace: its link');
-  assert.equal(nextUpActions({ rule: 'stalled', what: 'x' }).primary.id, 'done', 'nowhere to go: Done, never nothing');
-  assert.equal(nextUpActions({ rule: 'issue-started', what: 'Issue #7', url: 'https://github.com/o/r/issues/7' }).primary.id, 'fix');
-  assert.equal(nextUpActions({ rule: 'advisory-high', key: 'alert:ghsa-1', what: 'Advisory' }).primary.id, 'fix');
-  assert.equal(nextUpActions({ rule: 'manual', what: 'x' }).menu.some((m) => m.id === 'done'), false, 'Done is not offered twice');
 });
 
 test('what an item is about, and what people type and paste', () => {

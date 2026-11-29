@@ -27,7 +27,7 @@ import {
 import { connectionWidgetLine } from '../../../connections.mjs';
 import { ask as askConnect } from '../../../connect';
 import {
-  nextUpData, watchNextUp, readContext, followJira, focusChanged, statusesChanged,
+  nextUpData, watchNextUp, readContext, followJira, statusesChanged,
 } from '../../../home/next-up-data';
 import { duty, watchDuty } from '../../../home/interrupt-duty';
 import {
@@ -174,9 +174,7 @@ export default {
     },
 
     scope() {
-      const focus = this.data.focus || {};
-
-      return this.config.useFocusScope === false ? { repos: this.config.repos || [], without: this.config.without || [] } : { repos: focus.repos || [], without: focus.without || [] };
+      return { repos: this.config.repos || [], without: this.config.without || [] };
     },
 
     /** The PRs the person has submitted a review on (next-up.mjs myReviewOf): no start is offered on them. */
@@ -212,7 +210,7 @@ export default {
         ...mineItems(this.work.mine, { workspaceOf: workspaceOfPr, context }),
         ...reviewingItems(this.work.reviewing, this.work.assignedPrs, { context }),
         ...otherItems({
-          issues: this.work.issues, hasWorkspace: (issue) => !!workspaceOf({ issue: issue.number }, issue.repo), tasks: this.data.focus?.tasks || [], unassigned: this.work.unassigned, poolRepo: homeRepo(),
+          issues: this.work.issues, hasWorkspace: (issue) => !!workspaceOf({ issue: issue.number }, issue.repo), unassigned: this.work.unassigned, poolRepo: homeRepo(),
         }),
         ...dependabotItems({
           groups: dependabot.groups, prs: dependabot.prs, reviews: home.botReviews, repo: homeRepo(),
@@ -222,10 +220,11 @@ export default {
     },
 
     listed() {
-      const focus = home.prefs?.focus || {};
+      // Snooze and Done are kept under the preferences' `focus` key, where they were first stored.
+      const marks = home.prefs?.focus || {};
 
       return nextUp(this.items, {
-        ...this.scope, hideRules: this.config.hideRules || [], snoozed: focus.snoozed || {}, done: focus.done || {}, finished: this.data.finished, interruptDuty: this.duty.on,
+        ...this.scope, hideRules: this.config.hideRules || [], snoozed: marks.snoozed || {}, done: marks.done || {}, finished: this.data.finished, interruptDuty: this.duty.on,
       });
     },
 
@@ -400,13 +399,6 @@ export default {
       immediate: true,
       handler(on) {
         followJira(on);
-      },
-    },
-
-    'home.prefs.focus': {
-      deep: true,
-      handler() {
-        focusChanged();
       },
     },
 
@@ -769,9 +761,7 @@ export default {
 
         return;
       default:
-        if (primary.id === 'done') {
-          await this.mark(item, { done: true });
-        } else if (primary.external && primary.url) {
+        if (primary.external && primary.url) {
           window.open(primary.url, '_blank', 'noopener');
         }
       }

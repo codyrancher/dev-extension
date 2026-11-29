@@ -578,8 +578,7 @@ test('Focus\'s repositories narrow the queue, the pool aside; and both pages ran
   // Since Next up's Order v2 (2026-11-27) its order is next-up.mjs's one table, not Focus's weights (the spec's A4):
   // it keeps Focus's repositories and tasks, and the deck alone ranks through rankInputs.
   assert.match(page, /\.\.\.this\.scope, hideRules: this\.config\.hideRules \|\| \[\]/);
-  assert.match(page, /\{ repos: focus\.repos \|\| \[\], without: focus\.without \|\| \[\] \}/);
-  assert.match(page, /tasks: this\.data\.focus\?\.tasks \|\| \[\]/);
+  assert.match(page, /\{ repos: this\.config\.repos \|\| \[\], without: this\.config\.without \|\| \[\] \}/);
   assert.doesNotMatch(page, /priorityQueue\(|weights/);
   assert.equal((focus.match(/priorityQueue\(/g) || []).length, 1, 'one call, through rankInputs');
   assert.match(read('focus.ts'), /released\(item, state, agents, config\.weights\)/);

@@ -170,8 +170,8 @@ export const WIDGET_TYPES = {
     blurb:        'Everything waiting on you, issue and review work first, with a button for each.',
     icon:         'icon-history',
     single:       true,
-    // No note: its order is one table the person chose (next-up.mjs NEXT_UP_ORDER), not Focus's moving
-    // weights, and the designer took the heading's info icon away (2026-11-27).
+    // No note: its order is one table the person chose (next-up.mjs NEXT_UP_ORDER), and the designer
+    // took the heading's info icon away (2026-11-27).
     note:         '',
     needs:        [],
     sizes:        ['full', 'half'],
@@ -179,16 +179,16 @@ export const WIDGET_TYPES = {
       title:  'Next up',
       size:   'full',
       config: {
-        rows: 5, repos: [], without: [], useFocusScope: true, showWhy: true, hideRules: [], respectFocus: true,
+        rows: 5, repos: [], without: [], showWhy: true, hideRules: [],
       },
     },
+    // Keys the Focus deck's options used to have: a layout written before it went still names them.
+    retired: ['useFocusScope', 'respectFocus'],
     fields: [
       { key: 'rows', label: 'Rows shown', kind: 'rows', options: ROW_CHOICES },
-      { key: 'useFocusScope', label: 'Use the repositories the Focus deck is set to', kind: 'toggle' },
       { key: 'repos', label: 'Only these repositories', kind: 'repos', optionsFrom: 'repos' },
       { key: 'without', label: 'Leave out these repositories', kind: 'repos', optionsFrom: 'repos' },
       { key: 'showWhy', label: 'Say why each one is here', kind: 'toggle' },
-      { key: 'respectFocus', label: 'Leave out what is snoozed or done on the Focus deck', kind: 'toggle' },
       { key: 'hideRules', label: 'Leave out these kinds of work', kind: 'choices', optionsFrom: 'rules' },
     ],
   },
@@ -332,7 +332,8 @@ export function fieldOptions(field, config) {
 /**
  * `config` checked against a type's fields: `{ config, problems }`. Every field is present and of its
  * kind; a missing one takes the type's default, a wrong one does too and is named in `problems`, as is a
- * key no field has (which is left out). `at` prefixes each problem, `widgets[2].config`.
+ * key no field has (which is left out). A key in the type's `retired` is left out without a word. `at`
+ * prefixes each problem, `widgets[2].config`.
  */
 export function checkConfig(type, given, at = 'config') {
   const def = WIDGET_TYPES[type];
@@ -350,7 +351,7 @@ export function checkConfig(type, given, at = 'config') {
   const config = {};
 
   for (const key of Object.keys(plain(given) || {})) {
-    if (!def.fields.some((field) => field.key === key)) {
+    if (!def.fields.some((field) => field.key === key) && !(def.retired || []).includes(key)) {
       problems.push(`${ at }: unknown key ${ show(key) }, ignored`);
     }
   }

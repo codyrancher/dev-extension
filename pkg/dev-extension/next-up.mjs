@@ -60,7 +60,6 @@ export const TASKS = {
   behind:              { label: 'Behind the base branch', primary: { id: 'open-source', label: 'Update branch', opens: true } },
   thin:                { label: 'PR says nothing about itself', primary: { id: 'describe', label: 'Describe it', starts: true } },
   dependabot:          { label: 'Dependabot', primary: { id: 'bot-review', label: 'Review', starts: true } },
-  'my-task':           { label: 'Your task', primary: { id: 'done', label: 'Done' } },
   merge:               { label: 'Approved and green', primary: { id: 'open-source', label: 'Merge', opens: true } },
 };
 
@@ -156,7 +155,7 @@ export const NEXT_UP_ORDER = [
   { id: 'issues', title: 'Issues and bugs', empty: 'No issue or bug is waiting.', cls: 'work', tasks: ['jira-urgent', 'stalled', 'issue-in-progress', 'jira-bug', 'issue-not-started', 'pick-up'] },
   {
     id: 'smaller', title: 'Smaller tasks', empty: 'Nothing small is waiting.', cls: 'work',
-    tasks: ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'dependabot', 'my-task', 'merge'],
+    tasks: ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'dependabot', 'merge'],
   },
   {
     id: 'other', title: 'Other: Dev and drawer', note: 'Not about issues or reviews: the drawer, the live build, other workspaces.', empty: 'Nothing else is waiting.', cls: 'other',
@@ -276,7 +275,6 @@ const TIES = {
   'pr-red':            (a, b) => Number(!!a.data.draft) - Number(!!b.data.draft),
   dependabot:          (a, b) => (a.data.rank ?? 9) - (b.data.rank ?? 9),
   'agent-stopped':     (a, b) => Number(!!a.data.seen) - Number(!!b.data.seen),
-  'my-task':           (a, b) => (a.data.index ?? 0) - (b.data.index ?? 0),
   'jira-bug':          (a, b) => jiraRank(a) - jiraRank(b),
   'jira-urgent':       (a, b) => jiraRank(a) - jiraRank(b),
   'issue-not-started': (a, b) => boardRank(a) - boardRank(b) || dueRank(a) - dueRank(b),
@@ -773,9 +771,9 @@ export function reviewingItems(reviewing = [], assignedPrs = [], { context = {} 
   return out;
 }
 
-/** Assigned issues (in progress with no workspace, or not started), the person's Focus tasks, the pool. */
+/** Assigned issues (in progress with no workspace, or not started), and the pool. */
 export function otherItems({
-  issues = [], hasWorkspace = () => false, tasks = [], unassigned = [], poolRepo = 'rancher/dashboard',
+  issues = [], hasWorkspace = () => false, unassigned = [], poolRepo = 'rancher/dashboard',
 } = {}) {
   const out = [];
 
@@ -793,12 +791,6 @@ export function otherItems({
       origin: 'issue', cls: workClassOf({ repo: issue.repo }), data: { issue },
     });
   }
-  (tasks || []).forEach((task, index) => {
-    out.push({
-      subject: `manual:${ task.id }`, key: `manual:${ task.id }`, task: 'my-task', title: task.title || 'A task', needs: TASKS['my-task'].label, why: task.why || '', url: '', workspace: '', where: '',
-      at: task.createdAt || '', changedAt: task.createdAt || '', origin: 'task', cls: 'work', data: { task, index },
-    });
-  });
   if ((unassigned || []).length) {
     out.push({
       subject: `pool:${ lower(poolRepo) }`, key: `pool:${ lower(poolRepo) }`, task: 'pick-up', title: `${ unassigned.length } unassigned issues in ${ poolRepo }`, needs: TASKS['pick-up'].label, why: 'For when nothing else is waiting.',
@@ -1095,7 +1087,6 @@ export const PREP_LINE = {
 
     return text([bump, verdict].filter(Boolean).join(' · ') || (item.data?.kind === 'advisory' ? item.why : ''));
   },
-  'my-task':           (item) => text(item.why || ''),
   merge:               (item, ctx) => {
     const approval = (ctx?.approvals || [])[0];
 
@@ -1275,7 +1266,7 @@ export function stillSnoozed(until, now = Date.now()) {
 /**
  * The whole list, from every source's items:
  * - off interrupt duty, no Jira queue item (the table's two Jira entries are off);
- * - scoped to the Focus repositories, and the hidden rules taken out, except agents, which are never
+ * - scoped to the widget's repositories, and the hidden rules taken out, except agents, which are never
  *   filtered;
  * - one row per subject; Done and Snooze applied;
  * - ranked by the table, and split into its groups. `snoozed` is what a snooze hides, for "N snoozed".
@@ -1347,12 +1338,12 @@ const ALWAYS_STARTS = new Set(['review-asked', 'review-unstarted', 'issue-not-st
  * - `start` (2): starts the work in one press, then opens the modal on the started conversation;
  * - `pr` (3): a decision on a PR with no workspace: the workspace page's PR view in the modal;
  * - `drawer` (4): a drawer agent: the agent drawer at its conversation;
- * - `place` (5): Done in place (a task of your own), or GitHub in a new tab (Pick one).
+ * - `place` (5): GitHub in a new tab (Pick one).
  */
 export function faceRuleOf(item) {
   const task = item?.task;
 
-  if (task === 'my-task' || task === 'pick-up') {
+  if (task === 'pick-up') {
     return 'place';
   }
   if (isAgentCard(item) && !item.workspace) {
@@ -1467,8 +1458,6 @@ function faceLabel(item, rule) {
     }
 
     return item.data?.review ? 'Review again' : 'Review';
-  case 'my-task':
-    return 'Done';
   case 'pick-up':
     return 'Pick one';
   default:
@@ -1502,7 +1491,7 @@ export function nextUpRowActions(item, now = new Date()) {
   const link = workspaceLinkOf(item);
   const pr = item?.number && item?.repo && !String(item.subject || '').startsWith('issue:') ? { repo: item.repo, number: Number(item.number) } : null;
   const primary = {
-    id: { workspace: 'open', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: item?.task === 'my-task' ? 'done' : 'open-url' }[rule],
+    id: { workspace: 'open', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url' }[rule],
     label: faceLabel(item, rule),
     rule,
     link,
@@ -1521,7 +1510,7 @@ export function nextUpRowActions(item, now = new Date()) {
     }] : []).map((row) => ({ ...row, group: 'look' })),
     [
       ...snoozeChoices(item, now),
-      ...(primary.id === 'done' ? [] : [{ id: 'done', label: 'Done' }]),
+      { id: 'done', label: 'Done' },
     ].map((row) => ({ ...row, group: 'later' })),
     [
       ...(item.url && item.task !== 'pick-up' ? [{ id: 'url', label: item.origin === 'bug' ? 'Open in Jira' : 'Open on GitHub', external: true }] : []),

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   NEXT_UP_ORDER, DUTY_TASKS, TASKS, rank, groupOf, nextUp, orderFor, agentItems, workspaceItems, mineItems,
-  reviewingItems, otherItems, dependabotItems, jiraItems, oneRowPerSubject, stillDone, snoozeChoices, nextUpRowActions, workspaceLinkOf, faceRuleOf,
+  reviewingItems, dependabotItems, jiraItems, oneRowPerSubject, stillDone, snoozeChoices, nextUpRowActions, workspaceLinkOf, faceRuleOf,
 } from '../next-up.mjs';
 import { workClassOf, devRepos, isDevRepo } from '../work-class.mjs';
 import { livePluginRepos } from '../live-plugin.mjs';
@@ -238,14 +238,10 @@ for (const [subject, want] of CLASSES) {
   });
 }
 
-test('an advisory in DEV_REPOS is other, a Focus task is work in group 5', () => {
+test('an advisory in DEV_REPOS is other', () => {
   const [advisory] = dependabotItems({ groups: [{ slug: 'a', severity: 'critical', title: 'x' }], repo: 'octo-org/dev-extension-priv' });
 
   assert.equal(advisory.cls, 'other');
-  const [task] = otherItems({ tasks: [{ id: 't1', title: 'Write the notes' }] });
-
-  assert.equal(task.cls, 'work');
-  assert.equal(groupOf(task).id, 'smaller');
 });
 
 test('Dev\'s own repositories come from the settings alone: the extension\'s, the skills\', and each one\'s public mirror', () => {
@@ -409,7 +405,7 @@ test('every task\'s face has a rule and a link, and nothing but "Go to the works
 
     assert.ok(['workspace', 'start', 'pr', 'drawer', 'place'].includes(primary.rule), `${ task }: ${ primary.rule }`);
     assert.ok(primary.link && primary.link.open, `${ task } has a link`);
-    if (task !== 'pick-up' && task !== 'my-task') {
+    if (task !== 'pick-up') {
       assert.deepEqual(leaving.map((a) => a.label), ['Go to the workspace page'], task);
       assert.equal(menu[menu.length - 1].label, 'Go to the workspace page');
       assert.deepEqual(menu[menu.length - 1].link, primary.link, `${ task }: the page opens where the face lands`);
@@ -509,7 +505,6 @@ test('the faces read §2.2\'s words, and a label naming a write the press does n
   assert.equal(face('agent-stopped'), 'Reply');
   assert.equal(face('stalled'), 'Reply');
   assert.equal(face('agent-stuck'), 'See what happened');
-  assert.equal(face('my-task', { workspace: '' }), 'Done');
   assert.equal(face('pick-up', { workspace: '' }), 'Pick one');
   // None of them writes on its press: every "…" is the workspace's own control.
   for (const task of allTasks()) {
@@ -529,7 +524,7 @@ test('Look first only on a card whose face starts an agent, and never on an issu
   assert.equal(nextUpRowActions(item('review-asked', { repo: 'rancher/dashboard', number: 4 })).menu[0].id, 'look-first', 'first');
   assert.deepEqual(look('issue-not-started', { repo: 'rancher/dashboard', number: 4, subject: 'issue:rancher/dashboard#4' }), []);
   assert.deepEqual(look('jira-bug', { subject: 'bug:SURE-1' }), []);
-  for (const task of ['review-findings', 'merge', 'agent-question', 'my-task']) {
+  for (const task of ['review-findings', 'merge', 'agent-question']) {
     assert.deepEqual(look(task, { workspace: 'lte-pr-4', number: 4, repo: 'rancher/dashboard', conversation: 'c' }), [], task);
   }
 });
@@ -619,7 +614,7 @@ test('a card\'s excerpt is plain text on one line: links become their words, emp
 test('one ordered list: the first two rows of the grid, extended until every waiting agent shows', async() => {
   const { visibleCount } = await import('../next-up.mjs');
   const make = (tasks) => tasks.map((task, n) => ({ task, key: `k${ n }` }));
-  const work = make(['review-asked', 'pr-red', 'merge', 'thin', 'behind', 'dependabot', 'my-task', 'conflicts']);
+  const work = make(['review-asked', 'pr-red', 'merge', 'thin', 'behind', 'dependabot', 'review-post', 'conflicts']);
 
   assert.equal(visibleCount(work, 3), 6, 'two rows at three across');
   assert.equal(visibleCount(work, 4), 8, 'two rows at four across, capped at what there is');
