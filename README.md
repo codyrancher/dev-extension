@@ -22,6 +22,12 @@ Dev watches GitHub, workspace stages, and Kubernetes resources so you can trigge
 
 https://github.com/user-attachments/assets/cb9b8499-a772-4ec3-91fa-59246950f265
 
+### Edit Dev live and ship to stable
+
+Ask an agent to edit **My Work** or any page in Dev. The top-left **Dev** button pulses when **Dev Live** has changes not yet in stable; switch to **Dev Live** to iterate on changes in place, then tell the agent `"ship it"` to publish and verify the new stable release.
+
+https://github.com/user-attachments/assets/1acf7468-e653-4972-b228-b02855e97903
+
 ## Quick start install
 
 Installing Dev from the extension repository in Rancher and running the one-click cluster setup.

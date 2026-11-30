@@ -66,7 +66,7 @@ test('C2: Personal-data guard passes on the repository and on README.md via --st
   assert.equal(out.trim(), '');
 });
 
-test('C3: All 4 demo videos (issue fix, PR review, automations, quick start install) sit on standalone lines with blank lines above and below', () => {
+test('C3: All 5 demo videos (issue fix, PR review, automations, editing & live, quick start install) sit on standalone lines with blank lines above and below', () => {
   const text = readReadme();
   const lines = text.split('\n');
   const videoIndices = [];
@@ -79,21 +79,24 @@ test('C3: All 4 demo videos (issue fix, PR review, automations, quick start inst
     }
   }
 
-  assert.equal(videoIndices.length, 4, `Expected 4 standalone GitHub video URLs, found ${ videoIndices.length }`);
+  assert.equal(videoIndices.length, 5, `Expected 5 standalone GitHub video URLs, found ${ videoIndices.length }`);
 });
 
-test('C4: ## Daily tasks covers issue fix, pull request review, and automations (initial fixes, PR reviews, re-reviews, feedback, and cost tracking)', () => {
+test('C4: ## Daily tasks covers issue fix, pull request review, automations, and live editing/shipping', () => {
   const daily = sectionOf(readReadme(), '## Daily tasks');
 
   assert.match(daily, /### Fix an issue/);
   assert.match(daily, /### Review a pull request/);
   assert.match(daily, /### Automations/);
+  assert.match(daily, /### Edit Dev live and ship to stable/);
   assert.match(daily, /issue\.assigned/);
   assert.match(daily, /pr\.review-requested/);
   assert.match(daily, /workspace\.cost-update/);
   assert.match(daily, /initial issue fixes/i);
   assert.match(daily, /re-reviews/i);
   assert.match(daily, /cost tracking/i);
+  assert.match(daily, /Dev Live/);
+  assert.match(daily, /"ship it"/);
 });
 
 test('C5: ## Quick start install includes the video, copyable repository input values, and step-by-step instructions', () => {
