@@ -1067,6 +1067,7 @@ function threadEntry(card, ctx, parent = '') {
   const base = {
     key, kind: comment ? 'comment' : 'thread', parent, thread: card, at: first.at || card.at || '', lastAt, lastWho: last.who || '',
     who, more: Math.max(0, messages.length - 1), place: comment ? '' : (card.where || card.path || ''), preview: flatText(first.body || card.body),
+    lastPreview: flatText(last.body), outdated: !!states[card.id]?.outdated,
     mark: marks[key] || '', badge: null, whole: false, fold: true, draft: false, needsYou: false, waiting: false, since: false, counted: true, resolved: false,
     mine: !!me && messages.some((t) => !t.pending && lower(t.who) === me),
   };
@@ -1297,4 +1298,240 @@ export function openingFilter(counts = {}) {
   }
 
   return 'all';
+}
+
+// ── The conversation by section (the pull request view's second design, 2026-11-30) ──────────────────────────────
+//
+// The feed's entries placed in sections, each with its own filters: Context (the summary, the checks, the commits
+// since the person's review, and the reviews and bots, these two off until asked for), then what the view picked
+// (Needs you, Waiting on others), or under Everything every section: Needs you, Waiting on others, Done and History.
+// Every row is one line, opened in place; a row's kind decides its icon and hue, and the chip that hides it.
+
+/** The kinds of rows, each with the icon and hue its rows and its filter chip share (ui/tokens HUES). */
+export const FEED_KINDS = [
+  { id: 'summary', label: 'Summary', icon: 'icon-document', hue: 'orange' },
+  { id: 'checks', label: 'Checks', icon: 'icon-error', hue: 'red' },
+  { id: 'commits', label: 'Commits', icon: 'icon-commit', hue: 'teal' },
+  { id: 'drafts', label: 'Drafts', icon: 'dev-agent', hue: 'violet' },
+  { id: 'threads', label: 'Threads', icon: 'icon-comment', hue: 'blue' },
+  { id: 'outdated', label: 'Outdated', icon: 'icon-history', hue: 'gray' },
+  { id: 'resolved', label: 'Resolved', icon: 'icon-checkmark', hue: 'green' },
+  { id: 'reviews', label: 'Reviews', icon: 'icon-show', hue: 'green' },
+  { id: 'activity', label: 'Activity', icon: 'icon-list-flat', hue: 'orange' },
+  { id: 'bots', label: 'Bots', icon: 'icon-quick-action', hue: 'mauve' },
+];
+
+/** What a thread's rows can hide inside themselves, under "In threads": its code, and all but its last message. */
+export const THREAD_PARTS = [
+  { id: 'code', label: 'Code', icon: 'icon-code', hue: 'green' },
+  { id: 'earlier', label: 'Earlier replies', icon: 'icon-comment', hue: 'blue' },
+];
+
+/** The sections' names. */
+export const SECTION_NAMES = {
+  context: 'Context', needs: 'Needs you', waiting: 'Waiting on others', done: 'Done', history: 'History', since: 'Since your review', outside: 'Not in your threads',
+};
+
+/** The kind of a row: which chip hides it, and the icon and hue it is drawn with. */
+export function entryKind(e = {}) {
+  if (e.kind === 'summary' || e.kind === 'checks') {
+    return e.kind;
+  }
+  if (e.kind === 'push') {
+    return 'commits';
+  }
+  if (e.draft) {
+    return 'drafts';
+  }
+  if (e.kind === 'review') {
+    return 'reviews';
+  }
+  if (e.kind === 'bot') {
+    return 'bots';
+  }
+  if (e.kind === 'who' || e.kind === 'updates') {
+    return 'activity';
+  }
+  if (e.resolved) {
+    return 'resolved';
+  }
+
+  return e.outdated ? 'outdated' : 'threads';
+}
+
+/** Off until the person asks for them: bots and activity anywhere, and the reviews in Context. */
+function kindOffAtFirst(section, kind) {
+  return kind === 'bots' || kind === 'activity' || (section === 'context' && kind === 'reviews');
+}
+
+/** Whether a section shows a kind (or a thread part, `code` and `earlier`), by the person's choice or the default. */
+export function kindOn(filters = {}, section = '', kind = '') {
+  const chosen = (filters || {})[section] || {};
+
+  return chosen[kind] !== undefined ? !!chosen[kind] : !kindOffAtFirst(section, kind);
+}
+
+/** A row's own number for its chip: a push counts its commits, a checks row its checks, anything else one. */
+function kindWeight(e) {
+  if (e.kind === 'push') {
+    return Math.max(1, (e.commits || []).length);
+  }
+
+  return e.kind === 'checks' ? Math.max(1, Number(e.count) || 1) : 1;
+}
+
+/**
+ * The sections a view draws, in order, each `{ id, label, entries }` and only when it has entries: `context` (the
+ * rows the page makes, `summary` and `checks`, then under Needs you and Waiting the pushes since the person's review,
+ * the reviews and the bots), then the view's own. Everything (`all`) is Context, Needs you, Waiting on others, Done (resolved)
+ * and History (the rest), each entry in the first that takes it. A link's `since-review` and `outside` are a section
+ * of their own beside Context. A review's header is never a row of a thread's section: it is a Reviews row.
+ */
+export function feedSections({
+  entries = [], view = 'needs-you', since = null, context = [],
+} = {}) {
+  const name = filterName(view);
+  const out = [];
+  const add = (id, list) => {
+    if (list.length) {
+      out.push({ id, label: SECTION_NAMES[id], entries: list });
+    }
+  };
+
+  if (name === 'all') {
+    const placed = new Set();
+    const take = (keep) => entries.filter((e) => !placed.has(e.key) && keep(e)).map((e) => {
+      placed.add(e.key);
+
+      return e;
+    });
+
+    add('context', context);
+    add('needs', take((e) => !!e.needsYou && e.kind !== 'review'));
+    add('waiting', take((e) => !!e.waiting));
+    add('done', take((e) => !!e.resolved));
+    add('history', take(() => true));
+
+    return out;
+  }
+  const main = (name === 'needs-you' ? entries.filter((e) => e.needsYou) : name === 'waiting' ? entries.filter((e) => e.waiting) : filterEntries(entries, name, since))
+    .filter((e) => e.kind !== 'review');
+  const mine = new Set(main.map((e) => e.key));
+  const around = entries.filter((e) => !mine.has(e.key) && ((e.kind === 'push' && e.since) || e.kind === 'review' || e.kind === 'bot'));
+
+  add('context', [...context, ...around]);
+  add(name === 'needs-you' ? 'needs' : name === 'since-review' ? 'since' : name, main);
+
+  return out;
+}
+
+/**
+ * One section as drawn under its filters: `kinds` (its chips, each with its count and whether it is on), `rows` (its
+ * entries the filters keep), `parts` (Code and Earlier replies, when it has threads to open) and `keys` (what All and
+ * Clear set).
+ */
+export function sectionShown(section = {}, filters = {}) {
+  const list = section.entries || [];
+  const kinds = FEED_KINDS
+    .filter((k) => list.some((e) => entryKind(e) === k.id))
+    .map((k) => ({
+      ...k,
+      count: k.id === 'summary' ? null : list.filter((e) => entryKind(e) === k.id).reduce((n, e) => n + kindWeight(e), 0),
+      on:    kindOn(filters, section.id, k.id),
+    }));
+  const parts = list.some((e) => !!e.thread && !e.draft && (e.kind === 'thread' || e.kind === 'comment')) ? THREAD_PARTS.map((p) => ({ ...p, on: kindOn(filters, section.id, p.id) })) : [];
+  const keys = [...kinds.map((k) => k.id), ...parts.map((p) => p.id)];
+
+  return {
+    kinds,
+    parts,
+    keys,
+    rows:   list.filter((e) => kindOn(filters, section.id, entryKind(e))),
+    allOn:  keys.every((k) => kindOn(filters, section.id, k)),
+    allOff: keys.every((k) => !kindOn(filters, section.id, k)),
+  };
+}
+
+/** A section's filters with every one of `keys` set to `on`: its All and Clear. */
+export function setSectionKinds(filters = {}, section = '', keys = [], on = true) {
+  return { ...filters, [section]: { ...(filters[section] || {}), ...Object.fromEntries(keys.map((k) => [k, !!on])) } };
+}
+
+/**
+ * What a row says on its one line (a page-made row, `summary` or `checks`, says its own): the title (what a thread
+ * is about, in its first words; who reviewed; what was pushed), the place, its state badges, the latest words (the
+ * last reply and who wrote it, when there is one), and the age.
+ */
+export function feedRow(e = {}) {
+  if (e.kind === 'summary' || e.kind === 'checks') {
+    return {
+      title: e.title || '', place: e.place || '', words: e.words || '', badges: e.badges || [], age: e.age || '',
+    };
+  }
+  const badges = [];
+
+  if (e.badge) {
+    badges.push(e.badge);
+  } else if (e.needsYou && (e.kind === 'thread' || e.kind === 'comment')) {
+    badges.push(e.mine ? { label: 'answered', tone: 'done' } : { label: 'new', tone: 'accent' });
+  }
+  if (e.outdated && !badges.some((b) => b.label === 'outdated')) {
+    badges.push({ label: 'outdated', tone: 'muted' });
+  }
+  if (e.mark) {
+    badges.push(e.mark === 'asks' ? { label: 'agent asks', tone: 'asking' } : { label: 'new answer', tone: 'accent' });
+  }
+  if (e.kind === 'review') {
+    return {
+      title: e.who ? `@${ e.who }` : 'A review', place: '', words: e.preview || '', badges: e.review?.label ? [{ label: e.review.label, tone: e.review.tone || 'muted' }] : [], age: e.age || '',
+    };
+  }
+  if (e.kind === 'push') {
+    const latest = (e.commits || [])[(e.commits || []).length - 1];
+
+    return {
+      title: e.text || 'Pushed', place: '', words: latest ? `${ String(latest.sha || '').slice(0, 7) } ${ String(latest.message || '').split('\n')[0] }`.trim() : '', badges: e.since ? [{ label: 'new', tone: 'accent' }] : [], age: e.age || '',
+    };
+  }
+  if (e.kind === 'who' || e.kind === 'updates') {
+    return {
+      title: e.text || '', place: '', words: '', badges: [], age: e.age || '',
+    };
+  }
+  if (e.kind === 'bot') {
+    return {
+      title: e.who ? `@${ e.who }` : 'A bot', place: '', words: e.preview || '', badges: [{ label: 'bot', tone: 'muted' }], age: e.age || '',
+    };
+  }
+
+  return {
+    title:  e.preview || (e.kind === 'comment' ? 'A comment' : 'A thread'),
+    place:  e.place || (e.kind === 'comment' ? 'Conversation' : ''),
+    words:  e.more && e.lastWho ? `${ e.lastWho }: ${ e.lastPreview || '' }`.trim() : (e.who ? `@${ e.who }` : ''),
+    badges,
+    age:    e.age || '',
+  };
+}
+
+/** The checks as Context's row: how many failed, ran or passed, and the failing ones by name. Null with no checks. */
+export function checksRow(ci = {}, failing = []) {
+  const total = Number(ci.total) || 0;
+
+  if (!total) {
+    return null;
+  }
+  const bad = Number(ci.failing) || 0;
+  const running = Number(ci.pending) || 0;
+  const passed = Math.max(0, total - bad - running);
+  const names = failing.map((r) => r.name).filter(Boolean);
+
+  return {
+    key:    'checks',
+    kind:   'checks',
+    count:  bad || running || total,
+    title:  bad ? `${ plural(bad, 'check') } failing` : running ? `${ plural(running, 'check') } running` : 'Every check passed',
+    place:  `${ passed } of ${ total } passed`,
+    words:  names.join(', '),
+    badges: [bad ? { label: 'failing', tone: 'error' } : running ? { label: 'running', tone: 'attention' } : { label: 'passing', tone: 'done' }],
+  };
 }

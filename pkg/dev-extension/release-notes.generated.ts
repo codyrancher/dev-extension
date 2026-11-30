@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.875",
+    "date": "2026-11-30",
+    "summary": "Pull request sections and review threads are clearer and easier to scan."
+  },
+  {
     "version": "0.3.874",
     "date": "2026-11-30",
     "summary": "Queued messages with images or long lines stay in the queue without returning to the message box."

@@ -332,6 +332,21 @@ body {
    * amber to be told apart in a column of eight rows without reading the labels.
    */
   --status-waiting: color-mix(in srgb, #a877bd, var(--body-text) 38%);
+
+  /*
+   * Hues: kinds of things told apart in one list by color as well as by word and icon (the pull request view's
+   * rows and the filters over them). The syntax palette's colors, because each is already held to 4.5:1 on every
+   * ground Dev draws in both themes (code-tokens.css, tests/theme-tokens.test.mjs), so a hue never needs a check
+   * of its own. The word is the meaning; the hue only helps the eye match a row to its filter.
+   */
+  --dev-hue-violet: var(--dev-code-keyword);
+  --dev-hue-blue:   var(--dev-code-title);
+  --dev-hue-green:  var(--dev-code-string);
+  --dev-hue-orange: var(--dev-code-number);
+  --dev-hue-red:    var(--dev-code-attr);
+  --dev-hue-teal:   var(--dev-code-meta);
+  --dev-hue-gray:   var(--dev-code-comment);
+  --dev-hue-mauve:  var(--status-waiting);
 }
 
 /*

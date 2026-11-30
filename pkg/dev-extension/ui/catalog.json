@@ -147,8 +147,8 @@
     },
     "UiIcon": {
       "source": "ui/base/UiIcon.vue",
-      "purpose": "Uniform icon glyph wrapper: an icon font class, or `dev-agent` (the Dev mark, the Claude Code mascot, drawn inline); `size` xs 11 to xl 20; with `label` it is an image with that name and tooltip, else hidden from assistive technology",
-      "props": ["name", "size", "tone", "spin", "label"],
+      "purpose": "Uniform icon glyph wrapper: an icon font class, or `dev-agent` (the Dev mark, the Claude Code mascot, drawn inline); `size` xs 11 to xl 20; with `label` it is an image with that name and tooltip, else hidden from assistive technology; `hue` colors it from the categorical hues (`--dev-hue-*`) instead of a tone",
+      "props": ["name", "size", "tone", "spin", "label", "hue"],
       "replaces": ["i"]
     },
     "UiSpinner": {
@@ -263,8 +263,8 @@
     },
     "UiChip": {
       "source": "ui/base/UiChip.vue",
-      "purpose": "Selectable chip, icon button, or color swatch",
-      "props": ["selected", "tone", "size", "disabled", "title", "color", "subtle", "swatch", "iconOnly"],
+      "purpose": "Selectable chip, icon button, or color swatch; `hue` tints it from a categorical hue token (`--dev-hue-*`), as `color` does from a chosen color",
+      "props": ["selected", "tone", "size", "disabled", "title", "color", "hue", "subtle", "swatch", "iconOnly"],
       "replaces": ["button.chip", "button.pill"]
     },
     "UiRadioGroup": {
@@ -384,6 +384,13 @@
       "props": ["open", "bordered", "indented", "tone", "flush", "row", "boxed"],
       "slots": ["summary", "default"],
       "replaces": ["details", "button.disclosure"]
+    },
+    "UiFeedRow": {
+      "source": "ui/base/UiFeedRow.vue",
+      "purpose": "One row of a list read for decisions: a kind's icon in its `hue`, a title, a place (a path), state badges (slot), the latest words and an age on one line whose columns line up from row to row, opened in place to its body; `current` is the row a key or a link went to; `go` makes the press emit `go` (an arrow, no body); on a phone the line stacks to the title and age, the place and badges, then the words",
+      "props": ["open", "icon", "hue", "title", "place", "words", "age", "current", "go", "label"],
+      "slots": ["badges", "default"],
+      "replaces": ["button.feed-row"]
     },
     "UiMenuItem": {
       "source": "ui/base/UiMenuItem.vue",

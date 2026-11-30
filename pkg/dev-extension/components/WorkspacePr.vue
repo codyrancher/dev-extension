@@ -1,13 +1,15 @@
 <script setup lang="ts">
 // The pull request a workspace is for: everything GitHub shows of it, and the review of it.
 //
-// One scroller, top to bottom (the pr-modal design, 2026-11-27): one sentence that names what blocks the merge and
-// who, with the reviewers' strip under it; the tracker, only while something of the person's is unsent (the
-// findings and the drafted replies, each gone through in the workspace's own FindingsSection); then the tabs,
-// whose bar sticks once it reaches the top. The conversation is the description and every comment, review and
-// thread in the order they were said, the settled ones folded to a row; then the commits, the checks, and the files
-// changed with every thread beside its line. The header holds one split button whose face is the most likely next
-// press (pr-view.mjs prFace), and its caret the rest.
+// One scroller, top to bottom (the pr-modal design, 2026-11-27, and its second design, 2026-11-30): the tabs, whose bar
+// sticks once it reaches the top; the tracker, only while something of the person's is unsent (the findings and the
+// drafted replies, each gone through in the workspace's own FindingsSection). The conversation is a view (Needs you,
+// Waiting, Everything) drawn in sections, Context first (the summary: what blocks the merge and who, the reviewers,
+// the facts and the description; the checks; the commits since the person's review), each section with its own
+// filters, a chip a kind of row in that kind's hue, and every entry one line opened in place; then the commits, the
+// checks, and the files changed with every thread beside its line. The header is the number (a link to GitHub), the
+// author, the title and its state, and one split button whose face is the most likely next press (pr-view.mjs
+// prFace), and its caret the rest.
 //
 // What it does is the harness's review surface, ported: the review agent docked over the view, a discussion with
 // an agent under any comment or thread, line comments filed from the diff, and the marked-good findings posted to
@@ -29,7 +31,7 @@ import {
 import type { DiffRow } from './pr/diff';
 import {
   Box, Row, Spacer, SplitLayout, Stack, StickyBar, UiActionSheet, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiIcon, UiIconButton, UiLink, UiModal, UiPopover,
-  UiRichText, UiSpinner, UiTabBar, UiText, UiTextarea, UiToast, UiFacts, UiDot, UiModalHead, UiDisclosure, Divider
+  UiRichText, UiSpinner, UiTabBar, UiText, UiTextarea, UiToast, UiFacts, UiDot, UiModalHead, UiDisclosure, UiFeedRow, Divider
 } from '../ui';
 // Aliased: this file already has an `isNarrow` ref (the Files tab's media query), which shadowed the import.
 import { isNarrow as viewportIsNarrow, onNarrowChange } from '../design/narrow';
@@ -79,7 +81,8 @@ import {
 } from '../open-discussions';
 import {
   prState, reviewerStates, checkRows, threadStates, timeline, filterEntries, stepEntry, discussionsFound, draftsBeyondThreads, sinceReviewOf,
-  prStatusLine, prFace, prMenu, feedEntries, chipCounts, openingFilter, filterName, rerequestEligible, collapsedDiscussions
+  prStatusLine, prFace, prMenu, feedEntries, chipCounts, openingFilter, filterName, rerequestEligible, collapsedDiscussions,
+  feedSections, sectionShown, setSectionKinds, feedRow, checksRow, entryKind, FEED_KINDS
 } from './pr/pr-view.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1552,6 +1555,7 @@ function persistUiState() {
     showReviewPanel:    showReviewPanel.value,
     tab:                tab.value,
     filter:             filter.value,
+    sections:           sectionFilters.value,
     current:            currentKey.value,
     details:            detailsOpen.value,
     pages:              { ...trackerPage },
@@ -1604,6 +1608,7 @@ function restoreUiState() {
       filter.value = filterName(s.filter);
     }
     currentKey.value = typeof s.current === 'string' ? s.current : '';
+    sectionFilters.value = s.sections && typeof s.sections === 'object' ? s.sections : {};
     detailsOpen.value = !!s.details;
     for (const kind of ['findings', 'replies']) {
       trackerPage[kind] = Number.isInteger(s.pages?.[kind]) ? s.pages[kind] : null;
@@ -1921,6 +1926,11 @@ const reviewerError = ref('');
 const readying = ref(false);
 const reviewersRef = ref<Json>(null);
 
+/** The reviewers strip, drawn inside the summary's row (a list's child, so its ref is a function's). */
+function setReviewersRef(el: Json) {
+  reviewersRef.value = el;
+}
+
 /** The other pull requests GitHub's store holds, for the picker's "asked on your other pull requests". */
 const suggestions = computed(() => reviewerSuggestions(detail.value, Object.values(githubStore.items || {}).map((e: Json) => e?.detail).filter(Boolean)));
 
@@ -2170,15 +2180,103 @@ const counts = computed(() => chipCounts(feed.value, { own: ownPr.value, since: 
 /** The chip the person or a link picked; '' until one does, when the feed opens on the first that has anything. */
 const filter = ref('');
 const filterNow = computed(() => filter.value || openingFilter(counts.value));
-const shownFeed = computed<Json[]>(() => filterEntries(feed.value, filterNow.value, sinceReview.value));
+/**
+ * The views over the conversation: Needs you, Waiting and Everything. Since your review and Not in your threads are
+ * a link's (the findings' Comments link, Next up's "since your review"), drawn only while a link has picked one.
+ */
 const chips = computed(() => [
   { id: 'needs-you', label: 'Needs you', count: counts.value.needsYou },
-  { id: 'waiting', label: 'Waiting on others', count: counts.value.waiting },
-  { id: 'all', label: 'All', count: counts.value.all },
-  ...(counts.value.since !== null ? [{ id: 'since-review', label: 'Since your review', count: counts.value.since }] : []),
-  // Drawn while it has something, or a link picked it (the findings' Comments link).
-  ...(counts.value.outside || filter.value === 'outside' ? [{ id: 'outside', label: 'Not in your threads', count: counts.value.outside || 0 }] : []),
+  { id: 'waiting', label: 'Waiting', count: counts.value.waiting },
+  { id: 'all', label: 'Everything', count: counts.value.all },
+  ...(filter.value === 'since-review' && counts.value.since !== null ? [{ id: 'since-review', label: 'Since your review', count: counts.value.since }] : []),
+  ...(filter.value === 'outside' ? [{ id: 'outside', label: 'Not in your threads', count: counts.value.outside || 0 }] : []),
 ]);
+/** The checks that need a look, failing then running, by name (the Checks row's body). */
+const failingChecks = computed<Json[]>(() => (checkList.value || []).filter((c: Json) => c.state === 'failing' || c.state === 'running'));
+/** The rows the page makes for Context: the summary (the blocker's sentence, the size), and the checks. */
+const contextRows = computed<Json[]>(() => {
+  const m = detail.value?.meta;
+
+  if (!m) {
+    return [];
+  }
+  const files = Number(m.changedFiles) || 0;
+  const checks = checksRow(m.ci || {}, failingChecks.value);
+
+  return [
+    {
+      key: 'summary', kind: 'summary', title: 'Summary', place: `+${ m.additions ?? 0 } −${ m.deletions ?? 0 } · ${ files } file${ files === 1 ? '' : 's' }`, words: sentenceWords(), badges: [],
+    },
+    ...(checks ? [checks] : []),
+  ];
+});
+/** Each section's filters, by section and kind (pr-view.mjs kindOn): the person's presses over the defaults. */
+const sectionFilters = ref<Json>({});
+const kindLook = Object.fromEntries(FEED_KINDS.map((k: Json) => [k.id, k]));
+/** The view's sections as drawn: each with its chips, its parts, and its rows with what each says on its line. */
+const sections = computed<Json[]>(() => feedSections({
+  entries: feed.value, view: filterNow.value, since: sinceReview.value, context: contextRows.value,
+}).map((sec: Json) => {
+  const shown = sectionShown(sec, sectionFilters.value);
+
+  return {
+    ...sec,
+    ...shown,
+    rows: shown.rows.map((e: Json) => {
+      const line = feedRow(e);
+
+      return { ...e, look: kindLook[entryKind(e)], line: { ...line, said: [line.title, line.place, ...line.badges.map((b: Json) => b.label), line.age].filter(Boolean).join(', ') } };
+    }),
+  };
+}));
+/** The rows drawn now, in order: what J, K and N go through. */
+const shownFeed = computed<Json[]>(() => sections.value.flatMap((sec: Json) => sec.rows));
+
+/** Turn kinds (or a thread's parts) of one section on or off: a chip, All, Clear. */
+function setKinds(section: string, keys: string[], on: boolean) {
+  sectionFilters.value = setSectionKinds(sectionFilters.value, section, keys, on);
+}
+
+/** Whether a section's threads show a part: their `code`, and their `earlier` replies. */
+function partOn(section: string, part: string): boolean {
+  return !!sections.value.find((sec: Json) => sec.id === section)?.parts?.find((x: Json) => x.id === part)?.on;
+}
+
+/** Whether a row is open: as the person left it, else the summary on a first review (its description to read). */
+function rowOpen(e: Json): boolean {
+  return e.key in openRows ? !!openRows[e.key] : (e.kind === 'summary' && (firstReview.value || descOpen.value));
+}
+
+/**
+ * Bring an entry into view under the filters: its view's section with its kind on, else Everything's. A link or a
+ * key never lands on a row the filters hide.
+ */
+function revealEntry(key: string) {
+  if (shownFeed.value.some((e) => e.key === key)) {
+    return;
+  }
+  const holding = (view: string) => feedSections({
+    entries: feed.value, view, since: sinceReview.value, context: contextRows.value,
+  }).find((sec: Json) => sec.entries.some((e: Json) => e.key === key));
+  let sec = holding(filterNow.value);
+
+  if (!sec) {
+    filter.value = 'all';
+    sec = holding('all');
+  }
+  const entry = sec?.entries.find((e: Json) => e.key === key);
+
+  if (sec && entry) {
+    sectionFilters.value = setSectionKinds(sectionFilters.value, sec.id, [entryKind(entry)], true);
+  }
+}
+
+/** The summary open and in view, where the sentence, the reviewers and the description now are. */
+function openSummary() {
+  tab.value = 'conversation';
+  revealEntry('summary');
+  openRows.summary = true;
+}
 /** The folded rows opened in place, by entry key. */
 const openRows = reactive<Record<string, boolean>>({});
 /** The entry last gone to, for J and K. */
@@ -2408,18 +2506,13 @@ function runAction(id: string) {
     shipWithout();
     break;
   case 'rerequest':
-    if (sheetNarrow.value) {
-      tab.value = 'conversation';
-      detailsOpen.value = true;
-    }
-    nextTick(() => reviewersRef.value?.rerequest?.());
+    // The reviewers are in the summary: open it, then press once they are drawn.
+    openSummary();
+    nextTick(() => setTimeout(() => reviewersRef.value?.rerequest?.(), 60));
     break;
   case 'request-reviewers':
-    if (sheetNarrow.value) {
-      tab.value = 'conversation';
-      detailsOpen.value = true;
-    }
-    nextTick(() => reviewersRef.value?.show?.());
+    openSummary();
+    nextTick(() => setTimeout(() => reviewersRef.value?.show?.(), 60));
     break;
   case 'ready':
     readyForReview();
@@ -2577,16 +2670,11 @@ function landTracker(spot: { kind: 'findings' | 'replies'; index: number }, said
     }
     const focus = (item.querySelector('[data-testid="finding-mark-good"]') || item.querySelector('[data-testid="dev-draft-good"][aria-pressed="false"]') ||
       item.querySelector('[data-testid="dev-draft-good"]') || item.querySelector('[data-testid="dev-draft-discard"]')) as HTMLElement | null;
-    const scroller = elOf(scrollEl.value);
     const box = elOf(trackerEl.value);
-    // Where it lands: with the body at its top when the item's Mark good is in view from there, so the sentence and
-    // the reviewers stay above it (§2.1); else with the tracker's head at the top, never the item's top under it.
-    const fromTop = (el: HTMLElement) => el.getBoundingClientRect().bottom - (scroller?.getBoundingClientRect().top || 0) + (scroller?.scrollTop || 0);
-    const fits = !!focus && !!scroller && fromTop(focus) < scroller.clientHeight;
-    const status = elOf(rootEl.value)?.querySelector?.('[data-testid="pr-status-block"]') as HTMLElement | null;
 
+    // Where it lands: with the tracker's head at the top, never the item's top under it.
     attend(item, {
-      label: said || trackerSaid(spot), focus, block: 'start', reveal: fits ? status : box,
+      label: said || trackerSaid(spot), focus, block: 'start', reveal: box,
     });
   }, tries ? 300 : 60));
 }
@@ -2644,10 +2732,9 @@ function landEntry(key: string, said = '', follow = true, tries = 0) {
     return;
   }
   tab.value = 'conversation';
-  if (!shownFeed.value.some((e) => e.key === key)) {
-    filter.value = 'all';
-  }
-  if (entry.fold) {
+  revealEntry(key);
+  // A link opens the row it lands on; J and K only go to it, and Enter opens it.
+  if (follow && !entry.draft) {
     openRows[key] = true;
   }
   currentKey.value = key;
@@ -2661,7 +2748,7 @@ function landEntry(key: string, said = '', follow = true, tries = 0) {
 
       return;
     }
-    attend(el, { label: said || entrySaid(entry), focus: entry.fold || entry.draft ? (el.matches('button') ? el : el.querySelector('button')) : null });
+    attend(el, { label: said || entrySaid(entry), focus: el.matches('button') ? el : el.querySelector('button') });
   }, tries ? 300 : 60));
 }
 
@@ -2695,6 +2782,13 @@ function landEl(find: () => HTMLElement | null, said: string, focus: (el: HTMLEl
   }, tries ? 300 : 60));
 }
 
+/** The sentence as one line of words, its clauses stopped as the status row stops them (the summary's row). */
+function sentenceWords(): string {
+  const clauses = statusLine.value.clauses.map((c: Json, i: number) => `${ c.text }${ i < statusLine.value.clauses.length - 1 ? '.' : '' }`);
+
+  return [statusLine.value.lead, ...clauses].join(' ');
+}
+
 /** The sentence, as said: its lead and clauses. */
 function sentenceSaid(): string {
   return [statusLine.value.lead, ...statusLine.value.clauses.map((c: Json) => c.text)].join(' ');
@@ -2706,6 +2800,7 @@ function landFaceOr(ids: string[], said: string) {
     if (ids.includes(face.value.id)) {
       landEl(() => faceEl()?.parentElement || null, said, () => faceEl());
     } else {
+      openSummary();
       landEl(() => elOf(rootEl.value)?.querySelector?.('[data-testid="pr-status"]') as HTMLElement | null, said || sentenceSaid(), (el) => el.querySelector('a, button'));
     }
   });
@@ -2719,10 +2814,7 @@ function rerequestButton(strip: Element | null): HTMLElement | null {
 /** The reviewers strip: its first Re-request; with nobody asked and nobody reviewed, the picker; else the gear. */
 function landReviewers() {
   whenRead(() => {
-    if (sheetNarrow.value) {
-      tab.value = 'conversation';
-      detailsOpen.value = true;
-    }
+    openSummary();
     const rows = reviewerRows.value;
     const said = `Reviewers: ${ rows.length ? rows.map((r: Json) => `@${ r.login }, ${ r.label }`).join('; ') : 'nobody yet' }.`;
     const nobody = !rows.length;
@@ -2748,8 +2840,8 @@ function landReviewers() {
 /** The description, whole, landed (`description`, `summary`, `checklist`). */
 function landDescription() {
   whenRead(() => {
-    tab.value = 'conversation';
     descOpen.value = true;
+    openSummary();
     landEl(() => elOf(rootEl.value)?.querySelector?.('[aria-label="Description"]') as HTMLElement | null, String(description.value?.text || '').trim() ? 'Description' : 'Description is empty');
   });
 }
@@ -2815,6 +2907,10 @@ function landDefault() {
       landEntry(first.key);
 
       return;
+    }
+    // Nothing needs the person: the summary, where the blocker's sentence and the reviewers are.
+    if (tab.value === 'conversation') {
+      openSummary();
     }
     nextTick(() => setTimeout(() => {
       const root = elOf(rootEl.value);
@@ -3220,7 +3316,7 @@ watch(tabs, (list) => {
 });
 
 watch(tab, () => persistUiState());
-watch([filter, currentKey, detailsOpen], () => persistUiState());
+watch([filter, currentKey, detailsOpen, sectionFilters], () => persistUiState(), { deep: true });
 
 // ── The body: one scroller, the Files panel as tall as it under the pinned tab bar (§2.1) ──
 const scrollEl = ref<Json>(null);
@@ -3342,11 +3438,47 @@ function commitUrl(sha: string): string {
           :footer="sheetNarrow && !!detail && !(tab === 'findings' && face.id === 'go-findings' && (findingsCount?.all || 0) <= 1) && !(tab === 'replies' && face.id === 'go-replies' && (repliesCount?.all || 0) <= 1)"
         >
           <template #title>
+            <UiLink
+              v-if="detail && !sheetNarrow"
+              :href="detail.meta.url"
+              external
+              data-testid="pr-number"
+              :title="`#${ number } on GitHub`"
+            >
+              #{{ number }}
+            </UiLink>
+            <UiLink
+              v-if="detail && !sheetNarrow && detail.meta.author"
+              :href="`https://github.com/${ detail.meta.author }`"
+              external
+              tone="muted"
+              data-testid="pr-author"
+              :title="`@${ detail.meta.author } on GitHub`"
+            >
+              <Row
+                gap="1"
+                align="center"
+              >
+                <UiBadge
+                  size="xs"
+                  tone="accent"
+                >
+                  {{ detail.meta.author.slice(0, 1).toUpperCase() }}
+                </UiBadge>
+                <UiText
+                  size="sm"
+                  tone="muted"
+                  nowrap
+                >
+                  {{ detail.meta.author }}
+                </UiText>
+              </Row>
+            </UiLink>
             <UiText
               truncate
               :title="detail ? `#${ number } ${ detail.meta.title }` : ''"
             >
-              {{ sheetNarrow ? '' : `#${ number } ` }}{{ detail?.meta.title || 'Loading…' }}
+              {{ detail || sheetNarrow ? '' : `#${ number } ` }}{{ detail?.meta.title || 'Loading…' }}
             </UiText>
             <UiBadge
               v-if="detail"
@@ -3357,7 +3489,7 @@ function commitUrl(sha: string): string {
             </UiBadge>
           </template>
           <template #subtitle>
-            {{ sheetNarrow ? (detail ? `#${ number } · @${ detail.meta.author } · +${ detail.meta.additions } −${ detail.meta.deletions } in ${ detail.meta.changedFiles } files` : `#${ number }`) : '' }}
+            {{ sheetNarrow ? (detail ? `#${ number } · @${ detail.meta.author }` : `#${ number }`) : '' }}
           </template>
           <template #head>
             <SplitButton
@@ -3411,176 +3543,6 @@ function commitUrl(sha: string): string {
           data-testid="pr-body"
         >
           <Stack gap="4">
-            <!-- ── The status block (§4): the sentence naming the blocker, the reviewers strip, and the metadata strip ── -->
-            <Stack
-              v-if="detail"
-              gap="2"
-              data-testid="pr-status-block"
-            >
-              <Row
-                gap="3"
-                align="center"
-                justify="between"
-                wrap
-              >
-                <!-- The dot beside one run of text, so the sentence wraps as a sentence on a phone. -->
-                <Row
-                  role="status"
-                  gap="2"
-                  align="baseline"
-                  data-testid="pr-status"
-                  data-pr-focus="status"
-                >
-                  <UiDot :tone="statusLine.tone" />
-                  <Box>
-                    <UiText weight="semibold">
-                      {{ statusLine.lead }}
-                    </UiText>
-                    <template
-                      v-for="(c, i) in statusLine.clauses"
-                      :key="c.text"
-                    >
-                      {{ ' ' }}
-                      <UiLink
-                        v-if="c.to"
-                        href="#"
-                        :data-clause="c.to"
-                        @click.prevent="goClause(c.to)"
-                      >
-                        <UiText :tone="c.tone">
-                          {{ c.text }}{{ i < statusLine.clauses.length - 1 ? '.' : '' }}
-                        </UiText>
-                      </UiLink>
-                      <UiText
-                        v-else
-                        :tone="c.tone"
-                      >
-                        {{ c.text }}{{ i < statusLine.clauses.length - 1 ? '.' : '' }}
-                      </UiText>
-                    </template>
-                  </Box>
-                </Row>
-                <Reviewers
-                  v-if="!sheetNarrow"
-                  ref="reviewersRef"
-                  layout="strip"
-                  :repo="repo"
-                  :pr="number"
-                  :asked="reviewerProps.asked"
-                  :approved="reviewerProps.approved"
-                  :reviewed="reviewerProps.reviewed"
-                  :suggested="suggestions"
-                  :author="reviewerProps.author"
-                  :viewer="viewerLogin()"
-                  @changed="reviewersChanged"
-                  @asked="finished('reviewers-requested')"
-                  @error="reviewerError = $event"
-                  @reviews="openReviewsOf"
-                />
-              </Row>
-              <Stack
-                v-if="sheetNarrow && tab === 'conversation' && (reviewerProps.asked.length || reviewerProps.approved.length || reviewerProps.reviewed.length || detailsOpen)"
-                gap="0"
-                data-testid="pr-people"
-              >
-                <Reviewers
-                  ref="reviewersRef"
-                  layout="strip"
-                  :repo="repo"
-                  :pr="number"
-                  :asked="reviewerProps.asked"
-                  :approved="reviewerProps.approved"
-                  :reviewed="reviewerProps.reviewed"
-                  :suggested="suggestions"
-                  :author="reviewerProps.author"
-                  :viewer="viewerLogin()"
-                  @changed="reviewersChanged"
-                  @asked="finished('reviewers-requested')"
-                  @error="reviewerError = $event"
-                  @reviews="openReviewsOf"
-                />
-                <Box v-if="detailFacts.length">
-                  <UiDisclosure
-                    row
-                    :open="detailsOpen"
-                    data-testid="pr-details"
-                    @update:open="detailsOpen = $event"
-                  >
-                    <template #summary>
-                      Details
-                    </template>
-                  </UiDisclosure>
-                </Box>
-              </Stack>
-              <UiText
-                v-if="reviewerError"
-                as="p"
-                size="sm"
-                tone="error"
-              >
-                {{ reviewerError }}
-              </UiText>
-              <!-- Metadata strip: always shown as a single compact strip on desktop; behind Details on a phone. -->
-              <UiFacts
-                v-if="!sheetNarrow || detailsOpen"
-                v-show="!sheetNarrow || tab === 'conversation'"
-                layout="strip"
-                :rows="detailFacts"
-                data-testid="pr-facts"
-              >
-                <template #value:author>
-                  <UiLink
-                    :href="`https://github.com/${ detail.meta.author }`"
-                    external
-                  >
-                    @{{ detail.meta.author }}
-                  </UiLink>
-                </template>
-                <template #value:branches>
-                  <UiCode>{{ detail.meta.headRef }}</UiCode> → <UiCode>{{ detail.meta.baseRef }}</UiCode>
-                </template>
-                <template #value:changes>
-                  <UiText
-                    tone="done"
-                    mono
-                  >
-                    +{{ detail.meta.additions }}
-                  </UiText>
-                  <UiText
-                    tone="error"
-                    mono
-                  >
-                    −{{ detail.meta.deletions }}
-                  </UiText>
-                  <UiText
-                    v-if="!sheetNarrow"
-                    tone="muted"
-                  >
-                    in {{ detail.meta.changedFiles }} file{{ detail.meta.changedFiles === 1 ? '' : 's' }}
-                  </UiText>
-                </template>
-                <template #value:closes>
-                  <UiLink
-                    v-for="ref in linkedIssues"
-                    :key="`${ ref.repo }#${ ref.number }`"
-                    :href="`https://github.com/${ ref.repo }/issues/${ ref.number }`"
-                    external
-                    title="The issue this closes when it merges"
-                  >
-                    {{ ref.repo === repo ? '' : ref.repo }}#{{ ref.number }}
-                  </UiLink>
-                </template>
-                <template #value:milestone>
-                  <UiLink
-                    :href="ghMeta.milestone.url"
-                    external
-                  >
-                    {{ ghMeta.milestone.title }}
-                  </UiLink>
-                </template>
-              </UiFacts>
-            </Stack>
-
             <!-- The review agent's panel, when the person asked to see it (today's, unchanged). -->
             <Row
               v-if="showReviewPanel && runQueued && !reviewSession"
@@ -3771,7 +3733,11 @@ function commitUrl(sha: string): string {
               </Stack>
             </Box>
 
-            <!-- ── Conversation (§7): the chips, then the description and everything said, settled things folded ── -->
+            <!--
+              ── Conversation (the pull request view's second design, 2026-11-30): the view (Needs you, Waiting, Everything), then
+              its sections, each with its own filters and its rows one line each, opened in place (pr-view.mjs feedSections,
+              sectionShown, feedRow) ──
+            -->
             <Stack
               v-if="detail && tab === 'conversation'"
               id="pr-view-conversation"
@@ -3831,7 +3797,7 @@ function commitUrl(sha: string): string {
                       N: the next entry that needs you
                     </UiText>
                     <UiText size="sm">
-                      Enter: open or close a folded row
+                      Enter: open or close the row
                     </UiText>
                     <UiText
                       size="xs"
@@ -3844,335 +3810,433 @@ function commitUrl(sha: string): string {
               </UiPopover>
 
               <Stack
-                gap="0"
+                gap="5"
                 role="feed"
-                aria-label="The conversation, oldest first"
+                aria-label="The conversation, by section"
               >
                 <Box
-                  v-if="!sheetNarrow || descOpen || firstReview"
-                  as="article"
-                  aria-label="Description"
-                  tabindex="-1"
-                  data-anchor="description"
+                  v-for="sec in sections"
+                  :key="sec.id"
+                  as="section"
+                  :aria-label="sec.label"
+                  :data-pr-section="sec.id"
                 >
-                  <Stack gap="2">
+                  <Stack gap="1">
+                    <!-- The section's name, then its own filters: a chip a kind, in the kind's hue while it is on. -->
                     <Row
+                      role="group"
+                      :aria-label="`Show in ${ sec.label }`"
                       gap="2"
                       align="center"
                       wrap
+                      data-pr-section-filters
                     >
                       <UiText
-                        size="sm"
+                        size="xs"
                         weight="semibold"
+                        tone="muted"
+                        uppercase
+                        nowrap
                       >
-                        {{ detail.meta.author }}
+                        {{ sec.label }}
                       </UiText>
                       <UiText
                         size="xs"
                         tone="muted"
+                        tabular
                       >
-                        opened this pull request
+                        {{ sec.rows.length }}
                       </UiText>
-                      <Spacer />
-                      <UiLink
-                        :href="detail.meta.url"
-                        external
-                        tone="muted"
+                      <UiChip
+                        v-for="k in sec.kinds"
+                        :key="k.id"
+                        size="xs"
+                        :hue="k.on ? k.hue : ''"
+                        :aria-pressed="k.on ? 'true' : 'false'"
+                        :data-kind="k.id"
+                        :title="`${ k.on ? 'Hide' : 'Show' } ${ k.label.toLowerCase() } in ${ sec.label.toLowerCase() }`"
+                        @click="setKinds(sec.id, [k.id], !k.on)"
                       >
+                        <UiIcon
+                          :name="k.icon"
+                          size="xs"
+                          :hue="k.on ? k.hue : ''"
+                          :tone="k.on ? 'default' : 'muted'"
+                        />
+                        <UiText
+                          size="xs"
+                          :tone="k.on ? 'default' : 'muted'"
+                        >
+                          {{ k.label }}
+                        </UiText>
+                        <UiText
+                          v-if="k.count !== null"
+                          size="xs"
+                          tone="muted"
+                          tabular
+                        >
+                          {{ k.count }}
+                        </UiText>
+                      </UiChip>
+                      <template v-if="sec.parts.length">
+                        <Divider orientation="vertical" />
                         <UiText
                           size="xs"
                           tone="muted"
                           nowrap
                         >
-                          on GitHub
+                          In threads
                         </UiText>
-                      </UiLink>
-                    </Row>
-                    <UiRichText
-                      :key="descWhole ? 'whole' : 'clamped'"
-                      :html="description.html"
-                      size="lg"
-                      :clamp="descWhole ? '' : '160px'"
-                      clamp-label="Show the whole description"
-                      @click="emit('body-click', $event, description)"
-                      @keydown.enter="emit('shot', $event)"
-                    />
-                  </Stack>
-                </Box>
-                <UiDisclosure
-                  v-else
-                  row
-                  :open="descOpen"
-                  data-anchor="description"
-                  @update:open="descOpen = $event"
-                >
-                  <template #summary>
-                    <Row
-                      gap="2"
-                      align="center"
-                    >
-                      <UiText
-                        size="sm"
-                        weight="semibold"
-                      >
-                        Description
-                      </UiText>
-                      <UiText
-                        size="xs"
-                        tone="muted"
-                      >
-                        by @{{ detail.meta.author }}
-                      </UiText>
-                    </Row>
-                  </template>
-                </UiDisclosure>
-                <template
-                  v-for="e in shownFeed"
-                  :key="e.key"
-                >
-                  <Divider />
-                  <!-- A thread or comment that needs the person: whole. -->
-                  <ThreadCard
-                    v-if="e.whole && (e.kind === 'thread' || e.kind === 'comment')"
-                    :thread="e.thread"
-                    :pr="number"
-                    :repo="repo"
-                    :workspace="workspace.name"
-                    :comment-style="commentStyle"
-                    :discussing="threadDiscussing"
-                    :sessions="threadSessions"
-                    :raised="raised"
-                    :state="states[e.thread.id] || null"
-                    :selected="currentKey === e.key"
-                    :in-diff="!!e.thread.path"
-                    :data-anchor="e.key"
-                    tabindex="-1"
-                    @discuss="pressDiscuss"
-                    @session="rememberThreadSession"
-                    @error="toast($event, 'error')"
-                    @shot="emit('shot', $event)"
-                    @in-diff="threadInDiff(e.thread)"
-                  />
-                  <!-- A review: who and the verdict, its words clamped; its threads follow as entries of their own. -->
-                  <Box
-                    v-else-if="e.kind === 'review'"
-                    as="article"
-                    pad="3"
-                    :aria-label="`${ e.review.author } ${ e.review.label }`"
-                    :data-anchor="e.key"
-                    tabindex="-1"
-                  >
-                    <Stack gap="2">
-                      <Row
-                        gap="2"
-                        align="center"
-                        wrap
-                      >
-                        <UiText
-                          size="sm"
-                          weight="semibold"
-                        >
-                          {{ e.review.author }}
-                        </UiText>
-                        <UiBadge
-                          size="sm"
-                          :tone="e.review.tone"
-                        >
-                          {{ e.review.label }}
-                        </UiBadge>
-                        <UiText
+                        <UiChip
+                          v-for="k in sec.parts"
+                          :key="k.id"
                           size="xs"
-                          tone="muted"
+                          :hue="k.on ? k.hue : ''"
+                          :aria-pressed="k.on ? 'true' : 'false'"
+                          :data-kind="k.id"
+                          :title="`${ k.on ? 'Hide' : 'Show' } ${ k.label.toLowerCase() } in ${ sec.label.toLowerCase() }`"
+                          @click="setKinds(sec.id, [k.id], !k.on)"
                         >
-                          {{ e.age }}
-                        </UiText>
-                        <Spacer />
-                        <UiLink
-                          v-if="e.review.url"
-                          :href="e.review.url"
-                          external
-                          tone="muted"
-                        >
-                          <UiText
+                          <UiIcon
+                            :name="k.icon"
                             size="xs"
-                            tone="muted"
-                            nowrap
-                          >
-                            on GitHub
-                          </UiText>
-                        </UiLink>
-                      </Row>
-                      <UiRichText
-                        v-if="e.review.body"
-                        :html="bodyHtml(e.review.body)"
-                        clamp="72px"
-                        clamp-label="Show the whole review"
-                        @click="emit('shot', $event)"
-                      />
-                    </Stack>
-                  </Box>
-                  <!-- Who the pull request waits on changed: one muted line. -->
-                  <Box
-                    v-else-if="e.kind === 'who'"
-                    pad="2"
-                    :data-anchor="e.key"
-                  >
-                    <UiText
-                      size="xs"
-                      tone="muted"
-                    >
-                      {{ e.text }} · {{ e.age }}
-                    </UiText>
-                  </Box>
-                  <!-- A thread holding a drafted reply: a row that shows its item in the tracker, where Mark good is. -->
-                  <UiButton
-                    v-else-if="e.draft"
-                    variant="tertiary"
-                    size="small"
-                    :data-anchor="e.key"
-                    :aria-label="`${ e.place || 'Conversation' }, @${ e.who }, ${ e.badge ? e.badge.label : '' }: show it in the tracker`"
-                    @click="toTracker(String(e.trackerId))"
-                  >
-                    <Row
-                      gap="2"
-                      align="center"
-                    >
-                      <UiPath
-                        v-if="e.place"
-                        :path="e.place"
-                        size="xs"
-                        mono
-                      />
-                      <UiText
-                        v-else
-                        size="sm"
-                      >
-                        Conversation
-                      </UiText>
-                      <UiText
-                        size="sm"
-                        tone="muted"
-                      >
-                        @{{ e.who }}{{ e.more ? ` (+${ e.more })` : '' }}
-                      </UiText>
-                      <UiBadge
-                        v-if="e.badge"
-                        size="sm"
-                        :tone="e.badge.tone"
-                      >
-                        {{ e.badge.label }}
-                      </UiBadge>
-                      <template v-if="e.mark">
-                        <UiIcon
-                          name="dev-agent"
-                          size="sm"
-                        />
-                        <UiText
-                          size="xs"
-                          :tone="e.mark === 'asks' ? 'asking' : 'accent'"
-                        >
-                          {{ e.mark }}
-                        </UiText>
-                      </template>
-                      <UiText
-                        size="xs"
-                        tone="muted"
-                        nowrap
-                      >
-                        {{ e.age }}
-                      </UiText>
-                    </Row>
-                  </UiButton>
-                  <!-- Anything settled: one row, opened in place; its body is drawn only while it is open. -->
-                  <UiDisclosure
-                    v-else
-                    row
-                    :open="!!openRows[e.key]"
-                    :data-anchor="e.key"
-                    @update:open="setRow(e.key, $event)"
-                  >
-                    <template #summary>
-                      <Row
-                        gap="2"
-                        align="center"
-                      >
-                        <template v-if="e.kind === 'updates' || e.kind === 'push'">
-                          <UiText
-                            size="sm"
-                            tone="muted"
-                          >
-                            {{ e.text }} · {{ e.age }}
-                          </UiText>
-                        </template>
-                        <template v-else-if="e.kind === 'bot'">
-                          <UiText
-                            size="sm"
-                            weight="semibold"
-                            nowrap
-                          >
-                            {{ e.who }}
-                          </UiText>
-                          <UiText
-                            size="sm"
-                            tone="muted"
-                            truncate
-                          >
-                            · {{ e.preview }} · {{ e.age }}
-                          </UiText>
-                        </template>
-                        <template v-else>
-                          <UiPath
-                            v-if="e.place"
-                            :path="e.place"
-                            size="xs"
-                            mono
+                            :hue="k.on ? k.hue : ''"
+                            :tone="k.on ? 'default' : 'muted'"
                           />
                           <UiText
-                            v-else
-                            size="sm"
+                            size="xs"
+                            :tone="k.on ? 'default' : 'muted'"
                           >
-                            Conversation
+                            {{ k.label }}
                           </UiText>
-                          <UiText
-                            size="sm"
-                            tone="muted"
-                          >
-                            @{{ e.who }}{{ e.more ? ` (+${ e.more })` : '' }}
-                          </UiText>
-                          <UiBadge
-                            v-if="e.badge"
-                            size="sm"
-                            :tone="e.badge.tone"
-                          >
-                            {{ e.badge.label }}
-                          </UiBadge>
-                          <template v-if="e.mark">
-                            <UiIcon
-                              name="dev-agent"
-                              size="sm"
-                            />
-                            <UiText
-                              size="xs"
-                              :tone="e.mark === 'asks' ? 'asking' : 'accent'"
+                        </UiChip>
+                      </template>
+                      <Spacer />
+                      <UiButton
+                        v-if="!sec.allOn"
+                        variant="link"
+                        size="xs"
+                        :aria-label="`Show everything in ${ sec.label.toLowerCase() }`"
+                        @click="setKinds(sec.id, sec.keys, true)"
+                      >
+                        All
+                      </UiButton>
+                      <UiText
+                        v-else
+                        size="xs"
+                        tone="muted"
+                      >
+                        All
+                      </UiText>
+                      <UiText
+                        size="xs"
+                        tone="muted"
+                        aria-hidden="true"
+                      >
+                        ·
+                      </UiText>
+                      <UiButton
+                        v-if="!sec.allOff"
+                        variant="link"
+                        size="xs"
+                        :aria-label="`Hide everything in ${ sec.label.toLowerCase() }`"
+                        @click="setKinds(sec.id, sec.keys, false)"
+                      >
+                        Clear
+                      </UiButton>
+                      <UiText
+                        v-else
+                        size="xs"
+                        tone="muted"
+                      >
+                        Clear
+                      </UiText>
+                    </Row>
+                    <UiText
+                      v-if="!sec.rows.length"
+                      size="sm"
+                      tone="muted"
+                    >
+                      Everything in {{ sec.label.toLowerCase() }} is hidden. Turn a filter on, or press All.
+                    </UiText>
+                    <UiFeedRow
+                      v-for="e in sec.rows"
+                      :key="e.key"
+                      :open="rowOpen(e)"
+                      :icon="e.look.icon"
+                      :hue="e.look.hue"
+                      :title="e.line.title"
+                      :place="e.line.place"
+                      :words="e.line.words"
+                      :age="e.line.age"
+                      :current="currentKey === e.key"
+                      :go="!!e.draft"
+                      :label="e.line.said"
+                      :data-anchor="e.key"
+                      :data-kind="e.look.id"
+                      tabindex="-1"
+                      @update:open="setRow(e.key, $event)"
+                      @go="toTracker(String(e.trackerId))"
+                    >
+                      <template #badges>
+                        <UiBadge
+                          v-for="b in e.line.badges"
+                          :key="b.label"
+                          size="sm"
+                          :tone="b.tone"
+                        >
+                          {{ b.label }}
+                        </UiBadge>
+                      </template>
+                      <!-- The summary: what blocks the merge, the reviewers, the facts, then the description. -->
+                      <Stack
+                        v-if="e.kind === 'summary'"
+                        gap="3"
+                        data-testid="pr-status-block"
+                      >
+                        <Row
+                          role="status"
+                          gap="2"
+                          align="baseline"
+                          data-testid="pr-status"
+                          data-pr-focus="status"
+                        >
+                          <UiDot :tone="statusLine.tone" />
+                          <Box>
+                            <UiText weight="semibold">
+                              {{ statusLine.lead }}
+                            </UiText>
+                            <template
+                              v-for="(c, i) in statusLine.clauses"
+                              :key="c.text"
                             >
-                              {{ e.mark }}
+                              {{ ' ' }}
+                              <UiLink
+                                v-if="c.to"
+                                href="#"
+                                :data-clause="c.to"
+                                @click.prevent="goClause(c.to)"
+                              >
+                                <UiText :tone="c.tone">
+                                  {{ c.text }}{{ i < statusLine.clauses.length - 1 ? '.' : '' }}
+                                </UiText>
+                              </UiLink>
+                              <UiText
+                                v-else
+                                :tone="c.tone"
+                              >
+                                {{ c.text }}{{ i < statusLine.clauses.length - 1 ? '.' : '' }}
+                              </UiText>
+                            </template>
+                          </Box>
+                        </Row>
+                        <Reviewers
+                          :ref="setReviewersRef"
+                          layout="strip"
+                          :repo="repo"
+                          :pr="number"
+                          :asked="reviewerProps.asked"
+                          :approved="reviewerProps.approved"
+                          :reviewed="reviewerProps.reviewed"
+                          :suggested="suggestions"
+                          :author="reviewerProps.author"
+                          :viewer="viewerLogin()"
+                          @changed="reviewersChanged"
+                          @asked="finished('reviewers-requested')"
+                          @error="reviewerError = $event"
+                          @reviews="openReviewsOf"
+                        />
+                        <UiText
+                          v-if="reviewerError"
+                          as="p"
+                          size="sm"
+                          tone="error"
+                        >
+                          {{ reviewerError }}
+                        </UiText>
+                        <UiFacts
+                          layout="strip"
+                          :rows="detailFacts"
+                          data-testid="pr-facts"
+                        >
+                          <template #value:author>
+                            <UiLink
+                              :href="`https://github.com/${ detail.meta.author }`"
+                              external
+                            >
+                              @{{ detail.meta.author }}
+                            </UiLink>
+                          </template>
+                          <template #value:branches>
+                            <UiCode>{{ detail.meta.headRef }}</UiCode> → <UiCode>{{ detail.meta.baseRef }}</UiCode>
+                          </template>
+                          <template #value:changes>
+                            <UiText
+                              tone="done"
+                              mono
+                            >
+                              +{{ detail.meta.additions }}
+                            </UiText>
+                            <UiText
+                              tone="error"
+                              mono
+                            >
+                              −{{ detail.meta.deletions }}
+                            </UiText>
+                            <UiText
+                              v-if="!sheetNarrow"
+                              tone="muted"
+                            >
+                              in {{ detail.meta.changedFiles }} file{{ detail.meta.changedFiles === 1 ? '' : 's' }}
                             </UiText>
                           </template>
-                          <UiText
-                            size="xs"
-                            tone="muted"
-                            nowrap
+                          <template #value:closes>
+                            <UiLink
+                              v-for="ref in linkedIssues"
+                              :key="`${ ref.repo }#${ ref.number }`"
+                              :href="`https://github.com/${ ref.repo }/issues/${ ref.number }`"
+                              external
+                              title="The issue this closes when it merges"
+                            >
+                              {{ ref.repo === repo ? '' : ref.repo }}#{{ ref.number }}
+                            </UiLink>
+                          </template>
+                          <template #value:milestone>
+                            <UiLink
+                              :href="ghMeta.milestone.url"
+                              external
+                            >
+                              {{ ghMeta.milestone.title }}
+                            </UiLink>
+                          </template>
+                        </UiFacts>
+                        <Box
+                          as="article"
+                          aria-label="Description"
+                          tabindex="-1"
+                          data-anchor="description"
+                        >
+                          <Stack gap="2">
+                            <Row
+                              gap="2"
+                              align="center"
+                            >
+                              <UiText
+                                size="xs"
+                                weight="semibold"
+                                tone="muted"
+                                uppercase
+                              >
+                                Description
+                              </UiText>
+                              <Spacer />
+                              <UiLink
+                                :href="detail.meta.url"
+                                external
+                                tone="muted"
+                              >
+                                <UiText
+                                  size="xs"
+                                  tone="muted"
+                                  nowrap
+                                >
+                                  on GitHub
+                                </UiText>
+                              </UiLink>
+                            </Row>
+                            <UiRichText
+                              :key="descWhole ? 'whole' : 'clamped'"
+                              :html="description.html"
+                              :clamp="descWhole ? '' : '160px'"
+                              clamp-label="Show the whole description"
+                              @click="emit('body-click', $event, description)"
+                              @keydown.enter="emit('shot', $event)"
+                            />
+                          </Stack>
+                        </Box>
+                      </Stack>
+                      <!-- The checks: the failing and running ones by name, each opened on the Checks tab. -->
+                      <Stack
+                        v-else-if="e.kind === 'checks'"
+                        gap="2"
+                      >
+                        <Row
+                          v-for="c in failingChecks"
+                          :key="c.id"
+                          gap="2"
+                          align="center"
+                        >
+                          <UiBadge
+                            size="sm"
+                            :tone="c.state === 'failing' ? 'error' : 'attention'"
                           >
-                            {{ e.age }}
+                            {{ c.state }}
+                          </UiBadge>
+                          <UiText
+                            size="sm"
+                            mono
+                            truncate
+                          >
+                            {{ c.name }}
                           </UiText>
-                        </template>
-                      </Row>
-                    </template>
-                    <Box
-                      v-if="e.kind === 'updates'"
-                      pad="2"
-                    >
-                      <Stack gap="1">
+                          <Spacer />
+                          <UiButton
+                            variant="tertiary"
+                            size="small"
+                            @click="jumpToKey(`check:${ c.name }`)"
+                          >
+                            Open in Checks
+                          </UiButton>
+                        </Row>
+                        <Row>
+                          <UiButton
+                            variant="tertiary"
+                            size="small"
+                            @click="tab = 'checks'"
+                          >
+                            Every check
+                          </UiButton>
+                        </Row>
+                      </Stack>
+                      <!-- A review: its words clamped; its threads are rows of their own. -->
+                      <Stack
+                        v-else-if="e.kind === 'review'"
+                        gap="2"
+                      >
+                        <UiRichText
+                          v-if="e.review.body"
+                          :html="bodyHtml(e.review.body)"
+                          clamp="72px"
+                          clamp-label="Show the whole review"
+                          @click="emit('shot', $event)"
+                        />
+                        <UiText
+                          v-else
+                          size="sm"
+                          tone="muted"
+                        >
+                          A review without words of its own.
+                        </UiText>
+                        <Row v-if="e.review.url">
+                          <UiLink
+                            :href="e.review.url"
+                            external
+                            tone="muted"
+                          >
+                            <UiText
+                              size="xs"
+                              tone="muted"
+                              nowrap
+                            >
+                              on GitHub
+                            </UiText>
+                          </UiLink>
+                        </Row>
+                      </Stack>
+                      <Stack
+                        v-else-if="e.kind === 'updates'"
+                        gap="1"
+                      >
                         <UiText
                           v-for="(ev, n) in e.events"
                           :key="n"
@@ -4182,12 +4246,10 @@ function commitUrl(sha: string): string {
                           {{ ev.who }} {{ ev.what }} · {{ ago(ev.at) }}
                         </UiText>
                       </Stack>
-                    </Box>
-                    <Box
-                      v-else-if="e.kind === 'push'"
-                      pad="2"
-                    >
-                      <Stack gap="1">
+                      <Stack
+                        v-else-if="e.kind === 'push'"
+                        gap="1"
+                      >
                         <Row
                           v-for="c in e.commits"
                           :key="c.sha"
@@ -4208,40 +4270,58 @@ function commitUrl(sha: string): string {
                             {{ c.message.split('\n')[0] }}
                           </UiText>
                         </Row>
+                        <Row>
+                          <UiButton
+                            variant="tertiary"
+                            size="small"
+                            @click="tab = 'commits'"
+                          >
+                            Open in Commits
+                          </UiButton>
+                        </Row>
                       </Stack>
-                    </Box>
-                    <Box
-                      v-else-if="e.kind === 'bot' && e.review"
-                      pad="2"
-                    >
-                      <UiRichText :html="bodyHtml(e.review.body)" />
-                    </Box>
-                    <ThreadCard
-                      v-else-if="e.thread"
-                      :thread="e.thread"
-                      :pr="number"
-                      :repo="repo"
-                      :workspace="workspace.name"
-                      :comment-style="commentStyle"
-                      :discussing="threadDiscussing"
-                      :sessions="threadSessions"
-                      :raised="raised"
-                      :state="states[e.thread.id] || null"
-                      :in-diff="!!e.thread.path"
-                      @discuss="pressDiscuss"
-                      @session="rememberThreadSession"
-                      @error="toast($event, 'error')"
-                      @shot="emit('shot', $event)"
-                      @in-diff="threadInDiff(e.thread)"
-                    />
-                  </UiDisclosure>
-                </template>
+                      <UiText
+                        v-else-if="e.kind === 'who'"
+                        size="sm"
+                        tone="muted"
+                      >
+                        {{ e.text }} · {{ ago(e.lastAt || e.at) }}
+                      </UiText>
+                      <UiRichText
+                        v-else-if="e.kind === 'bot' && e.review"
+                        :html="bodyHtml(e.review.body)"
+                      />
+                      <!-- A thread or a comment: the workspace's own card, its code and earlier replies as the section's filters say. -->
+                      <ThreadCard
+                        v-else-if="e.thread"
+                        :thread="e.thread"
+                        :pr="number"
+                        :repo="repo"
+                        :workspace="workspace.name"
+                        :comment-style="commentStyle"
+                        :discussing="threadDiscussing"
+                        :sessions="threadSessions"
+                        :raised="raised"
+                        :state="states[e.thread.id] || null"
+                        :selected="currentKey === e.key"
+                        :in-diff="!!e.thread.path"
+                        :code="partOn(sec.id, 'code')"
+                        :latest="!partOn(sec.id, 'earlier')"
+                        @discuss="pressDiscuss"
+                        @session="rememberThreadSession"
+                        @error="toast($event, 'error')"
+                        @shot="emit('shot', $event)"
+                        @in-diff="threadInDiff(e.thread)"
+                      />
+                    </UiFeedRow>
+                  </Stack>
+                </Box>
                 <UiText
-                  v-if="!shownFeed.length"
+                  v-if="!sections.length"
                   size="sm"
                   tone="muted"
                 >
-                  {{ filterNow === 'all' ? 'Nothing has been said on it yet.' : 'Nothing here under this filter.' }}
+                  {{ filterNow === 'all' ? 'Nothing has been said on it yet.' : 'Nothing here under this view.' }}
                 </UiText>
               </Stack>
             </Stack>

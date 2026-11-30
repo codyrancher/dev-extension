@@ -2,7 +2,7 @@
 // Uniform icon glyph wrapper. `name` is an icon font class (`icon-checkmark`), or `dev-agent`: the Dev mark, the
 // Claude Code mascot drawn inline (its path is components/ClaudeLogo.vue's, copied so ui/ imports nothing outside
 // itself), the one mark for an agent whatever its CLI (nextup-cards-v3.md §3).
-import { TONES } from '../tokens';
+import { TONES, HUES } from '../tokens';
 
 /** The marks drawn here rather than by the icon font. */
 const DRAWN = {
@@ -39,6 +39,13 @@ export default {
       default: false,
     },
 
+    /** A categorical hue (`--dev-hue-*`) instead of a tone: the icon of a kind, matching its filter chip. */
+    hue: {
+      type:      String,
+      default:   '',
+      validator: (v) => !v || HUES.includes(v),
+    },
+
     /**
      * What the icon says, when it says something the words beside it do not (the agent mark: "Agent waiting on
      * you"): it is then an image with this name and tooltip. Without it the icon is decoration, hidden from
@@ -62,7 +69,7 @@ export default {
   <span
     v-if="drawn"
     class="ui-icon ui-icon--drawn"
-    :class="[`ui-icon--size-${ size }`, `ui-icon--tone-${ tone }`]"
+    :class="[`ui-icon--size-${ size }`, hue ? `ui-icon--hue-${ hue }` : `ui-icon--tone-${ tone }`]"
     :role="label ? 'img' : undefined"
     :aria-label="label || undefined"
     :aria-hidden="label ? undefined : 'true'"
@@ -84,7 +91,7 @@ export default {
   <i
     v-else
     class="icon ui-icon"
-    :class="[name, `ui-icon--size-${ size }`, `ui-icon--tone-${ tone }`, { 'icon-spin': spin }]"
+    :class="[name, `ui-icon--size-${ size }`, hue ? `ui-icon--hue-${ hue }` : `ui-icon--tone-${ tone }`, { 'icon-spin': spin }]"
     :role="label ? 'img' : undefined"
     :aria-label="label || undefined"
     :aria-hidden="label ? undefined : 'true'"
@@ -113,6 +120,15 @@ export default {
   &--tone-asking    { color: var(--status-asking); }
   &--tone-waiting   { color: var(--status-waiting); }
   &--tone-error     { color: var(--status-error); }
+
+  &--hue-violet { color: var(--dev-hue-violet); }
+  &--hue-blue   { color: var(--dev-hue-blue); }
+  &--hue-green  { color: var(--dev-hue-green); }
+  &--hue-orange { color: var(--dev-hue-orange); }
+  &--hue-red    { color: var(--dev-hue-red); }
+  &--hue-teal   { color: var(--dev-hue-teal); }
+  &--hue-gray   { color: var(--dev-hue-gray); }
+  &--hue-mauve  { color: var(--dev-hue-mauve); }
 }
 
 /* A drawn mark is a box of its font size, square, the glyph filling it. */

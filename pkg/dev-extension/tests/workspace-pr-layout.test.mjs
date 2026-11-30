@@ -38,7 +38,7 @@ test('nothing unsent, nothing drawn: no "Your review" box, no PR-level composer,
   assert.match(pr, /const trackerShown = computed\(\(\) => !!findingsBox\.value \|\| !!repliesBox\.value \|\| pendingOnGithub\.value > 0\);/);
 });
 
-test('the header: the title, one state badge, and one split button before ×; on a phone the same face in the footer', () => {
+test('the header: the number as a link, the author, the title, one state badge, one split button before ×; on a phone the face in the footer', () => {
   const head = template.slice(template.indexOf('<template #head>'), template.indexOf('</template>', template.indexOf('<template #head>')));
 
   assert.equal((head.match(/<SplitButton\b/g) || []).length, 1);
@@ -46,17 +46,22 @@ test('the header: the title, one state badge, and one split button before ×; on
   assert.match(head, /:menu="menuRows"[\s\S]{0,300}menu-min="220px"\n\s+menu-max="320px"/);
   assert.match(template, /<template #footer>\n\s+<SplitButton\n\s+v-if="detail && sheetNarrow"[\s\S]{0,500}block\n\s+more-sheet/);
   assert.match(template, /<UiActionSheet\n\s+v-if="moreSheet && detail"\n\s+:title="detail\.meta\.title"\n\s+:items="sheetRows"/);
-  // One state badge: the second "approved" badge went, the sentence says it.
-  const title = template.slice(template.indexOf('<template #title>'), template.indexOf('</template>', template.indexOf('<template #title>')));
+  // The number links to GitHub and the author to their profile, then the title and one state badge (the second
+  // "approved" badge went, the sentence says it); no "N items need you" (the second design, 2026-11-30).
+  const title = template.slice(template.indexOf('<template #title>'), template.indexOf('<template #head>'));
 
-  assert.equal((title.match(/<UiBadge\b/g) || []).length, 1);
+  assert.match(title, /<UiLink\n\s+v-if="detail && !sheetNarrow"\n\s+:href="detail\.meta\.url"\n\s+external\n\s+data-testid="pr-number"/);
+  assert.match(title, /data-testid="pr-author"/);
+  assert.equal((title.match(/:tone="stateTone"/g) || []).length, 1);
+  assert.doesNotMatch(title, /need you|needs you/);
 });
 
 test('one scroller, the bands in order, the tab bar in a StickyBar, Files as tall as the scroller under it', () => {
   const at = (needle) => template.indexOf(needle);
 
   assert.match(template, /<Box\n\s+ref="scrollEl"\n\s+scroll="y"\n\s+fill\n\s+scroll-pad-top="42"/);
-  assert.ok(at('data-testid="pr-status"') < at('data-pr-tracker-box'), 'the sentence before the tracker');
+  // The sentence and the reviewers are the conversation's Summary row now, not a band over the tabs.
+  assert.ok(at('<StickyBar') < at('data-testid="pr-status"'), 'the tabs, then the summary\'s sentence');
   assert.ok(at('data-testid="pr-status"') < at('layout="strip"'), 'the sentence, then the reviewers');
   assert.ok(at('<StickyBar') < at('data-pr-tracker-box'), 'the tabs before the tracker');
   assert.match(template, /<StickyBar\n\s+v-if="detail"\n\s+controls\n\s+>\n\s+<UiTabBar[\s\S]{0,100}size="sm"/);
@@ -64,22 +69,32 @@ test('one scroller, the bands in order, the tab bar in a StickyBar, Files as tal
   assert.match(pr, /filesHeight\.value = Math\.max\(240, el\.clientHeight - 32 - 10\);/);
 });
 
-test('the status block: the sentence as a status row, the reviewers strip with every review state, Details', () => {
-  assert.match(template, /<Row\n\s+role="status"[\s\S]{0,100}data-testid="pr-status"\n\s+data-pr-focus="status"/);
-  assert.match(template, /<Reviewers\n\s+ref="reviewersRef"\n\s+layout="strip"[\s\S]{0,500}:viewer="viewerLogin\(\)"/);
+test('the summary row: the sentence as a status row, the reviewers strip with every review state, the facts, the description', () => {
+  assert.match(template, /v-if="e\.kind === 'summary'"\n\s+gap="3"\n\s+data-testid="pr-status-block"/);
+  assert.match(template, /<Row\n\s+role="status"[\s\S]{0,200}data-testid="pr-status"\n\s+data-pr-focus="status"/);
+  assert.match(template, /<Reviewers\n\s+:ref="setReviewersRef"\n\s+layout="strip"[\s\S]{0,500}:viewer="viewerLogin\(\)"/);
+  assert.equal((template.match(/<Reviewers\b/g) || []).length, 1, 'one reviewers strip, in the summary');
   // Every non-author review's state, DISMISSED included: #19667 said "No reviewers assigned yet" because it was dropped.
   assert.match(pr, /reviewed: reviewerRows\.value\.filter\(\(r: Json\) => r\.state !== 'REQUESTED' && keep\(r\.login\)\)/);
   assert.match(pr, /reviewerSuggestions\(detail\.value, /);
-  assert.match(template, /<UiFacts\n\s+v-if="!sheetNarrow \|\| detailsOpen"/);
+  assert.match(template, /<UiFacts\n\s+layout="strip"\n\s+:rows="detailFacts"/);
+  assert.match(template, /aria-label="Description"/);
 });
 
-test('the conversation: chips in a group, the ⓘ popover, the description clamped, review bodies clamped, rows folded', () => {
+test('the conversation: the views in a group, the ⓘ popover, sections with their own filters, every entry a row opened in place', () => {
   assert.match(template, /role="group"\n\s+aria-label="Which comments to show"/);
   assert.match(template, /icon="icon-info"\n\s+size="md"\n\s+aria-label="Keyboard shortcuts"/);
   assert.doesNotMatch(template, /J and K go to/);
   assert.match(template, /:clamp="descWhole \? '' : '160px'"\n\s+clamp-label="Show the whole description"/);
   assert.match(template, /clamp="72px"\n\s+clamp-label="Show the whole review"/);
-  assert.match(template, /<UiDisclosure\n\s+v-else\n\s+row\n\s+:open="!!openRows\[e\.key\]"/);
+  assert.match(template, /v-for="sec in sections"[\s\S]{0,200}as="section"/);
+  assert.match(template, /role="group"\n\s+:aria-label="`Show in \$\{ sec\.label \}`"/);
+  assert.match(template, /<UiChip\n\s+v-for="k in sec\.kinds"[\s\S]{0,200}:hue="k\.on \? k\.hue : ''"/);
+  assert.match(template, /@click="setKinds\(sec\.id, sec\.keys, true\)"[\s\S]{0,80}All/);
+  assert.match(template, /@click="setKinds\(sec\.id, sec\.keys, false\)"[\s\S]{0,80}Clear/);
+  assert.match(template, /<UiFeedRow\n\s+v-for="e in sec\.rows"\n\s+:key="e\.key"\n\s+:open="rowOpen\(e\)"/);
+  assert.match(template, /:code="partOn\(sec\.id, 'code'\)"\n\s+:latest="!partOn\(sec\.id, 'earlier'\)"/);
+  assert.match(template, /:data-anchor="e\.key"/);
 });
 
 test('the props and emits the rail binds: `verdict`, and `action` for the skills the host runs', () => {

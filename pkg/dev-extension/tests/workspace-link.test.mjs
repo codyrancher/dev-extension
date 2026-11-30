@@ -124,7 +124,7 @@ test('nextup-workspace-modal.md §3: a section\'s focus, a discussion\'s convers
   assert.match(jump, /if \(key === 'description' \|\| key === 'summary' \|\| key === 'checklist'\) \{\n\s+landDescription\(\);/);
   assert.equal((prView.match(/testid="pr-face"\n/g) || []).length, 2, 'the face, in the header and in the phone\'s footer');
   assert.match(prView, /data-testid="pr-status"\n\s+data-pr-focus="status"/);
-  assert.match(prView, /<Reviewers\n\s+ref="reviewersRef"\n\s+layout="strip"/);
+  assert.match(prView, /<Reviewers\n\s+:ref="setReviewersRef"\n\s+layout="strip"/);
   assert.match(prView, /aria-label="Description"/);
   assert.match(prView, /if \(key\.startsWith\('check:'\)\) \{\n\s+tab\.value = 'checks';\n\s+openNamedCheck\(key\.slice\('check:'\.length\)\);/);
   // One highlight (design/attention.ts), in place of the rail's 2.4s flash.

@@ -37,6 +37,15 @@ export default {
       default: '',
     },
 
+    /**
+     * A categorical hue (`--dev-hue-*`): tinted as `color` is, from a token. A filter chip of a kind of row, on,
+     * matching the rows' icons; off, leave it empty and the chip is plain.
+     */
+    hue: {
+      type:    String,
+      default: '',
+    },
+
     /** Subtle borderless chip style for inline strips and quiet toolbar controls. */
     subtle: {
       type:    Boolean,
@@ -91,7 +100,7 @@ export default {
       `ui-chip--tone-${ tone }`,
       {
         'ui-chip--selected':  selected,
-        'ui-chip--tinted':    !!color && !swatch,
+        'ui-chip--tinted':    !!(color || hue) && !swatch,
         'ui-chip--subtle':    subtle,
         'ui-chip--square':    square,
         'ui-chip--solid':     solid,
@@ -99,7 +108,7 @@ export default {
         'ui-chip--icon-only': iconOnly,
       },
     ]"
-    :style="color ? { '--ui-chip-tint': color } : undefined"
+    :style="color || hue ? { '--ui-chip-tint': color || `var(--dev-hue-${ hue })` } : undefined"
     :href="href"
     :target="external ? '_blank' : undefined"
     :rel="external ? 'noopener noreferrer' : undefined"
@@ -116,7 +125,7 @@ export default {
       `ui-chip--tone-${ tone }`,
       {
         'ui-chip--selected':  selected,
-        'ui-chip--tinted':    !!color && !swatch,
+        'ui-chip--tinted':    !!(color || hue) && !swatch,
         'ui-chip--subtle':    subtle,
         'ui-chip--square':    square,
         'ui-chip--solid':     solid,
@@ -124,7 +133,7 @@ export default {
         'ui-chip--icon-only': iconOnly,
       },
     ]"
-    :style="color ? { '--ui-chip-tint': color } : undefined"
+    :style="color || hue ? { '--ui-chip-tint': color || `var(--dev-hue-${ hue })` } : undefined"
     :disabled="disabled"
     :title="title || undefined"
   >

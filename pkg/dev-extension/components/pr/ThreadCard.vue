@@ -72,13 +72,15 @@ const props = withDefaults(defineProps<{
    * drafted replies and their actions alone; the feed draws the thread's own.
    */
   threadActions?: boolean;
+  /** Only the last message, with a press for the ones before it: the conversation's "Earlier replies" off. */
+  latest?: boolean;
   /**
    * Only the messages: replies drafted to what has no thread - a review's own summary - drawn under it
    * with the same Mark good, Edit, Discuss and Discard, and without a place, code or a Reply of its own.
    */
   bare?: boolean;
 }>(), {
-  commentStyle: null, discussing: () => ({}), sessions: () => ({}), selected: false, state: null, code: true, inDiff: false, raised: null, collapsed: () => ({}), threadActions: true, bare: false,
+  commentStyle: null, discussing: () => ({}), sessions: () => ({}), selected: false, state: null, code: true, inDiff: false, raised: null, collapsed: () => ({}), threadActions: true, bare: false, latest: false,
 });
 
 const emit = defineEmits<{
@@ -158,6 +160,12 @@ const messages = computed<Json[]>(() => {
 
   return drafts.length ? [...(c.value.thread || []), ...drafts] : (c.value.thread || []);
 });
+
+/** The earlier messages shown after all, by a press, while `latest` hides them. */
+const earlierShown = ref(false);
+/** The messages drawn: under `latest`, the last of them until the person asks for the rest. */
+const shownMessages = computed<Json[]>(() => (props.latest && !earlierShown.value ? messages.value.slice(-1) : messages.value));
+const earlierHidden = computed(() => messages.value.length - shownMessages.value.length);
 
 /** A discussion key that cannot collide with a finding's: GitHub's ids are not dev-api's. */
 function msgKey(t: Json): string {
@@ -658,8 +666,16 @@ defineExpose({ quoteReply });
         </UiLink>
       </Row>
       <Stack gap="2">
+        <UiButton
+          v-if="earlierHidden > 0"
+          variant="tertiary"
+          size="small"
+          @click="earlierShown = true"
+        >
+          Show {{ earlierHidden }} earlier {{ earlierHidden === 1 ? 'message' : 'messages' }}
+        </UiButton>
         <Box
-          v-for="(t, k) in messages"
+          v-for="(t, k) in shownMessages"
           :key="t.id || `at${ k }`"
           pad="3"
           :tone="t.pending || t.rd ? 'sunk' : 'surface'"

@@ -35,6 +35,7 @@ export { default as UiNavItem } from './UiNavItem.vue';
 export { default as UiToast } from './UiToast.vue';
 export { default as UiStepper } from './UiStepper.vue';
 export { default as UiDisclosure } from './UiDisclosure.vue';
+export { default as UiFeedRow } from './UiFeedRow.vue';
 export { default as UiMenuItem } from './UiMenuItem.vue';
 export { default as UiBrandButton } from './UiBrandButton.vue';
 export { default as UiList } from './UiList.vue';
