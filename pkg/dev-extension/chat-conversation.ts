@@ -874,18 +874,11 @@ export function useConversation(source: () => ConversationSource) {
     ].filter(Boolean);
     const usedCandidates = new Set<number>();
     const queued = (state.value.queue || []).map((raw: string, i: number) => {
-      const unwrapped = unwrapPasted(raw);
+      let text = unwrapPasted(raw);
 
-      // Only what the person typed. Another agent's message is queued like anything typed
-      // (`<agent-message from="…">`) and was drawn as "You · in Claude's queue" (2026-11-26).
-      if (isCliText(unwrapped) || noteFrom(unwrapped) !== null) {
-        return null;
-      }
-      const rawKey = promptKey(unwrapped);
-      const rawPrefix = unwrapped.replace(/(?:\.{3}|…)\s*$/, '').replace(/\s+/g, ' ').trim();
-      let text = unwrapped;
-
-      if (/(?:\.{3}|…)\s*$/.test(unwrapped)) {
+      if (/(?:\.{3}|…)\s*$/.test(text) && !isCliText(text) && noteFrom(text) === null) {
+        const rawKey = promptKey(text);
+        const rawPrefix = text.replace(/(?:\.{3}|…)\s*$/, '').replace(/\s+/g, ' ').trim();
         const hit = fullCandidates.findIndex((cand, idx) => {
           if (usedCandidates.has(idx)) {
             return false;
@@ -901,7 +894,9 @@ export function useConversation(source: () => ConversationSource) {
         }
       }
 
-      return {
+      // Only what the person typed. Another agent's message is queued like anything typed
+      // (`<agent-message from="…">`) and was drawn as "You · in Claude's queue" (2026-11-26).
+      return isCliText(text) || noteFrom(text) !== null ? null : {
         key: `queue-${ i }-${ text.slice(0, 24) }`, role: 'user', text, tools: [], thinking: '', images: [], at: '', queued: true, inQueue: true,
       };
     }).filter((m: any) => m?.text);
@@ -1762,6 +1757,11 @@ export function useConversation(source: () => ConversationSource) {
         pending.value = [...pending.value, entry];
       }
       unsent = () => {
+        if (entry && (!pending.value.some((x) => x.key === entry.key) || sentSeen(text, entry.sentAt, entries.value, hook.value, state.value.queue))) {
+          releaseImages(held.images);
+
+          return;
+        }
         pending.value = entry ? pending.value.filter((x) => x.key !== entry.key) : pending.value;
         if (!draft.value.trim()) {
           draft.value = held.draft;
@@ -1854,19 +1854,8 @@ export function useConversation(source: () => ConversationSource) {
         taskDone({ conversation: paneId.value, task: replied ? 'answered' : 'replied' });
       }
     } catch (e: any) {
-      await poll().catch(() => {});
-      const alreadyQueuedOrSent = !!entry && (
-        !pending.value.some((x) => x.key === entry.key) ||
-        sentSeen(text, entry.sentAt, entries.value, hook.value, state.value.queue)
-      );
-
-      if (alreadyQueuedOrSent) {
-        releaseImages(held.images);
-        error.value = '';
-      } else {
-        unsent();
-        error.value = e.message || String(e);
-      }
+      unsent();
+      error.value = e.message || String(e);
     } finally {
       sending.value = false;
       poll();

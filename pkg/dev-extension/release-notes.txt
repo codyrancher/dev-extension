@@ -8,6 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.874 2026-11-30 Queued messages with images or long lines stay in the queue without returning to the message box.
 0.3.873 2026-11-30 Queued messages with images or long lines stay in the queue without returning to the message box.
 0.3.872 2026-11-30 Documentation and walkthrough videos are updated; nothing in Dev looks different.
 0.3.871 2026-11-30 Documentation and walkthrough videos are updated; nothing in Dev looks different.
