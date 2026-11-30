@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 
-import { paneSendScript } from '../pane-send.mjs';
+import { paneSendScript, probeForSend } from '../pane-send.mjs';
 
 const lines = paneSendScript({ pane: '"mc-x"', file: '$F', frag: '$P', events: '' });
 const composerFn = lines.find((l) => l.startsWith('composer() {'));
@@ -36,4 +36,11 @@ test('Claude: its ❯ box, a wrapped message whole; a screen with no such box is
   assert.equal(composerOf('╭────╮\n│ > hi │\n╰────╯'), '', 'nothing found: the caller falls back to the whole screen');
   assert.ok(lines.includes('  box=$(composer "$screen"); [ -n "$box" ] || box=$screen'));
   assert.ok(lines.some((l) => l.includes('if printf \'%s\\n\' "$box" | grep -qF -f $P; then')));
+});
+
+test('probeForSend strips embedded image paths so the probe matches even when the CLI folds or wraps the image path', () => {
+  const msg = 'The video used a fake terminal /workspace/.images/agent-1/2026-11-30T08-17-27-067Z.jpg . We are supposed to be doing demos.';
+
+  assert.equal(probeForSend(msg), 'The video used a fake terminal');
+  assert.equal(probeForSend('/workspace/.images/agent-1/shot.png What is wrong here?'), 'What is wrong here?');
 });

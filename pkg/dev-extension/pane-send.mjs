@@ -49,6 +49,29 @@ const TRIES = 6;
 const READY_TRIES = 120;
 
 /**
+ * The probe fragment to look for in the composer after pasting `text`.
+ *
+ * Pasted image paths (`/workspace/.images/…jpg`) are replaced in Claude's composer with `[Image #1]`
+ * and word-wrap in an 80-column pane, so a probe that includes one fails a literal line match even
+ * while the surrounding sentence is sitting in the box. Stripping image paths first picks the plain
+ * words before or after the image; a message that is only an image path falls back to the path itself
+ * (and is matched in the composer by `[Image #1]`).
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function probeForSend(text) {
+  const raw = String(text || '');
+  const clean = raw
+    .split(/\r?\n|(?:^|\s)\/\S+\.(?:png|jpe?g|gif|webp|bmp)(?=\s|$)/i)
+    .map((s) => s.replace(/\s+/g, ' ').trim())
+    .find((s) => s.length >= 4)
+    || raw.replace(/\s+/g, ' ').trim();
+
+  return clean.slice(0, 48);
+}
+
+/**
  * The shell for one send, as lines. Ends by echoing exactly one word: see PANE_SEND_RESULTS.
  *
  * @param {object} o
@@ -129,6 +152,7 @@ export function paneSendScript({
     `screen=$(${ tmux } capture-pane -p -t ${ pane } 2>/dev/null) || done_ NOPANE`,
     'dialog "$screen" && done_ DIALOG',
     `start=$(printf '%s\\n' "$screen" | tail -6)`,
+    `start_q=$(printf '%s\\n' "$screen" | grep -c '^ *▸ ' || true)`,
     `${ tmux } load-buffer -b ${ buffer } ${ file } 2>/dev/null || done_ NOBUFFER`,
     `${ tmux } paste-buffer -b ${ buffer } -t ${ pane } -d -p 2>/dev/null || done_ NOPANE`,
     'seen=no',
@@ -143,7 +167,12 @@ export function paneSendScript({
     '  dialog "$screen" && done_ DIALOG',
     `  [ "$(printf '%s\\n' "$screen" | tail -6)" = "$start" ] || moved=yes`,
     '  box=$(composer "$screen"); [ -n "$box" ] || box=$screen',
+    '  [ "$(printf \'%s\\n\' "$screen" | grep -c \'^ *▸ \' || true)" -gt "$start_q" ] && [ -z "$(printf \'%s\\n\' "$box" | sed \'s/^ *[>❯] *//\' | tr -d \' \\t\\r\\n\')" ] && seen=yes',
     `  if printf '%s\\n' "$box" | grep -qF -f ${ frag }; then`,
+    '    seen=yes',
+    `  elif printf '%s\\n' "$box" | tr '\\r\\n\\t' '   ' | tr -s ' ' | grep -qF -f ${ frag }; then`,
+    '    seen=yes',
+    '  elif printf \'%s\\n\' "$box" | grep -qE \'\\[(Pasted text|Image|\\.\\.\\.Truncated text) #[0-9]+\'; then',
     '    seen=yes',
     // It was on screen and is not now, and the composer is the only place it was: entered.
     '  elif [ "$seen" = yes ]; then',

@@ -376,41 +376,53 @@ function agyListScreen(lines) {
  * @returns {string[]}
  */
 export function agyQueuedScreen(shown) {
-  let close = -1;
-
-  for (let i = shown.length - 1; i >= Math.max(0, shown.length - 10); i--) {
-    if (AGY_RULE.test(shown[i])) {
-      close = i;
-      break;
-    }
-  }
-  if (close < 1) {
-    return [];
-  }
   let open = -1;
 
-  for (let i = close - 1; i >= Math.max(0, close - 12); i--) {
-    if (AGY_RULE.test(shown[i])) {
-      open = i;
+  for (let close = shown.length - 1; close >= Math.max(1, shown.length - 16); close--) {
+    if (!AGY_RULE.test(shown[close])) {
+      continue;
+    }
+    let ruleAbove = -1;
+
+    for (let i = close - 1; i >= Math.max(0, close - 12); i--) {
+      if (AGY_RULE.test(shown[i])) {
+        ruleAbove = i;
+        break;
+      }
+    }
+    if (ruleAbove >= 1 && /^\s*(>|❯)(?!\s*\d+\.\s)/.test(shown[ruleAbove + 1] || '')) {
+      open = ruleAbove;
       break;
     }
   }
-  if (open < 1 || !/^\s*(>|❯)/.test(shown[open + 1] || '')) {
+  if (open < 1) {
     return [];
   }
   const queued = [];
+  let tail = '';
 
   for (let i = open - 1; i >= 0; i--) {
-    const m = AGY_QUEUED.exec(shown[i]);
+    const line = shown[i];
+    const m = AGY_QUEUED.exec(line);
 
-    if (!m) {
-      break;
-    }
-    const text = m[1].replace(AGY_QUEUED_HINT, '').trim();
+    if (m) {
+      const joined = `${ m[1] }${ tail ? ` ${ tail }` : '' }`.replace(AGY_QUEUED_HINT, '').trim();
 
-    if (text) {
-      queued.unshift(text);
+      tail = '';
+      if (joined) {
+        queued.unshift(joined);
+      }
+      continue;
     }
+    if (AGY_QUEUED_HINT.test(line) && !line.replace(AGY_QUEUED_HINT, '').trim()) {
+      continue;
+    }
+    // A wrapped continuation line under a `▸` queued item in a narrow pane.
+    if (/^\s{2,}\S/.test(line) && i > 0 && AGY_QUEUED.test(shown[i - 1])) {
+      tail = line.replace(AGY_QUEUED_HINT, '').trim();
+      continue;
+    }
+    break;
   }
 
   return queued;

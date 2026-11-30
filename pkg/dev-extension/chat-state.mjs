@@ -548,6 +548,15 @@ export function foldQueue(entries, sinceIndex = 0) {
   for (let i = sinceIndex; i < entries.length; i++) {
     const entry = entries[i];
 
+    if (entry.type === 'attachment' && entry.attachment?.type === 'queued_command') {
+      const key = promptKey(entry.attachment.prompt);
+      const at = key ? queue.findIndex((queued) => promptKey(queued) === key) : -1;
+
+      if (at >= 0) {
+        queue.splice(at, 1);
+      }
+      continue;
+    }
     if (entry.type !== 'queue-operation') {
       continue;
     }
@@ -569,8 +578,15 @@ export function foldQueue(entries, sinceIndex = 0) {
       break;
     }
     case 'remove': {
-      const at = queue.indexOf(content);
+      let at = queue.indexOf(content);
 
+      if (at < 0) {
+        const key = promptKey(content);
+
+        if (key) {
+          at = queue.findIndex((queued) => promptKey(queued) === key);
+        }
+      }
       // Nothing when it names nothing here: see above. The CLI writes these, and the front is
       // not a fair substitute for an item this fold never saw arrive.
       if (at >= 0) {
@@ -1305,6 +1321,32 @@ const UNRECORDED_AFTER = 20000;
  * survives all of it: nothing but this box and the terminal beside it can put a prompt into
  * that pane, and if the person typed one there directly, the message did go in.
  */
+/**
+ * Compare a recorded or screen-queued prompt key against a sent prompt key.
+ *
+ * A queued line read off a narrow pane (`▸ ...`) is often truncated at the right margin with `...`
+ * or `…`, sometimes mid-path (`/workspace/.imag...`) before `promptKey` could strip the image
+ * extension. Stripping a trailing truncated path or ellipsis allows the non-trivial prefix before
+ * the cut to match the full prompt key.
+ */
+export function matchesPromptKey(recordKey, wantedKey) {
+  if (wantedKey === null) {
+    return true;
+  }
+  if (recordKey === wantedKey) {
+    return true;
+  }
+  const clean = (k) => String(k || '')
+    .replace(/(?:^|\s)\/\S*(?:\.{3}|…)\s*$/, '')
+    .replace(/(?:\.{3}|…)\s*$/, '')
+    .trim();
+  const a = clean(recordKey);
+  const b = clean(wantedKey);
+  const shorter = Math.min(a.length, b.length);
+
+  return shorter >= 18 && (a.startsWith(b.slice(0, shorter)) || b.startsWith(a.slice(0, shorter)));
+}
+
 export function reconcilePending(pending, {
   entries = [], hook = null, queue = [], gone = false, busy = false, queuedCount = 0, now = Date.now(),
 } = {}) {
@@ -1315,23 +1357,15 @@ export function reconcilePending(pending, {
     // No claude to have taken it: the message is not going anywhere from here.
     return same(pending, pending.map((p) => (p.failed ? p : { ...p, failed: true })));
   }
-  const records = promptRecords(entries, hook, queue, now);
+  const turnRecords = promptRecords(entries, hook, [], now);
+  const queueRecords = promptRecords([], null, queue, now);
+  const records = [
+    ...turnRecords.map((r) => ({ ...r, fromQueue: false })),
+    ...queueRecords.map((r) => ({ ...r, fromQueue: true })),
+  ];
   const spent = new Set();
-  const matchesKey = (recordKey, wantedKey) => {
-    if (wantedKey === null) {
-      return true;
-    }
-    if (recordKey === wantedKey) {
-      return true;
-    }
-    // A queued line read off a narrow pane (`▸ ...`) can be truncated at the right margin: a
-    // non-trivial prefix match (>= 24 chars) is the same queued prompt.
-    const shorter = Math.min(recordKey.length, wantedKey.length);
-
-    return shorter >= 24 && (recordKey.startsWith(wantedKey.slice(0, shorter)) || wantedKey.startsWith(recordKey.slice(0, shorter)));
-  };
   const claim = (from, wanted) => {
-    const hit = records.findIndex((r, i) => !spent.has(i) && r.at >= from - GRACE && matchesKey(r.key, wanted));
+    const hit = records.findIndex((r, i) => !spent.has(i) && (wanted !== null || !r.fromQueue) && r.at >= from - GRACE && matchesPromptKey(r.key, wanted));
 
     if (hit >= 0) {
       spent.add(hit);

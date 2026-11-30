@@ -1,1 +1,1 @@
-0.3.872	784e4c497b803d4d	Documentation and walkthrough videos are updated; nothing in Dev looks different.
+0.3.873	784e4c497b803d4d	Queued messages with images or long lines stay in the queue without returning to the message box.

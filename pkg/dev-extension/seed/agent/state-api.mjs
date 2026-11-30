@@ -2351,7 +2351,7 @@ async function paneType(input) {
     }
     const file = `/tmp/.say-${ crypto.randomBytes(6).toString('hex') }`;
     // Enough of the first line to be this message and not other text on the screen; see pane-send.mjs.
-    const probe = (text.split('\n').find((l) => l.trim()) || text).trim().slice(0, 48);
+    const probe = typeof lib.probeForSend === 'function' ? lib.probeForSend(text) : (text.split('\n').find((l) => l.trim()) || text).trim().slice(0, 48);
     const script = [
       `cat > ${ file } || { rm -f ${ file }; echo NOBUFFER; exit 0; }`,
       `printf '%s' ${ Buffer.from(probe, 'utf8').toString('base64') } | base64 -d > ${ file }.frag`,

@@ -423,6 +423,26 @@ test('a pending message sent while agy is busy or has queued items is marked inQ
   assert.deepEqual(retired, []);
 });
 
+test('a truncated queue line cut mid-image-path (`▸ ...`) matches the full sent message, and an older queued item never retires a newer message by order', () => {
+  const full = 'The video used a fake terminal /workspace/.images/agent-1/2026-11-30T08-17-27-067Z.jpg . We are supposed to be doing demos.';
+  const truncatedOnScreen = 'The video used a fake terminal /workspace/.imag...';
+
+  // Pass 1 matches the truncated queue preview against the full message even though the cut is inside the image path.
+  assert.deepEqual(reconcilePending([{ text: full, sentAt: 1000 }], {
+    entries: [], hook: null, queue: [truncatedOnScreen], busy: true, queuedCount: 1, now: 2000,
+  }), []);
+
+  // A second message sent while an older message is already in the queue is NOT retired by the older queue item's timeless record.
+  const second = [{ text: 'I think we need to do a little more work on queued messages', sentAt: 5000 }];
+  const kept = reconcilePending(second, {
+    entries: [], hook: null, queue: [truncatedOnScreen], busy: true, queuedCount: 1, now: 5500,
+  });
+
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].text, second[0].text);
+  assert.equal(kept[0].inQueue, true);
+});
+
 // ── Which model and effort ran: read off real transcripts, field for field ─────────────────
 
 let uuid = 0;

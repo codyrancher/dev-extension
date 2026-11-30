@@ -41,7 +41,7 @@ import {
 } from './chat';
 import {
   ago, deriveState, foldModel, noModelEvidence, parseEntries, reconcilePending, unwrapPasted,
-  questionStep, isPreviewQuestion, chatAboutKey, paneAsk, isCliText,
+  questionStep, isPreviewQuestion, chatAboutKey, paneAsk, isCliText, promptKey, matchesPromptKey, sentSeen,
 } from './chat-state.mjs';
 import {
   dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen,
@@ -628,6 +628,8 @@ export function useConversation(source: () => ConversationSource) {
    * catches up with them (see prunePending).
    */
   const pending = ref<any[]>(readPending(paneId.value));
+  /** Full texts of messages sent in this conversation, so truncated terminal queue lines (`▸ ...`) expand back to the full prompt. */
+  const sentTexts = ref<string[]>(pending.value.map((p: any) => String(p?.text || '')).filter(Boolean));
   /**
    * Images being written into the pod, whose paths are already in the box.
    *
@@ -866,17 +868,52 @@ export function useConversation(source: () => ConversationSource) {
      * leaves phantoms behind (see foldQueue), so some of those cards were waiting on nothing at
      * all and would never have gone away.
      */
+    const fullCandidates = [
+      ...pending.value.map((p: any) => String(p?.text || '')),
+      ...sentTexts.value,
+    ].filter(Boolean);
+    const usedCandidates = new Set<number>();
     const queued = (state.value.queue || []).map((raw: string, i: number) => {
-      const text = unwrapPasted(raw);
+      const unwrapped = unwrapPasted(raw);
 
       // Only what the person typed. Another agent's message is queued like anything typed
       // (`<agent-message from="…">`) and was drawn as "You · in Claude's queue" (2026-11-26).
-      return isCliText(text) || noteFrom(text) !== null ? null : {
+      if (isCliText(unwrapped) || noteFrom(unwrapped) !== null) {
+        return null;
+      }
+      const rawKey = promptKey(unwrapped);
+      const rawPrefix = unwrapped.replace(/(?:\.{3}|…)\s*$/, '').replace(/\s+/g, ' ').trim();
+      let text = unwrapped;
+
+      if (/(?:\.{3}|…)\s*$/.test(unwrapped)) {
+        const hit = fullCandidates.findIndex((cand, idx) => {
+          if (usedCandidates.has(idx)) {
+            return false;
+          }
+          const candFlat = cand.replace(/\s+/g, ' ').trim();
+
+          return (rawPrefix.length >= 16 && candFlat.startsWith(rawPrefix)) || matchesPromptKey(rawKey, promptKey(cand));
+        });
+
+        if (hit >= 0) {
+          usedCandidates.add(hit);
+          text = fullCandidates[hit];
+        }
+      }
+
+      return {
         key: `queue-${ i }-${ text.slice(0, 24) }`, role: 'user', text, tools: [], thinking: '', images: [], at: '', queued: true, inQueue: true,
       };
     }).filter((m: any) => m?.text);
 
-    const extra = [...echoes.value, ...queued, ...pending.value];
+    const queuedKeys = queued.map((q: any) => promptKey(q.text)).filter(Boolean);
+    const remainingPending = pending.value.filter((p: any) => {
+      const pk = promptKey(p?.text || '');
+
+      return !pk || !queuedKeys.some((qk: string) => matchesPromptKey(qk, pk));
+    });
+
+    const extra = [...echoes.value, ...queued, ...remainingPending];
 
     return extra.length ? [...messages.value, ...extra] : messages.value;
   });
@@ -1154,7 +1191,7 @@ export function useConversation(source: () => ConversationSource) {
     }
     // Enough of the first line to be this message and not some other text on the screen, and
     // short enough that the composer's own wrapping cannot break it across two lines.
-    const probe = (firstLine(text) || text).trim().slice(0, 48);
+    const probe = (text.split(/\r?\n|(?:^|\s)\/\S+\.(?:png|jpe?g|gif|webp|bmp)(?=\s|$)/i).map((s) => s.replace(/\s+/g, ' ').trim()).find((s) => s.length >= 4) || firstLine(text) || text).trim().slice(0, 48);
     const pane = `"mc-${ paneId.value }"`;
     const out = await run([
       `F=/tmp/.chat-say-${ Date.now().toString(36) }`,
@@ -1618,8 +1655,8 @@ export function useConversation(source: () => ConversationSource) {
       hook:        hook.value,
       queue:       state.value.queue,
       gone:        pane.value.gone,
-      busy:        cli.value === 'agy' && state.value.phase === 'working',
-      queuedCount: Number((state.value as any).agyQueued) || 0,
+      busy:        state.value.phase === 'working',
+      queuedCount: Math.max(Number((state.value as any).agyQueued) || 0, (state.value.queue || []).length),
     } as any) as any[];
   }
 
@@ -1719,6 +1756,9 @@ export function useConversation(source: () => ConversationSource) {
       draft.value = '';
       draftImages.value = {};
       if (entry) {
+        if (!sentTexts.value.includes(text)) {
+          sentTexts.value = [...sentTexts.value.slice(-30), text];
+        }
         pending.value = [...pending.value, entry];
       }
       unsent = () => {
@@ -1814,8 +1854,19 @@ export function useConversation(source: () => ConversationSource) {
         taskDone({ conversation: paneId.value, task: replied ? 'answered' : 'replied' });
       }
     } catch (e: any) {
-      unsent();
-      error.value = e.message || String(e);
+      await poll().catch(() => {});
+      const alreadyQueuedOrSent = !!entry && (
+        !pending.value.some((x) => x.key === entry.key) ||
+        sentSeen(text, entry.sentAt, entries.value, hook.value, state.value.queue)
+      );
+
+      if (alreadyQueuedOrSent) {
+        releaseImages(held.images);
+        error.value = '';
+      } else {
+        unsent();
+        error.value = e.message || String(e);
+      }
     } finally {
       sending.value = false;
       poll();

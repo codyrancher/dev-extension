@@ -485,3 +485,22 @@ test('queued messages drawn above the composer rule (`▸ ...`) populate screen.
   assert.deepEqual(state.queue, s.queue);
   assert.equal(state.agyQueued, 2);
 });
+
+test('queued messages above the composer rule are still read when a running task box sits below the composer', () => {
+  const rule = '─'.repeat(100);
+  const pane = [
+    '  Running command... 18s (esc to cancel)',
+    '▸ The video used a fake terminal /workspace/.imag... (alt+m to send immediately)',
+    rule,
+    '>',
+    rule,
+    '  ● [08:18:10] node record-editing-and-live.mjs running',
+    rule,
+    'esc to cancel                                     auto · Gemini 4 Argon · medium · 1 task(s)',
+  ].join('\n');
+  const s = agyScreen(pane);
+
+  assert.deepEqual(s.queue, [
+    'The video used a fake terminal /workspace/.imag...',
+  ]);
+});
