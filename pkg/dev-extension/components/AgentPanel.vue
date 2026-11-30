@@ -624,6 +624,18 @@ export default {
         return;
       }
 
+      this.restoredTab = true;
+      if (!this.optimisticIds.includes(id)) {
+        this.optimisticIds = [...this.optimisticIds, id];
+      }
+      if (!this.sessions.some((s) => s.id === id)) {
+        const cli = this.defaultCli === 'claude' ? '' : (this.defaultCli || '');
+
+        this.sessions = [...this.sessions, {
+          id, title: conversationLabel(id), state: 'none', cli,
+        }];
+      }
+
       this.active = id;
 
       if (!this.seen.includes(id)) {
@@ -702,25 +714,8 @@ export default {
     },
 
     show(id) {
-      if (!id) {
-        return;
-      }
-      this.restoredTab = true;
-      if (!this.optimisticIds.includes(id)) {
-        this.optimisticIds = [...this.optimisticIds, id];
-      }
-      if (!this.sessions.some((s) => s.id === id)) {
-        const cli = this.defaultCli === 'claude' ? '' : (this.defaultCli || '');
-
-        this.sessions = [...this.sessions, {
-          id, title: conversationLabel(id), state: 'none', cli,
-        }];
-      }
       this.select(id);
-      this.$nextTick(() => {
-        this.$refs.tabs?.select?.(id);
-        this.$nextTick(() => this.$refs.tabs?.select?.(id));
-      });
+      this.$nextTick(() => this.$refs.tabs?.select?.(id));
       focusConversation(id);
     },
 

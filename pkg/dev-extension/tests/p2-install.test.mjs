@@ -122,10 +122,10 @@ test('R11, R19: a refused create says refused, a conflict names the owner, and t
   assert.match(privileged.fix, /Allow privileged pods there, then press Retry setup/);
 });
 
-test('R13: a row\'s words and times: starting, slow past twice its usual time, ready with what it took; the heading turns on a failure', () => {
-  assert.equal(installRowWords({ state: 'running', elapsedMs: 48_000, typicalMs: 90_000 }), 'Starting · 48 s, usually 90 s');
-  assert.equal(installRowWords({ state: 'slow', elapsedMs: 240_000, typicalMs: 60_000 }), 'Taking longer than usual · 4 min, usually 60 s');
-  assert.equal(installRowWords({ state: 'ready', tookMs: 72_000 }), 'Ready · took 1 min 12 s');
+test('R13: a row\'s words: starting, slow past twice its usual time, ready; the heading turns on a failure', () => {
+  assert.equal(installRowWords({ state: 'running', elapsedMs: 48_000, typicalMs: 90_000 }), 'Starting');
+  assert.equal(installRowWords({ state: 'slow', elapsedMs: 240_000, typicalMs: 60_000 }), 'Taking longer than usual');
+  assert.equal(installRowWords({ state: 'ready', tookMs: 72_000 }), 'Ready');
   assert.equal(installRowWords({ state: 'ready', tookMs: 300 }), 'Ready');
   assert.equal(installRowWords({ state: 'waiting', removal: true }), 'Waiting');
   assert.equal(installDuration(600_000), '10 min');
@@ -179,11 +179,11 @@ test('D3, R9: more than one node, an architecture no image is built for, and a h
   assert.match(installCheckLocal(null).fix, /A hosted Rancher that hides it can't run Dev/);
 });
 
-test('R9, R17: the checklist in order, the time line last, a read that failed blocks as "couldn\'t check", and every preview draws', () => {
+test('R9, R17: the checklist in order, a read that failed blocks as "couldn\'t check", and every preview draws', () => {
   const lines = installChecksFrom({ cluster: { id: 'local' }, nodes: { error: 'nodes is forbidden' } });
 
-  assert.deepEqual(lines.map((l) => l.id), ['local', 'nodes', 'size', 'arch', 'time']);
-  assert.ok(lines.filter((l) => l.id !== 'local' && l.id !== 'time').every((l) => l.state === 'error' && /^Dev couldn't check/.test(l.text) && l.quote === 'nodes is forbidden'));
+  assert.deepEqual(lines.map((l) => l.id), ['local', 'nodes', 'size', 'arch']);
+  assert.ok(lines.filter((l) => l.id !== 'local').every((l) => l.state === 'error' && /^Dev couldn't check/.test(l.text) && l.quote === 'nodes is forbidden'));
   assert.equal(installChecksSummary(lines).text, 'Setup is blocked by 3 checks.');
   const running = installChecksFrom({});
 
@@ -193,7 +193,7 @@ test('R9, R17: the checklist in order, the time line last, a read that failed bl
     const p = installCheckPreview(id, '0.3.900');
     const drawn = installChecksFrom(p.reads, { leftover: p.leftover });
 
-    assert.ok(drawn.length >= 5, id);
+    assert.ok(drawn.length >= 4, id);
     assert.ok(drawn.every((l) => l.text), id);
     assert.ok(drawn.filter((l) => l.state === 'error' || l.state === 'warn').every((l) => l.fix), `${ id }: a warned or failed line has its fix`);
   }

@@ -241,19 +241,19 @@ export function installApiServiceFailure(apiService) {
   return installMessage('apiservice', {}, `${ available.reason || 'Unavailable' }: ${ available.message || '' }`.replace(/: $/, ''));
 }
 
-/** The words after a row's label, by state, with its times: "Starting · 48 s, usually 90 s". */
-export function installRowWords({ state, elapsedMs = 0, typicalMs = 0, tookMs = 0, removal = false }) {
+/** The words after a row's label, by state: "Starting", "Taking longer than usual", "Ready". */
+export function installRowWords({ state, removal = false }) {
   if (state === 'ready') {
-    return tookMs >= 1000 ? `${ removal ? 'Removed' : 'Ready' } · took ${ installDuration(tookMs) }` : (removal ? 'Removed' : 'Ready');
+    return removal ? 'Removed' : 'Ready';
   }
   if (state === 'failed') {
     return 'Failed';
   }
   if (state === 'slow') {
-    return `Taking longer than usual · ${ installDuration(elapsedMs) }, usually ${ installTypical(typicalMs) }`;
+    return 'Taking longer than usual';
   }
   if (state === 'running') {
-    return `${ removal ? 'Removing' : 'Starting' } · ${ installDuration(elapsedMs) }${ typicalMs ? `, usually ${ installTypical(typicalMs) }` : '' }`;
+    return removal ? 'Removing' : 'Starting';
   }
 
   return removal ? 'Waiting' : 'Not started';

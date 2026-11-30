@@ -20,11 +20,11 @@ import { releaseInstallCompare } from '../../release-install.mjs';
 import { consentToInstall, recheckBeforeConsent } from '../../install-gate';
 import { checksState, runInstallChecks } from '../../install-checks';
 import {
-  installChecksFrom, installCheckPreview, installChecksSummary, installCheckedWhen, installMeasuredWords, INSTALL_MEASURED,
+  installChecksFrom, installCheckPreview, installChecksSummary, installCheckedWhen, installMeasuredWords,
 } from '../../install-checks.mjs';
 import { installCreates, installObjectLine, installCreatesText } from '../../install-objects.mjs';
 import {
-  installRowSlow, installHeading, installCounter, installDuration, installTypical,
+  installRowSlow, installHeading, installCounter, installDuration,
 } from '../../install-messages.mjs';
 import { previewSetupRows, previewRemovalRows } from '../../install-previews.mjs';
 import { removalEnd, removalStays } from '../../install-removal.mjs';
@@ -287,9 +287,7 @@ export default {
     },
 
     clock() {
-      const usual = INSTALL_MEASURED.seconds * 1000;
-
-      return this.started ? `${ installDuration(this.now - this.started) } so far, usually about ${ installTypical(usual) }` : '';
+      return '';
     },
 
     interrupted() {

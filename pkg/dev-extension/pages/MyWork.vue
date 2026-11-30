@@ -10,7 +10,7 @@
 // so the header says whose it is when that is not the viewer's.
 import { NarrowMixin } from '../design/narrow';
 import {
-  Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiIconButton, UiMenu, UiText, UiDialog, UiSplitButton,
+  Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiText, UiDialog, UiSplitButton,
   UiSkeleton, UiEmptyState,
 } from '../ui';
 import HomeFrame from '../components/home/HomeFrame.vue';
@@ -44,7 +44,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiIconButton, UiMenu, UiText, UiDialog, UiSplitButton, UiSkeleton, UiEmptyState, HomeFrame,
+    Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiText, UiDialog, UiSplitButton, UiSkeleton, UiEmptyState, HomeFrame,
   },
 
   data() {
@@ -160,27 +160,6 @@ export default {
 
     updated() {
       return home.queue.checkedAt ? ago(home.queue.checkedAt) : '';
-    },
-
-    /** The phone's page menu: what the header's split holds on a desktop. */
-    pageMenu() {
-      const items = [
-        { id: 'github', label: 'Read GitHub now', icon: 'icon-git' },
-      ];
-
-      if (this.layout.editOption !== false) {
-        items.push(
-          { id: 'divider-edit', divider: true },
-          {
-            id:          'edit-0',
-            label:       'Edit My Work',
-            description: 'Edit the page using an agent',
-            icon:        'icon-edit',
-          },
-        );
-      }
-
-      return items;
     },
 
     /** Sample prompt for the Refresh split button's Edit My Work option. */
@@ -348,10 +327,6 @@ export default {
 
     // ── Customize: one card at the end of the column ──
 
-    pageMenuPick(id) {
-      this.refresh(id);
-    },
-
     customizePick(id) {
       const n = id === 'face' ? 0 : Number(String(id).replace('prompt-', ''));
 
@@ -407,34 +382,7 @@ export default {
         gap="2"
         align="center"
       >
-        <!-- A phone: two 44px icons, Refresh and a page menu (the designer's §2.1), so Next up's first card fits the first screen. -->
-        <template v-if="narrow">
-          <UiIconButton
-            icon="icon-refresh"
-            :aria-label="home.queue.reading ? 'Reading…' : 'Refresh'"
-            :aria-busy="home.queue.reading ? 'true' : undefined"
-            data-testid="my-work-refresh"
-            @click="refresh('refresh')"
-          />
-          <UiMenu
-            :items="pageMenu"
-            value=""
-            @select="pageMenuPick"
-          >
-            <template #toggle="{ open, toggle }">
-              <UiIconButton
-                icon="icon-actions"
-                aria-label="More for My Work"
-                aria-haspopup="menu"
-                :aria-expanded="open ? 'true' : 'false'"
-                data-testid="my-work-page-menu"
-                @click="toggle"
-              />
-            </template>
-          </UiMenu>
-        </template>
         <UiSplitButton
-          v-else
           variant="secondary"
           :options="refreshOptions"
           :disabled="home.queue.reading"

@@ -361,7 +361,6 @@ export function installChecksFrom(reads = {}, { leftover = null, sizeWarnOnly = 
     }
     lines.push(node ? installCheckArch(node) : installCheckUnreadable('arch', 'No node to read.'));
   }
-  lines.push(installTimeLine());
 
   return lines;
 }
