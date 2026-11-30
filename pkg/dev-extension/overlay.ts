@@ -232,11 +232,14 @@ export function toggleAgentPanel(): void {
  * its box from. `from` names it, as startAgentSession's does. Answers the conversation's id.
  */
 export async function startAgentConversationWith(prompt: string, from = ''): Promise<string> {
+  const instance = panelInstance();
+
+  if (!instance.open) {
+    instance.setOpen?.(true, { restored: false });
+  }
   const id = await startAgentSession('panel', from);
 
   writeDraft(id, prompt);
-  const instance = panelInstance();
-
   instance.setOpen?.(true);
   await instance.refresh?.().catch?.(() => {});
   instance.show?.(id);

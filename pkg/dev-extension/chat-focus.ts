@@ -17,6 +17,13 @@ export function focusConversation(id: string): void {
   if (!id) {
     return;
   }
+  if (typeof document !== 'undefined') {
+    const active = document.activeElement as HTMLElement | null;
+
+    if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) {
+      active.blur?.();
+    }
+  }
   wanted = { id, until: Date.now() + WAIT_MS };
   for (const listener of [...listeners]) {
     listener(id);

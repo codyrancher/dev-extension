@@ -157,7 +157,7 @@ export default {
     display:       flex;
     align-items:   center;
     gap:           var(--dev-space-4);
-    padding:       0 var(--dev-inset) 0 calc(var(--dev-nav-pad-l, 20px) - 8px);
+    padding:       0 calc(var(--dev-inset) - 8px) 0 calc(var(--dev-nav-pad-l, 20px) - 8px);
     border-bottom: 1px solid var(--header-border, var(--border));
     background:    var(--header-bg, var(--nav-bg, var(--body-bg)));
     min-width:     0;

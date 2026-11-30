@@ -76,7 +76,7 @@ export default {
 }
 
 .dev-page-header__lede {
-  grid-column: 1 / -1;
+  grid-column: 1;
   grid-row:    2;
   max-width:   90ch;
   margin:      0;
@@ -88,11 +88,16 @@ export default {
 .dev-page-header__actions {
   grid-column:  2;
   grid-row:     1;
+  align-self:   center;
   justify-self: end;
   display:      flex;
   align-items:  center;
   flex-wrap:    wrap;
   gap:          var(--dev-space-2);
+}
+
+.dev-page-header:has(.dev-page-header__lede) .dev-page-header__actions {
+  grid-row: 1 / span 2;
 }
 
 @media (max-width: 760px) {

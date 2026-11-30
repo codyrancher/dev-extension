@@ -222,6 +222,11 @@ export default {
   },
 
   watch: {
+    defaultTab(val) {
+      if (val && this.tabs.some((t) => t.name === val && !t.active)) {
+        this.select(val);
+      }
+    },
     sortedTabs(tabs) {
       const {
         defaultTab,
@@ -234,7 +239,9 @@ export default {
       const windowHashTabMatch = tabs.find((t) => t.name === windowHash && !t.active);
       const firstTab = head(tabs) || null;
 
-      if (isEmpty(activeTab)) {
+      if (!isEmpty(defaultTab) && !isEmpty(tabs.find((t) => t.name === defaultTab && !t.active))) {
+        this.select(defaultTab);
+      } else if (isEmpty(activeTab)) {
         if (useHash && !isEmpty(windowHashTabMatch)) {
           this.select(windowHashTabMatch.name);
         } else if (!isEmpty(defaultTab) && !isEmpty(tabs.find((t) => t.name === defaultTab))) {

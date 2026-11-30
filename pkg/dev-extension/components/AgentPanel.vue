@@ -164,8 +164,10 @@ export default {
       // Which of them have ever been on top. A terminal is mounted on first visit and then kept
       // (an inactive panel is hidden with v-show), so coming back to a conversation is instant
       // and its scrollback is intact, while one nobody has opened here holds no socket at all.
-      seen:     [],
-      loading:  false,
+      seen:          [],
+      /** Conversations just started here that agents-api's cached listing may not have caught up with yet. */
+      optimisticIds: [],
+      loading:       false,
       error:    '',
       /** The conversation being forked, by id, while its copy is being made. */
       forking:  '',
@@ -355,12 +357,16 @@ export default {
       if (!this.admin) {
         return;
       }
+      const wasOpen = this.open;
 
       this.open = open;
       drawerLive.open = open;
       this.remember();
 
       if (open) {
+        if (wasOpen) {
+          return;
+        }
         panelPrompts().then((prompts) => {
           this.prompts = prompts;
         });
@@ -517,13 +523,21 @@ export default {
         // one running as nobody. It is not fatal - an agent with no Rancher identity can still
         // hold a conversation, and saying so beats refusing to open the panel - so the failure
         // is reported and the tabs load anyway.
-        this.identity = await ensureAgentCredential({ force: remint }).catch((e) => {
-          this.error = `The agent has no Rancher identity: ${ e?.message || e }`;
+        const [, fetched] = await Promise.all([
+          ensureAgentCredential({ force: remint }).then((id) => {
+            this.identity = id;
+          }).catch((e) => {
+            this.error = `The agent has no Rancher identity: ${ e?.message || e }`;
+            this.identity = '';
+          }),
+          panelSessions(),
+        ]);
+        const have = new Set(fetched.map((s) => s.id));
 
-          return '';
-        });
+        this.optimisticIds = (this.optimisticIds || []).filter((id) => !have.has(id));
+        const kept = this.sessions.filter((s) => this.optimisticIds.includes(s.id) && !have.has(s.id));
 
-        this.sessions = arrange(await panelSessions(), this.order);
+        this.sessions = [...arrange(fetched, this.order), ...kept];
       } catch (e) {
         // A list that could not be read is not a pod with no conversations: the tabs stay as they
         // were, and the panel says why they may not be current.
@@ -644,6 +658,9 @@ export default {
         // The CLI goes in when it is made, so Settings' model, effort and mode for that CLI are this one's.
         const id = await startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' });
 
+        if (!this.optimisticIds.includes(id)) {
+          this.optimisticIds = [...this.optimisticIds, id];
+        }
         this.sessions = [...this.sessions, {
           id, title: conversationLabel(id), state: 'none', cli: cli === 'claude' ? '' : cli,
         }];
@@ -672,6 +689,9 @@ export default {
         const id = await startAgentSession('panel', 'first-prompt');
 
         writeDraft(id, prompt);
+        if (!this.optimisticIds.includes(id)) {
+          this.optimisticIds = [...this.optimisticIds, id];
+        }
         this.sessions = [...this.sessions, {
           id, title: conversationLabel(id), state: 'none', cli: '',
         }];
@@ -682,8 +702,25 @@ export default {
     },
 
     show(id) {
+      if (!id) {
+        return;
+      }
+      this.restoredTab = true;
+      if (!this.optimisticIds.includes(id)) {
+        this.optimisticIds = [...this.optimisticIds, id];
+      }
+      if (!this.sessions.some((s) => s.id === id)) {
+        const cli = this.defaultCli === 'claude' ? '' : (this.defaultCli || '');
+
+        this.sessions = [...this.sessions, {
+          id, title: conversationLabel(id), state: 'none', cli,
+        }];
+      }
       this.select(id);
-      this.$nextTick(() => this.$refs.tabs?.select?.(id));
+      this.$nextTick(() => {
+        this.$refs.tabs?.select?.(id);
+        this.$nextTick(() => this.$refs.tabs?.select?.(id));
+      });
       focusConversation(id);
     },
 
@@ -733,6 +770,7 @@ export default {
         return;
       }
 
+      this.optimisticIds = (this.optimisticIds || []).filter((item) => item !== id);
       this.sessions = this.sessions.filter((session) => session.id !== id);
       this.seen = this.seen.filter((name) => name !== id);
 

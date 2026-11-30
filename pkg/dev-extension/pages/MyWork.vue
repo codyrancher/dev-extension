@@ -171,23 +171,22 @@ export default {
       if (this.layout.editOption !== false) {
         items.push(
           { id: 'divider-edit', divider: true },
-          ...this.editSamplePrompts.map((prompt, i) => ({
-            id:          `edit-${ i }`,
-            label:       i === 0 ? 'Edit My Work' : prompt,
-            description: i === 0 ? prompt : undefined,
-            icon:        i === 0 ? 'icon-edit' : undefined,
-          })),
+          {
+            id:          'edit-0',
+            label:       'Edit My Work',
+            description: 'Edit the page using an agent',
+            icon:        'icon-edit',
+          },
         );
       }
 
       return items;
     },
 
-    /** Sample prompts for the Refresh split button's Edit My Work option: the first removes the edit option itself. */
+    /** Sample prompt for the Refresh split button's Edit My Work option. */
     editSamplePrompts() {
       return [
-        'On My Work, remove the Edit My Work option',
-        ...this.customizePrompts,
+        this.customizePrompts[0] || 'On My Work, move My pull requests above Next up',
       ];
     },
 
@@ -200,12 +199,12 @@ export default {
       if (this.layout.editOption !== false) {
         items.push(
           { id: 'divider-edit', divider: true },
-          ...this.editSamplePrompts.map((prompt, i) => ({
-            id:          `edit-${ i }`,
-            label:       i === 0 ? 'Edit My Work' : prompt,
-            description: i === 0 ? prompt : undefined,
-            icon:        i === 0 ? 'icon-edit' : undefined,
-          })),
+          {
+            id:          'edit-0',
+            label:       'Edit My Work',
+            description: 'Edit the page using an agent',
+            icon:        'icon-edit',
+          },
         );
       }
 

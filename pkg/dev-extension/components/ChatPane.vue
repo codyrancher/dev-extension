@@ -30,6 +30,7 @@ import { readLook } from '../look';
 import { toolGroup } from '../chat-state.mjs';
 import { useImageFont } from '../draft-images.mjs';
 import { AGY_MODES } from '../agy-model.mjs';
+import { readDraft } from '../page-memory.mjs';
 import { takeConversationFocus, onConversationFocus, focusUnlessBusy } from '../chat-focus';
 import { scrollHeld } from '../design/attention';
 import PodFileViewer from './PodFileViewer.vue';
@@ -360,9 +361,6 @@ export default {
       if (s.agyWarning) {
         return s.agyWarning;
       }
-      if (s.agyQueued) {
-        return `${ s.agyQueued } in ${ this.agentName }'s queue`;
-      }
 
       return s.update || s.context || '';
     },
@@ -683,6 +681,12 @@ export default {
 
     /** The cursor into the box, when this conversation was asked to have it; not on a touch screen, where it is a keyboard. */
     takeFocus() {
+      const saved = readDraft(this.paneId);
+
+      if (saved && !this.draft) {
+        this.draft = saved;
+        this.$nextTick(() => this.autoGrow());
+      }
       if (takeConversationFocus(this.paneId) && !this.coarse) {
         this.$nextTick(() => focusUnlessBusy(this.boxEl()));
       }

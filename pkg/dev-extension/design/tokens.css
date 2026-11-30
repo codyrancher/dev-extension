@@ -40,7 +40,7 @@
    * phone - design/mobile.css moves it down a step, which is the only place it changes.
    */
   --dev-inset:       var(--dev-space-5);
-  --dev-page-top:    var(--dev-space-2);
+  --dev-page-top:    var(--dev-space-4);
   --dev-gutter-wide: 18px;
   --dev-card-pad:    16px;
   --dev-card-gap:    var(--dev-space-4);
