@@ -12,6 +12,12 @@ export default {
   components: { RcButton },
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     /**
      * ── workspace design ── `danger` is a destructive action: the error color on the secondary's shape, never filled
      * (a finding's Delete beside its filled Mark good), an error tint under a pointer or a press. `success`
@@ -87,6 +93,7 @@ export default {
 
 <template>
   <RcButton
+    v-clean-tooltip="title || undefined"
     class="ui-button"
     :class="[`ui-button--${ size }`, { 'ui-button--uniform': !!minWidth, 'ui-button--done': done && !busy, 'ui-button--danger': variant === 'danger', 'ui-button--success': variant === 'success', 'ui-button--flush': flush }]"
     :style="minWidth ? { minWidth } : undefined"

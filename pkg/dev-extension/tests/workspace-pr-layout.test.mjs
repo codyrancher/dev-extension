@@ -41,11 +41,12 @@ test('nothing unsent, nothing drawn: no "Your review" box, no PR-level composer,
 test('the header: the number as a link, the author, the title, one state badge, one split button before ×; on a phone the face in the footer', () => {
   const head = template.slice(template.indexOf('<template #head>'), template.indexOf('</template>', template.indexOf('<template #head>')));
 
-  assert.equal((head.match(/<SplitButton\b/g) || []).length, 1);
+  // One action button (action-registry.mjs): prFace and prMenu as the view's own presses, and Edit actions….
+  assert.equal((head.match(/<ActionButton\b/g) || []).length, 1);
   assert.doesNotMatch(head, /<UiButton|<UiLink|<UiLinkAction/);
-  assert.match(head, /:menu="menuRows"[\s\S]{0,300}menu-min="220px"\n\s+menu-max="320px"/);
-  assert.match(template, /<template #footer>\n\s+<SplitButton\n\s+v-if="detail && sheetNarrow"[\s\S]{0,500}block\n\s+more-sheet/);
-  assert.match(template, /<UiActionSheet\n\s+v-if="moreSheet && detail"\n\s+:title="detail\.meta\.title"\n\s+:items="sheetRows"/);
+  assert.match(head, /:button="prButton"[\s\S]{0,600}menu-min="220px"\n\s+menu-max="320px"/);
+  assert.match(template, /<template #footer>\n\s+<ActionButton\n\s+v-if="detail && sheetNarrow"[\s\S]{0,700}block\n\s+:sheet="true"\n\s+:sheet-title="detail\.meta\.title"/);
+  assert.match(pr, /const offered = \[face\.value, \.\.\.menuRows\.value\.filter\(\(r: Json\) => !r\.divider\)\]/);
   // The number links to GitHub and the author to their profile, then the title and one state badge (the second
   // "approved" badge went, the sentence says it); no "N items need you" (the second design, 2026-11-30).
   const title = template.slice(template.indexOf('<template #title>'), template.indexOf('<template #head>'));
@@ -64,7 +65,7 @@ test('one scroller, the bands in order, the tab bar in a StickyBar, Files as tal
   assert.ok(at('<StickyBar') < at('data-testid="pr-status"'), 'the tabs, then the summary\'s sentence');
   assert.ok(at('data-testid="pr-status"') < at('layout="strip"'), 'the sentence, then the reviewers');
   assert.ok(at('<StickyBar') < at('data-pr-tracker-box'), 'the tabs before the tracker');
-  assert.match(template, /<StickyBar\n\s+v-if="detail"\n\s+controls\n\s+>\n\s+<UiTabBar[\s\S]{0,100}size="sm"/);
+  assert.match(template, /<StickyBar\n\s+v-if="detail"\n\s+controls\n\s+>\n\s+<Row[\s\S]{0,200}<UiTabBar[\s\S]{0,100}size="sm"/);
   assert.match(template, /:min-height="`\$\{ filesHeight \}px`"\n\s+:max-height="`\$\{ filesHeight \}px`"/);
   assert.match(pr, /filesHeight\.value = Math\.max\(240, el\.clientHeight - 32 - 10\);/);
 });
@@ -81,8 +82,9 @@ test('the summary row: the sentence as a status row, the reviewers strip with ev
   assert.match(template, /aria-label="Description"/);
 });
 
-test('the conversation: the views in a group, the ⓘ popover, sections with their own filters, every entry a row opened in place', () => {
-  assert.match(template, /role="group"\n\s+aria-label="Which comments to show"/);
+test('the conversation: one view of everything, the ⓘ popover beside the tabs, sections with their own filters, every entry a row opened in place', () => {
+  assert.doesNotMatch(template, /aria-label="Which comments to show"/, 'no Needs you / Waiting / Everything picker: it always shows everything');
+  assert.match(pr, /const filterNow = computed\(\(\) => 'all'\);/);
   assert.match(template, /icon="icon-info"\n\s+size="md"\n\s+aria-label="Keyboard shortcuts"/);
   assert.doesNotMatch(template, /J and K go to/);
   assert.match(template, /:clamp="descWhole \? '' : '160px'"\n\s+clamp-label="Show the whole description"/);
@@ -120,6 +122,17 @@ test('the phone action sheet keeps the caret menu\'s group dividers', () => {
   const view = fs.readFileSync(new URL('../components/WorkspacePr.vue', import.meta.url), 'utf8');
   const sheet = fs.readFileSync(new URL('../ui/base/UiActionSheet.vue', import.meta.url), 'utf8');
 
-  assert.match(view, /const sheetRows = computed\(\(\) => menuRows\.value\.map\(\(r: Json\) => \(r\.divider \? \{ id: r\.id, divider: true \} :/);
+  const button = fs.readFileSync(new URL('../components/actions/ActionButton.vue', import.meta.url), 'utf8');
+
+  assert.match(view, /<ActionButton\n\s+v-if="detail && sheetNarrow"/);
+  // The sheet is the action button's: its actions, a rule, the place's own rows, a rule, Edit actions….
+  assert.match(button, /\.\.\.\(own\.length \? \[\{ id: '__own', divider: true \}, \.\.\.own\] : \[\]\),\n\s+\{ id: '__last', divider: true \},/);
   assert.match(sheet, /<div\n\s+v-if="row\.divider"\n\s+role="separator"\n\s+class="ui-action-sheet__divider"\n\s+\/>\n\s+<button\n\s+v-else/);
+});
+
+test('a finding and a drafted reply show the lines they are on at every width, a phone\'s too (the person, 2026-12-01)', () => {
+  const view = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'components', 'WorkspacePr.vue'), 'utf8');
+
+  // The cards' `code` defaults on; the PR view used to turn it off under a phone's width, leaving a path and no code.
+  assert.doesNotMatch(view, /:code="!sheetNarrow"/);
 });

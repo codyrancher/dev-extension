@@ -78,7 +78,7 @@ export default {
       return installCreates();
     },
 
-    /** Which card: blocked (not an administrator), consent, progress, ready, removing, removed. */
+    /** Which card: blocked (dev-api not answering), consent, progress, ready, removing, removed. */
     view() {
       const p = this.preview;
 
@@ -86,7 +86,7 @@ export default {
         if (p === 'notice' || p === 'remove-review') {
           return p;
         }
-        if (['not-set-up', 'no-access', 'down'].includes(p)) {
+        if (p === 'down') {
           return 'blocked';
         }
         if (p === 'consent' || p.startsWith('checks-')) {
@@ -133,25 +133,17 @@ export default {
       return !!this.notice.installed && releaseInstallCompare(this.notice.installed, OUR_VERSION) > 0;
     },
 
-    /** Not an administrator, and dev-api does not answer them: which of three things is in the way (1.6). */
+    /**
+     * Not an administrator, and dev-api is not answering at all (1.6). Dev is for a Rancher whose one user is an
+     * administrator (the person, 2026-11-30): a refusal or a Rancher without Dev gets no card of its own.
+     */
     blocked() {
-      const phase = { 'not-set-up': 'needs-admin', down: 'needs-admin', 'no-access': 'no-access' }[this.preview] || this.install.phase;
-      const status = { down: 503, 'not-set-up': 404, 'no-access': 403 }[this.preview] ?? this.install.devApiStatus;
+      const phase = this.preview === 'down' ? 'needs-admin' : this.install.phase;
       const link = `${ ORIGIN() }/dashboard/dev/c/_/my-work`;
 
-      if (phase === 'needs-admin' && (status >= 500 || status === 0)) {
-        return {
-          title: 'Dev\'s services aren\'t answering', text: ['Dev is installed, but its services are not answering right now. A Rancher administrator can see why by opening Dev.'], face: { id: 'retry', label: 'Try again' }, menu: [{ id: 'copy', label: 'Copy a note for your administrator' }, { id: 'back', label: 'Back to Rancher' }], note: `Dev's services on this Rancher aren't answering. Could you open ${ link }? It shows which one is stuck and how to fix it.`,
-        };
-      }
       if (phase === 'needs-admin') {
         return {
-          title: 'Dev is for administrators for now', text: ['Dev hasn\'t been set up on this Rancher yet. A Rancher administrator sets it up by opening Dev once.', 'Nothing has been set up or saved for your account.'], face: { id: 'copy', label: 'Copy a note for your administrator' }, menu: [{ id: 'back', label: 'Back to Rancher' }], note: `Dev is installed on this Rancher but not set up yet. Could you open ${ link } and press Set up Dev? It takes about ${ installMeasuredWords() } and needs a Rancher administrator.`,
-        };
-      }
-      if (phase === 'no-access') {
-        return {
-          title: 'Dev is for administrators for now', text: ['Only Rancher administrators can use Dev on this Rancher for now.', 'Nothing has been set up or saved for your account.'], face: { id: 'copy', label: 'Copy a note for your administrator' }, menu: [{ id: 'back', label: 'Back to Rancher' }], note: `I tried to open Dev on this Rancher (${ link }). It is for administrators only for now. Could you let me know when I can use it?`,
+          title: 'Dev\'s services aren\'t answering', text: ['Dev is installed, but its services are not answering right now. A Rancher administrator can see why by opening Dev.'], face: { id: 'retry', label: 'Try again' }, menu: [{ id: 'copy', label: 'Copy a note for your administrator' }, { id: 'back', label: 'Back to Rancher' }], note: `Dev's services on this Rancher aren't answering. Could you open ${ link }? It shows which one is stuck and how to fix it.`,
         };
       }
 
@@ -255,7 +247,7 @@ export default {
     heading() {
       // The setup page on a cluster that is set up (no setup under way): the rows are a report, not a setup.
       if (this.page && !this.preview && this.install.phase !== 'bootstrapping' && !(this.install.setupStartedAt && !this.install.setupDoneAt) && !this.tally.failed) {
-        return { title: 'Dev\'s services', text: 'Each row is read from the cluster, with a link to its object in Rancher.' };
+        return { title: 'Dev\'s services', text: 'What runs on this cluster for your workspaces and agents.' };
       }
 
       return installHeading({ failed: this.blocking.failed, slow: this.blocking.slow });
@@ -652,7 +644,7 @@ export default {
         as="p"
         tone="muted"
       >
-        {{ reinstall ? 'Dev runs a few services in this Rancher\'s own cluster. An earlier Dev left them here; nothing new has been created.' : 'Dev runs a few services in this Rancher\'s own cluster. Nothing has been created yet.' }}
+        {{ reinstall ? 'Your workspaces and coding agents run on a few services in this Rancher\'s own cluster. An earlier install left them here; nothing new has been created.' : 'Your workspaces and coding agents run on a few services in this Rancher\'s own cluster. Nothing has been created yet.' }}
       </UiText>
       <Stack gap="2">
         <Row
@@ -768,7 +760,7 @@ export default {
         size="sm"
         tone="muted"
       >
-        You can remove all of it later from Settings → Remove Dev. Uninstalling the extension on Rancher's Extensions page alone leaves these services running.
+        You can remove all of it later from Settings → Remove Dev. Uninstalling the extension alone leaves these services running.
       </UiText>
       <SetupAction
         :face="consentFace"
@@ -872,7 +864,7 @@ export default {
         as="p"
         tone="muted"
       >
-        Set up in {{ took }}. Everything it created is listed in Settings → Remove Dev.
+        Set up in {{ took }}.
       </UiText>
       <Stack gap="2">
         <!-- "Everything" only once the shared browser is up too: while it downloads, Dev is ready and says how long the rest
@@ -897,7 +889,7 @@ export default {
           state="warn"
           data-testid="dev-setup-browser"
         >
-          The shared browser did not start. Dev works without it; it is only needed to attach recordings to GitHub.
+          The shared browser did not start. Only attaching recordings to GitHub needs it.
           <template #fix>
             Retry it from the menu here, or later on Tools, under the shared browser.
           </template>
@@ -909,7 +901,7 @@ export default {
         :now="now"
       />
       <UiText as="p">
-        Next, connect GitHub so Dev can show your work.
+        Next, connect GitHub so My Work can list your pull requests and issues.
       </UiText>
       <SetupAction
         :face="{ id: 'continue', label: 'Continue' }"

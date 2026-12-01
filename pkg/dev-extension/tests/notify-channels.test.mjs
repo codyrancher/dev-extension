@@ -75,7 +75,7 @@ test('criterion 3: each save or start shows its result on its own button, and it
   // the provider is asked, reads Saved on itself, and the outcome is the one line under the field.
   const sheet = read('components/connect/ConnectSheet.vue');
 
-  assert.match(sheet, /:busy="checking"\n\s+:done="saved \|\| copied"/);
+  assert.match(sheet, /:busy="checking"\n\s+:done="saved"/);
   assert.match(sheet, /<UiResultLine\n\s+:id="ids\.result"/);
   // Automations' Run now: in its own row, Starting, then Started for two seconds, or the error until the next press.
   const automations = read('components/automations/AutomationsTab.vue');

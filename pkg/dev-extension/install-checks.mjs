@@ -93,11 +93,12 @@ export const INSTALL_CHECK_RUNNING = {
   nodes: 'Counting nodes…',
   size:  'Measuring the node…',
   arch:  'Reading the node\'s architecture…',
+  fleet: 'Checking that Fleet can trust this Rancher\'s certificate…',
 };
 
 /** What a check that could not be answered says, by what it was about. */
 const COULD_NOT = {
-  local: 'this Rancher\'s own cluster', nodes: 'the nodes', size: 'the node\'s size', arch: 'the architecture',
+  local: 'this Rancher\'s own cluster', nodes: 'the nodes', size: 'the node\'s size', arch: 'the architecture', fleet: 'Rancher\'s certificate settings',
 };
 
 /** A check that failed to read: blocks, like a failed one, and quotes Rancher's message. */
@@ -126,6 +127,28 @@ export function installCheckLocal(cluster) {
     text:   'Dev can\'t see this Rancher\'s own cluster.',
     fix:    'Dev installs into the cluster Rancher itself runs on. A hosted Rancher that hides it can\'t run Dev.',
     quote:  '',
+    blocks: true,
+  };
+}
+
+/**
+ * `fleet`: Fleet's agents can trust this Rancher's certificate (fleet-tls.mjs, read by install-checks.ts). Workspaces are
+ * Fleet Bundles, so without it setup would finish and no workspace would ever start; it blocks, with the setting to
+ * change. `fleet` is `{ blocked, mode }` as read.
+ */
+export function installCheckFleet(fleet = {}) {
+  if (!fleet.blocked) {
+    return {
+      id: 'fleet', state: 'ok', text: 'Fleet can trust this Rancher\'s certificate.', fix: '', quote: '', blocks: false,
+    };
+  }
+
+  return {
+    id:     'fleet',
+    state:  'error',
+    text:   'Fleet can\'t trust this Rancher\'s certificate, so no workspace would start.',
+    quote:  `agent-tls-mode is ${ fleet.mode || 'strict' } and cacerts is empty`,
+    fix:    `This Rancher's certificate is from a public authority, and Strict only trusts the one in cacerts. ${ fleet.fix || '' }`.trim(),
     blocks: true,
   };
 }
@@ -217,7 +240,7 @@ export function installCheckArch(node) {
     id:     'arch',
     state:  'error',
     text:   `This node is ${ arch || 'of an unknown architecture' }. Dev's images are built for amd64 and arm64.`,
-    fix:    'Use an amd64 node.',
+    fix:    'Use an amd64 or arm64 node.',
     quote:  '',
     blocks: true,
   };
@@ -361,6 +384,11 @@ export function installChecksFrom(reads = {}, { leftover = null, sizeWarnOnly = 
     }
     lines.push(node ? installCheckArch(node) : installCheckUnreadable('arch', 'No node to read.'));
   }
+  if (reads.fleet === undefined) {
+    lines.push({ id: 'fleet', state: 'running', text: INSTALL_CHECK_RUNNING.fleet, fix: '', quote: '', blocks: true });
+  } else {
+    lines.push(failed(reads.fleet) ? installCheckUnreadable('fleet', reads.fleet.error) : installCheckFleet(reads.fleet));
+  }
 
   return lines;
 }
@@ -399,9 +427,12 @@ export function installCheckPreview(id, ours = '0.3.0') {
     status:   { capacity: { cpu: String(cpu), memory: `${ memKi }Ki` }, nodeInfo: { architecture: arch } },
   });
   const summary = (gib) => ({ node: { fs: { availableBytes: gib * GiB } } });
-  const healthy = { cluster: { id: 'local' }, nodes: [node(4, 16_194_592)], summary: summary(82) };
+  const healthy = {
+    cluster: { id: 'local' }, nodes: [node(4, 16_194_592)], summary: summary(82), fleet: { blocked: false, mode: 'system-store' },
+  };
   const reads = {
-    running:                { cluster: undefined, nodes: undefined, summary: undefined },
+    running:                { cluster: undefined, nodes: undefined, summary: undefined, fleet: undefined },
+    fleet:                  { ...healthy, fleet: { blocked: true, mode: 'strict', fix: 'In Rancher\'s Global Settings, set agent-tls-mode to System Store, then press Check again.' } },
     local:                  { ...healthy, cluster: null },
     nodes:                  { ...healthy, nodes: [node(4, 16_194_592), node(4, 16_194_592), node(4, 16_194_592)] },
     size:                   { ...healthy, nodes: [node(2, 3_980_000)], summary: summary(12) },
@@ -429,4 +460,4 @@ export function installCheckPreview(id, ours = '0.3.0') {
 }
 
 /** The preview ids, for visual-parity and the tests. */
-export const INSTALL_CHECK_PREVIEWS = ['running', 'local', 'nodes', 'size', 'size-warn', 'arch', 'unreadable', 'leftover', 'leftover-terminating', 'leftover-folders', 'leftover-newer'];
+export const INSTALL_CHECK_PREVIEWS = ['running', 'local', 'nodes', 'size', 'size-warn', 'arch', 'fleet', 'unreadable', 'leftover', 'leftover-terminating', 'leftover-folders', 'leftover-newer'];

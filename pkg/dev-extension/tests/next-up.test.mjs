@@ -475,7 +475,7 @@ test('a findings face never reads without its count: until the count is read it 
   assert.equal(nextUpRowActions(read).primary.label, 'Go through 1 finding');
   const widget = fs.readFileSync(path.join(here, '..', 'components', 'home', 'widgets', 'NextUpWidget.vue'), 'utf8');
 
-  assert.match(widget, /<UiSkeleton\n\s+v-if="!primaryOf\(item\)\.label"\n\s+width="120px"\n\s+data-testid="next-up-face-counting"/);
+  assert.match(widget, /<UiSkeleton\n\s+v-if="face && !face\.label"\n\s+width="120px"\n\s+data-testid="next-up-face-counting"/);
   for (const data of [{}, { pending: 0 }, { counting: true }]) {
     assert.notEqual(nextUpRowActions({ task: 'review-findings', workspace: 'lte-pr-9', data }).primary.label, 'Go through findings', JSON.stringify(data));
   }
@@ -557,7 +557,7 @@ test('every Next up runner refuses without a press, and every start asks the set
   const run = fs.readFileSync(path.join(here, '..', 'home', 'next-up-run.ts'), 'utf8');
   const runners = [...run.matchAll(/export async function (\w+)\(([^)]*)\)/g)];
 
-  assert.deepEqual(runners.map((m) => m[1]), ['startNextUp', 'markNextUp', 'undoDoneNextUp', 'unsnoozeNextUp']);
+  assert.deepEqual(runners.map((m) => m[1]), ['startNextUp', 'startNextUpPrompt', 'markNextUp', 'undoDoneNextUp', 'unsnoozeNextUp']);
   for (const [, name] of runners) {
     const body = run.slice(run.indexOf(`export async function ${ name }(`));
 

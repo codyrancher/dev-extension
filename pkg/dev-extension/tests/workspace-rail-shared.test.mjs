@@ -238,21 +238,26 @@ test('sectionTitle: a findings section is counted again from its items, so a fin
 
 test('prToGo: the drafted replies and the findings not marked good, said for an accessible name', () => {
   assert.deepEqual(prToGo(detail(fourDrafts())), {
-    replies: 3, findings: 0, count: 3, said: '3 drafted replies to go',
+    replies: 3, findings: 0, comments: 0, count: 3, said: '3 drafted replies to go',
   }, 'lte-issue-11631: four drafts, one marked good');
   assert.deepEqual(prToGo(detail({ localComments: nineFindings() })), {
-    replies: 0, findings: 8, count: 8, said: '8 findings to go',
+    replies: 0, findings: 8, comments: 0, count: 8, said: '8 findings to go',
   });
   assert.deepEqual(prToGo(detail({ ...fourDrafts(), localComments: nineFindings().slice(1, 2) })), {
-    replies: 3, findings: 1, count: 4, said: '3 drafted replies and 1 finding to go',
+    replies: 3, findings: 1, comments: 0, count: 4, said: '3 drafted replies and 1 finding to go',
   });
   assert.equal(prToGo(detail({ ...fourDrafts(), localComments: nineFindings() }), { findings: false }).said, '3 drafted replies to go', 'a Findings link on the row counts the findings already');
   const one = detail({ reviewComments: [{ id: 5, author: 'r' }], replyDrafts: [{ id: 1, in_reply_to: 5 }] });
 
   assert.equal(prToGo(one).said, '1 drafted reply to go');
   assert.deepEqual(prToGo(detail()), {
-    replies: 0, findings: 0, count: 0, said: '',
+    replies: 0, findings: 0, comments: 0, count: 0, said: '',
   }, 'nothing to go');
+  // Once the link stands for the sections the pull request view covers, the comments new to you count as well.
+  assert.deepEqual(prToGo(detail({ ...fourDrafts(), localComments: nineFindings() }), { comments: 2 }), {
+    replies: 3, findings: 8, comments: 2, count: 13, said: '3 drafted replies and 8 findings to go, 2 new comments',
+  });
+  assert.equal(prToGo(detail(), { comments: 1 }).said, '1 new comment');
   assert.equal(prToGo(null).count, 0, 'no detail yet');
 });
 
@@ -343,7 +348,7 @@ test('a skipped finding is kept apart: never paged through, never to go, counted
   assert.equal(findingsTitle('findings', itemTally(item)), 'Findings (5 to go through)', 'the link badge counts what is to go, as the count line does');
   assert.equal(sectionTitle({ id: 'findings', title: '', items: [item] }), 'Findings (5 to go through)');
   assert.deepEqual(prToGo(detail({ localComments: skipping([2, 3, 4]) })), {
-    replies: 0, findings: 5, count: 5, said: '5 findings to go',
+    replies: 0, findings: 5, comments: 0, count: 5, said: '5 findings to go',
   }, 'the Pull request link agrees');
   // markState, the markers and N leave a skipped one alone, should one be handed to them.
   const mixed = [{ local: true, status: 'skipped' }, { local: true, status: 'pending' }, { local: true, status: 'approved' }];
@@ -464,4 +469,21 @@ test('shipWithoutComments: approves first, then marks each finding skipped throu
   assert.equal(part.notice, 'Approved on GitHub. 1 finding skipped. 2 could not be marked skipped and are still to go. https://github.com/r/d/pull/7#review');
   await assert.rejects(shipWithoutComments(7, 'r/d', live, { approve: async() => { throw new Error('422'); }, mark: async() => assert.fail('nothing marked before an approval') }), /422/);
   assert.deepEqual(await shipWithoutComments(7, 'r/d', [], { approve: async() => ({ url: null }), mark: async() => true }), { notice: 'Approved on GitHub.', marked: 0 });
+});
+
+test('the pull request view covers its sections: the workspace links leave them out and the Pull request link counts them', async() => {
+  const { PR_VIEW_SECTIONS, newComments } = await import('../workspace-rail.ts').catch(() => ({}));
+
+  if (!PR_VIEW_SECTIONS) {
+    return; // node without type stripping
+  }
+  assert.deepEqual([...PR_VIEW_SECTIONS].sort(), ['earlier-rounds', 'findings', 'findings-so-far', 'round-commits', 'since-push', 'since-review', 'your-threads']);
+  const sections = [
+    { id: 'since-push', title: 'Since your last push', items: [{ kind: 'comments', items: [{ id: 1 }, { id: 2 }] }] },
+    { id: 'your-threads', title: 'Your threads', items: [{ kind: 'comments', items: [{ id: 3, fresh: true }, { id: 4 }] }] },
+    { id: 'earlier-rounds', title: 'Earlier rounds', items: [{ kind: 'comments', items: [{ id: 5 }] }] },
+  ];
+
+  assert.equal(newComments(sections), 3, 'the two since your last push and the one new reply; earlier rounds are not new');
+  assert.equal(newComments([]), 0);
 });

@@ -1354,8 +1354,10 @@ export function reconcilePending(pending, {
     return pending;
   }
   if (gone) {
-    // No claude to have taken it: the message is not going anywhere from here.
-    return same(pending, pending.map((p) => (p.failed ? p : { ...p, failed: true })));
+    // No claude to have taken it yet. A resting conversation reads as gone until the send wakes
+    // it a second or two later, so a message only says it was not recorded once it is older than
+    // any wake takes; before that it is still on its way, and saying otherwise is a false alarm.
+    return same(pending, pending.map((p) => (p.failed || now - p.sentAt <= UNRECORDED_AFTER ? p : { ...p, failed: true })));
   }
   const turnRecords = promptRecords(entries, hook, [], now);
   const queueRecords = promptRecords([], null, queue, now);

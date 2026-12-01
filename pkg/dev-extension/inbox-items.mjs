@@ -97,7 +97,7 @@ export function inboxItems(src) {
   const add = (item) => items.push({
     at: '', details: '', notes: '', action: null, ...item, why: '', dismissible: item.group !== 'blocking',
   });
-  const waiting = ['needs-consent', 'needs-admin', 'no-access', 'bootstrapping', 'idle'].includes(install.phase);
+  const waiting = ['needs-consent', 'needs-admin', 'bootstrapping', 'idle'].includes(install.phase);
 
   // ── Blocking ────────────────────────────────────────────────────────────────────────────────
   if (install.checked && !install.devApiReachable && !waiting) {
@@ -196,11 +196,6 @@ export function inboxItems(src) {
   }
 
   // ── For your information ────────────────────────────────────────────────────────────────────
-  if (github?.state === 'done' && /`project` scope/.test(github.detail || '')) {
-    add({
-      id: 'github-scope', group: 'fyi', title: 'Your GitHub token can\'t move issues on project boards, so their board status won\'t update.', action: { id: 'github', label: 'Replace token' }, fp: github.label,
-    });
-  }
   // Onboarding P5 (U36, A1): one item about Dev's version at a time, `dev-version`, whatever state it is in: available,
   // installing, installed (reload), the services rolling, What changed, going back, paused, or a failure that needs a
   // press. It replaces the release, release-next, release-failed, release-rollback, pin and upgrading items. The

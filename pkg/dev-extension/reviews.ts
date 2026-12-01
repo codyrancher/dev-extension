@@ -6,9 +6,9 @@
 //                        files its comments through the in-cluster API (as the harness's did
 //                        through the harness API)
 //   fix an issue      -> a conversation running /my-issue-fix
-//   fix a Dependabot  -> a conversation running /my-dependabot-fix, in a workspace named for
+//   fix a Dependabot  -> a conversation running my-dependabot-fix, in a workspace named for
 //   alert                the package
-//   review a bot PR   -> a conversation running /my-dependabot-review, whose verdict (MERGE or
+//   review a bot PR   -> a conversation running my-dependabot-review, whose verdict (MERGE or
 //                        STOP on its last line) is read off the pane
 //   triage red CI     -> a conversation running /my-ci-triage with the failures pasted in
 //   approve, submit,  -> GitHub, from the browser, with the person's own token; the same calls
@@ -39,6 +39,8 @@ import {
 } from './workspace-identity.mjs';
 import { defaultRancherValues, lastRancherValues } from './ranchers';
 import { reviewPrompt as sharedReviewPrompt, fixPrompt as sharedFixPrompt } from './review-prompt.mjs';
+import { fillTemplate, editedTemplate } from './action-registry.mjs';
+import { actionsDoc } from './actions-doc';
 import { TRIAGE_ACTIONS, jiraWorkspaceName, roleForStep } from './jira-steps.mjs';
 import {
   itemOfPath, writeGithub, watchGithubItem, readGithubItem
@@ -688,6 +690,23 @@ export async function rerunFailedJobs(pr: { repo: string; runs: Json[]; number?:
  */
 const API_HINT = '$CLAUDE_HARNESS_API/my-work/pr';
 
+/**
+ * The person's words for a shipped prompt this module sends (Edit actions, action-registry.mjs), filled with `vars`;
+ * '' when they kept what shipped, or turned it into something this press does not send.
+ */
+function storedPrompt(id: string, vars: Record<string, string>): string {
+  const template = editedTemplate(id, actionsDoc());
+
+  return template ? fillTemplate(template, vars) : '';
+}
+
+/** A pull request's placeholders, as the prompts here are filled. */
+function prVarsOf(pr: number, repo: string, workspace = ''): Record<string, string> {
+  return {
+    repo, pr: `#${ pr }`, prNumber: String(pr), prUrl: `https://github.com/${ repo }/pull/${ pr }`, subject: `${ repo } PR #${ pr }`, context: `${ API_HINT }/${ pr }`, contextClause: ` - its context: ${ API_HINT }/${ pr }.`, workspace,
+  };
+}
+
 export function reviewPrompt(pr: number, repo = DEFAULT_REPO): string {
   // review-prompt.mjs, which dev-api starts automated reviews with too.
   return sharedReviewPrompt(pr, repo);
@@ -825,13 +844,14 @@ export function prWorkspaceName(pr: { number: number; issue?: { number: number }
  * Review a PR: the harness's "Review" button. A `Review #<n>` the workspace already has is sent the
  * prompt again - typed in if it is running, resumed with it if it stopped.
  */
-export async function startPrReview(store: Store, pr: { number: number; title?: string; issue?: { number: number } | null }, repo = DEFAULT_REPO, inWorkspace = ''): Promise<Started> {
+export async function startPrReview(store: Store, pr: { number: number; title?: string; issue?: { number: number } | null }, repo = DEFAULT_REPO, inWorkspace = '', prompt = ''): Promise<Started> {
   const started = await startWork(store, {
     name:    inWorkspace || prWorkspaceName(pr),
     title:   pr.title || '',
     repo,
     context: { pr: pr.number, issue: pr.issue?.number || null },
-    message: { title: `Review #${ pr.number }`, prompt: reviewPrompt(pr.number, repo), from: `pr-${ pr.number }-review` },
+    // `prompt`: the person's words for it (Edit actions), filled in; else what shipped.
+    message: { title: `Review #${ pr.number }`, prompt: prompt || storedPrompt('full-review', prVarsOf(pr.number, repo, inWorkspace)) || reviewPrompt(pr.number, repo), from: `pr-${ pr.number }-review` },
   });
 
   if (!started.reused) {
@@ -845,7 +865,7 @@ export async function startPrReview(store: Store, pr: { number: number; title?: 
  * Fix an issue: the harness's "Start fix". A `Fix #<n>` already there is sent the prompt again, so
  * pressing it twice does not leave two panes racing each other over one checkout.
  */
-export async function startIssueFix(store: Store, issue: { number: number; title: string }, repo = DEFAULT_REPO): Promise<Started> {
+export async function startIssueFix(store: Store, issue: { number: number; title: string }, repo = DEFAULT_REPO, prompt = ''): Promise<Started> {
   // The board says somebody has picked it up: Working, unless it is already past that (see
   // setIssueStatus). Here rather than in one page, because a fix is started from My Work and from
   // the workspace itself, and the board should not depend on which. Asked for
@@ -859,7 +879,13 @@ export async function startIssueFix(store: Store, issue: { number: number; title
     title:   issue.title || '',
     repo,
     context: { issue: issue.number },
-    message: { title: `Fix #${ issue.number }`, prompt: fixPrompt(issue.number, repo), from: `issue-${ issue.number }-fix` },
+    message: {
+      title:  `Fix #${ issue.number }`,
+      prompt: prompt || storedPrompt('fix-issue', {
+        repo, issue: `#${ issue.number }`, issueNumber: String(issue.number), issueUrl: `https://github.com/${ repo }/issues/${ issue.number }`, subject: `${ repo } issue #${ issue.number }`, title: issue.title || '',
+      }) || fixPrompt(issue.number, repo),
+      from: `issue-${ issue.number }-fix`,
+    },
   });
 
   return {
@@ -874,7 +900,7 @@ export async function startIssueFix(store: Store, issue: { number: number; title
  * separates reproducing and fixing from the other two is the tools they attach once they are in
  * it. A second press on the same step sends the prompt to the conversation already doing it.
  */
-export async function startJiraTriage(store: Store, bug: { key: string; summary?: string; status?: string }, action: string, repo = DEFAULT_REPO): Promise<Started> {
+export async function startJiraTriage(store: Store, bug: { key: string; summary?: string; status?: string }, action: string, repo = DEFAULT_REPO, prompt = ''): Promise<Started> {
   const step = TRIAGE_ACTIONS[action];
 
   if (!step) {
@@ -890,7 +916,9 @@ export async function startJiraTriage(store: Store, bug: { key: string; summary?
     // What the workspace is for, which its labels say (step 17) whatever its name.
     context: { bug: key },
     role:    roleForStep(action),
-    message: { title: `${ step.label } ${ key }`, prompt: jiraPrompt(key, action), from: `${ key.toLowerCase() }-${ action }` },
+    message: {
+      title: `${ step.label } ${ key }`, prompt: prompt || storedPrompt(`jira-${ action }`, { bug: key, bugContext: `$CLAUDE_HARNESS_API/my-work/jira/${ key }`, subject: key, title: bug.summary || key, repo }) || jiraPrompt(key, action), from: `${ key.toLowerCase() }-${ action }`,
+    },
   });
 
   if (!started.reused) {
@@ -924,10 +952,19 @@ export function alertWorkspaceName(group: { packages: string[]; slug: string }):
   return `dependabot-${ pkg }`.replace(/-+$/, '').slice(0, 40);
 }
 
-/** Fix a Dependabot advisory: the harness's "Start fix" on an alert group. */
-export async function startAlertFix(store: Store, group: Json, repo = DEFAULT_REPO): Promise<Started> {
-  const alertList = (group.alerts || []).map((a: Json) => `#${ a.number } ${ a.packageName } in ${ a.manifest }`).join('; ');
-  const alertPrompt = `/my-dependabot-fix ${ JSON.stringify(group.title) } — ${ (group.alerts || []).length } open alert(s): ${ alertList }. The advisories: $CLAUDE_HARNESS_API/my-work/dependabot.`;
+/** An advisory and its open alerts in a line: what the fix of it is told it is about (the `advisory` placeholder). */
+export function advisoryOf(group: Json): string {
+  const alertList = (group?.alerts || []).map((a: Json) => `#${ a.number } ${ a.packageName } in ${ a.manifest }`).join('; ');
+
+  return `${ JSON.stringify(group?.title || '') } — ${ (group?.alerts || []).length } open alert(s): ${ alertList }`;
+}
+
+/**
+ * Fix a Dependabot advisory: the harness's "Start fix" on an alert group. The skill is named in prose: a leading
+ * `/my-dependabot-fix` typed into a running pane is swallowed as an unknown CLI command (see reviewPrompt).
+ */
+export async function startAlertFix(store: Store, group: Json, repo = DEFAULT_REPO, prompt = ''): Promise<Started> {
+  const alertPrompt = prompt || storedPrompt('alert-fix', { repo, advisory: advisoryOf(group), subject: group?.title || '' }) || `Use the my-dependabot-fix skill on ${ advisoryOf(group) }. The advisories: $CLAUDE_HARNESS_API/my-work/dependabot.`;
   const started = await startWork(store, {
     name:    alertWorkspaceName(group),
     repo,
@@ -937,9 +974,9 @@ export async function startAlertFix(store: Store, group: Json, repo = DEFAULT_RE
   return { workspace: started.workspace, conversation: started.conversation, created: started.created };
 }
 
-/** Review a Dependabot PR: the harness's merge checklist, ending in MERGE or STOP. */
-export async function startDependabotReview(store: Store, pr: { number: number }, repo = DEFAULT_REPO): Promise<Started> {
-  const reviewText = `/my-dependabot-review Review ${ repo } PR #${ pr.number } — a dependabot bump. Its full context: curl -s "$CLAUDE_HARNESS_API/my-work/dependabot/pr/${ pr.number }/review-context". Finish with MERGE or STOP alone on the last line.`;
+/** Review a Dependabot PR: the harness's merge checklist, ending in MERGE or STOP. The skill named in prose, as above. */
+export async function startDependabotReview(store: Store, pr: { number: number }, repo = DEFAULT_REPO, prompt = ''): Promise<Started> {
+  const reviewText = prompt || storedPrompt('bot-review', { ...prVarsOf(pr.number, repo), bump: `$CLAUDE_HARNESS_API/my-work/dependabot/pr/${ pr.number }/review-context` }) || `Use the my-dependabot-review skill to review ${ repo } PR #${ pr.number } — a dependabot bump. Its full context: curl -s "$CLAUDE_HARNESS_API/my-work/dependabot/pr/${ pr.number }/review-context". Finish with MERGE or STOP alone on the last line.`;
   const started = await startWork(store, {
     name:    `pr-${ pr.number }`,
     repo,
@@ -958,9 +995,11 @@ export async function startDependabotReview(store: Store, pr: { number: number }
 }
 
 /** Triage red CI: the first step of the harness's smart rerun, as a conversation of its own each time. */
-export async function startCiTriage(store: Store, pr: { number: number; title?: string; issue?: { number: number } | null }, repo = DEFAULT_REPO, inWorkspace = ''): Promise<Started> {
+export async function startCiTriage(store: Store, pr: { number: number; title?: string; issue?: { number: number } | null }, repo = DEFAULT_REPO, inWorkspace = '', template = '', vars: Record<string, string> = {}): Promise<Started> {
   const failures = await ciFailures(pr.number, repo).catch(() => ({ checks: [] }));
   const details = (failures.checks || []).slice(0, 6).map((c: Json) => `- ${ c.name }: ${ c.conclusion }${ c.title ? ` - ${ c.title }` : '' }${ c.summary ? `\n  ${ c.summary.slice(0, 300) }` : '' } (${ c.url })`).join('\n');
+  const read = details || '(read them from $CLAUDE_HARNESS_API/my-work/pr/' + pr.number + '/ci)';
+  const words = template || editedTemplate('fix-ci', actionsDoc());
   const started = await startWork(store, {
     name:    inWorkspace || prWorkspaceName(pr),
     title:   pr.title || '',
@@ -973,7 +1012,8 @@ export async function startCiTriage(store: Store, pr: { number: number; title?: 
       // Named in prose, not as `/my-ci-triage`: a pane's claude answers "Unknown command" to a
       // `/<skill>` it has no registered command for, and the prompt never reaches the model. Same for
       // the my-ci-fix reference below. See workspace-rail's skillTemplate.
-      prompt: `Use the my-ci-triage skill. ${ repo } PR #${ pr.number } is red. The failing checks:\n\n${ details || '(read them from $CLAUDE_HARNESS_API/my-work/pr/' + pr.number + '/ci)' }\n\nDecide whether this PR's own change caused them. If they are ours, fix them with the my-ci-fix skill, verify, commit and push; if not, re-run the failed jobs with gh. Finish with OURS or FLAKE alone on the last line.`,
+      // `template`: the person's words for it (Edit actions), with the failing checks read here put in.
+      prompt: words ? fillTemplate(words, { ...prVarsOf(pr.number, repo, inWorkspace), ...vars, failures: read }) : `Use the my-ci-triage skill. ${ repo } PR #${ pr.number } is red. The failing checks:\n\n${ read }\n\nDecide whether this PR's own change caused them. If they are ours, fix them with the my-ci-fix skill, verify, commit and push; if not, re-run the failed jobs with gh. Finish with OURS or FLAKE alone on the last line.`,
     },
   });
 

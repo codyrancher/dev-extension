@@ -61,14 +61,15 @@ const TEMPLATES = {
       source: 'github', names: 'pr.review-requested, pr.ready-for-review', repos: 'rancher/dashboard', authors: '', condition: REVIEW_PR_CONDITION,
     },
   },
-  // A second pass: the commits pushed since my review, when I am asked to review again.
+  // A second pass: the commits pushed since my review, when I am asked to review again. A draft is skipped, so the
+  // push and the request that come while it is one need its "ready for review" to be looked at again.
   'review-new-commits': {
     label: "Review new commits when I'm asked again",
     def: {
       name: 'review-new-commits', description: 'Reviews new commits pushed after your previous review.', action: 'script', script: REVIEW_NEW_COMMITS_SCRIPT, timeoutSec: 1800,
     },
     evt: {
-      source: 'github', names: 'pr.review-requested, pr.pushed', repos: '', authors: '', condition: REVIEW_NEW_COMMITS_CONDITION,
+      source: 'github', names: 'pr.review-requested, pr.pushed, pr.ready-for-review', repos: '', authors: '', condition: REVIEW_NEW_COMMITS_CONDITION,
     },
   },
   // My side of a review: the changes asked for, addressed in the workspace the PR came from.

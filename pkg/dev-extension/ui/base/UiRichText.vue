@@ -570,6 +570,9 @@ export default {
       object-fit:    cover;
       border-radius: var(--dev-r-xs);
       box-shadow:    0 0 0 1px var(--border);
+      // The one thing on the layer a press lands on: it opens the picture large (the composer's viewer).
+      cursor:         zoom-in;
+      pointer-events: auto;
     }
   }
 }

@@ -6,6 +6,7 @@
 import { reactive } from 'vue';
 import { devFetch, clusterBase } from './api';
 import { installChecksFrom, INSTALL_CHECK_TIMEOUT_MS } from './install-checks.mjs';
+import { fleetTlsBlocked, fleetTlsSetting, FLEET_TLS_FIX } from './fleet-tls.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -42,17 +43,25 @@ export async function runInstallChecks(options: Json = {}): Promise<void> {
 
   checksState.running = true;
   draw({});
-  const [cluster, nodeList] = await Promise.all([
+  const [cluster, nodeList, tlsMode, cacerts] = await Promise.all([
     read('/v1/management.cattle.io.clusters/local'),
     read(`${ clusterBase('local') }/v1/nodes`),
+    read('/v1/management.cattle.io.settings/agent-tls-mode'),
+    read('/v1/management.cattle.io.settings/cacerts'),
   ]);
   const nodes = nodeList && !nodeList.error ? (nodeList.data || []) : nodeList;
+  // Whether Fleet's agents can trust this Rancher (fleet-tls.mjs): a setting that could not be read is said as such.
+  const fleet = tlsMode?.error ? tlsMode : {
+    blocked: fleetTlsBlocked(tlsMode, cacerts), mode: fleetTlsSetting(tlsMode), fix: FLEET_TLS_FIX,
+  };
 
-  draw({ cluster, nodes: nodes === null ? [] : nodes });
+  draw({ cluster, nodes: nodes === null ? [] : nodes, fleet });
   const first = Array.isArray(nodes) ? nodes[0] : null;
   const summary = first ? await read(`${ clusterBase('local') }/api/v1/nodes/${ encodeURIComponent(first.metadata.name) }/proxy/stats/summary`) : null;
 
-  draw({ cluster, nodes: nodes === null ? [] : nodes, summary: summary || { error: 'No answer.' } });
+  draw({
+    cluster, nodes: nodes === null ? [] : nodes, summary: summary || { error: 'No answer.' }, fleet,
+  });
   if (mine === seq) {
     checksState.running = false;
     checksState.at = Date.now();

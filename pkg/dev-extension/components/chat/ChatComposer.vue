@@ -12,6 +12,7 @@ import {
 import type { ChatCommand } from '../../chat-conversation';
 import { markImages, useImageFont } from '../../draft-images.mjs';
 import AppIcon from '../icons/AppIcon.vue';
+import MediaViewer from '../media/MediaViewer.vue';
 import {
   Box, Row, Stack, UiChip, UiMenuItem, UiText, UiTextarea,
 } from '../../ui';
@@ -45,6 +46,8 @@ const menuList = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
 const index = ref(0);
 const dismissed = ref(false);
 const focused = ref(false);
+/** The pictures in the draft, open large at the one pressed. */
+const shots = ref<{ items: any[]; start: number } | null>(null);
 
 function elOf<T extends HTMLElement>(v: T | { $el?: T } | null): T | null {
   return v && '$el' in v ? (v.$el ?? null) : v;
@@ -64,6 +67,26 @@ const pictured = computed(() => {
 
   return `${ markImages(text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), props.images) }\n`;
 });
+
+/** A press on a thumbnail: every picture in the draft, large, at the one pressed (the chat's own viewer). */
+function openShot(event: MouseEvent): void {
+  const shot = (event.target as HTMLElement | null)?.closest?.('.mc-chat__draft-img img');
+  const l = elOf(layer.value);
+
+  if (!shot || !l) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const all = Array.from(l.querySelectorAll('.mc-chat__draft-img img'));
+
+  shots.value = {
+    items: all.map((img, n) => ({
+      kind: 'image', src: img.getAttribute('src') || '', label: `Screenshot ${ n + 1 }`, caption: '', at: '',
+    })),
+    start: Math.max(0, all.indexOf(shot)),
+  };
+}
 
 /** The layer scrolled with the box, so a thumbnail stays on its character. */
 function syncLayer(): void {
@@ -258,7 +281,6 @@ defineExpose({ focus, autoGrow });
             :rows="1"
             :model-value="modelValue"
             :placeholder="placeholder || (busy ? 'Queue the next message…' : 'Message Claude — / for commands')"
-            title="Enter to send, Shift+Enter for a new line, / for commands"
             @input="onInput"
             @keydown="onKeydown"
             @keyup="onCaret"
@@ -271,7 +293,7 @@ defineExpose({ focus, autoGrow });
           />
           <!--
             The pictures in the message, drawn over the characters that stand for them: the box's own
-            text and wrapping, invisible but for the thumbnails, and nothing a click can land on.
+            text and wrapping, invisible but for the thumbnails, which a click opens large.
           -->
           <Box
             v-if="pictured"
@@ -279,6 +301,7 @@ defineExpose({ focus, autoGrow });
             aria-hidden="true"
             v-html="pictured"
             overlay
+            @click="openShot"
           />
         </Box>
 
@@ -300,5 +323,11 @@ defineExpose({ focus, autoGrow });
         </UiChip>
       </Row>
     </Box>
+    <MediaViewer
+      v-if="shots"
+      :items="shots.items"
+      :start="shots.start"
+      @close="shots = null"
+    />
   </Box>
 </template>

@@ -35,6 +35,7 @@ Installing Dev from the extension repository in Rancher and running the one-clic
 https://github.com/user-attachments/assets/78ab4e20-4a1a-437c-ace6-b57f157d69bf
 
 - **Requirement:** A single-node Rancher v2.10+ cluster (2+ CPUs, 8+ GiB memory, 30+ GiB free disk) with administrator access.
+- **Who it is for:** Dev is meant for a Rancher that one person uses, and that person must be a Rancher administrator.
 
 1. Open **Extensions -> Manage Repositories** and click **Add Repository** (or **Create** on Rancher v2.10-v2.14).
 2. Copy these repository values and click **Create**:

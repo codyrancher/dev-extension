@@ -295,7 +295,7 @@ export default {
           :tabindex="idx === focusAt ? 0 : -1"
           :aria-current="idx + 1 === page ? 'true' : null"
           :aria-label="nameOf(item, idx)"
-          :title="item.name || null"
+          v-clean-tooltip="item.name || undefined"
           :disabled="disabled"
           data-testid="pagination-marker"
           @click="go(idx + 1, $event)"

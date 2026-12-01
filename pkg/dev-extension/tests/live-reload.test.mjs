@@ -284,7 +284,7 @@ test('never under the person: unsent text, a field with text, a Rancher form, a 
     tab.push(record({ serving: 4 }));
     assert.equal(p.log.reloads, 0);
     assert.equal(badgeOf(p).textContent, 'Live ↻');
-    assert.match(badgeOf(p).title, /^#4 is ready: this tab loads it when the text you typed is sent or cleared\. Click to go back to stable\.$/);
+    assert.match(badgeOf(p).dataset.tip, /^#4 is ready: this tab loads it when the text you typed is sent or cleared\. Click to go back to stable\.$/);
     tab.timers.elapse(LIVE_RELOAD_RECHECK_MS);
     assert.equal(p.log.reloads, 0, 'still there');
     // Sent: the composer is empty, and focus is still in it, which is no reason to wait.
@@ -301,7 +301,7 @@ test('never under the person: unsent text, a field with text, a Rancher form, a 
     tab.advance(LIVE_RELOAD_IDLE_MS);
     tab.push(record({ serving: 5 }));
     assert.equal(p.log.reloads, 1);
-    assert.match(badgeOf(p).title, /when you leave the field you are typing in/);
+    assert.match(badgeOf(p).dataset.tip, /when you leave the field you are typing in/);
     p.document.activeElement = null;
     tab.timers.elapse(LIVE_RELOAD_RECHECK_MS);
     assert.equal(p.log.reloads, 2, 'the filter outside a dialog held nothing up');
@@ -345,7 +345,7 @@ test('a Rancher form holds the reload until the person leaves it', async() => {
     await liveTab(p, tab, 3);
     tab.push(record({ serving: 4 }));
     assert.equal(p.log.reloads, 0);
-    assert.match(badgeOf(p).title, /when you leave this form/);
+    assert.match(badgeOf(p).dataset.tip, /when you leave this form/);
     p.window.history.replaceState(null, '', '/dashboard/c/local/explorer/configmap');
     tab.timers.elapse(LIVE_RELOAD_RECHECK_MS);
     assert.equal(p.log.reloads, 1);

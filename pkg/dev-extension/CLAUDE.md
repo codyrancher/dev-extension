@@ -179,8 +179,8 @@ used to be written in as such is a setting, discovered, or the person's own:
   |---|---|---|
   | `extensionRepo` (`DEV_EXTENSION_REPO`) | owner/name of this extension's repository | live dev, Ship and the release runner are off, the Live menu is hidden, and `isDevRepo` is false for everything |
   | `skillsRepo` (`DEV_AI_SKILLS_REPO`) | owner/name of the agents' skills repository | the skills routes answer 409 "No skills repository is set" |
-  | `jiraBase` (`DEV_JIRA_BASE`) | https address of the Jira server | Jira is not connected: its routes answer 400, the queue says so |
-  | `confluenceBase` (`DEV_CONFLUENCE_BASE`) | https address of the Confluence server | Confluence routes answer 400 naming the key |
+  | `jiraBase` (`DEV_JIRA_BASE`) | https address of the Jira server | SUSE's Jira (`DEV_SETTINGS_FIXED` in dev-settings.mjs): the server is fixed, not configured (the person, 2026-11-30); set the key only to point elsewhere |
+  | `confluenceBase` (`DEV_CONFLUENCE_BASE`) | https address of the Confluence server | SUSE's Confluence (`DEV_SETTINGS_FIXED`): fixed, as Jira's |
   | `jiraQueue` (`DEV_JIRA_QUEUE`) | JSON `{"filters":{"new":<id>,"review":…,"waiting":…,"todo":…,"all":…},"dashboard":<page id>,"teamField":"customfield_<n>","team":"<value>"}` | My Work's Jira widget says no queues are set; triage leaves the team field alone |
   | `jiraTriageOwner` (`DEV_JIRA_TRIAGE_OWNER`, `_LABEL`) | the Jira login (and label) a new bug is assigned to, as `login label…` or JSON `{"login","label"}` | the triage step asks who |
   | `instanceAdminOrgs` (`DEV_INSTANCE_ADMIN_ORGS`) | GitHub organization ids, comma-separated, whose members administer every new Rancher instance | only the creator and `dev-instance-admins` |
@@ -251,9 +251,9 @@ Every change to this extension must be evaluated against three user journeys bef
 1. **Fresh installs & upgrades (`install-state.ts`, `api.ts`, `release-install.ts`)**:
    - Every cluster reconciler must be version-ordered (`VERSION_LABEL` + `installPinned`), conflict-safe, and report failures into `installState` via `noteInstall` — never swallow errors silently.
    - Never let the UI open blocking modals (such as `QuickSetupModal`) or trigger writes before `installState.devApiReachable` is confirmed; show live bootstrap/upgrade progress and disable or gate actions that would fail mid-rollout.
-   - Non-admin users on an uninitialized cluster must see a clear waiting state instead of 403 storms.
+   - Dev is for a single-user Rancher whose one user is a Rancher administrator (the person, 2026-11-30). There are no non-admin states: no card for someone dev-api refuses or for a Rancher where Dev is not set up. A non-admin page only shows the "not answering" card when dev-api gives no answer or a 5xx, and it never polls faster than every 30 s there.
 2. **Seamless first start & first use (`QuickSetupModal.vue`, `SecretPromptModal.vue`, `Strata.vue`)**:
-   - Keep Quick Start strictly minimal (only what is required to start code fixes and PR reviews) and clearly explain *why* each credential/setting is needed and *where* it is stored.
+   - Keep Quick Start strictly minimal (only what is required to start code fixes and PR reviews). Every ask and setup sheet says two things and no more: one plain line on *what* it is, then one or two sentences on *what it will be used for* from now on (`what` and `why` in `connections.mjs`). Do not say where a value is stored, who can read it or how it is handled; the setup consent card's list of what setup creates is the exception, since it is consent to privileged installs.
    - Optional integrations (Jira, Figma, Confluence, VPN, Notes backup) must prompt on demand at first use with direct token-creation links and required scopes — never dump users in Settings.
    - New features must default safely on fresh installs (automations disabled by default, personal/cost automations omitted, Notes local until opted in).
 3. **Live dev safety (`live-feed.ts`, `live-menu.mjs`, `channel.ts`)**:
@@ -341,7 +341,9 @@ the record). Nothing installs itself there, and nothing here changes the owner's
 hand-off go on as they were. `?update=<id>` draws any of its states and failures for a capture.
 
 **Promotion to the public site** (onboarding P5, D2): once `/live` says a release is `verified`, run
-`node scripts/promote-release.mjs --version <v> --site <public site's files> --url <https site>` from the checkout. It
+`node scripts/promote-release.mjs --version <v> --site <public site's files> --url <https site> --skills-repo <owner/name>`
+from the checkout (the skills repository new installations follow, written into the chart; `--no-skills-repo` to publish
+without one, which it otherwise refuses). It
 reads the verified plugin from the in-cluster repository, lays it out with `release-site.sh` (the publish guard, the
 newest 20 kept) and leaves the commit for you to push; it refuses a version that is not verified here, and it never
 touches `charts`, dev-release or the installed release. It is not dev-api's: dev-api has no room left under its size.

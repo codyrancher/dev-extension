@@ -410,7 +410,7 @@ const PAGE_DEV_API_WRITES = [
   // Onboarding P3: the shared browser's sign-out, and a credential checked from the cluster before it is saved.
   ['POST', '/github/signin/signout'], ['POST', '/connections/check'],
   ['DELETE', '/browser/contexts/lte-pr-1'], ['DELETE', '/browser/tabs/0A1B2C3D4E5F60718293A4B5C6D7E8F9'],
-  ['PUT', '/skills/my-pr-review'], ['POST', '/skills/my-pr-review/reset'], ['PUT', '/prompts/review'], ['DELETE', '/prompts/review'],
+  ['PUT', '/skills/my-pr-review'], ['POST', '/skills/my-pr-review/reset'], ['PUT', '/prompts/review'], ['DELETE', '/prompts/review'], ['PUT', '/actions'],
   // Since step 13 a person's preferences by key, in place of C4a's whole-field PUT.
   ['PATCH', '/prefs/github-user---583231'],
   ['POST', '/strata/notes'], ['PUT', '/strata/notes/n_1'], ['DELETE', '/strata/notes/n_1'], ['POST', '/strata/notes/n_1/restore'], ['POST', '/strata/notes/n_1/labels'],
@@ -1104,8 +1104,8 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   ]);
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
-  // step 14 a review's submit; the Focus page's removal took its document's PUT out.
-  assert.equal(PAGE_DEV_API_WRITES.length, 87, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, and onboarding P3's sign-out of the shared browser and credential check");
+  // step 14 a review's submit; the Focus page's removal took its document's PUT out; Edit actions' Save (2026-12-01).
+  assert.equal(PAGE_DEV_API_WRITES.length, 88, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, and the action buttons' document");
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────

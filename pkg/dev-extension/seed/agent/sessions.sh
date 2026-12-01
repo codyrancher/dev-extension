@@ -368,6 +368,10 @@ case "$VERB" in
       sub_mtime=0
       # How many subagents wrote within the working window (agent-activity.mjs's 90 s): a tab's count of them.
       sub_live=0
+      # The newest write of a subagent quiet past that window but still in the middle of its turn.
+      sub_open=0
+      # The main transcript's own, before its subagents are folded into `mtime`.
+      main_mtime=0
       if [ -n "$transcript" ] && [ -f "$transcript" ]; then
         mtime=$(stat -c %Y "$transcript" 2>/dev/null || echo 0)
 
@@ -388,6 +392,7 @@ case "$VERB" in
         case "$last" in
           *'"type":"system","subtype":"turn_duration"'*|*'"type":"system","subtype":"stop_hook_summary"'*|*'"type":"system","subtype":"away_summary"'*) mtime=0 ;;
         esac
+        main_mtime=$mtime
 
         for sub in "${transcript%.jsonl}"/subagents/*.jsonl; do
           [ -f "$sub" ] || continue
@@ -395,7 +400,25 @@ case "$VERB" in
           sm=$(stat -c %Y "$sub" 2>/dev/null || echo 0)
           [ "$sm" -gt "$mtime" ] && mtime=$sm
           [ "$sm" -gt "$sub_mtime" ] && sub_mtime=$sm
-          [ $((now - sm)) -le 90 ] && sub_live=$((sub_live + 1))
+          if [ $((now - sm)) -le 90 ]; then
+            sub_live=$((sub_live + 1))
+          elif [ $((now - sm)) -le 600 ]; then
+            # Quiet, but is its turn over? A subagent running a test suite or a build writes nothing
+            # until the tool returns, and read by its mtime alone it went idle and came back at its
+            # next write. Its last line with a timestamp says: an answer that ends its turn is the
+            # end, and anything else - a tool call, a result the model has yet to answer - is a turn
+            # still going. Only these are read, so a listing reads the few subagents quiet in the
+            # last ten minutes (agent-activity.mjs, OPEN_TURN_SECONDS), never the hundreds before.
+            sub_last=$(tail -c 65536 "$sub" 2>/dev/null | grep '"timestamp":"' | tail -n 1)
+            case "$sub_last" in
+              *'"type":"assistant"'*'"stop_reason":"end_turn"'*|*'"stop_reason":"end_turn"'*'"type":"assistant"'*) ;;
+              '') ;;
+              *)
+                sub_live=$((sub_live + 1))
+                [ "$sm" -gt "$sub_open" ] && sub_open=$sm
+                ;;
+            esac
+          fi
         done
 
         # agy subagents live in brain/<sub-id>/.system_generated/logs/transcript.jsonl, indexed by
@@ -426,12 +449,17 @@ case "$VERB" in
 
       if [ "$mtime" -gt 0 ]; then wrote=$((now - mtime)); else wrote=-1; fi
       if [ "$sub_mtime" -gt 0 ]; then sub_wrote=$((now - sub_mtime)); else sub_wrote=-1; fi
+      if [ "$sub_open" -gt 0 ]; then sub_opened=$((now - sub_open)); else sub_opened=-1; fi
+      if [ "$main_mtime" -gt 0 ]; then main_wrote=$((now - main_mtime)); else main_wrote=-1; fi
 
       # Tabs and newlines out of the state head, because this listing is tab separated and one
       # line per conversation. Optional 5th column carries subagent / background-task recency, and on
-      # `states-all` and `state` a 6th how many subagents are writing; `states` stays byte for byte.
+      # `states-all` and `state` a 6th how many subagents are working, a 7th how long since one still in
+      # the middle of its turn wrote, and an 8th how long since the main transcript alone did (each -1
+      # for none: the 3rd counts the subagents in, and a hook is the main agent's to be weighed against
+      # its own writes, agent-activity.mjs); `states` stays byte for byte.
       if [ "$sub_wrote" -ge 0 ] && [ "$VERB" != states ]; then
-        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$alive" "$wrote" "$(head -c 800 "$state" | tr -d '\n\t')" "$sub_wrote" "$sub_live"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$alive" "$wrote" "$(head -c 800 "$state" | tr -d '\n\t')" "$sub_wrote" "$sub_live" "$sub_opened" "$main_wrote"
       elif [ "$sub_wrote" -ge 0 ]; then
         printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$alive" "$wrote" "$(head -c 800 "$state" | tr -d '\n\t')" "$sub_wrote"
       else
@@ -501,6 +529,14 @@ case "$VERB" in
           # write it again after the pane is killed, and a reused id that kept it resumed the old
           # conversation - or ran fresh while the chat read the old, empty transcript (2026-11-26).
           rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" "$SESSIONS/$id.launch" "$SESSIONS/$id.id" 2>/dev/null || true
+
+          # And its pane: the record shell.sh starts it from, and a tmux session still holding it.
+          # A pane asked for again after `end` writes its record back with no directory beside it,
+          # and the next `new` that took the id then started the new conversation with the old one's
+          # CLI - Claude chosen, Antigravity started (2026-11-30). Its Antigravity state goes too,
+          # or the chat draws the old model and takes the old turn as the new one's.
+          tmux kill-session -t "mc-$id" 2>/dev/null || true
+          rm -f "$(dirname "$SESSIONS")/.panes/$id" "$SESSIONS/$id.agy.json" "$SESSIONS/$id.agy-turn.json" 2>/dev/null || true
 
           printf '%s\n' "$id"
           exit 0

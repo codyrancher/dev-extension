@@ -73,7 +73,22 @@ export function agentsListingRow(record) {
     cli:          record.cli === 'agy' || record.cli === 'claude' ? record.cli : '',
     // Subagents writing now (agent-conversations.mjs), 0 from an agents-api older than the count.
     subagents:    Math.max(0, Math.floor(Number(record.subagents) || 0)),
+    // What its pane was started with (agent-conversations.mjs, launchOfFile), for the chat's model pill.
+    ...(agentsListingLaunch(record.launch) ? { launch: agentsListingLaunch(record.launch) } : {}),
   };
+}
+
+/** A record's launch, each field checked as agents-api checked it; null for none, or for one that is not. */
+function agentsListingLaunch(launch) {
+  if (!launch || typeof launch !== 'object') {
+    return null;
+  }
+  const value = /^[A-Za-z0-9._:[\]-]{0,80}$/;
+  const out = {
+    cli: String(launch.cli || ''), model: String(launch.model || ''), effort: String(launch.effort || ''), mode: String(launch.mode || ''),
+  };
+
+  return ['', 'claude', 'agy'].includes(out.cli) && [out.model, out.effort, out.mode].every((one) => value.test(one)) ? out : null;
 }
 
 /**

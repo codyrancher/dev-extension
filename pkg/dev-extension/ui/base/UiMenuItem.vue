@@ -4,6 +4,12 @@ export default {
   name: 'UiMenuItem',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     to: {
       type:    [String, Object],
       default: null,
@@ -40,6 +46,7 @@ export default {
 
 <template>
   <component
+    v-clean-tooltip="title || undefined"
     :is="tag"
     :to="to || undefined"
     :type="tag === 'button' ? 'button' : undefined"

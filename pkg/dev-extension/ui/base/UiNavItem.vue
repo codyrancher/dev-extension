@@ -4,6 +4,12 @@ export default {
   name: 'UiNavItem',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     as: {
       type:      String,
       default:   'div',
@@ -32,6 +38,11 @@ export default {
     },
 
     /** A heading's height rather than a row's, so a section's name sits close to what is under it. */
+    /** A word in a header's row of destinations: inline, as wide as its name, the current one underlined. */
+    bar: {
+      type:    Boolean,
+      default: false,
+    },
     compact: {
       type:    Boolean,
       default: false,
@@ -107,6 +118,7 @@ export default {
 
 <template>
   <component
+    v-clean-tooltip="title || undefined"
     :is="tag"
     :to="to || undefined"
     :type="tag === 'button' ? 'button' : undefined"
@@ -114,6 +126,7 @@ export default {
     :class="{
       'ui-nav-item--tall': tall,
       'ui-nav-item--compact': compact,
+      'ui-nav-item--bar': bar,
       'ui-nav-item--current': current,
       'ui-nav-item--hint': hint,
       'ui-nav-item--pulse': pulse,
@@ -224,6 +237,34 @@ export default {
 
     .ui-nav-item__name {
       font-weight: 600;
+    }
+  }
+
+  // A header's destinations: words on the bar, a rounded ground on hover, and the current one in the accent with a
+  // 2px underline at the bar's foot rather than the list's side bar.
+  &--bar {
+    width:         auto;
+    min-height:    32px;
+    padding:       0 var(--dev-space-3);
+    border-radius: var(--border-radius, 4px);
+    white-space:   nowrap;
+
+    .ui-nav-item__name {
+      color: var(--muted);
+    }
+
+    &:hover .ui-nav-item__name {
+      color: var(--body-text);
+    }
+
+    &.ui-nav-item--current {
+      background: transparent;
+      box-shadow: inset 0 -2px 0 var(--dev-accent);
+      border-radius: 0;
+
+      .ui-nav-item__name {
+        color: var(--body-text);
+      }
     }
   }
 

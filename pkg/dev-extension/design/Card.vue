@@ -18,6 +18,12 @@ export default {
   name: 'Card',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     /** The element: a section or an article, or a button or a label when the whole box is one. */
     as: {
       type:    String,
@@ -102,6 +108,7 @@ export default {
 
 <template>
   <component
+    v-clean-tooltip="title || undefined"
     :is="as"
     class="dev-card"
     :class="[`dev-card--${ tone }`, { 'dev-card--row': row, 'dev-card--interactive': interactive, 'dev-card--selected': selected, 'dev-card--fill': fill, 'dev-card--flat': flat }]"

@@ -39,7 +39,7 @@ test('the nav\'s Workspaces and Ranchers headings have no +, and open the prompt
   assert.match(sidebar, /<UiCopyText\n\s*:text="card\.item\.make\.prompt"\n\s*mono\n\s*label="Copy the prompt"/, 'the prompt is text that copies when pressed, not a box in the card');
   assert.doesNotMatch(sidebar, /Ctrl\+Shift\+`/, 'no shortcut footnote');
   assert.match(sidebar, /await startAgentConversationWith\(item\.make\.prompt, `new-\$\{ item\.kind \}`\)/);
-  assert.match(sidebar, /<Box\n\s*:shrink="false"\n\s*data-testid="dev-ranchers"/, 'a long workspace list does not squeeze the Ranchers rows');
+  assert.match(sidebar, /<Box\n\s*v-if="mode === 'nav'"\n\s*:shrink="false"\n\s*data-testid="dev-ranchers"/, 'a long workspace list does not squeeze the Ranchers rows');
 });
 
 test('"prompting an agent" makes a panel conversation with the prompt as its draft, then shows it', () => {
@@ -143,8 +143,8 @@ test('the workspace page has no info banner: an action\'s result is on its butto
   assert.match(rail, /await this\[action\.run\]\(action\.arg\);\n\s*this\.finished\(action\.run\);/);
   assert.match(rail, /await this\.say\(title, text, !button\.fresh, title, button\.label\);\n\s*this\.finished\(button\.skill\);/);
   // The stage's one split button says it on its face (the person, 2026-11-27: the actions are one split button).
-  assert.match(rail, /v-else-if="splitDone\(actionLayout\.lead\)"\n\s*name="icon-checkmark"/);
-  assert.match(rail, /\{\{ splitDone\(actionLayout\.lead\) \? doneLabel\(\) : actionLayout\.lead\.chosen\.label \}\}/);
+  assert.match(rail, /v-else-if="railDone"\n\s*name="icon-checkmark"/);
+  assert.match(rail, /\{\{ railDone \? doneLabel\(\) : \(face \? face\.label : 'Edit actions…'\) \}\}/);
   assert.match(source('ui/base/UiText.vue'), /&--sr-only \{[\s\S]*?clip:\s+rect\(0 0 0 0\);/);
 });
 

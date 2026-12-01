@@ -1,32 +1,33 @@
 <script>
 // The connect sheet: one credential, asked over the page the person is on, at the moment they pressed
-// something that needs it (onboarding P3, the design's section 1). What it is for, what it unlocks, exactly
-// what to create, one masked field, one result line, where it is kept, and one split button: Check and save,
-// with Not now in the caret. Nothing is saved until the provider accepted it; on success the identity line
+// something that needs it (onboarding P3, the design's section 1). What it is, what it will be used for, exactly
+// what to create, one masked field, one result line, and one button: Check and save, a split button only where
+// there is a second action. The header's × is Not now. Nothing is saved until the provider accepted it; on success the identity line
 // shows for a second, the sheet closes by itself, and the action that asked carries on (connect.ts, ask()).
 //
-// The same sheet, in other shapes: an ask in steps (the VPN, the github.com sign-in, an administrator's
-// address then the token), the first fix's confirmation (author, fork and agent credit), Remove, and the
-// note a person who is not an administrator copies for one. The words are connections.mjs's.
+// The same sheet, in other shapes: an ask in steps (the VPN, the github.com sign-in, GitHub's token then the
+// commit author it gives, AWS's key then its network), the commit author and agent credit from Settings, and
+// Remove. The words are connections.mjs's.
 import {
   Stack, Row, Grid, Box, UiText, UiLink, UiIcon, UiCode, UiCopyText, UiDisclosure, UiField, UiInput, UiSecretInput, UiResultLine, UiSplitButton,
   UiActionSheet, UiRadioGroup, UiSkeleton, UiModal, UiCombobox,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 import {
-  connectionOf, connectionUnlocksLine, connectionWrongKind, connectionEmptyLine, connectionHint, connectionRemoveText,
-  connectionAdminNote, connectionAuthorSentence, connectionAuthorWhy, connectionAuthorErrors, connectionSuccess, CONNECTIONS, CONNECTION_SECRET_KINDS,
-  CONNECTION_ATTRIBUTION, CONNECTION_AWS_POLICY, CONNECTION_STORED_OWN, CONNECTION_STORED_SHARED, connectionAwsChoices,
+  connectionOf, connectionWrongKind, connectionEmptyLine, connectionHint, connectionRemoveText,
+  connectionAuthorSentence, connectionAuthorWhy, connectionAuthorErrors, connectionOwnRepo, connectionSuccess, CONNECTIONS, CONNECTION_SECRET_KINDS,
+  CONNECTION_ATTRIBUTION, CONNECTION_AWS_POLICY, CONNECTION_VPN_CODE, connectionAwsChoices,
   CONNECTION_AWS_REGIONS, connectionAwsRegionValid, connectionAwsReuseChoices, connectionRancherOauthOutcome, connectionCertEmailOutcome,
 } from '../../connections.mjs';
 import { ovpnParse, ovpnSummary, ovpnStoreValues, ovpnFirstHost } from '../../ovpn-profile.mjs';
 import {
-  askState, closeAsk, connectContext, checkGithub, checkFromCluster, saveConnection, removeConnection, saveClusterSetting,
+  askState, closeAsk, connectContext, checkGithub, checkFromCluster, saveConnection, removeConnection,
   authorNeed, confirmAuthor, signOutBrowser, revokeMadeToken, checkAws, forgetAwsCredential, awsAskStart, checkAwsReuse,
 } from '../../connect';
 import { setSecretKeys, saveSecrets, readSecretStore } from '../../api';
 import { githubSigninLogin, githubSigninOtp } from '../../github-signin';
 import { vpnLogin } from '../../vpn';
+import { homeRepo } from '../../home/home-data';
 
 /** How long the identity line shows before the sheet closes by itself (the design's 1.6). */
 const SAVED_HOLD_MS = 1000;
@@ -53,6 +54,8 @@ export default {
     return {
       ctx,
       step:      0,
+      /** GitHub: the token's passing check, which the author step saves with (its author, scopes, identity). */
+      githubCheck: null,
       values:    {},
       outcome:   null,
       checking:  false,
@@ -79,9 +82,8 @@ export default {
       awsHeld:    [],
       moreSheet: false,
       closed:    false,
-      copied:    false,
       timer:     null,
-      ids:       { result: `connect-result-${ askState.seq }`, stored: `connect-stored-${ askState.seq }`, why: `connect-why-${ askState.seq }` },
+      ids:       { result: `connect-result-${ askState.seq }`, why: `connect-why-${ askState.seq }` },
     };
   },
 
@@ -94,15 +96,6 @@ export default {
       return connectionOf(this.connection, this.ctx) || connectionOf('github', this.ctx);
     },
 
-    /** Jira or Confluence with no address on this Rancher. */
-    addressMissing() {
-      return !!this.def.setting && !this.ctx.settings?.[this.def.setting] && !!this.def.address;
-    },
-
-    /** Someone who is not an administrator, at a connection only an administrator can set up: no field, a note. */
-    noteOnly() {
-      return this.mode === 'note' || (this.addressMissing && !this.ctx.admin) || ((this.connection === 'jira-address' || this.connection === 'confluence-address') && !this.ctx.admin);
-    },
 
     removing() {
       return this.mode === 'remove';
@@ -118,14 +111,28 @@ export default {
     },
 
     steps() {
-      if (this.withAddress) {
-        return [{ ...CONNECTIONS[this.def.address].steps[0], address: this.def.address }, ...this.def.steps];
-      }
       if (this.vpnCodeOnly) {
         return this.def.steps.filter((s) => s.id === 'code');
       }
+      // GitHub's author step only the first time: a replaced token, or a person with an author saved, gives the token alone.
+      if (this.connection === 'github' && (this.mode === 'replace' || (this.keys && ['GIT_NAME', 'GIT_EMAIL'].every((k) => this.keys.includes(k))))) {
+        return this.def.steps.filter((s) => s.id !== 'author');
+      }
 
       return this.def.steps || [];
+    },
+
+    /** GitHub's author step: where pull requests come from, for the login the token is for. */
+    githubFork() {
+      const login = String(this.githubCheck?.identity || '').replace(/^@/, '');
+      const repo = String(this.options?.repo || homeRepo() || '');
+      const repoName = repo.split('/')[1] || '';
+
+      if (!login || !repoName) {
+        return '';
+      }
+
+      return connectionOwnRepo(login, repo) ? `Your fixes are pushed to a branch of ${ repo }.` : `Pull requests come from your fork, ${ login }/${ repoName }.`;
     },
 
     current() {
@@ -156,10 +163,7 @@ export default {
         return this.removeText?.title || '';
       }
       if (this.vpnCodeOnly) {
-        return 'Enter your VPN code';
-      }
-      if (this.current.address) {
-        return CONNECTIONS[this.current.address].title;
+        return CONNECTION_VPN_CODE.title;
       }
       if (this.current.title) {
         return this.current.title;
@@ -169,34 +173,30 @@ export default {
     },
 
     subtitle() {
-      return this.steps.length > 1 && !this.removing && !this.noteOnly ? `Step ${ this.step + 1 } of ${ this.steps.length }` : '';
+      return this.steps.length > 1 && !this.removing ? `Step ${ this.step + 1 } of ${ this.steps.length }` : '';
     },
 
+    /** What is asked for, in one plain line. */
+    what() {
+      if (this.vpnCodeOnly) {
+        return CONNECTION_VPN_CODE.what;
+      }
+
+      return this.current.what || this.def.what;
+    },
+
+    /** What it will be used for from now on. */
     why() {
       if (this.vpnCodeOnly) {
-        return 'Your VPN asks for a new code each time.';
-      }
-      if (this.current.address) {
-        return CONNECTIONS[this.current.address].why;
+        return CONNECTION_VPN_CODE.why;
       }
 
       return this.current.why || this.def.why;
     },
 
-    unlocks() {
-      if (this.vpnCodeOnly) {
-        return 'Unlocks This session.';
-      }
-      if (this.current.address) {
-        return connectionUnlocksLine(CONNECTIONS[this.current.address]);
-      }
-
-      return connectionUnlocksLine(this.def);
-    },
-
-    /** The create link and the scopes belong to the step that takes the token, never to an address or login step. */
+    /** The create link and the scopes belong to the step that takes the token, never to a login step. */
     showCreate() {
-      return !!this.def.create && !this.current.address && ['token', 'code', 'profile', 'key'].includes(this.current.id) && !this.vpnCodeOnly;
+      return !!this.def.create && ['token', 'code', 'profile', 'key'].includes(this.current.id) && !this.vpnCodeOnly;
     },
 
     createUrl() {
@@ -221,18 +221,6 @@ export default {
       })();
 
       return host ? `${ this.createLabel } (opens ${ host } in a new tab)` : this.createLabel;
-    },
-
-    stored() {
-      // An address is the cluster's (dev-system/dev-settings), not the person's.
-      if (this.current.address || this.connection === 'jira-address' || this.connection === 'confluence-address') {
-        return CONNECTION_STORED_SHARED;
-      }
-      if (this.connection === 'browser') {
-        return `${ this.def.shared } ${ this.def.stored }`;
-      }
-
-      return this.def.stored || CONNECTION_STORED_OWN;
     },
 
     /** Something was typed: a stray tap on the veil must not lose a paste. */
@@ -261,9 +249,6 @@ export default {
     },
 
     checkingText() {
-      if (this.current.address) {
-        return `Checking with ${ CONNECTIONS[this.current.address].service }…`;
-      }
       if (this.authoring) {
         return this.author && this.author.fork === false ? `Creating ${ this.author.login }/${ this.repoName } on GitHub…` : 'Saving…';
       }
@@ -279,9 +264,6 @@ export default {
     face() {
       if (this.removing) {
         return { id: 'remove', label: this.removeText?.face || 'Remove' };
-      }
-      if (this.noteOnly) {
-        return { id: 'note', label: 'Copy a note for your administrator' };
       }
       if (this.authoring) {
         if (this.options?.mode === 'replace') {
@@ -300,8 +282,12 @@ export default {
         return { id: 'save-as', label: `Save as @${ this.outcome.differentLogin }` };
       }
       // AWS's key was checked on step 1; its network step only saves the choice.
-      if ((this.connection === 'aws' && this.current.id === 'network') || this.connection === 'rancher-oauth' || this.connection === 'cert-email') {
+      if ((this.connection === 'aws' && this.current.id === 'network') || (this.connection === 'github' && this.current.id === 'author') || this.connection === 'rancher-oauth' || this.connection === 'cert-email') {
         return { id: 'save', label: 'Save' };
+      }
+      // A sign-in says Sign in, wherever it is asked (the VPN's code, the shared browser's GitHub session).
+      if (this.vpnCodeOnly || this.connection === 'browser' || this.connection === 'vpn') {
+        return { id: 'save', label: 'Sign in' };
       }
 
       return { id: 'save', label: 'Check and save' };
@@ -314,13 +300,12 @@ export default {
       if (this.removing) {
         return [{ id: 'keep', label: 'Keep it' }];
       }
-      if (this.noteOnly) {
-        return [];
-      }
       const rows = [];
 
       if (this.outcome?.saveAnyway && this.last) {
         rows.push({ id: 'save-anyway', label: 'Save anyway' });
+      } else if (this.outcome?.saveAnyway && this.connection === 'github' && this.current.id === 'token') {
+        rows.push({ id: 'save-anyway', label: 'Continue anyway' });
       }
       if (this.connection === 'browser' && this.step === 0) {
         rows.push({ id: 'without', label: 'Post without recordings' });
@@ -331,7 +316,6 @@ export default {
       if (this.step > 0) {
         rows.push({ id: 'back', label: 'Back' });
       }
-      rows.push({ id: 'not-now', label: 'Not now' });
 
       return rows;
     },
@@ -376,8 +360,6 @@ export default {
   created() {
     // The fields' elements, by key: not reactive, and this instance's own.
     this.fieldRefs = {};
-    // Whether this ask starts with the address, decided once: saving the address must not take its own step away.
-    this.withAddress = this.addressMissing && this.ctx.admin;
   },
 
   async mounted() {
@@ -434,7 +416,7 @@ export default {
     },
 
     focusFirst() {
-      if (this.authoring || this.removing || this.noteOnly) {
+      if (this.authoring || this.removing) {
         this.$refs.face?.$el?.querySelector?.('button')?.focus?.();
 
         return;
@@ -486,7 +468,7 @@ export default {
       ({
         save:          () => this.check(),
         next:          () => this.next(),
-        'save-anyway': () => this.save(this.outcome),
+        'save-anyway': () => (this.connection === 'github' && this.current.id === 'token' && !this.last ? this.toAuthor(this.outcome) : this.save(this.outcome)),
         'save-as':     () => this.save(this.outcome),
         back:          () => this.back(),
         skip:          () => this.skip(),
@@ -494,7 +476,6 @@ export default {
         without:       () => this.notNow(),
         keep:          () => this.notNow(),
         remove:        () => this.remove(),
-        note:          () => this.copyNote(),
         author:        () => this.confirm(),
       }[id] || (() => {}))();
     },
@@ -579,6 +560,16 @@ export default {
       this.advance();
     },
 
+    /** GitHub's token passed (or Continue anyway): the author step, filled with what its account gives, still editable. */
+    toAuthor(outcome, go = true) {
+      this.githubCheck = outcome;
+      this.values = { ...this.values, GIT_NAME: this.values.GIT_NAME || outcome?.author?.name || '', GIT_EMAIL: this.values.GIT_EMAIL || outcome?.author?.email || '' };
+      if (go) {
+        this.carried = '';
+        this.advance();
+      }
+    },
+
     advance() {
       this.step++;
       this.outcome = null;
@@ -611,12 +602,7 @@ export default {
 
         return;
       }
-      if (this.current.address) {
-        await this.check();
-
-        return;
-      }
-      if ((this.connection === 'browser' && this.current.id === 'login') || (this.connection === 'aws' && this.current.id === 'key')) {
+      if ((this.connection === 'browser' && this.current.id === 'login') || (this.connection === 'aws' && this.current.id === 'key') || (this.connection === 'github' && this.current.id === 'token')) {
         await this.check();
 
         return;
@@ -664,6 +650,19 @@ export default {
 
         return;
       }
+      if (this.connection === 'github' && this.current.id === 'author') {
+        const errors = connectionAuthorErrors({ name: this.values.GIT_NAME, email: this.values.GIT_EMAIL });
+
+        if (errors.name || errors.email) {
+          this.fail(errors.name || errors.email);
+          this.focusField(errors.name ? 'GIT_NAME' : 'GIT_EMAIL');
+
+          return;
+        }
+        await this.save(this.githubCheck);
+
+        return;
+      }
       if (this.connection === 'aws' && this.current.id === 'key') {
         const region = String(this.values.AWS_REGION || '').trim();
 
@@ -688,7 +687,7 @@ export default {
       }
       const field = this.current.fields.find((f) => this.secret(f)) || this.current.fields[0];
       const value = String(this.values[field.key] || '').trim();
-      const wrong = this.current.address ? '' : connectionWrongKind(this.connection, value);
+      const wrong = connectionWrongKind(this.connection, value);
 
       if (wrong) {
         this.fail(wrong);
@@ -737,31 +736,17 @@ export default {
       const id = this.connection;
 
       try {
-        if (this.current.address) {
-          const result = await checkFromCluster(this.current.address, { base: value });
+        if (id === 'github') {
+          const result = await checkGithub(value, this.mode === 'replace' ? this.currentLogin() : '');
 
-          if (result.state === 'ok') {
-            await saveClusterSetting(CONNECTIONS[this.current.address].setting, value);
-            this.ctx = connectContext();
+          // The token passed and the author step follows: it opens with what the token's account gives.
+          if (!this.last && result.state === 'ok' && result.canSave) {
+            this.toAuthor(result, false);
 
             return { ...result, advance: true };
           }
 
           return result;
-        }
-        if (id === 'github') {
-          return await checkGithub(value, this.mode === 'replace' ? this.currentLogin() : '');
-        }
-        if (id === 'jira-address' || id === 'confluence-address') {
-          const result = await checkFromCluster(id, { base: value });
-
-          if (result.state === 'ok') {
-            await saveClusterSetting(CONNECTIONS[id].setting, value);
-            this.ctx = connectContext();
-          }
-
-          // An address is the cluster's, kept in dev-settings: nothing goes to the person's store.
-          return { ...result, signedIn: result.state === 'ok' };
         }
         if (id === 'jira' || id === 'confluence' || id === 'figma') {
           return await checkFromCluster(id, { value, base: this.ctx.settings?.[this.def.setting] || '' });
@@ -879,7 +864,7 @@ export default {
       const secretField = this.steps.flatMap((s) => s.fields).find((f) => this.secret(f) && (CONNECTIONS[id].keys || []).includes(f.key));
       const values = {};
 
-      for (const key of CONNECTIONS[id].keys || []) {
+      for (const key of [...(CONNECTIONS[id].keys || []), ...(id === 'github' ? ['GIT_NAME', 'GIT_EMAIL'] : [])]) {
         if (this.values[key] !== undefined && String(this.values[key]).trim()) {
           values[key] = String(this.values[key]).trim();
         }
@@ -921,19 +906,6 @@ export default {
       }
     },
 
-    async copyNote() {
-      const service = this.def.service || this.def.provider;
-
-      try {
-        await navigator.clipboard.writeText(connectionAdminNote(service, this.ctx.rancherHost));
-        this.copied = true;
-        this.timer = setTimeout(() => {
-          this.copied = false;
-        }, SAVED_HOLD_MS);
-      } catch {
-        this.fail('Your browser did not allow copying. Select the note and copy it.');
-      }
-    },
 
     /** The first fix's confirmation: author and choice saved, the fork made when there is none, then the fix starts. */
     async confirm() {
@@ -1028,28 +1000,6 @@ function connectionCheckRefused(id) {
       </UiResultLine>
     </Stack>
 
-    <!-- Not an administrator, and the address is not set: no field, a note to copy. -->
-    <Stack
-      v-else-if="noteOnly"
-      gap="3"
-      data-testid="connect-note"
-    >
-      <UiText as="p">
-        {{ def.service || def.provider }} is not set up on this Rancher yet. An administrator sets its address once.
-      </UiText>
-      <UiResultLine
-        :id="ids.result"
-        :tone="copied ? 'done' : resultTone"
-      >
-        <template v-if="copied">
-          Copied
-        </template>
-        <template v-else-if="resultText">
-          {{ resultText }}
-        </template>
-      </UiResultLine>
-    </Stack>
-
     <!-- Before your first fix: author, fork and agent credit, one screen, no secret. -->
     <Stack
       v-else-if="authoring"
@@ -1074,8 +1024,8 @@ function connectionCheckRefused(id) {
       </Stack>
       <template v-else>
         <Stack gap="3">
+          <!-- What it confirms is always in view, as inputs: a sheet that asks "looks right" shows what it means. -->
           <Grid
-            v-if="!author.authorSaved || options.mode === 'replace'"
             cols="2"
             gap="3"
           >
@@ -1143,18 +1093,10 @@ function connectionCheckRefused(id) {
             :options="attributionOptions"
           />
         </Stack>
-        <UiText
-          :id="ids.stored"
-          as="p"
-          size="sm"
-          tone="muted"
-        >
-          {{ stored }}
-        </UiText>
       </template>
     </Stack>
 
-    <!-- A credential: why, unlocks, what to create, one field, its result, where it is kept. -->
+    <!-- A credential: what it is, what it will be used for, what to create, one field, its result. -->
     <Stack
       v-else
       gap="5"
@@ -1172,22 +1114,14 @@ function connectionCheckRefused(id) {
           :id="ids.why"
           as="p"
         >
+          {{ what }}
+        </UiText>
+        <UiText
+          as="p"
+          size="md"
+          tone="secondary"
+        >
           {{ why }}
-        </UiText>
-        <UiText
-          as="p"
-          size="md"
-          tone="secondary"
-        >
-          {{ unlocks }}
-        </UiText>
-        <UiText
-          v-if="connection === 'aws' && current.id === 'key'"
-          as="p"
-          size="md"
-          tone="secondary"
-        >
-          {{ def.copies }}
         </UiText>
       </Stack>
 
@@ -1373,7 +1307,7 @@ function connectionCheckRefused(id) {
               :model-value="values[field.key] || ''"
               :connection="connection"
               :aria-label="field.label"
-              :describedby="`${ ids.result } ${ ids.stored }`"
+              :describedby="`${ ids.why } ${ ids.result }`"
               :readonly="checking"
               @update:model-value="(v) => onInput(field, v)"
               @enter="pick(face.id)"
@@ -1391,6 +1325,15 @@ function connectionCheckRefused(id) {
             />
           </UiField>
         </template>
+        <UiText
+          v-if="connection === 'github' && current.id === 'author' && githubFork"
+          as="p"
+          size="md"
+          tone="secondary"
+          data-testid="connect-github-fork"
+        >
+          {{ githubFork }}
+        </UiText>
         <UiResultLine
           :id="ids.result"
           :tone="resultTone"
@@ -1409,14 +1352,6 @@ function connectionCheckRefused(id) {
         </UiResultLine>
       </Stack>
 
-      <UiText
-        :id="ids.stored"
-        as="p"
-        size="sm"
-        tone="muted"
-      >
-        {{ stored }}
-      </UiText>
     </Stack>
 
     <template #footer>
@@ -1433,8 +1368,8 @@ function connectionCheckRefused(id) {
           :menu="caret"
           :label="face.label"
           :busy="checking"
-          :done="saved || copied"
-          :done-label="copied ? 'Copied' : (removing ? 'Removed' : 'Saved')"
+          :done="saved"
+          :done-label="removing ? 'Removed' : 'Saved'"
           :block="narrow"
           :more-sheet="narrow"
           :more-label="`More for ${ title }`"

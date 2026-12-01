@@ -395,16 +395,16 @@ test('new items are said once, Blocking assertively and Needs you politely; focu
 
 // ── The Dev bar: Dev Live, the pill, the bell, interrupt duty (24 to 26, 35 to 52) ───────────
 
-test('a live tab reads "Dev Live" in its own colour, never pulses, and is named "Dev menu, Live build"; a stable tab pulses only while live differs', () => {
+test('a live tab reads "workbench" over "rancher dev · live" in its own colour, never pulses, and is named "Workbench menu, Live build"; a stable tab pulses only while live differs', () => {
   const shell = read('pages/DevShell.vue');
 
-  assert.match(shell, /:label="liveTab \? 'Dev Live' : 'Dev'"\n\s+:live="liveTab"/);
+  assert.match(shell, /label="workbench"\n\s+:parts="\['work', 'bench'\]"\n\s+sub="rancher dev"\n\s+brand\n\s+:live="liveTab"/);
   assert.match(shell, /pulse\(\) \{\n\s+return this\.switcherSeen !== null && switcherPulses\(this\.liveDiff, \{ liveTab: this\.liveTab, seenFp: this\.switcherSeen, menuOpen: this\.menu \}\);/);
-  assert.match(shell, /return 'Dev menu, Live build';/);
+  assert.match(shell, /return 'Workbench menu, Live build';/);
   const brand = read('ui/base/UiBrandButton.vue');
 
   assert.match(brand, /'ui-brand-button--pulse': pulse && !live/, 'Dev Live never animates');
-  assert.match(brand, /&--live &__label \{\n\s+color: var\(--dev-live\);/);
+  assert.match(brand, /&--live:not\(\.ui-brand-button--worded\) &__label \{\n\s+color: var\(--dev-live\);/);
   const tokens = read('design/tokens.css');
 
   assert.match(tokens, /--dev-live: #f0abfc;/);
@@ -434,8 +434,9 @@ test('the pill is never drawn on a Dev page, from the first draw and on every ro
 test('the bell is the last control on the right of the Dev bar', () => {
   const shell = read('pages/DevShell.vue');
 
-  // Ask Dev (onboarding P4, R15) sits immediately before it; the bell stays last.
-  assert.match(shell, /<Spacer \/>\n[\s\S]{0,400}<UiIconButton\n\s+v-if="!narrow"\n\s+size="bar"\n\s+(?:label="Ask Dev"\n\s+)?aria-label="Ask Dev"[\s\S]{0,500}<\/UiIconButton>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
+  // Ask Dev (onboarding P4, R15) sits immediately before it; the bell stays last. The usage meters (UsageMeters, from the
+  // sidebar's foot since 2026-11-30) come between the spacer and Ask Dev.
+  assert.match(shell, /<Spacer \/>\n[\s\S]{0,700}<UiIconButton\n\s+v-if="!narrow"\n\s+size="bar"\n\s+(?:label="Ask Dev"\n\s+)?aria-label="Ask Dev"[\s\S]{0,500}<\/UiIconButton>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
   assert.equal(fs.existsSync(path.join(PKG, 'components', 'StatusChip.vue')), false, 'the chip it replaces is gone');
 });
 

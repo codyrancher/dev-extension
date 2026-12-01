@@ -581,14 +581,18 @@ test('a named message is written by dev-api, the person\'s edit of the feedback 
     reviewAgainPrompt:        (pr, repo) => `again ${ repo }#${ pr }`,
     fixPrompt:                (issue, repo) => `fix ${ repo }#${ issue }`,
     promptOverrides:          async() => ({ answerFeedback: 'Mine: {{ subject }} in {{ workspace }}' }),
+    // The action buttons' document (action-registry.mjs): an edit of the review, none of the rest.
+    actionsEditedBody:        async(id) => (id === 'full-review' ? 'Edited review of {{ pr }} in {{ repo }}, from {{ context }}' : ''),
     ANSWER_FEEDBACK_TEMPLATE: 'default {{ pr }}',
     expandTemplate:           (t, v) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => v[k] ?? ''),
   };
   const templatePrompt = built(stubs, slice('templatePrompt'), 'templatePrompt');
 
-  assert.equal(await templatePrompt('review', { repo: 'a/b', pr: 9 }), 'review a/b#9');
+  assert.equal(await templatePrompt('review', { repo: 'a/b', pr: 9 }), 'Edited review of #9 in a/b, from $CLAUDE_HARNESS_API/my-work/pr/9', 'the person\'s edit, from Edit actions');
   assert.equal(await templatePrompt('review-again', { repo: 'a/b', pr: 9 }), 'again a/b#9');
-  assert.equal(await templatePrompt('address-feedback', { repo: 'a/b', pr: 12, workspace: 'issue-11' }), 'Mine: a/b PR #12 in issue-11');
+  assert.equal(await templatePrompt('address-feedback', { repo: 'a/b', pr: 12, workspace: 'issue-11' }), 'Mine: a/b PR #12 in issue-11', 'an edit kept before Edit actions still holds');
+  stubs.actionsEditedBody = async(id) => (id === 'address-feedback' ? 'Newer: {{ pr }}' : '');
+  assert.equal(await built(stubs, slice('templatePrompt'), 'templatePrompt')('address-feedback', { repo: 'a/b', pr: 12, workspace: 'issue-11' }), 'Newer: #12', 'and Edit actions\' edit wins over it');
   await assert.rejects(templatePrompt('review', { repo: 'a/b', pr: null }), (e) => e.status === 400);
   assert.throws(() => setupRequest({ name: 'x', message: { template: 'review', prompt: 'and words' } }), /not both/);
   assert.throws(() => setupRequest({ name: 'x', message: { template: 'deploy' } }), /"template" is one of/);
@@ -603,6 +607,7 @@ test('a fix is written for the issue it is about, in My Work\'s words, and is re
     reviewAgainPrompt:        () => assert.fail('a fix is not a review'),
     fixPrompt,
     promptOverrides:          async() => ({}),
+    actionsEditedBody:        async() => '',
     ANSWER_FEEDBACK_TEMPLATE: '',
     expandTemplate:           () => assert.fail('a fix has no template to fill'),
   };

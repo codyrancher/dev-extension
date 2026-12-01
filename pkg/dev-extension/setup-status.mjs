@@ -5,6 +5,7 @@
 // tab or another device all see the same steps.
 //
 // Pure, for node tests; setup-status.ts reads the sources and adds each step's `start()`.
+import { GITHUB_SCOPE_NAMES, githubTokenNewUrl } from './github-scopes.mjs';
 
 /** Steps in the order they are drawn. */
 export const SETUP_STEP_IDS = ['cluster', 'github', 'agent', 'access', 'first-work', 'jira', 'figma', 'confluence', 'vpn', 'notes-backup'];
@@ -17,9 +18,9 @@ export const SETUP_INTEGRATION_KEYS = {
   vpn:        ['VPN_REMOTE', 'VPN_USERNAME', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH'],
 };
 
-/** The scopes Dev's token link asks for: `project` rather than `read:project`, since moving a card on a board writes. */
-export const SETUP_GITHUB_SCOPES = ['repo', 'read:user', 'project'];
-export const SETUP_GITHUB_TOKEN_URL = 'https://github.com/settings/tokens/new?description=Rancher+Dev&scopes=repo,read:user,project';
+/** The scopes the token link asks for, and the link: github-scopes.mjs's one list. */
+export const SETUP_GITHUB_SCOPES = GITHUB_SCOPE_NAMES;
+export const SETUP_GITHUB_TOKEN_URL = githubTokenNewUrl();
 
 /** The phases in which the person can act on the cluster: dev-api answers and nothing is being set up. */
 const SETUP_CAN_ACT = ['ready', 'degraded', 'upgrading'];
@@ -45,13 +46,9 @@ function setupClusterStep(install) {
   if (phase === 'needs-consent') {
     return { ...step, state: 'todo', detail: 'Dev has not been set up on this Rancher yet.' };
   }
-  // Somebody who is not an administrator: for now only administrators use Dev (the person's decision), so
-  // nothing here promises access, and nothing says it opens by itself.
-  if (phase === 'needs-admin' && (install?.devApiStatus >= 500 || install?.devApiStatus === 0)) {
+  // dev-api not answering at all, on a page that is not an administrator's (install-state.ts, markNeedsAdmin).
+  if (phase === 'needs-admin') {
     return { ...step, state: 'blocked', label: 'Dev is not answering', detail: 'Dev\'s services are not answering. An administrator can see why in the dev-system namespace.' };
-  }
-  if (phase === 'needs-admin' || phase === 'no-access') {
-    return { ...step, state: 'blocked', label: 'Dev is for administrators for now', detail: 'Only Rancher administrators can use Dev on this Rancher for now; per-person access is coming.' };
   }
 
   return { ...step, state: 'running', detail: phase === 'bootstrapping' ? 'Setting up Dev\'s services.' : 'Checking Dev\'s services.' };

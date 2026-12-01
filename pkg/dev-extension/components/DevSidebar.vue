@@ -32,9 +32,8 @@ import {
 } from '../workspace-status';
 import { ensureCertControllers } from '../certs';
 import DevList from './DevList.vue';
-import ToolMark from './ToolMark.vue';
-import StrataMark from './StrataMark.vue';
-import ChatMark from './ChatMark.vue';
+import DevDestinations from './DevDestinations.vue';
+import UsageMeters from './UsageMeters.vue';
 import DevDialog from './DevDialog.vue';
 import { DEFAULT_RANCHER_VERSION } from '../apps-rancher';
 import NavRow from './NavRow.vue';
@@ -43,8 +42,6 @@ import HoverCard from './HoverCard.vue';
 import RancherAccess from './rancher/RancherAccess.vue';
 import hoverCard from './hover-card';
 import RancherPicker from './RancherPicker.vue';
-import ClaudeLogo from './ClaudeLogo.vue';
-import { isAdminUser } from '@shell/store/type-map';
 import { NarrowMixin } from '../design/narrow';
 import { headingPromptNow, refreshPromptFacts } from '../drawer-prompts';
 import { onConversations } from '../conversations';
@@ -57,8 +54,7 @@ import { note } from '../dev-log.mjs';
 import { watch } from '../events';
 import { requireSetup } from '../setup-status';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, WORKSPACES_ROUTE,
-  MY_WORK_ROUTE, TOOLS_ROUTE, SETTINGS_ROUTE, AGENTS_ROUTE, STRATA_ROUTE
+  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, WORKSPACES_ROUTE
 } from '../config/constants';
 
 const REFRESH_MS = 5000;
@@ -79,6 +75,11 @@ const SWEEP_MS = 60_000;
 /** The node's IP out of `<name>.dev-extension.<ip>.sslip.io`, or ''. */
 function nodeIpOf(url) {
   return (url.match(/\.(\d+\.\d+\.\d+\.\d+)\.sslip\.io/) || [])[1] || '';
+}
+
+/** What a row says after its stage, the status line's own copy of the stage taken off the front so it is said once. */
+function wordsAfterStage(words, stage) {
+  return stage && words.startsWith(stage) ? words.slice(stage.length).replace(/^ · /, '') : words;
 }
 
 /** "4m", "1h 12m": how long a new Rancher has been on its way. */
@@ -167,10 +168,30 @@ export default {
   name: 'DevSidebar',
 
   components: {
-    Box, Divider, DevList, Stack, Row, ClaudeLogo, ToolMark, StrataMark, ChatMark, DevDialog, RancherPicker, NavRow, NavHead, HoverCard, RancherAccess, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
+    Box, Divider, DevList, DevDestinations, UsageMeters, Stack, Row, DevDialog, RancherPicker, NavRow, NavHead, HoverCard, RancherAccess, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
   },
 
   mixins: [hoverCard, NarrowMixin],
+
+  props: {
+    /**
+     * Where it is drawn (2026-11-30: the workspaces left the desktop's navigation for a page of their own, for now).
+     *
+     * - `nav`: the column it always was: Dev's pages, the workspaces, the Ranchers and the meters.
+     * - `page`: the Workspaces page: the search and the workspaces as full-width rows (the Ranchers are the footer's),
+     *   and none of the chores below, which the shell's own copy runs.
+     * - `quiet`: draws nothing but the Rancher picker, and does the chores: the shell keeps one mounted on a desktop,
+     *   because the picker, a setup's Rancher token and the reconciles have to run on every page of the product.
+     * - `drawer`: the phone's drawer: Dev's pages and the meters, and the chores.
+     * - `footer`: the desktop footer's Ranchers, each its health, name and address with its card on hover, and the
+     *   chores (the shell's copy on a desktop, `quiet` drawn).
+     */
+    mode: {
+      type:      String,
+      default:   'nav',
+      validator: (v) => ['nav', 'page', 'quiet', 'drawer', 'footer'].includes(v),
+    },
+  },
 
   /**
    * `conversations`: the phone's way to the terminal drawer's conversations was pressed. The
@@ -203,69 +224,6 @@ export default {
       refreshTimer: null,
       // The event socket's unwatch for the workspace registrar.
       stopRegistrar: null,
-      stopStats:     null,
-      /** `{ memTotal, memUsed, diskTotal, diskUsed, ok }`, seeded from localStorage cache so bars never pop. */
-      stats:         (() => {
-        try {
-          return JSON.parse(localStorage.getItem('dev.systemStats') || 'null');
-        } catch {
-          return null;
-        }
-      })(),
-      stopUsage:     null,
-      /** dev-api's `/system/usage`: Claude and agy plan windows, seeded from localStorage cache. */
-      usage:         (() => {
-        try {
-          return JSON.parse(localStorage.getItem('dev.planUsage') || 'null');
-        } catch {
-          return null;
-        }
-      })(),
-      /**
-       * The entries that are not workspaces, as an icon row at the foot.
-       *
-       * Icons rather than labelled rows because the column is about workspaces, and these are
-       * the things that are not one. `list-flat` for My Work is the honest pick of what the
-       * shell has: it is a list, and Rancher's `user` icon already means an account elsewhere
-       * in the product, which My Work is not.
-       *
-       * My Work first, because it is the page somebody opens the product to look at. Terminal is
-       * in the row rather than before it, and it is the one entry that is not a page: it opens
-       * the drawer in place, which is why it carries an action instead of a route.
-       */
-      globals: [
-        {
-          label: 'My Work', icon: 'icon-list-flat', route: MY_WORK_ROUTE
-        },
-        // What can be attached to a piece of work, and what is attached now. A mark of its own,
-        // because Rancher's font has no tool in it - see ToolMark.
-        {
-          label: 'Tools', mark: 'ToolMark', route: TOOLS_ROUTE
-        },
-        {
-          label: 'Automations', logo: true, route: AGENTS_ROUTE
-        },
-        // Notes, and the labels on them and on their lines: Strata, brought in as a page.
-        {
-          label: 'Notes', mark: 'StrataMark', route: STRATA_ROUTE
-        },
-        /*
-         * The terminal drawer's conversations, on a phone only.
-         *
-         * A laptop opens those with the chord, into AgentPanel, and has no use for a row here.
-         * A phone has no chord, so this was the one set of conversations it could not reach.
-         * The only entry that is not a page: it opens a dialog over this one, which is why it
-         * carries an action instead of a route. Admin only, as the drawer is.
-         */
-        {
-          label: 'Conversations', mark: 'ChatMark', action: 'conversations', phone: true, admin: true
-        },
-        // Last, and on the end of the row on purpose: it is the one entry you go to to change
-        // something rather than to work, and that is where a settings control belongs.
-        {
-          label: 'Settings', icon: 'icon-gear', route: SETTINGS_ROUTE
-        },
-      ],
     };
   },
 
@@ -288,85 +246,19 @@ export default {
       return out;
     },
 
-    /** The nav rows this person on this screen gets: see `globals` for the two that vary. */
-    shownGlobals() {
-      const admin = isAdminUser(this.$store.getters);
-
-      return this.globals.filter((g) => (!g.phone || this.narrow) && (!g.admin || admin));
+    /** The column it always was: a desktop's `nav`, which fills and scrolls its own height. */
+    column() {
+      return this.mode === 'nav' && !this.narrow;
     },
 
-    /**
-     * The two bars, as the harness drew them.
-     *
-     * Percentages are rounded the same way and the warn threshold is the same eighty, so a
-     * machine that read as amber there reads as amber here. A total of zero means that source
-     * could not be read - no `/proc`, or a mount that is not there - and the bar is dropped
-     * rather than drawn at 0%, which would say "empty" about something unknown.
-     */
-    /**
-     * The plan's weekly allowance, as a bar above the machine's two.
-     *
-     * The week across models - what `/usage` calls "Current week (all models)" - and only that on
-     * the bar; the five-hour session and the per-model weeks, where the plan has them, are the
-     * hover. Numbers dev-api could not refresh stay, and the hover says how old they are.
-     */
-    usageBars() {
-      const out = [];
-      const at = (iso, how) => {
-        const when = iso ? new Date(iso) : null;
-
-        return when && !Number.isNaN(when.getTime()) ? when.toLocaleString([], how) : '';
-      };
-      const claude = this.usage?.claude;
-
-      if (claude?.week) {
-        const week = claude.week;
-        const resets = at(week.resetsAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-        const beside = [
-          claude.session && `five-hour session ${ claude.session.percent }%`,
-          claude.opus && `Opus week ${ claude.opus.percent }%`,
-          claude.sonnet && `Sonnet week ${ claude.sonnet.percent }%`,
-        ].filter(Boolean);
-        const old = claude.staleSince ? ` · as of ${ at(claude.staleSince, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }, since ${ claude.error || 'it could not be read' }` : '';
-
-        out.push({
-          label:   'CLD',
-          percent: week.percent,
-          value:   `${ week.percent }% wk`,
-          title:   `Claude${ claude.plan ? ` (${ claude.plan })` : '' }: ${ week.percent }% of this week's limit used${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old }`,
-        });
-      }
-      const agy = this.usage?.agy;
-
-      if (agy?.week) {
-        const week = agy.week;
-        const resets = at(week.resetsAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-        const beside = [
-          agy.session && `five-hour session ${ agy.session.percent }%`,
-          agy.claudeWeek && `Claude/GPT week ${ agy.claudeWeek.percent }%`,
-        ].filter(Boolean);
-        const old = agy.staleSince ? ` · as of ${ at(agy.staleSince, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }, since ${ agy.error || 'it could not be read' }` : '';
-
-        out.push({
-          label:   'AGY',
-          percent: week.percent,
-          value:   `${ week.percent }% wk`,
-          title:   `Antigravity: ${ week.percent }% of this week's limit used (${ 100 - week.percent }% left)${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old }`,
-        });
-      }
-
-      return out;
+    /** Whether the workspaces and the Ranchers are drawn: the column, and the Workspaces page. */
+    lists() {
+      return this.mode === 'nav' || this.mode === 'page';
     },
 
-    bars() {
-      const of = (label, used, total) => (total > 0
-        ? [{ label, used, total, percent: Math.round((used / total) * 100) }]
-        : []);
-
-      return [
-        ...of('MEM', this.stats?.memUsed || 0, this.stats?.memTotal || 0),
-        ...of('DISK', this.stats?.diskUsed || 0, this.stats?.diskTotal || 0),
-      ];
+    /** Whether this copy does the chores; the Workspaces page's leaves them to the shell's. */
+    chores() {
+      return this.mode !== 'page';
     },
 
     /**
@@ -480,33 +372,6 @@ export default {
     // run the whole sweep below - Ranchers, clusters, Apps, prefs, the reconcilers - on every frame,
     // to read the same list back through Steve.
     this.stopRegistrar = watch('/registrar', (doc) => this.takeList(doc), { every: REFRESH_MS });
-    // On the hub like everything else here, so it costs one read in dev-api shared by every
-    // tab rather than a timer per tab. Ten seconds is the floor dev-api reads it at; it is
-    // pushed only when one of the numbers has actually moved.
-    this.stopStats = watch('/system/stats', (seen) => {
-      if (seen?.ok) {
-        this.stats = seen;
-        try {
-          localStorage.setItem('dev.systemStats', JSON.stringify(seen));
-        } catch {}
-      }
-    }, { every: 10000 });
-    // The plan's usage, the same way. dev-api asks Anthropic at most every five minutes whatever
-    // this asks, so the minute here is only how soon a new number is seen.
-    this.stopUsage = watch('/system/usage', (seen) => {
-      if (seen?.claude?.week || seen?.agy?.week) {
-        const merged = {
-          ...(this.usage || {}),
-          ...(seen.claude?.week ? { claude: seen.claude } : {}),
-          ...(seen.agy?.week ? { agy: seen.agy } : {}),
-        };
-
-        this.usage = merged;
-        try {
-          localStorage.setItem('dev.planUsage', JSON.stringify(merged));
-        } catch {}
-      }
-    }, { every: 60000 });
     /*
      * Workspace setups. dev-api makes workspaces and starts their conversations itself; the one
      * thing it cannot do is mint a Rancher token, which takes a signed-in session. A setup that
@@ -514,11 +379,11 @@ export default {
      * one and hands it over (step 11: one token per wait, however many tabs) - which is all a page
      * does for a workspace's setup now.
      */
-    this.stopSetups = watchSetups((setups) => {
+    this.stopSetups = this.chores ? watchSetups((setups) => {
       for (const setup of setups.filter((s) => s.state === 'waiting' && s.needs === 'rancher-token')) {
         handRancherToken(setup.name).catch(() => {});
       }
-    });
+    }) : null;
     // Only while the tab is seen: a background tab's sweep is for no one (everyWhileShown).
     this.refreshTimer = everyWhileShown(() => this.refresh(), SWEEP_MS);
     // Where the column was scrolled to, back where it was.
@@ -530,26 +395,12 @@ export default {
   beforeUnmount() {
     this.stopHeard?.();
     this.stopRegistrar?.();
-    this.stopStats?.();
-    this.stopUsage?.();
     this.stopSetups?.();
     this.refreshTimer?.();
     cache.scroll = this.$refs.scroll?.scrollTop || 0;
   },
 
   methods: {
-    /** Bytes the way the harness wrote them, so the numbers read the same. */
-    bytes(n) {
-      if (n >= 1e9) {
-        return `${ (n / 1e9).toFixed(1) } GB`;
-      }
-      if (n >= 1e6) {
-        return `${ (n / 1e6).toFixed(0) } MB`;
-      }
-
-      return `${ (n / 1e3).toFixed(0) } KB`;
-    },
-
     /** A /registrar frame: the rows, and what is drawn from them. */
     takeList(doc) {
       const rows = takeRegistrar(doc);
@@ -580,13 +431,16 @@ export default {
         workspaceStatuses(workspaces).catch(() => {});
         this.clusters = clusters;
         this.ranchers = ranchers;
-        // Every cluster that serves a share on a public name keeps a certificate controller, so
-        // a share made by anything at all is certified without being told to be. Once per
-        // cluster per page load; see certs.ts.
-        ensureCertControllers(ranchers.filter((r) => r.kind === 'instance' && r.phase === 'ready' && r.clusterId).map((r) => r.clusterId)).catch(() => {});
-        // And a Rancher that is up learns its own public name, which is the one thing its
-        // Ingress could not be given when it was made. See ranchers.ts.
-        ensureRancherHosts(this.$store, ranchers).catch(() => {});
+        // Not from the Workspaces page's copy, which only reads: the shell's copy does these.
+        if (this.chores) {
+          // Every cluster that serves a share on a public name keeps a certificate controller, so
+          // a share made by anything at all is certified without being told to be. Once per
+          // cluster per page load; see certs.ts.
+          ensureCertControllers(ranchers.filter((r) => r.kind === 'instance' && r.phase === 'ready' && r.clusterId).map((r) => r.clusterId)).catch(() => {});
+          // And a Rancher that is up learns its own public name, which is the one thing its
+          // Ingress could not be given when it was made. See ranchers.ts.
+          ensureRancherHosts(this.$store, ranchers).catch(() => {});
+        }
         this.defaultRancher = prefs.defaultRancher || '';
         cache.ranchers = ranchers;
         cache.defaultRancher = this.defaultRancher;
@@ -597,6 +451,9 @@ export default {
         cache.apps = this.apps;
         // And kept for the next cold load, which is the whole point of writing it down.
         rememberCache();
+        if (!this.chores) {
+          return;
+        }
 
         // A Rancher whose Bundle is missing or rendered from an App that has moved on: the one kind of
         // Installation this browser still renders (step 11; dev-api renders every workspace, and
@@ -656,7 +513,8 @@ export default {
       // The address is the card's link (its body slot); a Rancher with none yet says where it is instead.
       const lines = [rancher.url ? '' : rancher.detail, rancher.room?.summary].filter(Boolean);
 
-      this.openCard(rancher, event, { title: rancher.name, lines });
+      // In the footer the card goes up from the row: beside it, it ran off the bottom of the window.
+      this.openCard(rancher, event, { title: rancher.name, lines, side: this.mode === 'footer' ? 'above' : 'right' });
     },
 
     bar(free, total) {
@@ -883,8 +741,13 @@ export default {
           lines.push(`Chats $${ cost.usd.toFixed(2) }`);
         }
 
+        // The page's rows have the width for the whole title and for what the card says (DevList `wide`).
+        const full = [workspaceTitle(workspace, title), workspace.cluster && workspace.cluster !== 'local' ? workspace.cluster : ''].filter(Boolean).join(' · ');
+
         return {
           key:    workspace.name,
+          full,
+          words:  wordsAfterStage(lines.join(' · '), status ? stageName(status) : ''),
           // A workspace always ends up with a status line, so hold its space from the first
           // paint - the status arrives a moment after the row and must not shove the title down.
           reserveDetail: true,
@@ -951,17 +814,6 @@ export default {
       return parts.join(' · ');
     },
 
-    globalTo(route) {
-      return { name: route, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
-    },
-
-    /** This entry's page, or one under it: Strata's note and label pages light Strata. */
-    isGlobalActive(route) {
-      const name = String(this.$route.name || '');
-
-      return name === route || name.startsWith(`${ route }-`);
-    },
-
     /**
      * Delete a workspace, and say out loud what happened either way.
      *
@@ -1017,76 +869,37 @@ export default {
 </script>
 
 <template>
-  <!-- Scrolls as a whole when it is shorter than its fixed parts (a short window, or the drawer open
-       under it) rather than letting the workspace section collapse under the Ranchers heading. -->
+  <!-- `quiet` (the shell's copy on a desktop): the Rancher picker, which has to be mounted on every page, and nothing else. -->
+  <RancherPicker v-if="mode === 'quiet'" />
   <Box
-    as="nav"
-    :fill="!narrow"
+    v-else
+    :as="mode === 'page' || mode === 'footer' ? 'section' : 'nav'"
+    :aria-label="mode === 'page' ? 'Workspaces and Ranchers' : mode === 'footer' ? 'Ranchers' : undefined"
+    :fill="column"
     :compact="narrow"
-    :scroll="narrow ? 'none' : 'y'"
+    :scroll="column ? 'y' : 'none'"
   >
-    <RancherPicker />
-    <Stack
-      v-if="narrow"
-      gap="1"
-    >
-      <template
-        v-for="global in shownGlobals"
-        :key="`mob-${ global.label }`"
-      >
-        <UiNavItem
-          v-if="global.action"
-          as="button"
-          :data-testid="`dev-nav-${ global.action }`"
-          @click="$emit(global.action)"
-        >
-          <template #glyph>
-            <component
-              :is="global.mark"
-              v-if="global.mark"
-            />
-            <UiIcon
-              v-else
-              :name="global.icon"
-              size="md"
-            />
-          </template>
-          <template #name>
-            {{ global.label }}
-          </template>
-        </UiNavItem>
-        <UiNavItem
-          v-else
-          :to="globalTo(global.route)"
-          :current="isGlobalActive(global.route)"
-        >
-          <template #glyph>
-            <ClaudeLogo v-if="global.logo" />
-            <component
-              :is="global.mark"
-              v-else-if="global.mark"
-            />
-            <UiIcon
-              v-else
-              :name="global.icon"
-              size="md"
-            />
-          </template>
-          <template #name>
-            {{ global.label }}
-          </template>
-        </UiNavItem>
-      </template>
+    <!-- The column scrolls as a whole when it is shorter than its fixed parts (a short window, or the drawer open
+         under it) rather than letting the workspace section collapse under the Ranchers heading. -->
+    <!-- Registered by whichever copy the shell keeps; the Workspaces page's must not take it over and drop it. -->
+    <RancherPicker v-if="mode !== 'page'" />
+    <template v-if="(narrow && mode === 'nav') || mode === 'drawer'">
+      <DevDestinations
+        layout="list"
+        :workspaces="mode === 'drawer'"
+        @conversations="$emit('conversations')"
+      />
       <Divider />
-    </Stack>
+    </template>
     <!-- Never shorter than its search, its heading and about two rows of the list. -->
     <Box
-      :fill="!narrow"
-      :min-height="narrow ? '' : '150px'"
+      v-if="lists"
+      :fill="column"
+      :min-height="column ? '150px' : ''"
     >
       <Stack
         gap="1"
-        :fill="!narrow"
+        :fill="column"
       >
         <UiInput
           v-model="search"
@@ -1112,8 +925,8 @@ export default {
         />
         <Box
           ref="scroll"
-          :scroll="narrow ? 'none' : 'y'"
-          :fill="!narrow"
+          :scroll="column ? 'y' : 'none'"
+          :fill="column"
         >
           <UiText
             v-if="noMatches"
@@ -1126,6 +939,7 @@ export default {
 
           <DevList
             headless
+            :wide="mode === 'page'"
             :groups="roleGroups"
             :current="currentWorkspace"
             deletable
@@ -1135,10 +949,11 @@ export default {
       </Stack>
     </Box>
 
-    <Divider />
+    <Divider v-if="mode === 'nav'" />
 
     <!-- Not shrunk by a long workspace list: its rows are few, and squeezed they were cut in half. -->
     <Box
+      v-if="mode === 'nav'"
       :shrink="false"
       data-testid="dev-ranchers"
     >
@@ -1156,8 +971,8 @@ export default {
           @blur="hideCard"
         />
         <Box
-          :scroll="narrow ? 'none' : 'y'"
-          :max-height="narrow ? '' : '180px'"
+          :scroll="column ? 'y' : 'none'"
+          :max-height="column ? '180px' : ''"
         >
           <Stack gap="1">
           <NavRow
@@ -1236,6 +1051,58 @@ export default {
         </Box>
       </Stack>
     </Box>
+
+    <!-- The footer's Ranchers (the person, 2026-11-30): each its health and its name; its address and the rest are its card. -->
+    <Row
+      v-if="mode === 'footer' && rancherRows.length"
+      gap="2"
+      align="center"
+      data-testid="dev-footer-ranchers"
+    >
+      <Box
+        v-clean-tooltip="{ content: 'Ranchers', placement: 'top' }"
+        role="img"
+        aria-label="Ranchers"
+      >
+        <UiIcon
+          name="icon-longhorn"
+          size="xl"
+          tone="muted"
+        />
+      </Box>
+      <UiNavItem
+        v-for="rancher in rancherRows"
+        :key="rancher.id"
+        bar
+        as="div"
+        tabindex="0"
+        :data-rancher="rancher.id"
+        @mouseenter="showRancher(rancher, $event)"
+        @mouseleave="hideCard"
+        @focus="showRancher(rancher, $event)"
+        @blur="hideCard"
+      >
+        <template #glyph>
+          <UiDot
+            v-if="rancher.room"
+            :tone="rancher.room.health === 'error' ? 'error' : rancher.room.health === 'warn' ? 'attention' : 'done'"
+          />
+          <UiSpinner
+            v-else-if="rancher.phase !== 'error' && rancher.kind !== 'host'"
+            size="sm"
+          />
+          <UiIcon
+            v-else-if="rancher.phase === 'error'"
+            name="icon-warning"
+            size="xs"
+            tone="error"
+          />
+        </template>
+        <template #name>
+          {{ rancher.name }}
+        </template>
+      </UiNavItem>
+    </Row>
 
     <HoverCard
       v-if="card"
@@ -1352,10 +1219,10 @@ export default {
       :label="error"
     />
 
-    <Divider v-if="!narrow" />
+    <Divider v-if="column" />
 
     <Box
-      v-if="!narrow"
+      v-if="column"
       pad="2"
       :shrink="false"
     >
@@ -1364,81 +1231,23 @@ export default {
         align="center"
         justify="center"
       >
-        <template
-          v-for="global in shownGlobals"
-          :key="global.label"
-        >
-          <UiIconButton
-            v-if="global.action"
-            size="lg"
-            tone="default"
-            :icon="global.mark ? '' : global.icon"
-            :aria-label="global.label"
-            :data-testid="`dev-nav-${ global.action }`"
-            @click="$emit(global.action)"
-          >
-            <component
-              :is="global.mark"
-              v-if="global.mark"
-            />
-          </UiIconButton>
-          <UiIconButton
-            v-else
-            v-clean-tooltip="global.label"
-            size="lg"
-            :to="globalTo(global.route)"
-            :icon="global.logo || global.mark ? '' : global.icon"
-            :aria-label="global.label"
-            :tone="isGlobalActive(global.route) ? 'accent' : 'default'"
-            :active="isGlobalActive(global.route)"
-          >
-            <ClaudeLogo v-if="global.logo" />
-            <component
-              :is="global.mark"
-              v-else-if="global.mark"
-            />
-          </UiIconButton>
-        </template>
+        <DevDestinations
+          :workspaces="false"
+          @conversations="$emit('conversations')"
+        />
       </Row>
     </Box>
 
-    <Divider v-if="(stats && stats.ok) || usageBars.length" />
-
-    <Box
-      v-if="(stats && stats.ok) || usageBars.length"
-      gutter
-      pad="2"
-      :shrink="false"
-    >
-      <Stack gap="2">
-        <UiProgressBar
-          v-for="bar in usageBars"
-          :key="bar.label"
-          compact
-          :label="bar.label"
-          :value-text="bar.value"
-          :value="Math.min(100, bar.percent)"
-          :max="100"
-          :tone="bar.percent > 80 ? 'error' : 'accent'"
-          :title="bar.title"
-          :aria-label="`${ bar.label } weekly usage`"
-          :aria-valuetext="bar.title"
-        />
-        <UiProgressBar
-          v-for="bar in (stats && stats.ok ? bars : [])"
-          :key="bar.label"
-          compact
-          :label="bar.label"
-          :value-text="bytes(bar.used)"
-          :value="bar.percent"
-          :max="100"
-          :tone="bar.percent > 80 ? 'error' : 'accent'"
-          :title="`${ bar.label }: ${ bytes(bar.used) } of ${ bytes(bar.total) } used (${ bar.percent }%)`"
-          :aria-label="`${ bar.label } used`"
-          :aria-valuetext="`${ bytes(bar.used) } of ${ bytes(bar.total) }, ${ bar.percent }%`"
-        />
-      </Stack>
-    </Box>
+    <template v-if="mode === 'nav' || mode === 'drawer'">
+      <Divider />
+      <Box
+        gutter
+        pad="2"
+        :shrink="false"
+      >
+        <UsageMeters layout="stack" />
+      </Box>
+    </template>
   </Box>
 </template>
 

@@ -17,6 +17,29 @@ export const RELEASE_PROMOTE_KEEP = 20;
 
 const RELEASE_PROMOTE_VERSION = /^\d+\.\d+\.\d+$/;
 
+/** An `owner/name` GitHub repository. */
+const RELEASE_PROMOTE_REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+
+/**
+ * Why a promotion may not go out with the default skills repository it names, or '' when it may. The public site's
+ * chart is how a new installation learns which skills its agents follow (`dev.rancher.io/default-skills-repo`,
+ * release-site.sh's DEFAULT_SKILLS_REPO); a promotion that forgot it published a chart whose new installations said
+ * "No skills repository is set" at their first agent. So it is named every time (`skills`), or left out on purpose
+ * (`without`).
+ */
+export function releasePromoteSkillsRefusal({ skills = '', without = false } = {}) {
+  const repo = String(skills || '').trim();
+
+  if (without) {
+    return repo ? 'Name a default skills repository or say to publish without one, not both.' : '';
+  }
+  if (!repo) {
+    return 'Name the skills repository new installations follow (--skills-repo owner/name, or DEFAULT_SKILLS_REPO), or --no-skills-repo to publish without one.';
+  }
+
+  return RELEASE_PROMOTE_REPO.test(repo) ? '' : `"${ repo }" is not an owner/name repository.`;
+}
+
 /**
  * Why `version` may not be promoted now, or '' when it may: /live's `release` (the runner's record) must say that very
  * version is `verified`, or its history must. `staging` (a staging site, never the public one) skips the check, for

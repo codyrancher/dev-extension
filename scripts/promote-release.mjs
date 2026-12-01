@@ -12,6 +12,8 @@
 //            (default http://dev-extension-repo.dev-system.svc); --dist a built plugin instead
 //   --live   dev-api, whose /live says what is verified (default $CLAUDE_HARNESS_API)
 //   --staging  a staging site, never the public one: skips the verified check, for builds that never ran here
+//   --skills-repo owner/name   the skills repository a new installation's agents follow, written into the chart
+//            (DEFAULT_SKILLS_REPO does the same); required, or --no-skills-repo to publish a chart without one
 //
 // It writes nothing but --site and a promotion.json beside it, and never touches `charts`, dev-release or the cluster.
 import fs from 'node:fs';
@@ -20,7 +22,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { releasePromoteRefusal, RELEASE_PROMOTE_KEEP } from '../pkg/dev-extension/release-promote.mjs';
+import { releasePromoteRefusal, releasePromoteSkillsRefusal, RELEASE_PROMOTE_KEEP } from '../pkg/dev-extension/release-promote.mjs';
 import { releaseNotesTsvLine } from '../pkg/dev-extension/release-notes.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -40,8 +42,9 @@ if (!args.site || !/^https:\/\//.test(url)) {
   console.error('usage: promote-release.mjs --version <v> --site <dir> --url <https://site> [--from <repo>] [--dist <dir>] [--live <dev-api>] [--staging]');
   process.exit(2);
 }
+const skills = String(args['skills-repo'] === true ? '' : (args['skills-repo'] || process.env.DEFAULT_SKILLS_REPO || '')).trim();
 const release = args.staging ? null : await fetch(`${ live }/live`).then((r) => r.json()).then((l) => l.release).catch(() => null);
-const refusal = releasePromoteRefusal({ release, version, staging: !!args.staging });
+const refusal = releasePromoteRefusal({ release, version, staging: !!args.staging }) || releasePromoteSkillsRefusal({ skills, without: !!args['no-skills-repo'] });
 
 if (refusal) {
   said('refused', refusal);
@@ -95,6 +98,7 @@ try {
     env:   {
       ...process.env, PKG: 'dev-extension', REPO_URL: url, KEEP: String(RELEASE_PROMOTE_KEEP), GUARD_TREE: ROOT, GIT_NAME: process.env.GIT_NAME || 'promotion', GIT_EMAIL: process.env.GIT_EMAIL || 'promotion@example.invalid',
       HELM: process.env.HELM || 'helm',
+      DEFAULT_SKILLS_REPO: skills,
     },
   });
   fs.rmSync(site, { recursive: true, force: true });

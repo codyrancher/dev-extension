@@ -77,19 +77,17 @@ test('UiTabBar: a count takes countTone (or tone), accent among them, and may be
 test('FindingsSection: a heading leads the position row, drawn even for one item, on the raised ground and padded 10', () => {
   assert.match(section, /heading: \{\n\s+type: {4}String,\n\s+default: '',/);
   // The count line rather than the tally: with every finding skipped there is no count, and no row for it.
-  assert.match(section, /positioned\(\) \{\n\s+return !!this\.heading \|\| this\.paged \|\| !!this\.count;/);
+  assert.match(section, /positioned\(\) \{\n\s+return !!this\.heading \|\| this\.paged;/);
   assert.match(section, /<StickyBar\n\s+v-if="positioned[^\n]*"\n\s+controls\n\s+:tone="heading \? 'raised' : ''"\n\s+data-testid="findings-position"\n\s+v-bind="positionAttrs"/);
   assert.match(section, /:pad-inline="heading \? 4 : null"/);
-  // Heading, ·, count, then 20 (gap 5) to the boxes; on a phone the heading's line takes a row of its own.
+  // Heading, then 20 (gap 5) to the boxes; on a phone the heading's line takes a row of its own.
   assert.match(section, /:gap="heading && !narrow \? 5 : 4"/);
   assert.match(section, /:min-width="narrow \? '100%' : ''"/);
   const head = section.slice(section.indexOf('data-testid="findings-heading"'), section.indexOf('<UiPager'));
 
-  assert.ok(head.indexOf('{{ heading }}') < head.indexOf('data-testid="findings-count"'), 'the heading, then the count');
   assert.match(head, /size="md"\n\s+weight="semibold"/, '13/18 semibold');
-  assert.match(head, /:size="narrow \? 'md' : 'sm'"\n\s+tone="muted"\n\s+tabular/, '12/16 muted tabular, 13/18 on a phone');
-  // Under no heading the row is the workspace sheet's, unchanged: boxes, then the count.
-  assert.match(section, /v-if="count && !heading"\n\s+size="sm"\n\s+tone="muted"\n\s+tabular\n\s+nowrap\n\s+data-testid="findings-count"/);
+  // No "n marked good · n to go" anywhere by the pager (the person, 2026-12-01): its boxes say which are done.
+  assert.doesNotMatch(section, /findings-count|countLine/);
 });
 
 test('FindingsSection: decision="host" draws no footer, listens only on itself, and exposes its decisions', () => {

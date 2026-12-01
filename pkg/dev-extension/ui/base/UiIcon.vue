@@ -16,6 +16,12 @@ export default {
   name: 'UiIcon',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     name: {
       type:     String,
       required: true,
@@ -73,7 +79,7 @@ export default {
     :role="label ? 'img' : undefined"
     :aria-label="label || undefined"
     :aria-hidden="label ? undefined : 'true'"
-    :title="label || undefined"
+    v-clean-tooltip="label || title || undefined"
     :data-icon="name"
   >
     <svg
@@ -95,7 +101,7 @@ export default {
     :role="label ? 'img' : undefined"
     :aria-label="label || undefined"
     :aria-hidden="label ? undefined : 'true'"
-    :title="label || undefined"
+    v-clean-tooltip="label || title || undefined"
   />
 </template>
 

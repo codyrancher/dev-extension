@@ -8,6 +8,7 @@
 // product reaches a service as you, the other is what it needs to get a certificate for a link
 // you hand to somebody else. A group is a heading inside the one card, not a card of its own -
 // they are all written to the same Secret by the same Save.
+import { GITHUB_SCOPE_NAMES, githubScopeList } from './github-scopes.mjs';
 
 export interface DevSecret {
   key: string;
@@ -33,7 +34,7 @@ export const SECRET_GROUPS: SecretGroup[] = [
   {
     id:    'services',
     title: 'Services',
-    help:  'GitHub needs repo, read:user and project (moving a card on a project board writes). The setup page checks a token with GitHub before saving it.',
+    help:  `GitHub needs ${ githubScopeList(GITHUB_SCOPE_NAMES) }.`,
   },
   {
     id:    'rancher',

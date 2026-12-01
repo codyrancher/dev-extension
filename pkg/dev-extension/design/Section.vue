@@ -238,7 +238,7 @@ export default {
       :tabindex="pressable ? 0 : undefined"
       :aria-expanded="collapsible ? String(shown) : undefined"
       :data-testid="headTestid || undefined"
-      :title="description || undefined"
+      v-clean-tooltip="description || undefined"
       :aria-describedby="description ? descriptionId : undefined"
       @click="onClick"
       @keydown.enter="onKey"

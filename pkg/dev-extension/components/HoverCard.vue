@@ -29,8 +29,9 @@ export default {
 
   props: {
     /**
-     * What it says and what it hangs from: { anchor, title, lines, links }, and `label` to name
-     * it for a screen reader when it shows no title. See hover-card.js.
+     * What it says and what it hangs from: { anchor, title, lines, links }, `label` to name it for a screen
+     * reader when it shows no title, and `side` ('right', or 'above' for a row along the window's foot). See
+     * hover-card.js.
      */
     card: {
       type:     Object,
@@ -68,7 +69,7 @@ export default {
 <template>
   <UiPopover
     open
-    side="right"
+    :side="card.side || 'right'"
     role="dialog"
     :aria-label="card.label || card.title || 'Details'"
     :anchor="card.anchor"

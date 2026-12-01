@@ -9,8 +9,8 @@
 //   - A row running for more than twice its typical time is `stuck`, which counts as a failure, so a
 //     bootstrap waiting on an image that will never pull says so instead of spinning for ever (F8).
 //   - The waiting phases a page can be in before anything is installed (`needs-consent` for an admin
-//     on a cluster where Dev was never set up, `needs-admin` and `no-access` for everybody else) hold
-//     until dev-api answers this person.
+//     on a cluster where Dev was never set up, `needs-admin` for anybody else whose dev-api is not
+//     answering at all) hold until dev-api answers this person.
 
 /** How long each row usually takes, from a cold node: image pulls dominate. Twice this is stuck. */
 // From P2's cold test Ranchers (2026-11-28): node:24 pulled in 18 to 28 s, the services Available at 30 to 40 s, the
@@ -41,7 +41,7 @@ export function installSetupReady(steps) {
 export const INSTALL_DEGRADED_GRACE_MS = 45_000;
 
 /** The phases that wait on something outside this page: they hold until dev-api answers this person. */
-export const INSTALL_WAITING = ['needs-consent', 'needs-admin', 'no-access'];
+export const INSTALL_WAITING = ['needs-consent', 'needs-admin'];
 
 /** Problems that describe a normal rollout rather than a fault. */
 const INSTALL_TRANSIENT = /^(?:waiting for |starting |restarting |rollout )/i;

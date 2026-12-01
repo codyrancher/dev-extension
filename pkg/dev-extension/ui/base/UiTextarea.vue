@@ -4,6 +4,12 @@ export default {
   name: 'UiTextarea',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     modelValue: {
       type:    String,
       default: '',
@@ -69,6 +75,7 @@ export default {
 
 <template>
   <textarea
+    v-clean-tooltip="title || undefined"
     class="ui-textarea"
     :class="{
       'ui-textarea--mono':       mono,

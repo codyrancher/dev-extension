@@ -88,7 +88,7 @@ test('the pull request view takes a tab, a chip\'s filter or the first failing c
   assert.match(jump, /if \(name === 'checks'\) \{\n\s+openFirstFailingCheck\(\);/);
   // `filter:pending` and `filter:unresolved`, the old index's, are Needs you (pr-view.mjs filterName).
   assert.match(jump, /const name = filterName\(key\.slice\('filter:'\.length\)\);/);
-  assert.match(jump, /filter\.value = name;\n\s+const first = filterEntries\(feed\.value, name, sinceReview\.value\)/);
+  assert.match(jump, /tab\.value = 'conversation';\n\s+const first = filterEntries\(feed\.value, name, sinceReview\.value\)/);
   // `your-review` lands on the tracker's head, the first of what is not sent yet.
   assert.match(jump, /if \(key === 'your-review'\) \{[\s\S]{0,200}\[data-testid="findings-position"\]/);
   assert.match(prView, /function openFirstFailingCheck\(tries = 0\) \{/);

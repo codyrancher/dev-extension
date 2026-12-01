@@ -114,7 +114,6 @@ export default {
         gap="1"
       >
         <UiText
-          v-clean-tooltip="row.tooltip || undefined"
           weight="semibold"
         >
           {{ row.name }}
@@ -134,7 +133,6 @@ export default {
         wrap
       >
         <UiText
-          v-clean-tooltip="row.tooltip || undefined"
           weight="semibold"
         >
           {{ row.name }}
@@ -149,10 +147,20 @@ export default {
       </Row>
     </template>
     <template
-      v-if="shownLine.length || row.note || showFields"
+      v-if="row.use || shownLine.length || row.note || showFields"
       #meta
     >
       <Stack gap="2">
+        <!-- What it is used for: the sheet's own sentence (connections.mjs `why`), so Settings and the sheet say one thing. -->
+        <UiText
+          v-if="row.use"
+          as="p"
+          size="md"
+          tone="secondary"
+          :data-testid="`connection-${ row.id }-use`"
+        >
+          {{ row.use }}
+        </UiText>
         <UiText
           v-if="shownLine.length"
           size="sm"
@@ -170,7 +178,7 @@ export default {
             v-for="field in inlineFields"
             :key="field.key"
             :label="field.label"
-            :tooltip="field.tooltip || row.tooltip || ''"
+            :tooltip="field.tooltip || ''"
             :field-id="`inline-${ row.id }-${ field.key }`"
           >
             <UiSecretInput
@@ -178,7 +186,6 @@ export default {
               :id="`inline-${ row.id }-${ field.key }`"
               :connection="row.id"
               :aria-label="field.label"
-              v-clean-tooltip="field.tooltip || row.tooltip || undefined"
               :model-value="editValues[field.key] !== undefined ? editValues[field.key] : ''"
               :readonly="busy"
               toggleable
@@ -193,7 +200,6 @@ export default {
               :id="`inline-${ row.id }-${ field.key }`"
               :type="field.kind === 'email' ? 'email' : (field.kind === 'url' ? 'url' : 'text')"
               :aria-label="field.label"
-              v-clean-tooltip="field.tooltip || row.tooltip || undefined"
               :model-value="editValues[field.key] || ''"
               :disabled="busy"
               autocomplete="off"

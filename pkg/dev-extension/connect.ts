@@ -10,7 +10,7 @@ import {
   CONNECTIONS, CONNECTION_ORDER, CONNECTION_META_KEY, connectionGithubOutcome, connectionCheckOutcome, connectionMetaRead,
   connectionMetaWrite, connectionHint, connectionHostOf, connectionMadeTokens, connectionAuthorFrom, connectionOwnRepo, connectionAwsVpcs,
   connectionAwsRefusal, connectionSuccess, CONNECTION_AWS_REGION, connectionDailyDue, connectionAwsRegionGuess, connectionAccountShown,
-  connectionRancherOauthOutcome, connectionWrongKind, connectionEmptyLine,
+  connectionRancherOauthOutcome, connectionWrongKind, connectionEmptyLine, CONNECTION_ATTRIBUTION,
 } from './connections.mjs';
 import {
   saveSecrets, readSecretStore, forgetSecretStore, devFetch, DEV_API, clusterBase, DEV_SYSTEM_NAMESPACE, listCloudCredentials,
@@ -28,13 +28,15 @@ type Json = any;
 const DEFS = CONNECTIONS as Record<string, Json>;
 const settingsNow = (): Record<string, Json> => devSettings() as Record<string, Json>;
 
-export type ConnectId = 'github' | 'agent' | 'jira' | 'confluence' | 'figma' | 'vpn' | 'aws' | 'registry' | 'browser' | 'jira-address' | 'confluence-address' | 'rancher-oauth' | 'cert-email' | 'author' | 'made-token';
+export type ConnectId = 'github' | 'agent' | 'jira' | 'confluence' | 'figma' | 'vpn' | 'aws' | 'registry' | 'browser' | 'rancher-oauth' | 'cert-email' | 'author' | 'made-token';
 
 export interface AskOptions {
   /** `replace` keeps the current credential in use until the new one passes, and says so. */
-  mode?: 'connect' | 'replace' | 'remove' | 'note';
+  mode?: 'connect' | 'replace' | 'remove';
   /** A result line the sheet opens with: the expired sentence when the inbox's Replace it opened it. */
   reason?: string;
+  /** What was being attempted when the ask opened ("An agent asked to read a Confluence page"), from its caller. */
+  why?: string;
   /** The author sheet: the repository the fix is in, whose fork is checked. */
   repo?: string;
   /** The agent sheet: the sign-in page the waiting CLI gave. */
@@ -61,6 +63,8 @@ export interface Outcome {
   differentLogin: string;
   /** What a multi-step ask carries to its next step (the sign-in's id, the profile, the AWS account). */
   carry?: Json;
+  /** GitHub: the commit author the token's account gives, saved with the token when none is saved yet. */
+  author?: { name: string; email: string };
 }
 
 /** The one sheet a page can have open. */
@@ -177,14 +181,24 @@ export async function checkGithub(token: string, current = ''): Promise<Outcome>
     status: user.status, scopes: user.scopes, login: user.body?.login, expires: user.expires,
   }, orgs?.sso || '', token, current) as Outcome;
 
+  // The commit author, from the same account: its name, and its primary email unless that is kept private (user:email).
+  if (user.status === 200) {
+    const emails = await githubTokenRead(token, '/user/emails');
+
+    outcome.author = connectionAuthorFrom(user.body || {}, emails.status === 200 && Array.isArray(emails.body) ? emails.body : null);
+  }
+
   // GitHub does not let a browser read a token's expiry; the cluster can (external-services-api, version 6).
   if (outcome.state === 'ok' && !outcome.expiresAt) {
     const cluster = await checkFromCluster('github', { value: token }).catch(() => null);
 
     if (cluster?.state === 'ok' && cluster.expiresAt) {
-      outcome = connectionGithubOutcome({
-        status: 200, scopes: user.scopes, login: user.body?.login, expires: cluster.expiresAt,
-      }, orgs?.sso || '', token, current) as Outcome;
+      outcome = {
+        ...connectionGithubOutcome({
+          status: 200, scopes: user.scopes, login: user.body?.login, expires: cluster.expiresAt,
+        }, orgs?.sso || '', token, current) as Outcome,
+        author: outcome.author,
+      };
     }
   }
 
@@ -399,9 +413,30 @@ export async function saveConnection(id: ConnectId, values: Record<string, strin
     expiresAt: outcome.expiresAt || '',
   });
 
-  await saveSecrets({ ...values, [CONNECTION_META_KEY]: meta });
+  await saveSecrets({ ...authorWith(id, store, outcome), ...values, [CONNECTION_META_KEY]: meta });
   forgetSecretStore();
   announceSaved(id);
+}
+
+/**
+ * The commit author and agent credit a GitHub token brings when none is saved yet (the person, 2026-11-30: no
+ * separate ask before the first fix). A saved author is never replaced here; Settings → Connections changes it.
+ */
+function authorWith(id: ConnectId, store: Record<string, string>, outcome: Partial<Outcome>): Record<string, string> {
+  const out: Record<string, string> = {};
+
+  if (id !== 'github') {
+    return out;
+  }
+  if (!store.GIT_NAME && !store.GIT_EMAIL && outcome.author?.name && outcome.author?.email) {
+    out.GIT_NAME = outcome.author.name;
+    out.GIT_EMAIL = outcome.author.email;
+  }
+  if (!store.AGENT_ATTRIBUTION) {
+    out.AGENT_ATTRIBUTION = CONNECTION_ATTRIBUTION.default;
+  }
+
+  return out;
 }
 
 /** Write the metadata alone, after a Check now (the value is untouched). */
@@ -431,8 +466,6 @@ export async function checkSaved(id: ConnectId): Promise<Outcome | null> {
     outcome = await checkFromCluster(id, { value: store[DEFS[id].keys[0]], base: settings[DEFS[id].setting] || '' });
   } else if (id === 'registry' && store.PRIME_REGISTRY_PASSWORD) {
     outcome = await checkFromCluster(id, { value: store.PRIME_REGISTRY_PASSWORD, username: store.PRIME_REGISTRY_USER || '' });
-  } else if ((id === 'jira-address' || id === 'confluence-address') && settings[DEFS[id].setting]) {
-    outcome = await checkFromCluster(id, { base: settings[DEFS[id].setting] });
   } else if (id === 'aws') {
     outcome = await checkAwsSaved(store.AWS_NETWORK || '');
   } else if (id === 'rancher-oauth') {
@@ -653,17 +686,6 @@ export async function readConnectionStates(facts: {
   out['cert-email'] = {
     set: !!certEmail, meta: { identity: certEmail }, problem: '', extra: [],
   };
-  for (const id of ['jira-address', 'confluence-address']) {
-    const baseId = id === 'jira-address' ? 'jira' : 'confluence';
-    const baseCheckedAt = out[baseId]?.meta?.checkedAt && !out[baseId]?.problem ? String(out[baseId].meta.checkedAt) : '';
-
-    out[id] = {
-      set:     true,
-      meta:    facts.passed?.[id] || (baseCheckedAt ? { checkedAt: baseCheckedAt } : {}),
-      problem: '',
-      extra:   [],
-    };
-  }
 
   return out;
 }
@@ -783,31 +805,18 @@ export async function readConnectionSecret(id: ConnectId): Promise<{ label: stri
  */
 export async function readConnectionInlineInit(id: ConnectId): Promise<Record<string, string>> {
   const store = await storeNow();
-  const settings = settingsNow();
 
   if (id === 'github') {
     return { GH_TOKEN: String(store.GH_TOKEN || '') };
   }
   if (id === 'jira') {
-    return {
-      jiraBase:   String(settings.jiraBase || ''),
-      JIRA_TOKEN: String(store.JIRA_TOKEN || ''),
-    };
+    return { JIRA_TOKEN: String(store.JIRA_TOKEN || '') };
   }
   if (id === 'confluence') {
-    return {
-      confluenceBase:   String(settings.confluenceBase || ''),
-      CONFLUENCE_TOKEN: String(store.CONFLUENCE_TOKEN || ''),
-    };
+    return { CONFLUENCE_TOKEN: String(store.CONFLUENCE_TOKEN || '') };
   }
   if (id === 'figma') {
     return { FIGMA_API_KEY: String(store.FIGMA_API_KEY || '') };
-  }
-  if (id === 'jira-address') {
-    return { jiraBase: String(settings.jiraBase || '') };
-  }
-  if (id === 'confluence-address') {
-    return { confluenceBase: String(settings.confluenceBase || '') };
   }
   if (id === 'registry') {
     return {
@@ -905,18 +914,10 @@ export async function saveConnectionInline(id: ConnectId, values: Record<string,
   if (id === 'jira' || id === 'confluence' || id === 'figma') {
     const key = DEFS[id].keys[0];
     const token = String(values[key] || '').trim();
+    // Jira and Confluence are at fixed addresses (dev-settings.mjs, the person's decision of 2026-11-30): only the token is set.
     const settingKey = DEFS[id].setting as 'jiraBase' | 'confluenceBase' | undefined;
-    const base = settingKey ? String(values[settingKey] ?? settings[settingKey] ?? '').trim() : '';
+    const base = settingKey ? String(settings[settingKey] || '') : '';
 
-    if (settingKey && base && base !== String(settings[settingKey] || '')) {
-      const addrId = `${ id }-address` as ConnectId;
-      const addrOut = await checkFromCluster(addrId, { base });
-
-      if (addrOut.state !== 'ok') {
-        return addrOut;
-      }
-      await saveClusterSetting(settingKey, base);
-    }
     if (!token) {
       return { ...baseOutcome, sentence: connectionEmptyLine({ kind: 'token' }) };
     }
@@ -929,24 +930,6 @@ export async function saveConnectionInline(id: ConnectId, values: Record<string,
 
     if (outcome.state === 'ok' && outcome.canSave) {
       await saveConnection(id, { [key]: token }, outcome, token);
-    }
-
-    return outcome;
-  }
-  if (id === 'jira-address' || id === 'confluence-address') {
-    const key = DEFS[id].setting as 'jiraBase' | 'confluenceBase';
-    const base = String(values[key] || '').trim();
-
-    if (!base) {
-      return { ...baseOutcome, sentence: connectionEmptyLine({ kind: 'url', label: DEFS[id].name }) };
-    }
-    const outcome = await checkFromCluster(id, { base });
-
-    if (outcome.state === 'ok') {
-      await saveClusterSetting(key, base);
-      announceSaved(id);
-
-      return { ...outcome, canSave: true };
     }
 
     return outcome;
@@ -1110,21 +1093,30 @@ export async function confirmAuthor(repo: string, { name, email, attribution, cr
 }
 
 /**
- * The first-fix gate: true when the fix may start, asking the one confirmation in place when something is
- * missing; false for Not now. Never throws: a fault here lets the fix start as it did before.
+ * The first-fix gate, with nothing to ask (the person, 2026-11-30: one GitHub ask, the token's): a person with no
+ * commit author yet gets the token's account's name and GitHub's noreply address, agent credit gets its default, and
+ * a repository with no fork of the person's gets one, made with their token. Always true: a fault here lets the fix
+ * start as it did before, and its push says what is wrong.
  */
 export async function requireAuthor(repo: string): Promise<boolean> {
   try {
     const need = await authorNeed(repo);
+    const store = await storeNow();
+    const changes = authorWith('github', store, { author: need.authorSaved ? undefined : { name: need.name, email: need.email } });
 
-    if (!need.ask) {
-      return true;
+    if (Object.keys(changes).length) {
+      await saveSecrets(changes);
+      forgetSecretStore();
     }
+    if (need.fork === false) {
+      const { writeGithub } = await import('./github-store');
 
-    return await ask('author', { repo });
-  } catch {
-    return true;
-  }
+      await writeGithub('POST', `/repos/${ repo }/forks`, { default_branch_only: true });
+      forksFound.add(`${ need.login }/${ String(repo || '').split('/')[1] || '' }`);
+    }
+  } catch {}
+
+  return true;
 }
 
 /**

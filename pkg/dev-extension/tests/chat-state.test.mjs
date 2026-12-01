@@ -187,6 +187,22 @@ test('and one agy never recorded at all is still reported', () => {
   assert.equal(left.failed, true);
 });
 
+test('a message sent to a resting conversation is not called unrecorded while it wakes', () => {
+  // The pane reads as gone until the send wakes it ("Woke in 2s"); that was flashing
+  // "not recorded" on a message that landed two seconds later.
+  const sentAt = Date.parse('2026-11-30T15:00:20Z');
+  const pending = [{ text: 'I do not see the changes on live', sentAt }];
+  const [waking] = reconcilePending(pending, { gone: true, now: sentAt + 2000 });
+
+  assert.notEqual(waking.failed, true);
+  assert.equal(reconcilePending(pending, { gone: true, now: sentAt + 2000 }), pending);
+
+  // Still gone well after any wake: then it says so.
+  const [lost] = reconcilePending(pending, { gone: true, now: sentAt + 30000 });
+
+  assert.equal(lost.failed, true);
+});
+
 test('ago says how long ago in the unit worth reading, and nothing for no date', () => {
   // One format for the whole product: the rail and My Work each had their own, saying the same
   // thing in two vocabularies on two halves of one page. Both delegate here now.

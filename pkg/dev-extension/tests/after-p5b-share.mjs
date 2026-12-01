@@ -132,10 +132,11 @@ export const AFTER_P5B_SCATTERED = 38_000;
  * 17: 206. Then onboarding P3's two page writes, the shared browser's sign-out (`|signout`) and a credential checked
  * from the cluster before it is saved (`POST /connections/check`), 35: 241. Then onboarding P2's API group, chosen at
  * setup: the first and the neutral group, and the process taking its group from its Deployment's env (names.mjs),
- * 306: 547. Then the Focus document's `PUT /focus` taken out of the allowlist with the Focus page, -14: 533. The pins
- * that hold it as step 14 left it subtract this.
+ * 306: 547. Then the Focus document's `PUT /focus` taken out of the allowlist with the Focus page, -14: 533. Then the
+ * action buttons' one document, saved from Edit actions (`|actions` beside a prompt's route, 2026-12-01), 10: 543.
+ * The pins that hold it as step 14 left it subtract this.
  */
-export const AFTER_P5B_AGGREGATOR = 533;
+export const AFTER_P5B_AGGREGATOR = 543;
 
 /** The bytes of `src` from `from` to the end of the function that starts at `last`, which must come after it. */
 function afterP5bPiece(src, from, last) {

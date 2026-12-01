@@ -4,6 +4,12 @@ export default {
   name: 'UiCode',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     block: {
       type:    Boolean,
       default: false,
@@ -26,12 +32,14 @@ export default {
 
 <template>
   <pre
+    v-clean-tooltip="title || undefined"
     v-if="block"
     class="ui-code ui-code--block"
     :class="{ 'ui-code--wrap': wrap }"
     :style="maxHeight ? { maxHeight } : undefined"
   ><code><slot /></code></pre>
   <code
+    v-clean-tooltip="title || undefined"
     v-else
     class="ui-code ui-code--inline"
   ><slot /></code>

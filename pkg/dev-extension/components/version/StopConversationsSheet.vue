@@ -56,7 +56,7 @@ export default {
       >
         <SetupAction
           :face="{ id: 'update', label: 'Update and stop them' }"
-          :menu="[{ id: 'not-now', label: 'Not now' }]"
+          :menu="[]"
           variant="danger"
           :busy="busy"
           :about="`Updating to ${ version }`"

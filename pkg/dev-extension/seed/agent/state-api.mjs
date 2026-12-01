@@ -1099,7 +1099,7 @@ async function readIdentity(lib, id, transcript, deadline) {
   if (!stat?.isDirectory()) {
     return null;
   }
-  const [manual, pane, ai, born, live, agyIdRaw] = await Promise.all([
+  const [manual, pane, ai, born, live, agyIdRaw, launchText, launchStat] = await Promise.all([
     readSmall(`${ SESSIONS_DIR }/${ id }/.title`),
     readSmall(`${ PANES_DIR }/${ id }`),
     transcript ? aiTitleOf(lib, transcript, deadline) : '',
@@ -1107,6 +1107,9 @@ async function readIdentity(lib, id, transcript, deadline) {
     // What the status line last said the session had cost (seed/chat-hook.mjs, `status`).
     transcript ? readSmall(`${ SESSIONS_DIR }/${ id }.cost.json`) : '',
     readSmall(`${ SESSIONS_DIR }/${ id }.id`),
+    // What its pane is started with (sessions.sh `launch`), and when that was written.
+    readSmall(`${ SESSIONS_DIR }/${ id }.launch`),
+    fs.promises.lstat(`${ SESSIONS_DIR }/${ id }.launch`).catch(() => null),
   ]);
   const cli = lib.cliOf(pane);
   const agyId = String(agyIdRaw || '').trim();
@@ -1121,6 +1124,9 @@ async function readIdentity(lib, id, transcript, deadline) {
     ? agyAnnotationTitle(await readSmall(`${ AGENT_ROOT }/.home/.gemini/antigravity-cli/annotations/${ agyId }.pbtxt`))
     : '';
   const generation = lib.bornStamp(born);
+  // Written after `new` stamped the generation, so one from before it is the previous holder's of a reused id.
+  const launch = launchText && lib.launchOfFile && !(generation && launchStat && launchStat.mtimeMs < Date.parse(generation) - 1000)
+    ? lib.launchOfFile(launchText) : null;
   // The transcript's own last record of it, which the title search keeps as it reads (or the full
   // incremental Antigravity transcript sum when the transcript lives in AGY_BRAIN_DIR).
   const recorded = (transcript ? titleScans.get(transcript)?.cost ?? null : null) ?? agyRecorded;
@@ -1133,6 +1139,7 @@ async function readIdentity(lib, id, transcript, deadline) {
     cli,
     cost:    lib.conversationCost(lib.liveCostOf(live, transcript), recorded),
     ...(asking ? { asking } : {}),
+    ...(launch ? { launch } : {}),
   };
 }
 

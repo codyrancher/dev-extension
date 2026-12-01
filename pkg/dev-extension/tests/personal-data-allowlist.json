@@ -28,5 +28,23 @@
     "rule": "personal domain label",
     "count": 1,
     "reason": "Generated from ui-aggregator-api/names.mjs, which spells the API group until its APIService migration ships."
+  },
+  {
+    "file": "pkg/dev-extension/dev-settings.mjs",
+    "rule": "org-host",
+    "line": "3935ef7af644885df0943e83939c85d7ef1119fdaf9b0aab02822b4746a9f7a3",
+    "reason": "The person's decision of 2026-11-30: the Jira and Confluence servers are fixed, not configured, so dev-settings.mjs names SUSE's as the default when nothing sets jiraBase or confluenceBase."
+  },
+  {
+    "file": "pkg/dev-extension/dev-api.generated.ts",
+    "rule": "org-host",
+    "count": 1,
+    "reason": "Generated: dev-api inlines dev-settings.mjs, whose fixed Jira and Confluence servers are the person's decision of 2026-11-30."
+  },
+  {
+    "file": "pkg/dev-extension/ext-api.generated.ts",
+    "rule": "org-host",
+    "count": 1,
+    "reason": "Generated: external-services-api inlines dev-settings.mjs, whose fixed Jira and Confluence servers are the person's decision of 2026-11-30."
   }
 ]

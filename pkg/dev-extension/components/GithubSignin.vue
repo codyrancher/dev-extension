@@ -15,13 +15,14 @@
  * signs in.
  */
 import {
-  Box, Row, Stack, UiBanner, UiButton, UiField, UiHeading, UiInput, UiModal, UiSecretInput, UiSpinner, UiText,
+  Box, Row, Stack, UiBanner, UiField, UiHeading, UiInput, UiModal, UiSecretInput, UiSpinner, UiSplitButton, UiText,
 } from '../ui';
 import {
   githubSigninDismiss, githubSigninLogin, githubSigninOtp, githubSigninCancel, notifyGithubSigninDone, notifyGithubSigninCancelled
 } from '../github-signin';
 import { globalBrowserUrl } from '../api';
 import { stamp } from '../automations';
+import { CONNECTIONS } from '../connections.mjs';
 
 /** How often a GitHub Mobile approval is asked after. */
 const MOBILE_POLL_MS = 3000;
@@ -36,7 +37,7 @@ export default {
   name: 'GithubSignin',
 
   components: {
-    Box, Row, Stack, UiBanner, UiButton, UiField, UiHeading, UiInput, UiModal, UiSecretInput, UiSpinner, UiText,
+    Box, Row, Stack, UiBanner, UiField, UiHeading, UiInput, UiModal, UiSecretInput, UiSpinner, UiSplitButton, UiText,
   },
 
   props: {
@@ -51,6 +52,8 @@ export default {
 
   data() {
     return {
+      /** What the session is for: the GitHub browser session's own sentence, as its ask and Settings say it. */
+      use:    CONNECTIONS.browser.why,
       /** `credentials`, then `code` or `mobile` while GitHub wants a second factor. */
       step:     'credentials',
       login:    '',
@@ -75,6 +78,25 @@ export default {
 
     codeLabel() {
       return CODE_LABEL[this.attempt?.kind] || 'One-time code';
+    },
+
+    /**
+     * The one button, as every sheet has it (the person, 2026-11-30): Sign in, Verify for the second factor, or Start
+     * over while GitHub Mobile is asked; the other way on is in its caret, and the header's × is Not now.
+     */
+    face() {
+      if (this.step === 'mobile') {
+        return { id: 'over', label: 'Start over' };
+      }
+      if (this.step === 'code') {
+        return { id: 'submit', label: this.busy ? 'Checking…' : 'Verify' };
+      }
+
+      return { id: 'submit', label: this.busy ? 'Signing in…' : 'Sign in' };
+    },
+
+    caret() {
+      return this.step === 'credentials' ? [{ id: 'open', label: 'Open the GitHub browser' }] : (this.step === 'code' ? [{ id: 'over', label: 'Start over' }] : []);
     },
 
     canSubmit() {
@@ -201,7 +223,7 @@ export default {
 <template>
   <UiModal
     title="Sign in to GitHub"
-    size="medium"
+    width="sm"
     data-testid="github-signin"
     @close="notNow"
   >
@@ -230,14 +252,17 @@ export default {
           </UiText>
         </Row>
       </Stack>
-      <UiText
-        as="p"
-        tone="muted"
-      >
-        The shared browser is signed out of GitHub, so the screenshots and recordings agents put on pull
-        requests cannot be uploaded. Sign in here and it is signed in for every workspace. Your password is
-        typed into GitHub's sign-in form and not kept.
-      </UiText>
+      <Stack gap="1">
+        <UiText as="p">
+          The shared browser is signed out of GitHub.
+        </UiText>
+        <UiText
+          as="p"
+          tone="secondary"
+        >
+          {{ use }}
+        </UiText>
+      </Stack>
 
       <Box
         ref="form"
@@ -323,44 +348,27 @@ export default {
       </UiText>
     </Stack>
     <template #footer>
-      <UiButton
-        v-if="step !== 'mobile'"
-        variant="primary"
-        :disabled="!canSubmit || !!signedInAs"
-        :busy="busy"
-        :done="!!signedInAs"
-        :done-label="`Signed in as ${ signedInAs }`"
-        data-testid="github-signin-submit"
-        @click="submit"
+      <Row
+        justify="end"
+        fill
       >
-        {{ busy ? (step === 'code' ? 'Checking…' : 'Signing in…') : (step === 'code' ? 'Verify' : 'Sign in') }}
-      </UiButton>
-      <UiButton
-        v-if="step !== 'credentials'"
-        variant="secondary"
-        :disabled="busy && step !== 'mobile'"
-        data-testid="github-signin-over"
-        @click="startOver"
-      >
-        Start over
-      </UiButton>
-      <UiButton
-        v-else
-        variant="secondary"
-        :disabled="busy"
-        data-testid="github-signin-open"
-        @click="openBrowser"
-      >
-        Open the GitHub browser
-      </UiButton>
-      <UiButton
-        variant="secondary"
-        :disabled="busy && step !== 'mobile'"
-        data-testid="github-signin-later"
-        @click="notNow"
-      >
-        Not now
-      </UiButton>
+        <UiSplitButton
+          variant="primary"
+          :options="[face]"
+          :value="face.id"
+          :menu="caret"
+          :label="face.label"
+          :disabled="face.id === 'submit' && (!canSubmit || !!signedInAs)"
+          :busy="busy && face.id === 'submit'"
+          :done="!!signedInAs"
+          :done-label="`Signed in as ${ signedInAs }`"
+          more-label="More ways to sign in"
+          testid="github-signin-submit"
+          @pick="(id) => id === 'open' ? openBrowser() : (id === 'over' ? startOver() : submit())"
+        >
+          {{ face.label }}
+        </UiSplitButton>
+      </Row>
     </template>
   </UiModal>
 </template>

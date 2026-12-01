@@ -197,8 +197,7 @@ stringData:
 ---
 # The admin password as Dev reads it back to copy for the person (instance-password.mjs): the
 # same value, under the name a Rancher tool's has. Empty for an instance made before passwords
-# were its own, which is how Dev knows to offer "Set a new password"; that press sets the new
-# one on the instance and then in adminPassword, so this render follows it.
+# were its own, which then has no Copy the admin password.
 apiVersion: v1
 kind: Secret
 metadata:

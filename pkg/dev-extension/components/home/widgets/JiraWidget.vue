@@ -111,7 +111,7 @@ export default {
         v-else-if="jira.queue && !jira.queue.configured"
         icon="icon-warning"
         title="Connect Jira to see your team's SURE bugs"
-        :description="`Connects to ${ jiraHost } with your own token, stored in your Secret on this cluster. If a token is already set, Jira refused it.`"
+        :description="`Lists your bugs on ${ jiraHost } with your own token. If a token is already set, Jira refused it.`"
         data-testid="my-work-jira-unconfigured"
       >
         <template #actions>

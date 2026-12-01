@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import {
-  devSettingsFrom, devSettingsUse, devSettings, devSettingsOwnRepos, devSettingsMissing, devSettingsReader, DEV_SETTINGS_KEYS,
+  devSettingsFrom, devSettingsUse, devSettings, devSettingsOwnRepos, devSettingsMissing, devSettingsReader, DEV_SETTINGS_KEYS, DEV_SETTINGS_FIXED,
 } from '../dev-settings.mjs';
 import { isDevRepo, workClassOf } from '../work-class.mjs';
 import { liveSlotRepos, liveSlotAlwaysStep } from '../dev-api/live-slot.mjs';
@@ -27,8 +27,9 @@ const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(path.jo
 
 test('the settings: one reader, the env\'s DEV_* names win, and a value that is not the key\'s shape is unset', () => {
   assert.deepEqual(Object.keys(DEV_SETTINGS_KEYS), ['extensionRepo', 'skillsRepo', 'jiraBase', 'confluenceBase', 'jiraQueue', 'jiraTriageOwner', 'instanceAdminOrgs', 'labPage']);
+  // Jira and Confluence are the two keys with a value when unset: their servers are fixed, not configured (2026-11-30).
   assert.deepEqual(devSettingsFrom(), {
-    extensionRepo: '', skillsRepo: '', jiraBase: '', confluenceBase: '', jiraQueue: null, jiraTriageOwner: null, instanceAdminOrgs: [], labPage: '',
+    extensionRepo: '', skillsRepo: '', jiraBase: DEV_SETTINGS_FIXED.jiraBase, confluenceBase: DEV_SETTINGS_FIXED.confluenceBase, jiraQueue: null, jiraTriageOwner: null, instanceAdminOrgs: [], labPage: '',
   });
   assert.equal(devSettingsFrom({ labPage: '1000003' }).labPage, '1000003');
   assert.equal(devSettingsFrom({ labPage: 'the lab' }).labPage, '', 'a page id is a number');
@@ -45,7 +46,7 @@ test('the settings: one reader, the env\'s DEV_* names win, and a value that is 
   assert.equal(s.extensionRepo, 'octo-org/dev-extension');
   assert.equal(s.skillsRepo, 'octo-org/skills', 'the env wins');
   assert.equal(s.jiraBase, 'https://jira.example.com');
-  assert.equal(s.confluenceBase, '', 'only an http(s) address');
+  assert.equal(s.confluenceBase, DEV_SETTINGS_FIXED.confluenceBase, 'only an http(s) address: anything else is the fixed server');
   assert.deepEqual(s.jiraQueue, {
     filters: { new: 1001 }, dashboard: 2001, teamField: 'customfield_10001', team: 'UI',
   });
@@ -107,12 +108,12 @@ test('with every key unset: no repository is Dev\'s own, live dev, Ship and the 
   assert.doesNotMatch(server, /DEV_AI_SKILLS_REPO \|\| '|DEV_JIRA_BASE \|\| '|DEV_JIRA_TRIAGE_OWNER \|\| '|DEV_JIRA_TEAM_FIELD \|\| '/);
 });
 
-test('with every key unset: the Jira queue is "not configured" naming jiraBase, and Jira is never asked', async() => {
+test('with every key unset: the Jira queue is "not configured" naming jiraQueue, and Jira is never asked', async() => {
   let asked = 0;
   const queue = await jiraQueueRead({ jira: async() => { asked++; }, base: devSettings().jiraBase, daysSince: () => 0, queue: devSettings().jiraQueue });
 
   assert.deepEqual(queue, {
-    login: null, dashboardUrl: '', configured: false, categories: [], reason: 'Jira is not connected: jiraBase is not set: it is a key of the ConfigMap dev-system/dev-settings.',
+    login: null, dashboardUrl: '', configured: false, categories: [], reason: 'No Jira queues are set: jiraQueue is not set: it is a key of the ConfigMap dev-system/dev-settings.',
   });
   assert.equal(asked, 0);
 });

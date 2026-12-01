@@ -3396,6 +3396,19 @@ const OPENAPI = {
         responses: { 200: { description: 'The skills.' } },
       },
     },
+    '/actions': {
+      get: {
+        operationId: 'readActions',
+        summary:     'The action buttons as the person set them: per context the actions on its button, the shipped actions edited, and their own.',
+        responses:   { 200: { description: '{ actions: { contexts, edited, custom } }' } },
+      },
+      put: {
+        operationId: 'saveActions',
+        summary:     'Keep the action buttons, whole.',
+        description: 'Takes `{ actions }`, the whole document; what a page saves from Edit actions. Every page and every prompt dev-api sends reads it from then on.',
+        responses:   { 200: { description: '{ ok }' }, 400: { description: 'Not a document.' }, 413: { description: 'Over 256 KB.' } },
+      },
+    },
     '/prompts': {
       get: {
         operationId: 'readPrompts',
@@ -5145,6 +5158,52 @@ async function promptOverrides() {
     }
     throw e;
   }
+}
+
+/**
+ * The person's action buttons (action-registry.mjs): per context the actions on its button, the shipped actions they
+ * edited and their own. One document in its own ConfigMap, read by every page and by the prompts dev-api sends itself.
+ */
+const ACTIONS_MAP = process.env.DEV_ACTIONS_MAP || 'dev-actions';
+const ACTIONS_KEY = 'actions.json';
+
+async function actionsDocRead() {
+  try {
+    const map = await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ ACTIONS_MAP }`);
+    const doc = JSON.parse(map.data?.[ACTIONS_KEY] || '{}');
+
+    return doc && typeof doc === 'object' && !Array.isArray(doc) ? doc : {};
+  } catch (e) {
+    if (e.status === 404 || e instanceof SyntaxError) {
+      return {};
+    }
+    throw e;
+  }
+}
+
+async function actionsDocWrite(doc) {
+  const data = { [ACTIONS_KEY]: JSON.stringify(doc) };
+
+  try {
+    await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ ACTIONS_MAP }`, { method: 'PATCH', body: JSON.stringify({ data }) });
+  } catch (e) {
+    if (e.status !== 404) {
+      throw e;
+    }
+    await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps`, {
+      method: 'POST',
+      body:   JSON.stringify({
+        apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace: NAMESPACE, name: ACTIONS_MAP, labels: { 'dev.rancher.io/kind': 'actions' } }, data,
+      }),
+    });
+  }
+}
+
+/** The person's words for a shipped prompt dev-api sends itself, when they edited it and kept it a prompt; else ''. */
+async function actionsEditedBody(id) {
+  const edit = (await actionsDocRead().catch(() => ({})))?.edited?.[id];
+
+  return edit && typeof edit.body === 'string' && edit.body.trim() && (!edit.kind || edit.kind === 'prompt') ? edit.body : '';
 }
 
 async function writeConfigValue(key, value) {
@@ -9249,7 +9308,9 @@ async function absorb(records, pod, podStartedMs, started) {
       Object.assign(next, detailOf(row));
     }
     changed = changed || !before || next.stops !== before.stops || next.asks !== before.asks ||
-      next.state !== before.state || next.alive !== before.alive || next.born !== before.born;
+      next.state !== before.state || next.alive !== before.alive || next.born !== before.born ||
+      // What it was started with, written just after it was made: the chat's pill waits on it.
+      JSON.stringify(next.launch || null) !== JSON.stringify(before.launch || null);
     items[row.id] = next;
   }
 
@@ -9372,8 +9433,10 @@ function hookGap(id, fromAt, toAt, bornAt = '') {
       if (at >= to) {
         continue;
       }
-      // A turn that ended on an API error (a usage limit) ends with StopFailure instead of Stop.
-      if (event.event === 'Stop' || event.event === 'StopFailure') {
+      // A turn that ended on an API error (a usage limit) ends with StopFailure instead of Stop. Not
+      // agy's Stop with background work still running, which it takes up by itself and the listing
+      // reads as working (agent-activity.mjs): no turn the person waits on ended there.
+      if ((event.event === 'Stop' && !(event.cli === 'agy' && event.fullyIdle === false && !/^(ERROR|USER_CANCELED)$/.test(String(event.reason || '')))) || event.event === 'StopFailure') {
         out.stops++;
       }
       if (hookAsks(event)) {
@@ -10241,6 +10304,20 @@ const routes = [
     return {
       skills: await listSkills(), version: await seedVersion(), ...devSettingsSkills(devSettings(), aiSkillsDefaultRepo), default: aiSkillsDefaultRepo, failure: aiSkillsFailure,
     };
+  }],
+  ['GET', /^\/actions$/, async() => ({ actions: await actionsDocRead() })],
+  ['PUT', /^\/actions$/, async(m, url, body) => {
+    const doc = body?.actions;
+
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+      throw failure(400, 'Send { actions: { contexts, edited, custom } }.');
+    }
+    if (JSON.stringify(doc).length > 256 * 1024) {
+      throw failure(413, 'The actions are over 256 KB.');
+    }
+    await actionsDocWrite(doc);
+
+    return { ok: true };
   }],
   ['GET', /^\/prompts$/, async() => ({ prompts: await promptOverrides() })],
   // A key is a skill's name or an action's method name, and the methods are camelCase
@@ -17477,7 +17554,7 @@ async function wsFinishNamespace(name, title, say) {
 
   for (let i = 0; !(await k8s(`/api/v1/namespaces/${ namespace }`).catch(() => null)); i++) {
     if (i >= 90) {
-      throw new Error(`Its namespace ${ namespace } has not appeared: Fleet has not applied the workspace's Bundle.`);
+      throw new Error(`Its namespace ${ namespace } has not appeared: Fleet has not applied the workspace's Bundle. When Fleet's agent cannot trust this Rancher's certificate (a public one with agent-tls-mode Strict and cacerts empty), no workspace starts: set agent-tls-mode to System Store in Rancher's Global Settings.`);
     }
     if (i === 0) {
       say('waiting for Fleet to make its namespace');
@@ -18003,27 +18080,35 @@ async function templatePrompt(template, {
 
     return releaseRunnerShipPrompt({ workspace, main, newest: index.newest });
   }
+  // The person's edit of the action (action-registry.mjs's ids), filled with what is known here; else what shipped.
+  const vars = {
+    repo, workspace, pr: pr > 0 ? `#${ pr }` : '', prNumber: pr > 0 ? String(pr) : '', issue: issue > 0 ? `#${ issue }` : '', issueNumber: issue > 0 ? String(issue) : '',
+    subject: pr > 0 ? `${ repo } PR #${ pr }` : `${ repo } issue #${ issue }`, context: pr > 0 ? `$CLAUDE_HARNESS_API/my-work/pr/${ pr }` : '', contextClause: pr > 0 ? ` - its context: $CLAUDE_HARNESS_API/my-work/pr/${ pr }.` : '.',
+  };
+
   if (template === 'fix') {
     if (!(issue > 0)) {
       throw failure(400, 'A "fix" message is about an issue: send "issue", or name the workspace for one.');
     }
+    const edited = await actionsEditedBody('fix-issue');
 
-    return fixPrompt(issue, repo);
+    return edited ? expandTemplate(edited, vars) : fixPrompt(issue, repo);
   }
   if (!(pr > 0)) {
     throw failure(400, `A "${ template }" message is about a pull request: send "pr", or name the workspace for one.`);
   }
-  if (template === 'review') {
-    return reviewPrompt(pr, repo);
-  }
-  if (template === 'review-again') {
-    return reviewAgainPrompt(pr, repo);
-  }
-  const edited = (await promptOverrides().catch(() => ({})))?.answerFeedback || ANSWER_FEEDBACK_TEMPLATE;
+  if (template === 'review' || template === 'review-again') {
+    const edited = await actionsEditedBody(template === 'review' ? 'full-review' : 'review-new-commits');
 
-  return expandTemplate(edited, {
-    repo, pr: `#${ pr }`, prNumber: String(pr), subject: `${ repo } PR #${ pr }`, workspace,
-  });
+    if (edited) {
+      return expandTemplate(edited, vars);
+    }
+
+    return template === 'review' ? reviewPrompt(pr, repo) : reviewAgainPrompt(pr, repo);
+  }
+  const edited = await actionsEditedBody('address-feedback') || (await promptOverrides().catch(() => ({})))?.answerFeedback || ANSWER_FEEDBACK_TEMPLATE;
+
+  return expandTemplate(edited, vars);
 }
 
 /** Messages sent once (`message.once`): key -> where it went. Kept a month, on the shared disk. */

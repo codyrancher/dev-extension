@@ -4,6 +4,12 @@ export default {
   name: 'UiProgressBar',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     value: {
       type:    Number,
       default: 0,
@@ -57,6 +63,7 @@ export default {
 
 <template>
   <div
+    v-clean-tooltip="title || undefined"
     v-if="label || valueText"
     class="ui-progress-row"
   >
@@ -84,6 +91,7 @@ export default {
     >{{ valueText }}</span>
   </div>
   <div
+    v-clean-tooltip="title || undefined"
     v-else
     class="ui-progress"
     :class="{ 'ui-progress--compact': compact }"

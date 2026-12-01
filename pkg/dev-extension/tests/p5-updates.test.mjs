@@ -413,6 +413,20 @@ test('a page reads dev-release only through release-install.ts and writes only t
 
 // ── U15, U16, U34: promotion to the public site, after verified and apart from the release ──────────────────
 
+test('promotion names the skills repository new installations follow, or says it publishes without one', async() => {
+  const { releasePromoteSkillsRefusal } = await import('../release-promote.mjs');
+
+  assert.match(releasePromoteSkillsRefusal({}), /--skills-repo owner\/name/, 'never silently a chart with no skills');
+  assert.equal(releasePromoteSkillsRefusal({ skills: 'someone/skills' }), '');
+  assert.equal(releasePromoteSkillsRefusal({ without: true }), '');
+  assert.match(releasePromoteSkillsRefusal({ skills: 'someone/skills', without: true }), /not both/);
+  assert.match(releasePromoteSkillsRefusal({ skills: 'https://example.com/x' }), /not an owner\/name/);
+  const script = fs.readFileSync(path.join(ROOT, 'scripts', 'promote-release.mjs'), 'utf8');
+
+  assert.match(script, /releasePromoteSkillsRefusal\(\{ skills, without: !!args\['no-skills-repo'\] \}\)/);
+  assert.match(script, /DEFAULT_SKILLS_REPO: skills,/, 'what it names is what release-site.sh writes into the chart');
+});
+
 test('promotion copies only a release verified here, keeps 20, and touches nothing of the owner\'s release', async() => {
   const { releasePromoteRefusal, RELEASE_PROMOTE_KEEP } = await import('../release-promote.mjs');
 

@@ -1,5 +1,7 @@
 product:
   apps-plus: Apps Plus
+  # The product's name in Rancher's own menu, as its switcher says it (the person, 2026-11-30).
+  dev: Workbench
 
 # The nav entry and the list masthead both use the plural form, which is why the page reads
 # "Apps and Installations" while a single one of them is just an App.

@@ -566,7 +566,7 @@ export default {
             type="button"
             class="dev-modal__close"
             aria-label="Close"
-            title="Close (Esc)"
+            v-clean-tooltip="'Close (Esc)'"
             :data-testid="testid ? `${ testid }-close` : null"
             @click="$emit('close', 'button')"
           >
@@ -936,7 +936,19 @@ export default {
   // ── end of the decision sheets ──
 
   @media (max-width: 760px) {
-    & { align-items: stretch; }
+    /*
+     * The screen's width and height (vw, dvh), not the layout viewport's that `inset: 0` follows: a page under the
+     * dialog a few pixels too wide widens the layout viewport (innerWidth 399 on a 390 phone), and the sheet's right
+     * edge, its "Step 1 of 2" and its buttons then ran off the screen (2026-11-30).
+     */
+    & {
+      align-items: stretch;
+      right:       auto;
+      bottom:      auto;
+      width:       100vw;
+      height:      100vh;
+      height:      100dvh;
+    }
 
     &__panel,
     &--auto &__panel,

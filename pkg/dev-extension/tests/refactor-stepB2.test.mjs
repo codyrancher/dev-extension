@@ -875,9 +875,10 @@ test('dev-api reads neither token and calls neither service itself', () => {
   assert.equal(keyOfServerCall('GET', 'https://jira.example.com/rest/api/2/myself'), 'jira:rest');
   assert.equal(keyOfServerCall('GET', 'https://confluence.example.com/rest/api/space'), 'confluence:rest');
   assert.equal(keyOfServerCall('POST', 'http://external-services-api.dev-system.svc:8080/jira/rest'), 'http:external-services-api.dev-system.svc');
-  // No Jira or Confluence address in dev-api at all: the links an answer carries are built from the jiraBase setting.
-  assert.equal((bundle.match(/https:\/\/jira\./g) || []).length, 0);
-  assert.equal((bundle.match(/https:\/\/confluence\./g) || []).length, 0);
+  // One Jira and one Confluence address in dev-api, dev-settings.mjs's fixed servers (the person, 2026-11-30): the links an
+  // answer carries are built from the jiraBase setting, which is that server unless the ConfigMap or env names another.
+  assert.equal((bundle.match(/https:\/\/jira\./g) || []).length, 1);
+  assert.equal((bundle.match(/https:\/\/confluence\./g) || []).length, 1);
 });
 
 // ── The page, the install, the sizes ──────────────────────────────────────────────────────────

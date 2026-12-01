@@ -6,10 +6,16 @@
 //
 // Pure, for node tests: connect.ts makes the calls and holds the state.
 
-/** The two storage lines (section 8.1), and Rancher's own for AWS (sign-off E). */
-export const CONNECTION_STORED_OWN = 'Saved to your own Secret on this Rancher. Its administrators and Dev\'s agents can read it.';
-export const CONNECTION_STORED_SHARED = 'Shared by everyone on this Rancher.';
-export const CONNECTION_STORED_RANCHER = 'Kept as a Rancher cloud credential.';
+import {
+  GITHUB_SCOPES, githubScopeHas, githubScopeList, githubTokenNewUrl,
+} from './github-scopes.mjs';
+
+/**
+ * Each ask says two things (the person, 2026-11-30): `what` the credential is, in one plain line, and `why`, one or
+ * two sentences on what it will be used for from now on. Where it is kept and who can read it are not said. Settings
+ * → Connections draws each row from the same `name` (which the sheet's `title` names) and the same `why`, so the
+ * sheet and Settings say one thing.
+ */
 
 /**
  * The key, in the person's own store, that holds what Connections draws: per connection the identity it
@@ -23,24 +29,8 @@ export const CONNECTION_MASK = '••••';
 /** A token's expiry warning starts this many days before it ends (section 7). */
 export const CONNECTION_WARN_DAYS = 7;
 
-/** The GitHub scopes Dev asks for, with what each is for (the sign-off's clauses, `read:user` amended). */
-export const CONNECTION_GITHUB_SCOPES = [
-  { name: 'repo', purpose: 'Read your pull requests and push branches. Required.', required: true },
-  { name: 'read:user', purpose: 'Read your profile name for commits.', required: false },
-  { name: 'project', purpose: 'Move the card on your board when a fix starts.', required: false },
-];
-
-/** What is lost without a scope (section 8.2's fixed sentences; `read:user` in the same pattern). */
-const CONNECTION_SCOPE_LOSS = {
-  repo:        'This token is missing repo. Dev cannot read or push without it.',
-  project:     'This token is missing project. Start fix will not move the card on your board.',
-  'read:user': 'This token is missing read:user. Commits will not carry your profile name.',
-};
-
-/** Scopes that include another, GitHub's documented hierarchy for the ones that matter here. */
-const CONNECTION_SCOPE_COVERS = {
-  user: ['read:user'], 'read:user': ['read:user'], project: ['project'], repo: ['repo'],
-};
+/** Every GitHub scope the one token is asked for, with what each is for (github-scopes.mjs holds the list). */
+export const CONNECTION_GITHUB_SCOPES = GITHUB_SCOPES;
 
 /**
  * The AWS policy the ask offers to copy: the EC2 actions Rancher's Amazon driver uses (section 3.10), so a
@@ -188,14 +178,9 @@ export function connectionHostOf(base) {
   }
 }
 
-/**
- * GitHub's token page with the scopes Dev needs already ticked and a description that carries this
- * Rancher's host, so the person can tell the token apart when they revoke it.
- */
+/** GitHub's token page with every scope ticked, described with this Rancher's host (github-scopes.mjs). */
 export function connectionGithubCreateUrl(rancherHost = '') {
-  const description = `Rancher Dev${ rancherHost ? ` on ${ rancherHost }` : '' }`;
-
-  return `https://github.com/settings/tokens/new?description=${ encodeURIComponent(description).replace(/%20/g, '+') }&scopes=repo,read:user,project`;
+  return githubTokenNewUrl(rancherHost);
 }
 
 /**
@@ -216,11 +201,19 @@ export const CONNECTIONS = {
     provider: 'GitHub',
     host:     'api.github.com',
     title:    'Connect GitHub',
-    why:      'Dev reads your pull requests and issues, and your agents push with this token.',
-    unlocks:  'My Work, Start fix, Review, merge.',
-    create:   'Create a token: repo, read:user and project are already ticked.',
+    what:     'A personal access token for your GitHub account.',
+    why:      'My Work lists your pull requests and issues with it, and your agents push fixes and post reviews as you.',
+    create:   'Create a token with every scope below already ticked.',
     scopes:   CONNECTION_GITHUB_SCOPES,
-    steps:    [{ id: 'token', fields: [{ key: 'GH_TOKEN', label: 'Paste the token (starts with ghp_)', kind: 'token' }] }],
+    // Two steps the first time: the token, then the commit author it gives, shown and editable before anything is
+    // saved (the person, 2026-11-30: one GitHub ask, and a sheet shows what it will use). With an author saved, or
+    // when replacing the token, the token alone.
+    steps:    [
+      { id: 'token', fields: [{ key: 'GH_TOKEN', label: 'Paste the token (starts with ghp_)', kind: 'token' }] },
+      {
+        id: 'author', what: 'The name and email on your commits, from your GitHub account.', why: 'Your agents sign the commits of your fixes with them.', fields: [{ key: 'GIT_NAME', label: 'Commit name', kind: 'text' }, { key: 'GIT_EMAIL', label: 'Commit email', kind: 'email' }],
+      },
+    ],
     keys:     ['GH_TOKEN'],
     hint:     'last4',
     noun:     'token',
@@ -230,16 +223,15 @@ export const CONNECTIONS = {
     group:    'yours',
     checks:   'browser',
     expects:  ['github-classic', 'github-fine', 'github-oauth'],
-    stored:   CONNECTION_STORED_OWN,
   },
   agent: {
     id:       'agent',
-    name:     'Coding agent',
+    name:     'Claude Code',
     provider: 'Claude Code',
     host:     'claude.ai',
     title:    'Sign in to Claude Code',
-    why:      'Your agents run on your Claude account.',
-    unlocks:  'Every conversation, fix and review.',
+    what:     'The Claude account your coding agents run on.',
+    why:      'Every conversation, fix and review on this Rancher runs on it, including other people\'s.',
     create:   'Open the sign-in page, approve, and copy the code it shows.',
     steps:    [{ id: 'code', fields: [{ key: 'AGENT_CODE', label: 'Paste the code', kind: 'code' }] }],
     keys:     [],
@@ -251,16 +243,15 @@ export const CONNECTIONS = {
     group:    'yours',
     checks:   'rancher',
     expects:  ['code', 'unknown'],
-    // One sign-in for everyone on this Rancher until per-person sign-in ships: decision D2's fallback, said so.
-    stored:   CONNECTION_STORED_SHARED,
+    // One sign-in for everyone on this Rancher until per-person sign-in ships (decision D2's fallback): its `why` says so.
   },
   jira: {
     id:       'jira',
     name:     'Jira',
     provider: 'Jira',
     title:    'Connect Jira',
-    why:      'Dev reads and updates your bugs on <host> as you.',
-    unlocks:  'The Jira list on My Work, and Triage.',
+    what:     'A personal access token for Jira on <host>.',
+    why:      'During interrupt duty your agents read and update the bugs in your team\'s Jira queue with it, to triage, reproduce and fix them. My Work\'s Jira list uses it too.',
     create:   'Create a token in Jira and name it Rancher Dev.',
     steps:    [{ id: 'token', fields: [{ key: 'JIRA_TOKEN', label: 'Paste the token', kind: 'token' }] }],
     keys:     ['JIRA_TOKEN'],
@@ -272,17 +263,15 @@ export const CONNECTIONS = {
     group:    'yours',
     checks:   'rancher',
     setting:  'jiraBase',
-    address:  'jira-address',
     expects:  ['unknown', 'atlassian'],
-    stored:   CONNECTION_STORED_OWN,
   },
   confluence: {
     id:       'confluence',
     name:     'Confluence',
     provider: 'Confluence',
     title:    'Connect Confluence',
-    why:      'Your agents search and read pages on <host> as you.',
-    unlocks:  'Answers that cite your team\'s docs.',
+    what:     'A personal access token for Confluence on <host>.',
+    why:      'Your agents read the interrupt duty notes and the lab page for reaching Harvester and the shared lab instances with it. It also lets them search Confluence for you.',
     create:   'Create a token in Confluence and name it Rancher Dev.',
     steps:    [{ id: 'token', fields: [{ key: 'CONFLUENCE_TOKEN', label: 'Paste the token', kind: 'token' }] }],
     keys:     ['CONFLUENCE_TOKEN'],
@@ -294,9 +283,7 @@ export const CONNECTIONS = {
     group:    'yours',
     checks:   'rancher',
     setting:  'confluenceBase',
-    address:  'confluence-address',
     expects:  ['unknown', 'atlassian'],
-    stored:   CONNECTION_STORED_OWN,
   },
   figma: {
     id:       'figma',
@@ -304,8 +291,8 @@ export const CONNECTIONS = {
     provider: 'Figma',
     host:     'api.figma.com',
     title:    'Connect Figma',
-    why:      'Your agents read the designs linked in issues and pull requests.',
-    unlocks:  'Design checks in reviews.',
+    what:     'A personal access token for your Figma account.',
+    why:      'Your agents view the designs UX provides in the Figma frames linked from issues and pull requests, build to them, and check a change against them in review.',
     create:   'In Figma: Settings → Security → Personal access tokens. Choose File content: Read-only.',
     createUrl: 'https://www.figma.com/settings',
     steps:    [{ id: 'token', fields: [{ key: 'FIGMA_API_KEY', label: 'Paste the token (starts with figd_)', kind: 'token' }] }],
@@ -318,15 +305,14 @@ export const CONNECTIONS = {
     group:    'yours',
     checks:   'rancher',
     expects:  ['figma'],
-    stored:   CONNECTION_STORED_OWN,
   },
   vpn: {
     id:       'vpn',
     name:     'VPN',
     provider: 'VPN',
     title:    'Connect a VPN',
-    why:      'Some machines only answer on your VPN.',
-    unlocks:  'Workspaces and agents that reach them.',
+    what:     'The profile and login for your VPN.',
+    why:      'It gives your workspaces and the shared browser access to the shared Harvester instances in the lab, to develop or review against.',
     create:   'Choose the .ovpn file your VPN gave you.',
     steps:    [
       { id: 'profile', fields: [{ key: 'VPN_PROFILE', label: 'Profile file', kind: 'file' }] },
@@ -342,7 +328,6 @@ export const CONNECTIONS = {
     group:    'yours',
     checks:   'rancher',
     expects:  ['unknown', 'code'],
-    stored:   CONNECTION_STORED_OWN,
   },
   aws: {
     id:       'aws',
@@ -350,14 +335,13 @@ export const CONNECTIONS = {
     provider: 'AWS',
     host:     'ec2.amazonaws.com',
     title:    'Connect AWS',
-    why:      'Dev creates Ranchers and clusters on EC2 in your account.',
-    unlocks:  'Create a Rancher, Create a cluster.',
+    what:     'An access key for your AWS account.',
+    why:      'It is used to provision clusters and Rancher instances to develop and verify against.',
     create:   'Create an access key for a user with this policy.',
     createUrl: 'https://console.aws.amazon.com/iam/home#/security_credentials',
-    copies:   'Dev copies this credential into each Rancher you create, so that Rancher can make clusters.',
     steps:    [
       { id: 'key', fields: [{ key: 'AWS_REGION', label: 'Region', kind: 'region' }, { key: 'AWS_ACCESS_KEY_ID', label: 'Access key ID', kind: 'text' }, { key: 'AWS_SECRET_ACCESS_KEY', label: 'Secret access key', kind: 'password' }] },
-      { id: 'network', title: 'Where should they run?', why: 'New machines need a network.', fields: [{ key: 'AWS_NETWORK', label: 'Network', kind: 'choice' }] },
+      { id: 'network', title: 'Where should they run?', what: 'The network new machines join.', why: 'The Ranchers and clusters you create run in it.', fields: [{ key: 'AWS_NETWORK', label: 'Network', kind: 'choice' }] },
     ],
     // The network chosen (by name; its ids are kept, never shown). The key itself is Rancher's cloud credential.
     keys:     ['AWS_NETWORK'],
@@ -369,7 +353,6 @@ export const CONNECTIONS = {
     group:    'yours',
     checks:   'rancher',
     expects:  ['aws-key-id', 'unknown'],
-    stored:   CONNECTION_STORED_RANCHER,
   },
   registry: {
     id:       'registry',
@@ -377,8 +360,8 @@ export const CONNECTIONS = {
     provider: 'the SUSE registry',
     host:     CONNECTION_REGISTRY_HOST,
     title:    'Sign in to the SUSE registry',
-    why:      'Prime images are pulled with your SUSE login.',
-    unlocks:  'Ranchers on Prime versions.',
+    what:     'Your login for the SUSE registry.',
+    why:      'It is used to provision Rancher Prime instances and to get access to Prime apps.',
     steps:    [{ id: 'login', fields: [{ key: 'PRIME_REGISTRY_USER', label: 'Username', kind: 'text' }, { key: 'PRIME_REGISTRY_PASSWORD', label: 'Password', kind: 'password' }] }],
     keys:     ['PRIME_REGISTRY_USER', 'PRIME_REGISTRY_PASSWORD'],
     hint:     'saved',
@@ -388,17 +371,15 @@ export const CONNECTIONS = {
     group:    'yours',
     checks:   'rancher',
     expects:  ['unknown'],
-    stored:   CONNECTION_STORED_OWN,
   },
   browser: {
     id:       'browser',
     name:     'GitHub browser session',
     provider: 'github.com',
     host:     'github.com',
-    title:    'Sign in to github.com',
-    why:      'GitHub only accepts recordings from a signed-in browser, not from a token.',
-    unlocks:  'Recordings attached to reviews and pull requests.',
-    shared:   'This browser is shared by everyone on this Rancher. Recordings anyone attaches are uploaded from this GitHub account. Your password is sent to github.com and not kept.',
+    title:    'Sign in to the GitHub browser session',
+    what:     'A github.com sign-in for the shared browser.',
+    why:      'It gives your agents a browser signed in to GitHub, for what only works in a browser, such as uploading recordings to reviews and pull requests on their own.',
     steps:    [
       { id: 'login', fields: [{ key: 'GITHUB_USERNAME', label: 'Username', kind: 'text' }, { key: 'GITHUB_PASSWORD', label: 'Password', kind: 'password' }] },
       { id: 'otp', fields: [{ key: 'GITHUB_OTP', label: 'Two-factor code', kind: 'code' }] },
@@ -412,37 +393,6 @@ export const CONNECTIONS = {
     group:    'shared',
     checks:   'rancher',
     expects:  ['unknown', 'code'],
-    stored:   CONNECTION_STORED_SHARED,
-  },
-  'jira-address': {
-    id:       'jira-address',
-    name:     'Jira address',
-    provider: 'Jira',
-    service:  'Jira',
-    title:    'Set up Jira',
-    why:      'Dev needs to know where your Jira is.',
-    unlocks:  'Jira for everyone on this Rancher.',
-    steps:    [{ id: 'address', fields: [{ key: 'jiraBase', label: 'Jira address (https://…)', kind: 'url' }] }],
-    keys:     [],
-    group:    'shared',
-    checks:   'rancher',
-    setting:  'jiraBase',
-    stored:   CONNECTION_STORED_SHARED,
-  },
-  'confluence-address': {
-    id:       'confluence-address',
-    name:     'Confluence address',
-    provider: 'Confluence',
-    service:  'Confluence',
-    title:    'Set up Confluence',
-    why:      'Dev needs to know where your Confluence is.',
-    unlocks:  'Confluence for everyone on this Rancher.',
-    steps:    [{ id: 'address', fields: [{ key: 'confluenceBase', label: 'Confluence address (https://…)', kind: 'url' }] }],
-    keys:     [],
-    group:    'shared',
-    checks:   'rancher',
-    setting:  'confluenceBase',
-    stored:   CONNECTION_STORED_SHARED,
   },
   'rancher-oauth': {
     id:         'rancher-oauth',
@@ -451,8 +401,8 @@ export const CONNECTIONS = {
     service:    'GitHub OAuth app',
     host:       'github.com',
     title:      'Set up GitHub OAuth app',
-    why:        'Ranchers and share hosts Dev provisions use this GitHub OAuth app so you and your reviewers can sign in with GitHub.',
-    unlocks:    'GitHub sign-in on provisioned Ranchers and shares.',
+    what:       'A GitHub OAuth app for the Ranchers you create.',
+    why:        'It sets up your Rancher instances to use GitHub sign-in on their own, so nobody has to make and hand out passwords. That helps most when you share a change with others.',
     create:     'Open GitHub\'s OAuth Apps page',
     createUrl:  'https://github.com/settings/developers',
     steps:      [{ id: 'token', fields: [{ key: 'GITHUB_OAUTH_CLIENT_ID', label: 'Client ID', kind: 'text' }, { key: 'GITHUB_OAUTH_CLIENT_SECRET', label: 'Client secret', kind: 'token' }] }],
@@ -465,7 +415,6 @@ export const CONNECTIONS = {
     group:      'shared',
     checks:     'browser',
     expects:    ['unknown'],
-    stored:     CONNECTION_STORED_OWN,
   },
   'cert-email': {
     id:         'cert-email',
@@ -473,8 +422,8 @@ export const CONNECTIONS = {
     provider:   'Let\'s Encrypt',
     service:    'Share certificates',
     title:      'Set up share certificates',
-    why:        'Dev requests Let\'s Encrypt HTTPS certificates for public share links on your provisioned Ranchers.',
-    unlocks:    'Trusted HTTPS links for workspace and Storybook shares.',
+    what:       'The contact email for your share certificates.',
+    why:        'It is used to get valid HTTPS certificates for the sslip.io addresses of your Rancher instances and of your static shares, such as workspace builds and Storybook.',
     steps:      [{ id: 'email', fields: [{ key: 'LETSENCRYPT_EMAIL', label: 'Let\'s Encrypt contact email', kind: 'email' }] }],
     keys:       ['LETSENCRYPT_EMAIL'],
     hint:       'saved',
@@ -484,18 +433,15 @@ export const CONNECTIONS = {
     group:      'shared',
     checks:     'browser',
     expects:    ['unknown'],
-    stored:     CONNECTION_STORED_OWN,
   },
   author: {
     id:       'author',
     name:     'Commit author',
-    title:    'Before your first fix',
-    why:      'Commits need an author, and pull requests come from your fork.',
-    unlocks:  'Start fix.',
+    title:    'Commit author and agent credit',
+    what:     'The name and email on your commits, and your fork for pull requests.',
     steps:    [{ id: 'author', fields: [{ key: 'GIT_NAME', label: 'Name', kind: 'text' }, { key: 'GIT_EMAIL', label: 'Email', kind: 'email' }] }],
     keys:     ['GIT_NAME', 'GIT_EMAIL', 'AGENT_ATTRIBUTION'],
     group:    'none',
-    stored:   CONNECTION_STORED_OWN,
   },
 };
 
@@ -523,6 +469,7 @@ export function connectionOf(id, ctx = {}) {
     ...def,
     host,
     base,
+    what:      fill(def.what),
     why:       fill(def.why),
     createUrl: id === 'github' ? connectionGithubCreateUrl(ctx.rancherHost || '') : connectionCreateUrl(id, base) || def.createUrl || '',
   };
@@ -545,10 +492,12 @@ export function connectionCreateUrl(id, base = '') {
   return '';
 }
 
-/** "Unlocks My Work, Start fix, Review, merge." (the sign-off's prefix). */
-export function connectionUnlocksLine(def) {
-  return def?.unlocks ? `Unlocks ${ def.unlocks }` : '';
-}
+/** The VPN code on its own, when the profile and login are saved and only the day's code is missing. */
+export const CONNECTION_VPN_CODE = {
+  title: 'Enter your VPN code',
+  what:  'The one-time code for your VPN, which ends its session every day.',
+  why:   'It reconnects your workspaces and the shared browser to the shared Harvester instances in the lab, to develop or review against.',
+};
 
 /**
  * The masked hint (S-4): bullets and the last four characters for a token, "Saved" for passwords, codes and
@@ -663,9 +612,6 @@ export function connectionScopesOf(header) {
   return String(header).split(',').map((s) => s.trim()).filter(Boolean);
 }
 
-function connectionScopeHas(scopes, wanted) {
-  return scopes.some((s) => s === wanted || (CONNECTION_SCOPE_COVERS[s] || []).includes(wanted));
-}
 
 /** "Dec 5", or "Dec 5, 2027" when it is not this year. */
 export function connectionDate(at, now = Date.now()) {
@@ -738,14 +684,14 @@ export function connectionGithubOutcome(user, sso = '', value = '', current = ''
 
   if (scopes) {
     for (const scope of CONNECTION_GITHUB_SCOPES) {
-      if (!connectionScopeHas(scopes, scope.name)) {
+      if (!githubScopeHas(scopes, scope.name)) {
         (scope.required ? missingRequired : missingWanted).push(scope.name);
       }
     }
   }
   if (missingRequired.length) {
     return {
-      ...ok, state: 'missing-required', tone: 'error', sentence: [...missingRequired, ...missingWanted].map((s) => CONNECTION_SCOPE_LOSS[s]).join(' '),
+      ...ok, state: 'missing-required', tone: 'error', sentence: `This token is missing ${ githubScopeList([...missingRequired, ...missingWanted]) }. Nothing can be read or pushed without repo.`, link: CONNECTION_GITHUB_EVERY_SCOPE,
     };
   }
   // SAML SSO is per token: `required; url=…` names the organization's authorization page.
@@ -768,7 +714,7 @@ export function connectionGithubOutcome(user, sso = '', value = '', current = ''
   }
   if (missingWanted.length) {
     return {
-      ...ok, state: 'missing-wanted', tone: 'attention', saveAnyway: true, sentence: missingWanted.map((s) => CONNECTION_SCOPE_LOSS[s]).join(' '),
+      ...ok, state: 'missing-wanted', tone: 'attention', saveAnyway: true, sentence: `This token is missing ${ githubScopeList(missingWanted) }.`, link: CONNECTION_GITHUB_EVERY_SCOPE,
     };
   }
 
@@ -776,6 +722,9 @@ export function connectionGithubOutcome(user, sso = '', value = '', current = ''
     ...ok, state: 'ok', tone: 'done', canSave: true, sentence: connectionSuccess('github', { identity: login }, expiresAt, now),
   };
 }
+
+/** A token missing a scope is answered in the same sheet with the same create link: one token, every scope, asked once. */
+const CONNECTION_GITHUB_EVERY_SCOPE = { label: 'Create one with every scope ticked', href: 'github' };
 
 /** The success line (section 8.2), with "Expires <date>." when the provider said when. */
 export function connectionSuccess(id, found = {}, expiresAt = '', now = Date.now()) {
@@ -790,8 +739,6 @@ export function connectionSuccess(id, found = {}, expiresAt = '', now = Date.now
     registry:             `Signed in to ${ found.host || CONNECTION_REGISTRY_HOST } as ${ who }.`,
     aws:                  `Connected to AWS account ${ CONNECTION_MASK }${ String(found.account || '').slice(-4) } in ${ found.region || CONNECTION_AWS_REGION }.`,
     vpn:                  `Connected to ${ found.server || 'the VPN' } as ${ who }.`,
-    'jira-address':       `Found Jira ${ found.version || '' } at ${ found.host || '' }.`.replace('Jira  at', 'Jira at'),
-    'confluence-address': `Found Confluence at ${ found.host || '' }.`,
     'rancher-oauth':      `Saved GitHub OAuth app ${ who }.`,
     'cert-email':         `Certificates will use ${ who }.`,
   };
@@ -821,7 +768,7 @@ export function connectionCheckOutcome(id, answer = {}, now = Date.now()) {
     };
   }
   if (state === 'unreachable') {
-    const vpn = def.checks === 'rancher' && ['jira', 'confluence', 'registry', 'jira-address', 'confluence-address'].includes(id);
+    const vpn = def.checks === 'rancher' && ['jira', 'confluence', 'registry'].includes(id);
 
     return {
       ...base, state, tone: 'attention', sentence: vpn ? `Could not reach ${ host } from this Rancher. Nothing was saved. If it is behind a VPN, connect the VPN first.` : `Could not reach ${ host } from this Rancher. Nothing was saved. Try again.`,
@@ -924,7 +871,7 @@ export function connectionDaysLeft(at, now = Date.now()) {
  *   problem   a sentence when its last check failed ("GitHub did not accept this token."), else ''
  *   extra     items specific to it, after the expiry ("Commits as …", a host)
  *
- * `{ id, name, status, statusText, tone, line, face, caret, unlocks }`, status connected, expiring, attention or
+ * `{ id, name, use, status, statusText, tone, line, face, caret }`, status connected, expiring, attention or
  * not-connected; `caret` rows are `{ id, label }` with `{ divider: true }` between groups.
  */
 export function connectionRow(id, {
@@ -937,7 +884,6 @@ export function connectionRow(id, {
   }
   const days = connectionDaysLeft(meta?.expiresAt, now);
   const expiring = set && days !== null && days <= CONNECTION_WARN_DAYS;
-  const missingAddress = !!def.setting && !settings?.[def.setting];
   // Connected is said only of what a check has passed (the PM's grade, #16): a value saved and never checked is
   // "Saved, not checked yet", in the neutral tone, with no identity and no "Checked".
   const checked = !!meta?.checkedAt;
@@ -955,9 +901,7 @@ export function connectionRow(id, {
   }[status];
   const line = [];
 
-  if (status === 'not-connected') {
-    line.push(missingAddress && !admin ? `${ def.provider } is not set up on this Rancher yet. An administrator sets its address once.` : def.unlocks);
-  } else {
+  if (status !== 'not-connected') {
     if (status === 'attention') {
       line.push(problem);
     }
@@ -979,7 +923,7 @@ export function connectionRow(id, {
   let caret;
 
   if (status === 'not-connected') {
-    face = missingAddress && !admin ? { id: 'note', label: 'Copy a note for your administrator' } : { id: 'connect', label: id === 'agent' ? 'Sign in' : 'Connect' };
+    face = { id: 'connect', label: id === 'agent' ? 'Sign in' : 'Connect' };
     caret = [];
   } else {
     face = { id: 'edit', label: 'Edit' };
@@ -989,53 +933,34 @@ export function connectionRow(id, {
     caret = [...caret, { id: 'divider-extras', divider: true }, ...extras];
   }
 
-  const tooltip = [def.why, def.unlocks ? `Unlocks: ${ def.unlocks }` : ''].filter(Boolean).join(' ');
-
   return {
-    id, name: def.name, status, statusText, tone, line, face, caret, unlocks: def.unlocks, tooltip, sourceUrl: revokeUrl, sourceLabel, canView, fields: connectionInlineFields(id),
+    id, name: def.name, use: def.why, status, statusText, tone, line, face, caret, sourceUrl: revokeUrl, sourceLabel, canView, fields: connectionInlineFields(id),
   };
 }
 
-/** Inline editable fields for a connection row in Settings → Connections (`[{ key, label, kind, tooltip }]`). */
+/** Which of a connection's fields its Settings row edits in place, by key; the fields themselves are the sheet's. */
+const CONNECTION_INLINE_KEYS = {
+  github:               ['GH_TOKEN'],
+  jira:                 ['JIRA_TOKEN'],
+  confluence:           ['CONFLUENCE_TOKEN'],
+  figma:                ['FIGMA_API_KEY'],
+  'rancher-oauth':      ['GITHUB_OAUTH_CLIENT_ID', 'GITHUB_OAUTH_CLIENT_SECRET'],
+  registry:             ['PRIME_REGISTRY_USER', 'PRIME_REGISTRY_PASSWORD'],
+  vpn:                  ['VPN_USERNAME', 'VPN_PASSWORD'],
+  aws:                  ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'],
+};
+
+/**
+ * A connection row's fields in Settings → Connections (`[{ key, label, kind }]`): the sheet's own fields, with the
+ * sheet's labels, so Settings and the sheet never name a field two ways.
+ */
 export function connectionInlineFields(id) {
-  return {
-    github: [
-      { key: 'GH_TOKEN', label: 'Personal access token', kind: 'token', tooltip: 'Used to read your pull requests and issues on My Work, push branches from workspaces, and back up Notes.' },
-    ],
-    jira: [
-      { key: 'jiraBase', label: 'Jira address', kind: 'url', tooltip: 'Base URL of the Jira instance Dev connects to for bug lists and triage.' },
-      { key: 'JIRA_TOKEN', label: 'Personal access token', kind: 'token', tooltip: 'Used to read and update your Jira bugs on My Work and in Triage.' },
-    ],
-    'jira-address': [
-      { key: 'jiraBase', label: 'Jira address (https://…)', kind: 'url', tooltip: 'Base URL of the Jira instance Dev connects to for bug lists and triage.' },
-    ],
-    confluence: [
-      { key: 'confluenceBase', label: 'Confluence address', kind: 'url', tooltip: 'Base URL of the Confluence instance your agents search and read.' },
-      { key: 'CONFLUENCE_TOKEN', label: 'Personal access token', kind: 'token', tooltip: 'Used by your agents to search and read Confluence documentation pages as you.' },
-    ],
-    'confluence-address': [
-      { key: 'confluenceBase', label: 'Confluence address (https://…)', kind: 'url', tooltip: 'Base URL of the Confluence instance your agents search and read.' },
-    ],
-    figma: [
-      { key: 'FIGMA_API_KEY', label: 'Personal access token', kind: 'token', tooltip: 'Used by your agents to inspect Figma frames linked in issues and pull requests for design fidelity checks.' },
-    ],
-    'rancher-oauth': [
-      { key: 'GITHUB_OAUTH_CLIENT_ID', label: 'Client ID', kind: 'text', tooltip: 'OAuth Client ID configured on provisioned Rancher instances and public share hosts for GitHub sign-in.' },
-      { key: 'GITHUB_OAUTH_CLIENT_SECRET', label: 'Client secret', kind: 'token', tooltip: 'OAuth Client secret paired with the Client ID to enable GitHub authentication on provisioned Ranchers and shares.' },
-    ],
-    registry: [
-      { key: 'PRIME_REGISTRY_USER', label: 'Username', kind: 'text', tooltip: 'SUSE registry username used to pull Rancher Prime images.' },
-      { key: 'PRIME_REGISTRY_PASSWORD', label: 'Password', kind: 'password', tooltip: 'SUSE registry password used to pull Rancher Prime images.' },
-    ],
-    vpn: [
-      { key: 'VPN_USERNAME', label: 'Username', kind: 'text', tooltip: 'VPN username used to reach internal hosts from workspaces and agents.' },
-      { key: 'VPN_PASSWORD', label: 'Password', kind: 'password', tooltip: 'VPN password paired with your username to authenticate the tunnel.' },
-    ],
-    aws: [
-      { key: 'AWS_ACCESS_KEY_ID', label: 'Access key ID', kind: 'text', tooltip: 'AWS IAM access key ID used to provision EC2 instances for Ranchers and clusters.' },
-      { key: 'AWS_SECRET_ACCESS_KEY', label: 'Secret access key', kind: 'password', tooltip: 'AWS IAM secret access key paired with the access key ID for EC2 provisioning.' },
-    ],
-  }[id] || [];
+  const fields = (CONNECTIONS[id]?.steps || []).flatMap((step) => step.fields || []);
+
+  return (CONNECTION_INLINE_KEYS[id] || [])
+    .map((key) => fields.find((f) => f.key === key))
+    .filter(Boolean)
+    .map(({ key, label, kind }) => ({ key, label, kind }));
 }
 
 /** The rows a connection adds after a divider in its caret (the design's 3.3, sign-off A and B). */
@@ -1067,8 +992,8 @@ export function connectionGroups(states = {}, { admin = false, settings = {}, no
     yours = fold.filter((r) => r.id === 'github');
     fold = fold.filter((r) => r.id !== 'github');
   }
-  const shared = ['browser', 'rancher-oauth', 'jira-address', 'confluence-address']
-    .filter((id) => ['browser', 'rancher-oauth'].includes(id) ? !!states[id] : true)
+  const shared = ['browser', 'rancher-oauth']
+    .filter((id) => !!states[id])
     .map((id) => connectionSharedRow(id, {
       ...(states[id] || {}), admin, settings, now,
     }))
@@ -1079,8 +1004,8 @@ export function connectionGroups(states = {}, { admin = false, settings = {}, no
   const services = [
     { id: 'github', label: 'GitHub', rows: pickRows(['github', 'browser', 'rancher-oauth']) },
     { id: 'agent', label: 'Coding agent', rows: pickRows(['agent']) },
-    { id: 'jira', label: 'Jira', rows: pickRows(byId.jira ? ['jira'] : ['jira-address']) },
-    { id: 'confluence', label: 'Confluence', rows: pickRows(byId.confluence ? ['confluence'] : ['confluence-address']) },
+    { id: 'jira', label: 'Jira', rows: pickRows(['jira']) },
+    { id: 'confluence', label: 'Confluence', rows: pickRows(['confluence']) },
     { id: 'figma', label: 'Figma', rows: pickRows(['figma']) },
     { id: 'vpn', label: 'VPN', rows: pickRows(['vpn']) },
     { id: 'aws', label: 'AWS', rows: pickRows(['aws']) },
@@ -1128,18 +1053,16 @@ export function connectionCertEmailOutcome(email = '') {
   };
 }
 
-/** A row of "Shared on this Rancher": the browser session, provisioning OAuth/certificates, or an address only an administrator sets. */
+/** A row of "Shared on this Rancher": the browser session, or the GitHub OAuth app and certificate email for provisioning. */
 export function connectionSharedRow(id, {
-  set = false, meta = {}, admin = false, settings = {}, now = Date.now(),
+  set = false, meta = {}, settings = {},
 } = {}) {
   const def = CONNECTIONS[id];
 
   if (!def) {
     return null;
   }
-  const checkedAgo = connectionAgo(meta?.checkedAt, now);
-
-  const tooltip = [def.why, def.unlocks ? `Unlocks: ${ def.unlocks }` : ''].filter(Boolean).join(' ');
+  const use = connectionOf(id, { settings })?.why || def.why;
 
   if (id === 'browser') {
     return {
@@ -1151,8 +1074,7 @@ export function connectionSharedRow(id, {
       line:        [set && meta?.identity ? meta.identity : ''].filter(Boolean),
       face:        set ? { id: 'edit', label: 'Edit' } : { id: 'connect', label: 'Sign in' },
       caret:       set ? [{ id: 'check', label: 'Check now' }, { id: 'signout', label: 'Sign out' }, { id: 'revoke-page', label: def.revoke.page }] : [],
-      unlocks:     def.unlocks,
-      tooltip,
+      use,
       sourceUrl:   def.revoke?.url || '',
       sourceLabel: 'github.com',
       canView:     false,
@@ -1168,13 +1090,12 @@ export function connectionSharedRow(id, {
       tone:       set ? 'done' : 'secondary',
       line:       set
         ? [meta?.identity || ''].filter(Boolean)
-        : [def.unlocks],
+        : [],
       face:    set ? { id: 'edit', label: 'Edit' } : { id: 'connect', label: 'Set up' },
       caret:   set
         ? [{ id: 'check', label: 'Check now' }, ...(meta?.fromRancher ? [] : [{ id: 'remove', label: 'Remove' }]), { id: 'revoke-page', label: def.revoke.page }]
         : [{ id: 'revoke-page', label: def.revoke.page }],
-      unlocks:     def.unlocks,
-      tooltip,
+      use,
       sourceUrl:   def.revoke?.url || '',
       sourceLabel: 'github.com/settings/developers',
       canView:     set,
@@ -1190,55 +1111,16 @@ export function connectionSharedRow(id, {
       tone:       set ? 'done' : 'secondary',
       line:       set
         ? [meta?.identity || '', 'Let\'s Encrypt contact for public share links'].filter(Boolean)
-        : [def.unlocks],
+        : [],
       face:    set ? { id: 'edit', label: 'Edit' } : { id: 'connect', label: 'Set email' },
       caret:   set ? [{ id: 'remove', label: 'Remove' }] : [],
-      unlocks: def.unlocks,
-      tooltip,
+      use,
       fields:  [],
     };
   }
-  const base = String(settings?.[def.setting] || '');
-  const host = connectionHostOf(base);
-
-  if (base) {
-    // An address is Connected once Dev reached it this visit; until then it is only set.
-    return {
-      id,
-      name:        def.name,
-      status:      checkedAgo ? 'connected' : 'saved',
-      statusText:  checkedAgo ? 'Connected' : 'Saved, not checked yet',
-      tone:        checkedAgo ? 'done' : 'secondary',
-      line:        [host].filter(Boolean),
-      face:        admin ? { id: 'edit', label: 'Edit' } : { id: 'check', label: 'Check now' },
-      caret:       admin ? [{ id: 'check', label: 'Check now' }, { id: 'change-address', label: 'Change address' }] : [],
-      unlocks:     def.unlocks,
-      tooltip,
-      sourceUrl:   base,
-      sourceLabel: host,
-      canView:     false,
-      fields:      admin ? connectionInlineFields(id) : [],
-    };
-  }
-
-  return {
-    id,
-    name:       def.name,
-    status:     'not-connected',
-    statusText: 'Not connected',
-    tone:       'secondary',
-    line:       [admin ? def.why : `${ def.service } is not set up on this Rancher yet. An administrator sets its address once.`],
-    face:       admin ? { id: 'connect', label: def.title } : { id: 'note', label: 'Copy a note for your administrator' },
-    caret:      [],
-    unlocks:    def.unlocks,
-    tooltip,
-  };
+  return null;
 }
 
-/** The note a person who is not an administrator copies for one (section 8.1). */
-export function connectionAdminNote(service, rancherHost = '') {
-  return `Please set the ${ service } address for Dev on ${ rancherHost || 'this Rancher' }: open Dev → Settings → Connections → ${ service }.`;
-}
 
 /** The Remove confirmation's parts (section 8.1, split as the design's 3.4 draws it). */
 export function connectionRemoveText(id, ctx = {}) {
@@ -1355,14 +1237,27 @@ export function connectionMetaWrite(raw, id, entry) {
 }
 
 /**
- * The commit author Dev proposes from a GitHub profile (section 3.3): the profile name, else the login; the
- * public email, else GitHub's noreply address.
+ * The commit author, from the token's GitHub account: the profile name, else the login; the primary verified email
+ * from `GET /user/emails` (`emails`), unless the person keeps it private, else the public profile email, else GitHub's
+ * noreply address. A private primary gives the noreply address, so a push is never refused with GH007.
+ *
+ * @param {{ login?: string, name?: string, email?: string, id?: number }} [profile]
+ * @param {Array<{ email?: string, primary?: boolean, verified?: boolean, visibility?: string | null }> | null} [emails]
  */
-export function connectionAuthorFrom(profile = {}) {
+export function connectionAuthorFrom(profile = {}, emails = null) {
   const login = String(profile.login || '');
   const id = Number(profile.id) || 0;
   const name = String(profile.name || '').trim() || login;
-  const email = String(profile.email || '').trim() || (login ? `${ id ? `${ id }+` : '' }${ login }@users.noreply.github.com` : '');
+  const noreply = login ? `${ id ? `${ id }+` : '' }${ login }@users.noreply.github.com` : '';
+  let email = '';
+
+  if (Array.isArray(emails)) {
+    const primary = emails.find((e) => e?.primary && e?.verified && String(e.email || '').includes('@'));
+
+    email = primary && primary.visibility !== 'private' ? String(primary.email).trim() : noreply;
+  } else {
+    email = String(profile.email || '').trim() || noreply;
+  }
 
   return { name, email, login };
 }
@@ -1385,9 +1280,9 @@ export function connectionOwnRepo(login = '', repo = '') {
   return !!login && !!owner && owner.toLowerCase() === String(login).toLowerCase();
 }
 
-/** The author sheet's why line: a branch of the repository itself, or a fork (R19). */
+/** The author sheet's first line, what it asks for: a branch of the repository itself, or a fork (R19). */
 export function connectionAuthorWhy(own) {
-  return own ? 'Commits need an author, and the fix needs a branch to push to.' : CONNECTIONS.author.why;
+  return own ? 'The name and email on your commits, and the branch your fix is pushed to.' : CONNECTIONS.author.what;
 }
 
 /** "Commits from your workspaces will be authored as <name> <<email>> and pushed to your fork <login>/<repo>." */

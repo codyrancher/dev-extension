@@ -14,6 +14,12 @@ export default {
   name: 'Row',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     /** A step on the space scale: 1 (hairline) to 6 (between blocks). */
     gap: {
       type:      [String, Number],
@@ -79,6 +85,7 @@ export default {
 
 <template>
   <div
+    v-clean-tooltip="title || undefined"
     class="ui-row"
     :class="{ 'ui-row--fill': fill }"
     :style="style"

@@ -110,10 +110,10 @@ test('the stage\'s actions are one split button at the right end of the row, the
 
   assert.ok(row.indexOf('<WorkspaceLinks') < row.indexOf('data-testid="dev-stage-primary"'), 'the links first, the action last');
   assert.match(rail, /:justify="narrow \? undefined : 'between'"\n\s+:wrap="!narrow"\n\s+data-testid="dev-stage-row"/);
-  assert.equal((row.match(/<SplitButton/g) || []).length, 1, 'one split button');
+  assert.equal((row.match(/<ActionButton/g) || []).length, 1, 'one split button');
   assert.doesNotMatch(row, /actionLayout\.rest|<UiButton/, 'no second button beside it');
   assert.match(rail, /const actions = \[\.\.\.asActions\(lead\), \.\.\.others\.flatMap\(asActions\)\];/, 'every other action in its caret, in the row\'s order');
-  assert.match(row, /:menu="actionMenu"/, 'the caret holds the rest, never the face again');
-  assert.match(rail, /return lead \? lead\.options\.filter\(\(o\) => o\.id !== lead\.value\) : \[\];/);
+  // Every action of the stage in its caret, the face among them marked (the person, 2026-12-01: nothing hidden).
+  assert.match(row, /:button="railButton"/, 'the stage\'s action button, from the one table');
   assert.match(row, /:block="narrow"/, 'the full width on a phone');
 });

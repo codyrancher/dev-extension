@@ -131,6 +131,14 @@ export default {
     },
 
     /** Whether rows can be deleted. The confirm step is this component's. */
+    /**
+     * A page's list rather than a column's: each row runs the page's width, with the whole title (`row.full`) and, beside
+     * its stage, what the card says (`row.words`), and the card opens under the row rather than off its far edge.
+     */
+    wide: {
+      type:    Boolean,
+      default: false,
+    },
     deletable: {
       type:    Boolean,
       default: false,
@@ -273,7 +281,7 @@ export default {
       const card = row.card || {};
 
       this.openCard(row, event, {
-        title: card.title || row.label, lines: card.lines || [], links: card.links || [],
+        title: card.title || row.label, lines: card.lines || [], links: card.links || [], side: this.wide ? 'below' : undefined,
       });
     },
 
@@ -415,7 +423,8 @@ export default {
           :key="row.key"
           :as="renaming === row.key ? 'div' : (row.to ? 'router-link' : 'button')"
           :to="renaming === row.key ? null : row.to"
-          :tall="!!(row.detail || row.reserveDetail)"
+          :tall="!wide && !!(row.detail || row.reserveDetail)"
+          :list-row="wide"
           :current="row.key === current"
           :pulse="!!row.unread"
           @click="renaming !== row.key && !row.to && $emit('select', row.key)"
@@ -457,7 +466,7 @@ export default {
                 :title="row.card ? null : (row.title || row.label)"
                 @dblclick.prevent="renamable && !row.fixed && startRename(row)"
               >
-                {{ row.label }}
+                {{ wide && row.full ? row.full : row.label }}
               </UiText>
               <!-- The pulse says it to the eye (2026-11-27: it replaced a "new" badge); this says it aloud. -->
               <UiText
@@ -472,13 +481,26 @@ export default {
             v-if="row.detail"
             #detail
           >
-            <UiText
-              size="xs"
-              :tone="detailTone(row)"
-              truncate
+            <Row
+              gap="1"
+              align="center"
             >
-              {{ row.detail }}
-            </UiText>
+              <UiText
+                size="xs"
+                :tone="detailTone(row)"
+                nowrap
+              >
+                {{ row.detail }}
+              </UiText>
+              <UiText
+                v-if="wide && row.words"
+                size="xs"
+                tone="muted"
+                truncate
+              >
+                · {{ row.words }}
+              </UiText>
+            </Row>
           </template>
           <template
             v-if="isDeleting(row) || (renamable && !row.fixed && renaming !== row.key)"

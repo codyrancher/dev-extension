@@ -10,7 +10,7 @@ import {
 import Skills from '../pages/Skills.vue';
 import AgentEdit from '../pages/AgentEdit.vue';
 import DevShell from '../pages/DevShell.vue';
-import Workspaces from '../pages/Workspaces.vue';
+import WorkspacesPage from '../pages/WorkspacesPage.vue';
 import WorkspaceDetail from '../pages/WorkspaceDetail.vue';
 import MyWork from '../pages/MyWork.vue';
 import Tools from '../pages/Tools.vue';
@@ -67,7 +67,8 @@ const devRoutes: PluginRouteRecordRaw[] = [
       meta:      devMeta,
       children:  [
         {
-          name: WORKSPACES_ROUTE, path: WORKSPACES_PAGE, component: Workspaces, meta: devMeta
+          // The sidebar's list as a page while the workspaces are out of the navigation (WorkspacesPage.vue).
+          name: WORKSPACES_ROUTE, path: WORKSPACES_PAGE, component: WorkspacesPage, meta: devMeta
         },
         {
           name:      WORKSPACE_ROUTE,

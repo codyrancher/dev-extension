@@ -75,7 +75,7 @@ export function installCreates() {
     {
       id:      'browser',
       title:   'A shared browser',
-      text:    'Attaches screenshots and recordings to GitHub comments. 1.1 GB of the downloads above; Dev opens without waiting for it.',
+      text:    'Attaches screenshots and recordings to GitHub comments. A 1.1 GB download.',
       objects: [obj('Deployment', 'github-browser', INSTALL_NS), obj('Service', 'github-browser', INSTALL_NS), obj('ConfigMap', 'github-browser-services', INSTALL_NS)],
     },
     {

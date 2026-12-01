@@ -7,8 +7,11 @@ import { requireAuthor } from '../connect';
 import { skillsGateCheck } from '../skills-gate';
 import {
   startPrReview, startIssueFix, startAlertFix, startDependabotReview, startCiTriage, startJiraTriage,
-  mergePr, approveAndMerge, rerunFailedJobs, ensureWorkspace, closeDependabotReview,
+  mergePr, approveAndMerge, rerunFailedJobs, ensureWorkspace, closeDependabotReview, startDiscussion, alertWorkspaceName,
 } from '../reviews';
+import { editedTemplate, fillTemplate } from '../action-registry.mjs';
+import { actionsDoc } from '../actions-store';
+import { jiraWorkspaceName } from '../jira-steps.mjs';
 import { markPrReady } from '../mark-ready';
 import { patchPrefs } from '../prefs';
 import { actionForBug, TRIAGE_ACTIONS } from '../jira';
@@ -35,6 +38,16 @@ export interface ActionContext {
   view?: { open: string; focus?: string };
   /** Where a link action goes, when it is not the row's own URL. */
   href?: string;
+  /** The placeholders' values for this row (action-registry.mjs): what the person's words for an action are filled with. */
+  vars?: Record<string, string>;
+}
+
+/** The person's words for a shipped prompt (Edit actions), filled with the row's values; '' when they kept what shipped. */
+export function editedPrompt(id: string, vars?: Record<string, string>): string {
+  // Without the row's values the press's own module fills the edit from what it knows (reviews.ts storedPrompt).
+  const template = vars ? editedTemplate(id, actionsDoc()) : '';
+
+  return template ? fillTemplate(template, vars) : '';
 }
 
 export interface ActionResult {
@@ -138,13 +151,13 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
 
     switch (id) {
     case 'review': {
-      const started = await startPrReview(store, row, repo);
+      const started = await startPrReview(store, row, repo, '', editedPrompt('full-review', ctx.vars));
 
       announce(`Reviewing #${ row.number } in ${ started.workspace }.`, started.workspace);
       break;
     }
     case 'fix': {
-      const started = await startIssueFix(store, row, repo);
+      const started = await startIssueFix(store, row, repo, editedPrompt('fix-issue', ctx.vars));
 
       if (started.board && row.projectStatus !== undefined) {
         row.projectStatus = started.board;
@@ -167,7 +180,7 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
       announce(`Asked GitHub to re-run #${ row.number }'s failed checks.`);
       break;
     case 'fix-ci': {
-      const started = await startCiTriage(store, row, repo);
+      const started = await startCiTriage(store, row, repo, '', editedTemplate('fix-ci', actionsDoc()), ctx.vars || {});
 
       announce(`Triaging checks on #${ row.number } in ${ started.workspace }.`, started.workspace);
       break;
@@ -195,13 +208,13 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
       await patchPrefs([{ op: 'remove', path: 'trackedIssues', value: row.key }]);
       break;
     case 'alert-fix': {
-      const started = await startAlertFix(store, row, repo);
+      const started = await startAlertFix(store, row, repo, editedPrompt('alert-fix', ctx.vars));
 
       announce(`Fixing ${ row.slug || 'the advisory' } in ${ started.workspace }.`, started.workspace);
       break;
     }
     case 'bot-review': {
-      const started = await startDependabotReview(store, row, repo);
+      const started = await startDependabotReview(store, row, repo, editedPrompt('bot-review', ctx.vars));
 
       announce(`Reviewing Dependabot's #${ row.number } in ${ started.workspace }.`, started.workspace);
       break;
@@ -224,7 +237,7 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
       break;
     case 'jira-triage': {
       const action = actionForBug(row, ctx.cat);
-      const started = await startJiraTriage(store, row, action);
+      const started = await startJiraTriage(store, row, action, undefined, editedPrompt(`jira-${ action }`, ctx.vars));
 
       announce(`${ TRIAGE_ACTIONS[action]?.label || 'Triage' } ${ row.key } in ${ started.workspace }.`, started.workspace);
       break;
@@ -248,7 +261,7 @@ async function runNextUp(id: string, item: Json, ctx: ActionContext, store: Json
 
   switch (id) {
   case 'review': {
-    const started = await startPrReview(store, { number: subject.pr, title: item.title }, repo);
+    const started = await startPrReview(store, { number: subject.pr, title: item.title }, repo, '', editedPrompt('full-review', ctx.vars));
 
     announce(`Reviewing ${ item.what } in ${ started.workspace }.`, started.workspace);
     break;
@@ -260,13 +273,13 @@ async function runNextUp(id: string, item: Json, ctx: ActionContext, store: Json
       announce(`Fixing ${ subject.alert } in ${ started.workspace }.`, started.workspace);
       break;
     }
-    const started = await startIssueFix(store, { number: subject.issue, title: item.title }, repo);
+    const started = await startIssueFix(store, { number: subject.issue, title: item.title }, repo, editedPrompt('fix-issue', ctx.vars));
 
     announce(`Fixing ${ item.what } in ${ started.workspace }.`, started.workspace);
     break;
   }
   case 'fix-ci': {
-    const started = await startCiTriage(store, { number: subject.pr, title: item.title }, repo);
+    const started = await startCiTriage(store, { number: subject.pr, title: item.title }, repo, '', editedTemplate('fix-ci', actionsDoc()), ctx.vars || {});
 
     announce(`Triaging checks on ${ item.what } in ${ started.workspace }.`, started.workspace);
     break;
@@ -301,4 +314,50 @@ async function runNextUp(id: string, item: Json, ctx: ActionContext, store: Json
   }
 
   return { ok: true };
+}
+
+/** The workspace a row's prompt runs in: its own, or the one its kind of work is made in. */
+async function workspaceForRow(kind: string, row: Json, ctx: ActionContext, repo: string): Promise<string> {
+  if (ctx.workspace) {
+    return ctx.workspace;
+  }
+  const store = homeStore();
+
+  if (kind === 'issue') {
+    return ensureWorkspace(store, `issue-${ row.number }`, row.title || '', repo, true, { issue: row.number });
+  }
+  if (kind === 'jira') {
+    return ensureWorkspace(store, jiraWorkspaceName(String(row.key || '')), row.summary || row.key || '', repo, true, { bug: String(row.key || '').toUpperCase() });
+  }
+  if (kind === 'advisory') {
+    return ensureWorkspace(store, alertWorkspaceName(row), row.title || '', repo, true);
+  }
+  const { base, context } = prWork(row);
+
+  return ensureWorkspace(store, base, row.title || '', repo, true, context);
+}
+
+/**
+ * A prompt or a script of the person's (Edit actions), or a shipped one this row does not press itself: a conversation
+ * of its own in the row's workspace (made for it when there is none), started with the words. Behind the setup gate,
+ * as every start is; never throws.
+ */
+export async function runPromptAction(kind: string, row: Json, ctx: ActionContext, sent: { title: string; text: string }): Promise<ActionResult> {
+  const repo = row?.repo || homeRepo();
+
+  if (!(await requireSetup(['github', 'agent'], `${ sent.title } starts your coding agent in the workspace for it.`))) {
+    return { ok: false, cancelled: true };
+  }
+  try {
+    const workspace = await workspaceForRow(kind, row, ctx, repo);
+
+    await startDiscussion(workspace, sent.title, '', { label: 'my-work-action' }, sent.text);
+    announce(`${ sent.title }: started in ${ workspace }.`, workspace);
+
+    return { ok: true };
+  } catch (e) {
+    const error = (e as Error)?.message || String(e);
+
+    return { ok: false, error, credential: credentialOf(error, kind === 'jira' ? 'jira' : 'github') };
+  }
 }

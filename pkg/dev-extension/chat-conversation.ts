@@ -75,7 +75,7 @@ import {
 import { podStateText, PodStateUnavailable } from './pod-state';
 import {
   startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage,
-  conversationChatUrl, onConversations,
+  conversationChatUrl, onConversations, conversationLaunch,
 } from './conversations';
 import { conversationCostIn, chatCost } from './conversation-cost.mjs';
 import { freeImageChar, expandImages, markImages } from './draft-images.mjs';
@@ -666,10 +666,26 @@ export function useConversation(source: () => ConversationSource) {
   const agyRead = ref<any>(null);
   const agyPicked = ref<Record<string, string>>({});
   const agyNow = computed(() => agyRead.value || agyFooter(paneText.value));
-  /** The model and effort to draw, the one answer for every surface: claude's transcript and settings, agy's footer. */
+  /*
+   * What the pane was started with: dev-api's record of it, or what this tab was answered when it made it
+   * (conversationLaunch). Only for the CLI the pane runs: a launch of the other one says nothing about it.
+   */
+  const launch = computed<any>(() => {
+    const made = conversationLaunch(paneId.value, (heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value));
+
+    return made && (!made.cli || made.cli === cli.value) ? made : null;
+  });
+  /**
+   * The model and effort to draw, the one answer for every surface: claude's transcript and settings, agy's
+   * footer, and before either has said anything, what the conversation was started with.
+   */
   const modelInfo = computed<any>(() => (cli.value === 'agy'
-    ? agyModelInfo({ footer: agyNow.value, picked: agyPicked.value, families: agyFamilies.value })
-    : describeModel({ state: state.value, options: options.value, picked: picked.value })));
+    ? agyModelInfo({
+      footer: agyNow.value, picked: agyPicked.value, families: agyFamilies.value, launch: launch.value,
+    })
+    : describeModel({
+      state: state.value, options: options.value, picked: picked.value, launch: launch.value,
+    })));
   /** What the model menu lists: claude's from its help, agy's families; and the efforts the model on screen takes. */
   const modelChoices = computed<string[]>(() => (cli.value === 'agy' ? agyFamilies.value.map((f) => f.name) : options.value.models));
   const effortChoices = computed<string[]>(() => (cli.value === 'agy' ? modelInfo.value.efforts || [] : options.value.efforts));

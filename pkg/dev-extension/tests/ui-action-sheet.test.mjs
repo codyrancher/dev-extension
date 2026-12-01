@@ -41,7 +41,7 @@ test('a row with children swaps them in place with Back; focus goes to the first
 });
 
 test('the split button: moreSheet makes the caret emit more (with itself) instead of opening its menu', () => {
-  assert.match(split, /emits: \['pick', 'more'\]/);
+  assert.match(split, /emits: \['pick', 'more', 'middle'\]/);
   assert.match(split, /v-if="moreSheet && hasMore"[\s\S]{0,500}aria-haspopup="dialog"\n\s+@click="more"/);
   assert.match(split, /<SMenu\n\s+v-else-if="hasMore"/);
   // A caret with rows of its own (`menu`, a Next up card's), or more than one choice.

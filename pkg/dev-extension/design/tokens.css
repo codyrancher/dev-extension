@@ -240,6 +240,10 @@ body.theme-light {
   --status-asking: #b63e03;
   /* "Dev Live" on the light bar: 6.32:1 on white (measured). */
   --dev-live: #a21caf;
+  /* The workbench wordmark in the mark's own two blues (the person, 2026-12-01: "the same colors as the logo icon"):
+     "work" the horns', "bench" the anvil's, in both themes. A logo has no contrast minimum. */
+  --dev-brand: #2b628c;
+  --dev-brand-2: #3f9fcd;
   /* The inbox's count badges, measured: white on these is 6.47:1 and 7.09:1, and each is the same against the white bar. */
   --dev-badge-error-bg:      #b91c1c;
   --dev-badge-error-text:    #ffffff;
@@ -263,6 +267,9 @@ body {
    * the accent, error, attention or info tones, and the word "Live" carries the meaning.
    */
   --dev-live: #f0abfc;
+  /* The wordmark in the mark's own two blues, as on the light bar (above). */
+  --dev-brand: #2b628c;
+  --dev-brand-2: #3f9fcd;
   /* The inbox's count badges on the dark bar, measured: text 8.68, 11.43 and 11.10:1; against the bar 7.77, 10.23 and 9.94:1. */
   --dev-badge-error-bg:       #fca5a5;
   --dev-badge-error-text:     #1f1f1f;

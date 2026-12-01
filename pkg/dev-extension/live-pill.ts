@@ -5,6 +5,7 @@
 // it, so a live tab's own bundle also takes it out: as soon as that bundle starts on a Dev page (hideLivePillEarly,
 // from main.ts), and for as long as DevShell is mounted, putting it back as it last was when DevShell goes. Taken out
 // rather than hidden, so it is not in the accessibility tree either; watched, because the gate redraws it.
+import { tipOn } from './ui/tips';
 import { PILL_ID } from './channel';
 
 /** A Dev page, by the address: the same rule as the gate's (channel.ts, pillWanted). */
@@ -27,6 +28,29 @@ function watchBody(): void {
   if (!observer && document.body) {
     observer = new MutationObserver(sweep);
     observer.observe(document.body, { childList: true });
+  }
+}
+
+/**
+ * The pill's hover text as Workbench's own tooltip rather than the browser's: the gate keeps the text in `data-tip`
+ * (channel.ts, pillTip), and this binds the tooltip directive's hook to whichever pill the gate draws, now or later.
+ */
+export function tipLivePill(): void {
+  const bind = () => {
+    const el = document.getElementById(PILL_ID);
+
+    if (el && !(el as any).__tooltipOptions__) {
+      tipOn(el, el.dataset.tip || '');
+    }
+  };
+
+  try {
+    bind();
+    if (document.body) {
+      new MutationObserver(bind).observe(document.body, { childList: true });
+    }
+  } catch {
+    // No page to draw on: nothing to bind.
   }
 }
 

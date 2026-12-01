@@ -6,6 +6,12 @@ export default {
   name: 'UiDot',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     tone: {
       type:      String,
       default:   'muted',
@@ -34,6 +40,7 @@ export default {
 
 <template>
   <span
+    v-clean-tooltip="title || undefined"
     class="ui-dot"
     :class="[`ui-dot--tone-${ tone }`, `ui-dot--size-${ size }`, { 'ui-dot--pulse': pulse }]"
     :style="color ? { background: color } : undefined"

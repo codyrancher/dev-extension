@@ -30,14 +30,20 @@ import {
 } from './pr/diff';
 import type { DiffRow } from './pr/diff';
 import {
-  Box, Row, Spacer, SplitLayout, Stack, StickyBar, UiActionSheet, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiIcon, UiIconButton, UiLink, UiModal, UiPopover,
+  Box, Row, Spacer, SplitLayout, Stack, StickyBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiIcon, UiIconButton, UiLink, UiModal, UiPopover,
   UiRichText, UiSpinner, UiTabBar, UiText, UiTextarea, UiToast, UiFacts, UiDot, UiModalHead, UiDisclosure, UiFeedRow, Divider
 } from '../ui';
 // Aliased: this file already has an `isNarrow` ref (the Files tab's media query), which shadowed the import.
 import { isNarrow as viewportIsNarrow, onNarrowChange } from '../design/narrow';
 import { UiCodeLines, UiPath } from '../ui/code';
 import StudioTerminal from './StudioTerminal.vue';
-import { UiSplitButton as SplitButton, UiDialog as DevDialog } from '../ui'; // ── workspace design ── from the library
+import { UiDialog as DevDialog } from '../ui'; // ── workspace design ── from the library
+import ActionButton from './actions/ActionButton.vue';
+import {
+  actionButton, actionPrompt, prActionId, editedTemplate,
+} from '../action-registry.mjs';
+import { actionsDoc } from '../actions-store';
+import { editedPrompt, runPromptAction } from '../home/run-action';
 import CommentDiscussion from './pr/CommentDiscussion.vue';
 import { vGrow } from './pr/grow';
 import Reviewers from './pr/Reviewers.vue';
@@ -81,8 +87,8 @@ import {
 } from '../open-discussions';
 import {
   prState, reviewerStates, checkRows, threadStates, timeline, filterEntries, stepEntry, discussionsFound, draftsBeyondThreads, sinceReviewOf,
-  prStatusLine, prFace, prMenu, feedEntries, chipCounts, openingFilter, filterName, rerequestEligible, collapsedDiscussions,
-  feedSections, sectionShown, setSectionKinds, feedRow, checksRow, entryKind, FEED_KINDS
+  prStatusLine, prFace, prMenu, viewFacts, feedEntries, chipCounts, filterName, rerequestEligible, collapsedDiscussions,
+  feedSections, sectionShown, setSectionKinds, feedRow, checksTabCount, entryKind, FEED_KINDS
 } from './pr/pr-view.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -119,6 +125,8 @@ const emit = defineEmits<{
   (e: 'update:focus', key: string): void;
   /** A press whose work is the host's (it runs a skill in the workspace): 'review-new-commits', 'address-feedback'. */
   (e: 'action', id: string): void;
+  /** A prompt or a script of the person's (Edit actions), for the host to send into the workspace's conversation. */
+  (e: 'prompt', sent: { title: string; text: string }): void;
 }>();
 
 const store = useStore();
@@ -1138,7 +1146,7 @@ async function startReview() {
   reviewSession.value = null;
   startingReview.value = true;
   try {
-    const started = await startPrReview(store, { number: number.value, issue: props.issue ? { number: props.issue } : null }, repo.value, props.workspace.name);
+    const started = await startPrReview(store, { number: number.value, issue: props.issue ? { number: props.issue } : null }, repo.value, props.workspace.name, editedPrompt('full-review', prVars.value));
 
     reviewSession.value = started.conversation.id;
     await readRun();
@@ -1196,7 +1204,7 @@ async function triageCi() {
   }
   triaging.value = true;
   try {
-    const started = await startCiTriage(store, { number: number.value, issue: props.issue ? { number: props.issue } : null }, repo.value, props.workspace.name);
+    const started = await startCiTriage(store, { number: number.value, issue: props.issue ? { number: props.issue } : null }, repo.value, props.workspace.name, editedTemplate('fix-ci', actionsDoc()), prVars.value);
 
     finished('agent-started', started?.conversation?.id || '');
     toast(`Checks triage opened as "${ started.conversation.title }" in Conversations. It decides whether the failures are this PR's and fixes or re-runs accordingly.`);
@@ -2177,12 +2185,12 @@ const feed = computed<Json[]>(() => (detail.value ? feedEntries({
   items: timelineItems.value, states: states.value, viewer: viewerLogin(), own: ownPr.value, since: ownPr.value ? null : sinceReview.value, marks: marks.value,
 }) : []));
 const counts = computed(() => chipCounts(feed.value, { own: ownPr.value, since: ownPr.value ? null : sinceReview.value }));
-/** The chip the person or a link picked; '' until one does, when the feed opens on the first that has anything. */
+/** What a link last asked for (kept with the view's state); the conversation itself always shows everything. */
 const filter = ref('');
-const filterNow = computed(() => filter.value || openingFilter(counts.value));
+const filterNow = computed(() => 'all');
 /**
- * The views over the conversation: Needs you, Waiting and Everything. Since your review and Not in your threads are
- * a link's (the findings' Comments link, Next up's "since your review"), drawn only while a link has picked one.
+ * The names a link's view is said with when it lands (`filter:<name>`): the conversation itself has no view picker,
+ * it shows everything in its sections.
  */
 const chips = computed(() => [
   { id: 'needs-you', label: 'Needs you', count: counts.value.needsYou },
@@ -2191,9 +2199,7 @@ const chips = computed(() => [
   ...(filter.value === 'since-review' && counts.value.since !== null ? [{ id: 'since-review', label: 'Since your review', count: counts.value.since }] : []),
   ...(filter.value === 'outside' ? [{ id: 'outside', label: 'Not in your threads', count: counts.value.outside || 0 }] : []),
 ]);
-/** The checks that need a look, failing then running, by name (the Checks row's body). */
-const failingChecks = computed<Json[]>(() => (checkList.value || []).filter((c: Json) => c.state === 'failing' || c.state === 'running'));
-/** The rows the page makes for Context: the summary (the blocker's sentence, the size), and the checks. */
+/** The row the page makes for Context: the summary (the blocker's sentence, the size). The checks are the Checks tab's. */
 const contextRows = computed<Json[]>(() => {
   const m = detail.value?.meta;
 
@@ -2201,13 +2207,11 @@ const contextRows = computed<Json[]>(() => {
     return [];
   }
   const files = Number(m.changedFiles) || 0;
-  const checks = checksRow(m.ci || {}, failingChecks.value);
 
   return [
     {
       key: 'summary', kind: 'summary', title: 'Summary', place: `+${ m.additions ?? 0 } −${ m.deletions ?? 0 } · ${ files } file${ files === 1 ? '' : 's' }`, words: sentenceWords(), badges: [],
     },
-    ...(checks ? [checks] : []),
   ];
 });
 /** Each section's filters, by section and kind (pr-view.mjs kindOn): the person's presses over the defaults. */
@@ -2242,9 +2246,9 @@ function partOn(section: string, part: string): boolean {
   return !!sections.value.find((sec: Json) => sec.id === section)?.parts?.find((x: Json) => x.id === part)?.on;
 }
 
-/** Whether a row is open: as the person left it, else the summary on a first review (its description to read). */
+/** Whether a row is open: as the person left it, else closed (the summary opens for a link to the description). */
 function rowOpen(e: Json): boolean {
-  return e.key in openRows ? !!openRows[e.key] : (e.kind === 'summary' && (firstReview.value || descOpen.value));
+  return e.key in openRows ? !!openRows[e.key] : (e.kind === 'summary' && descOpen.value);
 }
 
 /**
@@ -2299,11 +2303,6 @@ const myReview = computed(() => {
 /** A first review with nothing filed and no run: the one time the description is drawn whole and landed on (§7.3). */
 const firstReview = computed(() => !ownPr.value && !localComments.value.length && !run.value && !myReview.value);
 const descWhole = computed(() => descOpen.value || firstReview.value);
-
-function pickFilter(id: string) {
-  filter.value = id;
-  currentKey.value = '';
-}
 
 function setRow(key: string, open: boolean) {
   openRows[key] = open;
@@ -2372,8 +2371,72 @@ const statusLine = computed(() => prStatusLine(viewState.value));
 const face = computed(() => prFace(viewState.value));
 const menuRows = computed(() => prMenu(viewState.value));
 /** The phone's caret: the same rows as an action sheet. */
-const moreSheet = ref(false);
-const sheetRows = computed(() => menuRows.value.map((r: Json) => (r.divider ? { id: r.id, divider: true } : { id: r.id, label: r.label, icon: r.icon })));
+/** The placeholders' values for this pull request (action-registry.mjs), by name. */
+const prVars = computed(() => {
+  const n = number.value;
+
+  return {
+    repo: repo.value, pr: `#${ n }`, prNumber: String(n), prUrl: detail.value?.meta?.url || `https://github.com/${ repo.value }/pull/${ n }`, subject: `${ repo.value } PR #${ n }`, title: detail.value?.meta?.title || '', context: `$CLAUDE_HARNESS_API/my-work/pr/${ n }`, contextClause: ` - its context: $CLAUDE_HARNESS_API/my-work/pr/${ n }.`, failures: `(read them from $CLAUDE_HARNESS_API/my-work/pr/${ n }/ci)`, workspace: props.workspace?.name || '',
+  };
+});
+/**
+ * The header's action button (action-registry.mjs): the face and caret pr-view.mjs picks as the view's own presses,
+ * and every other action a pull request view can run now, in the person's order.
+ */
+const prButton = computed(() => {
+  const offered = [face.value, ...menuRows.value.filter((r: Json) => !r.divider)].map((r: Json) => ({ id: prActionId(r.id), host: r.id, label: r.label })).filter((r: Json) => r.id);
+
+  return actionButton('pr-view', {
+    vars: prVars.value, facts: viewFacts(viewState.value), offered, face: prActionId(face.value.id), doc: actionsDoc(),
+  });
+});
+/** The checks' button: fix them with the agent, or run the failed jobs again, and what else fits the checks. */
+const checksButton = computed(() => actionButton('pr-checks', {
+  vars:    prVars.value,
+  facts:   viewFacts(viewState.value),
+  offered: [{ id: 'fix-ci', host: 'fix-ci', label: triaging.value ? 'Opening…' : 'Fix checks with the agent' }, { id: 'rerun-ci', host: 'rerun-failed' }],
+  face:    'fix-ci',
+  doc:     actionsDoc(),
+}));
+
+/**
+ * A press of one of the view's action buttons: the view's own press as it always ran, or a prompt or a script of the
+ * person's, sent into the workspace's conversation by the host, or started in a workspace for this pull request.
+ */
+async function pressAction(button: Json, id: string, run: (host: string) => void, vars: Json = prVars.value) {
+  const item = (button?.items || []).find((one: Json) => one.id === id);
+
+  if (!item) {
+    return;
+  }
+  if (item.own) {
+    run(item.host);
+
+    return;
+  }
+  const sent = actionPrompt(id, vars, actionsDoc());
+
+  if (!sent) {
+    return;
+  }
+  if (hosted.value) {
+    emit('prompt', sent);
+  } else {
+    const done = await runPromptAction(ownPr.value ? 'mine' : 'review', { repo: repo.value, number: number.value, title: detail.value?.meta?.title || '' }, { router: null, vars }, sent);
+
+    if (!done.ok && !done.cancelled) {
+      toast(done.error || `${ sent.title } did not start.`, 'error');
+    }
+  }
+}
+
+function checksRun(host: string) {
+  if (host === 'rerun-failed') {
+    rerunFailed();
+  } else {
+    triageCi();
+  }
+}
 /** What the face says while its press works. */
 const faceBusy = computed(() => {
   if (merging.value) {
@@ -2733,10 +2796,7 @@ function landEntry(key: string, said = '', follow = true, tries = 0) {
   }
   tab.value = 'conversation';
   revealEntry(key);
-  // A link opens the row it lands on; J and K only go to it, and Enter opens it.
-  if (follow && !entry.draft) {
-    openRows[key] = true;
-  }
+  // A link, J and K only go to a row and highlight it: every row stays closed until it is clicked or Enter opens it.
   currentKey.value = key;
   nextTick(() => setTimeout(() => {
     const el = elOf(rootEl.value)?.querySelector?.(`[data-anchor="${ key }"]`) as HTMLElement | null;
@@ -2758,7 +2818,6 @@ function landNeedsYou(said = '') {
     const first = filterEntries(feed.value, 'needs-you').find((e) => e.kind !== 'review');
 
     tab.value = 'conversation';
-    filter.value = 'needs-you';
     if (first) {
       landEntry(first.key, said || `Needs you: @${ first.who } on ${ first.place || 'the conversation' }`);
     } else if (stillWaiting() && !threadList.value.length) {
@@ -2965,14 +3024,12 @@ function jumpToKey(key: string) {
 
     whenRead(() => {
       tab.value = 'conversation';
-      filter.value = name;
       const first = filterEntries(feed.value, name, sinceReview.value).find((e) => e.kind !== 'review');
       const chip = chips.value.find((c) => c.id === name);
 
+      // The conversation shows everything; a link for one view lands on that view's first entry in it.
       if (first?.key) {
         landEntry(first.key, `${ chip?.label || 'All' } ${ chip?.count ?? '' }`.trim(), false);
-      } else {
-        landEl(() => elOf(rootEl.value)?.querySelector?.(`[data-filter="${ name }"]`) as HTMLElement | null, `${ chip?.label || 'All' } ${ chip?.count ?? 0 }`);
       }
     });
 
@@ -3282,6 +3339,7 @@ const tabs = computed(() => {
   const commits = (d?.commits || []).length;
   const files = (d?.files || []).length;
   const passed = Math.max(0, (ci.total || 0) - (ci.failing || 0) - (ci.pending || 0));
+  const checksTab = checksTabCount(ci, sheetNarrow.value);
   const f = findingsCount.value;
   const r = repliesCount.value;
   const fToGo = f ? Math.max(0, f.all - f.good) : 0;
@@ -3301,7 +3359,7 @@ const tabs = computed(() => {
       id: 'commits', label: 'Commits', count: fresh ? (sheetNarrow.value ? fresh : `${ fresh } new`) : '', countTone: 'accent', title: `${ commits } commit${ commits === 1 ? '' : 's' }`,
     },
     {
-      id: 'checks', label: 'Checks', count: ci.failing ? (sheetNarrow.value ? ci.failing : `${ ci.failing } failing`) : ci.pending ? (sheetNarrow.value ? ci.pending : `${ ci.pending } running`) : '', countTone: ci.failing ? 'error' : 'attention', title: ci.total ? `${ ci.total } checks: ${ passed } passed, ${ ci.failing || 0 } failing, ${ ci.pending || 0 } running` : 'No checks have reported',
+      id: 'checks', label: 'Checks', count: checksTab.count, countTone: checksTab.tone, title: ci.total ? `${ ci.total } checks: ${ passed } passed, ${ ci.failing || 0 } failing, ${ ci.pending || 0 } running` : 'No checks have reported',
     },
     {
       id: 'files', label: 'Files changed', short: 'Files', title: `${ files } file${ files === 1 ? '' : 's' }`,
@@ -3492,45 +3550,48 @@ function commitUrl(sha: string): string {
             {{ sheetNarrow ? (detail ? `#${ number } · @${ detail.meta.author }` : `#${ number }`) : '' }}
           </template>
           <template #head>
-            <SplitButton
+            <ActionButton
               v-if="detail && !sheetNarrow"
-              :options="[{ id: face.id, label: face.label }]"
-              :value="face.id"
-              :menu="menuRows"
-              :label="face.label"
-              :variant="face.variant"
+              :button="prButton"
+              :vars="prVars"
+              :label="prButton.face ? prButton.face.label : 'Edit actions…'"
+              :variant="prButton.face && prButton.face.own && prButton.face.id === prActionId(face.id) ? face.variant : 'secondary'"
               :busy="!!faceBusy"
-              :right-icon="face.external ? 'icon-external-link' : ''"
+              :right-icon="face.external && prButton.face && prButton.face.id === prActionId(face.id) ? 'icon-external-link' : ''"
               menu-min="220px"
               menu-max="320px"
+              :sheet="false"
               :more-label="`More for #${ number }`"
               testid="pr-face"
               data-pr-face
-              @pick="runAction"
+              @run="(id) => pressAction(prButton, id, runAction)"
             >
-              {{ faceBusy || face.label }}
-            </SplitButton>
+              <template #default="{ face: shown }">
+                {{ faceBusy || (shown ? shown.label : 'Edit actions…') }}
+              </template>
+            </ActionButton>
           </template>
           <template #footer>
-            <SplitButton
+            <ActionButton
               v-if="detail && sheetNarrow"
-              :options="[{ id: face.id, label: face.label }]"
-              :value="face.id"
-              :menu="menuRows"
-              :label="face.label"
-              :variant="face.variant"
+              :button="prButton"
+              :vars="prVars"
+              :label="prButton.face ? prButton.face.label : 'Edit actions…'"
+              :variant="prButton.face && prButton.face.own && prButton.face.id === prActionId(face.id) ? face.variant : 'secondary'"
               :busy="!!faceBusy"
-              :right-icon="face.external ? 'icon-external-link' : ''"
+              :right-icon="face.external && prButton.face && prButton.face.id === prActionId(face.id) ? 'icon-external-link' : ''"
               block
-              more-sheet
+              :sheet="true"
+              :sheet-title="detail.meta.title"
               :more-label="`More for #${ number }`"
               testid="pr-face"
               data-pr-face
-              @pick="runAction"
-              @more="moreSheet = true"
+              @run="(id) => pressAction(prButton, id, runAction)"
             >
-              {{ faceBusy || face.label }}
-            </SplitButton>
+              <template #default="{ face: shown }">
+                {{ faceBusy || (shown ? shown.label : 'Edit actions…') }}
+              </template>
+            </ActionButton>
           </template>
         </UiModalHead>
 
@@ -3627,13 +3688,28 @@ function commitUrl(sha: string): string {
               v-if="detail"
               controls
             >
-              <UiTabBar
-                v-model="tab"
-                :tabs="tabs"
-                size="sm"
-                aria-label="Views of the pull request"
-                id-prefix="pr-view"
-              />
+              <Row
+                gap="2"
+                align="center"
+              >
+                <UiTabBar
+                  v-model="tab"
+                  :tabs="tabs"
+                  size="sm"
+                  aria-label="Views of the pull request"
+                  id-prefix="pr-view"
+                />
+                <Spacer />
+                <UiIconButton
+                  v-if="!sheetNarrow && tab === 'conversation'"
+                  ref="keysButton"
+                  icon="icon-info"
+                  size="md"
+                  aria-label="Keyboard shortcuts"
+                  :aria-expanded="keysOpen ? 'true' : 'false'"
+                  @click="keysOpen = !keysOpen"
+                />
+              </Row>
             </StickyBar>
 
             <!--
@@ -3668,7 +3744,6 @@ function commitUrl(sha: string): string {
                   :heading="findingsHeading"
                   decision="host"
                   :position-attrs="{ 'data-pr-tracker': 'findings' }"
-                  :code="!sheetNarrow"
                   :collapsed="trackerCollapsed"
                   :thread-actions="false"
                   :own="ownPr"
@@ -3700,7 +3775,6 @@ function commitUrl(sha: string): string {
                   :heading="repliesHeading"
                   decision="host"
                   :position-attrs="{ 'data-pr-tracker': 'replies' }"
-                  :code="!sheetNarrow"
                   :collapsed="trackerCollapsed"
                   :thread-actions="false"
                   @page="(p) => { trackerPage.replies = p; persistUiState(); }"
@@ -3745,36 +3819,6 @@ function commitUrl(sha: string): string {
               aria-labelledby="pr-view-tab-conversation"
               gap="3"
             >
-              <Row
-                role="group"
-                aria-label="Which comments to show"
-                gap="2"
-                align="center"
-                wrap
-                data-testid="pr-chips"
-              >
-                <UiChip
-                  v-for="c in chips"
-                  :key="c.id"
-                  size="sm"
-                  :selected="filterNow === c.id"
-                  :aria-pressed="filterNow === c.id ? 'true' : 'false'"
-                  :data-filter="c.id"
-                  @click="pickFilter(c.id)"
-                >
-                  {{ c.label }} {{ c.count }}
-                </UiChip>
-                <Spacer v-if="!sheetNarrow" />
-                <UiIconButton
-                  v-if="!sheetNarrow"
-                  ref="keysButton"
-                  icon="icon-info"
-                  size="md"
-                  aria-label="Keyboard shortcuts"
-                  :aria-expanded="keysOpen ? 'true' : 'false'"
-                  @click="keysOpen = !keysOpen"
-                />
-              </Row>
               <UiPopover
                 v-if="keysOpen"
                 open
@@ -4155,49 +4199,6 @@ function commitUrl(sha: string): string {
                           </Stack>
                         </Box>
                       </Stack>
-                      <!-- The checks: the failing and running ones by name, each opened on the Checks tab. -->
-                      <Stack
-                        v-else-if="e.kind === 'checks'"
-                        gap="2"
-                      >
-                        <Row
-                          v-for="c in failingChecks"
-                          :key="c.id"
-                          gap="2"
-                          align="center"
-                        >
-                          <UiBadge
-                            size="sm"
-                            :tone="c.state === 'failing' ? 'error' : 'attention'"
-                          >
-                            {{ c.state }}
-                          </UiBadge>
-                          <UiText
-                            size="sm"
-                            mono
-                            truncate
-                          >
-                            {{ c.name }}
-                          </UiText>
-                          <Spacer />
-                          <UiButton
-                            variant="tertiary"
-                            size="small"
-                            @click="jumpToKey(`check:${ c.name }`)"
-                          >
-                            Open in Checks
-                          </UiButton>
-                        </Row>
-                        <Row>
-                          <UiButton
-                            variant="tertiary"
-                            size="small"
-                            @click="tab = 'checks'"
-                          >
-                            Every check
-                          </UiButton>
-                        </Row>
-                      </Stack>
                       <!-- A review: its words clamped; its threads are rows of their own. -->
                       <Stack
                         v-else-if="e.kind === 'review'"
@@ -4321,7 +4322,7 @@ function commitUrl(sha: string): string {
                   size="sm"
                   tone="muted"
                 >
-                  {{ filterNow === 'all' ? 'Nothing has been said on it yet.' : 'Nothing here under this view.' }}
+                  Nothing has been said on it yet.
                 </UiText>
               </Stack>
             </Stack>
@@ -4509,16 +4510,17 @@ function commitUrl(sha: string): string {
                     {{ detail.meta.ci.pending ? `${ detail.meta.ci.pending } of ${ detail.meta.ci.total } checks still running` : `All ${ detail.meta.ci.total } checks passed` }} on {{ detail.meta.headSha.slice(0, 7) }}
                   </UiText>
                   <Spacer />
-                  <UiButton
+                  <ActionButton
                     v-if="detail.meta.ci?.failing"
-                    size="xs"
-                    variant="secondary"
+                    :button="checksButton"
+                    :vars="prVars"
+                    small
                     :disabled="triaging"
                     title="A conversation that decides whether the failures are this PR's and fixes or re-runs accordingly"
-                    @click="triageCi"
-                  >
-                    {{ triaging ? 'Opening…' : 'Fix checks with the agent' }}
-                  </UiButton>
+                    :more-label="`More for #${ number }'s checks`"
+                    testid="pr-checks-action"
+                    @run="(id) => pressAction(checksButton, id, checksRun)"
+                  />
                 </Row>
                 <UiText
                   v-if="!checkList"
@@ -5099,13 +5101,6 @@ function commitUrl(sha: string): string {
       @cancel="asking.answer(false)"
     />
     <!-- The phone's caret: the desktop caret's rows, in the same order. -->
-    <UiActionSheet
-      v-if="moreSheet && detail"
-      :title="detail.meta.title"
-      :items="sheetRows"
-      @pick="(id) => { moreSheet = false; runAction(id); }"
-      @close="moreSheet = false"
-    />
     <!-- "Add a summary…": a comment for the whole pull request, which joins the tracker as the review's summary. -->
     <UiModal
       v-if="summaryOpen"

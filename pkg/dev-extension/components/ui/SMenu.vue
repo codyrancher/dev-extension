@@ -97,7 +97,7 @@ export default {
     },
   },
 
-  emits: ['select'],
+  emits: ['select', 'aux'],
 
   data() {
     return { open: false };
@@ -187,6 +187,15 @@ export default {
 
       this.close();
       this.$emit('select', item.id);
+    },
+
+    /** A middle click on a row: said to the host as `aux` (what a row's middle click shows is the host's), menu closed. */
+    aux(item, event) {
+      if (item.disabled || item.divider || item.choices) {
+        return;
+      }
+      this.close();
+      this.$emit('aux', item.id, event);
     },
 
     /**
@@ -301,6 +310,8 @@ export default {
             :disabled="item.disabled"
             :data-testid="item.testid || null"
             @click.stop="choose(item)"
+            @mousedown.middle.prevent
+            @auxclick.middle.stop.prevent="aux(item, $event)"
           >
             <span
               v-if="glyphs"

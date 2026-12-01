@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.876",
+    "date": "2026-12-01",
+    "summary": "Dev is now Workbench, with a status footer, one split button for every action that you can edit, calmer tooltips, and simpler setup and connection screens."
+  },
+  {
     "version": "0.3.875",
     "date": "2026-11-30",
     "summary": "Pull request sections and review threads are clearer and easier to scan."

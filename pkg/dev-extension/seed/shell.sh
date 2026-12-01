@@ -280,10 +280,6 @@ fi
 # than the pane. Guarded on the file as well, so the common case runs no sed at all.
 PANE_RECORD="$(dirname "$HOME_DIR")/.panes/$SESSION"
 
-if [ -z "$CLI" ] && [ -n "$SESSION" ] && [ -f "$PANE_RECORD" ]; then
-  CLI=$(sed -n 6p "$PANE_RECORD" 2>/dev/null || true)
-fi
-
 # What the conversation was made to start with (launch-options.mjs): its CLI, model, effort and mode,
 # four lines that dev-api had sessions.sh write beside it when it was made. The CLI only when nothing
 # above said - a pane never started has no record yet - and the rest only for the CLI it was made for.
@@ -292,6 +288,12 @@ case "$WORKDIR" in
   */conversations) LAUNCH_FILE="$(dirname "$WORKDIR")/sessions/$SESSION.launch" ;;
   *) LAUNCH_FILE="$(dirname "$HOME_DIR")/sessions/$SESSION.launch" ;;
 esac
+
+# A record older than the conversation's `.born` (sessions.sh new) was left by the last holder of the
+# id, and its CLI is that conversation's, not this one's: the launch below says this one's.
+if [ -z "$CLI" ] && [ -n "$SESSION" ] && [ -f "$PANE_RECORD" ] && ! [ "$PANE_RECORD" -ot "$(dirname "$LAUNCH_FILE")/$SESSION/.born" ]; then
+  CLI=$(sed -n 6p "$PANE_RECORD" 2>/dev/null || true)
+fi
 L_CLI=''; L_MODEL=''; L_EFFORT=''; L_MODE=''
 
 if [ -n "$SESSION" ] && [ -f "$LAUNCH_FILE" ]; then

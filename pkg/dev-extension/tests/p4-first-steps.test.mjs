@@ -207,7 +207,7 @@ test('R19: a repository under the person\'s own login is pushed to a branch of i
   assert.equal(connectionOwnRepo('octocat', 'OctoCat/reading-list'), true, 'case does not matter');
   assert.equal(`${ own.lead }${ own.who }${ own.mid }${ own.fork }${ own.tail }`, 'Commits from your workspaces will be authored as Mona Lisa <mona@example.com> and pushed to a branch of OctoCat/reading-list.');
   assert.equal(own.noFork, '');
-  assert.equal(connectionAuthorWhy(true), 'Commits need an author, and the fix needs a branch to push to.');
+  assert.equal(connectionAuthorWhy(true), 'The name and email on your commits, and the branch your fix is pushed to.');
   const fork = connectionAuthorSentence({
     name: 'Mona Lisa', email: 'mona@example.com', login: 'octocat', repo: 'example-org/app',
   });

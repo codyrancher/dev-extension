@@ -33,16 +33,27 @@ const showBackupPrompt = ref(false);
 const backupBusy = ref(false);
 const backupLogin = ref('');
 const backupRepos = ref<string[]>([]);
-const backupMode = ref<'existing' | 'create'>('create');
+const backupMode = ref<'existing' | 'create' | 'local'>('create');
 const selectedRepo = ref('');
 const newRepoName = ref('notes');
 const backupError = ref('');
 const backupKey = ref(0);
 
+// Keeping the notes on this Rancher alone is a choice like the other two, not a second button (the person, 2026-11-30).
 const backupModeOptions = [
   { value: 'existing', label: 'Use an existing private repository' },
   { value: 'create', label: 'Create a new private repository' },
+  { value: 'local', label: 'Keep notes on this Rancher only' },
 ];
+
+/** The one button's words, by the choice. */
+const backupFace = computed(() => {
+  if (backupBusy.value) {
+    return 'Saving…';
+  }
+
+  return { local: 'Save', create: 'Create & enable backup', existing: 'Enable daily backup' }[backupMode.value];
+});
 
 const chosenBackupRepo = computed(() => {
   if (backupMode.value === 'existing') {
@@ -68,7 +79,9 @@ async function openBackupPrompt() {
 
   const current = backup?.repo || '';
 
-  if (current && backupRepos.value.includes(current)) {
+  if (!backupLogin.value) {
+    backupMode.value = 'local';
+  } else if (current && backupRepos.value.includes(current)) {
     backupMode.value = 'existing';
     selectedRepo.value = current;
   } else if (backupRepos.value.length && !current) {
@@ -216,17 +229,24 @@ function handleLabelClick(labelId: string) {
     <UiModal
       v-if="showBackupPrompt"
       title="Back up your notes?"
-      width="500px"
+      width="sm"
       @close="chooseNotesBackup(false)"
     >
       <Stack
         gap="3"
         data-testid="notes-backup-prompt"
       >
-        <UiText as="p">
-          Your notes are stored on this Rancher cluster and stay private here by default.
-          To also back them up daily to GitHub, select an existing private repository or create a new one.
-        </UiText>
+        <Stack gap="1">
+          <UiText as="p">
+            A daily backup of your notes to a private GitHub repository.
+          </UiText>
+          <UiText
+            as="p"
+            tone="secondary"
+          >
+            Your notes are copied there each day they change, so they outlast this Rancher.
+          </UiText>
+        </Stack>
 
         <template v-if="backupLogin">
           <UiRadioGroup
@@ -245,7 +265,7 @@ function handleLabelClick(labelId: string) {
           />
 
           <Row
-            v-else
+            v-else-if="backupMode === 'create'"
             gap="2"
             align="center"
           >
@@ -265,7 +285,7 @@ function handleLabelClick(labelId: string) {
             size="sm"
             tone="muted"
           >
-            Notes are only ever written to a private repository. You can change this or back up manually anytime at the bottom of Notes.
+            You can change this later.
           </UiText>
         </template>
         <UiText
@@ -289,24 +309,19 @@ function handleLabelClick(labelId: string) {
       </Stack>
 
       <template #footer>
-        <UiButton
-          variant="primary"
-          size="small"
-          :disabled="backupBusy || !repoValid"
-          data-testid="notes-backup-accept"
-          @click="chooseNotesBackup(true)"
+        <Row
+          justify="end"
+          fill
         >
-          {{ backupBusy ? 'Saving…' : (backupMode === 'create' ? 'Create & enable backup' : 'Enable daily backup') }}
-        </UiButton>
-        <UiButton
-          variant="secondary"
-          size="small"
-          :disabled="backupBusy"
-          data-testid="notes-backup-decline"
-          @click="chooseNotesBackup(false)"
-        >
-          Keep on cluster only
-        </UiButton>
+          <UiButton
+            variant="primary"
+            :disabled="backupBusy || (backupMode !== 'local' && !repoValid)"
+            data-testid="notes-backup-accept"
+            @click="chooseNotesBackup(backupMode !== 'local')"
+          >
+            {{ backupFace }}
+          </UiButton>
+        </Row>
       </template>
     </UiModal>
   </Page>

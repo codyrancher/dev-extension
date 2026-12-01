@@ -16,10 +16,21 @@
 
 /**
  * @typedef {{ alive: boolean, resting?: boolean, event: string, notification: string, at: string,
- *   wroteAgo: number, subAgo?: number }} ActivitySignals
+ *   wroteAgo: number, mainAgo?: number, subAgo?: number, subOpenAgo?: number, fullyIdle?: boolean, reason?: string }} ActivitySignals
  */
 
 const WORKING_WINDOW_SECONDS = 90;
+
+/**
+ * Ten minutes: how long a turn that is still open may be quiet and still be read as working.
+ *
+ * The longest one tool call of claude's runs (its Bash tool's limit), and twice the longest agy
+ * has taken to come back to background work it stopped for (283 s, the longest of 108). Measured
+ * on two weeks of subagent transcripts: 1,015 quiet spells over ninety seconds inside an open
+ * turn, each a flicker to idle and back, and 7 of 56,370 longer than this. A turn left open by a
+ * subagent that was killed reads working for this long at most.
+ */
+const OPEN_TURN_SECONDS = 600;
 
 /** The hooks that speak last, so a recent one outranks a transcript that is still settling. */
 const SPEAKS_LAST_EVENTS = new Set(['Stop', 'StopFailure', 'SessionEnd', 'Notification', 'PermissionRequest', 'Elicitation', 'AgyWaiting']);
@@ -101,7 +112,13 @@ export function activityBucket(a, podStartedMs = 0, now = Date.now()) {
   }
 
   const hookAgo = (now - hookMs) / 1000;
-  const mainAgo = Number(a.wroteAgo);
+  /*
+   * The main transcript alone, where the caller reports it apart (sessions.sh's 8th column); `wroteAgo`
+   * counts the subagents in. Weighed against `wroteAgo`, a question the main agent asked stopped
+   * overruling the moment one of its subagents wrote, and the conversation read `working` while it
+   * waited on the person (agent-3, 2026-12-01, an AskUserQuestion with a subagent running).
+   */
+  const mainAgo = a.mainAgo === undefined || a.mainAgo === null ? Number(a.wroteAgo) : Number(a.mainAgo);
   /*
    * The subagents, when the caller can tell them apart from the main transcript; -1 when it
    * cannot, and then `wroteAgo` already covers both as it always did.
@@ -139,6 +156,31 @@ export function activityBucket(a, podStartedMs = 0, now = Date.now()) {
    * apply here and nothing that can overrule it.
    */
   if (subAgo >= 0 && subAgo <= WORKING_WINDOW_SECONDS) {
+    return 'working';
+  }
+
+  /*
+   * A subagent in the middle of its turn - a tool call open, or the model's answer awaited - whose
+   * transcript has been quiet longer than the window: a test run, a build, a long thought. Once the
+   * main agent has stopped and is waiting on it, this is all that says the conversation is busy,
+   * and the window alone read it idle and then working again at the subagent's next write.
+   * Not across a restart of claude: a subagent quiet since before the last SessionStart or
+   * SessionEnd belonged to the claude before it, and is not coming back.
+   */
+  const subOpenAgo = a.subOpenAgo === undefined || a.subOpenAgo === null ? -1 : Number(a.subOpenAgo);
+  const restarted = (a.event === 'SessionStart' || a.event === 'SessionEnd') && hookMs > now - ((subOpenAgo - 1) * 1000);
+
+  if (subOpenAgo >= 0 && subOpenAgo <= OPEN_TURN_SECONDS && !restarted) {
+    return 'working';
+  }
+
+  /*
+   * agy stopped with its background work still running (`fullyIdle: false`), which it takes up by
+   * itself when that work ends: 106 of 108 such Stops were followed by agy's own TurnStart, the
+   * longest after 283 s. Read as a turn ending, each was a flicker to idle and back, and a stop
+   * counted that the person never saw. Not after an error or an Esc, which agy does not take up.
+   */
+  if (a.event === 'Stop' && a.fullyIdle === false && !/^(ERROR|USER_CANCELED)$/.test(String(a.reason || '')) && hookMs && hookAgo <= OPEN_TURN_SECONDS) {
     return 'working';
   }
 

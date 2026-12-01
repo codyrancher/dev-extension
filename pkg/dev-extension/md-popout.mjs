@@ -21,6 +21,7 @@
 // Escape closed that instead and left this one stranded on the page.
 import { createApp, h } from 'vue';
 import DevModal from './components/DevModal.vue';
+import { tipOn } from './ui/tips';
 
 /** What inside a comment is worth opening larger. Everything else wraps. */
 const CANDIDATES = '.md-body table, .md-body pre, .comment-body table, .comment-body pre';
@@ -153,7 +154,6 @@ export function scanPopouts(root) {
 
     button.type = 'button';
     button.className = 'md-pop__btn';
-    button.title = 'Open this over the page';
     button.textContent = '⤢ Open';
     button.addEventListener('click', (event) => {
       event.preventDefault();
@@ -161,6 +161,8 @@ export function scanPopouts(root) {
       openOver(node.outerHTML, node.tagName === 'TABLE' ? 'Table' : 'Block');
     });
     wrap.appendChild(button);
+    // Workbench's own tooltip rather than the browser's: the directive's hook, since this button is in no template.
+    tipOn(button, 'Open this over the page');
   }
 }
 

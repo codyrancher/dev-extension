@@ -25,12 +25,16 @@ export default {
     },
     /**
      * What the agent behind it is doing, when the mark is also standing for that (a conversation
-     * tab colours it by state). Added to the tooltip and the accessible name, because the SVG's
-     * own `<title>` is what a hover shows - a `title` attribute on it is never seen.
+     * tab colours it by state). Added to the tooltip and the accessible name.
      */
     status: {
       type:    String,
       default: '',
+    },
+    /** No tooltip of its own: the host shows the name in one of its own (the footer's, above), so there are not two. */
+    untitled: {
+      type:    Boolean,
+      default: false,
     },
   },
 
@@ -56,8 +60,8 @@ export default {
     role="img"
     :aria-label="tip"
     focusable="false"
+    v-clean-tooltip="untitled ? undefined : tip"
   >
-    <title>{{ tip }}</title>
     <path
       :d="mark.path"
       fill="currentColor"

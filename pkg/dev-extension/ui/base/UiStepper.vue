@@ -105,7 +105,7 @@ export default {
           class="ui-stepper__btn"
           :data-step="step.key"
           :disabled="!interactive"
-          :title="step.title || undefined"
+          v-clean-tooltip="step.title || undefined"
           :aria-current="step.state === 'active' ? 'step' : undefined"
           @click="$emit('select', { step, index })"
         >

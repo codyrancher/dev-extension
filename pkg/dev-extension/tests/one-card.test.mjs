@@ -135,7 +135,7 @@ test('the workspace page has one actions row, not captioned strips, and the phon
   assert.doesNotMatch(rail, /title="Actions"/);
   assert.doesNotMatch(rail, /'For review' : 'Reading…'/);
   // On a phone, with nothing that makes sense to press (action-applies.mjs), there is no row at all.
-  assert.match(rail, /:is="narrow \? 'Stack' : 'Row'"\n\s*v-if="!narrow \|\| \(actionLayout\.lead && steps\.length\)"\n\s*:gap="narrow \? 4 : 5"[\s\S]{0,200}data-testid="dev-stage-row"/, 'the row lays out in a Row (a Stack on a phone)');
+  assert.match(rail, /:is="narrow \? 'Stack' : 'Row'"\n\s*v-if="!narrow \|\| \(railShown && steps\.length\)"\n\s*:gap="narrow \? 4 : 5"[\s\S]{0,200}data-testid="dev-stage-row"/, 'the row lays out in a Row (a Stack on a phone)');
   // No Tools strip (2026-11-26): the static site share is one of the review links, and nothing else of it is drawn.
   assert.doesNotMatch(template('components/WorkspaceTools.vue'), /title="Tools"/);
   assert.match(template('components/WorkspaceTools.vue'), /^<template>\n(?:\s*<!--[\s\S]*?-->\n)?\s*<UiLinkAction\n\s*:title="sharesEntry\.what"/);

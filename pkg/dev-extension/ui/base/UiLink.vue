@@ -4,6 +4,12 @@ export default {
   name: 'UiLink',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     to: {
       type:    [String, Object],
       default: null,
@@ -39,6 +45,7 @@ export default {
 
 <template>
   <router-link
+    v-clean-tooltip="title || undefined"
     v-if="to"
     :to="to"
     class="ui-link"
@@ -47,6 +54,7 @@ export default {
     <slot />
   </router-link>
   <a
+    v-clean-tooltip="title || undefined"
     v-else
     :href="href"
     :target="external ? '_blank' : undefined"

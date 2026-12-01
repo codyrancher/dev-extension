@@ -166,13 +166,13 @@ export default {
       gap="2"
     >
       <UiText weight="semibold">
-        Dev isn't installed on this cluster yet
+        Dev's services aren't answering
       </UiText>
       <UiText
         size="sm"
         tone="muted"
       >
-        Ask a cluster admin to open Dev once. It installs itself.
+        A Rancher administrator can see why by opening Dev.
       </UiText>
     </Stack>
 

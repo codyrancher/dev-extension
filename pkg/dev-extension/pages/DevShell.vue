@@ -19,6 +19,8 @@ import PromptRemove from '@shell/components/PromptRemove';
 import ModalManager from '@shell/components/ModalManager';
 import GrowlManager from '@shell/components/GrowlManager';
 import DevSidebar from '../components/DevSidebar.vue';
+import DevDestinations from '../components/DevDestinations.vue';
+import UsageMeters from '../components/UsageMeters.vue';
 import GlobalConversations from '../components/GlobalConversations.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
 import ClaudeLogo from '../components/ClaudeLogo.vue';
@@ -50,7 +52,7 @@ import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── th
 import LiveMenu from '../components/LiveMenu.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
-  AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+  AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
@@ -68,12 +70,14 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
   },
 
   data() {
     return {
       drawer: false, menu: false, socketsBlocked: false, ownAddress: '', drawerLive,
+      /** The workbench mark (assets/workbench-mark.svg), the anvil and the horns in their two blues, for the switcher and its menu. */
+      workbenchMark: require('../assets/workbench-mark.svg'),
       /** The one ask open over this page (connect.ts): GitHub, an integration, the first fix's confirmation. */
       connectAsk:     askState,
       stopSetupHost:  null,
@@ -189,10 +193,10 @@ export default {
     /** The switcher's accessible name: what it is, which build, and why it pulses; once seen, its own name, "Dev". */
     switcherLabel() {
       if (this.liveTab) {
-        return 'Dev menu, Live build';
+        return 'Workbench menu, Live build';
       }
 
-      return this.pulse ? `Dev menu. New: ${ this.liveDiff.why }` : undefined;
+      return this.pulse ? `Workbench menu. New: ${ this.liveDiff.why }` : undefined;
     },
 
     switcherSeenKey() {
@@ -226,7 +230,7 @@ export default {
     blockingSetup() {
       // P2: also while setup this page started (or follows) is under way, its "Dev is installed." card until Continue,
       // and a removal and its end screen (install-remove.ts).
-      return !!this.setupPreview || ['bootstrapping', 'needs-admin', 'no-access', 'needs-consent'].includes(this.install.phase)
+      return !!this.setupPreview || ['bootstrapping', 'needs-admin', 'needs-consent'].includes(this.install.phase)
         || this.install.readyCard || (!!this.install.setupStartedAt && !this.install.setupDoneAt) || this.removal.active || this.removal.done;
     },
 
@@ -357,9 +361,9 @@ export default {
 
     this.healthTimer = setInterval(() => {
       ticks++;
-      // Somebody told Dev is for administrators is asked about every half minute rather than every five
-      // seconds: it lifts only if an administrator gives them rights by hand, which takes longer than that.
-      const waitingOnAdmin = this.install.phase === 'needs-admin' || this.install.phase === 'no-access';
+      // A page told Dev is not answering asks every half minute rather than every five seconds: it lifts only
+      // when an administrator fixes the services, which takes longer than that.
+      const waitingOnAdmin = this.install.phase === 'needs-admin';
 
       if ((this.blockingSetup && (!waitingOnAdmin || ticks % 6 === 0)) || this.install.phase === 'upgrading' || this.install.phase === 'degraded') {
         probeDevApiHealth();
@@ -486,7 +490,7 @@ export default {
     <template #mobile-toggle>
       <UiIconButton
         :icon="drawer ? 'icon-close' : 'icon-menu'"
-        aria-label="Workspaces and settings"
+        aria-label="Dev's pages"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"
         @click="drawer = !drawer"
@@ -513,7 +517,10 @@ export default {
             2026-11-27). The slow pulse is the stable tab's alone, while live differs.
           -->
           <UiBrandButton
-            :label="liveTab ? 'Dev Live' : 'Dev'"
+            label="workbench"
+            :parts="['work', 'bench']"
+            sub="rancher dev"
+            brand
             :live="liveTab"
             :live-note="liveNote"
             :open="menu"
@@ -523,7 +530,10 @@ export default {
             @click="menu = !menu"
           >
             <template #icon>
-              <ClaudeLogo />
+              <UiImage
+                :src="workbenchMark"
+                alt=""
+              />
             </template>
           </UiBrandButton>
           <UiPopover
@@ -543,9 +553,13 @@ export default {
                   @click="menu = false"
                 >
                   <template #icon>
-                    <ClaudeLogo />
+                    <UiImage
+                      :src="workbenchMark"
+                      alt=""
+                      width="18px"
+                    />
                   </template>
-                  Dev
+                  Workbench
                 </UiMenuItem>
                 <!-- Interrupt duty: the person's Dev-wide state, set here and nowhere else (home/interrupt-duty.ts). -->
                 <UiSwitch
@@ -609,6 +623,14 @@ export default {
             </Box>
           </UiPopover>
         </Box>
+        <!--
+          Dev's pages, after the switcher: the sidebar's icon row, moved up when the workspaces left the navigation for
+          a page of their own (2026-11-30). A phone keeps them in the drawer.
+        -->
+        <DevDestinations
+          v-if="!narrow"
+          @conversations="openConversations"
+        />
         <!-- While on interrupt duty, said between the switcher and the bell; it opens the menu at its switch. -->
         <UiBarPill
           v-if="duty.on"
@@ -641,8 +663,18 @@ export default {
       </Row>
     </template>
 
-    <template #nav>
-      <DevSidebar @conversations="openConversations" />
+    <!--
+      A phone's drawer only: Dev's pages and the meters. A desktop has no column; its pages are in the header and the
+      workspaces are a page (WorkspacesPage.vue), while a quiet copy below runs what the column ran on every page.
+    -->
+    <template
+      v-if="narrow"
+      #nav
+    >
+      <DevSidebar
+        mode="drawer"
+        @conversations="openConversations"
+      />
     </template>
 
     <UiBanner
@@ -676,6 +708,20 @@ export default {
       </Box>
     </Stack>
     <RouterView v-else />
+
+    <!--
+      The plans' weekly use and the node's memory and disk, along the foot of the page (the person, 2026-11-30): the
+      sidebar's foot before the workspaces left it. A phone has them in the drawer.
+    -->
+    <template
+      v-if="!narrow && !blockingSetup"
+      #footer
+    >
+      <UsageMeters layout="footer" />
+      <Spacer />
+      <!-- The Ranchers, and the chores the sidebar did on every page: the picker, a setup's Rancher token, the reconciles. -->
+      <DevSidebar mode="footer" />
+    </template>
 
     <template #overlays>
       <WindowManager layout="default" />

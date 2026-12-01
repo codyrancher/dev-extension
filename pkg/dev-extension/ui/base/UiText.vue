@@ -6,6 +6,12 @@ export default {
   name: 'UiText',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     as: {
       type:      String,
       default:   'span',
@@ -76,6 +82,7 @@ export default {
 
 <template>
   <component
+    v-clean-tooltip="title || undefined"
     :is="as"
     class="ui-text"
     :class="[

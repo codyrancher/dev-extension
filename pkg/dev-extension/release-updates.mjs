@@ -638,7 +638,7 @@ export function releaseUpdatesView(facts) {
     view.tone = 'working';
     view.blocks.push({ kind: 'releases', label: range.length > 1 ? `What ${ range.length } releases change` : `What ${ newest.version } changes`, releases: range });
     if (admin) {
-      view.blocks.push({ kind: 'note', text: `Installs in ${ releaseUpdatesAbout(RELEASE_UPDATES_TYPICAL.installMs) }. Dev's services restart one at a time; pages keep working. If the new version doesn't start properly, Dev goes back to ${ installed } by itself.` });
+      view.blocks.push({ kind: 'note', text: `Installs in ${ releaseUpdatesAbout(RELEASE_UPDATES_TYPICAL.installMs) }; pages keep working.` });
       const agent = agentLine(newest.version);
 
       if (agent) {
@@ -668,7 +668,7 @@ export function releaseUpdatesView(facts) {
       view.blocks.push({
         kind: 'status', state: 'running', text: state === 'continuing' ? 'Continuing an install another page started.' : `Installing Dev ${ target }…`, sub: `${ releaseUpdatesDuration(now - since) }, usually ${ releaseUpdatesAbout(RELEASE_UPDATES_TYPICAL.installMs) }`,
       });
-      view.blocks.push({ kind: 'note', text: 'You can leave this page. If it closes, another administrator\'s page carries on.' });
+      view.blocks.push({ kind: 'note', text: 'You can leave this page.' });
       view.face = face('update', `Update to ${ target }`, 'primary');
       view.busy = true;
     }
@@ -678,7 +678,7 @@ export function releaseUpdatesView(facts) {
     view.statusText = `${ installed } is installed`;
     view.tone = 'working';
     view.blocks.push({
-      kind: 'status', state: 'ok', text: `Dev ${ installed } is installed. Reload this page to use it.`, sub: admin && record?.version === installed && record.state === 'installed' ? `Installed in ${ releaseUpdatesDuration((Date.parse(record.at) || now) - (Date.parse(record.startedAt) || now)) }. The page comes back where it was. Dev's services update after the reload.` : 'The page comes back where it was.',
+      kind: 'status', state: 'ok', text: `Dev ${ installed } is installed. Reload this page to use it.`, sub: admin && record?.version === installed && record.state === 'installed' ? `Installed in ${ releaseUpdatesDuration((Date.parse(record.at) || now) - (Date.parse(record.startedAt) || now)) }.` : '',
     });
     view.face = face('reload', 'Reload page', 'primary');
     view.caret = caretOf([{ id: 'changed', label: 'What changed' }]);
@@ -777,7 +777,7 @@ export function releaseUpdatesView(facts) {
     }
     // Installed back, and this tab still runs the version left: its reload is what puts the services back.
     if (record?.purpose === 'rollback' && record.version === to && record.state === 'installed' && ours !== to && later(ours, to)) {
-      view.blocks.push({ kind: 'status', state: 'info', text: `Dev ${ to } is installed again. Reload this page to use it; Dev's services go back with it.` });
+      view.blocks.push({ kind: 'status', state: 'info', text: `Dev ${ to } is installed again. Reload this page to use it.` });
       view.face = face('reload', 'Reload page', 'primary');
     }
     break;
@@ -803,7 +803,7 @@ export function releaseUpdatesView(facts) {
       kind: 'status', state: 'warn', text: why, quote: raw ? raw.quote : '', fix: 'Updates are paused. A newer version will be offered when it is published.', id: 'went-back',
     });
     if (bootOf(left) && bootOf(to) && bootOf(left) !== bootOf(to)) {
-      view.blocks.push({ kind: 'agent', tone: 'muted', icon: 'icon-info', text: 'The agent restarted. Conversations that were running stopped; open one to resume it. Nothing else of yours changed.' });
+      view.blocks.push({ kind: 'agent', tone: 'muted', icon: 'icon-info', text: 'The agent restarted. Conversations that were running stopped; open one to resume it.' });
     }
     // Resume updates is in the caret here: what it does, said where the pause is.
     view.blocks.push({ kind: 'note', text: RELEASE_UPDATES_RESUME_NOTE });
@@ -912,7 +912,7 @@ export function releaseUpdatesView(facts) {
 
 /** The service roll (the design's 2.3): four rows, a counter and a bar. */
 export function releaseUpdatesRollBlock({
-  verify = null, record = null, version, old = '', now = Date.now(), slow = false, unchanged = [],
+  verify = null, record = null, version, now = Date.now(), slow = false, unchanged = [],
 }) {
   const start = Date.parse(record?.loadedAt || verify?.install?.loadedAt || '') || now;
   // Only this version's checks: the rows of the version before it say nothing about this one.
@@ -951,7 +951,7 @@ export function releaseUpdatesRollBlock({
     elapsed:  `${ releaseUpdatesDuration(now - start) } so far, usually ${ releaseUpdatesAbout(RELEASE_UPDATES_TYPICAL.rollMs) }`,
     progress: done / rows.length,
     rows,
-    foot:     `Some actions wait until this finishes. If a service doesn't start within 10 minutes, Dev goes back to ${ old || 'the earlier version' } by itself.`,
+    foot:     'Some actions wait until this finishes.',
   };
 }
 

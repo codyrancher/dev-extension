@@ -13,8 +13,15 @@
 // (home/next-up-run.ts): opening, refreshing and reading only read.
 import { defineAsyncComponent } from 'vue';
 import {
-  Box, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText,
+  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText,
 } from '../../../ui';
+import ActionButton from '../../actions/ActionButton.vue';
+import {
+  actionButton, actionOf, actionPrompt, placeActionId, SHIPPED_ACTIONS,
+} from '../../../action-registry.mjs';
+import { actionsDoc } from '../../../actions-store';
+import { queueFacts } from '../../../stage-facts.mjs';
+import { advisoryOf } from '../../../reviews';
 import {
   agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, visibleCount, groupOf, prepLineOf, agentFigure,
   snoozeKeyOf, doneMatches,
@@ -33,7 +40,7 @@ import {
 } from '../../../home/next-up-data';
 import { duty, watchDuty } from '../../../home/interrupt-duty';
 import {
-  startNextUp, markNextUp, unsnoozeNextUp, undoDoneNextUp,
+  startNextUp, startNextUpPrompt, markNextUp, unsnoozeNextUp, undoDoneNextUp,
 } from '../../../home/next-up-run';
 import { workspaceEmbeds } from '../../../home/open-workspace';
 import { markConversationRead } from '../../../conversation-reads';
@@ -63,6 +70,15 @@ const HERO_FILLED = true;
 /** The caret's menu, every row one line (nextup-cards-v3.md §1.1): its right edge on the caret's, 200 to 320 wide. */
 const MENU_MIN = '200px';
 const MENU_MAX = '320px';
+
+/** Next up's own starts (home/next-up-run.ts startNextUp), by action id: a shipped prompt a card starts its own way. */
+const NEXT_UP_STARTS = {
+  'full-review': 'review', 'fix-issue': 'fix', 'review-new-commits': 'review-again', 'fix-ci': 'fix-ci', 'address-feedback': 'address-feedback', 'create-pr': 'create-pr', 'resolve-conflicts': 'resolve-conflicts', describe: 'describe', 'alert-fix': 'alert-fix', 'bot-review': 'bot-review', 'jira-triage': 'jira-triage',
+};
+
+/** Cards about the person's own pull request, and about someone else's they review: what decides `own` in the facts. */
+const OWN_TASKS = new Set(['changes-requested', 'fix-feedback', 'pr-red', 'conflicts', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'merge', 'rerequest']);
+const REVIEW_TASKS = new Set(['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-asked', 'review-unstarted', 'dependabot']);
 
 /** An @login in a prep line, at the start or after a space, a bracket or a quote: drawn as the person it names. */
 const LOGIN = /(?<=^|[\s(“"])(@[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)/;
@@ -95,7 +111,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText, WorkspaceModal,
+    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton, UiText, WorkspaceModal,
   },
 
   props: {
@@ -120,9 +136,6 @@ export default {
       /** How many cards one row of the grid holds at this width (280px minimum, 10px gap; three on a phone). */
       perRow: 0,
       HERO_FILLED, MENU_MIN, MENU_MAX,
-      /** The card whose caret sheet is open on a phone, and the caret to give focus back to. */
-      sheetFor: null, sheetFrom: null,
-
       /** Groups shown whole, and groups whose snoozed rows are shown. */
       whole: {}, snoozedOpen: {},
       /** The list as it was when focus went into it, held still (criterion 29). */
@@ -496,12 +509,7 @@ export default {
       this.busy = '';
     },
 
-    // ── The caret's sheet on a phone ──
-
-    openSheet(item, caret) {
-      this.sheetFor = item;
-      this.sheetFrom = caret || null;
-    },
+    // ── The caret's sheet on a phone: the action button draws it (ActionButton), from these rows ──
 
     /**
      * The caret's rows as the phone's sheet has them (nextup-workspace-modal.md §2.3): Look first where there is one,
@@ -552,23 +560,6 @@ export default {
     /** A prep line in parts, each @login marked so it is drawn as the person it names. */
     prepParts(item) {
       return String(this.prepOf(item)?.text || '').split(LOGIN).filter(Boolean).map((text) => ({ text, login: /^@/.test(text) && LOGIN.test(text) }));
-    },
-
-    sheetPick(id) {
-      const item = this.sheetFor;
-
-      this.closeSheet();
-      if (item) {
-        this.pick(item, id);
-      }
-    },
-
-    closeSheet() {
-      const back = this.sheetFrom;
-
-      this.sheetFor = null;
-      this.sheetFrom = null;
-      this.$nextTick(() => back?.focus?.());
     },
 
     toneOf(item) {
@@ -713,6 +704,96 @@ export default {
       return this.actionsOf(item).primary;
     },
 
+    /** The placeholders' values for a card (action-registry.mjs), by name. */
+    varsOf(item) {
+      const repo = item.repo || homeRepo();
+      const n = Number(item.number) || 0;
+      const subject = String(item.subject || '');
+      const vars = {
+        repo, title: this.cardTitle(item), workspace: item.workspace || '', step: this.primaryOf(item).label || '', subject: item.what || this.cardTitle(item),
+      };
+
+      if (item.data?.bug?.key) {
+        const key = item.data.bug.key;
+
+        Object.assign(vars, {
+          bug: key, bugUrl: item.url || '', bugContext: `$CLAUDE_HARNESS_API/my-work/jira/${ key }`, subject: key,
+        });
+      } else if (subject.startsWith('issue:') || (item.origin === 'issue' && n)) {
+        Object.assign(vars, {
+          issue: `#${ n }`, issueNumber: String(n), issueUrl: item.url || '', subject: `${ repo } issue #${ n }`,
+        });
+      } else if (n) {
+        Object.assign(vars, {
+          pr: `#${ n }`, prNumber: String(n), prUrl: item.url || `https://github.com/${ repo }/pull/${ n }`, subject: `${ repo } PR #${ n }`, context: `$CLAUDE_HARNESS_API/my-work/pr/${ n }`, contextClause: ` - its context: $CLAUDE_HARNESS_API/my-work/pr/${ n }.`, failures: `(read them from $CLAUDE_HARNESS_API/my-work/pr/${ n }/ci)`,
+        });
+      }
+      if (item.task === 'dependabot' && n) {
+        vars.bump = `$CLAUDE_HARNESS_API/my-work/dependabot/pr/${ n }/review-context`;
+      }
+      if (item.data?.group) {
+        vars.advisory = advisoryOf(item.data.group);
+      }
+
+      return vars;
+    },
+
+    /** What decides which actions a card offers now (action-applies.mjs): its pull request as read, and its task. */
+    factsFor(item) {
+      const task = item.task;
+
+      return {
+        ...(item.number ? queueFacts(this.prOf(item) || {}) : { pr: 0 }),
+        ...(OWN_TASKS.has(task) ? { own: true } : (REVIEW_TASKS.has(task) ? { own: false } : {})),
+        responded: ['review-response', 'review-look-again'].includes(task),
+        feedback:  ['changes-requested', 'fix-feedback'].includes(task) ? 1 : 0,
+      };
+    },
+
+    /**
+     * A card's action button (action-registry.mjs): its face as nextUpRowActions picks it, and every action of its
+     * kind of card that can run now. The face's own words stay its own ("Go through 3 findings").
+     */
+    buttonOf(item) {
+      const primary = this.primaryOf(item);
+      const face = primary.id === 'open-started' ? 'open-at-item' : placeActionId(primary.id);
+
+      return actionButton(`next-${ item.task }`, {
+        vars: this.varsOf(item), facts: this.factsFor(item), offered: face ? [{ id: face, host: '__primary', label: primary.label }] : [], face, doc: actionsDoc(),
+      });
+    },
+
+    /**
+     * A press of a card's action: its face as it always ran; a shipped start the card does not lead with, started
+     * Next up's own way; else a prompt or a script of the person's, in the card's workspace.
+     */
+    runAction(item, id) {
+      const button = this.buttonOf(item);
+      const one = button.items.find((i) => i.id === id);
+
+      if (!one) {
+        return;
+      }
+      if (one.own) {
+        this.pick(item, '__primary');
+
+        return;
+      }
+      const action = actionOf(id, actionsDoc());
+      const start = NEXT_UP_STARTS[id];
+
+      if (start && !action.custom && action.kind === SHIPPED_ACTIONS[id]?.kind) {
+        this.begin(item, { id: start });
+
+        return;
+      }
+      const sent = actionPrompt(id, this.varsOf(item), actionsDoc());
+
+      if (sent) {
+        this.begin(item, { id: '', sent });
+      }
+    },
+
     /** The face's accessible name (§2.2): "<label>: <title>", and where a press goes when it is not the workspace. */
     faceName(item) {
       const face = this.primaryOf(item);
@@ -814,7 +895,8 @@ export default {
     async begin(item, primary) {
       this.errors = { ...this.errors, [item.key]: '' };
       this.busy = item.key;
-      const done = await startNextUp(primary.id, item, pressNow()).finally(() => {
+      const press = pressNow();
+      const done = await (primary.sent ? startNextUpPrompt(item, primary.sent, press) : startNextUp(primary.id, item, press, this.varsOf(item))).finally(() => {
         this.busy = '';
       });
 
@@ -1267,34 +1349,38 @@ export default {
               -->
               <template #footer>
                 <UiDecisionStack>
-                  <UiSplitButton
+                  <ActionButton
+                    :button="buttonOf(item)"
+                    :vars="varsOf(item)"
+                    :extra="menuOf(item)"
+                    :sheet-extra="sheetItems(item)"
                     block
                     :variant="item === hero && HERO_FILLED && !firstStepsShown ? 'primary' : 'secondary'"
-                    :options="[{ id: '__primary', label: primaryOf(item).label }]"
-                    value="__primary"
-                    :menu="menuOf(item)"
                     :menu-min="MENU_MIN"
                     :menu-max="MENU_MAX"
-                    :more-sheet="narrow"
+                    :sheet="narrow"
+                    :sheet-title="cardTitle(item)"
                     :more-label="`More for ${ cardTitle(item) }`"
                     :label="faceName(item)"
                     :busy="busy === item.key"
-                    :face-disabled="!!primaryOf(item).disabled"
-                    :right-icon="primaryOf(item).external ? 'icon-external-link' : ''"
+                    :face-disabled="!!primaryOf(item).disabled && !!buttonOf(item).face && buttonOf(item).face.own"
+                    :right-icon="primaryOf(item).external && buttonOf(item).face && buttonOf(item).face.own ? 'icon-external-link' : ''"
                     testid="next-up-primary"
-                    @pick="pick(item, $event)"
-                    @more="openSheet(item, $event)"
+                    @run="runAction(item, $event)"
+                    @extra="pick(item, $event)"
                   >
-                    <!-- A count not read yet is a placeholder, never a label without it ("Go through findings"). -->
-                    <UiSkeleton
-                      v-if="!primaryOf(item).label"
-                      width="120px"
-                      data-testid="next-up-face-counting"
-                    />
-                    <template v-else>
-                      {{ primaryOf(item).label }}
+                    <template #default="{ face }">
+                      <!-- A count not read yet is a placeholder, never a label without it ("Go through findings"). -->
+                      <UiSkeleton
+                        v-if="face && !face.label"
+                        width="120px"
+                        data-testid="next-up-face-counting"
+                      />
+                      <template v-else>
+                        {{ face ? face.label : 'Edit actions…' }}
+                      </template>
                     </template>
-                  </UiSplitButton>
+                  </ActionButton>
                 </UiDecisionStack>
               </template>
               <!--
@@ -1389,14 +1475,6 @@ export default {
       </Stack>
     </Stack>
 
-    <!-- A phone: the caret's actions in a sheet from the bottom, under the card's title alone (nextup-cards-v3.md §1.1). -->
-    <UiActionSheet
-      v-if="sheetFor"
-      :title="cardTitle(sheetFor)"
-      :items="sheetItems(sheetFor)"
-      @pick="sheetPick"
-      @close="closeSheet"
-    />
 
     <WorkspaceModal
       v-if="modal"

@@ -13,12 +13,11 @@ import { isAdminUser } from '@shell/store/type-map';
 import { whenLoggedIn, whenDashboardStore } from './dashboard-app';
 import { whenManagementReady } from './channel';
 import { devFetch, clusterBase, DEV_SYSTEM_NAMESPACE } from './api';
-import { UI_AGG_GROUP } from './ui-aggregator-api/names.mjs';
 import {
   installState, markAdmin, markNeedsConsent, verifyInstallNow, setInstallStep,
 } from './install-state';
 import { readSetupFacts, setupSituation, adoptHere } from './install-setup';
-import { whenInstallNamesKnown, installNames } from './install-names';
+import { installNames } from './install-names';
 // Registers the readiness reads with install-state, for the installers to ask for.
 import './install-readiness';
 
@@ -62,24 +61,6 @@ export function whenAdminKnown(): Promise<boolean> {
 async function setUpBefore(): Promise<boolean> {
   try {
     await devFetch(`${ clusterBase('local') }/v1/apps.deployments/${ DEV_SYSTEM_NAMESPACE }/dev-api`, { timeoutMs: 10_000 });
-
-    return true;
-  } catch (e: Json) {
-    return Number(e?.status) !== 404;
-  }
-}
-
-/**
- * Whether Dev's aggregated API is registered here, as anyone may ask: what tells a person dev-api
- * refused (403) "you have no access" from "nobody set Dev up yet".
- */
-export async function devRegistered(): Promise<boolean> {
-  // The group's discovery is open to every signed-in person, and answers whether Dev was set up here.
-  if (await whenInstallNamesKnown()) {
-    return installNames.registered;
-  }
-  try {
-    await devFetch(`${ clusterBase('local') }/apis/${ UI_AGG_GROUP }`, { timeoutMs: 8_000 });
 
     return true;
   } catch (e: Json) {

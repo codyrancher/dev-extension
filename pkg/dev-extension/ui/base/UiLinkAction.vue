@@ -15,6 +15,12 @@ export default {
   inheritAttrs: false,
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     /** An address that leaves Dev: drawn as a link with the external mark, opening a new tab. */
     href: {
       type:    String,
@@ -57,6 +63,7 @@ export default {
 
 <template>
   <a
+    v-clean-tooltip="title || undefined"
     v-if="external"
     class="ui-link-action ui-link-action--external"
     :href="href"
@@ -77,6 +84,7 @@ export default {
     <span class="ui-link-action__sr">(opens in a new tab)</span>
   </a>
   <button
+    v-clean-tooltip="title || undefined"
     v-else
     type="button"
     class="ui-link-action"

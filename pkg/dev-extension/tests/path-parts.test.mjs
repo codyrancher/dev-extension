@@ -80,7 +80,7 @@ test('the drawing measures the words it fits, carries the whole path as its titl
   const vue = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../ui/code/UiPath.vue'), 'utf8');
 
   assert.match(vue, /return fitPath\(this\.words, this\.room, \(text\) => widthOf\(text, this\.font\)\);/);
-  assert.match(vue, /:title="path"/);
+  assert.match(vue, /v-clean-tooltip="path \|\| undefined"/, 'the whole path in Workbench\'s own tooltip, not the browser\'s');
   assert.match(vue, /<span class="ui-path__whole">\{\{ path \}\}<\/span>/, 'the whole path for a screen reader');
   assert.match(vue, /class="ui-path__shown"\n\s+aria-hidden="true"/, 'and what is drawn hidden from it');
   assert.match(vue, /width: `\$\{ Math\.ceil\(widthOf\(this\.whole, this\.font\)\) \+ 1 \}px`/, 'sized by the whole path, so a cut never changes the room it was measured in');

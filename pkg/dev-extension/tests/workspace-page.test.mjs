@@ -31,7 +31,7 @@ test('a workspace with no stages draws the rail without the stepper and the Acti
   assert.match(rail, /<template v-if="status">/, 'the body is not gated on there being stages');
   assert.match(rail, /<StageSteps\n\s*v-if="steps\.length"/);
   // ── workspace design (2026-11-27) ── the one actions row, drawn only where there are stages.
-  assert.match(rail, /v-if="actionLayout\.lead && steps\.length"/);
+  assert.match(rail, /v-if="railShown && steps\.length"/);
   assert.match(rail, /if \(!this\.status \|\| \(!this\.shown && this\.steps\.length\)\) \{/, 'its column is read all the same');
   assert.doesNotMatch(rail, /This workspace is not named for an issue or a PR, so it has no stages\./);
   // What it holds: the change on its branch, its pull request if it has one, and its artifacts.
@@ -67,15 +67,16 @@ test('Create Workspace is a dialog over the page, opened from anywhere, not a pa
 test('each nav section\'s heading sits above its scrolling rows, not inside them, with a thin scrollbar', () => {
   const sidebar = source('components/DevSidebar.vue');
   const box = source('ui/layout/Box.vue');
-  const workspaces = sidebar.slice(sidebar.indexOf('<RancherPicker />'), sidebar.indexOf('<DevList'));
+  const workspaces = sidebar.slice(sidebar.indexOf('<RancherPicker v-if="mode !== \'page\'" />'), sidebar.indexOf('<DevList'));
 
-  // The find box and the heading come before the scroller opens.
+  // The find box and the heading come before the scroller opens (only the desktop column, `column`, scrolls).
+  assert.ok(workspaces.indexOf('placeholder="Find a workspace"') > 0);
   assert.ok(workspaces.indexOf('placeholder="Find a workspace"') < workspaces.indexOf('label="Workspaces"'));
-  assert.ok(workspaces.indexOf('label="Workspaces"') < workspaces.indexOf(":scroll=\"narrow ? 'none' : 'y'\""));
+  assert.ok(workspaces.indexOf('label="Workspaces"') < workspaces.indexOf(":scroll=\"column ? 'y' : 'none'\""));
   assert.match(sidebar, /<DevList\n\s*headless/, 'the list draws no heading of its own');
   assert.match(source('components/DevList.vue'), /<NavHead\n\s*v-if="!headless"/);
   const ranchers = sidebar.slice(sidebar.indexOf('data-testid="dev-ranchers"'), sidebar.indexOf('<NavRow'));
 
-  assert.ok(ranchers.indexOf('label="Ranchers"') < ranchers.indexOf(":scroll=\"narrow ? 'none' : 'y'\""));
+  assert.ok(ranchers.indexOf('label="Ranchers"') < ranchers.indexOf(":scroll=\"column ? 'y' : 'none'\""));
   assert.match(box, /&--scroll-y\s*\{[^}]*overflow-y:\s*auto;[^}]*scrollbar-width:\s*thin;/);
 });

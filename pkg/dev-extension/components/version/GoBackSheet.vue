@@ -115,7 +115,7 @@ export default {
       >
         <SetupAction
           :face="{ id: 'go-back', label: `Go back to ${ choice.version }` }"
-          :menu="[{ id: 'stay', label: `Stay on ${ installed }` }]"
+          :menu="[]"
           variant="danger"
           :busy="busy"
           :about="`Going back to ${ choice.version }`"

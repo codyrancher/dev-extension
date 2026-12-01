@@ -9,6 +9,12 @@ export default {
   name: 'UiTreeItem',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     /** How deep it is: 0 for a row at the top. */
     depth: {
       type:    Number,
@@ -55,6 +61,7 @@ export default {
 
 <template>
   <div
+    v-clean-tooltip="title || undefined"
     class="ui-tree-item"
     :class="{ 'ui-tree-item--current': current, 'ui-tree-item--muted': muted, 'ui-tree-item--branch': branch }"
     :style="indent"

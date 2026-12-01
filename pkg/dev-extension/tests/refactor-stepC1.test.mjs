@@ -836,12 +836,13 @@ test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-ap
   const calling = pageFiles.filter((f) => /from '\.\.?\/ui-aggregator'/.test(read(f)));
 
   // Since C4b also the modules whose Kubernetes writes it makes as the person (the plan's C4b).
-  // Since the onboarding work also the two that ask whether its APIService is there (install-gate.ts, whether Dev was set up;
-  // install-readiness.ts, the setup row), and the two that name it to an administrator (the setup card and DevShell's banner).
+  // Since the onboarding work also the one that asks whether its APIService is there (install-readiness.ts, the setup row;
+  // install-gate.ts asked it too, for a non-admin's card, until 2026-11-30), and the two that name it to an administrator
+  // (the setup card and DevShell's banner).
   // Since P2 the setup modules that read and remove it by name (install-setup.ts, install-remove.ts, install-state.ts's row
   // link); the setup card names it through install-objects.mjs, generated from the aggregator's own objects. And the one
   // that asks the cluster which of its two groups it uses (install-names.ts).
-  assert.deepEqual(naming.sort(), ['api.ts', 'apps.ts', 'credential.ts', 'install-gate.ts', 'install-names.ts', 'install-readiness.ts', 'install-remove.ts', 'install-setup.ts', 'install-state.ts', 'ranchers.ts', 'ui-aggregator.ts']);
+  assert.deepEqual(naming.sort(), ['api.ts', 'apps.ts', 'credential.ts', 'install-names.ts', 'install-readiness.ts', 'install-remove.ts', 'install-setup.ts', 'install-state.ts', 'ranchers.ts', 'ui-aggregator.ts']);
   assert.deepEqual(calling, ['pages/Settings.vue']);
 });
 

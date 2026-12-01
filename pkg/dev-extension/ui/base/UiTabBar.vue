@@ -101,7 +101,7 @@ export default {
       :aria-selected="tab.id === modelValue ? 'true' : 'false'"
       :aria-controls="idPrefix ? `${ idPrefix }-${ tab.id }` : undefined"
       :tabindex="tab.id === modelValue ? 0 : -1"
-      :title="tab.title || undefined"
+      v-clean-tooltip="tab.title || undefined"
       :data-testid="`tab-${ tab.id }`"
       @click="pick(tab.id)"
       @keydown="onKey($event, i)"

@@ -432,11 +432,11 @@ function onPage(page) {
   };
 }
 
-/** The live badge as the person sees it, or null when the page has none: which state drew it, its word, its title. */
+/** The live badge as the person sees it, or null when the page has none: which state drew it, its word, its tooltip. */
 const pill = (page) => {
   const el = page.document.getElementById('dev-channel-pill');
 
-  return el ? { state: el.dataset.state, text: el.textContent, title: el.title } : null;
+  return el ? { state: el.dataset.state, text: el.textContent, tip: el.dataset.tip } : null;
 };
 const view = (page) => JSON.parse(JSON.stringify(page.window.__devChannel ?? null));
 
@@ -809,7 +809,7 @@ test('a fallback that cannot be kept does not reload: the live badge stays, and 
     script.fire('error');
     assert.equal(page.log.reloads, 0);
     assert.deepEqual(pill(page), {
-      state: 'stuck', text: 'Live', title: 'The live build did not start (the live build could not be loaded). Click to go back to stable.',
+      state: 'stuck', text: 'Live', tip: 'The live build did not start (the live build could not be loaded). Click to go back to stable.',
     });
     // Storage still refuses, and the click reloads anyway: a tab whose storage takes no channel shows stable.
     page.document.getElementById('dev-channel-pill').fire('click');
@@ -832,7 +832,7 @@ test('the live badge: "Live" in the top-right corner, a click sets the channel b
     stable.gate({ id: 'stable' }, shellStore().internal);
     const el = page.document.getElementById('dev-channel-pill');
 
-    assert.deepEqual(pill(page), { state: 'live', text: 'Live', title: 'This tab runs the live build. Click to go back to stable.' });
+    assert.deepEqual(pill(page), { state: 'live', text: 'Live', tip: 'This tab runs the live build. Click to go back to stable.' });
     assert.equal(el.tagName, 'BUTTON');
     assert.equal(el.attrs.type, 'button');
     assert.equal(el.children.length, 0, '"Live" and nothing else: no build number, no news, no buttons');

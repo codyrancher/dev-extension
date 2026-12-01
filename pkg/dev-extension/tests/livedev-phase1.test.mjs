@@ -243,7 +243,9 @@ test('every existing App is unchanged: its fingerprint from the source is the on
   // and a rewritten App renders every one of its Installations again (step 11): for lte-workspace, every
   // workspace pod restarted.
   const live = {
-    'lte-workspace':  '0.3.532|cd06f021',
+    // The workspace boot makes the shared caches as root since 2026-11-30, which a fresh node needs (issue #138):
+    // its App moved on purpose, and every workspace pod restarts once onto it.
+    'lte-workspace':  '0.3.876|d832f5b4',
     'lte-dev-server': '0.3.677|b8192775',
     'lte-storybook':  '0.3.478|3bf55518',
     // The Rancher tool's admin password, made for each tool since 2026-11-28 rather than one literal default
@@ -262,7 +264,7 @@ test('every existing App is unchanged: its fingerprint from the source is the on
     spec:     {
       app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com' },
     },
-  }), '1.2b95de70.d097087b');
+  }), '1.cf6926f9.d097087b');
   // The new App's own, so a later change to it is a change someone meant.
   assert.match(definitionVersion(APPS.extensionLiveToolApp().spec), /^[0-9a-f]{1,8}$/);
 });

@@ -274,13 +274,13 @@ export function installHeading({ failed = 0, slow = 0, removal = false }) {
 
     return removal ? {
       title: 'Removal needs a fix', text: `${ failed === 1 ? 'One step is stuck' : `${ failed } steps are stuck` }. Retry removal is safe to press any number of times.`,
-    } : { title: 'Setup needs a fix', text: `${ what } Nothing is lost: Retry setup only creates what is missing.` };
+    } : { title: 'Setup needs a fix', text: `${ what } Retry setup creates only what is missing.` };
   }
 
   return removal ? {
-    title: 'Removing Dev…', text: 'Removal runs from this page. If you close it, it picks up where it left off the next time you open Rancher.',
+    title: 'Removing Dev…', text: 'If you close this page, removal picks up where it left off the next time you open Rancher.',
   } : {
-    title: 'Setting up Dev…', text: 'Setup runs from this page. If you close it, it picks up where it left off the next time you open Dev.',
+    title: 'Setting up Dev…', text: 'If you close this page, setup picks up where it left off the next time you open Dev.',
   };
 }
 

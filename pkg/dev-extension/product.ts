@@ -1,7 +1,7 @@
 import { IPlugin } from '@shell/core/types';
 import { installDevResources, probeDevApiHealth } from './api';
 import { installState, markNeedsAdmin } from './install-state';
-import { whenAdminKnown, whenInstallAllowed, devRegistered } from './install-gate';
+import { whenAdminKnown, whenInstallAllowed } from './install-gate';
 import { BLANK_CLUSTER, DEV_PRODUCT, HOME_ROUTE } from './config/constants';
 
 // `store` is the raw Vuex store the extension manager hands to every product init, and
@@ -59,8 +59,8 @@ function devProduct($plugin: IPlugin, store: any) {
    *
    * Only on an administrator's page, asked once the shell has loaded its management store, and on a
    * cluster that never had Dev only once that administrator has said "Set up now" (install-gate.ts).
-   * Everybody else only asks whether dev-api answers them, and is told which of three things is in
-   * the way when it does not: nobody set Dev up, they have no access, or it is not answering.
+   * Dev is for a Rancher whose one user is an administrator (the person, 2026-11-30), so anybody else
+   * gets no card of their own: a page only says so when dev-api is not answering at all.
    */
   whenInstallAllowed(() => {
     installDevResources(store).catch(() => {});
@@ -71,10 +71,9 @@ function devProduct($plugin: IPlugin, store: any) {
     }
     const ok = await probeDevApiHealth();
 
-    // A refusal (403) is no access only where Dev is set up; a service that is not answering is said as such
-    // by the gate from the probe's status.
-    if (!ok) {
-      markNeedsAdmin(installState.devApiStatus === 403 && await devRegistered() ? 'no-access' : 'needs-admin');
+    // Only a service that is not answering (5xx, or no answer) holds the page; a refusal or no Dev here does not.
+    if (!ok && (installState.devApiStatus >= 500 || installState.devApiStatus === 0)) {
+      markNeedsAdmin();
     }
   }).catch(() => {});
 }

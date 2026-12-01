@@ -4,35 +4,18 @@
 // typo, a revoked token or one missing a scope is said before it is saved rather than discovered
 // later as a vague My Work banner.
 //
-// Pure, for node tests; github-token-check.ts makes the two calls.
+// Pure, for node tests; github-token-check.ts makes the two calls. The scopes are github-scopes.mjs's, the same list
+// the Connect GitHub sheet checks and its link ticks.
+import {
+  GITHUB_SCOPES, githubScopeHas, githubScopeList, githubTokenNewUrl,
+} from './github-scopes.mjs';
 
-/** What the token needs for fixes and reviews to work at all. */
-const GITHUB_TOKEN_REQUIRED = ['repo'];
-
-/** What it should have, and what is lost without each. */
-const GITHUB_TOKEN_WANTED = {
-  'read:user': 'your profile is read with it',
-  project:     'moving a card on a project board writes, so Start fix cannot set the board status',
-};
-
-/** Scopes that include another (GitHub's documented hierarchy, for the ones that matter here). */
-const GITHUB_TOKEN_COVERS = {
-  user:          ['read:user'],
-  'read:user':   ['read:user'],
-  project:       ['project'],
-  repo:          ['repo'],
-};
-
-/** The token page with the scopes Dev asks for already ticked. */
-export const GITHUB_TOKEN_NEW_URL = 'https://github.com/settings/tokens/new?description=Rancher+Dev&scopes=repo,read:user,project';
+/** The token page with every scope ticked. */
+export const GITHUB_TOKEN_NEW_URL = githubTokenNewUrl();
 
 /** `X-OAuth-Scopes`, as a list. */
 export function githubTokenScopes(header) {
   return String(header || '').split(',').map((s) => s.trim()).filter(Boolean);
-}
-
-function githubTokenHas(scopes, wanted) {
-  return scopes.some((s) => s === wanted || (GITHUB_TOKEN_COVERS[s] || []).includes(wanted));
 }
 
 /**
@@ -73,18 +56,14 @@ export function githubTokenVerdict(user, orgs) {
   if (fineGrained) {
     lines.push('A fine-grained token: GitHub does not list what it can do, so make sure it can read and write the repositories you work in, and their pull requests and issues.');
   } else {
-    for (const scope of GITHUB_TOKEN_REQUIRED) {
-      if (!githubTokenHas(scopes, scope)) {
-        missing.push(scope);
-        fatal = true;
-        lines.push(`It has no \`${ scope }\` scope, which cloning, pushing and pull requests need.`);
+    for (const scope of GITHUB_SCOPES) {
+      if (!githubScopeHas(scopes, scope.name)) {
+        missing.push(scope.name);
+        fatal ||= scope.required;
       }
     }
-    for (const [scope, why] of Object.entries(GITHUB_TOKEN_WANTED)) {
-      if (!githubTokenHas(scopes, scope)) {
-        missing.push(scope);
-        lines.push(`No \`${ scope }\` scope: ${ why }.`);
-      }
+    if (missing.length) {
+      lines.push(`It is missing ${ githubScopeList(missing) }${ fatal ? ', and nothing can be read or pushed without repo' : '' }. Create a token with every scope ticked.`);
     }
   }
   // GET /user/orgs answers with the organizations this token may see, and says in X-GitHub-SSO which it

@@ -4,6 +4,12 @@ export default {
   name: 'UiIconButton',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     icon: {
       type:    String,
       default: '',
@@ -118,8 +124,8 @@ export default {
     :type="tag === 'button' ? 'button' : undefined"
     class="ui-icon-btn"
     :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed, 'ui-icon-btn--pulse': pulse, 'ui-icon-btn--labeled': !!label }]"
-    :aria-label="ariaLabel"
-    v-clean-tooltip="hint || ariaLabel"
+    :aria-label="ariaLabel || (label ? undefined : title || undefined)"
+    v-clean-tooltip="hint || title || ariaLabel"
     :disabled="tag === 'button' ? disabled : undefined"
   >
     <i

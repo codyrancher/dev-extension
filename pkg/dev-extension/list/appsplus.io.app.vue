@@ -239,12 +239,12 @@ export default {
               {{ appFor(group.group).nameDisplay }}
             </router-link>
             <span v-else>{{ appFor(group.group)?.nameDisplay }}</span>
-            <!-- The title repeats the text because the badge is the part that clips at narrow
+            <!-- The tooltip repeats the text because the badge is the part that clips at narrow
                  widths, and an ellipsis with no way to read the rest is a dead end. -->
             <span
               v-if="attentionCount(group.group)"
               class="attention"
-              :title="t('appsPlus.list.needsAttention', { count: attentionCount(group.group) })"
+              v-clean-tooltip="t('appsPlus.list.needsAttention', { count: attentionCount(group.group) })"
             >
               {{ t('appsPlus.list.needsAttention', { count: attentionCount(group.group) }) }}
             </span>

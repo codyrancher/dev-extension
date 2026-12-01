@@ -63,22 +63,49 @@ export function agyModeKeys(from, to) {
 }
 
 /**
- * What the pill and the menu draw for an agy pane, in the shape chat-model.mjs's modelInfo answers for
- * claude. `picked` is a choice sent and not yet in the footer, marked `~` until it is.
- *
- * @param {{ footer?: any, picked?: any, families?: any[] }} input
+ * What an agy conversation was started with (`<id>.launch`, launch-options.mjs), as its footer would say
+ * it: the family's name for the id `--model` was given, and the effort that id is, unless the launch
+ * names one. Null when the launch names no model: agy's own default, which only its footer can say.
  */
-export function agyModelInfo({ footer = null, picked = {}, families = [] } = {}) {
+export function agyLaunchFooter(launch, families = []) {
+  const id = String(launch?.model || '').trim();
+
+  if (!id) {
+    return null;
+  }
+  const family = families.find((f) => f.id === id || Object.values(f.ids || {}).includes(id));
+  // Without `agy models` read yet, the id itself: a family's ids end in their effort (`gemini-4-neon-medium`).
+  const bare = /^(.+?)-(low|medium|high|xhigh|max)$/.exec(id);
+  const level = family ? Object.entries(family.ids || {}).find(([, one]) => one === id)?.[0] || '' : bare?.[2] || '';
+
+  return { mode: String(launch?.mode || '') || 'default', model: family?.name || bare?.[1] || id, effort: String(launch?.effort || '') || level };
+}
+
+/**
+ * What the pill and the menu draw for an agy pane, in the shape chat-model.mjs's modelInfo answers for
+ * claude. `picked` is a choice sent and not yet in the footer, marked `~` until it is. Until agy draws
+ * its footer - a pane still starting takes several seconds - what the conversation was started with
+ * (`launch`), marked `~` the same way: the footer is agy's own word, and replaces it when it comes.
+ *
+ * @param {{ footer?: any, picked?: any, families?: any[], launch?: any }} input
+ */
+export function agyModelInfo({
+  footer = null, picked = {}, families = [], launch = null,
+} = {}) {
   const p = picked || {};
-  const model = p.model || footer?.model || '';
-  const effort = p.effort || footer?.effort || '';
-  const mode = p.mode || footer?.mode || '';
-  const modelText = model && p.model ? `~${ model }` : model;
-  const effortText = effort && p.effort ? `~${ effort }` : effort;
+  const started = footer ? null : agyLaunchFooter(launch, families);
+  const model = p.model || footer?.model || started?.model || '';
+  const effort = p.effort || footer?.effort || started?.effort || '';
+  const mode = p.mode || footer?.mode || started?.mode || '';
+  const fromLaunch = !!started && !p.model;
+  const modelText = model && (p.model || fromLaunch) ? `~${ model }` : model;
+  const effortText = effort && (p.effort || started) ? `~${ effort }` : effort;
   const label = [modelText, effortText].filter(Boolean).join(' · ');
   const pending = !!(p.model || p.effort || p.mode);
-  const spelled = model ? `${ [model, effort].filter(Boolean).join(' · ') }${ pending ? ' (switching)' : '' }` : '';
-  const status = !model ? '' : pending ? `Switching to ${ [model, effort].filter(Boolean).join(' · ') }${ p.mode ? `, ${ p.mode } mode` : '' }.` : `On ${ model }${ mode ? `, ${ mode } mode` : '' }, as Antigravity's footer shows.`;
+  const spelled = model ? `${ [model, effort].filter(Boolean).join(' · ') }${ pending ? ' (switching)' : fromLaunch ? ' (as started)' : '' }` : '';
+  const status = !model ? '' : pending ? `Switching to ${ [model, effort].filter(Boolean).join(' · ') }${ p.mode ? `, ${ p.mode } mode` : '' }.`
+    : fromLaunch ? `Started on ${ model }${ mode && mode !== 'default' ? `, ${ mode } mode` : '' }. Antigravity's footer has not shown yet.`
+      : `On ${ model }${ mode ? `, ${ mode } mode` : '' }, as Antigravity's footer shows.`;
   const family = families.find((f) => f.name === model);
 
   return {
@@ -89,15 +116,15 @@ export function agyModelInfo({ footer = null, picked = {}, families = [] } = {})
     effort,
     mode,
     efforts:      family?.efforts || [],
-    source:       p.model ? 'pending' : 'running',
-    effortSource: p.effort ? 'pending' : 'running',
+    source:       p.model ? 'pending' : fromLaunch ? 'launch' : 'running',
+    effortSource: p.effort ? 'pending' : started ? 'launch' : 'running',
     modelText,
     effortText,
     label,
     spelled,
     spoken:       model ? `Model: ${ spelled }. ${ status }` : '',
     status,
-    effortNote:   p.effort ? 'from the next reply' : '',
+    effortNote:   p.effort ? 'from the next reply' : started ? 'as it was started' : '',
     notes:        [],
     title:        status,
   };

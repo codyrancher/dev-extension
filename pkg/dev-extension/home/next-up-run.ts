@@ -15,7 +15,9 @@ import { patchPrefs } from '../prefs';
 import { actionForBug, TRIAGE_ACTIONS } from '../jira';
 import { ANSWER_FEEDBACK_TEMPLATE } from '../review-prompt.mjs';
 import { homeStore, homeRepo, noteWorkspace } from './home-data';
-import { credentialOf } from './run-action';
+import { credentialOf, editedPrompt } from './run-action';
+import { editedTemplate } from '../action-registry.mjs';
+import { actionsDoc } from '../actions-store';
 import { skillsGateCheck } from '../skills-gate';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -83,7 +85,7 @@ async function startSkill(item: Json, title: string, prompt: string): Promise<Ne
  * A start: the agent or the workspace a row's primary begins, one press, behind the gate. Answers where it
  * runs, so the row can say "Started in … · working" and the toast can open the conversation over My Work.
  */
-export async function startNextUp(id: string, item: Json, press: Event | null): Promise<NextUpResult> {
+export async function startNextUp(id: string, item: Json, press: Event | null, vars: Record<string, string> = {}): Promise<NextUpResult> {
   if (!pressed(press)) {
     return NOT_PRESSED;
   }
@@ -109,41 +111,42 @@ export async function startNextUp(id: string, item: Json, press: Event | null): 
     let started: Json;
 
     switch (id) {
+    // Each with the person's words for it where they edited it (Edit actions), else what shipped.
     case 'review':
-      started = await startPrReview(store, pr, repo, item.task === 'review-unstarted' ? item.workspace : '');
+      started = await startPrReview(store, pr, repo, item.task === 'review-unstarted' ? item.workspace : '', editedPrompt('full-review', vars));
       break;
     case 'review-again':
       if (!item.workspace) {
-        started = await startPrReview(store, pr, repo);
+        started = await startPrReview(store, pr, repo, '', editedPrompt('full-review', vars));
         break;
       }
 
-      return await startSkill(item, 'Review the new commits', `Use the my-pr-review-new-commits skill on ${ repo } PR ${ item.number }.`);
+      return await startSkill(item, 'Review the new commits', editedPrompt('review-new-commits', vars) || `Use the my-pr-review-new-commits skill on ${ repo } PR ${ item.number }.`);
     case 'fix':
-      started = await startIssueFix(store, { number: item.number, title: item.data?.issue?.title || item.title || '' }, repo);
+      started = await startIssueFix(store, { number: item.number, title: item.data?.issue?.title || item.title || '' }, repo, editedPrompt('fix-issue', vars));
       break;
     case 'fix-ci':
-      started = await startCiTriage(store, pr, repo, item.workspace || '');
+      started = await startCiTriage(store, pr, repo, item.workspace || '', editedTemplate('fix-ci', actionsDoc()), vars);
       break;
     case 'address-feedback':
       // The rail's feedback stage's own skill (workspace-rail.ts): fix what has merit, answer what does not, push.
-      return await startSkill(item, 'Address feedback', fill(ANSWER_FEEDBACK_TEMPLATE, { repo, pr: item.number }));
+      return await startSkill(item, 'Address feedback', editedPrompt('address-feedback', vars) || fill(ANSWER_FEEDBACK_TEMPLATE, { repo, pr: item.number }));
     case 'create-pr':
-      return await startSkill(item, 'Create the PR', 'Use the my-pr-create skill.');
+      return await startSkill(item, 'Create the PR', editedPrompt('create-pr', vars) || 'Use the my-pr-create skill.');
     case 'resolve-conflicts':
-      return await startSkill(item, 'Resolve conflicts', `Rebase ${ repo } PR ${ item.number }'s branch onto its base branch, resolve the conflicts, re-verify, and push. Say what you changed.`);
+      return await startSkill(item, 'Resolve conflicts', editedPrompt('resolve-conflicts', vars) || `Rebase ${ repo } PR ${ item.number }'s branch onto its base branch, resolve the conflicts, re-verify, and push. Say what you changed.`);
     case 'describe':
-      return await startSkill(item, 'Describe it', `Use the my-pr-fill-template skill to write the description of ${ repo } PR ${ item.number }, and update it on GitHub once I have read it.`);
+      return await startSkill(item, 'Describe it', editedPrompt('describe', vars) || `Use the my-pr-fill-template skill to write the description of ${ repo } PR ${ item.number }, and update it on GitHub once I have read it.`);
     case 'alert-fix':
-      started = await startAlertFix(store, item.data?.group, repo);
+      started = await startAlertFix(store, item.data?.group, repo, editedPrompt('alert-fix', vars));
       break;
     case 'bot-review':
-      started = await startDependabotReview(store, { number: item.number }, repo);
+      started = await startDependabotReview(store, { number: item.number }, repo, editedPrompt('bot-review', vars));
       break;
     case 'jira-triage': {
       const action = actionForBug(item.data?.bug, item.data?.cat);
 
-      started = await startJiraTriage(store, item.data?.bug, action);
+      started = await startJiraTriage(store, item.data?.bug, action, undefined, editedPrompt(`jira-${ action }`, vars));
       started.label = TRIAGE_ACTIONS[action]?.label || 'Triage';
       break;
     }
@@ -158,6 +161,29 @@ export async function startNextUp(id: string, item: Json, press: Event | null): 
     const error = (e as Error)?.message || String(e);
 
     return { ok: false, error, credential: credentialOf(error, id === 'jira-triage' ? 'jira' : 'github') };
+  }
+}
+
+/**
+ * A prompt or a script of the person's (Edit actions) on a card, or a shipped one Next up does not start itself: a
+ * conversation of its own in the card's workspace (made for a pull request with none), behind the setup gate.
+ */
+export async function startNextUpPrompt(item: Json, sent: { title: string; text: string }, press: Event | null): Promise<NextUpResult> {
+  if (!pressed(press)) {
+    return NOT_PRESSED;
+  }
+  if (!(await requireSetup(['github', 'agent'], `${ sent.title } starts your coding agent in the workspace for it.`))) {
+    return { ok: false, cancelled: true };
+  }
+  if (!item.workspace && !item.number) {
+    return { ok: false, error: `${ sent.title } needs a workspace, and this card has none.` };
+  }
+  try {
+    return await startSkill(item, sent.title, sent.text);
+  } catch (e) {
+    const error = (e as Error)?.message || String(e);
+
+    return { ok: false, error, credential: credentialOf(error) };
   }
 }
 

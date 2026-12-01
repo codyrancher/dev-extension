@@ -150,7 +150,8 @@ test('Next up: full-width cards, one split button each, and nothing resolved ins
   // One action control (nextup-cards-v3.md §1): the split button, its caret everything else, and no link beside it.
   const footer = next.slice(next.indexOf('The card\'s one action control (nextup-cards-v3.md §1)'), next.indexOf('</UiItemCard>', next.indexOf('The card\'s one action control (nextup-cards-v3.md §1)')));
 
-  assert.match(footer, /<UiSplitButton\n\s+block[\s\S]*:menu="menuOf\(item\)"[\s\S]*testid="next-up-primary"[\s\S]*<\/UiSplitButton>/);
+  // One action button (action-registry.mjs): the card's actions, then its own rows (menuOf), then Edit actions….
+  assert.match(footer, /<ActionButton\n\s+:button="buttonOf\(item\)"[\s\S]*:extra="menuOf\(item\)"[\s\S]*block[\s\S]*testid="next-up-primary"[\s\S]*<\/ActionButton>/);
   assert.doesNotMatch(next, /next-up-look-closer|look-closer|next-up-secondary/, 'no Look closer, no secondary');
   // "I don't want inline resolutions right now" (the person, 2026-11-27): no card answers, replies, shows drafts,
   // confirms or chats inside itself, and nothing of the retired decision sheets is left.

@@ -9,6 +9,27 @@ export default {
       type:    String,
       default: '',
     },
+    /**
+     * A small line under the label (a wordmark's tagline, "rancher dev"), in the muted tone. With `live` the line ends
+     * in "· live", and only that word takes the live color: the wordmark keeps its own.
+     */
+    sub: {
+      type:    String,
+      default: '',
+    },
+    /** The label in the brand's own blue (`--dev-brand`), as a wordmark rather than a word in the bar's text color. */
+    brand: {
+      type:    Boolean,
+      default: false,
+    },
+    /**
+     * A wordmark in parts (`['work', 'bench']`), drawn as one word: with `brand` the first part is in `--dev-brand` and
+     * the next in `--dev-brand-2`. Without it the label is `label`.
+     */
+    parts: {
+      type:    Array,
+      default: () => [],
+    },
 
     /** Whether the associated switcher menu is currently open. */
     open: {
@@ -70,7 +91,7 @@ export default {
   <button
     type="button"
     class="ui-brand-button"
-    :class="{ 'ui-brand-button--open': open, 'ui-brand-button--pulse': pulse && !live, 'ui-brand-button--live': live, 'ui-brand-button--waiting': liveState === 'waiting', 'ui-brand-button--failed': liveState === 'failed' }"
+    :class="{ 'ui-brand-button--open': open, 'ui-brand-button--pulse': pulse && !live, 'ui-brand-button--live': live, 'ui-brand-button--brand': brand, 'ui-brand-button--worded': !!sub, 'ui-brand-button--waiting': liveState === 'waiting', 'ui-brand-button--failed': liveState === 'failed' }"
     v-clean-tooltip="liveState ? liveNote : undefined"
     :aria-expanded="showChevron ? (open ? 'true' : 'false') : undefined"
     :aria-haspopup="showChevron ? 'true' : undefined"
@@ -81,7 +102,37 @@ export default {
     >
       <slot name="icon" />
     </span>
-    <span class="ui-brand-button__label">
+    <span
+      v-if="sub"
+      class="ui-brand-button__words"
+    >
+      <span class="ui-brand-button__label">
+        <slot v-if="!parts.length">{{ label }}</slot>
+        <template v-else><span
+          v-for="(part, i) in parts"
+          :key="i"
+          :class="`ui-brand-button__part ui-brand-button__part--${ i % 2 ? 'b' : 'a' }`"
+        >{{ part }}</span></template>
+      </span>
+      <span class="ui-brand-button__sub">
+        {{ sub }}<template v-if="live">
+          · <span class="ui-brand-button__live">live</span>
+        </template>
+        <span
+          v-if="liveState"
+          class="ui-brand-button__state"
+          aria-hidden="true"
+        >{{ liveState === 'failed' ? '⚠' : '↻' }}</span>
+        <span
+          v-if="liveState"
+          class="ui-brand-button__sr"
+        >{{ liveNote }}</span>
+      </span>
+    </span>
+    <span
+      v-else
+      class="ui-brand-button__label"
+    >
       <slot>{{ label }}</slot>
       <span
         v-if="liveState"
@@ -137,7 +188,7 @@ export default {
     align-items:     center;
     justify-content: center;
     flex:            0 0 auto;
-    width:           24px;
+    min-width:       24px;
     height:          24px;
     font-size:       24px;
     line-height:     1;
@@ -163,7 +214,68 @@ export default {
     color:     var(--muted);
   }
 
-  &--live &__label {
+  // A label with a tagline under it: two tight lines inside the bar's height.
+  &__words {
+    display:        flex;
+    flex-direction: column;
+    align-items:    flex-start;
+    gap:            0;
+    line-height:    1;
+  }
+
+  &__words &__label {
+    font-size:      19px;
+    line-height:    1.05;
+    letter-spacing: 0;
+  }
+
+  &__sub {
+    font-size:   var(--dev-font-xs);
+    line-height: 1.2;
+    color:       var(--muted);
+    white-space: nowrap;
+  }
+
+  // A wordmark keeps its blue in a live tab: there only the tagline's "live" says which build this is.
+  &--brand.ui-brand-button--worded &__label,
+  &--brand:not(.ui-brand-button--live) &__label {
+    color: var(--dev-brand);
+  }
+
+  &--brand &__part--b {
+    color: var(--dev-brand-2);
+  }
+
+  &__live {
+    color: var(--dev-live);
+  }
+
+  &--failed &__live {
+    color: var(--status-error);
+  }
+
+  // The mark beside a two-line wordmark is as tall as both lines (a 33px wordmark), with a little to spare for a mark
+  // whose drawing does not fill its box; the control grows past the bar's 34px (the bar is 55px) to hold it.
+  &--worded {
+    height:     auto;
+    min-height: 34px;
+  }
+
+  &--worded &__icon {
+    height: 38px;
+
+    :deep(img) {
+      height: 38px;
+    }
+  }
+
+  // A mark drawn as an image (an SVG file in its own colors) rather than an icon in the text's color.
+  &__icon :deep(img) {
+    width:  auto;
+    height: 26px;
+  }
+
+  &--live:not(.ui-brand-button--worded) &__label {
     color: var(--dev-live);
   }
 

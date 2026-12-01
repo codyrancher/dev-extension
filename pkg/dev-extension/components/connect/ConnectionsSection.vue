@@ -25,7 +25,7 @@ import { homeRepo } from '../../home/home-data';
 import { openAgentPanel } from '../../overlay';
 
 /** The one muted line under the heading (the design's 3.1). */
-const INTRO = 'Everything Dev signs in to for you. Each is asked for when you first need it.';
+const INTRO = 'The accounts your pages and agents use. Each is asked for when you first need it.';
 
 export default {
   name: 'ConnectionsSection',
@@ -174,7 +174,7 @@ export default {
     /** Quietly check saved connections that have never been checked yet (such as a pre-existing AWS cloud credential or cluster address). */
     async checkUnchecked() {
       const states = this.states || {};
-      const unchecked = ['aws', 'jira-address', 'confluence-address'].filter((id) => states[id]?.set && !states[id]?.meta?.checkedAt && !states[id]?.problem);
+      const unchecked = ['aws'].filter((id) => states[id]?.set && !states[id]?.meta?.checkedAt && !states[id]?.problem);
 
       if (!unchecked.length) {
         return;
@@ -234,9 +234,7 @@ export default {
           return;
         }
         await ask(id);
-      } else if (action === 'note') {
-        await ask(id, { mode: 'note' });
-      } else if (action === 'edit' || action === 'replace' || action === 'change-address') {
+      } else if (action === 'edit' || action === 'replace') {
         const fields = connectionInlineFields(id);
 
         if (fields.length) {
@@ -278,7 +276,7 @@ export default {
     },
 
     async loadInlineDefaults(rancherOauthClientId = '') {
-      const ids = ['github', 'jira', 'jira-address', 'confluence', 'confluence-address', 'figma', 'rancher-oauth', 'registry', 'vpn', 'aws'];
+      const ids = ['github', 'jira', 'confluence', 'figma', 'rancher-oauth', 'registry', 'vpn', 'aws'];
       const entries = await Promise.all(ids.map(async(id) => [id, await readConnectionInlineInit(id).catch(() => ({}))]));
       const map = Object.fromEntries(entries);
 

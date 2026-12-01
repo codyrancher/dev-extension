@@ -134,7 +134,7 @@ test('R13: a row\'s words: starting, slow past twice its usual time, ready; the 
   assert.equal(installRowSlow({ state: 'running', startedAt: 1, typicalMs: 10 }, 20), false);
   assert.equal(installHeading({ failed: 0, slow: 1 }).title, 'Setting up Dev…');
   assert.equal(installHeading({ failed: 1, slow: 1 }).title, 'Setup needs a fix');
-  assert.match(installHeading({ failed: 1, slow: 1 }).text, /One step failed and one is taking longer than usual\. Nothing is lost/);
+  assert.match(installHeading({ failed: 1, slow: 1 }).text, /One step failed and one is taking longer than usual\. Retry setup creates only what is missing\./);
   assert.equal(installCounter({ done: 5, total: 8, failed: 1, slow: 1 }), '5 of 8 ready · 1 failed · 1 slow');
   assert.equal(installHeading({ failed: 1, removal: true }).title, 'Removal needs a fix');
 });
@@ -173,6 +173,7 @@ test('D3, R9: more than one node, an architecture no image is built for, and a h
   assert.equal(nodes.fix, 'Install Dev on a single-node Rancher, such as Rancher in Docker or a one-node K3s.');
   assert.equal(installCheckNodes([{}]).state, 'ok');
   assert.equal(installCheckArch({ status: { nodeInfo: { architecture: 's390x' } } }).blocks, true);
+  assert.equal(installCheckArch({ status: { nodeInfo: { architecture: 's390x' } } }).fix, 'Use an amd64 or arm64 node.', 'both architectures the images are built for');
   assert.equal(installCheckArch({ status: { nodeInfo: { architecture: 'arm64' } } }).state, 'warn');
   assert.equal(installCheckArch({ status: { nodeInfo: { architecture: 'amd64' } } }).state, 'ok');
   assert.equal(installCheckLocal(null).blocks, true);
@@ -182,8 +183,8 @@ test('D3, R9: more than one node, an architecture no image is built for, and a h
 test('R9, R17: the checklist in order, a read that failed blocks as "couldn\'t check", and every preview draws', () => {
   const lines = installChecksFrom({ cluster: { id: 'local' }, nodes: { error: 'nodes is forbidden' } });
 
-  assert.deepEqual(lines.map((l) => l.id), ['local', 'nodes', 'size', 'arch']);
-  assert.ok(lines.filter((l) => l.id !== 'local').every((l) => l.state === 'error' && /^Dev couldn't check/.test(l.text) && l.quote === 'nodes is forbidden'));
+  assert.deepEqual(lines.map((l) => l.id), ['local', 'nodes', 'size', 'arch', 'fleet'], 'Fleet\'s certificate check last (fleet-tls.test.mjs)');
+  assert.ok(lines.filter((l) => !['local', 'fleet'].includes(l.id)).every((l) => l.state === 'error' && /^Dev couldn't check/.test(l.text) && l.quote === 'nodes is forbidden'));
   assert.equal(installChecksSummary(lines).text, 'Setup is blocked by 3 checks.');
   const running = installChecksFrom({});
 

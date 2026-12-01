@@ -763,7 +763,7 @@ function toGo(tally) {
  * What the view has read, as the facts the one rule of what makes sense now reads (action-applies.mjs), so this header
  * and the workspace's actions row offer the same things. Checks not counted read as none, as they always have here.
  */
-function viewFacts(state) {
+export function viewFacts(state) {
   const m = state.meta || {};
   const reviewers = state.reviewers || [];
 
@@ -1302,15 +1302,14 @@ export function openingFilter(counts = {}) {
 
 // ── The conversation by section (the pull request view's second design, 2026-11-30) ──────────────────────────────
 //
-// The feed's entries placed in sections, each with its own filters: Context (the summary, the checks, the commits
-// since the person's review, and the reviews and bots, these two off until asked for), then what the view picked
+// The feed's entries placed in sections, each with its own filters: Context (the summary, the commits since the
+// person's review, and the reviews and bots, these two off until asked for; the checks are the Checks tab's), then what the view picked
 // (Needs you, Waiting on others), or under Everything every section: Needs you, Waiting on others, Done and History.
 // Every row is one line, opened in place; a row's kind decides its icon and hue, and the chip that hides it.
 
 /** The kinds of rows, each with the icon and hue its rows and its filter chip share (ui/tokens HUES). */
 export const FEED_KINDS = [
   { id: 'summary', label: 'Summary', icon: 'icon-document', hue: 'orange' },
-  { id: 'checks', label: 'Checks', icon: 'icon-error', hue: 'red' },
   { id: 'commits', label: 'Commits', icon: 'icon-commit', hue: 'teal' },
   { id: 'drafts', label: 'Drafts', icon: 'dev-agent', hue: 'violet' },
   { id: 'threads', label: 'Threads', icon: 'icon-comment', hue: 'blue' },
@@ -1334,7 +1333,7 @@ export const SECTION_NAMES = {
 
 /** The kind of a row: which chip hides it, and the icon and hue it is drawn with. */
 export function entryKind(e = {}) {
-  if (e.kind === 'summary' || e.kind === 'checks') {
+  if (e.kind === 'summary') {
     return e.kind;
   }
   if (e.kind === 'push') {
@@ -1371,25 +1370,24 @@ export function kindOn(filters = {}, section = '', kind = '') {
   return chosen[kind] !== undefined ? !!chosen[kind] : !kindOffAtFirst(section, kind);
 }
 
-/** A row's own number for its chip: a push counts its commits, a checks row its checks, anything else one. */
+/** A row's own number for its chip: a push counts its commits, anything else one. */
 function kindWeight(e) {
-  if (e.kind === 'push') {
-    return Math.max(1, (e.commits || []).length);
-  }
-
-  return e.kind === 'checks' ? Math.max(1, Number(e.count) || 1) : 1;
+  return e.kind === 'push' ? Math.max(1, (e.commits || []).length) : 1;
 }
 
 /**
  * The sections a view draws, in order, each `{ id, label, entries }` and only when it has entries: `context` (the
- * rows the page makes, `summary` and `checks`, then under Needs you and Waiting the pushes since the person's review,
+ * row the page makes, `summary`, then under Needs you and Waiting the pushes since the person's review,
  * the reviews and the bots), then the view's own. Everything (`all`) is Context, Needs you, Waiting on others, Done (resolved)
  * and History (the rest), each entry in the first that takes it. A link's `since-review` and `outside` are a section
  * of their own beside Context. A review's header is never a row of a thread's section: it is a Reviews row.
  */
 export function feedSections({
-  entries = [], view = 'needs-you', since = null, context = [],
+  entries: all = [], view = 'needs-you', since = null, context = [],
 } = {}) {
+  // A review with no words of its own says nothing a row could show: its verdict is the reviewers' strip's, and its
+  // comments are rows of their own.
+  const entries = all.filter((e) => e.kind !== 'review' || String(e.review?.body ?? e.preview ?? '').trim());
   const name = filterName(view);
   const out = [];
   const add = (id, list) => {
@@ -1406,7 +1404,7 @@ export function feedSections({
       return e;
     });
 
-    add('context', context);
+    add('context', [...context, ...take((e) => e.kind === 'push' && !!e.since)]);
     add('needs', take((e) => !!e.needsYou && e.kind !== 'review'));
     add('waiting', take((e) => !!e.waiting));
     add('done', take((e) => !!e.resolved));
@@ -1458,12 +1456,12 @@ export function setSectionKinds(filters = {}, section = '', keys = [], on = true
 }
 
 /**
- * What a row says on its one line (a page-made row, `summary` or `checks`, says its own): the title (what a thread
+ * What a row says on its one line (the page-made row, `summary`, says its own): the title (what a thread
  * is about, in its first words; who reviewed; what was pushed), the place, its state badges, the latest words (the
  * last reply and who wrote it, when there is one), and the age.
  */
 export function feedRow(e = {}) {
-  if (e.kind === 'summary' || e.kind === 'checks') {
+  if (e.kind === 'summary') {
     return {
       title: e.title || '', place: e.place || '', words: e.words || '', badges: e.badges || [], age: e.age || '',
     };
@@ -1513,25 +1511,21 @@ export function feedRow(e = {}) {
   };
 }
 
-/** The checks as Context's row: how many failed, ran or passed, and the failing ones by name. Null with no checks. */
-export function checksRow(ci = {}, failing = []) {
+/**
+ * What the Checks tab says beside its name, since the checks live only there: how many are failing, else running,
+ * else that they pass (a tick where the tab is narrow); nothing before any has reported.
+ */
+export function checksTabCount(ci = {}, narrow = false) {
   const total = Number(ci.total) || 0;
-
-  if (!total) {
-    return null;
-  }
   const bad = Number(ci.failing) || 0;
   const running = Number(ci.pending) || 0;
-  const passed = Math.max(0, total - bad - running);
-  const names = failing.map((r) => r.name).filter(Boolean);
 
-  return {
-    key:    'checks',
-    kind:   'checks',
-    count:  bad || running || total,
-    title:  bad ? `${ plural(bad, 'check') } failing` : running ? `${ plural(running, 'check') } running` : 'Every check passed',
-    place:  `${ passed } of ${ total } passed`,
-    words:  names.join(', '),
-    badges: [bad ? { label: 'failing', tone: 'error' } : running ? { label: 'running', tone: 'attention' } : { label: 'passing', tone: 'done' }],
-  };
+  if (bad) {
+    return { count: narrow ? bad : `${ bad } failing`, tone: 'error' };
+  }
+  if (running) {
+    return { count: narrow ? running : `${ running } running`, tone: 'attention' };
+  }
+
+  return total ? { count: narrow ? '✓' : 'passing', tone: 'done' } : { count: '', tone: '' };
 }

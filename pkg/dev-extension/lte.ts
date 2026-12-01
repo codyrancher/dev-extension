@@ -79,21 +79,27 @@ const LTE_SCRIPT = [
   "mkdir -p /etc/apt/apt.conf.d && printf 'Acquire::ForceIPv4 \"true\";\\nAcquire::Retries \"3\";\\n' > /etc/apt/apt.conf.d/99dev-ipv4",
   'WS=/workspaces/${install}',
   'mkdir -p $WS/.home $WS/artifacts',
-  'chown node:node $WS $WS/.home $WS/artifacts 2>/dev/null || true',
-  '[ -f $WS/.owned ] || (chown -R node:node $WS 2>/dev/null; touch $WS/.owned)',
+  '( chown node:node $WS $WS/.home $WS/artifacts 2>/dev/null || true )',
+  '( [ -f $WS/.owned ] || (chown -R node:node $WS 2>/dev/null; touch $WS/.owned) )',
+  // The caches every workspace shares are made here, as root, and given to node. /workspaces is the node's hostPath,
+  // which the kubelet creates owned by root, so on a fresh node the half below (uid 1000) cannot make them and yarn
+  // fails on its cache with EACCES; a cluster that once ran an All-in-one workspace only had them from apps.ts.
+  'SHARED=/workspaces/.shared',
+  'mkdir -p $SHARED/yarn $SHARED/npm $SHARED/template $SHARED/cypress $SHARED/playwright',
+  'chown node:node $SHARED $SHARED/yarn $SHARED/npm $SHARED/template $SHARED/cypress $SHARED/playwright',
   // tmux and kubectl, which is what a conversation's tunnel needs at the far end. No claude:
   // the conversations run in the agent pod and reach this one through dev-shell.
-  '[ -f /seed/terminal-tools.sh ] && (TOOLS_NO_CLAUDE=1 HOME_DIR=$WS/.home /bin/sh /seed/terminal-tools.sh >$WS/.terminal-tools.log 2>&1 &) || true',
+  '( [ -f /seed/terminal-tools.sh ] && (TOOLS_NO_CLAUDE=1 HOME_DIR=$WS/.home /bin/sh /seed/terminal-tools.sh >$WS/.terminal-tools.log 2>&1 &) || true )',
   // The toolbelt, in the background so the tree is usable while it installs, and with a marker
   // so `tools` can say whether it is there yet. gh comes from GitHub's own apt repository
   // because Debian's is years behind and the skills use subcommands it does not have.
-  `[ -f $WS/.toolbelt-done ] || (( apt-get -o DPkg::Lock::Timeout=300 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq ${ TOOLBELT } && ( command -v gh >/dev/null 2>&1 || ( curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli-archive-keyring.gpg && chmod a+r /usr/share/keyrings/githubcli-archive-keyring.gpg && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list && apt-get -o DPkg::Lock::Timeout=300 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq gh ) ) && touch $WS/.toolbelt-done ) >$WS/.toolbelt.log 2>&1 &) || true`,
+  `( [ -f $WS/.toolbelt-done ] || (( apt-get -o DPkg::Lock::Timeout=300 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq ${ TOOLBELT } && ( command -v gh >/dev/null 2>&1 || ( curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli-archive-keyring.gpg && chmod a+r /usr/share/keyrings/githubcli-archive-keyring.gpg && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list && apt-get -o DPkg::Lock::Timeout=300 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq gh ) ) && touch $WS/.toolbelt-done ) >$WS/.toolbelt.log 2>&1 &) || true )`,
   `exec setpriv --reuid=1000 --regid=1000 --init-groups /bin/sh -c '${ [
     'set -e',
     'WS=/workspaces/${install}',
     'SHARED=/workspaces/.shared',
     'export HOME=$WS/.home',
-    'mkdir -p $SHARED/yarn $SHARED/npm $SHARED/template 2>/dev/null || true',
+    '( mkdir -p $SHARED/yarn $SHARED/npm $SHARED/template 2>/dev/null || true )',
     'export YARN_CACHE_FOLDER=$SHARED/yarn npm_config_cache=$SHARED/npm PLAYWRIGHT_BROWSERS_PATH=$SHARED/playwright',
     // init + fetch rather than clone: the agent seed writes `.claude` into this tree and may
     // get there first, and clone refuses a directory that is not empty.
@@ -117,18 +123,22 @@ const LTE_SCRIPT = [
      * as often as from upstream (`<login>/dashboard`) and both are the same history.
      */
     'case "${repo}" in */dashboard) SAME_REPO=yes ;; *) SAME_REPO=no ;; esac',
-    '[ -d $WS/dashboard/.git ] || [ ! -d $STORE ] || [ "$SAME_REPO" = no ] || ( mkdir -p $WS/dashboard/.git && cd $WS/dashboard && git init -q && mkdir -p .git/objects/info && echo $STORE/objects > .git/objects/info/alternates && { git remote add origin https://github.com/${repo} 2>/dev/null || true; } && D=$(git --git-dir=$STORE symbolic-ref --short HEAD 2>/dev/null || echo master) && git fetch --no-tags -q $STORE "+refs/heads/*:refs/remotes/origin/*" && git checkout -f -B "$D" "refs/remotes/origin/$D" )',
+    '( [ -d $WS/dashboard/.git ] || [ ! -d $STORE ] || [ "$SAME_REPO" = no ] || ( mkdir -p $WS/dashboard/.git && cd $WS/dashboard && git init -q && mkdir -p .git/objects/info && echo $STORE/objects > .git/objects/info/alternates && { git remote add origin https://github.com/${repo} 2>/dev/null || true; } && D=$(git --git-dir=$STORE symbolic-ref --short HEAD 2>/dev/null || echo master) && git fetch --no-tags -q $STORE "+refs/heads/*:refs/remotes/origin/*" && git checkout -f -B "$D" "refs/remotes/origin/$D" ) )',
     // And the way it has always worked, for the first workspace on a node that has no store yet,
     // or one whose store could not be read. Shallow, because without a store beside it the thing
     // that matters is how fast one branch arrives.
-    '[ -d $WS/dashboard/.git ] || ( mkdir -p $WS/dashboard && cd $WS/dashboard && git init -q && { git remote add origin https://github.com/${repo} 2>/dev/null || true; } && D=$(git ls-remote --symref origin HEAD | sed -n "s@^ref: refs/heads/\\(.*\\)[[:space:]]HEAD@\\1@p") && git fetch --depth 1 origin "$D" && git checkout -f -B "$D" FETCH_HEAD )',
+    '( [ -d $WS/dashboard/.git ] || ( mkdir -p $WS/dashboard && cd $WS/dashboard && git init -q && { git remote add origin https://github.com/${repo} 2>/dev/null || true; } && D=$(git ls-remote --symref origin HEAD | sed -n "s@^ref: refs/heads/\\(.*\\)[[:space:]]HEAD@\\1@p") && git fetch --depth 1 origin "$D" && git checkout -f -B "$D" FETCH_HEAD ) )',
     'cd $WS/dashboard',
     // node_modules hard-linked out of a template of the same lockfile, which is what keeps a
     // second workspace's dependencies at the cost of its directory entries. Same as apps.ts.
     'H=$(sha1sum yarn.lock 2>/dev/null | cut -c1-12)',
-    '[ -n "$H" ] && [ ! -d node_modules ] && [ -d $SHARED/template/$H/node_modules ] && cp -al $SHARED/template/$H/node_modules node_modules && touch .install-done || true',
-    '[ -f .install-done ] || (yarn install --mutex file:$SHARED/yarn/.mutex --network-timeout 600000 && touch .install-done)',
-    '[ -n "$H" ] && [ -d node_modules ] && [ ! -d $SHARED/template/$H ] && (mkdir -p $SHARED/template/$H && cp -al node_modules $SHARED/template/$H/node_modules || rm -rf $SHARED/template/$H) || true',
+    '( [ -n "$H" ] && [ ! -d node_modules ] && [ -d $SHARED/template/$H/node_modules ] && cp -al $SHARED/template/$H/node_modules node_modules && touch .install-done || true )',
+    // A failed install stops the boot here: the container exits, Kubernetes starts it again (and tries the install
+    // again, with its back-off), and nothing below says the tree is ready. Each line that may fail on purpose keeps its
+    // `|| true` inside its own parentheses, because in this one `&&` list a bare one would also forgive every failure
+    // before it, which is how a failed install used to end in "[workspace] ready".
+    '( [ -f .install-done ] || { yarn install --mutex file:$SHARED/yarn/.mutex --network-timeout 600000 && touch .install-done; } || { echo "[workspace] yarn install failed (see above): the tree is not ready; the pod starts again to retry" >&2; exit 1; } )',
+    '( [ -n "$H" ] && [ -d node_modules ] && [ ! -d $SHARED/template/$H ] && (mkdir -p $SHARED/template/$H && cp -al node_modules $SHARED/template/$H/node_modules || rm -rf $SHARED/template/$H) || true )',
     // And then nothing. The pod is here to hold the tree and to be exec-ed into; a tool that
     // serves something is a tool, with a pod and a lease of its own.
     'echo "[workspace] ready: the tree is at $WS, tools are started with \\`tools start <kind>\\`"',

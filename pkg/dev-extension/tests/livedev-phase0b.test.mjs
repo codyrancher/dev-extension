@@ -486,22 +486,23 @@ test('the workspace App is unchanged: its render fingerprint for the cluster\'s 
   // Two of the 31 lte-workspace Installations on the cluster on 2026-11-15 (release 0.3.802), with the
   // `dev.rancher.io/rendered-inputs` stamp each carried; all 31 matched this computation then. Since 2026-11-28
   // their values here are placeholders (rancherUrl), so the Installation's half is the placeholders' while the
-  // App's half, 2b95de70, is still what every one of them carries: a different one would render all 31 again
-  // and restart every workspace pod.
+  // App's half is what every one of them carries: a different one renders all of them again and restarts every
+  // workspace pod. It moved on purpose from 2b95de70 to cf6926f9 on 2026-11-30: the boot makes the shared caches
+  // as root, which a fresh node needs (issue #138), and a failed install no longer ends in "ready", at the cost of that one restart.
   const stamped = [
     {
       name: 'lte-pr-1253',
       spec: {
         app: 'lte-workspace', namespace: 'dev-lte-pr-1253', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com', repo: 'harvester/harvester-ui-extension' },
       },
-      stamp: '1.2b95de70.b33667bb',
+      stamp: '1.cf6926f9.b33667bb',
     },
     {
       name: 'lte-e2e-experiment',
       spec: {
         app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com' },
       },
-      stamp: '1.2b95de70.d097087b',
+      stamp: '1.cf6926f9.d097087b',
     },
   ];
 

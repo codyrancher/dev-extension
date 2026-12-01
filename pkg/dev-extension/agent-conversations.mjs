@@ -20,10 +20,44 @@ const MESSAGE_MAX = 500;
 const REASON_MAX = 80;
 
 /**
+ * The members of a state file's head that are whole, when the head is cut short.
+ *
+ * The listing carries only a state file's first 800 bytes, and a UserPromptSubmit's prompt runs to
+ * 2000 characters: every prompt over about 500 (a skill's instructions, a pasted comment, the
+ * `<task-notification>` claude delivers when a background subagent finishes) left JSON that did not
+ * parse. The hook was then read as nothing at all - no event, no `at`, no transcript - and a turn
+ * that went quiet for ninety seconds, a test run or a long thought, read `idle` until it wrote
+ * again, its title and its cost going with the transcript (2026-12-01: 209 such spells in two
+ * months of turns, replayed). The hook writes the short fields first and the free text last, so
+ * the members before the cut are the ones the rules read. Each candidate is parsed, so a cut inside
+ * a string, or inside a nested object, never passes for a member.
+ */
+function hookOfHead(head) {
+  const text = String(head || '');
+
+  try {
+    return JSON.parse(text || '{}');
+  } catch { /* cut short: the members before the cut */ }
+  for (let cut = text.lastIndexOf(',"'), tries = 0; cut > 0 && tries < 64; cut = text.lastIndexOf(',"', cut - 1), tries++) {
+    try {
+      const hook = JSON.parse(`${ text.slice(0, cut) }}`);
+
+      if (hook && typeof hook === 'object' && !Array.isArray(hook)) {
+        return hook;
+      }
+    } catch { /* inside a value: further back */ }
+  }
+
+  return {};
+}
+
+/**
  * The `states-all` listing, as facts by id.
  *
  * One line per conversation with a state file: id, alive (yes/no/rest), seconds since the
- * transcript or a subagent's last moved (-1 for none), and the state file's first 800 bytes.
+ * transcript or a subagent's last moved (-1 for none), and the state file's first 800 bytes; then,
+ * where there are subagents, seconds since one last moved, how many are working, and seconds since
+ * one still in the middle of its turn last moved (-1 for none).
  * `complete` is whether the script said it ran to the end (`@@end`): a listing cut off half way
  * must not read as conversations having gone.
  *
@@ -42,16 +76,12 @@ export function parseStates(text) {
       continue;
     }
 
-    const [id, alive, wrote, head, sub, live] = line.split('\t');
+    const [id, alive, wrote, head, sub, live, open, main] = line.split('\t');
 
     if (!id || !isConversationId(id)) {
       continue;
     }
-    let hook = {};
-
-    try {
-      hook = JSON.parse(head || '{}');
-    } catch { /* a state file caught between the hook's write and its rename; the next read has it whole */ }
+    const hook = hookOfHead(head);
 
     facts.set(id, {
       alive:        alive === 'yes',
@@ -60,6 +90,12 @@ export function parseStates(text) {
       ...(sub !== undefined && Number.isFinite(Number(sub)) ? { subAgo: Number(sub) } : {}),
       // How many subagents are writing now (sessions.sh's 6th column): the tab's count.
       ...(live !== undefined && Number.isFinite(Number(live)) ? { subLive: Number(live) } : {}),
+      // A subagent in the middle of its turn, however quiet (sessions.sh's 7th column; agent-activity.mjs).
+      ...(open !== undefined && open !== '' && Number.isFinite(Number(open)) && Number(open) >= 0 ? { subOpenAgo: Number(open) } : {}),
+      // The main transcript alone (the 8th), where `wroteAgo` counts its subagents in.
+      ...(main !== undefined && main !== '' && Number.isFinite(Number(main)) ? { mainAgo: Number(main) } : {}),
+      // agy's Stop with background work still running, which agy takes up by itself when it ends.
+      ...(hook.fullyIdle === false ? { fullyIdle: false } : {}),
       event:        String(hook.event || ''),
       notification: String(hook.notification || ''),
       message:      String(hook.message || '').slice(0, MESSAGE_MAX),
@@ -76,11 +112,8 @@ export function parseStates(text) {
 /**
  * When the hook wrote a state file, in ms, or NaN when it cannot be told.
  *
- * Its own `at`, which it writes second, right after the event. The listing carries a state file's
- * first 800 bytes, and a prompt longer than that leaves JSON that does not parse; `at` is still in
- * those bytes, so it is read out of them then. Not put back into `at` itself: what the rules make
- * of a state file they cannot parse is theirs, and this is only for telling which conversation a
- * file belongs to and which of two reads of one is newer.
+ * Its own `at`, which it writes second, right after the event: whole in any head hookOfHead can
+ * read, and otherwise read out of the bytes, for a head cut before its second member ends.
  */
 function hookStamp(hook, head) {
   const at = typeof hook.at === 'string' ? hook.at : (/"at":"([0-9T:.Z-]{10,40})"/.exec(String(head || ''))?.[1] || '');
@@ -264,6 +297,25 @@ export function conversationCost(live, recorded) {
   return known.length ? Math.max(...known) : null;
 }
 
+/**
+ * What a conversation's pane is started with, from `<id>.launch` (sessions.sh `launch`: four lines, the
+ * CLI, its model, effort and mode, each '' for the CLI's own default), or null for a file that says
+ * nothing or is not one. Checked to the characters sessions.sh writes, since it goes into a document
+ * every page reads.
+ */
+export function launchOfFile(text) {
+  const [cli = '', model = '', effort = '', mode = ''] = String(text || '').split('\n').map((one) => one.trim());
+  const value = /^[A-Za-z0-9._:[\]-]{0,80}$/;
+
+  if (!['', 'claude', 'agy'].includes(cli) || ![model, effort, mode].every((one) => value.test(one)) || !(cli || model || effort || mode)) {
+    return null;
+  }
+
+  return {
+    cli, model, effort, mode,
+  };
+}
+
 /** Which directory names under /workspace/sessions are conversations, by the shape of the id. */
 export function conversationIds(names) {
   return names.filter((name) => isConversationId(name)).sort();
@@ -312,7 +364,7 @@ export function nextRev(previous, now) {
  * the id, and inherits nothing - nor do facts from before its generation (factsOfGeneration).
  *
  * @param {Map<string, object>} held
- * @param {{ id: string, born: string, stamped?: boolean, title: string, cli: string, cost?: number|null, asking?: boolean }} dir
+ * @param {{ id: string, born: string, stamped?: boolean, title: string, cli: string, cost?: number|null, asking?: boolean, launch?: object|null }} dir
  * @param {object|null} found The facts the listing has for it, if any.
  * @param {{ podStartedMs?: number, at: number, now: number }} when `at` is when the facts were
  *   read, which is the moment their ages are counted from.
@@ -336,11 +388,13 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
   const state = bucket || (same ? before.state : '');
   const cost = Number.isFinite(dir.cost) ? dir.cost : null;
   const subagents = fact?.alive ? Math.max(0, Number(fact?.subLive) || 0) : 0;
-  const moved = !same || before.state !== state || before.title !== dir.title || (before.cost ?? null) !== cost || (before.subagents || 0) !== subagents;
+  // What it was started with: written just after its directory, so a listing between the two has none yet.
+  const launch = dir.launch ? JSON.stringify(dir.launch) : '';
+  const moved = !same || before.state !== state || before.title !== dir.title || (before.cost ?? null) !== cost || (before.subagents || 0) !== subagents || (before.launch || '') !== launch;
   const rev = moved ? nextRev(before?.rev, now) : before.rev;
 
   held.set(dir.id, {
-    born: dir.born, state, title: dir.title, cost, rev, subagents,
+    born: dir.born, state, title: dir.title, cost, rev, subagents, launch,
   });
 
   const workspace = conversationProject(dir.id);
@@ -372,6 +426,8 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
       reason:       fact?.reason || '',
       at:           fact?.at || '',
       transcript:   fact?.transcript || '',
+      // What its pane was started with (launchOfFile): the chat's model pill draws it until the CLI says.
+      ...(dir.launch ? { launch: dir.launch } : {}),
     },
   };
 }

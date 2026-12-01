@@ -134,23 +134,33 @@ export function settlePicked(picked, state) {
 /**
  * The one answer every surface draws.
  *
- * Model: a choice just made, what claude said it set, what the transcript says ran, then settings.
- * Effort: the same order, then what settings give the model, then the last reply's level carried
- * over. No value is no effort shown. A pending model does not simply inherit the running effort:
- * that belongs to the model it is replacing, and settings can give the new one its own.
+ * Model: a choice just made, what claude said it set, what the transcript says ran, what the
+ * conversation was started with, then settings. Effort: the same order, then what settings give the
+ * model, then the last reply's level carried over. No value is no effort shown. A pending model does
+ * not simply inherit the running effort: that belongs to the model it is replacing, and settings can
+ * give the new one its own.
+ *
+ * `launch` is what its pane was started with (`<id>.launch`, launch-options.mjs: `--model` and
+ * `--effort`), which is known the moment the conversation is made. Before it, a new conversation's
+ * pill waited for the first reply, or showed claude's settings, which the flags override. A value
+ * left '' is the CLI's own default, which settings say for claude.
  *
  * Only a live process and a reply are "running". `~` marks anything less, in the text as well as
  * the title. `label` is for where a menu explains the mark; `spelled` says it in words, for where
  * nothing can, since a title does not exist on a phone.
  *
- * @param {{ state?: object, options?: object, picked?: object|null }} input
+ * @param {{ state?: object, options?: object, picked?: object|null, launch?: { model?: string, effort?: string }|null }} input
  */
-export function modelInfo({ state = {}, options = {}, picked = null } = {}) {
+export function modelInfo({
+  state = {}, options = {}, picked = null, launch = null,
+} = {}) {
   const running = state.model || '';
   const replied = state.modelFrom === 'reply';
   // No process: the transcript says what last ran, and a restart need not come back on it.
   const stopped = state.phase === 'absent' || state.phase === 'gone';
   const configured = (options.model || '').trim();
+  const launched = String(launch?.model || '').trim();
+  const launchedEffort = String(launch?.effort || '').trim();
   const setBy = options.modelSource ? `set by ${ options.modelSource }` : 'configured';
   let id = '';
   let source = '';
@@ -161,6 +171,9 @@ export function modelInfo({ state = {}, options = {}, picked = null } = {}) {
   } else if (running) {
     id = running;
     source = stopped ? 'last' : 'running';
+  } else if (launched) {
+    id = launched;
+    source = 'launch';
   } else if (configured) {
     id = configured;
     source = 'configured';
@@ -179,6 +192,10 @@ export function modelInfo({ state = {}, options = {}, picked = null } = {}) {
   } else if (state.effort && isOnRunning) {
     effort = state.effort;
     effortSource = stopped ? 'last' : 'running';
+  } else if (!takesNone && launchedEffort) {
+    // `--effort` holds for the session until /effort changes it, which arrives as pending above.
+    effort = launchedEffort;
+    effortSource = 'launch';
   } else if (!takesNone && configuredEffort(options, id)) {
     effort = configuredEffort(options, id);
     effortSource = 'configured';
@@ -189,7 +206,7 @@ export function modelInfo({ state = {}, options = {}, picked = null } = {}) {
 
   // Claude's own name for it where the fold has one for this very id, for the shapes parsing
   // cannot read; it is only ever about the model the fold reports, not one that is pending.
-  const name = (source !== 'pending' && source !== 'configured' && state.modelName) || modelName(id);
+  const name = (source !== 'pending' && source !== 'configured' && source !== 'launch' && state.modelName) || modelName(id);
   const mark = (value, confirmed) => (value && !confirmed ? `~${ value }` : value);
   const modelText = mark(name, source === 'running');
   const effortText = mark(effort, effortSource === 'running');
@@ -203,6 +220,7 @@ export function modelInfo({ state = {}, options = {}, picked = null } = {}) {
       running && (replied ? `Last reply used ${ running }.` : `On ${ running } until then.`),
     ].filter(Boolean).join(' '),
     configured: `${ id }, ${ setBy }. Not confirmed by the transcript read so far.`,
+    launch:     `Started on ${ id }. No reply read yet.`,
   }[source] || '';
   const notes = [];
 
@@ -218,13 +236,14 @@ export function modelInfo({ state = {}, options = {}, picked = null } = {}) {
     last:       'as recorded on the last reply',
     pending:    'from the next reply',
     configured: 'from settings, not confirmed',
+    launch:     'as it was started, not yet confirmed by a reply',
     carried:    'carried over from the last reply, not confirmed',
   }[effortSource] || '';
   const effortLine = effort ? `Effort ${ effort }, ${ effortNote }.` : 'Effort not recorded.';
   const title = id ? [status, effortLine, ...notes].join(' ') : '';
 
   const words = {
-    pending: 'from the next reply', configured: 'from settings', last: 'last run', carried: 'carried over',
+    pending: 'from the next reply', configured: 'from settings', last: 'last run', carried: 'carried over', launch: 'as started',
   };
   const why = (source !== 'running' && words[source]) || (effortSource !== 'running' && words[effortSource] && `effort ${ words[effortSource] }`);
   const spelled = id ? `${ [name, effort].filter(Boolean).join(' · ') }${ why ? ` (${ why })` : '' }` : '';

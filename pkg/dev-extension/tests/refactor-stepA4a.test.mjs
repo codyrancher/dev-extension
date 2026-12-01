@@ -756,12 +756,18 @@ test('facts from before a stamped generation are the previous conversation\'s; a
   assert.deepEqual(factsOfGeneration(dirOf('p-ws-1', { stamped: true }), { ...fact, stamp: NaN }), paneOnly, 'a file that cannot say when is not this one\'s');
   assert.equal(factsOfGeneration(dirOf('p-ws-1', { stamped: true }), null), null);
 
-  // A prompt longer than the listing's 800 bytes leaves JSON that does not parse; its time is still there.
+  // A prompt longer than the listing's 800 bytes leaves JSON that does not parse; its time is still there,
+  // and since 2026-12-01 the members before the prompt are read too (conversation-flicker.test.mjs).
   const head = JSON.stringify({ event: 'UserPromptSubmit', at: '2026-11-14T12:00:00.000Z', prompt: 'x'.repeat(2000) }).slice(0, 800);
   const cut = parseStates(`${ factLine('p-ws-2', 'yes', 1, head) }@@end\n`).facts.get('p-ws-2');
 
-  assert.equal(cut.event, '', 'the rules\' inputs are as they were');
+  assert.equal(cut.event, 'UserPromptSubmit', 'the members whole before the cut');
   assert.equal(cut.stamp, Date.parse('2026-11-14T12:00:00.000Z'));
+  // Cut before the time ends: the time read out of the bytes is all there is.
+  const early = parseStates(`${ factLine('p-ws-2', 'yes', 1, head.slice(0, 40)) }@@end\n`).facts.get('p-ws-2');
+
+  assert.equal(early.event, 'UserPromptSubmit');
+  assert.equal(early.at, '');
 
   assert.equal(bornStamp('2026-11-14T12:00:00.123Z\n'), '2026-11-14T12:00:00.123Z');
   assert.equal(bornStamp('2026-11-14T12:00:00Z'), '2026-11-14T12:00:00.000Z');

@@ -141,9 +141,7 @@ export default {
           name="icon-info"
           size="sm"
           tone="muted"
-          :title="def.note"
-          :aria-label="def.note"
-          role="img"
+          :label="def.note"
         />
       </template>
       <template

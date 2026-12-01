@@ -38,7 +38,7 @@ import { whenLoggedIn } from './dashboard-app';
 import { startLiveFeed } from './live-feed';
 import { startDevSettings } from './settings-source';
 import { CHANNEL } from './channel';
-import { hideLivePillEarly } from './live-pill';
+import { hideLivePillEarly, tipLivePill } from './live-pill';
 
 // Init the package
 export default function(plugin: IPlugin): void {
@@ -49,6 +49,7 @@ export default function(plugin: IPlugin): void {
   // Live pill is taken out at once rather than once the Dev bar mounts (live-pill.ts). ──
   if (CHANNEL === 'live') {
     hideLivePillEarly();
+    tipLivePill();
   }
   // ── end onboarding ──
 

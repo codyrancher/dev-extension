@@ -24,6 +24,12 @@ export default {
   components: { SMenu },
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     /**
      * `[{ id, label, icon, what }]`, the default first.
      *
@@ -191,7 +197,7 @@ export default {
     },
   },
 
-  emits: ['pick', 'more'],
+  emits: ['pick', 'more', 'middle'],
 
   computed: {
     /**
@@ -260,6 +266,17 @@ export default {
       this.pick(this.chosen.id);
     },
 
+    /**
+     * A middle click on the face or on a row of the caret's menu: `middle` with that choice's id, for a host whose
+     * choices have something to show on one (the stage buttons' prompt and skill). Mousedown is prevented so the
+     * browser's autoscroll never starts.
+     */
+    middle(id, event) {
+      if (id) {
+        this.$emit('middle', id, event);
+      }
+    },
+
     more(event) {
       if (this.busy) {
         return;
@@ -272,6 +289,7 @@ export default {
 
 <template>
   <div
+    v-clean-tooltip="title || undefined"
     class="split-btn"
     :class="{ 'split-btn--block': block, 'split-btn--small': small, 'split-btn--pulse': pulse && !busy && !disabled }"
   >
@@ -284,9 +302,11 @@ export default {
       :aria-disabled="busy || faceDisabled ? 'true' : undefined"
       :aria-label="label || chosen.label"
       :aria-busy="busy ? 'true' : undefined"
-      v-clean-tooltip="chosen.what || undefined"
+      v-clean-tooltip="title ? undefined : chosen.what || undefined"
       :data-testid="testid || null"
       @click="pressFace"
+      @mousedown.middle.prevent
+      @auxclick.middle.stop.prevent="middle(chosen.id, $event)"
     >
       <i
         v-if="busy || done"
@@ -324,6 +344,7 @@ export default {
       :min-width="menuMin"
       :max-width="menuMax"
       @select="pick"
+      @aux="middle"
     >
       <template #toggle="{ open, toggle }">
         <button

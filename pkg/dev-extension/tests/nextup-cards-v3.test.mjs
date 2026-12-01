@@ -76,7 +76,7 @@ test('agentFigure: the Dev mark on every agent waiting on the person, in the ask
 
   assert.match(icon, /'dev-agent': \{\n\s+viewBox: '8 13 48 48',/);
   assert.ok(icon.includes(read('components/ClaudeLogo.vue').match(/d="([^"]+)"/)[1]), 'the mascot\'s own path');
-  assert.match(icon, /:role="label \? 'img' : undefined"\n\s+:aria-label="label \|\| undefined"\n\s+:aria-hidden="label \? undefined : 'true'"\n\s+:title="label \|\| undefined"/);
+  assert.match(icon, /:role="label \? 'img' : undefined"\n\s+:aria-label="label \|\| undefined"\n\s+:aria-hidden="label \? undefined : 'true'"\n\s+v-clean-tooltip="label \|\| title \|\| undefined"/);
   assert.match(icon, /&--size-xl \{ font-size: 20px; \}/);
   assert.doesNotMatch(icon, /from '\.\.\/\.\.\/components/, 'ui/ imports nothing outside itself');
 });
@@ -121,10 +121,13 @@ test('the card draws one split button: its caret the menu with dividers between 
   assert.doesNotMatch(widget, /__facts|factsLine|next-up-more|icon-actions|look-closer/);
   assert.match(widget, /if \(rows\.length && m\.group !== group\) \{\n\s+rows\.push\(\{ id: `divider-\$\{ rows\.length \}`, divider: true \}\);/);
   assert.match(widget, /const MENU_MIN = '200px';\nconst MENU_MAX = '320px';/);
-  assert.match(widget, /:more-sheet="narrow"/);
-  assert.match(widget, /:face-disabled="!!primaryOf\(item\)\.disabled"/);
-  assert.match(widget, /:right-icon="primaryOf\(item\)\.external \? 'icon-external-link' : ''"/);
-  assert.match(widget, /<UiActionSheet\n\s+v-if="sheetFor"\n\s+:title="cardTitle\(sheetFor\)"\n\s+:items="sheetItems\(sheetFor\)"/);
+  // One action button (ActionButton): on a phone its caret is a sheet of the same rows, Snooze's lengths under one.
+  assert.match(widget, /:sheet="narrow"/);
+  assert.match(widget, /:sheet-extra="sheetItems\(item\)"/);
+  assert.match(widget, /:sheet-title="cardTitle\(item\)"/);
+  assert.match(widget, /:face-disabled="!!primaryOf\(item\)\.disabled && !!buttonOf\(item\)\.face && buttonOf\(item\)\.face\.own"/);
+  assert.match(widget, /:right-icon="primaryOf\(item\)\.external && buttonOf\(item\)\.face && buttonOf\(item\)\.face\.own \? 'icon-external-link' : ''"/);
+  assert.match(read('components/actions/ActionButton.vue'), /<UiActionSheet\n\s+v-if="sheetOpen"\n\s+:title="sheetTitle \|\| \(button\.context \? button\.context\.name : ''\)"\n\s+:items="sheetItems"/);
   // Look first looks without starting anything: the workspace as it is, or the pull request's view.
   assert.match(widget, /if \(m\.id === 'look-first'\) \{\n(\s+\/\/[^\n]*\n)*\s+if \(m\.workspace\) \{\n\s+this\.openWorkspace\(item, m\.workspace, null\);/);
   const split = read('components/SplitButton.vue');
@@ -185,7 +188,7 @@ test('the Dev switcher pulses until the person has seen what live has, again for
   assert.equal(SWITCHER_SEEN_MS, 800);
   const shell = read('pages/DevShell.vue');
 
-  assert.match(shell, /return this\.pulse \? `Dev menu\. New: \$\{ this\.liveDiff\.why \}` : undefined;/);
+  assert.match(shell, /return this\.pulse \? `Workbench menu\. New: \$\{ this\.liveDiff\.why \}` : undefined;/);
   assert.match(shell, /return `dev-switcher-seen\.\$\{ this\.owner \|\| 'anyone' \}`;/);
   assert.match(shell, /if \(this\.menu && fp && fp !== this\.switcherSeen\) \{\n\s+this\.switcherSeen = fp;\n\s+writeKept\(this\.switcherSeenKey, fp\);/);
   const brand = read('ui/base/UiBrandButton.vue');

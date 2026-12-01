@@ -70,24 +70,25 @@ export default {
     cursor:      grabbing;
   }
 
+  // Standing on a page's footer when it has one (AppShell's `--dev-footer-h`), which stays the window's last strip.
   &--bottom {
     left:       0;
     right:      0;
-    bottom:     0;
+    bottom:     var(--dev-footer-h, 0px);
     border-top: 1px solid var(--border);
   }
 
   &--left {
     left:         0;
     top:          0;
-    bottom:       0;
+    bottom:       var(--dev-footer-h, 0px);
     border-right: 1px solid var(--border);
   }
 
   &--right {
     right:       0;
     top:         0;
-    bottom:      0;
+    bottom:      var(--dev-footer-h, 0px);
     border-left: 1px solid var(--border);
   }
 

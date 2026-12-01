@@ -223,9 +223,11 @@ test('the rail asks the rule for its stage actions and its skills, and draws no 
   assert.match(rail, /return applicableAction\(stageAction\(s, stage, this\.issue\), this\.actionFacts\);/);
   assert.match(rail, /skillsFor\(this\.status\.kind, this\.shown\)\.filter\(\(b\) => actionApplies\(b\.skill, this\.actionFacts\)\)/);
   assert.match(rail, /return stageFacts\(\{\n\s+status: this\.status, detail: this\.prDetail, viewer: this\.ghLogin, findings: this\.findingCount,\n\s+\}\);/);
-  // An empty row has no lead, and no lead draws no split button.
+  // An empty row has no lead; the button is the registry's (action-registry.mjs), and one with nothing that can run now
+  // draws nothing (one the person emptied is Edit actions… alone).
   assert.match(rail, /if \(!row\.length\) \{\n\s+return \{ lead: null, rest: \[\] \};/);
-  assert.match(rail, /v-if="actionLayout\.lead && steps\.length"/);
+  assert.match(rail, /return !!this\.railButton && \(!!this\.railButton\.face \|\| this\.railButton\.empty\);/);
+  assert.match(rail, /v-if="railShown && steps\.length"/);
 });
 
 test('the pull request view\'s header agrees: no Re-run on a passing CI, Mark ready only on a green draft', () => {

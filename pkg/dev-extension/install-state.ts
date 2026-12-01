@@ -17,7 +17,7 @@ import {
 type Json = any;
 
 export type InstallStepStatus = 'pending' | 'running' | 'ready' | 'failed';
-export type InstallPhase = 'idle' | 'needs-consent' | 'bootstrapping' | 'upgrading' | 'ready' | 'degraded' | 'needs-admin' | 'no-access';
+export type InstallPhase = 'idle' | 'needs-consent' | 'bootstrapping' | 'upgrading' | 'ready' | 'degraded' | 'needs-admin';
 
 export interface InstallStep {
   id: string;
@@ -201,11 +201,11 @@ export function markDevApiReachable(reachable: boolean, status = 0) {
   syncPhase();
 }
 
-/** The person is not an admin, and dev-api does not answer them: `no-access` when Dev is set up, `needs-admin` when it is not. */
-export function markNeedsAdmin(kind: 'needs-admin' | 'no-access' = 'needs-admin') {
+/** The person is not an admin, and dev-api is not answering at all (5xx or no answer): the gate's "not answering" card. */
+export function markNeedsAdmin() {
   installState.checked = true;
   if (!installState.devApiReachable) {
-    installState.phase = kind;
+    installState.phase = 'needs-admin';
   }
 }
 

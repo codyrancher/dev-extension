@@ -158,6 +158,11 @@ export interface EvidenceSection {
    * and its accessible name says `said` ("3 drafted replies to go"), since a bare number names nothing.
    */
   attention?: { count: number; said: string };
+  /**
+   * The pull request's count once its link stands for the sections its view covers (PR_VIEW_SECTIONS): the
+   * findings and drafted replies to go and the comments new to the person, all of them. Null with none.
+   */
+  covered?: { count: number; said: string } | null;
   /** Drawn shut, for a section that is reference rather than news. The page remembers the rest. */
   collapsed?: boolean;
   /**
@@ -1222,17 +1227,34 @@ function looseDrafts(d: Json): Json[] {
  * its own read. `findings: false` leaves the findings out, for a stage whose Findings link already counts them.
  * `said` is what the count is, for a link's accessible name: "3 drafted replies and 1 finding to go".
  */
-export function prToGo(d: Json, { reviews = null, findings = true }: { reviews?: Json[] | null; findings?: boolean } = {}): { replies: number; findings: number; count: number; said: string } {
+export function prToGo(d: Json, { reviews = null, findings = true, comments = 0 }: { reviews?: Json[] | null; findings?: boolean; comments?: number } = {}): { replies: number; findings: number; comments: number; count: number; said: string } {
   const gone = new Set(reviews ? draftsBeyondThreads(looseDrafts(d), [], reviews).unplaced.map((r: Json) => Number(r.id)) : []);
   const replies = repliesTally((d?.replyDrafts || []).map((r: Json) => ({ drafts: [{ status: gone.has(Number(r.id)) ? 'pending' : r.status }] })));
   const unsent = findings ? itemTally(findingsItem(d, { pr: Number(d?.meta?.number) || 0, repo: String(d?.meta?.repo || DEFAULT_REPO) })) : null;
   const r = replies ? replies.all - replies.good : 0;
   const f = unsent ? unsent.all - unsent.good : 0;
-  const said = [r ? `${ r } drafted repl${ r === 1 ? 'y' : 'ies' }` : '', f ? `${ f } finding${ f === 1 ? '' : 's' }` : ''].filter(Boolean).join(' and ');
+  const c = Math.max(0, Number(comments) || 0);
+  const parts = [r ? `${ r } drafted repl${ r === 1 ? 'y' : 'ies' }` : '', f ? `${ f } finding${ f === 1 ? '' : 's' }` : ''].filter(Boolean);
+  const toGo = parts.length ? `${ parts.join(' and ') } to go` : '';
+  const fresh = c ? `${ c } new comment${ c === 1 ? '' : 's' }` : '';
 
   return {
-    replies: r, findings: f, count: r + f, said: said ? `${ said } to go` : '',
+    replies: r, findings: f, comments: c, count: r + f + c, said: [toGo, fresh].filter(Boolean).join(', '),
   };
+}
+
+/**
+ * The sections the pull request view shows itself - its Conversation, Commits and Findings tabs - which the
+ * workspace's links leave out once there is a pull request to open (the person, 2026-12-01: "All the ones that
+ * are covered in the pr can be removed from the workspace"). They stay in the evidence, for a link into one.
+ */
+export const PR_VIEW_SECTIONS = ['your-threads', 'since-push', 'round-commits', 'earlier-rounds', 'since-review', ...FINDINGS_SECTIONS];
+
+/** The comments new to the person in those sections: the ones since their last push, and new replies in their threads. */
+export function newComments(sections: EvidenceSection[]): number {
+  const comments = (id: string) => (sections.find((s) => s.id === id)?.items || []).filter((i: Json) => i.kind === 'comments').flatMap((i: Json) => i.items || []);
+
+  return comments('since-push').length + comments('your-threads').filter((c: Json) => c.fresh).length;
 }
 
 /** What the reviews were read at: their submissions, so a review submitted since is a reason to read them again. */
@@ -1684,6 +1706,10 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
     if (toGo.count) {
       pull.attention = { count: toGo.count, said: toGo.said };
     }
+    // And once its link stands for the sections its view covers, everything in them that needs the person.
+    const all = prToGo(d, { reviews: have.reviews?.list ?? null, findings: true, comments: newComments(sections) });
+
+    pull.covered = all.count ? { count: all.count, said: all.said } : null;
   }
 
   return sections;

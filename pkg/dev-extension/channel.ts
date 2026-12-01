@@ -829,6 +829,19 @@ const LIVE_STATES: PillState[] = ['live', 'waiting', 'signin', 'stuck'];
 /** What the live badge's tooltip says, as the gate draws it. */
 const LIVE_TITLE = 'This tab runs the live build. Click to go back to stable.';
 
+/**
+ * The badge's hover text. Not a `title`, which is the browser's own tooltip: the product draws it as Workbench's once
+ * it starts (live-pill.ts, tipLivePill), reading it from here, since the gate evaluates nothing of the shell.
+ */
+function pillTip(el: HTMLElement, text: string): void {
+  el.dataset.tip = text;
+  const options = (el as Any).__tooltipOptions__;
+
+  if (options) {
+    options.content = text;
+  }
+}
+
 /** The badge's height: its line, with no padding above or below it. */
 const PILL_HEIGHT = 18;
 /** The height of the header the badge sits in when there is none to measure: the Dev pages' own and the shell's. */
@@ -1043,7 +1056,7 @@ function drawPill(pill: PillState, why = '', path = ''): void {
   }
   followHeaderForPill();
   el.dataset.state = pill;
-  el.title = pill === 'stuck' ? `The live build did not start (${ why }). Click to go back to stable.` : LIVE_TITLE;
+  pillTip(el, pill === 'stuck' ? `The live build did not start (${ why }). Click to go back to stable.` : LIVE_TITLE);
 }
 
 /**
@@ -1067,7 +1080,7 @@ export function noteOnBadge(note: string): void {
 
   el.textContent = !note ? 'Live' : (failed ? 'Live ⚠' : 'Live ↻');
   el.style.background = failed ? 'var(--dev-failed-fill, #b13333)' : 'var(--dev-live-fill, #a21caf)'; // ── theme ── tokens
-  el.title = note ? `${ note } Click to go back to stable.` : LIVE_TITLE;
+  pillTip(el, note ? `${ note } Click to go back to stable.` : LIVE_TITLE);
 }
 
 /**

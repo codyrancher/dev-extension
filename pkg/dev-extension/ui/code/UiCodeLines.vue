@@ -305,7 +305,7 @@ export default {
           v-if="twoSided"
           class="ui-cl__no"
           aria-hidden="true"
-          :title="row.flag || undefined"
+          v-clean-tooltip="row.flag || undefined"
         >{{ row.old ?? '' }}</span>
         <span
           class="ui-cl__no"

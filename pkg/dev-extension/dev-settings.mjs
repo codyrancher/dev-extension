@@ -5,8 +5,9 @@
 // external-services-api, each through `devSettingsFrom` here, so the three read a key the same way.
 // A value set in a service's Deployment env (the DEV_* names below) wins over the ConfigMap, as it
 // did before the ConfigMap existed. Every key may be unset, and unset is safe and quiet: the feature
-// that needs it is off, or says in one line which key is missing. Nothing falls back to a person, a
-// host or an account. pkg/dev-extension/CLAUDE.md lists the keys.
+// that needs it is off, or says in one line which key is missing. Nothing falls back to a person or an
+// account; the two exceptions are hosts, the Jira and Confluence servers, which are fixed rather than
+// configured (the person, 2026-11-30): unset, they are SUSE's. pkg/dev-extension/CLAUDE.md lists the keys.
 //
 // Pure, and shared: dev-api and external-services-api inline it (scripts/server-bundle.mjs), so every
 // top-level name starts with `devSettings`/`DEV_SETTINGS_`.
@@ -25,10 +26,10 @@ export const DEV_SETTINGS_KEYS = {
     env: 'DEV_AI_SKILLS_REPO', about: 'owner/name of the repository the agents\' skills come from. Unset: no skills are installed from a repository',
   },
   jiraBase: {
-    env: 'DEV_JIRA_BASE', about: 'https address of the Jira server. Unset: Jira is not connected',
+    env: 'DEV_JIRA_BASE', about: 'https address of the Jira server. Unset: SUSE\'s Jira, which is fixed rather than configured',
   },
   confluenceBase: {
-    env: 'DEV_CONFLUENCE_BASE', about: 'https address of the Confluence server. Unset: Confluence is not connected',
+    env: 'DEV_CONFLUENCE_BASE', about: 'https address of the Confluence server. Unset: SUSE\'s Confluence, which is fixed rather than configured',
   },
   jiraQueue: {
     env: 'DEV_JIRA_QUEUE', about: 'JSON: the saved filter per queue ({"filters":{"new":1,...},"dashboard":2,"teamField":"customfield_1","team":"UI"}). Unset: My Work shows no Jira queues',
@@ -45,6 +46,9 @@ export const DEV_SETTINGS_KEYS = {
 };
 
 const DEV_SETTINGS_REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+
+/** The Jira and Confluence servers when nothing sets them: fixed, not configured (the person, 2026-11-30). */
+export const DEV_SETTINGS_FIXED = { jiraBase: 'https://jira.suse.com', confluenceBase: 'https://confluence.suse.com' };
 
 function devSettingsText(data, env, key) {
   const fromEnv = env?.[DEV_SETTINGS_KEYS[key].env];
@@ -119,8 +123,8 @@ export function devSettingsFrom(data = {}, env = {}) {
   return {
     extensionRepo:     devSettingsRepo(devSettingsText(data, env, 'extensionRepo')),
     skillsRepo:        devSettingsRepo(devSettingsText(data, env, 'skillsRepo')),
-    jiraBase:          devSettingsBase(devSettingsText(data, env, 'jiraBase')),
-    confluenceBase:    devSettingsBase(devSettingsText(data, env, 'confluenceBase')),
+    jiraBase:          devSettingsBase(devSettingsText(data, env, 'jiraBase')) || DEV_SETTINGS_FIXED.jiraBase,
+    confluenceBase:    devSettingsBase(devSettingsText(data, env, 'confluenceBase')) || DEV_SETTINGS_FIXED.confluenceBase,
     jiraQueue:         devSettingsQueue(devSettingsText(data, env, 'jiraQueue')),
     jiraTriageOwner:   devSettingsTriageOwner(devSettingsText(data, env, 'jiraTriageOwner'), env?.DEV_JIRA_TRIAGE_OWNER_LABEL),
     instanceAdminOrgs: [...new Set(devSettingsText(data, env, 'instanceAdminOrgs').split(/[\s,]+/).filter((id) => /^\d{1,12}$/.test(id)))],

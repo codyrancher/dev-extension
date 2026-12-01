@@ -112,7 +112,7 @@ export default {
     :href="href"
     :target="external ? '_blank' : undefined"
     :rel="external ? 'noopener noreferrer' : undefined"
-    :title="title || undefined"
+    v-clean-tooltip="title || undefined"
   >
     <slot />
   </a>
@@ -135,7 +135,7 @@ export default {
     ]"
     :style="color || hue ? { '--ui-chip-tint': color || `var(--dev-hue-${ hue })` } : undefined"
     :disabled="disabled"
-    :title="title || undefined"
+    v-clean-tooltip="title || undefined"
   >
     <slot />
   </button>

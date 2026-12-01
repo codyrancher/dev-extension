@@ -106,5 +106,5 @@ export function previewRemovalRows(phase, now = Date.now()) {
 export const SETUP_PREVIEWS = [
   'consent', 'checks-running', 'checks-local', 'checks-nodes', 'checks-size', 'checks-size-warn', 'checks-arch', 'checks-unreadable', 'checks-leftover', 'checks-leftover-terminating', 'checks-leftover-folders', 'checks-leftover-newer',
   'progress', 'progress-slow', 'progress-interrupted', 'progress-browser-failed', ...Object.keys(PREVIEW_FAILURES).map((id) => `progress-failed-${ id }`),
-  'ready', 'ready-browser', 'ready-browser-failed', 'not-set-up', 'no-access', 'down', 'removing', 'removing-stuck', 'removed', 'removed-reinstall', 'notice', 'remove-review',
+  'ready', 'ready-browser', 'ready-browser-failed', 'down', 'removing', 'removing-stuck', 'removed', 'removed-reinstall', 'notice', 'remove-review',
 ];

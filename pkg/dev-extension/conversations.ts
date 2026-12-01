@@ -38,6 +38,7 @@ import { forkTitle } from './pane-fork.mjs';
 import { socketAskSegment } from './socket-ask.mjs';
 import { uiAggStreamUrl } from './ui-aggregator-stream.mjs';
 import { watch as watchPath, pushed } from './events';
+import { LAUNCH_CLIS, launchOptionsOf } from './launch-options.mjs';
 
 /** How to open a terminal on one conversation, and what it is: the workspace and the id. */
 export interface Attachment {
@@ -135,6 +136,19 @@ export interface ConversationNow {
    * from a dev-api older than the field, which reads as null.
    */
   cost?: number | null;
+  /**
+   * What its pane was started with (`<id>.launch`, launch-options.mjs), each '' for the CLI's own default.
+   * Absent for one made with nothing to say, and from a dev-api older than the field.
+   */
+  launch?: ConversationLaunch;
+}
+
+/** A conversation's CLI and what it was started with: launch-options.mjs's four, each '' for the CLI's default. */
+export interface ConversationLaunch {
+  cli: string;
+  model: string;
+  effort: string;
+  mode: string;
 }
 
 /** Look now, for a caller that has just changed something. One call, best effort. */
@@ -270,6 +284,35 @@ export interface ConversationAsk {
   prepare?: boolean;
 }
 
+/**
+ * What each conversation this tab made was started with, as dev-api answered when it made it (its
+ * defaults applied): the chat's model pill draws it from the first frame, before the CLI has said
+ * anything and before dev-api's document carries the launch.
+ */
+const launchesMade = new Map<string, ConversationLaunch & { at: number }>();
+
+/** What a conversation was started with, from the document's record or from this tab's own making of it; null when neither says. */
+export function conversationLaunch(id: string, record?: Json): ConversationLaunch | null {
+  const listed = record?.launch;
+
+  if (listed && typeof listed === 'object') {
+    const cli = LAUNCH_CLIS.includes(listed.cli) ? listed.cli : '';
+
+    return { cli, ...launchOptionsOf(cli || 'claude', listed) };
+  }
+
+  const made = launchesMade.get(id);
+
+  // An id ended and handed out again is another conversation: born well after this tab made the one it knew.
+  if (!made || Date.parse(record?.born || '') > made.at + 120_000) {
+    return null;
+  }
+
+  return {
+    cli: made.cli, model: made.model, effort: made.effort, mode: made.mode,
+  };
+}
+
 /** A new conversation, made by dev-api in one call: `{ id, title, cli, started }`. */
 export async function createConversation(ask: ConversationAsk): Promise<{ id: string; title: string; cli: string; started: boolean; queued?: string }> {
   const made = await conversationApi('/conversations', {
@@ -282,6 +325,9 @@ export async function createConversation(ask: ConversationAsk): Promise<{ id: st
 
   if (!isConversationId(String(made?.id || ''))) {
     throw new Error(`dev-api answered "${ String(made?.id || '').slice(0, 80) }" when asked for a conversation.`);
+  }
+  if (LAUNCH_CLIS.includes(made.cli)) {
+    launchesMade.set(made.id, { cli: made.cli, ...launchOptionsOf(made.cli, made), at: Date.now() });
   }
 
   return made;
@@ -617,6 +663,7 @@ export async function renameConversation(workspace: string, id: string, title: s
  * remove the conversation's directory together.
  */
 export async function endConversation(workspace: string, id: string): Promise<void> {
+  launchesMade.delete(id);
   await (await requireAgents()).agent.end(id);
 }
 

@@ -167,6 +167,8 @@ export default {
       /** The path open in the viewer, and an image from the transcript itself, open large. */
       viewerPath:     '',
       viewerData:     '',
+      /** The pictures in the message being written, open large at the one pressed (onGhostClick). */
+      draftView:      null,
       /**
        * How the log looks, kept per browser. Every one of these is a class on the root and
        * nothing else, so a preference is a line of CSS rather than a branch in the template.
@@ -1003,8 +1005,24 @@ export default {
       }
     },
 
-    /** A click on a marked name: what does that skill do? */
+    /** A click on a picture in the message: the pictures, large. A click on a marked name: what does that skill do? */
     async onGhostClick(event) {
+      const shot = event?.target?.closest?.('.mc-chat__draft-img img');
+
+      if (shot) {
+        event.preventDefault();
+        event.stopPropagation();
+        const all = [...(shot.closest('.ui-rich--ghost') || event.currentTarget).querySelectorAll('.mc-chat__draft-img img')];
+
+        this.draftView = {
+          items: all.map((img, n) => ({
+            kind: 'image', src: img.getAttribute('src') || '', label: `Screenshot ${ n + 1 }`, caption: '', at: '',
+          })),
+          start: Math.max(0, all.indexOf(shot)),
+        };
+
+        return;
+      }
       const name = event?.target?.dataset?.name;
 
       if (!name) {
@@ -1866,6 +1884,12 @@ export default {
       :items="[{ kind: 'image', src: viewerData, label: 'Image', caption: '', at: '' }]"
       @close="viewerData = ''"
     />
+    <MediaViewer
+      v-if="draftView"
+      :items="draftView.items"
+      :start="draftView.start"
+      @close="draftView = null"
+    />
 
     <Box
       v-if="statusLine"
@@ -2575,7 +2599,6 @@ export default {
                 data-testid="chat-input"
                 :rows="1"
                 :placeholder="view !== 'main' ? 'Messages go to the main conversation' : working ? 'Queue the next message…' : `Message ${ agentName } — / for commands`"
-                :title="'Enter to send, Shift+Enter for a new line, / for commands, paste an image to attach it'"
                 @keydown="onKeydown"
                 @keyup="syncCaret"
                 @click="syncCaret"

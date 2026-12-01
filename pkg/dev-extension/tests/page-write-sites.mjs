@@ -97,10 +97,11 @@ export const EXCEPTIONS = {
   // Onboarding P3's AWS ask: Rancher checks a key with AWS only through a cloud credential of its own.
   'rancher-credential': 'Rancher\'s cloud credential API as the person: made to check an AWS key through Rancher\'s own signing proxy, and deleted again when AWS refuses it or the person does not keep it, so nothing unchecked stays',
   // P2's design section 3: a provisioned Rancher's own admin password.
-  'instance-password': 'a person\'s press of "Set a new password" on a Rancher Dev made (P2\'s design section 3): once the instance\'s own Rancher took the new password, it is kept in the Installation\'s values (so its bundle renders it) and in the instance\'s Secret rancher-admin on the instance\'s own cluster, which no local aggregator route reaches',
   'admin-choice': 'an administrator\'s choice made as that administrator through the apiserver: whose GitHub token answers calls nobody can place (DEV_SECRET_OWNER on dev-api), and since onboarding P3 the Jira or Confluence address in dev-system/dev-settings, asked of an administrator at its first use. No release orders it by version and no aggregator route could authorize it more narrowly than the apiserver already does',
 };
 export const SITES = {
+  // Edit actions' Save: the action buttons' one document, and the edits kept before it let go.
+  'actions-store.ts:saveActions':                     ['dev-api'],
   'agent-defs.ts:deleteAgent':                        ['dev-api'],
   'agent-defs.ts:deleteAgentViaSteve':                ['fallback', 'dev-api'],
   'agent-defs.ts:runAutomation':                      ['dev-api'],
@@ -124,7 +125,6 @@ export const SITES = {
   'api.ts:setCloudCredentialPropagateViaSteve':       ['fallback'],
   'apps-plus.ts:ensureAppsPlusCrds':                  ['install'],
   'install-readiness.ts:kickWaitingPods':             ['install'],
-  'instance-password.ts:keepInstancePassword':        ['instance-password'],
   'install-remove.ts:clearRecord':                    ['removal'],
   'install-remove.ts:del':                            ['removal'],
   'install-remove.ts:extension':                      ['removal'],
@@ -156,6 +156,8 @@ export const SITES = {
   'connect.ts:checkFromCluster':                      ['dev-api'],
   'connect.ts:forgetAwsCredential':                   ['rancher-credential'],
   'connect.ts:confirmAuthor':                         ['dev-api'],
+  // The first fix's fork, made without an ask since 2026-11-30 (one GitHub ask, the token's), by the same dev-api write.
+  'connect.ts:requireAuthor':                         ['dev-api'],
   'connect.ts:revokeMadeToken':                       ['norman'],
   'connect.ts:saveClusterSetting':                    ['admin-choice'],
   'connect.ts:signOutBrowser':                        ['dev-api'],

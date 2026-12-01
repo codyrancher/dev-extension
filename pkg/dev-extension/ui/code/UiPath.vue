@@ -133,7 +133,7 @@ export default {
     class="ui-path"
     :class="[`ui-path--size-${ size }`, `ui-path--weight-${ weight }`, { 'ui-path--mono': mono }]"
     :style="wholeStyle"
-    :title="path"
+    v-clean-tooltip="path || undefined"
   >
     <span class="ui-path__whole">{{ path }}</span>
     <span

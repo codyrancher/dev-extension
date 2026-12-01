@@ -10,17 +10,18 @@
  * Tools page's VPN card.
  */
 import {
-  Box, Stack, UiBanner, UiButton, UiField, UiIcon, UiLink, UiModal, UiSecretInput, UiText,
+  Box, Row, Stack, UiBanner, UiButton, UiField, UiIcon, UiLink, UiModal, UiSecretInput, UiText,
 } from '../ui';
 import { vpnLogin, vpnDismiss } from '../vpn';
 import { promptForSecret } from '../secret-prompt';
 import { stamp } from '../automations';
+import { CONNECTION_VPN_CODE } from '../connections.mjs';
 
 export default {
   name: 'VpnLogin',
 
   components: {
-    Box, Stack, UiBanner, UiButton, UiField, UiIcon, UiLink, UiModal, UiSecretInput, UiText,
+    Box, Row, Stack, UiBanner, UiButton, UiField, UiIcon, UiLink, UiModal, UiSecretInput, UiText,
   },
 
   props: {
@@ -38,6 +39,7 @@ export default {
       /** Logged in: the button says so for a moment before the prompt closes. */
       connected: false,
       otp: '', busy: false, error: '',
+      copy:      CONNECTION_VPN_CODE,
     };
   },
 
@@ -104,8 +106,8 @@ export default {
 
 <template>
   <UiModal
-    title="Enter your VPN code"
-    size="medium"
+    :title="copy.title"
+    width="sm"
     data-testid="vpn-login"
     @close="notNow"
   >
@@ -126,15 +128,20 @@ export default {
           <UiText tone="muted"> {{ stamp(ask.at) }}</UiText><template v-if="ask.reason"> - {{ ask.reason }}</template>
         </UiText>
       </Stack>
-      <UiText
-        as="p"
-        tone="muted"
-      >
-        The lab's VPN ends every session after a day; one login reconnects every workspace.
-        <template v-if="status.note && status.phase !== 'off'">
-          Last: {{ status.note }}
-        </template>
-      </UiText>
+      <Stack gap="1">
+        <UiText as="p">
+          {{ copy.what }}
+        </UiText>
+        <UiText
+          as="p"
+          tone="secondary"
+        >
+          {{ copy.why }}
+          <template v-if="status.note && status.phase !== 'off'">
+            Last: {{ status.note }}
+          </template>
+        </UiText>
+      </Stack>
       <!--
         What the last read of the store said, beside the form rather than instead of it: that read can be
         older than the store, and a login reads the store again and answers with what it really lacks.
@@ -145,7 +152,7 @@ export default {
         data-testid="vpn-login-missing"
       >
         <UiText>
-          A login needs {{ missing.join(', ') }} in your secret store.
+          Your VPN connection is missing {{ missing.join(', ') }}.
           <!-- onboarding: connected in place rather than in Settings (install-onboarding F20) -->
           <UiButton
             variant="link"
@@ -178,25 +185,22 @@ export default {
       />
     </Stack>
     <template #footer>
-      <UiButton
-        variant="primary"
-        :disabled="busy || connected || !otp.trim()"
-        :busy="busy"
-        :done="connected"
-        done-label="Connected: workspaces can reach the lab"
-        data-testid="vpn-login-submit"
-        @click="submit"
+      <Row
+        justify="end"
+        fill
       >
-        {{ busy ? 'Connecting…' : 'Log in' }}
-      </UiButton>
-      <UiButton
-        variant="secondary"
-        :disabled="busy"
-        data-testid="vpn-login-later"
-        @click="notNow"
-      >
-        Not now
-      </UiButton>
+        <UiButton
+          variant="primary"
+          :disabled="busy || connected || !otp.trim()"
+          :busy="busy"
+          :done="connected"
+          done-label="Connected: workspaces can reach the lab"
+          data-testid="vpn-login-submit"
+          @click="submit"
+        >
+          {{ busy ? 'Connecting…' : 'Sign in' }}
+        </UiButton>
+      </Row>
     </template>
   </UiModal>
 </template>

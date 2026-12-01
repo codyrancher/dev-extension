@@ -6,6 +6,12 @@ export default {
   name: 'UiBadge',
 
   props: {
+    /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
+    title: {
+      type:    String,
+      default: '',
+    },
+
     tone: {
       type:      String,
       default:   'default',
@@ -23,6 +29,7 @@ export default {
 
 <template>
   <span
+    v-clean-tooltip="title || undefined"
     class="ui-badge"
     :class="[`ui-badge--tone-${ tone }`, `ui-badge--size-${ size }`]"
   >

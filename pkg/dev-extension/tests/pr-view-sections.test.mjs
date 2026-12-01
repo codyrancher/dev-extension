@@ -1,7 +1,7 @@
 /**
  * The pull request view's conversation by section (its second design, 2026-11-30): which section each entry is in
  * under each view, each section's own filters and their defaults, All and Clear, what a row says on its one line, and
- * the checks as a Context row. The view draws these (workspace-pr-layout.test.mjs holds it to drawing them).
+ * what the Checks tab says, the checks having no row. The view draws these (workspace-pr-layout.test.mjs holds it to drawing them).
  *
  * `node --test pkg/dev-extension/tests/*.test.mjs`.
  */
@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  FEED_KINDS, THREAD_PARTS, entryKind, kindOn, feedSections, sectionShown, setSectionKinds, feedRow, checksRow,
+  FEED_KINDS, THREAD_PARTS, entryKind, kindOn, feedSections, sectionShown, setSectionKinds, feedRow, checksTabCount,
 } from '../components/pr/pr-view.mjs';
 
 const summary = {
@@ -49,7 +49,7 @@ const entries = [
 test('every row has one kind, and every kind an icon and a hue of the palette', () => {
   assert.deepEqual(entries.map(entryKind), ['threads', 'threads', 'outdated', 'resolved', 'drafts', 'reviews', 'commits', 'commits', 'bots', 'activity']);
   assert.equal(entryKind(summary), 'summary');
-  assert.equal(entryKind({ kind: 'checks' }), 'checks');
+  assert.ok(!FEED_KINDS.some((k) => k.id === 'checks'), 'the checks are the Checks tab\'s, not a row kind');
   for (const k of [...FEED_KINDS, ...THREAD_PARTS]) {
     assert.ok(k.icon && k.label, k.id);
     assert.ok(['violet', 'blue', 'green', 'orange', 'red', 'teal', 'gray', 'mauve'].includes(k.hue), k.id);
@@ -72,17 +72,25 @@ test('Waiting: Context, then what waits on others', () => {
   assert.deepEqual(sections[1].entries.map((e) => e.key), ['t:2']);
 });
 
-test('Everything: Context, Needs you, Waiting on others, Done and History, each entry in the first that takes it', () => {
+test('Everything: Context (with the pushes since your review), Needs you, Waiting on others, Done and History, each entry in the first that takes it', () => {
   const sections = feedSections({ entries, view: 'all', context: [summary] });
 
   assert.deepEqual(sections.map((s) => s.id), ['context', 'needs', 'waiting', 'done', 'history']);
-  assert.deepEqual(sections[0].entries.map((e) => e.key), ['summary']);
+  assert.deepEqual(sections[0].entries.map((e) => e.key), ['summary', 'c:1']);
   assert.deepEqual(sections[3].entries.map((e) => e.key), ['t:4']);
-  assert.deepEqual(sections[4].entries.map((e) => e.key), ['r:9', 'c:1', 'c:0', 'b:1', 'w:1']);
+  assert.deepEqual(sections[4].entries.map((e) => e.key), ['r:9', 'c:0', 'b:1', 'w:1']);
   const all = sections.flatMap((s) => s.entries.map((e) => e.key));
 
   assert.equal(new Set(all).size, all.length, 'no entry twice');
   assert.equal(all.length, entries.length + 1);
+});
+
+test('a review with no words of its own has no row', () => {
+  const silent = { key: 'r:10', kind: 'review', review: { label: 'requested changes', tone: 'error', body: '' }, who: 'you', preview: '', age: '3d' };
+  const keys = feedSections({ entries: [...entries, silent], view: 'all', context: [summary] }).flatMap((s) => s.entries.map((e) => e.key));
+
+  assert.ok(!keys.includes('r:10'));
+  assert.ok(keys.includes('r:9'), 'a review that says something keeps its row');
 });
 
 test('a section with nothing in it is not drawn', () => {
@@ -145,12 +153,11 @@ test('a row\'s line: a thread\'s first words, its place, its state, the last rep
   assert.equal(feedRow(summary).words, 'Changes requested by you.', 'a page-made row says its own');
 });
 
-test('the checks as a Context row: failing first, else running, else passing; none with no checks', () => {
-  assert.equal(checksRow({}), null);
-  assert.deepEqual(checksRow({ total: 40, failing: 2, pending: 0 }, [{ name: 'color-lint' }, { name: 'e2e' }]), {
-    key: 'checks', kind: 'checks', count: 2, title: '2 checks failing', place: '38 of 40 passed', words: 'color-lint, e2e', badges: [{ label: 'failing', tone: 'error' }],
-  });
-  assert.equal(checksRow({ total: 5, pending: 1 }).title, '1 check running');
-  assert.deepEqual(checksRow({ total: 5 }).badges, [{ label: 'passing', tone: 'done' }]);
-  assert.equal(checksRow({ total: 5 }).title, 'Every check passed');
+test('the Checks tab says failing, else running, else passing; nothing before any check reports', () => {
+  assert.deepEqual(checksTabCount({}), { count: '', tone: '' });
+  assert.deepEqual(checksTabCount({ total: 40, failing: 2, pending: 1 }), { count: '2 failing', tone: 'error' });
+  assert.deepEqual(checksTabCount({ total: 40, failing: 2 }, true), { count: 2, tone: 'error' });
+  assert.deepEqual(checksTabCount({ total: 5, pending: 1 }), { count: '1 running', tone: 'attention' });
+  assert.deepEqual(checksTabCount({ total: 5 }), { count: 'passing', tone: 'done' });
+  assert.deepEqual(checksTabCount({ total: 5 }, true), { count: '✓', tone: 'done' });
 });

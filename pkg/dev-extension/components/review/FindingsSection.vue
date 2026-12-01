@@ -31,7 +31,7 @@ import {
 } from '../../reviews';
 import { readCommentStyle } from '../../comment-style';
 import {
-  FINDING_VERDICTS, REPLY_SENDS, FINDINGS_SECTIONS, findingsTally, repliesTally, markersOf, markState, nextToGo, countLine, uploadsIn, uploadBlocker, postFindings,
+  FINDING_VERDICTS, REPLY_SENDS, FINDINGS_SECTIONS, findingsTally, repliesTally, markersOf, markState, nextToGo, uploadsIn, uploadBlocker, postFindings,
   isSkipped, shipWithoutQuestion, shipWithoutComments, shippedLine,
 } from '../../review-findings';
 import { findingsLinkRows } from '../../rail-links.mjs';
@@ -318,13 +318,12 @@ export default {
       return t ? `${ t.all }/${ t.good }/${ t.skipped || 0 }` : '';
     },
 
-    count() {
-      return countLine(this.tally, this.narrow);
-    },
-
-    /** The position row: always under a heading, else the pager with more than one, the count line with anything to mark. */
+    /**
+     * The position row: always under a heading, else the pager with more than one. No "n marked good · n to go"
+     * beside it (the person, 2026-12-01): the boxes already say which are done.
+     */
     positioned() {
-      return !!this.heading || this.paged || !!this.count;
+      return !!this.heading || this.paged;
     },
 
     host() {
@@ -957,7 +956,7 @@ export default {
     <template v-if="it">
       <!--
         Where you are: at the top of the sheet's scroller while a long finding or its discussion scrolls. Under a
-        heading: the heading and the count first, then 20, then the boxes, on a raised box's ground and padded 10 a
+        heading: the heading first, then 20, then the boxes, on a raised box's ground and padded 10 a
         side; on a phone the heading's line, then the boxes on a row of their own, stuck together.
       -->
       <StickyBar
@@ -994,23 +993,6 @@ export default {
                 >
                   {{ heading }}
                 </UiText>
-                <template v-if="count">
-                  <UiText
-                    :size="narrow ? 'md' : 'sm'"
-                    tone="muted"
-                  >
-                    ·
-                  </UiText>
-                  <UiText
-                    :size="narrow ? 'md' : 'sm'"
-                    tone="muted"
-                    tabular
-                    nowrap
-                    data-testid="findings-count"
-                  >
-                    {{ count }}
-                  </UiText>
-                </template>
               </Row>
             </Box>
             <UiPager
@@ -1021,16 +1003,6 @@ export default {
               :noun="isFindings ? 'finding' : 'thread'"
               @page="(p, ev) => go(p - 1, ev)"
             />
-            <UiText
-              v-if="count && !heading"
-              size="sm"
-              tone="muted"
-              tabular
-              nowrap
-              data-testid="findings-count"
-            >
-              {{ count }}
-            </UiText>
           </Row>
         </Box>
       </StickyBar>

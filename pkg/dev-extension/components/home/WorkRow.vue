@@ -4,11 +4,16 @@
 // so the setup gate, the confirm before a merge and the error all happen here, beside the row.
 import { defineAsyncComponent } from 'vue';
 import {
-  Row, Stack, UiItemCard, UiText, UiSplitButton, UiButton,
+  Row, Stack, UiItemCard, UiText, UiButton,
 } from '../../ui';
-import { workspaceRoute } from '../../home/run-action';
+import ActionButton from '../actions/ActionButton.vue';
+import { workspaceRoute, runAction, runPromptAction } from '../../home/run-action';
 import { workspaceEmbeds } from '../../home/open-workspace';
-import { runAction } from '../../home/run-action';
+import { actionButton, actionPrompt, placeActionId } from '../../action-registry.mjs';
+import { actionsDoc } from '../../actions-store';
+import { queueFacts } from '../../stage-facts.mjs';
+import { advisoryOf } from '../../reviews';
+import { jiraBase } from '../../jira';
 import { connect } from '../../home/setup-gate';
 import { home } from '../../home/home-data';
 
@@ -26,7 +31,7 @@ export default {
   name: 'HomeWorkRow',
 
   components: {
-    Row, Stack, UiItemCard, UiText, UiSplitButton, UiButton, WorkspaceModal,
+    Row, Stack, UiItemCard, UiText, UiButton, ActionButton, WorkspaceModal,
   },
 
   props: {
@@ -126,11 +131,54 @@ export default {
       return home.setup?.checked && home.setup.canAct === false ? 'Waiting for Dev to finish installing' : '';
     },
 
-    options() {
-      const [primary, ...menu] = [this.actions.primary, ...this.actions.menu].map((one) => ({ id: one.id, label: one.label, icon: one.icon }));
+    /** The placeholders' values for this row (action-registry.mjs), by name. */
+    rowVars() {
+      const r = this.row || {};
+      const repo = r.repo || 'rancher/dashboard';
+      const n = Number(r.number) || 0;
+      const vars = { repo, title: this.shownTitle, workspace: this.context?.workspace || '' };
 
-      // The caret's first line is the facts the card no longer draws (cards-grid.md §4); pressing it does nothing.
-      return [primary, ...(this.factsLine ? [{ id: '__facts', label: this.factsLine, icon: 'icon-info' }] : []), ...menu];
+      if (['review', 'mine', 'bot'].includes(this.kind) && n) {
+        Object.assign(vars, {
+          pr: `#${ n }`, prNumber: String(n), prUrl: r.url || `https://github.com/${ repo }/pull/${ n }`, subject: `${ repo } PR #${ n }`, context: `$CLAUDE_HARNESS_API/my-work/pr/${ n }`, contextClause: ` - its context: $CLAUDE_HARNESS_API/my-work/pr/${ n }.`, failures: `(read them from $CLAUDE_HARNESS_API/my-work/pr/${ n }/ci)`,
+        });
+        if (this.kind === 'bot') {
+          vars.bump = `$CLAUDE_HARNESS_API/my-work/dependabot/pr/${ n }/review-context`;
+        }
+      } else if (this.kind === 'issue' && n) {
+        Object.assign(vars, {
+          issue: `#${ n }`, issueNumber: String(n), issueUrl: r.url || `https://github.com/${ repo }/issues/${ n }`, subject: `${ repo } issue #${ n }`,
+        });
+      } else if (this.kind === 'jira' && r.key) {
+        Object.assign(vars, {
+          bug: r.key, bugUrl: r.url || `${ jiraBase() }/browse/${ r.key }`, bugContext: `$CLAUDE_HARNESS_API/my-work/jira/${ r.key }`, subject: r.key,
+        });
+      } else if (this.kind === 'advisory') {
+        Object.assign(vars, { advisory: advisoryOf(r), subject: r.title || r.slug || '' });
+      }
+
+      return vars;
+    },
+
+    /** The row's action button (action-registry.mjs): its own presses (row-actions.mjs) and every action of its list. */
+    button() {
+      const r = this.row || {};
+      const own = { mine: true, review: false, bot: false }[this.kind];
+      const offered = [this.actions.primary, ...this.actions.menu].map((one) => ({ id: placeActionId(one.id), host: one.id, label: one.label })).filter((one) => one.id);
+
+      return actionButton(`row-${ this.kind }`, {
+        vars: this.rowVars, facts: { ...(['review', 'mine', 'bot'].includes(this.kind) ? queueFacts(r) : {}), ...(own === undefined ? {} : { own }) }, offered, face: placeActionId(this.actions.primary.id), doc: actionsDoc(),
+      });
+    },
+
+    /**
+     * The caret's rows that are not actions: the facts the card no longer draws (cards-grid.md §4), which pressing
+     * does nothing, and any press of the row's that the table does not know, so nothing it offered is lost.
+     */
+    extraRows() {
+      const unknown = [this.actions.primary, ...this.actions.menu].filter((one) => !placeActionId(one.id)).map((one) => ({ id: `own:${ one.id }`, label: one.label, icon: one.icon }));
+
+      return [...(this.factsLine ? [{ id: '__facts', label: this.factsLine, icon: 'icon-info' }] : []), ...unknown];
     },
 
     /** `#n · owner/repo (when not the default) · state`, plain. */
@@ -144,7 +192,7 @@ export default {
     },
 
     label() {
-      return this.busy ? 'Working…' : this.actions.primary.label;
+      return this.busy ? 'Working…' : (this.button.face?.label || 'Edit actions…');
     },
   },
 
@@ -166,8 +214,27 @@ export default {
       }
     },
 
-    async pick(id) {
-      if (this.busy || this.blocked || id === '__facts') {
+    /** A press of the button: the row's own as it always ran, or a prompt or script started in its workspace. */
+    run(id) {
+      const item = this.button.items.find((one) => one.id === id);
+
+      if (item?.own) {
+        return this.pick(item.host);
+      }
+      const sent = item ? actionPrompt(id, this.rowVars, actionsDoc()) : null;
+
+      return sent ? this.pick('', sent) : undefined;
+    },
+
+    /** One of the caret's rows that is not an action: the facts (nothing), or a press the table does not know. */
+    extra(id) {
+      if (String(id).startsWith('own:')) {
+        this.pick(String(id).slice(4));
+      }
+    },
+
+    async pick(id, sent = null) {
+      if (this.busy || this.blocked || (!id && !sent)) {
         return;
       }
       this.busy = true;
@@ -175,9 +242,10 @@ export default {
       try {
         // The action picked carries where it lands: a dialog on the workspace page, or a link of its own.
         const picked = [this.actions.primary, ...this.actions.menu].find((one) => one.id === id) || {};
-        const result = await runAction(this.kind, id, this.row, {
-          router: this.$router, ...this.context, view: picked.view, href: picked.href,
-        });
+        const ctx = {
+          router: this.$router, ...this.context, view: picked.view, href: picked.href, vars: this.rowVars,
+        };
+        const result = sent ? await runPromptAction(this.kind, this.row, ctx, sent) : await runAction(this.kind, id, this.row, ctx);
 
         if (!result.ok && !result.cancelled) {
           this.failed = result;
@@ -192,7 +260,7 @@ export default {
           this.doneTimer = setTimeout(() => {
             this.doneNow = false;
           }, 2000);
-          this.$emit('done', id);
+          this.$emit('done', id || 'prompt');
         }
       } finally {
         this.busy = false;
@@ -291,21 +359,25 @@ export default {
       </Stack>
     </template>
     <template #footer>
-      <UiSplitButton
+      <ActionButton
+        :button="button"
+        :vars="rowVars"
+        :extra="extraRows"
         block
         variant="secondary"
-        :options="options"
-        :label="`${ actions.primary.label }: ${ shownTitle }`"
+        :label="`${ button.face ? button.face.label : 'Edit actions…' }: ${ shownTitle }`"
         :busy="busy"
         :done="doneNow"
         done-label="Done"
         :disabled="!!blocked"
         :title="blocked || undefined"
         :testid="`home-row-${ kind }`"
-        @pick="pick"
+        :sheet-title="shownTitle"
+        @run="run"
+        @extra="extra"
       >
         {{ label }}
-      </UiSplitButton>
+      </ActionButton>
       <WorkspaceModal
         v-if="open"
         :name="context.workspace || ''"

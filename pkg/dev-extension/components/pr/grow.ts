@@ -7,6 +7,7 @@
 // (field-sizing) where the browser can, so the control is for the cases where you want the
 // room before you have typed it.
 import type { Directive } from 'vue';
+import { tipOn } from '../../ui/tips';
 
 const TALL = 'ui-textarea--tall';
 /** What UiTextarea styles a box `v-grow` is on by: it grows with what is typed. */
@@ -33,11 +34,12 @@ export const vGrow: Directive<Grown> = {
 
     button.type = 'button';
     button.className = 'ui-textarea-grow';
-    button.title = 'Expand the box';
     button.textContent = '⤢';
     // In the tab order, with a name: the only way to the room it gives is not a pointer's.
     button.setAttribute('aria-label', 'Make the box taller');
     button.setAttribute('aria-pressed', 'false');
+    // Workbench's own tooltip rather than the browser's: the directive's hook, since this button is in no template.
+    tipOn(button, 'Expand the box');
     // UiTextarea's stylesheet is scoped to it: a control made here rather than in a template has
     // no scope attribute, so without these it is styled as Rancher styles a bare button (40px,
     // grey) instead of as the small corner control UiTextarea describes for it.
@@ -66,7 +68,7 @@ export const vGrow: Directive<Grown> = {
       const tall = el.classList.toggle(TALL);
 
       button.textContent = tall ? '⤡' : '⤢';
-      button.title = tall ? 'Shrink the box' : 'Expand the box';
+      tipOn(button, tall ? 'Shrink the box' : 'Expand the box');
       button.setAttribute('aria-label', tall ? 'Make the box shorter' : 'Make the box taller');
       button.setAttribute('aria-pressed', tall ? 'true' : 'false');
       el.focus();

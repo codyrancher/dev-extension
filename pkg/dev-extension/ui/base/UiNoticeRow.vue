@@ -148,7 +148,7 @@ export default {
         v-if="message"
         class="ui-notice-row__message"
         :class="{ 'ui-notice-row__message--quiet': quietMessage, 'ui-notice-row__message--wrap': wrap }"
-        :title="message"
+        v-clean-tooltip="message || undefined"
       ><span
         v-if="label || unread"
         class="ui-notice-row__unseen"

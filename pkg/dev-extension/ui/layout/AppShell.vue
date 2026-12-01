@@ -3,6 +3,8 @@
 // Integrates cleanly with Rancher's dashboard-root / main-layout grid so nested flex-height views
 // (such as workspace conversations and terminals) always receive exact viewport height.
 import { pageKeysScroller, pageKeysTop } from './page-keys.mjs';
+import { adoptNativeTitles } from '../native-titles';
+import { calmAppTooltips } from '../tips';
 
 export default {
   name: 'AppShell',
@@ -23,18 +25,57 @@ export default {
 
   emits: ['close-drawer'],
 
+  created() {
+    // Before anything under the shell binds one: no tooltips on a touch screen, none rebuilt for nothing (ui/tips.ts).
+    calmAppTooltips(this.$?.appContext?.directives);
+  },
+
   mounted() {
     window.addEventListener('pointerdown', this.onPagePress);
     window.addEventListener('keydown', this.onPageKeyHeard, true);
+    this.footerHeight();
+    // Browser tooltips from markup Workbench does not write become its own (native-titles.ts).
+    this.stopTitles = adoptNativeTitles();
+  },
+
+  updated() {
+    this.footerHeight();
   },
 
   beforeUnmount() {
     window.removeEventListener('pointerdown', this.onPagePress);
     window.removeEventListener('keydown', this.onPageKeyHeard, true);
     window.removeEventListener('keydown', this.onPageKey);
+    this.footerSeen?.disconnect();
+    this.stopTitles?.();
+    document.documentElement.style.removeProperty('--dev-footer-h');
   },
 
   methods: {
+    /**
+     * The footer is the window's last strip, under anything docked at the bottom (the agent panel, DockPanel): its
+     * height is said once as `--dev-footer-h` on the document, which DockPanel stands on and the content makes room
+     * for, and kept as the footer grows or goes.
+     */
+    footerHeight() {
+      const el = this.$refs.footer;
+
+      if (!el) {
+        this.footerSeen?.disconnect();
+        this.footerSeen = null;
+        document.documentElement.style.removeProperty('--dev-footer-h');
+
+        return;
+      }
+      const say = () => document.documentElement.style.setProperty('--dev-footer-h', `${ el.offsetHeight }px`);
+
+      say();
+      if (!this.footerSeen && typeof ResizeObserver !== 'undefined') {
+        this.footerSeen = new ResizeObserver(say);
+        this.footerSeen.observe(el);
+      }
+    },
+
     /**
      * With nothing focused the browser scrolls from the last press, and the page keys start there too. Only noted:
      * a press outside something is the layer pile's business (layers.ts), and nothing here closes on one.
@@ -86,7 +127,7 @@ export default {
 <template>
   <div
     class="dashboard-root dev-root ui-shell"
-    :class="{ 'ui-shell--bare': bare }"
+    :class="{ 'ui-shell--bare': bare, 'ui-shell--no-nav': !$slots.nav, 'ui-shell--footer': !bare && !!$slots.footer }"
   >
     <div
       class="dashboard-content ui-shell__content"
@@ -128,6 +169,13 @@ export default {
       >
         <slot />
       </main>
+      <footer
+        v-if="!bare && $slots.footer"
+        ref="footer"
+        class="ui-shell__footer"
+      >
+        <slot name="footer" />
+      </footer>
     </div>
 
     <slot name="overlays" />
@@ -143,6 +191,11 @@ export default {
   &--bare {
     --nav-width:     0px;
     --header-height: 0px;
+  }
+
+  // No navigation column at all (a host that draws its navigation in the header): the main area takes its width.
+  &--no-nav {
+    --nav-width: 0px;
   }
 
   &__content {
@@ -187,6 +240,30 @@ export default {
     min-height:     0;
     min-width:      0;
     overflow:       hidden;
+  }
+
+  // The content stops above the footer; a panel docked at the bottom reserves its own height on the root as before.
+  // A margin rather than a height: Rancher's `.dashboard-content` grows to fill the root (flex 1 1 auto), which a height
+  // does not hold back, and a page then ran the footer's height under a docked panel.
+  &--footer .ui-shell__content {
+    margin-bottom: var(--dev-footer-h, 0px);
+  }
+
+  // The window's last strip (Dev's usage meters), under a panel docked at the bottom and beside one docked to a side.
+  &__footer {
+    position:      fixed;
+    left:          0;
+    right:         0;
+    bottom:        0;
+    z-index:       calc(var(--dev-z-panel, 400) + 1);
+    display:       flex;
+    align-items:   center;
+    gap:           var(--dev-space-5);
+    min-height:    32px;
+    padding:       var(--dev-space-2) var(--dev-inset);
+    border-top:    1px solid var(--header-border, var(--border));
+    background:    var(--header-bg, var(--nav-bg, var(--body-bg)));
+    min-width:     0;
   }
 
   &__scrim {

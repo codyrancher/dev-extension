@@ -25,7 +25,6 @@ import NewConversationModal from './NewConversationModal.vue';
 import { focusConversation } from '../chat-focus';
 import { readPrefs } from '../prefs';
 import ask from './ask';
-import PromptEditor from './PromptEditor.vue';
 import Facts from './ui/Facts.vue';
 import FindingsSection from './review/FindingsSection.vue';
 import {
@@ -43,7 +42,7 @@ import {
   readStatusNow, knownStatus, provisionalStatus, agentLabel, displayTone, setManualStage, clearManualStage, workspaceTitle, markSeen, noteRepo, statusNote
 } from '../workspace-status';
 import {
-  stepsFor, gatherEvidence, recomposeEvidence, forgetBranch, ago, commitFiles, combinedFiles, skillsFor, skillPrompt, skillTemplate, promptVars, expandPrompt, ACTION_TEMPLATES, sectionTitle
+  stepsFor, gatherEvidence, recomposeEvidence, forgetBranch, ago, commitFiles, combinedFiles, skillsFor, skillPrompt, skillTemplate, promptVars, expandPrompt, ACTION_TEMPLATES, sectionTitle, PR_VIEW_SECTIONS
 } from '../workspace-rail';
 import { openConversation } from '../reviews';
 // ── onboarding: the just-in-time setup gate (setup-status.ts) ──
@@ -97,9 +96,11 @@ import {
   startIssueFix, startPrReview, startJiraTriage, approveWithNothing, listComments, updateComment, amendPrComment, mergePr, rerunPrCi, ciVerdict,
   approvalsOf, reviewScope, holdPr, amendPrBody, DEFAULT_REPO
 } from '../reviews';
+import ActionButton from './actions/ActionButton.vue';
 import {
-  readSkill, saveSkill, readPrompts, savePromptTemplate, resetPromptTemplate
-} from '../skills';
+  actionButton, actionPrompt, legacyPromptsOf, railContextId, railActionId,
+} from '../action-registry.mjs';
+import { actionsDoc } from '../actions-store';
 import {
   describePr, githubLogin, setIssueStatus, prBodyNow
 } from '../github';
@@ -165,7 +166,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, FindingsSection, DiscussionContext, WorkspaceSetupStage,
+    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, FindingsSection, DiscussionContext, WorkspaceSetupStage,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -324,10 +325,6 @@ export default {
       timers:      [],
       /** The view open over the page: review, pr, browser or share. */
       modal:       '',
-      /** The prompt a button would send, opened with a middle click: what runs, and the skill behind it. */
-      inspecting:  null,
-      skillDraft:  '',
-      skillSaving: '',
       /** How loudly to say what went wrong: an API that is restarting is not a failure. */
       errorTone:   'error',
       /** The second look after a change to the PR; cleared when the page goes. */
@@ -367,10 +364,6 @@ export default {
       forking:     '',
       /** Approving, for the spinner. */
       approveBusy: '',
-      /** The edited prompt templates, shared through the API, by the action's key. */
-      prompts:     {},
-      promptDraft: '',
-      promptSaving: '',
       /** Which thread each paged section is showing, by that section's title. */
       pages:       {},
       /** Rows opened to look closer: commits (their patch, read once) and comments (their chain and code). */
@@ -739,6 +732,30 @@ export default {
       return (this.evidence || []).filter((section) => section.id !== 'artifacts').map((section) => ({ ...section, title: sectionTitle(section) }));
     },
 
+    /** Whether "For review" links the pull request, whose view has the person's threads and the checks in it. */
+    forReviewHasPr() {
+      return this.forReviewEvidence.some((section) => section.id === 'pull-request');
+    },
+
+    /**
+     * "For review"'s links. Once there is a pull request to open, what its view shows itself (its Conversation,
+     * Commits and Findings: PR_VIEW_SECTIONS) is left out, and the Pull request link counts what in them needs you.
+     */
+    forReviewLinks() {
+      if (!this.forReviewHasPr) {
+        return this.forReviewEvidence;
+      }
+
+      return this.forReviewEvidence
+        .filter((section) => !PR_VIEW_SECTIONS.includes(section.id))
+        .map((section) => (section.id === 'pull-request' ? { ...section, attention: section.covered || undefined } : section));
+    },
+
+    /** "For review"'s CI chip, while there is no pull request link: with one, its view's Checks tab says it. */
+    forReviewCi() {
+      return this.forReviewHasPr ? null : this.ciChip;
+    },
+
     /**
      * "For review"'s CI chip: what the pull request's checks are doing, from the store's count of them,
      * linked to the first failing check or else the checks tab. Null with no pull request or no checks.
@@ -864,7 +881,7 @@ export default {
      * the two strips read in top to bottom.
      *
      * `ai` is what draws the mark, and it is the whole of what the "Ask the agent" label said.
-     * `button` is carried on a skill because runSkill and onAux want the skill itself, not the
+     * `button` is carried on a skill because runSkill wants the skill itself, not the
      * row built around it.
      */
     actionRow() {
@@ -936,6 +953,59 @@ export default {
       return [...rest.slice(0, at), split, ...rest.slice(at)];
     },
 
+    /**
+     * The edited prompts the stage's own presses send instead of what shipped, by their old keys (startFix,
+     * reviewAgain, my-pr-address-feedback, ...): the person's edits of those actions, in Edit actions.
+     */
+    prompts() {
+      return legacyPromptsOf(actionsDoc());
+    },
+
+    /** The placeholders' values for this workspace, by name: what its actions' labels and prompts are filled with. */
+    railVars() {
+      const vars = Object.fromEntries(this.varsNow().map((v) => [v.name, v.value]));
+      const pr = this.status?.pr || 0;
+
+      return {
+        ...vars,
+        prUrl:    pr ? `https://github.com/${ this.repo }/pull/${ pr }` : '',
+        issueUrl: this.issue ? `https://github.com/${ this.repo }/issues/${ this.issue }` : '',
+        bugUrl:   this.bug ? `${ jiraBase() }/browse/${ this.bug }` : '',
+        failures: pr ? `(read them from $CLAUDE_HARNESS_API/my-work/pr/${ pr }/ci)` : '',
+      };
+    },
+
+    /**
+     * The stage's action button (the person, 2026-12-01: every automated action a split button, nothing hidden): the
+     * row below as the stage's own presses, its lead's face as the face, and every other action of this kind of
+     * stage that can run now (action-registry.mjs), in the person's order, each run the way its button runs it.
+     */
+    railButton() {
+      const context = this.status ? railContextId(this.status.kind, this.shown) : '';
+
+      if (!context) {
+        return null;
+      }
+      const lead = this.actionLayout.lead;
+      const offered = (lead?.actions || []).map((a) => ({
+        id: railActionId(a), host: a.key, label: a.label, description: a.description || '',
+      })).filter((a) => a.id);
+
+      return actionButton(context, {
+        vars: this.railVars, facts: { ...this.actionFacts, stage: this.shown }, offered, face: lead ? railActionId(lead.chosen) : '', doc: actionsDoc(),
+      });
+    },
+
+    /** Whether the stage has a button: an action that can run now, or one the person emptied (its face is Edit actions…). */
+    railShown() {
+      return !!this.railButton && (!!this.railButton.face || this.railButton.empty);
+    },
+
+    /** Whether what just finished was one of the button's, for its tick. */
+    railDone() {
+      return !!this.done && (this.splitDone(this.actionLayout.lead || {}) || (this.railButton?.items || []).some((i) => i.id === this.done.key));
+    },
+
     // ── workspace design ──
     /**
      * The row as it is drawn: one lead, the stage's next step, as the primary split, and at most two
@@ -975,20 +1045,6 @@ export default {
         },
         rest: [],
       };
-    },
-
-    /** The split button's caret: every action but the face, which a press of the face already is (as on Next up's cards). */
-    actionMenu() {
-      const lead = this.actionLayout.lead;
-
-      return lead ? lead.options.filter((o) => o.id !== lead.value) : [];
-    },
-
-    /** Its face alone, as the one choice: the caret holds the rest. */
-    actionFace() {
-      const lead = this.actionLayout.lead;
-
-      return lead ? lead.options.filter((o) => o.id === lead.value).slice(0, 1) : [];
     },
 
     // ── end workspace design ──
@@ -1463,9 +1519,6 @@ export default {
     }).catch(() => undefined);
     this.load();
     this.loadConversations();
-    readPrompts().then((p) => {
-      this.prompts = p;
-    }).catch(() => {});
     this.refreshLive();
     this.timers = [
       // The agents every fifteen seconds; GitHub every five minutes and after an action - not
@@ -2744,18 +2797,42 @@ export default {
     },
 
     /**
-     * The middle button, on `mousedown` (so the browser's autoscroll never starts) and again
-     * on `auxclick` (which is where a click of it lands). Either one opens what the button
-     * sends; the second is ignored because the first already opened it.
+     * A press of the stage's action button: the stage's own press as its row would run it, or a prompt or a script of
+     * the person's (or one this stage does not press itself) sent into the workspace's conversation.
      */
-    onAux(action, event) {
-      if (event.button !== 1 || !this.startsAgent(action)) {
+    async runRailAction(id) {
+      const item = (this.railButton?.items || []).find((i) => i.id === id);
+
+      if (!item || this.busy) {
         return;
       }
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.type === 'mousedown') {
-        this.inspect(action, event);
+      if (item.own) {
+        return this.pickSplit(this.actionLayout.lead, item.host);
+      }
+      return this.sendPrompt(id, actionPrompt(id, this.railVars, actionsDoc()));
+    },
+
+    /** A prompt or a script of the person's pressed in the pull request view: into this workspace's conversation. */
+    onPrPrompt(sent) {
+      return this.sendPrompt('prompt', sent);
+    },
+
+    /** A prompt or a script (actionPrompt's `{ title, text }`) into the workspace's conversation, as the button `key`. */
+    async sendPrompt(key, sent) {
+      if (!sent || this.busy || !await requireSetup(['agent'], `${ sent.title } goes to your coding agent.`)) {
+        return;
+      }
+      this.error = '';
+      this.notice = '';
+      this.done = null;
+      this.busy = key;
+      try {
+        await this.say('', sent.text, true, '', sent.title);
+        this.finished(key);
+      } catch (e) {
+        this.noteError(e);
+      } finally {
+        this.busy = '';
       }
     },
 
@@ -2777,144 +2854,6 @@ export default {
       }
 
       return this.startsAgent(action) || action.run === 'focusAsk' || (action.run === 'openTab' && action.arg === 'conversations');
-    },
-
-    /** The skill a prompt runs, if it opens with one. */
-    skillIn(prompt) {
-      return /^\/([a-z0-9-]+)/.exec(prompt || '')?.[1] || '';
-    },
-
-    /**
-     * Middle click: what this button actually sends, and the skill behind it, read from the
-     * seed the workspaces are laid out from - editable here, saved for every workspace and
-     * optionally committed, the same way the Skills page does it.
-     */
-    async inspect(action, event) {
-      if (event) {
-        event.preventDefault();
-      }
-      const template = this.templateOf(action);
-
-      if (!template) {
-        return;
-      }
-      const key = this.keyOf(action);
-      const skill = action.skill || this.skillIn(expandPrompt(template, this.varsNow()));
-
-      this.inspecting = {
-        label: action.label, action, key, skill, content: '', error: '', edited: !!this.prompts[key],
-      };
-      this.promptDraft = template;
-      this.skillDraft = '';
-      if (skill) {
-        try {
-          const read = await readSkill(skill);
-
-          this.inspecting = { ...this.inspecting, content: read.content, overridden: read.overridden };
-          this.skillDraft = read.content;
-        } catch (e) {
-          this.inspecting = { ...this.inspecting, error: `The skill ${ skill } could not be read: ${ e?.message || e }` };
-        }
-      }
-    },
-
-    /** A variable as it is written in a template, and putting one into the draft. */
-    varToken(v) {
-      return `{${ '{' } ${ v.name } }${ '}' }`;
-    },
-
-    /** What this button shipped with, ignoring any edit - the target of "back to the shipped". */
-    shippedPrompt(action) {
-      return action?.skill ? skillTemplate(action) : ACTION_TEMPLATES[action?.run] || '';
-    },
-
-    /** The skill section's two buttons, which differ only in whether the save is committed. */
-    onSaveSkill(text, commit) {
-      this.skillDraft = text;
-
-      return this.saveInspected(commit === true);
-    },
-
-    insertVar(v) {
-      this.promptDraft = `${ this.promptDraft }${ this.promptDraft.endsWith(' ') || !this.promptDraft ? '' : ' ' }${ this.varToken(v) }`;
-    },
-
-    /** The prompt as it would be sent right now, with the draft's variables filled in. */
-    promptPreview() {
-      return expandPrompt(this.promptDraft, this.varsNow());
-    },
-
-    /** Send the draft as it stands, without keeping it. */
-    async sendDraft() {
-      const action = this.inspecting?.action;
-
-      if (!action || this.promptSaving) {
-        return;
-      }
-      this.promptSaving = 'send';
-      try {
-        const title = action.fresh ? `${ action.label } #${ this.status?.pr || this.issue }` : '';
-
-        await this.say(title, this.promptPreview(), !action.fresh, title, `${ action.label }: as edited`);
-        this.inspecting = null;
-      } catch (e) {
-        this.inspecting = { ...this.inspecting, error: e?.message || String(e) };
-      } finally {
-        this.promptSaving = '';
-      }
-    },
-
-    /** Keep the draft as what this button sends, for every workspace and everyone. */
-    async savePrompt() {
-      if (!this.inspecting || this.promptSaving) {
-        return;
-      }
-      this.promptSaving = 'save';
-      try {
-        await savePromptTemplate(this.inspecting.key, this.promptDraft);
-        this.prompts = { ...this.prompts, [this.inspecting.key]: this.promptDraft };
-        this.inspecting = { ...this.inspecting, edited: true };
-        this.notice = `${ this.inspecting.label }: this is what the button sends from now on.`;
-      } catch (e) {
-        this.inspecting = { ...this.inspecting, error: e?.message || String(e) };
-      } finally {
-        this.promptSaving = '';
-      }
-    },
-
-    async resetPrompt() {
-      if (!this.inspecting || this.promptSaving) {
-        return;
-      }
-      this.promptSaving = 'reset';
-      try {
-        await resetPromptTemplate(this.inspecting.key);
-        const { [this.inspecting.key]: gone, ...rest } = this.prompts;
-
-        this.prompts = rest;
-        this.promptDraft = this.templateOf(this.inspecting.action);
-        this.inspecting = { ...this.inspecting, edited: false };
-      } catch (e) {
-        this.inspecting = { ...this.inspecting, error: e?.message || String(e) };
-      } finally {
-        this.promptSaving = '';
-      }
-    },
-
-    async saveInspected(commit) {
-      if (!this.inspecting?.skill || this.skillSaving) {
-        return;
-      }
-      this.skillSaving = commit ? 'commit' : 'save';
-      try {
-        await saveSkill(this.inspecting.skill, this.skillDraft, commit, `Skill ${ this.inspecting.skill }: edited from a workspace`);
-        this.inspecting = { ...this.inspecting, content: this.skillDraft, overridden: true };
-        this.notice = `${ this.inspecting.skill } saved${ commit ? ' and committed' : '' }; every workspace picks it up.`;
-      } catch (e) {
-        this.inspecting = { ...this.inspecting, error: e?.message || String(e) };
-      } finally {
-        this.skillSaving = '';
-      }
     },
 
     /** The skills worth running where the work is; each one is a prompt into its conversation. */
@@ -4538,7 +4477,7 @@ export default {
       -->
       <component
         :is="narrow ? 'Stack' : 'Row'"
-        v-if="!narrow || (actionLayout.lead && steps.length)"
+        v-if="!narrow || (railShown && steps.length)"
         :gap="narrow ? 4 : 5"
         :align="narrow ? 'stretch' : 'center'"
         :justify="narrow ? undefined : 'between'"
@@ -4552,13 +4491,13 @@ export default {
           min-width="240px"
         >
         <WorkspaceLinks
-          :sections="forReviewEvidence"
+          :sections="forReviewLinks"
           :workspace="workspace"
           :idle-stage="idleStage"
           :server="!leased"
           :repo="repo"
           :linked="linkedItems"
-          :ci="ciChip"
+          :ci="forReviewCi"
           :approval="approvalChip"
           :reading="reading"
           :empty="steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.'"
@@ -4569,39 +4508,41 @@ export default {
         />
         </Box>
         <Box
-          v-if="actionLayout.lead && steps.length"
+          v-if="railShown && steps.length"
           compact
           role="group"
           :aria-label="action ? action.headline : 'Actions'"
         >
-          <SplitButton
-            :options="actionFace.length ? actionFace : actionLayout.lead.options"
-            :value="actionLayout.lead.value"
-            :menu="actionMenu"
-            :label="actionLayout.lead.chosen.label"
+          <ActionButton
+            :button="railButton"
+            :vars="railVars"
             :disabled="!!busy"
             variant="primary"
             :block="narrow"
+            :sheet="narrow"
+            :sheet-title="title"
             :more-label="`More actions for ${ workspace.name }`"
             data-testid="dev-stage-primary"
-            @pick="(id) => pickSplit(actionLayout.lead, id)"
+            @run="runRailAction"
           >
-            <UiSpinner
-              v-if="splitBusy(actionLayout.lead)"
-              size="sm"
-            />
-            <UiIcon
-              v-else-if="splitDone(actionLayout.lead)"
-              name="icon-checkmark"
-              size="sm"
-            />
-            <UiIcon
-              v-else-if="actionLayout.lead.chosen.ai"
-              name="icon-ai"
-              size="sm"
-            />
-            {{ splitDone(actionLayout.lead) ? doneLabel() : actionLayout.lead.chosen.label }}
-          </SplitButton>
+            <template #default="{ face }">
+              <UiSpinner
+                v-if="busy"
+                size="sm"
+              />
+              <UiIcon
+                v-else-if="railDone"
+                name="icon-checkmark"
+                size="sm"
+              />
+              <UiIcon
+                v-else-if="face && face.kind !== 'builtin'"
+                name="icon-ai"
+                size="sm"
+              />
+              {{ railDone ? doneLabel() : (face ? face.label : 'Edit actions…') }}
+            </template>
+          </ActionButton>
         </Box>
       </component>
 
@@ -4699,13 +4640,13 @@ export default {
       <!-- ── workspace design ── on a phone the review links come last, as a list of rows. -->
       <WorkspaceLinks
         v-if="narrow"
-        :sections="forReviewEvidence"
+        :sections="forReviewLinks"
         :workspace="workspace"
         :idle-stage="idleStage"
         :server="!leased"
         :repo="repo"
         :linked="linkedItems"
-        :ci="ciChip"
+        :ci="forReviewCi"
         :approval="approvalChip"
         :reading="reading"
         :empty="steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.'"
@@ -5215,29 +5156,6 @@ export default {
         </Grid>
       </DevModal>
 
-      <DevModal
-        v-if="inspecting"
-        size="medium"
-        :title="`${ inspecting.label }: what it runs`"
-        @close="inspecting = null"
-      >
-        <PromptEditor
-          :template="promptDraft"
-          :shipped="shippedPrompt(inspecting.action)"
-          :vars="varsNow()"
-          :token="(name) => `{${ '{' } ${ name } }${ '}' }`"
-          :skill="inspecting.skill || ''"
-          :skill-content="inspecting.content || ''"
-          :skill-overridden="!!inspecting.overridden"
-          :busy="promptSaving || skillSaving || ''"
-          :error="inspecting.error || ''"
-          @close="inspecting = null"
-          @send="promptDraft = $event; sendDraft()"
-          @save="promptDraft = $event; savePrompt()"
-          @reset="resetPrompt"
-          @save-skill="onSaveSkill"
-        />
-      </DevModal>
 
       <!--
         ── workspace design ── On a phone the pull request is a sheet: ‹ back, its title over "#n · workspace",
@@ -5266,6 +5184,7 @@ export default {
           @body-click="onBodyClick"
           @ready="readyFromPr"
           @action="onPrAction"
+          @prompt="onPrPrompt"
         />
         <WorkspaceBrowser
           v-else-if="modal === 'browser'"

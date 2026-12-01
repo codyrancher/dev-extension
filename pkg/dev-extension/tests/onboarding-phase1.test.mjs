@@ -22,9 +22,9 @@ import {
 } from '../dev-api/system-health.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 import {
-  setupStatusOf, setupGithubWouldConflict, setupMine, SETUP_STEP_IDS,
+  setupStatusOf, setupGithubWouldConflict, setupMine, SETUP_STEP_IDS, SETUP_GITHUB_TOKEN_URL,
 } from '../setup-status.mjs';
-import { githubTokenVerdict, githubTokenScopes } from '../github-token.mjs';
+import { githubTokenVerdict, githubTokenScopes, GITHUB_TOKEN_NEW_URL } from '../github-token.mjs';
 import { askToPrompt, askId } from '../ask-prompt.mjs';
 import { answeredRead, answeredHas, answeredSet, ANSWERED_KEEP } from '../answered.mjs';
 import { liveDiffers, liveReleaseSha } from '../live-differs.mjs';
@@ -153,12 +153,10 @@ test('a row running past twice its typical time is stuck, and a lasting failure 
 });
 
 test('the waiting phases hold until dev-api answers this person, and unreachable while installing is bootstrapping', () => {
-  for (const phase of ['needs-consent', 'needs-admin', 'no-access']) {
+  for (const phase of ['needs-consent', 'needs-admin']) {
     assert.equal(installPhaseNext({ phase, reachable: false, checked: true, steps: [row('rbac', 'running')] }, 1).phase, phase);
   }
-  for (const phase of ['needs-admin', 'no-access']) {
-    assert.equal(installPhaseNext({ phase, reachable: true, checked: true, steps: [] }, 1).phase, 'ready', `${ phase } lifts when dev-api answers`);
-  }
+  assert.equal(installPhaseNext({ phase: 'needs-admin', reachable: true, checked: true, steps: [] }, 1).phase, 'ready', 'needs-admin lifts when dev-api answers');
   // P2's R31: an administrator's consent holds even where an earlier Dev's services still answer.
   assert.equal(installPhaseNext({ phase: 'needs-consent', reachable: true, checked: true, steps: [] }, 1).phase, 'needs-consent');
   assert.equal(installPhaseNext({
@@ -264,7 +262,7 @@ test('the route is served, read for everyone at most every 15 s, watched on the 
 // ── 6. The setup status (3.3a, AC 37) ────────────────────────────────────────────────────────
 
 const install = (phase, extra = {}) => ({
-  checked: true, phase, devApiReachable: !['bootstrapping', 'needs-admin', 'no-access', 'needs-consent'].includes(phase), admin: true, steps: [], ...extra,
+  checked: true, phase, devApiReachable: !['bootstrapping', 'needs-admin', 'needs-consent'].includes(phase), admin: true, steps: [], ...extra,
 });
 const base = (over = {}) => ({
   install: install('ready'), keys: ['GH_TOKEN'], github: { fatal: false, login: 'octo', detail: '' }, prefs: { cli: 'claude' }, health: null, workspaces: [], owner: 'me', read: true, ...over,
@@ -280,7 +278,7 @@ test('nothing is said before the first read: checked waits for the probe, the ad
 
 test('the cluster step follows the phase, and only it sends an administrator to the setup page', () => {
   const cases = {
-    ready: 'done', upgrading: 'done', bootstrapping: 'running', 'needs-consent': 'todo', 'needs-admin': 'blocked', 'no-access': 'blocked', degraded: 'failed', idle: 'running',
+    ready: 'done', upgrading: 'done', bootstrapping: 'running', 'needs-consent': 'todo', 'needs-admin': 'blocked', degraded: 'failed', idle: 'running',
   };
 
   for (const [phase, state] of Object.entries(cases)) {
@@ -365,7 +363,7 @@ test('requireSetup: never throws, never navigates, lets the action run where nob
 
 // ── 7. The GitHub token check (F14, F15, AC 15, 16) ───────────────────────────────────────────
 
-test('GitHub\'s answer as a verdict: refused, no repo, no project, fine-grained, SSO, no answer', () => {
+test('GitHub\'s answer as a verdict: refused, no repo, a missing scope, fine-grained, SSO, no answer; one scope list', () => {
   assert.deepEqual(githubTokenScopes('repo, read:user'), ['repo', 'read:user']);
   const refused = githubTokenVerdict({ status: 401, body: { message: 'Bad credentials' } });
 
@@ -374,19 +372,29 @@ test('GitHub\'s answer as a verdict: refused, no repo, no project, fine-grained,
   const noRepo = githubTokenVerdict({ status: 200, scopes: 'read:user', body: { login: 'o' } });
 
   assert.equal(noRepo.fatal, true);
-  assert.deepEqual(noRepo.missing, ['repo', 'project']);
-  const noProject = githubTokenVerdict({ status: 200, scopes: 'repo, read:user, read:project', body: { login: 'o' } }, { status: 200 });
+  assert.deepEqual(noRepo.missing, ['repo', 'workflow', 'read:org', 'user:email', 'project']);
+  const noProject = githubTokenVerdict({
+    status: 200, scopes: 'repo, workflow, read:org, user:email, read:project', body: { login: 'o' },
+  }, { status: 200 });
 
   assert.equal(noProject.fatal, false);
   assert.deepEqual(noProject.missing, ['project']);
-  assert.match(noProject.detail, /`project` scope/);
-  const good = githubTokenVerdict({ status: 200, scopes: 'repo, user, project', body: { login: 'octo' } }, { status: 200 });
+  assert.equal(noProject.detail, 'It is missing project. Create a token with every scope ticked.');
+  const good = githubTokenVerdict({ status: 200, scopes: 'repo, workflow, admin:org, user, project', body: { login: 'octo' } }, { status: 200 });
 
   assert.deepEqual([good.state, good.fatal, good.login], ['ok', false, 'octo']);
   assert.match(githubTokenVerdict({ status: 200, scopes: null, body: { login: 'o' } }).detail, /fine-grained/);
-  assert.match(githubTokenVerdict({ status: 200, scopes: 'repo, read:user, project', body: {} }, { status: 200, sso: 'partial-results; organizations=1,2' }).detail, /single sign-on/);
+  assert.match(githubTokenVerdict({ status: 200, scopes: 'repo, workflow, read:org, user:email, project', body: {} }, { status: 200, sso: 'partial-results; organizations=1,2' }).detail, /single sign-on/);
   assert.equal(githubTokenVerdict({ status: 0 }).state, 'unreachable');
-  assert.match(read('github-token.mjs'), /scopes=repo,read:user,project/, 'the link asks for project, not read:project');
+  // One list (github-scopes.mjs) for the sheet, the saved token's check, the setup status and their links.
+  const one = 'scopes=repo,workflow,read:org,user:email,project';
+
+  assert.ok(GITHUB_TOKEN_NEW_URL.endsWith(one) && SETUP_GITHUB_TOKEN_URL.endsWith(one), 'the links tick every scope');
+  for (const file of ['connections.mjs', 'github-token.mjs', 'setup-status.mjs', 'secrets.ts']) {
+    assert.match(read(file), /from '\.\/github-scopes\.mjs'/, `${ file } reads the one list`);
+    assert.doesNotMatch(read(file), /scopes=repo|'read:user'|read:project/, `${ file } spells no scope list of its own`);
+  }
+  assert.doesNotMatch(read('inbox-items.mjs'), /github-scope|Replace token/, 'no later ask to replace the token for a scope');
   assert.doesNotMatch(read('connections.mjs') + read('secrets.ts') + read('secret-prompt.ts'), /read:project/);
 });
 
@@ -400,7 +408,7 @@ test('the GitHub ask saves nothing GitHub has not answered for', () => {
 
 // ── 8. Who can use Dev: held until phase 2 (the person's decision, 2026-11-27) ───────────────
 
-test('nothing in the page can make or bind a role that grants Dev: the GlobalRole code is gone, and the copy says administrators only', () => {
+test('nothing in the page can make or bind a role that grants Dev, and no card is about who may use it', () => {
   const page = fs.readdirSync(PKG, { recursive: true })
     .filter((f) => /\.(ts|vue|mjs)$/.test(f) && !/node_modules|\.generated\.ts$|^tests\/|^dev-api\/|^ext-api\/|^ui-aggregator-api\/|^seed\/|^agent-seed\//.test(f));
   const making = page.filter((f) => /management\.cattle\.io\.globalroles(?!binding)|dev-extension-user|applyAccessChoice/.test(read(f)));
@@ -408,14 +416,19 @@ test('nothing in the page can make or bind a role that grants Dev: the GlobalRol
   assert.deepEqual(making, [], 'no page code names the Dev user role or a GlobalRole write');
   assert.equal(fs.existsSync(path.join(PKG, 'access-role.mjs')), false);
   assert.equal(fs.existsSync(path.join(PKG, 'access.ts')), false);
-  assert.match(read('pages/Setup.vue'), /Only Rancher administrators can use Dev on this Rancher for now\. Per-person access is coming/);
-  // P2's design 1.6: the card says administrators only, and promises nothing more.
-  assert.match(read('components/setup/ClusterSetup.vue'), /Only Rancher administrators can use Dev on this Rancher for now\./);
+  // Dev is for a single-user Rancher whose one user is an administrator (the person, 2026-11-30): no card says who
+  // may use it, nothing tells "no access" from "not set up", and the README says it once, where an installer reads.
+  for (const file of ['pages/Setup.vue', 'components/setup/ClusterSetup.vue', 'setup-status.mjs', 'install-previews.mjs', 'product.ts', 'install-state.ts']) {
+    assert.doesNotMatch(read(file), /for administrators for now|Only Rancher administrators can use|no-access|not-set-up|devRegistered/, file);
+  }
+  assert.match(fs.readFileSync(path.join(PKG, '..', '..', 'README.md'), 'utf8'), /Dev is meant for a Rancher that one person uses, and that person must be a Rancher administrator\./);
+  assert.match(read('product.ts'), /if \(!ok && \(installState\.devApiStatus >= 500 \|\| installState\.devApiStatus === 0\)\) \{\n\s+markNeedsAdmin\(\);/, 'only a dev-api that is not answering holds a page that is not an administrator\'s');
   assert.doesNotMatch(read('components/setup/ClusterSetup.vue') + read('setup-status.mjs'), /Dev user role|opens by itself within/);
   for (const file of ['connections.mjs', 'secret-prompt.ts']) {
     assert.doesNotMatch(read(file), /which Rancher administrators can read|Stored privately|never shared with other users/, `${ file } says only what is true of who can read a token`);
   }
-  assert.match(read('connections.mjs'), /Saved to your own Secret on this Rancher\. Its administrators and Dev\\'s agents can read it\./);
+  // An ask says what the credential is and what it is for; where it is kept is not said (the person, 2026-11-30).
+  assert.doesNotMatch(read('connections.mjs'), /Saved to your own Secret|Kept as a Rancher cloud credential/);
 });
 
 // ── 9. The status chip became the inbox: its tests are in notify-inbox.test.mjs ──

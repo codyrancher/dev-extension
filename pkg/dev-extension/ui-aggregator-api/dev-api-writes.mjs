@@ -65,7 +65,7 @@ export const UI_AGG_DEV_API_WRITES = [
   'POST /github/(write|refresh)',
   'POST /automations/events/poll', 'PUT /automations/(mutes|team)', 'PUT /(comment-style|agent-defaults)', 'POST /automations/runs/:r/stop', 'POST /automations/:a/run', 'DELETE /automations/:a/runs', 'PUT|DELETE /automations/:a',
   'POST|DELETE /tools/:w/:a', 'POST /tools/:w/:a/renew', 'POST /vpn/(login|logout|dismiss)', 'POST /github/signin/(dismiss|login|otp|cancel|signout)', 'POST /connections/check', 'DELETE /browser/(contexts|tabs)/:id(/:id)?', 'PUT|DELETE /rancher-master',
-  'PUT /skills/:a', 'POST /skills/:a/reset', 'PUT|DELETE /prompts/:id', 'PATCH /prefs/:o',
+  'PUT /skills/:a', 'POST /skills/:a/reset', 'PUT|DELETE /(prompts/:id|actions)', 'PATCH /prefs/:o',
   'POST /strata/(notes|labels|backup)', 'PUT|DELETE /strata/(notes|labels)/:id', 'POST /strata/notes/:id/(restore|labels|line-labels|images)', 'DELETE /strata/notes/:id/labels/:id', 'DELETE /strata/(line-labels|images)/:id',
 ].map((entry) => {
   const [methods, route] = entry.split(' ');

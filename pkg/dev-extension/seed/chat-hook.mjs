@@ -542,6 +542,18 @@ try {
       }
     } catch { /* no previous event, or a partial one */ }
   }
+  /*
+   * The prompt last. The listing reads a state file's first 800 bytes (sessions.sh) and keeps the
+   * members whole in them (agent-conversations.mjs, hookOfHead), and a prompt runs to 2000
+   * characters: written before agy's `reason` and `fullyIdle`, it took them with it, and a Stop agy
+   * would come back from by itself read as a turn ending.
+   */
+  if (event.prompt !== undefined) {
+    const { prompt } = event;
+
+    delete event.prompt;
+    event.prompt = prompt;
+  }
   const tmp = `${ state }.${ process.pid }`;
 
   // Rename, so a reader never sees half a file.
