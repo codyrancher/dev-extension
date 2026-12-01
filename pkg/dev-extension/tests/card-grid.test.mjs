@@ -69,8 +69,13 @@ test('what a card no longer draws is the title\'s hidden description, and never 
   const row = read('components/home/WorkRow.vue');
   const card = next.slice(next.indexOf(':data-next-up-key="item.key"'), next.indexOf('</UiItemCard>', next.indexOf(':data-next-up-key="item.key"')));
 
-  // The title is not a control (resolve-in-card.md §1): its facts are hidden text right after it.
-  assert.doesNotMatch(card.slice(0, card.indexOf('#figure')), /<UiButton|<UiLink/);
+  // The title is not a control (resolve-in-card.md §1): its facts are hidden text right after it. The one exception,
+  // beside it and not in it (2026-12-01): the lead column's GitHub links, the card's issue over its pull request.
+  const lead = card.match(/<template #lead>[\s\S]*?<\/template>/)?.[0] || '';
+
+  assert.doesNotMatch(card.slice(0, card.indexOf('#figure')).replace(lead, ''), /<UiButton|<UiLink/);
+  assert.doesNotMatch(lead, /<UiButton|@click/, 'the lead column only links to GitHub');
+  assert.match(lead, /<UiLink\n\s+v-for="r in refsOf\(item\)"[\s\S]*?:href="r\.url"\n\s+external/);
   assert.match(next, /:id="`next-up-facts-\$\{ idOf\(item\) \}`"\n\s+sr-only\n\s+>\n\s+\{\{ hiddenFacts\(item, groupFor\(item\)\) \}\}/);
   // "The first menu item is ridiculous" (the person, 2026-11-27): no menu or sheet carries the facts or the why.
   assert.doesNotMatch(next, /__facts|factsLine|icon-info/);

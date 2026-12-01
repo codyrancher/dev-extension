@@ -105,9 +105,16 @@ export default {
     :is="as"
     v-else-if="layout === 'decision'"
     class="ui-item-card ui-item-card--decision"
-    :class="[`ui-item-card--${ tone }`, { 'ui-item-card--no-info': !$slots.excerpt && !$slots.detail, 'ui-item-card--with-detail': !!$slots.detail }]"
+    :class="[`ui-item-card--${ tone }`, { 'ui-item-card--no-info': !$slots.excerpt && !$slots.detail, 'ui-item-card--with-detail': !!$slots.detail, 'ui-item-card--with-lead': !!$slots.lead }]"
   >
     <span class="ui-item-card__frame">
+      <!-- A narrow column left of the title (Next up's issue and pull request); given empty, it still keeps the titles in line. -->
+      <span
+        v-if="$slots.lead"
+        class="ui-item-card__lead"
+      >
+        <slot name="lead" />
+      </span>
       <span class="ui-item-card__body">
         <span class="ui-item-card__title">
           <slot name="title" />
@@ -586,6 +593,30 @@ export default {
 
 .ui-item-card--decision.ui-item-card--with-detail .ui-item-card__frame { grid-template-areas: "body action" "detail action"; }
 
+/*
+ * The lead column (Next up's issue and pull request): a fixed column left of the body, its first line level with the
+ * title's, its rows the card's small text with even-width digits so the numbers line up from card to card.
+ */
+.ui-item-card--decision.ui-item-card--with-lead .ui-item-card__frame {
+  grid-template-columns: var(--dev-card-lead, 104px) minmax(0, 1fr) var(--dev-card-action, 256px);
+  grid-template-areas:   "lead body action";
+}
+
+.ui-item-card--decision.ui-item-card--with-lead.ui-item-card--with-detail .ui-item-card__frame { grid-template-areas: "lead body action" ". detail action"; }
+
+.ui-item-card--decision .ui-item-card__lead {
+  grid-area:            lead;
+  display:              flex;
+  flex-direction:       column;
+  gap:                  2px;
+  min-width:            0;
+  margin-top:           7px;
+  font-size:            var(--dev-font-sm, 12px);
+  line-height:          var(--dev-font-sm-lh, 16px);
+  font-variant-numeric: tabular-nums;
+  white-space:          nowrap;
+}
+
 .ui-item-card--decision .ui-item-card__body {
   grid-area:      body;
   display:        flex;
@@ -710,6 +741,15 @@ export default {
   .ui-item-card--decision .ui-item-card__detail { max-width: min(100%, var(--dev-prose-max, 720px)); }
 
   .ui-item-card--decision .ui-item-card__action { justify-self: end; }
+
+  .ui-item-card--decision.ui-item-card--with-lead .ui-item-card__frame {
+    grid-template-columns: var(--dev-card-lead, 104px) minmax(320px, 2fr) minmax(0, 3fr) auto;
+    grid-template-areas:   "lead title info action";
+  }
+
+  .ui-item-card--decision.ui-item-card--with-lead.ui-item-card--with-detail .ui-item-card__frame { grid-template-areas: "lead title info action" ". . detail action"; }
+
+  .ui-item-card--decision.ui-item-card--with-lead.ui-item-card--no-info .ui-item-card__title { grid-column: 2 / 4; }
 }
 
 /* A phone (the card under 600, or a viewport of 760 or less): one column, the action across the card's foot. */
@@ -726,6 +766,20 @@ export default {
   .ui-item-card--decision .ui-item-card__excerpt-text { -webkit-line-clamp: 3; }
 
   .ui-item-card--decision .ui-item-card__action { margin-top: var(--dev-space-4); }
+
+  /* The references as one row above the title. */
+  .ui-item-card--decision.ui-item-card--with-lead .ui-item-card__frame,
+  .ui-item-card--decision.ui-item-card--with-lead.ui-item-card--with-detail .ui-item-card__frame {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:   "lead" "body" "detail" "action";
+  }
+
+  .ui-item-card--decision .ui-item-card__lead {
+    flex-direction: row;
+    gap:            var(--dev-space-3);
+    margin-top:     0;
+    margin-bottom:  var(--dev-space-1);
+  }
 }
 
 @container ui-item-card (max-width: 597.98px) {

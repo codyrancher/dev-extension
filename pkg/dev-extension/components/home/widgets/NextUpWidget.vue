@@ -13,7 +13,7 @@
 // (home/next-up-run.ts): opening, refreshing and reading only read.
 import { defineAsyncComponent } from 'vue';
 import {
-  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText,
+  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText,
 } from '../../../ui';
 import ActionButton from '../../actions/ActionButton.vue';
 import NextUpFilterBar from '../NextUpFilterBar.vue';
@@ -32,6 +32,7 @@ import {
   NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
   NEXT_UP_REPO_PREF, nextUpRepoId,
 } from '../../../next-up-filter.mjs';
+import { nextUpRefList } from '../../../next-up-refs.mjs';
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
 import { emptySentence, whyWithFirstTime } from '../../../first-run-copy.mjs';
@@ -117,7 +118,8 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton, UiText, WorkspaceModal,
+    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton, UiText,
+    WorkspaceModal,
     NextUpFilterBar,
   },
 
@@ -276,6 +278,11 @@ export default {
      * What the filters read a card by: its workspace's status and repository, and the issues the person's own PRs
      * close. A workspace that names no repository is rancher/dashboard's, as next-up.mjs workspaceItems takes it.
      */
+    /** The workspaces by name, for a workspace's or an agent's card references (next-up-refs.mjs). */
+    workspaceRows() {
+      return Object.fromEntries((home.workspaces || []).map((w) => [w.name, w]));
+    },
+
     filterContext() {
       return {
         statuses:       this.data.statuses || {},
@@ -662,6 +669,11 @@ export default {
     },
 
     /** A card's title: the subject in the person's words, its number moved to the context line (§3.3). */
+    /** A card's GitHub references, the issue over its pull request (next-up-refs.mjs), for the column left of its title. */
+    refsOf(item) {
+      return nextUpRefList(item, { statuses: this.data.statuses || {}, workspaceRows: this.workspaceRows });
+    },
+
     cardTitle(item) {
       return String(item.title || '').replace(/^#\d+\s+/, '') || item.title;
     },
@@ -1364,6 +1376,23 @@ export default {
               :data-next-up-key="item.key"
               :data-next-up-hero="item === hero ? 'true' : null"
             >
+              <!--
+                The card's GitHub references, its issue over its pull request, each a link to GitHub (the person,
+                2026-12-01): the one link on a card, beside its title. The title itself stays plain text. A card with
+                neither keeps the column empty, so every title starts in line.
+              -->
+              <template #lead>
+                <UiLink
+                  v-for="r in refsOf(item)"
+                  :key="r.kind"
+                  :href="r.url"
+                  external
+                  :title="`${ r.kind === 'pr' ? 'Pull request' : 'Issue' } ${ r.ref } on GitHub`"
+                  :data-testid="`next-up-ref-${ r.kind }`"
+                >
+                  {{ r.kind === 'pr' ? 'PR' : 'Issue' }} #{{ r.number }}
+                </UiLink>
+              </template>
               <!-- The title is not a control: the split button's face is the one way in (nextup-workspace-modal.md §2). -->
               <template #title>
                 <UiText
