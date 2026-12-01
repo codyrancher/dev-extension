@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   NEXT_UP_FILTERS, nextUpFilterId, closedIssueKey, issuesWithMyPr, nextUpKindOf, nextUpFilterCounts, filterNextUpGroups,
-  nextUpRepoId, nextUpRepoOf, nextUpRepoGroups, nextUpRepoLabel, nextUpKeeps, nextUpHidden, withoutHidden,
+  nextUpRepoId, nextUpRepoOf, nextUpRepoGroups, nextUpRepoLabel, nextUpKeeps, nextUpHidden, withoutHidden, issueHasMyPr,
 } from '../next-up-filter.mjs';
 import {
   workspaceItems, mineItems, reviewingItems, otherItems, agentItems,
@@ -237,4 +237,14 @@ test('what is left out keeps its row at 0 when it has no cards, so it can be tic
 
   assert.deepEqual(rows['octo-user'], [true, 0, []]);
   assert.ok(rows.rancher[2].includes('ux:0:true'));
+});
+
+test('an issue is already a PR of the person\'s: an open one of theirs closes or names it, or its timeline holds one of theirs, open or merged', () => {
+  const issue = { repo: 'harvester/harvester', number: 12135 };
+
+  assert.equal(issueHasMyPr(issue), false);
+  assert.equal(issueHasMyPr(issue, new Set(['harvester/harvester#12135'])), true, 'from the PR\'s side');
+  assert.equal(issueHasMyPr({ ...issue, prs: [{ repo: 'harvester/harvester-ui-extension', number: 1263, state: 'MERGED', merged: true }] }), true, 'merged: nothing left for them');
+  assert.equal(issueHasMyPr({ ...issue, prs: [{ number: 5, state: 'OPEN', merged: false }] }), true);
+  assert.equal(issueHasMyPr({ ...issue, prs: [{ number: 6, state: 'CLOSED', merged: false }] }), false, 'a closed, unmerged PR links nothing');
 });

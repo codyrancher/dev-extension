@@ -50,6 +50,19 @@ export function closedIssueKey(pr) {
   return at ? `${ lower(at[1]) }#${ Number(at[2]) }` : `${ lower(pr.repo) }#${ Number(issue.number) }`;
 }
 
+/**
+ * Whether an assigned issue is already a pull request of the person's, so its own card is left out: one of their open
+ * pull requests closes it or names it as its related issue (`withPr`, issuesWithMyPr), or its timeline holds one of
+ * their pull requests that references it, open or merged (the queue's `prs`, read from the issue's side, whatever the
+ * repository's template calls the link). A merged one means nothing is left for them: it waits for whoever closes the
+ * issue (Harvester's QA). A closed, unmerged one links nothing.
+ */
+export function issueHasMyPr(issue, withPr = new Set()) {
+  const key = `${ lower(issue?.repo) }#${ Number(issue?.number) }`;
+
+  return withPr.has(key) || (issue?.prs || []).some((p) => p?.merged || String(p?.state || '').toUpperCase() === 'OPEN');
+}
+
 /** The issues the person's own pull requests close, as `owner/repo#n`. */
 export function issuesWithMyPr(mine = []) {
   return new Set((mine || []).map(closedIssueKey).filter(Boolean));

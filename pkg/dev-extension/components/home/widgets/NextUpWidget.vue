@@ -31,7 +31,7 @@ import {
 } from '../../../next-up.mjs';
 import {
   NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
-  NEXT_UP_REPO_PREF, nextUpRepoId, nextUpRepoOf, NEXT_UP_HIDDEN_PREF, nextUpHidden, withoutHidden,
+  NEXT_UP_REPO_PREF, nextUpRepoId, nextUpRepoOf, NEXT_UP_HIDDEN_PREF, nextUpHidden, withoutHidden, issueHasMyPr,
 } from '../../../next-up-filter.mjs';
 import {
   nextUpRefs, repoBadge, prReviewers, prDecision, updatedLine, REVIEWER_STATES,
@@ -273,11 +273,11 @@ export default {
         }),
         ...mineItems(this.work.mine, { workspaceOf: workspaceOfPr, context }),
         ...reviewingItems(this.work.reviewing, this.work.assignedPrs, { context }),
-        // An issue one of the person's open PRs closes ("Fixes #n") is that PR's card, not one of its own.
+        // An issue with a PR of the person's (open: that PR's card; merged: nothing left for them) has no card of its own.
         ...otherItems({
           issues:       this.work.issues,
           hasWorkspace: (issue) => !!workspaceOf({ issue: issue.number }, issue.repo),
-          hasPr:        (issue) => this.filterContext.withPr.has(`${ String(issue.repo || '').toLowerCase() }#${ Number(issue.number) }`),
+          hasPr:        (issue) => issueHasMyPr(issue, this.filterContext.withPr),
           unassigned:   this.work.unassigned,
           poolRepo:     homeRepo(),
         }),
