@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   NEXT_UP_FILTERS, nextUpFilterId, closedIssueKey, issuesWithMyPr, nextUpKindOf, nextUpFilterCounts, filterNextUpGroups,
-  nextUpRepoId, nextUpRepoOf, nextUpRepoChips, nextUpKeeps,
+  nextUpRepoId, nextUpRepoOf, nextUpRepoGroups, nextUpRepoLabel, nextUpKeeps,
 } from '../next-up-filter.mjs';
 import {
   workspaceItems, mineItems, reviewingItems, otherItems, agentItems,
@@ -126,11 +126,14 @@ const cards = [
 ];
 const ctx = { statuses, workspaceRepos: { 'lte-issue-9': 'harvester/harvester-ui-extension' } };
 
-test('a repository choice is owner/name in lower case; anything else is All repos', () => {
+test('a repository choice is owner/name or a whole owner, in lower case; anything else is every repository', () => {
   assert.equal(nextUpRepoId('Rancher/Dashboard'), 'rancher/dashboard');
+  assert.equal(nextUpRepoId('Harvester/*'), 'harvester/*');
   assert.equal(nextUpRepoId(''), '');
   assert.equal(nextUpRepoId('not a repo'), '');
+  assert.equal(nextUpRepoId('*/*'), '');
   assert.equal(nextUpRepoId(undefined), '');
+  assert.deepEqual(['', 'harvester/*', 'rancher/dashboard'].map(nextUpRepoLabel), ['All repositories', 'All harvester', 'rancher/dashboard']);
 });
 
 test('a card\'s repository is its own, else its workspace\'s, else rancher/dashboard for a workspace that names none; the drawer and Jira have none', () => {
@@ -139,19 +142,31 @@ test('a card\'s repository is its own, else its workspace\'s, else rancher/dashb
   assert.equal(nextUpRepoOf({ origin: 'drawer', workspace: '' }, ctx), '');
 });
 
-test('the repository chips: All repos first, then by count and name, short names unless two owners share one', () => {
-  const chips = nextUpRepoChips(cards, ctx);
+test('the picker lists owners, the most cards first, each with its repositories the most first', () => {
+  const { total, owners } = nextUpRepoGroups(cards, ctx);
 
-  assert.deepEqual(chips.map((c) => [c.label, c.count]), [['All repos', 6], ['dashboard', 2], ['harvester-ui-extension', 2], ['harvester', 1]]);
-  assert.equal(chips[1].title, 'rancher/dashboard');
-  const twins = nextUpRepoChips([{ origin: 'pr', repo: 'rancher/docs', cls: 'work', task: 'pr-red' }, { origin: 'pr', repo: 'harvester/docs', cls: 'work', task: 'pr-red' }]);
-
-  assert.deepEqual(twins.slice(1).map((c) => c.label), ['harvester/docs', 'rancher/docs']);
+  assert.equal(total, 6);
+  assert.deepEqual(owners.map((o) => [o.id, o.count, o.repos.map((r) => `${ r.name } ${ r.count }`)]), [
+    ['harvester/*', 3, ['harvester-ui-extension 2', 'harvester 1']],
+    ['rancher/*', 2, ['dashboard 2']],
+  ]);
 });
 
-test('the repository chips count within the chosen filter, and a chosen repository keeps its chip at 0', () => {
-  assert.deepEqual(nextUpRepoChips(cards, ctx, { filter: 'review' }).map((c) => [c.label, c.count]), [['All repos', 2], ['dashboard', 1], ['harvester-ui-extension', 1]]);
-  assert.deepEqual(nextUpRepoChips(cards, ctx, { filter: 'new', repo: 'rancher/dashboard' }).map((c) => [c.label, c.count]), [['All repos', 1], ['harvester', 1], ['dashboard', 0]]);
+test('the picker counts within the chosen type of work, keeps a chosen repository or owner at 0, and searches owner/name', () => {
+  assert.deepEqual(nextUpRepoGroups(cards, ctx, { filter: 'review' }).owners.map((o) => [o.owner, o.count]), [['harvester', 1], ['rancher', 1]]);
+  const kept = nextUpRepoGroups(cards, ctx, { filter: 'new', repo: 'rancher/dashboard' });
+
+  assert.equal(kept.total, 1);
+  assert.deepEqual(kept.owners.map((o) => [o.owner, o.repos.map((r) => `${ r.name } ${ r.count }`)]), [['harvester', ['harvester 1']], ['rancher', ['dashboard 0']]]);
+  assert.deepEqual(nextUpRepoGroups(cards, ctx, { filter: 'new', repo: 'longhorn/*' }).owners.map((o) => [o.owner, o.count]), [['harvester', 1], ['longhorn', 0]]);
+  assert.deepEqual(nextUpRepoGroups(cards, ctx, { search: 'ui-ext' }).owners.map((o) => [o.owner, o.repos.map((r) => r.name)]), [['harvester', ['harvester-ui-extension']]]);
+  assert.deepEqual(nextUpRepoGroups(cards, ctx, { search: 'RANCHER' }).owners.map((o) => o.owner), ['rancher']);
+});
+
+test('a whole owner keeps every repository of that owner and no other', () => {
+  assert.deepEqual(cards.filter((c) => nextUpKeeps(c, { repo: 'harvester/*' }, ctx)).map((c) => c.key), ['r2', 'a1', 'n1']);
+  assert.deepEqual(nextUpFilterCounts(cards, ctx, 'harvester/*'), { all: 3, review: 1, development: 1, new: 1 });
+  assert.equal(nextUpKeeps({ origin: 'pr', repo: 'harvesterx/thing', cls: 'work', task: 'pr-red' }, { repo: 'harvester/*' }, ctx), false);
 });
 
 test('the filter\'s counts are within the chosen repository', () => {

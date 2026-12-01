@@ -12,8 +12,8 @@
  * duty's Jira bugs) is under All only. Pure, for tests/next-up-filter.test.mjs; NextUpWidget filters what
  * next-up.mjs listed, so the order, Snooze and Done are as they were.
  *
- * Under it, a second row by repository: All repos, then each repository that has cards. The two rows filter
- * together, and each row counts within the other's choice, so a chip's number is what pressing it shows.
+ * Beside it, the repository: every one, a whole owner (`owner/*`), or one `owner/name`. The two filter together,
+ * and each counts within the other's choice, so a number is what choosing it shows.
  */
 
 /** The filters, in the order the chips are drawn. `all` is the default and filters nothing. */
@@ -94,17 +94,17 @@ export function nextUpKindOf(item, { statuses = {}, withPr = new Set() } = {}) {
   return '';
 }
 
-/** Where the person's repository choice is kept, beside the filter's. '' (All repos) filters nothing. */
+/** Where the person's repository choice is kept, beside the filter's. '' (every repository) filters nothing. */
 export const NEXT_UP_REPO_PREF = 'focus.nextUpRepo';
 
-/** The repository chip that filters nothing. */
-export const ALL_REPOS = { id: '', label: 'All repos' };
-
-/** A repository choice as the chips key it: `owner/name` in lower case, or '' for All repos. */
+/**
+ * A repository choice as it is kept: `owner/name` or a whole owner as `owner/*`, in lower case, or '' for every
+ * repository.
+ */
 export function nextUpRepoId(repo) {
   const id = lower(repo).trim();
 
-  return /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(id) ? id : '';
+  return /^[a-z0-9_.-]+\/([a-z0-9_.-]+|\*)$/.test(id) ? id : '';
 }
 
 /**
@@ -123,12 +123,21 @@ export function nextUpRepoOf(item, { workspaceRepos = {} } = {}) {
   return '';
 }
 
-/** Whether a card passes both rows: the filter (`all` passes everything) and the repository ('' passes everything). */
+/** Whether a repository is in a choice: '' takes every one, `owner/*` every one of that owner's. */
+function repoIn(where, chosen) {
+  if (!chosen) {
+    return true;
+  }
+
+  return chosen.endsWith('/*') ? where.startsWith(chosen.slice(0, -1)) : where === chosen;
+}
+
+/** Whether a card passes the type of work (`all` passes everything) and the repository ('' passes everything). */
 export function nextUpKeeps(item, { filter = 'all', repo = '' } = {}, context = {}) {
   const id = nextUpFilterId(filter);
   const where = nextUpRepoId(repo);
 
-  return (id === 'all' || nextUpKindOf(item, context) === id) && (!where || nextUpRepoOf(item, context) === where);
+  return (id === 'all' || nextUpKindOf(item, context) === id) && (!where || repoIn(nextUpRepoOf(item, context), where));
 }
 
 /** How many cards each filter holds, `{ all, review, development, new }`, within the chosen repository. */
@@ -148,11 +157,12 @@ export function nextUpFilterCounts(items = [], context = {}, repo = '') {
 }
 
 /**
- * The repository chips, within the chosen filter: All repos first, then each repository with cards, the most
- * first, then by name. A chip says the repository's name, or `owner/name` where two owners share a name. The
- * chosen repository keeps its chip at 0, so it can be let go of. `{ id, label, title, count }` each.
+ * The repository picker's list, within the chosen type of work: `{ total, owners }`, each owner
+ * `{ id: 'owner/*', owner, count, repos }` and each repository `{ id, name, count }`, the most cards first, then by
+ * name. The chosen repository (or owner) is kept at 0 when the type of work has none of it, so it can be let go of.
+ * `search` keeps the repositories whose `owner/name` holds it, and the owners with any left.
  */
-export function nextUpRepoChips(items = [], context = {}, { filter = 'all', repo = '' } = {}) {
+export function nextUpRepoGroups(items = [], context = {}, { filter = 'all', repo = '', search = '' } = {}) {
   const inFilter = (items || []).filter((i) => nextUpKeeps(i, { filter }, context));
   const counts = new Map();
 
@@ -165,24 +175,45 @@ export function nextUpRepoChips(items = [], context = {}, { filter = 'all', repo
   }
   const chosen = nextUpRepoId(repo);
 
-  if (chosen && !counts.has(chosen)) {
+  if (chosen && !chosen.endsWith('/*') && !counts.has(chosen)) {
     counts.set(chosen, 0);
   }
-  const names = [...counts.keys()];
-  const nameOf = (full) => full.split('/')[1];
-  const shared = (full) => names.filter((n) => nameOf(n) === nameOf(full)).length > 1;
-  const chips = names
-    .map((full) => ({
-      id: full, label: shared(full) ? full : nameOf(full), title: full, count: counts.get(full),
-    }))
-    .sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label));
+  const byOwner = new Map();
 
-  return [{ ...ALL_REPOS, title: 'Every repository', count: inFilter.length }, ...chips];
+  for (const [full, count] of counts) {
+    const [owner, name] = full.split('/');
+
+    if (!byOwner.has(owner)) {
+      byOwner.set(owner, []);
+    }
+    byOwner.get(owner).push({ id: full, name, count });
+  }
+  if (chosen.endsWith('/*') && !byOwner.has(chosen.slice(0, -2))) {
+    byOwner.set(chosen.slice(0, -2), []);
+  }
+  const find = lower(search).trim();
+  const order = (a, b) => (b.count - a.count) || (a.name || a.owner).localeCompare(b.name || b.owner);
+  const owners = [...byOwner].map(([owner, repos]) => ({
+    id: `${ owner }/*`, owner, count: repos.reduce((n, r) => n + r.count, 0), repos: repos.filter((r) => !find || r.id.includes(find)).sort(order),
+  })).filter((o) => !find || o.repos.length || o.owner.includes(find)).sort(order);
+
+  return { total: inFilter.length, owners };
+}
+
+/** What the picker's button says for a choice: every repository, a whole owner, or the repository's name. */
+export function nextUpRepoLabel(repo) {
+  const id = nextUpRepoId(repo);
+
+  if (!id) {
+    return 'All repositories';
+  }
+
+  return id.endsWith('/*') ? `All ${ id.slice(0, -2) }` : id;
 }
 
 /**
- * next-up.mjs nextUp's groups with only the cards both rows keep, the snoozed ones too; with neither row chosen
- * (All and All repos) the groups are left as they are.
+ * next-up.mjs nextUp's groups with only the cards both choices keep, the snoozed ones too; with neither chosen (All,
+ * every repository) the groups are left as they are.
  */
 export function filterNextUpGroups(groups = [], filter = 'all', context = {}, repo = '') {
   if (nextUpFilterId(filter) === 'all' && !nextUpRepoId(repo)) {

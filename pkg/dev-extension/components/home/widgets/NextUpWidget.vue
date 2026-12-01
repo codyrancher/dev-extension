@@ -13,9 +13,10 @@
 // (home/next-up-run.ts): opening, refreshing and reading only read.
 import { defineAsyncComponent } from 'vue';
 import {
-  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText,
+  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText,
 } from '../../../ui';
 import ActionButton from '../../actions/ActionButton.vue';
+import NextUpFilterBar from '../NextUpFilterBar.vue';
 import {
   actionButton, actionOf, actionPrompt, placeActionId, SHIPPED_ACTIONS,
 } from '../../../action-registry.mjs';
@@ -29,7 +30,7 @@ import {
 } from '../../../next-up.mjs';
 import {
   NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
-  NEXT_UP_REPO_PREF, nextUpRepoId, nextUpRepoChips,
+  NEXT_UP_REPO_PREF, nextUpRepoId,
 } from '../../../next-up-filter.mjs';
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
@@ -116,7 +117,8 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton, UiText, WorkspaceModal,
+    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton, UiText, WorkspaceModal,
+    NextUpFilterBar,
   },
 
   props: {
@@ -153,7 +155,7 @@ export default {
       NEXT_UP_FILTERS,
       /** The filter chip pressed this visit, shown at once while the person's preferences save it ('' until then). */
       filterChosen: '',
-      /** The repository chip pressed this visit ('' is All repos), null until one is. */
+      /** The repository chosen this visit ('' is every repository), null until one is. */
       repoChosen: null,
     };
   },
@@ -282,19 +284,9 @@ export default {
       return nextUpFilterCounts(this.listed.items, this.filterContext, this.repoFilter);
     },
 
-    /** The repository chips, counted within the chosen filter (next-up-filter.mjs nextUpRepoChips). */
-    repoChips() {
-      return nextUpRepoChips(this.listed.items, this.filterContext, { filter: this.filter, repo: this.repoFilter });
-    },
-
-    /** The chips, once there is a list to filter: on whatever the chips leave, so a choice that empties it can be undone. */
+    /** The filter's line, once there is a list to filter: on the whole list, so a choice that empties it can be undone. */
     filterShown() {
       return !this.loading && !this.githubLine && this.listed.items.length > 0;
-    },
-
-    /** The repository row, when there are two repositories to choose between, or one is chosen. */
-    repoRowShown() {
-      return this.filterShown && (this.repoChips.length > 2 || !!this.repoFilter);
     },
 
     /** The listed groups with only the cards both rows keep; announcements and the widget's count still read `listed`. */
@@ -446,10 +438,10 @@ export default {
     /** What Next up is, said when it is empty (first-run-copy.mjs); with a filter on and cards under All, that the filter has none. */
     emptySentence() {
       if ((this.filter !== 'all' || this.repoFilter) && this.listed.items.length > 0) {
-        const label = this.filter === 'all' ? '' : `in ${ NEXT_UP_FILTERS.find((f) => f.id === this.filter)?.label || '' } `;
-        const repo = this.repoFilter ? `for ${ this.repoChips.find((c) => c.id === this.repoFilter)?.label || this.repoFilter } ` : '';
+        const type = this.filter === 'all' ? '' : `${ NEXT_UP_FILTERS.find((f) => f.id === this.filter)?.label || '' } `;
+        const where = !this.repoFilter ? '' : (this.repoFilter.endsWith('/*') ? ` in ${ this.repoFilter.slice(0, -2) }'s repositories` : ` in ${ this.repoFilter }`);
 
-        return `Nothing ${ label }${ repo }right now. The other cards are under All and All repos.`;
+        return `No ${ type }cards${ where } right now. Everything else is under All and All repositories.`;
       }
 
       return emptySentence(this.widget);
@@ -581,7 +573,7 @@ export default {
       patchPrefs([{ op: 'set', path: NEXT_UP_FILTER_PREF, value: next }]).catch(() => {});
     },
 
-    /** A repository chip's press ('' is All repos): shown at once, and kept beside the filter's choice. */
+    /** A repository, a whole owner (`owner/*`) or every repository (''), from the filter line: shown at once, and kept beside the filter's. */
     chooseRepo(id) {
       const next = nextUpRepoId(id);
 
@@ -591,6 +583,7 @@ export default {
       this.repoChosen = next;
       patchPrefs([{ op: 'set', path: NEXT_UP_REPO_PREF, value: next }]).catch(() => {});
     },
+
 
     async retry() {
       this.busy = 'retry';
@@ -1227,48 +1220,17 @@ export default {
           {{ said }}
         </UiText>
 
-        <!-- The filter (next-up-filter.mjs): one chip on at a time, each with how many cards it holds. -->
-        <Row
+        <!-- The filter's line (NextUpFilterBar): the type of work as tabs, and the repository as one picker. -->
+        <NextUpFilterBar
           v-if="filterShown"
-          gap="2"
-          wrap
-          role="group"
-          aria-label="Show in Next up"
-          data-testid="next-up-filter"
-        >
-          <UiChip
-            v-for="f in NEXT_UP_FILTERS"
-            :key="f.id"
-            :selected="filter === f.id"
-            :aria-pressed="filter === f.id ? 'true' : 'false'"
-            :data-testid="`next-up-filter-${ f.id }`"
-            @click="chooseFilter(f.id)"
-          >
-            {{ f.label }} {{ filterCounts[f.id] }}
-          </UiChip>
-        </Row>
-
-        <!-- Under it, by repository: All repos, then each repository with cards in the filter above. -->
-        <Row
-          v-if="repoRowShown"
-          gap="2"
-          wrap
-          role="group"
-          aria-label="Repository in Next up"
-          data-testid="next-up-repo-filter"
-        >
-          <UiChip
-            v-for="r in repoChips"
-            :key="r.id || 'all'"
-            :selected="repoFilter === r.id"
-            :title="r.title"
-            :aria-pressed="repoFilter === r.id ? 'true' : 'false'"
-            :data-testid="`next-up-repo-${ r.id || 'all' }`"
-            @click="chooseRepo(r.id)"
-          >
-            {{ r.label }} {{ r.count }}
-          </UiChip>
-        </Row>
+          :filter="filter"
+          :repo="repoFilter"
+          :counts="filterCounts"
+          :items="listed.items"
+          :context="filterContext"
+          @update:filter="chooseFilter"
+          @update:repo="chooseRepo"
+        />
 
         <UiNoticeRow
           v-if="githubLine"
@@ -1292,8 +1254,11 @@ export default {
 
         <Stack
           v-else
+          :id="filterShown ? `next-up-${ filter }` : undefined"
           ref="list"
           gap="4"
+          :role="filterShown ? 'tabpanel' : undefined"
+          :aria-labelledby="filterShown ? `next-up-tab-${ filter }` : undefined"
           :aria-busy="loading ? 'true' : undefined"
           @focusin="focusIn"
           @focusout="focusOut"
