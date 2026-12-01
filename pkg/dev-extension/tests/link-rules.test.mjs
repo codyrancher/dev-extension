@@ -2,8 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  LINK_RULES, TRACK_RULES, DOCS_REPOS, DOCS_LABEL, isDocsRepo, openPrsByIssue, trackState, issueTracks,
+  LINK_RULES, TRACK_RULES, DOCS_REPOS, DOCS_LABEL, isDocsRepo, openPrsByIssue, trackState, issueTracks, QA_COLUMNS, withQa,
 } from '../link-rules.mjs';
+import { codePrs } from '../next-up-refs.mjs';
 import { otherItems, mineItems } from '../next-up.mjs';
 import { nextUpKindOf, NEXT_UP_FILTERS } from '../next-up-filter.mjs';
 import { nextUpRefList } from '../next-up-refs.mjs';
@@ -121,4 +122,34 @@ test('the person\'s own docs PR is documentation, not development; reviewing one
 
   assert.equal(nextUpKindOf(own), 'documentation');
   assert.equal(nextUpKindOf({ origin: 'pr', repo: 'harvester/docs', task: 'review-asked', cls: 'work', data: { pr: { reviewRequested: true } } }), 'review');
+});
+
+// ── The board rule: with QA, the code is done whoever wrote it (2026-12-01) ──
+
+const board = (name, project = 'Harvester Sprint', more = []) => ({ name, project, boards: [{ project, name }, ...more] });
+
+test('harvester#11247: a teammate\'s fix and a bot\'s backport, Ready For Testing: no New work card', () => {
+  const issue = { ...assigned(11247, ['kind/bug', 'area/ui'], []), projectStatus: board('Ready For Testing') };
+
+  assert.deepEqual(issueTracks(issue).code, { state: 'done', prs: [], board: true });
+  assert.deepEqual(cardsOf([issue]), []);
+  assert.deepEqual(cardsOf([{ ...issue, projectStatus: board('Backlog') }]).map((c) => c.task), ['issue-not-started'], 'Backlog is still to start');
+});
+
+test('with QA on any of its boards, by column name, whatever the board', () => {
+  assert.deepEqual(QA_COLUMNS, ['ready for testing', 'testing', 'qa review']);
+  assert.equal(withQa({ projectStatus: board('Triaged', 'Product Backlog Triage', [{ project: 'Harvester Sprint', name: 'Ready For Testing' }]) }), true, 'the sprint board, after a triage board');
+  assert.equal(withQa({ projectStatus: board('QA Review', 'UI Project Board') }), true);
+  assert.equal(withQa({ projectStatus: board('Testing', 'Longhorn Sprint') }), true);
+  assert.equal(withQa({ projectStatus: { name: 'Ready For Testing', project: 'Harvester Sprint' } }), true, 'a status from before `boards`');
+  assert.equal(withQa({ projectStatus: board('Review', 'UI Project Board') }), false);
+  assert.equal(withQa({ projectStatus: null }), false);
+});
+
+test('with QA and require/doc: the docs follow, its code line says With QA; an open PR of the person\'s stays its own card', () => {
+  const issue = { ...assigned(12, ['require/doc'], []), projectStatus: board('Ready For Testing') };
+
+  assert.deepEqual(cardsOf([issue]).map((c) => c.task), ['docs-not-started']);
+  assert.deepEqual(codePrs(issueTracks(issue)).map((c) => c.badges.map((b) => b.label)), [['With QA']]);
+  assert.equal(issueTracks({ ...issue, prs: [pr('harvester/harvester-ui-extension', 9, 'OPEN')] }).code.state, 'ongoing');
 });

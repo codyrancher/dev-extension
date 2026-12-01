@@ -665,7 +665,8 @@ test('dev-api stays under its budget, grown by Phase 0b\'s pieces and little els
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
-  assert.ok(devApiAsSent() < 420_000, 'about 320,000, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24)');
+  // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
+  assert.ok(devApiAsSent() < 425_000, 'about 320,000, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24)');
   assert.ok(share > 2_000 && share < 4_000, `Phase 0b's pieces of dev-api: ${ share } bytes`);
   assert.ok(devSource.length - share - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P0A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 0b's`);
   for (const name of ['async function credentialLayEarly(', 'function credentialEarlyWanted(', 'async function wsCredentialsEarly(', 'function credentialGitconfig(']) {

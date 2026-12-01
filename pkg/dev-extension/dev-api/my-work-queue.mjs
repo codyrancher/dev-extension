@@ -497,23 +497,24 @@ export function myWorkIssueOf(node) {
   };
 }
 
-/** The board status of each assigned issue, by `owner/name#n`: the first board with a Status set. */
+/**
+ * The board status of each assigned issue, by `owner/name#n`: the first board with a Status set, and `boards` every
+ * board's `{ project, name }` - an issue on two boards (a triage board and its team's sprint) is where either says,
+ * which Next up's with-QA rule reads (link-rules.mjs, 2026-12-01).
+ */
 export function myWorkBoardsOf(data) {
   const found = {};
 
   for (const node of myWorkNodes(data?.issues)) {
-    if (!node?.number) {
-      continue;
-    }
-    for (const item of myWorkNodes(node.projectItems)) {
-      const value = item?.fieldValueByName;
+    const set = myWorkNodes(node?.projectItems).filter((item) => item?.fieldValueByName?.name);
 
-      if (value?.name) {
-        found[`${ node.repository?.nameWithOwner || '' }#${ node.number }`] = {
-          name: String(value.name), color: String(value.color || 'GRAY'), project: String(item.project?.title || ''), url: String(item.project?.url || ''),
-        };
-        break;
-      }
+    if (node?.number && set.length) {
+      const [item] = set;
+
+      found[`${ node.repository?.nameWithOwner || '' }#${ node.number }`] = {
+        name: String(item.fieldValueByName.name), color: String(item.fieldValueByName.color || 'GRAY'), project: String(item.project?.title || ''), url: String(item.project?.url || ''),
+        boards: set.map((i) => ({ project: String(i.project?.title || ''), name: String(i.fieldValueByName.name) })),
+      };
     }
   }
 

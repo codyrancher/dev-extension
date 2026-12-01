@@ -1723,11 +1723,12 @@ export default {
                     </UiText>
                     <Row
                       v-for="c in codeOf(item)"
-                      :key="c.url"
+                      :key="c.url || 'board'"
                       gap="2"
                       align="center"
                     >
                       <UiLink
+                        v-if="c.url"
                         :href="c.url"
                         external
                         :aria-label="`Code pull request ${ c.repo }#${ c.number }`"

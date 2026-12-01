@@ -484,8 +484,9 @@ test('the side reads\' answers: the pool as issues, the board statuses by key, a
       { number: 6, repository: { nameWithOwner: 'x/y' }, projectItems: conn([]) },
     ]),
   }), {
+    // `boards` since Next up's with-QA rule (2026-12-01): every board's status, the first kept as it was.
     'x/y#5': {
-      name: 'Review', color: 'BLUE', project: 'B', url: 'v',
+      name: 'Review', color: 'BLUE', project: 'B', url: 'v', boards: [{ project: 'B', name: 'Review' }],
     },
   });
   assert.equal(myWorkBoardsError('Your token has not been granted the required scopes to execute this query. The \'projectItems\' field requires one of the following scopes: [\'read:project\']'), 'The GitHub token needs the read:project scope to show board status.');

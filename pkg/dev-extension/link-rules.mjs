@@ -14,6 +14,10 @@
  *   code           every issue: a merged pull request in a repository that is not a docs one
  *   docs           an issue labelled require/doc as well: a merged pull request in a docs repository (harvester/docs)
  *
+ * BOARD RULE - with QA: an issue whose board says QA has it (a QA_COLUMNS column on any of its boards) has its code
+ *   done, whoever wrote it - a teammate's fix, a bot's backport (harvester/harvester#11247: outsider987's PR and
+ *   mergify's backport, Ready For Testing). The board is the team's word on where an issue is.
+ *
  * A track is `new` with no pull request, `ongoing` with an open one, `done` once one is merged; a closed, unmerged one
  * counts for nothing. Next up draws a track that is not done as one card: code as the issue's card (New work) or its
  * pull request's (Development), docs as a "Docs:" card (New doc) or the docs pull request's (Documentation). The docs
@@ -38,6 +42,19 @@ export const DOCS_LABEL = 'require/doc';
 /** Whether a repository is a docs one. */
 export function isDocsRepo(repo) {
   return DOCS_REPOS.includes(lower(repo));
+}
+
+/**
+ * The board columns that say QA has an issue, the code done: Harvester's and Longhorn's sprints (Ready For Testing,
+ * Testing) and the UI Project Board (QA Review). By name, whatever the board.
+ */
+export const QA_COLUMNS = ['ready for testing', 'testing', 'qa review'];
+
+/** Whether any of an issue's boards (dev-api myWorkBoardsOf: `projectStatus`, and its `boards`) has it with QA. */
+export function withQa(issue) {
+  const status = issue?.projectStatus;
+
+  return [...(status?.boards || []), status].some((b) => QA_COLUMNS.includes(lower(b?.name).trim()));
 }
 
 export const TRACK_RULES = [
@@ -107,6 +124,10 @@ export function issueTracks(issue, openByIssue = new Map()) {
 
       out[rule.id] = { state: trackState(held), prs: held };
     }
+  }
+  // With QA, the code is done whoever wrote it (the board rule).
+  if (out.code?.state === 'new' && withQa(issue)) {
+    out.code = { ...out.code, state: 'done', board: true };
   }
 
   return out;

@@ -1288,7 +1288,8 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5c\'s piece
   // Phase 5b's copy, agent-seed.generated.ts, changed for the e2e runner (CLAUDE.dev.md, 2026-11-18), so none is now.
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
-  assert.ok(devApiAsSent() < 420_000, `about 358,600, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24) (${ devApiAsSent() })`);
+  // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
+  assert.ok(devApiAsSent() < 425_000, `about 358,600, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24) (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5cShare(devSource);
 

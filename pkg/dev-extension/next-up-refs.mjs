@@ -348,13 +348,20 @@ export function prDecision(pr, { me = '' } = {}) {
  * the code track (link-rules.mjs issueTracks), the merged ones first, then the open ones; a closed, unmerged one is not
  * said. Each `{ repo, number, url, text, badges }`: "Merged", or an open one said as its own card says it (prDecision
  * on the queue's row: Draft, Approved, Changes requested, Waiting for review), else "Open". `[]` when the issue has no
- * code pull request yet; null without a code track (no issue to read it from).
+ * code pull request yet; null without a code track (no issue to read it from). With none of the person's and the
+ * board saying QA has it (link-rules.mjs withQa), one entry with no link: "With QA".
  */
 export function codePrs(tracks, { prRows = {}, me = '' } = {}) {
   if (!tracks?.code) {
     return null;
   }
   const prs = (tracks.code.prs || []).filter((p) => p?.merged || lower(p?.state) === 'open');
+
+  if (!prs.length && tracks.code.board) {
+    return [{
+      repo: '', number: 0, url: '', text: '', badges: [{ label: 'With QA', tone: 'done', title: 'The board says QA has it: the code is done' }],
+    }];
+  }
 
   return [...prs].sort((a, b) => Number(!!b.merged) - Number(!!a.merged)).map((p) => {
     const repo = lower(p.repo);
