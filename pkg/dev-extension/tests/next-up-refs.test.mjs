@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   REPO_HUES, ownerHue, repoBadge, githubRef, closedIssueRef, prIssueRef, nextUpRefs, nextUpRefList, prReviewers, prDecision, REVIEWER_STATES,
-  agoWords, updatedLine, reviewerName, codePrs,
+  agoWords, updatedLine, reviewerName, codePrs, nextUpMilestone, milestoneDue,
 } from '../next-up-refs.mjs';
 import { mineItems, reviewingItems, otherItems, workspaceItems } from '../next-up.mjs';
 import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
@@ -224,4 +224,36 @@ test('a docs card\'s code line: merged first, an open one as its card says it, a
   assert.deepEqual(codePrs(tracks([{ repo: 'o/r', number: 2, state: 'OPEN' }]))[0].badges.map((b) => b.label), ['Open'], 'no row: plainly open');
   assert.deepEqual(codePrs(tracks([])), [], 'no code PR yet');
   assert.equal(codePrs(null), null, 'no issue to read it from');
+});
+
+test('every GitHub or Jira card has its milestone, the plan\'s first: the issue\'s, the closed issue\'s, the PR\'s own', () => {
+  const ms = (title) => ({ milestone: title, milestoneUrl: `https://github.com/o/r/milestone/${ title }`, milestoneDue: '' });
+  const issueCard = { origin: 'issue', repo: 'harvester/harvester', number: 7, data: { issue: { number: 7, ...ms('v1.8.0') } } };
+
+  assert.equal(nextUpMilestone(issueCard).title, 'v1.8.0');
+  const pr = (row) => ({ origin: 'pr', repo: 'rancher/dashboard', number: 9, data: { pr: row } });
+
+  assert.equal(nextUpMilestone(pr({ issue: { number: 3, url: 'https://github.com/rancher/dashboard/issues/3', ...ms('v2.17.0') }, ...ms('v2.16.1') })).title, 'v2.17.0', 'the issue it closes');
+  assert.equal(nextUpMilestone(pr({ ...ms('v2.16.1') })).title, 'v2.16.1', 'its own');
+  const assignedRow = { 'harvester/harvester#12': { number: 12, ...ms('v1.9.0') } };
+
+  assert.equal(nextUpMilestone(pr({ relatedIssue: { number: 12, url: 'https://github.com/harvester/harvester/issues/12' } }), { issueRows: assignedRow }).title, 'v1.9.0', 'the assigned issue its Related Issue names');
+  assert.deepEqual(nextUpMilestone(pr({})), {
+    title: '', url: '', due: '', none: 'No milestone',
+  });
+  assert.equal(nextUpMilestone({ origin: 'bug', data: { bug: { fixVersions: ['v2.13.1', 'v2.12.5'] } } }).title, 'v2.13.1');
+  assert.equal(nextUpMilestone({ origin: 'bug', data: { bug: {} } }).none, 'No fix version');
+  assert.equal(nextUpMilestone({ origin: 'agent', task: 'agent-question' }), null, 'not GitHub\'s or Jira\'s work');
+});
+
+test('a milestone\'s due date: overdue, soon, or the day', () => {
+  const now = Date.parse('2026-12-01T15:00:00Z');
+
+  assert.deepEqual(milestoneDue('2026-11-30T08:00:00Z', now), { text: 'overdue', tone: 'error' });
+  assert.deepEqual(milestoneDue('2026-12-01T08:00:00Z', now), { text: 'due today', tone: 'attention' });
+  assert.deepEqual(milestoneDue('2026-12-02T08:00:00Z', now), { text: 'due tomorrow', tone: 'attention' });
+  assert.deepEqual(milestoneDue('2026-12-15T08:00:00Z', now), { text: 'due in 14 days', tone: 'attention' });
+  assert.deepEqual(milestoneDue('2026-12-22T08:00:00Z', now), { text: 'due Dec 22', tone: 'muted' });
+  assert.deepEqual(milestoneDue('2027-01-22T08:00:00Z', now), { text: 'due Jan 22, 2027', tone: 'muted' });
+  assert.equal(milestoneDue('', now), null);
 });

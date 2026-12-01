@@ -532,7 +532,9 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
   // separate reviews(last: 100) timed the poll out at GitHub in 0.3.864): rancher/security-ui-exts#867.
   // Re-pinned 2026-12-01: an issue's own pull requests, read from its timeline (MY_WORK_ISSUE_FIELDS' `myWorkRefs`, the
   // last 20 cross-references), so a merged one still links its open issue: harvester/harvester#12135.
-  assert.equal(sha(GITHUB_NODES_QUERY), '49d4b30de537468660f8a054eb46cca8dcfa88ebdf2392a9c62b86b3171f928c', 'GITHUB_NODES_QUERY is still read');
+  // And again that day: a pull request's milestone and the milestone of the issue it closes (MY_WORK_PR_FIELDS), for
+  // the milestone on every Next up card.
+  assert.equal(sha(GITHUB_NODES_QUERY), '835b62f126db744d41e703b132596f4e0b9b7fc881f28331921f3e131ee27c9a', 'GITHUB_NODES_QUERY is still read');
   const pins = {
     // Re-pinned 2026-11-28: a batch GitHub could not answer (cut off, ~29s) is read again in sevens (myWorkNodesRead),
     // and the status counts what came back with nothing (`unread`); the poll is otherwise as it was.

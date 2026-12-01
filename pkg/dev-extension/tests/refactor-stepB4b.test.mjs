@@ -323,7 +323,10 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     reviewDecision:  'REVIEW_REQUIRED',
     // Since 2026-11-27, for Next up's conflict and behind tasks; '' where the fixture's GitHub says nothing.
     mergeState:      '',
-    issue:           { number: 10, url: 'https://github.com/o/r/issues/10' },
+    // Since show v6 (2026-12-01): the closing issue's milestone, flat as an issue row's (none in the fixture).
+    issue:           {
+      number: 10, url: 'https://github.com/o/r/issues/10', milestone: '', milestoneUrl: '', milestoneDue: '',
+    },
     // The red run was superseded by its green re-run, so it is not counted.
     checks:          {
       state: 'SUCCESS', failing: 0, pending: 0, total: 2,
@@ -343,6 +346,10 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     // Since 2026-12-01 (show v4): each reviewer's latest review, and a "Related Issue" section's issue, for Next up.
     reviews:         [],
     relatedIssue:    null,
+    // Since show v6 (2026-12-01): its own milestone, for the card's milestone line.
+    milestone:       '',
+    milestoneUrl:    '',
+    milestoneDue:    '',
     body:            'What it does, in a line.',
   });
   assert.equal(byNumber[2].reviewedAt, '2026-11-11T12:00:00Z', 'their own latest review, not another\'s');

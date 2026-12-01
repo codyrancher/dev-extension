@@ -369,3 +369,61 @@ export function codePrs(tracks, { prRows = {}, me = '' } = {}) {
     };
   });
 }
+
+// ── Milestone ──────────────────────────────────────────────────────────────────────────────────────
+
+/** A row's milestone (the queue's flat `milestone`, `milestoneUrl`, `milestoneDue`) as `{ title, url, due }`, or null. */
+function milestoneFrom(row) {
+  return row?.milestone ? { title: String(row.milestone), url: String(row.milestoneUrl || ''), due: String(row.milestoneDue || '') } : null;
+}
+
+/**
+ * A card's milestone, drawn on every card that is GitHub's or Jira's work (the person, 2026-12-01: "one detail we need
+ * to always see is the milestone ... an important piece of data"): `{ title, url, due, none }`, `title` '' when it has
+ * none (the card says `none`), or null for a card that is neither (an agent's, a workspace's without a pull request).
+ * The plan's first: the issue's own (an issue's or a docs card's, or the assigned issue a card's references name),
+ * then the issue its pull request closes, then the pull request's own. A Jira bug's is its first fix version.
+ */
+export function nextUpMilestone(item, context = {}) {
+  if (item?.origin === 'bug') {
+    const version = String((item.data?.bug?.fixVersions || [])[0] || '');
+
+    return {
+      title: version, url: '', due: '', none: 'No fix version',
+    };
+  }
+  const { issue, pr, prRow } = nextUpRefs(item, context);
+
+  if (!issue && !pr) {
+    return null;
+  }
+  const row = prRow || item?.data?.pr || null;
+  const found = milestoneFrom(item?.data?.issue) || milestoneFrom(issue ? context.issueRows?.[issue.ref] : null) || milestoneFrom(row?.issue) || milestoneFrom(row);
+
+  return { ...(found || { title: '', url: '', due: '' }), none: 'No milestone' };
+}
+
+/**
+ * When a milestone is due, in words and a tone, or null without a date: "overdue" (error), "due today", "due tomorrow",
+ * "due in 5 days" within two weeks (attention), else "due Jan 22" (muted), with the year when it is not this one.
+ * GitHub keeps a due date as a day, so days are counted in UTC.
+ */
+export function milestoneDue(due, now = Date.now()) {
+  const at = Date.parse(due || '');
+
+  if (Number.isNaN(at)) {
+    return null;
+  }
+  const day = (t) => Math.floor(t / 86_400_000);
+  const days = day(at) - day(now);
+
+  if (days < 0) {
+    return { text: 'overdue', tone: 'error' };
+  }
+  if (days <= 14) {
+    return { text: days === 0 ? 'due today' : days === 1 ? 'due tomorrow' : `due in ${ days } days`, tone: 'attention' };
+  }
+  const sameYear = new Date(at).getUTCFullYear() === new Date(now).getUTCFullYear();
+
+  return { text: `due ${ new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC', ...(sameYear ? {} : { year: 'numeric' }) }) }`, tone: 'muted' };
+}

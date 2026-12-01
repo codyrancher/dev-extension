@@ -1120,8 +1120,9 @@ export const PREP_LINE = {
     : text(ctx?.again?.length ? `${ atNames(ctx.again) } · every thread answered` : 'Every thread is answered')),
   'jira-urgent':       (item) => text([item.data?.bug?.priority, item.data?.bug?.status].filter(Boolean).join(' · ')),
   'jira-bug':          (item) => text([item.data?.bug?.priority, item.data?.bug?.status].filter(Boolean).join(' · ')),
-  'issue-in-progress': (item) => text([(item.data?.issue?.labels || [])[0], item.data?.issue?.milestone].filter(Boolean).join(' · ')),
-  'issue-not-started': (item) => text([(item.data?.issue?.labels || [])[0], item.data?.issue?.milestone].filter(Boolean).join(' · ')),
+  // Its first label; its milestone is on the card's left column, as every card's is (next-up-refs.mjs nextUpMilestone).
+  'issue-in-progress': (item) => text((item.data?.issue?.labels || [])[0] || ''),
+  'issue-not-started': (item) => text((item.data?.issue?.labels || [])[0] || ''),
   'pick-up':           () => null,
   // An issue's docs track (link-rules.mjs): what the code did, and what the docs wait for.
   'docs-not-started':  () => text('Its code is done or under way; its docs are not started (require/doc)'),

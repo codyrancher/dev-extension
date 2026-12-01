@@ -33,7 +33,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 3 (2026-11-27): `reviewedAt` from the person's own reviews, and `myReviewState`.
 // 4 (2026-12-01): `reviews`, each reviewer's latest review, and `relatedIssue`, a "Related Issue" section's issue.
 // 5 (2026-12-01): an issue's `prs`, the person's own pull requests that reference it, open or merged.
-export const MY_WORK_SHOW_VERSION = 5;
+// 6 (2026-12-01): a pull request's `milestone` (and its Url and Due), and the milestone of the issue it closes.
+export const MY_WORK_SHOW_VERSION = 6;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -70,7 +71,8 @@ export const MY_WORK_POOL_PAGE = 100;
  */
 export const MY_WORK_PR_FIELDS = `
     reviewDecision mergeStateStatus changedFiles additions deletions bodyText
-    closingIssuesReferences(first: 1) { nodes { number url } }
+    milestone { title url dueOn }
+    closingIssuesReferences(first: 1) { nodes { number url milestone { title url dueOn } } }
     latestReviews(first: 20) { nodes { author { login } state submittedAt } }
     myWorkHead: commits(last: 1) {
       nodes {
@@ -90,6 +92,14 @@ export const MY_WORK_PR_FIELDS = `
         }
       }
     }`;
+
+/**
+ * A milestone as the rows carry it, flat beside the rest as an issue's always was: `{ milestone, milestoneUrl,
+ * milestoneDue }`, each '' when there is none (Next up draws it on every card, the person, 2026-12-01).
+ */
+export function myWorkMilestone(m) {
+  return { milestone: String(m?.title || ''), milestoneUrl: String(m?.url || ''), milestoneDue: String(m?.dueOn || '') };
+}
 
 /**
  * And of an issue: its milestone, and when it became the person's - which only the timeline records,
@@ -298,7 +308,9 @@ export function myWorkShow(node, me = '') {
       reviewDecision: String(node.reviewDecision || ''),
       // Whether it can merge as it stands: DIRTY is a conflict with the base, BEHIND is stale (Next up).
       mergeState:     String(node.mergeStateStatus || ''),
-      issue:          myWorkNodes(node.closingIssuesReferences)[0] ? { number: Number(myWorkNodes(node.closingIssuesReferences)[0].number), url: String(myWorkNodes(node.closingIssuesReferences)[0].url || '') } : null,
+      // The issue it closes, with that issue's milestone: the plan's, which a pull request often does not repeat.
+      issue:          myWorkNodes(node.closingIssuesReferences)[0] ? { number: Number(myWorkNodes(node.closingIssuesReferences)[0].number), url: String(myWorkNodes(node.closingIssuesReferences)[0].url || ''), ...myWorkMilestone(myWorkNodes(node.closingIssuesReferences)[0].milestone) } : null,
+      ...myWorkMilestone(node.milestone),
       stat:           node.changedFiles === undefined || node.changedFiles === null
         ? null
         : { files: node.changedFiles || 0, added: node.additions || 0, removed: node.deletions || 0 },
@@ -575,6 +587,9 @@ export function myWorkQueue({
       reviewers:      show.reviewers || [],
       reviews:        show.reviews || [],
       relatedIssue:   show.relatedIssue ?? null,
+      milestone:      show.milestone || '',
+      milestoneUrl:   show.milestoneUrl || '',
+      milestoneDue:   show.milestoneDue || '',
       body:           show.body || '',
     };
   };

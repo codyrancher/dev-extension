@@ -34,7 +34,7 @@ import {
   NEXT_UP_REPO_PREF, nextUpRepoId, nextUpRepoOf, NEXT_UP_HIDDEN_PREF, nextUpHidden, withoutHidden, issueHasMyPr,
 } from '../../../next-up-filter.mjs';
 import {
-  nextUpRefs, repoBadge, prReviewers, prDecision, updatedLine, codePrs, REVIEWER_STATES,
+  nextUpRefs, repoBadge, prReviewers, prDecision, updatedLine, codePrs, nextUpMilestone, milestoneDue, REVIEWER_STATES,
 } from '../../../next-up-refs.mjs';
 import { nextUpTone } from '../../../next-up-tone.mjs';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
@@ -356,7 +356,7 @@ export default {
 
     /**
      * What each card on show draws beside its title, worked out once a change rather than at every read of the
-     * template: `{ repo, refs, review, code, updated, tone }` by key (next-up-refs.mjs).
+     * template: `{ repo, refs, review, code, milestone, updated, tone }` by key (next-up-refs.mjs).
      */
     cardInfo() {
       return Object.fromEntries(this.visible.map((item) => [item.key, this.infoOf(item)]));
@@ -788,6 +788,7 @@ export default {
       const workspace = status ? { tone: attentionTone(status), reason: attentionReason(status) } : null;
 
       const docsIssue = this.docsIssueOf(item);
+      const milestone = nextUpMilestone(item, this.refsContext);
 
       return {
         repo:    repoBadge(nextUpRepoOf(item, this.filterContext)),
@@ -795,6 +796,8 @@ export default {
         review,
         // A docs card's code pull requests and where they stand, the line above its review (next-up-refs.mjs codePrs).
         code:    docsIssue ? codePrs(issueTracks(docsIssue, this.openByIssue), { prRows: this.queueRows.prRows, me: this.work.login || '' }) : null,
+        // Its milestone on every GitHub or Jira card, "No milestone" said too (next-up-refs.mjs nextUpMilestone).
+        milestone: milestone ? { ...milestone, when: milestoneDue(milestone.due) } : null,
         updated: updatedLine(refs),
         tone:    nextUpTone(item, { started: !!this.started[item.key], workspace, review }),
       };
@@ -817,6 +820,11 @@ export default {
       const at = /github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/i.exec(String(link?.url || ''));
 
       return at ? this.queueRows.issueRows[`${ at[1].toLowerCase() }#${ Number(at[2]) }`] || null : null;
+    },
+
+    /** A card's milestone `{ title, url, none, when }` (nextUpMilestone, milestoneDue), or null. */
+    milestoneOf(item) {
+      return (this.cardInfo[item.key] || this.infoOf(item)).milestone;
     },
 
     /** A docs card's code line (codePrs), or null. */
@@ -1551,8 +1559,8 @@ export default {
             >
               <!--
                 The card's identity (the person, 2026-12-01): its repository, a dot in its owner's color and the
-                repository's name, then its issue over its pull request, each a link to GitHub, then when the work last
-                changed in words ("Updated 42 days ago"). Its only tooltip is that line's, each reference's date on a line
+                repository's name, then its issue over its pull request, each a link to GitHub, then its milestone, then
+                when the work last changed in words ("Updated 42 days ago"). Its only tooltip is that line's, each reference's date on a line
                 of its own (the person, 2026-12-01). The one set of links on a card, beside its title; the title itself stays plain text. A
                 card with none keeps the column empty, so every title starts in line.
               -->
@@ -1584,6 +1592,47 @@ export default {
                 >
                   {{ r.kind === 'pr' ? 'PR' : 'Issue' }} #{{ r.number }}
                 </UiLink>
+                <!--
+                  The milestone, on every GitHub or Jira card in this one place (the person, 2026-12-01: "an important
+                  piece of data"): its name, a link to it on GitHub, and when it is due in words, amber within two weeks
+                  and red once past; "No milestone" when it has none, so a gap shows too.
+                -->
+                <Row
+                  v-if="milestoneOf(item)"
+                  gap="1"
+                  row-gap="0"
+                  align="center"
+                  wrap
+                  data-testid="next-up-milestone"
+                >
+                  <UiIcon
+                    name="icon-version-alt"
+                    size="xs"
+                    tone="muted"
+                  />
+                  <UiLink
+                    v-if="milestoneOf(item).url"
+                    :href="milestoneOf(item).url"
+                    external
+                    :aria-label="`Milestone ${ milestoneOf(item).title } on GitHub`"
+                  >
+                    {{ milestoneOf(item).title }}
+                  </UiLink>
+                  <UiText
+                    v-else
+                    size="xs"
+                    :tone="milestoneOf(item).title ? 'secondary' : 'muted'"
+                  >
+                    {{ milestoneOf(item).title || milestoneOf(item).none }}
+                  </UiText>
+                  <UiText
+                    v-if="milestoneOf(item).title && milestoneOf(item).when"
+                    size="xs"
+                    :tone="milestoneOf(item).when.tone"
+                  >
+                    · {{ milestoneOf(item).when.text }}
+                  </UiText>
+                </Row>
                 <!-- The column's one tooltip: each reference's date, one line each. -->
                 <UiText
                   v-if="updatedOf(item)"
