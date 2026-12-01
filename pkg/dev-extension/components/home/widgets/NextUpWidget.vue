@@ -1662,40 +1662,6 @@ export default {
                 card with none keeps the column empty, so every title starts in line.
               -->
               <template #lead>
-                <!--
-                  Its workspace first, as a control (the person, 2026-12-01: "one of the most important ones ... ideally
-                  a button: Create Workspace, Open Workspace"): Open when it has one, Create (no agent started) when it
-                  can have one, else a quiet "No workspace". The one control in this column; the rest is GitHub's links.
-                -->
-                <UiButton
-                  v-if="workspaceLineOf(item)"
-                  variant="secondary"
-                  size="small"
-                  left-icon="folder"
-                  data-testid="next-up-workspace"
-                  @click="openWorkspace(item, workspaceLineOf(item).full, null)"
-                >
-                  Open workspace
-                </UiButton>
-                <UiButton
-                  v-else-if="canMakeWorkspace(item)"
-                  variant="tertiary"
-                  size="small"
-                  left-icon="plus"
-                  :busy="!!making[item.key]"
-                  data-testid="next-up-workspace"
-                  @click="makeWorkspace(item, $event)"
-                >
-                  Create workspace
-                </UiButton>
-                <UiBadge
-                  v-else
-                  tone="muted"
-                  size="xs"
-                  data-testid="next-up-workspace"
-                >
-                  No workspace
-                </UiBadge>
                 <Row
                   v-if="repoOf(item)"
                   gap="1"
@@ -1774,6 +1740,41 @@ export default {
                 >
                   {{ updatedOf(item).text }}
                 </UiText>
+                <!--
+                  Its workspace, as a control, at the column's foot (the person, 2026-12-01: "one of the most important
+                  ones ... ideally a button: Create Workspace, Open Workspace"; "put the button on the bottom"): Open when
+                  it has one, Create (no agent started) when it can have one, else a quiet "No workspace". The one
+                  control in this column; the rest is GitHub's links.
+                -->
+                <UiButton
+                  v-if="workspaceLineOf(item)"
+                  variant="secondary"
+                  size="small"
+                  left-icon="folder"
+                  data-testid="next-up-workspace"
+                  @click="openWorkspace(item, workspaceLineOf(item).full, null)"
+                >
+                  Open workspace
+                </UiButton>
+                <UiButton
+                  v-else-if="canMakeWorkspace(item)"
+                  variant="tertiary"
+                  size="small"
+                  left-icon="plus"
+                  :busy="!!making[item.key]"
+                  data-testid="next-up-workspace"
+                  @click="makeWorkspace(item, $event)"
+                >
+                  Create workspace
+                </UiButton>
+                <UiBadge
+                  v-else
+                  tone="muted"
+                  size="xs"
+                  data-testid="next-up-workspace"
+                >
+                  No workspace
+                </UiBadge>
               </template>
               <!-- The title is not a control: the split button's face is the one way in (nextup-workspace-modal.md §2). -->
               <template #title>
