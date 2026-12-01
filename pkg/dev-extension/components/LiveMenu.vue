@@ -337,9 +337,9 @@ export default {
       <UiMenuItem
         v-if="has('switch')"
         data-testid="dev-menu-live-switch"
-        title="This tab runs Dev Live after one reload. Back to Dev, in this menu, undoes it."
+        title="This tab runs Workbench Live after one reload. Back to stable, in this menu, undoes it."
         :pulse="!!(liveDiff && liveDiff.differs)"
-        :aria-label="liveDiff && liveDiff.differs ? `Switch this tab to Dev Live. ${ liveDiff.why }` : undefined"
+        :aria-label="liveDiff && liveDiff.differs ? `Switch this tab to Workbench Live. ${ liveDiff.why }` : undefined"
         @click="switchHere"
       >
         <template #icon>
@@ -349,13 +349,13 @@ export default {
             tone="muted"
           />
         </template>
-        Switch this tab to Dev Live
+        Switch this tab to Workbench Live
       </UiMenuItem>
       <UiMenuItem
         v-if="has('open')"
         data-testid="dev-menu-live-open"
         :pulse="!!(liveDiff && liveDiff.differs)"
-        :aria-label="liveDiff && liveDiff.differs ? `Open Dev Live in a new tab. ${ liveDiff.why }` : undefined"
+        :aria-label="liveDiff && liveDiff.differs ? `Open Workbench Live in a new tab. ${ liveDiff.why }` : undefined"
         @click="openTab"
       >
         <template #icon>
@@ -365,7 +365,7 @@ export default {
             tone="muted"
           />
         </template>
-        Open Dev Live in a new tab
+        Open Workbench Live in a new tab
       </UiMenuItem>
       <UiMenuItem
         v-if="has('reload')"
@@ -394,7 +394,7 @@ export default {
             tone="muted"
           />
         </template>
-        Back to Dev
+        Back to stable
       </UiMenuItem>
       <UiMenuItem
         v-if="has('workspace')"

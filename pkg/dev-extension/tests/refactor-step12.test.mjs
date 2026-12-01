@@ -1088,6 +1088,7 @@ const WRITES = [
   ['PATCH /conversations/agent-1', true], ['DELETE /conversations/agent-1', true],
   ['POST /conversations/agent-1/queue', true], ['DELETE /conversations/agent-1/queue', true],
   ['POST /conversations/agent-1/context', true], ['POST /conversations/agent-1/start', true], ['POST /conversations/agent-1/fork', true],
+  ['POST /conversations/agent-1/rest', true],
   ['POST /conversations/agent-1/type', false], ['POST /conversations/agent-1/keys', false], ['POST /conversations/agent-1/thinking', false],
   ['PUT /prompts/review-1', true], ['DELETE /prompts/review-1', true], ['PUT /actions', true],
   ['PUT /skills/s-1', true], ['POST /skills/s-1/reset', true],

@@ -130,6 +130,8 @@ export interface WorkspaceStatus {
   error?: string;
   /** The person is holding this stage by hand (dev-api's record says so): see setManualStage. */
   manual?: boolean;
+  /** A fix's checkout has commits made in it (dev-api's branch-state.mjs); absent from a dev-api older than 0.3.876's. */
+  committed?: boolean;
 }
 
 /**

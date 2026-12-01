@@ -45,7 +45,8 @@ function reserve(): void {
     document.head.appendChild(sheet);
   }
 
-  sheet.textContent = builder.open ? `.dashboard-root { padding-left: ${ builder.width }px; }` : '';
+  // Not on a phone, where the drawer is DockPanel's sheet from the bottom, over the page: the page keeps its width there.
+  sheet.textContent = builder.open ? `@media (min-width: 761px) { .dashboard-root { padding-left: ${ builder.width }px; } }` : '';
 }
 
 /**

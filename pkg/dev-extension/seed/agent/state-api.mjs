@@ -2169,6 +2169,19 @@ const WRITES = [
 
     return done;
   })],
+  /*
+   * Rested: its agent stops and the conversation stays, as an idle one is rested (`sessions.sh rest`). The
+   * listing then says `resting`, and the next start or message resumes it. A tab's "Stop the agent" and "Close".
+   */
+  ['/conversations/rest', aboutOne({}, async({ id }) => {
+    const done = await runWrite(['rest', id]);
+
+    if (done.status === 200) {
+      cache.delete(`state:${ id }`);
+    }
+
+    return done;
+  })],
   // Context for its next prompt, which the hook hands claude quietly (chat-hook.mjs).
   ['/conversations/context', aboutOne({ text: { max: TEXT_MAX } }, ({ id, text }) => runWrite(['stage', id], text))],
   // A message for its pane to open with, after any already waiting; `queued` is all that is waiting now.

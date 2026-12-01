@@ -382,6 +382,8 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     milestoneUrl:  'https://github.com/o/r/milestone/3',
     milestoneDue:  '2026-12-01T00:00:00Z',
     assignedAt:    '2026-10-05T00:00:00Z',
+    // How many open pull requests GitHub links to it: none read here (W1).
+    linkedPrs:     0,
     projectStatus: null,
     // Since 2026-12-01: when anything last moved on it, for Next up's "updated".
     updatedAt:     '2026-11-14T10:00:00Z',

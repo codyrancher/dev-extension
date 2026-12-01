@@ -122,7 +122,7 @@ fi
 ANSWER=$(command -v curl >/dev/null 2>&1 && curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
   -H "Authorization: Bearer $TOKEN" "$RANCHER_URL/v3/users?me=true" 2>/dev/null || true)
 if [ "$ANSWER" = 401 ]; then
-  say "the credential for ${USER_NAME:-the signed-in user} has expired or was revoked; press Renew in Dev's status chip, or open the agent drawer, then start this conversation again"
+  say "the credential for ${USER_NAME:-the signed-in user} has expired or was revoked; press Renew in Workbench's status chip, or open the agent drawer, then start this conversation again"
 else
   say "acting as ${USER_NAME:-the signed-in user}"
 fi

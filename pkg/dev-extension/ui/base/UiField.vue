@@ -64,15 +64,19 @@ export default {
 </template>
 
 <style lang="scss" scoped>
+// The gap clears a focused control's ring (2px wide, 2px out from its border), and the label's line box holds its own
+// descenders: at 2px with Rancher's tight label line, the ring was drawn over "ghp_"'s underscore (the fresh-install
+// test, L2).
 .ui-field {
   display:        flex;
   flex-direction: column;
-  gap:            var(--dev-space-1);
+  gap:            var(--dev-space-3);
   min-width:      0;
 
   &__label {
     font-size:   12px;
     font-weight: 600;
+    line-height: 1.4;
     color:       var(--input-label, var(--muted));
     margin:      0;
   }

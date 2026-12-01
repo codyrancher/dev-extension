@@ -12,18 +12,19 @@ import {
   Stack, Row, UiText, UiButton, UiIcon, UiLink, UiProgressBar, UiSkeleton, UiHeading, UiSplitButton,
 } from '../../../ui';
 import { NarrowMixin } from '../../../design/narrow';
-import { home, serviceState } from '../../../home/home-data';
+import { home, serviceState, noteGithubConnected } from '../../../home/home-data';
 import { connect } from '../../../home/setup-gate';
 import { DEV_PRODUCT, BLANK_CLUSTER, TOOLS_ROUTE, STRATA_ROUTE } from '../../../config/constants';
 import { ask as askConnect, onConnectionSaved } from '../../../connect';
 import { firstStepsShown, startFirstStepsIfNew } from '../../../home/first-steps';
 import FirstSteps from './FirstSteps.vue';
+import SkillsNotice from '../SkillsNotice.vue';
 
 export default {
   name: 'HomeSetupWidget',
 
   components: {
-    Stack, Row, UiText, UiButton, UiIcon, UiLink, UiProgressBar, UiSkeleton, UiHeading, UiSplitButton, FirstSteps,
+    Stack, Row, UiText, UiButton, UiIcon, UiLink, UiProgressBar, UiSkeleton, UiHeading, UiSplitButton, FirstSteps, SkillsNotice,
   },
 
   mixins: [NarrowMixin],
@@ -46,6 +47,8 @@ export default {
     this.stopSaved = onConnectionSaved((id) => {
       if (id === 'github') {
         startFirstStepsIfNew();
+        // The lists load until GitHub has been read with it, rather than say nothing is waiting (W2).
+        noteGithubConnected();
       }
     });
   },
@@ -55,7 +58,10 @@ export default {
   },
 
   computed: {
-    /** Tools and Notes, linked from the first-visit line: the pages the side menu shows only as icons. */
+    /**
+     * Tools and Notes, linked from the first-visit line, which says where else they are: the bar at the top on a desktop,
+     * the ☰ menu on a phone (it said "the side menu", which Workbench does not have; C5).
+     */
     toolsLink() {
       return { name: TOOLS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
     },
@@ -128,6 +134,8 @@ export default {
 
 <template>
   <Stack gap="4">
+    <!-- B3: no skills repository, or one that cannot be read, said where a new person looks, with the sheet that fixes it. -->
+    <SkillsNotice v-if="status && status.checked && ready" />
     <Stack
       v-if="!status || !status.checked"
       gap="2"
@@ -145,14 +153,14 @@ export default {
       gap="2"
     >
       <UiText weight="semibold">
-        Setting up Dev on this cluster
+        Setting up Workbench on this cluster
       </UiText>
       <UiProgressBar
         v-if="cluster && cluster.progress"
         :value="cluster.progress.done"
         :max="cluster.progress.total"
         :label="`${ cluster.progress.done } of ${ cluster.progress.total }`"
-        aria-label="Dev's install progress"
+        aria-label="Workbench's install progress"
       />
       <UiText
         size="sm"
@@ -166,13 +174,13 @@ export default {
       gap="2"
     >
       <UiText weight="semibold">
-        Dev's services aren't answering
+        Workbench's services aren't answering
       </UiText>
       <UiText
         size="sm"
         tone="muted"
       >
-        A Rancher administrator can see why by opening Dev.
+        A Rancher administrator can see why by opening Workbench.
       </UiText>
     </Stack>
 
@@ -207,13 +215,13 @@ export default {
           as="p"
           data-testid="home-setup-works-now"
         >
-          Dev works now: open <UiLink
+          Workbench works now: open <UiLink
             :to="toolsLink"
             data-testid="home-setup-tools"
           >Tools</UiLink> and <UiLink
             :to="notesLink"
             data-testid="home-setup-notes"
-          >Notes</UiLink> from the side menu. Connect GitHub to see your pull requests and issues.
+          >Notes</UiLink> {{ narrow ? 'from the ☰ menu' : 'from the bar at the top' }}. Connect GitHub to see your pull requests and issues.
         </UiText>
       </Stack>
       <UiSplitButton

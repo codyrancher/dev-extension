@@ -4,7 +4,7 @@ import { LabeledInput } from '@components/Form/LabeledInput';
 import YamlEditor from '@shell/components/YamlEditor';
 import FieldPicker from './FieldPicker';
 import {
-  Box, Card, Divider, Row, Section, Stack, UiBanner, UiButton, UiChip, UiIcon, UiText,
+  Box, Card, Divider, DockPanel, Row, Section, Stack, UiBanner, UiButton, UiChip, UiIcon, UiText,
 } from '../ui';
 import {
   APP, APP_INSTANCE, APP_QUERY, BLANK_CLUSTER, CREATE_ROUTE, DETAIL_ROUTE, PRODUCT_NAME
@@ -29,7 +29,7 @@ export default {
   name: 'BuilderPanel',
 
   components: {
-    Box, Card, Divider, FieldPicker, LabeledInput, LabeledSelect, Row, Section, Stack, UiBanner, UiButton, UiChip, UiIcon, UiText, YamlEditor,
+    Box, Card, Divider, DockPanel, FieldPicker, LabeledInput, LabeledSelect, Row, Section, Stack, UiBanner, UiButton, UiChip, UiIcon, UiText, YamlEditor,
   },
 
   data() {
@@ -158,10 +158,6 @@ export default {
       // The loaded app, not just a remembered name: Save dispatches a write to it, and a name
       // with nothing behind it turns Save into an apiserver error.
       return !!this.selectedApp && this.builder.templates.length > 0 && !this.saving;
-    },
-
-    style() {
-      return { width: `${ this.builder.width }px` };
     },
   },
 
@@ -348,7 +344,8 @@ export default {
 
     // ---------------------------------------------------------------- resize
 
-    onGrab(event) {
+    // DockPanel's grip says which edge it is; a left-docked drawer has only the one.
+    onGrab(_edge, event) {
       this.drag = { startX: event.clientX, width: this.builder.width };
       window.addEventListener('mousemove', this.onDrag);
       window.addEventListener('mouseup', this.endGrab);
@@ -375,11 +372,18 @@ export default {
 </script>
 
 <template>
-  <Box
+  <!--
+    Docked at the left edge over the page, which overlay.ts moves over by the drawer's width (a sheet from the bottom on a
+    phone, over the page). It was a Box in the body's flow, with nothing placing it: it pushed the page down, ran the width
+    of the window under it and cut its words off (the fresh-install test, N15).
+  -->
+  <DockPanel
     v-if="builder.open"
-    tone="surface"
-    bordered
-    fill
+    placement="left"
+    layer="page"
+    :size="builder.width"
+    :dragging="!!drag"
+    @grab="onGrab"
   >
     <Stack
       gap="1"
@@ -453,63 +457,64 @@ export default {
       </Box>
       <Divider />
 
-      <UiBanner
-        v-if="gone"
-        color="warning"
-        :label="t('appsPlus.builder.appGone', { app: gone })"
-      />
-      <UiText
-        v-else-if="!builder.app"
-        size="sm"
-        tone="muted"
-      >
-        {{ t('appsPlus.builder.pickFirst') }}
-      </UiText>
-      <UiBanner
-        v-if="error"
-        color="error"
-        :label="error"
-      />
-      <UiBanner
-        v-for="notice in builder.notices"
-        :key="notice.skipped"
-        color="warning"
-        :closable="true"
-        :label="t('appsPlus.builder.skipped', notice)"
-        @close="dismissNotice(notice.skipped)"
-      />
-      <!--
-        What was saved, and the two things to do next, in place rather than as a success banner: the Save button
-        says it is done (the notification rules).
-      -->
-      <Stack
-        v-if="saved"
-        gap="2"
-        role="status"
-      >
-        <UiText>{{ saved.message }}</UiText>
-        <Row gap="2">
-          <UiButton
-            variant="tertiary"
-            @click="openApp"
-          >
-            {{ t('appsPlus.builder.openApp') }}
-          </UiButton>
-          <UiButton
-            variant="tertiary"
-            @click="installApp"
-          >
-            {{ t('appsPlus.action.createInstance') }}
-          </UiButton>
-        </Row>
-      </Stack>
-
       <Box
         pad="3"
         fill
         scroll="y"
       >
         <Stack gap="4">
+          <UiBanner
+            v-if="gone"
+            color="warning"
+            :label="t('appsPlus.builder.appGone', { app: gone })"
+          />
+          <UiText
+            v-else-if="!builder.app"
+            as="p"
+            size="sm"
+            tone="muted"
+          >
+            {{ t('appsPlus.builder.pickFirst') }}
+          </UiText>
+          <UiBanner
+            v-if="error"
+            color="error"
+            :label="error"
+          />
+          <UiBanner
+            v-for="notice in builder.notices"
+            :key="notice.skipped"
+            color="warning"
+            :closable="true"
+            :label="t('appsPlus.builder.skipped', notice)"
+            @close="dismissNotice(notice.skipped)"
+          />
+          <!--
+            What was saved, and the two things to do next, in place rather than as a success banner: the Save button
+            says it is done (the notification rules).
+          -->
+          <Stack
+            v-if="saved"
+            gap="2"
+            role="status"
+          >
+            <UiText>{{ saved.message }}</UiText>
+            <Row gap="2">
+              <UiButton
+                variant="tertiary"
+                @click="openApp"
+              >
+                {{ t('appsPlus.builder.openApp') }}
+              </UiButton>
+              <UiButton
+                variant="tertiary"
+                @click="installApp"
+              >
+                {{ t('appsPlus.action.createInstance') }}
+              </UiButton>
+            </Row>
+          </Stack>
+
           <UiText
             v-if="!builder.templates.length"
             as="p"
@@ -670,8 +675,6 @@ export default {
           </UiButton>
         </Row>
       </Box>
-
-      <Box @mousedown="onGrab" />
     </Stack>
-  </Box>
+  </DockPanel>
 </template>

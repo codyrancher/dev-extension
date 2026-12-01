@@ -167,7 +167,7 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
           v-if="turn.failed"
           variant="link"
           size="small"
-          title="Nothing claude writes down mentions this message - not the transcript, not its input queue, not the submit hook. Usually the paste into the pane did not land."
+          title="Nothing claude writes down mentions this message - not the transcript, not its input queue, not the submit hook. Usually it never reached the agent."
           @click="emit('resend', turn)"
         >
           send again

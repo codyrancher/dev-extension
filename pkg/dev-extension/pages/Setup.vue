@@ -85,8 +85,8 @@ export default {
 
 <template>
   <Page
-    title="Set up Dev"
-    lede="Dev on this cluster, and your own connections."
+    title="Set up Workbench"
+    lede="Workbench on this cluster, and your own connections."
   >
     <Stack
       gap="5"
@@ -158,7 +158,7 @@ export default {
             size="sm"
             tone="muted"
           >
-            Choosing one restarts Dev's API for a few seconds.
+            Choosing one restarts Workbench's API for a few seconds.
           </UiText>
         </Stack>
       </Section>

@@ -46,5 +46,17 @@
     "rule": "org-host",
     "count": 1,
     "reason": "Generated: external-services-api inlines dev-settings.mjs, whose fixed Jira and Confluence servers are the person's decision of 2026-11-30."
+  },
+  {
+    "file": "README.md",
+    "rule": "github login",
+    "count": 2,
+    "reason": "The install route names the public repository Rancher installs Workbench from and the public skills repository new installations follow, both under the owner's login (the person, 2026-12-01: point at GitHub to do the install)."
+  },
+  {
+    "file": "README.md",
+    "rule": "first name",
+    "count": 2,
+    "reason": "The same two lines: the owner's login, which the public repositories' addresses carry, contains the first name."
   }
 ]

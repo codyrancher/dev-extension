@@ -871,12 +871,13 @@ export function deriveState(input) {
     const loop = String(paneText || '').match(/\[claude (?:exited|keeps exiting)[^\]]*\]/g);
 
     if (loop && loop.length) {
-      state.status = loop[loop.length - 1].slice(1, -1);
+      // Without its terminal-only half ("Ctrl-C for a shell"), which is no use to anybody reading the chat.
+      state.status = loop[loop.length - 1].slice(1, -1).replace(/,? *Ctrl-C for a shell/i, '');
       state.status = state.status.charAt(0).toUpperCase() + state.status.slice(1);
     } else if (hook?.event === 'SessionEnd') {
       state.status = `Claude exited (${ hook.reason || 'unknown' })`;
     } else {
-      state.status = 'Claude is not running in this pane';
+      state.status = 'Claude isn\'t running';
     }
 
     return state;

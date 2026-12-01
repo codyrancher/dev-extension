@@ -48,7 +48,7 @@ test('G-8: the list starts only for a person with no workspace and no record', (
 test('three rows in order, the seeded faces name the items, and exactly one primary', () => {
   const view = firstStepsView({ record: record(), offers: { issue: ISSUE, review: PR }, defaultRepo: 'octocat/reading-list' });
 
-  assert.deepEqual(view.rows.map((r) => r.title), ['Fix your first issue', 'Review your first pull request', 'Ask Dev\'s agent']);
+  assert.deepEqual(view.rows.map((r) => r.title), ['Fix your first issue', 'Review your first pull request', 'Ask your agent']);
   assert.equal(view.count, '0 of 3 done');
   assert.equal(view.rows[0].face.label, 'Start fix on #1');
   assert.deepEqual(view.rows[0].item, { ...ISSUE });
@@ -81,7 +81,7 @@ test('in flight: each state says where things are, and the face moves to the nex
     record: record(), offers: { issue: ISSUE, review: PR }, workspaces: [ws('lte-issue-1', 'fix', wsExtra)], statuses: status ? { 'lte-issue-1': status } : {}, now: NOW,
   }).rows[0];
 
-  assert.equal(at(null, { state: 'creating' }).words, 'Setting up the workspace · about 40 seconds', 'the measured estimate the setup stage shows too');
+  assert.equal(at(null, { state: 'creating' }).words, 'Setting up the workspace · about 3 minutes', 'the measured estimate the setup stage shows too');
   assert.equal(at(null, { state: 'creating' }).face.label, 'Open');
   assert.equal(at({ kind: 'fix', stage: 'assess', agent: 'working' }).words, 'Your agent is working · started 15 min ago');
   const asked = at({ kind: 'fix', stage: 'code', agent: 'input' });
@@ -145,7 +145,7 @@ test('all three done: the closing line for that visit, then nothing', () => {
 test('what a page writes when it sees the thing happen, once', () => {
   const workspaces = [ws('lte-issue-1', 'fix'), ws('lte-pr-3', 'review')];
   const ops = firstStepsObserved(record(), {
-    workspaces, statuses: { 'lte-issue-1': { kind: 'fix', stage: 'draft', pr: 4 }, 'lte-pr-3': { kind: 'review', stage: 'submitted', pr: 3, reviewed: true } }, now: new Date(NOW),
+    workspaces, statuses: { 'lte-issue-1': { kind: 'fix', stage: 'draft', pr: 4, committed: true }, 'lte-pr-3': { kind: 'review', stage: 'submitted', pr: 3, reviewed: true } }, now: new Date(NOW),
   });
 
   assert.deepEqual(ops.map((o) => o.path), ['firstSteps.fix', 'firstSteps.review']);
@@ -155,6 +155,9 @@ test('what a page writes when it sees the thing happen, once', () => {
   assert.equal(prefsPatchCheck(ops), '');
   assert.deepEqual(firstStepsObserved(record({ fix: {}, review: {} }), { workspaces, statuses: {} }), [], 'already marked');
   assert.deepEqual(firstStepsObserved(record(), { workspaces, statuses: { 'lte-issue-1': { kind: 'fix', stage: 'code', pr: 0 } } }), [], 'no pull request yet');
+  // The fresh-install test, W1: a pull request that was open before the workspace, and no commit made in it, is not a fix.
+  assert.deepEqual(firstStepsObserved(record(), { workspaces, statuses: { 'lte-issue-1': { kind: 'fix', stage: 'draft', pr: 19953, committed: false } } }), [], 'the agent made no commit');
+  assert.deepEqual(firstStepsObserved(record(), { workspaces, statuses: { 'lte-issue-1': { kind: 'fix', stage: 'draft', pr: 19953 } } }), [], 'a dev-api that does not say');
   assert.deepEqual(firstStepsObserved(null, { workspaces }), [], 'no record, nothing written');
 });
 
@@ -219,14 +222,14 @@ test('R19: a repository under the person\'s own login is pushed to a branch of i
 
 test('R10, R11, R14, R24: the words My Work says about itself', async () => {
   const {
-    emptySentence, widgetDescription, customizePrompts, workspaceItemName, whyWithFirstTime, FIRST_RUN_EMPTY,
+    emptySentence, widgetDescription, customizePrompts, workspaceItemName, FIRST_RUN_EMPTY,
   } = await import('../first-run-copy.mjs');
 
   for (const [key, text] of Object.entries(FIRST_RUN_EMPTY)) {
     assert.doesNotMatch(text, /Settings|Couldn't|failed|error|missing/i, key);
   }
   assert.match(emptySentence({ type: 'next-up' }), /Nothing is waiting on you right now\.$/, 'the explanation first, the fact last');
-  assert.equal(emptySentence({ type: 'pr-list', config: { source: 'mine' } }), 'Pull requests you opened appear here with their checks. A fix made in Dev lands here as a draft.');
+  assert.equal(emptySentence({ type: 'pr-list', config: { source: 'mine' } }), 'Pull requests you opened appear here with their checks. A fix made in Workbench lands here as a draft.');
   assert.equal(emptySentence({ type: 'jira' }), '', 'a widget not drawn on day one keeps its own');
   assert.ok(widgetDescription({ type: 'workspaces' }));
   const widgets = [
@@ -239,8 +242,11 @@ test('R10, R11, R14, R24: the words My Work says about itself', async () => {
   ]);
   assert.equal(workspaceItemName({ name: 'lte-issue-1', identity: { kind: 'fix', issue: 1 }, title: 'The last book never appears in the list' }), 'Fix #1 · The last book never appears in the list');
   assert.equal(workspaceItemName({ name: 'lte-pr-3', identity: { kind: 'review', pr: 3 } }), 'Review #3');
-  assert.equal(whyWithFirstTime('Assigned, not started', { starts: true, hasWorkspace: false }), 'Assigned, not started. Makes a workspace and starts your agent.');
-  assert.equal(whyWithFirstTime('Assigned, not started', { starts: true, hasWorkspace: true }), 'Assigned, not started');
+  // R12: a card whose press makes a workspace says so, now on every card from what its face does (next-up.mjs
+  // faceDoes, held for every task in fresh-install-lap1.test.mjs).
+  const { faceDoes } = await import('../next-up.mjs');
+
+  assert.equal(faceDoes({ task: 'issue-not-started', key: 'k', number: 1, repo: 'o/r' }), 'makes a workspace and starts your agent on it');
 });
 
 test('every preview state draws, and none of them is a record anybody has', async () => {
@@ -271,27 +277,30 @@ test('9: the setup stage lists its steps, marks the current one, shows the measu
   const view = setupStageView(record, { now: t0 + 13_000 });
 
   assert.equal(view.heading, 'Setting up the workspace');
-  assert.equal(view.line, 'About 40 seconds. You can close this. Next up shows it when your agent needs you or when the fix is ready.');
+  assert.equal(view.line, 'About 3 minutes. You can close this. Next up shows it when your agent needs you or when the fix is ready.');
   assert.deepEqual(view.rows.map((r) => `${ r.state }:${ r.label }:${ r.time }`), [
     'ok:Make the workspace:3 s', 'running:Check out octocat/reading-list and install its dependencies:10 s', 'idle:Prepare the agent:', 'idle:Start the agent:',
   ]);
   assert.equal(view.retry, false, 'no button while healthy');
   const total = Object.values(SETUP_STAGE_USUAL).reduce((a, b) => a + b, 0);
 
-  // The measurement it ships: 43, 37 and 38 s on the mock repository; the estimate is within 25% of their median.
-  assert.ok(Math.abs(total - 38) / 38 <= 0.25, `${ total } s against 38 s measured`);
+  // The measurement it ships: a first checkout of rancher/dashboard on a fresh node, 177 s from request to the agent's
+  // first message (the fresh-install test, W4); the estimate is within 25% of it, and no Retry is offered at 44 s.
+  assert.ok(Math.abs(total - 177) / 177 <= 0.25, `${ total } s against 177 s measured`);
+  assert.equal(setupStageView(record, { now: t0 + 44_000 }).retry, false, 'a normal checkout at 44 s is not slow');
+  assert.equal(setupStageView(record, { now: t0 + 170_000 }).rows[1].state, 'running', 'nor at 2 min 50 s');
   assert.equal(setupStageEstimate(38), 'About 40 seconds');
   assert.equal(setupStageEstimate(70), 'About 1 minute');
   assert.equal(setupStageEstimate(150), 'About 3 minutes');
   const slow = setupStageView(record, { now: t0 + 3_000 + 2 * SETUP_STAGE_USUAL.checkout * 1000 + 5_000 });
 
-  assert.match(slow.rows[1].time, /^Taking longer than usual · \d+ s$/);
+  assert.match(slow.rows[1].time, /^Taking longer than usual · \d+ min( \d+ s)?$/);
   assert.equal(slow.rows[1].state, 'warn');
   assert.match(slow.line, /^This is taking longer than usual\. You can close this\./);
   assert.equal(slow.retry, true);
   const failed = setupStageView({ ...record, state: 'failed', error: 'ImagePullBackOff' }, { now: t0 + 20_000 });
 
-  assert.equal(failed.problem.sentence, 'Dev could not check out octocat/reading-list and install its dependencies.');
+  assert.equal(failed.problem.sentence, 'Workbench could not check out octocat/reading-list and install its dependencies.');
   assert.equal(failed.problem.quote, 'ImagePullBackOff');
   assert.equal(setupStageView({ ...record, state: 'done' }), null);
   assert.match(setupStageView(record, { kind: 'review', now: t0 }).line, /when the findings are ready\.$/);

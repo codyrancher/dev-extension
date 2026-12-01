@@ -275,6 +275,11 @@ export default {
 
         return { id: 'author', label: 'Looks right, start' };
       }
+      // A GitHub token missing only optional scopes: going on is the press, and the line says what will not work.
+      // "Next" only checked it again, with "Continue anyway" hidden in its menu (the fresh-install test, C2).
+      if (this.connection === 'github' && this.current.id === 'token' && this.outcome?.state === 'missing-wanted') {
+        return { id: 'save-anyway', label: 'Continue without them' };
+      }
       if (!this.last) {
         return { id: 'next', label: 'Next' };
       }
@@ -302,10 +307,8 @@ export default {
       }
       const rows = [];
 
-      if (this.outcome?.saveAnyway && this.last) {
+      if (this.outcome?.saveAnyway && this.last && this.face.id !== 'save-anyway') {
         rows.push({ id: 'save-anyway', label: 'Save anyway' });
-      } else if (this.outcome?.saveAnyway && this.connection === 'github' && this.current.id === 'token') {
-        rows.push({ id: 'save-anyway', label: 'Continue anyway' });
       }
       if (this.connection === 'browser' && this.step === 0) {
         rows.push({ id: 'without', label: 'Post without recordings' });
@@ -363,6 +366,10 @@ export default {
   },
 
   async mounted() {
+    // A capture's preview of a check's outcome (AskOptions.previewOutcome): only in a tab marked as automation.
+    if (this.options?.previewOutcome && typeof window !== 'undefined' && window.__devAutomation) {
+      this.outcome = this.options.previewOutcome;
+    }
     this.keys = await setSecretKeys().catch(() => []);
     if (this.authoring) {
       await this.loadAuthor();
@@ -530,7 +537,7 @@ export default {
         }, { identity: this.aws?.identity || '', scopes: [] }, '');
       } catch {
         this.checking = false;
-        this.fail('Dev could not save it. Nothing was saved. Try again.', 'error');
+        this.fail('Workbench could not save it. Nothing was saved. Try again.', 'error');
 
         return;
       }
@@ -876,7 +883,7 @@ export default {
         }
       } catch {
         this.checking = false;
-        this.fail('Dev could not save it. Nothing was saved. Try again.', 'error');
+        this.fail('Workbench could not save it. Nothing was saved. Try again.', 'error');
 
         return;
       }
@@ -900,7 +907,7 @@ export default {
         this.saved = true;
         this.timer = setTimeout(() => closeAsk(true), 400);
       } catch {
-        this.fail('Dev could not remove it. Try again.', 'error');
+        this.fail('Workbench could not remove it. Try again.', 'error');
       } finally {
         this.checking = false;
       }
@@ -921,7 +928,7 @@ export default {
       this.checking = true;
       const result = await confirmAuthor(this.options?.repo || '', {
         name: this.values.GIT_NAME, email: this.values.GIT_EMAIL, attribution: this.showAttribution ? this.attribution : '', createFork: this.author.fork === false,
-      }).catch(() => ({ ok: false, reason: 'Dev could not save it' }));
+      }).catch(() => ({ ok: false, reason: 'Workbench could not save it' }));
 
       this.checking = false;
       if (this.closed) {
@@ -982,7 +989,7 @@ function connectionCheckRefused(id) {
         v-if="removeText.revoke"
         as="p"
       >
-        Dev cannot revoke it for you: delete it at <UiLink
+        Workbench cannot revoke it for you: delete it at <UiLink
           :href="removeText.revoke.url"
           external
         >
@@ -1165,14 +1172,19 @@ function connectionCheckRefused(id) {
             :key="scope.name"
             gap="3"
             align="baseline"
-            wrap
           >
             <UiCode>{{ scope.name }}</UiCode>
+            <!-- Each scope marked, not only repo: a token missing an optional one is still accepted (C2). -->
             <UiText
               size="md"
               tone="secondary"
             >
-              {{ scope.purpose }}
+              <UiText
+                size="md"
+                :weight="scope.required ? 'semibold' : undefined"
+                :tone="scope.required ? undefined : 'muted'"
+                data-testid="connect-scope-need"
+              >{{ scope.required ? 'Required' : 'Optional' }}</UiText> · {{ scope.purpose }}
             </UiText>
           </Row>
         </Stack>

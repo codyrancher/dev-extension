@@ -5,6 +5,7 @@
 // the action's own button): `busy` while the work runs, `done` for the caller's moment afterwards, and the
 // caller puts an error under it, linked with aria-describedby. components/button-result.ts drives the three.
 import { RcButton } from '@components/RcButton';
+import { behindDialog, modalStack } from '../../components/modal-stack';
 
 export default {
   name: 'UiButton',
@@ -88,6 +89,13 @@ export default {
       default: false,
     },
   },
+
+  computed: {
+    /** Busy, as drawn: idle under an open dialog, which is the sheet its own press opened (modal-stack.ts). */
+    spinning() {
+      return this.busy && !(modalStack.dialogs > 0 && behindDialog(this.$el));
+    },
+  },
 };
 </script>
 
@@ -95,34 +103,34 @@ export default {
   <RcButton
     v-clean-tooltip="title || undefined"
     class="ui-button"
-    :class="[`ui-button--${ size }`, { 'ui-button--uniform': !!minWidth, 'ui-button--done': done && !busy, 'ui-button--danger': variant === 'danger', 'ui-button--success': variant === 'success', 'ui-button--flush': flush }]"
+    :class="[`ui-button--${ size }`, { 'ui-button--uniform': !!minWidth, 'ui-button--done': done && !spinning, 'ui-button--danger': variant === 'danger', 'ui-button--success': variant === 'success', 'ui-button--flush': flush }]"
     :style="minWidth ? { minWidth } : undefined"
     :variant="variant === 'danger' || variant === 'success' ? 'secondary' : variant"
     :size="size === 'xs' ? 'small' : size"
-    :left-icon="busy || done ? undefined : leftIcon || undefined"
+    :left-icon="spinning || done ? undefined : leftIcon || undefined"
     :right-icon="rightIcon || undefined"
-    :disabled="disabled || busy"
-    :aria-busy="busy ? 'true' : undefined"
+    :disabled="disabled || spinning"
+    :aria-busy="spinning ? 'true' : undefined"
     v-bind="$attrs"
   >
     <template
-      v-if="busy || done"
+      v-if="spinning || done"
       #before
     >
       <i
         class="icon ui-button__state"
-        :class="busy ? 'icon-spinner icon-spin' : 'icon-checkmark'"
+        :class="spinning ? 'icon-spinner icon-spin' : 'icon-checkmark'"
         aria-hidden="true"
       />
     </template>
-    <template v-if="done && !busy && doneLabel">
+    <template v-if="done && !spinning && doneLabel">
       {{ doneLabel }}
     </template>
     <slot v-else />
     <span
       class="ui-button__said"
       aria-live="polite"
-    >{{ done && !busy ? (doneLabel || 'Done') : '' }}</span>
+    >{{ done && !spinning ? (doneLabel || 'Done') : '' }}</span>
   </RcButton>
 </template>
 

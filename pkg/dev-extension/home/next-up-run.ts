@@ -43,18 +43,18 @@ function whyOf(id: string, item: Json): string {
   const n = subject(item);
 
   return {
-    review:              `To review ${ n }, Dev makes a workspace and starts your coding agent on it.`,
-    'review-again':      `To review the new commits on ${ n }, Dev starts your coding agent in its workspace.`,
-    fix:                 `To fix ${ n }, Dev makes a workspace and starts your coding agent on it.`,
-    'fix-ci':            `To fix the checks on ${ n }, Dev makes a workspace and starts your coding agent on it.`,
-    'address-feedback':  `To address the feedback on ${ n }, Dev starts your coding agent in its workspace.`,
-    'create-pr':         'To put the work up for review, Dev starts your coding agent in its workspace.',
-    'resolve-conflicts': `To resolve the conflicts on ${ n }, Dev starts your coding agent in its workspace.`,
-    describe:            `To describe ${ n }, Dev starts your coding agent in its workspace.`,
-    'alert-fix':         'To fix this advisory, Dev makes a workspace and starts your coding agent on it.',
-    'bot-review':        `To review the Dependabot bump ${ n }, Dev starts your coding agent on it.`,
-    'jira-triage':       `To triage ${ n }, Dev reads it from Jira and starts your coding agent on it.`,
-  }[id] || 'Dev needs this before it can start the work.';
+    review:              `To review ${ n }, Workbench makes a workspace and starts your coding agent on it.`,
+    'review-again':      `To review the new commits on ${ n }, Workbench starts your coding agent in its workspace.`,
+    fix:                 `To fix ${ n }, Workbench makes a workspace and starts your coding agent on it.`,
+    'fix-ci':            `To fix the checks on ${ n }, Workbench makes a workspace and starts your coding agent on it.`,
+    'address-feedback':  `To address the feedback on ${ n }, Workbench starts your coding agent in its workspace.`,
+    'create-pr':         'To put the work up for review, Workbench starts your coding agent in its workspace.',
+    'resolve-conflicts': `To resolve the conflicts on ${ n }, Workbench starts your coding agent in its workspace.`,
+    describe:            `To describe ${ n }, Workbench starts your coding agent in its workspace.`,
+    'alert-fix':         'To fix this advisory, Workbench makes a workspace and starts your coding agent on it.',
+    'bot-review':        `To review the Dependabot bump ${ n }, Workbench starts your coding agent on it.`,
+    'jira-triage':       `To triage ${ n }, Workbench reads it from Jira and starts your coding agent on it.`,
+  }[id] || 'Workbench needs this before it can start the work.';
 }
 
 /** The workspace a PR's start runs in: the row's, or one made for it (the same name a review or a fix would take). */
@@ -87,7 +87,7 @@ export async function createNextUpWorkspace(item: Json, press: Event | null): Pr
   if (!pressed(press)) {
     return NOT_PRESSED;
   }
-  if (!(await requireSetup(needsOf('start-workspace') as never, `To make a workspace for ${ subject(item) }, Dev clones the repository with your GitHub token.`))) {
+  if (!(await requireSetup(needsOf('start-workspace') as never, `To make a workspace for ${ subject(item) }, Workbench clones the repository with your GitHub token.`))) {
     return { ok: false, cancelled: true };
   }
   try {

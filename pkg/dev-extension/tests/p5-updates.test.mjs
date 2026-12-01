@@ -112,7 +112,7 @@ test('each of the thirteen failures has a preview, a sentence, and a fix that is
   assert.equal(releaseUpdatesView(releaseUpdatesPreviewFacts('repo-unreachable', { now: NOW })).problem.id, 'repo-unreachable');
   assert.equal(releaseUpdatesView(releaseUpdatesPreviewFacts('repo-gone', { now: NOW })).problem.id, 'repo-gone');
   assert.equal(releaseUpdatesView(releaseUpdatesPreviewFacts('too-old-rancher', { now: NOW })).problem.id, 'too-old-rancher');
-  assert.equal(releaseUpdatesView(releaseUpdatesPreviewFacts('checks-failed', { now: NOW })).blocks[0].rows[0].failure.fix, 'Dev is going back to 0.3.870 by itself. There is nothing to press.');
+  assert.equal(releaseUpdatesView(releaseUpdatesPreviewFacts('checks-failed', { now: NOW })).blocks[0].rows[0].failure.fix, 'Workbench is going back to 0.3.870 by itself. There is nothing to press.');
 });
 
 test('a member is told, never handed an action that would fail: no Update, no Go back, a note that names the page to open (U33)', () => {
@@ -310,8 +310,8 @@ test('a bad version is rolled back at ten minutes: the pin to the version before
   });
 
   assert.equal(view.state, 'went-back');
-  assert.match(view.history.find((r) => r.version === '0.3.923').box, /^Dev's API didn't start properly, so Dev went back by itself\.$/);
-  assert.match(view.blocks[0].text, /^Dev went back to 0\.3\.922 because 0\.3\.923 didn't start properly: Dev's API kept stopping\.$/);
+  assert.match(view.history.find((r) => r.version === '0.3.923').box, /^Workbench's API didn't start properly, so Workbench went back by itself\.$/);
+  assert.match(view.blocks[0].text, /^Workbench went back to 0\.3\.922 because 0\.3\.923 didn't start properly: Workbench's API kept stopping\.$/);
   assert.equal(view.blocks[0].fix, 'Updates are paused. A newer version will be offered when it is published.');
 });
 
@@ -471,7 +471,7 @@ test('installed back while this tab runs the version left: Reload page, in the s
   assert.equal(view.state, 'going-back');
   assert.equal(view.face.id, 'reload');
   assert.equal(view.inbox.action.id, 'reload');
-  assert.match(view.inbox.title, /^Dev 0\.3\.942 is installed again\. Reload this page to use it\.$/);
+  assert.match(view.inbox.title, /^Workbench 0\.3\.942 is installed again\. Reload this page to use it\.$/);
 });
 
 test('a newer version listed right after an update is offered at once, not held back by "Running"', () => {
@@ -588,9 +588,9 @@ test('a late service is said in the inbox and the section, with why and the fix 
   const late = releaseUpdatesView(releaseUpdatesPreviewFacts('rolling-slow', { now: NOW }));
 
   assert.equal(late.blocks[0].id, 'late');
-  assert.equal(late.blocks[0].text, 'Dev\'s API is taking longer than usual: it kept stopping.');
+  assert.equal(late.blocks[0].text, 'Workbench\'s API is taking longer than usual: it kept stopping.');
   assert.match(late.blocks[0].quote, /^CrashLoopBackOff/);
-  assert.match(late.blocks[0].fix, /^Press Go back to 0\.3\.870 now, or wait: Dev goes back by itself in \d+ min\.$/);
+  assert.match(late.blocks[0].fix, /^Press Go back to 0\.3\.870 now, or wait: Workbench goes back by itself in \d+ min\.$/);
   assert.equal(late.inbox.title, `${ late.blocks[0].text } ${ late.blocks[0].fix }`, 'one sentence and the fix last, wrapped whole');
   // One instruction: the slow row adds no "It may still finish" of its own.
   assert.ok(late.blocks.find((b) => b.kind === 'rows').rows.every((r) => !r.under));
@@ -601,7 +601,7 @@ test('a late service is said in the inbox and the section, with why and the fix 
 
   assert.equal(healthy.late, undefined);
   assert.equal(healthy.inbox.action.id, 'show-progress');
-  assert.equal(healthy.inbox.title, 'Updating Dev\'s services…');
+  assert.equal(healthy.inbox.title, 'Updating Workbench\'s services…');
   const member = releaseUpdatesView({ ...releaseUpdatesPreviewFacts('rolling-slow', { now: NOW }), role: 'member' });
 
   assert.match(member.inbox.title, /taking longer than usual.*goes back to 0\.3\.870 by itself\.$/);

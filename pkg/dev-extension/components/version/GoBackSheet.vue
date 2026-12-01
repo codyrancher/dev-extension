@@ -64,7 +64,7 @@ export default {
 
 <template>
   <UiModal
-    :title="`Go back to Dev ${ choice.version }?`"
+    :title="`Go back to Workbench ${ choice.version }?`"
     width="sm"
     data-testid="go-back-sheet"
     @close="$emit('close')"
@@ -76,14 +76,14 @@ export default {
           :spoken="''"
           strong
         >
-          {{ servicesOnly ? `Puts Dev's services back on ${ choice.version }. About a minute.` : `Installs ${ choice.version } again and restarts Dev's services. About a minute.` }}
+          {{ servicesOnly ? `Puts Workbench's services back on ${ choice.version }. About a minute.` : `Installs ${ choice.version } again and restarts Workbench's services. About a minute.` }}
         </UiStatusLine>
         <UiStatusLine
           state="info"
           :spoken="''"
           strong
         >
-          Dev stays on {{ choice.version }} until you press Resume updates.
+          Workbench stays on {{ choice.version }} until you press Resume updates.
         </UiStatusLine>
         <UiStatusLine
           :state="agentLine.state"

@@ -12,11 +12,14 @@ export const SETUP_STAGE_ROWS = [
 ];
 
 /**
- * What each row usually takes, in seconds, until this Rancher has finished setups of its own: measured on the mock
- * repository on 2026-11-29 (three fix workspaces, request to first message 43, 37 and 38 s). The whole is their sum.
+ * What each row usually takes, in seconds, until this Rancher has finished setups of its own: a first checkout of
+ * rancher/dashboard on a fresh node, which is what a new Rancher's first fix is (the fresh-install test, 2026-12-01:
+ * made in 3 s, checked out with its dependencies installed in 2 min 50 s, request to first message 2 min 57 s). The
+ * agent's two rows are the mock repository's (2026-11-29). The whole is their sum, about 3 minutes; the mock
+ * repository's 40 seconds promised a fresh node's first setup a quarter of its time and offered Retry at 44 s (W4).
  */
 export const SETUP_STAGE_USUAL = {
-  make: 3, checkout: 22, prepare: 9, start: 6,
+  make: 3, checkout: 170, prepare: 9, start: 6,
 };
 
 /** How many finished setups of the same repository the estimate is the median of. */
@@ -167,7 +170,7 @@ export function setupStageView(record, {
   const estimate = setupStageEstimate(usual.total);
   const at = SETUP_STAGE_ROWS[current] || SETUP_STAGE_ROWS[0];
   const problem = failed
-    ? { sentence: `Dev could not ${ setupStageFailed(at.id, repo || record.repo) }.`, quote: String(record.error || '').slice(0, 400) }
+    ? { sentence: `Workbench could not ${ setupStageFailed(at.id, repo || record.repo) }.`, quote: String(record.error || '').slice(0, 400) }
     : (waiting ? { sentence: 'Setup is waiting on something before it can go on.', quote: String(record.error || '').slice(0, 400) } : null);
 
   return {

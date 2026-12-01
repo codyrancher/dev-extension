@@ -312,8 +312,8 @@ test('a token is held a minute per caller and standing owner, never one for ever
 test('no token is the 400 that has always said what to do, for each', async() => {
   const { jira, confluence, fake } = made({ names: ['alice'], keys: [] });
 
-  await assert.rejects(jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 400 && e.message === 'No Jira token. Connect Jira when Dev asks for it.');
-  await assert.rejects(confluence.search(new URLSearchParams({ q: 'x' })), (e) => e.status === 400 && e.message === 'No Confluence token. Connect Confluence when Dev asks for it.');
+  await assert.rejects(jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 400 && e.message === 'No Jira token. Connect Jira when Workbench asks for it.');
+  await assert.rejects(confluence.search(new URLSearchParams({ q: 'x' })), (e) => e.status === 400 && e.message === 'No Confluence token. Connect Confluence when Workbench asks for it.');
   assert.equal(fake.calls.length, 0, 'nothing was sent without one');
 });
 

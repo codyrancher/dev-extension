@@ -39,7 +39,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 9 (2026-12-01): the board status of a pull request's issue (`board` on `issue` and `relatedIssue`), and Longhorn's
 // "Issue" heading read as a related issue.
 // 10 (2026-12-01): Longhorn's "Issue" heading as GitHub's bodyText has it, without its #s.
-export const MY_WORK_SHOW_VERSION = 10;
+// 11 (2026-12-01): an issue's `linkedPrs` (0.3.878's closedByPullRequestsReferences count), read for the held ones too.
+export const MY_WORK_SHOW_VERSION = 11;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -120,6 +121,9 @@ export function myWorkMilestone(m) {
  * poll's, pinned), and when it became the person's - which only the timeline records,
  * filtered to the one event type and read from the end, since the last assignment is the one that
  * counts. An issue older than the timeline has none and reads as unknown rather than as the epoch.
+ * And how many open pull requests GitHub links to it (closing keywords, or the Development box), so
+ * First steps never offers to start a fix that already has one (the fresh-install test, W1). The count
+ * comes with an issue's next whole read: an issue held from before it reads as none.
  */
 export const MY_WORK_ISSUE_FIELDS = `
     milestone { title url dueOn }
@@ -130,7 +134,8 @@ export const MY_WORK_ISSUE_FIELDS = `
         ... on CrossReferencedEvent { willCloseTarget source { ... on PullRequest { number url state merged author { login } repository { nameWithOwner } } } }
         ... on ConnectedEvent { subject { ... on PullRequest { number url state merged author { login } repository { nameWithOwner } } } }
       }
-    }`;
+    }
+    closedByPullRequestsReferences(first: 1, includeClosedPrs: false) { totalCount }`;
 
 /** One issue as the pool and the tracker draw it. */
 const MY_WORK_ISSUE_ROW = `
@@ -360,6 +365,7 @@ export function myWorkShow(node, me = '') {
     milestoneUrl: String(node?.milestone?.url || ''),
     milestoneDue: String(node?.milestone?.dueOn || ''),
     assignedAt:   assigned.length ? String(assigned[assigned.length - 1].createdAt || '') : '',
+    linkedPrs:    Number(node?.closedByPullRequestsReferences?.totalCount) || 0,
   };
 }
 
@@ -735,6 +741,7 @@ export function myWorkQueue({
       milestoneUrl:  show.milestoneUrl || '',
       milestoneDue:  show.milestoneDue || '',
       assignedAt:    show.assignedAt || '',
+      linkedPrs:     Number(show.linkedPrs) || 0,
       projectStatus: boards.map?.[key] || null,
       // When anything last moved on it (Next up's "updated").
       updatedAt:     s.updatedAt || '',
@@ -920,6 +927,8 @@ export function myWorkReads({
  * And, for the pull request view (2026-11-26), what GitHub's own page shows that the store does not
  * keep: the pull request's events (asked to review, marked ready, force-pushed, assigned, milestoned),
  * its review comments with the review each was written in, and a second page of check runs.
+ *
+ * And a repository's strata.json, for the Notes backup sheet's warning about another Rancher's notes.
  */
 export function myWorkReadPath(asked) {
   const p = String(asked || '');
@@ -939,6 +948,8 @@ export function myWorkReadPath(asked) {
     new RegExp(`^\\/repos\\/${ repo }$`),
     // First steps' pasted link (onboarding P4, 1.4): the issue or pull request, for its kind and whether it is open.
     new RegExp(`^\\/repos\\/${ repo }\\/issues\\/\\d+$`),
+    // The Notes backup sheet (the fresh-install test, N3): whose notes a repository holds, before a backup goes there.
+    new RegExp(`^\\/repos\\/${ repo }\\/contents\\/strata\\.json$`),
   ];
 
   return p.length < 300 && !p.includes('..') && allowed.some((re) => re.test(p)) ? p : '';

@@ -14,12 +14,12 @@ export interface Announcement {
 export const ANNOUNCEMENTS: Announcement[] = [
   {
     "id": "my-work-redesign",
-    "title": "My Work, notifications and the workspace page are redesigned, and Dev has a light theme.",
+    "title": "My Work, notifications and the workspace page are redesigned, and Workbench has a light theme.",
     "since": "0.3.863",
     "until": "",
     "audience": "everyone",
     "action": null,
-    "body": "Next up lists what needs you in priority order, one card per item, with just enough on each card to decide right there. Look closer opens the full view over My Work, and you come back to the same spot.\n\nNotifications are in the bell at the right of the Dev bar. Dev now follows Rancher's light or dark setting, and the workspace page and Pull request view are tighter, with the conversation higher on the page.",
+    "body": "Next up lists what needs you in priority order, one card per item, with just enough on each card to decide right there. Look closer opens the full view over My Work, and you come back to the same spot.\n\nNotifications are in the bell at the right of the Workbench bar. Workbench now follows Rancher's light or dark setting, and the workspace page and Pull request view are tighter, with the conversation higher on the page.",
     "date": "2026-11-27"
   },
   {
@@ -29,17 +29,17 @@ export const ANNOUNCEMENTS: Announcement[] = [
     "until": "",
     "audience": "everyone",
     "action": null,
-    "body": "Each Next up card has one split button with the most likely action. Pressing it opens the workspace in a large window on the finding, drafted reply, discussion or check that needs you, highlighted. Cards leave as soon as you finish, and agent cards can be snoozed or marked done too.\n\nThe Pull request view leads with what's waiting on you: the agents' findings and drafted replies with counts, one line saying what blocks the merge, and the reviewers with Re-request. The workspace page fills the width again with roomier spacing, and Dev and the bell pulse when something is new.",
+    "body": "Each Next up card has one split button with the most likely action. Pressing it opens the workspace in a large window on the finding, drafted reply, discussion or check that needs you, highlighted. Cards leave as soon as you finish, and agent cards can be snoozed or marked done too.\n\nThe Pull request view leads with what's waiting on you: the agents' findings and drafted replies with counts, one line saying what blocks the merge, and the reviewers with Re-request. The workspace page fills the width again with roomier spacing, and Workbench and the bell pulse when something is new.",
     "date": "2026-11-27"
   },
   {
     "id": "guided-setup",
-    "title": "Setting Dev up and connecting your accounts are guided step by step.",
+    "title": "Setting Workbench up and connecting your accounts are guided step by step.",
     "since": "0.3.868",
     "until": "",
     "audience": "everyone",
     "action": null,
-    "body": "Dev asks for each account only when you first need it, checks it, and shows whose it is. Settings → Connections lists every one, with Replace and Remove.\n\nUpdates now say what changed before you install them, and Settings → Dev version lets an administrator go back to an earlier version. Next up, the findings review and chat windows are reworked too.",
+    "body": "Workbench asks for each account only when you first need it, checks it, and shows whose it is. Settings → Connections lists every one, with Replace and Remove.\n\nUpdates now say what changed before you install them, and Settings → Workbench version lets an administrator go back to an earlier version. Next up, the findings review and chat windows are reworked too.",
     "date": "2026-11-28"
   }
 ];

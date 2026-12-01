@@ -24,6 +24,12 @@
 #   DEFAULT_SKILLS_REPO        owner/name of the skills repository a new installation's agents follow (onboarding P4,
 #                              D1): written into the chart as the plugin's `dev.rancher.io/default-skills-repo`, which
 #                              dev-api reads off Dev's UIPlugin. Never in the tree; unset, the chart names none.
+#   CHART_README               an https site only: a README.md for the chart, which Rancher shows under DETAIL on the
+#                              Extensions page (L1). promote-release.mjs renders it from scripts/chart-readme.md.
+#
+# An https REPO_URL is a public site (promote-release.mjs, B1): besides the guard over the tree, the build and the new
+# chart, the site is checked whole once its index is written (publish-guard.mjs --site), so a version laid out for the
+# in-cluster repository, whose endpoints are this cluster's address, can never be listed on it.
 #
 # Nothing here reaches the network: fetching the branch and pushing the commit are the caller's, which is what
 # lets the two callers fetch and push their own ways (the workstation with its own credentials, the Job with the
@@ -92,6 +98,9 @@ if [ -n "$SUMMARY" ]; then
   } > "$CHART/Chart.yaml.notes"
   mv "$CHART/Chart.yaml.notes" "$CHART/Chart.yaml"
 fi
+case "$REPO_URL" in
+  https://*) [ -z "${CHART_README:-}" ] || cp "$CHART_README" "$CHART/README.md" ;;
+esac
 cp "$ROOT/scripts/chart-template/icon.svg" "$SITE/icon.svg"
 mkdir -p "$SITE/assets/$PKG"
 $HELM package "chart/$PKG" -d "site/assets/$PKG" >/dev/null
@@ -103,7 +112,7 @@ $HELM package "chart/$PKG" -d "site/assets/$PKG" >/dev/null
 case "$REPO_URL" in
   https://*)
     command -v node >/dev/null || { echo "refused: $REPO_URL is an https site and node is not here to run scripts/publish-guard.mjs" >&2; exit 1; }
-    node "$ROOT/scripts/publish-guard.mjs" --tree "${GUARD_TREE:-$ROOT}" --dist "$ROOT/dist-pkg/$PKG-$V" \
+    node "$ROOT/scripts/publish-guard.mjs" --tree "${GUARD_TREE:-$ROOT}" --dist "$ROOT/dist-pkg/$PKG-$V" --allow-site "$REPO_URL" \
       --archive "$SITE/assets/$PKG/$PKG-$V.tgz" ${DEFAULT_SKILLS_REPO:+--allow-value "$DEFAULT_SKILLS_REPO"} >&2 \
       || { rm -rf "${EXT:?}/$V" "$EXT/$V.tgz" "$SITE/assets/$PKG/$PKG-$V.tgz"; echo "refused: the publish guard found hits; $V is not laid out" >&2; exit 1; }
     ;;
@@ -121,6 +130,13 @@ $HELM repo index "site/assets/$PKG" --url "assets/$PKG" >/dev/null
 mv "$SITE/assets/$PKG/index.yaml" "$SITE/index.yaml"
 listed=$(grep -c '^    version:' "$SITE/index.yaml" || true)
 grep -q "^    version: $V$" "$SITE/index.yaml" || { echo "index.yaml does not list $V" >&2; exit 1; }
+case "$REPO_URL" in
+  https://*)
+    node "$ROOT/scripts/publish-guard.mjs" --site "$SITE" --base "$REPO_URL" --allow-site "$REPO_URL" \
+      ${DEFAULT_SKILLS_REPO:+--allow-value "$DEFAULT_SKILLS_REPO"} >&2 \
+      || { echo "refused: the public site would serve what the publish guard refuses (a version laid out for another site? promote with --fresh); nothing is committed" >&2; exit 1; }
+    ;;
+esac
 echo "index lists $listed version(s): $(ls "$SITE/assets/$PKG" | sed -n "s/^$PKG-\(.*\)\.tgz$/\1/p" | sort -V | tr '\n' ' ')"
 
 # One commit, for the caller to force-push: the branch's history does not grow by ~32 MB a version.

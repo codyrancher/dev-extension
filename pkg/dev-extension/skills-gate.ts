@@ -1,5 +1,6 @@
 // The page's half of skills-gate.mjs: read the skills (held a minute, so a row of presses reads once) and say why a
-// press would start nothing. Never throws.
+// press would start nothing. Never throws. A failed read is held only a few seconds: right after Connect GitHub it can
+// be Workbench's services not having the token yet (2026-12-01b, N1), and a press a moment later must read again.
 import { listSkills } from './skills';
 import { devSettings } from './dev-settings.mjs';
 import { skillsGateRefusal, SKILLS_GATE_NEEDS } from './skills-gate.mjs';
@@ -13,7 +14,7 @@ export async function skillsGateCheck(id: string): Promise<string> {
   if (!(SKILLS_GATE_NEEDS as Record<string, unknown>)[id]) {
     return '';
   }
-  if (!held || Date.now() - held.at > 60_000) {
+  if (!held || Date.now() - held.at > (held.failure ? 5_000 : 60_000)) {
     try {
       held = { at: Date.now(), answer: await listSkills(), failure: null };
     } catch (e) {

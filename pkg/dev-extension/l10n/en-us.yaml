@@ -17,6 +17,11 @@ typeLabel:
       other { Installations }
     }
 
+# The line over the Apps Plus list (Rancher's TypeDescription banner): what it is, since Workbench's setup adds it to the
+# side menu and nothing else said (the fresh-install test, N6).
+typeDescription:
+  appsplus.io.app: Part of Workbench. The templates its workspaces, tools and test Ranchers are made from, each with what was made from it. The App builder in the header collects resources into an app of your own.
+
 appsPlus:
   fields:
     tab: Customizable

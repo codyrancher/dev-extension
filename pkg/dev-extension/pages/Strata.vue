@@ -2,7 +2,9 @@
 /**
  * Strata: notes, the labels on them, and the lines labelled within them.
  */
-import { computed, onMounted, ref } from 'vue';
+import {
+  computed, onBeforeUnmount, onMounted, ref, watch
+} from 'vue';
 import { useHostRoute, useHostRouter } from '../strata/router';
 import {
   Page, Stack, Row, Grid, UiButton, UiBanner, UiEmptyState, UiText, UiModal, UiRadioGroup, UiCombobox, UiInput, UiSpinner
@@ -16,6 +18,10 @@ import {
   useNotesStore, useLabelsStore, loadStrata, strataProblem
 } from '../strata/stores';
 import { api, STRATA_STORE } from '../strata/api';
+import type { BackupState } from '../strata/api';
+import {
+  strataBackupView, strataBackupPreselect, strataBackupPreview, strataBackupPreviewForeign, strataBackupForeignWarning
+} from '../strata/backup-view.mjs';
 import { readPrefs, patchPrefs } from '../prefs';
 import '../strata/style';
 import {
@@ -35,9 +41,19 @@ const backupLogin = ref('');
 const backupRepos = ref<string[]>([]);
 const backupMode = ref<'existing' | 'create' | 'local'>('create');
 const selectedRepo = ref('');
-const newRepoName = ref('notes');
+const newRepoName = ref('workbench-notes');
 const backupError = ref('');
 const backupKey = ref(0);
+/** The person's choice as their preferences keep it ('enabled', 'disabled' or ''), and whether dev-api keeps `local`. */
+const notesBackupPref = ref('');
+const backupKnowsLocal = ref(false);
+/** The sheet is open and reading what it starts on (N14): it opens at the press, not once GitHub has answered. */
+const backupReading = ref(false);
+/** dev-api's backup answer the sheet opened on, by which a repository this Rancher backs up to is its own. */
+const backupState = ref<BackupState | null>(null);
+/** The repository being checked for another Rancher's notes, and what the check found (N3). */
+const repoChecking = ref('');
+const repoWarning = ref('');
 
 // Keeping the notes on this Rancher alone is a choice like the other two, not a second button (the person, 2026-11-30).
 const backupModeOptions = [
@@ -70,30 +86,76 @@ const chosenBackupRepo = computed(() => {
 
 const repoValid = computed(() => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(chosenBackupRepo.value));
 
+/** Which opening of the sheet is the latest, so a read answered after it was closed and opened again is dropped. */
+let openings = 0;
+
+/**
+ * The sheet, started on the choice in use: a chosen repository, notes kept here, or, when nothing was chosen, a new
+ * private repository (strata/backup-view.mjs). It used to start on `<login>/strata`, or on the first private repository,
+ * for a person who had chosen nothing, which was another Rancher's backup (W3).
+ */
 async function openBackupPrompt() {
-  backupError.value = '';
-  const backup = await api.getBackup({ repos: true }).catch(() => null);
-
-  backupLogin.value = backup?.login || (backup?.repo?.includes('/') ? backup.repo.split('/')[0] : '');
-  backupRepos.value = backup?.repos || [];
-
-  const current = backup?.repo || '';
-
-  if (!backupLogin.value) {
-    backupMode.value = 'local';
-  } else if (current && backupRepos.value.includes(current)) {
-    backupMode.value = 'existing';
-    selectedRepo.value = current;
-  } else if (backupRepos.value.length && !current) {
-    backupMode.value = 'existing';
-    selectedRepo.value = backupRepos.value[0];
-  } else {
-    backupMode.value = 'create';
-    newRepoName.value = current.includes('/') ? current.split('/')[1] : 'notes';
-    selectedRepo.value = backupRepos.value[0] || '';
+  // Open already: a second press leaves what the person has chosen in it alone.
+  if (showBackupPrompt.value) {
+    return;
   }
+  // The sheet first, then what it starts on. It used to wait for GitHub's list of private repositories, seconds on a new
+  // Rancher, so a press showed nothing and a second one looked ignored (the fresh-install test, N14).
+  const opening = ++openings;
+
+  backupError.value = '';
+  backupRepos.value = [];
+  backupReading.value = true;
   showBackupPrompt.value = true;
+  const backup = strataBackupPreview(window.location.search, await api.getBackup().catch(() => null));
+
+  if (opening !== openings) {
+    return;
+  }
+  const start = strataBackupPreselect(strataBackupView(backup, notesBackupPref.value), backup?.login || '');
+
+  backupState.value = backup;
+  backupKnowsLocal.value = typeof backup?.local === 'boolean';
+  backupLogin.value = backup?.login || '';
+  backupMode.value = start.mode as 'existing' | 'create' | 'local';
+  selectedRepo.value = start.selected;
+  newRepoName.value = start.newName;
+  backupReading.value = false;
+  if (backup?.login) {
+    api.getBackup({ repos: true }).then((more) => {
+      if (opening === openings) {
+        backupRepos.value = more?.repos || [];
+      }
+    }).catch(() => {});
+  }
 }
+
+/**
+ * The repository picked or typed, checked for another Rancher's notes once it stops changing (the fresh-install test,
+ * N3): the sheet says so before Enable, where dev-api's refusal used to come only after it.
+ */
+let repoCheckTimer: ReturnType<typeof setTimeout> | undefined;
+
+watch([chosenBackupRepo, backupMode, showBackupPrompt, backupReading], () => {
+  clearTimeout(repoCheckTimer);
+  repoWarning.value = '';
+  const repo = showBackupPrompt.value && !backupReading.value && backupMode.value !== 'local' && repoValid.value ? chosenBackupRepo.value : '';
+
+  repoChecking.value = repo;
+  if (!repo) {
+    return;
+  }
+  repoCheckTimer = setTimeout(async() => {
+    const warning = strataBackupPreviewForeign(window.location.search) ? strataBackupForeignWarning(repo) : await api.checkBackupRepo(repo, backupState.value).catch(() => '');
+
+    if (repoChecking.value === repo) {
+      repoWarning.value = warning;
+      repoChecking.value = '';
+    }
+  }, 400);
+});
+
+onBeforeUnmount(() => clearTimeout(repoCheckTimer));
 
 onMounted(async() => {
   await loadStrata(true);
@@ -104,17 +166,30 @@ onMounted(async() => {
     const forced = route.value?.query?.['notes-backup-prompt'] === '1';
     const prefs = await readPrefs().catch(() => ({}));
 
+    notesBackupPref.value = String(prefs?.notesBackup || '');
     if (forced || !prefs?.notesBackup) {
       await openBackupPrompt();
     }
   }
 });
 
-async function chooseNotesBackup(enable: boolean) {
+/**
+ * The sheet's Save (`enable`, or the choice to keep the notes here), or its close (`closed`: asked again only when the
+ * person opens it). Keeping them here is saved in dev-api as well, so it stays chosen on every page and after a reload
+ * (W3); a dev-api from before that has only the preference, and is never sent the POST, which it would take as Back up now.
+ */
+async function chooseNotesBackup(enable: boolean, closed = false) {
+  // Closed after a choice was made: that choice stands.
+  if (closed && notesBackupPref.value) {
+    showBackupPrompt.value = false;
+
+    return;
+  }
   backupBusy.value = true;
   backupError.value = '';
   try {
     await patchPrefs([{ op: 'set', path: 'notesBackup', value: enable ? 'enabled' : 'disabled' }]).catch(() => {});
+    notesBackupPref.value = enable ? 'enabled' : 'disabled';
     if (enable) {
       const res = await api.backupNow(chosenBackupRepo.value);
 
@@ -123,8 +198,10 @@ async function chooseNotesBackup(enable: boolean) {
 
         return;
       }
-      backupKey.value++;
+    } else if (!closed && backupKnowsLocal.value) {
+      await api.keepLocal();
     }
+    backupKey.value++;
     showBackupPrompt.value = false;
   } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
     backupError.value = e?.message || String(e);
@@ -220,6 +297,7 @@ function handleLabelClick(labelId: string) {
       <StrataBackup
         v-if="!STRATA_STORE"
         :key="backupKey"
+        :choice="notesBackupPref"
         @configure="openBackupPrompt"
       />
     </Stack>
@@ -230,7 +308,7 @@ function handleLabelClick(labelId: string) {
       v-if="showBackupPrompt"
       title="Back up your notes?"
       width="sm"
-      @close="chooseNotesBackup(false)"
+      @close="chooseNotesBackup(false, true)"
     >
       <Stack
         gap="3"
@@ -248,7 +326,13 @@ function handleLabelClick(labelId: string) {
           </UiText>
         </Stack>
 
-        <template v-if="backupLogin">
+        <UiSpinner
+          v-if="backupReading"
+          size="sm"
+          label="Reading your GitHub connection…"
+          data-testid="notes-backup-reading"
+        />
+        <template v-else-if="backupLogin">
           <UiRadioGroup
             v-model="backupMode"
             :options="backupModeOptions"
@@ -269,23 +353,37 @@ function handleLabelClick(labelId: string) {
             gap="2"
             align="center"
           >
-            <UiText tone="muted">
+            <UiText
+              tone="muted"
+              nowrap
+            >
               {{ backupLogin }} /
             </UiText>
             <UiInput
               v-model="newRepoName"
-              placeholder="notes"
+              placeholder="workbench-notes"
               aria-label="New repository name"
               data-testid="notes-backup-new-repo"
             />
           </Row>
 
           <UiText
+            v-if="repoWarning"
+            as="p"
+            size="sm"
+            tone="error"
+            role="alert"
+            data-testid="notes-backup-foreign"
+          >
+            {{ repoWarning }}
+          </UiText>
+          <UiText
+            v-else
             as="p"
             size="sm"
             tone="muted"
           >
-            You can change this later.
+            {{ repoChecking ? `Checking ${ repoChecking } for notes…` : 'You can change this later.' }}
           </UiText>
         </template>
         <UiText
@@ -315,7 +413,7 @@ function handleLabelClick(labelId: string) {
         >
           <UiButton
             variant="primary"
-            :disabled="backupBusy || (backupMode !== 'local' && !repoValid)"
+            :disabled="backupBusy || backupReading || (backupMode !== 'local' && (!repoValid || !!repoChecking || !!repoWarning))"
             data-testid="notes-backup-accept"
             @click="chooseNotesBackup(backupMode !== 'local')"
           >

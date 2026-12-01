@@ -274,7 +274,7 @@ export default {
 
         return;
       }
-      refreshHome(id === 'github');
+      refreshHome(id === 'github', true);
     },
 
     /**

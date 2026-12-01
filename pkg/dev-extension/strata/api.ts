@@ -5,8 +5,9 @@
  * reached through the apiserver's proxy on the dashboard's own session, so there is no token to
  * carry and no 401 to retry.
  */
-import { devFetch } from '../api';
+import { devFetch, clusterBase } from '../api';
 import { devApiUrl } from '../reviews';
+import { strataBackupWarning } from './backup-view.mjs';
 
 export interface Note {
   id: string;
@@ -48,7 +49,12 @@ export interface BackupState {
   checkedAt?: string;
   backedUpAt?: string;
   commit?: string;
-  result?: 'committed' | 'unchanged' | 'empty' | 'failed';
+  result?: 'committed' | 'unchanged' | 'empty' | 'failed' | 'local' | 'unset';
+  /**
+   * The notes are kept on this Rancher only (W3). Present, true or false, only from a dev-api that has no default
+   * repository: from an older one, `repo` may be `<login>/strata` taken for the person, never chosen by them.
+   */
+  local?: boolean;
   error?: string;
   running?: boolean;
   dueAt?: string;
@@ -98,6 +104,29 @@ function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
 }
 
 const enc = encodeURIComponent;
+
+/** This Rancher's id as dev-api writes it into a backup: its local cluster's kube-system namespace uid, read once. */
+let rancherId = '';
+
+/**
+ * Whose notes `repo` holds, before a backup goes there (the fresh-install test, N3): its strata.json as dev-api reads it
+ * live from GitHub, and this Rancher's id. The sheet's warning, or '' when the repository is this Rancher's, holds no
+ * notes, or could not be read. A dev-api that does not yet read strata.json for a page leaves the sheet without the
+ * warning; it still refuses the backup itself, and the sheet shows that refusal.
+ */
+async function checkBackupRepo(repo: string, state: BackupState | null): Promise<string> {
+  if (state?.repo === repo && state?.backedUpAt) {
+    return '';
+  }
+  const [file, ns] = await Promise.all([
+    devFetch(devApiUrl(`/github/read?path=${ enc(`/repos/${ repo }/contents/strata.json`) }`), { timeoutMs: 20_000 }).catch(() => null),
+    rancherId ? null : devFetch(`${ clusterBase('local') }/api/v1/namespaces/kube-system`, { timeoutMs: 10_000 }).catch(() => null),
+  ]);
+
+  rancherId ||= String(ns?.metadata?.uid || '');
+
+  return strataBackupWarning(repo, file, { rancher: rancherId, state });
+}
 
 /** dev-api's answer for a note that is not there, as opposed to a path an older dev-api does not have. */
 export const NO_SUCH_NOTE = 'No such note.';
@@ -157,6 +186,10 @@ export const api = {
     body:      JSON.stringify(repo ? { repo } : {}),
     timeoutMs: 300_000,
   }) as Promise<BackupState>,
+  // Keep the notes on this Rancher only (W3): no repository and no backup until one is chosen. Only for a dev-api that
+  // says `local`: an older one takes this POST as Back up now, to the repository it guessed.
+  keepLocal: () => devFetch(strataPath('/backup'), { method: 'POST', body: JSON.stringify({ local: true }), timeoutMs: 60_000 }) as Promise<BackupState>,
+  checkBackupRepo,
 
   search: (q?: string, labels?: string) => {
     const params = new URLSearchParams();

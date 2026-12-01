@@ -365,12 +365,31 @@ export function parseWorkLink(text) {
 }
 
 /**
- * "Start your first piece of work": the top review request and the top assigned issue, as one-press
- * offers, from what the lists would put first. Empty when the queue has neither.
+ * Whether an issue already has an open pull request for it, draft or not: GitHub's linked pull requests as dev-api read
+ * them (`linkedPrs`), or one of the queue's own open pull requests that closes it. Starting a fix there makes a
+ * workspace on a stage that is already past the fix (the fresh-install test, W1: First steps offered #19512 with the
+ * person's own draft #19953 open for it).
+ */
+export function issueHasOpenPr(issue, work) {
+  if (!issue) {
+    return false;
+  }
+  if (Number(issue.linkedPrs) > 0) {
+    return true;
+  }
+  const repo = lower(issue.repo);
+  const prs = [...(work?.mine || []), ...(work?.reviewing || []), ...(work?.assignedPrs || [])];
+
+  return prs.some((pr) => pr?.issue && Number(pr.issue.number) === Number(issue.number) && (lower(pr.issue.url).includes(`/${ repo }/issues/`) || (!pr.issue.url && lower(pr.repo) === repo)));
+}
+
+/**
+ * "Start your first piece of work": the top review request and the top assigned issue with no open pull request yet,
+ * as one-press offers, from what the lists would put first. Empty when the queue has neither.
  */
 export function firstWork(work) {
   const review = sortReviewing(waitingOnMe(work).filter((pr) => pr.reviewRequested || pr.assigned))[0] || null;
-  const issue = issueRows(work, [], { source: 'assigned' })[0] || null;
+  const issue = issueRows(work, [], { source: 'assigned' }).find((row) => !issueHasOpenPr(row, work)) || null;
 
   return [
     review && { kind: 'review', row: review, label: `Review #${ review.number }: ${ review.title }` },

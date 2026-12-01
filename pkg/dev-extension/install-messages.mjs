@@ -91,8 +91,8 @@ function installImageOf({ image = '', container = '' }) {
  */
 export const INSTALL_FAILURES = {
   privileged: () => ({
-    what: 'This cluster refused Dev\'s agent pod. Nothing else has been created.',
-    fix:  'Dev\'s agent needs a privileged pod. A security policy on this cluster blocks it in the dev-agents namespace. Allow privileged pods there, then press Retry setup.',
+    what: 'This cluster refused Workbench\'s agent pod. Nothing else has been created.',
+    fix:  'Workbench\'s agent needs a privileged pod. A security policy on this cluster blocks it in the dev-agents namespace. Allow privileged pods there, then press Retry setup.',
   }),
   'create-refused': (v) => ({
     what: `Rancher refused to create ${ v.kind } ${ v.name }.`,
@@ -108,11 +108,11 @@ export const INSTALL_FAILURES = {
   }),
   'pull-unreachable': (v) => ({
     what: `This cluster could not reach ${ v.registry } to download ${ installImageOf(v) }.`,
-    fix:  `Dev downloads its images from ${ INSTALL_REGISTRIES }. Let this node reach them, then press Retry setup. Private registries and mirrors are not supported yet.`,
+    fix:  `Workbench downloads its images from ${ INSTALL_REGISTRIES }. Let this node reach them, then press Retry setup. Private registries and mirrors are not supported yet.`,
   }),
   'pull-missing': (v) => ({
     what: `${ installImageOf(v) } could not be downloaded.`,
-    fix:  `This is a fault in Dev ${ v.version }, not in your cluster. Copy the details and report it.`,
+    fix:  `This is a fault in Workbench ${ v.version }, not in your cluster. Copy the details and report it.`,
   }),
   crash: (v) => ({
     what: `${ v.service } starts and stops.`,
@@ -127,7 +127,7 @@ export const INSTALL_FAILURES = {
     fix:  'The node refuses ordinary pods. Remove the taint, then press Retry setup.',
   }),
   apiservice: () => ({
-    what: 'The API that Rancher serves for Dev is not answering.',
+    what: 'The API that Rancher serves for Workbench is not answering.',
     fix:  'Press Retry setup. While it is in this state, namespaces on this cluster cannot finish deleting; Remove what was created takes it away safely.',
   }),
   stuck: (v) => ({
@@ -278,9 +278,9 @@ export function installHeading({ failed = 0, slow = 0, removal = false }) {
   }
 
   return removal ? {
-    title: 'Removing Dev…', text: 'If you close this page, removal picks up where it left off the next time you open Rancher.',
+    title: 'Removing Workbench…', text: 'If you close this page, removal picks up where it left off the next time you open Rancher.',
   } : {
-    title: 'Setting up Dev…', text: 'If you close this page, setup picks up where it left off the next time you open Dev.',
+    title: 'Setting up Workbench…', text: 'If you close this page, setup picks up where it left off the next time you open Workbench.',
   };
 }
 

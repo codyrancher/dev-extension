@@ -1,4 +1,4 @@
-# Dev Extension Component Library (`pkg/dev-extension/ui/`)
+# Workbench Component Library (`pkg/dev-extension/ui/`)
 
 All UI in `pkg/dev-extension` is composed from two layers inside `ui/`:
 

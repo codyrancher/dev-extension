@@ -122,9 +122,10 @@
  * (setupRequest's `branch`, its annotations, the checkout of it; about 1,900): about 39,000 in all. Then the board
  * status of each pull request's issue (myWorkIssueBoards, and myWorkBoardOf that the boards read shares, each board's
  * color and link), Longhorn's "Issue" heading read as a related issue, and an issue's labels' colors (about 1,700):
- * about 40,700 in all. Held a little above.
+ * about 40,700 in all. Then the upstream's 0.3.877 to 0.3.879, merged into this fork (2026-12-01): their
+ * own growth where code already was, on top of this fork's (about 3,700): about 44,400 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 41_000;
+export const AFTER_P5B_SCATTERED = 44_700;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -140,9 +141,10 @@ export const AFTER_P5B_SCATTERED = 41_000;
  * setup: the first and the neutral group, and the process taking its group from its Deployment's env (names.mjs),
  * 306: 547. Then the Focus document's `PUT /focus` taken out of the allowlist with the Focus page, -14: 533. Then the
  * action buttons' one document, saved from Edit actions (`|actions` beside a prompt's route, 2026-12-01), 10: 543.
- * The pins that hold it as step 14 left it subtract this.
+ * Then a conversation tab's Stop the agent and Close, which rest it (`rest|` among a conversation's POSTs, W6,
+ * 2026-12-01), 5: 548. The pins that hold it as step 14 left it subtract this.
  */
-export const AFTER_P5B_AGGREGATOR = 543;
+export const AFTER_P5B_AGGREGATOR = 548;
 
 /** The bytes of `src` from `from` to the end of the function that starts at `last`, which must come after it. */
 function afterP5bPiece(src, from, last) {
@@ -227,10 +229,12 @@ export function afterP5bShare(src) {
  * Jira and Confluence addresses read from the cluster's settings rather than written in (875): 1,532. Then onboarding
  * P3's credential check where code already was - its route, the handler's argument, the server's wiring and import,
  * its OpenAPI entry and version 6, the fork among the page's GitHub writes, and the two no-token sentences (about
- * 750): about 2,280. Then Next up's milestone on a Dependabot bump (2026-12-01): the query's `milestone` and the three
- * flat fields it is carried in, 184: about 2,470. Held a little above.
+ * 750): about 2,280. Then a GitHub token not in the held LIST of stores looked for in a new one, so the reads right
+ * after Connect GitHub are made with it (2026-12-01b, N1 and N7: 148): about 2,430. Then Next up's milestone on a
+ * Dependabot bump (2026-12-01): the query's `milestone` and the three flat fields it is carried in, 184: about 2,610.
+ * Held a little above.
  */
-export const AFTER_P5B_EXT_SCATTERED = 2_500;
+export const AFTER_P5B_EXT_SCATTERED = 2_650;
 
 /** The bytes of `src` (external-services-api's shipped server) that the threads read's and P1's settings' whole pieces are. */
 export function afterP5bExtShare(src) {

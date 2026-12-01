@@ -317,7 +317,7 @@ const STEPS: Record<string, () => Promise<string>> = {
       });
     } catch (e: Json) {
       throw new Stall({
-        id: 'cleanup', what: 'Dev couldn\'t start the pod that deletes the folders on the node.', quote: installQuote(e?.message || e), fix: 'Press Retry removal, or choose Finish without deleting the folders. They are under /var/lib/rancher.',
+        id: 'cleanup', what: 'Workbench couldn\'t start the pod that deletes the folders on the node.', quote: installQuote(e?.message || e), fix: 'Press Retry removal, or choose Finish without deleting the folders. They are under /var/lib/rancher.',
       });
     }
     const finished = await until(async() => ['Succeeded', 'Failed'].includes((await get(path))?.status?.phase), 3 * 60_000);
@@ -329,7 +329,7 @@ const STEPS: Record<string, () => Promise<string>> = {
     await del(path);
     if (!finished || pod?.status?.phase !== 'Succeeded') {
       throw new Stall({
-        id: 'cleanup', what: 'Dev couldn\'t start the pod that deletes the folders on the node.', quote: installQuote(pod?.status?.message || pod?.status?.phase || 'It did not finish in three minutes.'), fix: 'Press Retry removal, or choose Finish without deleting the folders. They are under /var/lib/rancher.',
+        id: 'cleanup', what: 'Workbench couldn\'t start the pod that deletes the folders on the node.', quote: installQuote(pod?.status?.message || pod?.status?.phase || 'It did not finish in three minutes.'), fix: 'Press Retry removal, or choose Finish without deleting the folders. They are under /var/lib/rancher.',
       });
     }
     removalState.facts.folderBytes = freed;
@@ -363,7 +363,7 @@ const STEPS: Record<string, () => Promise<string>> = {
 
     if (!gone) {
       throw new Stall({
-        id: 'extension', what: 'Rancher did not finish uninstalling the extension.', quote: '', fix: 'Open Rancher\'s Extensions page: if Dev is still listed there, uninstall it there, then press Retry removal.',
+        id: 'extension', what: 'Rancher did not finish uninstalling the extension.', quote: '', fix: 'Open Rancher\'s Extensions page: if Workbench is still listed there, uninstall it there, then press Retry removal.',
       });
     }
 

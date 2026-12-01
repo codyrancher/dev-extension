@@ -25,7 +25,7 @@ import { rememberWorkspace } from '../recent';
 import { LABEL_CLUSTER, LABEL_ROLE } from '../config/constants';
 import { identityOf } from '../workspace-identity.mjs';
 import { noteRole } from '../workspace-status';
-import { sayShowing } from '../workspace-service';
+import { sayShowing, setupActive, workspaceSetups } from '../workspace-service';
 import { watch } from '../events';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { pageVisit } from '../visit-gate.mjs'; // ── workspace design ── writes only on a person's visit
@@ -160,9 +160,13 @@ export default {
       return !!this.workspace && !this.stopped && !this.clusterGone && !this.pod;
     },
 
-    /** Up, but not serving yet: worth a line, not worth hiding the page for. */
+    /**
+     * Up, but not serving yet: worth a line, not worth hiding the page for. Not while setup is still checking out and
+     * starting the agent: "everything else works now" was said over a setup with two minutes to go (W4), and the
+     * setup's own steps say what is happening.
+     */
     serverComing() {
-      return !!this.workspace && !!this.pod && !this.stopped && !(this.workspace.ready > 0) && !this.devPaused;
+      return !!this.workspace && !!this.pod && !this.stopped && !(this.workspace.ready > 0) && !this.devPaused && !setupActive(workspaceSetups.byName[this.wsName]);
     },
 
     /** What to say about a workspace that is not ready yet. */
@@ -590,14 +594,20 @@ export default {
       Up, but the dev server is not serving yet. A line, not a wall: everything on the page
       works while webpack finishes, which takes one to three minutes after a restart.
     -->
-    <UiText
+    <!-- In the body's inset, as the rail under it is: flush against a modal's edge it read as a stray line (L4). -->
+    <Box
       v-if="serverComing"
-      size="sm"
-      tone="muted"
-      role="status"
+      inset
+      flush-bottom
     >
-      {{ wsName }} is up and its dev server is still compiling, so anything that opens the app in a browser will not answer for a minute or two. Everything else works now.
-    </UiText>
+      <UiText
+        size="sm"
+        tone="muted"
+        role="status"
+      >
+        {{ wsName }} is up and its dev server is still compiling, so anything that opens the app in a browser will not answer for a minute or two. Everything else works now.
+      </UiText>
+    </Box>
 
     <!--
       Not ready: the state, what the container last said, and the two things that help. The

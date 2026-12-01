@@ -87,7 +87,7 @@ export function jiraService({
     const token = await jiraTokens.token();
 
     if (!token) {
-      throw failure(400, 'No Jira token. Connect Jira when Dev asks for it.');
+      throw failure(400, 'No Jira token. Connect Jira when Workbench asks for it.');
     }
 
     return token;

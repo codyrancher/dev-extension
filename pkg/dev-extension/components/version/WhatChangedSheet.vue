@@ -29,7 +29,7 @@ export default {
 
   computed: {
     title() {
-      return this.form === 'after' ? 'What changed in Dev' : `What Dev ${ this.to } changes`;
+      return this.form === 'after' ? 'What changed in Workbench' : `What Workbench ${ this.to } changes`;
     },
 
     sub() {

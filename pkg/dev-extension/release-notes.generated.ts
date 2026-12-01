@@ -14,6 +14,21 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "summary": "The same as 0.3.876, built from our own copy of Dev; nothing looks different."
   },
   {
+    "version": "0.3.879",
+    "date": "2026-12-01",
+    "summary": "The agent drawer closes on a phone, Next up describes each button truthfully, and the menu and Tools explain themselves."
+  },
+  {
+    "version": "0.3.878",
+    "date": "2026-12-01",
+    "summary": "A smoother first run: My Work fills in sooner, sign-in links stay put, notes and the app builder explain themselves, and the setup screens are clearer."
+  },
+  {
+    "version": "0.3.877",
+    "date": "2026-12-01",
+    "summary": "Install straight from GitHub, sign in to Claude Code from a sheet, the Workbench name everywhere, and the fixes from a fresh-install test."
+  },
+  {
     "version": "0.3.876",
     "date": "2026-12-01",
     "summary": "Dev is now Workbench, with a status footer, one split button for every action that you can edit, calmer tooltips, and simpler setup and connection screens."

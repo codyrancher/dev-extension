@@ -20,10 +20,10 @@ import './design/mobile.css';
 import './design/login.css';
 import { IPlugin, ActionLocation } from '@shell/core/types';
 import routes from './routing';
-import { stageResource } from './builder/state';
+import { builder, stageResource } from './builder/state';
 import { openBuilder, toggleBuilder, restoreBuilder } from './builder/overlay';
 import { initPageMarks } from './builder/page-marks';
-import { ADD_TO_APP_ACTION } from './config/types';
+import { ADD_TO_APP_ACTION, PRODUCT_NAME as APPS_PLUS_PRODUCT } from './config/types';
 import { ensureAgent } from './agent';
 import { setInstallStep, verifyInstallNow, whenClusterChecked } from './install-state';
 import { whenInstallAllowed } from './install-gate';
@@ -138,9 +138,10 @@ export default function(plugin: IPlugin): void {
   // changed is only that installing one extension installs both.
   plugin.addProduct(require('./apps-plus-product'));
 
-  // The builder's handle in the dashboard's own header, which is the only control that is not
-  // attached to a page - the drawer it opens outlives every page, so its handle has to as well.
-  plugin.addAction(ActionLocation.HEADER, {}, {
+  // The builder's handle in the dashboard's own header, on Apps Plus's pages: the drawer it opens outlives every page
+  // and has its own Close, but the handle was in every page's header from the moment Workbench loaded, before setup,
+  // and nothing said what it was (the fresh-install test, N6). Apps Plus is where an app is, so that is where it is.
+  plugin.addAction(ActionLocation.HEADER, { product: [APPS_PLUS_PRODUCT] }, {
     labelKey:   'appsPlus.builder.title',
     tooltipKey: 'appsPlus.builder.title',
     icon:       'icon-archive',
@@ -148,14 +149,16 @@ export default function(plugin: IPlugin): void {
   });
 
   /**
-   * "Add to Application", on every resource there is: a table action is handed the selected
-   * rows, so collecting eight Deployments into an App costs the same as one.
+   * "Add to Application", on every resource there is while the builder is open: a table action is handed the selected
+   * rows, so collecting eight Deployments into an App costs the same as one. With the drawer closed, Rancher's menus
+   * are its own (N6); the shell leaves out an action whose `enabled` is false.
    */
   plugin.addAction(ActionLocation.TABLE, {}, {
     action:   ADD_TO_APP_ACTION,
     labelKey: 'appsPlus.builder.add',
     icon:     'icon-flask',
     multiple: true,
+    enabled:  () => builder.open,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     invoke:   (_opts: any, resources: any[]) => {
       openBuilder();

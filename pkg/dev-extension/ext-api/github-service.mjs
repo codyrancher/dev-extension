@@ -158,7 +158,7 @@ export function ghApiPath(asked) {
 /**
  * @param {object} deps
  * @param {Function} deps.fetch the outbound fetch, counted by the server
- * @param {() => Promise<{items: object[]}>} deps.secrets the secret stores, one held LIST
+ * @param {(fresh?: boolean) => Promise<{items: object[]}>} deps.secrets the secret stores, one held LIST (`fresh`: one only seconds old)
  * @param {string} [deps.envOwner] this process's own DEV_SECRET_OWNER, which outranks dev-api's
  * @param {() => {owner?: string, secretOwner?: string}} deps.asking whose request is being served
  * @param {object} deps.fs node:fs
@@ -201,7 +201,10 @@ export function githubService({
       return held.token;
     }
 
-    const token = secretFromList((await secrets()).items, 'GH_TOKEN', caller, standing);
+    // Not in the held LIST: a token saved a moment ago (Connect GitHub) is looked for in a new one, so the first reads
+    // after it are made with it rather than answered "No GitHub token" for half a minute (2026-12-01b, N1 and N7).
+    const token = secretFromList((await secrets()).items, 'GH_TOKEN', caller, standing) ||
+      secretFromList((await secrets(true)).items, 'GH_TOKEN', caller, standing);
 
     ghTokens.set(key, { at: Date.now(), token });
 
@@ -308,7 +311,7 @@ export function githubService({
     const token = await githubToken();
 
     if (!token) {
-      throw failure(503, 'No GitHub token is set. Add one in the Dev extension\'s Settings.');
+      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
     }
 
     const response = await fetch(`https://api.github.com${ apiPath }`, {
@@ -348,7 +351,7 @@ export function githubService({
     const token = await githubToken('');
 
     if (!token) {
-      throw failure(503, 'No GitHub token is set. Add one in the Dev extension\'s Settings.');
+      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
     }
     const response = await fetch(`https://api.github.com${ apiPath }`, {
       signal:  AbortSignal.timeout(60_000),
@@ -410,7 +413,7 @@ export function githubService({
     const token = await githubToken('');
 
     if (!token) {
-      throw new Error('No GitHub token is set. Add one in the Dev extension\'s Settings.');
+      throw new Error('No GitHub token is set. Add one in Workbench\'s Settings.');
     }
     const response = await fetch('https://api.github.com/graphql', {
       method:  'POST',
@@ -1702,7 +1705,7 @@ export function githubService({
     const token = await githubToken();
 
     if (!token) {
-      throw failure(503, 'No GitHub token is set. Add one in the Dev extension\'s Settings.');
+      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
     }
     const response = await fetch(`https://api.github.com${ apiPath }`, {
       method,
@@ -1785,7 +1788,7 @@ export function githubService({
     // Checked first, as a REST write checks it: without one GitHub's answer has no data and no
     // errors, which would read as an issue on no board rather than as nothing having been asked.
     if (!await githubToken()) {
-      throw failure(503, 'No GitHub token is set. Add one in the Dev extension\'s Settings.');
+      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
     }
     const said = (e) => failure(502, `GitHub would not ${ e.what } the board status of ${ asked.repo }#${ asked.number }: ${ String(e?.message || e).slice(0, 300) }`);
     const items = await graphql(GH_ISSUE_STATUS_QUERY, { owner, name, number: asked.number })
@@ -2002,7 +2005,7 @@ export function githubService({
     const token = await githubToken();
 
     if (!token) {
-      throw failure(503, 'No GitHub token is set. Add one in the Dev extension\'s Settings.');
+      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
     }
     const body = asked?.body;
     const response = await fetch(`https://api.github.com${ apiPath }`, {
@@ -2044,7 +2047,7 @@ export function githubService({
     const token = await githubToken();
 
     if (!token) {
-      throw failure(503, 'No GitHub token is set. Add one in the Dev extension\'s Settings.');
+      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
     }
     const response = await fetch('https://api.github.com/graphql', {
       method:  'POST',
@@ -2074,7 +2077,7 @@ export function githubService({
     const token = await githubToken();
 
     if (!token) {
-      throw failure(503, 'No GitHub token is set. Add one in the Dev extension\'s Settings.');
+      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
     }
 
     return fetch(`https://api.github.com${ apiPath }`, {

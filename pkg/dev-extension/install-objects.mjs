@@ -47,13 +47,13 @@ export function installCreates() {
     },
     {
       id:      'api',
-      title:   'An API that Rancher serves for Dev',
-      text:    'Carries what you do in Dev to the cluster as you. If it stops answering, namespaces on this cluster can\'t finish deleting until it answers again or Dev is removed.',
+      title:   'An API that Rancher serves for Workbench',
+      text:    'Carries what you do in Workbench to the cluster as you. If it stops answering, namespaces on this cluster can\'t finish deleting until it answers again or Workbench is removed.',
       objects: [...agg, obj('ConfigMap', UI_AGG_NAME, INSTALL_NS), obj('Secret', UI_AGG_TLS_SECRET, INSTALL_NS)],
     },
     {
       id:      'services',
-      title:   'Dev\'s API and the external services API',
+      title:   'Workbench\'s API and the external services API',
       text:    'Workspaces, notes and live updates, and the calls to GitHub, Jira and Confluence.',
       objects: [
         obj('Namespace', INSTALL_NS),
@@ -69,7 +69,9 @@ export function installCreates() {
     {
       id:      'types',
       title:   'Workspace types and templates',
-      text:    `What a workspace is made from: two Kubernetes types and ${ INSTALL_APPS.length } templates.`,
+      // Named as Rancher shows them (the fresh-install test, N6): Apps Plus appeared in the side menu after setup, and
+      // nothing had said it was Workbench's.
+      text:    `What workspaces, tools and test Ranchers are made from: two Kubernetes types and ${ INSTALL_APPS.length } templates. Rancher's side menu lists them as Apps Plus, where you can read or change them, and its App builder makes a template from resources you pick.`,
       objects: [obj('CustomResourceDefinition', 'apps.appsplus.io'), obj('CustomResourceDefinition', 'appinstances.appsplus.io'), ...INSTALL_APPS.map((name) => obj('App', name))],
     },
     {
@@ -107,7 +109,7 @@ export function installObjectLine(item) {
 
 /** "Copy the list of what's created": the six titles with their object names, as plain text for an approver. */
 export function installCreatesText(items = installCreates()) {
-  return ['Setting up Dev on this Rancher creates:', '', ...items.map((i) => `- ${ i.title }. ${ i.text }\n  ${ installObjectLine(i) }`)].join('\n');
+  return ['Setting up Workbench on this Rancher creates:', '', ...items.map((i) => `- ${ i.title }. ${ i.text }\n  ${ installObjectLine(i) }`)].join('\n');
 }
 
 /** The rows of setup (design 1.4) and the consent items each covers (R10: every item has a row). */

@@ -121,7 +121,7 @@ export async function adoptHere(): Promise<void> {
 export async function readSetupFacts(): Promise<Json> {
   // The names first: which APIService and node folder are this cluster's (install-names.ts). No answer is doubt.
   if (!(await whenInstallNamesKnown())) {
-    throw new Error('Could not ask the cluster which API group Dev uses here.');
+    throw new Error('Could not ask the cluster which API group Workbench uses here.');
   }
   const [devSystem, devAgents, devApi, apiService, plugin, nodes, deployments] = await Promise.all([
     readOne(`/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }`),

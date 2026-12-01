@@ -111,6 +111,19 @@ export default {
       return this.to ? 'router-link' : this.href ? 'a' : 'button';
     },
   },
+
+  methods: {
+    /**
+     * The hover text, or none while what the button opens is open (`aria-expanded`): the bell's tooltip was drawn over
+     * the first line of its own panel (the fresh-install test, L3). Read from the attributes on each render, which
+     * `$attrs` is not reactive enough to cache.
+     */
+    tip() {
+      const expanded = this.$attrs['aria-expanded'];
+
+      return expanded === true || expanded === 'true' ? '' : (this.hint || this.title || this.ariaLabel);
+    },
+  },
 };
 </script>
 
@@ -125,7 +138,7 @@ export default {
     class="ui-icon-btn"
     :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed, 'ui-icon-btn--pulse': pulse, 'ui-icon-btn--labeled': !!label }]"
     :aria-label="ariaLabel || (label ? undefined : title || undefined)"
-    v-clean-tooltip="hint || title || ariaLabel"
+    v-clean-tooltip="tip()"
     :disabled="tag === 'button' ? disabled : undefined"
   >
     <i

@@ -169,11 +169,11 @@ test('the allowlist: an entry that excuses nothing fails, a short reason fails, 
   assert.match(allowlistProblems([{ ...used, reason: 'too short' }]).join(), /reason of at least 20/);
   assert.match(allowlistProblems([{ ...used, line: undefined }]).join(), /exactly one of a line digest and a count/);
 
-  const nine = Array.from({ length: ALLOWLIST_MAX + 1 }, (_, i) => ({ ...used, file: `f${ i }.mjs` }));
+  const tooMany = Array.from({ length: ALLOWLIST_MAX + 1 }, (_, i) => ({ ...used, file: `f${ i }.mjs` }));
 
-  assert.equal(ALLOWLIST_MAX, 8);
-  assert.match(allowlistProblems(nine).join(), /at most 8/);
-  assert.deepEqual(applyAllowlist(hits, nine, SALT).remaining, hits, 'an allowlist with problems excuses nothing');
+  assert.equal(ALLOWLIST_MAX, 10);
+  assert.match(allowlistProblems(tooMany).join(), /at most 10/);
+  assert.deepEqual(applyAllowlist(hits, tooMany, SALT).remaining, hits, 'an allowlist with problems excuses nothing');
 
   const counted = { file: 'a.mjs', rule: 'synthetic login', count: 2, reason };
 

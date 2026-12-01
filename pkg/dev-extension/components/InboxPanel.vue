@@ -277,7 +277,7 @@ export default {
             :busy="busy === item.id || (item.action.id === 'update' && updates.busy === 'update')"
             :done="!!done[item.id]"
             :done-label="typeof done[item.id] === 'string' ? done[item.id] : ''"
-            about="Dev's version"
+            about="Workbench's version"
             :testid="`dev-inbox-action-${ item.id }`"
             @pick="(id) => pickVersion(item, id)"
           />

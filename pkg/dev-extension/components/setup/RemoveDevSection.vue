@@ -34,26 +34,26 @@ export default {
     id="remove-dev"
     variant="label"
     level="4"
-    title="Remove Dev"
+    title="Remove Workbench"
     data-testid="settings-remove-dev"
   >
     <UiListRow as="div">
       <template #title>
-        <UiText>Remove Dev's services, workspaces and files from this Rancher.</UiText>
+        <UiText>Remove Workbench's services, workspaces and files from this Rancher.</UiText>
       </template>
       <template #meta>
         <UiText
           size="sm"
           tone="muted"
         >
-          Uninstalling the extension on Rancher's Extensions page alone leaves the services running. Remove Dev here instead.
+          Uninstalling the extension on Rancher's Extensions page alone leaves the services running. Remove Workbench here instead.
         </UiText>
       </template>
       <template #actions>
         <SetupAction
-          :face="{ id: 'remove', label: 'Remove Dev…' }"
+          :face="{ id: 'remove', label: 'Remove Workbench…' }"
           variant="secondary"
-          about="Dev on this Rancher"
+          about="Workbench on this Rancher"
           testid="settings-remove-dev-face"
           @pick="open = true"
         />

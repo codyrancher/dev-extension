@@ -169,7 +169,7 @@ export default {
     gap="1"
     align="center"
     role="navigation"
-    aria-label="Dev"
+    aria-label="Workbench"
     data-testid="dev-destinations"
   >
     <template

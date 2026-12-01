@@ -55,7 +55,7 @@ import { readPrefs } from '../prefs';
 import SIcon from './ui/SIcon.vue';
 import SMenu from './ui/SMenu.vue';
 import {
-  Box, DockPanel, Row, Spacer, Stack, UiBanner, UiLinkAction, UiNoticeRow, UiText
+  Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiLinkAction, UiNoticeRow, UiText
 } from '../ui';
 import { writeDraft } from '../page-memory.mjs';
 import { NarrowMixin } from '../design/narrow';
@@ -73,13 +73,24 @@ import {
 // `agent-`" is no longer the ordinal and would have put the whole id on the tab.
 import { conversationLabel } from '../conversation-id.mjs';
 import { ensureAgentCredential } from '../credential';
-import { requireSetup } from '../setup-status';
+import { requireSetup, watchSetupStatus, setupHealth } from '../setup-status';
+import { askAgentSignin, agentSignedInAt } from '../agent-signin';
+import { signinNeeded, SIGNIN_DRAWER } from '../agent-signin.mjs';
+import { dashboardApp } from '../dashboard-app';
+import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../config/constants';
 import {
   readDrawerState, writeDrawerState, arrange, PLACEMENTS, DEFAULT_PLACEMENT, MIN_SIZE, VIEWPORT_MARGIN, drawerLive,
 } from '../drawer';
 
 /** The id of the one stylesheet this panel reserves the dashboard's room with. */
 const RESERVATION_ID = 'mc-agent-reservation';
+
+/**
+ * `?drawer-preview=empty` draws the panel, when it comes back open, as a new Rancher has it: no conversations, and Claude
+ * Code the CLI they start with (with `cli-preview=signed-out`, as a signed-out Rancher draws it). It reads no
+ * conversations and mints nothing.
+ */
+const DRAWER_PREVIEW = typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('drawer-preview') || '');
 
 /**
  * How often the tabs re-read what their conversations are doing, for the status dots.
@@ -134,7 +145,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet
+    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet
   },
 
   data() {
@@ -155,6 +166,9 @@ export default {
       sessions: [],
       /** What the empty panel offers (drawer-prompts.ts), built when it opens. */
       prompts:  [],
+      /** dev-api's health as setup-status last heard it, for whether Claude Code is signed in (2026-12-01b, N5). */
+      cliHealth:  null,
+      signinCopy: SIGNIN_DRAWER,
       active:   '',
       /** The interval re-reading the conversations' states while the panel is open, or null. */
       statesTimer: null,
@@ -261,6 +275,11 @@ export default {
       return !askHosted();
     },
 
+    /** Claude Code is read signed out, and it is what this person's conversations run: the empty panel asks for the sign-in first. */
+    signedOut() {
+      return signinNeeded(this.cliHealth, { cli: this.defaultCli || 'claude', signedInAt: agentSignedInAt() });
+    },
+
     menuItems() {
       return [{
         id: 'placement', label: 'Placement', choices: PLACEMENT_CHOICES, value: this.placement,
@@ -291,7 +310,7 @@ export default {
   mounted() {
     // Which CLI this person holds conversations with, for the split button's plain press.
     readPrefs().then((prefs) => {
-      this.defaultCli = prefs.cli || '';
+      this.defaultCli = DRAWER_PREVIEW === 'empty' ? '' : prefs.cli || '';
     }).catch(() => undefined);
     // The viewport this was stored against is not necessarily this one.
     this.clamp();
@@ -312,6 +331,7 @@ export default {
 
     this.stopPolling();
     this.endGrab();
+    this.stopSignin?.();
     window.removeEventListener('resize', this.clamp);
   },
 
@@ -320,9 +340,17 @@ export default {
     // Open, closed, and where
     // -----------------------------------------------------------------------
 
-    /** What the chord does. It is also the only way to dismiss the panel: there is no X. */
+    /** What the chord and Workbench's Ask button do. */
     toggle() {
       this.setOpen(!this.open);
+    },
+
+    /**
+     * The panel's own ×, at every width: a phone has neither the chord nor the header's Ask button, and the panel,
+     * reopened by every reload, could not be put away there (the fresh-install loop's P1). Hides it; ends nothing.
+     */
+    hide() {
+      this.setOpen(false);
     },
 
     /**
@@ -370,6 +398,10 @@ export default {
         panelPrompts().then((prompts) => {
           this.prompts = prompts;
         });
+        this.followSignin();
+        if (DRAWER_PREVIEW === 'empty') {
+          return;
+        }
         this.tokenEnded = false;
         this.refresh({ remint: !restored });
         this.startPolling();
@@ -692,6 +724,28 @@ export default {
      * A prompt from the empty panel (onboarding P4, R16): a new conversation with it in the box, unsent, so the
      * person changes it or sends it. The same as "+", with a draft.
      */
+    /** Hear whether Claude Code is signed in, from the panel's first opening on: the setup status's health read. */
+    followSignin() {
+      if (this.stopSignin) {
+        return;
+      }
+      this.stopSignin = watchSetupStatus(() => {
+        this.cliHealth = setupHealth();
+      });
+    },
+
+    /** The empty panel's Sign in: the sheet, on a Workbench page; anywhere else, Settings' row for it, which opens it. */
+    async signIn() {
+      if (askHosted()) {
+        await askAgentSignin();
+
+        return;
+      }
+      dashboardApp()?.config?.globalProperties?.$router?.push({
+        name: SETTINGS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, hash: '#connections/agent',
+      }).catch(() => {});
+    },
+
     async pickPrompt(prompt) {
       this.error = '';
       if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.')) {
@@ -757,8 +811,8 @@ export default {
      * End one conversation: the tab, the tmux session and the transcript.
      *
      * Every route in comes here - the close control on the tab, and a middle click on it -
-     * because they are the same act. The chord is not one of them: it hides the panel, which is
-     * why the panel has no close control of its own and this one is per tab.
+     * because they are the same act. The chord and the panel's own × are not: they hide the
+     * panel and end nothing.
      */
     async closeSession(id) {
       if (!id) {
@@ -928,6 +982,14 @@ export default {
             aria-label="Agent panel options"
             @select="onMenu"
           />
+          <UiIconButton
+            icon="icon-close"
+            size="bar"
+            aria-label="Close the agent panel"
+            hint="Close the agent panel (Ctrl+Shift+`). Your conversations keep running."
+            data-testid="agent-panel-close"
+            @click="hide"
+          />
         </Row>
       </template>
       <Tab
@@ -993,12 +1055,32 @@ export default {
       data-testid="agent-panel-start"
     >
       <Stack gap="3">
+        <!-- Signed out, nothing here can start: said first, with the one press that fixes it (2026-12-01b, N5). -->
+        <Row
+          v-if="signedOut"
+          gap="3"
+          align="center"
+          justify="between"
+          wrap
+          data-testid="agent-panel-signin"
+        >
+          <UiText as="p">
+            {{ signinCopy.line }}
+          </UiText>
+          <UiButton
+            variant="primary"
+            data-testid="agent-panel-signin-button"
+            @click="signIn"
+          >
+            {{ signinCopy.action }}
+          </UiButton>
+        </Row>
         <UiText
           as="p"
           size="md"
           tone="secondary"
         >
-          This agent can see everything in Dev on this Rancher and acts as you, with your access. Pick a prompt to put it in the box, then change it or send it.
+          This agent can see everything in Workbench on this Rancher and acts as you, with your access. Pick a prompt to start a conversation with it, then change it or send it.
         </UiText>
         <Stack gap="1">
           <UiLinkAction

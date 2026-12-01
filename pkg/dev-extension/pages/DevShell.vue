@@ -29,6 +29,8 @@ import GithubSignin from '../components/GithubSignin.vue';
 import { GITHUB_SIGNIN_PATH, notifyGithubSigninDone } from '../github-signin';
 import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
 import ConnectSheet from '../components/connect/ConnectSheet.vue';
+import AgentSignin from '../components/AgentSignin.vue';
+import { signinAsk } from '../agent-signin';
 import VersionSheets from '../components/version/VersionSheets.vue';
 import InboxBell from '../components/InboxBell.vue';
 import ChatMark from '../components/ChatMark.vue';
@@ -36,8 +38,9 @@ import { toggleAgentPanel } from '../overlay';
 import { drawerLive } from '../drawer';
 import ClusterSetup from '../components/setup/ClusterSetup.vue';
 import {
-  askState, registerAskHost, ask as askFor, dailyCheck,
+  askState, registerAskHost, ask as askFor, dailyCheck, suseLabShown,
 } from '../connect';
+import { settingsSource } from '../settings-source';
 import { pageVisit } from '../visit-gate.mjs';
 import { watchSetupStatus } from '../setup-status';
 import { answeredState, loadAnswered, markAnswered, answeredStored } from '../answered';
@@ -46,7 +49,9 @@ import {
   inboxState, liveDiffNow, inboxAsks,
 } from '../inbox';
 import { hideLivePillWhileMounted } from '../live-pill';
-import { duty, watchInterruptDuty, setInterruptDuty, DUTY_LOCAL_NOTE } from '../home/interrupt-duty';
+import {
+  duty, watchInterruptDuty, setInterruptDuty, DUTY_LOCAL_NOTE, DUTY_WHAT,
+} from '../home/interrupt-duty';
 import { isNarrow, onNarrowChange } from '../design/narrow';
 import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── theme ── the live note on "Dev Live"
 import LiveMenu from '../components/LiveMenu.vue';
@@ -70,7 +75,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
   },
 
   data() {
@@ -80,6 +85,8 @@ export default {
       workbenchMark: require('../assets/workbench-mark.svg'),
       /** The one ask open over this page (connect.ts): GitHub, an integration, the first fix's confirmation. */
       connectAsk:     askState,
+      /** Claude Code's sign-in, asked over this page (agent-signin.ts): by a Sign in, or by an action starting an agent. */
+      signinAsk,
       stopSetupHost:  null,
       stopSetup:      null,
       /** The setup status, so the admin-only APIService banner can read the health document. */
@@ -104,6 +111,14 @@ export default {
       /** Interrupt duty, the person's Dev-wide state (home/interrupt-duty.ts): the menu sets it, the bar says it. */
       duty,
       dutyNote:       DUTY_LOCAL_NOTE,
+      dutyWhat:       DUTY_WHAT,
+      /**
+       * Whether the SUSE lab connections are shown (Settings' switch, else whether one is connected): interrupt duty
+       * only brings SUSE's Jira bugs into Next up, so its switch and its pill are drawn only then (the fresh-install
+       * loop's P4: a new Rancher's menu offered a switch that changed nothing it could see).
+       */
+      labShown:       false,
+      settings:       settingsSource,
       stopDuty:       null,
       narrow:         isNarrow(),
       stopNarrow:     null,
@@ -249,6 +264,9 @@ export default {
   watch: {
     /** Open 800ms (the inbox's delay, so a stray press is not "seen"), the Dev menu has shown what the switcher pulsed for. */
     menu(open) {
+      if (open) {
+        this.readLab();
+      }
       clearTimeout(this.switcherSeenTimer);
       if (open && !this.liveTab) {
         this.switcherSeenTimer = setTimeout(() => {
@@ -260,6 +278,11 @@ export default {
           }
         }, SWITCHER_SEEN_MS);
       }
+    },
+
+    /** The cluster's settings read again with a change, which may be the SUSE lab switch. */
+    'settings.version'() {
+      this.readLab();
     },
 
     /** The conversation list, kept open across a reload of this tab (page-memory.mjs). */
@@ -319,6 +342,7 @@ export default {
       window.addEventListener(LIVE_NOTE_EVENT, this.onLiveNote);
     }
     this.stopDuty = watchInterruptDuty(() => undefined);
+    this.readLab();
     this.stopNarrow = onNarrowChange((narrow) => {
       this.narrow = narrow;
     });
@@ -450,6 +474,13 @@ export default {
       await setInterruptDuty(on).catch(() => undefined);
     },
 
+    /** Whether the SUSE lab connections are shown, for interrupt duty's switch and pill. Reads only. */
+    readLab() {
+      suseLabShown().then((on) => {
+        this.labShown = on;
+      }).catch(() => undefined);
+    },
+
     /** The bar's "On interrupt duty": open the menu with focus on its switch. */
     openDutyMenu() {
       this.menu = true;
@@ -490,7 +521,7 @@ export default {
     <template #mobile-toggle>
       <UiIconButton
         :icon="drawer ? 'icon-close' : 'icon-menu'"
-        aria-label="Dev's pages"
+        aria-label="Workbench's pages"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"
         @click="drawer = !drawer"
@@ -561,30 +592,45 @@ export default {
                   </template>
                   Workbench
                 </UiMenuItem>
-                <!-- Interrupt duty: the person's Dev-wide state, set here and nowhere else (home/interrupt-duty.ts). -->
-                <UiSwitch
-                  ref="dutySwitch"
-                  label="Interrupt duty"
-                  :model-value="duty.on"
-                  :busy="duty.saving"
-                  data-testid="dev-menu-duty"
-                  @update:model-value="toggleDuty"
-                />
-                <UiText
-                  v-if="duty.local"
-                  size="xs"
-                  tone="muted"
-                >
-                  {{ dutyNote }}
-                </UiText>
-                <UiText
-                  v-if="duty.error"
-                  size="xs"
-                  tone="error"
-                  role="alert"
-                >
-                  {{ duty.error }}
-                </UiText>
+                <!--
+                  Interrupt duty: the person's Dev-wide state, set here and nowhere else (home/interrupt-duty.ts). Only
+                  while the SUSE lab connections are shown, since all it does is bring SUSE's Jira bugs into Next up.
+                -->
+                <template v-if="labShown">
+                  <UiSwitch
+                    ref="dutySwitch"
+                    label="Interrupt duty"
+                    :model-value="duty.on"
+                    :busy="duty.saving"
+                    aria-describedby="dev-menu-duty-what"
+                    data-testid="dev-menu-duty"
+                    @update:model-value="toggleDuty"
+                  />
+                  <Box gutter>
+                    <UiText
+                      id="dev-menu-duty-what"
+                      size="xs"
+                      tone="muted"
+                    >
+                      {{ dutyWhat }}
+                    </UiText>
+                  </Box>
+                  <UiText
+                    v-if="duty.local"
+                    size="xs"
+                    tone="muted"
+                  >
+                    {{ dutyNote }}
+                  </UiText>
+                  <UiText
+                    v-if="duty.error"
+                    size="xs"
+                    tone="error"
+                    role="alert"
+                  >
+                    {{ duty.error }}
+                  </UiText>
+                </template>
                 <!--
                   Live dev, for an admin (decision 5): where the always-on build on lte-live stands, and switching this
                   tab to it. Nothing to start or stop. It draws nothing for anyone else; the Live badge is the way back.
@@ -633,10 +679,10 @@ export default {
         />
         <!-- While on interrupt duty, said between the switcher and the bell; it opens the menu at its switch. -->
         <UiBarPill
-          v-if="duty.on"
+          v-if="duty.on && labShown"
           icon="icon-user-check"
           label="On interrupt duty"
-          hint="Interrupt duty is on. Opens the Dev menu to turn it off."
+          hint="Interrupt duty is on. Opens the Workbench menu to turn it off."
           data-testid="dev-duty-indicator"
           @click="openDutyMenu"
         />
@@ -648,8 +694,8 @@ export default {
         <UiIconButton
           v-if="!narrow"
           size="bar"
-          aria-label="Ask Dev"
-          hint="Toggle Ask Dev (Ctrl+Shift+`)"
+          aria-label="Ask Workbench"
+          hint="Toggle Ask Workbench (Ctrl+Shift+`)"
           aria-keyshortcuts="Control+Shift+Backquote"
           :aria-expanded="drawerLive.open ? 'true' : 'false'"
           :active="drawerLive.open"
@@ -756,6 +802,11 @@ export default {
         :key="`connect-${ connectAsk.seq }`"
         :connection="connectAsk.id"
         :options="connectAsk.opts"
+      />
+      <!-- Claude Code's own sign-in (agent-signin.ts): every Sign in for it, and every agent start while it is signed out. -->
+      <AgentSignin
+        v-if="signinAsk.open"
+        :key="`agent-signin-${ signinAsk.seq }`"
       />
       <!-- The update road's sheets (onboarding P5): What changed, Go back, and the one confirmation. -->
       <VersionSheets />

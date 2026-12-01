@@ -106,7 +106,7 @@ export function installCheckUnreadable(id, message) {
   return {
     id,
     state:  'error',
-    text:   `Dev couldn't check ${ COULD_NOT[id] || id }.`,
+    text:   `Workbench couldn't check ${ COULD_NOT[id] || id }.`,
     quote:  String(message || 'No answer in 10 seconds.').replace(/\s+/g, ' ').trim().slice(0, 300),
     fix:    'Press Check again. If it keeps failing, your account may not be able to read this Rancher\'s nodes.',
     blocks: true,
@@ -117,15 +117,15 @@ export function installCheckUnreadable(id, message) {
 export function installCheckLocal(cluster) {
   if (cluster) {
     return {
-      id: 'local', state: 'ok', text: 'Dev can see this Rancher\'s own cluster.', fix: '', quote: '', blocks: false,
+      id: 'local', state: 'ok', text: 'Workbench can see this Rancher\'s own cluster.', fix: '', quote: '', blocks: false,
     };
   }
 
   return {
     id:     'local',
     state:  'error',
-    text:   'Dev can\'t see this Rancher\'s own cluster.',
-    fix:    'Dev installs into the cluster Rancher itself runs on. A hosted Rancher that hides it can\'t run Dev.',
+    text:   'Workbench can\'t see this Rancher\'s own cluster.',
+    fix:    'Workbench installs into the cluster Rancher itself runs on. A hosted Rancher that hides it can\'t run Workbench.',
     quote:  '',
     blocks: true,
   };
@@ -166,8 +166,8 @@ export function installCheckNodes(nodes) {
   return {
     id:     'nodes',
     state:  'error',
-    text:   n ? `This Rancher runs on ${ n } nodes. Dev keeps conversations and checkouts in folders on one node, so it only works on a single-node Rancher for now.` : 'This Rancher\'s cluster lists no nodes.',
-    fix:    'Install Dev on a single-node Rancher, such as Rancher in Docker or a one-node K3s.',
+    text:   n ? `This Rancher runs on ${ n } nodes. Workbench keeps conversations and checkouts in folders on one node, so it only works on a single-node Rancher for now.` : 'This Rancher\'s cluster lists no nodes.',
+    fix:    'Install Workbench on a single-node Rancher, such as Rancher in Docker or a one-node K3s.',
     quote:  '',
     blocks: true,
   };
@@ -189,7 +189,7 @@ export function installCheckSize(node, summary, size = INSTALL_SIZE) {
   if (disk !== null && disk < floor.diskGiB) {
     short.push(['disk', `${ disk } GiB of free disk`, `${ floor.diskGiB } GiB`]);
   }
-  const all = `${ plural(have.cpu, 'CPU') }, ${ have.memShown } GiB of memory and ${ disk === null ? 'an unknown amount of' : disk } GiB of free disk`.replace('an unknown amount of GiB of free disk', 'free disk Dev could not read');
+  const all = `${ plural(have.cpu, 'CPU') }, ${ have.memShown } GiB of memory and ${ disk === null ? 'an unknown amount of' : disk } GiB of free disk`.replace('an unknown amount of GiB of free disk', 'free disk Workbench could not read');
   const well = `${ plural(recommended.cpu, 'CPU') }, ${ recommended.memGiB } GiB and ${ recommended.diskGiB } GiB`;
 
   if (short.length) {
@@ -198,7 +198,7 @@ export function installCheckSize(node, summary, size = INSTALL_SIZE) {
     return {
       id:     'size',
       state:  'error',
-      text:   `This node has ${ join(short.map((s) => s[1])) }. Dev needs at least ${ join(short.map((s) => s[2])) }, and works well from ${ well }.`,
+      text:   `This node has ${ join(short.map((s) => s[1])) }. Workbench needs at least ${ join(short.map((s) => s[2])) }, and works well from ${ well }.`,
       fix:    'Give the node more memory or disk, then press Check again.',
       quote:  '',
       blocks: true,
@@ -207,7 +207,7 @@ export function installCheckSize(node, summary, size = INSTALL_SIZE) {
   }
   if (have.cpu < recommended.cpu || have.memGiB < recommended.memGiB || (disk !== null && disk < recommended.diskGiB)) {
     return {
-      id: 'size', state: 'warn', text: `This node has ${ all }. Dev works well from ${ well }.`, fix: 'Setup will work. A second workspace may not start.', quote: '', blocks: false, have,
+      id: 'size', state: 'warn', text: `This node has ${ all }. Workbench works well from ${ well }.`, fix: 'Setup will work. A second workspace may not start.', quote: '', blocks: false, have,
     };
   }
 
@@ -229,7 +229,7 @@ export function installCheckArch(node) {
     return {
       id:     'arch',
       state:  'warn',
-      text:   `The node is ${ arch }. Dev's services run there; the browser workspaces use for end-to-end tests is built for amd64 only.`,
+      text:   `The node is ${ arch }. Workbench's services run there; the browser workspaces use for end-to-end tests is built for amd64 only.`,
       fix:    'Setup will work. End-to-end tests in workspaces will not run on this node.',
       quote:  '',
       blocks: false,
@@ -239,7 +239,7 @@ export function installCheckArch(node) {
   return {
     id:     'arch',
     state:  'error',
-    text:   `This node is ${ arch || 'of an unknown architecture' }. Dev's images are built for amd64 and arm64.`,
+    text:   `This node is ${ arch || 'of an unknown architecture' }. Workbench's images are built for amd64 and arm64.`,
     fix:    'Use an amd64 or arm64 node.',
     quote:  '',
     blocks: true,
@@ -279,9 +279,9 @@ export function installLeftover(facts) {
       line: {
         id:     'leftover',
         state:  'warn',
-        text:   `An earlier removal of Dev did not finish. The ${ terminating.metadata?.name || 'dev-system' } namespace is still deleting.`,
+        text:   `An earlier removal of Workbench did not finish. The ${ terminating.metadata?.name || 'dev-system' } namespace is still deleting.`,
         quote:  f.holder ? `held by ${ f.holder }` : '',
-        fix:    'Remove everything first finishes it. Then set Dev up as new.',
+        fix:    'Remove everything first finishes it. Then set Workbench up as new.',
         blocks: false,
       },
     };
@@ -290,7 +290,7 @@ export function installLeftover(facts) {
     const theirs = String(f.devApi?.metadata?.labels?.['dev.rancher.io/version'] || '');
     const newer = theirs && f.ours && compareVersions(theirs, f.ours) > 0;
     const facts = [
-      theirs ? `Dev ${ theirs }` : '',
+      theirs ? `Workbench ${ theirs }` : '',
       f.services !== undefined ? plural(f.services, 'service') : '',
       f.workspaces !== undefined ? plural(f.workspaces, 'workspace') : '',
     ].filter(Boolean).join(' · ');
@@ -300,7 +300,7 @@ export function installLeftover(facts) {
       line: {
         id:     'leftover',
         state:  'info',
-        text:   newer ? `Dev was set up on this Rancher before, by a newer version (${ theirs }) than this one (${ f.ours }).` : 'Dev was set up on this Rancher before. Its services are still here.',
+        text:   newer ? `Workbench was set up on this Rancher before, by a newer version (${ theirs }) than this one (${ f.ours }).` : 'Workbench was set up on this Rancher before. Its services are still here.',
         quote:  facts,
         fix:    newer ? 'Use what\'s here keeps the newer services.' : '',
         blocks: false,
@@ -316,7 +316,7 @@ export function installLeftover(facts) {
       line: {
         id:     'leftover',
         state:  'info',
-        text:   'Conversations from an earlier Dev are still on this node. Setup brings them back.',
+        text:   'Conversations from an earlier setup are still on this node. Setup brings them back.',
         quote:  [Number.isFinite(Number(k.conversations)) ? plural(Number(k.conversations), 'conversation') : '', gb].filter(Boolean).join(' · '),
         fix:    '',
         blocks: false,
@@ -378,7 +378,7 @@ export function installChecksFrom(reads = {}, { leftover = null, sizeWarnOnly = 
       let size = installCheckSize(node, failed(reads.summary) ? null : reads.summary);
 
       if (sizeWarnOnly && size.state === 'error') {
-        size = { ...size, state: 'warn', blocks: false, fix: 'Dev\'s services already run here, so this does not stop you. A workspace may not start.' };
+        size = { ...size, state: 'warn', blocks: false, fix: 'Workbench\'s services already run here, so this does not stop you. A workspace may not start.' };
       }
       lines.push(size);
     }
@@ -432,7 +432,7 @@ export function installCheckPreview(id, ours = '0.3.0') {
   };
   const reads = {
     running:                { cluster: undefined, nodes: undefined, summary: undefined, fleet: undefined },
-    fleet:                  { ...healthy, fleet: { blocked: true, mode: 'strict', fix: 'In Rancher\'s Global Settings, set agent-tls-mode to System Store, then press Check again.' } },
+    fleet:                  { ...healthy, fleet: { blocked: true, mode: 'strict', fix: 'Press Set it for me to set agent-tls-mode to System Store, or set it yourself in Rancher\'s Global Settings and press Check again.' } },
     local:                  { ...healthy, cluster: null },
     nodes:                  { ...healthy, nodes: [node(4, 16_194_592), node(4, 16_194_592), node(4, 16_194_592)] },
     size:                   { ...healthy, nodes: [node(2, 3_980_000)], summary: summary(12) },

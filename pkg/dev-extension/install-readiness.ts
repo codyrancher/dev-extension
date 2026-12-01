@@ -30,10 +30,10 @@ const SERVICE_ROWS: { step: string; namespace: string; name: string; service: st
     step: 'extApi', namespace: DEV_SYSTEM_NAMESPACE, name: 'external-services-api', service: 'The external services API',
   },
   {
-    step: 'devApi', namespace: DEV_SYSTEM_NAMESPACE, name: 'dev-api', service: 'Dev\'s API',
+    step: 'devApi', namespace: DEV_SYSTEM_NAMESPACE, name: 'dev-api', service: 'Workbench\'s API',
   },
   {
-    step: 'uiAgg', namespace: DEV_SYSTEM_NAMESPACE, name: 'ui-aggregator-api', service: 'The API that Rancher serves for Dev',
+    step: 'uiAgg', namespace: DEV_SYSTEM_NAMESPACE, name: 'ui-aggregator-api', service: 'The API that Rancher serves for Workbench',
   },
   {
     step: 'agent', namespace: AGENT_NS, name: AGENT_OBJECT, service: 'The agent pod',

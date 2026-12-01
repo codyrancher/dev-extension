@@ -348,7 +348,7 @@ test('the UIPlugin body: the build\'s version, the tool\'s entry through the ser
           developer:                                'true',
           'catalog.cattle.io/ui-extensions-version': PKG_JSON.rancher.annotations['catalog.cattle.io/ui-extensions-version'],
           'catalog.cattle.io/rancher-version':       PKG_JSON.rancher.annotations['catalog.cattle.io/rancher-version'],
-          'catalog.cattle.io/display-name':         'Dev Extension (live)',
+          'catalog.cattle.io/display-name':         'Workbench (live)',
         },
       },
     },

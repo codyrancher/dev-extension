@@ -29,6 +29,8 @@
 // API over SigV4 is sixty lines of crypto that is already in node.
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const REGION = process.env.AWS_REGION || 'us-west-2';
 /** How this script recognises its own instances, and nothing else's. */
@@ -610,10 +612,61 @@ async function api(url, token, path, method = 'GET', body = null) {
   const text = await r.text();
 
   if (!r.ok) {
-    throw new Error(`${ method } ${ path } -> ${ r.status }: ${ text.slice(0, 200) }`);
+    throw Object.assign(new Error(`${ method } ${ path } -> ${ r.status }: ${ text.slice(0, 200) }`), { status: r.status });
   }
 
   return text ? JSON.parse(text) : null;
+}
+
+/**
+ * Turn on this Rancher's GitHub login with `gh` (parentGithub's answer), through `call(path, method, body)`.
+ *
+ * Up to 2.15 Rancher made an AuthConfig for every provider when it started, so the v3 resource was there to PUT.
+ * 2.16 makes only `local`: `PUT /v3/githubConfigs/github` answers 404 `authconfigs "github" not found`, and the
+ * collection takes no POST. Its own UI adds a provider by creating the AuthConfig object, disabled, through the
+ * local cluster's Kubernetes API, and then saves the settings through v3 (rancher/dashboard release-2.16,
+ * shell/mixins/auth-config.js, createAuthConfig). This does the same, and only when the read says it is missing, so an
+ * older Rancher gets exactly the one PUT it always got.
+ *
+ * `/v3/githubConfigs/github`, not the Steve path: `PUT /v1/management.cattle.io.authconfigs/github` answers 403
+ * "Method PUT not supported" (2.16 lists every write there as blocked). The v3 resource takes the whole config, with
+ * the client secret as a literal; Rancher puts it in cattle-global-data itself, so there is no secret to create first.
+ */
+export async function enableGithubLogin(call, gh) {
+  const missing = await call('/v3/githubConfigs/github').then(() => false, (e) => {
+    if (e?.status === 404) {
+      return true;
+    }
+    throw e;
+  });
+
+  if (missing) {
+    await call('/k8s/clusters/local/apis/management.cattle.io/v3/authconfigs', 'POST', {
+      apiVersion: 'management.cattle.io/v3',
+      kind:       'AuthConfig',
+      metadata:   { name: 'github' },
+      type:       'githubConfig',
+      enabled:    false,
+    }).catch((e) => {
+      // Made between the read and now (a second configure, or somebody in the UI): it is there, which is the point.
+      if (e?.status !== 409) {
+        throw e;
+      }
+    });
+  }
+  await call('/v3/githubConfigs/github', 'PUT', {
+    name:                'github',
+    type:                'githubConfig',
+    enabled:             true,
+    accessMode:          'restricted',
+    allowedPrincipalIds: gh.allowed,
+    clientId:            gh.clientId,
+    clientSecret:        gh.clientSecret,
+    hostname:            'github.com',
+    tls:                 true,
+  });
+
+  return missing ? 'created' : 'updated';
 }
 
 /** What this Rancher's own GitHub login should look like: whatever the parent's does. */
@@ -755,26 +808,16 @@ async function configure(cred, name, opts) {
      */
     done.push('github login SKIPPED: the parent lists no allowed principals, and enabling restricted access with an empty list would lock everyone out');
   } else {
-    /*
-     * `/v3/githubConfigs/github`, not the Steve path.
-     *
-     * `PUT /v1/management.cattle.io.authconfigs/github` answers 403 "Method PUT not
-     * supported" - Steve does not take writes for this kind. The v3 resource advertises an
-     * `update` link and takes the whole config, with the client secret as a literal; Rancher
-     * puts it in cattle-global-data itself, so there is no secret to create first.
-     */
-    await api(url, token, '/v3/githubConfigs/github', 'PUT', {
-      name:                'github',
-      type:                'githubConfig',
-      enabled:             true,
-      accessMode:          'restricted',
-      allowedPrincipalIds: gh.allowed,
-      clientId:            gh.clientId,
-      clientSecret:        gh.clientSecret,
-      hostname:            'github.com',
-      tls:                 true,
-    });
-    done.push(`github login for ${ gh.allowed.length } principal(s)`);
+    // A failure here is reported and the credentials below are still copied: on 2.16.0 this step's 404 used to end
+    // configure, and the instance was left with neither.
+    try {
+      const how = await enableGithubLogin((path, method = 'GET', body = null) => api(url, token, path, method, body), gh);
+
+      done.push(`github login for ${ gh.allowed.length } principal(s)${ how === 'created' ? ' (auth config created first)' : '' }`);
+    } catch (e) {
+      process.exitCode = 1;
+      done.push(`github login FAILED: ${ String(e?.message || e).slice(0, 200) }`);
+    }
   }
 
   /*
@@ -971,7 +1014,19 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error(String(e?.message || e));
-  process.exit(1);
-});
+// Run as a command (`node /seed/rancher-ec2.mjs ...`, where /seed is a ConfigMap volume and the path a symlink), not
+// when a test imports it for enableGithubLogin.
+const invoked = (() => {
+  try {
+    return realpathSync(process.argv[1] || '') === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+
+if (invoked) {
+  main().catch((e) => {
+    console.error(String(e?.message || e));
+    process.exit(1);
+  });
+}

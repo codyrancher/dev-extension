@@ -131,7 +131,7 @@ export default {
     id="dev-version"
     variant="label"
     level="4"
-    title="Dev version"
+    title="Workbench version"
     data-testid="settings-dev-version"
     :data-state="view.state"
   >
@@ -182,7 +182,7 @@ export default {
             :busy="busy"
             :done="!!said"
             :done-label="said"
-            about="Dev version"
+            about="Workbench version"
             testid="dev-version-face"
             @pick="pick"
           />
@@ -402,7 +402,7 @@ export default {
         :busy="busy"
         :done="!!said"
         :done-label="said"
-        about="Dev version"
+        about="Workbench version"
         testid="dev-version-face"
         @pick="pick"
       />

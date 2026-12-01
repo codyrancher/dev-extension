@@ -79,7 +79,7 @@ export default {
         return '';
       }
       if (row.optional && !this.removal) {
-        return row.doing ? `${ row.doing }. Dev opens without waiting for this one.` : 'Dev opens without waiting for this one.';
+        return row.doing ? `${ row.doing }. Workbench opens without waiting for this one.` : 'Workbench opens without waiting for this one.';
       }
 
       return row.doing || row.running || '';

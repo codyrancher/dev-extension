@@ -88,9 +88,9 @@ async function rancherUpstream(cluster: string): Promise<string> {
 }
 
 /**
- * Put master in front of a sidebar Rancher.
+ * Put master in front of a Rancher that Apps Plus made.
  *
- * Only a Rancher of the sidebar's: it needs a public node for the link to open from anywhere, and
+ * Only one of those: it needs a public node for the link to open from anywhere, and
  * the share reaches the Rancher by its in-cluster Service, so the two have to be on one cluster.
  */
 export async function installRancherMaster(store: Store, rancher: RancherTarget): Promise<RancherMaster> {
@@ -98,7 +98,7 @@ export async function installRancherMaster(store: Store, rancher: RancherTarget)
     throw new Error('Apps Plus is not installed here, and rancher-master is an Apps Plus App.');
   }
   if (rancher.kind !== 'instance' || rancher.phase !== 'ready' || !rancher.clusterId || !rancher.nodeIp) {
-    throw new Error(`${ rancher.name } is not a Rancher of the sidebar's that is up with a public node.`);
+    throw new Error(`${ rancher.name } is not a Rancher that Apps Plus made, up with a public node.`);
   }
   const host = `${ RANCHER_MASTER }.dev-extension.${ rancher.nodeIp }.sslip.io`;
   const instance = await store.dispatch('management/create', {
@@ -147,7 +147,7 @@ export async function removeRancherMaster(): Promise<void> {
  */
 export async function moveRancherMaster(store: Store, rancher: RancherTarget, step: (what: string) => void = () => {}): Promise<RancherMaster> {
   if (rancher.kind !== 'instance' || rancher.phase !== 'ready' || !rancher.clusterId || !rancher.nodeIp) {
-    throw new Error(`${ rancher.name } is not a Rancher of the sidebar's that is up with a public node.`);
+    throw new Error(`${ rancher.name } is not a Rancher that Apps Plus made, up with a public node.`);
   }
   // Before anything is taken down: a Rancher with no Service to proxy to would leave nothing.
   await rancherUpstream(rancher.clusterId);

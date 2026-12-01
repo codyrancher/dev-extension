@@ -201,7 +201,7 @@ used to be written in as such is a setting, discovered, or the person's own:
   Add an identifier without writing it down:
   `printf %s "<value>" | node pkg/dev-extension/tests/personal-data-guard.mjs --digest --label "<label>" --edge part`.
   An exception is an entry of `tests/personal-data-allowlist.json` with a reason of 20 or more characters; one
-  that excuses nothing fails, and there may be at most eight. Check a commit message with
+  that excuses nothing fails, and there may be at most ten. Check a commit message with
   `git log -1 --format=%B | node pkg/dev-extension/tests/personal-data-guard.mjs --stdin`.
 
 ### The API group
@@ -225,8 +225,9 @@ installer here.
 
 - **Never run `scripts/publish-local.sh` or `scripts/install-local.sh` from a workspace.** They publish
   and install into the cluster everyone uses; shipping is the owner's.
-- **Never push to the public mirror** (this repository's name without `-priv`). Push to this
-  repository only when the person asks.
+- **Never push to the public repository** (this repository's name without `-priv`, the `public` remote) except as
+  Ship says: `main` with a release, and `charts` only from `scripts/promote-release.mjs`, never a copy of this
+  repository's `charts`. Push to either only when the person asks.
 - **Don't change `seed/agent/boot.sh`, `seed/terminal-tools.sh` or `seed/tmux.conf`.** They are hashed
   into the agent pod's template (`agentBootVersion` in `agent.ts`), so a change rolls the pod and ends
   every conversation in it, this one included. Tests pin their hashes.
@@ -340,26 +341,67 @@ holder runs the same four checks and the same rollback as the runner (`release-t
 the record). Nothing installs itself there, and nothing here changes the owner's cluster, where the runner and its
 hand-off go on as they were. `?update=<id>` draws any of its states and failures for a capture.
 
-**Promotion to the public site** (onboarding P5, D2): once `/live` says a release is `verified`, run
-`node scripts/promote-release.mjs --version <v> --site <public site's files> --url <https site> --skills-repo <owner/name>`
-from the checkout (the skills repository new installations follow, written into the chart; `--no-skills-repo` to publish
-without one, which it otherwise refuses). It
-reads the verified plugin from the in-cluster repository, lays it out with `release-site.sh` (the publish guard, the
-newest 20 kept) and leaves the commit for you to push; it refuses a version that is not verified here, and it never
-touches `charts`, dev-release or the installed release. It is not dev-api's: dev-api has no room left under its size.
+**Promotion to the public site** (onboarding P5, D2; B1 and B2 of the 2026-12-01 fresh install): a Rancher anywhere else
+installs Workbench from the public repository (the `public` remote) as a Git repository on its `charts` branch (the
+README's Quick start). That branch holds promoted releases and nothing else: every URL in its charts (the plugin's
+`endpoint` and `compressedEndpoint`, the icon) is `https://raw.githubusercontent.com/<owner>/<name>/charts/...`, which
+Rancher fetches anonymously, the index's chart URLs are relative to the clone, each chart carries a README (Rancher's
+DETAIL, from `scripts/chart-readme.md`) and names the default skills repository. **Never copy this repository's
+`charts` to it**: those charts point at this cluster's in-cluster address, so the extension never loads elsewhere, and
+the site guard refuses them. Once `/live` says a release is `verified`, run `scripts/promote-release.mjs` with
+`--github <owner/name>` (`--branch`, default `charts`; or `--url <https site>` for a site that is not GitHub),
+`--site <a clone of that branch>`, `--skills-repo <owner/name>` (written into the chart; `--no-skills-repo` to publish
+without one, which it otherwise refuses) and, the first time over a branch that held such a copy, `--fresh` (the site
+from nothing). It reads the verified plugin from the in-cluster repository and lays it out with `release-site.sh`: the
+publish guard over the tree, the build and the new chart, then `publish-guard.mjs --site` over the whole site as it
+will be served, which refuses any URL that is not https, a private, loopback or link-local address, a `*.svc`,
+`*.cluster.local`, `*.local` or `*.internal` name, an sslip.io or nip.io host, a plugin endpoint or icon outside the
+site, and personal data or a credential; the site's own address is excused only as a whole URL in the chart and
+index. The newest 20 versions are kept, as one commit on the branch in `--site`, left for you; helm is `$HELM`, `helm`,
+or v3.16.3 fetched and checked against its sha256. It refuses a version that is not verified here, and never touches
+this repository's `charts`, dev-release or the installed release. A bundle hit the built allowlist excuses by an exact
+count (`scripts/publish-guard-allowlist.json`: the SUSE hosts, three in 0.3.876) is recounted when a release changes
+it. It is not dev-api's: dev-api has no room left under its size. The commands, from `lte-live`'s pod (its `gh` and git
+credentials), with the version /live says is verified:
+
+```bash
+cd /workspaces/lte-live/dashboard && /workspaces/lte-live/bin/dev-shell '
+set -e
+V=<version>
+U=$(git remote get-url public); PUB=${U#https://github.com/}; PUB=${PUB%.git}
+BASE=https://raw.githubusercontent.com/$PUB/charts
+SITE=$(mktemp -d)/charts
+gh repo clone "$PUB" "$SITE" -- --branch charts --single-branch --depth 1 -q
+OLD=$(git -C "$SITE" rev-parse HEAD)
+node scripts/promote-release.mjs --version "$V" --site "$SITE" --github "$PUB" --skills-repo "${PUB%/*}/ai-skills"
+node scripts/publish-guard.mjs --site "$SITE" --base "$BASE" --allow-site "$BASE" --allow-value "${PUB%/*}/ai-skills"
+grep -E "^ +(icon|version):|^ +- " "$SITE/index.yaml"
+tar -xzOf "$SITE/assets/dev-extension/dev-extension-$V.tgz" dev-extension/values.yaml | grep -E "ndpoint|default-skills"
+git -C "$SITE" log --oneline
+git -C "$SITE" push --force-with-lease=charts:"$OLD" "https://github.com/$PUB.git" charts:charts
+'
+```
+
+The push replaces the branch, which is one commit by design, so it is always a force-push; the lease is the sha the
+clone saw, so a branch that moved since is refused rather than overwritten. Add `--fresh` to the promote line the
+first time (the branch still holds the old copy, and the promotion is refused without it). After the push,
+`curl -sfI "$BASE/extensions/dev-extension/$V.tgz"` answers 200 within a few minutes (GitHub's cache), and a Rancher
+that added the repository lists the version once it reads the branch again.
 
 **Ship** is the owner's, and only when the person asks for it: there is no Ship button. Follow the release checklist
 in order, and stop at the first step that fails: the shipper's secret store has `GIT_NAME`, `GIT_EMAIL` and
 `AGENT_ATTRIBUTION`, and `VPN_REMOTE` when it has `VPN_USERNAME` (a release reads them instead of values it used to
 carry; dev-api's Ship check refuses without them, `releaseVerifyOwnerRefusal`), and the cluster has
 `dev-system/dev-settings`; rebase on origin/main, every generator with nothing stale, the
-tests, the version one patch above main's and the charts index's newest, one commit, `git push origin HEAD:main`,
-then `POST $CLAUDE_HARNESS_API/live/shipped {"sha": ...}` from `lte-live`'s pod. dev-api's release runner then builds
+tests, the version one patch above main's and the charts index's newest, one commit, `git push origin HEAD:main` and
+`git push public HEAD:main` (the public repository's `main` is the same commit; its `charts` only ever comes from a
+promotion, below), then `POST $CLAUDE_HARNESS_API/live/shipped {"sha": ...}` from `lte-live`'s pod. dev-api's release runner then builds
 that commit in Job `dev-release-<version>` in `lte-live`'s namespace, as its account: the tests, `build-pkg`,
 `scripts/release-site.sh`, and a push of `charts`, but only if the commit is on main. `/live`'s `release` follows
-it. Last, and by hand: once `/live` says the release is `verified`, promote it to the public chart site
-(`scripts/promote-release.mjs`, "Promotion to the public site" above) and push the site's commit; a release that is not
-promoted stays on this cluster only, and nothing promotes by itself. Commit only with a commit email in the checkout (`git config user.email`, which provisioning sets from GIT_EMAIL in
+it. Last, and by hand: once `/live` says the release is `verified`, promote it into the public repository's `charts`
+with the commands in "Promotion to the public site" above (promote, check, force-push with the lease); a release that
+is not promoted stays on this cluster only, and nothing promotes by itself. Never push this repository's `charts` to
+the public repository. Commit only with a commit email in the checkout (`git config user.email`, which provisioning sets from GIT_EMAIL in
 the owner's secret stores): with none, stop and tell the person rather than commit as nobody. Never run
 publish-local.sh or install-local.sh.
 

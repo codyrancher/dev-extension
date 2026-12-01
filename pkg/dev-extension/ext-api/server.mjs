@@ -45,6 +45,8 @@ const NAMESPACE = process.env.DEV_SYSTEM_NAMESPACE || 'dev-system';
 const STORE_DIR = process.env.GITHUB_STORE_DIR || '/github-store/items';
 /** One LIST of the stores, shared by every key and caller for this long: a Settings save is seen within it. */
 const SECRETS_HOLD_MS = 30_000;
+/** A key missing from the held LIST is looked for in a new one held no longer than this: a token saved a moment ago. */
+const SECRETS_MISS_MS = 2_000;
 /**
  * Where Jira and Confluence are: the cluster's `jiraBase` and `confluenceBase` settings (dev-settings.mjs), with the
  * names dev-api read before step B2 (DEV_JIRA_BASE, DEV_CONFLUENCE_BASE) winning, so a Deployment that set them still
@@ -140,11 +142,14 @@ const settingsRefresh = devSettingsReader({ get: (p) => k8s(p), env: process.env
 settingsRefresh().catch(() => {});
 setInterval(() => settingsRefresh().catch(() => {}), 30_000).unref?.();
 
-/** The per-person secret stores, one LIST held for SECRETS_HOLD_MS; a failed LIST is not kept. */
+/**
+ * The per-person secret stores, one LIST held for SECRETS_HOLD_MS; a failed LIST is not kept. `fresh` is a caller that
+ * did not find its key in the held one: it gets a LIST at most SECRETS_MISS_MS old.
+ */
 let secretsHeld = { at: 0, value: null, loading: null };
 
-function secretStores() {
-  if (secretsHeld.value && Date.now() - secretsHeld.at < SECRETS_HOLD_MS) {
+function secretStores(fresh = false) {
+  if (secretsHeld.value && Date.now() - secretsHeld.at < (fresh ? SECRETS_MISS_MS : SECRETS_HOLD_MS)) {
     return Promise.resolve(secretsHeld.value);
   }
   secretsHeld.loading ||= k8s(`/api/v1/namespaces/${ NAMESPACE }/secrets?labelSelector=${ encodeURIComponent('dev.rancher.io/kind=secrets') }`)

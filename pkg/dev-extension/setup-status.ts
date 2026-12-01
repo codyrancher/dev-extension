@@ -27,6 +27,8 @@ import { answeredState, loadAnswered, markAnswered } from './answered';
 import { openSetupPrompt, setupPromptHosted } from './setup-prompt';
 import { requireAuthor, requireAws, requireRancherOauth, requireCertEmail } from './connect';
 import { promptForSecret } from './secret-prompt';
+import { askAgentSignin, requireAgentSignin, agentSignedInAt } from './agent-signin';
+import { signinHealth, signinPreviewHealth } from './agent-signin.mjs';
 import { dashboardApp } from './dashboard-app';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETUP_ROUTE } from './config/constants';
 
@@ -117,7 +119,7 @@ function withStarts(status: Json): SetupStatus {
   const starts: Record<string, () => Promise<boolean>> = {
     cluster:    () => goToSetup(),
     github:     () => openSetupPrompt('github'),
-    agent:      () => openSetupPrompt('agent'),
+    agent:      () => askAgentSignin(),
     jira:       () => promptForSecret('jira'),
     figma:      () => promptForSecret('figma'),
     confluence: () => promptForSecret('confluence'),
@@ -136,7 +138,8 @@ function recompute(): void {
     keys:    sources.keys,
     github:  sources.github,
     queue:   sources.queue,
-    health:  sources.health,
+    // A sign-in made in this browser stands over a health read older than it (the CLI is read every five minutes).
+    health:  signinHealth(sources.health, { signedInAt: agentSignedInAt() }),
     prefs:   sources.prefs,
     laterHere:  laterHere(),
     workspaces: sources.workspaces,
@@ -289,7 +292,7 @@ export async function refreshSetupStatus(fresh = false): Promise<SetupStatus> {
 export function setupHealth(): Json {
   start();
 
-  return sources.health;
+  return signinPreviewHealth(signinHealth(sources.health, { signedInAt: agentSignedInAt() }), typeof window === 'undefined' ? '' : window.location.search);
 }
 
 /** The person's own store's name, `dev-secrets-<owner>`: the one an administrator names to make their own token the default. */
@@ -370,11 +373,17 @@ export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?
         }
         continue;
       }
+      // The coding agent: Claude Code's sign-in, asked before the agent starts when dev-api reads it signed out (the
+      // fresh-install test, B4: a fix started signed out stopped at once on "Not logged in"). Its choice is never asked.
+      if (need === 'agent') {
+        if (!await requireAgentSignin(sources.health, sources.prefs?.cli || 'claude')) {
+          return false;
+        }
+        continue;
+      }
       const step = current.steps.find((s) => s.id === need);
 
-      // The coding agent is never asked before it starts (decision D1): Claude Code is the default, and its
-      // sign-in is asked by the conversation that starts it, while the workspace is still being made.
-      if (need === 'agent' || !step || step.state === 'done') {
+      if (!step || step.state === 'done') {
         continue;
       }
       if (need === 'github') {

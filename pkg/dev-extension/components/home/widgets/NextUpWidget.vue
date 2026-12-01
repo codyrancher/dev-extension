@@ -18,6 +18,7 @@ import {
 } from '../../../ui';
 import ActionButton from '../../actions/ActionButton.vue';
 import NextUpFilterBar from '../NextUpFilterBar.vue';
+import QueueSyncLine from '../QueueSyncLine.vue';
 import {
   actionButton, actionOf, actionPrompt, placeActionId, SHIPPED_ACTIONS,
 } from '../../../action-registry.mjs';
@@ -27,7 +28,7 @@ import { advisoryOf } from '../../../reviews';
 import {
   agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, visibleCount, groupOf, prepLineOf, agentFigure,
   snoozeKeyOf, doneMatches,
-  orderSettled, ORDER_HOLD_MS, TASKS,
+  orderSettled, ORDER_HOLD_MS, faceDoes,
 } from '../../../next-up.mjs';
 import {
   NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
@@ -46,10 +47,11 @@ import {
 import { workbenchRank, workbenchOrder } from '../../../workbench-order.mjs';
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
-import { emptySentence, whyWithFirstTime } from '../../../first-run-copy.mjs';
+import { emptySentence } from '../../../first-run-copy.mjs';
+import { srSentences } from '../../../sr-text.mjs';
 import { firstStepsShown } from '../../../home/first-steps';
 import {
-  home, homeRepo, dependabotOf, readDependabot, workspaceOf, prWork, refreshHome, serviceState,
+  home, homeRepo, dependabotOf, readDependabot, workspaceOf, prWork, refreshHome, serviceState, queueSyncingNow,
 } from '../../../home/home-data';
 import { connectionWidgetLine } from '../../../connections.mjs';
 import { ask as askConnect } from '../../../connect';
@@ -155,7 +157,7 @@ export default {
   components: {
     Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton,
     UiText, WorkspaceModal,
-    NextUpFilterBar,
+    NextUpFilterBar, QueueSyncLine,
   },
 
   props: {
@@ -540,8 +542,17 @@ export default {
      * token, or a token that stopped working, is not a failure to read: it is the one quiet line below (P3).
      */
     queueMissing() {
-      return !home.queue.work && home.queue.standing?.state === 'unavailable' && !this.githubLine ? home.queue.standing.note : '';
+      return !home.queue.work && home.queue.standing?.state === 'unavailable' && !this.githubLine && !this.syncing ? home.queue.standing.note : '';
     },
+
+    /**
+     * GitHub is connected and has not been read with it yet (W2): the list says it is loading, never that nothing is
+     * waiting, and keeps its skeletons until GitHub's half is there.
+     */
+    syncing() {
+      return queueSyncingNow();
+    },
+
 
     /** GitHub not connected, or disconnected: "Connect GitHub to see this." or "GitHub is disconnected.", in place. */
     githubLine() {
@@ -663,15 +674,21 @@ export default {
         return `Started in ${ this.started[item.key].workspace } · working`;
       }
 
-      const line = group.id === 'other' && this.isAsking(item) ? `Asking · ${ item.needs }` : item.needs;
-
-      // Until the person's first workspace exists, a card whose press makes one says so (onboarding P4, R12).
-      return whyWithFirstTime(line, { starts: !!this.startsWork(item), hasWorkspace: !!home.workspaces?.length || !home.workspacesLoaded });
+      return group.id === 'other' && this.isAsking(item) ? `Asking · ${ item.needs }` : item.needs;
     },
 
-    /** Whether the card's face starts work, which makes a workspace when there is none. */
-    startsWork(item) {
-      return TASKS[item.task]?.primary?.starts && !item.workspace;
+    /**
+     * What a press of the card's face does (next-up.mjs faceDoes), as runAction decides it: the card's own primary,
+     * or, when the person put another action on the face (Edit actions), a start of that prompt or script.
+     */
+    faceDoesOf(item) {
+      const face = this.buttonOf(item).face;
+
+      if (!face || face.own) {
+        return faceDoes(item, this.primaryOf(item));
+      }
+
+      return face.kind === 'builtin' ? '' : faceDoes(item, { rule: 'start' });
     },
 
     /** Retry the GitHub read: one press, the page's own refresh. */
@@ -1032,12 +1049,11 @@ export default {
     },
 
     /**
-     * What a card does not draw at rest, said to a screen reader as the title's description: what it needs,
-     * how long it has waited, its number, workspace, author and repository.
+     * What a card does not draw at rest, said to a screen reader as the title's description: what it needs, what its
+     * button does, how long it has waited, its number, workspace, author and repository.
      */
     hiddenFacts(item, group) {
-      return [this.stateOf(item, group), item.at ? `waiting ${ ago(item.at) }` : '', factsOf(item), (item.chips || []).length ? `also ${ item.chips.join(', ') }` : '']
-        .filter(Boolean).join('. ');
+      return srSentences([this.stateOf(item, group), this.faceDoesOf(item), item.at ? `waiting ${ ago(item.at) }` : '', factsOf(item), (item.chips || []).length ? `also ${ item.chips.join(', ') }` : '']);
     },
 
     ageOf(item) {
@@ -1163,12 +1179,11 @@ export default {
       }
     },
 
-    /** The face's accessible name (§2.2): "<label>: <title>", and where a press goes when it is not the workspace. */
+    /** The face's accessible name (§2.2): "<label>: <title>, <what a press does>". */
     faceName(item) {
-      const face = this.primaryOf(item);
-      const where = face.rule === 'pr' ? ', opens the pull request' : (face.external ? ' (opens GitHub in a new tab)' : '');
+      const does = this.faceDoesOf(item);
 
-      return `${ face.label || 'Counting the findings' }: ${ this.cardTitle(item) }${ where }`;
+      return `${ this.primaryOf(item).label || 'Counting the findings' }: ${ this.cardTitle(item) }${ does ? `, ${ does }` : '' }`;
     },
 
     /** "Open it" on a started agent's outcome row: its workspace over My Work, on the conversation it started. */
@@ -1537,7 +1552,7 @@ export default {
         />
         <!-- Empty (onboarding P4, R10): what Next up is and what a card's press does, then that nothing waits. -->
         <UiNoticeRow
-          v-else-if="!loading && !hero && !queueMissing"
+          v-else-if="!loading && !hero && !queueMissing && !syncing"
           as="div"
           tone="muted"
           quiet-message
@@ -1569,8 +1584,10 @@ export default {
             Loading: three decision cards in the tier's own shape (nextup-cards-v3.md §2.5), a title bar, a prep bar and
             the action's bar, so nothing moves when the list lands.
           -->
+          <!-- The first read after Connect GitHub, with its seconds so far (2026-12-01b, N7). -->
+          <QueueSyncLine v-if="syncing" />
           <UiList
-            v-if="loading"
+            v-if="loading || (syncing && !flat.length)"
             grid
             :max-cols="1"
             label="Next up, loading"

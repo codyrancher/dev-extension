@@ -5,7 +5,10 @@
 
 export const SKILLS_ROW_COPY = {
   name:      'Skills',
-  why:       'Agents on this Rancher follow the skills in this GitHub repository when they fix an issue or review a pull request.',
+  // The sheet's one line on what a skills repository is, before what it is for (B3: it had only a field, empty).
+  what:      'A skills repository is a GitHub repository of skills: the step-by-step instructions an agent follows.',
+  why:       'Agents on this Rancher follow the skills in it when they fix an issue or review a pull request.',
+  placeholder: 'owner/name',
   scope:     'Applies to everyone on this Rancher. Conversations that are already running keep the skills they started with.',
   field:     'Repository (owner/name)',
   none:      'Skills are the instructions an agent follows to fix an issue or review a pull request. This Rancher has none.',
@@ -21,7 +24,7 @@ export function skillsRowRepoOk(text) {
 
 /** Where the repository came from, in the row's words. */
 export function skillsRowSource(source) {
-  return source === 'default' ? 'The default for Dev' : 'Chosen on this Rancher';
+  return source === 'default' ? 'The default for Workbench' : 'Chosen on this Rancher';
 }
 
 /**
@@ -36,10 +39,14 @@ export function skillsRowReason({ status = 0, message = '' } = {}, repo = '') {
     return SKILLS_ROW_COPY.none;
   }
   if (/layout\.mjs/.test(text)) {
-    return `${ named } has no workspace layout (seed/layout.mjs), so Dev cannot set up a workspace from it.`;
+    return `${ named } has no workspace layout (seed/layout.mjs), so Workbench cannot set up a workspace from it.`;
   }
   if (/has no skills/.test(text)) {
     return `${ named } has no skills, so your agent would have nothing to follow.`;
+  }
+  // external-services-api reads the repository with the person's GitHub token: before GitHub is connected there is none.
+  if (/No GitHub token is set/i.test(text)) {
+    return `Connect GitHub first: Workbench reads the skills in ${ named === 'The skills repository' ? 'the skills repository' : named } with your GitHub token.`;
   }
   if (/could not resolve|would not send|Not Found|\b404\b|\b403\b/i.test(text)) {
     return `${ named } does not exist on GitHub, or your GitHub token cannot read it.`;
@@ -70,7 +77,7 @@ export function skillsRowOf({ answer = null, failure = null } = {}) {
         statusText: 'Using a saved copy',
         tone:       'attention',
         line:       [repo, skillsRowSource(answer.source)],
-        note:       'Could not reach github.com from this Rancher. Agents use the copy Dev saved when it last read the repository.',
+        note:       'Could not reach github.com from this Rancher. Agents use the copy Workbench saved when it last read the repository.',
         face:       { id: 'check', label: 'Check now' },
         caret:      [{ id: 'change', label: 'Change the skills repository…' }, { id: 'open', label: 'Open skills' }],
       };
@@ -121,4 +128,56 @@ export function skillsRowSaved(answer) {
 
 export function skillsRowRefused(failure, repo) {
   return `${ skillsRowReason(failure, repo) } Nothing was saved.`;
+}
+
+// ── My Work (the fresh-install test, B3): the same row where a new person sees it, while agents cannot start ──────
+
+/**
+ * Whether My Work's setup card shows the Skills row: only while no agent could start (`skillsRowOf`'s error tone, "Agents
+ * cannot start"). A saved copy in use, or a read still to come, shows nothing there; Settings shows every state.
+ */
+export function skillsRowOnMyWork(row) {
+  return !!row && row.tone === 'error';
+}
+
+/** How often My Work reads the skills again while GitHub's token has not reached Workbench's services, and for how long. */
+export const SKILLS_NOTICE_RETRY_MS = 10_000;
+export const SKILLS_NOTICE_WAIT_MS = 3 * 60_000;
+
+/**
+ * Whether a failed read only says that Workbench's services have not seen the GitHub token yet. My Work reads the skills
+ * once GitHub is connected, so there this is the moment after Connect GitHub (2026-12-01b, N1), not a problem to show.
+ */
+export function skillsRowAwaitingToken(failure) {
+  return !!failure && /No GitHub token is set/i.test(String(failure.message || ''));
+}
+
+/**
+ * What My Work's skills notice does with a read, `{ shown, retry }`. `kept`: the person used the row this visit, so it
+ * stays to say how that went. `since`: when the wait began (the page opened, GitHub was saved, Refresh was pressed). A
+ * read that is only waiting on the token shows nothing and is read again, until SKILLS_NOTICE_WAIT_MS has passed.
+ */
+export function skillsNoticeAfter(state, { kept = false, since = 0, now = Date.now() } = {}) {
+  if (skillsRowAwaitingToken(state?.failure) && now - since < SKILLS_NOTICE_WAIT_MS) {
+    return { shown: kept, retry: true };
+  }
+
+  return { shown: kept || skillsRowOnMyWork(skillsRowOf(state || {})), retry: false };
+}
+
+/** The states `?skills-preview=<id>` draws, for captures: none (`none`), a repository GitHub would not show (`unreadable`). */
+export const SKILLS_ROW_PREVIEWS = ['none', 'unreadable'];
+
+/** What a preview reads as, `{ answer, failure }` as SkillsRow holds them, or null for none. Never written anywhere. */
+export function skillsRowPreview(search = '') {
+  const id = new URLSearchParams(String(search || '')).get('skills-preview') || '';
+
+  if (id === 'none') {
+    return { answer: null, failure: { status: 409, message: 'No skills repository is set: skillsRepo is not set.' } };
+  }
+  if (id === 'unreadable') {
+    return { answer: null, failure: { status: 502, message: 'GitHub could not resolve octocat/skills@main: Not Found' } };
+  }
+
+  return null;
 }

@@ -19,6 +19,12 @@ export const INBOX_GROUP_LABEL = { blocking: 'Blocking', needs: 'Needs you', fyi
 /** How long before the agents' sign-in expires that it is worth saying. */
 export const INBOX_CREDENTIAL_WARN_MS = 2 * 60 * 60_000;
 
+/**
+ * How long after setup finished in this tab a service read down is taken as one still starting (2026-12-01b, N2): the
+ * health read can be from before setup made it, and is read again only every minute.
+ */
+export const INBOX_SETTLE_MS = 2 * 60_000;
+
 const INBOX_SERVICE_NAMES = {
   confluence: 'Confluence', figma: 'Figma', jira: 'Jira', vpn: 'the VPN', author: 'its commit author',
 };
@@ -68,7 +74,7 @@ export function inboxShort(text, max) {
 
 /**
  * Every item, Blocking first, then Needs you, then FYI. `src`:
- *   install       installState: { checked, phase, devApiReachable, devApiStatus, steps }
+ *   install       installState: { checked, phase, devApiReachable, devApiStatus, steps, setupDoneAt }
  *   setup         setup-status's SetupStatus, or null
  *   health        GET /system/health, or null
  *   update        `{ ours, installed, release }`: this tab's version, Rancher's installed one, /live's release
@@ -102,20 +108,27 @@ export function inboxItems(src) {
   // ── Blocking ────────────────────────────────────────────────────────────────────────────────
   if (install.checked && !install.devApiReachable && !waiting) {
     add({
-      id: 'dev-api', group: 'blocking', title: 'Dev\'s service isn\'t answering, so pages show what they last read and changes wait.', action: { id: 'retry', label: 'Try again' }, details: `dev-api${ install.devApiStatus ? `, answering ${ install.devApiStatus }` : ', not answering' }`, fp: 'down',
+      id: 'dev-api', group: 'blocking', title: 'Workbench\'s service isn\'t answering, so pages show what they last read and changes wait.', action: { id: 'retry', label: 'Try again' }, details: `dev-api${ install.devApiStatus ? `, answering ${ install.devApiStatus }` : ', not answering' }`, fp: 'down',
     });
   }
   for (const row of install.steps || []) {
     if (row.status === 'failed' || row.stuck) {
       add({
-        id: `setup-${ row.id }`, group: 'blocking', title: `Setting up Dev ${ row.stuck ? 'is stuck' : 'stopped' } at ${ inboxShort(row.label, 40) }, so features that need it don't work.`, action: { id: 'setup', label: 'Open setup' }, details: row.reason || row.detail || '', fp: `${ row.status }:${ row.reason || row.detail || '' }`,
+        id: `setup-${ row.id }`, group: 'blocking', title: `Setting up Workbench ${ row.stuck ? 'is stuck' : 'stopped' } at ${ inboxShort(row.label, 40) }, so features that need it don't work.`, action: { id: 'setup', label: 'Open setup' }, details: row.reason || row.detail || '', fp: `${ row.status }:${ row.reason || row.detail || '' }`,
       });
     }
   }
   const rowFor = { 'external-services-api': 'extApi', 'ui-aggregator-api': 'uiAgg', agent: 'agent' };
+  const settling = !!install.setupDoneAt && now - install.setupDoneAt < INBOX_SETTLE_MS;
+  const aggregator = (s.health?.services || []).find((one) => one?.id === 'ui-aggregator-api');
+  // The APIService answers only once the aggregator's pod does: while that pod is starting or rolling, it is starting too.
+  const aggregatorStarting = aggregator?.state === 'starting' || !!aggregator?.rolling;
 
   for (const service of s.health?.services || []) {
     if (service.state !== 'down' && service.state !== 'missing') {
+      continue;
+    }
+    if (settling || (service.id === 'aggregator-apiservice' && aggregatorStarting)) {
       continue;
     }
     if (items.some((i) => i.id === `setup-${ rowFor[service.id] }`)) {
@@ -123,11 +136,11 @@ export function inboxItems(src) {
     }
     if (service.id === 'aggregator-apiservice') {
       add({
-        id: 'apiservice', group: 'blocking', title: 'Dev\'s background service is down, so no namespace on this cluster can finish deleting.', action: { id: 'retry', label: 'Try again' }, details: `ui-aggregator-api's APIService ${ UI_AGG_APISERVICE }: ${ service.reason || 'unavailable' }`, fp: service.reason || 'down',
+        id: 'apiservice', group: 'blocking', title: 'Workbench\'s background service is down, so no namespace on this cluster can finish deleting.', action: { id: 'retry', label: 'Try again' }, details: `ui-aggregator-api's APIService ${ UI_AGG_APISERVICE }: ${ service.reason || 'unavailable' }`, fp: service.reason || 'down',
       });
     } else {
       add({
-        id: `service-${ service.id }`, group: 'blocking', title: `Part of Dev (${ inboxShort(String(service.label || service.id).toLowerCase(), 40) }) isn't running, so anything that uses it fails.`, action: { id: 'retry', label: 'Try again' }, details: `${ service.id }: ${ service.reason || service.state }`, fp: service.reason || service.state,
+        id: `service-${ service.id }`, group: 'blocking', title: `Part of Workbench (${ inboxShort(String(service.label || service.id).toLowerCase(), 40) }) isn't running, so anything that uses it fails.`, action: { id: 'retry', label: 'Try again' }, details: `${ service.id }: ${ service.reason || service.state }`, fp: service.reason || service.state,
       });
     }
   }
@@ -209,7 +222,7 @@ export function inboxItems(src) {
   }
   if (!s.live && s.liveDiff?.differs) {
     add({
-      id: 'live-differs', group: 'fyi', title: 'Live has changes stable doesn\'t, so a stable tab runs older code than live.', details: String(s.liveDiff.why || ''), action: { id: 'open-live', label: 'Open Dev Live' }, fp: s.liveDiff.why,
+      id: 'live-differs', group: 'fyi', title: 'Live has changes stable doesn\'t, so a stable tab runs older code than live.', details: String(s.liveDiff.why || ''), action: { id: 'open-live', label: 'Open Workbench Live' }, fp: s.liveDiff.why,
     });
   }
   for (const a of s.announcements || []) {

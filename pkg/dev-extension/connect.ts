@@ -10,7 +10,7 @@ import {
   CONNECTIONS, CONNECTION_ORDER, CONNECTION_META_KEY, connectionGithubOutcome, connectionCheckOutcome, connectionMetaRead,
   connectionMetaWrite, connectionHint, connectionHostOf, connectionMadeTokens, connectionAuthorFrom, connectionOwnRepo, connectionAwsVpcs,
   connectionAwsRefusal, connectionSuccess, CONNECTION_AWS_REGION, connectionDailyDue, connectionAwsRegionGuess, connectionAccountShown,
-  connectionRancherOauthOutcome, connectionWrongKind, connectionEmptyLine, CONNECTION_ATTRIBUTION,
+  connectionRancherOauthOutcome, connectionWrongKind, connectionEmptyLine, CONNECTION_ATTRIBUTION, CONNECTION_SUSE_LAB, connectionSuseLabOn,
 } from './connections.mjs';
 import {
   saveSecrets, readSecretStore, forgetSecretStore, devFetch, DEV_API, clusterBase, DEV_SYSTEM_NAMESPACE, listCloudCredentials,
@@ -47,6 +47,11 @@ export interface AskOptions {
   current?: string;
   /** Revoke: the Rancher token Dev made, `{ id, name }`. */
   token?: { id: string; name: string };
+  /**
+   * A check's outcome the sheet opens with, drawn as if the provider had answered it: only in a tab marked as automation
+   * (`__devConnect.ask`), for captures of a state no real token can be made to show on demand (C2's optional scopes).
+   */
+  previewOutcome?: Outcome;
 }
 
 export interface Outcome {
@@ -98,6 +103,27 @@ export function askHosted(): boolean {
  * answers the first false: an action awaits at most one ask (section 1.6).
  */
 export function ask(id: ConnectId, opts: AskOptions = {}): Promise<boolean> {
+  // A SUSE lab connection is asked for only while Settings shows them (C7): hidden, its sheet never comes up.
+  if ((CONNECTION_SUSE_LAB as string[]).includes(id)) {
+    return suseLabShown().then((on) => (on ? openAsk(id, opts) : false));
+  }
+
+  return openAsk(id, opts);
+}
+
+/** Whether the SUSE lab connections are shown: Settings' switch when it was set, else whether one of them is saved. */
+export async function suseLabShown(): Promise<boolean> {
+  const setting = String(settingsNow()?.suseLab || '');
+
+  if (setting === 'on' || setting === 'off') {
+    return setting === 'on';
+  }
+  const store = await storeNow().catch(() => ({} as Record<string, string>));
+
+  return connectionSuseLabOn('', CONNECTION_SUSE_LAB.filter((lab) => keysSet(lab, store)));
+}
+
+function openAsk(id: ConnectId, opts: AskOptions): Promise<boolean> {
   if (askState.resolve) {
     askState.resolve(false);
   }
@@ -224,7 +250,7 @@ export async function checkFromCluster(id: ConnectId, body: Json): Promise<Outco
 
     if (status === 404 || status === 405) {
       return {
-        state: 'unsupported', tone: 'attention', sentence: 'Dev\'s services on this Rancher cannot check this yet. Nothing was saved.', link: null, canSave: false, saveAnyway: false, clearField: false, identity: '', scopes: [], expiresAt: '', differentLogin: '',
+        state: 'unsupported', tone: 'attention', sentence: 'Workbench\'s services on this Rancher cannot check this yet. Nothing was saved.', link: null, canSave: false, saveAnyway: false, clearField: false, identity: '', scopes: [], expiresAt: '', differentLogin: '',
       };
     }
 
@@ -547,7 +573,7 @@ export async function signOutBrowser(): Promise<void> {
 }
 
 /** An administrator sets one of the cluster's addresses (`jiraBase`, `confluenceBase`) or settings (`skillsRepo`, `instanceAdminOrgs`) in dev-system/dev-settings. */
-export async function saveClusterSetting(key: 'jiraBase' | 'confluenceBase' | 'skillsRepo' | 'instanceAdminOrgs', value: string): Promise<void> {
+export async function saveClusterSetting(key: 'jiraBase' | 'confluenceBase' | 'skillsRepo' | 'instanceAdminOrgs' | 'suseLab', value: string): Promise<void> {
   const base = `${ clusterBase('local') }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/configmaps`;
   const data = { [key]: value.replace(/\/+$/, '') };
 
@@ -674,7 +700,7 @@ export async function readConnectionStates(facts: {
   out['rancher-oauth'] = {
     set:   hasSavedOauth || hasRancherOauth,
     meta:  hasSavedOauth
-      ? { identity: savedOauthId, hint: connectionHint('last4', savedOauthSecret), checkedAt: oauthPassed?.checkedAt || oauthKept.checkedAt || '', extra: 'Saved in your Dev secret store' }
+      ? { identity: savedOauthId, hint: connectionHint('last4', savedOauthSecret), checkedAt: oauthPassed?.checkedAt || oauthKept.checkedAt || '', extra: 'Saved in your Workbench secret store' }
       : (hasRancherOauth
         ? { identity: String(facts.rancherOauthClientId), hint: String(facts.rancherOauthSecretHint), checkedAt: oauthPassed?.checkedAt || oauthKept.checkedAt || '', extra: 'From this Rancher\'s GitHub login', fromRancher: true }
         : { identity: String(facts.rancherOauthClientId || '') }),

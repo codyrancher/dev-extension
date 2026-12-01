@@ -18,6 +18,7 @@
 // and a `hash(bytes) -> git blob id`. tests/strata-backup.test.mjs drives it with fakes. No
 // imports but local ones, because gen-dev-api.mjs inlines this into server.mjs.
 import { strataHtmlToMarkdown } from './strata-markdown.mjs';
+import { strataBackupForeign } from '../strata-backup-owner.mjs';
 
 /** How often a backup is attempted, and how soon a failed one is tried again. */
 export const STRATA_BACKUP_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -29,8 +30,8 @@ export const STRATA_BACKUP_MARK = '<!-- strata-backup -->';
 const STRATA_BACKUP_README = `# Strata backups
 
 ${ STRATA_BACKUP_MARK }
-Notes from the Strata page of the dev extension, written here by its dev-api once a day when
-something has changed.
+Notes from Workbench's Strata page, written here by its dev-api once a day when something has
+changed.
 
 - \`strata.json\` holds everything live: notes (their HTML), labels, which note has which label,
   the labelled lines, and each picture's details. A restore reads this. A deleted note is in the
@@ -67,9 +68,11 @@ function strataYaml(value) {
 /**
  * Every file the backup is made of, in a fixed order with fixed contents: the same notes always
  * make the same bytes, so a day with no changes is a day with nothing to commit. `live` counts the
- * notes and labels there are; with none, there is nothing worth a repository.
+ * notes and labels there are; with none, there is nothing worth a repository. `rancher` is which
+ * Rancher's notes these are (its cluster's kube-system namespace uid), written into strata.json so
+ * another Rancher can tell a repository is not its own (strataBackupForeign); '' writes none.
  */
-export function strataBackupFiles(db) {
+export function strataBackupFiles(db, { rancher = '' } = {}) {
   const notes = db.prepare('SELECT * FROM notes WHERE deleted = 0').all().map((row) => ({ ...row })).sort(strataById);
   const live = new Set(notes.map((n) => n.id));
   const labels = db.prepare('SELECT * FROM labels').all().map((row) => ({ ...row })).sort(strataById);
@@ -137,6 +140,8 @@ export function strataBackupFiles(db) {
 
   const dump = {
     format:      'strata-backup/1',
+    // Second, so a check reads it from the file's first few hundred bytes.
+    ...(rancher ? { rancher: String(rancher) } : {}),
     notes:       notes.map(({ content_text: _text, ...note }) => ({ ...note, label_ids: (labelsOf.get(note.id) || []).sort() })),
     labels,
     line_labels: lineLabels,
@@ -210,7 +215,7 @@ export async function strataBackupRun({
       throw Object.assign(new Error(`${ repo } does not exist, and only a repository of ${ login || 'the token\'s own' } can be made here.`), { status: 404 });
     }
     info = await gh('POST', '/user/repos', {
-      name, private: true, auto_init: true, description: 'Strata notes, backed up daily by the dev extension.'
+      name, private: true, auto_init: true, description: 'Strata notes, backed up daily by Workbench.'
     });
     if (info.status >= 300) {
       throw strataGhFailure('making the repository', info);
@@ -303,4 +308,45 @@ export async function strataBackupRun({
   return {
     changed: true, commit: newCommit.body.sha, repo, branch, created, uploaded: plan.upload.map((f) => f.path), removed: plan.remove
   };
+}
+
+// ── Another Rancher's notes (the fresh-install test, W3) ──────────────────────────────────────────────────────
+//
+// A backup makes the repository's strata.json, notes/ and images/ this Rancher's: a second Rancher pointed at the
+// repository the first writes to would replace the first one's notes at its next backup, and both would go on
+// overwriting each other daily. Which Rancher wrote a backup is in its strata.json (`rancher`, strataBackupFiles); one
+// written before that field existed is this Rancher's only when this Rancher has backed up to that repository before.
+
+/** The sentence a refused repository gets; nothing was written. */
+export function strataBackupForeignSentence(repo) {
+  return `${ repo } holds another Rancher's notes, which a backup here would replace. Nothing was written: choose another repository.`;
+}
+
+/**
+ * Read `repo`'s strata.json, if any, and say why a backup there is refused, or '' when it may go ahead (no repository
+ * yet, no strata.json, or this Rancher's own). A file over the contents API's 1 MB comes back without content and is
+ * read as its blob.
+ */
+export async function strataBackupCheckRepo({
+  gh, repo, rancher = '', known = false
+}) {
+  const [owner, name] = String(repo).split('/');
+  const file = await gh('GET', `/repos/${ owner }/${ name }/contents/strata.json`);
+
+  if (file.status === 404) {
+    return '';
+  }
+  if (file.status >= 300) {
+    throw strataGhFailure('reading strata.json', file);
+  }
+  let content = file.body?.content || '';
+
+  if (!content && file.body?.sha) {
+    const blob = await gh('GET', `/repos/${ owner }/${ name }/git/blobs/${ file.body.sha }`);
+
+    content = blob.status < 300 ? blob.body?.content || '' : '';
+  }
+  const text = Buffer.from(String(content), 'base64').toString('utf8');
+
+  return strataBackupForeign(text, { rancher, known }) ? strataBackupForeignSentence(repo) : '';
 }

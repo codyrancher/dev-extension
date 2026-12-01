@@ -568,16 +568,16 @@ export async function sendToPane(id: string, text: string, woken = false): Promi
 
     return sendToPane(id, text, true);
   }
-  throw new Error(SEND_FAILURE[said] || `The message could not be typed into ${ id }: ${ said || 'the pane did not answer' }`);
+  throw new Error(SEND_FAILURE[said] || `The message could not be sent to ${ id }: ${ said || 'the agent did not answer' }`);
 }
 
-/** What each thing the send script can end with means, said the way the rail shows it. */
+/** What each thing the send script can end with means, said the way the rail shows it: in plain words (C8). */
 const SEND_FAILURE: Record<string, string> = {
-  NOAGENT:  'That conversation\'s pane is at a shell, not the agent, so nothing was typed into it. Open it to see why the agent stopped.',
-  NOBUFFER: 'The agent pod would not take the message: tmux refused the buffer it is pasted from.',
-  NOPANE:   'That conversation has no pane running to type into - reopen it and it will start again.',
-  STUCK:    'The message reached the conversation but it would not take it: the text is sitting in its prompt box unsent. Open the conversation and press Enter.',
-  NOTTYPED: 'The conversation never took the message: its prompt box is exactly as it was. It may have been compacting - try again, or open it and ask there.',
+  NOAGENT:  'The agent isn\'t running in that conversation, so the message wasn\'t sent. Open the conversation to see why it stopped.',
+  NOBUFFER: 'The message couldn\'t be handed to the agent. Try again.',
+  NOPANE:   'That conversation isn\'t running. Open it again and it starts where it left off.',
+  STUCK:    'The message reached the agent but wasn\'t sent: it is still in the agent\'s message box. Open the conversation and press Enter.',
+  NOTTYPED: 'The agent didn\'t take the message. It may have been tidying up the conversation; try again, or open it and ask there.',
 };
 
 // ── A conversation's pane, through dev-api ────────────────────────────────────────────────────
@@ -656,6 +656,14 @@ export async function writeConversationImage(id: string, name: string, bytes: Ui
 
 export async function renameConversation(workspace: string, id: string, title: string): Promise<void> {
   await (await requireAgents()).agent.rename(id, title);
+}
+
+/**
+ * Stop its agent and keep the conversation (dev-api's POST /conversations/{id}/rest): its history, its name and its id
+ * stay, the listing says it is resting, and the next start or message resumes it. A tab's "Stop the agent" and "Close".
+ */
+export async function restConversation(id: string): Promise<void> {
+  await conversationApi(conversationPath(id, '/rest'), { method: 'POST', body: '{}', timeoutMs: CONVERSATION_CALL_MS });
 }
 
 /**

@@ -740,7 +740,7 @@ export function agyState(base, {
     const loop = String(paneText || '').match(/\[agy (?:exited|keeps exiting|could not be installed)[^\]]*\]/g);
 
     // The loop's own words beat a guess (agy-session.sh), and the last one is the one that stands.
-    state.status = loop ? loop[loop.length - 1].slice(1, -1).replace(/^agy\b/, 'Antigravity') : 'Antigravity is not running in this pane';
+    state.status = loop ? loop[loop.length - 1].slice(1, -1).replace(/^agy\b/, 'Antigravity').replace(/,? *Ctrl-C for a shell/i, '') : 'Antigravity isn\'t running';
 
     return state;
   }

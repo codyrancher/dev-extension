@@ -30,11 +30,11 @@ export const FIRST_STEPS_COPY = {
   heading:  'First steps',
   closing:  'You\'re set up. My Work shows what needs you next.',
   hide:     'Hide first steps',
-  titles:   { fix: 'Fix your first issue', review: 'Review your first pull request', ask: 'Ask Dev\'s agent' },
+  titles:   { fix: 'Fix your first issue', review: 'Review your first pull request', ask: 'Ask your agent' },
   sentences: {
-    fix:    'Pick an issue. Dev makes a workspace with a checkout, your agent fixes it, and you review the change before anything becomes a pull request.',
+    fix:    'Pick an issue. Workbench makes a workspace with a checkout, your agent fixes it, and you review the change before anything becomes a pull request.',
     review: 'Your agent reads the change and drafts findings. You keep, edit or delete each one, then post the review yourself.',
-    ask:    'The agent in the side panel can see everything in Dev. Ask it to create a workspace, change this page, or explain what something is.',
+    ask:    'The agent in the side panel can see everything in Workbench. Ask it to create a workspace, change this page, or explain what something is.',
   },
   paste:     { fix: 'Paste an issue link', review: 'Paste a pull request link' },
   pasteFace: { fix: 'Start fix', review: 'Start the review' },
@@ -98,8 +98,10 @@ export function firstStepsWorkspace(kind, { workspaces = [], statuses = {}, sinc
 
 /**
  * What the record should gain from what is true now: the marks a page writes when it sees the thing happen. A pull
- * request on a fix workspace made since the list began is the first fix; a review of the person's on a review
- * workspace is the first review. Each is written once.
+ * request on a fix workspace made since the list began, whose checkout has a commit made in it (`committed`), is the first
+ * fix: a pull request alone was there before the workspace when the issue already had one, and the step said Done while
+ * the agent had stopped on an error with nothing written (the fresh-install test, W1). A review of the person's on a
+ * review workspace is the first review. Each is written once.
  */
 export function firstStepsObserved(record, { workspaces = [], statuses = {}, now = new Date() } = {}) {
   if (!record) {
@@ -110,7 +112,7 @@ export function firstStepsObserved(record, { workspaces = [], statuses = {}, now
   const fix = firstStepsWorkspace('fix', { workspaces, statuses, since: record.since });
   const review = firstStepsWorkspace('review', { workspaces, statuses, since: record.since });
 
-  if (!record.fix && fix?.status?.pr) {
+  if (!record.fix && fix?.status?.pr && fix.status.committed === true) {
     ops.push(...firstStepsMarkOps('fix', {
       repo: fix.workspace.repo || '', number: Number(fix.workspace.identity?.issue || 0), pr: Number(fix.status.pr), at,
     }));
@@ -156,14 +158,15 @@ export function firstStepsFlight(kind, found) {
   }
 
   // A fix whose agent stopped with a change and no pull request yet: the change is the person's to read (F7). Stopped
-  // while still assessing, it made no change (R29), which Next up calls stalled.
+  // while still assessing, it made no change (R29), which Next up calls stalled; and so is one that stopped with no
+  // commit of its own beside a pull request that was already open (W1), when dev-api says so (`committed`).
   const stopped = ['idle', 'finished'].includes(status.agent);
 
   if (stopped && status.stage === 'code') {
     return 'ready';
   }
 
-  return stopped && status.stage === 'assess' ? 'stopped' : 'working';
+  return stopped && (status.stage === 'assess' || status.committed === false) ? 'stopped' : 'working';
 }
 
 /**
@@ -302,7 +305,7 @@ function firstStepsInFlight(row, kind, flight, found, { now, seen, findings = nu
   }
   if (flight === 'failed') {
     return {
-      ...base, state: 'failed', words: 'Setup stopped', sentence: 'Dev could not set the workspace up. Open it to see the step that stopped and try again.', face: open,
+      ...base, state: 'failed', words: 'Setup stopped', sentence: 'Workbench could not set the workspace up. Open it to see the step that stopped and try again.', face: open,
     };
   }
   if (flight === 'stopped') {

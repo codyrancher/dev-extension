@@ -9,6 +9,9 @@
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
 0.3.87601 2026-12-01 The same as 0.3.876, built from our own copy of Dev; nothing looks different.
+0.3.879 2026-12-01 The agent drawer closes on a phone, Next up describes each button truthfully, and the menu and Tools explain themselves.
+0.3.878 2026-12-01 A smoother first run: My Work fills in sooner, sign-in links stay put, notes and the app builder explain themselves, and the setup screens are clearer.
+0.3.877 2026-12-01 Install straight from GitHub, sign in to Claude Code from a sheet, the Workbench name everywhere, and the fixes from a fresh-install test.
 0.3.876 2026-12-01 Dev is now Workbench, with a status footer, one split button for every action that you can edit, calmer tooltips, and simpler setup and connection screens.
 0.3.875 2026-11-30 Pull request sections and review threads are clearer and easier to scan.
 0.3.874 2026-11-30 Queued messages with images or long lines stay in the queue without returning to the message box.

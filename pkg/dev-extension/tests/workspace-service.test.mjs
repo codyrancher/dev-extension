@@ -809,7 +809,8 @@ test('the rail does not stretch an empty strip over its "No conversation" messag
   const tabsTag = rail.slice(tabsStart, rail.indexOf('>', tabsStart) + 1);
 
   assert.doesNotMatch(tabsTag, /\bfill\b/, 'ConversationTabbed does not flex-stretch over the empty state');
-  assert.match(rail, /<UiEmptyState\n\s+v-if="!railConversations\.length"\n\s+description="No conversation has been started in this workspace yet\."/);
+  assert.match(rail, /<UiEmptyState\n\s+v-if="!railConversations\.length"\n\s+:description="emptyWords"/);
+  assert.match(rail, /: 'No conversation has been started in this workspace yet\.';/, 'still said when none was ever closed (W6)');
 });
 
 /* ── What the review of this found ──────────────────────────────────────────────────────────── */

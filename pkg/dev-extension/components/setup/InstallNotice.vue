@@ -49,13 +49,13 @@ export default {
     :duration="0"
     data-testid="dev-installed-notice"
   >
-    <UiText><UiText weight="semibold">Dev was added to this Rancher.</UiText> Open it to set it up.</UiText>
+    <UiText><UiText weight="semibold">Workbench was added to this Rancher.</UiText> Open it to set it up.</UiText>
     <template #action>
       <SetupAction
-        :face="{ id: 'open', label: 'Open Dev' }"
+        :face="{ id: 'open', label: 'Open Workbench' }"
         :menu="[{ id: 'not-now', label: 'Not now' }]"
         variant="primary"
-        about="Dev"
+        about="Workbench"
         testid="dev-installed-notice-open"
         @pick="pick"
       />

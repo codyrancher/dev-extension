@@ -80,5 +80,83 @@ export function workOfQueue(answer) {
     // The pull requests assigned to the person (a dev-api from before 2026-11-26 has none to say).
     assignedPrs:        Array.isArray(answer?.assignedPrs) ? answer.assignedPrs : [],
     unassigned:         Array.isArray(answer?.unassigned) ? answer.unassigned : [],
+    // Members the poll has not read whole yet: an empty list with some is still loading (queueSyncing).
+    missing:            Number(answer?.missing) || 0,
   };
+}
+
+// ── The first read after GitHub is connected (the fresh-install test, W2) ──────────────────────────────────────
+
+/** How long after a connect in this tab a queue read before it still counts as "not read yet". */
+export const QUEUE_SYNC_MAX_MS = 6 * 60_000;
+
+/**
+ * Whether My Work is waiting on its first read of GitHub with a token that is connected: widgets show that they are
+ * loading, never "Nothing is waiting on you". For three minutes after GitHub was connected on a new Rancher, every list
+ * said nothing was there while dev-api's poll had not yet run with the token; 66 issues and 11 pull requests arrived
+ * at its next turn.
+ *
+ *   github       the setup's GitHub state (`done` once the token is saved and checked)
+ *   standing     queueStanding's answer; `setup` means dev-api's poll last ran without a token
+ *   work         the sections drawn, or null; `missing` counts members the poll has not read whole yet
+ *   checkedAt    when dev-api's poll last answered
+ *   connectedAt  when GitHub was connected in this tab (ms), 0 when it was not: a poll answer older than it is the
+ *                token's predecessor's, for QUEUE_SYNC_MAX_MS
+ */
+export function queueSyncing({
+  github = 'unknown', standing = null, work = null, checkedAt = '', connectedAt = 0, now = Date.now(),
+} = {}) {
+  if (github !== 'done') {
+    return false;
+  }
+  if (standing?.state === 'setup') {
+    return true;
+  }
+  const recent = !!connectedAt && now - connectedAt < QUEUE_SYNC_MAX_MS;
+
+  if (recent && (!checkedAt || (Date.parse(checkedAt) || 0) < connectedAt)) {
+    return true;
+  }
+  if (!work) {
+    return recent && standing?.state === 'unavailable';
+  }
+  const empty = ['reviewing', 'mine', 'issues', 'assignedPrs'].every((s) => !Array.isArray(work[s]) || !work[s].length);
+
+  return empty && Number(work.missing) > 0;
+}
+
+/** How often My Work asks dev-api to read GitHub again while its first read after Connect GitHub found no token yet. */
+export const QUEUE_SYNC_RETRY_MS = 15_000;
+
+/**
+ * Whether My Work asks dev-api to read GitHub again now (2026-12-01b, N7): the read Connect GitHub asked for can run in
+ * the moment before Workbench's services have the token, and dev-api's own poll comes back only three minutes later,
+ * which was most of the four minutes My Work spent loading. While the lists are syncing and the last answer says the
+ * poll ran without a token, the page asks again, for as long as a connect counts as recent.
+ */
+export function queueSyncRetry({
+  syncing = false, standing = null, connectedAt = 0, reading = false, now = Date.now(),
+} = {}) {
+  return !!syncing && !reading && standing?.state === 'setup' && !!connectedAt && now - connectedAt < QUEUE_SYNC_MAX_MS;
+}
+
+/**
+ * The line over the loading lists, so the first read is seen to move: what it waits on, how long it has taken so far
+ * (from `connectedAt`, when GitHub was connected in this tab) and, once dev-api knows them, how many items it is
+ * reading. `missing` is the queue's count of items not read whole yet.
+ */
+export function queueSyncLine({
+  standing = null, connectedAt = 0, missing = 0, now = Date.now(),
+} = {}) {
+  const seconds = connectedAt ? Math.max(0, Math.round((now - connectedAt) / 1000)) : 0;
+  // No-break spaces: a phone wrapped "31" and "s" onto two lines.
+  const took = seconds >= 60 ? `${ Math.floor(seconds / 60) }\u00a0min ${ seconds % 60 }\u00a0s` : `${ seconds }\u00a0s`;
+  const so = connectedAt ? ` ${ took } so far.` : '';
+
+  if (standing?.state === 'setup') {
+    return `Connecting to GitHub…${ so }`;
+  }
+  const what = Number(missing) > 0 ? `${ Number(missing) } issues and pull requests` : 'your issues and pull requests';
+
+  return `Loading ${ what } from GitHub…${ so } The first read can take a minute or two.`;
 }

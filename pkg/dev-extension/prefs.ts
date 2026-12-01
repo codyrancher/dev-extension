@@ -78,6 +78,8 @@ export interface DevPrefs {
   inbox?: Record<string, { fp: string; read?: number; dismissed?: number }>;
   /** Next up's interrupt duty (home/interrupt-duty.ts): Jira bugs are in Next up only while 'on'. Never set is off. */
   interruptDuty?: 'on' | 'off';
+  /** A workspace's conversations closed from their tab, by conversation id: when. Rested, kept, and reopenable (WorkspaceRail.vue). */
+  closedConversations?: Record<string, string>;
 }
 
 

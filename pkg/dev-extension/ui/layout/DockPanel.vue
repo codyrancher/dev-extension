@@ -21,6 +21,17 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * Which band it sits in: `panel`, the agent panel's, over Rancher's header and its own dialogs; or `page`, beside a
+     * Rancher page that makes room for it (the App builder), under everything Rancher opens over a page - its slide-in,
+     * its dialogs, its menus and tooltips - so a confirm dialog is never cut off by the drawer's edge.
+     */
+    layer: {
+      type:      String,
+      default:   'panel',
+      validator: (v) => ['panel', 'page'].includes(v),
+    },
   },
 
   emits: ['grab'],
@@ -42,7 +53,7 @@ export default {
 <template>
   <div
     class="ui-dock-panel"
-    :class="[`ui-dock-panel--${ placement }`, { 'ui-dock-panel--dragging': dragging }]"
+    :class="[`ui-dock-panel--${ placement }`, `ui-dock-panel--layer-${ layer }`, { 'ui-dock-panel--dragging': dragging }]"
     :style="panelStyle"
   >
     <div
@@ -68,6 +79,11 @@ export default {
   &--dragging {
     user-select: none;
     cursor:      grabbing;
+  }
+
+  // Over Rancher's header (14), under its loading veil (51), slide-in (52), dialogs (53), menus (55) and tooltips (57).
+  &--layer-page {
+    z-index: 50;
   }
 
   // Standing on a page's footer when it has one (AppShell's `--dev-footer-h`), which stays the window's last strip.
