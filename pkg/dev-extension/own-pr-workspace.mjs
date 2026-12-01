@@ -43,3 +43,13 @@ export function ownPrPlace(detail) {
     name, context: {}, role: 'developer', branch, branchRepo,
   } : null;
 }
+
+/**
+ * The same for a pull request as Dev's GitHub store holds it (`{ detail: { meta } }`, GET /github/items/...), only
+ * when it is the person's own (`me`, their GitHub login): null for somebody else's, or one not read yet.
+ */
+export function ownPrPlaceOf(item, me) {
+  const meta = item?.detail?.meta;
+
+  return meta && me && String(meta.author || '').toLowerCase() === String(me).toLowerCase() ? ownPrPlace(meta) : null;
+}

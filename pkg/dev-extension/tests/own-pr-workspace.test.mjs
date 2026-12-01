@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-import { branchWorkspaceName, ownPrPlace } from '../own-pr-workspace.mjs';
+import { branchWorkspaceName, ownPrPlace, ownPrPlaceOf } from '../own-pr-workspace.mjs';
 import { identityAsked } from '../workspace-identity.mjs';
 import { setupRequest } from '../dev-api/workspace-setup.mjs';
 import { checkoutScript, rootScript } from '../workspace-provision.mjs';
@@ -34,6 +34,17 @@ test('any other branch: a developer workspace named for it, and never read as a 
   }
   assert.equal(ownPrPlace({ headRef: '' }), null, 'no branch read: the caller keeps its review workspace');
   assert.equal(ownPrPlace(null), null);
+});
+
+test('read from the store\'s shape, and only for the person\'s own pull request', () => {
+  // GET /github/items/rancher/dashboard/19996 as Dev's store answered it: the head and the author under detail.meta.
+  const item = { detail: { meta: { author: 'Octo-Me', headRef: 'remove-gitreporestrictions', headRepo: 'octo-me/dashboard' }, reviews: [] } };
+
+  assert.equal(ownPrPlaceOf(item, 'octo-me').name, 'remove-gitreporestrictions');
+  assert.equal(ownPrPlaceOf(item, 'someone-else'), null, 'somebody else\'s is reviewed, in pr-<n>');
+  assert.equal(ownPrPlaceOf({ detail: { author: 'octo-me', headRef: 'x' } }, 'octo-me'), null, 'not the shape: nothing guessed');
+  assert.equal(ownPrPlaceOf(null, 'octo-me'), null);
+  assert.equal(ownPrPlaceOf(item, ''), null, 'no login read: not known to be theirs');
 });
 
 test('dev-api takes a branch and its repository, and refuses what a checkout script should never name', () => {

@@ -34,7 +34,7 @@ import {
 } from './github';
 import type { GithubBoardStatus } from './github';
 import { readGithubItem } from './github-store';
-import { ownPrPlace } from './own-pr-workspace.mjs';
+import { ownPrPlaceOf } from './own-pr-workspace.mjs';
 import { DEV_API_IN_CLUSTER } from './config/constants';
 import {
   identityOf, identityIs, identityAsked, identityLeasedName,
@@ -1003,13 +1003,8 @@ export async function startDependabotReview(store: Store, pr: { number: number }
  */
 export async function ownPrRequest(pr: { number: number }, repo = DEFAULT_REPO): Promise<(Pick<WorkspaceRequest, 'name' | 'context' | 'role' | 'branch' | 'branchRepo'>) | null> {
   const [item, me] = await Promise.all([readGithubItem(repo, pr.number).catch(() => null), githubLogin().catch(() => '')]);
-  const detail = item?.detail;
 
-  if (!detail || !me || String(detail.author || '').toLowerCase() !== me.toLowerCase()) {
-    return null;
-  }
-
-  return ownPrPlace(detail);
+  return ownPrPlaceOf(item, me);
 }
 
 /** Triage red CI: the first step of the harness's smart rerun, as a conversation of its own each time. */
