@@ -1725,36 +1725,51 @@ export default {
                     dot, named by its board on hover; then an issue's labels as GitHub colors them, a scoped one
                     (kind/bug) as its two halves, in the order a person reads them (next-up-labels.mjs).
                   -->
+                  <!-- Two groups, the board's state apart from the labels' tags. -->
                   <Row
                     v-if="boardOf(item).length || labelsOf(item).length"
-                    gap="1"
+                    gap="3"
                     row-gap="1"
                     align="center"
                     wrap
                     data-testid="next-up-plan"
                   >
-                    <UiBadge
-                      v-for="b in boardOf(item)"
-                      :key="`${ b.project }:${ b.name }`"
-                      :title="b.title"
-                      :color="b.color"
-                      dot
-                      size="xs"
-                      data-testid="next-up-board"
+                    <Row
+                      v-if="boardOf(item).length"
+                      gap="1"
+                      align="center"
                     >
-                      {{ b.name }}
-                    </UiBadge>
-                    <UiBadge
-                      v-for="l in labelsOf(item)"
-                      :key="l.name"
-                      :title="l.title"
-                      :color="l.color"
-                      :scope="l.scope"
-                      size="xs"
-                      data-testid="next-up-label"
+                      <UiBadge
+                        v-for="b in boardOf(item)"
+                        :key="`${ b.project }:${ b.name }`"
+                        :title="b.title"
+                        :color="b.color"
+                        dot
+                        size="xs"
+                        data-testid="next-up-board"
+                      >
+                        {{ b.name }}
+                      </UiBadge>
+                    </Row>
+                    <Row
+                      v-if="labelsOf(item).length"
+                      gap="1"
+                      row-gap="1"
+                      align="center"
+                      wrap
                     >
-                      {{ l.value }}
-                    </UiBadge>
+                      <UiBadge
+                        v-for="l in labelsOf(item)"
+                        :key="l.name"
+                        :title="l.title"
+                        :color="l.color"
+                        :scope="l.scope"
+                        size="xs"
+                        data-testid="next-up-label"
+                      >
+                        {{ l.value }}
+                      </UiBadge>
+                    </Row>
                   </Row>
                   <!--
                     A docs card's code first, on a line of its own above the docs' review (the person, 2026-12-01):

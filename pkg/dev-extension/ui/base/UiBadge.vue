@@ -101,9 +101,18 @@ export default {
 
   // A color of the caller's: one opaque fill of it, as the tones have, and its words mixed toward the body text by the
   // theme's ink share (`--dev-tint-ink-mix`), so a pale label (#ededed) and a dark one (#0e8a16) both read 4.5:1.
+  // Its edge a hairline of the color pulled a little toward the text, so a near-white label (#ededed) still has one on
+  // white, as GitHub draws its labels; a state's (`dot`) edge firmer, so a board column reads as a status, not a tag.
   &--colored {
+    --ui-badge-edge: color-mix(in srgb, var(--ui-badge-color), var(--body-text) 30%);
+
     color:      color-mix(in srgb, var(--ui-badge-color), var(--body-text) var(--dev-tint-ink-mix));
     background: color-mix(in srgb, var(--ui-badge-color) calc(var(--dev-badge-fill) * 1.6), var(--body-bg));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-badge-edge) 40%, transparent);
+  }
+
+  &--colored.ui-badge--dot {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-badge-edge) 80%, transparent);
   }
 
   // A state's dot, in the color itself (or the words' when there is none).
