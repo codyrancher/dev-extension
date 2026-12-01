@@ -197,7 +197,7 @@ export function agoWords(when, now = Date.now()) {
 
 /**
  * A card's last change in words, `{ text, title }` or null: its pull request's ("Updated 42 days ago", under the PR in
- * the card's column), else its issue's; the title says which, with each one's date and time.
+ * the card's column), else its issue's; the title says which, with each one's date and time, one line each.
  */
 export function updatedLine(refs = [], now = Date.now(), dateOf = (when) => new Date(when).toLocaleString()) {
   const dated = (refs || []).filter((r) => r?.updatedAt && !Number.isNaN(Date.parse(r.updatedAt)));
@@ -210,7 +210,7 @@ export function updatedLine(refs = [], now = Date.now(), dateOf = (when) => new 
 
   return {
     text:  `Updated ${ agoWords(lead.updatedAt, now) }`,
-    title: dated.map((r) => `${ name(r) } #${ r.number } updated ${ dateOf(r.updatedAt) }`).join(' · '),
+    title: dated.map((r) => `${ name(r) } #${ r.number } updated ${ dateOf(r.updatedAt) }`).join('\n'),
   };
 }
 

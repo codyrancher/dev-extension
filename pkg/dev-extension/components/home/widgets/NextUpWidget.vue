@@ -1516,8 +1516,8 @@ export default {
               <!--
                 The card's identity (the person, 2026-12-01): its repository, a dot in its owner's color and the
                 repository's name, then its issue over its pull request, each a link to GitHub, then when the work last
-                changed in words ("Updated 42 days ago"). No tooltips here (the person, 2026-12-01): what the column
-                says is all of it. The one set of links on a card, beside its title; the title itself stays plain text. A
+                changed in words ("Updated 42 days ago"). Its only tooltip is that line's, each reference's date on a line
+                of its own (the person, 2026-12-01). The one set of links on a card, beside its title; the title itself stays plain text. A
                 card with none keeps the column empty, so every title starts in line.
               -->
               <template #lead>
@@ -1548,8 +1548,10 @@ export default {
                 >
                   {{ r.kind === 'pr' ? 'PR' : 'Issue' }} #{{ r.number }}
                 </UiLink>
+                <!-- The column's one tooltip: each reference's date, one line each. -->
                 <UiText
                   v-if="updatedOf(item)"
+                  v-clean-tooltip="updatedOf(item).title.split('\n').join('<br>')"
                   size="xs"
                   tone="muted"
                   data-testid="next-up-updated"

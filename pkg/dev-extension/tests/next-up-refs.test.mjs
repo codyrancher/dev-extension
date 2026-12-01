@@ -192,7 +192,7 @@ test('the updated line says the PR\'s, else the issue\'s, and its title gives bo
   const line = updatedLine(refs, now, (w) => w.slice(0, 10));
 
   assert.equal(line.text, 'Updated 42 days ago');
-  assert.equal(line.title, 'Issue #1 updated 2026-11-28 · PR #2 updated 2026-10-20');
+  assert.equal(line.title, 'Issue #1 updated 2026-11-28\nPR #2 updated 2026-10-20');
   assert.equal(updatedLine([refs[0]], now, (w) => w.slice(0, 10)).text, 'Updated 3 days ago');
   assert.equal(updatedLine([refs[0]], now, (w) => w.slice(0, 10)).title, 'Issue #1 updated 2026-11-28');
   assert.equal(updatedLine([{ kind: 'pr', number: 3, updatedAt: '' }], now), null);
