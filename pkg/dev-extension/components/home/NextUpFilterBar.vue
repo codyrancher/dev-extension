@@ -406,9 +406,9 @@ export default {
             v-for="group in milestoneGroups.owners"
             :key="group.owner"
           >
-            <!-- An owner names its milestones; it is not a choice of its own. -->
+            <!-- An owner names its milestones; it is not a choice of its own. Inset as a row is, its dot over the checkmarks. -->
             <Box
-              pad-inline="2"
+              pad-inline="4"
               :data-testid="`next-up-milestone-owner-${ group.owner }`"
             >
               <Row
