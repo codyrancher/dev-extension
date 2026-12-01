@@ -78,7 +78,10 @@ export default {
       return NEXT_UP_FILTERS.map((f) => ({ id: f.id, label: f.label, count: this.counts[f.id] ?? 0 }));
     },
 
-    /** The picker's list within the chosen type of work, searched as typed, with what is left out marked. */
+    /**
+     * The picker's list: every repository with cards in any type of work, counted within the chosen one (0 where it has
+     * none), searched as typed, with what is left out marked.
+     */
     groups() {
       return nextUpRepoGroups(this.items, this.context, {
         filter: this.filter, repo: this.repo, search: this.search, hidden: this.hidden,
@@ -87,7 +90,11 @@ export default {
 
     /** The Repository panel's owners: only what is still in Next up. */
     repoOwners() {
-      return this.groups.owners.filter((o) => !o.hidden).map((o) => ({ ...o, repos: o.repos.filter((r) => !r.hidden) })).filter((o) => o.repos.length);
+      return this.groups.owners.filter((o) => !o.hidden).map((o) => {
+        const repos = o.repos.filter((r) => !r.hidden);
+
+        return { ...o, repos, count: repos.reduce((n, r) => n + r.count, 0) };
+      }).filter((o) => o.repos.length);
     },
 
     /**
@@ -335,9 +342,11 @@ export default {
                   size="sm"
                   :color="colorOf(group.owner)"
                 />
+                <!-- An owner with nothing in this tab stays, dimmed: the list is what Show in Next up has ticked. -->
                 <UiText
                   size="xs"
                   weight="semibold"
+                  :tone="group.count ? 'default' : 'muted'"
                 >
                   {{ group.owner }}
                 </UiText>
@@ -347,7 +356,7 @@ export default {
                   tone="muted"
                   tabular
                 >
-                  {{ group.repos.reduce((n, r) => n + r.count, 0) }}
+                  {{ group.count }}
                 </UiText>
               </UiMenuItem>
             </Row>
@@ -375,7 +384,10 @@ export default {
                     tone="accent"
                   />
                 </Box>
-                <UiText size="xs">
+                <UiText
+                  size="xs"
+                  :tone="r.count ? 'default' : 'muted'"
+                >
                   {{ r.name }}
                 </UiText>
                 <Spacer />

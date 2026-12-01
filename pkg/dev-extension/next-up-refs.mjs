@@ -341,3 +341,31 @@ export function prDecision(pr, { me = '' } = {}) {
 
   return decision ? [...out, decision] : out;
 }
+
+/**
+ * The line a docs card draws above its review: the issue's code pull requests and where each stands (the person,
+ * 2026-12-01: "for docs PR, we can have the status of the actual CODE PR there ... it could even be merged"). From
+ * the code track (link-rules.mjs issueTracks), the merged ones first, then the open ones; a closed, unmerged one is not
+ * said. Each `{ repo, number, url, text, badges }`: "Merged", or an open one said as its own card says it (prDecision
+ * on the queue's row: Draft, Approved, Changes requested, Waiting for review), else "Open". `[]` when the issue has no
+ * code pull request yet; null without a code track (no issue to read it from).
+ */
+export function codePrs(tracks, { prRows = {}, me = '' } = {}) {
+  if (!tracks?.code) {
+    return null;
+  }
+  const prs = (tracks.code.prs || []).filter((p) => p?.merged || lower(p?.state) === 'open');
+
+  return [...prs].sort((a, b) => Number(!!b.merged) - Number(!!a.merged)).map((p) => {
+    const repo = lower(p.repo);
+    const said = p.merged ? [{ label: 'Merged', tone: 'done', title: 'Merged: the code is in' }] : prDecision(prRows[`${ repo }#${ Number(p.number) }`], { me });
+
+    return {
+      repo,
+      number: Number(p.number),
+      url:    p.url || `https://github.com/${ repo }/pull/${ Number(p.number) }`,
+      text:   `${ repo.split('/')[1] || repo } #${ Number(p.number) }`,
+      badges: said.length ? said : [{ label: 'Open', tone: 'default', title: 'Open' }],
+    };
+  });
+}

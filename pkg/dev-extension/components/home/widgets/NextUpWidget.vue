@@ -34,10 +34,10 @@ import {
   NEXT_UP_REPO_PREF, nextUpRepoId, nextUpRepoOf, NEXT_UP_HIDDEN_PREF, nextUpHidden, withoutHidden, issueHasMyPr,
 } from '../../../next-up-filter.mjs';
 import {
-  nextUpRefs, repoBadge, prReviewers, prDecision, updatedLine, REVIEWER_STATES,
+  nextUpRefs, repoBadge, prReviewers, prDecision, updatedLine, codePrs, REVIEWER_STATES,
 } from '../../../next-up-refs.mjs';
 import { nextUpTone } from '../../../next-up-tone.mjs';
-import { issueTracks, openPrsByIssue } from '../../../link-rules.mjs';
+import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
 import { attentionTone, attentionReason } from '../../../workspace-status';
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
@@ -356,7 +356,7 @@ export default {
 
     /**
      * What each card on show draws beside its title, worked out once a change rather than at every read of the
-     * template: `{ repo, refs, review }` by key (next-up-refs.mjs).
+     * template: `{ repo, refs, review, code, updated, tone }` by key (next-up-refs.mjs).
      */
     cardInfo() {
       return Object.fromEntries(this.visible.map((item) => [item.key, this.infoOf(item)]));
@@ -787,13 +787,41 @@ export default {
       const status = item.workspace ? this.data.statuses?.[item.workspace] : null;
       const workspace = status ? { tone: attentionTone(status), reason: attentionReason(status) } : null;
 
+      const docsIssue = this.docsIssueOf(item);
+
       return {
         repo:    repoBadge(nextUpRepoOf(item, this.filterContext)),
         refs,
         review,
+        // A docs card's code pull requests and where they stand, the line above its review (next-up-refs.mjs codePrs).
+        code:    docsIssue ? codePrs(issueTracks(docsIssue, this.openByIssue), { prRows: this.queueRows.prRows, me: this.work.login || '' }) : null,
         updated: updatedLine(refs),
         tone:    nextUpTone(item, { started: !!this.started[item.key], workspace, review }),
       };
+    },
+
+    /**
+     * The issue a docs card is the docs of: its own (a New doc or Documentation card), or, on the person's own pull
+     * request in a docs repository, the assigned issue it closes or names. Null for every other card, and when the
+     * issue is not one of the person's (its code pull requests are not read).
+     */
+    docsIssueOf(item) {
+      if (item?.origin === 'docs') {
+        return item.data?.issue || null;
+      }
+      if (item?.origin !== 'pr' || !isDocsRepo(item.repo)) {
+        return null;
+      }
+      const row = this.queueRows.prRows[`${ String(item.repo || '').toLowerCase() }#${ Number(item.number) }`];
+      const link = row?.issue?.number ? row.issue : row?.relatedIssue;
+      const at = /github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/i.exec(String(link?.url || ''));
+
+      return at ? this.queueRows.issueRows[`${ at[1].toLowerCase() }#${ Number(at[2]) }`] || null : null;
+    },
+
+    /** A docs card's code line (codePrs), or null. */
+    codeOf(item) {
+      return (this.cardInfo[item.key] || this.infoOf(item)).code;
     },
 
     /** A card's references, from the cache of the cards on show. */
@@ -1594,54 +1622,123 @@ export default {
                 whoever is waited on), flowing on the badge's line.
               -->
               <template
-                v-if="reviewOf(item)"
+                v-if="reviewOf(item) || codeOf(item)"
                 #meta
               >
-                <UiBadge
-                  v-for="b in reviewOf(item).badges"
-                  :key="b.label"
-                  v-clean-tooltip="b.title"
-                  :tone="b.tone"
-                  size="xs"
-                  data-testid="next-up-decision"
-                >
-                  {{ b.label }}
-                </UiBadge>
-                <Row
-                  v-for="p in reviewOf(item).people.slice(0, REVIEWERS_SHOWN)"
-                  :key="p.login"
-                  v-clean-tooltip="p.title"
-                  gap="1"
-                  data-testid="next-up-reviewer"
-                >
-                  <UiIcon
-                    :name="REVIEWER_STATES[p.state].icon"
-                    size="xs"
-                    :tone="REVIEWER_STATES[p.state].tone"
-                    :label="REVIEWER_STATES[p.state].label"
-                  />
-                  <UiText
-                    size="xs"
-                    tone="secondary"
+                <Stack gap="1">
+                  <!--
+                    A docs card's code first, on a line of its own above the docs' review (the person, 2026-12-01):
+                    each code pull request linked, then where it stands - Merged, or as its own card says it.
+                  -->
+                  <Row
+                    v-if="codeOf(item)"
+                    gap="3"
+                    row-gap="1"
+                    align="center"
+                    wrap
+                    data-testid="next-up-code"
                   >
-                    {{ p.name }}
-                  </UiText>
-                </Row>
-                <UiText
-                  v-if="reviewOf(item).people.length > REVIEWERS_SHOWN"
-                  v-clean-tooltip="reviewOf(item).people.slice(REVIEWERS_SHOWN).map((p) => p.title).join(', ')"
-                  size="xs"
-                  tone="muted"
-                >
-                  +{{ reviewOf(item).people.length - REVIEWERS_SHOWN }} more
-                </UiText>
-                <UiText
-                  v-if="!reviewOf(item).people.length && !reviewOf(item).badges.length"
-                  size="xs"
-                  tone="muted"
-                >
-                  No reviewers yet
-                </UiText>
+                    <UiText
+                      size="xs"
+                      tone="muted"
+                    >
+                      Code PR
+                    </UiText>
+                    <Row
+                      v-for="c in codeOf(item)"
+                      :key="c.url"
+                      gap="2"
+                      align="center"
+                    >
+                      <UiLink
+                        :href="c.url"
+                        external
+                        :aria-label="`Code pull request ${ c.repo }#${ c.number }`"
+                      >
+                        <UiText size="xs">
+                          {{ c.text }}
+                        </UiText>
+                      </UiLink>
+                      <UiBadge
+                        v-for="b in c.badges"
+                        :key="b.label"
+                        v-clean-tooltip="b.title"
+                        :tone="b.tone"
+                        size="xs"
+                        data-testid="next-up-code-state"
+                      >
+                        {{ b.label }}
+                      </UiBadge>
+                    </Row>
+                    <UiText
+                      v-if="!codeOf(item).length"
+                      size="xs"
+                      tone="muted"
+                    >
+                      Not started
+                    </UiText>
+                  </Row>
+                  <Row
+                    v-if="reviewOf(item)"
+                    gap="3"
+                    row-gap="1"
+                    align="center"
+                    wrap
+                  >
+                    <UiText
+                      v-if="codeOf(item)"
+                      size="xs"
+                      tone="muted"
+                    >
+                      Docs PR
+                    </UiText>
+                    <UiBadge
+                      v-for="b in reviewOf(item).badges"
+                      :key="b.label"
+                      v-clean-tooltip="b.title"
+                      :tone="b.tone"
+                      size="xs"
+                      data-testid="next-up-decision"
+                    >
+                      {{ b.label }}
+                    </UiBadge>
+                    <Row
+                      v-for="p in reviewOf(item).people.slice(0, REVIEWERS_SHOWN)"
+                      :key="p.login"
+                      v-clean-tooltip="p.title"
+                      gap="1"
+                      data-testid="next-up-reviewer"
+                    >
+                      <UiIcon
+                        :name="REVIEWER_STATES[p.state].icon"
+                        size="xs"
+                        :tone="REVIEWER_STATES[p.state].tone"
+                        :label="REVIEWER_STATES[p.state].label"
+                      />
+                      <UiText
+                        size="xs"
+                        tone="secondary"
+                      >
+                        {{ p.name }}
+                      </UiText>
+                    </Row>
+                    <UiText
+                      v-if="reviewOf(item).people.length > REVIEWERS_SHOWN"
+                      v-clean-tooltip="reviewOf(item).people.slice(REVIEWERS_SHOWN).map((p) => p.title).join(', ')"
+                      size="xs"
+                      tone="muted"
+                    >
+                      +{{ reviewOf(item).people.length - REVIEWERS_SHOWN }} more
+                    </UiText>
+                    <UiText
+                      v-if="!reviewOf(item).people.length && !reviewOf(item).badges.length"
+                      size="xs"
+                      tone="muted"
+                    >
+                      No reviewers yet
+                    </UiText>
+                  </Row>
+                </Stack>
               </template>
               <!--
                 The prep line, by type (next-up.mjs prepLineOf): a review's author, a merge's approval, an agent's

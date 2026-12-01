@@ -72,9 +72,13 @@ test('what a card no longer draws is the title\'s hidden description, and never 
   // The title is not a control (resolve-in-card.md §1): its facts are hidden text right after it. The one exception,
   // beside it and not in it (2026-12-01): the lead column's GitHub links, the card's issue over its pull request.
   const lead = card.match(/<template #lead>[\s\S]*?<\/template>/)?.[0] || '';
+  // The second (2026-12-01): a docs card's code line under its title, its code pull requests linked to GitHub.
+  const code = card.slice(card.indexOf('v-if="codeOf(item)"\n'), card.indexOf('v-if="reviewOf(item)"\n'));
 
-  assert.doesNotMatch(card.slice(0, card.indexOf('#figure')).replace(lead, ''), /<UiButton|<UiLink/);
+  assert.doesNotMatch(card.slice(0, card.indexOf('#figure')).replace(lead, '').replace(code, ''), /<UiButton|<UiLink/);
   assert.doesNotMatch(lead, /<UiButton|@click/, 'the lead column only links to GitHub');
+  assert.doesNotMatch(code, /<UiButton|@click/, 'the code line only links to GitHub');
+  assert.match(code, /<UiLink\n\s+:href="c\.url"\n\s+external/);
   assert.match(lead, /<UiLink\n\s+v-for="r in refsOf\(item\)"[\s\S]*?:href="r\.url"\n\s+external/);
   assert.match(next, /:id="`next-up-facts-\$\{ idOf\(item\) \}`"\n\s+sr-only\n\s+>\n\s+\{\{ hiddenFacts\(item, groupFor\(item\)\) \}\}/);
   // "The first menu item is ridiculous" (the person, 2026-11-27): no menu or sheet carries the facts or the why.

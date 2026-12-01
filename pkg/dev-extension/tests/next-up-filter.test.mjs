@@ -167,8 +167,8 @@ test('the picker counts within the chosen type of work, keeps a chosen repositor
   const kept = nextUpRepoGroups(cards, ctx, { filter: 'new', repo: 'rancher/dashboard' });
 
   assert.equal(kept.total, 1);
-  assert.deepEqual(kept.owners.map((o) => [o.owner, o.repos.map((r) => `${ r.name } ${ r.count }`)]), [['harvester', ['harvester 1']], ['rancher', ['dashboard 0']]]);
-  assert.deepEqual(nextUpRepoGroups(cards, ctx, { filter: 'new', repo: 'longhorn/*' }).owners.map((o) => [o.owner, o.count]), [['harvester', 1], ['longhorn', 0]]);
+  assert.deepEqual(kept.owners.map((o) => [o.owner, o.repos.map((r) => `${ r.name } ${ r.count }`)]), [['harvester', ['harvester 1', 'harvester-ui-extension 0']], ['rancher', ['dashboard 0']]]);
+  assert.deepEqual(nextUpRepoGroups(cards, ctx, { filter: 'new', repo: 'longhorn/*' }).owners.map((o) => [o.owner, o.count]), [['harvester', 1], ['rancher', 0], ['longhorn', 0]]);
   assert.deepEqual(nextUpRepoGroups(cards, ctx, { search: 'ui-ext' }).owners.map((o) => [o.owner, o.repos.map((r) => r.name)]), [['harvester', ['harvester-ui-extension']]]);
   assert.deepEqual(nextUpRepoGroups(cards, ctx, { search: 'RANCHER' }).owners.map((o) => o.owner), ['rancher']);
 });
@@ -235,6 +235,20 @@ test('left-out repositories leave Next up: the cards, the snoozed ones and the c
     ['harvester', true, ['harvester-ui-extension:true', 'harvester:true']],
     ['rancher', false, ['dashboard:true']],
   ]);
+});
+
+test('every repository with cards in any type of work keeps its row in a tab with none of them, at 0, below the ones it has', () => {
+  // The Documentation tab with only Harvester's docs: Rancher's and Longhorn's rows stay (the person, 2026-12-01).
+  const mixed = [
+    { key: 'a', origin: 'docs', task: 'docs-in-progress', repo: 'harvester/docs', data: {} },
+    { key: 'b', origin: 'pr', task: 'pr-red', repo: 'rancher/dashboard', data: {} },
+    { key: 'c', origin: 'pr', task: 'pr-red', repo: 'rancher/dashboard', data: {} },
+    { key: 'd', origin: 'pr', task: 'pr-red', repo: 'longhorn/longhorn-ui', data: {} },
+  ];
+  const doc = nextUpRepoGroups(mixed, ctx, { filter: 'documentation' });
+
+  assert.deepEqual(doc.owners.map((o) => [o.owner, o.count]), [['harvester', 1], ['rancher', 0], ['longhorn', 0]], 'then the most in every type');
+  assert.equal(doc.total, 1);
 });
 
 test('what is left out keeps its row at 0 when it has no cards, so it can be ticked back', () => {

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   REPO_HUES, ownerHue, repoBadge, githubRef, closedIssueRef, prIssueRef, nextUpRefs, nextUpRefList, prReviewers, prDecision, REVIEWER_STATES,
-  agoWords, updatedLine, reviewerName,
+  agoWords, updatedLine, reviewerName, codePrs,
 } from '../next-up-refs.mjs';
 import { mineItems, reviewingItems, otherItems, workspaceItems } from '../next-up.mjs';
 import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
@@ -208,4 +208,20 @@ test('a reviewer is named "you", "Copilot", a bot without its [bot], else by log
   const [mine] = prReviewers({ reviews: [{ login: 'octo-user', state: 'APPROVED' }] }, { me: 'octo-user' });
 
   assert.deepEqual([mine.name, mine.title], ['you', 'You approved']);
+});
+
+test('a docs card\'s code line: merged first, an open one as its card says it, a closed one not at all', () => {
+  const tracks = (prs) => ({ code: { state: 'x', prs }, docs: null });
+  const rows = { 'harvester/harvester-ui-extension#9': { repo: 'harvester/harvester-ui-extension', number: 9, author: 'octo-me', reviewDecision: 'APPROVED' } };
+  const lines = codePrs(tracks([
+    { repo: 'harvester/harvester-ui-extension', number: 9, state: 'OPEN' },
+    { repo: 'harvester/harvester-ui-extension', number: 4, state: 'CLOSED' },
+    { repo: 'Harvester/Harvester-UI-Extension', number: 1263, state: 'MERGED', merged: true, url: 'https://github.com/harvester/harvester-ui-extension/pull/1263' },
+  ]), { prRows: rows, me: 'octo-me' });
+
+  assert.deepEqual(lines.map((l) => [l.text, l.badges.map((b) => b.label)]), [['harvester-ui-extension #1263', ['Merged']], ['harvester-ui-extension #9', ['Approved']]]);
+  assert.equal(lines[1].url, 'https://github.com/harvester/harvester-ui-extension/pull/9');
+  assert.deepEqual(codePrs(tracks([{ repo: 'o/r', number: 2, state: 'OPEN' }]))[0].badges.map((b) => b.label), ['Open'], 'no row: plainly open');
+  assert.deepEqual(codePrs(tracks([])), [], 'no code PR yet');
+  assert.equal(codePrs(null), null, 'no issue to read it from');
 });

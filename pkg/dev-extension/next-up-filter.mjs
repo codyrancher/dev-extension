@@ -226,10 +226,12 @@ export function nextUpFilterCounts(items = [], context = {}, repo = '') {
 }
 
 /**
- * The repository picker's list, within the chosen type of work: `{ total, owners }`, each owner
+ * The repository picker's list, counted within the chosen type of work: `{ total, owners }`, each owner
  * `{ id: 'owner/*', owner, count, hidden, repos }` and each repository `{ id, name, count, hidden }`, the most cards
- * first, then by name. `hidden` marks what the person left out (their whole owner, or the repository); `total` counts
- * only what is still in. The chosen repository (or owner) is kept at 0 when the type of work has none of it, so it can be let go of.
+ * first, then the most in every type, then by name. Every repository with cards in any type of work has its row, at 0
+ * where the chosen type has none of it (the person, 2026-12-01: the list always shows everything Show in Next up has
+ * ticked, not only what the tab has). `hidden` marks what the person left out (their whole owner, or the repository);
+ * `total` counts only what is still in. The chosen repository (or owner) is kept at 0 even with no cards, so it can be let go of.
  * `search` keeps the repositories whose `owner/name` holds it, and the owners with any left.
  */
 export function nextUpRepoGroups(items = [], context = {}, {
@@ -237,7 +239,16 @@ export function nextUpRepoGroups(items = [], context = {}, {
 } = {}) {
   const inFilter = (items || []).filter((i) => nextUpKeeps(i, { filter }, context));
   const counts = new Map();
+  const every = new Map();
 
+  for (const item of items || []) {
+    const where = nextUpRepoOf(item, context);
+
+    if (where) {
+      every.set(where, (every.get(where) || 0) + 1);
+      counts.set(where, 0);
+    }
+  }
   for (const item of inFilter) {
     const where = nextUpRepoOf(item, context);
 
@@ -264,7 +275,9 @@ export function nextUpRepoGroups(items = [], context = {}, {
     if (!byOwner.has(owner)) {
       byOwner.set(owner, []);
     }
-    byOwner.get(owner).push({ id: full, name, count });
+    byOwner.get(owner).push({
+      id: full, name, count, all: every.get(full) || 0,
+    });
   }
   for (const id of [chosen, ...out].filter((h) => h.endsWith('/*'))) {
     if (!byOwner.has(id.slice(0, -2))) {
@@ -272,11 +285,12 @@ export function nextUpRepoGroups(items = [], context = {}, {
     }
   }
   const find = lower(search).trim();
-  const order = (a, b) => (b.count - a.count) || (a.name || a.owner).localeCompare(b.name || b.owner);
+  const order = (a, b) => (b.count - a.count) || (b.all - a.all) || (a.name || a.owner).localeCompare(b.name || b.owner);
   const owners = [...byOwner].map(([owner, repos]) => ({
     id:     `${ owner }/*`,
     owner,
     count:  repos.reduce((n, r) => n + r.count, 0),
+    all:    repos.reduce((n, r) => n + r.all, 0),
     hidden: (hidden || []).map(nextUpRepoId).includes(`${ owner }/*`),
     repos:  repos.filter((r) => !find || r.id.includes(find)).map((r) => ({ ...r, hidden: nextUpHidden(r.id, hidden) })).sort(order),
   })).filter((o) => !find || o.repos.length || o.owner.includes(find)).sort(order);
