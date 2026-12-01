@@ -22,7 +22,7 @@ const issue = (number, extra = {}) => ({
 });
 
 test('the chips are All, Review, Development and New work, and an unknown choice is All', () => {
-  assert.deepEqual(NEXT_UP_FILTERS.map((f) => f.label), ['All', 'Review', 'Development', 'New work']);
+  assert.deepEqual(NEXT_UP_FILTERS.map((f) => f.label), ['All', 'Review', 'Development', 'New work', 'Documentation', 'New doc']);
   assert.equal(nextUpFilterId('review'), 'review');
   assert.equal(nextUpFilterId('nonsense'), 'all');
   assert.equal(nextUpFilterId(undefined), 'all');
@@ -116,7 +116,7 @@ test('counts and the filtered groups, snoozed cards included; All leaves the gro
   const groups = [{ id: 'one', items: cards.slice(0, 2), snoozed: [cards[2]] }, { id: 'two', items: [cards[3]], snoozed: [] }];
 
   assert.deepEqual(nextUpFilterCounts(cards, { statuses }), {
-    all: 4, review: 1, development: 1, new: 1,
+    all: 4, review: 1, development: 1, new: 1, documentation: 0, newdoc: 0,
   });
   assert.equal(filterNextUpGroups(groups, 'all', { statuses }), groups);
   assert.deepEqual(filterNextUpGroups(groups, 'review', { statuses }).map((g) => [g.id, g.items.map((i) => i.key), g.snoozed.map((i) => i.key)]), [['one', ['a'], []], ['two', [], []]]);
@@ -175,13 +175,19 @@ test('the picker counts within the chosen type of work, keeps a chosen repositor
 
 test('a whole owner keeps every repository of that owner and no other', () => {
   assert.deepEqual(cards.filter((c) => nextUpKeeps(c, { repo: 'harvester/*' }, ctx)).map((c) => c.key), ['r2', 'a1', 'n1']);
-  assert.deepEqual(nextUpFilterCounts(cards, ctx, 'harvester/*'), { all: 3, review: 1, development: 1, new: 1 });
+  assert.deepEqual(nextUpFilterCounts(cards, ctx, 'harvester/*'), {
+    all: 3, review: 1, development: 1, new: 1, documentation: 0, newdoc: 0,
+  });
   assert.equal(nextUpKeeps({ origin: 'pr', repo: 'harvesterx/thing', cls: 'work', task: 'pr-red' }, { repo: 'harvester/*' }, ctx), false);
 });
 
 test('the filter\'s counts are within the chosen repository', () => {
-  assert.deepEqual(nextUpFilterCounts(cards, ctx), { all: 6, review: 2, development: 2, new: 1 });
-  assert.deepEqual(nextUpFilterCounts(cards, ctx, 'harvester/harvester-ui-extension'), { all: 2, review: 1, development: 1, new: 0 });
+  assert.deepEqual(nextUpFilterCounts(cards, ctx), {
+    all: 6, review: 2, development: 2, new: 1, documentation: 0, newdoc: 0,
+  });
+  assert.deepEqual(nextUpFilterCounts(cards, ctx, 'harvester/harvester-ui-extension'), {
+    all: 2, review: 1, development: 1, new: 0, documentation: 0, newdoc: 0,
+  });
 });
 
 test('both rows filter together, snoozed cards too; neither chosen leaves the groups as they are', () => {

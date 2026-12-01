@@ -60,7 +60,7 @@ export const PREFS_PATCH_FIELDS = {
 /** The values a `value` field may be set to, where it is a choice rather than any string (a typo is refused, not kept). */
 export const PREFS_PATCH_CHOICES = {
   interruptDuty:        ['on', 'off'],
-  'focus.nextUpFilter': ['all', 'review', 'development', 'new'],
+  'focus.nextUpFilter': ['all', 'review', 'development', 'new', 'documentation', 'newdoc'],
 };
 
 /** The operations, in the order a reader meets them. */

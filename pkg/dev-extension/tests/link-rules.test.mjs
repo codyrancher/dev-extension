@@ -1,0 +1,122 @@
+// The special rules that connect an issue to its pull requests (link-rules.mjs): links, and the code and docs tracks.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  LINK_RULES, TRACK_RULES, DOCS_REPOS, DOCS_LABEL, isDocsRepo, openPrsByIssue, trackState, issueTracks,
+} from '../link-rules.mjs';
+import { otherItems, mineItems } from '../next-up.mjs';
+import { nextUpKindOf, NEXT_UP_FILTERS } from '../next-up-filter.mjs';
+import { nextUpRefList } from '../next-up-refs.mjs';
+import { nextUpTone } from '../next-up-tone.mjs';
+import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
+
+
+devSettingsUse(devSettingsFrom({ extensionRepo: 'octo-org/dev-extension-priv', skillsRepo: 'octo-org/skills-priv' }));
+
+const issue = (extra = {}) => ({ repo: 'harvester/harvester', number: 9418, labels: [], prs: [], ...extra });
+const pr = (repo, number, state, merged = false) => ({ repo, number, state, merged });
+
+test('the rules are named and said in one place', () => {
+  assert.deepEqual(LINK_RULES.map((r) => r.id), ['closes', 'related-issue', 'timeline']);
+  assert.deepEqual(TRACK_RULES.map((r) => r.id), ['code', 'docs']);
+  assert.ok([...LINK_RULES, ...TRACK_RULES].every((r) => r.says));
+  assert.deepEqual(DOCS_REPOS, ['harvester/docs']);
+  assert.equal(DOCS_LABEL, 'require/doc');
+  assert.equal(isDocsRepo('Harvester/Docs'), true);
+  assert.equal(isDocsRepo('harvester/harvester-ui-extension'), false);
+});
+
+test('a track is new, ongoing or done; a closed, unmerged pull request counts for nothing', () => {
+  assert.equal(trackState([]), 'new');
+  assert.equal(trackState([pr('o/r', 1, 'CLOSED')]), 'new');
+  assert.equal(trackState([pr('o/r', 1, 'OPEN')]), 'ongoing');
+  assert.equal(trackState([pr('o/r', 1, 'OPEN'), pr('o/r', 2, 'MERGED', true)]), 'done');
+});
+
+test('an issue without require/doc has its code track only', () => {
+  assert.deepEqual(issueTracks(issue({ prs: [pr('harvester/harvester-ui-extension', 1263, 'MERGED', true)] })), {
+    code: { state: 'done', prs: [pr('harvester/harvester-ui-extension', 1263, 'MERGED', true)] }, docs: null,
+  });
+});
+
+test('require/doc adds the docs track: harvester#9418, its code merged and its docs open', () => {
+  const tracks = issueTracks(issue({
+    labels: ['require/doc', 'area/ui'],
+    prs:    [pr('harvester/docs', 1161, 'OPEN'), pr('harvester/harvester-ui-extension', 1211, 'MERGED', true)],
+  }));
+
+  assert.equal(tracks.code.state, 'done');
+  assert.equal(tracks.docs.state, 'ongoing');
+  assert.deepEqual(tracks.docs.prs.map((p) => p.number), [1161]);
+});
+
+test('harvester#12135: its code merged, its docs PR closed unmerged, so its docs are not started', () => {
+  const tracks = issueTracks(issue({
+    number: 12135, labels: ['Require/Doc'], prs: [pr('harvester/docs', 1180, 'CLOSED'), pr('harvester/harvester-ui-extension', 1263, 'MERGED', true)],
+  }));
+
+  assert.deepEqual([tracks.code.state, tracks.docs.state], ['done', 'new']);
+});
+
+test('the open pull requests that close or name an issue count, once each, in the track their repository holds', () => {
+  const mine = [
+    { repo: 'rancher/dashboard', number: 20, url: 'u20', issue: { number: 7, url: 'https://github.com/rancher/dashboard/issues/7' } },
+    { repo: 'harvester/docs', number: 1161, url: 'u', relatedIssue: { number: 9418, url: 'https://github.com/harvester/harvester/issues/9418' } },
+    { repo: 'o/r', number: 3 },
+  ];
+  const open = openPrsByIssue(mine);
+
+  assert.deepEqual([...open.keys()], ['rancher/dashboard#7', 'harvester/harvester#9418']);
+  const tracks = issueTracks(issue({ labels: ['require/doc'], prs: [pr('harvester/docs', 1161, 'OPEN')] }), open);
+
+  assert.equal(tracks.docs.prs.length, 1, 'the timeline\'s and the open ones, once');
+  assert.equal(tracks.code.state, 'new');
+  assert.equal(issueTracks({ repo: 'rancher/dashboard', number: 7 }, open).code.state, 'ongoing');
+});
+
+// ── The cards the tracks make (next-up.mjs otherItems), their tabs, references and edge ──
+
+const assigned = (number, labels, prs) => ({
+  repo: 'harvester/harvester', number, title: `Issue ${ number }`, url: `https://github.com/harvester/harvester/issues/${ number }`, labels, prs,
+});
+const cardsOf = (issues) => otherItems({ issues, tracksOf: (i) => issueTracks(i) });
+
+test('the tabs: Documentation and New doc after New work', () => {
+  assert.deepEqual(NEXT_UP_FILTERS.map((f) => f.label), ['All', 'Review', 'Development', 'New work', 'Documentation', 'New doc']);
+});
+
+test('harvester#9418 (code merged, docs PR open): one Documentation card, keyed as its docs PR, and no New work card', () => {
+  const cards = cardsOf([assigned(9418, ['require/doc'], [pr('harvester/docs', 1161, 'OPEN'), pr('harvester/harvester-ui-extension', 1211, 'MERGED', true)])]);
+
+  assert.deepEqual(cards.map((c) => [c.task, c.subject, nextUpKindOf(c)]), [['docs-in-progress', 'harvester/docs#1161', 'documentation']]);
+  assert.deepEqual(nextUpRefList(cards[0]).map((r) => r.ref), ['harvester/harvester#9418', 'harvester/docs#1161']);
+  assert.equal(cards[0].title, '#9418 Docs: Issue 9418');
+  assert.equal(nextUpTone(cards[0]).tone, 'waiting');
+});
+
+test('harvester#12135 (code merged, docs PR closed): one New doc card that opens the issue, and no New work card', () => {
+  const cards = cardsOf([assigned(12135, ['require/doc'], [pr('harvester/docs', 1180, 'CLOSED'), pr('harvester/harvester-ui-extension', 1263, 'MERGED', true)])]);
+
+  assert.deepEqual(cards.map((c) => [c.task, nextUpKindOf(c)]), [['docs-not-started', 'newdoc']]);
+  assert.deepEqual(nextUpRefList(cards[0]).map((r) => r.ref), ['harvester/harvester#12135']);
+  assert.equal(nextUpTone(cards[0]).tone, 'attention');
+});
+
+test('an issue with require/doc and nothing started is on the list twice: New work and New doc', () => {
+  const cards = cardsOf([assigned(7, ['require/doc'], [])]);
+
+  assert.deepEqual(cards.map((c) => [c.task, nextUpKindOf(c)]), [['docs-not-started', 'newdoc'], ['issue-not-started', 'new']]);
+  assert.notEqual(cards[0].subject, cards[1].subject, 'two rows, never folded into one');
+});
+
+test('both tracks done: no card; an issue without require/doc: only its code card', () => {
+  assert.deepEqual(cardsOf([assigned(8, ['require/doc'], [pr('harvester/docs', 1, 'MERGED', true), pr('harvester/harvester-ui-extension', 2, 'MERGED', true)])]), []);
+  assert.deepEqual(cardsOf([assigned(9, ['area/ui'], [])]).map((c) => c.task), ['issue-not-started']);
+});
+
+test('the person\'s own docs PR is documentation, not development; reviewing one is still a review', () => {
+  const [own] = mineItems([{ repo: 'harvester/docs', number: 1161, title: 'Docs', url: 'u', checks: { failing: 1, pending: 0, total: 2 }, reviewers: [], body: 'x'.repeat(80) }]);
+
+  assert.equal(nextUpKindOf(own), 'documentation');
+  assert.equal(nextUpKindOf({ origin: 'pr', repo: 'harvester/docs', task: 'review-asked', cls: 'work', data: { pr: { reviewRequested: true } } }), 'review');
+});

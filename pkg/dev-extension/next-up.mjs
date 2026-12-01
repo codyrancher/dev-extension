@@ -54,6 +54,9 @@ export const TASKS = {
   'jira-bug':          { label: 'Jira bug needing a step', primary: { id: 'jira-triage', label: 'Triage', starts: true } },
   'issue-not-started': { label: 'Assigned, not started', primary: { id: 'fix', label: 'Start fix', starts: true } },
   'pick-up':           { label: 'Pick up unassigned work', primary: { id: 'open-source', label: 'Pick one', opens: true } },
+  // An issue's docs track (link-rules.mjs, require/doc): not started, its issue on GitHub; started, its docs PR in Dev.
+  'docs-not-started':  { label: 'Docs to write', primary: { id: 'open-source', label: 'Open the issue', opens: true } },
+  'docs-in-progress':  { label: 'Docs in review', primary: { id: 'open-source', label: 'See the docs PR', opens: true } },
   conflicts:           { label: 'Conflicts with the base branch', primary: { id: 'resolve-conflicts', label: 'Resolve conflicts', starts: true } },
   'pr-red':            { label: 'Checks failing', primary: { id: 'fix-ci', label: 'Fix checks', starts: true } },
   'needs-reviewers':   { label: 'Needs reviewers', primary: { id: 'open-source', label: 'Request reviewers', opens: true } },
@@ -155,10 +158,10 @@ export const NEXT_UP_ORDER = [
   { id: 'responding', title: 'Reviewers answered you', empty: 'No reviewer is waiting on an answer.', cls: 'work', tasks: ['reply-drafts', 'changes-requested', 'fix-feedback', 'rerequest'] },
   // Jira only on interrupt duty (the person's flag): Blocker and Critical first, the rest after the GitHub
   // issues in progress, by priority.
-  { id: 'issues', title: 'Issues and bugs', empty: 'No issue or bug is waiting.', cls: 'work', tasks: ['jira-urgent', 'stalled', 'issue-in-progress', 'jira-bug', 'issue-not-started', 'pick-up'] },
+  { id: 'issues', title: 'Issues and bugs', empty: 'No issue or bug is waiting.', cls: 'work', tasks: ['jira-urgent', 'stalled', 'issue-in-progress', 'jira-bug', 'issue-not-started', 'docs-not-started', 'pick-up'] },
   {
     id: 'smaller', title: 'Smaller tasks', empty: 'Nothing small is waiting.', cls: 'work',
-    tasks: ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'dependabot', 'merge'],
+    tasks: ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'dependabot', 'docs-in-progress', 'merge'],
   },
   {
     id: 'other', title: 'Other: Dev and drawer', note: 'Not about issues or reviews: the drawer, the live build, other workspaces.', empty: 'Nothing else is waiting.', cls: 'other',
@@ -799,14 +802,40 @@ export function reviewingItems(reviewing = [], assignedPrs = [], { context = {} 
  * Assigned issues (in progress with no workspace, or not started), and the pool. An issue with a workspace is that
  * workspace's card, and one an open pull request of the person's closes ("Fixes #n", `hasPr`) is that pull request's:
  * its card says what the work needs (conflicts, checks, reviews), and when it needs nothing, neither does the issue.
+ *
+ * With `tracksOf` (link-rules.mjs issueTracks: `{ code, docs }`, each `{ state, prs }`) the tracks decide instead:
+ * the issue's own card while its code is `new`; and for an issue that needs docs (require/doc), a "Docs:" card while
+ * they are `new` (docs-not-started, its issue on GitHub), or while its docs pull request is open (docs-in-progress,
+ * keyed as that pull request so its own card, when it has one, is the same row). Merged is done: no card.
  */
 export function otherItems({
-  issues = [], hasWorkspace = () => false, hasPr = () => false, unassigned = [], poolRepo = 'rancher/dashboard',
+  issues = [], hasWorkspace = () => false, hasPr = () => false, tracksOf = null, unassigned = [], poolRepo = 'rancher/dashboard',
 } = {}) {
   const out = [];
 
   for (const issue of issues || []) {
-    if (hasWorkspace(issue) || hasPr(issue)) {
+    const tracks = tracksOf ? tracksOf(issue) : null;
+    const codeTaken = tracks ? tracks.code?.state !== 'new' : hasPr(issue);
+    const base = {
+      repo: issue.repo, number: issue.number, url: issue.url, workspace: '', where: issue.repo, at: issue.assignedAt || issue.createdAt || '', changedAt: issue.createdAt || '', cls: workClassOf({ repo: issue.repo }),
+    };
+
+    if (tracks?.docs && tracks.docs.state !== 'done') {
+      const open = tracks.docs.prs.find((p) => String(p.state).toUpperCase() === 'OPEN');
+
+      if (open) {
+        out.push({
+          ...base, subject: prKey(open.repo, open.number), key: `docs:${ prKey(issue.repo, issue.number) }`, task: 'docs-in-progress', repo: open.repo, number: open.number, url: open.url || `https://github.com/${ open.repo }/pull/${ open.number }`,
+          title: `#${ issue.number } Docs: ${ issue.title }`, needs: TASKS['docs-in-progress'].label, why: `Docs PR ${ open.repo }#${ open.number } is open.`, origin: 'docs', cls: workClassOf({ repo: open.repo }), data: { issue, docsPr: open },
+        });
+      } else {
+        out.push({
+          ...base, subject: `docs:${ prKey(issue.repo, issue.number) }`, key: `docs:${ prKey(issue.repo, issue.number) }`, task: 'docs-not-started', title: `#${ issue.number } Docs: ${ issue.title }`,
+          needs: TASKS['docs-not-started'].label, why: 'It needs its docs as well (require/doc), and no docs PR is open or merged.', origin: 'docs', data: { issue },
+        });
+      }
+    }
+    if (hasWorkspace(issue) || codeTaken) {
       continue;
     }
     const started = /progress|working/i.test(issue.projectStatus?.name || '');
@@ -814,9 +843,7 @@ export function otherItems({
     const subject = `issue:${ prKey(issue.repo, issue.number) }`;
 
     out.push({
-      subject, key: subject, task, repo: issue.repo, number: issue.number, title: `#${ issue.number } ${ issue.title }`, url: issue.url, workspace: '', where: issue.repo,
-      needs: TASKS[task].label, why: issue.projectStatus ? `The board says ${ issue.projectStatus.name }.` : '', at: issue.assignedAt || issue.createdAt || '', changedAt: issue.createdAt || '',
-      origin: 'issue', cls: workClassOf({ repo: issue.repo }), data: { issue },
+      ...base, subject, key: subject, task, title: `#${ issue.number } ${ issue.title }`, needs: TASKS[task].label, why: issue.projectStatus ? `The board says ${ issue.projectStatus.name }.` : '', origin: 'issue', data: { issue },
     });
   }
   if ((unassigned || []).length) {
@@ -1094,6 +1121,9 @@ export const PREP_LINE = {
   'issue-in-progress': (item) => text([(item.data?.issue?.labels || [])[0], item.data?.issue?.milestone].filter(Boolean).join(' · ')),
   'issue-not-started': (item) => text([(item.data?.issue?.labels || [])[0], item.data?.issue?.milestone].filter(Boolean).join(' · ')),
   'pick-up':           () => null,
+  // An issue's docs track (link-rules.mjs): what the code did, and what the docs wait for.
+  'docs-not-started':  () => text('Its code is done or under way; its docs are not started (require/doc)'),
+  'docs-in-progress':  (item) => text(`Docs PR ${ item.data?.docsPr?.repo || '' }#${ item.data?.docsPr?.number || '' } is open`),
   conflicts:           () => text('Conflicts with the base branch'),
   'pr-red':            (item, ctx) => {
     // The checks themselves, each flaky or real, are the PR view's Checks tab, where the face lands.
@@ -1371,7 +1401,7 @@ const ALWAYS_STARTS = new Set(['review-asked', 'review-unstarted', 'issue-not-st
 export function faceRuleOf(item) {
   const task = item?.task;
 
-  if (task === 'pick-up') {
+  if (task === 'pick-up' || task === 'docs-not-started') {
     return 'place';
   }
   if (isAgentCard(item) && !item.workspace) {
@@ -1525,7 +1555,7 @@ export function nextUpRowActions(item, now = new Date()) {
     link,
     ...(rule === 'start' ? { starts: true } : {}),
     ...(rule === 'pr' ? { pr } : {}),
-    ...(item?.task === 'pick-up' ? { external: true, url: item.url } : {}),
+    ...(['pick-up', 'docs-not-started'].includes(item?.task) ? { external: true, url: item.url } : {}),
     // Opening a report is viewing it: the press writes the conversation's read mark (conversation-reads.ts).
     ...(item?.task === 'agent-report' ? { views: true } : {}),
     // Whether the person reviewed it is not read yet: the face starts nothing until it is.
@@ -1541,7 +1571,7 @@ export function nextUpRowActions(item, now = new Date()) {
       { id: 'done', label: 'Done' },
     ].map((row) => ({ ...row, group: 'later' })),
     [
-      ...(item.url && item.task !== 'pick-up' ? [{ id: 'url', label: item.origin === 'bug' ? 'Open in Jira' : 'Open on GitHub', external: true }] : []),
+      ...(item.url && !['pick-up', 'docs-not-started'].includes(item.task) ? [{ id: 'url', label: item.origin === 'bug' ? 'Open in Jira' : 'Open on GitHub', external: true }] : []),
       ...(item.workspace ? [{
         id: 'go-workspace', label: 'Go to the workspace page', leaves: true, link,
       }] : []),

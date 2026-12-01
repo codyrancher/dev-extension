@@ -137,6 +137,18 @@ export function nextUpRefs(item, {
   }
   case 'bot':
     return { issue: null, pr: githubRef('pr', repo, item.number, item.url, item.data?.pr?.updatedAt), prRow: null };
+  case 'docs': {
+    // An issue's docs track (link-rules.mjs): the issue, and its docs pull request once one is open.
+    const issue = item.data?.issue || {};
+    const docs = item.data?.docsPr || null;
+    const prRow = docs ? prRows?.[`${ lower(docs.repo) }#${ Number(docs.number) }`] || null : null;
+
+    return {
+      issue:  githubRef('issue', lower(issue.repo), issue.number, issue.url, issue.updatedAt),
+      pr:     docs ? githubRef('pr', lower(docs.repo), docs.number, docs.url, prRow?.updatedAt) : null,
+      prRow,
+    };
+  }
   case 'workspace':
   case 'drawer': {
     if (!item.workspace) {

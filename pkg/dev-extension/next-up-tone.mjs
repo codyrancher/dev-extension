@@ -42,6 +42,9 @@ const TASK_TONES = {
   'reviewing-open':   ['waiting'],
   'draft-green':      ['done', 'The draft\'s checks pass: ready to mark ready'],
   'pick-up':          ['muted', 'Unassigned work, for when nothing else is waiting'],
+  // An issue's docs track (link-rules.mjs): not started is the person's, an open docs pull request waits on review.
+  'docs-not-started': ['attention', 'Its docs are not started'],
+  'docs-in-progress': ['waiting', 'Its docs pull request is open and waits on review'],
 };
 
 /** The tones a card's left edge is drawn in (UiItemCard's own). */

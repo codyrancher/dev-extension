@@ -16,12 +16,17 @@
  * and each counts within the other's choice, so a number is what choosing it shows.
  */
 
+import { isDocsRepo } from './link-rules.mjs';
+
 /** The filters, in the order the chips are drawn. `all` is the default and filters nothing. */
 export const NEXT_UP_FILTERS = [
   { id: 'all', label: 'All' },
   { id: 'review', label: 'Review' },
   { id: 'development', label: 'Development' },
   { id: 'new', label: 'New work' },
+  // The docs track (link-rules.mjs, require/doc): a docs pull request open, and docs not started.
+  { id: 'documentation', label: 'Documentation' },
+  { id: 'newdoc', label: 'New doc' },
 ];
 
 /** Where the person's choice is kept in their preferences, beside Snooze and Done. */
@@ -72,10 +77,29 @@ export function issuesWithMyPr(mine = []) {
  * Which filter a card is in: `review`, `development`, `new`, or '' for All only. `statuses` are the workspaces'
  * statuses by name (kind `review` or `fix`, and `pr` once a fix has one); `withPr` is issuesWithMyPr's set.
  */
-export function nextUpKindOf(item, { statuses = {}, withPr = new Set() } = {}) {
+export function nextUpKindOf(item, { statuses = {}, withPr = new Set(), workspaceRepos = {} } = {}) {
   if (!item || item.cls === 'other') {
     return '';
   }
+  // An issue's docs track (link-rules.mjs): docs not started, or their pull request open.
+  if (item.task === 'docs-not-started') {
+    return 'newdoc';
+  }
+  if (item.origin === 'docs') {
+    return 'documentation';
+  }
+  // The person's own work in a docs repository is documentation, not development; reviewing one is still a review.
+  const kind = nextUpWorkKind(item, { statuses, withPr });
+
+  if (isDocsRepo(nextUpRepoOf(item, { workspaceRepos }))) {
+    return { development: 'documentation', new: 'newdoc' }[kind] || kind;
+  }
+
+  return kind;
+}
+
+/** The kind before the docs repositories are told apart: review, development, new, or ''. */
+function nextUpWorkKind(item, { statuses = {}, withPr = new Set() } = {}) {
   if (item.origin === 'workspace' || item.origin === 'drawer') {
     const s = item.workspace ? statuses?.[item.workspace] : null;
 
@@ -185,7 +209,7 @@ export function nextUpKeeps(item, { filter = 'all', repo = '' } = {}, context = 
   return (id === 'all' || nextUpKindOf(item, context) === id) && (!where || repoIn(nextUpRepoOf(item, context), where));
 }
 
-/** How many cards each filter holds, `{ all, review, development, new }`, within the chosen repository. */
+/** How many cards each filter holds, `{ all, review, development, new, documentation, newdoc }`, within the chosen repository. */
 export function nextUpFilterCounts(items = [], context = {}, repo = '') {
   const counts = Object.fromEntries(NEXT_UP_FILTERS.map((f) => [f.id, 0]));
 

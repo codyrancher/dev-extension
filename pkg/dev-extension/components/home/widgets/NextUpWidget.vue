@@ -37,6 +37,7 @@ import {
   nextUpRefs, repoBadge, prReviewers, prDecision, updatedLine, REVIEWER_STATES,
 } from '../../../next-up-refs.mjs';
 import { nextUpTone } from '../../../next-up-tone.mjs';
+import { issueTracks, openPrsByIssue } from '../../../link-rules.mjs';
 import { attentionTone, attentionReason } from '../../../workspace-status';
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
@@ -278,6 +279,8 @@ export default {
           issues:       this.work.issues,
           hasWorkspace: (issue) => !!workspaceOf({ issue: issue.number }, issue.repo),
           hasPr:        (issue) => issueHasMyPr(issue, this.filterContext.withPr),
+          // The special rules (link-rules.mjs): the code track, and the docs one for require/doc.
+          tracksOf:     (issue) => issueTracks(issue, this.openByIssue),
           unassigned:   this.work.unassigned,
           poolRepo:     homeRepo(),
         }),
@@ -326,6 +329,11 @@ export default {
      * What the filters read a card by: its workspace's status and repository, and the issues the person's own PRs
      * close. A workspace that names no repository is rancher/dashboard's, as next-up.mjs workspaceItems takes it.
      */
+    /** The person's open pull requests by the issue they close or name (link-rules.mjs openPrsByIssue). */
+    openByIssue() {
+      return openPrsByIssue(this.work.mine);
+    },
+
     /** The workspaces by name, for a workspace's or an agent's card references (next-up-refs.mjs). */
     workspaceRows() {
       return Object.fromEntries((home.workspaces || []).map((w) => [w.name, w]));
