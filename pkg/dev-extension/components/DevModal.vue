@@ -284,6 +284,7 @@ export default {
     this.closeLayer = openLayer(this.layer);
     // Its place in the pile, for the z-index: see `layerStyle`.
     this.depth = depthOf(this.layer);
+    modalStack.dialogs += 1;
     if (this.size === 'page') {
       modalStack.pages += 1;
     } else if (modalStack.pages > 0 && this.depth > 0) {
@@ -331,6 +332,7 @@ export default {
       window.visualViewport?.removeEventListener('scroll', this.onViewport);
     }
     this.closeLayer?.();
+    modalStack.dialogs = Math.max(0, modalStack.dialogs - 1);
     if (this.size === 'page') {
       modalStack.pages = Math.max(0, modalStack.pages - 1);
     } else if (this.inPage) {

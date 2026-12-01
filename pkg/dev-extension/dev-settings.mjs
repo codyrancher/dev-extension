@@ -43,6 +43,9 @@ export const DEV_SETTINGS_KEYS = {
   labPage: {
     env: 'DEV_LAB_PAGE', about: 'the id of the Confluence page whose table lists the shared lab instances (GET /lab). Unset: GET /lab says no lab page is set and reads nothing',
   },
+  suseLab: {
+    env: 'DEV_SUSE_LAB', about: 'on or off: Show SUSE lab connections. Unset: on when one is connected',
+  },
 };
 
 const DEV_SETTINGS_REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
@@ -117,7 +120,7 @@ function devSettingsTriageOwner(value, label) {
 /**
  * The settings from the ConfigMap's data and an env, each key checked and anything that does not
  * fit its shape taken as unset: `{ extensionRepo, skillsRepo, jiraBase, confluenceBase, jiraQueue,
- * jiraTriageOwner, instanceAdminOrgs, labPage }`.
+ * jiraTriageOwner, instanceAdminOrgs, labPage, suseLab }`.
  */
 export function devSettingsFrom(data = {}, env = {}) {
   return {
@@ -129,6 +132,7 @@ export function devSettingsFrom(data = {}, env = {}) {
     jiraTriageOwner:   devSettingsTriageOwner(devSettingsText(data, env, 'jiraTriageOwner'), env?.DEV_JIRA_TRIAGE_OWNER_LABEL),
     instanceAdminOrgs: [...new Set(devSettingsText(data, env, 'instanceAdminOrgs').split(/[\s,]+/).filter((id) => /^\d{1,12}$/.test(id)))],
     labPage:           /^\d{1,20}$/.test(devSettingsText(data, env, 'labPage')) ? devSettingsText(data, env, 'labPage') : '',
+    suseLab:           ['on', 'off'].includes(devSettingsText(data, env, 'suseLab')) ? devSettingsText(data, env, 'suseLab') : '',
   };
 }
 

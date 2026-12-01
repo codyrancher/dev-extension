@@ -1,0 +1,274 @@
+// Claude Code's sign-in, asked for in place (the fresh-install test of 2026-12-01, B4 and C8): the sheet's flow over
+// every screen the CLI's /login draws, the guard that never starts a login where Claude Code is signed in, the gate
+// in front of every action that starts an agent, every "Sign in" opening the sheet, and the chat's plain words.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  SIGNIN_COPY, SIGNIN_CHAT, SIGNIN_STEPS, SIGNIN_TITLE, SIGNIN_TRUST_MS, SIGNIN_SAY_MS,
+  signinScreen, signinNeeded, signinHealth, chatSignedOut, signinStart, signinSubmit,
+} from '../agent-signin.mjs';
+import { CONNECTIONS } from '../connections.mjs';
+import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
+
+const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
+
+// What claude 2.1.333 draws, as the screen read gives it (tmux capture-pane of an 80-column pane).
+const RULE = '─'.repeat(78);
+const SIGNED_OUT = [
+  ' ▐▛███▜▌   Claude Code v2.1.333',
+  '▝▜█████▛▘  Opus 5.5 · API Usage Billing',
+  '  ▘▘ ▝▝    /workspace/conversations',
+  '',
+  RULE,
+  '❯ ',
+  RULE,
+  '  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents       Not logged in · run /login',
+].join('\n');
+const SIGNED_IN = SIGNED_OUT.replace('Not logged in · run /login', '◐ medium · /effort');
+const METHOD = [
+  '❯ /login',
+  RULE,
+  ' Login',
+  '',
+  ' Claude Code can be used with your Claude subscription or billed based on API usage through your Console account.',
+  '',
+  ' Select login method:',
+  '',
+  ' ❯ 1. Claude account with subscription · Individual, Team, or Enterprise',
+  '   2. Anthropic Console account · API usage billing',
+  '   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI',
+  '',
+  ' Esc to cancel',
+].join('\n');
+const URL_FULL = 'https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Foauth%2Fcode%2Fcallback&scope=user%3Aprofile&code_challenge=abc&state=xyz';
+const PAGE = [
+  ' Browser didn\'t open? Use the URL below to sign in (c to copy)',
+  '',
+  ...URL_FULL.match(/.{1,80}/g),
+  '',
+  '',
+  ' Paste code here if prompted > ',
+].join('\n');
+const SUCCESS = `${ PAGE }\n\n Login successful. Press Enter to continue…`;
+const REFUSED = `${ PAGE }\n\n OAuth error: Invalid code`;
+
+/** A fake agent pod: each conversation's screens in turn, what was typed and pressed, and what was ended. */
+function fakeIo({ health = { cli: { claude: { state: 'signed-out' } } }, screens = [], afterLogin = [], afterCode = [], typed = 'SENT' } = {}) {
+  const log = { created: 0, typed: [], keys: [], ended: [] };
+  let clock = 0;
+  let queue = [...screens];
+  const io = {
+    log,
+    health:  async() => health,
+    create:  async() => {
+      log.created++;
+
+      return { id: 'agent-41' };
+    },
+    ready:   async() => true,
+    screen:  async() => (queue.length > 1 ? queue.shift() : queue[0] || ''),
+    type:    async(id, text) => {
+      log.typed.push([id, text]);
+      queue = text === '/login' ? [...afterLogin] : [...afterCode];
+
+      return typed;
+    },
+    keys:    async(id, keys, literal) => {
+      log.keys.push([id, keys, !!literal]);
+      if (keys[0] === '1' && afterLogin.length) {
+        queue = [PAGE];
+      }
+    },
+    end:     async(id) => {
+      log.ended.push(id);
+    },
+    sleep:   async(ms) => {
+      clock += ms;
+    },
+    now:     () => clock,
+  };
+
+  return io;
+}
+
+test('the screens of /login, read in the order they matter', () => {
+  assert.deepEqual(signinScreen(SIGNED_OUT), { step: 'signed-out' }, 'the footer\'s "Not logged in"');
+  assert.deepEqual(signinScreen(SIGNED_IN), { step: 'prompt' }, 'a prompt that says nothing about a login');
+  assert.deepEqual(signinScreen(METHOD), { step: 'method' });
+  assert.deepEqual(signinScreen(PAGE), { step: 'url', url: URL_FULL }, 'the page, its wrapped address joined');
+  assert.deepEqual(signinScreen(SUCCESS), { step: 'done' }, 'success outranks the page still above it');
+  assert.deepEqual(signinScreen(REFUSED), { step: 'refused' });
+  assert.deepEqual(signinScreen(`${ PAGE }\n That code wasn't accepted. It may be incomplete, expired, already used.`), { step: 'refused' });
+  assert.deepEqual(signinScreen(''), { step: '' });
+});
+
+test('the gate asks only for Claude Code read signed out, and not again just after this browser signed it in', () => {
+  const out = { cli: { claude: { state: 'signed-out' } } };
+  const now = 10 * SIGNIN_TRUST_MS;
+
+  assert.equal(signinNeeded(out, { now }), true);
+  assert.equal(signinNeeded({ cli: { claude: { state: 'signed-in' } } }, { now }), false);
+  assert.equal(signinNeeded({ cli: { claude: { state: 'unknown' } } }, { now }), false, 'a guess never stops an action');
+  assert.equal(signinNeeded(null, { now }), false);
+  assert.equal(signinNeeded(out, { cli: 'agy', now }), false, 'Antigravity is not this sheet\'s');
+  assert.equal(signinNeeded(out, { signedInAt: now - 60_000, now }), false, 'signed in here a minute ago');
+  assert.equal(signinNeeded(out, { signedInAt: now - SIGNIN_TRUST_MS, now }), true, 'past the five-minute read');
+
+  const health = { cli: { claude: { state: 'signed-out', detail: 'Claude is signed out.' }, agy: { state: 'signed-in' } }, attention: 2 };
+  const read = signinHealth(health, { signedInAt: now - 1000, now });
+
+  assert.equal(read.cli.claude.state, 'signed-in', 'the setup step, the inbox and Settings clear at once');
+  assert.equal(read.attention, 1);
+  assert.equal(read.cli.agy.state, 'signed-in');
+  assert.equal(signinHealth(health, { now }), health, 'without a sign-in here, as read');
+});
+
+test('a sign-in: started only where it is signed out, /login typed, a Claude account chosen, its page brought back', async() => {
+  const io = fakeIo({ screens: ['', SIGNED_OUT], afterLogin: [METHOD] });
+  const started = await signinStart(io);
+
+  assert.deepEqual(started, { step: 'url', id: 'agent-41', url: URL_FULL });
+  assert.equal(io.log.created, 1);
+  assert.deepEqual(io.log.typed, [['agent-41', '/login']]);
+  assert.deepEqual(io.log.keys, [['agent-41', ['1'], false]], 'the first method, a Claude account, chosen once');
+  assert.deepEqual(io.log.ended, [], 'kept for the code');
+});
+
+test('the guard: nothing is started where dev-api reads it signed in, and /login is never typed into a claude that does not say "Not logged in"', async() => {
+  const signedIn = fakeIo({ health: { cli: { claude: { state: 'signed-in' } } } });
+
+  assert.deepEqual(await signinStart(signedIn), { step: 'already' });
+  assert.equal(signedIn.log.created, 0, 'no conversation is even made');
+
+  // A stale health says signed out; the CLI itself does not.
+  const stale = fakeIo({ screens: [SIGNED_IN] });
+
+  assert.deepEqual(await signinStart(stale), { step: 'already' });
+  assert.deepEqual(stale.log.typed, [], 'no /login');
+  assert.deepEqual(stale.log.keys, []);
+  assert.deepEqual(stale.log.ended, ['agent-41'], 'its conversation goes');
+  assert.ok(SIGNIN_SAY_MS >= 10_000, 'a claude gets time to draw its footer');
+});
+
+test('a sign-in that cannot bring up its page says so and leaves nothing behind', async() => {
+  const io = fakeIo({ screens: [SIGNED_OUT], afterLogin: [SIGNED_OUT] });
+
+  await assert.rejects(signinStart(io), /Claude Code did not show its sign-in page\./);
+  assert.deepEqual(io.log.ended, ['agent-41']);
+  const refused = fakeIo({ screens: [SIGNED_OUT], typed: 'NOAGENT' });
+
+  await assert.rejects(signinStart(refused), /Claude Code did not take \/login \(NOAGENT\)\./);
+  assert.deepEqual(refused.log.ended, ['agent-41']);
+});
+
+test('the code: typed into the sign-in\'s claude only, Enter past its success, and its conversation ended', async() => {
+  const io = fakeIo({ screens: [PAGE], afterCode: [PAGE, SUCCESS] });
+
+  assert.deepEqual(await signinSubmit(io, 'agent-41', '  abc#xyz  '), { step: 'done' });
+  assert.deepEqual(io.log.typed, [['agent-41', 'abc#xyz']]);
+  assert.deepEqual(io.log.keys, [['agent-41', ['Enter'], false]]);
+  assert.deepEqual(io.log.ended, ['agent-41']);
+
+  const no = fakeIo({ screens: [PAGE], afterCode: [REFUSED] });
+
+  assert.deepEqual(await signinSubmit(no, 'agent-41', 'bad'), { step: 'refused' });
+  assert.deepEqual(no.log.ended, [], 'kept for Start over to end');
+
+  const dialog = fakeIo({ screens: [PAGE], afterCode: [SUCCESS], typed: 'DIALOG' });
+
+  assert.deepEqual(await signinSubmit(dialog, 'agent-41', 'abc'), { step: 'done' });
+  assert.deepEqual(dialog.log.keys.slice(0, 2), [['agent-41', ['abc'], true], ['agent-41', ['Enter'], false]], 'typed as keys when the paste prompt reads as a dialog');
+
+  const gone = fakeIo({ typed: 'NOPANE' });
+
+  assert.equal((await signinSubmit(gone, 'agent-41', 'abc')).step, 'failed');
+  assert.deepEqual((await signinSubmit(gone, 'agent-41', '   ')).step, 'refused', 'nothing to send');
+});
+
+test('the sheet: what it is and what it is for, the CLI\'s page, a masked box, one button; drawn over every Dev page', () => {
+  const sheet = read('components/AgentSignin.vue');
+
+  assert.equal(SIGNIN_COPY.title, 'Sign in to Claude Code');
+  assert.equal(SIGNIN_COPY.what, CONNECTIONS.agent.what, 'Settings\' words, shared');
+  assert.equal(SIGNIN_COPY.why, CONNECTIONS.agent.why);
+  assert.match(sheet, /<UiModal\n\s+:title="copy\.title"\n\s+width="sm"/);
+  assert.match(sheet, /<UiSecretInput\n\s+v-model="code"\n\s+connection="agent"/, 'the code is masked');
+  assert.match(sheet, /<UiSplitButton\n\s+variant="primary"/, 'one button, the library\'s');
+  assert.doesNotMatch(sheet, /<(div|span|button|a|input)\b|\bstyle=|\bclass=|<style/, 'ui primitives only');
+  assert.doesNotMatch(sheet, /\stitle="/, 'no native tooltips');
+  assert.doesNotMatch(JSON.stringify(SIGNIN_COPY), /\bDev\b/, 'the product is Workbench');
+  assert.deepEqual(SIGNIN_STEPS, ['starting', 'url', 'checking', 'done', 'already', 'refused', 'failed']);
+
+  const shell = read('pages/DevShell.vue');
+
+  assert.match(shell, /<AgentSignin\n\s+v-if="signinAsk\.open"\n\s+:key="`agent-signin-\$\{ signinAsk\.seq \}`"/);
+  const page = read('agent-signin.ts');
+
+  assert.match(page, /new URLSearchParams\(window\.location\.search\)\.get\('signin-preview'\)/, 'a preview of each step, for captures');
+  assert.match(page, /title: SIGNIN_TITLE, cli: 'claude', by: 'api', start: true,/, 'its own conversation, never listed in the drawer');
+  assert.match(page, /if \(!askHosted\(\)\) \{\n\s+return Promise\.resolve\(false\);/, 'nobody to ask, nothing started');
+  assert.equal(SIGNIN_TITLE, 'Claude Code sign-in');
+});
+
+test('every "Sign in" for Claude Code opens the sheet, and every action that starts an agent asks first', () => {
+  const gate = read('setup-status.ts');
+
+  assert.match(gate, /if \(need === 'agent'\) \{\n\s+if \(!await requireAgentSignin\(sources\.health, sources\.prefs\?\.cli \|\| 'claude'\)\) \{\n\s+return false;/);
+  assert.match(gate, /agent: +\(\) => askAgentSignin\(\),/, 'the setup step\'s own start');
+  assert.match(gate, /health: +signinHealth\(sources\.health, \{ signedInAt: agentSignedInAt\(\) \}\),/);
+
+  const inbox = read('inbox.ts');
+
+  assert.match(inbox, /case 'signin': \{\n\s+await closeInbox\(\);\n[\s\S]*?if \(!\/Antigravity\/\.test\(String\(item\?\.title \|\| ''\)\)\) \{\n\s+return \(await import\('\.\/agent-signin'\)\)\.askAgentSignin\(\);/, 'the bell\'s item');
+  assert.match(inbox, /if \(action\.service === 'agent'\) \{\n\s+return \(await import\('\.\/agent-signin'\)\)\.askAgentSignin\(\);/, 'an expired sign-in\'s item');
+  assert.match(read('components/connect/ConnectionsSection.vue'), /if \(id === 'agent'\) \{\n[^\n]*\n\s+await askAgentSignin\(\);/, 'Settings → Connections');
+  assert.match(read('chat-conversation.ts'), /async function login\(\): Promise<void> \{\n\s+error\.value = '';\n\s+await askAgentSignin\(\)/, 'the chat\'s Sign in');
+  assert.match(read('components/chat/ChatQuestion.vue'), /await askAgentSignin\(\{/, 'a pane already at the sign-in prompt');
+  // The actions that start an agent all pass through the gate with 'agent' (the tests of each pin their calls).
+  for (const [file, needs] of [
+    ['home/run-action.ts', /requireSetup\(\['github', 'agent'\]/],
+    ['components/WorkspaceRail.vue', /requireSetup\(\['github', 'agent', 'author'\]/],
+    ['components/WorkspacePr.vue', /requireSetup\(\['github', 'agent'\]/],
+    ['components/AgentPanel.vue', /requireSetup\(\['agent'\]/],
+  ]) {
+    assert.match(read(file), needs, file);
+  }
+});
+
+test('the chat says Claude Code is not signed in, in those words, with Sign in (C8)', () => {
+  assert.equal(chatSignedOut({ screen: SIGNED_OUT }), true, 'the footer');
+  assert.equal(chatSignedOut({ screen: SIGNED_IN }), false);
+  assert.equal(chatSignedOut({ cli: 'agy', screen: SIGNED_OUT }), false, 'Antigravity says its own');
+  const said = [{ role: 'user', text: 'Fix it' }, { role: 'note', tone: 'error', text: 'Not logged in · Please run /login' }];
+
+  assert.equal(chatSignedOut({ messages: said }), true, 'the CLI\'s own error, last');
+  assert.equal(chatSignedOut({ messages: [...said, { role: 'assistant', text: 'On it.' }] }), false, 'answered since');
+  assert.deepEqual(SIGNIN_CHAT, { line: 'Claude Code isn\'t signed in', action: 'Sign in' });
+
+  const chat = read('chat-conversation.ts');
+  const words = chat.slice(chat.indexOf('const SAY_FAILURE'), chat.indexOf('};', chat.indexOf('const SAY_FAILURE')));
+  const rail = read('conversations.ts');
+  const railWords = rail.slice(rail.indexOf('const SEND_FAILURE'), rail.indexOf('};', rail.indexOf('const SEND_FAILURE')));
+  const server = read('dev-api/server.mjs');
+  const serverWords = server.slice(server.indexOf('const PANE_SEND_FAILURE'), server.indexOf('};', server.indexOf('const PANE_SEND_FAILURE')));
+
+  for (const [name, text] of [['chat', words], ['rail', railWords], ['dev-api', serverWords]]) {
+    assert.ok(text.length > 100, name);
+    assert.doesNotMatch(text, /\bpane\b|\bshell\b|\btmux\b|\bbuffer\b|prompt box/i, `${ name }: no agent-pod words`);
+  }
+  assert.match(words, /NOAGENT: +'The agent isn\\'t running in this conversation, so your message wasn\\'t sent\./);
+  assert.doesNotMatch(read('chat-state.mjs'), /'Claude is not running in this pane'/);
+  assert.match(read('chat-state.mjs'), /\.replace\(\/,\? \*Ctrl-C for a shell\/i, ''\)/);
+});
+
+test('the preview of the chat line, and the page writes the sheet makes are all ones the aggregator already forwards', () => {
+  assert.match(read('chat-conversation.ts'), /const signedOut = computed\(\(\) => \(SIGNIN_PREVIEW === 'chat' && cli\.value !== 'agy'\) \|\| chatSignedOut\(/);
+  for (const [method, url] of [['POST', '/conversations'], ['POST', '/conversations/agent-41/type'], ['POST', '/conversations/agent-41/keys'], ['DELETE', '/conversations/agent-41']]) {
+    assert.ok(uiAggDevApiAllowed(method, url), `${ method } ${ url }`);
+  }
+});

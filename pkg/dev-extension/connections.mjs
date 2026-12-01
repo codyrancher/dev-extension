@@ -7,7 +7,7 @@
 // Pure, for node tests: connect.ts makes the calls and holds the state.
 
 import {
-  GITHUB_SCOPES, githubScopeHas, githubScopeList, githubTokenNewUrl,
+  GITHUB_SCOPES, githubScopeHas, githubScopeList, githubTokenNewUrl, githubScopesWithout,
 } from './github-scopes.mjs';
 
 /**
@@ -252,7 +252,7 @@ export const CONNECTIONS = {
     title:    'Connect Jira',
     what:     'A personal access token for Jira on <host>.',
     why:      'During interrupt duty your agents read and update the bugs in your team\'s Jira queue with it, to triage, reproduce and fix them. My Work\'s Jira list uses it too.',
-    create:   'Create a token in Jira and name it Rancher Dev.',
+    create:   'Create a token in Jira and name it Workbench.',
     steps:    [{ id: 'token', fields: [{ key: 'JIRA_TOKEN', label: 'Paste the token', kind: 'token' }] }],
     keys:     ['JIRA_TOKEN'],
     hint:     'last4',
@@ -272,7 +272,7 @@ export const CONNECTIONS = {
     title:    'Connect Confluence',
     what:     'A personal access token for Confluence on <host>.',
     why:      'Your agents read the interrupt duty notes and the lab page for reaching Harvester and the shared lab instances with it. It also lets them search Confluence for you.',
-    create:   'Create a token in Confluence and name it Rancher Dev.',
+    create:   'Create a token in Confluence and name it Workbench.',
     steps:    [{ id: 'token', fields: [{ key: 'CONFLUENCE_TOKEN', label: 'Paste the token', kind: 'token' }] }],
     keys:     ['CONFLUENCE_TOKEN'],
     hint:     'last4',
@@ -317,7 +317,7 @@ export const CONNECTIONS = {
     steps:    [
       { id: 'profile', fields: [{ key: 'VPN_PROFILE', label: 'Profile file', kind: 'file' }] },
       { id: 'login', fields: [{ key: 'VPN_USERNAME', label: 'Username', kind: 'text' }, { key: 'VPN_PASSWORD', label: 'Password', kind: 'password' }] },
-      { id: 'probe', optional: true, fields: [{ key: 'VPN_PROBE', label: 'A machine that only answers on the VPN (host:port), so Dev can tell you when it is up.', kind: 'text' }] },
+      { id: 'probe', optional: true, fields: [{ key: 'VPN_PROBE', label: 'A machine that only answers on the VPN (host:port), so Workbench can tell you when it is up.', kind: 'text' }] },
       { id: 'code', fields: [{ key: 'VPN_CODE', label: 'One-time code', kind: 'code' }] },
     ],
     keys:     ['VPN_REMOTE', 'VPN_PROBE', 'VPN_USERNAME', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH'],
@@ -447,6 +447,33 @@ export const CONNECTIONS = {
 
 /** The order of section 3: rows in "Yours" and in its fold follow it. */
 export const CONNECTION_ORDER = ['github', 'agent', 'jira', 'confluence', 'figma', 'vpn', 'aws', 'registry'];
+
+/**
+ * The connections that only make sense inside SUSE's lab: SUSE's Jira and Confluence (fixed servers), the lab's VPN
+ * and the SUSE registry. Workbench is a Rancher extension for anyone, and a new person was offered all four as their
+ * own (the fresh-install test, C7). They are a group of their own in Settings → Connections, shown, and asked for, only
+ * while Settings' "Show SUSE lab connections" is on.
+ */
+export const CONNECTION_SUSE_LAB = ['jira', 'confluence', 'vpn', 'registry'];
+
+/** The switch's words: its label, and the line under it. */
+export const CONNECTION_SUSE_LAB_COPY = {
+  label: 'Show SUSE lab connections',
+  what:  'Jira, Confluence, the VPN and the SUSE registry, for work inside SUSE\'s lab.',
+};
+
+/**
+ * Whether the SUSE lab connections are shown and asked for: the switch's setting (`on`, `off`) when it was set, else on
+ * exactly when one of them is connected (`connected`, the ids saved), so a Rancher that uses them keeps them and a new
+ * one does not see them.
+ */
+export function connectionSuseLabOn(setting = '', connected = []) {
+  if (setting === 'on' || setting === 'off') {
+    return setting === 'on';
+  }
+
+  return CONNECTION_SUSE_LAB.some((id) => (connected || []).includes(id));
+}
 
 /** The secret kinds: every field of one of these is a masked UiSecretInput (S-1). */
 export const CONNECTION_SECRET_KINDS = ['token', 'password', 'code', 'pem'];
@@ -712,9 +739,10 @@ export function connectionGithubOutcome(user, sso = '', value = '', current = ''
       ...ok, state: 'different-login', tone: 'attention', canSave: true, differentLogin: login, sentence: `This token is for @${ login }, not @${ was }. Workspaces already made keep pushing to @${ was }'s forks until they are recreated.`,
     };
   }
+  // Only optional ones: the sheet's face becomes "Continue without them", and the line says what will not work (C2).
   if (missingWanted.length) {
     return {
-      ...ok, state: 'missing-wanted', tone: 'attention', saveAnyway: true, sentence: `This token is missing ${ githubScopeList(missingWanted) }.`, link: CONNECTION_GITHUB_EVERY_SCOPE,
+      ...ok, state: 'missing-wanted', tone: 'attention', saveAnyway: true, sentence: githubScopesWithout(missingWanted), link: CONNECTION_GITHUB_EVERY_SCOPE,
     };
   }
 
@@ -980,11 +1008,17 @@ export function connectionExtras(id, { set = false } = {}) {
 /**
  * Settings → Connections' groups, from a `{ <id>: state }` map:
  *   - `yours`, `fold`, `shared` kept for compatibility with existing callers/tests
- *   - `services`: grouped by source/service (`GitHub`, `Coding agent`, `Atlassian`, `Design & network`, `Infrastructure & provisioning`),
- *     with any unconnected personal connections folded under `Not connected yet (N)`.
+ *   - `services`: grouped by source/service (`GitHub`, `Coding agent`, `Figma`, `AWS`), with any unconnected personal
+ *     connections folded under `Not connected yet (N)`, and `SUSE lab` (CONNECTION_SUSE_LAB, connected or not) last
+ *     while `lab` is on; `lab` is that group's rows. The SUSE lab rows are never in `yours` or `fold`.
  */
-export function connectionGroups(states = {}, { admin = false, settings = {}, now = Date.now() } = {}) {
-  const rows = CONNECTION_ORDER.map((id) => connectionRow(id, { ...(states[id] || {}), admin, settings, now })).filter(Boolean);
+export function connectionGroups(states = {}, {
+  admin = false, settings = {}, now = Date.now(), lab = true,
+} = {}) {
+  const all = CONNECTION_ORDER.map((id) => connectionRow(id, { ...(states[id] || {}), admin, settings, now })).filter(Boolean);
+  // The SUSE lab connections are in their own group, connected or not, and nowhere at all while it is off (C7).
+  const labRows = lab ? all.filter((r) => CONNECTION_SUSE_LAB.includes(r.id)) : [];
+  const rows = all.filter((r) => !CONNECTION_SUSE_LAB.includes(r.id));
   let yours = rows.filter((r) => r.status !== 'not-connected');
   let fold = rows.filter((r) => r.status === 'not-connected');
 
@@ -1004,16 +1038,13 @@ export function connectionGroups(states = {}, { admin = false, settings = {}, no
   const services = [
     { id: 'github', label: 'GitHub', rows: pickRows(['github', 'browser', 'rancher-oauth']) },
     { id: 'agent', label: 'Coding agent', rows: pickRows(['agent']) },
-    { id: 'jira', label: 'Jira', rows: pickRows(['jira']) },
-    { id: 'confluence', label: 'Confluence', rows: pickRows(['confluence']) },
     { id: 'figma', label: 'Figma', rows: pickRows(['figma']) },
-    { id: 'vpn', label: 'VPN', rows: pickRows(['vpn']) },
     { id: 'aws', label: 'AWS', rows: pickRows(['aws']) },
-    { id: 'registry', label: 'SUSE registry', rows: pickRows(['registry']) },
+    { id: 'suse-lab', label: 'SUSE lab', rows: labRows },
   ].filter((g) => g.rows.length > 0);
 
   return {
-    yours, fold, shared, services,
+    yours, fold, shared, services, lab: labRows,
   };
 }
 
@@ -1303,7 +1334,7 @@ export function connectionAuthorSentence({
     mid:   ' and pushed to your fork ',
     fork:  `${ login }/${ repoName }`,
     tail:  '.',
-    noFork: `You do not have a fork of ${ repo } yet. Dev will create ${ login }/${ repoName } on GitHub.`,
+    noFork: `You do not have a fork of ${ repo } yet. Workbench will create ${ login }/${ repoName } on GitHub.`,
   };
 }
 
@@ -1376,4 +1407,4 @@ export function connectionLooksSecret(text) {
 }
 
 /** The composer's warning (the design's row 10, approved). */
-export const CONNECTION_CHAT_WARNING = 'That looks like a token. Enter it where Dev asks for it, not in chat.';
+export const CONNECTION_CHAT_WARNING = 'That looks like a token. Enter it where Workbench asks for it, not in chat.';

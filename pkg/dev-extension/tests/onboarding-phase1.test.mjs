@@ -43,6 +43,7 @@ test('every key the patch route accepts comes back out of prefsOf, and a key thi
     },
     discussions: { 'r#1:2': { session: 's', at: 't' } },
     setupDone: 'done', githubUser: 'octo', notesBackup: 'disabled', setupLater: ['jira'], interruptDuty: 'on', inbox: { github: { fp: 'none', dismissed: 1 } }, firstSteps: { since: '2026-11-29T00:00:00.000Z' },
+    closedConversations: { 'p-ws-1': '2026-12-01T00:00:00.000Z' },
     fromANewerRelease: { kept: true, deep: { x: 1 } },
   };
   const out = prefsFromStored(stored);
@@ -311,7 +312,7 @@ test('GitHub: todo with no token, failed when GitHub refused it, done with the l
 
 test('access is a fact for administrators, never a choice; integrations are done by their keys, and Later is kept from either store', () => {
   assert.equal(stepOf(setupStatusOf(base({ install: install('ready', { admin: false }) })), 'access'), undefined);
-  assert.deepEqual([stepOf(setupStatusOf(base()), 'access').state, stepOf(setupStatusOf(base()), 'access').label], ['done', 'Only administrators can use Dev']);
+  assert.deepEqual([stepOf(setupStatusOf(base()), 'access').state, stepOf(setupStatusOf(base()), 'access').label], ['done', 'Only administrators can use Workbench']);
   assert.equal(stepOf(setupStatusOf(base({ laterHere: ['jira'] })), 'jira').later, true, 'put off in this browser while dev-api does not keep setupLater');
   const s = setupStatusOf(base({ keys: ['GH_TOKEN', 'JIRA_TOKEN', 'VPN_USERNAME'], prefs: { cli: 'claude', setupLater: ['figma'], notesBackup: 'disabled' } }));
 
@@ -348,7 +349,8 @@ test('requireSetup: never throws, never navigates, lets the action run where nob
 
   assert.match(fn, /if \(!setupPromptHosted\(\)\) \{\n\s+return true;/);
   assert.match(fn, /openSetupPrompt\('github', why\)/);
-  assert.match(fn, /if \(need === 'agent' \|\| !step \|\| step\.state === 'done'\) \{\n\s+continue;/, 'the agent is never asked before it starts (P3, D1)');
+  assert.match(fn, /if \(need === 'agent'\) \{\n\s+if \(!await requireAgentSignin\(sources\.health, sources\.prefs\?\.cli \|\| 'claude'\)\) \{\n\s+return false;\n\s+\}\n\s+continue;/, 'the agent\'s choice is never asked; Claude Code\'s sign-in is, when it is read signed out (fresh install B4)');
+  assert.match(fn, /if \(!step \|\| step\.state === 'done'\) \{\n\s+continue;/);
   assert.match(fn, /promptForSecret\(need, why\)/);
   assert.match(fn, /\} catch \{[\s\S]*return true;/);
   assert.doesNotMatch(fn, /router|\$router|location/);
@@ -421,7 +423,7 @@ test('nothing in the page can make or bind a role that grants Dev, and no card i
   for (const file of ['pages/Setup.vue', 'components/setup/ClusterSetup.vue', 'setup-status.mjs', 'install-previews.mjs', 'product.ts', 'install-state.ts']) {
     assert.doesNotMatch(read(file), /for administrators for now|Only Rancher administrators can use|no-access|not-set-up|devRegistered/, file);
   }
-  assert.match(fs.readFileSync(path.join(PKG, '..', '..', 'README.md'), 'utf8'), /Dev is meant for a Rancher that one person uses, and that person must be a Rancher administrator\./);
+  assert.match(fs.readFileSync(path.join(PKG, '..', '..', 'README.md'), 'utf8'), /Workbench is meant for a Rancher that one person uses, and that person must be a Rancher administrator\./);
   assert.match(read('product.ts'), /if \(!ok && \(installState\.devApiStatus >= 500 \|\| installState\.devApiStatus === 0\)\) \{\n\s+markNeedsAdmin\(\);/, 'only a dev-api that is not answering holds a page that is not an administrator\'s');
   assert.doesNotMatch(read('components/setup/ClusterSetup.vue') + read('setup-status.mjs'), /Dev user role|opens by itself within/);
   for (const file of ['connections.mjs', 'secret-prompt.ts']) {
@@ -629,6 +631,6 @@ test('live differing from stable pulses the switcher and the Live entries slowly
   assert.match(read('pages/DevShell.vue'), /:pulse="pulse"\n\s+:aria-label="switcherLabel"/);
   const menu = read('components/LiveMenu.vue');
 
-  assert.match(menu, /data-testid="dev-menu-live-switch"[\s\S]{0,200}:pulse="!!\(liveDiff && liveDiff\.differs\)"\n\s+:aria-label="liveDiff && liveDiff\.differs \? `Switch this tab to Dev Live\. \$\{ liveDiff\.why \}` : undefined"/);
-  assert.match(menu, /data-testid="dev-menu-live-open"\n\s+:pulse="!!\(liveDiff && liveDiff\.differs\)"\n\s+:aria-label="liveDiff && liveDiff\.differs \? `Open Dev Live in a new tab\. \$\{ liveDiff\.why \}` : undefined"/);
+  assert.match(menu, /data-testid="dev-menu-live-switch"[\s\S]{0,200}:pulse="!!\(liveDiff && liveDiff\.differs\)"\n\s+:aria-label="liveDiff && liveDiff\.differs \? `Switch this tab to Workbench Live\. \$\{ liveDiff\.why \}` : undefined"/);
+  assert.match(menu, /data-testid="dev-menu-live-open"\n\s+:pulse="!!\(liveDiff && liveDiff\.differs\)"\n\s+:aria-label="liveDiff && liveDiff\.differs \? `Open Workbench Live in a new tab\. \$\{ liveDiff\.why \}` : undefined"/);
 });

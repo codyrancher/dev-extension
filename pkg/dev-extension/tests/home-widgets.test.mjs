@@ -84,7 +84,8 @@ test('the widgets wait for the first read of the layout, so the page never draws
   // A connected person never sees "Connect GitHub" while their token is still being checked.
   assert.match(store, /if \(home\.setup && !home\.setup\.checked && !home\.setup\.untracked\) \{\n\s+return 'unknown';/);
   for (const name of ['PrListWidget', 'IssueListWidget']) {
-    assert.match(read(`components/home/widgets/${ name }.vue`), /return !home\.queue\.work && \(!home\.queue\.heard \|\| \(!!home\.setup && !home\.setup\.checked\)\);/, name);
+    // And while GitHub, just connected, has not been read with it yet (the fresh-install test, W2).
+    assert.match(read(`components/home/widgets/${ name }.vue`), /return \(!home\.queue\.work && \(!home\.queue\.heard \|\| \(!!home\.setup && !home\.setup\.checked\)\)\) \|\| queueSyncingNow\(\);/, name);
   }
 });
 
@@ -193,5 +194,5 @@ test('no template attribute holds a backslash-quote, which ends the attribute an
 });
 
 test('rows are blocked, not failed, while Dev is installing', () => {
-  assert.match(read('components/home/WorkRow.vue'), /return home\.setup\?\.checked && home\.setup\.canAct === false \? 'Waiting for Dev to finish installing' : '';/);
+  assert.match(read('components/home/WorkRow.vue'), /return home\.setup\?\.checked && home\.setup\.canAct === false \? 'Waiting for Workbench to finish installing' : '';/);
 });

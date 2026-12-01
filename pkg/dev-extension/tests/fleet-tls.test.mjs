@@ -11,7 +11,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { fleetTlsBlocked, fleetTlsSetting, FLEET_TLS_FIX } from '../fleet-tls.mjs';
+import {
+  fleetTlsBlocked, fleetTlsSetting, FLEET_TLS_FIX, FLEET_TLS_SETTING, FLEET_TLS_SYSTEM_STORE, FLEET_TLS_SETTING_PAGE,
+} from '../fleet-tls.mjs';
 import { installChecksFrom, installCheckFleet, installCheckPreview, INSTALL_CHECK_PREVIEWS } from '../install-checks.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -40,7 +42,23 @@ test('the setup line: ok, or a blocking error that says which settings and what 
   assert.equal(bad.blocks, true, 'setup would finish and no workspace would ever start');
   assert.equal(bad.text, 'Fleet can\'t trust this Rancher\'s certificate, so no workspace would start.');
   assert.equal(bad.quote, 'agent-tls-mode is strict and cacerts is empty');
-  assert.match(bad.fix, /set agent-tls-mode to System Store, then press Check again\.$/);
+  assert.match(bad.fix, /Press Set it for me to set agent-tls-mode to System Store, or set it yourself in Rancher's Global Settings and press Check again\.$/);
+});
+
+// The fresh-install test, C4: the card offers the change itself and a link straight to the setting, then checks again.
+test('Set it for me: the setup card changes agent-tls-mode as the administrator and checks again; the setting\'s page is one press away', () => {
+  const reader = fs.readFileSync(path.join(HERE, '..', 'install-checks.ts'), 'utf8');
+  const card = fs.readFileSync(path.join(HERE, '..', 'components', 'setup', 'ClusterSetup.vue'), 'utf8');
+  const sites = fs.readFileSync(path.join(HERE, 'page-write-sites.mjs'), 'utf8');
+
+  assert.equal(FLEET_TLS_SETTING, 'agent-tls-mode');
+  assert.equal(FLEET_TLS_SYSTEM_STORE, 'system-store');
+  assert.equal(FLEET_TLS_SETTING_PAGE, '/dashboard/c/_/settings/management.cattle.io.setting/agent-tls-mode?mode=edit');
+  assert.match(reader, /export async function setAgentTlsModeSystemStore\(\)[\s\S]*?method: 'PUT'[\s\S]*?value: FLEET_TLS_SYSTEM_STORE/);
+  assert.match(card, /await setAgentTlsModeSystemStore\(\);\n\s+this\.check\(\);/, 'then every check again');
+  assert.match(card, /\{ id: 'fix-fleet', label: 'Set it for me' \}/);
+  assert.match(card, /\{ id: 'open-fleet-setting', label: 'Open the agent-tls-mode setting' \}/);
+  assert.match(sites, /'install-checks\.ts:setAgentTlsModeSystemStore':\s+\['admin-choice'\]/);
 });
 
 test('the line runs with the others, says an unread setting as such, and has a preview', () => {

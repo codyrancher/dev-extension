@@ -42,7 +42,7 @@ export default {
 
     /** The face's words, which the sheet's title and its first line repeat. */
     faceLabel() {
-      return this.from === 'failed' ? 'Remove what was created' : this.reinstall ? 'Remove everything' : 'Remove Dev';
+      return this.from === 'failed' ? 'Remove what was created' : this.reinstall ? 'Remove everything' : 'Remove Workbench';
     },
 
     groups() {
@@ -62,7 +62,7 @@ export default {
     cloudLine() {
       const c = this.facts?.clouds || [];
 
-      return c.length ? `${ c.length } ${ c.length === 1 ? 'Rancher' : 'Ranchers' } made from Dev ${ c.length === 1 ? 'is' : 'are' } running in AWS and cost money: ${ c.map((x) => `${ x.name }${ x.type || x.region ? ` (${ [x.type, x.region].filter(Boolean).join(', ') })` : '' }`).join(' and ') }.` : '';
+      return c.length ? `${ c.length } ${ c.length === 1 ? 'Rancher' : 'Ranchers' } made from Workbench ${ c.length === 1 ? 'is' : 'are' } running in AWS and cost money: ${ c.map((x) => `${ x.name }${ x.type || x.region ? ` (${ [x.type, x.region].filter(Boolean).join(', ') })` : '' }`).join(' and ') }.` : '';
     },
   },
 
@@ -105,20 +105,20 @@ export default {
 
 <template>
   <UiModal
-    :title="from === 'failed' ? `Remove what setup created on ${ host }` : `${ reinstall ? 'Remove everything from' : 'Remove Dev from' } ${ host }`"
+    :title="from === 'failed' ? `Remove what setup created on ${ host }` : `${ reinstall ? 'Remove everything from' : 'Remove Workbench from' } ${ host }`"
     width="md"
     data-testid="remove-dev-sheet"
     @close="$emit('close')"
   >
     <Stack gap="4">
       <UiText as="p">
-        Nothing is deleted until you press {{ faceLabel }}. Dev does it in a safe order and shows each step.
+        Nothing is deleted until you press {{ faceLabel }}. Workbench does it in a safe order and shows each step.
       </UiText>
       <UiStatusLine
         v-if="error"
         state="error"
       >
-        Dev couldn't read what is on this Rancher.
+        Workbench couldn't read what is on this Rancher.
         <template #quote>
           {{ error }}
         </template>

@@ -115,7 +115,7 @@ test('the toggle writes only from setDuty, one PATCH per press, falls back to th
   assert.match(src, /export async function setDuty\(on: boolean\)[\s\S]*?patchPrefs\(\[\{ op: 'set', path: 'interruptDuty', value \}\]\)/);
   assert.match(src, /if \(dutyRefused\(e\)\) \{\s*writeLocal\(value\);/);
   assert.match(src, /addEventListener\('storage', onStorage\)/);
-  assert.match(src, /export const DUTY_LOCAL_NOTE = 'On this browser only until Dev is updated';/);
+  assert.match(src, /export const DUTY_LOCAL_NOTE = 'On this browser only until Workbench is updated';/);
   // Every localStorage access is guarded: a private window throws on it.
   for (const use of src.matchAll(/window\.localStorage\.\w+\(/g)) {
     const before = src.slice(0, use.index);

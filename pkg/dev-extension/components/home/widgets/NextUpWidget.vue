@@ -29,9 +29,10 @@ import {
 } from '../../../next-up.mjs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
 import { emptySentence, whyWithFirstTime } from '../../../first-run-copy.mjs';
+import { srSentences } from '../../../sr-text.mjs';
 import { firstStepsShown } from '../../../home/first-steps';
 import {
-  home, homeRepo, dependabotOf, readDependabot, workspaceOf, prWork, refreshHome, serviceState,
+  home, homeRepo, dependabotOf, readDependabot, workspaceOf, prWork, refreshHome, serviceState, queueSyncingNow,
 } from '../../../home/home-data';
 import { connectionWidgetLine } from '../../../connections.mjs';
 import { ask as askConnect } from '../../../connect';
@@ -370,7 +371,15 @@ export default {
      * token, or a token that stopped working, is not a failure to read: it is the one quiet line below (P3).
      */
     queueMissing() {
-      return !home.queue.work && home.queue.standing?.state === 'unavailable' && !this.githubLine ? home.queue.standing.note : '';
+      return !home.queue.work && home.queue.standing?.state === 'unavailable' && !this.githubLine && !this.syncing ? home.queue.standing.note : '';
+    },
+
+    /**
+     * GitHub is connected and has not been read with it yet (W2): the list says it is loading, never that nothing is
+     * waiting, and keeps its skeletons until GitHub's half is there.
+     */
+    syncing() {
+      return queueSyncingNow();
     },
 
     /** GitHub not connected, or disconnected: "Connect GitHub to see this." or "GitHub is disconnected.", in place. */
@@ -667,8 +676,7 @@ export default {
      * how long it has waited, its number, workspace, author and repository.
      */
     hiddenFacts(item, group) {
-      return [this.stateOf(item, group), item.at ? `waiting ${ ago(item.at) }` : '', factsOf(item), (item.chips || []).length ? `also ${ item.chips.join(', ') }` : '']
-        .filter(Boolean).join('. ');
+      return srSentences([this.stateOf(item, group), item.at ? `waiting ${ ago(item.at) }` : '', factsOf(item), (item.chips || []).length ? `also ${ item.chips.join(', ') }` : '']);
     },
 
     ageOf(item) {
@@ -1150,7 +1158,7 @@ export default {
         />
         <!-- Empty (onboarding P4, R10): what Next up is and what a card's press does, then that nothing waits. -->
         <UiNoticeRow
-          v-else-if="!loading && !hero && !queueMissing"
+          v-else-if="!loading && !hero && !queueMissing && !syncing"
           as="div"
           tone="muted"
           quiet-message
@@ -1179,8 +1187,16 @@ export default {
             Loading: three decision cards in the tier's own shape (nextup-cards-v3.md §2.5), a title bar, a prep bar and
             the action's bar, so nothing moves when the list lands.
           -->
+          <UiText
+            v-if="syncing"
+            role="status"
+            tone="muted"
+            data-testid="next-up-syncing"
+          >
+            Loading your issues and pull requests from GitHub…
+          </UiText>
           <UiList
-            v-if="loading"
+            v-if="loading || (syncing && !flat.length)"
             grid
             :max-cols="1"
             label="Next up, loading"

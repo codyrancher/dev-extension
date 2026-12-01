@@ -93,10 +93,14 @@ export const MY_WORK_PR_FIELDS = `
  * And of an issue: its milestone, and when it became the person's - which only the timeline records,
  * filtered to the one event type and read from the end, since the last assignment is the one that
  * counts. An issue older than the timeline has none and reads as unknown rather than as the epoch.
+ * And how many open pull requests GitHub links to it (closing keywords, or the Development box), so
+ * First steps never offers to start a fix that already has one (the fresh-install test, W1). The count
+ * comes with an issue's next whole read: an issue held from before it reads as none.
  */
 export const MY_WORK_ISSUE_FIELDS = `
     milestone { title url dueOn }
-    timelineItems(last: 20, itemTypes: [ASSIGNED_EVENT]) { nodes { ... on AssignedEvent { createdAt assignee { ... on User { login } } } } }`;
+    timelineItems(last: 20, itemTypes: [ASSIGNED_EVENT]) { nodes { ... on AssignedEvent { createdAt assignee { ... on User { login } } } } }
+    closedByPullRequestsReferences(first: 1, includeClosedPrs: false) { totalCount }`;
 
 /** One issue as the pool and the tracker draw it. */
 const MY_WORK_ISSUE_ROW = `
@@ -286,6 +290,7 @@ export function myWorkShow(node, me = '') {
     milestoneUrl: String(node?.milestone?.url || ''),
     milestoneDue: String(node?.milestone?.dueOn || ''),
     assignedAt:   assigned.length ? String(assigned[assigned.length - 1].createdAt || '') : '',
+    linkedPrs:    Number(node?.closedByPullRequestsReferences?.totalCount) || 0,
   };
 }
 
@@ -549,6 +554,7 @@ export function myWorkQueue({
       milestoneUrl:  show.milestoneUrl || '',
       milestoneDue:  show.milestoneDue || '',
       assignedAt:    show.assignedAt || '',
+      linkedPrs:     Number(show.linkedPrs) || 0,
       projectStatus: boards.map?.[key] || null,
     };
   });

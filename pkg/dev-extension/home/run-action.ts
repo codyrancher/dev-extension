@@ -87,14 +87,14 @@ function whyOf(id: string, row: Json): string {
   const n = row?.number ? ` #${ row.number }` : (row?.key ? ` ${ row.key }` : '');
 
   return {
-    review:            `To review${ n }, Dev makes a workspace and starts your coding agent on it.`,
-    fix:               `To fix${ n }, Dev makes a workspace and starts your coding agent on it.`,
-    'fix-ci':          `To fix the checks on${ n }, Dev makes a workspace and starts your coding agent on it.`,
-    'alert-fix':       'To fix this advisory, Dev makes a workspace and starts your coding agent on it.',
-    'bot-review':      `To review the Dependabot bump${ n }, Dev starts your coding agent on it.`,
-    'jira-triage':     `To triage${ n }, Dev reads it from Jira and starts your coding agent on it.`,
-    'start-workspace': `To make a workspace for${ n }, Dev clones the repository with your GitHub token.`,
-  }[id] || 'Dev needs this before it can start the work.';
+    review:            `To review${ n }, Workbench makes a workspace and starts your coding agent on it.`,
+    fix:               `To fix${ n }, Workbench makes a workspace and starts your coding agent on it.`,
+    'fix-ci':          `To fix the checks on${ n }, Workbench makes a workspace and starts your coding agent on it.`,
+    'alert-fix':       'To fix this advisory, Workbench makes a workspace and starts your coding agent on it.',
+    'bot-review':      `To review the Dependabot bump${ n }, Workbench starts your coding agent on it.`,
+    'jira-triage':     `To triage${ n }, Workbench reads it from Jira and starts your coding agent on it.`,
+    'start-workspace': `To make a workspace for${ n }, Workbench clones the repository with your GitHub token.`,
+  }[id] || 'Workbench needs this before it can start the work.';
 }
 
 /**

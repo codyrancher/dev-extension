@@ -998,7 +998,7 @@ export default {
           size="md"
           tone="secondary"
         >
-          This agent can see everything in Dev on this Rancher and acts as you, with your access. Pick a prompt to put it in the box, then change it or send it.
+          This agent can see everything in Workbench on this Rancher and acts as you, with your access. Pick a prompt to put it in the box, then change it or send it.
         </UiText>
         <Stack gap="1">
           <UiLinkAction

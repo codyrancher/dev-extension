@@ -380,7 +380,7 @@ async function handOff(wanted: Json, key: string): Promise<void> {
     });
   } else if (outcome.state === 'failed') {
     tell({
-      key: `failed ${ wanted.purpose } ${ wanted.version }`, kind: 'error', title: `${ wanted.version } was not installed`, message: `${ outcome.why }. This Rancher stays on ${ OUR_VERSION }; an administrator's next Dev page tries again, or update Dev Extension from Rancher's Extensions page.`,
+      key: `failed ${ wanted.purpose } ${ wanted.version }`, kind: 'error', title: `${ wanted.version } was not installed`, message: `${ outcome.why }. This Rancher stays on ${ OUR_VERSION }; an administrator's next Workbench page tries again, or update Workbench from Rancher's Extensions page.`,
     });
   }
 }

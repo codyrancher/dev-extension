@@ -90,6 +90,8 @@ import {
 import { agentPod, sessionCommand } from './agent';
 import { taskDone } from './task-done';
 import { connectionLooksSecret } from './connections.mjs';
+import { chatSignedOut } from './agent-signin.mjs';
+import { askAgentSignin, SIGNIN_PREVIEW } from './agent-signin';
 import type { SessionMode } from './agent';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -231,14 +233,17 @@ const MIME: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml',
 };
 
-/** What the send script can end with, said the way the chat shows it. */
+/**
+ * What the send script can end with, said the way the chat shows it: in plain words, without the agent pod's
+ * own (a pane, a shell, tmux), which said nothing a person could act on (the fresh-install test, C8).
+ */
 const SAY_FAILURE: Record<string, string> = {
-  NOAGENT:  'this conversation\'s pane is at a shell, not the agent, so nothing was typed into it - open the terminal to see why the agent stopped',
-  NOBUFFER: 'the agent pod would not take the message: tmux refused the buffer it is pasted from',
-  NOPANE:   'this conversation has no pane running to type into - reopen it and it will start again',
-  STUCK:    'the message reached the conversation but it would not take it: the text is sitting in its prompt box unsent',
-  NOTTYPED: 'the pane never took the message: its prompt box is exactly as it was. It may have been compacting - try again',
-  DIALOG:   'the terminal is showing a dialog, so nothing was typed (Enter would have answered it) - answer it above or in the terminal, then send again',
+  NOAGENT:  'The agent isn\'t running in this conversation, so your message wasn\'t sent. The terminal view shows why it stopped.',
+  NOBUFFER: 'Your message couldn\'t be handed to the agent. Send it again.',
+  NOPANE:   'This conversation isn\'t running. Open it again and it starts where it left off.',
+  STUCK:    'Your message reached the agent but wasn\'t sent: it is still in the agent\'s message box. Send it again.',
+  NOTTYPED: 'The agent didn\'t take your message. It may have been tidying up the conversation; send it again.',
+  DIALOG:   'The agent is asking you something first, so your message wasn\'t sent. Answer it above, then send again.',
 };
 
 export function escapeText(text: unknown): string {
@@ -1055,6 +1060,12 @@ export function useConversation(source: () => ConversationSource) {
   const paneTail = computed(() => pane.value.picker?.prompt || paneText.value.split('\n').filter((l) => l.trim()).slice(-6).join('\n'));
 
   /**
+   * Claude Code says it is not signed in, in its footer or as the last thing the conversation said (C8): the chat
+   * says so in those words, with Sign in, rather than whatever a send then failed with. `?signin-preview=chat` draws it.
+   */
+  const signedOut = computed(() => (SIGNIN_PREVIEW === 'chat' && cli.value !== 'agy') || chatSignedOut({ cli: cli.value, screen: paneText.value, messages: messages.value }));
+
+  /**
    * When a subagent last wrote, said the way a turn's own stamp says it.
    *
    * Relative, not the wall clock, for the reason ChatTurn gives: in a conversation the
@@ -1195,7 +1206,7 @@ export function useConversation(source: () => ConversationSource) {
       const said = await typeIntoConversation(paneId.value, text);
 
       if (said !== 'SENT') {
-        throw new Error(SAY_FAILURE[said] || `the pane did not take the message${ said ? `: ${ said }` : '' }`);
+        throw new Error(SAY_FAILURE[said] || `The agent didn't take your message${ said ? ` (${ said })` : '' }. Send it again.`);
       }
 
       return;
@@ -1223,7 +1234,7 @@ export function useConversation(source: () => ConversationSource) {
     const said = out.trim().split('\n').pop() || '';
 
     if (said !== 'SENT') {
-      throw new Error(SAY_FAILURE[said] || `the pane did not take the message${ out.trim() ? `: ${ out.trim().slice(-160) }` : '' }`);
+      throw new Error(SAY_FAILURE[said] || `The agent didn't take your message${ out.trim() ? `: ${ out.trim().slice(-160) }` : '' }`);
     }
   }
 
@@ -1241,7 +1252,7 @@ export function useConversation(source: () => ConversationSource) {
       const list = shellAt.value >= 0 ? [...argv.value.slice(shellAt.value, shellAt.value + 4), 'start'] : null;
 
       if (!list) {
-        throw new Error('this pane cannot be started from here; open the terminal view');
+        throw new Error('This conversation can\'t be started from here; open the terminal view.');
       }
       const pod = await locatePod();
 
@@ -2440,12 +2451,13 @@ export function useConversation(source: () => ConversationSource) {
     setTimeout(() => poll(), 400);
   }
 
+  /**
+   * Sign Claude Code in: the sign-in sheet (agent-signin.ts), which runs the CLI's own sign-in and takes the code,
+   * rather than /login typed here, which met a conversation that was not ready for it and said so in its own words.
+   */
   async function login(): Promise<void> {
-    try {
-      await say('/login');
-    } catch (e: any) {
-      error.value = e.message || String(e);
-    }
+    error.value = '';
+    await askAgentSignin().catch(() => false);
   }
 
   /**
@@ -3586,6 +3598,7 @@ export function useConversation(source: () => ConversationSource) {
     pane,
     paneText,
     paneTail,
+    signedOut,
     attached,
     alive,
     polledAt,

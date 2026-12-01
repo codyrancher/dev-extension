@@ -7,22 +7,24 @@
 // Three groups, each left out when empty: "Yours" (in section 3's order, with "Not connected yet (N)" folded
 // under it), "Shared on this Rancher", and "Made by Dev on your behalf" (the Rancher tokens Dev minted).
 import {
-  Stack, Row, Section, UiText, UiList, UiListRow, UiDisclosure, UiNoticeRow, UiSkeleton, UiSplitButton,
+  Stack, Row, Section, UiText, UiList, UiListRow, UiDisclosure, UiNoticeRow, UiSkeleton, UiSplitButton, UiSwitch,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 import ConnectionRow from './ConnectionRow.vue';
 import {
-  connectionGroups, connectionRemoveText, connectionOf, CONNECTIONS, connectionInlineFields,
+  connectionGroups, connectionRemoveText, connectionOf, CONNECTIONS, connectionInlineFields, connectionSuseLabOn, CONNECTION_SUSE_LAB_COPY,
 } from '../../connections.mjs';
 import {
   ask, readConnectionStates, readMadeTokens, checkSaved, connectContext, onConnectionSaved, readConnectionSecret,
-  readConnectionInlineInit, saveConnectionInline,
+  readConnectionInlineInit, saveConnectionInline, saveClusterSetting,
 } from '../../connect';
 import { watchSetupStatus, setupHealth, refreshSetupStatus } from '../../setup-status';
 import { devFetch, DEV_API } from '../../api';
+import { BROWSER_SESSION_PATH } from '../../browser-session.mjs';
 import { vpnLogout } from '../../vpn';
 import { homeRepo } from '../../home/home-data';
 import { openAgentPanel } from '../../overlay';
+import { askAgentSignin } from '../../agent-signin';
 
 /** The one muted line under the heading (the design's 3.1). */
 const INTRO = 'The accounts your pages and agents use. Each is asked for when you first need it.';
@@ -31,7 +33,7 @@ export default {
   name: 'ConnectionsSection',
 
   components: {
-    Stack, Row, Section, UiText, UiList, UiListRow, UiDisclosure, UiNoticeRow, UiSkeleton, UiSplitButton, ConnectionRow,
+    Stack, Row, Section, UiText, UiList, UiListRow, UiDisclosure, UiNoticeRow, UiSkeleton, UiSplitButton, UiSwitch, ConnectionRow,
   },
 
   mixins: [NarrowMixin],
@@ -71,6 +73,8 @@ export default {
       inlineInit:   {},
       /** Inline editing check/save outcomes per connection id (`{ <id>: { tone, sentence } }`). */
       editOutcome:  {},
+      labCopy:      CONNECTION_SUSE_LAB_COPY,
+      labError:     '',
     };
   },
 
@@ -84,7 +88,17 @@ export default {
         }
       }
 
-      return connectionGroups(states, { admin: this.ctx.admin, settings: this.ctx.settings });
+      return connectionGroups(states, { admin: this.ctx.admin, settings: this.ctx.settings, lab: this.labOn });
+    },
+
+    /**
+     * "Show SUSE lab connections" (C7): the setting when it was set, else on exactly when one of them is connected, so
+     * this Rancher's connections stay in sight and a new Rancher's Settings shows none of them.
+     */
+    labOn() {
+      const connected = Object.entries(this.states || {}).filter(([, s]) => s?.set).map(([id]) => id);
+
+      return connectionSuseLabOn(this.ctx.settings?.suseLab || '', connected);
     },
 
     loading() {
@@ -125,7 +139,8 @@ export default {
       const github = (this.status?.steps || []).find((s) => s.id === 'github');
       const health = setupHealth();
       const [signin, vpn, ghAuth, ghSecret] = await Promise.all([
-        devFetch(`${ DEV_API }/github/signin`).catch(() => null),
+        // The one answer Tools' Browser card is drawn from too (browser-session.mjs, W5).
+        devFetch(`${ DEV_API }${ BROWSER_SESSION_PATH }`).catch(() => null),
         devFetch(`${ DEV_API }/vpn`).catch(() => null),
         devFetch('/v3/authconfigs/github').catch(() => null),
         devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null),
@@ -228,8 +243,8 @@ export default {
 
       if (action === 'connect') {
         if (id === 'agent') {
-          // The sign-in is the CLI's own, in a conversation: the drawer opens one, and its sign-in card asks.
-          openAgentPanel();
+          // The CLI's own sign-in, in its sheet (agent-signin.ts), which starts it and takes the code.
+          await askAgentSignin();
 
           return;
         }
@@ -386,6 +401,20 @@ export default {
         } else {
           this.checked = { ...this.checked, [id]: `${ CONNECTIONS[id]?.provider || 'It' } did not accept this ${ CONNECTIONS[id]?.noun || 'token' }.` };
         }
+      } finally {
+        this.busy = '';
+      }
+    },
+
+    /** The SUSE lab switch, pressed: kept in the cluster's settings for this Rancher (`suseLab`), as an administrator's choice. */
+    async setLab(on) {
+      this.busy = 'suse-lab';
+      this.labError = '';
+      try {
+        await saveClusterSetting('suseLab', on ? 'on' : 'off');
+        this.ctx = connectContext();
+      } catch (e) {
+        this.labError = `Could not save it: ${ e?.message || e }`;
       } finally {
         this.busy = '';
       }
@@ -561,6 +590,34 @@ export default {
               />
             </UiList>
           </UiDisclosure>
+
+          <!-- C7: the SUSE lab group, shown and asked for only while this is on. -->
+          <Stack
+            gap="1"
+            data-testid="connections-suse-lab"
+          >
+            <UiSwitch
+              :model-value="labOn"
+              :label="labCopy.label"
+              :busy="busy === 'suse-lab'"
+              data-testid="connections-suse-lab-switch"
+              @update:model-value="setLab"
+            />
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              {{ labCopy.what }}
+            </UiText>
+            <UiText
+              v-if="labError"
+              size="sm"
+              tone="error"
+              role="alert"
+            >
+              {{ labError }}
+            </UiText>
+          </Stack>
         </template>
 
         <Stack
@@ -573,11 +630,11 @@ export default {
             tone="muted"
             uppercase
           >
-            Made by Dev on your behalf
+            Made by Workbench on your behalf
           </UiText>
           <UiList
             boxed
-            label="Made by Dev on your behalf"
+            label="Made by Workbench on your behalf"
           >
             <UiListRow
               v-for="token in madeShown()"

@@ -48,7 +48,12 @@ export interface BackupState {
   checkedAt?: string;
   backedUpAt?: string;
   commit?: string;
-  result?: 'committed' | 'unchanged' | 'empty' | 'failed';
+  result?: 'committed' | 'unchanged' | 'empty' | 'failed' | 'local' | 'unset';
+  /**
+   * The notes are kept on this Rancher only (W3). Present, true or false, only from a dev-api that has no default
+   * repository: from an older one, `repo` may be `<login>/strata` taken for the person, never chosen by them.
+   */
+  local?: boolean;
   error?: string;
   running?: boolean;
   dueAt?: string;
@@ -157,6 +162,9 @@ export const api = {
     body:      JSON.stringify(repo ? { repo } : {}),
     timeoutMs: 300_000,
   }) as Promise<BackupState>,
+  // Keep the notes on this Rancher only (W3): no repository and no backup until one is chosen. Only for a dev-api that
+  // says `local`: an older one takes this POST as Back up now, to the repository it guessed.
+  keepLocal: () => devFetch(strataPath('/backup'), { method: 'POST', body: JSON.stringify({ local: true }), timeoutMs: 60_000 }) as Promise<BackupState>,
 
   search: (q?: string, labels?: string) => {
     const params = new URLSearchParams();

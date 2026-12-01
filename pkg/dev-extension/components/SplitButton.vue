@@ -17,6 +17,7 @@
  * page, and this opens under a 22px button next to the thing being added.
  */
 import SMenu from './ui/SMenu.vue';
+import { behindDialog, modalStack } from './modal-stack';
 
 export default {
   name: 'SplitButton',
@@ -200,6 +201,11 @@ export default {
   emits: ['pick', 'more', 'middle'],
 
   computed: {
+    /** Busy, as drawn: idle under an open dialog, which is the sheet its own press opened (modal-stack.ts). */
+    spinning() {
+      return this.busy && !(modalStack.dialogs > 0 && behindDialog(this.$el));
+    },
+
     /**
      * The look both halves carry: the variant asked for, else this component's own.
      *
@@ -291,7 +297,7 @@ export default {
   <div
     v-clean-tooltip="title || undefined"
     class="split-btn"
-    :class="{ 'split-btn--block': block, 'split-btn--small': small, 'split-btn--pulse': pulse && !busy && !disabled }"
+    :class="{ 'split-btn--block': block, 'split-btn--small': small, 'split-btn--pulse': pulse && !spinning && !disabled }"
   >
     <button
       type="button"
@@ -301,7 +307,7 @@ export default {
       :disabled="disabled"
       :aria-disabled="busy || faceDisabled ? 'true' : undefined"
       :aria-label="label || chosen.label"
-      :aria-busy="busy ? 'true' : undefined"
+      :aria-busy="spinning ? 'true' : undefined"
       v-clean-tooltip="title ? undefined : chosen.what || undefined"
       :data-testid="testid || null"
       @click="pressFace"
@@ -309,16 +315,16 @@ export default {
       @auxclick.middle.stop.prevent="middle(chosen.id, $event)"
     >
       <i
-        v-if="busy || done"
-        :class="busy ? 'icon icon-spinner icon-spin' : 'icon icon-checkmark'"
+        v-if="spinning || done"
+        :class="spinning ? 'icon icon-spinner icon-spin' : 'icon icon-checkmark'"
         aria-hidden="true"
       />
       <span class="split-btn__text">
-        <span v-if="done && !busy && doneLabel">{{ doneLabel }}</span>
+        <span v-if="done && !spinning && doneLabel">{{ doneLabel }}</span>
         <slot v-else>+</slot>
       </span>
       <i
-        v-if="rightIcon && !busy"
+        v-if="rightIcon && !spinning"
         :class="`icon ${ rightIcon } split-btn__right-icon`"
         aria-hidden="true"
       />

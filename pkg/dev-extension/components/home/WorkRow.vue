@@ -128,7 +128,7 @@ export default {
 
     /** Why the buttons cannot be pressed yet: Dev is still installing or upgrading on this cluster. */
     blocked() {
-      return home.setup?.checked && home.setup.canAct === false ? 'Waiting for Dev to finish installing' : '';
+      return home.setup?.checked && home.setup.canAct === false ? 'Waiting for Workbench to finish installing' : '';
     },
 
     /** The placeholders' values for this row (action-registry.mjs), by name. */

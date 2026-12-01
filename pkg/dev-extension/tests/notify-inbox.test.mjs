@@ -436,7 +436,7 @@ test('the bell is the last control on the right of the Dev bar', () => {
 
   // Ask Dev (onboarding P4, R15) sits immediately before it; the bell stays last. The usage meters (UsageMeters, from the
   // sidebar's foot since 2026-11-30) come between the spacer and Ask Dev.
-  assert.match(shell, /<Spacer \/>\n[\s\S]{0,700}<UiIconButton\n\s+v-if="!narrow"\n\s+size="bar"\n\s+(?:label="Ask Dev"\n\s+)?aria-label="Ask Dev"[\s\S]{0,500}<\/UiIconButton>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
+  assert.match(shell, /<Spacer \/>\n[\s\S]{0,700}<UiIconButton\n\s+v-if="!narrow"\n\s+size="bar"\n\s+(?:label="Ask Workbench"\n\s+)?aria-label="Ask Workbench"[\s\S]{0,500}<\/UiIconButton>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
   assert.equal(fs.existsSync(path.join(PKG, 'components', 'StatusChip.vue')), false, 'the chip it replaces is gone');
 });
 
@@ -450,7 +450,7 @@ test('interrupt duty: a switch in the Dev menu, an indicator between the switche
   assert.match(shell, /<UiSwitch\n\s+ref="dutySwitch"\n\s+label="Interrupt duty"\n\s+:model-value="duty\.on"/);
   // One pill at every width, user-check (the designer's section 9); on a phone the icon alone, 44px, named exactly
   // "On interrupt duty" (criterion 49).
-  assert.match(shell, /<UiBarPill\n\s+v-if="duty\.on"\n\s+icon="icon-user-check"\n\s+label="On interrupt duty"\n\s+hint="Interrupt duty is on\. Opens the Dev menu to turn it off\."\n\s+data-testid="dev-duty-indicator"\n\s+@click="openDutyMenu"\n\s+\/>\n\s+<Spacer \/>/, 'between the switcher and the bell');
+  assert.match(shell, /<UiBarPill\n\s+v-if="duty\.on"\n\s+icon="icon-user-check"\n\s+label="On interrupt duty"\n\s+hint="Interrupt duty is on\. Opens the Workbench menu to turn it off\."\n\s+data-testid="dev-duty-indicator"\n\s+@click="openDutyMenu"\n\s+\/>\n\s+<Spacer \/>/, 'between the switcher and the bell');
   assert.doesNotMatch(shell, /icon-alert/);
   const pill = read('ui/base/UiBarPill.vue');
 
@@ -503,7 +503,9 @@ test('Get set up is one card, Connect GitHub or Replace token, with nothing else
   assert.match(widget, /data-testid="home-setup-github-card"/);
   assert.match(widget, /githubStep\.state === 'failed' \? 'GitHub is disconnected' : 'Connect GitHub'/);
   // What works before GitHub, and what GitHub adds (the coordinator's wording after P2's final cold reader).
-  assert.match(widget, /Dev works now: open <UiLink\s+:to="toolsLink"\s+data-testid="home-setup-tools"\s+>Tools<\/UiLink> and <UiLink\s+:to="notesLink"\s+data-testid="home-setup-notes"\s+>Notes<\/UiLink> from the side menu\. Connect GitHub to see your pull requests and issues\./);
+  assert.match(widget, /Workbench works now: open <UiLink\s+:to="toolsLink"\s+data-testid="home-setup-tools"\s+>Tools<\/UiLink> and <UiLink\s+:to="notesLink"\s+data-testid="home-setup-notes"\s+>Notes<\/UiLink> \{\{ narrow \? 'from the ☰ menu' : 'from the bar at the top' \}\}\. Connect GitHub to see your pull requests and issues\./);
+  // Where they are, which was "the side menu" Workbench does not have (the fresh-install test, C5).
+  assert.doesNotMatch(widget, /side menu\. Connect/);
   assert.match(widget, /toolsLink\(\) \{\n\s+return \{ name: TOOLS_ROUTE, params: \{ product: DEV_PRODUCT, cluster: BLANK_CLUSTER \} \};/);
   assert.match(widget, /notesLink\(\) \{\n\s+return \{ name: STRATA_ROUTE, params: \{ product: DEV_PRODUCT, cluster: BLANK_CLUSTER \} \};/);
   assert.doesNotMatch(widget, /UiChip|Optional, when you need them|Choose your coding agent|What is wrong, in the bell|of \{\{ checklist/);

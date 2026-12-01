@@ -29,7 +29,7 @@ export const REMOVAL_ROWS = [
   { id: 'types', label: 'Workspace types', typicalMs: 10_000 },
   { id: 'folders', label: 'Folders on the node', typicalMs: 40_000, running: 'A short-lived pod deletes them, then is removed itself.' },
   { id: 'tokens', label: 'Rancher API tokens', typicalMs: 10_000 },
-  { id: 'extension', label: 'The Dev extension', typicalMs: 30_000 },
+  { id: 'extension', label: 'The Workbench extension', typicalMs: 30_000 },
 ];
 
 const plural = (n, one, many = `${ one }s`) => `${ n } ${ n === 1 ? one : many }`;
@@ -88,13 +88,13 @@ export function removalGroups(facts = {}) {
   if (services.length) {
     const text = listed(services);
 
-    groups.push({ id: 'services', title: services.length > 1 ? 'Dev\'s services' : 'Dev\'s service', text: `${ text[0].toUpperCase() }${ text.slice(1) }.` });
+    groups.push({ id: 'services', title: services.length > 1 ? 'Workbench\'s services' : 'Workbench\'s service', text: `${ text[0].toUpperCase() }${ text.slice(1) }.` });
   } else if ((f.namespacesFound || []).length) {
-    groups.push({ id: 'namespaces', title: plural(f.namespacesFound.length, 'namespace'), text: `${ listed(f.namespacesFound) }, with nothing of Dev's running in them.` });
+    groups.push({ id: 'namespaces', title: plural(f.namespacesFound.length, 'namespace'), text: `${ listed(f.namespacesFound) }, with nothing of Workbench's running in them.` });
   }
   if (f.settings !== 0 || f.people) {
     groups.push({
-      id: 'settings', title: 'Settings and saved connections', text: f.people ? `Dev's settings, the My Work layout, and the tokens saved by ${ plural(f.people, 'person', 'people') }.` : 'Dev\'s settings and the My Work layout.',
+      id: 'settings', title: 'Settings and saved connections', text: f.people ? `Workbench's settings, the My Work layout, and the tokens saved by ${ plural(f.people, 'person', 'people') }.` : 'Workbench\'s settings and the My Work layout.',
     });
   }
   const types = f.types === false ? '' : (f.keepTypes ? 'The workspace types are kept: the Apps Plus extension still uses them.' : 'The workspace types too.');
@@ -110,10 +110,10 @@ export function removalGroups(facts = {}) {
     });
   }
   if (f.tokens) {
-    groups.push({ id: 'tokens', title: `${ plural(f.tokens, 'Rancher API token') } Dev made`, text: 'For agents, workspaces and shares.' });
+    groups.push({ id: 'tokens', title: `${ plural(f.tokens, 'Rancher API token') } Workbench made`, text: 'For agents, workspaces and shares.' });
   }
   groups.push({
-    id: 'extension', title: 'The Dev extension', text: f.reinstall ? 'Kept: you are setting Dev up again.' : 'Removed last. Dev leaves the side menu after a reload.',
+    id: 'extension', title: 'The Workbench extension', text: f.reinstall ? 'Kept: you are setting Workbench up again.' : 'Removed last. Workbench leaves the side menu after a reload.',
   });
 
   return groups;
@@ -121,9 +121,9 @@ export function removalGroups(facts = {}) {
 
 /** Dev's services as the review names them, by the Deployment each is. */
 export const REMOVAL_SERVICES = [
-  { name: 'dev-api', words: 'Dev\'s API' },
+  { name: 'dev-api', words: 'Workbench\'s API' },
   { name: 'external-services-api', words: 'the external services API' },
-  { name: 'ui-aggregator-api', words: 'the API that Rancher serves for Dev' },
+  { name: 'ui-aggregator-api', words: 'the API that Rancher serves for Workbench' },
   { name: 'github-browser', words: 'the shared browser' },
   { name: 'agent', words: 'the agent pod' },
 ];
@@ -139,7 +139,7 @@ export function removalBytes(bytes) {
 export function removalStays({ repo = '', keepFolders = false, folderBytes = 0, clouds = [], cloudsChoice = '' } = {}) {
   const lines = [
     repo ? `The chart repository you added (${ repo }). Remove it on Rancher's Repositories page.` : 'The chart repository you added. Remove it on Rancher\'s Repositories page.',
-    'Tokens you gave Dev still work at GitHub and the others until you revoke them there.',
+    'Tokens you gave Workbench still work at GitHub and the others until you revoke them there.',
     'Forks, branches, pull requests and comments on GitHub.',
     'Images already downloaded to the node.',
   ];
@@ -232,9 +232,9 @@ export function removalEnd({
   const when = took < 60 ? `${ took } s` : `${ Math.floor(took / 60) } min${ took % 60 ? ` ${ took % 60 } s` : '' }`;
 
   return reinstall ? {
-    title: from === 'failed' ? 'What setup created is removed.' : 'Everything from the earlier Dev is removed.', text: `Removed in ${ when }. Set Dev up again when you are ready.`, stays, face: 'Set up Dev',
+    title: from === 'failed' ? 'What setup created is removed.' : 'Everything from the earlier setup is removed.', text: `Removed in ${ when }. Set Workbench up again when you are ready.`, stays, face: 'Set up Workbench',
   } : {
-    title: 'Dev is removed from this Rancher.', text: `Removed in ${ when }. Reload to take Dev out of the side menu.`, stays, face: 'Reload',
+    title: 'Workbench is removed from this Rancher.', text: `Removed in ${ when }. Reload to take Workbench out of the side menu.`, stays, face: 'Reload',
   };
 }
 

@@ -17,7 +17,7 @@ import { DUTY_LOCAL_KEY, dutyOf, dutyRefused } from './interrupt-duty-state.mjs'
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** Said beside the toggle while the choice is kept in this browser only. */
-export const DUTY_LOCAL_NOTE = 'On this browser only until Dev is updated';
+export const DUTY_LOCAL_NOTE = 'On this browser only until Workbench is updated';
 
 /** What the toggle shows: on or off, whether that is this browser's copy, a press on its way, and a failure. */
 export const duty = reactive({

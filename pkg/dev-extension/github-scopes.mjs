@@ -13,14 +13,42 @@
 //
 // Pure, for node tests.
 
-/** The scopes, in the order the token page and the sheet list them, with what each is for. */
+/**
+ * The scopes, in the order the token page and the sheet list them, with what each is for and, for an optional one,
+ * what does not work without it (`without`, the clause the Connect sheet says when a token lacks it: C2). The sheet
+ * marks each Required or Optional from `required`.
+ */
 export const GITHUB_SCOPES = [
-  { name: 'repo', purpose: 'Read your pull requests and issues, and push your fixes. Required.', required: true },
-  { name: 'workflow', purpose: 'Push a fix that changes a GitHub Actions workflow.', required: false },
-  { name: 'read:org', purpose: 'Read your organizations and teams, for review requests and single sign-on.', required: false },
-  { name: 'user:email', purpose: 'Read your email, for the author of your commits.', required: false },
-  { name: 'project', purpose: 'Move the card on your board when a fix starts.', required: false },
+  { name: 'repo', purpose: 'Read your pull requests and issues, and push your fixes.', required: true },
+  {
+    name: 'workflow', purpose: 'Push a fix that changes a GitHub Actions workflow.', required: false, without: 'a fix that changes a GitHub Actions workflow cannot be pushed',
+  },
+  {
+    name: 'read:org', purpose: 'Read your organizations and teams, for review requests and single sign-on.', required: false, without: 'review requests to your teams are not seen',
+  },
+  {
+    name: 'user:email', purpose: 'Read your email, for the author of your commits.', required: false, without: 'you type your commit email yourself',
+  },
+  {
+    name: 'project', purpose: 'Move the card on your board when a fix starts.', required: false, without: 'the card on your board does not move when a fix starts',
+  },
 ];
+
+/**
+ * What a token missing only optional scopes still does, in one line: which are missing, that they are optional, and
+ * what will not work without them. `names` are scope names; '' when none is missing.
+ */
+export function githubScopesWithout(names) {
+  const missing = GITHUB_SCOPES.filter((s) => (names || []).includes(s.name) && !s.required);
+
+  if (!missing.length) {
+    return '';
+  }
+  const clauses = missing.map((s) => s.without);
+  const joined = clauses.length > 1 ? `${ clauses.slice(0, -1).join(', ') } and ${ clauses[clauses.length - 1] }` : clauses[0];
+
+  return `This token is missing ${ githubScopeList(missing.map((s) => s.name)) }, which ${ missing.length === 1 ? 'is' : 'are' } optional. Without ${ missing.length === 1 ? 'it' : 'them' }, ${ joined }.`;
+}
 
 /** The scope names, as the token page's `scopes=` takes them. */
 export const GITHUB_SCOPE_NAMES = GITHUB_SCOPES.map((s) => s.name);
@@ -54,7 +82,7 @@ export function githubScopeList(names) {
  * <host>`), so the person can tell the token apart when they revoke it.
  */
 export function githubTokenNewUrl(rancherHost = '') {
-  const description = `Rancher Dev${ rancherHost ? ` on ${ rancherHost }` : '' }`;
+  const description = `Workbench${ rancherHost ? ` on ${ rancherHost }` : '' }`;
 
   return `https://github.com/settings/tokens/new?description=${ encodeURIComponent(description).replace(/%20/g, '+') }&scopes=${ GITHUB_SCOPE_NAMES.join(',') }`;
 }

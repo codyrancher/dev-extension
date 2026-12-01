@@ -23,7 +23,8 @@ import {
   Card, Row, Stack, UiButton, UiChip, UiCode, UiDisclosure, UiInput, UiLink, UiSplitButton, UiText,
 } from '../../ui';
 import type { ConversationDialog, DialogOption } from '../../chat-conversation';
-import { ask, askState, askedByItself } from '../../connect';
+import { askState, askedByItself } from '../../connect';
+import { askAgentSignin, signinAsk } from '../../agent-signin';
 
 const props = withDefaults(defineProps<{
   dialog: ConversationDialog;
@@ -116,7 +117,7 @@ watch(() => props.dialog.kind, (kind) => {
 onMounted(() => {
   const key = props.dialog.url || `${ props.dialog.id || '' }:${ props.dialog.kind }`;
 
-  if ((props.dialog.kind === 'login' || props.dialog.kind === 'code') && !askedByItself.has(key) && !askState.open) {
+  if ((props.dialog.kind === 'login' || props.dialog.kind === 'code') && !askedByItself.has(key) && !askState.open && !signinAsk.open) {
     askedByItself.add(key);
     signIn();
   }
@@ -127,11 +128,12 @@ onBeforeUnmount(() => {
 });
 
 /**
- * The CLI's sign-in, asked in the one sheet (P3, 3.2): the code goes into a masked field there, never into a
- * message, and the sheet hands it to the waiting CLI and waits for its prompt to go away.
+ * The CLI's sign-in, asked in the one sheet (agent-signin.ts): the code goes into a masked field there, never into
+ * a message, and the sheet hands it to this pane's waiting CLI and waits for its prompt to go away. A prompt whose
+ * page could not be read gets a sign-in of the sheet's own.
  */
 async function signIn(): Promise<void> {
-  await ask('agent', {
+  await askAgentSignin({
     url:    props.dialog.url || '',
     submit: (text: string) => new Promise((resolve) => {
       const timer = setTimeout(() => {

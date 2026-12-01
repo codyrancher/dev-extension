@@ -111,7 +111,7 @@ import {
   strataDeleteImage, strataSearch,
 } from './strata-store.mjs';
 import {
-  strataBackupFiles, strataBackupRun, STRATA_BACKUP_EVERY_MS, STRATA_BACKUP_RETRY_MS,
+  strataBackupFiles, strataBackupRun, STRATA_BACKUP_EVERY_MS, STRATA_BACKUP_RETRY_MS, strataBackupCheckRepo,
 } from './strata-backup.mjs';
 import { strataHtmlToMarkdown, strataMarkdownToHtml, strataNoteLines } from './strata-markdown.mjs';
 import { strataTableRow } from './strata-table-row.mjs';
@@ -3722,6 +3722,16 @@ const OPENAPI = {
         responses:   { 200: { description: '`{ id, started: true }`' }, 400: { description: 'Not a CLI.' }, 502: { description: 'The pane did not start.' } },
       },
     },
+    '/conversations/{id}/rest': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      post: {
+        operationId: 'restConversation',
+        summary:     'Stop its agent and keep the conversation, as an idle one is rested: the listing says `resting`, and the next start or message resumes it.',
+        responses:   { 200: { description: '`{ id, resting: true }`' }, 409: { description: 'There is no such conversation.' } },
+      },
+    },
     '/conversations/{id}/fork': {
       parameters: [{
         name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
@@ -4267,14 +4277,14 @@ const OPENAPI = {
       post: { operationId: 'vpnLogout', summary: 'End the VPN session now.', responses: { 200: { description: '{ phase }' } } },
     },
     '/secrets/asks': {
-      get:  { operationId: 'credentialAsks', summary: 'Integrations something found unset, for the person\'s Dev page to prompt for once: { asks: [{ service, owner, reason, from, at }] }, each kept a day. owner is whose workspace asked, \'\' for a call nobody can place, which is kept all the same while Dev has one person.', responses: { 200: { description: 'The asks.' } } },
-      post: { operationId: 'credentialAsk', summary: 'Ask the person for an integration\'s token, as an agent that needs it (a design review needing Figma): body { service: confluence|figma|jira|vpn, reason?, from? }. Their Dev page opens that integration\'s prompt.', responses: { 200: { description: '{ asked, note }' }, 400: { description: 'An unknown service.' } } },
+      get:  { operationId: 'credentialAsks', summary: 'Integrations something found unset, for the person\'s Workbench page to prompt for once: { asks: [{ service, owner, reason, from, at }] }, each kept a day. owner is whose workspace asked, \'\' for a call nobody can place, which is kept all the same while Workbench has one person.', responses: { 200: { description: 'The asks.' } } },
+      post: { operationId: 'credentialAsk', summary: 'Ask the person for an integration\'s token, as an agent that needs it (a design review needing Figma): body { service: confluence|figma|jira|vpn, reason?, from? }. Their Workbench page opens that integration\'s prompt.', responses: { 200: { description: '{ asked, note }' }, 400: { description: 'An unknown service.' } } },
     },
     '/github/signin': {
       get: { operationId: 'githubSigninStatus', summary: 'Whether the shared browser is signed in to GitHub, as whom, and who is waiting for it to be: { signedIn, login, reachable, detail, asks: [{ who, reason, at }] }. Signed in, the asks are cleared.', responses: { 200: { description: 'The sign-in and its asks.' } } },
     },
     '/github/signin/request': {
-      post: { operationId: 'githubSigninRequest', summary: 'Ask the person to sign the shared browser in to GitHub, as an agent whose evidence cannot be uploaded: every Dev page shows them a prompt. Body { reason?, from? }; ?wait= up to 600 seconds for it.', responses: { 200: { description: '{ signedIn, waiting?, note }' } } },
+      post: { operationId: 'githubSigninRequest', summary: 'Ask the person to sign the shared browser in to GitHub, as an agent whose evidence cannot be uploaded: every Workbench page shows them a prompt. Body { reason?, from? }; ?wait= up to 600 seconds for it.', responses: { 200: { description: '{ signedIn, waiting?, note }' } } },
     },
     '/github/signin/dismiss': {
       post: { operationId: 'githubSigninDismiss', summary: 'Not now: the sign-in prompt goes until something asks again.', responses: { 200: { description: '{ dismissed }' } } },
@@ -4496,12 +4506,12 @@ const OPENAPI = {
     '/strata/backup': {
       get: {
         operationId: 'strataBackup',
-        summary:     'The last backup of the notes to GitHub: repo, checkedAt, backedUpAt, commit, result (committed, unchanged, empty, failed), error, dueAt.',
-        responses:   { 200: { description: '{ repo, checkedAt, backedUpAt, commit, result, error, running, dueAt }' } },
+        summary:     'The last backup of the notes to GitHub: repo (\'\' until one is chosen), local, checkedAt, backedUpAt, commit, result, error, dueAt.',
+        responses:   { 200: { description: '{ repo, local, checkedAt, backedUpAt, commit, result, error, running, dueAt }' } },
       },
       post: {
         operationId: 'strataBackupNow',
-        summary:     'Back the notes up now: to <login>/strata (private, made if missing), committing only what changed. Live notes only; the history holds the deleted ones.',
+        summary:     'Back the notes up now, to {repo} or the one chosen (private, made if missing; refused when it holds another Rancher\'s notes), committing only what changed; {local:true} keeps them here.',
         responses:   { 200: { description: 'the same as GET, after the run' } },
       },
     },
@@ -5263,7 +5273,7 @@ async function commitSkill(name, content, message, path = 'SKILL.md') {
     }
   }
   const result = await ghRest('PUT', `/repos/${ aiSkillsRepo() }/contents/${ filePath }`, {
-    message: message || `Skill ${ name }: ${ path === 'SKILL.md' ? 'updated' : `${ path } updated` } from the Dev extension`,
+    message: message || `Skill ${ name }: ${ path === 'SKILL.md' ? 'updated' : `${ path } updated` } from Workbench`,
     content: Buffer.from(content, 'utf8').toString('base64'),
     branch:  AI_SKILLS_REF,
     ...(sha ? { sha } : {}),
@@ -5520,7 +5530,7 @@ async function githubBrowserSession() {
       signedIn,
       login,
       reachable: true,
-      detail:    signedIn ? '' : 'The shared browser is signed out of github.com. Sign in when Dev asks; recordings are uploaded through its session.',
+      detail:    signedIn ? '' : 'The shared browser is signed out of github.com. Sign in when Workbench asks; recordings are uploaded through its session.',
     };
   } catch (e) {
     return { signedIn: false, reachable: true, detail: `The shared browser could not be asked: ${ e?.message || e }` };
@@ -7253,7 +7263,7 @@ async function startTool(workspace, kind, body = {}, req = null) {
   const app = await k8s(`${ APPS }/${ appId }`).catch(() => null);
 
   if (!app) {
-    throw failure(503, `The ${ appId } App is not in Apps Plus yet. Open the Dev pages once and it will be created.`);
+    throw failure(503, `The ${ appId } App is not in Apps Plus yet. Open Workbench once and it will be created.`);
   }
 
   // What makes a tool impossible to orphan, and it is not a sweep.
@@ -9846,8 +9856,8 @@ function strataLinesOf(db, id) {
 }
 
 /*
- * The daily backup, to a private GitHub repository: `<the token's login>/strata`, or
- * STRATA_BACKUP_REPO. What is written and how is in strata-backup.mjs; this is when, as whom, and
+ * The daily backup, to the private GitHub repository the person chose on the Notes page, or
+ * STRATA_BACKUP_REPO; none until then. What is written and how is in strata-backup.mjs; this is when, as whom, and
  * what is remembered about the last one (backup.json beside the database), which the page shows.
  *
  * Checked every quarter of an hour by the process holding the automations lease, so two pods in a
@@ -9872,14 +9882,41 @@ function gitBlobSha(bytes) {
   return crypto.createHash('sha1').update(`blob ${ bytes.length }\0`).update(bytes).digest('hex');
 }
 
+/**
+ * Where the notes go: the repository chosen now, else the one chosen before (or STRATA_BACKUP_REPO), else none. There
+ * is no default: `<login>/strata` was taken for a new Rancher before anyone chose, and was the repository the person's
+ * other Rancher backs up to (the fresh-install test, W3). Notes kept on this Rancher only (`local`) go nowhere.
+ */
 function strataBackupRepo(login, chosen = '') {
   const pick = String(chosen || '').trim();
 
   if (pick) {
     return pick.includes('/') ? pick : (login ? `${ login }/${ pick }` : '');
   }
+  const state = strataBackupState();
 
-  return (strataBackupState().repo || '').trim() || (process.env.STRATA_BACKUP_REPO || '').trim() || (login ? `${ login }/strata` : '');
+  return state.local ? '' : (state.repo || '').trim() || (process.env.STRATA_BACKUP_REPO || '').trim();
+}
+
+/** This Rancher's id in its backups: its cluster's kube-system namespace uid, read once; '' when it cannot be read. */
+let strataRancherIdHeld = '';
+
+async function strataRancherId() {
+  if (!strataRancherIdHeld) {
+    strataRancherIdHeld = String((await k8s('/api/v1/namespaces/kube-system').catch(() => null))?.metadata?.uid || '');
+  }
+
+  return strataRancherIdHeld;
+}
+
+/** Keep the notes on this Rancher only: no repository, and no backup until one is chosen. */
+function strataBackupLocal() {
+  const next = {
+    ...strataBackupState(), local: true, repo: '', result: 'local', error: '', checkedAt: new Date().toISOString(),
+  };
+
+  fs.mkdirSync(STRATA_DIR, { recursive: true });
+  fs.writeFileSync(STRATA_BACKUP_FILE, `${ JSON.stringify(next, null, 2) }\n`);
 }
 
 /** Back up now, or join the backup already running. Resolves with what backup.json says after. */
@@ -9890,18 +9927,28 @@ function strataBackupNow(reason = 'scheduled', chosenRepo = '') {
     let next;
 
     try {
-      const backup = strataBackupFiles(await strataDb());
+      const rancher = await strataRancherId();
+      const backup = strataBackupFiles(await strataDb(), { rancher });
       const login = chosenRepo || backup.live || before.backedUpAt ? await githubViewer() : '';
       const repo = strataBackupRepo(login, chosenRepo);
 
+      // Another Rancher's backup is never written over (W3): checked whenever this Rancher has not backed up there
+      // before, which is a repository just chosen, empty or not.
+      if (repo && !(before.repo === repo && before.backedUpAt)) {
+        const refusal = await strataBackupCheckRepo({ gh: ghAnswer, repo, rancher });
+
+        if (refusal) {
+          throw failure(409, refusal);
+        }
+      }
       // Nothing to back up, unless there was before: then emptying it is a change to commit.
       if (!backup.live && !before.backedUpAt) {
         next = {
-          ...before, ...(repo ? { repo } : {}), checkedAt: at, result: 'empty', error: ''
+          ...before, ...(repo ? { repo, local: false } : {}), checkedAt: at, result: repo ? 'empty' : 'unset', error: ''
         };
       } else {
         if (!repo) {
-          throw failure(503, 'The GitHub token could not be read, so there is no repository to back up to.');
+          throw failure(409, 'No repository is chosen for the notes backup.');
         }
         const result = await strataBackupRun({
           files:   backup.files,
@@ -9915,6 +9962,7 @@ function strataBackupNow(reason = 'scheduled', chosenRepo = '') {
         next = {
           ...before,
           repo,
+          local:     false,
           checkedAt: at,
           error:     '',
           result:    result.changed ? 'committed' : 'unchanged',
@@ -9951,6 +9999,11 @@ async function strataBackupTick() {
   }
   const state = strataBackupState();
   const last = Date.parse(state.checkedAt || '') || 0;
+
+  // Kept on this Rancher only, or no repository chosen yet: nothing is due (W3).
+  if (state.local || !strataBackupRepo('')) {
+    return;
+  }
   // Nothing to back up is looked at again every tick - it costs one local read - so the first
   // note is backed up the day it is written rather than a day after an empty check.
   const wait = state.result === 'empty' ? 0 : state.result === 'failed' ? STRATA_BACKUP_RETRY_MS : STRATA_BACKUP_EVERY_MS;
@@ -9965,11 +10018,8 @@ async function strataBackupAnswer(url = null) {
   const state = strataBackupState();
   const last = Date.parse(state.checkedAt || '') || 0;
   const login = await githubViewer().catch(() => '');
-  let repo = state.repo || '';
-
-  if (!repo) {
-    repo = strataBackupRepo(login);
-  }
+  // The repository chosen, or '' for none chosen yet and for notes kept here (`local`): never one guessed for them.
+  const repo = strataBackupRepo(login);
   let repos;
 
   if (url?.searchParams?.get('repos') === '1' && login) {
@@ -9981,6 +10031,7 @@ async function strataBackupAnswer(url = null) {
   return {
     ...state,
     repo,
+    local:   !!state.local,
     login,
     ...(repos ? { repos } : {}),
     running: !!strataBackingUp,
@@ -10262,6 +10313,7 @@ const routes = [
   ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationUnqueue(m[1], body)],
   ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/context$/, async(m, url, body) => conversationContext(m[1], body)],
   ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/start$/, async(m, url, body) => conversationStart(m[1], body)],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/rest$/, async(m) => conversationRest(m[1])],
   ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/fork$/, async(m, url, body) => conversationFork(m[1], body)],
   ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/screen$/, async(m, url) => conversationScreen(m[1], url.searchParams.get('lines'))],
   /*
@@ -10851,7 +10903,7 @@ const routes = [
       throw failure(400, 'service is one of confluence, figma, jira, vpn');
     }
 
-    return { asked: true, note: 'The person is asked on their Dev page; their token is used from the next call.' };
+    return { asked: true, note: 'The person is asked on their Workbench page; their token is used from the next call.' };
   }],
   ['GET', /^\/github\/signin$/, async() => githubSigninStatus()],
   ['POST', /^\/github\/signin\/request$/, async(m, url, body, req) => githubSigninRequest(req, body || {}, url.searchParams.get('wait'))],
@@ -11696,7 +11748,11 @@ const routes = [
   ['DELETE', /^\/strata\/images\/([\w-]+)$/, withStrata((db, m) => strataDeleteImage(db, m[1]))],
   ['GET', /^\/strata\/backup$/, (m, url) => strataBackupAnswer(url)],
   ['POST', /^\/strata\/backup$/, async(m, url, body) => {
-    await strataBackupNow('asked', body?.repo || '');
+    if (body?.local === true) {
+      strataBackupLocal();
+    } else {
+      await strataBackupNow('asked', body?.repo || '');
+    }
 
     return strataBackupAnswer();
   }],
@@ -15421,6 +15477,9 @@ function deriveWorkspaceStatus(w, i, agent, stored, now) {
       agent,
       manual:      !!record.manual,
       pushedSince: !!work.pushedSince,
+      // Whether its checkout has commits made in it (branch-state.mjs): First steps counts a fix done on that, never
+      // on a pull request that was open before the workspace (the fresh-install test, W1).
+      committed:   !!i.coded,
       ...activityTimes(i.detail),
       readAt:      i.detailAt || 0,
       error:       i.error || '',
@@ -16444,13 +16503,13 @@ async function markOrigin(id, by) {
   }
 }
 
-/** What each end of pane-send.mjs's script means, said the way a page shows it. agents-api says the word. */
+/** What each end of pane-send.mjs's script means, said the way a page shows it, in plain words. agents-api says the word. */
 const PANE_SEND_FAILURE = {
-  NOAGENT:  'its pane is at a shell, not the agent, so nothing was typed into it',
-  NOBUFFER: 'tmux refused the buffer the message is pasted from',
-  NOPANE:   'its pane went away while the message was being typed',
-  STUCK:    'the message is sitting in its prompt box unsent',
-  NOTTYPED: 'it never took the message; it may have been compacting',
+  NOAGENT:  'its agent isn\'t running, so nothing was sent',
+  NOBUFFER: 'the message couldn\'t be handed to the agent',
+  NOPANE:   'it stopped while the message was being sent',
+  STUCK:    'the message is still in the agent\'s message box, unsent',
+  NOTTYPED: 'the agent didn\'t take the message; it may have been tidying up the conversation',
 };
 
 /**
@@ -16586,7 +16645,7 @@ async function wsConversation(workspace, message) {
         return { ...chosen, reused: true, delivery: 'typed' };
       }
       if (said !== 'NOPANE' && said !== 'NOTYET') {
-        throw new Error(`The message could not be typed into ${ title }: ${ PANE_SEND_FAILURE[said] || said || 'the pane did not answer' }.`);
+        throw new Error(`The message could not be sent to ${ title }: ${ PANE_SEND_FAILURE[said] || said || 'the agent did not answer' }.`);
       }
       // It stopped as it was typed into, or cannot be typed into yet: queued below, and started or typed in by the setup.
     } else {
@@ -16787,6 +16846,18 @@ async function conversationRename(id, body) {
   await conversationsListFresh(id);
 
   return { id, title: typeof named?.title === 'string' ? named.title : title };
+}
+
+/**
+ * `POST /conversations/{id}/rest`: its agent stopped and the conversation kept (agents-api's `/conversations/rest`,
+ * `sessions.sh rest`), as rest-idle rests an idle one. A tab's "Stop the agent", and its "Close".
+ */
+async function conversationRest(id) {
+  await agentsApiWrite('/conversations/rest', { id });
+  conversationsRing(id);
+  await conversationsListFresh(id);
+
+  return { id, resting: true };
 }
 
 /** `DELETE /conversations/{id}`: its pane, its directory and what was waiting for it, as housekeeping ends one. */
@@ -17940,7 +18011,7 @@ const WS_STEPS = {
           const said = await typeIntoPane(c.id, c.prompt || '', { patient: true });
 
           if (said !== 'SENT') {
-            throw new Error(`${ name } never took its first message, and typing it in failed: ${ PANE_SEND_FAILURE[said] || said || 'the pane did not answer' }.`);
+            throw new Error(`${ name } never took its first message, and sending it again failed: ${ PANE_SEND_FAILURE[said] || said || 'the agent did not answer' }.`);
           }
           await unqueueMessage(c.id, c.prompt || '').catch(() => {});
           c.delivery = 'typed';

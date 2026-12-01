@@ -7,9 +7,9 @@
 export const FIRST_RUN_EMPTY = {
   'next-up':    'Next up ranks what needs you: reviews asked of you, your pull requests with failing checks or new comments, issues assigned to you, and agents waiting on your answer. A card\'s button makes a workspace and starts your agent on it. Nothing is waiting on you right now.',
   review:       'Pull requests that ask for your review, or are assigned to you, appear here.',
-  mine:         'Pull requests you opened appear here with their checks. A fix made in Dev lands here as a draft.',
+  mine:         'Pull requests you opened appear here with their checks. A fix made in Workbench lands here as a draft.',
   'issue-list': 'Issues assigned to you on GitHub appear here.',
-  workspaces:   'A workspace is one checkout with its own agent. Dev makes one when you start a fix or a review.',
+  workspaces:   'A workspace is one checkout with its own agent. Workbench makes one when you start a fix or a review.',
 };
 
 export const FIRST_RUN_DESCRIPTIONS = {
@@ -103,6 +103,6 @@ export function customizePrompts(widgets = []) {
 
 export const FIRST_RUN_CUSTOMIZE = {
   heading: 'Customize My Work',
-  text:    'Change the order, the size, which lists are shown and which columns they have by asking Dev\'s agent. One layout for everyone on this Rancher.',
+  text:    'Change the order, the size, which lists are shown and which columns they have by asking your agent. One layout for everyone on this Rancher.',
   face:    'Ask the agent',
 };

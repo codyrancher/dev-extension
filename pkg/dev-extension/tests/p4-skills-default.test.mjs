@@ -85,7 +85,7 @@ test('Settings → Skills: the row for each state, with the administrator\'s act
   const skills = [{ name: 'fix' }, { name: 'review' }];
   const ready = skillsRowOf({ answer: { skills, repo: DEFAULT, source: 'default', default: DEFAULT } });
 
-  assert.deepEqual([ready.statusText, ready.tone, ready.line.join(' · '), ready.face.label], ['Ready', 'done', `${ DEFAULT } · The default for Dev · 2 skills`, 'Open skills']);
+  assert.deepEqual([ready.statusText, ready.tone, ready.line.join(' · '), ready.face.label], ['Ready', 'done', `${ DEFAULT } · The default for Workbench · 2 skills`, 'Open skills']);
   assert.deepEqual(ready.caret.map((c) => c.id), ['check', 'change', 'github']);
   const chosen = skillsRowOf({ answer: { skills, repo: 'acme/team-skills', source: 'chosen', default: DEFAULT } });
 

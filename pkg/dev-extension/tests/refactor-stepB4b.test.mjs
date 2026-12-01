@@ -370,6 +370,8 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     milestoneUrl:  'https://github.com/o/r/milestone/3',
     milestoneDue:  '2026-12-01T00:00:00Z',
     assignedAt:    '2026-10-05T00:00:00Z',
+    // How many open pull requests GitHub links to it: none read here (W1).
+    linkedPrs:     0,
     projectStatus: null,
   });
   assert.deepEqual(five.projectStatus, BOARDS.map['x/y#5']);

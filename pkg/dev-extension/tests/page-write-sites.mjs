@@ -125,6 +125,8 @@ export const SITES = {
   'api.ts:setCloudCredentialPropagateViaSteve':       ['fallback'],
   'apps-plus.ts:ensureAppsPlusCrds':                  ['install'],
   'install-readiness.ts:kickWaitingPods':             ['install'],
+  // The fresh-install test, C4: setup's fleet check's Set it for me, agent-tls-mode as the administrator who pressed it.
+  'install-checks.ts:setAgentTlsModeSystemStore':     ['admin-choice'],
   'install-remove.ts:clearRecord':                    ['removal'],
   'install-remove.ts:del':                            ['removal'],
   'install-remove.ts:extension':                      ['removal'],
@@ -165,6 +167,8 @@ export const SITES = {
   'conversations.ts:forkConversation':                ['dev-api'],
   'conversations.ts:pressConversationKeys':           ['dev-api'],
   'conversations.ts:refreshConversations':            ['dev-api'],
+  // A tab's Stop the agent and Close (W6, 2026-12-01): POST /conversations/{id}/rest.
+  'conversations.ts:restConversation':                ['dev-api'],
   'conversations.ts:setConversationThinking':         ['dev-api'],
   'conversations.ts:startConversationPane':           ['dev-api'],
   'conversations.ts:typeIntoConversation':            ['dev-api'],
@@ -246,6 +250,7 @@ export const SITES = {
   'strata/api.ts:addLineLabel':                       ['dev-api'],
   'strata/api.ts:addNoteLabel':                       ['dev-api'],
   'strata/api.ts:backupNow':                          ['dev-api'],
+  'strata/api.ts:keepLocal':                          ['dev-api'],
   'strata/api.ts:createLabel':                        ['dev-api'],
   'strata/api.ts:createNote':                         ['dev-api'],
   'strata/api.ts:deleteImage':                        ['dev-api'],

@@ -15,7 +15,7 @@ import { RELEASE_TRACK_ROWS as RELEASE_UPDATES_TRACKED } from './release-track.m
 /** The four rows a person reads (the design's 2.3): the services release-track.mjs checks, named and linked. */
 export const RELEASE_TRACK_ROWS = RELEASE_UPDATES_TRACKED.map((row) => ({
   ...row, ...{
-    devApi: { label: 'Dev\'s API', object: 'deployment/dev-api' },
+    devApi: { label: 'Workbench\'s API', object: 'deployment/dev-api' },
     extApi: { label: 'External services', object: 'deployment/external-services-api' },
     pageData: { label: 'Page data', object: 'deployment/ui-aggregator-api' },
     agent: { label: 'Agent setup', object: 'deployment/agent' },
@@ -181,17 +181,17 @@ export function releaseUpdatesRowFailure(rowId, version, old, reason) {
   const plain = releaseUpdatesPlainReason(reason);
 
   return {
-    devApi:   `Dev's API didn't start on ${ version }: ${ plain }.`,
+    devApi:   `Workbench's API didn't start on ${ version }: ${ plain }.`,
     extApi:   `External services didn't start on ${ version }: ${ plain }.`,
     pageData: `Page data still answers as ${ old || 'the earlier version' }.`,
     agent:    `Agent setup didn't take ${ version }.`,
-  }[rowId] || `Dev didn't start properly on ${ version }.`;
+  }[rowId] || `Workbench didn't start properly on ${ version }.`;
 }
 
 /** The short form for "Dev went back to N because N+1 didn't start properly: <this>." */
 export function releaseUpdatesShortFailure(rowId, reason, old = '') {
   const plain = releaseUpdatesPlainReason(reason);
-  const label = RELEASE_TRACK_ROWS.find((r) => r.id === rowId)?.label || 'One of Dev\'s services';
+  const label = RELEASE_TRACK_ROWS.find((r) => r.id === rowId)?.label || 'One of Workbench\'s services';
 
   if (rowId === 'pageData' && !reason) {
     return `Page data still answered as ${ old || 'the earlier version' }`;
@@ -209,9 +209,9 @@ export function releaseUpdatesShortFailure(rowId, reason, old = '') {
  * offers ('' when there is none), `left` how long the checks still wait before Dev goes back by itself.
  */
 export function releaseUpdatesLate(rowId, { version = '', old = '', reason = '', back = '', left = 0 } = {}) {
-  const label = RELEASE_TRACK_ROWS.find((r) => r.id === rowId)?.label || 'One of Dev\'s services';
+  const label = RELEASE_TRACK_ROWS.find((r) => r.id === rowId)?.label || 'One of Workbench\'s services';
   const without = {
-    devApi:   `Dev's API is taking longer than usual to start on ${ version }.`,
+    devApi:   `Workbench's API is taking longer than usual to start on ${ version }.`,
     extApi:   `External services are taking longer than usual to start on ${ version }.`,
     pageData: `Page data is taking longer than usual: it still answers as ${ old || 'the earlier version' }.`,
     agent:    `Agent setup is taking longer than usual to take ${ version }.`,
@@ -221,7 +221,7 @@ export function releaseUpdatesLate(rowId, { version = '', old = '', reason = '',
 
   return {
     text,
-    fix: back ? `Press Go back to ${ back } now, or wait: Dev goes back by itself ${ wait }.` : `Wait: Dev says what to do next ${ wait } if it still hasn't started.`,
+    fix: back ? `Press Go back to ${ back } now, or wait: Workbench goes back by itself ${ wait }.` : `Wait: Workbench says what to do next ${ wait } if it still hasn't started.`,
   };
 }
 
@@ -230,10 +230,10 @@ export function releaseUpdatesNote(kind, { origin = '', version = '', from = '',
   const page = `${ origin }/dashboard/dev/c/_/settings#dev-version`;
 
   return {
-    available: `Dev ${ version } is available for this Rancher. Could you open ${ page } and press Update to ${ version }? It takes ${ releaseUpdatesAbout(RELEASE_UPDATES_TYPICAL.installMs) } and needs a Rancher administrator.`,
-    'member-first': `Dev ${ version } is installed on this Rancher, but its services are still on ${ from }. Could you open ${ page }? Opening it as a Rancher administrator finishes the update; there is nothing to press.`,
-    'going-back': `Dev ${ version } didn't start properly on this Rancher and needs to go back to ${ from }. Could you open ${ page }? Opening it as a Rancher administrator finishes going back; there is nothing to press.`,
-    refused: `Rancher wouldn't let my account update Dev to ${ version } (${ message || 'no reason given' }). Could you open ${ page } and press Update to ${ version }?`,
+    available: `Workbench ${ version } is available for this Rancher. Could you open ${ page } and press Update to ${ version }? It takes ${ releaseUpdatesAbout(RELEASE_UPDATES_TYPICAL.installMs) } and needs a Rancher administrator.`,
+    'member-first': `Workbench ${ version } is installed on this Rancher, but its services are still on ${ from }. Could you open ${ page }? Opening it as a Rancher administrator finishes the update; there is nothing to press.`,
+    'going-back': `Workbench ${ version } didn't start properly on this Rancher and needs to go back to ${ from }. Could you open ${ page }? Opening it as a Rancher administrator finishes going back; there is nothing to press.`,
+    refused: `Rancher wouldn't let my account update Workbench to ${ version } (${ message || 'no reason given' }). Could you open ${ page } and press Update to ${ version }?`,
   }[kind] || '';
 }
 
@@ -368,7 +368,7 @@ export function releaseUpdatesMark(version, {
     const rows = String(rolled.why || '').split(',').filter(Boolean);
     const first = RELEASE_TRACK_ROWS.find((r) => r.id === rows[0]);
 
-    return { mark: 'Went back after 10 min', tone: 'attention', box: `${ first ? first.label : 'One of Dev\'s services' } didn't start properly, so Dev went back by itself.` };
+    return { mark: 'Went back after 10 min', tone: 'attention', box: `${ first ? first.label : 'One of Workbench\'s services' } didn't start properly, so Workbench went back by itself.` };
   }
   const left = lastEnd?.outcome === 'left' ? lastEnd : null;
 
@@ -506,7 +506,7 @@ export function releaseUpdatesView(facts) {
     role:       admin ? 'admin' : 'member',
     installed,
     ours,
-    name:       `Dev ${ installed }`,
+    name:       `Workbench ${ installed }`,
     statusText: 'Up to date',
     tone:       'done',
     second:     [],
@@ -616,7 +616,7 @@ export function releaseUpdatesView(facts) {
   const firstFailure = () => {
     const [first] = failingRows;
 
-    return first ? releaseUpdatesShortFailure(first[0], first[1].reason || first[1].message, rollbackTo) : 'one of Dev\'s services didn\'t start';
+    return first ? releaseUpdatesShortFailure(first[0], first[1].reason || first[1].message, rollbackTo) : 'one of Workbench\'s services didn\'t start';
   };
 
   view.second = [checked].filter(Boolean);
@@ -666,7 +666,7 @@ export function releaseUpdatesView(facts) {
       });
     } else {
       view.blocks.push({
-        kind: 'status', state: 'running', text: state === 'continuing' ? 'Continuing an install another page started.' : `Installing Dev ${ target }…`, sub: `${ releaseUpdatesDuration(now - since) }, usually ${ releaseUpdatesAbout(RELEASE_UPDATES_TYPICAL.installMs) }`,
+        kind: 'status', state: 'running', text: state === 'continuing' ? 'Continuing an install another page started.' : `Installing Workbench ${ target }…`, sub: `${ releaseUpdatesDuration(now - since) }, usually ${ releaseUpdatesAbout(RELEASE_UPDATES_TYPICAL.installMs) }`,
       });
       view.blocks.push({ kind: 'note', text: 'You can leave this page.' });
       view.face = face('update', `Update to ${ target }`, 'primary');
@@ -678,7 +678,7 @@ export function releaseUpdatesView(facts) {
     view.statusText = `${ installed } is installed`;
     view.tone = 'working';
     view.blocks.push({
-      kind: 'status', state: 'ok', text: `Dev ${ installed } is installed. Reload this page to use it.`, sub: admin && record?.version === installed && record.state === 'installed' ? `Installed in ${ releaseUpdatesDuration((Date.parse(record.at) || now) - (Date.parse(record.startedAt) || now)) }.` : '',
+      kind: 'status', state: 'ok', text: `Workbench ${ installed } is installed. Reload this page to use it.`, sub: admin && record?.version === installed && record.state === 'installed' ? `Installed in ${ releaseUpdatesDuration((Date.parse(record.at) || now) - (Date.parse(record.startedAt) || now)) }.` : '',
     });
     view.face = face('reload', 'Reload page', 'primary');
     view.caret = caretOf([{ id: 'changed', label: 'What changed' }]);
@@ -691,18 +691,18 @@ export function releaseUpdatesView(facts) {
     view.statusText = `Updating to ${ version }`;
     view.tone = 'working';
     if (state === 'member-first') {
-      view.blocks.push({ kind: 'status', state: 'info', text: `Dev ${ version } is installed. Its services finish updating the next time an administrator opens Dev.`, fix: 'Copy a note for your administrator; it says which page to open.' });
+      view.blocks.push({ kind: 'status', state: 'info', text: `Workbench ${ version } is installed. Its services finish updating the next time an administrator opens Workbench.`, fix: 'Copy a note for your administrator; it says which page to open.' });
       view.face = face('copy-member-first', 'Copy a note for your administrator');
     } else if (!admin) {
       const slowNow = releaseUpdatesRollBlock({
         verify: vNow, record, version, old: record?.from || '', now, slow: f.preview === 'rolling-slow',
       }).rows.some((r) => r.status === 'slow');
 
-      view.lateMember = slowNow ? 'Dev\'s services are taking longer than usual to update.' : '';
-      view.lateMemberFix = `If they haven't started ten minutes after the update, Dev goes back to ${ record?.from || 'the earlier version' } by itself.`;
+      view.lateMember = slowNow ? 'Workbench\'s services are taking longer than usual to update.' : '';
+      view.lateMemberFix = `If they haven't started ten minutes after the update, Workbench goes back to ${ record?.from || 'the earlier version' } by itself.`;
       view.blocks.push(slowNow ? {
         kind: 'status', state: 'warn', text: view.lateMember, fix: view.lateMemberFix,
-      } : { kind: 'status', state: 'running', text: 'Dev is updating its services, so actions may pause for a few seconds.' });
+      } : { kind: 'status', state: 'running', text: 'Workbench is updating its services, so actions may pause for a few seconds.' });
     } else {
       const from = record?.from || vNow?.from || '';
       const unchanged = [
@@ -746,7 +746,7 @@ export function releaseUpdatesView(facts) {
     const took = (Date.parse(vNow.finishedAt) || now) - (Date.parse(record?.startedAt || vNow.startedAt) || now);
 
     view.second = [`Updated ${ releaseUpdatesAgo(vNow.finishedAt, now) }, in ${ releaseUpdatesDuration(took) }`, checked].filter(Boolean);
-    view.blocks.push({ kind: 'status', state: 'ok', text: `Dev ${ installed } is running.`, strong: true });
+    view.blocks.push({ kind: 'status', state: 'ok', text: `Workbench ${ installed } is running.`, strong: true });
     if (vNow.from && bootOf(vNow.from) && bootOf(installed) && bootOf(vNow.from) !== bootOf(installed)) {
       view.blocks.push({ kind: 'agent', tone: 'muted', icon: 'icon-info', text: 'The agent restarted. Conversations that were running stopped; open one to resume it.' });
     }
@@ -766,10 +766,10 @@ export function releaseUpdatesView(facts) {
     view.statusText = 'Going back';
     view.tone = 'attention';
     if (state === 'waiting-admin') {
-      view.blocks.push({ kind: 'status', state: 'info', text: `Dev ${ left } didn't start properly. Going back to ${ to } finishes when an administrator opens Dev.`, fix: 'Copy a note for your administrator; it says which page to open.' });
+      view.blocks.push({ kind: 'status', state: 'info', text: `Workbench ${ left } didn't start properly. Going back to ${ to } finishes when an administrator opens Workbench.`, fix: 'Copy a note for your administrator; it says which page to open.' });
       view.face = face('copy-going-back', 'Copy a note for your administrator');
     } else if (!admin) {
-      view.blocks.push({ kind: 'status', state: 'running', text: `Dev is going back to ${ to }. Pages may pause for a minute.` });
+      view.blocks.push({ kind: 'status', state: 'running', text: `Workbench is going back to ${ to }. Pages may pause for a minute.` });
     } else {
       view.blocks.push(releaseUpdatesBackBlock({
         verify: vNow, record, to, left, chosen: chosen || (!vNow && claim?.purpose === 'rollback'), rows: plainRows(left, to), now, ours,
@@ -777,7 +777,7 @@ export function releaseUpdatesView(facts) {
     }
     // Installed back, and this tab still runs the version left: its reload is what puts the services back.
     if (record?.purpose === 'rollback' && record.version === to && record.state === 'installed' && ours !== to && later(ours, to)) {
-      view.blocks.push({ kind: 'status', state: 'info', text: `Dev ${ to } is installed again. Reload this page to use it.` });
+      view.blocks.push({ kind: 'status', state: 'info', text: `Workbench ${ to } is installed again. Reload this page to use it.` });
       view.face = face('reload', 'Reload page', 'primary');
     }
     break;
@@ -790,13 +790,13 @@ export function releaseUpdatesView(facts) {
     view.tone = 'attention';
     view.second = [`Since ${ releaseUpdatesAgo(pin?.at || vNow?.finishedAt, now).replace(/ ago$/, ' ago').replace(/^on /, '') }`, checked].filter(Boolean);
     if (!admin) {
-      view.blocks.push({ kind: 'status', state: 'warn', text: `Dev went back to ${ to }.` });
+      view.blocks.push({ kind: 'status', state: 'warn', text: `Workbench went back to ${ to }.` });
       if (later(ours, installed)) {
         view.face = face('reload', 'Reload page', 'primary');
       }
       break;
     }
-    const why = left ? `Dev went back to ${ to } because ${ left } didn't start properly: ${ firstFailure() }.` : `Dev went back to ${ to }.`;
+    const why = left ? `Workbench went back to ${ to } because ${ left } didn't start properly: ${ firstFailure() }.` : `Workbench went back to ${ to }.`;
     const [raw] = plainRows(left, to);
 
     view.blocks.push({
@@ -814,7 +814,7 @@ export function releaseUpdatesView(facts) {
       const range = notesFor(installed, offer.version);
 
       view.blocks.push({ kind: 'releases', label: range.length > 1 ? `What ${ range.length } releases change` : `What ${ offer.version } changes`, releases: range });
-      view.blocks.push({ kind: 'note', text: `${ offer.version } did not fail here. Installing it ends the pause; if it doesn't start properly, Dev goes back to ${ installed } by itself.` });
+      view.blocks.push({ kind: 'note', text: `${ offer.version } did not fail here. Installing it ends the pause; if it doesn't start properly, Workbench goes back to ${ installed } by itself.` });
       const agent = agentLine(offer.version);
 
       if (agent) {
@@ -841,7 +841,7 @@ export function releaseUpdatesView(facts) {
       view.second = [`Updates are paused on ${ installed }.`];
       break;
     }
-    view.blocks.push({ kind: 'note', text: `Dev stays on ${ installed } until you press Resume updates.` });
+    view.blocks.push({ kind: 'note', text: `Workbench stays on ${ installed } until you press Resume updates.` });
     view.blocks.push({ kind: 'note', text: RELEASE_UPDATES_RESUME_NOTE });
     view.face = face('resume', 'Resume updates', 'primary');
     view.caret = caretOf([newest ? { id: 'update', label: `Update to ${ newest.version }`, version: newest.version } : null, check, history_]);
@@ -946,7 +946,7 @@ export function releaseUpdatesRollBlock({
 
   return {
     kind:     'rows',
-    title:    'Updating Dev\'s services…',
+    title:    'Updating Workbench\'s services…',
     counter:  `${ done } of ${ rows.length } updated`,
     elapsed:  `${ releaseUpdatesDuration(now - start) } so far, usually ${ releaseUpdatesAbout(RELEASE_UPDATES_TYPICAL.rollMs) }`,
     progress: done / rows.length,
@@ -967,7 +967,7 @@ export function releaseUpdatesBackBlock({
     const first = rows[0];
 
     out.push({
-      id: 'failed', label: first ? first.what.split(':')[0].replace(/ didn't start on .*/, '') : 'Dev', status: 'failed', words: 'Didn\'t start', failure: { what: first ? first.what : `Dev ${ left } didn't start properly.`, quote: first ? first.quote : '', fix: installing?.state === 'installed' ? `Dev ${ to } is installed again: reload this page to finish going back.` : `Dev is going back to ${ to } by itself. There is nothing to press.` },
+      id: 'failed', label: first ? first.what.split(':')[0].replace(/ didn't start on .*/, '') : 'Workbench', status: 'failed', words: 'Didn\'t start', failure: { what: first ? first.what : `Workbench ${ left } didn't start properly.`, quote: first ? first.quote : '', fix: installing?.state === 'installed' ? `Workbench ${ to } is installed again: reload this page to finish going back.` : `Workbench is going back to ${ to } by itself. There is nothing to press.` },
     });
   }
   out.push({
@@ -990,7 +990,7 @@ export function releaseUpdatesBackBlock({
 
   return {
     kind:     'rows',
-    title:    chosen ? `Going back to ${ to }…` : `Dev ${ left } didn't start properly, so this Rancher is going back to ${ to }.`,
+    title:    chosen ? `Going back to ${ to }…` : `Workbench ${ left } didn't start properly, so this Rancher is going back to ${ to }.`,
     counter:  `${ done } of ${ out.length - (chosen ? 0 : 1) } done`,
     elapsed:  `${ releaseUpdatesDuration(now - started) } so far`,
     progress: done / Math.max(1, out.length - (chosen ? 0 : 1)),
@@ -1015,11 +1015,11 @@ export function releaseUpdatesFailure(id, p = {}) {
   switch (id) {
   case 'repo-unreachable':
     return {
-      id, status: 'Up to date', tone: 'warn', text: `Rancher couldn't reach the chart site when it last checked (${ p.ago || 'recently' }).`, quote: p.quote || '', fix: `Dev keeps running on ${ old }. Press Check for updates to try again.`, face: face('check', 'Check for updates'), caret: caretOf([repos, history]),
+      id, status: 'Up to date', tone: 'warn', text: `Rancher couldn't reach the chart site when it last checked (${ p.ago || 'recently' }).`, quote: p.quote || '', fix: `Workbench keeps running on ${ old }. Press Check for updates to try again.`, face: face('check', 'Check for updates'), caret: caretOf([repos, history]),
     };
   case 'repo-gone':
     return {
-      id, status: 'Can\'t check for updates', tone: 'warn', text: 'The chart repository Dev was installed from is no longer in Rancher, so Dev can\'t see new versions.', quote: '', fix: `Dev keeps running on ${ old }. Add it again: Extensions in Rancher, the ⋮ menu at the top right, Manage Repositories, Add Repository.`, face: face('open-repositories', 'Open Repositories in Rancher'), caret: caretOf([{ id: 'check', label: 'Check again' }, history]),
+      id, status: 'Can\'t check for updates', tone: 'warn', text: 'The chart repository Workbench was installed from is no longer in Rancher, so Workbench can\'t see new versions.', quote: '', fix: `Workbench keeps running on ${ old }. Add it again: Extensions in Rancher, the ⋮ menu at the top right, Manage Repositories, Add Repository.`, face: face('open-repositories', 'Open Repositories in Rancher'), caret: caretOf([{ id: 'check', label: 'Check again' }, history]),
     };
   case 'refused':
     return {
@@ -1027,38 +1027,38 @@ export function releaseUpdatesFailure(id, p = {}) {
     };
   case 'install-timeout':
     return {
-      id, status: 'Not updated', tone: 'error', text: `Dev ${ v } couldn't be installed, so this Rancher stays on ${ old }.`, quote: p.quote || '', fix: 'Nothing changed. Press Try again.', face: face('update', 'Try again', 'primary'), caret: caretOf([ext, copy]), version: p.version,
+      id, status: 'Not updated', tone: 'error', text: `Workbench ${ v } couldn't be installed, so this Rancher stays on ${ old }.`, quote: p.quote || '', fix: 'Nothing changed. Press Try again.', face: face('update', 'Try again', 'primary'), caret: caretOf([ext, copy]), version: p.version,
     };
   case 'checks-failed': {
     const rows = p.rows && p.rows.length ? p.rows : [{ what: releaseUpdatesRowFailure(row.id, v, old, 'CrashLoopBackOff'), quote: p.quote || '' }];
 
     return {
-      id, status: 'Going back', tone: 'error', text: rows[0].what, quote: rows[0].quote, fix: `Dev is going back to ${ p.to || old } by itself. There is nothing to press.`, face: null, caret: [],
+      id, status: 'Going back', tone: 'error', text: rows[0].what, quote: rows[0].quote, fix: `Workbench is going back to ${ p.to || old } by itself. There is nothing to press.`, face: null, caret: [],
     };
   }
   case 'rollback-install-failed':
     return {
-      id, status: 'Couldn\'t go back', tone: 'error', text: `Dev couldn't go back to ${ p.to || old } by itself.`, quote: p.quote || '', fix: `Dev's services are on ${ p.to || old } and keep working; the pages are still ${ v }. Press Try again, or open Extensions in Rancher and choose Downgrade from the ⋮ on the Dev card, then version ${ p.to || old }.`, face: face('retry-back', 'Try again', 'primary'), caret: caretOf([ext, copy]), version: p.to,
+      id, status: 'Couldn\'t go back', tone: 'error', text: `Workbench couldn't go back to ${ p.to || old } by itself.`, quote: p.quote || '', fix: `Workbench's services are on ${ p.to || old } and keep working; the pages are still ${ v }. Press Try again, or open Extensions in Rancher and choose Downgrade from the ⋮ on the Workbench card, then version ${ p.to || old }.`, face: face('retry-back', 'Try again', 'primary'), caret: caretOf([ext, copy]), version: p.to,
     };
   case 'rollback-checks-failed':
     return {
-      id, status: 'Needs a look', tone: 'error', text: `Dev went back to ${ p.to || old }, but ${ row.label } still isn't healthy.`, quote: (p.rows && p.rows[0] && p.rows[0].quote) || p.quote || '', fix: `${ RELEASE_UPDATES_STILL_WORKS[row.id] } Open ${ row.object } in Rancher to see why, then press Check again.`, face: face('recheck', 'Check again', 'primary'), caret: caretOf([{ id: 'open-object', label: `Open ${ row.object } in Rancher`, object: row }, copy]),
+      id, status: 'Needs a look', tone: 'error', text: `Workbench went back to ${ p.to || old }, but ${ row.label } still isn't healthy.`, quote: (p.rows && p.rows[0] && p.rows[0].quote) || p.quote || '', fix: `${ RELEASE_UPDATES_STILL_WORKS[row.id] } Open ${ row.object } in Rancher to see why, then press Check again.`, face: face('recheck', 'Check again', 'primary'), caret: caretOf([{ id: 'open-object', label: `Open ${ row.object } in Rancher`, object: row }, copy]),
     };
   case 'no-earlier-version':
     return {
-      id, status: 'Needs a look', tone: 'error', text: `Dev ${ v } didn't start properly, and there is no earlier version on the chart site to go back to.`, quote: (p.rows && p.rows[0] ? `${ p.rows[0].what.split(':')[0] }: ${ p.rows[0].quote }` : p.quote) || '', fix: p.newer ? `Press Update to ${ p.newer }, which is newer, or Try again from the menu.` : 'Press Try again.', face: p.newer ? face('update', `Update to ${ p.newer }`, 'primary') : face('recheck', 'Try again', 'primary'), caret: caretOf([p.newer ? { id: 'recheck', label: 'Try again' } : null, { id: 'open-object', label: `Open ${ row.object } in Rancher`, object: row }, copy]), version: p.newer || '',
+      id, status: 'Needs a look', tone: 'error', text: `Workbench ${ v } didn't start properly, and there is no earlier version on the chart site to go back to.`, quote: (p.rows && p.rows[0] ? `${ p.rows[0].what.split(':')[0] }: ${ p.rows[0].quote }` : p.quote) || '', fix: p.newer ? `Press Update to ${ p.newer }, which is newer, or Try again from the menu.` : 'Press Try again.', face: p.newer ? face('update', `Update to ${ p.newer }`, 'primary') : face('recheck', 'Try again', 'primary'), caret: caretOf([p.newer ? { id: 'recheck', label: 'Try again' } : null, { id: 'open-object', label: `Open ${ row.object } in Rancher`, object: row }, copy]), version: p.newer || '',
     };
   case 'downgraded-outside':
     return {
-      id, status: 'Needs a choice', tone: 'warn', text: `This Rancher's Dev pages are ${ old } but its services are ${ p.services || v }.`, quote: '', fix: `Nothing changes until you choose. Finish going back to ${ old }, or return to ${ p.services || v } from the menu.`, face: face('finish-back', `Finish going back to ${ old }`, 'danger'), caret: caretOf([{ id: 'update', label: `Return to ${ p.services || v }`, version: p.services || v }]), version: old,
+      id, status: 'Needs a choice', tone: 'warn', text: `This Rancher's Workbench pages are ${ old } but its services are ${ p.services || v }.`, quote: '', fix: `Nothing changes until you choose. Finish going back to ${ old }, or return to ${ p.services || v } from the menu.`, face: face('finish-back', `Finish going back to ${ old }`, 'danger'), caret: caretOf([{ id: 'update', label: `Return to ${ p.services || v }`, version: p.services || v }]), version: old,
     };
   case 'waiting-admin':
     return {
-      id, status: 'Going back', tone: 'info', text: `Dev ${ v } didn't start properly. Going back to ${ p.to || old } finishes when an administrator opens Dev.`, quote: '', fix: 'Copy a note for your administrator; it says which page to open.', face: face('copy-going-back', 'Copy a note for your administrator'), caret: [],
+      id, status: 'Going back', tone: 'info', text: `Workbench ${ v } didn't start properly. Going back to ${ p.to || old } finishes when an administrator opens Workbench.`, quote: '', fix: 'Copy a note for your administrator; it says which page to open.', face: face('copy-going-back', 'Copy a note for your administrator'), caret: [],
     };
   case 'too-old-rancher':
     return {
-      id, status: 'Up to date for this Rancher', tone: 'info', text: `Dev ${ v } needs Rancher ${ p.floor || 'a newer version' } or newer. This is ${ p.rancher || 'an older one' }, so Dev stays on ${ old }.`, quote: '', fix: 'Upgrade Rancher to get it.', face: face('check', 'Check for updates'), caret: caretOf([history]),
+      id, status: 'Up to date for this Rancher', tone: 'info', text: `Workbench ${ v } needs Rancher ${ p.floor || 'a newer version' } or newer. This is ${ p.rancher || 'an older one' }, so Workbench stays on ${ old }.`, quote: '', fix: 'Upgrade Rancher to get it.', face: face('check', 'Check for updates'), caret: caretOf([history]),
     };
   case 'claim-held':
     return {
@@ -1066,7 +1066,7 @@ export function releaseUpdatesFailure(id, p = {}) {
     };
   case 'bundle-missing':
     return {
-      id, status: 'Not loaded', tone: 'error', text: `Dev ${ v } is installed, but Rancher couldn't download it.`, quote: p.quote || '', fix: `This page still runs ${ old } and Dev keeps working. Press Go back to ${ old } to clear the mismatch; the update is offered again afterwards.`, face: face('bundle-back', `Go back to ${ old }`), caret: caretOf([{ id: 'update', label: 'Try the download again', version: p.version }, ext, copy]), version: old,
+      id, status: 'Not loaded', tone: 'error', text: `Workbench ${ v } is installed, but Rancher couldn't download it.`, quote: p.quote || '', fix: `This page still runs ${ old } and Workbench keeps working. Press Go back to ${ old } to clear the mismatch; the update is offered again afterwards.`, face: face('bundle-back', `Go back to ${ old }`), caret: caretOf([{ id: 'update', label: 'Try the download again', version: p.version }, ext, copy]), version: old,
     };
   default:
     return null;
@@ -1096,8 +1096,8 @@ export function releaseUpdatesInbox(view, ctx) {
     const agent = agentLine(newest.version);
 
     return item({
-      title:     range.length > 1 ? `Dev ${ newest.version } is available. ${ range.length } releases since ${ installed }. The newest: ${ range[0].summary }` : `Dev ${ newest.version } is available. ${ range[0]?.summary || '' }`.trim(),
-      strong:    `Dev ${ newest.version } is available.`,
+      title:     range.length > 1 ? `Workbench ${ newest.version } is available. ${ range.length } releases since ${ installed }. The newest: ${ range[0].summary }` : `Workbench ${ newest.version } is available. ${ range[0]?.summary || '' }`.trim(),
+      strong:    `Workbench ${ newest.version } is available.`,
       sub:       agent ? agent.text : '',
       subTone:   agent ? agent.tone : '',
       action:    { id: 'update', label: 'Update', version: newest.version },
@@ -1110,11 +1110,11 @@ export function releaseUpdatesInbox(view, ctx) {
   case 'continuing':
   case 'claim-held':
     return admin ? item({
-      title: view.state === 'claim-held' ? view.blocks[0].text : `Installing Dev ${ record.version }…`, spinner: true, dismissible: false, action: null, fp: `installing:${ record.version }`,
+      title: view.state === 'claim-held' ? view.blocks[0].text : `Installing Workbench ${ record.version }…`, spinner: true, dismissible: false, action: null, fp: `installing:${ record.version }`,
     }) : null;
   case 'installed':
     return item({
-      title: `Dev ${ installed } is installed. Reload this page to use it.`, strong: `Dev ${ installed } is installed.`, action: { id: 'reload', label: 'Reload page' }, menu: [{ id: 'changed', label: 'What changed' }, DIVIDER, { id: 'dismiss', label: 'Dismiss' }], fp: `reload:${ installed }`,
+      title: `Workbench ${ installed } is installed. Reload this page to use it.`, strong: `Workbench ${ installed } is installed.`, action: { id: 'reload', label: 'Reload page' }, menu: [{ id: 'changed', label: 'What changed' }, DIVIDER, { id: 'dismiss', label: 'Dismiss' }], fp: `reload:${ installed }`,
     });
   case 'rolling':
     // A late service is news of its own: the item says what and why, with the way out as its face, and its new
@@ -1132,11 +1132,11 @@ export function releaseUpdatesInbox(view, ctx) {
     }
 
     return item({
-      title: admin ? 'Updating Dev\'s services…' : 'Dev is updating its services, so actions may pause for a few seconds.', spinner: true, dismissible: false, action: admin ? { id: 'show-progress', label: 'Show progress' } : null, fp: `rolling:${ installed }`,
+      title: admin ? 'Updating Workbench\'s services…' : 'Workbench is updating its services, so actions may pause for a few seconds.', spinner: true, dismissible: false, action: admin ? { id: 'show-progress', label: 'Show progress' } : null, fp: `rolling:${ installed }`,
     });
   case 'member-first':
     return item({
-      title: `Dev ${ installed } is installed. Its services finish updating the next time an administrator opens Dev.`, strong: `Dev ${ installed } is installed.`, action: { id: 'copy-member-first', label: 'Copy a note for your administrator' }, fp: `member-first:${ installed }`,
+      title: `Workbench ${ installed } is installed. Its services finish updating the next time an administrator opens Workbench.`, strong: `Workbench ${ installed } is installed.`, action: { id: 'copy-member-first', label: 'Copy a note for your administrator' }, fp: `member-first:${ installed }`,
     });
   case 'running':
   case 'current': {
@@ -1147,7 +1147,7 @@ export function releaseUpdatesInbox(view, ctx) {
     const range = notesFor(lastRan, ours);
 
     return item({
-      title: `Dev ${ ours } is installed. ${ range[0]?.summary || '' }`.trim(), strong: `Dev ${ ours } is installed.`, icon: 'icon-checkmark', action: { id: 'changed', label: 'What changed' }, menu: [{ id: 'dismiss', label: 'Dismiss' }], fp: `installed:${ ours }`, from: lastRan,
+      title: `Workbench ${ ours } is installed. ${ range[0]?.summary || '' }`.trim(), strong: `Workbench ${ ours } is installed.`, icon: 'icon-checkmark', action: { id: 'changed', label: 'What changed' }, menu: [{ id: 'dismiss', label: 'Dismiss' }], fp: `installed:${ ours }`, from: lastRan,
     });
   }
   case 'going-back': {
@@ -1156,17 +1156,17 @@ export function releaseUpdatesInbox(view, ctx) {
 
     if (back) {
       return item({
-        title: `Dev ${ to } is installed again. Reload this page to use it.`, strong: `Dev ${ to } is installed again.`, action: { id: 'reload', label: 'Reload page' }, dismissible: false, fp: `going-back-reload:${ to }`,
+        title: `Workbench ${ to } is installed again. Reload this page to use it.`, strong: `Workbench ${ to } is installed again.`, action: { id: 'reload', label: 'Reload page' }, dismissible: false, fp: `going-back-reload:${ to }`,
       });
     }
 
     return item({
-      title: admin ? `Dev ${ verify?.version || ours } didn't start properly, so this Rancher is going back to ${ to }.` : `Dev is going back to ${ to }. Pages may pause for a minute.`, spinner: true, dismissible: false, action: admin ? { id: 'show-progress', label: 'Show progress' } : null, fp: `going-back:${ to }`,
+      title: admin ? `Workbench ${ verify?.version || ours } didn't start properly, so this Rancher is going back to ${ to }.` : `Workbench is going back to ${ to }. Pages may pause for a minute.`, spinner: true, dismissible: false, action: admin ? { id: 'show-progress', label: 'Show progress' } : null, fp: `going-back:${ to }`,
     });
   }
   case 'waiting-admin':
     return item({
-      title: `Dev ${ verify?.version || ours } didn't start properly. Going back to ${ verify?.rollback?.to || installed } finishes when an administrator opens Dev.`, action: { id: 'copy-going-back', label: 'Copy a note for your administrator' }, fp: `waiting-admin:${ verify?.rollback?.to || '' }`,
+      title: `Workbench ${ verify?.version || ours } didn't start properly. Going back to ${ verify?.rollback?.to || installed } finishes when an administrator opens Workbench.`, action: { id: 'copy-going-back', label: 'Copy a note for your administrator' }, fp: `waiting-admin:${ verify?.rollback?.to || '' }`,
     });
   case 'went-back': {
     const left = verify?.version || (later(ours, installed) ? ours : '');
@@ -1177,19 +1177,19 @@ export function releaseUpdatesInbox(view, ctx) {
       const range = notesFor(installed, newest.version);
 
       return item({
-        title: `Dev ${ newest.version } is available. ${ range[0]?.summary || '' }`.trim(), strong: `Dev ${ newest.version } is available.`, action: { id: 'update', label: 'Update', version: newest.version }, menu: [{ id: 'changed', label: 'What changed' }, DIVIDER, { id: 'dismiss', label: 'Not now' }], fp: `available:${ newest.version }`, version: newest.version,
+        title: `Workbench ${ newest.version } is available. ${ range[0]?.summary || '' }`.trim(), strong: `Workbench ${ newest.version } is available.`, action: { id: 'update', label: 'Update', version: newest.version }, menu: [{ id: 'changed', label: 'What changed' }, DIVIDER, { id: 'dismiss', label: 'Not now' }], fp: `available:${ newest.version }`, version: newest.version,
       });
     }
 
     if (!admin) {
       return reload ? item({
-        title: `Dev went back to ${ installed }.`, strong: `Dev went back to ${ installed }.`, action: { id: 'reload', label: 'Reload page' }, fp: `went-back:${ installed }:${ left }`,
+        title: `Workbench went back to ${ installed }.`, strong: `Workbench went back to ${ installed }.`, action: { id: 'reload', label: 'Reload page' }, fp: `went-back:${ installed }:${ left }`,
       }) : null;
     }
 
     return item({
-      title:  left ? `Dev went back to ${ installed } because ${ left } didn't start properly: ${ firstFailure() }. Updates are paused. A newer version will be offered when it is published.` : `Dev went back to ${ installed }. Updates are paused.`,
-      strong: `Dev went back to ${ installed }`,
+      title:  left ? `Workbench went back to ${ installed } because ${ left } didn't start properly: ${ firstFailure() }. Updates are paused. A newer version will be offered when it is published.` : `Workbench went back to ${ installed }. Updates are paused.`,
+      strong: `Workbench went back to ${ installed }`,
       action: reload ? { id: 'reload', label: 'Reload page' } : { id: 'show-progress', label: 'See what happened' },
       menu:   reload ? [{ id: 'show-progress', label: 'See what happened' }, DIVIDER, { id: 'dismiss', label: 'Dismiss' }] : [{ id: 'dismiss', label: 'Dismiss' }],
       fp:     `went-back:${ installed }:${ left }`,
@@ -1197,7 +1197,7 @@ export function releaseUpdatesInbox(view, ctx) {
   }
   case 'paused':
     return admin ? item({
-      title: `Updates are paused on ${ installed } since ${ releaseUpdatesDate(ctx.pin?.at) || 'today' }. ${ track.holdBy && track.holdBy !== ctx.me ? `${ track.holdBy } paused them by going back.` : 'You paused them by going back.' }`, action: { id: 'show-progress', label: 'Open Dev version' }, menu: [{ id: 'dismiss', label: 'Dismiss' }], fp: `paused:${ installed }:${ ctx.pin?.at || '' }`,
+      title: `Updates are paused on ${ installed } since ${ releaseUpdatesDate(ctx.pin?.at) || 'today' }. ${ track.holdBy && track.holdBy !== ctx.me ? `${ track.holdBy } paused them by going back.` : 'You paused them by going back.' }`, action: { id: 'show-progress', label: 'Open Workbench version' }, menu: [{ id: 'dismiss', label: 'Dismiss' }], fp: `paused:${ installed }:${ ctx.pin?.at || '' }`,
     }) : null;
   case 'install-timeout':
   case 'rollback-install-failed':

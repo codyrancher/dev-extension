@@ -25,7 +25,7 @@ export default {
     CliMark, Row, SMenu, UiDot, UiIconButton, UiInput, UiText,
   },
 
-  emits: ['rename', 'popout', 'close', 'fork'],
+  emits: ['rename', 'popout', 'close', 'fork', 'stop'],
 
   props: {
     /** The conversation this tab is for: `{ title }` is all it reads. */
@@ -87,6 +87,12 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /** The host keeps a closed conversation to open again (a workspace's strip), rather than ending it (the drawer's). */
+    keepsOnClose: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   data() {
@@ -134,7 +140,11 @@ export default {
           id: 'rename', label: 'Rename', icon: 'icon-edit', what: 'Give this conversation a name', testid: 'dev-conversation-rename',
         },
         close: {
-          id: 'close', label: 'Close', icon: 'icon-close', what: 'End this conversation', testid: 'dev-conversation-close',
+          id: 'close', label: 'Close', icon: 'icon-close', what: this.keepsOnClose ? 'Close this tab; the conversation is kept and can be opened again' : 'End this conversation', testid: 'dev-conversation-close',
+        },
+        // The agent stops and the tab stays, with everything said in it; a message or Open starts it again (W6).
+        stop: {
+          id: 'stop', label: 'Stop the agent', icon: 'icon-pause', what: 'Stop the agent; the conversation is kept and can be resumed', testid: 'dev-conversation-stop',
         },
         popout: {
           id: 'popout', label: 'Open it larger', icon: 'icon-external-link', what: 'Show this conversation over the page', testid: 'dev-conversation-popout',

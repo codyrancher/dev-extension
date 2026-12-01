@@ -550,6 +550,21 @@ case "$VERB" in
     exit 1
     ;;
 
+  rest)
+    # Stop the agent and keep the conversation, as rest-idle.mjs does for an idle one: its pane goes, and its
+    # directory, id, name and transcript stay, so the next start or message resumes it where it was. What a
+    # conversation tab's "Stop the agent" and "Close" ask for. The mark goes first, so the hook knows this exit
+    # is not news and the listing never calls it finished; a conversation already resting is left as it is.
+    [ -n "$ID" ] || { echo "rest needs a session id" >&2; exit 2; }
+    [ -d "$SESSIONS/$ID" ] || { echo "There is no conversation $ID in the agent pod." >&2; exit 1; }
+
+    if tmux has-session -t "mc-$ID" 2>/dev/null; then
+      date -u +%Y-%m-%dT%H:%M:%SZ > "$SESSIONS/$ID.resting"
+      tmux kill-session -t "mc-$ID" 2>/dev/null || true
+    fi
+    echo ok
+    ;;
+
   end)
     [ -n "$ID" ] || { echo "end needs a session id" >&2; exit 2; }
 

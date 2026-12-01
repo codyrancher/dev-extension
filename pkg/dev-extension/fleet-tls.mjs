@@ -27,5 +27,15 @@ export function fleetTlsBlocked(agentTlsMode, cacerts) {
   return fleetTlsSetting(agentTlsMode).toLowerCase() === 'strict' && !fleetTlsSetting(cacerts);
 }
 
-/** What to do about it, in Rancher's own words for the setting. */
-export const FLEET_TLS_FIX = 'In Rancher\'s Global Settings, set agent-tls-mode to System Store, then press Check again.';
+/** The setting, and the value that lets Fleet's agents trust a publicly signed certificate. */
+export const FLEET_TLS_SETTING = 'agent-tls-mode';
+export const FLEET_TLS_SYSTEM_STORE = 'system-store';
+
+/** Rancher's own page for the setting, opened to edit it (Global Settings, the setting's row). */
+export const FLEET_TLS_SETTING_PAGE = '/dashboard/c/_/settings/management.cattle.io.setting/agent-tls-mode?mode=edit';
+
+/**
+ * What to do about it, in Rancher's own words for the setting: the setup card offers Set it for me, which makes the
+ * change as the administrator, and the setting's own page (C4; it used to send the person to find it themselves).
+ */
+export const FLEET_TLS_FIX = 'Press Set it for me to set agent-tls-mode to System Store, or set it yourself in Rancher\'s Global Settings and press Check again.';

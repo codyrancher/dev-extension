@@ -29,6 +29,8 @@ import GithubSignin from '../components/GithubSignin.vue';
 import { GITHUB_SIGNIN_PATH, notifyGithubSigninDone } from '../github-signin';
 import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
 import ConnectSheet from '../components/connect/ConnectSheet.vue';
+import AgentSignin from '../components/AgentSignin.vue';
+import { signinAsk } from '../agent-signin';
 import VersionSheets from '../components/version/VersionSheets.vue';
 import InboxBell from '../components/InboxBell.vue';
 import ChatMark from '../components/ChatMark.vue';
@@ -70,7 +72,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
   },
 
   data() {
@@ -80,6 +82,8 @@ export default {
       workbenchMark: require('../assets/workbench-mark.svg'),
       /** The one ask open over this page (connect.ts): GitHub, an integration, the first fix's confirmation. */
       connectAsk:     askState,
+      /** Claude Code's sign-in, asked over this page (agent-signin.ts): by a Sign in, or by an action starting an agent. */
+      signinAsk,
       stopSetupHost:  null,
       stopSetup:      null,
       /** The setup status, so the admin-only APIService banner can read the health document. */
@@ -490,7 +494,7 @@ export default {
     <template #mobile-toggle>
       <UiIconButton
         :icon="drawer ? 'icon-close' : 'icon-menu'"
-        aria-label="Dev's pages"
+        aria-label="Workbench's pages"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"
         @click="drawer = !drawer"
@@ -636,7 +640,7 @@ export default {
           v-if="duty.on"
           icon="icon-user-check"
           label="On interrupt duty"
-          hint="Interrupt duty is on. Opens the Dev menu to turn it off."
+          hint="Interrupt duty is on. Opens the Workbench menu to turn it off."
           data-testid="dev-duty-indicator"
           @click="openDutyMenu"
         />
@@ -648,8 +652,8 @@ export default {
         <UiIconButton
           v-if="!narrow"
           size="bar"
-          aria-label="Ask Dev"
-          hint="Toggle Ask Dev (Ctrl+Shift+`)"
+          aria-label="Ask Workbench"
+          hint="Toggle Ask Workbench (Ctrl+Shift+`)"
           aria-keyshortcuts="Control+Shift+Backquote"
           :aria-expanded="drawerLive.open ? 'true' : 'false'"
           :active="drawerLive.open"
@@ -756,6 +760,11 @@ export default {
         :key="`connect-${ connectAsk.seq }`"
         :connection="connectAsk.id"
         :options="connectAsk.opts"
+      />
+      <!-- Claude Code's own sign-in (agent-signin.ts): every Sign in for it, and every agent start while it is signed out. -->
+      <AgentSignin
+        v-if="signinAsk.open"
+        :key="`agent-signin-${ signinAsk.seq }`"
       />
       <!-- The update road's sheets (onboarding P5): What changed, Go back, and the one confirmation. -->
       <VersionSheets />

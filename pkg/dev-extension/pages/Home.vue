@@ -73,7 +73,7 @@ export default {
 </script>
 
 <template>
-  <Page title="Dev">
-    <UiLoading label="Opening Dev…" />
+  <Page title="Workbench">
+    <UiLoading label="Opening Workbench…" />
   </Page>
 </template>

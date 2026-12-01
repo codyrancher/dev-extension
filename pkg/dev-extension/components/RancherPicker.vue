@@ -1,5 +1,7 @@
 <script>
-// The "where should this run?" modal, asked each time a workspace is started.
+// The "where should this run?" modal, asked each time a workspace is started where there is a choice to make. With
+// one place to run, the start goes there without asking: a modal with one card, nothing selected and Start here
+// disabled until the card was pressed asked a question with one answer (the fresh-install test, C3).
 //
 // It is mounted once, in the sidebar, and registers itself with ranchers.ts so a start deep in
 // reviews.ts can open it without threading props through every button that starts work. `pick`
@@ -13,6 +15,7 @@ import {
 import {
   listRanchers, registerRancherPicker, RANCHER_STEPS
 } from '../ranchers';
+import { pickerChoice } from '../rancher-pick.mjs';
 
 export default {
   name: 'RancherPicker',
@@ -23,7 +26,7 @@ export default {
 
   data() {
     return {
-      open: false, ranchers: [], selected: '', loading: false, resolver: null,
+      open: false, ranchers: [], selected: '', loading: false, resolver: null, remembered: false, openTimer: null,
     };
   },
 
@@ -55,6 +58,10 @@ export default {
 
   mounted() {
     registerRancherPicker(this.pick);
+    // A tab marked as automation can open the question for a capture, as `__devConnect` opens an ask; it starts nothing.
+    if (window.__devAutomation) {
+      window.__devRancherPicker = (current = '') => this.pick({ store: this.$store, current });
+    }
   },
 
   beforeUnmount() {
@@ -63,25 +70,43 @@ export default {
   },
 
   methods: {
-    /** Open the modal and resolve with the chosen URL, or null on cancel. See ranchers.ts pickRancher. */
+    /**
+     * Resolve with the chosen URL, or null on cancel (ranchers.ts pickRancher). The modal opens only when there is a
+     * choice: the one Rancher there is, ready, is the answer without it. A list slow to come opens the modal loading
+     * after a moment, so a press is never left without anything on screen.
+     */
     pick({ store, current }) {
       this.settle(null); // a prior pick still pending (should not happen) is cancelled, never orphaned
       this.loading = true;
-      this.open = true;
+      this.remembered = false;
       this.selected = current || '';
       this.ranchers = [];
-      listRanchers(store)
-        .then((list) => {
-          this.ranchers = list || [];
-          // Fall back to this Rancher if the remembered choice is gone or not up any more.
-          if (!this.rows.some((r) => r.ready && r.value === this.selected)) {
-            this.selected = '';
-          }
-        })
-        .catch(() => { this.ranchers = []; })
-        .finally(() => { this.loading = false; });
+      const answer = new Promise((resolve) => { this.resolver = resolve; });
 
-      return new Promise((resolve) => { this.resolver = resolve; });
+      this.openTimer = setTimeout(() => {
+        this.open = !!this.resolver;
+      }, 400);
+      listRanchers(store)
+        .then((list) => { this.ranchers = list || []; })
+        .catch(() => { this.ranchers = []; })
+        .finally(() => {
+          clearTimeout(this.openTimer);
+          this.loading = false;
+          if (!this.resolver) {
+            return; // cancelled while the list was read
+          }
+          const choice = pickerChoice(this.rows, current);
+
+          this.selected = choice.selected;
+          this.remembered = choice.remembered;
+          if (choice.only !== null) {
+            this.settle(choice.only);
+          } else {
+            this.open = true;
+          }
+        });
+
+      return answer;
     },
 
     choose(row) {
@@ -94,6 +119,7 @@ export default {
     settle(value) {
       const resolve = this.resolver;
 
+      clearTimeout(this.openTimer);
       this.resolver = null;
       this.open = false;
       resolve?.(value);
@@ -124,7 +150,7 @@ export default {
         as="p"
         tone="muted"
       >
-        New work runs on the Rancher you pick. This defaults to your last choice.
+        New work runs on the Rancher you pick.{{ remembered ? ' This defaults to your last choice.' : '' }}
       </UiText>
 
       <UiText

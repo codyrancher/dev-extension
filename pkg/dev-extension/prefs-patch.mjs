@@ -50,6 +50,8 @@ export const PREFS_PATCH_FIELDS = {
   // ── end ──
   // First steps (onboarding P4, first-steps.mjs): one record per person, `since`, `fix`, `review`, `ask`, `hidden`, `closed`.
   firstSteps:       'map',
+  // A workspace's conversations closed from their tab, by conversation id: when (WorkspaceRail.vue). Reopened, the key goes.
+  closedConversations: 'map',
 };
 
 /** The values a `value` field may be set to, where it is a choice rather than any string (a typo is refused, not kept). */

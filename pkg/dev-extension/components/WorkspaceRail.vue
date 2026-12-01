@@ -23,7 +23,7 @@ import VideoPlayer from './VideoPlayer.vue';
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
 import { focusConversation } from '../chat-focus';
-import { readPrefs } from '../prefs';
+import { readPrefs, onPrefs, patchPrefs } from '../prefs';
 import ask from './ask';
 import Facts from './ui/Facts.vue';
 import FindingsSection from './review/FindingsSection.vue';
@@ -62,8 +62,12 @@ import { isDiscussion } from '../conversation-pick.mjs';
 import { closingRefs } from '../linked-refs.mjs';
 import { markPrReady } from '../mark-ready'; // Mark ready, shared with My Work (2026-11-27)
 import {
-  listConversations, startPaneDetached, workspaceAgentStates, renameConversation, endConversation, forkConversation, createConversation, onConversations,
+  listConversations, startPaneDetached, workspaceAgentStates, renameConversation, forkConversation, createConversation, onConversations,
+  restConversation, conversationsHeard,
 } from '../conversations';
+import {
+  closedPreviewOf, closedOf, closeQuestion, stopQuestion, closedLine,
+} from '../conversation-close.mjs';
 import { saveArtifact, devServerState, stopDevServer } from '../workspace-tools';
 import {
   prepareWorkspaceNow, workspaceSetups, setupActive, watchSetup, retrySetup
@@ -393,6 +397,16 @@ export default {
       tabOrder:  readTabOrder(`rail:${ this.workspace?.name || '' }`),
       /** Which conversation is being brought back up right now, by id, so its button can wait. */
       resuming:  '',
+      /**
+       * The conversations closed from their tab, id to when (the person's preferences): rested and kept, listed as
+       * closed and opened again from there (W6). `?closed-preview=1` draws this workspace's as closed, for a capture.
+       */
+      closedMarks: {},
+      closedPreview: closedPreviewOf(typeof window === 'undefined' ? '' : window.location.search),
+      /** A tab's Stop or Close is under way, by conversation id. */
+      stopping:  '',
+      /** The conversations whose agent was stopped and kept (rested), by id, from dev-api's document: nothing to stop. */
+      resting:   {},
       /** A conversation is being started from the strip's + button. */
       starting:  false,
       /** Which CLI the plain press of the + uses; the drawer's choice, read from the prefs. */
@@ -514,7 +528,8 @@ export default {
       { id: 'open', label: 'Open', icon: 'icon-chevron-right', what: 'Open this conversation full screen' },
       { id: 'rename', label: 'Rename', icon: 'icon-edit', what: 'Give this conversation a name' },
       { id: 'fork', label: 'Fork', icon: 'icon-copy', what: 'Carry on from here in a new conversation' },
-      { id: 'close', label: 'End', icon: 'icon-close', what: 'End this conversation' },
+      { id: 'stop', label: 'Stop the agent', icon: 'icon-pause', what: 'Stop the agent; the conversation is kept and can be resumed' },
+      { id: 'close', label: 'Close', icon: 'icon-close', what: 'Close it; the conversation is kept and can be opened again' },
     ],
 
     /**
@@ -1137,11 +1152,34 @@ export default {
        * component's memory of the discussions IT opened, and a second tab, or this one after a
        * refresh, knows nothing about them.
        */
-      // In the order the strip was dragged into; one it has not met goes at the end, where new tabs appear.
-      return orderedBy(this.mine(this.conversations), this.tabOrder)
+      // In the order the strip was dragged into; one it has not met goes at the end, where new tabs appear. One
+      // closed from its tab is listed under the strip instead (closedConversations), until it is opened again.
+      return closedOf(orderedBy(this.mine(this.conversations), this.tabOrder), this.closedMarks, { preview: this.closedPreview }).open
         .map((c) => ({
           ...c, alive: !!this.live[c.id], agent: this.live[c.id] || 'idle',
         }));
+    },
+
+    /** The workspace's conversations closed from their tab, newest first: rested and kept, opened again from here. */
+    closedConversations() {
+      return closedOf(this.mine(this.conversations), this.closedMarks, { preview: this.closedPreview }).closed;
+    },
+
+    /** "1 closed conversation", for the line under the strip and the empty state. */
+    closedWords() {
+      return closedLine(this.closedConversations.length);
+    },
+
+    /** What the empty strip says: the closed ones when there are any, else that none was ever started. */
+    emptyWords() {
+      return this.closedConversations.length
+        ? `${ this.closedWords }. Everything said in ${ this.closedConversations.length === 1 ? 'it' : 'them' } is kept.`
+        : 'No conversation has been started in this workspace yet.';
+    },
+
+    /** The closed conversations as a split button's rows: the newest is its face. */
+    closedChoices() {
+      return this.closedConversations.map((c) => ({ id: c.id, label: `Open ${ c.title || 'Conversation' }` }));
     },
 
     /** The discussion the window shows, as `<id>\n<title>`, or '' for none: what its context block is read for. */
@@ -1516,7 +1554,12 @@ export default {
     // same preference the drawer reads, so the + means the same thing in both places.
     readPrefs().then((prefs) => {
       this.defaultCli = prefs.cli || '';
+      this.closedMarks = prefs.closedConversations || {};
     }).catch(() => undefined);
+    // Closed or opened again in another tab or on another device: the person's preferences are pushed to every tab.
+    this.stopClosedMarks = onPrefs((prefs) => {
+      this.closedMarks = prefs?.closedConversations || {};
+    });
     this.load();
     this.loadConversations();
     this.refreshLive();
@@ -1560,6 +1603,7 @@ export default {
   },
 
   beforeUnmount() {
+    this.stopClosedMarks?.();
     this.stopReadMarks?.();
     this.stopConvRows?.();
     this.stopVisitWait?.();
@@ -1629,7 +1673,17 @@ export default {
 
         return;
       }
+      if (what === 'stop') {
+        this.stopLive(conversation);
+
+        return;
+      }
       this.openPhoneChat(conversation);
+    },
+
+    /** A phone row's menu: the desktop tab's set, Stop the agent only while it runs. */
+    phoneActions(conversation) {
+      return this.CONVERSATION_ACTIONS.filter((a) => a.id !== 'stop' || this.agentRunning(conversation));
     },
 
     async savePhoneRename(conversation) {
@@ -3645,10 +3699,96 @@ export default {
       }
     },
 
-    /** Close a live conversation from its tab header; the next tick drops it from the strip. */
+    /**
+     * Close a conversation from its tab (W6): its agent stops - rested, never ended, so everything said in it is kept -
+     * and the tab goes to the closed conversations under the strip, to be opened again from there. Asked first while
+     * its agent is running, which is the one thing a close can cost.
+     */
     async closeLive(conversation) {
-      await endConversation(conversation.workspace || this.workspace.name, conversation.id).catch(() => {});
-      await this.refreshLive();
+      if (!conversation || this.stopping) {
+        return;
+      }
+      const running = this.agentRunning(conversation);
+      const question = closeQuestion(conversation, { alive: running, agent: this.live[conversation.id] || '' });
+
+      if (question && !await this.askQuestion(question)) {
+        return;
+      }
+      this.stopping = conversation.id;
+      const before = this.closedMarks;
+      const at = new Date().toISOString();
+
+      try {
+        if (running) {
+          await restConversation(conversation.id);
+        }
+        this.closedMarks = { ...before, [conversation.id]: at };
+        await patchPrefs([{ op: 'set', path: `closedConversations.${ conversation.id }`, value: at }]);
+        if (this.liveShown === conversation.id) {
+          this.liveShown = '';
+        }
+        await this.refreshLive();
+      } catch (e) {
+        this.closedMarks = before;
+        this.noteError(e);
+      } finally {
+        this.stopping = '';
+      }
+    },
+
+    /** Its agent is running: listed with a state, and not rested (resting is a stopped agent with its conversation kept). */
+    agentRunning(conversation) {
+      return !!conversation && !!this.live[conversation.id] && !this.resting[conversation.id];
+    },
+
+    /** A tab's menu: Stop the agent while it runs, then what every tab here has. */
+    tabActions(conversation) {
+      return this.agentRunning(conversation) ? ['stop', 'popout', 'fork'] : ['popout', 'fork'];
+    },
+
+    /**
+     * "Stop the agent" (W6): the agent stops and the conversation is kept, its tab still here; Open, or a message,
+     * starts it again where it was. Asked first only while the agent is in the middle of a turn.
+     */
+    async stopLive(conversation) {
+      if (!conversation || this.stopping) {
+        return;
+      }
+      const question = stopQuestion(conversation, { agent: this.live[conversation.id] || '' });
+
+      if (question && !await this.askQuestion(question)) {
+        return;
+      }
+      this.stopping = conversation.id;
+      try {
+        await restConversation(conversation.id);
+        await this.refreshLive();
+      } catch (e) {
+        this.noteError(e);
+      } finally {
+        this.stopping = '';
+      }
+    },
+
+    /** A closed conversation opened again: back in the strip, on show; its agent starts when it is opened or sent to. */
+    async reopenClosed(id = '') {
+      const target = id || this.closedConversations[0]?.id || '';
+
+      if (!target || this.closedPreview) {
+        return;
+      }
+      const before = this.closedMarks;
+      const rest = { ...before };
+
+      delete rest[target];
+      this.closedMarks = rest;
+      try {
+        await patchPrefs([{ op: 'delete', path: `closedConversations.${ target }` }]);
+        this.showConversation(target);
+      } catch (e) {
+        this.closedMarks = before;
+        this.noteError(e);
+      }
     },
 
     /**
@@ -3680,6 +3820,7 @@ export default {
       const after = Object.keys(next).sort().join(',');
 
       this.live = next;
+      this.resting = Object.fromEntries((conversationsHeard.answer?.conversations || []).filter((c) => c?.resting).map((c) => [String(c.id), true]));
 
       if (before !== after) {
         // A pane that appeared may be a conversation this page has never listed.
@@ -3775,6 +3916,10 @@ export default {
       });
 
       await this.loadConversations();
+      // Sent into a conversation closed from its tab: it is working again, so it is back in the strip.
+      if (this.closedMarks[conversation.id]) {
+        await this.reopenClosed(conversation.id);
+      }
       this.showConversation(conversation.id);
       this.notice = started
         ? [what, `${ title || 'A conversation' } has started; it is the tab now on show.`].filter(Boolean).join(' - ')
@@ -4548,7 +4693,7 @@ export default {
 
       <!--
         ── workspace design ── On a phone, one row per conversation, each a split button whose press opens
-        its sheet and whose caret renames, forks or ends it, and a "New conversation" split button under
+        its sheet and whose caret renames, forks, stops or closes it, and a "New conversation" split button under
         them (matching GlobalConversations).
       -->
       <Stack
@@ -4587,8 +4732,8 @@ export default {
             block
             :label="c.title || 'Conversation'"
             testid="dev-conversation-row-phone"
-            :options="CONVERSATION_ACTIONS"
-            :disabled="forking === c.id"
+            :options="phoneActions(c)"
+            :disabled="forking === c.id || stopping === c.id"
             value="open"
             @pick="(what) => conversationAction(c, what)"
           >
@@ -4613,6 +4758,19 @@ export default {
             </Row>
           </SplitButton>
         </Row>
+        <!-- The conversations closed from their tab (W6), opened again from here; the newest is the face. -->
+        <SplitButton
+          v-if="closedConversations.length"
+          variant="secondary"
+          block
+          :label="`${ closedWords }: open the newest`"
+          testid="dev-conversation-closed-phone"
+          :value="closedChoices[0].id"
+          :options="closedChoices"
+          @pick="reopenClosed"
+        >
+          <UiText>{{ closedWords }} · Open</UiText>
+        </SplitButton>
         <SplitButton
           variant="secondary"
           block
@@ -4697,10 +4855,13 @@ export default {
               :agent="byTab(tab.name).agent"
               :unread="unread[tab.name] || ''"
               :active="tab.active"
-              :busy="forking === tab.name"
+              :busy="forking === tab.name || stopping === tab.name"
+              :actions="tabActions(byTab(tab.name))"
+              keeps-on-close
               @rename="renameLive(byTab(tab.name), $event)"
               @popout="popLive"
               @fork="forkLive(byTab(tab.name))"
+              @stop="stopLive(byTab(tab.name))"
               @close="closeLive(byTab(tab.name))"
             />
           </template>
@@ -4729,6 +4890,23 @@ export default {
                 </UiText>
               </SplitButton>
             </Box>
+            <!-- The conversations closed from their tab (W6): kept, and opened again from here, the newest first. -->
+            <Box v-if="closedConversations.length && railConversations.length">
+              <SplitButton
+                :label="`${ closedWords }: open the newest`"
+                testid="dev-conversation-closed"
+                :value="closedChoices[0].id"
+                :options="closedChoices"
+                @pick="reopenClosed"
+              >
+                <UiText
+                  size="md"
+                  tone="secondary"
+                >
+                  {{ closedWords }} · Open
+                </UiText>
+              </SplitButton>
+            </Box>
           </template>
           <Tab
             v-for="(c, i) in railConversations"
@@ -4742,6 +4920,11 @@ export default {
               :key="c.id"
               :session="c.id"
               :command="c.attach.command"
+            />
+            <!-- Setup starts this conversation itself: until it has, there is nothing to open (W4). -->
+            <UiEmptyState
+              v-else-if="shownConversation && shownConversation.id === c.id && !c.alive && !!setupBanner && setup.state !== 'failed'"
+              description="Your agent starts here once the workspace is set up."
             />
             <UiEmptyState
               v-else-if="shownConversation && shownConversation.id === c.id && !c.alive"
@@ -4763,14 +4946,26 @@ export default {
             </UiEmptyState>
           </Tab>
         </ConversationTabbed>
+        <!-- Nothing in the strip: the conversations closed from it when there are any (W6), else that none was started. -->
         <UiEmptyState
           v-if="!railConversations.length"
-          description="No conversation has been started in this workspace yet."
+          :description="emptyWords"
           fill
         >
           <template #actions>
-            <UiButton
+            <SplitButton
+              v-if="closedConversations.length"
               variant="primary"
+              label="Open"
+              testid="dev-conversation-reopen"
+              :value="closedChoices[0].id"
+              :options="closedChoices"
+              @pick="reopenClosed"
+            >
+              Open
+            </SplitButton>
+            <UiButton
+              :variant="closedConversations.length ? 'secondary' : 'primary'"
               data-testid="dev-conversation-new-first"
               :disabled="starting"
               @click="newConversation"

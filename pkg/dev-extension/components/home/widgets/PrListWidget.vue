@@ -11,7 +11,7 @@ import PasteLink from '../PasteLink.vue';
 import { prRows, rowActions, waitingOnMe } from '../../../row-actions.mjs';
 import { emptySentence } from '../../../first-run-copy.mjs';
 import {
-  home, homeRepo, workspaceOf, prWork, serviceState, refreshHome,
+  home, homeRepo, workspaceOf, prWork, serviceState, refreshHome, queueSyncingNow,
 } from '../../../home/home-data';
 import { NarrowMixin } from '../../../design/narrow';
 import { connect } from '../../../home/setup-gate';
@@ -66,9 +66,10 @@ export default {
       return serviceState('github');
     },
 
-    // Skeleton rows until there is something true to say: the queue heard, and the person's token checked.
+    // Skeleton rows until there is something true to say: the queue heard, the person's token checked, and GitHub
+    // read with it once (W2: "appear here" while the first read was still to come).
     loading() {
-      return !home.queue.work && (!home.queue.heard || (!!home.setup && !home.setup.checked));
+      return (!home.queue.work && (!home.queue.heard || (!!home.setup && !home.setup.checked))) || queueSyncingNow();
     },
 
     /** Why the queue could not be read, when there is nothing drawn to show instead. */

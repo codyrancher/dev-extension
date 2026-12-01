@@ -540,7 +540,7 @@ export default {
             size="sm"
             tone="muted"
           >
-            No cloud credentials on this Rancher yet. Dev asks for one the first time you create a Rancher.
+            No cloud credentials on this Rancher yet. Workbench asks for one the first time you create a Rancher.
           </UiText>
           <template v-else>
             <ArrayList

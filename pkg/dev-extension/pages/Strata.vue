@@ -16,6 +16,7 @@ import {
   useNotesStore, useLabelsStore, loadStrata, strataProblem
 } from '../strata/stores';
 import { api, STRATA_STORE } from '../strata/api';
+import { strataBackupView, strataBackupPreselect, strataBackupPreview } from '../strata/backup-view.mjs';
 import { readPrefs, patchPrefs } from '../prefs';
 import '../strata/style';
 import {
@@ -35,9 +36,12 @@ const backupLogin = ref('');
 const backupRepos = ref<string[]>([]);
 const backupMode = ref<'existing' | 'create' | 'local'>('create');
 const selectedRepo = ref('');
-const newRepoName = ref('notes');
+const newRepoName = ref('workbench-notes');
 const backupError = ref('');
 const backupKey = ref(0);
+/** The person's choice as their preferences keep it ('enabled', 'disabled' or ''), and whether dev-api keeps `local`. */
+const notesBackupPref = ref('');
+const backupKnowsLocal = ref(false);
 
 // Keeping the notes on this Rancher alone is a choice like the other two, not a second button (the person, 2026-11-30).
 const backupModeOptions = [
@@ -70,28 +74,22 @@ const chosenBackupRepo = computed(() => {
 
 const repoValid = computed(() => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(chosenBackupRepo.value));
 
+/**
+ * The sheet, started on the choice in use: a chosen repository, notes kept here, or, when nothing was chosen, a new
+ * private repository (strata/backup-view.mjs). It used to start on `<login>/strata`, or on the first private repository,
+ * for a person who had chosen nothing, which was another Rancher's backup (W3).
+ */
 async function openBackupPrompt() {
   backupError.value = '';
-  const backup = await api.getBackup({ repos: true }).catch(() => null);
+  const backup = strataBackupPreview(window.location.search, await api.getBackup({ repos: true }).catch(() => null));
+  const start = strataBackupPreselect(strataBackupView(backup, notesBackupPref.value), backup?.login || '');
 
-  backupLogin.value = backup?.login || (backup?.repo?.includes('/') ? backup.repo.split('/')[0] : '');
+  backupKnowsLocal.value = typeof backup?.local === 'boolean';
+  backupLogin.value = backup?.login || '';
   backupRepos.value = backup?.repos || [];
-
-  const current = backup?.repo || '';
-
-  if (!backupLogin.value) {
-    backupMode.value = 'local';
-  } else if (current && backupRepos.value.includes(current)) {
-    backupMode.value = 'existing';
-    selectedRepo.value = current;
-  } else if (backupRepos.value.length && !current) {
-    backupMode.value = 'existing';
-    selectedRepo.value = backupRepos.value[0];
-  } else {
-    backupMode.value = 'create';
-    newRepoName.value = current.includes('/') ? current.split('/')[1] : 'notes';
-    selectedRepo.value = backupRepos.value[0] || '';
-  }
+  backupMode.value = start.mode as 'existing' | 'create' | 'local';
+  selectedRepo.value = start.selected;
+  newRepoName.value = start.newName;
   showBackupPrompt.value = true;
 }
 
@@ -104,17 +102,30 @@ onMounted(async() => {
     const forced = route.value?.query?.['notes-backup-prompt'] === '1';
     const prefs = await readPrefs().catch(() => ({}));
 
+    notesBackupPref.value = String(prefs?.notesBackup || '');
     if (forced || !prefs?.notesBackup) {
       await openBackupPrompt();
     }
   }
 });
 
-async function chooseNotesBackup(enable: boolean) {
+/**
+ * The sheet's Save (`enable`, or the choice to keep the notes here), or its close (`closed`: asked again only when the
+ * person opens it). Keeping them here is saved in dev-api as well, so it stays chosen on every page and after a reload
+ * (W3); a dev-api from before that has only the preference, and is never sent the POST, which it would take as Back up now.
+ */
+async function chooseNotesBackup(enable: boolean, closed = false) {
+  // Closed after a choice was made: that choice stands.
+  if (closed && notesBackupPref.value) {
+    showBackupPrompt.value = false;
+
+    return;
+  }
   backupBusy.value = true;
   backupError.value = '';
   try {
     await patchPrefs([{ op: 'set', path: 'notesBackup', value: enable ? 'enabled' : 'disabled' }]).catch(() => {});
+    notesBackupPref.value = enable ? 'enabled' : 'disabled';
     if (enable) {
       const res = await api.backupNow(chosenBackupRepo.value);
 
@@ -123,8 +134,10 @@ async function chooseNotesBackup(enable: boolean) {
 
         return;
       }
-      backupKey.value++;
+    } else if (!closed && backupKnowsLocal.value) {
+      await api.keepLocal();
     }
+    backupKey.value++;
     showBackupPrompt.value = false;
   } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
     backupError.value = e?.message || String(e);
@@ -220,6 +233,7 @@ function handleLabelClick(labelId: string) {
       <StrataBackup
         v-if="!STRATA_STORE"
         :key="backupKey"
+        :choice="notesBackupPref"
         @configure="openBackupPrompt"
       />
     </Stack>
@@ -230,7 +244,7 @@ function handleLabelClick(labelId: string) {
       v-if="showBackupPrompt"
       title="Back up your notes?"
       width="sm"
-      @close="chooseNotesBackup(false)"
+      @close="chooseNotesBackup(false, true)"
     >
       <Stack
         gap="3"
@@ -274,7 +288,7 @@ function handleLabelClick(labelId: string) {
             </UiText>
             <UiInput
               v-model="newRepoName"
-              placeholder="notes"
+              placeholder="workbench-notes"
               aria-label="New repository name"
               data-testid="notes-backup-new-repo"
             />

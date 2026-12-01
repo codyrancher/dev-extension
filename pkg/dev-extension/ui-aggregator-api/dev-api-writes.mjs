@@ -58,7 +58,7 @@ const UI_AGG_ROUTE_PARTS = {
  * number alone that a tab on an older release still sends), and its submit is one write.
  */
 export const UI_AGG_DEV_API_WRITES = [
-  'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|type|keys|thinking|image|fork|queue|context)',
+  'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|rest|type|keys|thinking|image|fork|queue|context)',
   'POST /workspaces', 'DELETE /workspaces/:w', 'PUT /workspaces/:w/(role|stage)', 'POST /workspaces/:w/(setup/retry|prepare|running|rancher-token(/claim)?|presence|status/refresh)',
   'POST /my-work/pr/:p/(comments|review-run|upload|review/submit|reply-drafts/send|ci/rerun)', 'PUT|DELETE /my-work/pr/:p/(comments|reply-drafts)/:n', 'POST /my-work/queue/refresh', 'PUT|DELETE /my-work/dependabot/reviews/:n',
   'POST /my-work/jira/:k/(apply|attach|recommendation/dismiss|run/:a)', 'PUT /my-work/jira/:k/recommendation',

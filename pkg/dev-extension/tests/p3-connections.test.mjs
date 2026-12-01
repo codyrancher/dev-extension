@@ -89,9 +89,13 @@ test('every ask says its title, what it is, what it is for, field label and succ
   assert.doesNotMatch(read('components/connect/ConnectSheet.vue'), /\{\{ (stored|unlocks) \}\}|def\.copies|'Unlocks /, 'the sheet draws no storage or unlocks line');
   assert.deepEqual(CONNECTIONS.github.scopes.map((s) => s.name), ['repo', 'workflow', 'read:org', 'user:email', 'project']);
   assert.deepEqual(CONNECTIONS.github.scopes.map((s) => s.purpose), [
-    'Read your pull requests and issues, and push your fixes. Required.', 'Push a fix that changes a GitHub Actions workflow.', 'Read your organizations and teams, for review requests and single sign-on.',
+    'Read your pull requests and issues, and push your fixes.', 'Push a fix that changes a GitHub Actions workflow.', 'Read your organizations and teams, for review requests and single sign-on.',
     'Read your email, for the author of your commits.', 'Move the card on your board when a fix starts.',
   ]);
+  // Every scope is marked Required or Optional in the sheet, from `required` (C2): repo alone is required.
+  assert.deepEqual(CONNECTIONS.github.scopes.filter((s) => s.required).map((s) => s.name), ['repo']);
+  assert.ok(CONNECTIONS.github.scopes.every((s) => s.required || /^[a-z]/.test(s.without || '')), 'each optional scope says what does not work without it');
+  assert.match(read('components/connect/ConnectSheet.vue'), /\{\{ scope\.required \? 'Required' : 'Optional' \}\}/);
   assert.equal(connectionEmptyLine({ kind: 'token' }), 'Paste the token first.');
 });
 
@@ -100,7 +104,7 @@ test('the GitHub create link has every scope ticked and this Rancher\'s host in 
 
   assert.equal(url.host, 'github.com');
   assert.equal(url.searchParams.get('scopes'), 'repo,workflow,read:org,user:email,project');
-  assert.equal(url.searchParams.get('description'), 'Rancher Dev on rancher.example.com');
+  assert.equal(url.searchParams.get('description'), 'Workbench on rancher.example.com');
   assert.match(connectionOf('github', { rancherHost: 'rancher.example.com' }).createUrl, /scopes=repo,workflow,read:org,user:email,project$/);
 });
 
@@ -114,7 +118,7 @@ test('GitHub\'s answers each become their own sentence, and none of them carries
     [connectionGithubOutcome(user(401), '', CUT), 'refused', 'error', 'GitHub did not accept this token. Check that you copied all of it.'],
     [connectionGithubOutcome(user(401), '', WHOLE), 'expired', 'error', 'This token has expired or was revoked.'],
     [connectionGithubOutcome(user(200, 'workflow, read:org, user:email, project'), '', WHOLE), 'missing-required', 'error', 'This token is missing repo. Nothing can be read or pushed without repo.'],
-    [connectionGithubOutcome(user(200, 'repo, read:user'), '', WHOLE), 'missing-wanted', 'attention', 'This token is missing workflow, read:org, user:email and project.'],
+    [connectionGithubOutcome(user(200, 'repo, read:user'), '', WHOLE), 'missing-wanted', 'attention', 'This token is missing workflow, read:org, user:email and project, which are optional. Without them, a fix that changes a GitHub Actions workflow cannot be pushed, review requests to your teams are not seen, you type your commit email yourself and the card on your board does not move when a fix starts.'],
     [connectionGithubOutcome(user(0), '', WHOLE), 'unreachable', 'attention', 'Could not reach api.github.com from this browser. Nothing was saved. Try again.'],
     [connectionGithubOutcome(user(200, 'repo, workflow, read:org, user:email, project'), 'required; url=https://github.com/orgs/example-org/sso?authorization_request=x', WHOLE), 'sso', 'attention', 'Authorize this token for example-org.'],
     [connectionGithubOutcome(user(200, 'repo, workflow, read:org, user:email, project', 'hubot'), '', WHOLE, '@octocat'), 'different-login', 'attention', 'This token is for @hubot, not @octocat. Workspaces already made keep pushing to @octocat\'s forks until they are recreated.'],
@@ -226,7 +230,9 @@ test('the groups: in use first in section 3\'s order, the rest folded, GitHub al
   const empty = connectionGroups({}, { now: NOW });
 
   assert.deepEqual(empty.yours.map((r) => r.id), ['github']);
-  assert.deepEqual(empty.fold.map((r) => r.id), CONNECTION_ORDER.filter((id) => id !== 'github'));
+  // The SUSE lab connections are a group of their own, never in the fold (the fresh-install test, C7).
+  assert.deepEqual(empty.fold.map((r) => r.id), CONNECTION_ORDER.filter((id) => id !== 'github' && !['jira', 'confluence', 'vpn', 'registry'].includes(id)));
+  assert.deepEqual(empty.lab.map((r) => r.id), ['jira', 'confluence', 'vpn', 'registry']);
   const some = connectionGroups({ figma: { set: true }, github: { set: true } }, { now: NOW });
 
   assert.deepEqual(some.yours.map((r) => r.id), ['github', 'figma']);
@@ -330,7 +336,7 @@ test('the author is proposed from the GitHub profile, with GitHub\'s noreply add
   });
 
   assert.equal(`${ sentence.lead }${ sentence.who }${ sentence.mid }${ sentence.fork }${ sentence.tail }`, 'Commits from your workspaces will be authored as Mona Lisa <octocat@example.com> and pushed to your fork octocat/dashboard.');
-  assert.equal(sentence.noFork, 'You do not have a fork of rancher/dashboard yet. Dev will create octocat/dashboard on GitHub.');
+  assert.equal(sentence.noFork, 'You do not have a fork of rancher/dashboard yet. Workbench will create octocat/dashboard on GitHub.');
 });
 
 // ── Section 3.9: the VPN profile, by count, never drawn ───────────────────────────────────────────────
@@ -600,7 +606,8 @@ test('the first fix is confirmed on every way a fix starts (#7), and an agent\'s
 test('the agent\'s sign-in opens by itself at its first start, once per prompt, for whoever is looking (#6)', () => {
   const q = read('components/chat/ChatQuestion.vue');
 
-  assert.match(q, /if \(\(props\.dialog\.kind === 'login' \|\| props\.dialog\.kind === 'code'\) && !askedByItself\.has\(key\) && !askState\.open\) \{\n\s+askedByItself\.add\(key\);\n\s+signIn\(\);/);
+  assert.match(q, /if \(\(props\.dialog\.kind === 'login' \|\| props\.dialog\.kind === 'code'\) && !askedByItself\.has\(key\) && !askState\.open && !signinAsk\.open\) \{\n\s+askedByItself\.add\(key\);\n\s+signIn\(\);/);
+  assert.match(q, /await askAgentSignin\(\{\n\s+url: +props\.dialog\.url \|\| '',/, 'in the one sign-in sheet, with this pane\'s page');
   assert.doesNotMatch(q, /isAdmin|installState|\.admin\b/, 'nothing here asks whether the person is an administrator');
   assert.match(CONNECTIONS.agent.why, /including other people's\.$/, 'the shared sign-in is said to be shared');
 });
@@ -741,7 +748,8 @@ test('GitHub OAuth app and Share certificates rows in Settings → Connections f
   assert.deepEqual(oauthRow.caret.map((c) => c.label), ['Check now', 'Open GitHub\'s OAuth Apps page']);
   assert.equal(oauthRow.canView, true);
   assert.equal(oauthRow.sourceUrl, 'https://github.com/settings/developers');
-  assert.deepEqual(groups.services.map((g) => g.id), ['github'], 'Jira and Confluence have no address rows: unconnected, they are in the fold');
+  assert.deepEqual(groups.services.map((g) => g.id), ['github', 'suse-lab'], 'Jira and Confluence have no address rows: unconnected, they are in the SUSE lab group (C7)');
+  assert.deepEqual(connectionGroups({ 'rancher-oauth': { set: true } }, { admin: true, now: NOW, lab: false }).services.map((g) => g.id), ['github'], 'and nowhere while it is off');
   assert.equal(certRow.statusText, 'Connected');
   assert.equal(certRow.face.label, 'Edit');
 
@@ -763,7 +771,7 @@ test('GitHub OAuth app and Share certificates rows in Settings → Connections f
 test('Settings → Connections draws each row from the sheet\'s own name, sentence and fields, so the two cannot drift', () => {
   const settings = { jiraBase: 'https://jira.example.com', confluenceBase: 'https://wiki.example.com' };
   const groups = connectionGroups({ github: { set: true }, jira: { set: true }, browser: { set: true }, 'rancher-oauth': { set: true } }, { settings, now: NOW });
-  const rows = [...groups.yours, ...groups.fold, ...groups.shared];
+  const rows = [...groups.yours, ...groups.fold, ...groups.lab, ...groups.shared];
 
   assert.ok(rows.length >= CONNECTION_ORDER.length);
   for (const row of rows) {

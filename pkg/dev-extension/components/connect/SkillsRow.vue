@@ -14,7 +14,7 @@ import { skillsGateMissing } from '../../skills-gate.mjs';
 import { saveClusterSetting } from '../../connect';
 import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../../config/constants';
 import {
-  skillsRowOf, skillsRowRepoOk, skillsRowSaved, skillsRowRefused, SKILLS_ROW_COPY,
+  skillsRowOf, skillsRowRepoOk, skillsRowSaved, skillsRowRefused, skillsRowPreview, SKILLS_ROW_COPY,
 } from '../../skills-row.mjs';
 
 export default {
@@ -57,6 +57,15 @@ export default {
 
   methods: {
     async read(check = false) {
+      // `?skills-preview=none` draws a Rancher with no skills repository, for captures (skills-row.mjs); it reads nothing.
+      const preview = skillsRowPreview(typeof window === 'undefined' ? '' : window.location.search);
+
+      if (preview) {
+        this.answer = preview.answer;
+        this.failure = preview.failure;
+
+        return;
+      }
       this.busy = true;
       try {
         const answer = await listSkills(check);
@@ -78,7 +87,8 @@ export default {
       } else if (id === 'check') {
         this.read(true);
       } else if (id === 'change') {
-        this.text = this.answer?.repo || '';
+        // With none chosen, the field starts at the default the published chart names, when it names one (B3).
+        this.text = this.answer?.repo || this.answer?.default || '';
         this.result = null;
         this.sheet = true;
       } else if (id === 'use-default') {
@@ -137,7 +147,7 @@ export default {
         await saveClusterSetting('skillsRepo', before).catch(() => undefined);
         this.result = {
           tone: 'error',
-          text: e?.missing ? `The skills in ${ repo || 'the default' } do not include ${ e.missing.join(', ') }, which Dev's buttons run. Nothing was saved.` : skillsRowRefused(failure, repo),
+          text: e?.missing ? `The skills in ${ repo || 'the default' } do not include ${ e.missing.join(', ') }, which Workbench's buttons run. Nothing was saved.` : skillsRowRefused(failure, repo),
         };
         await this.read();
       } finally {
@@ -168,6 +178,9 @@ export default {
     >
       <Stack gap="4">
         <UiText as="p">
+          {{ copy.what }}
+        </UiText>
+        <UiText as="p">
           {{ copy.why }}
         </UiText>
         <UiText
@@ -181,6 +194,7 @@ export default {
             v-model="text"
             name="skills-repo"
             autocomplete="off"
+            :placeholder="(answer && answer.default) || copy.placeholder"
             :aria-label="copy.field"
             data-testid="skills-change-input"
             @keydown.enter.prevent="save(text.trim())"

@@ -134,9 +134,10 @@ export const AFTER_P5B_SCATTERED = 38_000;
  * setup: the first and the neutral group, and the process taking its group from its Deployment's env (names.mjs),
  * 306: 547. Then the Focus document's `PUT /focus` taken out of the allowlist with the Focus page, -14: 533. Then the
  * action buttons' one document, saved from Edit actions (`|actions` beside a prompt's route, 2026-12-01), 10: 543.
- * The pins that hold it as step 14 left it subtract this.
+ * Then a conversation tab's Stop the agent and Close, which rest it (`rest|` among a conversation's POSTs, W6,
+ * 2026-12-01), 5: 548. The pins that hold it as step 14 left it subtract this.
  */
-export const AFTER_P5B_AGGREGATOR = 543;
+export const AFTER_P5B_AGGREGATOR = 548;
 
 /** The bytes of `src` from `from` to the end of the function that starts at `last`, which must come after it. */
 function afterP5bPiece(src, from, last) {

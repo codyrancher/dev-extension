@@ -48,6 +48,6 @@ test('the strip drags only where it is asked to, and the rail and the agent pane
     assert.match(src, /reorderable\n\s+@changed="on\w+"\n\s+@reorder="reorderTabs"/, `${ file } asks`);
     assert.ok(src.includes(`writeTabOrder(${ key }, order);`), `${ file } keeps it`);
   }
-  assert.match(rail, /return orderedBy\(this\.mine\(this\.conversations\), this\.tabOrder\)/);
+  assert.match(rail, /return closedOf\(orderedBy\(this\.mine\(this\.conversations\), this\.tabOrder\), this\.closedMarks, \{ preview: this\.closedPreview \}\)\.open/, 'in the dragged order, less the ones closed from their tab (W6)');
   assert.match(panel, /v-for="\(session, i\) in orderedSessions"/);
 });

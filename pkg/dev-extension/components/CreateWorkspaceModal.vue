@@ -315,7 +315,7 @@ export default {
       <UiBanner
         v-if="!appsPlus"
         color="warning"
-        label="Workspace templates are not installed: Dev's setup could not register the Apps Plus types. An administrator can retry setup from the bell or the setup page."
+        label="Workspace templates are not installed: Workbench's setup could not register the Apps Plus types. An administrator can retry setup from the bell or the setup page."
       />
       <UiBanner
         v-else-if="appsError"

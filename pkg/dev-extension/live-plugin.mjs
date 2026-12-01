@@ -84,7 +84,7 @@ export function livePluginBody({ namespace, annotations = {} }) {
           'catalog.cattle.io/ui-extensions-version': '>= 3.0.0 < 5.0.0',
           ...wanted('catalog.cattle.io/ui-extensions-version'),
           ...wanted('catalog.cattle.io/rancher-version'),
-          'catalog.cattle.io/display-name':         'Dev Extension (live)',
+          'catalog.cattle.io/display-name':         'Workbench (live)',
         },
       },
     },

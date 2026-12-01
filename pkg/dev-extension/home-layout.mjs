@@ -94,7 +94,7 @@ const ALL = (list) => list.map((one) => one.value);
 export const WIDGET_TYPES = {
   setup: {
     label:  'Setup and connections',
-    blurb:  'What is left to connect before Dev can start work for you, and the state of each connection.',
+    blurb:  'What is left to connect before Workbench can start work for you, and the state of each connection.',
     icon:   'icon-checkmark',
     single: true,
     needs:  [],
@@ -618,7 +618,7 @@ export function layoutReadme() {
     `  kubectl -n ${ ns } delete configmap ${ name }`,
     'Keep this text as the ConfigMap\'s README key when you write it.',
     '',
-    'Shape: v: 1. landing: my-work or last-workspace (where pressing Dev opens; default my-work). editOption: true or false (shows the Edit My Work option in the Refresh menu; default true). widgets: a list, top to bottom; a layout that names widgets draws only those. Each widget: id (optional; letters, digits and dashes; /my-work#<id> scrolls to it), type, title (optional; the type\'s own otherwise), size (full or half: two halves share a row on a wide screen), collapsed (true or false: starts collapsed), config. Any config key left out takes its default.',
+    'Shape: v: 1. landing: my-work or last-workspace (where pressing Workbench opens; default my-work). editOption: true or false (shows the Edit My Work option in the Refresh menu; default true). widgets: a list, top to bottom; a layout that names widgets draws only those. Each widget: id (optional; letters, digits and dashes; /my-work#<id> scrolls to it), type, title (optional; the type\'s own otherwise), size (full or half: two halves share a row on a wide screen), collapsed (true or false: starts collapsed), config. Any config key left out takes its default.',
     '',
     'Types, and each config key:',
     ...types,

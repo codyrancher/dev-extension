@@ -11,7 +11,7 @@ import WorkRow from '../WorkRow.vue';
 import StageSteps from '../../StageSteps.vue';
 import { issueRows, rowActions, parseIssueKey } from '../../../row-actions.mjs';
 import {
-  home, homeRepo, workspaceOf, serviceState, readFollowed,
+  home, homeRepo, workspaceOf, serviceState, readFollowed, queueSyncingNow,
 } from '../../../home/home-data';
 import { connect } from '../../../home/setup-gate';
 import { workspaceRoute } from '../../../home/run-action';
@@ -70,9 +70,10 @@ export default {
       return serviceState('github');
     },
 
-    // Skeleton rows until there is something true to say: the queue heard, and the person's token checked.
+    // Skeleton rows until there is something true to say: the queue heard, the person's token checked, and GitHub
+    // read with it once (W2).
     loading() {
-      return !home.queue.work && (!home.queue.heard || (!!home.setup && !home.setup.checked));
+      return (!home.queue.work && (!home.queue.heard || (!!home.setup && !home.setup.checked))) || queueSyncingNow();
     },
 
     columns() {

@@ -40,7 +40,7 @@ export default {
       v-if="row.status === 'failed'"
       state="warn"
     >
-      The shared browser did not start. Dev works without it; it is only needed to attach recordings to GitHub.
+      The shared browser did not start. Workbench works without it; it is only needed to attach recordings to GitHub.
       <template
         v-if="row.failure && row.failure.quote || row.reason"
         #quote
@@ -55,7 +55,7 @@ export default {
       v-else
       state="running"
     >
-      The shared browser is still downloading. Dev works without it; it is only needed to attach recordings to GitHub.
+      The shared browser is still downloading. Workbench works without it; it is only needed to attach recordings to GitHub.
     </UiStatusLine>
     <Row
       v-if="row.status === 'failed' && install.admin"

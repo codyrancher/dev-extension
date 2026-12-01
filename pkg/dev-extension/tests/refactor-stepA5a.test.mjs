@@ -1116,9 +1116,9 @@ test('sendToPane: one call for a running pane; a stopped one started, waited for
   assert.match(rig.calls[2].url, /what=ready&wait=(30|29)$/, 'waited for in asks no proxy gives up on');
 
   rig.answers.push({ said: 'NOAGENT' });
-  await assert.rejects(mod.sendToPane('p-ws-2', 'Go.'), /pane is at a shell, not the agent, so nothing was typed into it/);
+  await assert.rejects(mod.sendToPane('p-ws-2', 'Go.'), /The agent isn't running in that conversation, so the message wasn't sent/);
   rig.answers.push({ said: 'NOPANE' });
-  await assert.rejects(mod.sendToPane('agent-4', 'Go.'), /no pane running to type into/, 'the drawer\'s is not started from here, as before');
+  await assert.rejects(mod.sendToPane('agent-4', 'Go.'), /That conversation isn't running/, 'the drawer\'s is not started from here, as before');
   await assert.rejects(mod.sendToPane('p-ws-2', '  '), /There is nothing to send/);
   assert.doesNotMatch(conversationsSource, /podExec|execUrl|clusterBase\(STUDIO_CLUSTER\);\nconst AGENT_BASE|paneSendScript|base64Of/, 'conversations.ts execs nothing now');
 });
@@ -1211,7 +1211,7 @@ test('the chat in an agent-pod pane: every one of its pane functions is a dev-ap
 
   // A word that is not SENT is said as what it means, and a path dev-api put elsewhere follows into the box.
   rig.said = 'NOAGENT';
-  await assert.rejects(mod.say('Hello.'), /pane is at a shell, not the agent/);
+  await assert.rejects(mod.say('Hello.'), /The agent isn't running in this conversation, so your message wasn't sent/);
   rig.imagePath = '/workspace/.images/p-ws-2/moved.png';
   mod.draft.value = '';
   await mod.attachImage(new Blob([new Uint8Array(2)], { type: 'image/png' }));

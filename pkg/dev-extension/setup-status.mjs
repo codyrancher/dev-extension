@@ -32,7 +32,7 @@ function setupClusterStep(install) {
   const rows = install?.steps || [];
   const progress = { done: rows.filter((r) => r.status === 'ready').length, total: rows.length };
   const step = {
-    id: 'cluster', label: 'Dev is running on this cluster', why: 'Dev runs a few services in this cluster: Dev\'s API, the agent pod and an API that Rancher serves for Dev, which carries your writes as you.', required: true, progress,
+    id: 'cluster', label: 'Workbench is running on this cluster', why: 'Workbench runs a few services in this cluster: Workbench\'s API, the agent pod and an API that Rancher serves for Workbench, which carries your writes as you.', required: true, progress,
   };
 
   if (phase === 'ready' || phase === 'upgrading') {
@@ -44,14 +44,14 @@ function setupClusterStep(install) {
     return { ...step, state: 'failed', detail: failed ? `${ failed.label }: ${ failed.reason || failed.detail }` : 'A service reported a problem.' };
   }
   if (phase === 'needs-consent') {
-    return { ...step, state: 'todo', detail: 'Dev has not been set up on this Rancher yet.' };
+    return { ...step, state: 'todo', detail: 'Workbench has not been set up on this Rancher yet.' };
   }
   // dev-api not answering at all, on a page that is not an administrator's (install-state.ts, markNeedsAdmin).
   if (phase === 'needs-admin') {
-    return { ...step, state: 'blocked', label: 'Dev is not answering', detail: 'Dev\'s services are not answering. An administrator can see why in the dev-system namespace.' };
+    return { ...step, state: 'blocked', label: 'Workbench is not answering', detail: 'Workbench\'s services are not answering. An administrator can see why in the dev-system namespace.' };
   }
 
-  return { ...step, state: 'running', detail: phase === 'bootstrapping' ? 'Setting up Dev\'s services.' : 'Checking Dev\'s services.' };
+  return { ...step, state: 'running', detail: phase === 'bootstrapping' ? 'Setting up Workbench\'s services.' : 'Checking Workbench\'s services.' };
 }
 
 /** Why a saved token stopped working, in the few words the reconnect card and the inbox put in brackets. */
@@ -157,8 +157,8 @@ export function setupStatusOf(src) {
   if (admin) {
     steps.push({
       id:       'access',
-      label:    'Only administrators can use Dev',
-      why:      'For now Dev is for Rancher administrators only; per-person access is coming.',
+      label:    'Only administrators can use Workbench',
+      why:      'For now Workbench is for Rancher administrators only; per-person access is coming.',
       required: false,
       state:    'done',
     });
@@ -166,7 +166,7 @@ export function setupStatusOf(src) {
   steps.push({
     id:       'first-work',
     label:    'Start your first piece of work',
-    why:      'Pick a real issue or pull request: Dev makes a workspace with a checkout and starts your agent on it.',
+    why:      'Pick a real issue or pull request: Workbench makes a workspace with a checkout and starts your agent on it.',
     required: false,
     state:    setupMine(s, admin) > 0 ? 'done' : 'todo',
   });

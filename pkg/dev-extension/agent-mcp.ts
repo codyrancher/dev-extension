@@ -40,7 +40,7 @@ KEY=$(kubectl get secrets -n dev-system -l dev.rancher.io/kind=secrets \\
   -o jsonpath='{.items[0].data.FIGMA_API_KEY}' 2>/dev/null | base64 -d 2>/dev/null || true)
 
 if [ -z "$KEY" ]; then
-  echo "No Figma key is set; add one in the Dev extension's Settings." >&2
+  echo "No Figma key is set; add one in Workbench's Settings." >&2
   exit 1
 fi
 
@@ -154,7 +154,7 @@ export const MCP_GUIDANCE = `
 
 ## Figma
 
-When a Figma key is set in the Dev extension's Settings, a \`figma\` MCP server is running and
+When a Figma key is set in Workbench's Settings, a \`figma\` MCP server is running and
 its tools are yours to call. Check your available tools for it rather than assuming either way:
 the key can be set or removed between conversations, and a conversation that started before a
 key was set will not have it (the one after will).

@@ -7,13 +7,13 @@ annotations:
   catalog.cattle.io/ui-component: plugins
   catalog.cattle.io/rancher-version: '>= 2.10.0'
   catalog.cattle.io/ui-extensions-version: '>= 3.0.0 < 5.0.0'
-  catalog.cattle.io/display-name: Dev
+  catalog.cattle.io/display-name: Workbench
 apiVersion: v2
 appVersion: __VERSION__
 description: >-
   Fix issues and review pull requests in workspaces with coding agents. Needs a
-  single-node Rancher and an administrator; Dev checks your cluster before it
-  installs anything.
+  single-node Rancher and an administrator; Workbench checks your cluster before
+  it installs anything.
 name: dev-extension
 type: application
 version: __VERSION__

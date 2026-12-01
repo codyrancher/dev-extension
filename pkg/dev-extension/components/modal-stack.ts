@@ -8,4 +8,17 @@ export const modalStack = reactive({
   pages:  0,
   /** Other dialogs open over one of them: a workspace's Findings, its pull request, a dialog of its own. */
   inPage: 0,
+  /** Every DevModal open, of any size: a busy button under one draws idle (`behindDialog`). */
+  dialogs: 0,
 });
+
+/**
+ * Whether `el` is a control under an open dialog rather than in one. A button whose press opened a sheet stayed busy,
+ * its spinner turning behind the veil for as long as the sheet was open (the fresh-install test, L2: Connect GitHub);
+ * UiButton and UiSplitButton draw it idle while this is so, and busy again if the work is still running once it closes.
+ */
+export function behindDialog(el: unknown): boolean {
+  const node = el as { closest?: (selector: string) => Element | null } | null;
+
+  return modalStack.dialogs > 0 && !!node?.closest && !node.closest('[role="dialog"], [role="alertdialog"]');
+}

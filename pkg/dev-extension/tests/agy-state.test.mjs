@@ -335,8 +335,8 @@ test('signing in, and the pane without agy in it, in agy\'s words rather than cl
   assert.equal(reply.question, null);
   const gone = agyState({ ...base('gone'), status: 'Claude is not running in this pane' }, { paneText: '[agy exited - restarting, Ctrl-C for a shell]', now: NOW });
 
-  assert.equal(gone.status, 'Antigravity exited - restarting, Ctrl-C for a shell');
-  assert.equal(agyState({ ...base('gone'), status: 'x' }, { paneText: '$ ', now: NOW }).status, 'Antigravity is not running in this pane');
+  assert.equal(gone.status, 'Antigravity exited - restarting', 'without the terminal\'s own "Ctrl-C for a shell"');
+  assert.equal(agyState({ ...base('gone'), status: 'x' }, { paneText: '$ ', now: NOW }).status, 'Antigravity isn\'t running');
 });
 
 /* ── System messages ──────────────────────────────────────────────────────────────────────── */

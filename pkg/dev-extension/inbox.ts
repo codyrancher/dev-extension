@@ -520,10 +520,17 @@ export async function runInboxAction(item: Json): Promise<boolean> {
     return askConnect('github', { mode: 'replace', reason: 'This token has expired or was revoked.' });
   case 'connection-replace':
     await closeInbox();
+    if (action.service === 'agent') {
+      return (await import('./agent-signin')).askAgentSignin();
+    }
 
     return askConnect(action.service, { mode: 'replace' });
   case 'signin': {
     await closeInbox();
+    // Claude Code's sign-in is its own sheet (agent-signin.ts); Antigravity's is still its conversation's, in the drawer.
+    if (!/Antigravity/.test(String(item?.title || ''))) {
+      return (await import('./agent-signin')).askAgentSignin();
+    }
     const { openAgentPanel } = await import('./overlay');
 
     await openAgentPanel();

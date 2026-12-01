@@ -36,7 +36,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '../../..');
 export const DIGESTS_FILE = path.join(HERE, 'personal-data-digests.json');
 export const ALLOWLIST_FILE = path.join(HERE, 'personal-data-allowlist.json');
-export const ALLOWLIST_MAX = 8;
+// Ten since 2026-12-01: the README's install route names the public repositories under the owner's login (two entries).
+export const ALLOWLIST_MAX = 10;
 export const REASON_MIN = 20;
 
 const EDGES = new Set(['part', 'alnum', 'digit']);

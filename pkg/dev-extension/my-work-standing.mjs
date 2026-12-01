@@ -80,5 +80,47 @@ export function workOfQueue(answer) {
     // The pull requests assigned to the person (a dev-api from before 2026-11-26 has none to say).
     assignedPrs:        Array.isArray(answer?.assignedPrs) ? answer.assignedPrs : [],
     unassigned:         Array.isArray(answer?.unassigned) ? answer.unassigned : [],
+    // Members the poll has not read whole yet: an empty list with some is still loading (queueSyncing).
+    missing:            Number(answer?.missing) || 0,
   };
+}
+
+// ── The first read after GitHub is connected (the fresh-install test, W2) ──────────────────────────────────────
+
+/** How long after a connect in this tab a queue read before it still counts as "not read yet". */
+export const QUEUE_SYNC_MAX_MS = 6 * 60_000;
+
+/**
+ * Whether My Work is waiting on its first read of GitHub with a token that is connected: widgets show that they are
+ * loading, never "Nothing is waiting on you". For three minutes after GitHub was connected on a new Rancher, every list
+ * said nothing was there while dev-api's poll had not yet run with the token; 66 issues and 11 pull requests arrived
+ * at its next turn.
+ *
+ *   github       the setup's GitHub state (`done` once the token is saved and checked)
+ *   standing     queueStanding's answer; `setup` means dev-api's poll last ran without a token
+ *   work         the sections drawn, or null; `missing` counts members the poll has not read whole yet
+ *   checkedAt    when dev-api's poll last answered
+ *   connectedAt  when GitHub was connected in this tab (ms), 0 when it was not: a poll answer older than it is the
+ *                token's predecessor's, for QUEUE_SYNC_MAX_MS
+ */
+export function queueSyncing({
+  github = 'unknown', standing = null, work = null, checkedAt = '', connectedAt = 0, now = Date.now(),
+} = {}) {
+  if (github !== 'done') {
+    return false;
+  }
+  if (standing?.state === 'setup') {
+    return true;
+  }
+  const recent = !!connectedAt && now - connectedAt < QUEUE_SYNC_MAX_MS;
+
+  if (recent && (!checkedAt || (Date.parse(checkedAt) || 0) < connectedAt)) {
+    return true;
+  }
+  if (!work) {
+    return recent && standing?.state === 'unavailable';
+  }
+  const empty = ['reviewing', 'mine', 'issues', 'assignedPrs'].every((s) => !Array.isArray(work[s]) || !work[s].length);
+
+  return empty && Number(work.missing) > 0;
 }

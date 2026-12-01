@@ -132,7 +132,7 @@ test('R13: a row\'s words: starting, slow past twice its usual time, ready; the 
   assert.equal(installTypical(180_000), '3 min');
   assert.equal(installRowSlow({ state: 'running', startedAt: 1, typicalMs: 10 }, 22), true);
   assert.equal(installRowSlow({ state: 'running', startedAt: 1, typicalMs: 10 }, 20), false);
-  assert.equal(installHeading({ failed: 0, slow: 1 }).title, 'Setting up Dev…');
+  assert.equal(installHeading({ failed: 0, slow: 1 }).title, 'Setting up Workbench…');
   assert.equal(installHeading({ failed: 1, slow: 1 }).title, 'Setup needs a fix');
   assert.match(installHeading({ failed: 1, slow: 1 }).text, /One step failed and one is taking longer than usual\. Retry setup creates only what is missing\./);
   assert.equal(installCounter({ done: 5, total: 8, failed: 1, slow: 1 }), '5 of 8 ready · 1 failed · 1 slow');
@@ -156,7 +156,7 @@ test('R9: the P2 test Rancher (t3.xlarge, 100 GB) lands in "recommended"; a t3.m
 
   assert.equal(small.state, 'error');
   assert.equal(small.blocks, true);
-  assert.equal(small.text, `This node has 3.8 GiB of memory and 12 GiB of free disk. Dev needs at least ${ INSTALL_SIZE.floor.memGiB } GiB and ${ INSTALL_SIZE.floor.diskGiB } GiB, and works well from 4 CPUs, 16 GiB and 60 GiB.`);
+  assert.equal(small.text, `This node has 3.8 GiB of memory and 12 GiB of free disk. Workbench needs at least ${ INSTALL_SIZE.floor.memGiB } GiB and ${ INSTALL_SIZE.floor.diskGiB } GiB, and works well from 4 CPUs, 16 GiB and 60 GiB.`);
   assert.equal(small.fix, 'Give the node more memory or disk, then press Check again.');
   const warn = installCheckSize(node(2, 8_000_000), { node: { fs: { availableBytes: 34 * GiB } } });
 
@@ -169,22 +169,22 @@ test('D3, R9: more than one node, an architecture no image is built for, and a h
   const nodes = installCheckNodes([{}, {}, {}]);
 
   assert.equal(nodes.blocks, true);
-  assert.match(nodes.text, /^This Rancher runs on 3 nodes\. Dev keeps conversations and checkouts in folders on one node/);
-  assert.equal(nodes.fix, 'Install Dev on a single-node Rancher, such as Rancher in Docker or a one-node K3s.');
+  assert.match(nodes.text, /^This Rancher runs on 3 nodes\. Workbench keeps conversations and checkouts in folders on one node/);
+  assert.equal(nodes.fix, 'Install Workbench on a single-node Rancher, such as Rancher in Docker or a one-node K3s.');
   assert.equal(installCheckNodes([{}]).state, 'ok');
   assert.equal(installCheckArch({ status: { nodeInfo: { architecture: 's390x' } } }).blocks, true);
   assert.equal(installCheckArch({ status: { nodeInfo: { architecture: 's390x' } } }).fix, 'Use an amd64 or arm64 node.', 'both architectures the images are built for');
   assert.equal(installCheckArch({ status: { nodeInfo: { architecture: 'arm64' } } }).state, 'warn');
   assert.equal(installCheckArch({ status: { nodeInfo: { architecture: 'amd64' } } }).state, 'ok');
   assert.equal(installCheckLocal(null).blocks, true);
-  assert.match(installCheckLocal(null).fix, /A hosted Rancher that hides it can't run Dev/);
+  assert.match(installCheckLocal(null).fix, /A hosted Rancher that hides it can't run Workbench/);
 });
 
 test('R9, R17: the checklist in order, a read that failed blocks as "couldn\'t check", and every preview draws', () => {
   const lines = installChecksFrom({ cluster: { id: 'local' }, nodes: { error: 'nodes is forbidden' } });
 
   assert.deepEqual(lines.map((l) => l.id), ['local', 'nodes', 'size', 'arch', 'fleet'], 'Fleet\'s certificate check last (fleet-tls.test.mjs)');
-  assert.ok(lines.filter((l) => !['local', 'fleet'].includes(l.id)).every((l) => l.state === 'error' && /^Dev couldn't check/.test(l.text) && l.quote === 'nodes is forbidden'));
+  assert.ok(lines.filter((l) => !['local', 'fleet'].includes(l.id)).every((l) => l.state === 'error' && /^Workbench couldn't check/.test(l.text) && l.quote === 'nodes is forbidden'));
   assert.equal(installChecksSummary(lines).text, 'Setup is blocked by 3 checks.');
   const running = installChecksFrom({});
 
@@ -212,14 +212,14 @@ test('R31, R34: what an earlier Dev left: services, a newer release, a removal t
   });
 
   assert.equal(services.kind, 'services');
-  assert.equal(services.line.text, 'Dev was set up on this Rancher before. Its services are still here.');
-  assert.equal(services.line.quote, 'Dev 0.3.866 · 4 services · 2 workspaces');
+  assert.equal(services.line.text, 'Workbench was set up on this Rancher before. Its services are still here.');
+  assert.equal(services.line.quote, 'Workbench 0.3.866 · 4 services · 2 workspaces');
   assert.equal(installLeftover({ devSystem: ns('dev-system'), devApi: { metadata: { labels: { 'dev.rancher.io/version': '0.3.950' } } }, ours: '0.3.900' }).kind, 'newer');
   const held = installLeftover({ devSystem: ns('dev-system', true), holder: 'APIService v1.x' });
 
   assert.equal(held.kind, 'terminating');
   assert.equal(held.line.quote, 'held by APIService v1.x');
-  assert.equal(held.line.fix, 'Remove everything first finishes it. Then set Dev up as new.');
+  assert.equal(held.line.fix, 'Remove everything first finishes it. Then set Workbench up as new.');
   const folders = installLeftover({ keptFolders: { conversations: 14, bytes: 2.1e9 } });
 
   assert.equal(folders.kind, 'folders');
@@ -310,7 +310,7 @@ test('R22: the consent card\'s object names come from the installers\' own build
     assert.equal(b.spec?.clusterIP, undefined, `${ b.metadata.name } has no fixed clusterIP`);
   }
   assert.ok(installObjectLine(installCreates()[0]).includes('dev-agents: Deployment agent'));
-  assert.match(installCreatesText(), /^Setting up Dev on this Rancher creates:/);
+  assert.match(installCreatesText(), /^Setting up Workbench on this Rancher creates:/);
 });
 
 test('R22: the objects on the card equal what a read-only listing of a fresh Rancher found after setup (p2-fresh, 2026-11-28)', () => {
@@ -373,13 +373,13 @@ test('R26, R29: removal does not start until the word is typed and, with cloud R
   assert.equal(groups[0].title, '3 workspaces, 1 preview and 2 shares');
   assert.match(groups.find((g) => g.id === 'unpushed').title, /^1 workspace has work that isn't on GitHub: lte-issue-1 \(uncommitted changes\)\.$/);
   assert.match(groups.find((g) => g.id === 'cluster').text, /kept: the Apps Plus extension still uses them/);
-  assert.equal(removalGroups({ people: 0 }).find((g) => g.id === 'settings').text, 'Dev\'s settings and the My Work layout.');
+  assert.equal(removalGroups({ people: 0 }).find((g) => g.id === 'settings').text, 'Workbench\'s settings and the My Work layout.');
   const stays = removalStays({
     repo: 'dev', keepFolders: true, clouds: [{ name: 'demo' }], cloudsChoice: 'leave',
   });
 
   assert.match(stays[0], /The chart repository you added \(dev\)\./);
-  assert.ok(stays.some((s) => /Tokens you gave Dev still work at GitHub/.test(s)));
+  assert.ok(stays.some((s) => /Tokens you gave Workbench still work at GitHub/.test(s)));
   assert.ok(stays.some((s) => /keep costing money/.test(s)));
 });
 
@@ -400,9 +400,9 @@ test('A2, R28: the removal\'s record lives on the UIPlugin; the end screen and i
 
   assert.deepEqual(removalStateOf({ metadata: { annotations: { [REMOVAL_ANNOTATION]: JSON.stringify(state) } } }), state);
   assert.equal(removalStateOf({ metadata: { annotations: { [REMOVAL_ANNOTATION]: '{' } } }), null);
-  assert.equal(removalEnd({ tookMs: 150_000 }).title, 'Dev is removed from this Rancher.');
-  assert.equal(removalEnd({ tookMs: 150_000 }).text, 'Removed in 2 min 30 s. Reload to take Dev out of the side menu.');
-  assert.equal(removalEnd({ reinstall: true }).face, 'Set up Dev');
+  assert.equal(removalEnd({ tookMs: 150_000 }).title, 'Workbench is removed from this Rancher.');
+  assert.equal(removalEnd({ tookMs: 150_000 }).text, 'Removed in 2 min 30 s. Reload to take Workbench out of the side menu.');
+  assert.equal(removalEnd({ reinstall: true }).face, 'Set up Workbench');
   assert.equal(removalDoneWords({ id: 'types' }, { keepTypes: true }), 'Kept · Apps Plus still uses them');
   assert.equal(removalDoneWords({ id: 'namespaces' }, { namespaces: ['dev-agents', 'dev-system'] }), 'Removed · dev-agents, dev-system');
   assert.equal(removalDoneWords({ id: 'extension', keep: true }, {}), 'Kept · you are reinstalling');
@@ -436,10 +436,10 @@ test('R6, A1: the Available card: display name Dev, the sentence a stranger unde
   const chart = fs.readFileSync(path.join(ROOT, 'scripts', 'chart-template', 'Chart.yaml'), 'utf8');
   const pkg = JSON.parse(read('package.json'));
 
-  assert.match(chart, /catalog\.cattle\.io\/display-name: Dev\n/);
-  assert.equal(pkg.rancher.annotations['catalog.cattle.io/display-name'], 'Dev');
-  assert.equal(pkg.description, 'Fix issues and review pull requests in workspaces with coding agents. Needs a single-node Rancher and an administrator; Dev checks your cluster before it installs anything.');
-  assert.match(chart.replace(/\n\s+/g, ' '), /description: >- Fix issues and review pull requests in workspaces with coding agents\. Needs a single-node Rancher and an administrator; Dev checks your cluster before it installs anything\./);
+  assert.match(chart, /catalog\.cattle\.io\/display-name: Workbench\n/);
+  assert.equal(pkg.rancher.annotations['catalog.cattle.io/display-name'], 'Workbench');
+  assert.equal(pkg.description, 'Fix issues and review pull requests in workspaces with coding agents. Needs a single-node Rancher and an administrator; Workbench checks your cluster before it installs anything.');
+  assert.match(chart.replace(/\n\s+/g, ' '), /description: >- Fix issues and review pull requests in workspaces with coding agents\. Needs a single-node Rancher and an administrator; Workbench checks your cluster before it installs anything\./);
   // Rancher draws its generic icon for a data URI (its icon link fetches the chart's icon server-side), seen on 2.15.3.
   assert.match(chart, /^icon: __REPO_URL__\/icon\.svg$/m);
 });
@@ -608,14 +608,14 @@ test('Grading 5: after a setup the cluster refused, the review lists only what e
 
   assert.deepEqual(refused.map((g) => g.id), ['namespaces', 'extension']);
   assert.equal(refused[0].title, '2 namespaces');
-  assert.equal(refused[0].text, 'dev-agents and dev-system, with nothing of Dev\'s running in them.');
+  assert.equal(refused[0].text, 'dev-agents and dev-system, with nothing of Workbench\'s running in them.');
   // A full installation still lists every group, and a service that is not there is not named.
   const full = removalGroups({
     services: ['dev-api', 'ui-aggregator-api', 'agent'], settings: 2, roles: 17, apiService: true, types: true, tokens: 1,
   });
 
   assert.deepEqual(full.map((g) => g.id), ['services', 'settings', 'cluster', 'tokens', 'extension']);
-  assert.equal(full[0].text, 'Dev\'s API, the API that Rancher serves for Dev and the agent pod.');
+  assert.equal(full[0].text, 'Workbench\'s API, the API that Rancher serves for Workbench and the agent pod.');
   assert.equal(full[2].text, 'The API registration and 17 roles. The workspace types too.');
 });
 
@@ -626,7 +626,7 @@ test('Grading round 3, F1: the heading and Retry setup follow blocking rows only
   assert.match(setup, /blocking\(\) \{\n\s+const rows = this\.rows\.filter\(\(r\) => !r\.optional\);/);
   assert.match(setup, /trouble\(\) \{\n\s+const rows = this\.rows\.filter\(\(r\) => !r\.optional\);/);
   // What the PM saw: the browser failed while a blocking row still started; the heading is still "Setting up Dev…".
-  assert.equal(installHeading({ failed: 0, slow: 0 }).title, 'Setting up Dev…');
+  assert.equal(installHeading({ failed: 0, slow: 0 }).title, 'Setting up Workbench…');
   const rows = read('components/setup/SetupRows.vue');
 
   assert.match(rows, /v-if="row\.optional && row\.status === 'failed' && !removal"/);

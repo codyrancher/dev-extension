@@ -1182,7 +1182,9 @@ test('a workspace page\'s new, rename and close controls carry stable test ids',
   assert.match(read('components/ui/SMenu.vue'), /:data-testid="item\.testid \|\| null"/);
   // The rail's three acts: one dev-api call each.
   assert.match(methodOf(rail, '    async renameLive('), /await renameConversation\(/);
-  assert.match(methodOf(rail, '    async closeLive('), /await endConversation\(/);
+  // Close rests the conversation (W6, 2026-12-01): its agent stops, and it is kept to open again.
+  assert.match(methodOf(rail, '    async closeLive('), /await restConversation\(/);
+  assert.doesNotMatch(methodOf(rail, '    async closeLive('), /endConversation\(/);
   assert.match(methodOf(rail, '    async newConversation('), /await createConversation\(\{/);
 });
 

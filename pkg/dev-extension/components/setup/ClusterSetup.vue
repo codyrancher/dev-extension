@@ -18,7 +18,8 @@ import { probeDevApiHealth, OUR_VERSION } from '../../api';
 import { releaseNotice, watchReleaseNotice } from '../../release-notice';
 import { releaseInstallCompare } from '../../release-install.mjs';
 import { consentToInstall, recheckBeforeConsent } from '../../install-gate';
-import { checksState, runInstallChecks } from '../../install-checks';
+import { checksState, runInstallChecks, setAgentTlsModeSystemStore } from '../../install-checks';
+import { FLEET_TLS_SETTING_PAGE } from '../../fleet-tls.mjs';
 import {
   installChecksFrom, installCheckPreview, installChecksSummary, installCheckedWhen, installMeasuredWords,
 } from '../../install-checks.mjs';
@@ -69,7 +70,7 @@ export default {
 
   data() {
     return {
-      install: installState, checks: checksState, removal: removalState, now: Date.now(), timer: null, copied: '', showNames: false, removeSheet: false, removeReinstall: false, removeFrom: '', continuing: false, starting: false, notice: releaseNotice,
+      install: installState, checks: checksState, removal: removalState, now: Date.now(), timer: null, copied: '', showNames: false, removeSheet: false, removeReinstall: false, removeFrom: '', continuing: false, starting: false, notice: releaseNotice, fleetError: '',
     };
   },
 
@@ -143,7 +144,7 @@ export default {
 
       if (phase === 'needs-admin') {
         return {
-          title: 'Dev\'s services aren\'t answering', text: ['Dev is installed, but its services are not answering right now. A Rancher administrator can see why by opening Dev.'], face: { id: 'retry', label: 'Try again' }, menu: [{ id: 'copy', label: 'Copy a note for your administrator' }, { id: 'back', label: 'Back to Rancher' }], note: `Dev's services on this Rancher aren't answering. Could you open ${ link }? It shows which one is stuck and how to fix it.`,
+          title: 'Workbench\'s services aren\'t answering', text: ['Workbench is installed, but its services are not answering right now. A Rancher administrator can see why by opening Workbench.'], face: { id: 'retry', label: 'Try again' }, menu: [{ id: 'copy', label: 'Copy a note for your administrator' }, { id: 'back', label: 'Back to Rancher' }], note: `Workbench's services on this Rancher aren't answering. Could you open ${ link }? It shows which one is stuck and how to fix it.`,
         };
       }
 
@@ -187,9 +188,22 @@ export default {
       return this.checks.running ? 'Checking this Rancher…' : installCheckedWhen(this.checks.at, this.now);
     },
 
+    /** Whether the fleet check blocks (agent-tls-mode Strict with no cacerts), and whether it is the only check that does. */
+    fleetBlocks() {
+      return this.lines.some((l) => l.id === 'fleet' && l.blocks && l.state === 'error');
+    },
+
+    fleetOnly() {
+      return this.fleetBlocks && this.lines.filter((l) => l.blocks && l.state === 'error').every((l) => l.id === 'fleet');
+    },
+
     consentFace() {
       if (this.leftover?.kind === 'terminating') {
         return { id: 'remove-first', label: 'Remove everything first…' };
+      }
+      // Fleet's trust is a setting Workbench can change as the administrator: the face does it when it is the one block.
+      if (this.summary.blocking && this.fleetOnly) {
+        return { id: 'fix-fleet', label: 'Set it for me' };
       }
       if (this.summary.blocking) {
         return { id: 'check', label: 'Check again' };
@@ -198,7 +212,7 @@ export default {
         return { id: 'use-here', label: 'Use what\'s here' };
       }
 
-      return { id: 'set-up', label: 'Set up Dev' };
+      return { id: 'set-up', label: 'Set up Workbench' };
     },
 
     consentMenu() {
@@ -214,6 +228,11 @@ export default {
       }
       if (this.summary.running) {
         return [names, notNow];
+      }
+      if (this.summary.blocking && this.fleetBlocks) {
+        const fleet = [{ id: 'open-fleet-setting', label: 'Open the agent-tls-mode setting' }, ...(this.fleetOnly ? [{ id: 'check', label: 'Check again' }] : [])];
+
+        return [...fleet, { id: 'd0', divider: true }, names, copy, { id: 'd1', divider: true }, notNow];
       }
       if (this.summary.blocking) {
         return [names, copy, { id: 'd1', divider: true }, notNow];
@@ -247,7 +266,7 @@ export default {
     heading() {
       // The setup page on a cluster that is set up (no setup under way): the rows are a report, not a setup.
       if (this.page && !this.preview && this.install.phase !== 'bootstrapping' && !(this.install.setupStartedAt && !this.install.setupDoneAt) && !this.tally.failed) {
-        return { title: 'Dev\'s services', text: 'What runs on this cluster for your workspaces and agents.' };
+        return { title: 'Workbench\'s services', text: 'What runs on this cluster for your workspaces and agents.' };
       }
 
       return installHeading({ failed: this.blocking.failed, slow: this.blocking.slow });
@@ -430,6 +449,26 @@ export default {
       }
     },
 
+    /**
+     * Set it for me (C4): agent-tls-mode to System Store as this administrator, then the checks again. A refusal is said
+     * under the card's button; the setting's own page is in its menu.
+     */
+    async fixFleet() {
+      if (this.starting) {
+        return;
+      }
+      this.starting = true;
+      this.fleetError = '';
+      try {
+        await setAgentTlsModeSystemStore();
+        this.check();
+      } catch (e) {
+        this.fleetError = `Rancher did not change agent-tls-mode: ${ e?.message || e }. Open the setting from the menu to change it there.`;
+      } finally {
+        this.starting = false;
+      }
+    },
+
     async copy(text, what) {
       try {
         await navigator.clipboard.writeText(text);
@@ -481,6 +520,10 @@ export default {
         }).finally(() => {
           this.starting = false;
         });
+      } else if (id === 'fix-fleet') {
+        this.fixFleet();
+      } else if (id === 'open-fleet-setting') {
+        window.open(FLEET_TLS_SETTING_PAGE, '_blank', 'noopener');
       } else if (id === 'check') {
         this.check();
       } else if (id === 'names') {
@@ -569,7 +612,7 @@ export default {
       const version = require('../../package.json').version;
       const bad = rows.filter((r) => r.status === 'failed' || installRowSlow({ state: r.status, startedAt: r.startedAt, typicalMs: r.typicalMs }, this.now));
 
-      return [`Dev ${ version }, ${ what } on ${ window.location.host }`, ...bad.map((r) => `- ${ r.label }: ${ r.failure?.what || 'taking longer than usual' }${ r.failure?.quote || r.reason ? `\n  ${ r.failure?.quote || r.reason }` : '' }${ r.failure?.fix ? `\n  ${ r.failure.fix }` : '' }`)].join('\n');
+      return [`Workbench ${ version }, ${ what } on ${ window.location.host }`, ...bad.map((r) => `- ${ r.label }: ${ r.failure?.what || 'taking longer than usual' }${ r.failure?.quote || r.reason ? `\n  ${ r.failure?.quote || r.reason }` : '' }${ r.failure?.fix ? `\n  ${ r.failure.fix }` : '' }`)].join('\n');
     },
   },
 };
@@ -615,7 +658,7 @@ export default {
         state="info"
         data-testid="dev-setup-blocked-newer"
       >
-        Dev {{ notice.installed }} is installed. Reload this page to use it.
+        Workbench {{ notice.installed }} is installed. Reload this page to use it.
       </UiStatusLine>
       <SetupAction
         :face="blocked.face"
@@ -623,7 +666,7 @@ export default {
         variant="secondary"
         :done="copied === 'note'"
         done-label="Copied"
-        about="Dev on this Rancher"
+        about="Workbench on this Rancher"
         testid="dev-setup-blocked-face"
         @pick="pickBlocked"
       />
@@ -638,7 +681,7 @@ export default {
       data-testid="dev-setup-consent"
     >
       <UiHeading :level="2">
-        Set up Dev on this Rancher
+        Set up Workbench on this Rancher
       </UiHeading>
       <UiText
         as="p"
@@ -725,7 +768,7 @@ export default {
               size="sm"
               tone="muted"
             >
-              Deletes all of it, then sets Dev up as new. You see the full list and confirm before anything is deleted.
+              Deletes all of it, then sets Workbench up as new. You see the full list and confirm before anything is deleted.
             </UiText>
           </Stack>
         </template>
@@ -760,17 +803,18 @@ export default {
         size="sm"
         tone="muted"
       >
-        You can remove all of it later from Settings → Remove Dev. Uninstalling the extension alone leaves these services running.
+        You can remove all of it later from Settings → Remove Workbench. Uninstalling the extension alone leaves these services running.
       </UiText>
       <SetupAction
         :face="consentFace"
         :menu="consentMenu"
-        :variant="summary.blocking ? 'secondary' : 'primary'"
+        :variant="summary.blocking && !fleetOnly ? 'secondary' : 'primary'"
         :busy="starting"
         :done="copied === 'list'"
         done-label="Copied"
-        :hint="summary.text"
-        about="Dev on this Rancher"
+        :hint="fleetError || summary.text"
+        :hint-tone="fleetError ? 'error' : 'muted'"
+        about="Workbench on this Rancher"
         testid="dev-setup-now"
         @pick="pickConsent"
       />
@@ -804,7 +848,7 @@ export default {
         v-else-if="install.following"
         state="info"
       >
-        Another tab is setting Dev up. This one follows it.
+        Another tab is setting Workbench up. This one follows it.
       </UiStatusLine>
       <Stack gap="2">
         <Row
@@ -858,7 +902,7 @@ export default {
       data-testid="dev-setup-ready"
     >
       <UiHeading :level="2">
-        Dev is installed.
+        Workbench is installed.
       </UiHeading>
       <UiText
         as="p"
@@ -875,14 +919,14 @@ export default {
           strong
           data-testid="dev-setup-browser"
         >
-          Dev is ready. The shared browser finishes downloading in the background (about {{ browserMinutes }} min).
+          Workbench is ready. The shared browser finishes downloading in the background (about {{ browserMinutes }} min).
         </UiStatusLine>
         <UiStatusLine
           v-else
           state="ok"
           strong
         >
-          {{ browserRow && browserRow.status === 'failed' ? 'Dev is ready.' : 'Everything Dev needs is running.' }}
+          {{ browserRow && browserRow.status === 'failed' ? 'Workbench is ready.' : 'Everything Workbench needs is running.' }}
         </UiStatusLine>
         <UiStatusLine
           v-if="browserRow && browserRow.status === 'failed'"
@@ -908,7 +952,7 @@ export default {
         :menu="[{ id: 'names', label: showNames ? 'Hide what was set up' : 'Show what was set up' }, ...(browserRow && browserRow.status === 'failed' ? [{ id: 'retry-browser', label: 'Retry the shared browser' }] : [])]"
         variant="primary"
         :busy="continuing"
-        about="Dev"
+        about="Workbench"
         testid="dev-setup-continue"
         @pick="(id) => id === 'names' ? (showNames = !showNames) : pickReady(id)"
       />
@@ -1004,12 +1048,12 @@ export default {
         </UiStatusLine>
       </Stack>
       <SetupAction
-        :face="end.face === 'Reload' ? { id: 'reload', label: 'Reload' } : { id: 'set-up', label: 'Set up Dev' }"
+        :face="end.face === 'Reload' ? { id: 'reload', label: 'Reload' } : { id: 'set-up', label: 'Set up Workbench' }"
         :menu="[{ id: 'repos', label: 'Open Repositories' }, { id: 'copy-summary', label: 'Copy this summary' }]"
         variant="primary"
         :done="copied === 'summary'"
         done-label="Copied"
-        about="Dev"
+        about="Workbench"
         testid="dev-removed-face"
         @pick="pickEnd"
       />

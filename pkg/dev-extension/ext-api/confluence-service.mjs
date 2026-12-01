@@ -54,7 +54,7 @@ export function confluenceService({
     const token = await confluenceTokens.token();
 
     if (!token) {
-      throw failure(400, 'No Confluence token. Connect Confluence when Dev asks for it.');
+      throw failure(400, 'No Confluence token. Connect Confluence when Workbench asks for it.');
     }
     const answer = await fetch(`${ base }${ apiPath }`, {
       headers: { authorization: `Bearer ${ token }`, accept: 'application/json' },

@@ -578,7 +578,7 @@ async function rewrite(change: (data: Record<string, string>) => Record<string, 
       return;
     }
   }
-  throw new Error('Another page changed Dev\'s version record at the same moment. Press it again.');
+  throw new Error('Another page changed Workbench\'s version record at the same moment. Press it again.');
 }
 
 /** Resume updates (U14, U31): the hold ends, and a version the checks rolled back is an ordinary offer again (U26). */

@@ -28,7 +28,9 @@ import { toolDefinitions } from '../lte';
 import { toolLimit } from '../tool-limits.mjs';
 import { ago } from '../workspace-rail';
 import { listRanchers } from '../ranchers';
-import { globalBrowserUrl } from '../api';
+import { globalBrowserUrl, devFetch, DEV_API } from '../api';
+import { ask as askConnect } from '../connect';
+import { browserSessionLine, browserSessionPreview, BROWSER_SESSION_PATH } from '../browser-session.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
 import SharedBrowserState from '../components/setup/SharedBrowserState.vue';
 import { BROWSER_CONTEXTS_PATH, browserContextClose, browserTabClose } from '../browser-contexts';
@@ -89,6 +91,9 @@ export default {
       /** The shared browser's contexts, watched: dev-api's /browser/contexts. */
       browserContexts:     null,
       stopBrowserContexts: null,
+      /** Its github.com session, watched: dev-api's /github/signin, which Settings' row reads too (W5). */
+      browserSession:      null,
+      stopBrowserSession:  null,
       contextHeaders:      CONTEXT_HEADERS,
       running:  [],
       loading:  true,
@@ -116,6 +121,11 @@ export default {
   },
 
   computed: {
+    /** The browser card's line for its github.com session, and whether to offer Sign in (browser-session.mjs). */
+    sessionLine() {
+      return browserSessionLine(this.browserSession);
+    },
+
     /**
      * Where it stands, in one phrase and a tone: the header's pill. Held and paused are the two
      * a person did and has to undo, so they are the ones drawn as a warning.
@@ -209,12 +219,16 @@ export default {
     this.stopBrowserContexts = watchApi(BROWSER_CONTEXTS_PATH, (value) => {
       this.browserContexts = value || null;
     }, { every: 15000 });
+    this.stopBrowserSession = watchApi(BROWSER_SESSION_PATH, (value) => {
+      this.browserSession = browserSessionPreview(window.location.search, value || null);
+    }, { every: 30000 });
   },
 
   beforeUnmount() {
     clearTimeout(this.masterTimer);
     this.stopVpn?.();
     this.stopBrowserContexts?.();
+    this.stopBrowserSession?.();
   },
 
   methods: {
@@ -312,6 +326,13 @@ export default {
      */
     openGithubBrowser() {
       window.open(globalBrowserUrl(), '_blank', 'noopener');
+    },
+
+    /** Sign in: the same ask as Settings' row and every page's, which makes the session in the shared browser. */
+    async signInBrowser() {
+      if (await askConnect('browser')) {
+        this.browserSession = await devFetch(`${ DEV_API }${ BROWSER_SESSION_PATH }`).catch(() => this.browserSession);
+      }
     },
 
     async logoutVpn() {
@@ -662,13 +683,25 @@ export default {
         >
           <!-- P2's A3: a shared browser that did not start during setup is said here, with Retry. -->
           <SharedBrowserState />
+          <!-- The session as Settings says it: dev-api's /github/signin, read and watched here too (W5). -->
           <UiText
+            v-if="sessionLine.text"
             as="p"
             tone="muted"
+            data-testid="tools-github-session"
           >
-            Signed in to GitHub as you: evidence attached to a review - a screenshot, a recording - is uploaded through its session. When an agent finds it signed out, every Dev page asks you for your GitHub sign-in and makes it for you; open it here only for a sign-in that needs a security key.
+            {{ sessionLine.text }}
           </UiText>
           <Row gap="2">
+            <UiButton
+              v-if="sessionLine.state === 'signed-out'"
+              variant="primary"
+              size="small"
+              data-testid="tools-github-sign-in"
+              @click="signInBrowser"
+            >
+              Sign in
+            </UiButton>
             <UiButton
               variant="secondary"
               size="small"

@@ -161,7 +161,7 @@ export const NEXT_UP_ORDER = [
     tasks: ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'dependabot', 'merge'],
   },
   {
-    id: 'other', title: 'Other: Dev and drawer', note: 'Not about issues or reviews: the drawer, the live build, other workspaces.', empty: 'Nothing else is waiting.', cls: 'other',
+    id: 'other', title: 'Other: Workbench and drawer', note: 'Not about issues or reviews: the drawer, the live build, other workspaces.', empty: 'Nothing else is waiting.', cls: 'other',
     tasks: [...AGENT_TASKS, '*'],
   },
 ];

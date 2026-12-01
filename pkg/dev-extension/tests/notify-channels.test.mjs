@@ -63,7 +63,9 @@ test('criterion 3: each save or start shows its result on its own button, and it
 
   assert.match(button, /busy: \{\n\s+type:    Boolean,/);
   assert.match(button, /done: \{\n\s+type:    Boolean,/);
-  assert.match(button, /:disabled="disabled \|\| busy"\n\s+:aria-busy="busy \? 'true' : undefined"/);
+  // Busy as drawn: idle under an open dialog, the sheet its own press opened (the fresh-install test, L2).
+  assert.match(button, /:disabled="disabled \|\| spinning"\n\s+:aria-busy="spinning \? 'true' : undefined"/);
+  assert.match(button, /spinning\(\) \{\n\s+return this\.busy && !\(modalStack\.dialogs > 0 && behindDialog\(this\.\$el\)\);/);
   assert.match(button, /aria-live="polite"/, 'the result is read out, not only drawn');
   // Settings: each Save is Rancher's AsyncButton, which shows Saving and Saved on itself; its error is under it.
   const settings = read('pages/Settings.vue');

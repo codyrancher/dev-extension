@@ -47,13 +47,13 @@ export function installCreates() {
     },
     {
       id:      'api',
-      title:   'An API that Rancher serves for Dev',
-      text:    'Carries what you do in Dev to the cluster as you. If it stops answering, namespaces on this cluster can\'t finish deleting until it answers again or Dev is removed.',
+      title:   'An API that Rancher serves for Workbench',
+      text:    'Carries what you do in Workbench to the cluster as you. If it stops answering, namespaces on this cluster can\'t finish deleting until it answers again or Workbench is removed.',
       objects: [...agg, obj('ConfigMap', UI_AGG_NAME, INSTALL_NS), obj('Secret', UI_AGG_TLS_SECRET, INSTALL_NS)],
     },
     {
       id:      'services',
-      title:   'Dev\'s API and the external services API',
+      title:   'Workbench\'s API and the external services API',
       text:    'Workspaces, notes and live updates, and the calls to GitHub, Jira and Confluence.',
       objects: [
         obj('Namespace', INSTALL_NS),
@@ -107,7 +107,7 @@ export function installObjectLine(item) {
 
 /** "Copy the list of what's created": the six titles with their object names, as plain text for an approver. */
 export function installCreatesText(items = installCreates()) {
-  return ['Setting up Dev on this Rancher creates:', '', ...items.map((i) => `- ${ i.title }. ${ i.text }\n  ${ installObjectLine(i) }`)].join('\n');
+  return ['Setting up Workbench on this Rancher creates:', '', ...items.map((i) => `- ${ i.title }. ${ i.text }\n  ${ installObjectLine(i) }`)].join('\n');
 }
 
 /** The rows of setup (design 1.4) and the consent items each covers (R10: every item has a row). */

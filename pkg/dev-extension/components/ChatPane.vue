@@ -54,6 +54,7 @@ import {
   Box, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea
 } from '../ui';
 import { CONNECTION_CHAT_WARNING } from '../connections.mjs';
+import { SIGNIN_CHAT } from '../agent-signin.mjs';
 
 /**
  * How many earlier pages (a quarter of a megabyte each) one press of the "mine" buttons reads looking
@@ -127,6 +128,7 @@ export default {
       ...conversation,
       agyModes:        AGY_MODES,
       secretWarningText: CONNECTION_CHAT_WARNING,
+      signinChat:      SIGNIN_CHAT,
       // `rendered` is what this template has always called the turns.
       rendered:        conversation.turns,
       pickCommandText: conversation.pickCommand,
@@ -334,7 +336,7 @@ export default {
     },
     /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
     statusLeft() {
-      return !!((this.view === 'main' && this.anyWorking) || this.error || this.pasting || (this.state.phase === 'absent' && this.messages.length) || this.pane.gone);
+      return !!((this.view === 'main' && this.anyWorking) || this.signedOut || this.error || this.pasting || (this.state.phase === 'absent' && this.messages.length) || this.pane.gone);
     },
     /** The subagent whose transcript is on show. */
     viewedRow() {
@@ -1403,7 +1405,7 @@ export default {
                       v-if="m.failed"
                       gap="1"
                       align="center"
-                      :title="`Nothing ${ agentName } writes down mentions this message - not the transcript, not its input queue, not the submit hook. Usually the paste into the pane did not land.`"
+                      :title="`Nothing ${ agentName } writes down mentions this message - not the transcript, not its input queue, not the submit hook. Usually it never reached the agent.`"
                     >
                       <UiText
                         size="xs"
@@ -2051,7 +2053,7 @@ export default {
             </UiButton>
             <!-- What is left of the line: its words truncate here, with the whole of them in their title. -->
             <Box
-              v-if="error || pasting || (state.phase === 'absent' && messages.length) || pane.gone"
+              v-if="signedOut || error || pasting || (state.phase === 'absent' && messages.length) || pane.gone"
               fill
             >
               <Row
@@ -2064,8 +2066,17 @@ export default {
                   role="status"
                   data-testid="chat-status-state"
                 >
+                  <!-- Claude Code signed out says so first: whatever a send failed with after it is that (C8). -->
                   <UiText
-                    v-if="error"
+                    v-if="signedOut"
+                    size="sm"
+                    tone="error"
+                    data-testid="chat-signed-out"
+                  >
+                    {{ signinChat.line }}
+                  </UiText>
+                  <UiText
+                    v-else-if="error"
                     size="sm"
                     tone="error"
                   >
@@ -2104,13 +2115,15 @@ export default {
                     {{ agentName }} is not running.
                   </UiText>
                 </Row>
+                <!-- The sign-in sheet (agent-signin.ts), for a Claude Code that says it is not signed in. -->
                 <UiButton
-                  v-if="!error && !pasting && !(state.phase === 'absent' && messages.length) && pane.gone && isClaude"
+                  v-if="signedOut && isClaude"
                   variant="link"
                   size="xs"
+                  data-testid="chat-signin"
                   @click="login"
                 >
-                  /login
+                  {{ signinChat.action }}
                 </UiButton>
               </Row>
             </Box>

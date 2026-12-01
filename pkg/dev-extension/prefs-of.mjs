@@ -92,5 +92,11 @@ export function prefsFromStored(input) {
   if (!prefsOfObject(stored.firstSteps)) {
     delete out.firstSteps;
   }
+  // The conversations closed from their tab (WorkspaceRail.vue): id to when.
+  if (prefsOfObject(stored.closedConversations)) {
+    out.closedConversations = prefsOfStringMap(stored.closedConversations);
+  } else {
+    delete out.closedConversations;
+  }
   return out;
 }

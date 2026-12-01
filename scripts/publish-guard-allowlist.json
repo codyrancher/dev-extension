@@ -10,5 +10,11 @@
     "rule": "ipv4",
     "count": 1,
     "reason": "jsrsasign, bundled from node_modules to build certificates, carries an example OID made of the digits one to four, which reads as an address."
+  },
+  {
+    "file": "dev-extension-<v>.umd.min.js",
+    "rule": "org-host",
+    "count": 3,
+    "reason": "The person's decision of 2026-11-30: Jira and Confluence are SUSE's fixed servers (dev-settings.mjs, excused by the tree's allowlist), and the bundle carries that module and a packed service that inlines it."
   }
 ]

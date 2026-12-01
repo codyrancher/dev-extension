@@ -43,7 +43,7 @@ test('C1: README.md exists, stays concise (under 100 lines), and has the top-lev
   const topHeadings = lines.filter((l) => /^#{1,2}\s+/.test(l));
 
   assert.deepEqual(topHeadings, [
-    '# Dev',
+    '# Workbench',
     '## Daily tasks',
     '## Quick start install',
     '## Progressive onboarding',
@@ -57,13 +57,26 @@ test('C2: Personal-data guard passes on the repository and on README.md via --st
   assert.deepEqual(remaining, []);
   assert.deepEqual(problems, []);
 
-  const out = execFileSync(process.execPath, [GUARD_PATH, '--stdin'], {
-    input:    readReadme(),
-    encoding: 'utf8',
-    cwd:      REPO_ROOT,
-  });
+  // --stdin has no allowlist, so it shows the install route's two lines naming the public repositories under the owner's
+  // login, and nothing else: exactly what the allowlist's README.md entries excuse, by rule and count.
+  let out = '';
 
-  assert.equal(out.trim(), '');
+  try {
+    out = execFileSync(process.execPath, [GUARD_PATH, '--stdin'], { input: readReadme(), encoding: 'utf8', cwd: REPO_ROOT });
+  } catch (e) {
+    out = String(e.stdout || '');
+  }
+  const lines = readReadme().split('\n');
+  const hits = out.trim().split('\n').filter((l) => /^<stdin>:\d+: /.test(l)).map((l) => {
+    const [, n, rule] = /^<stdin>:(\d+): (.*)$/.exec(l);
+
+    return { text: lines[Number(n) - 1], rule };
+  });
+  const excused = JSON.parse(fs.readFileSync(path.join(HERE, 'personal-data-allowlist.json'), 'utf8')).filter((e) => e.file === 'README.md');
+
+  assert.deepEqual(out.trim().split('\n').filter((l) => !/^<stdin>:\d+: /.test(l) && !/^\d+ hits? in/.test(l) && l), [], 'only hits');
+  assert.ok(hits.every((h) => /^Git Repo URL: +https:\/\/github\.com\/[A-Za-z0-9-]+\/dev-extension$/.test(h.text) || /`[A-Za-z0-9-]+\/ai-skills`/.test(h.text)), 'only the lines naming the public repositories');
+  assert.deepEqual(excused.map((e) => `${ e.rule }:${ e.count }`).sort(), [...new Set(hits.map((h) => h.rule))].map((r) => `${ r }:${ hits.filter((h) => h.rule === r).length }`).sort());
 });
 
 test('C3: All 5 demo videos (issue fix, PR review, automations, editing & live, quick start install) sit on standalone lines with blank lines above and below', () => {
@@ -88,14 +101,14 @@ test('C4: ## Daily tasks covers issue fix, pull request review, automations, and
   assert.match(daily, /### Fix an issue/);
   assert.match(daily, /### Review a pull request/);
   assert.match(daily, /### Automations/);
-  assert.match(daily, /### Edit Dev live and ship to stable/);
+  assert.match(daily, /### Edit Workbench live and ship to stable/);
   assert.match(daily, /issue\.assigned/);
   assert.match(daily, /pr\.review-requested/);
   assert.match(daily, /workspace\.cost-update/);
   assert.match(daily, /initial issue fixes/i);
   assert.match(daily, /re-reviews/i);
   assert.match(daily, /cost tracking/i);
-  assert.match(daily, /Dev Live/);
+  assert.match(daily, /Workbench Live/);
   assert.match(daily, /"ship it"/);
 });
 
@@ -103,12 +116,21 @@ test('C5: ## Quick start install includes the video, copyable repository input v
   const install = sectionOf(readReadme(), '## Quick start install');
 
   assert.match(install, /https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]+/);
-  assert.match(install, /Extensions -> Manage Repositories/);
-  assert.match(install, /Add Repository/);
-  assert.match(install, /Name:\s+dev/);
-  assert.match(install, /Index URL:/);
-  assert.match(install, /\*\*Reload\*\*/);
-  assert.match(install, /\*\*Set up Dev\*\*/);
+  // B2, C9 (2026-12-01): the one route that works, a Git repository on GitHub's `charts` branch, in Rancher v2.16's words
+  // with what v2.10 to v2.14 call them; never a placeholder or a Pages address nobody serves.
+  assert.match(install, /three-dot menu at the top right, then \*\*Manage Repositories\*\*/);
+  assert.match(install, /\*\*Add Repository\*\* \(\*\*Create\*\* on Rancher v2\.10 to v2\.14\)/);
+  assert.match(install, /choose \*\*Git Repository\*\* \(on v2\.10 to v2\.13, \*Git repository containing Helm chart or cluster template definitions\*\)/);
+  assert.match(install, /```text\nName: +workbench\nGit Repo URL: +https:\/\/github\.com\/[A-Za-z0-9-]+\/dev-extension\nGit Branch: +charts\n```/);
+  assert.doesNotMatch(install, /Index URL|github\.io|<owner>|yellow banner/);
+  assert.match(install, /\*\*Extensions -> Available\*\*, find \*\*Workbench\*\*, and click \*\*Install\*\*/);
+  assert.match(install, /the \*\*Reload\*\* button at the top/);
+  assert.match(install, /\*\*Set up Workbench\*\*/);
+  // The requirements, why Rancher warns before installing (C6), and where skills come from.
+  assert.match(install, /single-node Rancher/);
+  assert.match(install, /`agent-tls-mode` to \*\*System Store\*\*/);
+  assert.match(install, /loads before authentication:\*\* the chart sets `noAuth`/);
+  assert.match(install, /public `[A-Za-z0-9-]+\/ai-skills` repository by default/);
 });
 
 test('C6: ## Progressive onboarding explains on-demand credential prompts', () => {
@@ -118,6 +140,8 @@ test('C6: ## Progressive onboarding explains on-demand credential prompts', () =
   assert.match(onboarding, /\*\*My Work\*\*/);
   assert.match(onboarding, /Claude Code/);
   assert.match(onboarding, /\*\*Settings -> Connections\*\*/);
+  // C7: the connections that assume SUSE's lab say so, and how they are shown.
+  assert.match(onboarding, /Jira, Confluence, VPN and the SUSE registry are for SUSE's lab, and stay hidden unless \*\*Show SUSE lab connections\*\* is turned on/);
 });
 
 test('C7: ## Agent tools lists the types of tools available to workspaces and agents', () => {

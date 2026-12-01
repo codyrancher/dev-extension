@@ -222,7 +222,7 @@ export async function automationRepoCommit({
     const verb = remove ? 'removed' : (existing.size ? 'updated' : 'created');
     const newTree = await gh('POST', `/repos/${ repo }/git/trees`, { base_tree: baseTree, tree: entries });
     const newCommit = await gh('POST', `/repos/${ repo }/git/commits`, {
-      message: message || `Automation ${ name }: ${ verb } from the Dev extension`,
+      message: message || `Automation ${ name }: ${ verb } from Workbench`,
       tree:    newTree.sha,
       parents: [head],
     });

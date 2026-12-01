@@ -12,6 +12,7 @@
 import { reactive } from 'vue';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { readMyWorkQueue, refreshMyWorkQueue, watchMyWorkQueue, issuesByNumber } from '../github';
+import { queueSyncing } from '../my-work-standing.mjs';
 import { listAllWorkspaces, takeRegistrar } from '../api';
 import { watch as watchPath } from '../events';
 import { listApps } from '../apps';
@@ -55,6 +56,8 @@ export const home = reactive({
     /** Whether anything has been heard this visit or before: until then widgets show skeletons. */
     heard:    false,
     reading:  false,
+    /** When GitHub was connected in this tab (ms): until a read after it, the lists are loading (queueSyncing, W2). */
+    connectedAt: 0,
   },
   workspaces:       [] as HomeWorkspace[],
   workspacesLoaded: false,
@@ -130,8 +133,21 @@ export function noteWorkspace(row: HomeWorkspace) {
 
 // ── Sources ─────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * `?queue-preview=syncing` on My Work draws the lists as they are right after GitHub is connected on a new Rancher
+ * (W2): dev-api's poll has not yet run with the token, so the queue is heard as "no token" and nothing else. Read once
+ * when this loads; it writes nothing, and only that tab's lists are affected.
+ */
+const QUEUE_PREVIEW = typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('queue-preview') || '');
+
 /** dev-api's queue, as heard: drawn when there is one; a queue that cannot be had keeps what was drawn. */
 export function takeQueue(queue: Json) {
+  if (QUEUE_PREVIEW === 'syncing') {
+    home.queue.standing = { state: 'setup', note: 'Connect GitHub to see the pull requests and issues waiting on you.' };
+    home.queue.heard = true;
+
+    return;
+  }
   home.queue.standing = queue.standing;
   home.queue.heard = true;
   if (!queue.work) {
@@ -301,6 +317,29 @@ export async function refreshHome(github = false): Promise<void> {
   } finally {
     home.queue.reading = false;
   }
+}
+
+/**
+ * Whether the lists are still waiting on their first GitHub read with the token that is connected (W2): they show
+ * skeletons and "Loading your issues and pull requests from GitHub…", never their empty state.
+ */
+export function queueSyncingNow(): boolean {
+  return queueSyncing({
+    github:      serviceState('github'),
+    standing:    home.queue.standing,
+    work:        home.queue.work,
+    checkedAt:   home.queue.checkedAt,
+    connectedAt: home.queue.connectedAt,
+  });
+}
+
+/**
+ * GitHub was just connected in this tab: what dev-api last read was without it, so the lists load rather than say
+ * nothing, and dev-api is asked to read GitHub now rather than at its poll's next turn (up to three minutes).
+ */
+export function noteGithubConnected(): void {
+  home.queue.connectedAt = Date.now();
+  refreshHome(true).catch(() => undefined);
 }
 
 /** Every section of the queue was drawn: what the widgets wait on before they say "nothing". */
