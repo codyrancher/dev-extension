@@ -50,7 +50,7 @@ export default {
   },
 
   data() {
-    return { stuck: false };
+    return { stuck: false, inset: 0 };
   },
 
   watch: {
@@ -71,10 +71,29 @@ export default {
   },
 
   methods: {
+    /**
+     * Its scroller's padding on the edge it sticks to (the Workbench's section bar, 2026-12-01): sticky holds a bar
+     * that far inside the scroller's edge, and what scrolls passes through that strip above it (a page's 10px inset
+     * showed the card under the bar). The bar is drawn that much further out, so it sits on the scroller's very edge.
+     */
+    scrollerPad() {
+      let at = this.$refs.sentinel?.parentElement;
+
+      while (at && at !== document.body && !/(auto|scroll|overlay)/.test(getComputedStyle(at).overflowY)) {
+        at = at.parentElement;
+      }
+      if (!at || at === document.body) {
+        return 0;
+      }
+
+      return parseFloat(getComputedStyle(at)[this.edge === 'bottom' ? 'paddingBottom' : 'paddingTop']) || 0;
+    },
+
     observe() {
       this.observer?.disconnect();
       this.observer = null;
       this.stuck = false;
+      this.inset = this.sticky ? this.scrollerPad() : 0;
       if (!this.sticky || typeof IntersectionObserver === 'undefined' || !this.$refs.sentinel) {
         return;
       }
@@ -100,6 +119,7 @@ export default {
   <div
     class="sticky-bar"
     :class="{ 'sticky-bar--sticky': sticky, 'sticky-bar--stuck': sticky && stuck, 'sticky-bar--controls': controls, 'sticky-bar--raised': tone === 'raised', 'sticky-bar--bottom': edge === 'bottom' }"
+    :style="inset ? { [edge === 'bottom' ? 'bottom' : 'top']: `${ -inset }px` } : undefined"
     v-bind="$attrs"
   >
     <slot />
