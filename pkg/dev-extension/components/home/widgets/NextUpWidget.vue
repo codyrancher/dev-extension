@@ -13,7 +13,7 @@
 // (home/next-up-run.ts): opening, refreshing and reading only read.
 import { defineAsyncComponent } from 'vue';
 import {
-  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText,
+  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText,
 } from '../../../ui';
 import ActionButton from '../../actions/ActionButton.vue';
 import {
@@ -27,6 +27,10 @@ import {
   snoozeKeyOf, doneMatches,
   orderSettled, ORDER_HOLD_MS, TASKS,
 } from '../../../next-up.mjs';
+import {
+  NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
+} from '../../../next-up-filter.mjs';
+import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
 import { emptySentence, whyWithFirstTime } from '../../../first-run-copy.mjs';
 import { firstStepsShown } from '../../../home/first-steps';
@@ -111,7 +115,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton, UiText, WorkspaceModal,
+    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton, UiText, WorkspaceModal,
   },
 
   props: {
@@ -145,6 +149,9 @@ export default {
       /** The workspace open over My Work (WorkspaceModal): `{ item, name, link, pr, title, url }`, or null. */
       modal: null, scrollWas: null,
       errors: {},
+      NEXT_UP_FILTERS,
+      /** The filter chip pressed this visit, shown at once while the person's preferences save it ('' until then). */
+      filterChosen: '',
     };
   },
 
@@ -245,9 +252,34 @@ export default {
       });
     },
 
+    /** The filter on show (next-up-filter.mjs): the chip pressed this visit, else the person's saved choice, else All. */
+    filter() {
+      return nextUpFilterId(this.filterChosen || home.prefs?.focus?.nextUpFilter);
+    },
+
+    /** What the filter reads a card by: its workspace's status, and the issues the person's own PRs close. */
+    filterContext() {
+      return { statuses: this.data.statuses || {}, withPr: issuesWithMyPr(this.work.mine) };
+    },
+
+    /** Each chip's count, of what is listed before the filter: the widget's own count stays the whole list. */
+    filterCounts() {
+      return nextUpFilterCounts(this.listed.items, this.filterContext);
+    },
+
+    /** The chips, once there is a list to filter. */
+    filterShown() {
+      return !this.loading && !this.githubLine && this.filterCounts.all > 0;
+    },
+
+    /** The listed groups with only the filter's cards; announcements and the widget's count still read `listed`. */
+    filteredGroups() {
+      return filterNextUpGroups(this.listed.groups, this.filter, this.filterContext);
+    },
+
     /** The groups as drawn: less what was done this visit, held still while focus is in the list. */
     live() {
-      return this.listed.groups.map((group) => ({
+      return this.filteredGroups.map((group) => ({
         ...group,
         items: group.items.filter((item) => !this.cleared[item.key] || this.cleared[item.key].stamp !== this.stampOf(item)),
       }));
@@ -277,7 +309,7 @@ export default {
     },
 
     allSnoozed() {
-      return this.listed.groups.flatMap((g) => g.snoozed);
+      return this.filteredGroups.flatMap((g) => g.snoozed);
     },
 
     /** How many arrived while focus held the list still. */
@@ -386,8 +418,14 @@ export default {
       return firstStepsShown();
     },
 
-    /** What Next up is, said when it is empty (first-run-copy.mjs). */
+    /** What Next up is, said when it is empty (first-run-copy.mjs); with a filter on and cards under All, that the filter has none. */
     emptySentence() {
+      if (this.filter !== 'all' && this.filterCounts.all > 0) {
+        const label = NEXT_UP_FILTERS.find((f) => f.id === this.filter)?.label || '';
+
+        return `Nothing in ${ label } right now. The other cards are under All.`;
+      }
+
       return emptySentence(this.widget);
     },
 
@@ -501,6 +539,20 @@ export default {
     /** The quiet line's one action: the same ask as everywhere, in replace mode. */
     replaceGithub() {
       askConnect('github', { mode: 'replace' });
+    },
+
+    /**
+     * A filter chip's press: shown at once, and kept in the person's preferences beside Snooze and Done, so the
+     * next visit opens on it. A save that fails leaves this visit's choice and nothing else.
+     */
+    chooseFilter(id) {
+      const next = nextUpFilterId(id);
+
+      if (next === this.filter) {
+        return;
+      }
+      this.filterChosen = next;
+      patchPrefs([{ op: 'set', path: NEXT_UP_FILTER_PREF, value: next }]).catch(() => {});
     },
 
     async retry() {
@@ -1137,6 +1189,27 @@ export default {
         >
           {{ said }}
         </UiText>
+
+        <!-- The filter (next-up-filter.mjs): one chip on at a time, each with how many cards it holds. -->
+        <Row
+          v-if="filterShown"
+          gap="2"
+          wrap
+          role="group"
+          aria-label="Show in Next up"
+          data-testid="next-up-filter"
+        >
+          <UiChip
+            v-for="f in NEXT_UP_FILTERS"
+            :key="f.id"
+            :selected="filter === f.id"
+            :aria-pressed="filter === f.id ? 'true' : 'false'"
+            :data-testid="`next-up-filter-${ f.id }`"
+            @click="chooseFilter(f.id)"
+          >
+            {{ f.label }} {{ filterCounts[f.id] }}
+          </UiChip>
+        </Row>
 
         <UiNoticeRow
           v-if="githubLine"
