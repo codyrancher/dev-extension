@@ -291,8 +291,11 @@ body {
    * shouted from.
    */
   --status-working: color-mix(in srgb, var(--dev-accent), var(--body-text) 45%);
-  /* Subagents working while the agent itself has stopped (Next up, 2026-12-01): running too, a deeper blue. */
-  --status-background: color-mix(in srgb, var(--dev-accent), #000 35%);
+  /*
+   * Subagents working while the agent itself has stopped (Next up, 2026-12-01): running too, a deeper blue. Saturated
+   * rather than mixed toward black, which read slate-gray here, a twin of the idle gray beside it.
+   */
+  --status-background: #4f7bd9;
   --status-input:   color-mix(in srgb, var(--warning), var(--body-text) 45%);
   --status-attention: var(--status-input);
   --status-info:    color-mix(in srgb, var(--info),    var(--body-text) 45%);
