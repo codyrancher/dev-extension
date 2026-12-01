@@ -37,8 +37,9 @@ test('every work list draws its items as the same card in the same grid', () => 
 
   // Next up: one ordered list, no groups (the person, 2026-11-27).
   // Next up: one full-width card per row (the person, 2026-11-27); the other widgets keep three across.
-  assert.match(next, /<UiList\n\s+v-if="!loading && flat\.length"\n\s+grid\n\s+:max-cols="1"\n\s+label="Next up, in order"/);
-  assert.match(next, /<UiItemCard\n\s+v-for="item in visible"/);
+  // In sections since 2026-12-01 (workbench-order.mjs): one grid per section, the same card in each.
+  assert.match(next, /v-for="section in sections"[\s\S]*?<UiList\n\s+grid\n\s+:max-cols="1"\n\s+:label="section\.title"/);
+  assert.match(next, /<UiItemCard\n\s+v-for="item in section\.shown"/);
   assert.doesNotMatch(next, /v-for="group in groups"/, 'no group is drawn');
   // Each widget's title opens its workspace (or its PR's view) over My Work, as Next up's faces do.
   assert.match(workRow, /<WorkspaceModal\n\s+v-if="open"/);
@@ -48,7 +49,7 @@ test('every work list draws its items as the same card in the same grid', () => 
 
 test('a card at rest shows the title, the action and only the decision line', () => {
   const next = read('components/home/widgets/NextUpWidget.vue');
-  const card = next.slice(next.indexOf('v-for="item in visible"'), next.indexOf('</UiItemCard>', next.indexOf('v-for="item in visible"')));
+  const card = next.slice(next.indexOf('v-for="item in section.shown"'), next.indexOf('</UiItemCard>', next.indexOf('v-for="item in section.shown"')));
 
   for (const slot of ['#eyebrow', '#context', '#state', '#age', '#chips']) {
     assert.ok(!card.includes(slot), `no ${ slot } on a Next up card`);
@@ -155,7 +156,7 @@ test('a count that sizes the work is in the button label, not on the card', asyn
 test('Next up: full-width cards, one split button each, and nothing resolved inside a card', () => {
   const next = read('components/home/widgets/NextUpWidget.vue');
 
-  assert.match(next, /grid\n\s+:max-cols="1"\n\s+label="Next up, in order"/);
+  assert.match(next, /grid\n\s+:max-cols="1"\n\s+:label="section\.title"/);
   // One action control (nextup-cards-v3.md §1): the split button, its caret everything else, and no link beside it.
   const footer = next.slice(next.indexOf('The card\'s one action control (nextup-cards-v3.md §1)'), next.indexOf('</UiItemCard>', next.indexOf('The card\'s one action control (nextup-cards-v3.md §1)')));
 

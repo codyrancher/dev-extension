@@ -37,6 +37,16 @@ export default {
     },
   },
 
+  data() {
+    return { failed: false };
+  },
+
+  watch: {
+    src() {
+      this.failed = false;
+    },
+  },
+
   computed: {
     imgStyle() {
       const style = { objectFit: this.fit };
@@ -55,12 +65,24 @@ export default {
 </script>
 
 <template>
+  <!-- An image that does not load (a bot's avatar GitHub has none for) is a quiet box its size, never a broken icon. -->
+  <span
+    v-if="failed"
+    class="ui-image ui-image--failed"
+    :class="`ui-image--radius-${ radius }`"
+    :style="imgStyle"
+    role="img"
+    :aria-label="alt || undefined"
+    :aria-hidden="alt ? undefined : 'true'"
+  />
   <img
+    v-else
     :src="src"
     :alt="alt"
     class="ui-image"
     :class="`ui-image--radius-${ radius }`"
     :style="imgStyle"
+    @error="failed = true"
   >
 </template>
 
@@ -73,5 +95,7 @@ export default {
   &--radius-xs   { border-radius: var(--dev-r-xs); }
   &--radius-ctl  { border-radius: var(--dev-r-ctl); }
   &--radius-card { border-radius: var(--dev-card-radius); }
+
+  &--failed { display: inline-block; background: var(--sortable-table-header-bg); }
 }
 </style>

@@ -146,8 +146,9 @@ test('the badges say where the person stands: asked, asked again, reviewed and w
   const labels = (pr) => prDecision(pr, { me }).map((b) => `${ b.label }:${ b.tone }`);
   const theirs = { author: 'author-a', reviewDecision: 'REVIEW_REQUIRED' };
 
-  assert.deepEqual(labels({ ...theirs, reviewRequested: true }), ['Your review needed:asking']);
-  assert.deepEqual(labels({ ...theirs, reviewers: ['Octo-User'], myReviewState: 'COMMENTED' }), ['Re-review requested:asking']);
+  // Amber, the person's turn; orange is an agent asking (2026-12-01).
+  assert.deepEqual(labels({ ...theirs, reviewRequested: true }), ['Your review needed:attention']);
+  assert.deepEqual(labels({ ...theirs, reviewers: ['Octo-User'], myReviewState: 'COMMENTED' }), ['Re-review requested:attention']);
   assert.deepEqual(labels({ ...theirs, myReviewState: 'APPROVED' }), ['You reviewed:waiting']);
   assert.match(prDecision({ ...theirs, myReviewState: 'APPROVED' }, { me })[0].title, /You approved it; it waits until you are asked to look again/);
   assert.deepEqual(labels({ ...theirs, reviews: [{ login: 'octo-user', state: 'CHANGES_REQUESTED' }], reviewDecision: 'CHANGES_REQUESTED' }), ['You reviewed:waiting', 'Changes requested:error']);

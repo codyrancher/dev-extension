@@ -1,7 +1,9 @@
 // The Workbench's order (workbench-order.mjs): the sidebar's ranks, for cards with a workspace and without.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TONE_RANK, workbenchRank, workbenchOrder } from '../workbench-order.mjs';
+import {
+  TONE_RANK, workbenchRank, workbenchOrder, WORKBENCH_SECTIONS, workbenchSections,
+} from '../workbench-order.mjs';
 import { ATTENTION_RANK } from '../stage-derive.mjs';
 import { mineItems } from '../next-up.mjs';
 import { nextUpTone } from '../next-up-tone.mjs';
@@ -38,4 +40,14 @@ test('an own pull request with nothing to do is still a card, in Development: wa
 
   assert.deepEqual([draft.task, nextUpTone(draft).tone], ['pr-ongoing', 'attention']);
   assert.deepEqual(mineItems([pr({ checks: { failing: 2, pending: 0, total: 49 } })]).map((i) => i.task), ['pr-red'], 'a task: its own card, no ongoing one');
+});
+
+test('sections in rank order, each with its first cards and the rest behind its own Show more; asking never folded', () => {
+  const at = (rank, n) => Array.from({ length: n }, (_, i) => ({ key: `${ rank }-${ i }`, r: rank }));
+  const items = [...at(1, 9), ...at(2, 8), ...at(3, 2), ...at(5, 4)];
+  const sections = workbenchSections(items, (i) => i.r);
+
+  assert.deepEqual(sections.map((s) => [s.id, s.items.length, s.shown.length]), [['asking', 9, 9], ['mine', 8, 6], ['theirs', 2, 2], ['done', 4, 3]], 'no In progress: none of it');
+  assert.equal(workbenchSections(items, (i) => i.r, { mine: true }).find((s) => s.id === 'mine').shown.length, 8);
+  assert.deepEqual(WORKBENCH_SECTIONS.map((s) => s.title), ['Agents asking you', 'Your turn', 'Waiting on others', 'In progress', 'Ready to wrap up']);
 });

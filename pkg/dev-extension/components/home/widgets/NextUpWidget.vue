@@ -26,9 +26,9 @@ import { actionsDoc } from '../../../actions-store';
 import { queueFacts } from '../../../stage-facts.mjs';
 import { advisoryOf } from '../../../reviews';
 import {
-  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, visibleCount, groupOf, prepLineOf, agentFigure,
+  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, groupOf, prepLineOf, agentFigure,
   snoozeKeyOf, doneMatches,
-  orderSettled, ORDER_HOLD_MS, faceDoes, faceRuleOf,
+  orderSettled, ORDER_HOLD_MS, faceDoes,
 } from '../../../next-up.mjs';
 import {
   NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
@@ -44,7 +44,7 @@ import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs
 import {
   attentionTone, attentionReason, agentBackgroundOf, attentionRank,
 } from '../../../workspace-status';
-import { workbenchRank, workbenchOrder } from '../../../workbench-order.mjs';
+import { workbenchRank, workbenchOrder, workbenchSections } from '../../../workbench-order.mjs';
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
 import { emptySentence } from '../../../first-run-copy.mjs';
@@ -185,7 +185,7 @@ export default {
       /** Groups shown whole, and groups whose snoozed rows are shown. */
       whole: {}, snoozedOpen: {},
       /** The list as it was when focus went into it, held still (criterion 29), and its order then. */
-      frozen: null, frozenAt: 0, frozenFlat: null,
+      frozen: null, frozenAt: 0, frozenFlat: null, frozenRanks: null,
       /** What the live regions say: a new agent asking, and "N new" per group. */
       said: '', heard: {},
       /** The workspace open over My Work (WorkspaceModal): `{ item, name, link, pr, title, url }`, or null. */
@@ -431,19 +431,32 @@ export default {
       return this.frozen ? (this.frozenFlat || this.groups.flatMap((g) => g.items)) : this.ordered;
     },
 
-    /** The first two rows and every waiting agent (next-up.mjs visibleCount), or all once asked for. */
-    visible() {
-      // The first six (two rows' worth at three across) and every waiting agent, in the rank's order.
-      const shown = this.whole.all ? [...this.flat] : this.flat.slice(0, visibleCount(this.flat, 3));
+    /**
+     * The list in its sections (workbench-order.mjs workbenchSections): Agents asking you, Your turn, Waiting on
+     * others, In progress, Ready to wrap up - each its first cards, the rest behind its own Show more (`whole` by
+     * section). While focus holds the list still, each card stays in the section it was in.
+     */
+    sections() {
+      const held = this.frozen && this.frozenRanks;
+      const rankOf = (item) => (held && this.frozenRanks[item.key]) || this.rankOf(item);
+      const sections = workbenchSections(this.flat, rankOf, this.whole);
 
-      // A card just resolved stays where it was a moment ("Sent", "Done · Undo"), even once the data drops it.
+      // A card just resolved stays where it was a moment ("Sent", "Done · Undo"), in its section, even once the data drops it.
       for (const { item, index } of Object.values(this.resolved)) {
-        if (item && !shown.some((one) => one.key === item.key)) {
-          shown.splice(Math.min(index, shown.length), 0, item);
+        const section = item && !sections.some((s) => s.shown.some((one) => one.key === item.key)) ? sections.find((s) => s.rank === rankOf(item)) : null;
+
+        if (section) {
+          section.shown = [...section.shown];
+          section.shown.splice(Math.min(index, section.shown.length), 0, item);
         }
       }
 
-      return shown;
+      return sections;
+    },
+
+    /** Every card on show, in order: what the page reads its cards' details for. */
+    visible() {
+      return this.sections.flatMap((s) => s.shown);
     },
 
     allSnoozed() {
@@ -836,7 +849,9 @@ export default {
       const { issue, pr, prRow } = nextUpRefs(item, this.refsContext);
 
       const refs = [issue, pr].filter(Boolean);
-      const review = prRow ? { badges: prDecision(prRow, { me: this.work.login || '' }), people: prReviewers(prRow, { me: this.work.login || '' }) } : null;
+      // The person is not one of the names: the badge already says where they stand (Your review needed, You reviewed).
+      const me = String(this.work.login || '').toLowerCase();
+      const review = prRow ? { badges: prDecision(prRow, { me }), people: prReviewers(prRow, { me }).filter((p) => String(p.login || '').toLowerCase() !== me) } : null;
       // The sidebar's answer for its workspace (workspace-status.ts), when it has one: the edge's first say.
       const status = item.workspace ? this.data.statuses?.[item.workspace] : null;
       const workspace = status ? { tone: attentionTone(status), reason: attentionReason(status) } : null;
@@ -901,20 +916,18 @@ export default {
     /**
      * What the caption under a card's button says of its workspace (the person, 2026-12-01: "good to know if there is
      * one close to the button"): its name and, while its agent is busy, what the agent is doing; or that it has none
-     * yet, and that the press makes one when the face starts work. `{ name, agent, tone, makes }`.
+     * yet (the button's own words say whether the press makes one). `{ name, agent, tone }`.
      */
     workspaceCaptionOf(item) {
       const ws = this.workspaceLineOf(item);
 
       if (!ws) {
-        return { name: '', agent: '', tone: '', makes: faceRuleOf(item) === 'start' };
+        return { name: '', agent: '', tone: '' };
       }
       const agent = this.data.statuses?.[ws.full]?.agent || '';
       const busy = agent === 'input' ? ['asking you', 'asking'] : agent === 'working' ? (agentBackgroundOf(ws.full) ? ['subagents working', 'background'] : ['agent working', 'working']) : ['', ''];
 
-      return {
-        name: ws.name, agent: busy[0], tone: busy[1], makes: false,
-      };
+      return { name: ws.name, agent: busy[0], tone: busy[1] };
     },
 
     /** A card's board columns (next-up-labels.mjs nextUpBoards), [] for none. */
@@ -1470,6 +1483,7 @@ export default {
       if (!this.frozen) {
         this.frozen = this.live;
         this.frozenFlat = this.ordered;
+        this.frozenRanks = Object.fromEntries(this.ordered.map((item) => [item.key, this.rankOf(item)]));
         clearTimeout(this.holdTimer);
         this.holdTimer = setTimeout(() => this.thaw(), HOLD_MS);
       }
@@ -1485,6 +1499,7 @@ export default {
       clearTimeout(this.holdTimer);
       this.frozen = null;
       this.frozenFlat = null;
+      this.frozenRanks = null;
     },
 
     newIn(group) {
@@ -1644,509 +1659,536 @@ export default {
             the rank's order (NEXT_UP_ORDER), the first two rows and every waiting agent, then "Show N more".
           -->
           <!-- One card per row, full width (the person, 2026-11-27): each card is where the item is resolved. -->
-          <UiList
+          <!--
+            In sections (the designer's pass, 2026-12-01): each rank its heading, count and few words - Agents asking
+            you, Your turn, Waiting on others, In progress, Ready to wrap up - its first cards, and its own Show more.
+          -->
+          <Stack
             v-if="!loading && flat.length"
-            grid
-            :max-cols="1"
-            label="Next up, in order"
+            gap="5"
           >
-            <!--
-              At rest only what performing the action needs (the person, 2026-11-27): the title, the action,
-              and an agent's question or last words. The facts are the title's description and the caret's Why.
-            -->
-            <UiItemCard
-              v-for="item in visible"
-              :key="item.key"
-              layout="decision"
-              :tone="toneOf(item)"
-              edge
-              :edge-title="toneReasonOf(item)"
-              :outcome="!!resolved[item.key]"
-              :gone="!!resolved[item.key]?.gone"
-              :data-next-up-key="item.key"
-              :data-next-up-hero="item === hero ? 'true' : null"
+            <Stack
+              v-for="section in sections"
+              :key="section.id"
+              gap="2"
+              :data-testid="`workbench-section-${ section.id }`"
             >
-              <!--
-                The card's identity (the person, 2026-12-01): its repository, a dot in its owner's color and the
-                repository's name, then its issue over its pull request, each a link to GitHub, then its milestone, then
-                when the work last changed in words ("Updated 42 days ago"). Its only tooltip is that line's, each reference's date on a line
-                of its own (the person, 2026-12-01). The one set of links on a card, beside its title; the title itself stays plain text. A
-                card with none keeps the column empty, so every title starts in line.
-              -->
-              <template #lead>
-                <Row
-                  v-if="repoOf(item)"
-                  gap="1"
-                  data-testid="next-up-repo"
-                >
-                  <UiDot
-                    size="sm"
-                    :color="repoOf(item).color"
-                  />
-                  <UiText
-                    size="xs"
-                    tone="secondary"
-                    truncate
-                  >
-                    {{ repoOf(item).name }}
-                  </UiText>
-                </Row>
-                <UiLink
-                  v-for="r in refsOf(item)"
-                  :key="r.kind"
-                  :href="r.url"
-                  external
-                  :aria-label="`${ r.kind === 'pr' ? 'Pull request' : 'Issue' } ${ r.ref } on GitHub`"
-                  :data-testid="`next-up-ref-${ r.kind }`"
-                >
-                  {{ r.kind === 'pr' ? 'PR' : 'Issue' }} #{{ r.number }}
-                </UiLink>
-                <!--
-                  The milestone, on every GitHub or Jira card in this one place (the person, 2026-12-01: "an important
-                  piece of data"): its name, a link to it on GitHub, and when it is due in words, amber within two weeks
-                  and red once past; "No milestone" when it has none, so a gap shows too.
-                -->
-                <Row
-                  v-if="milestoneOf(item)"
-                  gap="1"
-                  row-gap="0"
-                  align="center"
-                  wrap
-                  data-testid="next-up-milestone"
-                >
-                  <UiIcon
-                    name="icon-version-alt"
-                    size="xs"
-                    tone="muted"
-                  />
-                  <UiLink
-                    v-if="milestoneOf(item).url"
-                    :href="milestoneOf(item).url"
-                    external
-                    :aria-label="`Milestone ${ milestoneOf(item).title } on GitHub`"
-                  >
-                    {{ milestoneOf(item).title }}
-                  </UiLink>
-                  <UiText
-                    v-else
-                    size="xs"
-                    :tone="milestoneOf(item).title ? 'secondary' : 'muted'"
-                  >
-                    {{ milestoneOf(item).title || milestoneOf(item).none }}
-                  </UiText>
-                  <UiText
-                    v-if="milestoneOf(item).title && milestoneOf(item).when"
-                    size="xs"
-                    :tone="milestoneOf(item).when.tone"
-                  >
-                    · {{ milestoneOf(item).when.text }}
-                  </UiText>
-                </Row>
-                <!-- The column's one tooltip: each reference's date, one line each. -->
+              <Row
+                gap="2"
+                align="center"
+                wrap
+              >
+                <UiHeading :level="3">
+                  {{ section.title }}
+                </UiHeading>
+                <UiBadge size="xs">
+                  {{ section.items.length }}
+                </UiBadge>
                 <UiText
-                  v-if="updatedOf(item)"
-                  v-clean-tooltip="updatedOf(item).title.split('\n').join('<br>')"
                   size="xs"
                   tone="muted"
-                  data-testid="next-up-updated"
                 >
-                  {{ updatedOf(item).text }}
+                  {{ section.hint }}
                 </UiText>
-              </template>
-              <!-- The title is not a control: the split button's face is the one way in (nextup-workspace-modal.md §2). -->
-              <template #title>
-                <UiText
-                  as="span"
-                  weight="semibold"
-                  :data-testid="item === hero ? 'next-up-hero-title' : 'next-up-title'"
-                >
-                  {{ cardTitle(item) }}
-                </UiText>
-                <UiText
-                  :id="`next-up-facts-${ idOf(item) }`"
-                  sr-only
-                >
-                  {{ hiddenFacts(item, groupFor(item)) }}
-                </UiText>
-                <UiText sr-only>
-                  {{ toneReasonOf(item) }}
-                </UiText>
-              </template>
-              <!--
-                The pull request's review, under the title: badges said from where the person stands (next-up-refs.mjs
-                prDecision: "Your review needed", "Re-review requested", "You reviewed", or on their own "Waiting for
-                review", with GitHub's verdict when it is one), then each reviewer by name after their state's icon, as the pull request
-                view's reviewers list draws them (next-up-refs.mjs prReviewers: changes first, then approvals, then
-                whoever is waited on), flowing on the badge's line.
-              -->
-              <template
-                v-if="reviewOf(item) || codeOf(item) || boardOf(item).length || labelsOf(item).length"
-                #meta
+              </Row>
+              <UiList
+                grid
+                :max-cols="1"
+                :label="section.title"
               >
-                <Stack gap="1">
+                <!--
+                  At rest only what performing the action needs (the person, 2026-11-27): the title, the action,
+                  and an agent's question or last words. The facts are the title's description and the caret's Why.
+                -->
+                <UiItemCard
+                  v-for="item in section.shown"
+                  :key="item.key"
+                  layout="decision"
+                  :tone="toneOf(item)"
+                  edge
+                  :edge-title="toneReasonOf(item)"
+                  :outcome="!!resolved[item.key]"
+                  :gone="!!resolved[item.key]?.gone"
+                  :data-next-up-key="item.key"
+                  :data-next-up-hero="item === hero ? 'true' : null"
+                >
                   <!--
-                    Its place in the plan (the person, 2026-12-01): the board column, in the board's own color with a
-                    dot, named by its board on hover; then an issue's labels as GitHub colors them, a scoped one
-                    (kind/bug) as its two halves, in the order a person reads them (next-up-labels.mjs).
+                    The card's identity (the person, 2026-12-01): its repository, a dot in its owner's color and the
+                    repository's name, then its issue over its pull request, each a link to GitHub, then its milestone, then
+                    when the work last changed in words ("Updated 42 days ago"). Its only tooltip is that line's, each reference's date on a line
+                    of its own (the person, 2026-12-01). The one set of links on a card, beside its title; the title itself stays plain text. A
+                    card with none keeps the column empty, so every title starts in line.
                   -->
-                  <!-- The board's state on a line of its own, the labels' tags on the next (the person, 2026-12-01). -->
-                  <Stack
-                    v-if="boardOf(item).length || labelsOf(item).length"
-                    gap="1"
-                    data-testid="next-up-plan"
-                  >
+                  <template #lead>
                     <Row
-                      v-if="boardOf(item).length"
+                      v-if="repoOf(item)"
                       gap="1"
-                      align="center"
-                      data-testid="next-up-status"
+                      data-testid="next-up-repo"
                     >
-                      <UiBadge
-                        v-for="b in boardOf(item)"
-                        :key="`${ b.project }:${ b.name }`"
-                        :title="b.title"
-                        :color="b.color"
-                        dot
-                        size="xs"
-                        data-testid="next-up-board"
-                      >
-                        {{ b.name }}
-                      </UiBadge>
-                    </Row>
-                    <Row
-                      v-if="labelsOf(item).length"
-                      gap="1"
-                      row-gap="1"
-                      align="center"
-                      wrap
-                      data-testid="next-up-labels"
-                    >
-                      <UiBadge
-                        v-for="l in labelsOf(item)"
-                        :key="l.name"
-                        :title="l.title"
-                        :color="l.color"
-                        :scope="l.scope"
-                        size="xs"
-                        data-testid="next-up-label"
-                      >
-                        {{ l.value }}
-                      </UiBadge>
-                    </Row>
-                  </Stack>
-                  <!--
-                    A docs card's code first, on a line of its own above the docs' review (the person, 2026-12-01):
-                    each code pull request linked, then where it stands - Merged, or as its own card says it.
-                  -->
-                  <Row
-                    v-if="codeOf(item)"
-                    gap="3"
-                    row-gap="1"
-                    align="center"
-                    wrap
-                    data-testid="next-up-code"
-                  >
-                    <UiText
-                      size="xs"
-                      tone="muted"
-                    >
-                      Code PR
-                    </UiText>
-                    <Row
-                      v-for="c in codeOf(item)"
-                      :key="c.url || 'board'"
-                      gap="2"
-                      align="center"
-                    >
-                      <UiLink
-                        v-if="c.url"
-                        :href="c.url"
-                        external
-                        :aria-label="`Code pull request ${ c.repo }#${ c.number }`"
-                      >
-                        <UiText size="xs">
-                          {{ c.text }}
-                        </UiText>
-                      </UiLink>
-                      <UiBadge
-                        v-for="b in c.badges"
-                        :key="b.label"
-                        v-clean-tooltip="b.title"
-                        :tone="b.tone"
-                        size="xs"
-                        data-testid="next-up-code-state"
-                      >
-                        {{ b.label }}
-                      </UiBadge>
-                    </Row>
-                    <UiText
-                      v-if="!codeOf(item).length"
-                      size="xs"
-                      tone="muted"
-                    >
-                      Not started
-                    </UiText>
-                  </Row>
-                  <Row
-                    v-if="reviewOf(item)"
-                    gap="3"
-                    row-gap="1"
-                    align="center"
-                    wrap
-                  >
-                    <UiText
-                      v-if="codeOf(item)"
-                      size="xs"
-                      tone="muted"
-                    >
-                      Docs PR
-                    </UiText>
-                    <UiBadge
-                      v-for="b in reviewOf(item).badges"
-                      :key="b.label"
-                      v-clean-tooltip="b.title"
-                      :tone="b.tone"
-                      size="xs"
-                      data-testid="next-up-decision"
-                    >
-                      {{ b.label }}
-                    </UiBadge>
-                    <Row
-                      v-for="p in reviewOf(item).people.slice(0, REVIEWERS_SHOWN)"
-                      :key="p.login"
-                      v-clean-tooltip="p.title"
-                      gap="1"
-                      data-testid="next-up-reviewer"
-                    >
-                      <UiIcon
-                        :name="REVIEWER_STATES[p.state].icon"
-                        size="xs"
-                        :tone="REVIEWER_STATES[p.state].tone"
-                        :label="REVIEWER_STATES[p.state].label"
+                      <UiDot
+                        size="sm"
+                        :color="repoOf(item).color"
                       />
                       <UiText
                         size="xs"
                         tone="secondary"
-                      >
-                        {{ p.name }}
-                      </UiText>
-                    </Row>
-                    <UiText
-                      v-if="reviewOf(item).people.length > REVIEWERS_SHOWN"
-                      v-clean-tooltip="reviewOf(item).people.slice(REVIEWERS_SHOWN).map((p) => p.title).join(', ')"
-                      size="xs"
-                      tone="muted"
-                    >
-                      +{{ reviewOf(item).people.length - REVIEWERS_SHOWN }} more
-                    </UiText>
-                    <UiText
-                      v-if="!reviewOf(item).people.length && !reviewOf(item).badges.length"
-                      size="xs"
-                      tone="muted"
-                    >
-                      No reviewers yet
-                    </UiText>
-                  </Row>
-                </Stack>
-              </template>
-              <!--
-                The prep line, by type (next-up.mjs prepLineOf): a review's author, a merge's approval, an agent's
-                words. Its figure is the agent mark on an agent's card (nextup-cards-v3.md §3), the author's avatar on
-                a PR's, in one column with a hanging indent; an @login in it is drawn as the person it names.
-              -->
-              <template
-                v-if="prepOf(item) && (figureOf(item) || prepOf(item).avatar)"
-                #figure
-              >
-                <UiIcon
-                  v-if="figureOf(item)"
-                  :name="figureOf(item).icon"
-                  size="xl"
-                  :tone="figureOf(item).tone"
-                  :label="figureOf(item).label"
-                  data-testid="next-up-agent-mark"
-                />
-                <UiImage
-                  v-else
-                  :src="prepOf(item).avatar"
-                  alt=""
-                  width="20px"
-                  height="20px"
-                  radius="pill"
-                />
-              </template>
-              <template
-                v-if="prepOf(item)"
-                #excerpt
-              >
-                <template
-                  v-for="(part, n) in prepParts(item)"
-                  :key="n"
-                >
-                  <!-- Each part's words inline, so no space is added around a login: "@a, @b", not "@a , @b". -->
-                  <UiText
-                    v-if="part.login"
-                    as="strong"
-                    weight="semibold"
-                  >{{ part.text }}</UiText>
-                  <template v-else>{{ part.text }}</template>
-                </template>
-              </template>
-              <!-- What a press here said back: a refusal, or that what was read has not caught up yet. -->
-              <template
-                v-if="errors[item.key] || cleared[item.key]"
-                #detail
-              >
-                <UiText
-                  v-if="errors[item.key]"
-                  size="sm"
-                  tone="error"
-                  role="alert"
-                >
-                  {{ errors[item.key] }}
-                </UiText>
-                <UiText
-                  v-if="cleared[item.key]"
-                  size="sm"
-                  tone="muted"
-                >
-                  Still waiting: what was read has not caught up yet.
-                </UiText>
-              </template>
-              <!--
-                The card's one action control (nextup-cards-v3.md §1): a split button whose face is the primary and
-                whose caret holds everything else. Nothing resolves inside the card: the face opens the workspace over
-                My Work, at what needs the person (nextup-workspace-modal.md §2).
-              -->
-              <template #footer>
-                <UiDecisionStack>
-                  <ActionButton
-                    :button="buttonOf(item)"
-                    :vars="varsOf(item)"
-                    :extra="menuOf(item)"
-                    :sheet-extra="sheetItems(item)"
-                    block
-                    :variant="item === hero && HERO_FILLED && !firstStepsShown ? 'primary' : 'secondary'"
-                    :menu-min="MENU_MIN"
-                    :menu-max="MENU_MAX"
-                    :sheet="narrow"
-                    :sheet-title="cardTitle(item)"
-                    :more-label="`More for ${ cardTitle(item) }`"
-                    :label="faceName(item)"
-                    :busy="busy === item.key"
-                    :face-disabled="!!primaryOf(item).disabled && !!buttonOf(item).face && buttonOf(item).face.own"
-                    :right-icon="primaryOf(item).external && buttonOf(item).face && buttonOf(item).face.own ? 'icon-external-link' : ''"
-                    testid="next-up-primary"
-                    @run="runAction(item, $event)"
-                    @extra="pick(item, $event)"
-                  >
-                    <template #default="{ face }">
-                      <!-- A count not read yet is a placeholder, never a label without it ("Go through findings"). -->
-                      <UiSkeleton
-                        v-if="face && !face.label"
-                        width="120px"
-                        data-testid="next-up-face-counting"
-                      />
-                      <template v-else>
-                        {{ face ? face.label : 'Edit actions…' }}
-                      </template>
-                    </template>
-                  </ActionButton>
-                  <!--
-                    Its workspace, right under the button that opens it (the person, 2026-12-01): the sidebar's folder and
-                    the workspace's name, with what its agent is doing while it is busy; or "No workspace yet", and when
-                    the press starts work, that it makes one.
-                  -->
-                  <template #link>
-                    <Row
-                      gap="1"
-                      align="center"
-                      data-testid="next-up-workspace"
-                    >
-                      <UiIcon
-                        name="icon-folder"
-                        size="xs"
-                        :tone="workspaceCaptionOf(item).name ? 'accent' : 'muted'"
-                      />
-                      <UiText
-                        size="xs"
-                        :tone="workspaceCaptionOf(item).name ? 'secondary' : 'muted'"
                         truncate
                       >
-                        {{ workspaceCaptionOf(item).name || 'No workspace yet' }}
-                      </UiText>
-                      <UiText
-                        v-if="workspaceCaptionOf(item).agent"
-                        size="xs"
-                        :tone="workspaceCaptionOf(item).tone === 'asking' ? 'asking' : 'working'"
-                      >
-                        · {{ workspaceCaptionOf(item).agent }}
-                      </UiText>
-                      <UiText
-                        v-if="workspaceCaptionOf(item).makes"
-                        size="xs"
-                        tone="muted"
-                      >
-                        · this makes one
+                        {{ repoOf(item).name }}
                       </UiText>
                     </Row>
+                    <UiLink
+                      v-for="r in refsOf(item)"
+                      :key="r.kind"
+                      :href="r.url"
+                      external
+                      :aria-label="`${ r.kind === 'pr' ? 'Pull request' : 'Issue' } ${ r.ref } on GitHub`"
+                      :data-testid="`next-up-ref-${ r.kind }`"
+                    >
+                      {{ r.kind === 'pr' ? 'PR' : 'Issue' }} #{{ r.number }}
+                    </UiLink>
+                    <!--
+                      The milestone, on every GitHub or Jira card in this one place (the person, 2026-12-01: "an important
+                      piece of data"): its name, a link to it on GitHub, and when it is due in words, amber within two weeks
+                      and red once past; "No milestone" when it has none, so a gap shows too.
+                    -->
+                    <Row
+                      v-if="milestoneOf(item)"
+                      gap="1"
+                      row-gap="0"
+                      align="center"
+                      wrap
+                      data-testid="next-up-milestone"
+                    >
+                      <UiIcon
+                        name="icon-version-alt"
+                        size="xs"
+                        tone="muted"
+                      />
+                      <UiLink
+                        v-if="milestoneOf(item).url"
+                        :href="milestoneOf(item).url"
+                        external
+                        :aria-label="`Milestone ${ milestoneOf(item).title } on GitHub`"
+                      >
+                        {{ milestoneOf(item).title }}
+                      </UiLink>
+                      <UiText
+                        v-else
+                        size="xs"
+                        :tone="milestoneOf(item).title ? 'secondary' : 'muted'"
+                      >
+                        {{ milestoneOf(item).title || milestoneOf(item).none }}
+                      </UiText>
+                      <UiText
+                        v-if="milestoneOf(item).title && milestoneOf(item).when"
+                        size="xs"
+                        :tone="milestoneOf(item).when.tone"
+                      >
+                        · {{ milestoneOf(item).when.text }}
+                      </UiText>
+                    </Row>
+                    <!-- The column's one tooltip: each reference's date, one line each. -->
+                    <UiText
+                      v-if="updatedOf(item)"
+                      v-clean-tooltip="updatedOf(item).title.split('\n').join('<br>')"
+                      size="xs"
+                      tone="muted"
+                      data-testid="next-up-updated"
+                    >
+                      {{ updatedOf(item).text }}
+                    </UiText>
                   </template>
-                </UiDecisionStack>
-              </template>
-              <!--
-                Resolved (resolve-in-card.md §2): the card is a 40px outcome row that says what happened, a polite
-                live region, with Undo only where it is true and "Open it" for a started agent. It keeps the
-                card's place for six seconds, so nothing below moves under the pointer.
-              -->
-              <template
-                v-if="resolved[item.key]"
-                #outcome
-              >
-                <UiText
-                  role="status"
-                  aria-live="polite"
-                  truncate
-                  data-testid="next-up-resolved"
-                >
-                  {{ resolved[item.key].label }}
-                </UiText>
-                <Spacer />
+                  <!-- The title is not a control: the split button's face is the one way in (nextup-workspace-modal.md §2). -->
+                  <template #title>
+                    <UiText
+                      as="span"
+                      weight="semibold"
+                      :data-testid="item === hero ? 'next-up-hero-title' : 'next-up-title'"
+                    >
+                      {{ cardTitle(item) }}
+                    </UiText>
+                    <UiText
+                      :id="`next-up-facts-${ idOf(item) }`"
+                      sr-only
+                    >
+                      {{ hiddenFacts(item, groupFor(item)) }}
+                    </UiText>
+                    <UiText sr-only>
+                      {{ toneReasonOf(item) }}
+                    </UiText>
+                  </template>
+                  <!--
+                    The pull request's review, under the title: badges said from where the person stands (next-up-refs.mjs
+                    prDecision: "Your review needed", "Re-review requested", "You reviewed", or on their own "Waiting for
+                    review", with GitHub's verdict when it is one), then each reviewer by name after their state's icon, as the pull request
+                    view's reviewers list draws them (next-up-refs.mjs prReviewers: changes first, then approvals, then
+                    whoever is waited on), flowing on the badge's line.
+                  -->
+                  <template
+                    v-if="reviewOf(item) || codeOf(item) || boardOf(item).length || labelsOf(item).length"
+                    #meta
+                  >
+                    <Stack gap="1">
+                      <!--
+                        Its place in the plan (the person, 2026-12-01): the board column, in the board's own color with a
+                        dot, named by its board on hover; then an issue's labels as GitHub colors them, a scoped one
+                        (kind/bug) as its two halves, in the order a person reads them (next-up-labels.mjs).
+                      -->
+                      <!-- The board's state on a line of its own, the labels' tags on the next (the person, 2026-12-01). -->
+                      <Stack
+                        v-if="boardOf(item).length || labelsOf(item).length"
+                        gap="1"
+                        data-testid="next-up-plan"
+                      >
+                        <Row
+                          v-if="boardOf(item).length"
+                          gap="1"
+                          align="center"
+                          data-testid="next-up-status"
+                        >
+                          <UiBadge
+                            v-for="b in boardOf(item)"
+                            :key="`${ b.project }:${ b.name }`"
+                            :title="b.title"
+                            :color="b.color"
+                            dot
+                            size="xs"
+                            data-testid="next-up-board"
+                          >
+                            {{ b.name }}
+                          </UiBadge>
+                        </Row>
+                        <Row
+                          v-if="labelsOf(item).length"
+                          gap="1"
+                          row-gap="1"
+                          align="center"
+                          wrap
+                          data-testid="next-up-labels"
+                        >
+                          <UiBadge
+                            v-for="l in labelsOf(item)"
+                            :key="l.name"
+                            :title="l.title"
+                            :color="l.color"
+                            :scope="l.scope"
+                            size="xs"
+                            data-testid="next-up-label"
+                          >
+                            {{ l.value }}
+                          </UiBadge>
+                        </Row>
+                      </Stack>
+                      <!--
+                        A docs card's code first, on a line of its own above the docs' review (the person, 2026-12-01):
+                        each code pull request linked, then where it stands - Merged, or as its own card says it.
+                      -->
+                      <Row
+                        v-if="codeOf(item)"
+                        gap="3"
+                        row-gap="1"
+                        align="center"
+                        wrap
+                        data-testid="next-up-code"
+                      >
+                        <UiText
+                          size="xs"
+                          tone="muted"
+                        >
+                          Code PR
+                        </UiText>
+                        <Row
+                          v-for="c in codeOf(item)"
+                          :key="c.url || 'board'"
+                          gap="2"
+                          align="center"
+                        >
+                          <UiLink
+                            v-if="c.url"
+                            :href="c.url"
+                            external
+                            :aria-label="`Code pull request ${ c.repo }#${ c.number }`"
+                          >
+                            <UiText size="xs">
+                              {{ c.text }}
+                            </UiText>
+                          </UiLink>
+                          <UiBadge
+                            v-for="b in c.badges"
+                            :key="b.label"
+                            v-clean-tooltip="b.title"
+                            :tone="b.tone"
+                            size="xs"
+                            data-testid="next-up-code-state"
+                          >
+                            {{ b.label }}
+                          </UiBadge>
+                        </Row>
+                        <UiText
+                          v-if="!codeOf(item).length"
+                          size="xs"
+                          tone="muted"
+                        >
+                          Not started
+                        </UiText>
+                      </Row>
+                      <Row
+                        v-if="reviewOf(item)"
+                        gap="3"
+                        row-gap="1"
+                        align="center"
+                        wrap
+                      >
+                        <UiText
+                          v-if="codeOf(item)"
+                          size="xs"
+                          tone="muted"
+                        >
+                          Docs PR
+                        </UiText>
+                        <UiBadge
+                          v-for="b in reviewOf(item).badges"
+                          :key="b.label"
+                          v-clean-tooltip="b.title"
+                          :tone="b.tone"
+                          size="xs"
+                          data-testid="next-up-decision"
+                        >
+                          {{ b.label }}
+                        </UiBadge>
+                        <Row
+                          v-for="p in reviewOf(item).people.slice(0, REVIEWERS_SHOWN)"
+                          :key="p.login"
+                          v-clean-tooltip="p.title"
+                          gap="1"
+                          data-testid="next-up-reviewer"
+                        >
+                          <UiIcon
+                            :name="REVIEWER_STATES[p.state].icon"
+                            size="xs"
+                            :tone="REVIEWER_STATES[p.state].tone"
+                            :label="REVIEWER_STATES[p.state].label"
+                          />
+                          <UiText
+                            size="xs"
+                            tone="secondary"
+                          >
+                            {{ p.name }}
+                          </UiText>
+                        </Row>
+                        <UiText
+                          v-if="reviewOf(item).people.length > REVIEWERS_SHOWN"
+                          v-clean-tooltip="reviewOf(item).people.slice(REVIEWERS_SHOWN).map((p) => p.title).join(', ')"
+                          size="xs"
+                          tone="muted"
+                        >
+                          +{{ reviewOf(item).people.length - REVIEWERS_SHOWN }} more
+                        </UiText>
+                        <UiText
+                          v-if="!reviewOf(item).people.length && !reviewOf(item).badges.length"
+                          size="xs"
+                          tone="muted"
+                        >
+                          No reviewers yet
+                        </UiText>
+                      </Row>
+                    </Stack>
+                  </template>
+                  <!--
+                    The prep line, by type (next-up.mjs prepLineOf): a review's author, a merge's approval, an agent's
+                    words. Its figure is the agent mark on an agent's card (nextup-cards-v3.md §3), the author's avatar on
+                    a PR's, in one column with a hanging indent; an @login in it is drawn as the person it names.
+                  -->
+                  <template
+                    v-if="prepOf(item) && (figureOf(item) || prepOf(item).avatar)"
+                    #figure
+                  >
+                    <UiIcon
+                      v-if="figureOf(item)"
+                      :name="figureOf(item).icon"
+                      size="xl"
+                      :tone="figureOf(item).tone"
+                      :label="figureOf(item).label"
+                      data-testid="next-up-agent-mark"
+                    />
+                    <UiImage
+                      v-else
+                      :src="prepOf(item).avatar"
+                      alt=""
+                      width="20px"
+                      height="20px"
+                      radius="pill"
+                    />
+                  </template>
+                  <template
+                    v-if="prepOf(item)"
+                    #excerpt
+                  >
+                    <template
+                      v-for="(part, n) in prepParts(item)"
+                      :key="n"
+                    >
+                      <!-- Each part's words inline, so no space is added around a login: "@a, @b", not "@a , @b". -->
+                      <UiText
+                        v-if="part.login"
+                        as="strong"
+                        weight="semibold"
+                      >{{ part.text }}</UiText>
+                      <template v-else>{{ part.text }}</template>
+                    </template>
+                  </template>
+                  <!-- What a press here said back: a refusal, or that what was read has not caught up yet. -->
+                  <template
+                    v-if="errors[item.key] || cleared[item.key]"
+                    #detail
+                  >
+                    <UiText
+                      v-if="errors[item.key]"
+                      size="sm"
+                      tone="error"
+                      role="alert"
+                    >
+                      {{ errors[item.key] }}
+                    </UiText>
+                    <UiText
+                      v-if="cleared[item.key]"
+                      size="sm"
+                      tone="muted"
+                    >
+                      Still waiting: what was read has not caught up yet.
+                    </UiText>
+                  </template>
+                  <!--
+                    The card's one action control (nextup-cards-v3.md §1): a split button whose face is the primary and
+                    whose caret holds everything else. Nothing resolves inside the card: the face opens the workspace over
+                    My Work, at what needs the person (nextup-workspace-modal.md §2).
+                  -->
+                  <template #footer>
+                    <UiDecisionStack>
+                      <ActionButton
+                        :button="buttonOf(item)"
+                        :vars="varsOf(item)"
+                        :extra="menuOf(item)"
+                        :sheet-extra="sheetItems(item)"
+                        block
+                        :variant="item === hero && HERO_FILLED && !firstStepsShown ? 'primary' : 'secondary'"
+                        :menu-min="MENU_MIN"
+                        :menu-max="MENU_MAX"
+                        :sheet="narrow"
+                        :sheet-title="cardTitle(item)"
+                        :more-label="`More for ${ cardTitle(item) }`"
+                        :label="faceName(item)"
+                        :busy="busy === item.key"
+                        :face-disabled="!!primaryOf(item).disabled && !!buttonOf(item).face && buttonOf(item).face.own"
+                        :right-icon="primaryOf(item).external && buttonOf(item).face && buttonOf(item).face.own ? 'icon-external-link' : ''"
+                        testid="next-up-primary"
+                        @run="runAction(item, $event)"
+                        @extra="pick(item, $event)"
+                      >
+                        <template #default="{ face }">
+                          <!-- A count not read yet is a placeholder, never a label without it ("Go through findings"). -->
+                          <UiSkeleton
+                            v-if="face && !face.label"
+                            width="120px"
+                            data-testid="next-up-face-counting"
+                          />
+                          <template v-else>
+                            {{ face ? face.label : 'Edit actions…' }}
+                          </template>
+                        </template>
+                      </ActionButton>
+                      <!--
+                        Its workspace, right under the button that opens it (the person, 2026-12-01): the sidebar's folder and
+                        the workspace's name, with what its agent is doing while it is busy; or "No workspace yet".
+                      -->
+                      <template #link>
+                        <Row
+                          gap="1"
+                          align="center"
+                          data-testid="next-up-workspace"
+                        >
+                          <UiIcon
+                            name="icon-folder"
+                            size="xs"
+                            :tone="workspaceCaptionOf(item).name ? 'accent' : 'muted'"
+                          />
+                          <UiText
+                            size="xs"
+                            :tone="workspaceCaptionOf(item).name ? 'secondary' : 'muted'"
+                            truncate
+                          >
+                            {{ workspaceCaptionOf(item).name || 'No workspace yet' }}
+                          </UiText>
+                          <UiText
+                            v-if="workspaceCaptionOf(item).agent"
+                            size="xs"
+                            :tone="workspaceCaptionOf(item).tone === 'asking' ? 'asking' : 'working'"
+                          >
+                            · {{ workspaceCaptionOf(item).agent }}
+                          </UiText>
+                        </Row>
+                      </template>
+                    </UiDecisionStack>
+                  </template>
+                  <!--
+                    Resolved (resolve-in-card.md §2): the card is a 40px outcome row that says what happened, a polite
+                    live region, with Undo only where it is true and "Open it" for a started agent. It keeps the
+                    card's place for six seconds, so nothing below moves under the pointer.
+                  -->
+                  <template
+                    v-if="resolved[item.key]"
+                    #outcome
+                  >
+                    <UiText
+                      role="status"
+                      aria-live="polite"
+                      truncate
+                      data-testid="next-up-resolved"
+                    >
+                      {{ resolved[item.key].label }}
+                    </UiText>
+                    <Spacer />
+                    <UiButton
+                      v-if="resolved[item.key].open"
+                      variant="link"
+                      size="small"
+                      data-testid="next-up-open-started"
+                      @click="openStarted(item)"
+                    >
+                      Open it
+                    </UiButton>
+                    <UiButton
+                      v-if="resolved[item.key].undo"
+                      variant="link"
+                      size="small"
+                      data-testid="next-up-undo"
+                      @click="undo(item)"
+                    >
+                      Undo
+                    </UiButton>
+                  </template>
+                </UiItemCard>
+              </UiList>
+              <Row v-if="section.items.length > section.cap">
                 <UiButton
-                  v-if="resolved[item.key].open"
-                  variant="link"
+                  variant="tertiary"
                   size="small"
-                  data-testid="next-up-open-started"
-                  @click="openStarted(item)"
+                  :right-icon="whole[section.id] ? 'chevron-up' : 'chevron-down'"
+                  :data-testid="`workbench-more-${ section.id }`"
+                  @click="whole = { ...whole, [section.id]: !whole[section.id] }"
                 >
-                  Open it
+                  {{ whole[section.id] ? `Show fewer in ${ section.title }` : `Show ${ section.items.length - section.shown.length } more in ${ section.title }` }}
                 </UiButton>
-                <UiButton
-                  v-if="resolved[item.key].undo"
-                  variant="link"
-                  size="small"
-                  data-testid="next-up-undo"
-                  @click="undo(item)"
-                >
-                  Undo
-                </UiButton>
-              </template>
-            </UiItemCard>
-          </UiList>
+              </Row>
+            </Stack>
+          </Stack>
 
           <Row
-            v-if="!loading && (flat.length > visible.length || allSnoozed.length)"
+            v-if="!loading && allSnoozed.length"
             gap="2"
             wrap
           >
-            <UiButton
-              v-if="flat.length > visible.length"
-              variant="link"
-              size="small"
-              flush
-              @click="whole = { ...whole, all: true }"
-            >
-              Show {{ flat.length - visible.length }} more
-            </UiButton>
             <UiButton
               v-if="allSnoozed.length"
               variant="link"

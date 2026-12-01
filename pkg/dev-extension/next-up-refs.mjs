@@ -301,7 +301,7 @@ export function prReviewers(pr, { me = '' } = {}) {
  * A pull request's state as badges, `{ label, tone, title }` each, said from where the person stands (`me`), because
  * GitHub's "Review required" means two things to them (the person, 2026-12-01):
  *
- *   - someone else's pull request: "Your review needed" when they are asked and have not reviewed, "Re-review
+ *   - someone else's pull request (in amber, the person's turn; orange is an agent asking, 2026-12-01): "Your review needed" when they are asked and have not reviewed, "Re-review
  *     requested" when they are asked again after a review, "You reviewed" when they have and nobody asked again (it waits
  *     to be asked again), then GitHub's verdict only when it is one (approved, changes requested);
  *   - their own: a draft, then GitHub's decision, its "Review required" said as "Waiting for review".
@@ -326,9 +326,9 @@ export function prDecision(pr, { me = '' } = {}) {
     let yours = null;
 
     if (asked && !mine) {
-      yours = { label: 'Your review needed', tone: 'asking', title: 'You are asked to review it and have not yet' };
+      yours = { label: 'Your review needed', tone: 'attention', title: 'You are asked to review it and have not yet' };
     } else if (asked) {
-      yours = { label: 'Re-review requested', tone: 'asking', title: `${ said }, and you are asked to look again` };
+      yours = { label: 'Re-review requested', tone: 'attention', title: `${ said }, and you are asked to look again` };
     } else if (mine) {
       yours = { label: 'You reviewed', tone: 'waiting', title: `${ said }; it waits until you are asked to look again` };
     }
