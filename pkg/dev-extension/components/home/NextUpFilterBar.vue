@@ -148,7 +148,7 @@ export default {
         ref="button"
         variant="tertiary"
         size="small"
-        right-icon="icon-chevron-down"
+        right-icon="chevron-down"
         :aria-expanded="open ? 'true' : 'false'"
         aria-haspopup="true"
         data-testid="next-up-repo-button"
@@ -177,6 +177,7 @@ export default {
       <Box
         :pad="narrow ? 4 : 2"
         :max-width="narrow ? '' : '320px'"
+        :max-height="narrow ? '70vh' : 'min(440px, 60vh)'"
         scroll="y"
         data-testid="next-up-repo-picker"
       >
