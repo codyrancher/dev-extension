@@ -304,14 +304,17 @@ export default {
                 :data-testid="`next-up-repo-${ r.id }`"
                 @click="chooseRepo(r.id)"
               >
-                <Box pad-inline="3">
-                  <UiText
-                    size="xs"
-                    :tone="r.hidden || group.hidden ? 'muted' : 'default'"
-                  >
-                    {{ r.name }}
-                  </UiText>
-                </Box>
+                <!-- The indent: as wide as the owner's dot and its gap, plus a step, so a name sits under its owner's. -->
+                <Box
+                  min-width="20px"
+                  :shrink="false"
+                />
+                <UiText
+                  size="xs"
+                  :tone="r.hidden || group.hidden ? 'muted' : 'default'"
+                >
+                  {{ r.name }}
+                </UiText>
                 <Spacer />
                 <UiText
                   size="xs"

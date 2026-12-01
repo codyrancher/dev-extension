@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   REPO_HUES, ownerHue, repoBadge, githubRef, closedIssueRef, prIssueRef, nextUpRefs, nextUpRefList, prReviewers, prDecision, REVIEWER_STATES,
-  agoWords, updatedLine,
+  agoWords, updatedLine, reviewerName,
 } from '../next-up-refs.mjs';
 import { mineItems, reviewingItems, otherItems, workspaceItems } from '../next-up.mjs';
 import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
@@ -175,9 +175,21 @@ test('the updated line says the PR\'s, else the issue\'s, and its title gives bo
   ];
   const line = updatedLine(refs, now, (w) => w.slice(0, 10));
 
-  assert.equal(line.text, 'PR updated 42 days ago');
+  assert.equal(line.text, 'Updated 42 days ago');
   assert.equal(line.title, 'Issue #1 updated 2026-11-28 · PR #2 updated 2026-10-20');
-  assert.equal(updatedLine([refs[0]], now, (w) => w.slice(0, 10)).text, 'Issue updated 3 days ago');
+  assert.equal(updatedLine([refs[0]], now, (w) => w.slice(0, 10)).text, 'Updated 3 days ago');
+  assert.equal(updatedLine([refs[0]], now, (w) => w.slice(0, 10)).title, 'Issue #1 updated 2026-11-28');
   assert.equal(updatedLine([{ kind: 'pr', number: 3, updatedAt: '' }], now), null);
   assert.equal(updatedLine([], now), null);
+});
+
+test('a reviewer is named "you", "Copilot", a bot without its [bot], else by login', () => {
+  assert.equal(reviewerName('Octo-User', 'octo-user'), 'you');
+  assert.equal(reviewerName('copilot-pull-request-reviewer'), 'Copilot');
+  assert.equal(reviewerName('Copilot'), 'Copilot');
+  assert.equal(reviewerName('renovate[bot]'), 'renovate');
+  assert.equal(reviewerName('rev-a', 'octo-user'), 'rev-a');
+  const [mine] = prReviewers({ reviews: [{ login: 'octo-user', state: 'APPROVED' }] }, { me: 'octo-user' });
+
+  assert.deepEqual([mine.name, mine.title], ['you', 'You approved']);
 });

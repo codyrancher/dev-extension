@@ -629,7 +629,7 @@ export default {
   display:     flex;
   flex-wrap:   wrap;
   align-items: center;
-  gap:         var(--dev-space-1) var(--dev-space-2);
+  gap:         var(--dev-space-1) var(--dev-space-3);
   min-width:   0;
   margin-top:  var(--dev-space-2);
   font-size:   var(--dev-font-sm, 12px);

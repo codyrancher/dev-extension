@@ -98,7 +98,7 @@ const LOGIN = /(?<=^|[\s(“"])(@[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)/;
 const OWN_PR_READS = 12;
 const LIMITS = { wide: { agents: Infinity, other: 3, rest: 5 }, narrow: { agents: Infinity, other: 2, rest: 3 } };
 /** How many reviewers' faces a card shows before "+N". */
-const REVIEWERS_SHOWN = 5;
+const REVIEWERS_SHOWN = 4;
 
 /** How long the list holds still while focus is in it, before an update moves it anyway. */
 const HOLD_MS = 10_000;
@@ -739,7 +739,7 @@ export default {
       return {
         repo:    repoBadge(nextUpRepoOf(item, this.filterContext)),
         refs,
-        review:  prRow ? { badges: prDecision(prRow), people: prReviewers(prRow) } : null,
+        review:  prRow ? { badges: prDecision(prRow), people: prReviewers(prRow, { me: this.work.login || '' }) } : null,
         updated: updatedLine(refs),
       };
     },
@@ -1469,7 +1469,8 @@ export default {
             >
               <!--
                 The card's identity (the person, 2026-12-01): its repository, a dot in its owner's color and the
-                repository's name, then its issue over its pull request, each a link to GitHub. The one set of links on a
+                repository's name, then its issue over its pull request, each a link to GitHub, then when the work last
+                changed in words ("Updated 42 days ago"; which one and the dates on hover). The one set of links on a
                 card, beside its title; the title itself stays plain text. A card with none keeps the column empty, so
                 every title starts in line.
               -->
@@ -1502,6 +1503,15 @@ export default {
                 >
                   {{ r.kind === 'pr' ? 'PR' : 'Issue' }} #{{ r.number }}
                 </UiLink>
+                <UiText
+                  v-if="updatedOf(item)"
+                  v-clean-tooltip="updatedOf(item).title"
+                  size="xs"
+                  tone="muted"
+                  data-testid="next-up-updated"
+                >
+                  {{ updatedOf(item).text }}
+                </UiText>
               </template>
               <!-- The title is not a control: the split button's face is the one way in (nextup-workspace-modal.md §2). -->
               <template #title>
@@ -1520,17 +1530,17 @@ export default {
                 </UiText>
               </template>
               <!--
-                The card's facts, under the title: its pull request's decision as badges (a draft, approved, changes
-                requested, review required), each reviewer by name with their state's icon, as the pull request view's
-                reviewers list draws them (next-up-refs.mjs prReviewers: changes first, then approvals, then whoever is
-                waited on), and when the work last changed, in words ("PR updated 42 days ago"; the dates on hover).
+                The pull request's review, under the title: GitHub's decision as badges (a draft, approved, changes
+                requested, review required), then each reviewer by name after their state's icon, as the pull request
+                view's reviewers list draws them (next-up-refs.mjs prReviewers: changes first, then approvals, then
+                whoever is waited on), flowing on the badge's line.
               -->
               <template
-                v-if="reviewOf(item) || updatedOf(item)"
+                v-if="reviewOf(item)"
                 #meta
               >
                 <UiBadge
-                  v-for="b in reviewOf(item)?.badges || []"
+                  v-for="b in reviewOf(item).badges"
                   :key="b.label"
                   :tone="b.tone"
                   size="xs"
@@ -1539,63 +1549,39 @@ export default {
                   {{ b.label }}
                 </UiBadge>
                 <Row
-                  v-if="reviewOf(item)?.people.length"
-                  gap="3"
-                  wrap
-                  data-testid="next-up-reviewers"
+                  v-for="p in reviewOf(item).people.slice(0, REVIEWERS_SHOWN)"
+                  :key="p.login"
+                  v-clean-tooltip="p.title"
+                  gap="1"
+                  data-testid="next-up-reviewer"
                 >
-                  <Row
-                    v-for="p in reviewOf(item).people.slice(0, REVIEWERS_SHOWN)"
-                    :key="p.login"
-                    v-clean-tooltip="p.title"
-                    gap="1"
-                    data-testid="next-up-reviewer"
-                  >
-                    <UiIcon
-                      :name="REVIEWER_STATES[p.state].icon"
-                      size="xs"
-                      :tone="REVIEWER_STATES[p.state].tone"
-                      :label="REVIEWER_STATES[p.state].label"
-                    />
-                    <UiText
-                      size="xs"
-                      tone="secondary"
-                    >
-                      {{ p.login }}
-                    </UiText>
-                  </Row>
-                  <UiText
-                    v-if="reviewOf(item).people.length > REVIEWERS_SHOWN"
-                    v-clean-tooltip="reviewOf(item).people.slice(REVIEWERS_SHOWN).map((p) => p.title).join(', ')"
+                  <UiIcon
+                    :name="REVIEWER_STATES[p.state].icon"
                     size="xs"
-                    tone="muted"
+                    :tone="REVIEWER_STATES[p.state].tone"
+                    :label="REVIEWER_STATES[p.state].label"
+                  />
+                  <UiText
+                    size="xs"
+                    tone="secondary"
                   >
-                    +{{ reviewOf(item).people.length - REVIEWERS_SHOWN }} more
+                    {{ p.name }}
                   </UiText>
                 </Row>
                 <UiText
-                  v-else-if="reviewOf(item) && !reviewOf(item).badges.length"
+                  v-if="reviewOf(item).people.length > REVIEWERS_SHOWN"
+                  v-clean-tooltip="reviewOf(item).people.slice(REVIEWERS_SHOWN).map((p) => p.title).join(', ')"
+                  size="xs"
+                  tone="muted"
+                >
+                  +{{ reviewOf(item).people.length - REVIEWERS_SHOWN }} more
+                </UiText>
+                <UiText
+                  v-if="!reviewOf(item).people.length && !reviewOf(item).badges.length"
                   size="xs"
                   tone="muted"
                 >
                   No reviewers yet
-                </UiText>
-                <UiText
-                  v-if="updatedOf(item) && reviewOf(item)"
-                  size="xs"
-                  tone="muted"
-                  aria-hidden="true"
-                >
-                  ·
-                </UiText>
-                <UiText
-                  v-if="updatedOf(item)"
-                  v-clean-tooltip="updatedOf(item).title"
-                  size="xs"
-                  tone="muted"
-                  data-testid="next-up-updated"
-                >
-                  {{ updatedOf(item).text }}
                 </UiText>
               </template>
               <!--

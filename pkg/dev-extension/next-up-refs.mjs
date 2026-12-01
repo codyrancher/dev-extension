@@ -196,8 +196,8 @@ export function agoWords(when, now = Date.now()) {
 }
 
 /**
- * A card's last change in words, `{ text, title }` or null: its pull request's ("PR updated 42 days ago"), else its
- * issue's; the title gives each one's date and time.
+ * A card's last change in words, `{ text, title }` or null: its pull request's ("Updated 42 days ago", under the PR in
+ * the card's column), else its issue's; the title says which, with each one's date and time.
  */
 export function updatedLine(refs = [], now = Date.now(), dateOf = (when) => new Date(when).toLocaleString()) {
   const dated = (refs || []).filter((r) => r?.updatedAt && !Number.isNaN(Date.parse(r.updatedAt)));
@@ -209,7 +209,7 @@ export function updatedLine(refs = [], now = Date.now(), dateOf = (when) => new 
   const name = (r) => (r.kind === 'pr' ? 'PR' : 'Issue');
 
   return {
-    text:  `${ name(lead) } updated ${ agoWords(lead.updatedAt, now) }`,
+    text:  `Updated ${ agoWords(lead.updatedAt, now) }`,
     title: dated.map((r) => `${ name(r) } #${ r.number } updated ${ dateOf(r.updatedAt) }`).join(' · '),
   };
 }
@@ -235,11 +235,28 @@ const VERDICT = {
 };
 
 /**
- * A pull request's reviewers, `{ login, state, avatar, title }` each: everyone with a review (their latest) and everyone
- * asked who has none, the author left out. Asked again after a review is `again`. Changes first, then approvals,
- * then whoever is being waited on, then comments.
+ * A reviewer as the card names them: "you" for the person, "Copilot" for GitHub's reviewer bot, a bot without its
+ * "[bot]", anyone else by login.
  */
-export function prReviewers(pr) {
+export function reviewerName(login, me = '') {
+  const who = String(login || '');
+
+  if (me && lower(who) === lower(me)) {
+    return 'you';
+  }
+  if (/^copilot(-pull-request-reviewer)?(\[bot\])?$/i.test(who)) {
+    return 'Copilot';
+  }
+
+  return who.replace(/\[bot\]$/i, '');
+}
+
+/**
+ * A pull request's reviewers, `{ login, name, state, avatar, title }` each: everyone with a review (their latest) and
+ * everyone asked who has none, the author left out. Asked again after a review is `again`. Changes first, then
+ * approvals, then whoever is being waited on, then comments. `me` is the person, named "you".
+ */
+export function prReviewers(pr, { me = '' } = {}) {
   const author = lower(pr?.author);
   const asked = new Set((pr?.reviewers || []).map(lower));
   const people = new Map();
@@ -259,9 +276,13 @@ export function prReviewers(pr) {
 
   return [...people.values()]
     .sort((a, b) => REVIEWER_ORDER.indexOf(a.state) - REVIEWER_ORDER.indexOf(b.state) || a.login.localeCompare(b.login))
-    .map((p) => ({
-      ...p, avatar: /\//.test(p.login) ? '' : `https://github.com/${ encodeURIComponent(p.login) }.png?size=40`, title: `@${ p.login } ${ REVIEWER_STATES[p.state].label }`,
-    }));
+    .map((p) => {
+      const name = reviewerName(p.login, me);
+
+      return {
+        ...p, name, avatar: /\//.test(p.login) ? '' : `https://github.com/${ encodeURIComponent(p.login) }.png?size=40`, title: `${ name === 'you' ? 'You' : `@${ p.login }` } ${ REVIEWER_STATES[p.state].label }`,
+      };
+    });
 }
 
 /** A pull request's state as badges, `{ label, tone }` each: a draft, then GitHub's review decision. */
