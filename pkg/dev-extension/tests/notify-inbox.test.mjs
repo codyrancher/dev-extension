@@ -450,7 +450,7 @@ test('interrupt duty: a switch in the Dev menu, an indicator between the switche
   assert.match(shell, /<UiSwitch\n\s+ref="dutySwitch"\n\s+label="Interrupt duty"\n\s+:model-value="duty\.on"/);
   // One pill at every width, user-check (the designer's section 9); on a phone the icon alone, 44px, named exactly
   // "On interrupt duty" (criterion 49).
-  assert.match(shell, /<UiBarPill\n\s+v-if="duty\.on"\n\s+icon="icon-user-check"\n\s+label="On interrupt duty"\n\s+hint="Interrupt duty is on\. Opens the Workbench menu to turn it off\."\n\s+data-testid="dev-duty-indicator"\n\s+@click="openDutyMenu"\n\s+\/>\n\s+<Spacer \/>/, 'between the switcher and the bell');
+  assert.match(shell, /<UiBarPill\n\s+v-if="duty\.on && labShown"\n\s+icon="icon-user-check"\n\s+label="On interrupt duty"\n\s+hint="Interrupt duty is on\. Opens the Workbench menu to turn it off\."\n\s+data-testid="dev-duty-indicator"\n\s+@click="openDutyMenu"\n\s+\/>\n\s+<Spacer \/>/, 'between the switcher and the bell');
   assert.doesNotMatch(shell, /icon-alert/);
   const pill = read('ui/base/UiBarPill.vue');
 

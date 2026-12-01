@@ -26,10 +26,10 @@ import { advisoryOf } from '../../../reviews';
 import {
   agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, visibleCount, groupOf, prepLineOf, agentFigure,
   snoozeKeyOf, doneMatches,
-  orderSettled, ORDER_HOLD_MS, TASKS,
+  orderSettled, ORDER_HOLD_MS, faceDoes,
 } from '../../../next-up.mjs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
-import { emptySentence, whyWithFirstTime } from '../../../first-run-copy.mjs';
+import { emptySentence } from '../../../first-run-copy.mjs';
 import { srSentences } from '../../../sr-text.mjs';
 import { firstStepsShown } from '../../../home/first-steps';
 import {
@@ -497,15 +497,21 @@ export default {
         return `Started in ${ this.started[item.key].workspace } · working`;
       }
 
-      const line = group.id === 'other' && this.isAsking(item) ? `Asking · ${ item.needs }` : item.needs;
-
-      // Until the person's first workspace exists, a card whose press makes one says so (onboarding P4, R12).
-      return whyWithFirstTime(line, { starts: !!this.startsWork(item), hasWorkspace: !!home.workspaces?.length || !home.workspacesLoaded });
+      return group.id === 'other' && this.isAsking(item) ? `Asking · ${ item.needs }` : item.needs;
     },
 
-    /** Whether the card's face starts work, which makes a workspace when there is none. */
-    startsWork(item) {
-      return TASKS[item.task]?.primary?.starts && !item.workspace;
+    /**
+     * What a press of the card's face does (next-up.mjs faceDoes), as runAction decides it: the card's own primary,
+     * or, when the person put another action on the face (Edit actions), a start of that prompt or script.
+     */
+    faceDoesOf(item) {
+      const face = this.buttonOf(item).face;
+
+      if (!face || face.own) {
+        return faceDoes(item, this.primaryOf(item));
+      }
+
+      return face.kind === 'builtin' ? '' : faceDoes(item, { rule: 'start' });
     },
 
     /** Retry the GitHub read: one press, the page's own refresh. */
@@ -674,11 +680,11 @@ export default {
     },
 
     /**
-     * What a card does not draw at rest, said to a screen reader as the title's description: what it needs,
-     * how long it has waited, its number, workspace, author and repository.
+     * What a card does not draw at rest, said to a screen reader as the title's description: what it needs, what its
+     * button does, how long it has waited, its number, workspace, author and repository.
      */
     hiddenFacts(item, group) {
-      return srSentences([this.stateOf(item, group), item.at ? `waiting ${ ago(item.at) }` : '', factsOf(item), (item.chips || []).length ? `also ${ item.chips.join(', ') }` : '']);
+      return srSentences([this.stateOf(item, group), this.faceDoesOf(item), item.at ? `waiting ${ ago(item.at) }` : '', factsOf(item), (item.chips || []).length ? `also ${ item.chips.join(', ') }` : '']);
     },
 
     ageOf(item) {
@@ -804,12 +810,11 @@ export default {
       }
     },
 
-    /** The face's accessible name (§2.2): "<label>: <title>", and where a press goes when it is not the workspace. */
+    /** The face's accessible name (§2.2): "<label>: <title>, <what a press does>". */
     faceName(item) {
-      const face = this.primaryOf(item);
-      const where = face.rule === 'pr' ? ', opens the pull request' : (face.external ? ' (opens GitHub in a new tab)' : '');
+      const does = this.faceDoesOf(item);
 
-      return `${ face.label || 'Counting the findings' }: ${ this.cardTitle(item) }${ where }`;
+      return `${ this.primaryOf(item).label || 'Counting the findings' }: ${ this.cardTitle(item) }${ does ? `, ${ does }` : '' }`;
     },
 
     /** "Open it" on a started agent's outcome row: its workspace over My Work, on the conversation it started. */

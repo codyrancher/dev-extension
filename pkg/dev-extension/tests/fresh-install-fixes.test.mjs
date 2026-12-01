@@ -36,11 +36,11 @@ const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
 // ── L5: Next up's hidden facts ───────────────────────────────────────────────────────────────
 
 test('L5: the screen reader\'s card text joins its parts with one stop each, never "agent.. waiting"', () => {
-  assert.equal(srSentences(['New commits since your review. Makes a workspace and starts your agent.', 'waiting 32 d', '', '#12 in o/r']), 'New commits since your review. Makes a workspace and starts your agent. Waiting 32 d. #12 in o/r.');
+  assert.equal(srSentences(['Assigned, not started.', 'makes a workspace and starts your agent on it', 'waiting 32 d', '', '#12 in o/r']), 'Assigned, not started. Makes a workspace and starts your agent on it. Waiting 32 d. #12 in o/r.');
   assert.equal(srSentences(['Asking · may I?', 'also Draft']), 'Asking · may I? Also Draft.');
   assert.equal(srSentences([]), '');
   assert.doesNotMatch(srSentences(['a.', 'b.', 'c']), /\.\./);
-  assert.match(read('components/home/widgets/NextUpWidget.vue'), /return srSentences\(\[this\.stateOf\(item, group\), item\.at \? `waiting \$\{ ago\(item\.at\) \}` : ''/);
+  assert.match(read('components/home/widgets/NextUpWidget.vue'), /return srSentences\(\[this\.stateOf\(item, group\), this\.faceDoesOf\(item\), item\.at \? `waiting \$\{ ago\(item\.at\) \}` : ''/);
 });
 
 // ── L3: the bell's tooltip ───────────────────────────────────────────────────────────────────

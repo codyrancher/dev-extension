@@ -297,7 +297,7 @@ export default {
         wrap
         role="status"
       >
-        <UiText>{{ made }} is starting. It is in the sidebar; this stayed open so you can make another.</UiText>
+        <UiText>{{ made }} is starting. It is on the Workspaces page; this stayed open so you can make another.</UiText>
         <UiButton
           variant="secondary"
           size="small"

@@ -388,7 +388,7 @@ export default {
       }
     },
 
-    /** The sidebar's Ranchers that are up with a public node: what it can be put in front of. */
+    /** The Ranchers Apps Plus made that are up with a public node (EC2 ones have no cluster here): what it can be put in front of. */
     async readRanchers() {
       this.ranchers = (await listRanchers(this.$store).catch(() => []))
         .filter((r) => r.kind === 'instance' && r.phase === 'ready' && r.clusterId && r.nodeIp);
@@ -968,7 +968,7 @@ export default {
                       v-else
                       tone="muted"
                     >
-                      No other Rancher in the sidebar is up with a public node.
+                      No other Rancher that Apps Plus made is up with a public node.
                     </UiText>
                     <UiButton
                       variant="link"
@@ -1085,7 +1085,7 @@ export default {
               size="sm"
               tone="muted"
             >
-              Not installed. It goes in front of a Rancher of the sidebar's, which needs a public node for the link to open from anywhere.
+              Not installed. It runs in front of a Rancher that Apps Plus made, one with a public node, so its link opens from anywhere.
             </UiText>
             <Row
               v-if="ranchers.length"
@@ -1114,7 +1114,7 @@ export default {
               size="sm"
               tone="muted"
             >
-              No Rancher in the sidebar is up with a public node. Make one there first.
+              None is up yet. Make one in Apps Plus from its rancher-single App, then pick it here.
             </UiText>
           </template>
 

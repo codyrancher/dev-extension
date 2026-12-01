@@ -16,6 +16,9 @@ import { DUTY_LOCAL_KEY, dutyOf, dutyRefused } from './interrupt-duty-state.mjs'
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+/** The switch's one line in the Workbench menu: what turning it on changes. */
+export const DUTY_WHAT = 'Adds your team\'s Jira bugs to Next up.';
+
 /** Said beside the toggle while the choice is kept in this browser only. */
 export const DUTY_LOCAL_NOTE = 'On this browser only until Workbench is updated';
 

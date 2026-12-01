@@ -222,7 +222,7 @@ test('R19: a repository under the person\'s own login is pushed to a branch of i
 
 test('R10, R11, R14, R24: the words My Work says about itself', async () => {
   const {
-    emptySentence, widgetDescription, customizePrompts, workspaceItemName, whyWithFirstTime, FIRST_RUN_EMPTY,
+    emptySentence, widgetDescription, customizePrompts, workspaceItemName, FIRST_RUN_EMPTY,
   } = await import('../first-run-copy.mjs');
 
   for (const [key, text] of Object.entries(FIRST_RUN_EMPTY)) {
@@ -242,8 +242,11 @@ test('R10, R11, R14, R24: the words My Work says about itself', async () => {
   ]);
   assert.equal(workspaceItemName({ name: 'lte-issue-1', identity: { kind: 'fix', issue: 1 }, title: 'The last book never appears in the list' }), 'Fix #1 · The last book never appears in the list');
   assert.equal(workspaceItemName({ name: 'lte-pr-3', identity: { kind: 'review', pr: 3 } }), 'Review #3');
-  assert.equal(whyWithFirstTime('Assigned, not started', { starts: true, hasWorkspace: false }), 'Assigned, not started. Makes a workspace and starts your agent.');
-  assert.equal(whyWithFirstTime('Assigned, not started', { starts: true, hasWorkspace: true }), 'Assigned, not started');
+  // R12: a card whose press makes a workspace says so, now on every card from what its face does (next-up.mjs
+  // faceDoes, held for every task in fresh-install-lap1.test.mjs).
+  const { faceDoes } = await import('../next-up.mjs');
+
+  assert.equal(faceDoes({ task: 'issue-not-started', key: 'k', number: 1, repo: 'o/r' }), 'makes a workspace and starts your agent on it');
 });
 
 test('every preview state draws, and none of them is a record anybody has', async () => {

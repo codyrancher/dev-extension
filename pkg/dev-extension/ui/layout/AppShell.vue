@@ -288,13 +288,15 @@ export default {
     display: inline-flex;
   }
 
+  // Over the agent panel (DockPanel, --dev-z-panel), which a phone docks across most of the screen: the pages menu
+  // opened under it, with only its first two rows in reach (the fresh-install loop's P1). Dialogs still come above.
   .ui-shell__nav {
     position:                   fixed;
     top:                        var(--header-height, 55px);
     right:                      0;
     bottom:                     0;
     left:                       0;
-    z-index:                    100;
+    z-index:                    calc(var(--dev-z-panel, 400) + 2);
     width:                      100%;
     height:                     auto;
     border-right:               0;

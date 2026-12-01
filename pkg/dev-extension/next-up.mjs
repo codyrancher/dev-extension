@@ -1548,3 +1548,58 @@ export function nextUpRowActions(item, now = new Date()) {
 
   return { primary, menu: groups.flat(), groups };
 }
+
+/** Where the pull request view opens, by the face's link (`focus`), in the words a screen reader says after "opens the pull request". */
+const FACE_PR_AT = {
+  'commits:since-review': 'at its new commits',
+  'filter:since-review':  'at what was said since your review',
+  'first:draft':          'at your first unsent reply',
+  send:                   'at Send',
+  'first:needs-you':      'at the first comment that needs you',
+  'tab:checks':           'at its checks',
+  merge:                  'at its merge box',
+  ready:                  'at Mark ready',
+  reviewers:              'at its reviewers',
+  description:            'at its description',
+};
+
+/** Where a workspace opens, by the face's link (`open`), likewise. */
+const FACE_WORKSPACE_AT = {
+  conversation:           'at the conversation',
+  'section:findings':     'at the findings',
+  'section:since-review': 'at the new commits',
+  pr:                     'at the pull request',
+  review:                 'at the change',
+};
+
+/**
+ * What a press of a card's face does, as a clause for a screen reader ("opens the pull request at its new commits"):
+ * read from the face itself (nextUpRowActions' primary, or Next up's own "Open it" once a start ran), so the words
+ * cannot say one thing while the press does another. The fresh-install loop's P2: every "New commits since your
+ * review" card said it made a workspace and started the agent, while its face opened the pull request. '' for a face
+ * that does nothing yet (its count or its review state not read).
+ */
+export function faceDoes(item, primary = nextUpRowActions(item).primary) {
+  if (!primary || primary.disabled) {
+    return '';
+  }
+  if (primary.id === 'open-started') {
+    return 'opens its workspace at the conversation it started';
+  }
+  const at = (table, key) => (table[key] ? ` ${ table[key] }` : '');
+
+  switch (primary.rule) {
+  case 'start':
+    return item?.workspace ? 'starts your agent in its workspace' : 'makes a workspace and starts your agent on it';
+  case 'pr':
+    return `opens the pull request${ at(FACE_PR_AT, primary.link?.focus) }`;
+  case 'workspace':
+    return `opens its workspace${ at(FACE_WORKSPACE_AT, primary.link?.open) }`;
+  case 'drawer':
+    return 'opens its conversation in the agent drawer';
+  case 'place':
+    return 'opens GitHub in a new tab';
+  default:
+    return '';
+  }
+}

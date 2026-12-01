@@ -55,7 +55,7 @@ import { readPrefs } from '../prefs';
 import SIcon from './ui/SIcon.vue';
 import SMenu from './ui/SMenu.vue';
 import {
-  Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiLinkAction, UiNoticeRow, UiText
+  Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiLinkAction, UiNoticeRow, UiText
 } from '../ui';
 import { writeDraft } from '../page-memory.mjs';
 import { NarrowMixin } from '../design/narrow';
@@ -145,7 +145,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet
+    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet
   },
 
   data() {
@@ -340,9 +340,17 @@ export default {
     // Open, closed, and where
     // -----------------------------------------------------------------------
 
-    /** What the chord does. It is also the only way to dismiss the panel: there is no X. */
+    /** What the chord and Workbench's Ask button do. */
     toggle() {
       this.setOpen(!this.open);
+    },
+
+    /**
+     * The panel's own ×, at every width: a phone has neither the chord nor the header's Ask button, and the panel,
+     * reopened by every reload, could not be put away there (the fresh-install loop's P1). Hides it; ends nothing.
+     */
+    hide() {
+      this.setOpen(false);
     },
 
     /**
@@ -803,8 +811,8 @@ export default {
      * End one conversation: the tab, the tmux session and the transcript.
      *
      * Every route in comes here - the close control on the tab, and a middle click on it -
-     * because they are the same act. The chord is not one of them: it hides the panel, which is
-     * why the panel has no close control of its own and this one is per tab.
+     * because they are the same act. The chord and the panel's own × are not: they hide the
+     * panel and end nothing.
      */
     async closeSession(id) {
       if (!id) {
@@ -973,6 +981,14 @@ export default {
             :icon-size="12"
             aria-label="Agent panel options"
             @select="onMenu"
+          />
+          <UiIconButton
+            icon="icon-close"
+            size="bar"
+            aria-label="Close the agent panel"
+            hint="Close the agent panel (Ctrl+Shift+`). Your conversations keep running."
+            data-testid="agent-panel-close"
+            @click="hide"
           />
         </Row>
       </template>

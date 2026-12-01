@@ -5,7 +5,7 @@
 // right now." last.
 
 export const FIRST_RUN_EMPTY = {
-  'next-up':    'Next up ranks what needs you: reviews asked of you, your pull requests with failing checks or new comments, issues assigned to you, and agents waiting on your answer. A card\'s button makes a workspace and starts your agent on it. Nothing is waiting on you right now.',
+  'next-up':    'Next up ranks what needs you: reviews asked of you, your pull requests with failing checks or new comments, issues assigned to you, and agents waiting on your answer. A card\'s button takes you to what needs you, or starts your agent on it. Nothing is waiting on you right now.',
   review:       'Pull requests that ask for your review, or are assigned to you, appear here.',
   mine:         'Pull requests you opened appear here with their checks. A fix made in Workbench lands here as a draft.',
   'issue-list': 'Issues assigned to you on GitHub appear here.',
@@ -13,7 +13,7 @@ export const FIRST_RUN_EMPTY = {
 };
 
 export const FIRST_RUN_DESCRIPTIONS = {
-  'next-up':    'The ranked queue of what needs you. A card\'s button makes a workspace and starts your agent on it.',
+  'next-up':    'The ranked queue of what needs you.',
   review:       FIRST_RUN_EMPTY.review,
   mine:         'Pull requests you opened appear here with their checks.',
   'issue-list': FIRST_RUN_EMPTY['issue-list'],
@@ -42,22 +42,6 @@ export function widgetDescription(widget) {
 /** What an empty widget offers in place, or '' for nothing: Paste a pull request link, or Browse. */
 export function emptyAction(widget) {
   return { review: 'paste-pr', 'issue-list': 'browse' }[firstRunKey(widget)] || '';
-}
-
-/**
- * Until the person's first workspace exists, a Next up card whose press makes one says so at the end of its why
- * line (R12), once, in the words used everywhere else.
- */
-export const FIRST_RUN_MAKES = 'Makes a workspace and starts your agent.';
-
-export function whyWithFirstTime(why, { starts = false, hasWorkspace = true } = {}) {
-  const text = String(why || '').trim();
-
-  if (!starts || hasWorkspace) {
-    return text;
-  }
-
-  return text ? `${ text.replace(/[.\s]+$/, '') }. ${ FIRST_RUN_MAKES }` : FIRST_RUN_MAKES;
 }
 
 /**
