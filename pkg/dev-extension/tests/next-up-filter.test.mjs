@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   NEXT_UP_FILTERS, nextUpFilterId, closedIssueKey, issuesWithMyPr, nextUpKindOf, nextUpFilterCounts, filterNextUpGroups,
+  nextUpRepoId, nextUpRepoOf, nextUpRepoChips, nextUpKeeps,
 } from '../next-up-filter.mjs';
 import {
   workspaceItems, mineItems, reviewingItems, otherItems, agentItems,
@@ -110,4 +111,61 @@ test('counts and the filtered groups, snoozed cards included; All leaves the gro
   assert.equal(filterNextUpGroups(groups, 'all', { statuses }), groups);
   assert.deepEqual(filterNextUpGroups(groups, 'review', { statuses }).map((g) => [g.id, g.items.map((i) => i.key), g.snoozed.map((i) => i.key)]), [['one', ['a'], []], ['two', [], []]]);
   assert.deepEqual(filterNextUpGroups(groups, 'new', { statuses }).map((g) => [g.id, g.items.map((i) => i.key), g.snoozed.map((i) => i.key)]), [['one', [], ['c']], ['two', [], []]]);
+});
+
+// ── The repository row ──
+
+const statuses = { 'lte-pr-1': { kind: 'review' }, 'lte-issue-9': { kind: 'fix', pr: 9 } };
+const cards = [
+  { key: 'r1', origin: 'workspace', workspace: 'lte-pr-1', repo: 'rancher/dashboard', cls: 'work', task: 'review-findings' },
+  { key: 'r2', origin: 'pr', repo: 'harvester/harvester-ui-extension', cls: 'work', task: 'review-asked', data: { pr: { reviewRequested: true } } },
+  { key: 'd1', origin: 'pr', repo: 'Rancher/Dashboard', cls: 'work', task: 'pr-red', data: { pr: {} } },
+  { key: 'a1', origin: 'workspace', workspace: 'lte-issue-9', cls: 'work', task: 'agent-question' },
+  { key: 'n1', origin: 'issue', repo: 'harvester/harvester', cls: 'work', task: 'issue-not-started', subject: 'issue:harvester/harvester#4' },
+  { key: 'x1', origin: 'bug', cls: 'work', task: 'jira-bug' },
+];
+const ctx = { statuses, workspaceRepos: { 'lte-issue-9': 'harvester/harvester-ui-extension' } };
+
+test('a repository choice is owner/name in lower case; anything else is All repos', () => {
+  assert.equal(nextUpRepoId('Rancher/Dashboard'), 'rancher/dashboard');
+  assert.equal(nextUpRepoId(''), '');
+  assert.equal(nextUpRepoId('not a repo'), '');
+  assert.equal(nextUpRepoId(undefined), '');
+});
+
+test('a card\'s repository is its own, else its workspace\'s, else rancher/dashboard for a workspace that names none; the drawer and Jira have none', () => {
+  assert.deepEqual(cards.map((c) => nextUpRepoOf(c, ctx)), ['rancher/dashboard', 'harvester/harvester-ui-extension', 'rancher/dashboard', 'harvester/harvester-ui-extension', 'harvester/harvester', '']);
+  assert.equal(nextUpRepoOf({ origin: 'workspace', workspace: 'lte-other' }, ctx), 'rancher/dashboard');
+  assert.equal(nextUpRepoOf({ origin: 'drawer', workspace: '' }, ctx), '');
+});
+
+test('the repository chips: All repos first, then by count and name, short names unless two owners share one', () => {
+  const chips = nextUpRepoChips(cards, ctx);
+
+  assert.deepEqual(chips.map((c) => [c.label, c.count]), [['All repos', 6], ['dashboard', 2], ['harvester-ui-extension', 2], ['harvester', 1]]);
+  assert.equal(chips[1].title, 'rancher/dashboard');
+  const twins = nextUpRepoChips([{ origin: 'pr', repo: 'rancher/docs', cls: 'work', task: 'pr-red' }, { origin: 'pr', repo: 'harvester/docs', cls: 'work', task: 'pr-red' }]);
+
+  assert.deepEqual(twins.slice(1).map((c) => c.label), ['harvester/docs', 'rancher/docs']);
+});
+
+test('the repository chips count within the chosen filter, and a chosen repository keeps its chip at 0', () => {
+  assert.deepEqual(nextUpRepoChips(cards, ctx, { filter: 'review' }).map((c) => [c.label, c.count]), [['All repos', 2], ['dashboard', 1], ['harvester-ui-extension', 1]]);
+  assert.deepEqual(nextUpRepoChips(cards, ctx, { filter: 'new', repo: 'rancher/dashboard' }).map((c) => [c.label, c.count]), [['All repos', 1], ['harvester', 1], ['dashboard', 0]]);
+});
+
+test('the filter\'s counts are within the chosen repository', () => {
+  assert.deepEqual(nextUpFilterCounts(cards, ctx), { all: 6, review: 2, development: 2, new: 1 });
+  assert.deepEqual(nextUpFilterCounts(cards, ctx, 'harvester/harvester-ui-extension'), { all: 2, review: 1, development: 1, new: 0 });
+});
+
+test('both rows filter together, snoozed cards too; neither chosen leaves the groups as they are', () => {
+  const groups = [{ id: 'g', items: cards.slice(0, 4), snoozed: cards.slice(4) }];
+
+  assert.equal(filterNextUpGroups(groups, 'all', ctx, ''), groups);
+  assert.deepEqual(filterNextUpGroups(groups, 'all', ctx, 'harvester/harvester-ui-extension')[0].items.map((c) => c.key), ['r2', 'a1']);
+  assert.deepEqual(filterNextUpGroups(groups, 'development', ctx, 'rancher/dashboard')[0].items.map((c) => c.key), ['d1']);
+  assert.deepEqual(filterNextUpGroups(groups, 'all', ctx, 'harvester/harvester')[0].snoozed.map((c) => c.key), ['n1']);
+  assert.equal(nextUpKeeps(cards[5], { filter: 'all', repo: '' }, ctx), true);
+  assert.equal(nextUpKeeps(cards[5], { filter: 'all', repo: 'rancher/dashboard' }, ctx), false);
 });

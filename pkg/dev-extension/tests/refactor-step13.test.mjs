@@ -799,6 +799,11 @@ test('every page site that writes the preferences makes one patchPrefs per save,
       // Undo of a Done, on its own press (2026-11-27).
       /await patchPrefs\(\[\{ op: 'delete', path: `focus\.done\.\$\{ item\.key \}` \}\]\)/,
     ],
+    // Next up's filter and repository chips (2026-12-01): one key each under `focus`, only on a chip's press.
+    'components/home/widgets/NextUpWidget.vue': [
+      /patchPrefs\(\[\{ op: 'set', path: NEXT_UP_FILTER_PREF, value: next \}\]\)\.catch\(/,
+      /patchPrefs\(\[\{ op: 'set', path: NEXT_UP_REPO_PREF, value: next \}\]\)\.catch\(/,
+    ],
   };
   const files = [];
   const walk = (dir) => {

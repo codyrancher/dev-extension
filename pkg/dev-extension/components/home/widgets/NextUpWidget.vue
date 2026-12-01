@@ -29,6 +29,7 @@ import {
 } from '../../../next-up.mjs';
 import {
   NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
+  NEXT_UP_REPO_PREF, nextUpRepoId, nextUpRepoChips,
 } from '../../../next-up-filter.mjs';
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
@@ -152,6 +153,8 @@ export default {
       NEXT_UP_FILTERS,
       /** The filter chip pressed this visit, shown at once while the person's preferences save it ('' until then). */
       filterChosen: '',
+      /** The repository chip pressed this visit ('' is All repos), null until one is. */
+      repoChosen: null,
     };
   },
 
@@ -257,24 +260,46 @@ export default {
       return nextUpFilterId(this.filterChosen || home.prefs?.focus?.nextUpFilter);
     },
 
-    /** What the filter reads a card by: its workspace's status, and the issues the person's own PRs close. */
+    /** The repository on show ('' is All repos): the chip pressed this visit, else the person's saved choice. */
+    repoFilter() {
+      return nextUpRepoId(this.repoChosen !== null ? this.repoChosen : home.prefs?.focus?.nextUpRepo);
+    },
+
+    /**
+     * What the filters read a card by: its workspace's status and repository, and the issues the person's own PRs
+     * close. A workspace that names no repository is rancher/dashboard's, as next-up.mjs workspaceItems takes it.
+     */
     filterContext() {
-      return { statuses: this.data.statuses || {}, withPr: issuesWithMyPr(this.work.mine) };
+      return {
+        statuses:       this.data.statuses || {},
+        withPr:         issuesWithMyPr(this.work.mine),
+        workspaceRepos: Object.fromEntries((home.workspaces || []).map((w) => [w.name, w.repo || 'rancher/dashboard'])),
+      };
     },
 
-    /** Each chip's count, of what is listed before the filter: the widget's own count stays the whole list. */
+    /** Each filter chip's count, within the chosen repository: the widget's own count stays the whole list. */
     filterCounts() {
-      return nextUpFilterCounts(this.listed.items, this.filterContext);
+      return nextUpFilterCounts(this.listed.items, this.filterContext, this.repoFilter);
     },
 
-    /** The chips, once there is a list to filter. */
+    /** The repository chips, counted within the chosen filter (next-up-filter.mjs nextUpRepoChips). */
+    repoChips() {
+      return nextUpRepoChips(this.listed.items, this.filterContext, { filter: this.filter, repo: this.repoFilter });
+    },
+
+    /** The chips, once there is a list to filter: on whatever the chips leave, so a choice that empties it can be undone. */
     filterShown() {
-      return !this.loading && !this.githubLine && this.filterCounts.all > 0;
+      return !this.loading && !this.githubLine && this.listed.items.length > 0;
     },
 
-    /** The listed groups with only the filter's cards; announcements and the widget's count still read `listed`. */
+    /** The repository row, when there are two repositories to choose between, or one is chosen. */
+    repoRowShown() {
+      return this.filterShown && (this.repoChips.length > 2 || !!this.repoFilter);
+    },
+
+    /** The listed groups with only the cards both rows keep; announcements and the widget's count still read `listed`. */
     filteredGroups() {
-      return filterNextUpGroups(this.listed.groups, this.filter, this.filterContext);
+      return filterNextUpGroups(this.listed.groups, this.filter, this.filterContext, this.repoFilter);
     },
 
     /** The groups as drawn: less what was done this visit, held still while focus is in the list. */
@@ -420,10 +445,11 @@ export default {
 
     /** What Next up is, said when it is empty (first-run-copy.mjs); with a filter on and cards under All, that the filter has none. */
     emptySentence() {
-      if (this.filter !== 'all' && this.filterCounts.all > 0) {
-        const label = NEXT_UP_FILTERS.find((f) => f.id === this.filter)?.label || '';
+      if ((this.filter !== 'all' || this.repoFilter) && this.listed.items.length > 0) {
+        const label = this.filter === 'all' ? '' : `in ${ NEXT_UP_FILTERS.find((f) => f.id === this.filter)?.label || '' } `;
+        const repo = this.repoFilter ? `for ${ this.repoChips.find((c) => c.id === this.repoFilter)?.label || this.repoFilter } ` : '';
 
-        return `Nothing in ${ label } right now. The other cards are under All.`;
+        return `Nothing ${ label }${ repo }right now. The other cards are under All and All repos.`;
       }
 
       return emptySentence(this.widget);
@@ -553,6 +579,17 @@ export default {
       }
       this.filterChosen = next;
       patchPrefs([{ op: 'set', path: NEXT_UP_FILTER_PREF, value: next }]).catch(() => {});
+    },
+
+    /** A repository chip's press ('' is All repos): shown at once, and kept beside the filter's choice. */
+    chooseRepo(id) {
+      const next = nextUpRepoId(id);
+
+      if (next === this.repoFilter) {
+        return;
+      }
+      this.repoChosen = next;
+      patchPrefs([{ op: 'set', path: NEXT_UP_REPO_PREF, value: next }]).catch(() => {});
     },
 
     async retry() {
@@ -1208,6 +1245,28 @@ export default {
             @click="chooseFilter(f.id)"
           >
             {{ f.label }} {{ filterCounts[f.id] }}
+          </UiChip>
+        </Row>
+
+        <!-- Under it, by repository: All repos, then each repository with cards in the filter above. -->
+        <Row
+          v-if="repoRowShown"
+          gap="2"
+          wrap
+          role="group"
+          aria-label="Repository in Next up"
+          data-testid="next-up-repo-filter"
+        >
+          <UiChip
+            v-for="r in repoChips"
+            :key="r.id || 'all'"
+            :selected="repoFilter === r.id"
+            :title="r.title"
+            :aria-pressed="repoFilter === r.id ? 'true' : 'false'"
+            :data-testid="`next-up-repo-${ r.id || 'all' }`"
+            @click="chooseRepo(r.id)"
+          >
+            {{ r.label }} {{ r.count }}
           </UiChip>
         </Row>
 
