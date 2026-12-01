@@ -13,7 +13,7 @@
 // (home/next-up-run.ts): opening, refreshing and reading only read.
 import { defineAsyncComponent } from 'vue';
 import {
-  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, UiSplitButton,
+  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, UiSplitButton,
   UiText,
 } from '../../../ui';
 import ActionButton from '../../actions/ActionButton.vue';
@@ -162,7 +162,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton,
+    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton,
     UiText, WorkspaceModal,
     NextUpFilterBar, QueueSyncLine,
   },
@@ -998,6 +998,19 @@ export default {
       this.outcomeTimers = { ...(this.outcomeTimers || {}), [item.key]: setTimeout(() => this.collapseOutcome(item), OUTCOME_MS) };
     },
 
+    /** A jump chip's press: its section scrolled to the top (at once when motion is reduced), the keyboard's place moved there. */
+    jumpTo(id) {
+      const at = this.$refs.list?.$el?.querySelector?.(`[data-testid="workbench-section-${ id }"]`);
+
+      if (!at) {
+        return;
+      }
+      const still = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+
+      at.scrollIntoView?.({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+      at.focus?.({ preventScroll: true });
+    },
+
     /** The outcome row's end: its place collapses, then the card is gone from the list. */
     collapseOutcome(item) {
       if (!this.resolved[item.key]) {
@@ -1670,6 +1683,42 @@ export default {
             In sections (the designer's pass, 2026-12-01): each rank its heading, count and few words - Agents asking
             you, Your turn, Waiting on others, In progress, Ready to wrap up - its first cards, and its own Show more.
           -->
+          <!--
+            The sections at a glance and a way to each (the design review, 2026-12-01): a chip a section, its dot, title
+            and count, that scrolls to it - so a long Your turn does not hide what waits behind it.
+          -->
+          <Box
+            v-if="!loading && flat.length && sections.length > 1"
+            as="nav"
+            aria-label="Workbench sections"
+            data-testid="workbench-jump"
+          >
+            <Row
+              gap="2"
+              wrap
+            >
+              <UiChip
+                v-for="section in sections"
+                :key="section.id"
+                size="sm"
+                :data-testid="`workbench-jump-${ section.id }`"
+                @click="jumpTo(section.id)"
+              >
+                <UiDot
+                  size="sm"
+                  :color="SECTION_COLORS[section.id]"
+                />
+                {{ section.title }}
+                <UiText
+                  as="span"
+                  size="xs"
+                  tone="muted"
+                >
+                  {{ section.items.length }}
+                </UiText>
+              </UiChip>
+            </Row>
+          </Box>
           <!-- Room above the first heading, off the tab bar, and between sections, so each reads as its own block. -->
           <Box
             v-if="!loading && flat.length"
@@ -1681,6 +1730,8 @@ export default {
               v-for="section in sections"
               :key="section.id"
               gap="3"
+              tabindex="-1"
+              :aria-label="section.title"
               :data-testid="`workbench-section-${ section.id }`"
             >
               <Row
@@ -1716,6 +1767,7 @@ export default {
                   v-for="item in section.shown"
                   :key="item.key"
                   layout="decision"
+                  stacked
                   :tone="toneOf(item)"
                   edge
                   :edge-title="toneReasonOf(item)"
@@ -1728,8 +1780,8 @@ export default {
                     The card's identity (the person, 2026-12-01): its repository, a dot in its owner's color and the
                     repository's name, then its issue over its pull request, each a link to GitHub, then its milestone, then
                     when the work last changed in words ("Updated 42 days ago"). Its only tooltip is that line's, each reference's date on a line
-                    of its own (the person, 2026-12-01). The one set of links on a card, beside its title; the title itself stays plain text. A
-                    card with none keeps the column empty, so every title starts in line.
+                    of its own (the person, 2026-12-01). The one set of links on a card, a row above its title (`stacked`, the design
+                    review, 2026-12-01: the title the text's whole width); the title itself stays plain text.
                   -->
                   <template #lead>
                     <Row

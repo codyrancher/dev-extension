@@ -58,6 +58,15 @@ export default {
       validator: (v) => ['asking', 'attention', 'error', 'done', 'waiting', 'working', 'background', 'muted'].includes(v),
     },
     /**
+     * A decision card read top to bottom at every width (the Workbench, 2026-12-01): its `lead` a row above the title
+     * rather than a column beside it, and its prep line under the title rather than a column of its own on a wide
+     * card - so a title has the text's whole width and a card is no taller than its words.
+     */
+    stacked: {
+      type:    Boolean,
+      default: false,
+    },
+    /**
      * A decision card's left edge in its tone's status color (Next up, 2026-12-01: the sidebar's "is this waiting on
      * me?"), breathing while the tone is `working` or `background` (subagents working, the agent stopped: a darker
      * blue), and its border in that color too while the tone is an agent's (`working`, `background`, `asking`). `edgeTitle` is its tooltip: why it is that color.
@@ -118,7 +127,7 @@ export default {
     :is="as"
     v-else-if="layout === 'decision'"
     class="ui-item-card ui-item-card--decision"
-    :class="[`ui-item-card--${ tone }`, { 'ui-item-card--no-info': !$slots.excerpt && !$slots.detail, 'ui-item-card--with-detail': !!$slots.detail, 'ui-item-card--with-lead': !!$slots.lead, 'ui-item-card--with-meta': !!$slots.meta, 'ui-item-card--edge': edge }]"
+    :class="[`ui-item-card--${ tone }`, { 'ui-item-card--no-info': !$slots.excerpt && !$slots.detail, 'ui-item-card--with-detail': !!$slots.detail, 'ui-item-card--with-lead': !!$slots.lead, 'ui-item-card--with-meta': !!$slots.meta, 'ui-item-card--edge': edge, 'ui-item-card--stacked': stacked }]"
   >
     <!-- The left edge: the tone's status color down the card's whole height; its reason on hover. -->
     <span
@@ -719,6 +728,30 @@ export default {
   min-width:      0;
 }
 
+/*
+ * Stacked (`stacked`): the lead a row above the title, the body under it, the action beside both - as a phone draws
+ * the lead, at every width.
+ */
+.ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead .ui-item-card__frame {
+  grid-template-columns: minmax(0, 1fr) var(--dev-card-action, 256px);
+  grid-template-areas:   "lead action" "body action";
+}
+
+.ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead.ui-item-card--with-detail .ui-item-card__frame {
+  grid-template-areas: "lead action" "body action" "detail action";
+}
+
+.ui-item-card--decision.ui-item-card--stacked .ui-item-card__lead {
+  flex-direction: row;
+  flex-wrap:      wrap;
+  align-items:    baseline;
+  gap:            2px var(--dev-space-4);
+  margin-top:     0;
+  margin-bottom:  var(--dev-space-1);
+
+  > :deep(*) { flex: 0 0 auto; width: auto; }
+}
+
 /* The title: 15/20 600, two lines at most in every tier, 6 down so one line centers on the 32px button. */
 .ui-item-card--decision .ui-item-card__title {
   display:    block;
@@ -861,6 +894,38 @@ export default {
   .ui-item-card--decision.ui-item-card--with-lead.ui-item-card--no-info .ui-item-card__meta { grid-column: 2 / 4; }
 }
 
+/* Stacked on a wide card: the medium arrangement still - the text one column, the action beside it. */
+@container ui-item-card (min-width: 1278px) {
+  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__frame,
+  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-meta .ui-item-card__frame {
+    grid-template-columns: minmax(0, 1fr) var(--dev-card-action, 256px);
+    grid-template-areas:   "body action";
+    column-gap:            var(--dev-space-5);
+  }
+
+  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-detail .ui-item-card__frame { grid-template-areas: "body action" "detail action"; }
+
+  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead .ui-item-card__frame,
+  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead.ui-item-card--with-meta .ui-item-card__frame {
+    grid-template-columns: minmax(0, 1fr) var(--dev-card-action, 256px);
+    grid-template-areas:   "lead action" "body action";
+  }
+
+  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead.ui-item-card--with-detail .ui-item-card__frame,
+  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead.ui-item-card--with-meta.ui-item-card--with-detail .ui-item-card__frame {
+    grid-template-areas: "lead action" "body action" "detail action";
+  }
+
+  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__body {
+    display:        flex;
+    flex-direction: column;
+  }
+
+  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__excerpt { margin-top: var(--dev-space-1); }
+
+  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__action { justify-self: stretch; }
+}
+
 /* A phone (the card under 600, or a viewport of 760 or less): one column, the action across the card's foot. */
 @mixin decision-phone {
   .ui-item-card--decision .ui-item-card__frame,
@@ -876,9 +941,11 @@ export default {
 
   .ui-item-card--decision .ui-item-card__action { margin-top: var(--dev-space-4); }
 
-  /* The references as one row above the title. */
+  /* The references as one row above the title (a stacked card's too: its own rows are a wider card's). */
   .ui-item-card--decision.ui-item-card--with-lead .ui-item-card__frame,
-  .ui-item-card--decision.ui-item-card--with-lead.ui-item-card--with-detail .ui-item-card__frame {
+  .ui-item-card--decision.ui-item-card--with-lead.ui-item-card--with-detail .ui-item-card__frame,
+  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead .ui-item-card__frame,
+  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead.ui-item-card--with-detail .ui-item-card__frame {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:   "lead" "body" "detail" "action";
   }
