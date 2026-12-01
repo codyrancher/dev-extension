@@ -48,13 +48,19 @@ export const PREFS_PATCH_FIELDS = {
   // Whether the person is on interrupt duty: Next up shows Jira bugs only while it is 'on' (home/interrupt-duty.ts).
   interruptDuty:    'value',
   // ── end ──
+  // Next up's filter (next-up-filter.mjs, 2026-12-01): the type of work, the repository (`owner/name` or `owner/*`,
+  // '' for every one), and the repositories and owners the person left out of it.
+  'focus.nextUpFilter': 'value',
+  'focus.nextUpRepo':   'value',
+  'focus.nextUpHidden': 'list',
   // First steps (onboarding P4, first-steps.mjs): one record per person, `since`, `fix`, `review`, `ask`, `hidden`, `closed`.
   firstSteps:       'map',
 };
 
 /** The values a `value` field may be set to, where it is a choice rather than any string (a typo is refused, not kept). */
 export const PREFS_PATCH_CHOICES = {
-  interruptDuty: ['on', 'off'],
+  interruptDuty:        ['on', 'off'],
+  'focus.nextUpFilter': ['all', 'review', 'development', 'new'],
 };
 
 /** The operations, in the order a reader meets them. */

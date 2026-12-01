@@ -97,7 +97,33 @@ const LOGIN = /(?<=^|[\s(“"])(@[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)/;
 /** How many of the person's own PRs with a workspace are read for their drafts beyond those on show (contextRows). */
 const OWN_PR_READS = 12;
 const LIMITS = { wide: { agents: Infinity, other: 3, rest: 5 }, narrow: { agents: Infinity, other: 2, rest: 3 } };
-/** How many reviewers' faces a card shows before "+N". */
+/**
+ * This browser's copy of the filter's choices (`{ filter, repo, hidden }`), as interrupt duty keeps one
+ * (home/interrupt-duty.ts): the page opens on it before the person's preferences land, and keeps it where a dev-api
+ * refuses the keys. The preferences win once they hold a choice.
+ */
+const FILTER_LOCAL_KEY = 'dev.nextUp.filter';
+
+function readLocalChoices() {
+  try {
+    const kept = JSON.parse(window.localStorage.getItem(FILTER_LOCAL_KEY) || '{}');
+
+    return kept && typeof kept === 'object' ? kept : {};
+  } catch {
+    // Storage blocked, or what is there is not ours: no browser copy.
+    return {};
+  }
+}
+
+function writeLocalChoices(change) {
+  try {
+    window.localStorage.setItem(FILTER_LOCAL_KEY, JSON.stringify({ ...readLocalChoices(), ...change }));
+  } catch {
+    // Storage blocked: the choice lasts this visit and in the preferences.
+  }
+}
+
+/** How many reviewers a card names before "+N more". */
 const REVIEWERS_SHOWN = 4;
 
 /** How long the list holds still while focus is in it, before an update moves it anyway. */
@@ -167,6 +193,8 @@ export default {
       repoChosen: null,
       /** The repositories and owners left out this visit, null until the picker changes them. */
       hiddenChosen: null,
+      /** This browser's copy of the choices, read once on opening (readLocalChoices). */
+      localChoices: readLocalChoices(),
     };
   },
 
@@ -265,7 +293,7 @@ export default {
 
     /** The repositories and owners the person left out of Next up: this visit's change, else their preferences. */
     hiddenRepos() {
-      const list = this.hiddenChosen || home.prefs?.focus?.nextUpHidden;
+      const list = this.hiddenChosen || home.prefs?.focus?.nextUpHidden || this.localChoices.hidden;
 
       return Array.isArray(list) ? list.map(nextUpRepoId).filter(Boolean) : [];
     },
@@ -287,12 +315,14 @@ export default {
 
     /** The filter on show (next-up-filter.mjs): the chip pressed this visit, else the person's saved choice, else All. */
     filter() {
-      return nextUpFilterId(this.filterChosen || home.prefs?.focus?.nextUpFilter);
+      return nextUpFilterId(this.filterChosen || home.prefs?.focus?.nextUpFilter || this.localChoices.filter);
     },
 
     /** The repository on show ('' is All repos): the chip pressed this visit, else the person's saved choice. */
     repoFilter() {
-      return nextUpRepoId(this.repoChosen !== null ? this.repoChosen : home.prefs?.focus?.nextUpRepo);
+      const saved = home.prefs?.focus?.nextUpRepo;
+
+      return nextUpRepoId(this.repoChosen !== null ? this.repoChosen : (typeof saved === 'string' ? saved : this.localChoices.repo));
     },
 
     /**
@@ -626,6 +656,7 @@ export default {
         return;
       }
       this.filterChosen = next;
+      writeLocalChoices({ filter: next });
       patchPrefs([{ op: 'set', path: NEXT_UP_FILTER_PREF, value: next }]).catch(() => {});
     },
 
@@ -637,6 +668,7 @@ export default {
       const next = (list || []).map(nextUpRepoId).filter(Boolean);
 
       this.hiddenChosen = next;
+      writeLocalChoices({ hidden: next });
       patchPrefs([{ op: 'set', path: NEXT_UP_HIDDEN_PREF, value: next }]).catch(() => {});
       if (this.repoFilter && nextUpHidden(this.repoFilter.replace(/\/\*$/, '/'), next)) {
         this.chooseRepo('');
@@ -651,6 +683,7 @@ export default {
         return;
       }
       this.repoChosen = next;
+      writeLocalChoices({ repo: next });
       patchPrefs([{ op: 'set', path: NEXT_UP_REPO_PREF, value: next }]).catch(() => {});
     },
 
@@ -739,7 +772,7 @@ export default {
       return {
         repo:    repoBadge(nextUpRepoOf(item, this.filterContext)),
         refs,
-        review:  prRow ? { badges: prDecision(prRow), people: prReviewers(prRow, { me: this.work.login || '' }) } : null,
+        review:  prRow ? { badges: prDecision(prRow, { me: this.work.login || '' }), people: prReviewers(prRow, { me: this.work.login || '' }) } : null,
         updated: updatedLine(refs),
       };
     },
@@ -1530,8 +1563,9 @@ export default {
                 </UiText>
               </template>
               <!--
-                The pull request's review, under the title: GitHub's decision as badges (a draft, approved, changes
-                requested, review required), then each reviewer by name after their state's icon, as the pull request
+                The pull request's review, under the title: badges said from where the person stands (next-up-refs.mjs
+                prDecision: "Your review needed", "Re-review requested", "You reviewed", or on their own "Waiting for
+                review", with GitHub's verdict when it is one), then each reviewer by name after their state's icon, as the pull request
                 view's reviewers list draws them (next-up-refs.mjs prReviewers: changes first, then approvals, then
                 whoever is waited on), flowing on the badge's line.
               -->
@@ -1542,6 +1576,7 @@ export default {
                 <UiBadge
                   v-for="b in reviewOf(item).badges"
                   :key="b.label"
+                  v-clean-tooltip="b.title"
                   :tone="b.tone"
                   size="xs"
                   data-testid="next-up-decision"
