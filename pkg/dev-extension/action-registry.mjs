@@ -468,7 +468,7 @@ export function whereUsed(action, doc = null) {
     return 'Your action';
   }
   const hosts = {
-    rail: 'Workspaces', row: 'My Work', next: 'Next up', pr: 'Pull request view',
+    rail: 'Workspaces', row: 'My Work', next: 'Workbench', pr: 'Pull request view',
   };
   const places = [...new Set(CONTEXT_LIST.filter((c) => defaultSelection(c.id).includes(action.id)).map((c) => (c.host === 'rail' ? c.name.split(' · ')[0] : hosts[c.host])))];
 

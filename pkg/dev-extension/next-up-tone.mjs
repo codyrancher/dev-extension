@@ -47,6 +47,8 @@ const TASK_TONES = {
   // An issue's docs track (link-rules.mjs): not started is the person's, an open docs pull request waits on review.
   'docs-not-started': ['attention', 'Its docs are not started'],
   'docs-in-progress': ['waiting', 'Its docs pull request is open and waits on review'],
+  // Ongoing (the Workbench): waiting on its reviewers or checks; a draft is the person's to finish.
+  'pr-ongoing':       ['waiting', 'Waiting on its review or its checks'],
 };
 
 /** The tones a card's left edge is drawn in (UiItemCard's own). */
@@ -72,6 +74,9 @@ export function nextUpTone(item, { started = false, workspace = null, review = n
   // An agent asking or working, or its subagents, is the louder fact, on any card about that workspace.
   if (ws && ['asking', 'working', 'background'].includes(ws.tone)) {
     return make(ws.tone, ws.reason);
+  }
+  if (item?.task === 'pr-ongoing' && item.data?.state === 'draft') {
+    return make('attention', 'A draft: yours to finish and mark ready');
   }
   const [tone, reason] = TASK_TONES[item?.task] || [];
 

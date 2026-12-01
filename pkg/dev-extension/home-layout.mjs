@@ -166,8 +166,9 @@ export const WIDGET_TYPES = {
     ],
   },
   'next-up': {
-    label:        'Next up',
-    blurb:        'Everything waiting on you, issue and review work first, with a button for each.',
+    // The Workbench since 2026-12-01: everything the person is working on, ongoing work too, in the sidebar's order.
+    label:        'Workbench',
+    blurb:        'Everything you are working on and reviewing, with or without a workspace, what waits on you first.',
     icon:         'icon-history',
     single:       true,
     // No note: its order is one table the person chose (next-up.mjs NEXT_UP_ORDER), and the designer
@@ -176,7 +177,7 @@ export const WIDGET_TYPES = {
     needs:        [],
     sizes:        ['full', 'half'],
     defaults:     {
-      title:  'Next up',
+      title:  'Workbench',
       size:   'full',
       config: {
         rows: 5, repos: [], without: [], showWhy: true, hideRules: [],
@@ -627,7 +628,7 @@ export function layoutReadme() {
 
 /** The prompts My Work's card suggests; the card says where the layout is once, under them. */
 export const LAYOUT_PROMPTS = [
-  'On My Work, move Dependabot above Next up',
+  'On My Work, move Dependabot above Workbench',
   'On My Work, hide the Checks column in PRs assigned to me',
   'On My Work, add a half-width list of my pull requests in rancher/rancher',
 ];

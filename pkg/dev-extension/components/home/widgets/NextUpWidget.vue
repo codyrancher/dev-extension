@@ -40,7 +40,10 @@ import {
 import { nextUpTone } from '../../../next-up-tone.mjs';
 import { nextUpBoards, issueLabels } from '../../../next-up-labels.mjs';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
-import { attentionTone, attentionReason, agentBackgroundOf } from '../../../workspace-status';
+import {
+  attentionTone, attentionReason, agentBackgroundOf, attentionRank,
+} from '../../../workspace-status';
+import { workbenchRank, workbenchOrder } from '../../../workbench-order.mjs';
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
 import { emptySentence, whyWithFirstTime } from '../../../first-run-copy.mjs';
@@ -179,8 +182,8 @@ export default {
       HERO_FILLED, MENU_MIN, MENU_MAX, REVIEWER_STATES, REVIEWERS_SHOWN,
       /** Groups shown whole, and groups whose snoozed rows are shown. */
       whole: {}, snoozedOpen: {},
-      /** The list as it was when focus went into it, held still (criterion 29). */
-      frozen: null, frozenAt: 0,
+      /** The list as it was when focus went into it, held still (criterion 29), and its order then. */
+      frozen: null, frozenAt: 0, frozenFlat: null,
       /** What the live regions say: a new agent asking, and "N new" per group. */
       said: '', heard: {},
       /** The workspace open over My Work (WorkspaceModal): `{ item, name, link, pr, title, url }`, or null. */
@@ -413,8 +416,17 @@ export default {
       return this.frozen || this.live;
     },
 
+    /**
+     * The Workbench's order (workbench-order.mjs): the sidebar's ranks - an agent asking, the person's to move,
+     * somebody else's, moving, done - by each card's workspace and its own state; each rank in the order it came.
+     */
+    ordered() {
+      return workbenchOrder(this.live.flatMap((g) => g.items), (item) => this.rankOf(item));
+    },
+
+    /** The list as drawn: the Workbench's order, or the order it had when focus came in, held still. */
     flat() {
-      return this.groups.flatMap((g) => g.items);
+      return this.frozen ? (this.frozenFlat || this.groups.flatMap((g) => g.items)) : this.ordered;
     },
 
     /** The first two rows and every waiting agent (next-up.mjs visibleCount), or all once asked for. */
@@ -828,6 +840,8 @@ export default {
         code:    docsIssue ? codePrs(issueTracks(docsIssue, this.openByIssue), { prRows: this.queueRows.prRows, me: this.work.login || '' }) : null,
         // Its milestone on every GitHub or Jira card, "No milestone" said too (next-up-refs.mjs nextUpMilestone).
         milestone: milestone ? { ...milestone, when: milestoneDue(milestone.due) } : null,
+        // The workspace it is worked in, or none (the person, 2026-12-01: "clear which ones do not have a workspace").
+        workspace: item.workspace ? { name: String(item.workspace).replace(/^lte-/, ''), full: String(item.workspace) } : null,
         // Its issue's board column(s), and an issue card's labels (next-up-labels.mjs).
         board:     nextUpBoards(item, this.refsContext, issue?.ref || '', prRow),
         labels:    item.origin === 'issue' ? issueLabels(item.data?.issue) : [],
@@ -853,6 +867,18 @@ export default {
       const at = /github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/i.exec(String(link?.url || ''));
 
       return at ? this.queueRows.issueRows[`${ at[1].toLowerCase() }#${ Number(at[2]) }`] || null : null;
+    },
+
+    /** A card's place in the Workbench's order (workbench-order.mjs): its tone's rank, or its workspace's when sooner. */
+    rankOf(item) {
+      const status = item.workspace ? this.data.statuses?.[item.workspace] : null;
+
+      return workbenchRank(this.infoOf(item).tone.tone, status ? attentionRank(status) : 0);
+    },
+
+    /** The workspace a card is worked in `{ name, full }`, or null when it has none. */
+    workspaceLineOf(item) {
+      return (this.cardInfo[item.key] || this.infoOf(item)).workspace;
     },
 
     /** A card's board columns (next-up-labels.mjs nextUpBoards), [] for none. */
@@ -1409,6 +1435,7 @@ export default {
     focusIn() {
       if (!this.frozen) {
         this.frozen = this.live;
+        this.frozenFlat = this.ordered;
         clearTimeout(this.holdTimer);
         this.holdTimer = setTimeout(() => this.thaw(), HOLD_MS);
       }
@@ -1423,6 +1450,7 @@ export default {
     thaw() {
       clearTimeout(this.holdTimer);
       this.frozen = null;
+      this.frozenFlat = null;
     },
 
     newIn(group) {
@@ -1676,6 +1704,28 @@ export default {
                     :tone="milestoneOf(item).when.tone"
                   >
                     · {{ milestoneOf(item).when.text }}
+                  </UiText>
+                </Row>
+                <!--
+                  Its workspace, in the sidebar's folder, or "No workspace" quieter (the person, 2026-12-01: "it should be
+                  clear which ones do not have a workspace"): the Workbench lists work with one and without.
+                -->
+                <Row
+                  gap="1"
+                  align="center"
+                  data-testid="next-up-workspace"
+                >
+                  <UiIcon
+                    name="icon-folder"
+                    size="xs"
+                    :tone="workspaceLineOf(item) ? 'secondary' : 'muted'"
+                  />
+                  <UiText
+                    size="xs"
+                    :tone="workspaceLineOf(item) ? 'secondary' : 'muted'"
+                    truncate
+                  >
+                    {{ workspaceLineOf(item) ? workspaceLineOf(item).name : 'No workspace' }}
                   </UiText>
                 </Row>
                 <!-- The column's one tooltip: each reference's date, one line each. -->

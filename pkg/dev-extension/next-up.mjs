@@ -57,6 +57,9 @@ export const TASKS = {
   // An issue's docs track (link-rules.mjs, require/doc): not started, its issue on GitHub; started, its docs PR in Dev.
   'docs-not-started':  { label: 'Docs to write', primary: { id: 'open-source', label: 'Open the issue', opens: true } },
   'docs-in-progress':  { label: 'Docs in review', primary: { id: 'open-source', label: 'See the docs PR', opens: true } },
+  // The person's own pull request with nothing to do on it now (2026-12-01, the Workbench): still on the list, as the
+  // workspaces are, so ongoing work is seen - waiting on its review, its checks, or a draft to finish.
+  'pr-ongoing':        { label: 'In progress', primary: { id: 'open-source', label: 'Open it', opens: true } },
   conflicts:           { label: 'Conflicts with the base branch', primary: { id: 'resolve-conflicts', label: 'Resolve conflicts', starts: true } },
   'pr-red':            { label: 'Checks failing', primary: { id: 'fix-ci', label: 'Fix checks', starts: true } },
   'needs-reviewers':   { label: 'Needs reviewers', primary: { id: 'open-source', label: 'Request reviewers', opens: true } },
@@ -161,7 +164,7 @@ export const NEXT_UP_ORDER = [
   { id: 'issues', title: 'Issues and bugs', empty: 'No issue or bug is waiting.', cls: 'work', tasks: ['jira-urgent', 'stalled', 'issue-in-progress', 'jira-bug', 'issue-not-started', 'docs-not-started', 'pick-up'] },
   {
     id: 'smaller', title: 'Smaller tasks', empty: 'Nothing small is waiting.', cls: 'work',
-    tasks: ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'dependabot', 'docs-in-progress', 'merge'],
+    tasks: ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'dependabot', 'docs-in-progress', 'pr-ongoing', 'merge'],
   },
   {
     id: 'other', title: 'Other: Dev and drawer', note: 'Not about issues or reviews: the drawer, the live build, other workspaces.', empty: 'Nothing else is waiting.', cls: 'other',
@@ -661,6 +664,24 @@ export function draftsToGo(drafts = []) {
 }
 
 /** The person's own PRs: drafted replies, changes requested, re-request, conflicts, red, reviewers, a green draft, behind, thin, merge. */
+/**
+ * What an own pull request with nothing to do on it is waiting on, in words, and its state: `{ why, data: { state } }`.
+ * A draft is the person's to finish; otherwise it waits on its checks, or on its reviewers - named - or approval.
+ */
+function ongoingOf(pr) {
+  const people = (pr.reviewers || []).slice(0, 3).map((r) => `@${ r }`).join(', ');
+  const checks = pr.checks?.pending ? `${ plural(pr.checks.pending, 'check', 'checks') } running` : '';
+
+  if (pr.draft) {
+    return { why: ['A draft', checks].filter(Boolean).join(' · '), data: { state: 'draft' } };
+  }
+  if (pr.reviewDecision === 'APPROVED') {
+    return { why: ['Approved', checks].filter(Boolean).join(' · '), data: { state: 'approved' } };
+  }
+
+  return { why: [people ? `Waiting for ${ people }` : 'Waiting for review', checks].filter(Boolean).join(' · '), data: { state: checks ? 'checks' : 'review' } };
+}
+
 export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = {}) {
   const out = [];
 
@@ -713,6 +734,10 @@ export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = 
     }
     if (!pr.draft && String(pr.body || '').trim().length < 40) {
       push('thin', { why: 'A reviewer has to read the diff to find out what it is for.' });
+    }
+    // Nothing to do on it now: still drawn, so the person's ongoing work is on the list (the Workbench, 2026-12-01).
+    if (!out.some((item) => item.subject === subject)) {
+      push('pr-ongoing', ongoingOf(pr));
     }
   }
 
@@ -1128,6 +1153,7 @@ export const PREP_LINE = {
   // An issue's docs track (link-rules.mjs): what the code did, and what the docs wait for.
   'docs-not-started':  () => text('Its code is done or under way; its docs are not started (require/doc)'),
   'docs-in-progress':  (item) => text(`Docs PR ${ item.data?.docsPr?.repo || '' }#${ item.data?.docsPr?.number || '' } is open`),
+  'pr-ongoing':        (item) => text(item.why || ''),
   conflicts:           () => text('Conflicts with the base branch'),
   'pr-red':            (item, ctx) => {
     // The checks themselves, each flaky or real, are the PR view's Checks tab, where the face lands.

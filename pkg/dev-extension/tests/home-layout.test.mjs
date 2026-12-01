@@ -26,7 +26,7 @@ test('with no ConfigMap: Next up leads, PRs assigned to me second, Dependabot co
   assert.deepEqual(layoutOf({ widgets: [] }, ready).widgets, [], 'an empty list is an empty page, which the page says');
   assert.deepEqual(fresh.problems, []);
   assert.deepEqual(types(fresh), ['next-up', 'pr-list:review', 'pr-list:mine', 'issue-list:assigned-followed', 'workspaces', 'dependabot']);
-  assert.deepEqual(fresh.widgets.map((w) => w.title), ['Next up', 'PRs assigned to me', 'My pull requests', 'Assigned to me', 'Recent workspaces', 'Dependabot']);
+  assert.deepEqual(fresh.widgets.map((w) => w.title), ['Workbench', 'PRs assigned to me', 'My pull requests', 'Assigned to me', 'Recent workspaces', 'Dependabot']);
   assert.ok(!WIDGET_TYPES['next-up'].experimental, 'no "experimental" label: the person put it first');
   // Since Order v2 (2026-11-27) the order is the person's one table, so the heading carries no provisional note.
   assert.equal(WIDGET_TYPES['next-up'].note, '');
@@ -120,7 +120,7 @@ widgets:
 
 test('a document that is not a layout draws the default, and says so', () => {
   assert.deepEqual(layoutOf('just words', ready).problems, ['the layout is not a YAML mapping; showing the default layout']);
-  assert.equal(layoutOf('just words', ready).widgets[0].title, 'Next up');
+  assert.equal(layoutOf('just words', ready).widgets[0].title, 'Workbench');
   assert.deepEqual(layoutOf({ widgets: 'all of them' }, ready).problems, ['`widgets` must be a list; showing the default widgets']);
   assert.deepEqual(types(layoutOf({ landing: 'last-workspace' }, ready)), types(layoutOf(undefined, ready)), 'a layout that only says where Dev opens keeps the default widgets');
 });
@@ -215,7 +215,7 @@ test('every registered type has what the schema and its widget need, and its def
 
 test('the card\'s prompts are short, the place is said once, and a conversation started from one carries everything', () => {
   assert.equal(LAYOUT_PROMPTS.length, 3);
-  assert.equal(LAYOUT_PROMPTS[0], 'On My Work, move Dependabot above Next up');
+  assert.equal(LAYOUT_PROMPTS[0], 'On My Work, move Dependabot above Workbench');
   assert.ok(LAYOUT_PROMPTS.every((prompt) => !prompt.includes('ConfigMap')), 'the place is said once, under them');
   assert.equal(LAYOUT_HINT, 'My Work\'s layout is YAML in the ConfigMap dev-system/dev-my-work, key layout.yaml.');
   const readme = layoutReadme();
