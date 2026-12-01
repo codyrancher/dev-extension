@@ -818,7 +818,7 @@ export default {
     margin-bottom:  var(--dev-space-1);
 
     /* In a row each part is as wide as its words, in the column's order: repository, issue, pull request. */
-    > * { flex: 0 0 auto; width: auto; }
+    > :deep(*) { flex: 0 0 auto; width: auto; }
   }
 }
 
