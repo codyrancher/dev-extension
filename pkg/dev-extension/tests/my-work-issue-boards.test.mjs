@@ -48,5 +48,6 @@ test('Longhorn\'s "### Issue" and "Which issue(s) this PR fixes" name the issue,
   assert.deepEqual(myWorkRelatedIssue(longhorn, 'longhorn/longhorn-ui'), { number: 14272, url: 'https://github.com/longhorn/longhorn/issues/14272' });
   assert.deepEqual(myWorkRelatedIssue('#### Which issue(s) this PR fixes:\nlonghorn/longhorn#14543\n', 'longhorn/longhorn-ui'), { number: 14543, url: 'https://github.com/longhorn/longhorn/issues/14543' });
   assert.deepEqual(myWorkRelatedIssue('#### Related Issue\nhttps://github.com/harvester/harvester/issues/12118', 'x/y'), { number: 12118, url: 'https://github.com/harvester/harvester/issues/12118' });
+  assert.deepEqual(myWorkRelatedIssue('Shows the type.\nIssue\nhttps://github.com/longhorn/longhorn/issues/14543\nNotes', 'longhorn/longhorn-ui'), { number: 14543, url: 'https://github.com/longhorn/longhorn/issues/14543' }, 'as bodyText has it, the #s gone');
   assert.equal(myWorkRelatedIssue('Issues found while testing: none.\n#5 is unrelated', 'x/y'), null, 'not a heading: nothing read');
 });

@@ -38,7 +38,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 8 (2026-12-01): an issue's `labelColors`, each label's GitHub color.
 // 9 (2026-12-01): the board status of a pull request's issue (`board` on `issue` and `relatedIssue`), and Longhorn's
 // "Issue" heading read as a related issue.
-export const MY_WORK_SHOW_VERSION = 9;
+// 10 (2026-12-01): Longhorn's "Issue" heading as GitHub's bodyText has it, without its #s.
+export const MY_WORK_SHOW_VERSION = 10;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -269,7 +270,8 @@ export function myWorkRuns(rollup) {
 export function myWorkRelatedIssue(text, repo = '') {
   const lines = String(text || '').split(/\r?\n/);
   // Harvester's "Related Issue", and Longhorn's "### Issue" and "Which issue(s) this PR fixes" (2026-12-01).
-  const at = lines.findIndex((l) => /^\s*#*\s*related issues?\b/i.test(l) || /^\s*#+\s*(?:issues?|which issues?(?:\(s\))? this pr fixes)\s*:?\s*$/i.test(l));
+  // A line that is only the heading: GitHub's bodyText drops the #s, so "### Issue" arrives as "Issue".
+  const at = lines.findIndex((l) => /^\s*#*\s*related issues?\b/i.test(l) || /^\s*#*\s*(?:issues?|which issues?(?:\(s\))? this pr fixes)\s*:?\s*$/i.test(l));
 
   if (at < 0) {
     return null;
