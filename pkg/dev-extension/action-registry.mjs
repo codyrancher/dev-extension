@@ -150,6 +150,7 @@ const ACTION_LIST = [
   builtin('open-pr-view', 'Open the pull request', 'Opens the pull request\'s view over My Work.'),
   builtin('open-drawer', 'Open in the agent drawer', 'Opens the agent drawer at the conversation.'),
   builtin('pick-one', 'Pick one', 'Opens the unassigned work on GitHub in a new tab.'),
+  builtin('open-issue', 'Open the issue', 'Opens the issue on GitHub in a new tab.'),
 
   // ── Built in: the pull request view ──
   builtin('go-replies', 'Go through replies', 'Goes to the next drafted reply to mark good.'),
@@ -227,11 +228,13 @@ function nextContext(task) {
   const bug = /^jira-/.test(task);
   const agent = NEXT_AGENT.test(task);
   const vars = ['workspace', 'step', ...(bug ? BUG_VARS : issue ? ISSUE_VARS : agent ? ['subject', 'title'] : PR_VARS), ...(task === 'dependabot' ? ['bump', 'advisory'] : [])];
-  const offers = task === 'pick-up' ? ['pick-one'] : task === 'dependabot' ? ['bot-review', 'alert-fix', 'open-at-item', 'open-pr-view'] : [
+  // An issue's docs track (link-rules.mjs): not started opens its issue; its docs pull request opens in its view.
+  const docs = { 'docs-not-started': ['open-issue'], 'docs-in-progress': ['open-pr-view', 'open-at-item'] }[task];
+  const offers = docs || (task === 'pick-up' ? ['pick-one'] : task === 'dependabot' ? ['bot-review', 'alert-fix', 'open-at-item', 'open-pr-view'] : [
     ...(NEXT_STARTS[task] ? [NEXT_STARTS[task]] : []),
     'open-at-item',
     ...(agent ? ['open-drawer'] : (issue || bug ? [] : ['open-pr-view'])),
-  ];
+  ]);
 
   return context(`next-${ task }`, 'next', `Next up · ${ label }`, `every Next up card: ${ label }`, [...new Set(vars)], offers);
 }

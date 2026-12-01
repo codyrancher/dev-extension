@@ -1549,7 +1549,8 @@ export function nextUpRowActions(item, now = new Date()) {
   const link = workspaceLinkOf(item);
   const pr = item?.number && item?.repo && !String(item.subject || '').startsWith('issue:') ? { repo: item.repo, number: Number(item.number) } : null;
   const primary = {
-    id: { workspace: 'open', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url' }[rule],
+    // A docs card not started opens its issue (action-registry.mjs open-issue), not the pool's "Pick one".
+    id: item?.task === 'docs-not-started' ? 'open-issue' : { workspace: 'open', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url' }[rule],
     label: faceLabel(item, rule),
     rule,
     link,
