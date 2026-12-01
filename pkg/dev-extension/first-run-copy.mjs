@@ -13,7 +13,7 @@ export const FIRST_RUN_EMPTY = {
 };
 
 export const FIRST_RUN_DESCRIPTIONS = {
-  'next-up':    'The ranked queue of what needs you. A card\'s button makes a workspace and starts your agent on it.',
+  'next-up':    'Everything you are working on and reviewing, with a workspace or without, what waits on you first. A card\'s button opens its workspace, or makes one and starts your agent on it.',
   review:       FIRST_RUN_EMPTY.review,
   mine:         'Pull requests you opened appear here with their checks.',
   'issue-list': FIRST_RUN_EMPTY['issue-list'],
