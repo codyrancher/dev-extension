@@ -1,5 +1,6 @@
 <script>
-// Semantic status or count badge on canonical status tokens.
+// Semantic status or count badge on canonical status tokens; or, given a `color` of the caller's (a GitHub label's,
+// a board column's), tinted in it - with a leading `dot` of it, or as a scoped label's two halves (`scope`).
 import { TONES } from '../tokens';
 
 export default {
@@ -23,6 +24,24 @@ export default {
       default:   'sm',
       validator: (v) => ['xs', 'sm', 'md'].includes(v),
     },
+
+    /** Any CSS color (a GitHub label's `#d73a4a`): the badge tinted in it, readable in both themes. Over `tone`. */
+    color: {
+      type:    String,
+      default: '',
+    },
+
+    /** A dot of the color before the words: a state, as a board column's status. */
+    dot: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** A scoped label's scope (`kind` of `kind/bug`): drawn as the first half, on a stronger fill; the slot is the value. */
+    scope: {
+      type:    String,
+      default: '',
+    },
   },
 };
 </script>
@@ -31,9 +50,14 @@ export default {
   <span
     v-clean-tooltip="title || undefined"
     class="ui-badge"
-    :class="[`ui-badge--tone-${ tone }`, `ui-badge--size-${ size }`]"
+    :class="[color ? 'ui-badge--colored' : `ui-badge--tone-${ tone }`, `ui-badge--size-${ size }`, { 'ui-badge--dot': dot, 'ui-badge--scoped': !!scope }]"
+    :style="color ? { '--ui-badge-color': color } : undefined"
   >
-    <slot />
+    <template v-if="scope">
+      <span class="ui-badge__scope">{{ scope }}</span>
+      <span class="ui-badge__value"><slot /></span>
+    </template>
+    <slot v-else />
   </span>
 </template>
 
@@ -74,5 +98,44 @@ export default {
   &--tone-asking    { --ui-badge-tint: var(--status-asking); }
   &--tone-waiting   { --ui-badge-tint: var(--status-waiting); }
   &--tone-error     { --ui-badge-tint: var(--status-error); }
+
+  // A color of the caller's: one opaque fill of it, as the tones have, and its words mixed toward the body text by the
+  // theme's ink share (`--dev-tint-ink-mix`), so a pale label (#ededed) and a dark one (#0e8a16) both read 4.5:1.
+  &--colored {
+    color:      color-mix(in srgb, var(--ui-badge-color), var(--body-text) var(--dev-tint-ink-mix));
+    background: color-mix(in srgb, var(--ui-badge-color) calc(var(--dev-badge-fill) * 1.6), var(--body-bg));
+  }
+
+  // A state's dot, in the color itself (or the words' when there is none).
+  &--dot::before {
+    content:       '';
+    flex:          none;
+    width:         6px;
+    height:        6px;
+    border-radius: 50%;
+    background:    var(--ui-badge-color, currentColor);
+  }
+
+  // A scoped label: the scope on a stronger fill of the color, the value on the badge's own, as one pill.
+  &--scoped {
+    gap:      0;
+    padding:  0;
+    overflow: hidden;
+  }
 }
+
+.ui-badge__scope {
+  padding:     2px 5px 2px 8px;
+  font-weight: 500;
+  background:  color-mix(in srgb, var(--ui-badge-color, var(--muted)) calc(var(--dev-badge-fill) * 3.5), var(--body-bg));
+}
+
+.ui-badge__value {
+  padding: 2px 8px 2px 5px;
+}
+
+.ui-badge--size-xs .ui-badge__scope { padding: 2px 4px 2px 6px; }
+.ui-badge--size-xs .ui-badge__value { padding: 2px 6px 2px 4px; }
+.ui-badge--size-md .ui-badge__scope { padding: 4px 6px 4px 10px; }
+.ui-badge--size-md .ui-badge__value { padding: 4px 10px 4px 6px; }
 </style>

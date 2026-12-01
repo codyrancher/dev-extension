@@ -375,6 +375,8 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     title:         'Issue 10',
     repo:          'o/r',
     labels:        ['l0', 'l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8', 'l9'],
+    // Since show v8 (2026-12-01): each label's GitHub color, for Next up's label pills (none in the fixture).
+    labelColors:   {},
     createdAt:     '2026-10-01T00:00:00Z',
     milestone:     '2.14',
     milestoneUrl:  'https://github.com/o/r/milestone/3',

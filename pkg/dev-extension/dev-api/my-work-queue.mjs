@@ -35,7 +35,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 5 (2026-12-01): an issue's `prs`, the person's own pull requests that reference it, open or merged.
 // 6 (2026-12-01): a pull request's `milestone` (and its Url and Due), and the milestone of the issue it closes.
 // 7 (2026-12-01): a "Related Issue"'s milestone on `relatedIssue` (myWorkRelatedMilestones), read by the poll.
-export const MY_WORK_SHOW_VERSION = 7;
+// 8 (2026-12-01): an issue's `labelColors`, each label's GitHub color.
+export const MY_WORK_SHOW_VERSION = 8;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -112,12 +113,14 @@ export function myWorkMilestone(m) {
 }
 
 /**
- * And of an issue: its milestone, and when it became the person's - which only the timeline records,
+ * And of an issue: its milestone, its labels' colors (under an alias: automation-events.mjs's own `labels` is the
+ * poll's, pinned), and when it became the person's - which only the timeline records,
  * filtered to the one event type and read from the end, since the last assignment is the one that
  * counts. An issue older than the timeline has none and reads as unknown rather than as the epoch.
  */
 export const MY_WORK_ISSUE_FIELDS = `
     milestone { title url dueOn }
+    myWorkLabels: labels(first: 10) { nodes { name color } }
     timelineItems(last: 20, itemTypes: [ASSIGNED_EVENT]) { nodes { ... on AssignedEvent { createdAt assignee { ... on User { login } } } } }
     myWorkRefs: timelineItems(last: 20, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) {
       nodes {
@@ -346,6 +349,8 @@ export function myWorkShow(node, me = '') {
     prs:          myWorkIssuePrs(node, me),
     createdAt:    String(node?.createdAt || ''),
     labels:       myWorkNodes(node?.labels).slice(0, 10).map((l) => String(l.name || '')).filter(Boolean),
+    // Each label's GitHub color (hex, no #), for Next up's label pills (2026-12-01).
+    labelColors:  Object.fromEntries(myWorkNodes(node?.myWorkLabels).filter((l) => l.name).map((l) => [String(l.name), String(l.color || '')])),
     milestone:    String(node?.milestone?.title || ''),
     milestoneUrl: String(node?.milestone?.url || ''),
     milestoneDue: String(node?.milestone?.dueOn || ''),
@@ -677,6 +682,7 @@ export function myWorkQueue({
       title:         s.title,
       repo:          s.repo,
       labels:        show.labels || s.labels || [],
+      labelColors:   show.labelColors || {},
       createdAt:     show.createdAt || '',
       milestone:     show.milestone || '',
       milestoneUrl:  show.milestoneUrl || '',

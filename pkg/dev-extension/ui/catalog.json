@@ -135,8 +135,8 @@
     },
     "UiBadge": {
       "source": "ui/base/UiBadge.vue",
-      "purpose": "Status or count pill using canonical status tokens",
-      "props": ["tone", "size"],
+      "purpose": "Status or count pill using canonical status tokens; or tinted in any `color` (a GitHub label's, a board column's), with a leading `dot` of it for a state, or as a scoped label's two halves (`scope`: the scope on a stronger fill, the slot the value)",
+      "props": ["tone", "size", "color", "dot", "scope"],
       "replaces": ["span.badge"]
     },
     "UiDot": {

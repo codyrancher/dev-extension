@@ -38,6 +38,7 @@ import {
   nextUpRefs, repoBadge, prReviewers, prDecision, updatedLine, codePrs, nextUpMilestone, milestoneDue, REVIEWER_STATES,
 } from '../../../next-up-refs.mjs';
 import { nextUpTone } from '../../../next-up-tone.mjs';
+import { nextUpBoards, issueLabels } from '../../../next-up-labels.mjs';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
 import { attentionTone, attentionReason, agentBackgroundOf } from '../../../workspace-status';
 import { patchPrefs } from '../../../prefs';
@@ -827,6 +828,9 @@ export default {
         code:    docsIssue ? codePrs(issueTracks(docsIssue, this.openByIssue), { prRows: this.queueRows.prRows, me: this.work.login || '' }) : null,
         // Its milestone on every GitHub or Jira card, "No milestone" said too (next-up-refs.mjs nextUpMilestone).
         milestone: milestone ? { ...milestone, when: milestoneDue(milestone.due) } : null,
+        // Its issue's board column(s), and an issue card's labels (next-up-labels.mjs).
+        board:     nextUpBoards(item, this.refsContext, issue?.ref || ''),
+        labels:    item.origin === 'issue' ? issueLabels(item.data?.issue) : [],
         updated: updatedLine(refs),
         tone:    nextUpTone(item, { started: !!this.started[item.key], workspace, review }),
       };
@@ -849,6 +853,16 @@ export default {
       const at = /github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/i.exec(String(link?.url || ''));
 
       return at ? this.queueRows.issueRows[`${ at[1].toLowerCase() }#${ Number(at[2]) }`] || null : null;
+    },
+
+    /** A card's board columns (next-up-labels.mjs nextUpBoards), [] for none. */
+    boardOf(item) {
+      return (this.cardInfo[item.key] || this.infoOf(item)).board;
+    },
+
+    /** An issue card's labels as pills (next-up-labels.mjs issueLabels), [] for any other card. */
+    labelsOf(item) {
+      return (this.cardInfo[item.key] || this.infoOf(item)).labels;
     },
 
     /** A card's milestone `{ title, url, none, when }` (nextUpMilestone, milestoneDue), or null. */
@@ -1702,10 +1716,46 @@ export default {
                 whoever is waited on), flowing on the badge's line.
               -->
               <template
-                v-if="reviewOf(item) || codeOf(item)"
+                v-if="reviewOf(item) || codeOf(item) || boardOf(item).length || labelsOf(item).length"
                 #meta
               >
                 <Stack gap="1">
+                  <!--
+                    Its place in the plan (the person, 2026-12-01): the board column, in the board's own color with a
+                    dot, named by its board on hover; then an issue's labels as GitHub colors them, a scoped one
+                    (kind/bug) as its two halves, in the order a person reads them (next-up-labels.mjs).
+                  -->
+                  <Row
+                    v-if="boardOf(item).length || labelsOf(item).length"
+                    gap="1"
+                    row-gap="1"
+                    align="center"
+                    wrap
+                    data-testid="next-up-plan"
+                  >
+                    <UiBadge
+                      v-for="b in boardOf(item)"
+                      :key="`${ b.project }:${ b.name }`"
+                      :title="b.title"
+                      :color="b.color"
+                      dot
+                      size="xs"
+                      data-testid="next-up-board"
+                    >
+                      {{ b.name }}
+                    </UiBadge>
+                    <UiBadge
+                      v-for="l in labelsOf(item)"
+                      :key="l.name"
+                      :title="l.title"
+                      :color="l.color"
+                      :scope="l.scope"
+                      size="xs"
+                      data-testid="next-up-label"
+                    >
+                      {{ l.value }}
+                    </UiBadge>
+                  </Row>
                   <!--
                     A docs card's code first, on a line of its own above the docs' review (the person, 2026-12-01):
                     each code pull request linked, then where it stands - Merged, or as its own card says it.

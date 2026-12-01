@@ -533,8 +533,9 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
   // Re-pinned 2026-12-01: an issue's own pull requests, read from its timeline (MY_WORK_ISSUE_FIELDS' `myWorkRefs`, the
   // last 20 cross-references), so a merged one still links its open issue: harvester/harvester#12135.
   // And again that day: a pull request's milestone and the milestone of the issue it closes (MY_WORK_PR_FIELDS), for
-  // the milestone on every Next up card.
-  assert.equal(sha(GITHUB_NODES_QUERY), '835b62f126db744d41e703b132596f4e0b9b7fc881f28331921f3e131ee27c9a', 'GITHUB_NODES_QUERY is still read');
+  // the milestone on every Next up card; and an issue's labels' colors (MY_WORK_ISSUE_FIELDS' `myWorkLabels`), for its
+  // label pills.
+  assert.equal(sha(GITHUB_NODES_QUERY), '3111b08fc79427db07cfebdc15efd9e431d1979179843bf08d4f60cc743cda8f', 'GITHUB_NODES_QUERY is still read');
   const pins = {
     // Re-pinned 2026-11-28: a batch GitHub could not answer (cut off, ~29s) is read again in sevens (myWorkNodesRead),
     // and the status counts what came back with nothing (`unread`); the poll is otherwise as it was.
