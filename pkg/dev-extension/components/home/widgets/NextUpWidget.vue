@@ -36,6 +36,8 @@ import {
 import {
   nextUpRefs, repoBadge, prReviewers, prDecision, updatedLine, REVIEWER_STATES,
 } from '../../../next-up-refs.mjs';
+import { nextUpTone } from '../../../next-up-tone.mjs';
+import { attentionTone, attentionReason } from '../../../workspace-status';
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
 import { emptySentence, whyWithFirstTime } from '../../../first-run-copy.mjs';
@@ -65,11 +67,6 @@ const WorkspaceModal = defineAsyncComponent(() => import('../../WorkspaceModal.v
 /** How long an outcome row stays before the space it keeps collapses, and how long the collapse takes (resolve-in-card.md §2). */
 const OUTCOME_MS = 6000;
 const COLLAPSE_MS = 200;
-
-/** The state line's color, by task (the designer's §3.3): most of the list is attention, the rest stands out. */
-const TONES = {
-  'agent-plan': 'asking', 'agent-permission': 'asking', 'agent-question': 'asking', 'agent-stuck': 'error', 'pr-red': 'error', conflicts: 'error', merge: 'done', 'review-post': 'done', 'reviewing-open': 'waiting',
-};
 
 /**
  * Whether the first card's button is the page's one filled button (cards-grid.md §5). One flag: the
@@ -747,8 +744,17 @@ export default {
       return String(this.prepOf(item)?.text || '').split(LOGIN).filter(Boolean).map((text) => ({ text, login: /^@/.test(text) && LOGIN.test(text) }));
     },
 
+    /**
+     * A card's tone, drawn as its left edge (next-up-tone.mjs): the sidebar's "is this waiting on me?", from its
+     * workspace's attentionTone where it has one, else from its task and where the person stands on its review.
+     */
     toneOf(item) {
-      return this.started[item.key] ? 'working' : (TONES[item.task] || 'attention');
+      return (this.cardInfo[item.key] || this.infoOf(item)).tone.tone;
+    },
+
+    /** Why the edge is its color, in a sentence: its tooltip and the card's hidden words. */
+    toneReasonOf(item) {
+      return (this.cardInfo[item.key] || this.infoOf(item)).tone.reason;
     },
 
     isAgentItem(item) {
@@ -768,12 +774,17 @@ export default {
       const { issue, pr, prRow } = nextUpRefs(item, this.refsContext);
 
       const refs = [issue, pr].filter(Boolean);
+      const review = prRow ? { badges: prDecision(prRow, { me: this.work.login || '' }), people: prReviewers(prRow, { me: this.work.login || '' }) } : null;
+      // The sidebar's answer for its workspace (workspace-status.ts), when it has one: the edge's first say.
+      const status = item.workspace ? this.data.statuses?.[item.workspace] : null;
+      const workspace = status ? { tone: attentionTone(status), reason: attentionReason(status) } : null;
 
       return {
         repo:    repoBadge(nextUpRepoOf(item, this.filterContext)),
         refs,
-        review:  prRow ? { badges: prDecision(prRow, { me: this.work.login || '' }), people: prReviewers(prRow, { me: this.work.login || '' }) } : null,
+        review,
         updated: updatedLine(refs),
+        tone:    nextUpTone(item, { started: !!this.started[item.key], workspace, review }),
       };
     },
 
@@ -1495,6 +1506,8 @@ export default {
               :key="item.key"
               layout="decision"
               :tone="toneOf(item)"
+              edge
+              :edge-title="toneReasonOf(item)"
               :outcome="!!resolved[item.key]"
               :gone="!!resolved[item.key]?.gone"
               :data-next-up-key="item.key"
@@ -1560,6 +1573,9 @@ export default {
                   sr-only
                 >
                   {{ hiddenFacts(item, groupFor(item)) }}
+                </UiText>
+                <UiText sr-only>
+                  {{ toneReasonOf(item) }}
                 </UiText>
               </template>
               <!--

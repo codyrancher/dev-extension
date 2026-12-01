@@ -58,6 +58,18 @@ export default {
       validator: (v) => ['asking', 'attention', 'error', 'done', 'waiting', 'working', 'muted'].includes(v),
     },
     /**
+     * A decision card's left edge in its tone's status color (Next up, 2026-12-01: the sidebar's "is this waiting on
+     * me?"), breathing while the tone is `working`. `edgeTitle` is its tooltip: why it is that color.
+     */
+    edge: {
+      type:    Boolean,
+      default: false,
+    },
+    edgeTitle: {
+      type:    String,
+      default: '',
+    },
+    /**
      * Resolved (resolve-in-card.md §2): the card is its 40px outcome row (the `outcome` slot) and keeps the
      * height it had, so nothing below it moves until `gone`.
      */
@@ -105,8 +117,16 @@ export default {
     :is="as"
     v-else-if="layout === 'decision'"
     class="ui-item-card ui-item-card--decision"
-    :class="[`ui-item-card--${ tone }`, { 'ui-item-card--no-info': !$slots.excerpt && !$slots.detail, 'ui-item-card--with-detail': !!$slots.detail, 'ui-item-card--with-lead': !!$slots.lead, 'ui-item-card--with-meta': !!$slots.meta }]"
+    :class="[`ui-item-card--${ tone }`, { 'ui-item-card--no-info': !$slots.excerpt && !$slots.detail, 'ui-item-card--with-detail': !!$slots.detail, 'ui-item-card--with-lead': !!$slots.lead, 'ui-item-card--with-meta': !!$slots.meta, 'ui-item-card--edge': edge }]"
   >
+    <!-- The left edge: the tone's status color down the card's whole height; its reason on hover. -->
+    <span
+      v-if="edge"
+      v-clean-tooltip="edgeTitle || undefined"
+      class="ui-item-card__edge"
+      data-testid="ui-item-card-edge"
+      aria-hidden="true"
+    />
     <span class="ui-item-card__frame">
       <!-- A narrow column left of the title (Next up's issue and pull request); given empty, it still keeps the titles in line. -->
       <span
@@ -580,6 +600,44 @@ export default {
   display:   block;
   padding:   0;
   container: ui-item-card / inline-size;
+}
+
+/*
+ * The left edge (`edge`): 4px of the tone's status color inside the card's left border, its corners the card's, so a
+ * list reads by color down its left side. Waiting and muted take their status colors here (mauve and gray), not the
+ * state line's muted text. Working breathes, as the sidebar's working dot does; still under reduced motion.
+ */
+.ui-item-card.ui-item-card--edge {
+  --ui-item-card-edge: var(--ui-item-card-tone);
+
+  position: relative;
+
+  &.ui-item-card--waiting { --ui-item-card-edge: var(--status-waiting); }
+  &.ui-item-card--muted   { --ui-item-card-edge: var(--status-idle); }
+}
+
+.ui-item-card__edge {
+  position:                  absolute;
+  top:                       0;
+  bottom:                    0;
+  left:                      0;
+  width:                     4px;
+  border-top-left-radius:    inherit;
+  border-bottom-left-radius: inherit;
+  background:                var(--ui-item-card-edge);
+}
+
+.ui-item-card--working .ui-item-card__edge {
+  animation: ui-item-card-edge-breathe 1.4s ease-in-out infinite;
+}
+
+@keyframes ui-item-card-edge-breathe {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.4; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-item-card--working .ui-item-card__edge { animation: none; }
 }
 
 /* Medium (the card 600 to 1279): the text beside a 256 action column, 20 apart; a one-line card is 78 tall. */
