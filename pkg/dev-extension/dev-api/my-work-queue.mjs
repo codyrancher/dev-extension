@@ -32,7 +32,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 2 (2026-11-27): `mergeState`, which every held row needs read once more to have.
 // 3 (2026-11-27): `reviewedAt` from the person's own reviews, and `myReviewState`.
 // 4 (2026-12-01): `reviews`, each reviewer's latest review, and `relatedIssue`, a "Related Issue" section's issue.
-export const MY_WORK_SHOW_VERSION = 4;
+// 5 (2026-12-01): an issue's `prs`, the person's own pull requests that reference it, open or merged.
+export const MY_WORK_SHOW_VERSION = 5;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -97,7 +98,13 @@ export const MY_WORK_PR_FIELDS = `
  */
 export const MY_WORK_ISSUE_FIELDS = `
     milestone { title url dueOn }
-    timelineItems(last: 20, itemTypes: [ASSIGNED_EVENT]) { nodes { ... on AssignedEvent { createdAt assignee { ... on User { login } } } } }`;
+    timelineItems(last: 20, itemTypes: [ASSIGNED_EVENT]) { nodes { ... on AssignedEvent { createdAt assignee { ... on User { login } } } } }
+    myWorkRefs: timelineItems(last: 20, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) {
+      nodes {
+        ... on CrossReferencedEvent { willCloseTarget source { ... on PullRequest { number url state merged author { login } repository { nameWithOwner } } } }
+        ... on ConnectedEvent { subject { ... on PullRequest { number url state merged author { login } repository { nameWithOwner } } } }
+      }
+    }`;
 
 /** One issue as the pool and the tracker draw it. */
 const MY_WORK_ISSUE_ROW = `
@@ -314,6 +321,7 @@ export function myWorkShow(node, me = '') {
 
   return {
     v:            MY_WORK_SHOW_VERSION,
+    prs:          myWorkIssuePrs(node, me),
     createdAt:    String(node?.createdAt || ''),
     labels:       myWorkNodes(node?.labels).slice(0, 10).map((l) => String(l.name || '')).filter(Boolean),
     milestone:    String(node?.milestone?.title || ''),
@@ -321,6 +329,34 @@ export function myWorkShow(node, me = '') {
     milestoneDue: String(node?.milestone?.dueOn || ''),
     assignedAt:   assigned.length ? String(assigned[assigned.length - 1].createdAt || '') : '',
   };
+}
+
+/**
+ * The person's own pull requests that reference an issue, `{ repo, number, url, state, merged, closes }` each, open or
+ * merged: GitHub's cross-references on the issue's timeline (and a pull request linked from its Development box),
+ * whatever the repository's template calls the link - "Fixes #n", Harvester's "Related Issue", a plain link. Read from
+ * the issue's side because a merged pull request is no longer in the person's open ones, while its issue can stay open
+ * (Harvester's QA closes it after testing): harvester/harvester#12135 and harvester-ui-extension#1263.
+ */
+export function myWorkIssuePrs(node, me = '') {
+  const seen = new Map();
+
+  for (const ref of myWorkNodes(node?.myWorkRefs)) {
+    const pr = ref?.source || ref?.subject;
+    const repo = String(pr?.repository?.nameWithOwner || '');
+
+    if (!pr?.number || !repo || !(me && myWorkSame(pr.author?.login, me))) {
+      continue;
+    }
+    const key = `${ repo.toLowerCase() }#${ Number(pr.number) }`;
+    const was = seen.get(key);
+
+    seen.set(key, {
+      repo, number: Number(pr.number), url: String(pr.url || ''), state: String(pr.state || ''), merged: !!pr.merged, closes: !!ref.willCloseTarget || !!was?.closes,
+    });
+  }
+
+  return [...seen.values()];
 }
 
 /** How many items a batch the poll could not read whole is read again in: about a quarter of its DETAIL_BATCH. */
@@ -588,6 +624,8 @@ export function myWorkQueue({
       projectStatus: boards.map?.[key] || null,
       // When anything last moved on it (Next up's "updated").
       updatedAt:     s.updatedAt || '',
+      // The person's own pull requests that reference it, open or merged (myWorkIssuePrs).
+      prs:           show.prs || [],
     };
   });
 

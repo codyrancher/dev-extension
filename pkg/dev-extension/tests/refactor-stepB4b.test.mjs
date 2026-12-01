@@ -376,6 +376,8 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     projectStatus: null,
     // Since 2026-12-01: when anything last moved on it, for Next up's "updated".
     updatedAt:     '2026-11-14T10:00:00Z',
+    // Since 2026-12-01 (show v5): the person's own pull requests that reference it, from its timeline.
+    prs:           [],
   });
   assert.deepEqual(five.projectStatus, BOARDS.map['x/y#5']);
 });

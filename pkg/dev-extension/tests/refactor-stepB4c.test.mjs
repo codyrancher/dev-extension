@@ -530,7 +530,9 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
   // Re-pinned 2026-11-27: Next up reads each PR's `mergeStateStatus` (conflicts, behind), one field more in MY_WORK_PR_FIELDS;
   // and again that day for the person's own reviews (latestReviews' `state`; read from the poll's reviews(last: 20), the
   // separate reviews(last: 100) timed the poll out at GitHub in 0.3.864): rancher/security-ui-exts#867.
-  assert.equal(sha(GITHUB_NODES_QUERY), '1af0e384769b90fc910b4a6f426e1ba8c6fa48e5dae82b1e79f7571b1cb32d51', 'GITHUB_NODES_QUERY is still read');
+  // Re-pinned 2026-12-01: an issue's own pull requests, read from its timeline (MY_WORK_ISSUE_FIELDS' `myWorkRefs`, the
+  // last 20 cross-references), so a merged one still links its open issue: harvester/harvester#12135.
+  assert.equal(sha(GITHUB_NODES_QUERY), '49d4b30de537468660f8a054eb46cca8dcfa88ebdf2392a9c62b86b3171f928c', 'GITHUB_NODES_QUERY is still read');
   const pins = {
     // Re-pinned 2026-11-28: a batch GitHub could not answer (cut off, ~29s) is read again in sevens (myWorkNodesRead),
     // and the status counts what came back with nothing (`unread`); the poll is otherwise as it was.
