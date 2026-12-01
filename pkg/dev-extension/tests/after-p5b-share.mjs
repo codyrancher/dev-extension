@@ -119,9 +119,12 @@
  * reworded VPN and browser sentences (about 2,000): about 37,700 in all. Then Next up's work of 2026-12-01 where
  * code already was - the milestones read with the pull requests, a Related Issue's milestone, every board's status, a
  * search GitHub did not answer keeping its set - and a workspace made on a branch for the person's own pull request
- * (setupRequest's `branch`, its annotations, the checkout of it; about 1,900): about 39,000 in all. Held a little above.
+ * (setupRequest's `branch`, its annotations, the checkout of it; about 1,900): about 39,000 in all. Then the board
+ * status of each pull request's issue (myWorkIssueBoards, and myWorkBoardOf that the boards read shares, each board's
+ * color and link), Longhorn's "Issue" heading read as a related issue, and an issue's labels' colors (about 1,700):
+ * about 40,700 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 39_500;
+export const AFTER_P5B_SCATTERED = 41_000;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since

@@ -11,27 +11,49 @@ export const BOARD_COLORS = {
   GRAY: '#8b949e', BLUE: '#4493f8', GREEN: '#3fb950', YELLOW: '#d29922', ORANGE: '#db6d28', RED: '#f85149', PINK: '#db61a2', PURPLE: '#ab7df8',
 };
 
-/** The issue a card's plan is read from: its own, or the assigned issue its references name. */
-function issueOf(item, { issueRows = {} } = {}, ref = '') {
-  return item?.data?.issue || (ref ? issueRows[ref] : null) || null;
+/**
+ * The boards whose status a card does not say (the person, 2026-12-01: "don't need to get the status of those"):
+ * rancher's ECM Feature Plan, a planning board beside the team's own.
+ */
+export const IGNORED_BOARDS = ['https://github.com/orgs/rancher/projects/99'];
+
+/**
+ * A card's issue's board status: its own issue's or the assigned issue its references name (the boards read of the
+ * person's issues), else its pull request's issue's - the one it closes or names under Related Issue, read with the
+ * pull request (dev-api myWorkIssueBoards) - so a review's issue says its column too.
+ */
+function statusOf(item, { issueRows = {} } = {}, ref = '', prRow = null) {
+  const row = prRow || item?.data?.pr || null;
+
+  return item?.data?.issue?.projectStatus || (ref ? issueRows[ref]?.projectStatus : null) || row?.issue?.board || row?.relatedIssue?.board || null;
 }
 
 /**
- * A card's board columns, `[{ project, name, color, title }]`: the first board with a status (dev-api myWorkBoardsOf),
- * in its column's color, then any other board whose column says something else (a triage board beside the sprint's),
- * gray. Two at most; none for a card whose issue is on no board, or is not the person's.
+ * A card's board columns, `[{ project, name, color, title }]`: the first board with a status that is not one of
+ * IGNORED_BOARDS, in its column's color, then any other board whose column says something else (a triage board beside
+ * the sprint's), gray. Two at most; none for a card whose issue is on no board.
  */
-export function nextUpBoards(item, context = {}, issueRef = '') {
-  const status = issueOf(item, context, issueRef)?.projectStatus;
+export function nextUpBoards(item, context = {}, issueRef = '', prRow = null) {
+  const status = statusOf(item, context, issueRef, prRow);
 
   if (!status?.name) {
     return [];
   }
+  // Each board as dev-api lists it; one listed before `boards` carried colors and links takes the status's for its first.
+  const listed = (status.boards || []).length
+    ? status.boards.map((b, i) => ({ ...b, color: b?.color || (i === 0 ? status.color : ''), url: b?.url ?? (i === 0 ? status.url : '') }))
+    : [status];
+  const kept = listed.filter((b) => b?.name && !IGNORED_BOARDS.includes(String(b.url || '').replace(/\/+$/, '')));
+
+  if (!kept.length) {
+    return [];
+  }
+  const [lead, ...rest] = kept;
   const first = {
-    project: String(status.project || ''), name: String(status.name), color: BOARD_COLORS[String(status.color || '').toUpperCase()] || BOARD_COLORS.GRAY,
+    project: String(lead.project || ''), name: String(lead.name), color: BOARD_COLORS[String(lead.color || '').toUpperCase()] || BOARD_COLORS.GRAY,
   };
-  const others = (status.boards || [])
-    .filter((b) => b?.name && b.project !== first.project && b.name !== first.name)
+  const others = rest
+    .filter((b) => b.project !== first.project && b.name !== first.name)
     .map((b) => ({ project: String(b.project || ''), name: String(b.name), color: BOARD_COLORS.GRAY }));
 
   return [first, ...others].slice(0, 2).map((b) => ({ ...b, title: b.project ? `${ b.project } · ${ b.name }` : b.name }));

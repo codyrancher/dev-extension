@@ -489,7 +489,7 @@ test('the side reads\' answers: the pool as issues, the board statuses by key, a
   }), {
     // `boards` since Next up's with-QA rule (2026-12-01): every board's status, the first kept as it was.
     'x/y#5': {
-      name: 'Review', color: 'BLUE', project: 'B', url: 'v', boards: [{ project: 'B', name: 'Review' }],
+      name: 'Review', color: 'BLUE', project: 'B', url: 'v', boards: [{ project: 'B', name: 'Review', color: 'BLUE', url: 'v' }],
     },
   });
   assert.equal(myWorkBoardsError('Your token has not been granted the required scopes to execute this query. The \'projectItems\' field requires one of the following scopes: [\'read:project\']'), 'The GitHub token needs the read:project scope to show board status.');
@@ -1189,7 +1189,9 @@ test('both size budgets hold, and the queue\'s code is in dev-api\'s bundle and 
   // B4b's share, and what it spread through code that was already there, within what it was built at.
   const share = b4bShare(devSource);
 
-  assert.ok(share > 25_000 && share < 40_000, `B4b's pieces: ${ share } bytes`);
+  // 42,000 since 2026-12-01: the board read's own builder (myWorkBoardOf, each board's color and link) and Longhorn's
+  // headings in myWorkRelatedIssue grew its pieces past 40,000 (40,009).
+  assert.ok(share > 25_000 && share < 42_000, `B4b's pieces: ${ share } bytes`);
   // Step B4c's events shadow came after, then C3's caller gate, C4a's callers' writes and C4b's
   // automation writes, and each is measured out as B4b measured its own (tests/b4c-share.mjs,
   // tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).

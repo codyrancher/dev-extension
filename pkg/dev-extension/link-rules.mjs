@@ -5,8 +5,9 @@
  *
  * LINK RULES - when a pull request is an issue's:
  *   closes         the pull request closes it: "Fixes #n" (GitHub's closingIssuesReferences, or its Development box)
- *   related-issue  the pull request names it under a "Related Issue" heading (Harvester's template; dev-api
- *                  my-work-queue.mjs myWorkRelatedIssue reads the whole description)
+ *   related-issue  the pull request names it under a "Related Issue" heading (Harvester's template), or an "Issue" or
+ *                  "Which issue(s) this PR fixes" one (Longhorn's); dev-api my-work-queue.mjs myWorkRelatedIssue reads
+ *                  the whole description
  *   timeline       one of the person's own pull requests references it, open or merged: GitHub's cross-reference on
  *                  the issue's timeline, whatever the template calls it (dev-api myWorkIssuePrs)
  *
@@ -29,7 +30,7 @@ const lower = (v) => String(v || '').toLowerCase();
 
 export const LINK_RULES = [
   { id: 'closes', says: 'The pull request closes the issue ("Fixes #n", or linked from its Development box)' },
-  { id: 'related-issue', says: 'The pull request names the issue under a "Related Issue" heading' },
+  { id: 'related-issue', says: 'The pull request names the issue under a "Related Issue" heading (Harvester), or an "Issue" one (Longhorn)' },
   { id: 'timeline', says: 'One of your pull requests references the issue, open or merged' },
 ];
 

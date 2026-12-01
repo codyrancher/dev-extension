@@ -36,7 +36,9 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 6 (2026-12-01): a pull request's `milestone` (and its Url and Due), and the milestone of the issue it closes.
 // 7 (2026-12-01): a "Related Issue"'s milestone on `relatedIssue` (myWorkRelatedMilestones), read by the poll.
 // 8 (2026-12-01): an issue's `labelColors`, each label's GitHub color.
-export const MY_WORK_SHOW_VERSION = 8;
+// 9 (2026-12-01): the board status of a pull request's issue (`board` on `issue` and `relatedIssue`), and Longhorn's
+// "Issue" heading read as a related issue.
+export const MY_WORK_SHOW_VERSION = 9;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -266,12 +268,13 @@ export function myWorkRuns(rollup) {
  */
 export function myWorkRelatedIssue(text, repo = '') {
   const lines = String(text || '').split(/\r?\n/);
-  const at = lines.findIndex((l) => /^\s*#*\s*related issues?\b/i.test(l));
+  // Harvester's "Related Issue", and Longhorn's "### Issue" and "Which issue(s) this PR fixes" (2026-12-01).
+  const at = lines.findIndex((l) => /^\s*#*\s*related issues?\b/i.test(l) || /^\s*#+\s*(?:issues?|which issues?(?:\(s\))? this pr fixes)\s*:?\s*$/i.test(l));
 
   if (at < 0) {
     return null;
   }
-  const near = lines.slice(at, at + 4).join('\n').replace(/^\s*#*\s*related issues?(\(s\))?\s*:?/i, '');
+  const near = lines.slice(at, at + 4).join('\n').replace(/^\s*#*\s*(?:related issues?(\(s\))?|issues?|which issues?(?:\(s\))? this pr fixes)\s*:?/i, '');
   const link = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)/i.exec(near);
 
   if (link) {
@@ -520,19 +523,61 @@ export function myWorkBoardsOf(data) {
   const found = {};
 
   for (const node of myWorkNodes(data?.issues)) {
-    const set = myWorkNodes(node?.projectItems).filter((item) => item?.fieldValueByName?.name);
+    const board = myWorkBoardOf(node?.projectItems);
 
-    if (node?.number && set.length) {
-      const [item] = set;
-
-      found[`${ node.repository?.nameWithOwner || '' }#${ node.number }`] = {
-        name: String(item.fieldValueByName.name), color: String(item.fieldValueByName.color || 'GRAY'), project: String(item.project?.title || ''), url: String(item.project?.url || ''),
-        boards: set.map((i) => ({ project: String(i.project?.title || ''), name: String(i.fieldValueByName.name) })),
-      };
+    if (node?.number && board) {
+      found[`${ node.repository?.nameWithOwner || '' }#${ node.number }`] = board;
     }
   }
 
   return found;
+}
+
+/** An issue's board status from its `projectItems`: the first with a Status, and `boards` each `{ project, name, color, url }`; or null. */
+export function myWorkBoardOf(projectItems) {
+  const set = myWorkNodes(projectItems).filter((item) => item?.fieldValueByName?.name);
+  const of = (i) => ({
+    project: String(i.project?.title || ''), name: String(i.fieldValueByName.name), color: String(i.fieldValueByName.color || 'GRAY'), url: String(i.project?.url || ''),
+  });
+
+  return set.length ? { ...of(set[0]), boards: set.map(of) } : null;
+}
+
+/**
+ * The board status of the issue each pull request read this poll is for - the one it closes, or names under Related
+ * Issue - put on its show's `issue` and `relatedIssue` as `board` (myWorkBoardOf): the person's reviews and their own
+ * pull requests, whose issues are often not theirs and so not in the boards read (2026-12-01). A query of its own, as
+ * the boards read is: board fields need the read:project scope, and a token without it fails only this.
+ */
+const MY_WORK_ISSUE_KEYS = ['issue', 'relatedIssue'];
+
+export async function myWorkIssueBoards(items, ids, read) {
+  const urls = [...new Set(ids.flatMap((id) => [items[id]?.show?.issue?.url, items[id]?.show?.relatedIssue?.url])
+    .filter((u) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+$/.test(u || '')))].slice(0, MY_WORK_RELATED_MAX);
+
+  if (!urls.length) {
+    return;
+  }
+  let data;
+
+  try {
+    data = (await read(`query { ${ urls.map((u, i) => `b${ i }: resource(url: ${ JSON.stringify(u) }) { ... on Issue { projectItems(first: 5) { nodes { project { title url } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name color } } } } } }`).join(' ') } }`))?.data;
+  } catch {
+    return;
+  }
+  const byUrl = Object.fromEntries(urls.map((u, i) => [u, data?.[`b${ i }`]]));
+
+  for (const id of ids) {
+    const show = items[id]?.show;
+
+    for (const key of MY_WORK_ISSUE_KEYS) {
+      const answer = byUrl[show?.[key]?.url];
+
+      if (answer) {
+        items[id] = { ...items[id], show: { ...items[id].show, [key]: { ...items[id].show[key], board: myWorkBoardOf(answer.projectItems) } } };
+      }
+    }
+  }
 }
 
 /** Why the board statuses could not be read, as the page said it: a missing scope by name. */

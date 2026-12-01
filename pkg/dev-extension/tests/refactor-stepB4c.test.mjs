@@ -542,8 +542,9 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
     // Re-pinned 2026-12-01: the pull requests read whole have their "Related Issue"'s milestone read by its url
     // (myWorkRelatedMilestones), one query after the shows are made; the poll is otherwise as it was.
     // And again that day: a search GitHub did not answer keeps its set (myWorkMembers), said in the log and the
-    // status's `kept`, rather than emptying My Work until the next poll.
-    'async function pollGithubEvents(': '445256d47d5dcd104f073ed7ed503d4642a600a3ae60c89aba6b78a4aa69d670',
+    // status's `kept`, rather than emptying My Work until the next poll. And once more: each pull request's issue's board
+    // status read after the shows (myWorkIssueBoards), a query of its own.
+    'async function pollGithubEvents(': '44f8573b0327d71607dba142a904e9599318fb9e55d2fa2a2473e344e425475f',
     // Re-pinned 2026-12-01: it says which searches GitHub did not answer (`failed`: a field null, a page cut off).
     'async function lightGithubRead(':  '27c2a46a9601c6d6b8f5a2af8aa453678ab1248d44d7839fa37f05ffc5db616b',
     'async function recordAutoEvents(': '681a555dfa2445b008efdc1e6d1df3c3a0be4cd2165f79b8c2a574505cd0148f',

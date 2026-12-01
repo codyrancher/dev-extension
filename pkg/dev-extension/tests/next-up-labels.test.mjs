@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BOARD_COLORS, nextUpBoards, issueLabels, LABEL_ORDER,
+  BOARD_COLORS, nextUpBoards, issueLabels, LABEL_ORDER, IGNORED_BOARDS,
 } from '../next-up-labels.mjs';
 
 const board = (name, color, project = 'UI Project Board', boards) => ({
@@ -45,4 +45,30 @@ test('labels: scoped ones split at their first slash, in the order a person read
   assert.deepEqual(issueLabels({ labels: ['/odd', 'odd/'] }).map((p) => [p.scope, p.value]), [['', '/odd'], ['', 'odd/']]);
   assert.deepEqual(issueLabels(null), []);
   assert.ok(LABEL_ORDER.indexOf('kind') < LABEL_ORDER.indexOf('area'));
+});
+
+test('the ECM Feature Plan says nothing: the next board leads, in its own color', () => {
+  const status = {
+    name: 'Todo', color: 'GRAY', project: 'ECM Feature Plan', url: 'https://github.com/orgs/rancher/projects/99',
+    boards: [
+      { project: 'ECM Feature Plan', name: 'Todo', color: 'GRAY', url: 'https://github.com/orgs/rancher/projects/99' },
+      { project: 'UI Project Board', name: 'Working', color: 'YELLOW', url: 'https://github.com/orgs/rancher/projects/57' },
+    ],
+  };
+
+  assert.deepEqual(IGNORED_BOARDS, ['https://github.com/orgs/rancher/projects/99']);
+  assert.deepEqual(nextUpBoards({ data: { issue: { projectStatus: status } } }).map((b) => [b.name, b.color]), [['Working', BOARD_COLORS.YELLOW]]);
+  assert.deepEqual(nextUpBoards({ data: { issue: { projectStatus: { ...status, boards: [status.boards[0]] } } } }), [], 'on that board alone: nothing');
+});
+
+test('a review\'s issue, not the person\'s, says its column: the one the PR closes, else the one it names', () => {
+  const board = (name, color) => ({
+    name, color, project: 'Harvester Sprint', url: 'https://github.com/orgs/harvester/projects/7', boards: [{ name, color, project: 'Harvester Sprint', url: 'https://github.com/orgs/harvester/projects/7' }],
+  });
+  const review = { origin: 'pr', task: 'review-asked', data: { pr: { relatedIssue: { number: 12118, board: board('Review', 'ORANGE') } } } };
+
+  assert.deepEqual(nextUpBoards(review).map((b) => [b.name, b.color]), [['Review', BOARD_COLORS.ORANGE]]);
+  const both = { issue: { number: 1, board: board('Ready For Testing', 'GREEN') }, relatedIssue: { number: 2, board: board('Review', 'ORANGE') } };
+
+  assert.equal(nextUpBoards({ origin: 'workspace' }, {}, '', both)[0].name, 'Ready For Testing', 'the closed issue first, from the workspace\'s PR row');
 });

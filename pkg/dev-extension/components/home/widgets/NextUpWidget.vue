@@ -829,7 +829,7 @@ export default {
         // Its milestone on every GitHub or Jira card, "No milestone" said too (next-up-refs.mjs nextUpMilestone).
         milestone: milestone ? { ...milestone, when: milestoneDue(milestone.due) } : null,
         // Its issue's board column(s), and an issue card's labels (next-up-labels.mjs).
-        board:     nextUpBoards(item, this.refsContext, issue?.ref || ''),
+        board:     nextUpBoards(item, this.refsContext, issue?.ref || '', prRow),
         labels:    item.origin === 'issue' ? issueLabels(item.data?.issue) : [],
         updated: updatedLine(refs),
         tone:    nextUpTone(item, { started: !!this.started[item.key], workspace, review }),
@@ -1725,19 +1725,17 @@ export default {
                     dot, named by its board on hover; then an issue's labels as GitHub colors them, a scoped one
                     (kind/bug) as its two halves, in the order a person reads them (next-up-labels.mjs).
                   -->
-                  <!-- Two groups, the board's state apart from the labels' tags. -->
-                  <Row
+                  <!-- The board's state on a line of its own, the labels' tags on the next (the person, 2026-12-01). -->
+                  <Stack
                     v-if="boardOf(item).length || labelsOf(item).length"
-                    gap="3"
-                    row-gap="1"
-                    align="center"
-                    wrap
+                    gap="1"
                     data-testid="next-up-plan"
                   >
                     <Row
                       v-if="boardOf(item).length"
                       gap="1"
                       align="center"
+                      data-testid="next-up-status"
                     >
                       <UiBadge
                         v-for="b in boardOf(item)"
@@ -1757,6 +1755,7 @@ export default {
                       row-gap="1"
                       align="center"
                       wrap
+                      data-testid="next-up-labels"
                     >
                       <UiBadge
                         v-for="l in labelsOf(item)"
@@ -1770,7 +1769,7 @@ export default {
                         {{ l.value }}
                       </UiBadge>
                     </Row>
-                  </Row>
+                  </Stack>
                   <!--
                     A docs card's code first, on a line of its own above the docs' review (the person, 2026-12-01):
                     each code pull request linked, then where it stands - Merged, or as its own card says it.
