@@ -812,7 +812,8 @@ export default {
   .ui-item-card--decision .ui-item-card__lead {
     flex-direction: row;
     flex-wrap:      wrap;
-    align-items:    center;
+    /* On the words' baseline: the parts are not the same height, and centered they sit on two lines' worth. */
+    align-items:    baseline;
     gap:            2px var(--dev-space-3);
     margin-top:     0;
     margin-bottom:  var(--dev-space-1);
