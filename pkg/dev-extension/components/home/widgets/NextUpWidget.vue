@@ -1516,14 +1516,13 @@ export default {
               <!--
                 The card's identity (the person, 2026-12-01): its repository, a dot in its owner's color and the
                 repository's name, then its issue over its pull request, each a link to GitHub, then when the work last
-                changed in words ("Updated 42 days ago"; which one and the dates on hover). The one set of links on a
-                card, beside its title; the title itself stays plain text. A card with none keeps the column empty, so
-                every title starts in line.
+                changed in words ("Updated 42 days ago"). No tooltips here (the person, 2026-12-01): what the column
+                says is all of it. The one set of links on a card, beside its title; the title itself stays plain text. A
+                card with none keeps the column empty, so every title starts in line.
               -->
               <template #lead>
                 <Row
                   v-if="repoOf(item)"
-                  v-clean-tooltip="repoOf(item).full"
                   gap="1"
                   data-testid="next-up-repo"
                 >
@@ -1544,14 +1543,13 @@ export default {
                   :key="r.kind"
                   :href="r.url"
                   external
-                  :title="`${ r.kind === 'pr' ? 'Pull request' : 'Issue' } ${ r.ref } on GitHub`"
+                  :aria-label="`${ r.kind === 'pr' ? 'Pull request' : 'Issue' } ${ r.ref } on GitHub`"
                   :data-testid="`next-up-ref-${ r.kind }`"
                 >
                   {{ r.kind === 'pr' ? 'PR' : 'Issue' }} #{{ r.number }}
                 </UiLink>
                 <UiText
                   v-if="updatedOf(item)"
-                  v-clean-tooltip="updatedOf(item).title"
                   size="xs"
                   tone="muted"
                   data-testid="next-up-updated"
