@@ -285,14 +285,46 @@ export function prReviewers(pr, { me = '' } = {}) {
     });
 }
 
-/** A pull request's state as badges, `{ label, tone }` each: a draft, then GitHub's review decision. */
-export function prDecision(pr) {
+/**
+ * A pull request's state as badges, `{ label, tone, title }` each, said from where the person stands (`me`), because
+ * GitHub's "Review required" means two things to them (the person, 2026-12-01):
+ *
+ *   - someone else's pull request: "Your review needed" when they are asked and have not reviewed, "Re-review
+ *     requested" when they are asked again after a review, "You reviewed" when they have and nobody asked again (it waits
+ *     to be asked again), then GitHub's verdict only when it is one (approved, changes requested);
+ *   - their own: a draft, then GitHub's decision, its "Review required" said as "Waiting for review".
+ */
+export function prDecision(pr, { me = '' } = {}) {
   if (!pr) {
     return [];
   }
-  const out = pr.draft ? [{ label: 'Draft', tone: 'muted' }] : [];
+  const out = pr.draft ? [{ label: 'Draft', tone: 'muted', title: 'A draft pull request' }] : [];
+  const verdicts = {
+    APPROVED:          { label: 'Approved', tone: 'done', title: 'Approved: enough reviewers approved it' },
+    CHANGES_REQUESTED: { label: 'Changes requested', tone: 'error', title: 'A reviewer asked for changes' },
+  };
+  const own = !me || lower(pr.author) === lower(me);
+
+  if (!own) {
+    const asked = !!pr.reviewRequested || (pr.reviewers || []).some((r) => lower(r) === lower(me));
+    const mine = String(pr.myReviewState || (pr.reviews || []).find((r) => lower(r?.login) === lower(me))?.state || '');
+    const said = {
+      APPROVED: 'You approved it', CHANGES_REQUESTED: 'You asked for changes', COMMENTED: 'You commented', DISMISSED: 'Your review was dismissed',
+    }[mine] || 'You reviewed it';
+    let yours = null;
+
+    if (asked && !mine) {
+      yours = { label: 'Your review needed', tone: 'asking', title: 'You are asked to review it and have not yet' };
+    } else if (asked) {
+      yours = { label: 'Re-review requested', tone: 'asking', title: `${ said }, and you are asked to look again` };
+    } else if (mine) {
+      yours = { label: 'You reviewed', tone: 'waiting', title: `${ said }; it waits until you are asked to look again` };
+    }
+
+    return [...out, ...(yours ? [yours] : []), ...(verdicts[pr.reviewDecision] ? [verdicts[pr.reviewDecision]] : [])];
+  }
   const decision = {
-    APPROVED: { label: 'Approved', tone: 'done' }, CHANGES_REQUESTED: { label: 'Changes requested', tone: 'error' }, REVIEW_REQUIRED: { label: 'Review required', tone: 'attention' },
+    ...verdicts, REVIEW_REQUIRED: { label: 'Waiting for review', tone: 'waiting', title: 'Waiting for the reviewers it needs' },
   }[pr.reviewDecision];
 
   return decision ? [...out, decision] : out;

@@ -141,11 +141,27 @@ test('reviewers: each one\'s latest verdict, whoever is asked and has none, aske
   assert.equal(prReviewers({ reviewers: ['octo-org/ui'] })[0].avatar, '');
 });
 
-test('the decision as badges: a draft, then approved, changes requested or review required', () => {
-  assert.deepEqual(prDecision({ draft: true, reviewDecision: 'CHANGES_REQUESTED' }), [{ label: 'Draft', tone: 'muted' }, { label: 'Changes requested', tone: 'error' }]);
-  assert.deepEqual(prDecision({ reviewDecision: 'APPROVED' }), [{ label: 'Approved', tone: 'done' }]);
-  assert.deepEqual(prDecision({ reviewDecision: 'REVIEW_REQUIRED' }), [{ label: 'Review required', tone: 'attention' }]);
-  assert.deepEqual(prDecision({ reviewDecision: '' }), []);
+test('the badges say where the person stands: asked, asked again, reviewed and waiting; GitHub\'s verdict only when it is one', () => {
+  const me = 'octo-user';
+  const labels = (pr) => prDecision(pr, { me }).map((b) => `${ b.label }:${ b.tone }`);
+  const theirs = { author: 'author-a', reviewDecision: 'REVIEW_REQUIRED' };
+
+  assert.deepEqual(labels({ ...theirs, reviewRequested: true }), ['Your review needed:asking']);
+  assert.deepEqual(labels({ ...theirs, reviewers: ['Octo-User'], myReviewState: 'COMMENTED' }), ['Re-review requested:asking']);
+  assert.deepEqual(labels({ ...theirs, myReviewState: 'APPROVED' }), ['You reviewed:waiting']);
+  assert.match(prDecision({ ...theirs, myReviewState: 'APPROVED' }, { me })[0].title, /You approved it; it waits until you are asked to look again/);
+  assert.deepEqual(labels({ ...theirs, reviews: [{ login: 'octo-user', state: 'CHANGES_REQUESTED' }], reviewDecision: 'CHANGES_REQUESTED' }), ['You reviewed:waiting', 'Changes requested:error']);
+  assert.deepEqual(labels({ ...theirs, draft: true }), ['Draft:muted'], 'neither asked nor reviewed, and GitHub\'s "Review required" is not theirs');
+});
+
+test('the person\'s own pull request: a draft, then GitHub\'s decision, "Review required" said as waiting', () => {
+  const me = 'octo-user';
+  const labels = (pr) => prDecision({ author: me, ...pr }, { me }).map((b) => b.label);
+
+  assert.deepEqual(labels({ draft: true, reviewDecision: 'CHANGES_REQUESTED' }), ['Draft', 'Changes requested']);
+  assert.deepEqual(labels({ reviewDecision: 'APPROVED' }), ['Approved']);
+  assert.deepEqual(labels({ reviewDecision: 'REVIEW_REQUIRED' }), ['Waiting for review']);
+  assert.deepEqual(labels({ reviewDecision: '' }), []);
   assert.deepEqual(prDecision(null), []);
 });
 
