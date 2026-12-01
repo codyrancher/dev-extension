@@ -805,8 +805,9 @@ export function reviewingItems(reviewing = [], assignedPrs = [], { context = {} 
  *
  * With `tracksOf` (link-rules.mjs issueTracks: `{ code, docs }`, each `{ state, prs }`) the tracks decide instead:
  * the issue's own card while its code is `new`; and for an issue that needs docs (require/doc), a "Docs:" card while
- * they are `new` (docs-not-started, its issue on GitHub), or while its docs pull request is open (docs-in-progress,
- * keyed as that pull request so its own card, when it has one, is the same row). Merged is done: no card.
+ * they are `new` once its code PR is open or merged (docs-not-started, its issue on GitHub: the docs follow the code),
+ * or while its docs pull request is open (docs-in-progress, keyed as that pull request so its own card, when it has
+ * one, is the same row). Merged is done: no card.
  */
 export function otherItems({
   issues = [], hasWorkspace = () => false, hasPr = () => false, tracksOf = null, unassigned = [], poolRepo = 'rancher/dashboard',
@@ -828,7 +829,8 @@ export function otherItems({
           ...base, subject: prKey(open.repo, open.number), key: `docs:${ prKey(issue.repo, issue.number) }`, task: 'docs-in-progress', repo: open.repo, number: open.number, url: open.url || `https://github.com/${ open.repo }/pull/${ open.number }`,
           title: `#${ issue.number } Docs: ${ issue.title }`, needs: TASKS['docs-in-progress'].label, why: `Docs PR ${ open.repo }#${ open.number } is open.`, origin: 'docs', cls: workClassOf({ repo: open.repo }), data: { issue, docsPr: open },
         });
-      } else {
+      } else if (tracks.code?.state !== 'new') {
+        // The docs wait for the code: a New doc card only once its code PR is open or merged (the person, 2026-12-01).
         out.push({
           ...base, subject: `docs:${ prKey(issue.repo, issue.number) }`, key: `docs:${ prKey(issue.repo, issue.number) }`, task: 'docs-not-started', title: `#${ issue.number } Docs: ${ issue.title }`,
           needs: TASKS['docs-not-started'].label, why: 'It needs its docs as well (require/doc), and no docs PR is open or merged.', origin: 'docs', data: { issue },

@@ -16,8 +16,9 @@
  *
  * A track is `new` with no pull request, `ongoing` with an open one, `done` once one is merged; a closed, unmerged one
  * counts for nothing. Next up draws a track that is not done as one card: code as the issue's card (New work) or its
- * pull request's (Development), docs as a "Docs:" card (New doc) or the docs pull request's (Documentation). So an
- * issue with require/doc can be on the list twice, once a track. Pure, for tests/link-rules.test.mjs.
+ * pull request's (Development), docs as a "Docs:" card (New doc) or the docs pull request's (Documentation). The docs
+ * follow the code: a New doc card only once the code's pull request is open or merged. So an issue with require/doc
+ * can be on the list twice, once a track. Pure, for tests/link-rules.test.mjs.
  */
 
 const lower = (v) => String(v || '').toLowerCase();

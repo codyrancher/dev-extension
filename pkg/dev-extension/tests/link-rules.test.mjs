@@ -102,11 +102,13 @@ test('harvester#12135 (code merged, docs PR closed): one New doc card that opens
   assert.equal(nextUpTone(cards[0]).tone, 'attention');
 });
 
-test('an issue with require/doc and nothing started is on the list twice: New work and New doc', () => {
-  const cards = cardsOf([assigned(7, ['require/doc'], [])]);
+test('the docs follow the code: with require/doc and nothing started, only New work; once the code PR is open, New doc too', () => {
+  assert.deepEqual(cardsOf([assigned(7, ['require/doc'], [])]).map((c) => [c.task, nextUpKindOf(c)]), [['issue-not-started', 'new']]);
+  const open = cardsOf([assigned(7, ['require/doc'], [pr('harvester/harvester-ui-extension', 9, 'OPEN')])]);
 
-  assert.deepEqual(cards.map((c) => [c.task, nextUpKindOf(c)]), [['docs-not-started', 'newdoc'], ['issue-not-started', 'new']]);
-  assert.notEqual(cards[0].subject, cards[1].subject, 'two rows, never folded into one');
+  assert.deepEqual(open.map((c) => [c.task, nextUpKindOf(c)]), [['docs-not-started', 'newdoc']], 'the code is the PR\'s own card');
+  // A docs PR already open shows in Documentation whatever the code's state.
+  assert.deepEqual(cardsOf([assigned(7, ['require/doc'], [pr('harvester/docs', 3, 'OPEN')])]).map((c) => c.task), ['docs-in-progress', 'issue-not-started']);
 });
 
 test('both tracks done: no card; an issue without require/doc: only its code card', () => {
