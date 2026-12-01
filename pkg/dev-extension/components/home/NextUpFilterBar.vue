@@ -1,12 +1,18 @@
 <script>
 // Next up's filter line (next-up-filter.mjs): the type of work as tabs with their counts, as the pull request view's
-// tabs are, and the repository as one button whose picker lists the repositories by owner - a whole owner, or one
-// repository - with a search once there are more than eight. Each owner and repository has a checkbox, as a calendar
-// list does: untick one and it leaves Next up altogether (`hidden`), its cards and its counts. It only chooses:
-// NextUpWidget keeps the choices in the person's preferences and filters the cards, and the tabs control its list
-// (`next-up-<filter>`).
+// tabs are, and the repository as one button. Its picker is laid out as the tables' View menu (rancher/dashboard
+// TableViewControls: a list with checkmarks, a separator, a reset, and a row that says its value and opens a panel of
+// its own), drawn with Workbench's own rows:
+//
+//   - the Repository panel: every repository, the owners collapsed but the chosen one's, each owner's own row taking
+//     all of it, with a search past eight; under a separator, "Show in Next up  21 of 22  ›";
+//   - the Show in Next up panel: a checkmark per owner and repository, as the View menu's columns have: untick one and
+//     it leaves Next up altogether (`hidden`), its cards and its counts; under a separator, the reset.
+//
+// It only chooses: NextUpWidget keeps the choices (the person's preferences and this browser's copy) and filters the
+// cards, and the tabs control its list (`next-up-<filter>`).
 import {
-  Box, Divider, Row, Spacer, Stack, UiButton, UiCheckbox, UiDot, UiIconButton, UiInput, UiMenuItem, UiPopover, UiTabBar, UiText,
+  Box, Divider, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiIconButton, UiInput, UiMenuItem, UiPopover, UiTabBar, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 import {
@@ -23,7 +29,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, Divider, Row, Spacer, Stack, UiButton, UiCheckbox, UiDot, UiIconButton, UiInput, UiMenuItem, UiPopover, UiTabBar, UiText,
+    Box, Divider, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiIconButton, UiInput, UiMenuItem, UiPopover, UiTabBar, UiText,
   },
 
   props: {
@@ -62,7 +68,9 @@ export default {
   emits: ['update:filter', 'update:repo', 'update:hidden'],
 
   data() {
-    return { open: false, search: '' };
+    return {
+      open: false, search: '', panel: 'repo', opened: {},
+    };
   },
 
   computed: {
@@ -70,25 +78,33 @@ export default {
       return NEXT_UP_FILTERS.map((f) => ({ id: f.id, label: f.label, count: this.counts[f.id] ?? 0 }));
     },
 
-    /** The picker's list within the chosen type of work, searched as typed. */
+    /** The picker's list within the chosen type of work, searched as typed, with what is left out marked. */
     groups() {
       return nextUpRepoGroups(this.items, this.context, {
         filter: this.filter, repo: this.repo, search: this.search, hidden: this.hidden,
       });
     },
 
-    /** How many repositories there are to choose between, before the search. */
-    repoCount() {
-      return nextUpRepoGroups(this.items, this.context, { filter: this.filter, repo: this.repo }).owners.reduce((n, o) => n + o.repos.length, 0);
+    /** The Repository panel's owners: only what is still in Next up. */
+    repoOwners() {
+      return this.groups.owners.filter((o) => !o.hidden).map((o) => ({ ...o, repos: o.repos.filter((r) => !r.hidden) })).filter((o) => o.repos.length);
+    },
+
+    /** Every repository there is to choose between, before the search, and how many of them are still in. */
+    tally() {
+      const all = nextUpRepoGroups(this.items, this.context, { filter: this.filter, hidden: this.hidden }).owners;
+      const repos = all.flatMap((o) => o.repos.map((r) => ({ ...r, out: o.hidden || r.hidden })));
+
+      return { total: repos.length, shown: repos.filter((r) => !r.out).length };
     },
 
     searchable() {
-      return this.repoCount > SEARCH_FROM;
+      return this.tally.total > SEARCH_FROM;
     },
 
-    /** The picker, when there are two repositories to choose between, or one is chosen. */
+    /** The picker, when there are two repositories to choose between, one is chosen, or some are left out. */
     pickerShown() {
-      return this.repoCount > 1 || !!this.repo;
+      return this.tally.total > 1 || !!this.repo || this.hidden.length > 0;
     },
 
     label() {
@@ -106,11 +122,30 @@ export default {
       return `var(--dev-hue-${ ownerHue(owner) })`;
     },
 
-    /** A checkbox: tick to bring a repository or a whole owner (`owner/*`) back into Next up, untick to leave it out. */
-    show(id, on) {
+    /**
+     * Whether an owner's repositories are open under it: as the person left it this visit, else open when it holds the
+     * chosen repository, and always while searching.
+     */
+    isOpen(group) {
+      if (this.search) {
+        return true;
+      }
+      if (group.owner in this.opened) {
+        return this.opened[group.owner];
+      }
+
+      return !!this.repo && this.repo !== group.id && this.repo.startsWith(`${ group.owner }/`);
+    },
+
+    toggleOpen(group) {
+      this.opened = { ...this.opened, [group.owner]: !this.isOpen(group) };
+    },
+
+    /** A checkmark row: bring a repository or a whole owner (`owner/*`) back into Next up, or leave it out. */
+    toggleShown(id, out) {
       const rest = this.hidden.filter((h) => h !== id);
 
-      this.$emit('update:hidden', on ? rest : [...rest, id]);
+      this.$emit('update:hidden', out ? rest : [...rest, id]);
     },
 
     /** A repository, a whole owner, or every repository (''): the picker closes and the widget takes it. */
@@ -121,7 +156,14 @@ export default {
       }
     },
 
-    /** The button: open the picker with its search empty and focused, or close it. */
+    /** Move between the two panels, the search kept for the one opened. */
+    goTo(panel) {
+      this.panel = panel;
+      this.search = '';
+      this.$nextTick(() => this.$refs.search?.focus?.());
+    },
+
+    /** The button: open the picker on its Repository panel with its search empty and focused, or close it. */
     toggle() {
       if (this.open) {
         this.close();
@@ -129,6 +171,7 @@ export default {
         return;
       }
       this.search = '';
+      this.panel = 'repo';
       this.open = true;
       this.$nextTick(() => this.$refs.search?.focus?.());
     },
@@ -193,23 +236,21 @@ export default {
       :open="open"
       :anchor="anchorEl()"
       :sheet="narrow"
-      aria-label="Choose a repository"
+      :aria-label="panel === 'repo' ? 'Choose a repository' : 'Show in Next up'"
       @close="close"
     >
       <Box
         :pad="narrow ? 4 : 2"
         :max-width="narrow ? '' : '320px'"
-        :max-height="narrow ? '70vh' : 'min(440px, 60vh)'"
+        :max-height="narrow ? '70vh' : 'min(480px, 64vh)'"
         scroll="y"
-        data-testid="next-up-repo-picker"
+        :data-testid="panel === 'repo' ? 'next-up-repo-picker' : 'next-up-show-picker'"
       >
-        <Stack gap="1">
-          <UiText
-            size="xs"
-            tone="muted"
-          >
-            Untick an owner or a repository to leave it out of Next up.
-          </UiText>
+        <!-- ── The Repository panel ── -->
+        <Stack
+          v-if="panel === 'repo'"
+          gap="1"
+        >
           <UiInput
             v-if="searchable"
             ref="search"
@@ -224,6 +265,17 @@ export default {
             data-testid="next-up-repo-all"
             @click="chooseRepo('')"
           >
+            <Box
+              min-width="16px"
+              :shrink="false"
+            >
+              <UiIcon
+                v-if="!repo"
+                name="icon-checkmark"
+                size="sm"
+                tone="accent"
+              />
+            </Box>
             <UiText size="xs">
               All repositories
             </UiText>
@@ -236,31 +288,206 @@ export default {
               {{ groups.total }}
             </UiText>
           </UiMenuItem>
+          <Divider />
+          <template
+            v-for="group in repoOwners"
+            :key="group.id"
+          >
+            <!-- An owner: its chevron folds its repositories; its row takes all of it (all of Harvester's). -->
+            <Row gap="0">
+              <UiIconButton
+                :icon="isOpen(group) ? 'icon-chevron-down' : 'icon-chevron-right'"
+                size="sm"
+                :aria-label="`${ isOpen(group) ? 'Fold' : 'Open' } ${ group.owner }'s repositories`"
+                :aria-expanded="isOpen(group) ? 'true' : 'false'"
+                :data-testid="`next-up-repo-fold-${ group.owner }`"
+                @click="toggleOpen(group)"
+              />
+              <UiMenuItem
+                :selected="repo === group.id"
+                :data-testid="`next-up-repo-owner-${ group.owner }`"
+                @click="chooseRepo(group.id)"
+              >
+                <Box
+                  min-width="16px"
+                  :shrink="false"
+                >
+                  <UiIcon
+                    v-if="repo === group.id"
+                    name="icon-checkmark"
+                    size="sm"
+                    tone="accent"
+                  />
+                </Box>
+                <UiDot
+                  size="sm"
+                  :color="colorOf(group.owner)"
+                />
+                <UiText
+                  size="xs"
+                  weight="semibold"
+                >
+                  {{ group.owner }}
+                </UiText>
+                <Spacer />
+                <UiText
+                  size="xs"
+                  tone="muted"
+                  tabular
+                >
+                  {{ group.repos.reduce((n, r) => n + r.count, 0) }}
+                </UiText>
+              </UiMenuItem>
+            </Row>
+            <template v-if="isOpen(group)">
+              <UiMenuItem
+                v-for="r in group.repos"
+                :key="r.id"
+                :selected="repo === r.id"
+                :data-testid="`next-up-repo-${ r.id }`"
+                @click="chooseRepo(r.id)"
+              >
+                <!-- Stepped in under its owner's name: the chevron's width, then the checkmark's column. -->
+                <Box
+                  min-width="28px"
+                  :shrink="false"
+                />
+                <Box
+                  min-width="16px"
+                  :shrink="false"
+                >
+                  <UiIcon
+                    v-if="repo === r.id"
+                    name="icon-checkmark"
+                    size="sm"
+                    tone="accent"
+                  />
+                </Box>
+                <UiText size="xs">
+                  {{ r.name }}
+                </UiText>
+                <Spacer />
+                <UiText
+                  size="xs"
+                  tone="muted"
+                  tabular
+                >
+                  {{ r.count }}
+                </UiText>
+              </UiMenuItem>
+            </template>
+          </template>
+          <UiText
+            v-if="search && !repoOwners.length"
+            size="xs"
+            tone="muted"
+          >
+            No repository with cards matches "{{ search }}".
+          </UiText>
+          <Divider />
+          <!-- As the View menu's "Columns configuration": its value on the right, and a panel of its own. -->
+          <UiMenuItem
+            data-testid="next-up-show-open"
+            @click="goTo('show')"
+          >
+            <Box
+              min-width="16px"
+              :shrink="false"
+            />
+            <UiText size="xs">
+              Show in Next up
+            </UiText>
+            <Spacer />
+            <UiText
+              size="xs"
+              tone="muted"
+              tabular
+            >
+              {{ tally.shown }} of {{ tally.total }}
+            </UiText>
+            <UiIcon
+              name="icon-chevron-right"
+              size="sm"
+              tone="muted"
+            />
+          </UiMenuItem>
+        </Stack>
+
+        <!-- ── The Show in Next up panel ── -->
+        <Stack
+          v-else
+          gap="1"
+        >
+          <UiMenuItem
+            data-testid="next-up-show-back"
+            @click="goTo('repo')"
+          >
+            <UiIcon
+              name="icon-chevron-left"
+              size="sm"
+              tone="muted"
+            />
+            <UiText
+              size="xs"
+              weight="semibold"
+            >
+              Show in Next up
+            </UiText>
+            <Spacer />
+            <UiText
+              size="xs"
+              tone="muted"
+              tabular
+            >
+              {{ tally.shown }} of {{ tally.total }}
+            </UiText>
+          </UiMenuItem>
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            Untick an owner or a repository to leave it out of Next up, its cards and its counts.
+          </UiText>
+          <UiInput
+            v-if="searchable"
+            ref="search"
+            v-model="search"
+            type="search"
+            placeholder="Find a repository"
+            aria-label="Find a repository"
+            clearable
+          />
+          <Divider />
           <template
             v-for="group in groups.owners"
             :key="group.id"
           >
-            <Divider />
-            <!--
-              An owner's own row takes every repository of it: all of Harvester's, all of Longhorn's. Its checkbox
-              leaves the whole owner out of Next up; its repositories' checkboxes wait until it is back.
-            -->
-            <Row gap="1">
-              <UiCheckbox
-                :model-value="!group.hidden"
-                :data-testid="`next-up-show-owner-${ group.owner }`"
-                @update:model-value="show(group.id, $event)"
-              >
-                <UiText sr-only>
-                  Show {{ group.owner }}'s repositories in Next up
-                </UiText>
-              </UiCheckbox>
+            <Row gap="0">
+              <UiIconButton
+                :icon="isOpen(group) ? 'icon-chevron-down' : 'icon-chevron-right'"
+                size="sm"
+                :aria-label="`${ isOpen(group) ? 'Fold' : 'Open' } ${ group.owner }'s repositories`"
+                :aria-expanded="isOpen(group) ? 'true' : 'false'"
+                :data-testid="`next-up-show-fold-${ group.owner }`"
+                @click="toggleOpen(group)"
+              />
               <UiMenuItem
-                :selected="repo === group.id"
-                :disabled="group.hidden"
-                :data-testid="`next-up-repo-owner-${ group.owner }`"
-                @click="chooseRepo(group.id)"
+                role="menuitemcheckbox"
+                :aria-checked="group.hidden ? 'false' : 'true'"
+                :data-testid="`next-up-show-owner-${ group.owner }`"
+                @click="toggleShown(group.id, group.hidden)"
               >
+                <Box
+                  min-width="16px"
+                  :shrink="false"
+                >
+                  <UiIcon
+                    v-if="!group.hidden"
+                    name="icon-checkmark"
+                    size="sm"
+                    tone="accent"
+                  />
+                </Box>
                 <UiDot
                   size="sm"
                   :color="colorOf(group.owner)"
@@ -282,33 +509,31 @@ export default {
                 </UiText>
               </UiMenuItem>
             </Row>
-            <Row
-              v-for="r in group.repos"
-              :key="r.id"
-              gap="1"
-            >
-              <!-- Every checkbox in one column; the repository's name steps in under its owner's. -->
-              <UiCheckbox
-                :model-value="!r.hidden && !group.hidden"
+            <template v-if="isOpen(group)">
+              <UiMenuItem
+                v-for="r in group.repos"
+                :key="r.id"
+                role="menuitemcheckbox"
+                :aria-checked="r.hidden || group.hidden ? 'false' : 'true'"
                 :disabled="group.hidden"
                 :data-testid="`next-up-show-${ r.id }`"
-                @update:model-value="show(r.id, $event)"
+                @click="toggleShown(r.id, r.hidden)"
               >
-                <UiText sr-only>
-                  Show {{ r.id }} in Next up
-                </UiText>
-              </UiCheckbox>
-              <UiMenuItem
-                :selected="repo === r.id"
-                :disabled="r.hidden || group.hidden"
-                :data-testid="`next-up-repo-${ r.id }`"
-                @click="chooseRepo(r.id)"
-              >
-                <!-- The indent: as wide as the owner's dot and its gap, plus a step, so a name sits under its owner's. -->
                 <Box
-                  min-width="20px"
+                  min-width="28px"
                   :shrink="false"
                 />
+                <Box
+                  min-width="16px"
+                  :shrink="false"
+                >
+                  <UiIcon
+                    v-if="!r.hidden && !group.hidden"
+                    name="icon-checkmark"
+                    size="sm"
+                    tone="accent"
+                  />
+                </Box>
                 <UiText
                   size="xs"
                   :tone="r.hidden || group.hidden ? 'muted' : 'default'"
@@ -324,27 +549,23 @@ export default {
                   {{ r.count }}
                 </UiText>
               </UiMenuItem>
-            </Row>
+            </template>
           </template>
-          <UiText
-            v-if="search && !groups.owners.length"
-            size="xs"
-            tone="muted"
+          <Divider />
+          <!-- The reset, as the View menu's: every repository back in. -->
+          <UiMenuItem
+            :disabled="!hidden.length"
+            data-testid="next-up-show-all"
+            @click="$emit('update:hidden', [])"
           >
-            No repository with cards matches "{{ search }}".
-          </UiText>
-          <!-- Once anything is left out, one press brings everything back. -->
-          <template v-if="hidden.length">
-            <Divider />
-            <UiButton
-              variant="link"
-              size="small"
-              data-testid="next-up-show-all"
-              @click="$emit('update:hidden', [])"
-            >
-              Show every repository again
-            </UiButton>
-          </template>
+            <Box
+              min-width="16px"
+              :shrink="false"
+            />
+            <UiText size="xs">
+              Reset · show every repository
+            </UiText>
+          </UiMenuItem>
         </Stack>
       </Box>
     </UiPopover>
