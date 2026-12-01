@@ -235,8 +235,9 @@ export function updatedLine(refs = [], now = Date.now(), dateOf = (when) => new 
 export const REVIEWER_STATES = {
   changes:   { icon: 'icon-error', tone: 'error', label: 'requested changes' },
   approved:  { icon: 'icon-checkmark', tone: 'done', label: 'approved' },
-  again:     { icon: 'icon-dot-open', tone: 'attention', label: 'was asked to look again' },
-  awaiting:  { icon: 'icon-dot-open', tone: 'attention', label: 'has not reviewed yet' },
+  // A clock for who is waited on: a hollow circle read as an unticked radio button (the design review, 2026-12-01).
+  again:     { icon: 'icon-history', tone: 'attention', label: 'was asked to look again' },
+  awaiting:  { icon: 'icon-history', tone: 'attention', label: 'has not reviewed yet' },
   commented: { icon: 'icon-comment', tone: 'muted', label: 'commented' },
   dismissed: { icon: 'icon-dot-open', tone: 'muted', label: 'had their review dismissed' },
 };

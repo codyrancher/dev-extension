@@ -56,14 +56,19 @@ export const WORKBENCH_SECTIONS = [
   },
 ];
 
+/** How many more cards a section's Show more brings: a step, not the whole of a long section at once. */
+export const WORKBENCH_STEP = 20;
+
 /**
- * The ordered cards as sections, `[{ ...section, items, shown }]`, only those with cards: `shown` its first `cap`, or
- * all of them once the person opened it (`opened[id]`). `rankOf(item)` is workbenchRank's answer for a card.
+ * The ordered cards as sections, `[{ ...section, items, shown }]`, only those with cards: `shown` its first `cap`, and
+ * WORKBENCH_STEP more for each time the person asked (`opened[id]`, a count; `true` for every one).
  */
 export function workbenchSections(items, rankOf, opened = {}) {
   return WORKBENCH_SECTIONS.map((section) => {
     const mine = (items || []).filter((item) => (rankOf(item) || ATTENTION_RANK.moving) === section.rank);
+    const asked = opened[section.id];
+    const count = asked === true ? mine.length : section.cap + (Number(asked) || 0) * WORKBENCH_STEP;
 
-    return { ...section, items: mine, shown: opened[section.id] ? mine : mine.slice(0, section.cap) };
+    return { ...section, items: mine, shown: mine.slice(0, count) };
   }).filter((section) => section.items.length);
 }

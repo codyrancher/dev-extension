@@ -37,6 +37,12 @@ export default {
       default: false,
     },
 
+    /** The dot's own color on a badge left in its tone: the hue says which column, the badge stays neutral. */
+    dotColor: {
+      type:    String,
+      default: '',
+    },
+
     /** A scoped label's scope (`kind` of `kind/bug`): drawn as the first half, on a stronger fill; the slot is the value. */
     scope: {
       type:    String,
@@ -51,7 +57,7 @@ export default {
     v-clean-tooltip="title || undefined"
     class="ui-badge"
     :class="[color ? 'ui-badge--colored' : `ui-badge--tone-${ tone }`, `ui-badge--size-${ size }`, { 'ui-badge--dot': dot, 'ui-badge--scoped': !!scope }]"
-    :style="color ? { '--ui-badge-color': color } : undefined"
+    :style="color || dotColor ? { ...(color ? { '--ui-badge-color': color } : {}), ...(dotColor ? { '--ui-badge-dot': dotColor } : {}) } : undefined"
   >
     <template v-if="scope">
       <span class="ui-badge__scope">{{ scope }}</span>
@@ -122,7 +128,7 @@ export default {
     width:         6px;
     height:        6px;
     border-radius: 50%;
-    background:    var(--ui-badge-color, currentColor);
+    background:    var(--ui-badge-dot, var(--ui-badge-color, currentColor));
   }
 
   // A scoped label: the scope on a stronger fill of the color, the value on the badge's own, as one pill.

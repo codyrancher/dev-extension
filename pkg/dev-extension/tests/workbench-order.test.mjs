@@ -49,5 +49,8 @@ test('sections in rank order, each with its first cards and the rest behind its 
 
   assert.deepEqual(sections.map((s) => [s.id, s.items.length, s.shown.length]), [['asking', 9, 9], ['mine', 8, 6], ['theirs', 2, 2], ['done', 4, 3]], 'no In progress: none of it');
   assert.equal(workbenchSections(items, (i) => i.r, { mine: true }).find((s) => s.id === 'mine').shown.length, 8);
+  const long = at(2, 70);
+
+  assert.deepEqual([0, 1, 2, 4].map((n) => workbenchSections(long, (i) => i.r, { mine: n })[0].shown.length), [6, 26, 46, 70], 'twenty more a step');
   assert.deepEqual(WORKBENCH_SECTIONS.map((s) => s.title), ['Agents asking you', 'Your turn', 'Waiting on others', 'In progress', 'Ready to wrap up']);
 });

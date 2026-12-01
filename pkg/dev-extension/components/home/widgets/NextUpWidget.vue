@@ -44,7 +44,14 @@ import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs
 import {
   attentionTone, attentionReason, agentBackgroundOf, attentionRank,
 } from '../../../workspace-status';
-import { workbenchRank, workbenchOrder, workbenchSections } from '../../../workbench-order.mjs';
+import {
+  workbenchRank, workbenchOrder, workbenchSections, WORKBENCH_STEP,
+} from '../../../workbench-order.mjs';
+
+/** Each section's dot, in its cards' edge color (UiItemCard's tones). */
+const SECTION_COLORS = {
+  asking: 'var(--status-asking)', mine: 'var(--status-attention)', theirs: 'var(--status-waiting)', moving: 'var(--status-working)', done: 'var(--status-done)',
+};
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
 import { emptySentence } from '../../../first-run-copy.mjs';
@@ -181,7 +188,7 @@ export default {
       orderWaited: false,
       /** How many cards one row of the grid holds at this width (280px minimum, 10px gap; three on a phone). */
       perRow: 0,
-      HERO_FILLED, MENU_MIN, MENU_MAX, REVIEWER_STATES, REVIEWERS_SHOWN,
+      HERO_FILLED, MENU_MIN, MENU_MAX, REVIEWER_STATES, REVIEWERS_SHOWN, SECTION_COLORS, WORKBENCH_STEP,
       /** Groups shown whole, and groups whose snoozed rows are shown. */
       whole: {}, snoozedOpen: {},
       /** The list as it was when focus went into it, held still (criterion 29), and its order then. */
@@ -1681,10 +1688,12 @@ export default {
                 align="center"
                 wrap
               >
+                <!-- The section's dot in its cards' edge color: the heading teaches what the edges mean. -->
+                <UiDot :color="SECTION_COLORS[section.id]" />
                 <UiHeading :level="3">
                   {{ section.title }}
                 </UiHeading>
-                <UiBadge size="xs">
+                <UiBadge size="sm">
                   {{ section.items.length }}
                 </UiBadge>
                 <UiText
@@ -1745,6 +1754,7 @@ export default {
                       :key="r.kind"
                       :href="r.url"
                       external
+                      tone="default"
                       :aria-label="`${ r.kind === 'pr' ? 'Pull request' : 'Issue' } ${ r.ref } on GitHub`"
                       :data-testid="`next-up-ref-${ r.kind }`"
                     >
@@ -1772,6 +1782,7 @@ export default {
                         v-if="milestoneOf(item).url"
                         :href="milestoneOf(item).url"
                         external
+                        tone="default"
                         :aria-label="`Milestone ${ milestoneOf(item).title } on GitHub`"
                       >
                         {{ milestoneOf(item).title }}
@@ -1854,7 +1865,7 @@ export default {
                             v-for="b in boardOf(item)"
                             :key="`${ b.project }:${ b.name }`"
                             :title="b.title"
-                            :color="b.color"
+                            :dot-color="b.color"
                             dot
                             size="xs"
                             data-testid="next-up-board"
@@ -2111,18 +2122,32 @@ export default {
                           align="center"
                           data-testid="next-up-workspace"
                         >
-                          <UiIcon
-                            name="icon-folder"
+                          <!-- One there: an accent badge with its name, so a card with one stands out; none: quiet words. -->
+                          <UiBadge
+                            v-if="workspaceCaptionOf(item).name"
+                            tone="accent"
                             size="xs"
-                            :tone="workspaceCaptionOf(item).name ? 'accent' : 'muted'"
-                          />
-                          <UiText
-                            size="xs"
-                            :tone="workspaceCaptionOf(item).name ? 'secondary' : 'muted'"
-                            truncate
                           >
-                            {{ workspaceCaptionOf(item).name || 'No workspace yet' }}
-                          </UiText>
+                            <UiIcon
+                              name="icon-folder"
+                              size="xs"
+                              tone="accent"
+                            />
+                            {{ workspaceCaptionOf(item).name }}
+                          </UiBadge>
+                          <template v-else>
+                            <UiIcon
+                              name="icon-folder"
+                              size="xs"
+                              tone="muted"
+                            />
+                            <UiText
+                              size="xs"
+                              tone="muted"
+                            >
+                              No workspace yet
+                            </UiText>
+                          </template>
                           <UiText
                             v-if="workspaceCaptionOf(item).agent"
                             size="xs"
@@ -2173,15 +2198,30 @@ export default {
                   </template>
                 </UiItemCard>
               </UiList>
-              <Row v-if="section.items.length > section.cap">
+              <!-- Twenty more at a time (workbench-order.mjs WORKBENCH_STEP), and back to the first few once asked. -->
+              <Row
+                v-if="section.items.length > section.cap"
+                gap="2"
+              >
                 <UiButton
+                  v-if="section.shown.length < section.items.length"
                   variant="tertiary"
                   size="small"
-                  :right-icon="whole[section.id] ? 'chevron-up' : 'chevron-down'"
+                  right-icon="chevron-down"
                   :data-testid="`workbench-more-${ section.id }`"
-                  @click="whole = { ...whole, [section.id]: !whole[section.id] }"
+                  @click="whole = { ...whole, [section.id]: (Number(whole[section.id]) || 0) + 1 }"
                 >
-                  {{ whole[section.id] ? `Show fewer in ${ section.title }` : `Show ${ section.items.length - section.shown.length } more in ${ section.title }` }}
+                  Show {{ Math.min(WORKBENCH_STEP, section.items.length - section.shown.length) }} more of {{ section.items.length - section.shown.length }}
+                </UiButton>
+                <UiButton
+                  v-if="whole[section.id]"
+                  variant="tertiary"
+                  size="small"
+                  right-icon="chevron-up"
+                  :data-testid="`workbench-fewer-${ section.id }`"
+                  @click="whole = { ...whole, [section.id]: 0 }"
+                >
+                  Show fewer
                 </UiButton>
               </Row>
             </Stack>
