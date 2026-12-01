@@ -538,7 +538,9 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
   const pins = {
     // Re-pinned 2026-11-28: a batch GitHub could not answer (cut off, ~29s) is read again in sevens (myWorkNodesRead),
     // and the status counts what came back with nothing (`unread`); the poll is otherwise as it was.
-    'async function pollGithubEvents(': '325d4446eaff056d112e822646e6aa24bf134e2bc989d21942be0356e137bfee',
+    // Re-pinned 2026-12-01: the pull requests read whole have their "Related Issue"'s milestone read by its url
+    // (myWorkRelatedMilestones), one query after the shows are made; the poll is otherwise as it was.
+    'async function pollGithubEvents(': 'f2f67e973ac0233bc1aa0c237549abd79a12f34adbc0fe7181726219c7c7700a',
     'async function lightGithubRead(':  '3bc5e34d140ad8e1a62451901c5855dba5bbc051787f604042b0f692b1054427',
     'async function recordAutoEvents(': '681a555dfa2445b008efdc1e6d1df3c3a0be4cd2165f79b8c2a574505cd0148f',
     'function autoAppend(':             '2c5ebf4c4ec7160c5420d6fb40547ef6dd3ee1446f2f1d3490c5d2ddea78ac2d',

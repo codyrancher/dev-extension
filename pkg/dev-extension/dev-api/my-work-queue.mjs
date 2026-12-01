@@ -34,7 +34,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 4 (2026-12-01): `reviews`, each reviewer's latest review, and `relatedIssue`, a "Related Issue" section's issue.
 // 5 (2026-12-01): an issue's `prs`, the person's own pull requests that reference it, open or merged.
 // 6 (2026-12-01): a pull request's `milestone` (and its Url and Due), and the milestone of the issue it closes.
-export const MY_WORK_SHOW_VERSION = 6;
+// 7 (2026-12-01): a "Related Issue"'s milestone on `relatedIssue` (myWorkRelatedMilestones), read by the poll.
+export const MY_WORK_SHOW_VERSION = 7;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -369,6 +370,41 @@ export function myWorkIssuePrs(node, me = '') {
   }
 
   return [...seen.values()];
+}
+
+/** At most this many "Related Issue" milestones read in one query: a poll reads a handful of pull requests again. */
+export const MY_WORK_RELATED_MAX = 40;
+
+/**
+ * The milestone of the issue each pull request read this poll names under "Related Issue" (Harvester's template, which
+ * GitHub does not link, so the pull request's query cannot reach it), put on its show's `relatedIssue` flat as an
+ * issue row's: Next up draws the plan's milestone on every card (the person, 2026-12-01). One query by url
+ * (`resource`), an alias each, for the pull requests in `ids` only; `read(query)` is the poll's graphqlPartial. A read
+ * that fails leaves the shows as they were, and the issue's milestone is read again with its pull request.
+ */
+export async function myWorkRelatedMilestones(items, ids, read) {
+  const urls = [...new Set(ids.map((id) => items[id]?.show?.relatedIssue?.url).filter((u) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+$/.test(u || '')))].slice(0, MY_WORK_RELATED_MAX);
+
+  if (!urls.length) {
+    return;
+  }
+  let data;
+
+  try {
+    data = (await read(`query { ${ urls.map((u, i) => `r${ i }: resource(url: ${ JSON.stringify(u) }) { ... on Issue { milestone { title url dueOn } } }`).join(' ') } }`))?.data;
+  } catch {
+    return;
+  }
+  const byUrl = Object.fromEntries(urls.map((u, i) => [u, data?.[`r${ i }`]]));
+
+  for (const id of ids) {
+    const show = items[id]?.show;
+    const answer = byUrl[show?.relatedIssue?.url];
+
+    if (answer) {
+      items[id] = { ...items[id], show: { ...show, relatedIssue: { ...show.relatedIssue, ...myWorkMilestone(answer.milestone) } } };
+    }
+  }
 }
 
 /** How many items a batch the poll could not read whole is read again in: about a quarter of its DETAIL_BATCH. */

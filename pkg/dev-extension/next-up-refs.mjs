@@ -382,7 +382,7 @@ function milestoneFrom(row) {
  * to always see is the milestone ... an important piece of data"): `{ title, url, due, none }`, `title` '' when it has
  * none (the card says `none`), or null for a card that is neither (an agent's, a workspace's without a pull request).
  * The plan's first: the issue's own (an issue's or a docs card's, or the assigned issue a card's references name),
- * then the issue its pull request closes, then the pull request's own. A Jira bug's is its first fix version.
+ * then the issue its pull request closes or names under "Related Issue", then the pull request's own. A Jira bug's is its first fix version.
  */
 export function nextUpMilestone(item, context = {}) {
   if (item?.origin === 'bug') {
@@ -398,7 +398,7 @@ export function nextUpMilestone(item, context = {}) {
     return null;
   }
   const row = prRow || item?.data?.pr || null;
-  const found = milestoneFrom(item?.data?.issue) || milestoneFrom(issue ? context.issueRows?.[issue.ref] : null) || milestoneFrom(row?.issue) || milestoneFrom(row);
+  const found = milestoneFrom(item?.data?.issue) || milestoneFrom(issue ? context.issueRows?.[issue.ref] : null) || milestoneFrom(row?.issue) || milestoneFrom(row?.relatedIssue) || milestoneFrom(row);
 
   return { ...(found || { title: '', url: '', due: '' }), none: 'No milestone' };
 }

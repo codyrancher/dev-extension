@@ -168,7 +168,7 @@ import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
 } from './external-services.mjs';
 import {
-  MY_WORK_SETS, myWorkShow, myWorkShowStale, myWorkQueue, myWorkReads, myWorkReadPath, myWorkNodesRead,
+  MY_WORK_SETS, myWorkShow, myWorkShowStale, myWorkQueue, myWorkReads, myWorkReadPath, myWorkNodesRead, myWorkRelatedMilestones,
 } from './my-work-queue.mjs';
 import { jiraQueueRead } from '../jira-queue.mjs';
 import {
@@ -14198,6 +14198,8 @@ async function pollGithubEvents(force = false) {
         round.items[node.id] = { ...round.items[node.id], show: myWorkShow(node, me) };
       }
     }
+    // A "Related Issue"'s milestone, for the pull requests read now: GitHub does not link one, so it is read by its url.
+    await myWorkRelatedMilestones(round.items, nodes.map((n) => n.id), (query) => graphqlPartial(query, {}));
     auto.state.github = {
       items: round.items, baselined: round.baselined, sets: round.sets, polledAt: now, login: me, members: Object.fromEntries(MY_WORK_SETS.map((set) => [set, light.order?.[set] || []])),
     };

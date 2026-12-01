@@ -235,6 +235,7 @@ test('every GitHub or Jira card has its milestone, the plan\'s first: the issue\
 
   assert.equal(nextUpMilestone(pr({ issue: { number: 3, url: 'https://github.com/rancher/dashboard/issues/3', ...ms('v2.17.0') }, ...ms('v2.16.1') })).title, 'v2.17.0', 'the issue it closes');
   assert.equal(nextUpMilestone(pr({ ...ms('v2.16.1') })).title, 'v2.16.1', 'its own');
+  assert.equal(nextUpMilestone(pr({ relatedIssue: { number: 5, url: 'https://github.com/harvester/harvester/issues/5', ...ms('v1.11.0') } })).title, 'v1.11.0', 'the issue its Related Issue names');
   const assignedRow = { 'harvester/harvester#12': { number: 12, ...ms('v1.9.0') } };
 
   assert.equal(nextUpMilestone(pr({ relatedIssue: { number: 12, url: 'https://github.com/harvester/harvester/issues/12' } }), { issueRows: assignedRow }).title, 'v1.9.0', 'the assigned issue its Related Issue names');
