@@ -52,7 +52,41 @@ export default {
 
   emits: ['update:modelValue'],
 
+  data() {
+    return { moreStart: false, moreEnd: false };
+  },
+
+  watch: {
+    tabs() {
+      this.$nextTick(() => this.measure());
+    },
+  },
+
+  mounted() {
+    this.measure();
+    this.resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.measure());
+    this.resized?.observe(this.$el);
+  },
+
+  beforeUnmount() {
+    this.resized?.disconnect();
+  },
+
   methods: {
+    /**
+     * Whether tabs are hidden past either end of a strip that scrolls (the design review's third round, 2026-12-01: on
+     * a phone the strip ended mid-word at "Docu" and nothing said there were more): that end then fades out.
+     */
+    measure() {
+      const el = this.$el;
+
+      if (!el?.scrollWidth) {
+        return;
+      }
+      this.moreStart = el.scrollLeft > 1;
+      this.moreEnd = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    },
+
     /** The count's tone class, '' for the default ground. */
     countClass(tab) {
       const tone = tab.countTone || tab.tone || '';
@@ -86,9 +120,10 @@ export default {
 <template>
   <div
     class="ui-tab-bar"
-    :class="size ? `ui-tab-bar--${ size }` : ''"
+    :class="[size ? `ui-tab-bar--${ size }` : '', { 'ui-tab-bar--more-start': moreStart, 'ui-tab-bar--more-end': moreEnd }]"
     role="tablist"
     :aria-label="ariaLabel || undefined"
+    @scroll.passive="measure"
   >
     <button
       v-for="(tab, i) in tabs"
@@ -130,6 +165,19 @@ export default {
   overflow-x:    auto;
   border-bottom: 1px solid var(--border);
   scrollbar-width: none;
+}
+
+/* The end with more tabs past it fades out over 32px, so a cut tab reads as "more this way". */
+.ui-tab-bar--more-end {
+  mask-image: linear-gradient(to right, currentColor calc(100% - 32px), transparent);
+}
+
+.ui-tab-bar--more-start {
+  mask-image: linear-gradient(to left, currentColor calc(100% - 32px), transparent);
+}
+
+.ui-tab-bar--more-start.ui-tab-bar--more-end {
+  mask-image: linear-gradient(to right, transparent, currentColor 32px, currentColor calc(100% - 32px), transparent);
 }
 
 .ui-tab-bar__tab {

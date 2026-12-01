@@ -954,7 +954,12 @@ export default {
   .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead .ui-item-card__frame,
   .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-detail .ui-item-card__frame,
   .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead.ui-item-card--with-detail .ui-item-card__frame {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) var(--dev-card-action, 256px);
+    /*
+     * What it is at most 600 wide, so where it stands stays beside the title on a big screen rather than drifting to
+     * the card's middle (the design review's third round: x≈985 at 1920); the rest goes to the state column, whose
+     * blank is then before the action column, its own line down the right.
+     */
+    grid-template-columns: minmax(0, var(--dev-card-what, 600px)) minmax(300px, 1fr) var(--dev-card-action, 256px);
     /* A last free row takes what the state column adds, so the left column's lines stay together. */
     grid-template-rows:    auto auto auto 1fr auto;
     grid-template-areas:   "lead meta action" "title meta action" "excerpt meta action" ". meta action" "detail detail action";

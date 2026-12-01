@@ -111,13 +111,25 @@ export default {
     --ui-button-flush-h: 44px;
 
     justify-content: center;
-    min-height:      44px;
+  }
+
+  /*
+   * A touch row only around something to touch (the design review's third round, 2026-12-01): words under the
+   * button ("No workspace yet") floated in an empty 44px row.
+   */
+  .ui-decision-stack__link:has(a, button) {
+    min-height: 44px;
 
     > :deep(*) { flex: 1 1 0; justify-content: center; min-height: 44px; }
   }
 }
 
 @container ui-item-card (max-width: 597.98px) {
+  @include phone;
+}
+
+/* A stacked card (UiItemCard `stacked`) is its own container, by its own name. */
+@container ui-item-card-stacked (max-width: 597.98px) {
   @include phone;
 }
 
