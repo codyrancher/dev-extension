@@ -162,6 +162,7 @@ test('the person\'s own pull request: a draft, then GitHub\'s decision, "Review 
   assert.deepEqual(labels({ draft: true, reviewDecision: 'CHANGES_REQUESTED' }), ['Draft', 'Changes requested']);
   assert.deepEqual(labels({ reviewDecision: 'APPROVED' }), ['Approved']);
   assert.deepEqual(labels({ reviewDecision: 'REVIEW_REQUIRED' }), ['Waiting for review']);
+  assert.deepEqual(labels({ draft: true, reviewDecision: 'REVIEW_REQUIRED' }), ['Draft'], 'a draft is not waiting for review');
   assert.deepEqual(labels({ reviewDecision: '' }), []);
   assert.deepEqual(prDecision(null), []);
 });

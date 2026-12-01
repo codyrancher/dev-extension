@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TONE_RANK, workbenchRank, workbenchOrder, WORKBENCH_SECTIONS, workbenchSections, workbenchWithin,
+  TONE_RANK, workbenchRank, workbenchOrder, WORKBENCH_SECTIONS, workbenchSections, workbenchWithin, WORKBENCH_KIND,
 } from '../workbench-order.mjs';
 import { ATTENTION_RANK } from '../stage-derive.mjs';
 import { mineItems } from '../next-up.mjs';
@@ -33,9 +33,14 @@ test('an own pull request with nothing to do is still a card, in Development: wa
   });
   const [waiting] = mineItems([pr({})]);
 
-  assert.deepEqual([waiting.task, waiting.why, nextUpKindOf(waiting)], ['pr-ongoing', 'Waiting for @octo-reviewer', 'development']);
+  // The reviewers are the card's review row; its line adds what the row does not say (the design review, 2026-12-01).
+  assert.deepEqual([waiting.task, waiting.why, nextUpKindOf(waiting)], ['pr-ongoing', '', 'development']);
   assert.equal(nextUpTone(waiting).tone, 'waiting');
-  assert.equal(mineItems([pr({ checks: { failing: 0, pending: 3, total: 49 } })])[0].why, 'Waiting for @octo-reviewer · 3 checks running');
+  assert.equal(mineItems([pr({ checks: { failing: 0, pending: 3, total: 49 } })])[0].why, '3 checks running');
+  const still = new Date(Date.now() - 9 * 86_400_000 - 3_600_000).toISOString();
+
+  assert.equal(mineItems([pr({ updatedAt: still })])[0].why, 'No activity for 9 days');
+  assert.equal(mineItems([pr({ updatedAt: new Date(Date.now() - 86_400_000).toISOString() })])[0].why, '', 'a day is not still');
   const [draft] = mineItems([pr({ draft: true, checks: { failing: 0, pending: 1, total: 4 } })]);
 
   assert.deepEqual([draft.task, nextUpTone(draft).tone], ['pr-ongoing', 'attention']);
@@ -55,40 +60,48 @@ test('sections in rank order, each with its first cards and the rest behind its 
   assert.deepEqual(WORKBENCH_SECTIONS.map((s) => s.title), ['Agents asking you', 'Your turn', 'Waiting on others', 'In progress', 'Ready to wrap up']);
 });
 
-// ── Inside a section: a milestone due soon first, then any milestone, then none; each by its last change (2026-12-01) ──
+// ── Inside a section (2026-12-01): due soon, then the kind of work, then a milestone, then the last change ──
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const ms = (title, due = '') => ({ title, url: '', due, none: 'No milestone' });
 const at = (pr, issue = '') => [issue && { kind: 'issue', updatedAt: issue }, pr && { kind: 'pr', updatedAt: pr }].filter(Boolean);
+const within = (milestone, pr, task = '') => workbenchWithin({ milestone, refs: at(pr), task }, NOW);
 
-test('the order inside a section: due soon (red or amber), then any milestone, then none', () => {
-  assert.deepEqual(workbenchWithin(ms('v1.10.0', '2026-12-10T00:00:00Z'), at('2026-11-01T00:00:00Z'), NOW), { bucket: 0, due: Date.parse('2026-12-10T00:00:00Z'), updated: Date.parse('2026-11-01T00:00:00Z') });
-  assert.equal(workbenchWithin(ms('v1.9.0', '2026-11-20T00:00:00Z'), [], NOW).bucket, 0, 'overdue');
-  assert.equal(workbenchWithin(ms('v1.14.0', '2027-01-22T00:00:00Z'), [], NOW).bucket, 1, 'due, not soon: a milestone like any other');
-  assert.equal(workbenchWithin(ms('v2.17.0'), [], NOW).bucket, 1);
-  assert.equal(workbenchWithin({ title: 'v2.14.1', url: '', due: '', none: 'No fix version' }, [], NOW).bucket, 1, 'a Jira fix version');
-  assert.equal(workbenchWithin(ms(''), [], NOW).bucket, 2);
-  assert.equal(workbenchWithin(null, [], NOW).bucket, 2);
-  assert.equal(workbenchWithin(null, at('2026-11-30T00:00:00Z', '2026-11-29T00:00:00Z'), NOW).updated, Date.parse('2026-11-30T00:00:00Z'), 'the pull request\'s date, as the card says');
-  assert.equal(workbenchWithin(null, at('', '2026-11-29T00:00:00Z'), NOW).updated, Date.parse('2026-11-29T00:00:00Z'), 'else the issue\'s');
+test('what orders a card inside its section', () => {
+  assert.deepEqual(workbenchWithin({ milestone: ms('v1.10.0', '2026-12-10T00:00:00Z'), refs: at('2026-11-01T00:00:00Z'), task: 'review-asked' }, NOW), {
+    soon: 0, due: Date.parse('2026-12-10T00:00:00Z'), kind: 0, milestone: 0, updated: Date.parse('2026-11-01T00:00:00Z'),
+  });
+  assert.equal(within(ms('v1.9.0', '2026-11-20T00:00:00Z')).soon, 0, 'overdue');
+  assert.deepEqual([within(ms('v1.14.0', '2027-01-22T00:00:00Z')).soon, within(ms('v1.14.0', '2027-01-22T00:00:00Z')).milestone], [1, 0], 'due, not soon: a milestone like any other');
+  assert.equal(within({ title: 'v2.14.1', url: '', due: '', none: 'No fix version' }).milestone, 0, 'a Jira fix version');
+  assert.equal(within(ms('')).milestone, 1);
+  assert.equal(within(null).milestone, 1);
+  assert.deepEqual(['review-asked', 'changes-requested', 'conflicts', 'issue-in-progress', 'issue-not-started', 'pick-up', 'something-else'].map((t) => WORKBENCH_KIND[t] ?? 3), [0, 1, 2, 3, 4, 4, 3]);
+  assert.equal(workbenchWithin({ refs: at('2026-11-30T00:00:00Z', '2026-11-29T00:00:00Z') }, NOW).updated, Date.parse('2026-11-30T00:00:00Z'), 'the pull request\'s date, as the card says');
+  assert.equal(workbenchWithin({ refs: at('', '2026-11-29T00:00:00Z') }, NOW).updated, Date.parse('2026-11-29T00:00:00Z'), 'else the issue\'s');
 });
 
-test('ranks first; inside a rank by milestone, then the most recent change; equal ones keep their order', () => {
-  const card = (key, r, milestone, pr) => ({ key, r, within: workbenchWithin(milestone, at(pr), NOW) });
+test('Your turn: due soon first, then a teammate\'s review before your stuck PR before backlog; then milestone, then the latest', () => {
+  const card = (key, milestone, pr, task) => ({ key, r: ATTENTION_RANK.mine, within: within(milestone, pr, task) });
   const items = [
-    card('none-old', 2, null, '2026-10-01T00:00:00Z'),
-    card('v217-old', 2, ms('v2.17.0'), '2026-11-01T00:00:00Z'),
-    card('theirs', 3, ms('v1.10.0', '2026-12-05T00:00:00Z'), '2026-11-30T00:00:00Z'),
-    card('none-new', 2, null, '2026-11-30T00:00:00Z'),
-    card('due-later', 2, ms('v1.10.0', '2026-12-12T00:00:00Z'), '2026-09-01T00:00:00Z'),
-    card('v217-new', 2, ms('v2.17.0'), '2026-11-28T00:00:00Z'),
-    card('due-first', 2, ms('v1.9.1', '2026-12-03T00:00:00Z'), '2026-08-01T00:00:00Z'),
-    card('same-a', 2, null, ''),
-    card('same-b', 2, null, ''),
+    card('backlog-new', ms('v2.17.0'), '2026-11-30T00:00:00Z', 'issue-not-started'),
+    card('review-old', null, '2026-10-01T00:00:00Z', 'review-asked'),
+    card('conflicts', ms('v2.17.0'), '2026-11-29T00:00:00Z', 'conflicts'),
+    card('review-v217', ms('v2.17.0'), '2026-11-01T00:00:00Z', 'review-asked'),
+    card('backlog-due', ms('v1.10.0', '2026-12-05T00:00:00Z'), '2026-08-01T00:00:00Z', 'issue-not-started'),
+    card('feedback', null, '2026-11-20T00:00:00Z', 'changes-requested'),
+    card('review-new', ms('v2.17.0'), '2026-11-28T00:00:00Z', 'review-asked'),
   ];
 
   assert.deepEqual(workbenchOrder(items, (i) => i.r, (i) => i.within).map((i) => i.key), [
-    'due-first', 'due-later', 'v217-new', 'v217-old', 'none-new', 'none-old', 'same-a', 'same-b', 'theirs',
+    'backlog-due', 'review-new', 'review-v217', 'review-old', 'feedback', 'conflicts', 'backlog-new',
   ]);
-  assert.deepEqual(workbenchOrder(items, (i) => i.r).map((i) => i.key).slice(0, 2), ['none-old', 'v217-old'], 'without withinOf: the order they came in');
+});
+
+test('Waiting on others: the longest waiting first (who to nudge); undated last; equal ones keep their order', () => {
+  const card = (key, pr) => ({ key, r: ATTENTION_RANK.theirs, within: within(null, pr, 'pr-ongoing') });
+  const items = [card('3h', '2026-12-01T09:00:00Z'), card('undated-a', ''), card('9d', '2026-11-22T00:00:00Z'), card('1d', '2026-11-30T12:00:00Z'), card('undated-b', '')];
+
+  assert.deepEqual(workbenchOrder(items, (i) => i.r, (i) => i.within).map((i) => i.key), ['9d', '1d', '3h', 'undated-a', 'undated-b']);
+  assert.deepEqual(workbenchOrder(items, (i) => i.r).map((i) => i.key)[0], '3h', 'without withinOf: the order they came in');
 });

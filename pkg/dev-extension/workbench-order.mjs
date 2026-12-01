@@ -3,7 +3,7 @@
 // what is the person's to move, then what waits on somebody else, then what is moving or not started, done last. A card
 // with a workspace is ranked as its workspace is, or by its own state when that is more urgent (a red check under a PR
 // in review); one without by its own state alone, the tone its left edge is drawn in (next-up-tone.mjs). Inside a
-// rank, a milestone due soon first, then by the last change (workbenchWithin); while focus is in the list it is held
+// rank, a milestone due soon first, then the kind of work, then by the last change (workbenchWithin); while focus is in the list it is held
 // still (NextUpWidget's frozen order), so nothing shuffles under the pointer. Pure, for tests/workbench-order.test.mjs.
 
 import { ATTENTION_RANK } from './stage-derive.mjs';
@@ -29,23 +29,37 @@ export function workbenchRank(tone, workspaceRank = 0) {
 }
 
 /**
- * What orders a card inside its section (the design review, 2026-12-01: 76 cards in Your turn in no order that meant
- * anything): `{ bucket, due, updated }`. Bucket 0 is a milestone overdue or due within two weeks, soonest first - the
- * cards whose milestone is drawn red or amber (next-up-refs.mjs milestoneDue); 1 is any other milestone, Jira's fix
- * version too; 2 is none.
- * Inside a bucket the most recently changed first, by the date the card says ("Updated 3 days ago": its pull request's,
- * else its issue's).
+ * What kind of work a card's task is, for the order inside a section (the design review, 2026-12-01: "unblocking a
+ * teammate beats starting backlog"): 0 somebody waits on the person's review; 1 a reviewer waits on the person's
+ * answer; 2 the person's pull request is stuck (conflicts, red checks, nobody asked); 3 work under way; 4 not started.
+ * A task not listed is 3.
  */
-export function workbenchWithin(milestone, refs = [], now = Date.now()) {
+export const WORKBENCH_KIND = {
+  'review-post': 0, 'review-findings': 0, 'review-response': 0, 'review-look-again': 0, 'review-asked': 0, 'review-unstarted': 0,
+  'reply-drafts': 1, 'changes-requested': 1, 'fix-feedback': 1, rerequest: 1,
+  conflicts: 2, 'pr-red': 2, 'needs-reviewers': 2, 'jira-urgent': 2,
+  'issue-not-started': 4, 'docs-not-started': 4, 'jira-bug': 4, 'pick-up': 4,
+};
+
+/**
+ * What orders a card inside its section, `{ soon, due, kind, milestone, updated }` (workbenchOrder compares them in
+ * that order). `soon` 0 is a milestone overdue or due within two weeks - drawn red or amber (next-up-refs.mjs
+ * milestoneDue) - soonest first; then the kind of work (WORKBENCH_KIND); then a card with a milestone (Jira's fix
+ * version too) before one without; then by the date the card says ("Updated 3 days ago": its pull request's, else its
+ * issue's) - the most recent first, except in Waiting on others, where the longest waiting is first (who to nudge).
+ */
+export function workbenchWithin({ milestone = null, refs = [], task = '' } = {}, now = Date.now()) {
   const due = Date.parse(milestone?.due || '');
   const soon = ['error', 'attention'].includes(milestoneDue(milestone?.due, now)?.tone);
   const dated = (refs || []).filter((r) => r?.updatedAt && Number.isFinite(Date.parse(r.updatedAt)));
   const lead = dated.find((r) => r.kind === 'pr') || dated[0];
 
   return {
-    bucket:  soon ? 0 : (milestone?.title ? 1 : 2),
-    due:     soon ? due : 0,
-    updated: lead ? Date.parse(lead.updatedAt) : 0,
+    soon:      soon ? 0 : 1,
+    due:       soon ? due : 0,
+    kind:      WORKBENCH_KIND[task] ?? 3,
+    milestone: milestone?.title ? 0 : 1,
+    updated:   lead ? Date.parse(lead.updatedAt) : 0,
   };
 }
 
@@ -55,11 +69,16 @@ export function workbenchWithin(milestone, refs = [], now = Date.now()) {
  */
 export function workbenchOrder(items, rankOf, withinOf = null) {
   const by = (a, b) => {
-    if (!withinOf) {
+    if (!a.within || !b.within) {
       return 0;
     }
+    const x = a.within;
+    const y = b.within;
+    // Waiting on others: the longest waiting first; everywhere else the latest change first. Undated cards last.
+    const stale = a.rank === ATTENTION_RANK.theirs;
+    const when = (x.updated && y.updated) ? (stale ? x.updated - y.updated : y.updated - x.updated) : (y.updated ? 1 : 0) - (x.updated ? 1 : 0);
 
-    return (a.within.bucket - b.within.bucket) || (a.within.due - b.within.due) || (b.within.updated - a.within.updated);
+    return (x.soon - y.soon) || (x.due - y.due) || (x.kind - y.kind) || (x.milestone - y.milestone) || when;
   };
 
   return (items || []).map((item, at) => ({

@@ -181,6 +181,8 @@ export default {
       cleared: {}, started: {}, busy: '',
       /** Cards just resolved, each its outcome row a few seconds: `{ label, undo, open, gone }` by key. */
       resolved: {},
+      /** The section under the jump bar (its chip marked), '' before the list is drawn. */
+      inView: '',
       // The order right from first paint (criterion 137): the list is drawn once what ranks it has landed.
       /** Whether the list has been drawn (latched: after that only the 6-second outcome rule moves a card). */
       drawn: false,
@@ -227,6 +229,16 @@ export default {
     this.sizer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.measure());
     this.sizer?.observe(this.$el);
     listenForPresses();
+    // The jump bar's "you are here": whichever scroller moves the list (captured), read once a frame.
+    this.onScrolled = () => {
+      if (!this.spyFrame) {
+        this.spyFrame = requestAnimationFrame(() => {
+          this.spyFrame = 0;
+          this.spy();
+        });
+      }
+    };
+    window.addEventListener('scroll', this.onScrolled, { capture: true, passive: true });
     this.stops = [watchNextUp(), watchDuty()];
     if (!dependabotOf(homeRepo()).loaded) {
       readDependabot(homeRepo());
@@ -234,6 +246,8 @@ export default {
   },
 
   beforeUnmount() {
+    window.removeEventListener('scroll', this.onScrolled, { capture: true });
+    cancelAnimationFrame(this.spyFrame);
     this.sizer?.disconnect();
     this.stops?.forEach((stop) => stop());
     followJira(false);
@@ -446,7 +460,8 @@ export default {
     sections() {
       const held = this.frozen && this.frozenRanks;
       const rankOf = (item) => (held && this.frozenRanks[item.key]) || this.rankOf(item);
-      const sections = workbenchSections(this.flat, rankOf, this.whole);
+      // Unassigned work is an offer, not a state of the person's work: its own line after the sections (pickUp).
+      const sections = workbenchSections(this.flat.filter((item) => item.task !== 'pick-up'), rankOf, this.whole);
 
       // A card just resolved stays where it was a moment ("Sent", "Done · Undo"), in its section, even once the data drops it.
       for (const { item, index } of Object.values(this.resolved)) {
@@ -459,6 +474,16 @@ export default {
       }
 
       return sections;
+    },
+
+    /** The unassigned issues to pick from (next-up.mjs otherItems' pool card), drawn as one quiet line after the sections. */
+    pickUp() {
+      return this.loading ? null : this.flat.find((item) => item.task === 'pick-up') || null;
+    },
+
+    /** The sections drawn, by id: what the jump bar's marked chip is read again for. */
+    sectionIds() {
+      return this.sections.map((s) => s.id).join(',');
     },
 
     /** Every card on show, in order: what the page reads its cards' details for. */
@@ -612,6 +637,11 @@ export default {
   },
 
   watch: {
+    /** The jump bar's marked chip, once the sections are drawn or change. */
+    sectionIds() {
+      this.$nextTick(() => this.spy());
+    },
+
     'listed.items': {
       immediate: true,
       handler(items) {
@@ -915,11 +945,11 @@ export default {
       return workbenchRank(this.infoOf(item).tone.tone, status ? attentionRank(status) : 0);
     },
 
-    /** What orders a card inside its section (workbench-order.mjs workbenchWithin): its milestone's due date, and its last change. */
+    /** What orders a card inside its section (workbench-order.mjs workbenchWithin): its milestone, its kind of work, its last change. */
     withinOf(item) {
       const info = this.infoOf(item);
 
-      return workbenchWithin(info.milestone, info.refs);
+      return workbenchWithin({ milestone: info.milestone, refs: info.refs, task: item.task });
     },
 
     /** The workspace a card is worked in `{ name, full }`, or null when it has none. */
@@ -1005,7 +1035,53 @@ export default {
       this.outcomeTimers = { ...(this.outcomeTimers || {}), [item.key]: setTimeout(() => this.collapseOutcome(item), OUTCOME_MS) };
     },
 
-    /** A jump chip's press: its section scrolled to the top (at once when motion is reduced), the keyboard's place moved there. */
+    /**
+     * A section's Show more, in words that add up (the design review, 2026-12-01: "Show 20 more of 20"): the rest when a
+     * step holds them ("Show the other 12"), else a step and what is left ("Show 20 more · 50 left").
+     */
+    moreLabel(section) {
+      const left = section.items.length - section.shown.length;
+
+      if (left === 1) {
+        return 'Show 1 more';
+      }
+
+      return left <= WORKBENCH_STEP ? `Show the other ${ left }` : `Show ${ WORKBENCH_STEP } more · ${ left } left`;
+    },
+
+    /** The jump bar's height while it is pinned, and the room under it a jumped-to heading lands in. */
+    jumpRoom() {
+      const bar = this.narrow ? null : this.$refs.list?.$el?.querySelector?.('[data-testid="workbench-jump-bar"]');
+
+      return (bar?.offsetHeight || 0) + 16;
+    },
+
+    /** Which section is under the jump bar: the last whose heading has reached it. */
+    spy() {
+      const root = this.$refs.list?.$el;
+
+      if (!root?.querySelector || this.sections.length < 2) {
+        this.inView = '';
+
+        return;
+      }
+      const line = (root.querySelector('[data-testid="workbench-jump-bar"]')?.getBoundingClientRect().bottom || 0) + 24;
+      let current = '';
+
+      for (const section of this.sections) {
+        const at = root.querySelector(`[data-testid="workbench-section-${ section.id }"]`);
+
+        if (at && at.getBoundingClientRect().top <= line) {
+          current = section.id;
+        }
+      }
+      this.inView = current || this.sections[0].id;
+    },
+
+    /**
+     * A jump chip's press: its section's heading just under the pinned bar (at once when motion is reduced), the
+     * keyboard's place moved there, its chip marked.
+     */
     jumpTo(id) {
       const at = this.$refs.list?.$el?.querySelector?.(`[data-testid="workbench-section-${ id }"]`);
 
@@ -1013,9 +1089,18 @@ export default {
         return;
       }
       const still = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+      let scroller = at.parentElement;
 
-      at.scrollIntoView?.({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+      while (scroller && scroller !== document.body && !(/(auto|scroll|overlay)/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight)) {
+        scroller = scroller.parentElement;
+      }
+      const page = !scroller || scroller === document.body;
+      const box = page ? document.scrollingElement || document.documentElement : scroller;
+      const top = at.getBoundingClientRect().top - (page ? 0 : box.getBoundingClientRect().top) + box.scrollTop - this.jumpRoom();
+
+      box.scrollTo?.({ top: Math.max(0, top), behavior: still ? 'auto' : 'smooth' });
       at.focus?.({ preventScroll: true });
+      this.inView = id;
     },
 
     /** The outcome row's end: its place collapses, then the card is gone from the list. */
@@ -1070,7 +1155,8 @@ export default {
 
     /** A card's prep line, with what was read for it (its approvals). */
     prepOf(item) {
-      return prepLineOf(this.withPr(item), this.data.context[item.subject] || {});
+      // The person's login, so a feedback card quotes the reviewer, not the person's own last reply.
+      return prepLineOf(this.withPr(item), { ...(this.data.context[item.subject] || {}), me: this.work.login || '' });
     },
 
     /** The rank's group an item is in, for what its hidden facts say (no group is drawn). */
@@ -1631,7 +1717,7 @@ export default {
             v-if="loading || (syncing && !flat.length)"
             grid
             :max-cols="1"
-            label="Next up, loading"
+            label="Workbench, loading"
           >
             <UiItemCard
               v-for="n in 3"
@@ -1696,40 +1782,54 @@ export default {
           -->
           <!--
             The sections at a glance and a way to each (the design review, 2026-12-01): a chip a section, its dot, title
-            and count, that scrolls to it - so a long Your turn does not hide what waits behind it.
+            and count, that scrolls to it - so a long Your turn does not hide what waits behind it. Kept at the top while
+            the list scrolls, the section in view marked ("you are here"); on a phone one line that scrolls sideways,
+            not pinned, so the cards keep the screen.
           -->
-          <Box
+          <StickyBar
             v-if="!loading && flat.length && sections.length > 1"
-            as="nav"
-            aria-label="Workbench sections"
-            data-testid="workbench-jump"
+            :sticky="!narrow"
+            controls
+            tone="raised"
+            data-testid="workbench-jump-bar"
           >
-            <Row
-              gap="2"
-              wrap
+            <Box
+              as="nav"
+              fill
+              min-width="0"
+              :scroll="narrow ? 'x' : 'none'"
+              aria-label="Workbench sections"
+              data-testid="workbench-jump"
             >
-              <UiChip
-                v-for="section in sections"
-                :key="section.id"
-                size="sm"
-                :data-testid="`workbench-jump-${ section.id }`"
-                @click="jumpTo(section.id)"
+              <Row
+                gap="2"
+                :wrap="!narrow"
               >
-                <UiDot
+                <UiChip
+                  v-for="section in sections"
+                  :key="section.id"
                   size="sm"
-                  :color="SECTION_COLORS[section.id]"
-                />
-                {{ section.title }}
-                <UiText
-                  as="span"
-                  size="xs"
-                  tone="muted"
+                  :selected="section.id === inView"
+                  :aria-current="section.id === inView ? 'location' : null"
+                  :data-testid="`workbench-jump-${ section.id }`"
+                  @click="jumpTo(section.id)"
                 >
-                  {{ section.items.length }}
-                </UiText>
-              </UiChip>
-            </Row>
-          </Box>
+                  <UiDot
+                    size="sm"
+                    :color="SECTION_COLORS[section.id]"
+                  />
+                  {{ section.title }}
+                  <UiText
+                    as="span"
+                    size="xs"
+                    tone="muted"
+                  >
+                    {{ section.items.length }}
+                  </UiText>
+                </UiChip>
+              </Row>
+            </Box>
+          </StickyBar>
           <!-- Room above the first heading, off the tab bar, and between sections, so each reads as its own block. -->
           <Box
             v-if="!loading && flat.length"
@@ -1795,9 +1895,11 @@ export default {
                     review, 2026-12-01: the title the text's whole width); the title itself stays plain text.
                   -->
                   <template #lead>
+                    <!-- On the row's baseline, as every part of it is (centered, the name sat a pixel low). -->
                     <Row
                       v-if="repoOf(item)"
                       gap="1"
+                      align="baseline"
                       data-testid="next-up-repo"
                     >
                       <UiDot
@@ -1832,12 +1934,13 @@ export default {
                       v-if="milestoneOf(item)"
                       gap="1"
                       row-gap="0"
-                      align="center"
+                      align="baseline"
                       wrap
                       data-testid="next-up-milestone"
                     >
+                      <!-- A tag, the font's nearest to a release (icon-version-alt read as "ı□" at this size). -->
                       <UiIcon
-                        name="icon-version-alt"
+                        name="icon-tag-alt"
                         size="xs"
                         tone="muted"
                       />
@@ -2078,7 +2181,7 @@ export default {
                     a PR's, in one column with a hanging indent; an @login in it is drawn as the person it names.
                   -->
                   <template
-                    v-if="prepOf(item) && (figureOf(item) || prepOf(item).avatar)"
+                    v-if="prepOf(item) && (figureOf(item) || toneOf(item) === 'error' || prepOf(item).avatar)"
                     #figure
                   >
                     <UiIcon
@@ -2088,6 +2191,13 @@ export default {
                       :tone="figureOf(item).tone"
                       :label="figureOf(item).label"
                       data-testid="next-up-agent-mark"
+                    />
+                    <!-- A red card's line is why it is red (the design review, 2026-12-01): marked so, not only by its edge. -->
+                    <UiIcon
+                      v-else-if="toneOf(item) === 'error'"
+                      name="icon-error"
+                      tone="error"
+                      data-testid="next-up-error-mark"
                     />
                     <UiImage
                       v-else
@@ -2274,7 +2384,7 @@ export default {
                   :data-testid="`workbench-more-${ section.id }`"
                   @click="whole = { ...whole, [section.id]: (Number(whole[section.id]) || 0) + 1 }"
                 >
-                  Show {{ Math.min(WORKBENCH_STEP, section.items.length - section.shown.length) }} more of {{ section.items.length - section.shown.length }}
+                  {{ moreLabel(section) }}
                 </UiButton>
                 <UiButton
                   v-if="whole[section.id]"
@@ -2290,6 +2400,31 @@ export default {
             </Stack>
           </Stack>
           </Box>
+
+          <!--
+            Unassigned work is an offer, not a state of the person's work (the design review, 2026-12-01): one quiet
+            line after the sections rather than a card in In progress, so a section's count is the person's work.
+          -->
+          <Row
+            v-if="pickUp"
+            gap="2"
+            align="center"
+            wrap
+            data-testid="workbench-pick-up"
+          >
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              Nothing else to start? {{ pickUp.title }}.
+            </UiText>
+            <UiLink
+              :href="pickUp.url"
+              external
+            >
+              Pick one
+            </UiLink>
+          </Row>
 
           <Row
             v-if="!loading && allSnoozed.length"
@@ -2310,7 +2445,7 @@ export default {
             grid
             min-card="280px"
             :max-cols="3"
-            label="Next up, snoozed"
+            label="Workbench, snoozed"
           >
             <UiItemCard
               v-for="item in allSnoozed"

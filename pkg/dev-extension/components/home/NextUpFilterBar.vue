@@ -289,7 +289,7 @@ export default {
       :model-value="filter"
       :tabs="tabs"
       size="sm"
-      aria-label="Type of work in Next up"
+      aria-label="Type of work in the Workbench"
       id-prefix="next-up"
       @update:model-value="chooseFilter"
     />
@@ -521,7 +521,7 @@ export default {
       :anchor="anchorEl()"
       :sheet="narrow"
       :width="narrow ? '' : '320px'"
-      :aria-label="panel === 'repo' ? 'Choose a repository' : 'Show in Next up'"
+      :aria-label="panel === 'repo' ? 'Choose a repository' : 'Show in the Workbench'"
       @close="close"
     >
       <Box
@@ -684,7 +684,7 @@ export default {
               :shrink="false"
             />
             <UiText size="xs">
-              Show in Next up
+              Show in the Workbench
             </UiText>
             <Spacer />
             <UiText
@@ -720,7 +720,7 @@ export default {
               size="xs"
               weight="semibold"
             >
-              Show in Next up
+              Show in the Workbench
             </UiText>
             <Spacer />
             <UiText
@@ -735,7 +735,7 @@ export default {
             size="xs"
             tone="muted"
           >
-            Untick an owner or a repository to leave it out of Next up, in every tab, its cards and its counts.
+            Untick an owner or a repository to leave it out of the Workbench, in every tab, its cards and its counts.
           </UiText>
           <UiInput
             v-if="searchable"

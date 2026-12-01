@@ -668,18 +668,21 @@ export function draftsToGo(drafts = []) {
  * What an own pull request with nothing to do on it is waiting on, in words, and its state: `{ why, data: { state } }`.
  * A draft is the person's to finish; otherwise it waits on its checks, or on its reviewers - named - or approval.
  */
-function ongoingOf(pr) {
-  const people = (pr.reviewers || []).slice(0, 3).map((r) => `@${ r }`).join(', ');
+function ongoingOf(pr, now = Date.now()) {
   const checks = pr.checks?.pending ? `${ plural(pr.checks.pending, 'check', 'checks') } running` : '';
+  // The reviewers are the card's review row; what it lacks is how long nothing has happened (the design review,
+  // 2026-12-01): said once the pull request has been still three days.
+  const idle = Math.floor((now - (Date.parse(pr.updatedAt || '') || now)) / 86_400_000);
+  const quiet = idle >= 3 ? `No activity for ${ idle } days` : '';
 
   if (pr.draft) {
-    return { why: ['A draft', checks].filter(Boolean).join(' · '), data: { state: 'draft' } };
+    return { why: ['A draft', checks, quiet].filter(Boolean).join(' · '), data: { state: 'draft' } };
   }
   if (pr.reviewDecision === 'APPROVED') {
     return { why: ['Approved', checks].filter(Boolean).join(' · '), data: { state: 'approved' } };
   }
 
-  return { why: [people ? `Waiting for ${ people }` : 'Waiting for review', checks].filter(Boolean).join(' · '), data: { state: checks ? 'checks' : 'review' } };
+  return { why: [quiet, checks].filter(Boolean).join(' · '), data: { state: checks ? 'checks' : 'review' } };
 }
 
 export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = {}) {
@@ -1135,9 +1138,23 @@ export const PREP_LINE = {
     return drafts.length ? text(`${ n(drafts.length, 'reply', 'replies') } drafted · ${ good } marked good`) : text('Replies to your reviewers');
   },
   'changes-requested': (item, ctx) => {
-    const t = (ctx?.threads || []).find((x) => !x.resolved);
+    // The first open thread a reviewer spoke last in, with words to quote (the design review, 2026-12-01: the person's
+    // own reply, or a suggestion block with no sentence, was quoted as `@you: “”`); else how many are open.
+    const me = lower(ctx?.me);
+    const open = (ctx?.threads || []).filter((x) => !x.resolved);
+    const theirs = open.filter((x) => !me || lower(x.lastAuthor) !== me);
+    // What was said in words: a suggestion's code block is not a sentence.
+    const said = (body) => firstSentence(String(body || '').replace(/```[\s\S]*?(?:```|$)/g, ' ')).trim();
+    const t = theirs.find((x) => said(x.body));
 
-    return t ? text(`${ t.lastAuthor ? `@${ t.lastAuthor }: ` : '' }“${ firstSentence(t.body).slice(0, 140) }”`) : text('Changes were requested');
+    if (t) {
+      return text(`${ t.lastAuthor ? `@${ t.lastAuthor }: ` : '' }“${ said(t.body).slice(0, 140) }”`);
+    }
+    if (open.length && !theirs.length) {
+      return text(`You answered every open thread (${ open.length }) · the reviewer has not looked again`);
+    }
+
+    return text(open.length ? `${ n(open.length, 'open thread', 'open threads') } · changes requested` : 'Changes were requested');
   },
   'fix-feedback':      (item, ctx) => PREP_LINE['changes-requested'](item, ctx),
   rerequest:           (item, ctx) => (item.data?.reviewedBefore

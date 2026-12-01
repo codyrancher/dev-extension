@@ -236,8 +236,10 @@ export const REVIEWER_STATES = {
   changes:   { icon: 'icon-error', tone: 'error', label: 'requested changes' },
   approved:  { icon: 'icon-checkmark', tone: 'done', label: 'approved' },
   // A clock for who is waited on: a hollow circle read as an unticked radio button (the design review, 2026-12-01).
-  again:     { icon: 'icon-history', tone: 'attention', label: 'was asked to look again' },
-  awaiting:  { icon: 'icon-history', tone: 'attention', label: 'has not reviewed yet' },
+  // Muted, not amber: on a Workbench card amber means "yours", and these are other people's turns (the person is never
+  // in the list: the review row leaves them out).
+  again:     { icon: 'icon-history', tone: 'muted', label: 'was asked to look again' },
+  awaiting:  { icon: 'icon-history', tone: 'muted', label: 'has not reviewed yet' },
   commented: { icon: 'icon-comment', tone: 'muted', label: 'commented' },
   dismissed: { icon: 'icon-dot-open', tone: 'muted', label: 'had their review dismissed' },
 };
@@ -336,8 +338,9 @@ export function prDecision(pr, { me = '' } = {}) {
 
     return [...out, ...(yours ? [yours] : []), ...(verdicts[pr.reviewDecision] ? [verdicts[pr.reviewDecision]] : [])];
   }
+  // A draft is not waiting for review (the design review, 2026-12-01: "Draft" beside "Waiting for review" said two states).
   const decision = {
-    ...verdicts, REVIEW_REQUIRED: { label: 'Waiting for review', tone: 'waiting', title: 'Waiting for the reviewers it needs' },
+    ...verdicts, ...(pr.draft ? {} : { REVIEW_REQUIRED: { label: 'Waiting for review', tone: 'waiting', title: 'Waiting for the reviewers it needs' } }),
   }[pr.reviewDecision];
 
   return decision ? [...out, decision] : out;
