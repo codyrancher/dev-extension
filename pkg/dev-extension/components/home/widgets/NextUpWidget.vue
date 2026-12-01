@@ -1663,14 +1663,17 @@ export default {
             In sections (the designer's pass, 2026-12-01): each rank its heading, count and few words - Agents asking
             you, Your turn, Waiting on others, In progress, Ready to wrap up - its first cards, and its own Show more.
           -->
-          <Stack
+          <!-- Room above the first heading, off the tab bar, and between sections, so each reads as its own block. -->
+          <Box
             v-if="!loading && flat.length"
-            gap="5"
+            pad="4"
+            pad-inline="0"
           >
+          <Stack gap="6">
             <Stack
               v-for="section in sections"
               :key="section.id"
-              gap="2"
+              gap="3"
               :data-testid="`workbench-section-${ section.id }`"
             >
               <Row
@@ -2183,6 +2186,7 @@ export default {
               </Row>
             </Stack>
           </Stack>
+          </Box>
 
           <Row
             v-if="!loading && allSnoozed.length"
