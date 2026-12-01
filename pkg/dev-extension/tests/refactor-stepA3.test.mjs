@@ -627,20 +627,35 @@ async function statusRig() {
     rig,
     mod: await tsModule([
       `import { workspaceAgents } from '${ pathToFileURL(path.join(PKG, 'stage-derive.mjs')).href }';`,
+      `import { workspaceBackground } from '${ pathToFileURL(path.join(PKG, 'workspace-background.mjs')).href }';`,
       'type Json = any; type AgentState = string; type WorkspaceStatus = any;',
       'const rig = (globalThis as any).stepA3Status;',
       'const reactive = (o: any) => o;',
-      'export const workspaceStatusStore = { byName: {} as Record<string, any>, agents: {} as Record<string, string> };',
+      'export const workspaceStatusStore = { byName: {} as Record<string, any>, agents: {} as Record<string, string>, background: {} as Record<string, true> };',
       "export const statusDoc = { failed: false, error: '', at: '', checkedAt: '' };",
       'const conversationsCurrent = () => rig.current;',
       block('export const agentsDoc = reactive({', '\n});\n'),
       lineOf(text, 'let agentsTaken'),
       // Since step 11 without agentsCurrent, which went with autoStopIdle: dev-api stops idle workspaces.
-      ...['function takeAgents(', 'export function agentOf(', 'export function knownStatus(', 'export function statusNote('].map((h) => fnOf(text, h)),
+      ...['function takeAgents(', 'export function agentOf(', 'export function agentBackgroundOf(', 'export function knownStatus(', 'export function statusNote('].map((h) => fnOf(text, h)),
       'export { takeAgents };',
     ]),
   };
 }
+
+test('a workspace working for its subagents alone says so, from the same document; nothing says it before one', async() => {
+  // Next up's darker blue (2026-12-01): every working conversation of the workspace is `background`.
+  const { mod } = await statusRig();
+
+  mod.workspaceStatusStore.byName.a = { kind: 'review', agent: 'working', error: '', readAt: 0 };
+  assert.equal(mod.agentBackgroundOf('a'), false, 'no document yet');
+  mod.takeAgents(doc([{ ...item('p-a-1', 'working'), background: true }, item('p-a-2', 'idle'), { ...item('p-b-1', 'working'), background: true }, item('p-b-2', 'working')]));
+  assert.equal(mod.agentOf('a'), 'working');
+  assert.equal(mod.agentBackgroundOf('a'), true);
+  assert.equal(mod.agentBackgroundOf('b'), false, 'its main agent works in another conversation');
+  mod.takeAgents(doc([{ ...item('p-a-1', 'input'), background: false }, { ...item('p-a-2', 'working'), background: true }]));
+  assert.equal(mod.agentBackgroundOf('a'), false, 'a question outranks it, as it outranks working');
+});
 
 test('the dot is the document\'s, the status\'s own agent stands only until there is one, and staleness is said', async() => {
   const { rig, mod } = await statusRig();

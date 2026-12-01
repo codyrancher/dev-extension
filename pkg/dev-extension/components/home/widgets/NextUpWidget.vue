@@ -38,7 +38,7 @@ import {
 } from '../../../next-up-refs.mjs';
 import { nextUpTone } from '../../../next-up-tone.mjs';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
-import { attentionTone, attentionReason } from '../../../workspace-status';
+import { attentionTone, attentionReason, agentBackgroundOf } from '../../../workspace-status';
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
 import { emptySentence, whyWithFirstTime } from '../../../first-run-copy.mjs';
@@ -786,6 +786,11 @@ export default {
       // The sidebar's answer for its workspace (workspace-status.ts), when it has one: the edge's first say.
       const status = item.workspace ? this.data.statuses?.[item.workspace] : null;
       const workspace = status ? { tone: attentionTone(status), reason: attentionReason(status) } : null;
+
+      // Working for its subagents alone, its main agent stopped: running too, in the darker blue (next-up-tone.mjs).
+      if (workspace?.tone === 'working' && agentBackgroundOf(item.workspace)) {
+        Object.assign(workspace, { tone: 'background', reason: '' });
+      }
 
       const docsIssue = this.docsIssueOf(item);
       const milestone = nextUpMilestone(item, this.refsContext);

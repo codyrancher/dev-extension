@@ -126,6 +126,8 @@ export interface ConversationNow {
    * which is "cannot tell them apart" and behaves as this always did.
    */
   subAgo?: number;
+  /** Working for its subagents alone, its main agent stopped (agent-activity.mjs activityBackground). */
+  background?: boolean;
   event: string;
   message: string;
   said: string;

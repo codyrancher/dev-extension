@@ -55,12 +55,12 @@ export default {
     tone: {
       type:      String,
       default:   'attention',
-      validator: (v) => ['asking', 'attention', 'error', 'done', 'waiting', 'working', 'muted'].includes(v),
+      validator: (v) => ['asking', 'attention', 'error', 'done', 'waiting', 'working', 'background', 'muted'].includes(v),
     },
     /**
      * A decision card's left edge in its tone's status color (Next up, 2026-12-01: the sidebar's "is this waiting on
-     * me?"), breathing while the tone is `working`, and its border in that color too while the tone is an agent's
-     * (`working`, `asking`). `edgeTitle` is its tooltip: why it is that color.
+     * me?"), breathing while the tone is `working` or `background` (subagents working, the agent stopped: a darker
+     * blue), and its border in that color too while the tone is an agent's (`working`, `background`, `asking`). `edgeTitle` is its tooltip: why it is that color.
      */
     edge: {
       type:    Boolean,
@@ -287,6 +287,8 @@ export default {
   &--done      { --ui-item-card-tone: var(--status-done); }
   &--waiting   { --ui-item-card-tone: var(--muted); }
   &--working   { --ui-item-card-tone: var(--status-working); }
+  // An agent's subagents working while it has stopped: running too, a darker blue than `working`.
+  &--background { --ui-item-card-tone: var(--status-background); }
   &--muted     { --ui-item-card-tone: var(--muted); }
 
   /* The first item is not set apart (the person, 2026-11-27: "do this next" stuck out); its host fills its button. */
@@ -628,7 +630,8 @@ export default {
   background:                var(--ui-item-card-edge);
 }
 
-.ui-item-card--working .ui-item-card__edge {
+.ui-item-card--working .ui-item-card__edge,
+.ui-item-card--background .ui-item-card__edge {
   animation: ui-item-card-edge-breathe 1.4s ease-in-out infinite;
 }
 
@@ -638,15 +641,17 @@ export default {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ui-item-card--working .ui-item-card__edge { animation: none; }
+  .ui-item-card--working .ui-item-card__edge,
+  .ui-item-card--background .ui-item-card__edge { animation: none; }
 }
 
 /*
- * An agent's two tones are outlined as well (the person, 2026-12-01): a card whose agent is working, or asking and
- * stopped until it hears back, has its border in the edge's color too, so the live ones stand out from a list read by
+ * An agent's tones are outlined as well (the person, 2026-12-01): a card whose agent is working (or its subagents
+ * are, `background`), or asking and stopped until it hears back, has its border in the edge's color too, so the live ones stand out from a list read by
  * its edges. Still 1px, so nothing moves when a card turns; the edge alone breathes.
  */
 .ui-item-card.ui-item-card--edge.ui-item-card--working,
+.ui-item-card.ui-item-card--edge.ui-item-card--background,
 .ui-item-card.ui-item-card--edge.ui-item-card--asking {
   border-color: var(--ui-item-card-edge);
 }

@@ -73,6 +73,9 @@ export function agentsListingRow(record) {
     cli:          record.cli === 'agy' || record.cli === 'claude' ? record.cli : '',
     // Subagents writing now (agent-conversations.mjs), 0 from an agents-api older than the count.
     subagents:    Math.max(0, Math.floor(Number(record.subagents) || 0)),
+    // Whether only its subagents are working, its main agent stopped (agent-conversations.mjs activityBackground);
+    // false from an agents-api older than the field.
+    background:   record.background === true && record.state === 'working',
     // What its pane was started with (agent-conversations.mjs, launchOfFile), for the chat's model pill.
     ...(agentsListingLaunch(record.launch) ? { launch: agentsListingLaunch(record.launch) } : {}),
   };

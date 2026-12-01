@@ -25,6 +25,7 @@ import {
   activityTimes as activityTimesOf, isBot as isBotOf, STAGE_LABELS as SHARED_STAGE_LABELS, isFixWorkspace, attentionRank as attentionRankOf,
   workspaceAgents,
 } from './stage-derive.mjs';
+import { workspaceBackground } from './workspace-background.mjs';
 
 export type AgentState = 'working' | 'input' | 'idle' | 'finished' | 'none';
 /**
@@ -374,6 +375,8 @@ const STORE_KEY = 'dev-extension.workspace-status';
 export const workspaceStatusStore = reactive({
   byName: Object.fromEntries(hydrate()) as Record<string, WorkspaceStatus>,
   agents: {} as Record<string, AgentState>,
+  // The workspaces working for their subagents alone (workspace-background.mjs): Next up's darker blue.
+  background: {} as Record<string, true>,
 });
 
 /** What was last read, kept across a reload so a page opens on it rather than on nothing. */
@@ -491,6 +494,7 @@ let agentsFollowed = false;
 /** The document, as each workspace's busiest state, into the store the rows draw from. */
 function takeAgents(answer: Json): void {
   workspaceStatusStore.agents = workspaceAgents(answer?.conversations || []) as Record<string, AgentState>;
+  workspaceStatusStore.background = workspaceBackground(answer?.conversations || []) as Record<string, true>;
   agentsTaken = true;
   Object.assign(agentsDoc, {
     at:     String(answer?.watchedAt || ''),
@@ -764,6 +768,14 @@ export function provisionalStatus(name: string): WorkspaceStatus {
  */
 export function agentOf(name: string): AgentState {
   return agentsTaken ? workspaceStatusStore.agents[name] || 'none' : workspaceStatusStore.byName[name]?.agent || 'none';
+}
+
+/**
+ * Whether a workspace's agent is working for its subagents alone, its main agent stopped (workspaceBackground): false
+ * until the conversations' document is taken, when nothing says which one is working.
+ */
+export function agentBackgroundOf(name: string): boolean {
+  return agentsTaken && agentOf(name) === 'working' && !!workspaceStatusStore.background[name];
 }
 
 /** What was last read for a workspace, if anything - the page draws this first and reads behind it. */

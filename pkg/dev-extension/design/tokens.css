@@ -291,6 +291,8 @@ body {
    * shouted from.
    */
   --status-working: color-mix(in srgb, var(--dev-accent), var(--body-text) 45%);
+  /* Subagents working while the agent itself has stopped (Next up, 2026-12-01): running too, a deeper blue. */
+  --status-background: color-mix(in srgb, var(--dev-accent), #000 35%);
   --status-input:   color-mix(in srgb, var(--warning), var(--body-text) 45%);
   --status-attention: var(--status-input);
   --status-info:    color-mix(in srgb, var(--info),    var(--body-text) 45%);
@@ -449,6 +451,7 @@ body.theme-light {
    * Dev uses, the bubble and the current row included. The disc and its label share one token.
    */
   --status-working: #4e6694;
+  --status-background: #2c4373;
   --status-input:   #8a620c;
   --status-info:    #3b6998;
   --status-done:    #317652;

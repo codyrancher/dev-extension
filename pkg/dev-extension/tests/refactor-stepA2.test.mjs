@@ -83,7 +83,8 @@ const answer = (conversations, extra = {}) => ({
  * naming the wrong CLI drew an Antigravity pane as claude's (2026-11-20) - the pane's own record says which.
  */
 // `subagents` since the background work panel (2026-11-27): how many are writing, for the tab's count.
-const ROW_KEYS = ['id', 'kind', 'workspace', 'born', 'event', 'notification', 'message', 'reason', 'at', 'transcript', 'alive', 'resting', 'wroteAgo', 'cost', 'cli', 'subagents'];
+// `background` since Next up's darker blue (2026-12-01): working for its subagents alone, its main agent stopped.
+const ROW_KEYS = ['id', 'kind', 'workspace', 'born', 'event', 'notification', 'message', 'reason', 'at', 'transcript', 'alive', 'resting', 'wroteAgo', 'cost', 'cli', 'subagents', 'background'];
 
 test('an agents-api record becomes the row the exec listing made, and nothing more', () => {
   const row = agentsListingRow(record('p-lte-pr-9_review-2', 'working', {

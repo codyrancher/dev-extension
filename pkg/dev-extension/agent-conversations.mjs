@@ -355,6 +355,30 @@ export function nextRev(previous, now) {
 }
 
 /**
+ * Whether a conversation reads `working` for what its main agent started alone - its subagents, or agy's background
+ * tasks - while the main agent itself has stopped (the person, 2026-12-01: "when the agent is not running but
+ * sub-agents are", drawn running in a darker blue). The main agent's own signals are read as the rules read them
+ * (agent-activity.mjs activityBucket), without the subagents': its transcript (`mainAgo`) for `wroteAgo`, and nothing
+ * open or writing beside it. False where the caller cannot tell the main transcript apart (no `mainAgo`): then
+ * nothing says which one is working. Here rather than in agent-activity.mjs, which dev-api carries whole: only
+ * agents-api asks it.
+ *
+ * @param {object} a The signals activityBucket reads.
+ * @param {number} podStartedMs
+ * @param {number} now
+ * @returns {boolean}
+ */
+export function activityBackground(a, podStartedMs = 0, now = Date.now()) {
+  if (a?.mainAgo === undefined || a?.mainAgo === null || activityBucket(a, podStartedMs, now) !== 'working') {
+    return false;
+  }
+
+  return activityBucket({
+    ...a, wroteAgo: Number(a.mainAgo), subAgo: -1, subOpenAgo: -1, fullyIdle: true,
+  }, podStartedMs, now) !== 'working';
+}
+
+/**
  * Fold one conversation's facts into what is held, and answer it with its state and rev.
  *
  * `held` maps id to `{ born, state, title, cost, rev }` and is updated in place: it is what lets a
@@ -386,15 +410,18 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
   const agyWaiting = dir.cli === 'agy' && !!fact?.alive && !fact?.resting && (!!dir.asking || fact?.event === 'AgyWaiting');
   const bucket = agyWaiting ? 'input' : activityBucket(signals, podStartedMs, at);
   const state = bucket || (same ? before.state : '');
+  // Working for its subagents alone, the main agent stopped (activityBackground, above); a doubtful
+  // listing keeps what was held, as `state` does.
+  const background = state === 'working' && (bucket ? activityBackground(signals, podStartedMs, at) : !!(same && before.background));
   const cost = Number.isFinite(dir.cost) ? dir.cost : null;
   const subagents = fact?.alive ? Math.max(0, Number(fact?.subLive) || 0) : 0;
   // What it was started with: written just after its directory, so a listing between the two has none yet.
   const launch = dir.launch ? JSON.stringify(dir.launch) : '';
-  const moved = !same || before.state !== state || before.title !== dir.title || (before.cost ?? null) !== cost || (before.subagents || 0) !== subagents || (before.launch || '') !== launch;
+  const moved = !same || before.state !== state || before.title !== dir.title || (before.cost ?? null) !== cost || (before.subagents || 0) !== subagents || (before.launch || '') !== launch || !!before.background !== background;
   const rev = moved ? nextRev(before?.rev, now) : before.rev;
 
   held.set(dir.id, {
-    born: dir.born, state, title: dir.title, cost, rev, subagents, launch,
+    born: dir.born, state, title: dir.title, cost, rev, subagents, launch, background,
   });
 
   const workspace = conversationProject(dir.id);
@@ -420,6 +447,8 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
       wroteAgo:     fact ? fact.wroteAgo : -1,
       // Subagents writing now, for the tab: "⧉3" beside its state.
       subagents,
+      // Working for its subagents alone, its main agent stopped (activityBackground): Next up's darker blue.
+      background,
       event:        fact?.event || '',
       notification: fact?.notification || '',
       message:      fact?.message || '',

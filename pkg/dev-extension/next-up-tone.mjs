@@ -4,6 +4,7 @@
  *
  *   asking     an agent asked something and stopped: yours to answer, whatever else is true
  *   working    an agent is working: in flight, nobody is needed yet (the edge breathes)
+ *   background its subagents are working, the agent itself stopped: running too, in a darker blue (2026-12-01)
  *   attention  nothing is running and it is on the person: a review to do, feedback to answer, an issue to start
  *   waiting    somebody else's turn: they reviewed and wait to be asked again, their PR waits for reviewers
  *   error      something is broken: checks failing, conflicts, a stuck agent, a blocker
@@ -12,7 +13,7 @@
  *
  * A card with a workspace takes the workspace's own tone (`workspace`, from attentionTone and attentionReason, which
  * NextUpWidget works out where the status is), except that a pull request card only takes an agent's asking or
- * working from it; anything else is decided by the card's task, and for a review by where the person stands
+ * working (or its subagents' background) from it; anything else is decided by the card's task, and for a review by where the person stands
  * (next-up-refs.mjs prDecision). Pure, for tests/next-up-tone.test.mjs.
  */
 
@@ -20,6 +21,7 @@
 export const TONE_REASONS = {
   asking:    'An agent asked something and stopped until it hears back',
   working:   'An agent is working',
+  background: 'Its subagents are working; the agent itself has stopped',
   attention: 'Nothing is running - this is waiting on you',
   waiting:   'Waiting on somebody else',
   error:     'Something is broken and needs fixing',
@@ -48,7 +50,7 @@ const TASK_TONES = {
 };
 
 /** The tones a card's left edge is drawn in (UiItemCard's own). */
-export const EDGE_TONES = ['asking', 'working', 'attention', 'waiting', 'error', 'done', 'muted'];
+export const EDGE_TONES = ['asking', 'working', 'background', 'attention', 'waiting', 'error', 'done', 'muted'];
 
 const fromWorkspace = { green: 'done' };
 
@@ -67,8 +69,8 @@ export function nextUpTone(item, { started = false, workspace = null, review = n
   }
   const ws = workspace?.tone ? { tone: fromWorkspace[workspace.tone] || workspace.tone, reason: workspace.reason || '' } : null;
 
-  // An agent asking or working is the louder fact, on any card about that workspace.
-  if (ws && ['asking', 'working'].includes(ws.tone)) {
+  // An agent asking or working, or its subagents, is the louder fact, on any card about that workspace.
+  if (ws && ['asking', 'working', 'background'].includes(ws.tone)) {
     return make(ws.tone, ws.reason);
   }
   const [tone, reason] = TASK_TONES[item?.task] || [];
