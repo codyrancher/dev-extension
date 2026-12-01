@@ -63,6 +63,16 @@ test('an assigned issue is New work, and Development once a PR of the person\'s 
   assert.deepEqual(items.map((i) => [i.number, nextUpKindOf(i, { withPr })]), [[30, 'new'], [31, 'development']]);
 });
 
+test('an assigned issue that an open PR of the person\'s closes ("Fixes #n") is left to that PR\'s card', () => {
+  const withPr = issuesWithMyPr([pr(18229, { issue: { number: 15411, url: 'https://github.com/rancher/dashboard/issues/15411' } })]);
+  const hasPr = (i) => withPr.has(`${ i.repo.toLowerCase() }#${ i.number }`);
+  const items = otherItems({ issues: [issue(15411, { projectStatus: { name: 'Review' } }), issue(30)], hasPr });
+
+  assert.deepEqual(items.map((i) => [i.number, i.task]), [[30, 'issue-not-started']]);
+  // Without the check (a caller from before it), every assigned issue is still listed.
+  assert.equal(otherItems({ issues: [issue(15411), issue(30)] }).length, 2);
+});
+
 test('a workspace\'s cards follow its status: review is Review, a fix with its PR is Development, a fix without one is New work', () => {
   const workspaces = [{ name: 'lte-pr-1', repo: 'rancher/dashboard' }, { name: 'lte-issue-2', repo: 'rancher/dashboard' }, { name: 'lte-issue-3', repo: 'rancher/dashboard' }];
   const statuses = {

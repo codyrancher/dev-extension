@@ -238,8 +238,13 @@ export default {
         }),
         ...mineItems(this.work.mine, { workspaceOf: workspaceOfPr, context }),
         ...reviewingItems(this.work.reviewing, this.work.assignedPrs, { context }),
+        // An issue one of the person's open PRs closes ("Fixes #n") is that PR's card, not one of its own.
         ...otherItems({
-          issues: this.work.issues, hasWorkspace: (issue) => !!workspaceOf({ issue: issue.number }, issue.repo), unassigned: this.work.unassigned, poolRepo: homeRepo(),
+          issues:       this.work.issues,
+          hasWorkspace: (issue) => !!workspaceOf({ issue: issue.number }, issue.repo),
+          hasPr:        (issue) => this.filterContext.withPr.has(`${ String(issue.repo || '').toLowerCase() }#${ Number(issue.number) }`),
+          unassigned:   this.work.unassigned,
+          poolRepo:     homeRepo(),
         }),
         ...dependabotItems({
           groups: dependabot.groups, prs: dependabot.prs, reviews: home.botReviews, repo: homeRepo(),

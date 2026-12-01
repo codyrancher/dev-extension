@@ -795,14 +795,18 @@ export function reviewingItems(reviewing = [], assignedPrs = [], { context = {} 
   return out;
 }
 
-/** Assigned issues (in progress with no workspace, or not started), and the pool. */
+/**
+ * Assigned issues (in progress with no workspace, or not started), and the pool. An issue with a workspace is that
+ * workspace's card, and one an open pull request of the person's closes ("Fixes #n", `hasPr`) is that pull request's:
+ * its card says what the work needs (conflicts, checks, reviews), and when it needs nothing, neither does the issue.
+ */
 export function otherItems({
-  issues = [], hasWorkspace = () => false, unassigned = [], poolRepo = 'rancher/dashboard',
+  issues = [], hasWorkspace = () => false, hasPr = () => false, unassigned = [], poolRepo = 'rancher/dashboard',
 } = {}) {
   const out = [];
 
   for (const issue of issues || []) {
-    if (hasWorkspace(issue)) {
+    if (hasWorkspace(issue) || hasPr(issue)) {
       continue;
     }
     const started = /progress|working/i.test(issue.projectStatus?.name || '');
