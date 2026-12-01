@@ -285,14 +285,20 @@ export default {
     wrap
     data-testid="next-up-filter"
   >
-    <UiTabBar
-      :model-value="filter"
-      :tabs="tabs"
-      size="sm"
-      aria-label="Type of work in the Workbench"
-      id-prefix="next-up"
-      @update:model-value="chooseFilter"
-    />
+    <!--
+      In a box that may shrink (Box: min-width 0), so on a phone the strip scrolls inside the row rather than running
+      past the widget's edge, and its end fades where more tabs are (the design review's fourth round, 2026-12-01).
+    -->
+    <Box>
+      <UiTabBar
+        :model-value="filter"
+        :tabs="tabs"
+        size="sm"
+        aria-label="Type of work in the Workbench"
+        id-prefix="next-up"
+        @update:model-value="chooseFilter"
+      />
+    </Box>
     <Spacer />
     <Row
       v-if="pickerShown"
