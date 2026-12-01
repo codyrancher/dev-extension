@@ -59,7 +59,8 @@ export default {
     },
     /**
      * A decision card's left edge in its tone's status color (Next up, 2026-12-01: the sidebar's "is this waiting on
-     * me?"), breathing while the tone is `working`. `edgeTitle` is its tooltip: why it is that color.
+     * me?"), breathing while the tone is `working`, and its border in that color too while the tone is an agent's
+     * (`working`, `asking`). `edgeTitle` is its tooltip: why it is that color.
      */
     edge: {
       type:    Boolean,
@@ -638,6 +639,16 @@ export default {
 
 @media (prefers-reduced-motion: reduce) {
   .ui-item-card--working .ui-item-card__edge { animation: none; }
+}
+
+/*
+ * An agent's two tones are outlined as well (the person, 2026-12-01): a card whose agent is working, or asking and
+ * stopped until it hears back, has its border in the edge's color too, so the live ones stand out from a list read by
+ * its edges. Still 1px, so nothing moves when a card turns; the edge alone breathes.
+ */
+.ui-item-card.ui-item-card--edge.ui-item-card--working,
+.ui-item-card.ui-item-card--edge.ui-item-card--asking {
+  border-color: var(--ui-item-card-edge);
 }
 
 /* Medium (the card 600 to 1279): the text beside a 256 action column, 20 apart; a one-line card is 78 tall. */
