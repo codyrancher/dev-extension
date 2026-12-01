@@ -1056,7 +1056,7 @@ export default {
 
     /** The jump bar's height while it is pinned, and the room under it a jumped-to heading lands in. */
     jumpRoom() {
-      const bar = this.narrow ? null : this.$refs.list?.$el?.querySelector?.('[data-testid="workbench-jump-bar"]');
+      const bar = this.$refs.list?.$el?.querySelector?.('[data-testid="workbench-jump-bar"]');
 
       return (bar?.offsetHeight || 0) + 16;
     },
@@ -1798,12 +1798,12 @@ export default {
           <!--
             The sections at a glance and a way to each (the design review, 2026-12-01): a chip a section, its dot, title
             and count, that scrolls to it - so a long Your turn does not hide what waits behind it. Kept at the top while
-            the list scrolls, the section in view marked ("you are here"); on a phone one line that scrolls sideways,
-            not pinned, so the cards keep the screen.
+            the list scrolls, the section in view marked ("you are here"). Not on a phone (the design review's third
+            round): there the list is scrolled anyway and its headings say where it is, and the first card is what the
+            screen is for.
           -->
           <StickyBar
-            v-if="!loading && flat.length && sections.length > 1"
-            :sticky="!narrow"
+            v-if="!loading && flat.length && sections.length > 1 && !narrow"
             controls
             tone="raised"
             data-testid="workbench-jump-bar"
@@ -1813,13 +1813,12 @@ export default {
               as="nav"
               fill
               min-width="0"
-              :scroll="narrow ? 'x' : 'none'"
               aria-label="Workbench sections"
               data-testid="workbench-jump"
             >
               <Row
                 gap="2"
-                :wrap="!narrow"
+                wrap
               >
                 <UiChip
                   v-for="section in sections"
@@ -1851,7 +1850,7 @@ export default {
             v-if="!loading && flat.length"
             pad="4"
             pad-inline="0"
-            :flush-top="sections.length > 1"
+            :flush-top="sections.length > 1 && !narrow"
           >
           <Stack gap="6">
             <Stack

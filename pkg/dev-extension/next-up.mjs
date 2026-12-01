@@ -1170,7 +1170,8 @@ export const PREP_LINE = {
   'pick-up':           () => null,
   // An issue's docs track (link-rules.mjs): what the code did, and what the docs wait for.
   'docs-not-started':  () => text('Its code is done or under way; its docs are not started (require/doc)'),
-  'docs-in-progress':  (item) => text(`Docs PR ${ item.data?.docsPr?.repo || '' }#${ item.data?.docsPr?.number || '' } is open`),
+  // None: its docs pull request is the references' "PR #n" and its review the card's state column (the second round).
+  'docs-in-progress':  () => null,
   'pr-ongoing':        (item) => text(item.why || ''),
   conflicts:           () => text('Conflicts with the base branch'),
   'pr-red':            (item, ctx) => {
