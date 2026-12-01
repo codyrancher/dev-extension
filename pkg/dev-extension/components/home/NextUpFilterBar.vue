@@ -232,16 +232,17 @@ export default {
     </Row>
 
     <!-- Under its button, or along the bottom of a phone's screen, as the reviewers' picker is. -->
+    <!-- A fixed width, so the search, the hint and the counts wrap inside it rather than run past its edge. -->
     <UiPopover
       :open="open"
       :anchor="anchorEl()"
       :sheet="narrow"
+      :width="narrow ? '' : '320px'"
       :aria-label="panel === 'repo' ? 'Choose a repository' : 'Show in Next up'"
       @close="close"
     >
       <Box
         :pad="narrow ? 4 : 2"
-        :max-width="narrow ? '' : '320px'"
         :max-height="narrow ? '70vh' : 'min(480px, 64vh)'"
         scroll="y"
         :data-testid="panel === 'repo' ? 'next-up-repo-picker' : 'next-up-show-picker'"
