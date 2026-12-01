@@ -75,7 +75,7 @@ test('what a card no longer draws is the title\'s hidden description, and never 
 
   assert.doesNotMatch(card.slice(0, card.indexOf('#figure')).replace(lead, ''), /<UiButton|<UiLink/);
   assert.doesNotMatch(lead, /<UiButton|@click/, 'the lead column only links to GitHub');
-  assert.match(lead, /v-for="r in refsOf\(item\)"[\s\S]*?<UiLink\n\s+:href="r\.url"\n\s+external/);
+  assert.match(lead, /<UiLink\n\s+v-for="r in refsOf\(item\)"[\s\S]*?:href="r\.url"\n\s+external/);
   assert.match(next, /:id="`next-up-facts-\$\{ idOf\(item\) \}`"\n\s+sr-only\n\s+>\n\s+\{\{ hiddenFacts\(item, groupFor\(item\)\) \}\}/);
   // "The first menu item is ridiculous" (the person, 2026-11-27): no menu or sheet carries the facts or the why.
   assert.doesNotMatch(next, /__facts|factsLine|icon-info/);

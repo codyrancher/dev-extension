@@ -287,30 +287,31 @@ export default {
               :key="r.id"
               gap="1"
             >
-              <Box pad-inline="2">
-                <UiCheckbox
-                  :model-value="!r.hidden && !group.hidden"
-                  :disabled="group.hidden"
-                  :data-testid="`next-up-show-${ r.id }`"
-                  @update:model-value="show(r.id, $event)"
-                >
-                  <UiText sr-only>
-                    Show {{ r.id }} in Next up
-                  </UiText>
-                </UiCheckbox>
-              </Box>
+              <!-- Every checkbox in one column; the repository's name steps in under its owner's. -->
+              <UiCheckbox
+                :model-value="!r.hidden && !group.hidden"
+                :disabled="group.hidden"
+                :data-testid="`next-up-show-${ r.id }`"
+                @update:model-value="show(r.id, $event)"
+              >
+                <UiText sr-only>
+                  Show {{ r.id }} in Next up
+                </UiText>
+              </UiCheckbox>
               <UiMenuItem
                 :selected="repo === r.id"
                 :disabled="r.hidden || group.hidden"
                 :data-testid="`next-up-repo-${ r.id }`"
                 @click="chooseRepo(r.id)"
               >
-                <UiText
-                  size="xs"
-                  :tone="r.hidden || group.hidden ? 'muted' : 'default'"
-                >
-                  {{ r.name }}
-                </UiText>
+                <Box pad-inline="3">
+                  <UiText
+                    size="xs"
+                    :tone="r.hidden || group.hidden ? 'muted' : 'default'"
+                  >
+                    {{ r.name }}
+                  </UiText>
+                </Box>
                 <Spacer />
                 <UiText
                   size="xs"
@@ -329,6 +330,18 @@ export default {
           >
             No repository with cards matches "{{ search }}".
           </UiText>
+          <!-- Once anything is left out, one press brings everything back. -->
+          <template v-if="hidden.length">
+            <Divider />
+            <UiButton
+              variant="link"
+              size="small"
+              data-testid="next-up-show-all"
+              @click="$emit('update:hidden', [])"
+            >
+              Show every repository again
+            </UiButton>
+          </template>
         </Stack>
       </Box>
     </UiPopover>

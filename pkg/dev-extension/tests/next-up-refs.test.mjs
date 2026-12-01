@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   REPO_HUES, ownerHue, repoBadge, githubRef, closedIssueRef, prIssueRef, nextUpRefs, nextUpRefList, prReviewers, prDecision, REVIEWER_STATES,
+  agoWords, updatedLine,
 } from '../next-up-refs.mjs';
 import { mineItems, reviewingItems, otherItems, workspaceItems } from '../next-up.mjs';
 import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
@@ -146,4 +147,37 @@ test('the decision as badges: a draft, then approved, changes requested or revie
   assert.deepEqual(prDecision({ reviewDecision: 'REVIEW_REQUIRED' }), [{ label: 'Review required', tone: 'attention' }]);
   assert.deepEqual(prDecision({ reviewDecision: '' }), []);
   assert.deepEqual(prDecision(null), []);
+});
+
+// ── When ──
+
+test('how long ago, in words', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  const at = (ms) => new Date(now - ms).toISOString();
+
+  assert.equal(agoWords(at(20_000), now), 'just now');
+  assert.equal(agoWords(at(60_000), now), 'a minute ago');
+  assert.equal(agoWords(at(5 * 60_000), now), '5 minutes ago');
+  assert.equal(agoWords(at(60 * 60_000), now), 'an hour ago');
+  assert.equal(agoWords(at(3 * 3600_000), now), '3 hours ago');
+  assert.equal(agoWords(at(24 * 3600_000), now), 'a day ago');
+  assert.equal(agoWords(at(42 * 86400_000), now), '42 days ago');
+  assert.equal(agoWords(at(70 * 86400_000), now), '2 months ago');
+  assert.equal(agoWords(at(400 * 86400_000), now), 'a year ago');
+  assert.equal(agoWords('', now), '');
+});
+
+test('the updated line says the PR\'s, else the issue\'s, and its title gives both dates', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  const refs = [
+    { kind: 'issue', number: 1, updatedAt: '2026-11-28T12:00:00Z' },
+    { kind: 'pr', number: 2, updatedAt: '2026-10-20T12:00:00Z' },
+  ];
+  const line = updatedLine(refs, now, (w) => w.slice(0, 10));
+
+  assert.equal(line.text, 'PR updated 42 days ago');
+  assert.equal(line.title, 'Issue #1 updated 2026-11-28 · PR #2 updated 2026-10-20');
+  assert.equal(updatedLine([refs[0]], now, (w) => w.slice(0, 10)).text, 'Issue updated 3 days ago');
+  assert.equal(updatedLine([{ kind: 'pr', number: 3, updatedAt: '' }], now), null);
+  assert.equal(updatedLine([], now), null);
 });
