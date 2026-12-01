@@ -40,6 +40,15 @@ export const MY_WORK_SHOW_VERSION = 7;
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
 
+/**
+ * The queue's sets after a poll's searches: each as its search gave it, or, for a search GitHub did not answer
+ * (`failed`: a field it answered null, or a page it cut off), the set as it was. A search that errored is not a search
+ * that found nothing: taken as one, it emptied My Work until the next poll (2026-12-01, the poll after a restart).
+ */
+export function myWorkMembers(previous = {}, { order = {}, failed = [] } = {}) {
+  return Object.fromEntries(MY_WORK_SETS.map((set) => [set, failed.includes(set) ? (Array.isArray(previous?.[set]) ? previous[set] : []) : (order[set] || [])]));
+}
+
 /** The repository the unassigned pool is read from: `no:assignee` means nothing on its own. */
 export const MY_WORK_POOL_REPO = 'rancher/dashboard';
 

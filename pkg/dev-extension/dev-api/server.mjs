@@ -168,7 +168,7 @@ import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
 } from './external-services.mjs';
 import {
-  MY_WORK_SETS, myWorkShow, myWorkShowStale, myWorkQueue, myWorkReads, myWorkReadPath, myWorkNodesRead, myWorkRelatedMilestones,
+  MY_WORK_SETS, myWorkShow, myWorkShowStale, myWorkQueue, myWorkReads, myWorkReadPath, myWorkNodesRead, myWorkRelatedMilestones, myWorkMembers,
 } from './my-work-queue.mjs';
 import { jiraQueueRead } from '../jira-queue.mjs';
 import {
@@ -14052,10 +14052,16 @@ async function lightGithubRead(me) {
   // Each set's items in the order its search gave them: My Work's sections since step B4b, which
   // are these four searches and draw in their order.
   const order = {};
+  // The searches GitHub did not answer (a field null, a page cut off): their sets stand as they were (myWorkMembers).
+  const failed = [];
 
   for (const set of Object.keys(queries)) {
     let page = first[set];
     let pages = 1;
+
+    if (!page) {
+      failed.push(set);
+    }
 
     counts[set] = page?.issueCount ?? 0;
     order[set] = [];
@@ -14077,6 +14083,9 @@ async function lightGithubRead(me) {
       }
       page = (await graphqlPartial(GITHUB_LIGHT_PAGE_QUERY, { q: queries[set], after: page.pageInfo.endCursor })).data?.page;
       pages++;
+      if (!page) {
+        failed.push(set);
+      }
     }
   }
 
@@ -14105,7 +14114,7 @@ async function lightGithubRead(me) {
   counts.workspaces = extra.length;
 
   return {
-    nodes: [...nodes.values()], hints, counts, order,
+    nodes: [...nodes.values()], hints, counts, order, failed,
   };
 }
 
@@ -14201,11 +14210,14 @@ async function pollGithubEvents(force = false) {
     // A "Related Issue"'s milestone, for the pull requests read now: GitHub does not link one, so it is read by its url.
     await myWorkRelatedMilestones(round.items, nodes.map((n) => n.id), (query) => graphqlPartial(query, {}));
     auto.state.github = {
-      items: round.items, baselined: round.baselined, sets: round.sets, polledAt: now, login: me, members: Object.fromEntries(MY_WORK_SETS.map((set) => [set, light.order?.[set] || []])),
+      items: round.items, baselined: round.baselined, sets: round.sets, polledAt: now, login: me, members: myWorkMembers(held.members, light),
     };
+    if (light.failed.length) {
+      console.log(`[dev-api] GitHub did not answer the ${ light.failed.join(', ') } search; My Work keeps what it last found.`);
+    }
     await recordAutoEvents(round.events);
     auto.state.status.github = {
-      ok: true, error: '', at: now, items: Object.keys(round.items).length, counts: light.counts, read: ids.length, unread, full, found: round.events.length, login: me, rate: auto.rate,
+      ok: true, error: '', at: now, items: Object.keys(round.items).length, counts: light.counts, read: ids.length, unread, full, found: round.events.length, login: me, rate: auto.rate, kept: light.failed,
     };
   } catch (e) {
     if (e?.unavailable && extServices.waiting()) {

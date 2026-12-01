@@ -428,7 +428,8 @@ test('the poll reads whole, once, every item held without the fields; and that i
   assert.match(poll, /const ids = itemsToRead\(held\.items, light\.nodes, \{ full, reread: myWorkShowStale \}\);/);
   assert.match(poll, /const moved = new Set\(itemsToRead\(held\.items, light\.nodes\)\);/, 'a fill-in read moves no workspace and marks nothing');
   assert.match(poll, /round\.items\[node\.id\] = \{ \.\.\.round\.items\[node\.id\], show: myWorkShow\(node, me\) \};/);
-  assert.match(poll, /members: Object\.fromEntries\(MY_WORK_SETS\.map\(\(set\) => \[set, light\.order\?\.\[set\] \|\| \[\]\]\)\)/);
+  // Since 2026-12-01 a search GitHub did not answer keeps its set (myWorkMembers, tests/my-work-members.test.mjs).
+  assert.match(poll, /members: myWorkMembers\(held\.members, light\)/);
 });
 
 test('each set keeps its search\'s order, across pages, each item once', async() => {

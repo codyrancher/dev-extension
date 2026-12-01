@@ -540,8 +540,11 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
     // and the status counts what came back with nothing (`unread`); the poll is otherwise as it was.
     // Re-pinned 2026-12-01: the pull requests read whole have their "Related Issue"'s milestone read by its url
     // (myWorkRelatedMilestones), one query after the shows are made; the poll is otherwise as it was.
-    'async function pollGithubEvents(': 'f2f67e973ac0233bc1aa0c237549abd79a12f34adbc0fe7181726219c7c7700a',
-    'async function lightGithubRead(':  '3bc5e34d140ad8e1a62451901c5855dba5bbc051787f604042b0f692b1054427',
+    // And again that day: a search GitHub did not answer keeps its set (myWorkMembers), said in the log and the
+    // status's `kept`, rather than emptying My Work until the next poll.
+    'async function pollGithubEvents(': '445256d47d5dcd104f073ed7ed503d4642a600a3ae60c89aba6b78a4aa69d670',
+    // Re-pinned 2026-12-01: it says which searches GitHub did not answer (`failed`: a field null, a page cut off).
+    'async function lightGithubRead(':  '27c2a46a9601c6d6b8f5a2af8aa453678ab1248d44d7839fa37f05ffc5db616b',
     'async function recordAutoEvents(': '681a555dfa2445b008efdc1e6d1df3c3a0be4cd2165f79b8c2a574505cd0148f',
     'function autoAppend(':             '2c5ebf4c4ec7160c5420d6fb40547ef6dd3ee1446f2f1d3490c5d2ddea78ac2d',
     // Step 14 took the number-only composite out of what a frame publishes; the shadow's part is as it was.
