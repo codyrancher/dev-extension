@@ -35,11 +35,12 @@ export function nextUpFilterId(id) {
 }
 
 /**
- * The issue a pull request says it closes, as `owner/repo#n`: from its link, which names the issue's own
- * repository (a pull request can close an issue in another one), else the pull request's repository.
+ * A pull request's issue, as `owner/repo#n`: the one it closes ("Fixes #n"), else the one its "Related Issue" section
+ * names (Harvester's template). From its link, which names the issue's own repository (a pull request can close an
+ * issue in another one), else the pull request's repository.
  */
 export function closedIssueKey(pr) {
-  const issue = pr?.issue;
+  const issue = pr?.issue?.number ? pr.issue : pr?.relatedIssue;
 
   if (!issue?.number) {
     return '';
@@ -94,6 +95,9 @@ export function nextUpKindOf(item, { statuses = {}, withPr = new Set() } = {}) {
   return '';
 }
 
+/** Where the repositories and owners the person left out of Next up are kept: `owner/name` and `owner/*` entries. */
+export const NEXT_UP_HIDDEN_PREF = 'focus.nextUpHidden';
+
 /** Where the person's repository choice is kept, beside the filter's. '' (every repository) filters nothing. */
 export const NEXT_UP_REPO_PREF = 'focus.nextUpRepo';
 
@@ -121,6 +125,34 @@ export function nextUpRepoOf(item, { workspaceRepos = {} } = {}) {
   }
 
   return '';
+}
+
+/**
+ * Whether a repository is one the person left out of Next up (`hidden`, their preferences' `focus.nextUpHidden`): by
+ * name, or its whole owner as `owner/*`. A card with no repository is never left out.
+ */
+export function nextUpHidden(where, hidden = []) {
+  const repo = lower(where);
+
+  return !!repo && (hidden || []).some((h) => {
+    const id = nextUpRepoId(h);
+
+    return !!id && (id.endsWith('/*') ? repo.startsWith(id.slice(0, -1)) : repo === id);
+  });
+}
+
+/** next-up.mjs nextUp's answer without the cards of the repositories the person left out: `{ items, groups }`. */
+export function withoutHidden(listed, hidden = [], context = {}) {
+  if (!(hidden || []).length) {
+    return listed;
+  }
+  const keep = (item) => !nextUpHidden(nextUpRepoOf(item, context), hidden);
+
+  return {
+    ...listed,
+    items:  (listed?.items || []).filter(keep),
+    groups: (listed?.groups || []).map((g) => ({ ...g, items: (g.items || []).filter(keep), snoozed: (g.snoozed || []).filter(keep) })),
+  };
 }
 
 /** Whether a repository is in a choice: '' takes every one, `owner/*` every one of that owner's. */
@@ -158,11 +190,14 @@ export function nextUpFilterCounts(items = [], context = {}, repo = '') {
 
 /**
  * The repository picker's list, within the chosen type of work: `{ total, owners }`, each owner
- * `{ id: 'owner/*', owner, count, repos }` and each repository `{ id, name, count }`, the most cards first, then by
- * name. The chosen repository (or owner) is kept at 0 when the type of work has none of it, so it can be let go of.
+ * `{ id: 'owner/*', owner, count, hidden, repos }` and each repository `{ id, name, count, hidden }`, the most cards
+ * first, then by name. `hidden` marks what the person left out (their whole owner, or the repository); `total` counts
+ * only what is still in. The chosen repository (or owner) is kept at 0 when the type of work has none of it, so it can be let go of.
  * `search` keeps the repositories whose `owner/name` holds it, and the owners with any left.
  */
-export function nextUpRepoGroups(items = [], context = {}, { filter = 'all', repo = '', search = '' } = {}) {
+export function nextUpRepoGroups(items = [], context = {}, {
+  filter = 'all', repo = '', search = '', hidden = [],
+} = {}) {
   const inFilter = (items || []).filter((i) => nextUpKeeps(i, { filter }, context));
   const counts = new Map();
 
@@ -194,10 +229,15 @@ export function nextUpRepoGroups(items = [], context = {}, { filter = 'all', rep
   const find = lower(search).trim();
   const order = (a, b) => (b.count - a.count) || (a.name || a.owner).localeCompare(b.name || b.owner);
   const owners = [...byOwner].map(([owner, repos]) => ({
-    id: `${ owner }/*`, owner, count: repos.reduce((n, r) => n + r.count, 0), repos: repos.filter((r) => !find || r.id.includes(find)).sort(order),
+    id:     `${ owner }/*`,
+    owner,
+    count:  repos.reduce((n, r) => n + r.count, 0),
+    hidden: (hidden || []).map(nextUpRepoId).includes(`${ owner }/*`),
+    repos:  repos.filter((r) => !find || r.id.includes(find)).map((r) => ({ ...r, hidden: nextUpHidden(r.id, hidden) })).sort(order),
   })).filter((o) => !find || o.repos.length || o.owner.includes(find)).sort(order);
+  const shown = inFilter.filter((i) => !nextUpHidden(nextUpRepoOf(i, context), hidden));
 
-  return { total: inFilter.length, owners };
+  return { total: shown.length, owners };
 }
 
 /** What the picker's button says for a choice: every repository, a whole owner, or the repository's name. */

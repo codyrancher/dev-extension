@@ -13,7 +13,8 @@
 // (home/next-up-run.ts): opening, refreshing and reading only read.
 import { defineAsyncComponent } from 'vue';
 import {
-  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText,
+  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, UiSplitButton,
+  UiText,
 } from '../../../ui';
 import ActionButton from '../../actions/ActionButton.vue';
 import NextUpFilterBar from '../NextUpFilterBar.vue';
@@ -30,9 +31,11 @@ import {
 } from '../../../next-up.mjs';
 import {
   NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
-  NEXT_UP_REPO_PREF, nextUpRepoId,
+  NEXT_UP_REPO_PREF, nextUpRepoId, nextUpRepoOf, NEXT_UP_HIDDEN_PREF, nextUpHidden, withoutHidden,
 } from '../../../next-up-filter.mjs';
-import { nextUpRefList } from '../../../next-up-refs.mjs';
+import {
+  nextUpRefs, repoBadge, prReviewers, prDecision, REVIEWER_STATES,
+} from '../../../next-up-refs.mjs';
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
 import { emptySentence, whyWithFirstTime } from '../../../first-run-copy.mjs';
@@ -94,6 +97,9 @@ const LOGIN = /(?<=^|[\s(“"])(@[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)/;
 /** How many of the person's own PRs with a workspace are read for their drafts beyond those on show (contextRows). */
 const OWN_PR_READS = 12;
 const LIMITS = { wide: { agents: Infinity, other: 3, rest: 5 }, narrow: { agents: Infinity, other: 2, rest: 3 } };
+/** How many reviewers' faces a card shows before "+N". */
+const REVIEWERS_SHOWN = 5;
+
 /** How long the list holds still while focus is in it, before an update moves it anyway. */
 const HOLD_MS = 10_000;
 
@@ -118,8 +124,8 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton, UiText,
-    WorkspaceModal,
+    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton,
+    UiText, WorkspaceModal,
     NextUpFilterBar,
   },
 
@@ -144,7 +150,7 @@ export default {
       orderWaited: false,
       /** How many cards one row of the grid holds at this width (280px minimum, 10px gap; three on a phone). */
       perRow: 0,
-      HERO_FILLED, MENU_MIN, MENU_MAX,
+      HERO_FILLED, MENU_MIN, MENU_MAX, REVIEWER_STATES, REVIEWERS_SHOWN,
       /** Groups shown whole, and groups whose snoozed rows are shown. */
       whole: {}, snoozedOpen: {},
       /** The list as it was when focus went into it, held still (criterion 29). */
@@ -159,6 +165,8 @@ export default {
       filterChosen: '',
       /** The repository chosen this visit ('' is every repository), null until one is. */
       repoChosen: null,
+      /** The repositories and owners left out this visit, null until the picker changes them. */
+      hiddenChosen: null,
     };
   },
 
@@ -255,13 +263,26 @@ export default {
       ];
     },
 
-    listed() {
+    /** The repositories and owners the person left out of Next up: this visit's change, else their preferences. */
+    hiddenRepos() {
+      const list = this.hiddenChosen || home.prefs?.focus?.nextUpHidden;
+
+      return Array.isArray(list) ? list.map(nextUpRepoId).filter(Boolean) : [];
+    },
+
+    /** Next up as it lists everything, before the repositories the person left out (the picker lists those too). */
+    listedAll() {
       // Snooze and Done are kept under the preferences' `focus` key, where they were first stored.
       const marks = home.prefs?.focus || {};
 
       return nextUp(this.items, {
         ...this.scope, hideRules: this.config.hideRules || [], snoozed: marks.snoozed || {}, done: marks.done || {}, finished: this.data.finished, interruptDuty: this.duty.on,
       });
+    },
+
+    /** Next up without the repositories the person left out: what the counts, the announcements and the cards read. */
+    listed() {
+      return withoutHidden(this.listedAll, this.hiddenRepos, this.filterContext);
     },
 
     /** The filter on show (next-up-filter.mjs): the chip pressed this visit, else the person's saved choice, else All. */
@@ -283,6 +304,29 @@ export default {
       return Object.fromEntries((home.workspaces || []).map((w) => [w.name, w]));
     },
 
+    /** The queue's pull requests and issues by `owner/name#n`, for a workspace's work: its review and when it changed. */
+    queueRows() {
+      const key = (row) => `${ String(row.repo || '').toLowerCase() }#${ Number(row.number) }`;
+
+      return {
+        prRows:    Object.fromEntries([...(this.work.reviewing || []), ...(this.work.assignedPrs || []), ...(this.work.mine || [])].map((r) => [key(r), r])),
+        issueRows: Object.fromEntries((this.work.issues || []).map((r) => [key(r), r])),
+      };
+    },
+
+    /** What next-up-refs.mjs reads a card's references by. */
+    refsContext() {
+      return { statuses: this.data.statuses || {}, workspaceRows: this.workspaceRows, ...this.queueRows };
+    },
+
+    /**
+     * What each card on show draws beside its title, worked out once a change rather than at every read of the
+     * template: `{ repo, refs, review }` by key (next-up-refs.mjs).
+     */
+    cardInfo() {
+      return Object.fromEntries(this.visible.map((item) => [item.key, this.infoOf(item)]));
+    },
+
     filterContext() {
       return {
         statuses:       this.data.statuses || {},
@@ -298,7 +342,7 @@ export default {
 
     /** The filter's line, once there is a list to filter: on the whole list, so a choice that empties it can be undone. */
     filterShown() {
-      return !this.loading && !this.githubLine && this.listed.items.length > 0;
+      return !this.loading && !this.githubLine && this.listedAll.items.length > 0;
     },
 
     /** The listed groups with only the cards both rows keep; announcements and the widget's count still read `listed`. */
@@ -585,6 +629,20 @@ export default {
       patchPrefs([{ op: 'set', path: NEXT_UP_FILTER_PREF, value: next }]).catch(() => {});
     },
 
+    /**
+     * The repositories and owners left out of Next up, from the picker's checkboxes: gone from the list at once, and
+     * kept in the person's preferences. A chosen repository that is now left out lets go of the choice.
+     */
+    chooseHidden(list) {
+      const next = (list || []).map(nextUpRepoId).filter(Boolean);
+
+      this.hiddenChosen = next;
+      patchPrefs([{ op: 'set', path: NEXT_UP_HIDDEN_PREF, value: next }]).catch(() => {});
+      if (this.repoFilter && nextUpHidden(this.repoFilter.replace(/\/\*$/, '/'), next)) {
+        this.chooseRepo('');
+      }
+    },
+
     /** A repository, a whole owner (`owner/*`) or every repository (''), from the filter line: shown at once, and kept beside the filter's. */
     chooseRepo(id) {
       const next = nextUpRepoId(id);
@@ -669,9 +727,42 @@ export default {
     },
 
     /** A card's title: the subject in the person's words, its number moved to the context line (§3.3). */
-    /** A card's GitHub references, the issue over its pull request (next-up-refs.mjs), for the column left of its title. */
+    /**
+     * What a card draws beside its title: its repository (the owner's color and the repository's name), its
+     * references (the issue over its pull request) and its pull request's review `{ badges, people }`, or null.
+     */
+    infoOf(item) {
+      const { issue, pr, prRow } = nextUpRefs(item, this.refsContext);
+
+      return {
+        repo:   repoBadge(nextUpRepoOf(item, this.filterContext)),
+        refs:   [issue, pr].filter(Boolean),
+        review: prRow ? { badges: prDecision(prRow), people: prReviewers(prRow) } : null,
+      };
+    },
+
+    /** A card's references, from the cache of the cards on show. */
     refsOf(item) {
-      return nextUpRefList(item, { statuses: this.data.statuses || {}, workspaceRows: this.workspaceRows });
+      return (this.cardInfo[item.key] || this.infoOf(item)).refs;
+    },
+
+    repoOf(item) {
+      return (this.cardInfo[item.key] || this.infoOf(item)).repo;
+    },
+
+    reviewOf(item) {
+      return (this.cardInfo[item.key] || this.infoOf(item)).review;
+    },
+
+    /** "2 h", for a reference's last change; its tooltip says the date. */
+    agoOf(when) {
+      return ago(when);
+    },
+
+    whenOf(when) {
+      const at = new Date(when);
+
+      return Number.isNaN(at.getTime()) ? '' : at.toLocaleString();
     },
 
     cardTitle(item) {
@@ -1243,10 +1334,12 @@ export default {
           :filter="filter"
           :repo="repoFilter"
           :counts="filterCounts"
-          :items="listed.items"
+          :items="listedAll.items"
+          :hidden="hiddenRepos"
           :context="filterContext"
           @update:filter="chooseFilter"
           @update:repo="chooseRepo"
+          @update:hidden="chooseHidden"
         />
 
         <UiNoticeRow
@@ -1377,21 +1470,56 @@ export default {
               :data-next-up-hero="item === hero ? 'true' : null"
             >
               <!--
-                The card's GitHub references, its issue over its pull request, each a link to GitHub (the person,
-                2026-12-01): the one link on a card, beside its title. The title itself stays plain text. A card with
-                neither keeps the column empty, so every title starts in line.
+                The card's identity (the person, 2026-12-01): its repository, a dot in its owner's color and the
+                repository's name, then its issue over its pull request, each a link to GitHub with when it last
+                changed. The one set of links on a card, beside its title; the title itself stays plain text. A card with
+                none keeps the column empty, so every title starts in line.
               -->
               <template #lead>
-                <UiLink
+                <Row
+                  v-if="repoOf(item)"
+                  v-clean-tooltip="repoOf(item).full"
+                  gap="1"
+                  data-testid="next-up-repo"
+                >
+                  <UiDot
+                    size="sm"
+                    :color="repoOf(item).color"
+                  />
+                  <UiText
+                    size="xs"
+                    tone="secondary"
+                    truncate
+                  >
+                    {{ repoOf(item).name }}
+                  </UiText>
+                </Row>
+                <Row
                   v-for="r in refsOf(item)"
                   :key="r.kind"
-                  :href="r.url"
-                  external
-                  :title="`${ r.kind === 'pr' ? 'Pull request' : 'Issue' } ${ r.ref } on GitHub`"
-                  :data-testid="`next-up-ref-${ r.kind }`"
+                  gap="2"
+                  justify="between"
                 >
-                  {{ r.kind === 'pr' ? 'PR' : 'Issue' }} #{{ r.number }}
-                </UiLink>
+                  <UiLink
+                    :href="r.url"
+                    external
+                    :title="`${ r.kind === 'pr' ? 'Pull request' : 'Issue' } ${ r.ref } on GitHub`"
+                    :data-testid="`next-up-ref-${ r.kind }`"
+                  >
+                    {{ r.kind === 'pr' ? 'PR' : 'Issue' }} #{{ r.number }}
+                  </UiLink>
+                  <UiText
+                    v-if="r.updatedAt"
+                    v-clean-tooltip="`${ r.kind === 'pr' ? 'Pull request' : 'Issue' } updated ${ whenOf(r.updatedAt) }`"
+                    size="xs"
+                    tone="muted"
+                    tabular
+                    nowrap
+                    :data-testid="`next-up-updated-${ r.kind }`"
+                  >
+                    {{ agoOf(r.updatedAt) }}
+                  </UiText>
+                </Row>
               </template>
               <!-- The title is not a control: the split button's face is the one way in (nextup-workspace-modal.md §2). -->
               <template #title>
@@ -1407,6 +1535,65 @@ export default {
                   sr-only
                 >
                   {{ hiddenFacts(item, groupFor(item)) }}
+                </UiText>
+              </template>
+              <!--
+                The pull request's review, under the title: GitHub's decision as badges (a draft, approved, changes
+                requested, review required), then each reviewer's face with their state, as the pull request view's
+                reviewers list draws it (next-up-refs.mjs prReviewers): changes first, then approvals, then whoever is
+                being waited on.
+              -->
+              <template
+                v-if="reviewOf(item)"
+                #meta
+              >
+                <UiBadge
+                  v-for="b in reviewOf(item).badges"
+                  :key="b.label"
+                  :tone="b.tone"
+                  size="xs"
+                  data-testid="next-up-decision"
+                >
+                  {{ b.label }}
+                </UiBadge>
+                <Box
+                  v-for="p in reviewOf(item).people.slice(0, REVIEWERS_SHOWN)"
+                  :key="p.login"
+                  v-clean-tooltip="p.title"
+                  role="img"
+                  :aria-label="p.title"
+                  data-testid="next-up-reviewer"
+                >
+                  <Row gap="0">
+                    <UiImage
+                      v-if="p.avatar"
+                      :src="p.avatar"
+                      alt=""
+                      width="18px"
+                      height="18px"
+                      radius="pill"
+                    />
+                    <UiIcon
+                      :name="REVIEWER_STATES[p.state].icon"
+                      size="xs"
+                      :tone="REVIEWER_STATES[p.state].tone"
+                    />
+                  </Row>
+                </Box>
+                <UiText
+                  v-if="reviewOf(item).people.length > REVIEWERS_SHOWN"
+                  v-clean-tooltip="reviewOf(item).people.slice(REVIEWERS_SHOWN).map((p) => p.title).join(', ')"
+                  size="xs"
+                  tone="muted"
+                >
+                  +{{ reviewOf(item).people.length - REVIEWERS_SHOWN }}
+                </UiText>
+                <UiText
+                  v-if="!reviewOf(item).people.length && !reviewOf(item).badges.length"
+                  size="xs"
+                  tone="muted"
+                >
+                  No reviewers yet
                 </UiText>
               </template>
               <!--

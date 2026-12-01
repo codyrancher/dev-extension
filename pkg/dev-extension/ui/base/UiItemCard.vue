@@ -105,7 +105,7 @@ export default {
     :is="as"
     v-else-if="layout === 'decision'"
     class="ui-item-card ui-item-card--decision"
-    :class="[`ui-item-card--${ tone }`, { 'ui-item-card--no-info': !$slots.excerpt && !$slots.detail, 'ui-item-card--with-detail': !!$slots.detail, 'ui-item-card--with-lead': !!$slots.lead }]"
+    :class="[`ui-item-card--${ tone }`, { 'ui-item-card--no-info': !$slots.excerpt && !$slots.detail, 'ui-item-card--with-detail': !!$slots.detail, 'ui-item-card--with-lead': !!$slots.lead, 'ui-item-card--with-meta': !!$slots.meta }]"
   >
     <span class="ui-item-card__frame">
       <!-- A narrow column left of the title (Next up's issue and pull request); given empty, it still keeps the titles in line. -->
@@ -118,6 +118,13 @@ export default {
       <span class="ui-item-card__body">
         <span class="ui-item-card__title">
           <slot name="title" />
+        </span>
+        <!-- A line of facts under the title: badges, people, counts (Next up's review state and reviewers). -->
+        <span
+          v-if="$slots.meta"
+          class="ui-item-card__meta"
+        >
+          <slot name="meta" />
         </span>
         <span
           v-if="$slots.excerpt"
@@ -598,7 +605,7 @@ export default {
  * title's, its rows the card's small text with even-width digits so the numbers line up from card to card.
  */
 .ui-item-card--decision.ui-item-card--with-lead .ui-item-card__frame {
-  grid-template-columns: var(--dev-card-lead, 104px) minmax(0, 1fr) var(--dev-card-action, 256px);
+  grid-template-columns: var(--dev-card-lead, 148px) minmax(0, 1fr) var(--dev-card-action, 256px);
   grid-template-areas:   "lead body action";
 }
 
@@ -615,6 +622,19 @@ export default {
   line-height:          var(--dev-font-sm-lh, 16px);
   font-variant-numeric: tabular-nums;
   white-space:          nowrap;
+}
+
+/* The meta line: under the title, its badges and people in one wrapping row, on the title's left edge. */
+.ui-item-card--decision .ui-item-card__meta {
+  display:     flex;
+  flex-wrap:   wrap;
+  align-items: center;
+  gap:         var(--dev-space-1) var(--dev-space-2);
+  min-width:   0;
+  margin-top:  var(--dev-space-2);
+  font-size:   var(--dev-font-sm, 12px);
+  line-height: var(--dev-font-sm-lh, 16px);
+  font-weight: 400;
 }
 
 .ui-item-card--decision .ui-item-card__body {
@@ -743,13 +763,28 @@ export default {
   .ui-item-card--decision .ui-item-card__action { justify-self: end; }
 
   .ui-item-card--decision.ui-item-card--with-lead .ui-item-card__frame {
-    grid-template-columns: var(--dev-card-lead, 104px) minmax(320px, 2fr) minmax(0, 3fr) auto;
+    grid-template-columns: var(--dev-card-lead, 148px) minmax(320px, 2fr) minmax(0, 3fr) auto;
     grid-template-areas:   "lead title info action";
   }
 
   .ui-item-card--decision.ui-item-card--with-lead.ui-item-card--with-detail .ui-item-card__frame { grid-template-areas: "lead title info action" ". . detail action"; }
 
   .ui-item-card--decision.ui-item-card--with-lead.ui-item-card--no-info .ui-item-card__title { grid-column: 2 / 4; }
+
+  /* The meta line its own row under the title; the lead, the prep line and the action span both rows. */
+  .ui-item-card--decision .ui-item-card__meta { grid-area: meta; }
+
+  .ui-item-card--decision.ui-item-card--with-meta .ui-item-card__frame { grid-template-areas: "title info action" "meta info action"; }
+
+  .ui-item-card--decision.ui-item-card--with-meta.ui-item-card--with-detail .ui-item-card__frame { grid-template-areas: "title info action" "meta info action" ". detail action"; }
+
+  .ui-item-card--decision.ui-item-card--with-lead.ui-item-card--with-meta .ui-item-card__frame { grid-template-areas: "lead title info action" "lead meta info action"; }
+
+  .ui-item-card--decision.ui-item-card--with-lead.ui-item-card--with-meta.ui-item-card--with-detail .ui-item-card__frame { grid-template-areas: "lead title info action" "lead meta info action" ". . detail action"; }
+
+  .ui-item-card--decision.ui-item-card--no-info .ui-item-card__meta { grid-column: 1 / 3; }
+
+  .ui-item-card--decision.ui-item-card--with-lead.ui-item-card--no-info .ui-item-card__meta { grid-column: 2 / 4; }
 }
 
 /* A phone (the card under 600, or a viewport of 760 or less): one column, the action across the card's foot. */

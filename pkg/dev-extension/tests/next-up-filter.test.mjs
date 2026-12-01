@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   NEXT_UP_FILTERS, nextUpFilterId, closedIssueKey, issuesWithMyPr, nextUpKindOf, nextUpFilterCounts, filterNextUpGroups,
-  nextUpRepoId, nextUpRepoOf, nextUpRepoGroups, nextUpRepoLabel, nextUpKeeps,
+  nextUpRepoId, nextUpRepoOf, nextUpRepoGroups, nextUpRepoLabel, nextUpKeeps, nextUpHidden, withoutHidden,
 } from '../next-up-filter.mjs';
 import {
   workspaceItems, mineItems, reviewingItems, otherItems, agentItems,
@@ -193,4 +193,40 @@ test('both rows filter together, snoozed cards too; neither chosen leaves the gr
   assert.deepEqual(filterNextUpGroups(groups, 'all', ctx, 'harvester/harvester')[0].snoozed.map((c) => c.key), ['n1']);
   assert.equal(nextUpKeeps(cards[5], { filter: 'all', repo: '' }, ctx), true);
   assert.equal(nextUpKeeps(cards[5], { filter: 'all', repo: 'rancher/dashboard' }, ctx), false);
+});
+
+// ── Left out of Next up ──
+
+test('a Harvester PR\'s "Related Issue" links it like a "Fixes #n": the issue is Development, and its own card goes', () => {
+  const withPr = issuesWithMyPr([pr(1216, { repo: 'harvester/harvester-ui-extension', relatedIssue: { number: 12118, url: 'https://github.com/harvester/harvester/issues/12118' } })]);
+
+  assert.deepEqual([...withPr], ['harvester/harvester#12118']);
+});
+
+test('a repository is left out by name or by its whole owner; a card with none never is', () => {
+  const hidden = ['octo-user/*', 'rancher/ux'];
+
+  assert.equal(nextUpHidden('octo-user/dashboard', hidden), true);
+  assert.equal(nextUpHidden('rancher/ux', hidden), true);
+  assert.equal(nextUpHidden('rancher/dashboard', hidden), false);
+  assert.equal(nextUpHidden('', hidden), false);
+  assert.equal(nextUpHidden('rancher/dashboard', []), false);
+});
+
+test('left-out repositories leave Next up: the cards, the snoozed ones and the counts; the picker still lists them, marked', () => {
+  const listed = { items: cards, groups: [{ id: 'g', items: cards.slice(0, 4), snoozed: cards.slice(4) }] };
+  const hidden = ['harvester/*'];
+  const left = withoutHidden(listed, hidden, ctx);
+
+  assert.deepEqual(left.items.map((c) => c.key), ['r1', 'd1', 'x1']);
+  assert.deepEqual(left.groups[0].items.map((c) => c.key), ['r1', 'd1']);
+  assert.deepEqual(left.groups[0].snoozed.map((c) => c.key), ['x1']);
+  assert.equal(withoutHidden(listed, [], ctx), listed);
+  const picker = nextUpRepoGroups(cards, ctx, { hidden: ['harvester/*', 'rancher/dashboard'] });
+
+  assert.equal(picker.total, 1, 'only the Jira bug, which has no repository, is still in');
+  assert.deepEqual(picker.owners.map((o) => [o.owner, o.hidden, o.repos.map((r) => `${ r.name }:${ r.hidden }`)]), [
+    ['harvester', true, ['harvester-ui-extension:true', 'harvester:true']],
+    ['rancher', false, ['dashboard:true']],
+  ]);
 });

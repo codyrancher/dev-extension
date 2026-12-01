@@ -803,6 +803,8 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     'components/home/widgets/NextUpWidget.vue': [
       /patchPrefs\(\[\{ op: 'set', path: NEXT_UP_FILTER_PREF, value: next \}\]\)\.catch\(/,
       /patchPrefs\(\[\{ op: 'set', path: NEXT_UP_REPO_PREF, value: next \}\]\)\.catch\(/,
+      // The repositories and owners left out of Next up, from the picker's checkboxes.
+      /patchPrefs\(\[\{ op: 'set', path: NEXT_UP_HIDDEN_PREF, value: next \}\]\)\.catch\(/,
     ],
   };
   const files = [];

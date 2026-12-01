@@ -1,22 +1,81 @@
 /**
- * A Next up card's GitHub references, for the column left of its title: the issue on top and the pull request under
- * it, each a link to GitHub. The issue is the problem and the pull request its fix, the way "Fixes #n" points.
+ * What a Next up card shows about its GitHub work, beside the title (the person, 2026-12-01):
  *
+ *   - its repository, as a dot in its owner's color and the repository's name;
+ *   - its references: the issue on top and the pull request under it, the way "Fixes #n" points, each a link to
+ *     GitHub with when it last changed;
+ *   - its pull request's review: the decision (draft, approved, changes requested, review required) and each
+ *     reviewer's state, as the pull request view's reviewers list draws them.
+ *
+ * Where a card's references come from:
  *   - an assigned issue's card: the issue;
- *   - a pull request's card (the person's own, one they review, a bot's): the pull request, and the issue it closes
- *     ("Fixes #n", which names the issue's own repository);
+ *   - a pull request's card (the person's own, one they review, a bot's): the pull request, and its issue - the one it
+ *     closes ("Fixes #n"), else the one its "Related Issue" section names (Harvester's template);
  *   - a workspace's card, or an agent's in a workspace: the issue a fix is for and the pull request it has, or the
  *     pull request a review is of, from the workspace's identity and status;
  *   - anything else (an advisory, the pool, a Jira bug, the drawer): none.
  *
- * Pure, for tests/next-up-refs.test.mjs. `workspaceRows` are the workspaces by name, as home.workspaces lists them.
+ * Pure, for tests/next-up-refs.test.mjs. The context: `statuses` (workspace statuses by name), `workspaceRows`
+ * (home.workspaces by name), and `prRows` / `issueRows`, the queue's rows by `owner/name#n`, for a workspace's work.
  */
 import { identityOf } from './workspace-identity.mjs';
 
 const lower = (v) => String(v || '').toLowerCase();
 
-/** One reference: `{ kind, number, repo, ref, url }`, `kind` 'issue' or 'pr', or null without a number. */
-export function githubRef(kind, repo, number, url = '') {
+// ── Colors ─────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The categorical hues (`--dev-hue-*`) a repository's color is drawn from: not green, red or gray, which say approved,
+ * changes requested and nothing, on the same card.
+ */
+export const REPO_HUES = ['blue', 'teal', 'mauve', 'violet', 'orange'];
+
+/**
+ * The seed the hash starts from: the one that gives the owners this team works in (the products and the team's own
+ * accounts) five different hues, and the products their own: rancher blue, harvester teal, longhorn orange. Any other
+ * owner still gets a hue from its name.
+ */
+const HUE_SEED = 'repo-hue-2965:';
+
+/** A 32-bit FNV-1a of the text, mixed, unsigned. */
+function hashOf(text) {
+  let h = 0x811c9dc5;
+
+  for (const c of String(text)) {
+    h ^= c.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x45d9f3b) >>> 0;
+  h ^= h >>> 16;
+
+  return h >>> 0;
+}
+
+/** An owner's hue: every repository of an owner shares it, as the picker groups them. */
+export function ownerHue(owner) {
+  return REPO_HUES[hashOf(`${ HUE_SEED }${ lower(owner) }`) % REPO_HUES.length];
+}
+
+/** A repository as a card draws it: `{ full, owner, name, hue, color }`, or null for none. */
+export function repoBadge(repo) {
+  const full = lower(repo);
+  const [owner, name] = full.split('/');
+
+  if (!owner || !name) {
+    return null;
+  }
+  const hue = ownerHue(owner);
+
+  return {
+    full, owner, name, hue, color: `var(--dev-hue-${ hue })`,
+  };
+}
+
+// ── References ─────────────────────────────────────────────────────────────────────────────────────
+
+/** One reference: `{ kind, number, repo, ref, url, updatedAt }`, `kind` 'issue' or 'pr', or null without a number. */
+export function githubRef(kind, repo, number, url = '', updatedAt = '') {
   const n = Number(number);
 
   if (!n || !repo) {
@@ -24,25 +83,40 @@ export function githubRef(kind, repo, number, url = '') {
   }
 
   return {
-    kind, number: n, repo, ref: `${ repo }#${ n }`, url: url || `https://github.com/${ repo }/${ kind === 'pr' ? 'pull' : 'issues' }/${ n }`,
+    kind, number: n, repo, ref: `${ repo }#${ n }`, url: url || `https://github.com/${ repo }/${ kind === 'pr' ? 'pull' : 'issues' }/${ n }`, updatedAt: updatedAt || '',
   };
 }
 
-/** The issue a pull request closes (its `issue`, from closingIssuesReferences), in the repository its link names. */
-export function closedIssueRef(pr, repo) {
-  const issue = pr?.issue;
-
+/** An issue `{ number, url }` as a reference, in the repository its link names, else `repo`. */
+function issueRefOf(issue, repo, updatedAt = '') {
   if (!issue?.number) {
     return null;
   }
   const at = /github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/i.exec(String(issue.url || ''));
 
-  return githubRef('issue', at ? lower(at[1]) : repo, issue.number, issue.url || '');
+  return githubRef('issue', at ? lower(at[1]) : repo, issue.number, issue.url || '', updatedAt);
 }
 
-/** A card's references, `{ issue, pr }`, each one githubRef or null. */
-export function nextUpRefs(item, { statuses = {}, workspaceRows = {} } = {}) {
-  const none = { issue: null, pr: null };
+/** The issue a pull request closes (its `issue`, from closingIssuesReferences), in the repository its link names. */
+export function closedIssueRef(pr, repo) {
+  return issueRefOf(pr?.issue, repo);
+}
+
+/**
+ * A pull request's issue: the one it closes ("Fixes #n"), else the one its "Related Issue" section names (dev-api
+ * my-work-queue.mjs myWorkRelatedIssue: Harvester's template asks for one there instead).
+ */
+export function prIssueRef(pr, repo, issueRows = {}) {
+  const ref = closedIssueRef(pr, repo) || issueRefOf(pr?.relatedIssue, repo);
+
+  return ref ? { ...ref, updatedAt: issueRows?.[ref.ref]?.updatedAt || '' } : null;
+}
+
+/** A card's references, `{ issue, pr, prRow }`: each one githubRef or null, and the queue's row of its pull request. */
+export function nextUpRefs(item, {
+  statuses = {}, workspaceRows = {}, prRows = {}, issueRows = {},
+} = {}) {
+  const none = { issue: null, pr: null, prRow: null };
 
   if (!item) {
     return none;
@@ -51,12 +125,18 @@ export function nextUpRefs(item, { statuses = {}, workspaceRows = {} } = {}) {
   const repo = lower(item.repo || row?.repo || (item.workspace ? 'rancher/dashboard' : ''));
 
   switch (item.origin) {
-  case 'issue':
-    return { issue: githubRef('issue', repo, item.data?.issue?.number || item.number, item.data?.issue?.url || item.url), pr: null };
-  case 'pr':
-    return { issue: closedIssueRef(item.data?.pr, repo), pr: githubRef('pr', repo, item.number, item.url) };
+  case 'issue': {
+    const issue = item.data?.issue || {};
+
+    return { issue: githubRef('issue', repo, issue.number || item.number, issue.url || item.url, issue.updatedAt), pr: null, prRow: null };
+  }
+  case 'pr': {
+    const pr = item.data?.pr || {};
+
+    return { issue: prIssueRef(pr, repo, issueRows), pr: githubRef('pr', repo, item.number, item.url, pr.updatedAt), prRow: pr };
+  }
   case 'bot':
-    return { issue: null, pr: githubRef('pr', repo, item.number, item.url) };
+    return { issue: null, pr: githubRef('pr', repo, item.number, item.url, item.data?.pr?.updatedAt), prRow: null };
   case 'workspace':
   case 'drawer': {
     if (!item.workspace) {
@@ -64,11 +144,11 @@ export function nextUpRefs(item, { statuses = {}, workspaceRows = {} } = {}) {
     }
     const identity = identityOf(row || { name: item.workspace });
     const status = statuses?.[item.workspace] || {};
+    const number = status.pr || identity.pr || 0;
+    const prRow = number ? prRows?.[`${ repo }#${ number }`] || null : null;
+    const issue = identity.issue ? githubRef('issue', repo, identity.issue, '', issueRows?.[`${ repo }#${ identity.issue }`]?.updatedAt) : (prRow ? prIssueRef(prRow, repo, issueRows) : null);
 
-    return {
-      issue: identity.issue ? githubRef('issue', repo, identity.issue) : null,
-      pr:    githubRef('pr', repo, status.pr || identity.pr || 0),
-    };
+    return { issue, pr: githubRef('pr', repo, number, '', prRow?.updatedAt), prRow };
   }
   default:
     return none;
@@ -80,4 +160,67 @@ export function nextUpRefList(item, context = {}) {
   const { issue, pr } = nextUpRefs(item, context);
 
   return [issue, pr].filter(Boolean);
+}
+
+// ── Review ─────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Each reviewer state as the pull request view's reviewers list draws it (components/pr/Reviewers.vue STATES): its
+ * icon, its tone and its words.
+ */
+export const REVIEWER_STATES = {
+  changes:   { icon: 'icon-error', tone: 'error', label: 'requested changes' },
+  approved:  { icon: 'icon-checkmark', tone: 'done', label: 'approved' },
+  again:     { icon: 'icon-dot-open', tone: 'attention', label: 'was asked to look again' },
+  awaiting:  { icon: 'icon-dot-open', tone: 'attention', label: 'has not reviewed yet' },
+  commented: { icon: 'icon-comment', tone: 'muted', label: 'commented' },
+  dismissed: { icon: 'icon-dot-open', tone: 'muted', label: 'had their review dismissed' },
+};
+
+const REVIEWER_ORDER = ['changes', 'approved', 'again', 'awaiting', 'commented', 'dismissed'];
+const VERDICT = {
+  APPROVED: 'approved', CHANGES_REQUESTED: 'changes', COMMENTED: 'commented', DISMISSED: 'dismissed',
+};
+
+/**
+ * A pull request's reviewers, `{ login, state, avatar, title }` each: everyone with a review (their latest) and everyone
+ * asked who has none, the author left out. Asked again after a review is `again`. Changes first, then approvals,
+ * then whoever is being waited on, then comments.
+ */
+export function prReviewers(pr) {
+  const author = lower(pr?.author);
+  const asked = new Set((pr?.reviewers || []).map(lower));
+  const people = new Map();
+
+  for (const r of pr?.reviews || []) {
+    const who = String(r?.login || '');
+
+    if (who && lower(who) !== author && VERDICT[r.state]) {
+      people.set(lower(who), { login: who, state: asked.has(lower(who)) ? 'again' : VERDICT[r.state] });
+    }
+  }
+  for (const who of pr?.reviewers || []) {
+    if (who && !people.has(lower(who)) && lower(who) !== author) {
+      people.set(lower(who), { login: who, state: 'awaiting' });
+    }
+  }
+
+  return [...people.values()]
+    .sort((a, b) => REVIEWER_ORDER.indexOf(a.state) - REVIEWER_ORDER.indexOf(b.state) || a.login.localeCompare(b.login))
+    .map((p) => ({
+      ...p, avatar: /\//.test(p.login) ? '' : `https://github.com/${ encodeURIComponent(p.login) }.png?size=40`, title: `@${ p.login } ${ REVIEWER_STATES[p.state].label }`,
+    }));
+}
+
+/** A pull request's state as badges, `{ label, tone }` each: a draft, then GitHub's review decision. */
+export function prDecision(pr) {
+  if (!pr) {
+    return [];
+  }
+  const out = pr.draft ? [{ label: 'Draft', tone: 'muted' }] : [];
+  const decision = {
+    APPROVED: { label: 'Approved', tone: 'done' }, CHANGES_REQUESTED: { label: 'Changes requested', tone: 'error' }, REVIEW_REQUIRED: { label: 'Review required', tone: 'attention' },
+  }[pr.reviewDecision];
+
+  return decision ? [...out, decision] : out;
 }
