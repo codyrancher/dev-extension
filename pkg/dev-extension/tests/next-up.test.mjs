@@ -557,7 +557,8 @@ test('every Next up runner refuses without a press, and every start asks the set
   const run = fs.readFileSync(path.join(here, '..', 'home', 'next-up-run.ts'), 'utf8');
   const runners = [...run.matchAll(/export async function (\w+)\(([^)]*)\)/g)];
 
-  assert.deepEqual(runners.map((m) => m[1]), ['startNextUp', 'startNextUpPrompt', 'markNextUp', 'undoDoneNextUp', 'unsnoozeNextUp']);
+  // createNextUpWorkspace since 2026-12-01: the Workbench's Create workspace, behind the press and the gate as the rest.
+  assert.deepEqual(runners.map((m) => m[1]), ['createNextUpWorkspace', 'startNextUp', 'startNextUpPrompt', 'markNextUp', 'undoDoneNextUp', 'unsnoozeNextUp']);
   for (const [, name] of runners) {
     const body = run.slice(run.indexOf(`export async function ${ name }(`));
 
@@ -571,7 +572,7 @@ test('every Next up runner refuses without a press, and every start asks the set
   for (const file of ['components/home/widgets/NextUpWidget.vue']) {
     const text = fs.readFileSync(path.join(here, '..', file), 'utf8');
 
-    for (const call of text.match(/(startNextUp|decideNextUp|markNextUp|unsnoozeNextUp|markDraftsNextUp|fixStuckNextUp)\([^)]*\)/g) || []) {
+    for (const call of text.match(/(startNextUp|decideNextUp|markNextUp|unsnoozeNextUp|markDraftsNextUp|fixStuckNextUp|createNextUpWorkspace)\([^)]*\)/g) || []) {
       assert.match(call, /pressNow\(\)|, press[,)]/, `${ file }: ${ call }`);
     }
     assert.doesNotMatch(text, /setInterval\(|setTimeout\([^)]*(startNextUp|decideNextUp|markNextUp|markDraftsNextUp)/);

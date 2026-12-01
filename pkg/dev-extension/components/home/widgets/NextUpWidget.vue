@@ -58,7 +58,7 @@ import {
 } from '../../../home/next-up-data';
 import { duty, watchDuty } from '../../../home/interrupt-duty';
 import {
-  startNextUp, startNextUpPrompt, markNextUp, unsnoozeNextUp, undoDoneNextUp,
+  startNextUp, startNextUpPrompt, markNextUp, unsnoozeNextUp, undoDoneNextUp, createNextUpWorkspace,
 } from '../../../home/next-up-run';
 import { workspaceEmbeds } from '../../../home/open-workspace';
 import { markConversationRead } from '../../../conversation-reads';
@@ -184,6 +184,8 @@ export default {
       whole: {}, snoozedOpen: {},
       /** The list as it was when focus went into it, held still (criterion 29), and its order then. */
       frozen: null, frozenAt: 0, frozenFlat: null,
+      /** The workspaces made from a card's Create workspace this visit, by card key, until the list says so itself. */
+      madeFor: {}, making: {},
       /** What the live regions say: a new agent asking, and "N new" per group. */
       said: '', heard: {},
       /** The workspace open over My Work (WorkspaceModal): `{ item, name, link, pr, title, url }`, or null. */
@@ -841,7 +843,7 @@ export default {
         // Its milestone on every GitHub or Jira card, "No milestone" said too (next-up-refs.mjs nextUpMilestone).
         milestone: milestone ? { ...milestone, when: milestoneDue(milestone.due) } : null,
         // The workspace it is worked in, or none (the person, 2026-12-01: "clear which ones do not have a workspace").
-        workspace: item.workspace ? { name: String(item.workspace).replace(/^lte-/, ''), full: String(item.workspace) } : null,
+        workspace: (item.workspace || this.madeFor[item.key]) ? { name: String(item.workspace || this.madeFor[item.key]).replace(/^lte-/, ''), full: String(item.workspace || this.madeFor[item.key]) } : null,
         // Its issue's board column(s), and an issue card's labels (next-up-labels.mjs).
         board:     nextUpBoards(item, this.refsContext, issue?.ref || '', prRow),
         labels:    item.origin === 'issue' ? issueLabels(item.data?.issue) : [],
@@ -879,6 +881,28 @@ export default {
     /** The workspace a card is worked in `{ name, full }`, or null when it has none. */
     workspaceLineOf(item) {
       return (this.cardInfo[item.key] || this.infoOf(item)).workspace;
+    },
+
+    /** Whether a card's work can have a workspace made for it here: a pull request's, a review's, an issue's. */
+    canMakeWorkspace(item) {
+      return !!item?.number && ['pr', 'issue', 'bot'].includes(item.origin) || item?.task === 'docs-in-progress';
+    },
+
+    /** Create workspace: made with no agent started (next-up-run.ts createNextUpWorkspace); the card says Open at once. */
+    async makeWorkspace(item, press) {
+      if (this.making[item.key]) {
+        return;
+      }
+      this.making = { ...this.making, [item.key]: true };
+      const result = await createNextUpWorkspace(item, press);
+
+      this.making = { ...this.making, [item.key]: false };
+      if (result.ok && result.workspace) {
+        this.madeFor = { ...this.madeFor, [item.key]: result.workspace };
+        this.said = result.message || '';
+      } else if (result.error) {
+        this.errors = { ...this.errors, [item.key]: result.error };
+      }
     },
 
     /** A card's board columns (next-up-labels.mjs nextUpBoards), [] for none. */
@@ -1638,6 +1662,40 @@ export default {
                 card with none keeps the column empty, so every title starts in line.
               -->
               <template #lead>
+                <!--
+                  Its workspace first, as a control (the person, 2026-12-01: "one of the most important ones ... ideally
+                  a button: Create Workspace, Open Workspace"): Open when it has one, Create (no agent started) when it
+                  can have one, else a quiet "No workspace". The one control in this column; the rest is GitHub's links.
+                -->
+                <UiButton
+                  v-if="workspaceLineOf(item)"
+                  variant="secondary"
+                  size="small"
+                  left-icon="folder"
+                  data-testid="next-up-workspace"
+                  @click="openWorkspace(item, workspaceLineOf(item).full, null)"
+                >
+                  Open workspace
+                </UiButton>
+                <UiButton
+                  v-else-if="canMakeWorkspace(item)"
+                  variant="tertiary"
+                  size="small"
+                  left-icon="plus"
+                  :busy="!!making[item.key]"
+                  data-testid="next-up-workspace"
+                  @click="makeWorkspace(item, $event)"
+                >
+                  Create workspace
+                </UiButton>
+                <UiBadge
+                  v-else
+                  tone="muted"
+                  size="xs"
+                  data-testid="next-up-workspace"
+                >
+                  No workspace
+                </UiBadge>
                 <Row
                   v-if="repoOf(item)"
                   gap="1"
@@ -1704,28 +1762,6 @@ export default {
                     :tone="milestoneOf(item).when.tone"
                   >
                     · {{ milestoneOf(item).when.text }}
-                  </UiText>
-                </Row>
-                <!--
-                  Its workspace, in the sidebar's folder, or "No workspace" quieter (the person, 2026-12-01: "it should be
-                  clear which ones do not have a workspace"): the Workbench lists work with one and without.
-                -->
-                <Row
-                  gap="1"
-                  align="center"
-                  data-testid="next-up-workspace"
-                >
-                  <UiIcon
-                    name="icon-folder"
-                    size="xs"
-                    :tone="workspaceLineOf(item) ? 'secondary' : 'muted'"
-                  />
-                  <UiText
-                    size="xs"
-                    :tone="workspaceLineOf(item) ? 'secondary' : 'muted'"
-                    truncate
-                  >
-                    {{ workspaceLineOf(item) ? workspaceLineOf(item).name : 'No workspace' }}
                   </UiText>
                 </Row>
                 <!-- The column's one tooltip: each reference's date, one line each. -->
