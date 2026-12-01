@@ -28,7 +28,7 @@ import { advisoryOf } from '../../../reviews';
 import {
   agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, visibleCount, groupOf, prepLineOf, agentFigure,
   snoozeKeyOf, doneMatches,
-  orderSettled, ORDER_HOLD_MS, faceDoes,
+  orderSettled, ORDER_HOLD_MS, faceDoes, faceRuleOf,
 } from '../../../next-up.mjs';
 import {
   NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
@@ -60,7 +60,7 @@ import {
 } from '../../../home/next-up-data';
 import { duty, watchDuty } from '../../../home/interrupt-duty';
 import {
-  startNextUp, startNextUpPrompt, markNextUp, unsnoozeNextUp, undoDoneNextUp, createNextUpWorkspace,
+  startNextUp, startNextUpPrompt, markNextUp, unsnoozeNextUp, undoDoneNextUp,
 } from '../../../home/next-up-run';
 import { workspaceEmbeds } from '../../../home/open-workspace';
 import { markConversationRead } from '../../../conversation-reads';
@@ -186,8 +186,6 @@ export default {
       whole: {}, snoozedOpen: {},
       /** The list as it was when focus went into it, held still (criterion 29), and its order then. */
       frozen: null, frozenAt: 0, frozenFlat: null,
-      /** The workspaces made from a card's Create workspace this visit, by card key, until the list says so itself. */
-      madeFor: {}, making: {},
       /** What the live regions say: a new agent asking, and "N new" per group. */
       said: '', heard: {},
       /** The workspace open over My Work (WorkspaceModal): `{ item, name, link, pr, title, url }`, or null. */
@@ -860,7 +858,7 @@ export default {
         // Its milestone on every GitHub or Jira card, "No milestone" said too (next-up-refs.mjs nextUpMilestone).
         milestone: milestone ? { ...milestone, when: milestoneDue(milestone.due) } : null,
         // The workspace it is worked in, or none (the person, 2026-12-01: "clear which ones do not have a workspace").
-        workspace: (item.workspace || this.madeFor[item.key]) ? { name: String(item.workspace || this.madeFor[item.key]).replace(/^lte-/, ''), full: String(item.workspace || this.madeFor[item.key]) } : null,
+        workspace: item.workspace ? { name: String(item.workspace).replace(/^lte-/, ''), full: String(item.workspace) } : null,
         // Its issue's board column(s), and an issue card's labels (next-up-labels.mjs).
         board:     nextUpBoards(item, this.refsContext, issue?.ref || '', prRow),
         labels:    item.origin === 'issue' ? issueLabels(item.data?.issue) : [],
@@ -900,26 +898,23 @@ export default {
       return (this.cardInfo[item.key] || this.infoOf(item)).workspace;
     },
 
-    /** Whether a card's work can have a workspace made for it here: a pull request's, a review's, an issue's. */
-    canMakeWorkspace(item) {
-      return !!item?.number && ['pr', 'issue', 'bot'].includes(item.origin) || item?.task === 'docs-in-progress';
-    },
+    /**
+     * What the caption under a card's button says of its workspace (the person, 2026-12-01: "good to know if there is
+     * one close to the button"): its name and, while its agent is busy, what the agent is doing; or that it has none
+     * yet, and that the press makes one when the face starts work. `{ name, agent, tone, makes }`.
+     */
+    workspaceCaptionOf(item) {
+      const ws = this.workspaceLineOf(item);
 
-    /** Create workspace: made with no agent started (next-up-run.ts createNextUpWorkspace); the card says Open at once. */
-    async makeWorkspace(item, press) {
-      if (this.making[item.key]) {
-        return;
+      if (!ws) {
+        return { name: '', agent: '', tone: '', makes: faceRuleOf(item) === 'start' };
       }
-      this.making = { ...this.making, [item.key]: true };
-      const result = await createNextUpWorkspace(item, press);
+      const agent = this.data.statuses?.[ws.full]?.agent || '';
+      const busy = agent === 'input' ? ['asking you', 'asking'] : agent === 'working' ? (agentBackgroundOf(ws.full) ? ['subagents working', 'background'] : ['agent working', 'working']) : ['', ''];
 
-      this.making = { ...this.making, [item.key]: false };
-      if (result.ok && result.workspace) {
-        this.madeFor = { ...this.madeFor, [item.key]: result.workspace };
-        this.said = result.message || '';
-      } else if (result.error) {
-        this.errors = { ...this.errors, [item.key]: result.error };
-      }
+      return {
+        name: ws.name, agent: busy[0], tone: busy[1], makes: false,
+      };
     },
 
     /** A card's board columns (next-up-labels.mjs nextUpBoards), [] for none. */
@@ -1757,41 +1752,6 @@ export default {
                 >
                   {{ updatedOf(item).text }}
                 </UiText>
-                <!--
-                  Its workspace, as a control, at the column's foot (the person, 2026-12-01: "one of the most important
-                  ones ... ideally a button: Create Workspace, Open Workspace"; "put the button on the bottom"): Open when
-                  it has one, Create (no agent started) when it can have one, else a quiet "No workspace". The one
-                  control in this column; the rest is GitHub's links.
-                -->
-                <UiButton
-                  v-if="workspaceLineOf(item)"
-                  variant="secondary"
-                  size="small"
-                  left-icon="folder"
-                  data-testid="next-up-workspace"
-                  @click="openWorkspace(item, workspaceLineOf(item).full, null)"
-                >
-                  Open workspace
-                </UiButton>
-                <UiButton
-                  v-else-if="canMakeWorkspace(item)"
-                  variant="tertiary"
-                  size="small"
-                  left-icon="plus"
-                  :busy="!!making[item.key]"
-                  data-testid="next-up-workspace"
-                  @click="makeWorkspace(item, $event)"
-                >
-                  Create workspace
-                </UiButton>
-                <UiBadge
-                  v-else
-                  tone="muted"
-                  size="xs"
-                  data-testid="next-up-workspace"
-                >
-                  No workspace
-                </UiBadge>
               </template>
               <!-- The title is not a control: the split button's face is the one way in (nextup-workspace-modal.md §2). -->
               <template #title>
@@ -2092,6 +2052,45 @@ export default {
                       </template>
                     </template>
                   </ActionButton>
+                  <!--
+                    Its workspace, right under the button that opens it (the person, 2026-12-01): the sidebar's folder and
+                    the workspace's name, with what its agent is doing while it is busy; or "No workspace yet", and when
+                    the press starts work, that it makes one.
+                  -->
+                  <template #link>
+                    <Row
+                      gap="1"
+                      align="center"
+                      data-testid="next-up-workspace"
+                    >
+                      <UiIcon
+                        name="icon-folder"
+                        size="xs"
+                        :tone="workspaceCaptionOf(item).name ? 'accent' : 'muted'"
+                      />
+                      <UiText
+                        size="xs"
+                        :tone="workspaceCaptionOf(item).name ? 'secondary' : 'muted'"
+                        truncate
+                      >
+                        {{ workspaceCaptionOf(item).name || 'No workspace yet' }}
+                      </UiText>
+                      <UiText
+                        v-if="workspaceCaptionOf(item).agent"
+                        size="xs"
+                        :tone="workspaceCaptionOf(item).tone === 'asking' ? 'asking' : 'working'"
+                      >
+                        · {{ workspaceCaptionOf(item).agent }}
+                      </UiText>
+                      <UiText
+                        v-if="workspaceCaptionOf(item).makes"
+                        size="xs"
+                        tone="muted"
+                      >
+                        · this makes one
+                      </UiText>
+                    </Row>
+                  </template>
                 </UiDecisionStack>
               </template>
               <!--

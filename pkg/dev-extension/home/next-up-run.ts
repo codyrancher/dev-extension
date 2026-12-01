@@ -78,37 +78,6 @@ async function workspaceFor(item: Json): Promise<string> {
   return name;
 }
 
-/**
- * The Workbench's Create workspace (the person, 2026-12-01): a workspace for a card's work with no agent started, as
- * My Work's "Start a workspace without an agent" - an issue's fix workspace, a pull request's where the person's own
- * work on it goes or a review of somebody else's (workspaceFor). Behind the press and the setup gate; never throws.
- */
-export async function createNextUpWorkspace(item: Json, press: Event | null): Promise<NextUpResult> {
-  if (!pressed(press)) {
-    return NOT_PRESSED;
-  }
-  if (!(await requireSetup(needsOf('start-workspace') as never, `To make a workspace for ${ subject(item) }, Workbench clones the repository with your GitHub token.`))) {
-    return { ok: false, cancelled: true };
-  }
-  try {
-    const issue = item.origin === 'issue' ? Number(item.data?.issue?.number || item.number) : 0;
-    let name = '';
-
-    if (issue) {
-      name = await ensureWorkspace(homeStore(), `issue-${ issue }`, item.data?.issue?.title || item.title || '', repoOf(item), true, { issue });
-      noteWorkspace({
-        name, repo: repoOf(item), identity: { kind: 'fix', issue }, createdAt: new Date().toISOString(), state: 'creating', title: item.title || '',
-      });
-    } else {
-      name = await workspaceFor({ ...item, workspace: '' });
-    }
-
-    return { ok: true, workspace: name, message: `Workspace ${ name } is ready, with no agent started.` };
-  } catch (e: Json) {
-    return { ok: false, error: e?.message || String(e) };
-  }
-}
-
 /** A skill started in a workspace's own new conversation, which the page then shows over My Work. */
 async function startSkill(item: Json, title: string, prompt: string): Promise<NextUpResult> {
   const workspace = await workspaceFor(item);

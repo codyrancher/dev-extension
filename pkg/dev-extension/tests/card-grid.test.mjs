@@ -76,11 +76,7 @@ test('what a card no longer draws is the title\'s hidden description, and never 
   const code = card.slice(card.indexOf('v-if="codeOf(item)"\n'), card.indexOf('v-if="reviewOf(item)"\n'));
 
   assert.doesNotMatch(card.slice(0, card.indexOf('#figure')).replace(lead, '').replace(code, ''), /<UiButton|<UiLink/);
-  // Its one control (2026-12-01): the workspace's Open or Create, at its top; the rest only links to GitHub.
-  const control = lead.slice(lead.indexOf('<UiButton\n'), lead.indexOf('</UiBadge>') + '</UiBadge>'.length);
-
-  assert.match(control, /Open workspace[\s\S]*Create workspace[\s\S]*No workspace/);
-  assert.doesNotMatch(lead.replace(control, ''), /<UiButton|@click/, 'the rest of the lead column only links to GitHub');
+  assert.doesNotMatch(lead, /<UiButton|@click/, 'the lead column only links to GitHub');
   assert.doesNotMatch(code, /<UiButton|@click/, 'the code line only links to GitHub');
   assert.match(code, /<UiLink\n\s+v-if="c\.url"\n\s+:href="c\.url"\n\s+external/);
   assert.match(lead, /<UiLink\n\s+v-for="r in refsOf\(item\)"[\s\S]*?:href="r\.url"\n\s+external/);
