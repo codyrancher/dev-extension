@@ -59,17 +59,24 @@ export function nextUpBoards(item, context = {}, issueRef = '', prRow = null) {
   return [first, ...others].slice(0, 2).map((b) => ({ ...b, title: b.project ? `${ b.project } · ${ b.name }` : b.name }));
 }
 
-/** The scopes in the order a person reads them: what it is, how urgent, then the flags, where, and the process. */
-export const LABEL_ORDER = ['kind', 'priority', 'severity', '', 'area', 'team', 'component', 'sig', 'require', 'qa', 'reproduce', 'status', 'size', 'bot'];
+/**
+ * The order a person reads labels in (the person, 2026-12-01): the JIRA label first, then the areas, then the scopes in
+ * LABEL_ORDER - what it is, how urgent, the flags, where, and the process.
+ */
+export const LABEL_FIRST = ['jira'];
+export const LABEL_ORDER = ['area', 'kind', 'priority', 'severity', '', 'team', 'component', 'sig', 'require', 'qa', 'reproduce', 'status', 'size', 'bot'];
 
 /**
  * An issue's labels as pills, `[{ name, scope, value, color, title }]`: a scoped one (`kind/bug`) split at its first
- * `/` into scope and value, a plain one (`Epic`) its whole name as the value; in LABEL_ORDER (any other scope after,
- * by name), and each in its GitHub color (`labelColors`, hex), '' when there is none.
+ * `/` into scope and value, a plain one (`Epic`) its whole name as the value; LABEL_FIRST first, then in LABEL_ORDER
+ * (any other scope after, by name), and each in its GitHub color (`labelColors`, hex), '' when there is none.
  */
 export function issueLabels(issue) {
   const colors = issue?.labelColors || {};
-  const rank = (scope) => {
+  const rank = (scope, name) => {
+    if (LABEL_FIRST.includes(name.toLowerCase())) {
+      return -1;
+    }
     const at = LABEL_ORDER.indexOf(scope.toLowerCase());
 
     return at < 0 ? LABEL_ORDER.length : at;
@@ -84,5 +91,5 @@ export function issueLabels(issue) {
     return {
       name: text, scope, value: scope ? text.slice(cut + 1) : text, color: hex, title: text,
     };
-  }).sort((a, b) => (rank(a.scope) - rank(b.scope)) || a.scope.localeCompare(b.scope) || a.value.localeCompare(b.value));
+  }).sort((a, b) => (rank(a.scope, a.name) - rank(b.scope, b.name)) || a.scope.localeCompare(b.scope) || a.value.localeCompare(b.value));
 }

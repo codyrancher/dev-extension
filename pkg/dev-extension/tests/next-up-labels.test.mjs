@@ -31,12 +31,13 @@ test('another board saying something else is said too, gray, two at most; a pull
 
 test('labels: scoped ones split at their first slash, in the order a person reads them, in GitHub\'s colors', () => {
   const pills = issueLabels({
-    labels: ['area/ui', 'reproduce/always', 'needs-info', 'severity/4', 'kind/bug', 'require/doc', 'QA/dev-automation', 'Epic', 'zz/other', 'area/fleet/gitrepo'],
+    labels: ['area/ui', 'reproduce/always', 'needs-info', 'severity/4', 'kind/bug', 'require/doc', 'QA/dev-automation', 'Epic', 'zz/other', 'area/fleet/gitrepo', 'JIRA'],
     labelColors: { 'kind/bug': 'd73a4a', 'area/ui': 'c5def5', Epic: 'nothex' },
   });
 
+  // The JIRA label first, then the areas (the person, 2026-12-01), then the rest as they were.
   assert.deepEqual(pills.map((p) => `${ p.scope }|${ p.value }`), [
-    'kind|bug', 'severity|4', '|Epic', '|needs-info', 'area|fleet/gitrepo', 'area|ui', 'require|doc', 'QA|dev-automation', 'reproduce|always', 'zz|other',
+    '|JIRA', 'area|fleet/gitrepo', 'area|ui', 'kind|bug', 'severity|4', '|Epic', '|needs-info', 'require|doc', 'QA|dev-automation', 'reproduce|always', 'zz|other',
   ]);
   assert.deepEqual(pills.find((p) => p.name === 'kind/bug'), {
     name: 'kind/bug', scope: 'kind', value: 'bug', color: '#d73a4a', title: 'kind/bug',
@@ -44,7 +45,7 @@ test('labels: scoped ones split at their first slash, in the order a person read
   assert.equal(pills.find((p) => p.name === 'Epic').color, '', 'not a color: none');
   assert.deepEqual(issueLabels({ labels: ['/odd', 'odd/'] }).map((p) => [p.scope, p.value]), [['', '/odd'], ['', 'odd/']]);
   assert.deepEqual(issueLabels(null), []);
-  assert.ok(LABEL_ORDER.indexOf('kind') < LABEL_ORDER.indexOf('area'));
+  assert.ok(LABEL_ORDER.indexOf('area') < LABEL_ORDER.indexOf('kind'));
 });
 
 test('the ECM Feature Plan says nothing: the next board leads, in its own color', () => {
