@@ -221,9 +221,10 @@ export function afterP5bShare(src) {
  * Jira and Confluence addresses read from the cluster's settings rather than written in (875): 1,532. Then onboarding
  * P3's credential check where code already was - its route, the handler's argument, the server's wiring and import,
  * its OpenAPI entry and version 6, the fork among the page's GitHub writes, and the two no-token sentences (about
- * 750): about 2,280. Held a little above.
+ * 750): about 2,280. Then Next up's milestone on a Dependabot bump (2026-12-01): the query's `milestone` and the three
+ * flat fields it is carried in, 184: about 2,470. Held a little above.
  */
-export const AFTER_P5B_EXT_SCATTERED = 2_300;
+export const AFTER_P5B_EXT_SCATTERED = 2_500;
 
 /** The bytes of `src` (external-services-api's shipped server) that the threads read's and P1's settings' whole pieces are. */
 export function afterP5bExtShare(src) {

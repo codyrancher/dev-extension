@@ -710,6 +710,7 @@ export function githubService({
           nodes {
             ... on PullRequest {
               number url title bodyText isDraft updatedAt headRefName mergeable reviewDecision
+              milestone { title url dueOn }
               commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { conclusion } ... on StatusContext { state } } } } } } }
             }
           }
@@ -736,6 +737,10 @@ export function githubService({
         approved:    n.reviewDecision === 'APPROVED',
         mergeable:   n.mergeable === 'MERGEABLE' ? true : (n.mergeable === 'CONFLICTING' ? false : null),
         ci:          ciFromNode(n),
+        // Its milestone, flat as the queue's rows carry one: Next up draws it on every card (2026-12-01).
+        milestone:    n.milestone?.title || '',
+        milestoneUrl: n.milestone?.url || '',
+        milestoneDue: n.milestone?.dueOn || '',
       };
     });
   }

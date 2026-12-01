@@ -241,6 +241,7 @@ test('every GitHub or Jira card has its milestone, the plan\'s first: the issue\
   assert.deepEqual(nextUpMilestone(pr({})), {
     title: '', url: '', due: '', none: 'No milestone',
   });
+  assert.equal(nextUpMilestone({ origin: 'bot', repo: 'rancher/dashboard', number: 19557, data: { pr: { number: 19557, ...ms('v2.17.0') } } }).title, 'v2.17.0', 'a Dependabot bump\'s own');
   assert.equal(nextUpMilestone({ origin: 'bug', data: { bug: { fixVersions: ['v2.13.1', 'v2.12.5'] } } }).title, 'v2.13.1');
   assert.equal(nextUpMilestone({ origin: 'bug', data: { bug: {} } }).none, 'No fix version');
   assert.equal(nextUpMilestone({ origin: 'agent', task: 'agent-question' }), null, 'not GitHub\'s or Jira\'s work');
