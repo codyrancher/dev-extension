@@ -45,7 +45,7 @@ import {
   attentionTone, attentionReason, agentBackgroundOf, attentionRank,
 } from '../../../workspace-status';
 import {
-  workbenchRank, workbenchOrder, workbenchSections, WORKBENCH_STEP,
+  workbenchRank, workbenchOrder, workbenchSections, workbenchWithin, WORKBENCH_STEP,
 } from '../../../workbench-order.mjs';
 
 /** Each section's dot, in its cards' edge color (UiItemCard's tones). */
@@ -430,7 +430,7 @@ export default {
      * somebody else's, moving, done - by each card's workspace and its own state; each rank in the order it came.
      */
     ordered() {
-      return workbenchOrder(this.live.flatMap((g) => g.items), (item) => this.rankOf(item));
+      return workbenchOrder(this.live.flatMap((g) => g.items), (item) => this.rankOf(item), (item) => this.withinOf(item));
     },
 
     /** The list as drawn: the Workbench's order, or the order it had when focus came in, held still. */
@@ -913,6 +913,13 @@ export default {
       const status = item.workspace ? this.data.statuses?.[item.workspace] : null;
 
       return workbenchRank(this.infoOf(item).tone.tone, status ? attentionRank(status) : 0);
+    },
+
+    /** What orders a card inside its section (workbench-order.mjs workbenchWithin): its milestone's due date, and its last change. */
+    withinOf(item) {
+      const info = this.infoOf(item);
+
+      return workbenchWithin(info.milestone, info.refs);
     },
 
     /** The workspace a card is worked in `{ name, full }`, or null when it has none. */
@@ -1541,10 +1548,14 @@ export default {
     data-testid="next-up"
   >
     <!--
-      The page is one 1200px column now (Page width="content"), so the list needs no width of its own,
-      and "GitHub as of …" is in the widget's header (HomeFrame). Off duty, nothing here says so (§9).
+      The Workbench at most the content width (the design review, 2026-12-01: on a wide screen a card's button sat
+      a screen's width from its title), its box the page's full width as every My Work section's is. "GitHub as of …"
+      is in the widget's header (HomeFrame). Off duty, nothing here says so (§9).
     -->
-    <Stack gap="3">
+    <Box
+      max-width="var(--dev-content-max, 1200px)"
+      data-testid="workbench-column"
+    >
       <Stack gap="3">
         <UiText
           role="status"
@@ -2321,7 +2332,7 @@ export default {
           </UiList>
         </Stack>
       </Stack>
-    </Stack>
+    </Box>
 
 
     <WorkspaceModal

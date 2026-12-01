@@ -3,9 +3,11 @@
 // what is the person's to move, then what waits on somebody else, then what is moving or not started, done last. A card
 // with a workspace is ranked as its workspace is, or by its own state when that is more urgent (a red check under a PR
 // in review); one without by its own state alone, the tone its left edge is drawn in (next-up-tone.mjs). Inside a
-// rank the list keeps the order it had, so nothing shuffles. Pure, for tests/workbench-order.test.mjs.
+// rank, a milestone due soon first, then by the last change (workbenchWithin); while focus is in the list it is held
+// still (NextUpWidget's frozen order), so nothing shuffles under the pointer. Pure, for tests/workbench-order.test.mjs.
 
 import { ATTENTION_RANK } from './stage-derive.mjs';
+import { milestoneDue } from './next-up-refs.mjs';
 
 /** A card's tone (next-up-tone.mjs) as the sidebar's rank. */
 export const TONE_RANK = {
@@ -26,10 +28,44 @@ export function workbenchRank(tone, workspaceRank = 0) {
   return workspaceRank > 0 ? Math.min(own, workspaceRank) : own;
 }
 
-/** The cards in rank order, each rank in the order it came in. `rankOf(item)` is workbenchRank's answer for a card. */
-export function workbenchOrder(items, rankOf) {
-  return (items || []).map((item, at) => ({ item, at, rank: rankOf(item) }))
-    .sort((a, b) => (a.rank - b.rank) || (a.at - b.at))
+/**
+ * What orders a card inside its section (the design review, 2026-12-01: 76 cards in Your turn in no order that meant
+ * anything): `{ bucket, due, updated }`. Bucket 0 is a milestone overdue or due within two weeks, soonest first - the
+ * cards whose milestone is drawn red or amber (next-up-refs.mjs milestoneDue); 1 is any other milestone, Jira's fix
+ * version too; 2 is none.
+ * Inside a bucket the most recently changed first, by the date the card says ("Updated 3 days ago": its pull request's,
+ * else its issue's).
+ */
+export function workbenchWithin(milestone, refs = [], now = Date.now()) {
+  const due = Date.parse(milestone?.due || '');
+  const soon = ['error', 'attention'].includes(milestoneDue(milestone?.due, now)?.tone);
+  const dated = (refs || []).filter((r) => r?.updatedAt && Number.isFinite(Date.parse(r.updatedAt)));
+  const lead = dated.find((r) => r.kind === 'pr') || dated[0];
+
+  return {
+    bucket:  soon ? 0 : (milestone?.title ? 1 : 2),
+    due:     soon ? due : 0,
+    updated: lead ? Date.parse(lead.updatedAt) : 0,
+  };
+}
+
+/**
+ * The cards in rank order. Inside a rank, by `withinOf(item)` (workbenchWithin's answer) when given, else in the order
+ * they came in. `rankOf(item)` is workbenchRank's answer for a card.
+ */
+export function workbenchOrder(items, rankOf, withinOf = null) {
+  const by = (a, b) => {
+    if (!withinOf) {
+      return 0;
+    }
+
+    return (a.within.bucket - b.within.bucket) || (a.within.due - b.within.due) || (b.within.updated - a.within.updated);
+  };
+
+  return (items || []).map((item, at) => ({
+    item, at, rank: rankOf(item), within: withinOf ? withinOf(item) : null,
+  }))
+    .sort((a, b) => (a.rank - b.rank) || by(a, b) || (a.at - b.at))
     .map((x) => x.item);
 }
 
