@@ -158,7 +158,7 @@ export function ghApiPath(asked) {
 /**
  * @param {object} deps
  * @param {Function} deps.fetch the outbound fetch, counted by the server
- * @param {() => Promise<{items: object[]}>} deps.secrets the secret stores, one held LIST
+ * @param {(fresh?: boolean) => Promise<{items: object[]}>} deps.secrets the secret stores, one held LIST (`fresh`: one only seconds old)
  * @param {string} [deps.envOwner] this process's own DEV_SECRET_OWNER, which outranks dev-api's
  * @param {() => {owner?: string, secretOwner?: string}} deps.asking whose request is being served
  * @param {object} deps.fs node:fs
@@ -201,7 +201,10 @@ export function githubService({
       return held.token;
     }
 
-    const token = secretFromList((await secrets()).items, 'GH_TOKEN', caller, standing);
+    // Not in the held LIST: a token saved a moment ago (Connect GitHub) is looked for in a new one, so the first reads
+    // after it are made with it rather than answered "No GitHub token" for half a minute (2026-12-01b, N1 and N7).
+    const token = secretFromList((await secrets()).items, 'GH_TOKEN', caller, standing) ||
+      secretFromList((await secrets(true)).items, 'GH_TOKEN', caller, standing);
 
     ghTokens.set(key, { at: Date.now(), token });
 

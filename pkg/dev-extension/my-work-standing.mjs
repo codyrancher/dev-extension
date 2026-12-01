@@ -124,3 +124,39 @@ export function queueSyncing({
 
   return empty && Number(work.missing) > 0;
 }
+
+/** How often My Work asks dev-api to read GitHub again while its first read after Connect GitHub found no token yet. */
+export const QUEUE_SYNC_RETRY_MS = 15_000;
+
+/**
+ * Whether My Work asks dev-api to read GitHub again now (2026-12-01b, N7): the read Connect GitHub asked for can run in
+ * the moment before Workbench's services have the token, and dev-api's own poll comes back only three minutes later,
+ * which was most of the four minutes My Work spent loading. While the lists are syncing and the last answer says the
+ * poll ran without a token, the page asks again, for as long as a connect counts as recent.
+ */
+export function queueSyncRetry({
+  syncing = false, standing = null, connectedAt = 0, reading = false, now = Date.now(),
+} = {}) {
+  return !!syncing && !reading && standing?.state === 'setup' && !!connectedAt && now - connectedAt < QUEUE_SYNC_MAX_MS;
+}
+
+/**
+ * The line over the loading lists, so the first read is seen to move: what it waits on, how long it has taken so far
+ * (from `connectedAt`, when GitHub was connected in this tab) and, once dev-api knows them, how many items it is
+ * reading. `missing` is the queue's count of items not read whole yet.
+ */
+export function queueSyncLine({
+  standing = null, connectedAt = 0, missing = 0, now = Date.now(),
+} = {}) {
+  const seconds = connectedAt ? Math.max(0, Math.round((now - connectedAt) / 1000)) : 0;
+  // No-break spaces: a phone wrapped "31" and "s" onto two lines.
+  const took = seconds >= 60 ? `${ Math.floor(seconds / 60) }\u00a0min ${ seconds % 60 }\u00a0s` : `${ seconds }\u00a0s`;
+  const so = connectedAt ? ` ${ took } so far.` : '';
+
+  if (standing?.state === 'setup') {
+    return `Connecting to GitHub…${ so }`;
+  }
+  const what = Number(missing) > 0 ? `${ Number(missing) } issues and pull requests` : 'your issues and pull requests';
+
+  return `Loading ${ what } from GitHub…${ so } The first read can take a minute or two.`;
+}

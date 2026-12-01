@@ -39,7 +39,7 @@ https://github.com/user-attachments/assets/78ab4e20-4a1a-437c-ace6-b57f157d69bf
 - **Public certificate:** On a Rancher with a public certificate (for example Let's Encrypt), set the global setting `agent-tls-mode` to **System Store**. Workbench's setup checks it and can set it for you.
 
 1. Open **Extensions**, then the three-dot menu at the top right, then **Manage Repositories**, and click **Add Repository** (**Create** on Rancher v2.10 to v2.14).
-2. For **Target**, choose **Git Repository** (on v2.10 to v2.13, *Git repository containing Helm chart or cluster template definitions*), copy these values and click **Create**:
+2. For **Target**, choose **Git Repository** (on v2.10 to v2.13, *Git repository containing Helm chart or cluster template definitions*), copy these values and click **Add Repository** (**Create** on v2.10 to v2.14):
 
 ```text
 Name:          workbench
@@ -47,12 +47,13 @@ Git Repo URL:  https://github.com/codyrancher/dev-extension
 Git Branch:    charts
 ```
 
-3. Wait until the repository is **Active** (Rancher reads it in a minute or two), then open **Extensions -> Available**, find **Workbench**, and click **Install**.
+3. Wait until the repository is **Active** (it shows a red *Downloading* for up to three minutes first), then open **Extensions -> Available**, find **Workbench**, and click **Install**.
 4. Click the **Reload** button at the top of the Extensions page (*Extensions changed - reload required*).
 5. Open **Workbench** in the side menu and click **Set up Workbench**.
 
 - **Why Rancher says it loads before authentication:** the chart sets `noAuth` so that Workbench can lay out Rancher's login page for phones; everything that talks to Rancher waits until you have signed in.
 - **Skills:** Agents follow the skills in the public `codyrancher/ai-skills` repository by default; **Settings -> Skills** can point them at another.
+- **Apps Plus:** Setup adds **Apps Plus** to Rancher's side menu: the templates Workbench makes workspaces, tools and test Ranchers from, which you can read or change there. Its **App builder** makes a template from resources you pick.
 
 ## Progressive onboarding
 

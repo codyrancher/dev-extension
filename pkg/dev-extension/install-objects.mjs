@@ -69,7 +69,9 @@ export function installCreates() {
     {
       id:      'types',
       title:   'Workspace types and templates',
-      text:    `What a workspace is made from: two Kubernetes types and ${ INSTALL_APPS.length } templates.`,
+      // Named as Rancher shows them (the fresh-install test, N6): Apps Plus appeared in the side menu after setup, and
+      // nothing had said it was Workbench's.
+      text:    `What workspaces, tools and test Ranchers are made from: two Kubernetes types and ${ INSTALL_APPS.length } templates. Rancher's side menu lists them as Apps Plus, where you can read or change them, and its App builder makes a template from resources you pick.`,
       objects: [obj('CustomResourceDefinition', 'apps.appsplus.io'), obj('CustomResourceDefinition', 'appinstances.appsplus.io'), ...INSTALL_APPS.map((name) => obj('App', name))],
     },
     {

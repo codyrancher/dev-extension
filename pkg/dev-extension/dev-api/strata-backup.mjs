@@ -18,6 +18,7 @@
 // and a `hash(bytes) -> git blob id`. tests/strata-backup.test.mjs drives it with fakes. No
 // imports but local ones, because gen-dev-api.mjs inlines this into server.mjs.
 import { strataHtmlToMarkdown } from './strata-markdown.mjs';
+import { strataBackupForeign } from '../strata-backup-owner.mjs';
 
 /** How often a backup is attempted, and how soon a failed one is tried again. */
 export const STRATA_BACKUP_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -319,22 +320,6 @@ export async function strataBackupRun({
 /** The sentence a refused repository gets; nothing was written. */
 export function strataBackupForeignSentence(repo) {
   return `${ repo } holds another Rancher's notes, which a backup here would replace. Nothing was written: choose another repository.`;
-}
-
-/**
- * Whether `text`, a repository's strata.json ('' for none), is another Rancher's backup: `rancher` is this one's id,
- * `known` whether this Rancher's own last backup went to that repository. A file that is not a Strata backup is not
- * notes, and says nothing.
- */
-export function strataBackupForeign(text, { rancher = '', known = false } = {}) {
-  const head = String(text || '').slice(0, 4096);
-
-  if (!/"format":\s*"strata-backup\//.test(head)) {
-    return false;
-  }
-  const owner = (/"rancher":\s*"([^"]*)"/.exec(head) || [])[1] || '';
-
-  return owner ? !(rancher && owner === rancher) : !known;
 }
 
 /**

@@ -28,7 +28,7 @@ import { openSetupPrompt, setupPromptHosted } from './setup-prompt';
 import { requireAuthor, requireAws, requireRancherOauth, requireCertEmail } from './connect';
 import { promptForSecret } from './secret-prompt';
 import { askAgentSignin, requireAgentSignin, agentSignedInAt } from './agent-signin';
-import { signinHealth } from './agent-signin.mjs';
+import { signinHealth, signinPreviewHealth } from './agent-signin.mjs';
 import { dashboardApp } from './dashboard-app';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETUP_ROUTE } from './config/constants';
 
@@ -292,7 +292,7 @@ export async function refreshSetupStatus(fresh = false): Promise<SetupStatus> {
 export function setupHealth(): Json {
   start();
 
-  return signinHealth(sources.health, { signedInAt: agentSignedInAt() });
+  return signinPreviewHealth(signinHealth(sources.health, { signedInAt: agentSignedInAt() }), typeof window === 'undefined' ? '' : window.location.search);
 }
 
 /** The person's own store's name, `dev-secrets-<owner>`: the one an administrator names to make their own token the default. */

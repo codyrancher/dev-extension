@@ -13,6 +13,11 @@ import {
 import { releasePinLine, releasePinStops } from '../release-pin.mjs';
 import { whoami as askWhoami } from '../ui-aggregator';
 import ConnectionsSection from '../components/connect/ConnectionsSection.vue';
+import ConnectionRow from '../components/connect/ConnectionRow.vue';
+import { watchSetupStatus, setupHealth } from '../setup-status';
+import { askAgentSignin, agentSignedInAt } from '../agent-signin';
+import { agentSigninRow } from '../agent-signin.mjs';
+import { openAgentPanel } from '../overlay';
 import SkillsRow from '../components/connect/SkillsRow.vue';
 import RemoveDevSection from '../components/setup/RemoveDevSection.vue';
 import DevVersionSection from '../components/version/DevVersionSection.vue';
@@ -31,16 +36,16 @@ import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../config/constants';
 import FileExplorer from '../components/FileExplorer';
 import {
   Page, Section, Stack, Row, Grid, Box, Divider,
-  UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal,
+  UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal, UiList,
 } from '../ui';
 
 export default {
   name: 'DevSettings',
 
   components: {
-    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, SkillsRow, RemoveDevSection, DevVersionSection,
+    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, ConnectionRow, SkillsRow, RemoveDevSection, DevVersionSection,
     Page, Section, Stack, Row, Grid, Box, Divider,
-    UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal,
+    UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal, UiList,
   },
 
   async fetch() {
@@ -58,6 +63,8 @@ export default {
       /** The cards that fold, shut until opened: what is in them is changed rarely. */
       showCreds:    false,
       showCli:      false,
+      /** dev-api's health as setup-status last heard it: Claude Code's sign-in, which the Agent CLI card says (2026-12-01b, N8). */
+      agentHealth:  null,
       /** The team, one login a row as edited, and as dev-api has it. */
       teamRows:     [],
       teamSaved:    [],
@@ -121,6 +128,7 @@ export default {
 
   beforeUnmount() {
     clearTimeout(this.highlightTimer);
+    this.stopAgentHealth?.();
   },
 
   computed: {
@@ -167,9 +175,20 @@ export default {
       return { name: SKILLS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
     },
 
-    /** The CLI new conversations run with, as the shut Agent CLI card names it. */
+    /** The CLI new conversations run with, as the shut Agent CLI card names it, and when Claude Code needs signing in. */
     cliLabel() {
-      return CLI_CHOICES.find((c) => c.id === (this.cli || 'claude'))?.label || this.cli;
+      const label = CLI_CHOICES.find((c) => c.id === (this.cli || 'claude'))?.label || this.cli;
+
+      if (this.agentRow.state !== 'signed-out') {
+        return label;
+      }
+
+      return (this.cli || 'claude') === 'claude' ? `${ label } · Not signed in` : `${ label } · Claude Code is not signed in`;
+    },
+
+    /** Claude Code's sign-in, as the Agent CLI card's first row (ConnectionRow's shape). */
+    agentRow() {
+      return agentSigninRow(this.agentHealth, { cli: this.cli || 'claude', signedInAt: agentSignedInAt() });
     },
 
     /** Who the team is, as the shut Team card says it. */
@@ -190,9 +209,21 @@ export default {
   mounted() {
     this.readWhoami();
     this.readPin();
+    this.stopAgentHealth = watchSetupStatus(() => {
+      this.agentHealth = setupHealth();
+    });
   },
 
   methods: {
+    /** The Agent CLI card's Claude Code row: Sign in opens the sheet, Open the agent the drawer. */
+    async pickAgent(id) {
+      if (id === 'signin') {
+        await askAgentSignin();
+      } else if (id === 'open') {
+        openAgentPanel();
+      }
+    },
+
     /** The release pin this load read; it never fails, an unreadable pin is a state of its own. */
     async readPin() {
       this.pin = await releasePin();
@@ -635,6 +666,13 @@ export default {
         :meta="cliLabel"
         head-testid="settings-cli-toggle"
       >
+        <!-- Whether Claude Code is signed in, where a person looks for it (2026-12-01b, N8): every agent needs it. -->
+        <UiList label="Claude Code sign-in">
+          <ConnectionRow
+            :row="agentRow"
+            @pick="pickAgent"
+          />
+        </UiList>
         <UiRadioGroup
           :model-value="cli || 'claude'"
           :options="CLI_CHOICES.map((c) => ({ value: c.id, label: c.label }))"

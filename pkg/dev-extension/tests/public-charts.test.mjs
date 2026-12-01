@@ -127,11 +127,15 @@ test('the public site is the repository\'s `charts` branch on raw.githubusercont
   assert.doesNotMatch(readme, /__[A-Z_]+__/);
   assert.match(readme, /^# Workbench\n/);
   assert.match(readme, /choose \*\*Git Repository\*\*/);
-  assert.match(readme, /\n {3}```text\n {3}Name: +workbench\n {3}Git Repo URL: +https:\/\/github\.com\/octo-org\/dev-extension\n {3}Git Branch: +charts\n {3}```\n/);
+  // The fresh-install test's N17: each field on its own, and the address alone in its block, so Rancher's narrow DETAIL
+  // never breaks it in a word; and N9: the form's button by its v2.15 and later name.
+  assert.match(readme, /\n\n\*\*Name:\*\* `workbench`\n\n\*\*Git Repo URL:\*\*\n\n```text\nhttps:\/\/github\.com\/octo-org\/dev-extension\n```\n\n\*\*Git Branch:\*\* `charts`\n\n3\. /);
+  assert.match(readme, /fill in these fields and click \*\*Add Repository\*\* \(\*\*Create\*\* on v2\.10 to v2\.14\):/);
+  assert.doesNotMatch(readme, /click \*\*Create\*\*:|a minute or two/);
   assert.match(readme, /single-node Rancher/);
   assert.match(readme, /`agent-tls-mode` set to \*\*System Store\*\*/);
   assert.match(readme, /sets `noAuth`/);
-  assert.match(releasePromoteReadme(template, { url: 'https://charts.example.org' }), /Index URL: +https:\/\/charts\.example\.org\n/);
+  assert.match(releasePromoteReadme(template, { url: 'https://charts.example.org' }), /\n\n\*\*Index URL:\*\*\n\n```text\nhttps:\/\/charts\.example\.org\n```\n\n3\. /);
   assert.doesNotMatch(template, /http:\/\/|\bDev\b/, 'https only, and the product is Workbench');
 });
 
@@ -218,7 +222,7 @@ test('release-site.sh lays a public site out with every URL under its GitHub bas
     assert.match(values, /\n {4}dev\.rancher\.io\/default-skills-repo: "octo-org\/ai-skills"\n/);
     assert.match(values, /\n {2}noCache: false\n/, 'Rancher keeps its own copy: raw.githubusercontent.com serves scripts as text/plain');
     assert.match(chartFile(site, '9.9.9', 'Chart.yaml'), new RegExp(`\\nicon: ${ BASE.replace(/[./]/g, '\\$&') }/icon\\.svg\\n`));
-    assert.match(chartFile(site, '9.9.9', 'README.md'), /Git Repo URL: +https:\/\/github\.com\/octo-org\/dev-extension\n/);
+    assert.match(chartFile(site, '9.9.9', 'README.md'), /Git Repo URL:\*\*\n\n```text\nhttps:\/\/github\.com\/octo-org\/dev-extension\n```\n/);
     assert.match(fs.readFileSync(path.join(site, 'index.yaml'), 'utf8'), new RegExp(`icon: ${ BASE.replace(/[./]/g, '\\$&') }/icon\\.svg\\n[\\s\\S]*- assets/dev-extension/dev-extension-9\\.9\\.9\\.tgz`));
     for (const f of ['icon.svg', 'extensions/dev-extension/9.9.9.tgz', 'extensions/dev-extension/9.9.9/files.txt', 'extensions/dev-extension/9.9.9/plugin/dev-extension-9.9.9.umd.min.js']) {
       assert.ok(fs.existsSync(path.join(site, f)), f);

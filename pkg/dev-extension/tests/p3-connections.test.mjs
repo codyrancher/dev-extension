@@ -118,7 +118,7 @@ test('GitHub\'s answers each become their own sentence, and none of them carries
     [connectionGithubOutcome(user(401), '', CUT), 'refused', 'error', 'GitHub did not accept this token. Check that you copied all of it.'],
     [connectionGithubOutcome(user(401), '', WHOLE), 'expired', 'error', 'This token has expired or was revoked.'],
     [connectionGithubOutcome(user(200, 'workflow, read:org, user:email, project'), '', WHOLE), 'missing-required', 'error', 'This token is missing repo. Nothing can be read or pushed without repo.'],
-    [connectionGithubOutcome(user(200, 'repo, read:user'), '', WHOLE), 'missing-wanted', 'attention', 'This token is missing workflow, read:org, user:email and project, which are optional. Without them, a fix that changes a GitHub Actions workflow cannot be pushed, review requests to your teams are not seen, you type your commit email yourself and the card on your board does not move when a fix starts.'],
+    [connectionGithubOutcome(user(200, 'repo, read:user'), '', WHOLE), 'missing-wanted', 'attention', 'This token is missing workflow, read:org, user:email and project, which are optional. Without them, a fix that changes a GitHub Actions workflow cannot be pushed, review requests to your teams are not seen, your commit email comes from your public profile or is GitHub\'s noreply address and the card on your board does not move when a fix starts.'],
     [connectionGithubOutcome(user(0), '', WHOLE), 'unreachable', 'attention', 'Could not reach api.github.com from this browser. Nothing was saved. Try again.'],
     [connectionGithubOutcome(user(200, 'repo, workflow, read:org, user:email, project'), 'required; url=https://github.com/orgs/example-org/sso?authorization_request=x', WHOLE), 'sso', 'attention', 'Authorize this token for example-org.'],
     [connectionGithubOutcome(user(200, 'repo, workflow, read:org, user:email, project', 'hubot'), '', WHOLE, '@octocat'), 'different-login', 'attention', 'This token is for @hubot, not @octocat. Workspaces already made keep pushing to @octocat\'s forks until they are recreated.'],
@@ -229,13 +229,14 @@ test('Connections\' rows: status in words, the second line in its order, one spl
 test('the groups: in use first in section 3\'s order, the rest folded, GitHub alone outside the fold when nothing is connected', () => {
   const empty = connectionGroups({}, { now: NOW });
 
-  assert.deepEqual(empty.yours.map((r) => r.id), ['github']);
+  // Claude Code is never folded either: no agent starts without it (2026-12-01b, N8).
+  assert.deepEqual(empty.yours.map((r) => r.id), ['github', 'agent']);
   // The SUSE lab connections are a group of their own, never in the fold (the fresh-install test, C7).
-  assert.deepEqual(empty.fold.map((r) => r.id), CONNECTION_ORDER.filter((id) => id !== 'github' && !['jira', 'confluence', 'vpn', 'registry'].includes(id)));
+  assert.deepEqual(empty.fold.map((r) => r.id), CONNECTION_ORDER.filter((id) => !['github', 'agent'].includes(id) && !['jira', 'confluence', 'vpn', 'registry'].includes(id)));
   assert.deepEqual(empty.lab.map((r) => r.id), ['jira', 'confluence', 'vpn', 'registry']);
   const some = connectionGroups({ figma: { set: true }, github: { set: true } }, { now: NOW });
 
-  assert.deepEqual(some.yours.map((r) => r.id), ['github', 'figma']);
+  assert.deepEqual(some.yours.map((r) => r.id), ['github', 'agent', 'figma']);
   assert.ok(!some.fold.some((r) => r.id === 'github'));
   assert.deepEqual(some.shared.map((r) => r.id), [], 'no address rows: Jira and Confluence are at fixed addresses');
   const shared = connectionGroups({ browser: { set: true, meta: { identity: '@octocat' } } }, { settings: { jiraBase: 'https://jira.example.com' }, now: NOW });
@@ -748,8 +749,8 @@ test('GitHub OAuth app and Share certificates rows in Settings → Connections f
   assert.deepEqual(oauthRow.caret.map((c) => c.label), ['Check now', 'Open GitHub\'s OAuth Apps page']);
   assert.equal(oauthRow.canView, true);
   assert.equal(oauthRow.sourceUrl, 'https://github.com/settings/developers');
-  assert.deepEqual(groups.services.map((g) => g.id), ['github', 'suse-lab'], 'Jira and Confluence have no address rows: unconnected, they are in the SUSE lab group (C7)');
-  assert.deepEqual(connectionGroups({ 'rancher-oauth': { set: true } }, { admin: true, now: NOW, lab: false }).services.map((g) => g.id), ['github'], 'and nowhere while it is off');
+  assert.deepEqual(groups.services.map((g) => g.id), ['github', 'agent', 'suse-lab'], 'Jira and Confluence have no address rows: unconnected, they are in the SUSE lab group (C7); Claude Code is never folded (N8)');
+  assert.deepEqual(connectionGroups({ 'rancher-oauth': { set: true } }, { admin: true, now: NOW, lab: false }).services.map((g) => g.id), ['github', 'agent'], 'and nowhere while it is off');
   assert.equal(certRow.statusText, 'Connected');
   assert.equal(certRow.face.label, 'Edit');
 

@@ -20,8 +20,9 @@ import {
 import { ROLES, roleOf } from '../workspace-roles.mjs';
 import { identityOf } from '../workspace-identity.mjs';
 import {
-  LEGACY_WORKSPACE_APPS, LABEL_CLUSTER, APP_INSTANCE
+  LEGACY_WORKSPACE_APPS, LABEL_CLUSTER, APP_INSTANCE, MY_WORK_ROUTE
 } from '../config/constants';
+import { FIRST_RUN_EMPTY } from '../first-run-copy.mjs';
 import { readPrefs } from '../prefs';
 import {
   listRanchers, setDefaultRancher, deleteRancherInstance, ensureRancherHosts, RANCHER_STEPS
@@ -164,6 +165,9 @@ function rememberCache() {
 // Whether this page load has already asked for the default App; see refresh().
 let seeded = false;
 
+/** `?workspaces-preview=none` draws the list as a Rancher with no workspace has it, for captures; it changes nothing. */
+const WORKSPACES_PREVIEW = typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('workspaces-preview') || '');
+
 export default {
   name: 'DevSidebar',
 
@@ -229,6 +233,18 @@ export default {
 
   computed: {
     /**
+     * The Workspaces page with none yet says how to get one (2026-12-01b, N13): My Work's sentence, and My Work, where a
+     * fix or a review starts. The column keeps its "None yet".
+     */
+    pageEmpty() {
+      return this.mode === 'page' && !this.search.trim() ? FIRST_RUN_EMPTY.workspaces : '';
+    },
+
+    myWorkLink() {
+      return { name: MY_WORK_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
+    },
+
+    /**
      * Each workspace's status as the store holds it now (workspace-status.ts) - the same store the
      * workspace's own page reads, so the two never disagree and a change shows in both at once.
      */
@@ -283,7 +299,7 @@ export default {
       // Workspaces, not previews and not the other things Apps Plus installs: an App this
       // product calls a workspace app, one of the names it used to go by, or one whose App is
       // hidden in Settings or gone altogether (which is still a workspace, and still yours).
-      const mine = this.workspaces.filter((workspace) => {
+      const mine = WORKSPACES_PREVIEW === 'none' ? [] : this.workspaces.filter((workspace) => {
         const app = known.get(workspace.app);
 
         return (LEGACY_WORKSPACE_APPS.includes(workspace.app) || !app || app.workspace) && this.hits(workspace);
@@ -944,7 +960,17 @@ export default {
             :current="currentWorkspace"
             deletable
             @delete="remove"
-          />
+          >
+            <template
+              v-if="pageEmpty"
+              #empty
+            >
+              {{ pageEmpty }} Start one from <UiLink
+                :to="myWorkLink"
+                data-testid="dev-workspaces-empty-my-work"
+              >My Work</UiLink>.
+            </template>
+          </DevList>
         </Box>
       </Stack>
     </Box>

@@ -16,6 +16,7 @@ import {
   Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, UiSplitButton, UiText,
 } from '../../../ui';
 import ActionButton from '../../actions/ActionButton.vue';
+import QueueSyncLine from '../QueueSyncLine.vue';
 import {
   actionButton, actionOf, actionPrompt, placeActionId, SHIPPED_ACTIONS,
 } from '../../../action-registry.mjs';
@@ -112,7 +113,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton, UiText, WorkspaceModal,
+    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiDecisionStack, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton, UiText, WorkspaceModal, QueueSyncLine,
   },
 
   props: {
@@ -381,6 +382,7 @@ export default {
     syncing() {
       return queueSyncingNow();
     },
+
 
     /** GitHub not connected, or disconnected: "Connect GitHub to see this." or "GitHub is disconnected.", in place. */
     githubLine() {
@@ -1187,14 +1189,8 @@ export default {
             Loading: three decision cards in the tier's own shape (nextup-cards-v3.md §2.5), a title bar, a prep bar and
             the action's bar, so nothing moves when the list lands.
           -->
-          <UiText
-            v-if="syncing"
-            role="status"
-            tone="muted"
-            data-testid="next-up-syncing"
-          >
-            Loading your issues and pull requests from GitHub…
-          </UiText>
+          <!-- The first read after Connect GitHub, with its seconds so far (2026-12-01b, N7). -->
+          <QueueSyncLine v-if="syncing" />
           <UiList
             v-if="loading || (syncing && !flat.length)"
             grid

@@ -922,7 +922,7 @@ export function connectionRow(id, {
   }
   const statusText = {
     // The VPN is checked by connecting it, so a profile that is not connected says that.
-    connected: 'Connected', saved: id === 'vpn' ? 'Saved, not connected' : 'Saved, not checked yet', expiring: days !== null && days <= 0 ? 'Expired' : `Expires in ${ days } day${ days === 1 ? '' : 's' }`, attention: 'Needs attention', 'not-connected': 'Not connected',
+    connected: 'Connected', saved: id === 'vpn' ? 'Saved, not connected' : 'Saved, not checked yet', expiring: days !== null && days <= 0 ? 'Expired' : `Expires in ${ days } day${ days === 1 ? '' : 's' }`, attention: 'Needs attention', 'not-connected': id === 'agent' ? 'Not signed in' : 'Not connected',
   }[status];
   const tone = {
     connected: 'done', saved: 'secondary', expiring: 'attention', attention: 'attention', 'not-connected': 'secondary',
@@ -1025,6 +1025,12 @@ export function connectionGroups(states = {}, {
   if (!yours.length) {
     yours = fold.filter((r) => r.id === 'github');
     fold = fold.filter((r) => r.id !== 'github');
+  }
+  // Claude Code is never folded away (2026-12-01b, N8): signed out, no agent can start, and its Sign in was the one a
+  // person looked for and could not see under "Not connected yet".
+  if (fold.some((r) => r.id === 'agent')) {
+    yours = rows.filter((r) => yours.includes(r) || r.id === 'agent');
+    fold = fold.filter((r) => r.id !== 'agent');
   }
   const shared = ['browser', 'rancher-oauth']
     .filter((id) => !!states[id])

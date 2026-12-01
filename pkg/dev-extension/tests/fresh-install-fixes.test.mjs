@@ -25,9 +25,8 @@ import {
 } from '../skills-row.mjs';
 import { browserSessionLine, BROWSER_SESSION_PATH } from '../browser-session.mjs';
 import { strataBackupView, strataBackupPreselect, STRATA_BACKUP_NEW_NAME } from '../strata/backup-view.mjs';
-import {
-  strataBackupForeign, strataBackupCheckRepo, strataBackupForeignSentence, strataBackupFiles,
-} from '../dev-api/strata-backup.mjs';
+import { strataBackupCheckRepo, strataBackupForeignSentence, strataBackupFiles } from '../dev-api/strata-backup.mjs';
+import { strataBackupForeign } from '../strata-backup-owner.mjs';
 import { myWorkShow, myWorkQueue, MY_WORK_ISSUE_FIELDS } from '../dev-api/my-work-queue.mjs';
 import { devSettingsFrom } from '../dev-settings.mjs';
 
@@ -135,7 +134,7 @@ test('C2: a token missing only optional scopes goes on with "Continue without th
   const outcome = connectionGithubOutcome({ status: 200, scopes: 'repo, workflow, read:org', login: 'octocat' }, '', 'ghp_x');
 
   assert.equal(outcome.state, 'missing-wanted');
-  assert.equal(outcome.sentence, 'This token is missing user:email and project, which are optional. Without them, you type your commit email yourself and the card on your board does not move when a fix starts.');
+  assert.equal(outcome.sentence, 'This token is missing user:email and project, which are optional. Without them, your commit email comes from your public profile or is GitHub\'s noreply address and the card on your board does not move when a fix starts.');
   assert.equal(githubScopesWithout(['project']), 'This token is missing project, which is optional. Without it, the card on your board does not move when a fix starts.');
   assert.equal(githubScopesWithout(['repo']), '', 'repo is required: that is another sentence');
   assert.deepEqual(GITHUB_SCOPES.map((s) => s.required), [true, false, false, false, false]);
@@ -168,7 +167,9 @@ test('W2: until GitHub has been read with the token just connected, My Work load
   const next = read('components/home/widgets/NextUpWidget.vue');
 
   assert.match(next, /v-else-if="!loading && !hero && !queueMissing && !syncing"/);
-  assert.match(next, /Loading your issues and pull requests from GitHub…/);
+  // The line itself moved to QueueSyncLine.vue (my-work-standing.mjs's words), which counts the seconds (2026-12-01b, N7).
+  assert.match(next, /<QueueSyncLine v-if="syncing" \/>/);
+  assert.match(read('my-work-standing.mjs'), /return `Loading \$\{ what \} from GitHub…/);
   assert.match(read('components/home/widgets/SetupWidget.vue'), /startFirstStepsIfNew\(\);\n\s+\/\/ [^\n]*\n\s+noteGithubConnected\(\);/);
   assert.match(read('home/home-data.ts'), /export function noteGithubConnected\(\): void \{\n\s+home\.queue\.connectedAt = Date\.now\(\);\n\s+refreshHome\(true\)/);
 });

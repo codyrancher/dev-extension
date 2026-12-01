@@ -140,6 +140,31 @@ export function skillsRowOnMyWork(row) {
   return !!row && row.tone === 'error';
 }
 
+/** How often My Work reads the skills again while GitHub's token has not reached Workbench's services, and for how long. */
+export const SKILLS_NOTICE_RETRY_MS = 10_000;
+export const SKILLS_NOTICE_WAIT_MS = 3 * 60_000;
+
+/**
+ * Whether a failed read only says that Workbench's services have not seen the GitHub token yet. My Work reads the skills
+ * once GitHub is connected, so there this is the moment after Connect GitHub (2026-12-01b, N1), not a problem to show.
+ */
+export function skillsRowAwaitingToken(failure) {
+  return !!failure && /No GitHub token is set/i.test(String(failure.message || ''));
+}
+
+/**
+ * What My Work's skills notice does with a read, `{ shown, retry }`. `kept`: the person used the row this visit, so it
+ * stays to say how that went. `since`: when the wait began (the page opened, GitHub was saved, Refresh was pressed). A
+ * read that is only waiting on the token shows nothing and is read again, until SKILLS_NOTICE_WAIT_MS has passed.
+ */
+export function skillsNoticeAfter(state, { kept = false, since = 0, now = Date.now() } = {}) {
+  if (skillsRowAwaitingToken(state?.failure) && now - since < SKILLS_NOTICE_WAIT_MS) {
+    return { shown: kept, retry: true };
+  }
+
+  return { shown: kept || skillsRowOnMyWork(skillsRowOf(state || {})), retry: false };
+}
+
 /** The states `?skills-preview=<id>` draws, for captures: none (`none`), a repository GitHub would not show (`unreadable`). */
 export const SKILLS_ROW_PREVIEWS = ['none', 'unreadable'];
 

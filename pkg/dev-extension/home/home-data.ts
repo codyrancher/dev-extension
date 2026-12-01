@@ -12,7 +12,7 @@
 import { reactive } from 'vue';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { readMyWorkQueue, refreshMyWorkQueue, watchMyWorkQueue, issuesByNumber } from '../github';
-import { queueSyncing } from '../my-work-standing.mjs';
+import { queueSyncing, queueSyncRetry, QUEUE_SYNC_RETRY_MS, QUEUE_SYNC_MAX_MS } from '../my-work-standing.mjs';
 import { listAllWorkspaces, takeRegistrar } from '../api';
 import { watch as watchPath } from '../events';
 import { listApps } from '../apps';
@@ -59,6 +59,8 @@ export const home = reactive({
     /** When GitHub was connected in this tab (ms): until a read after it, the lists are loading (queueSyncing, W2). */
     connectedAt: 0,
   },
+  /** Counts the page's Refresh presses, so what is read outside the queue (the skills notice) reads again too. */
+  refreshes:        0,
   workspaces:       [] as HomeWorkspace[],
   workspacesLoaded: false,
   apps:             [] as Json[],
@@ -135,15 +137,20 @@ export function noteWorkspace(row: HomeWorkspace) {
 
 /**
  * `?queue-preview=syncing` on My Work draws the lists as they are right after GitHub is connected on a new Rancher
- * (W2): dev-api's poll has not yet run with the token, so the queue is heard as "no token" and nothing else. Read once
- * when this loads; it writes nothing, and only that tab's lists are affected.
+ * (W2): dev-api's poll has not yet run with the token, so the queue is heard as "no token" and nothing else.
+ * `?queue-preview=reading` draws the moment after, the poll reading 93 items it has found (N7). Both count their seconds
+ * from 25 s before the page loaded. Read once when this loads; it writes nothing, and only that tab's lists are affected.
  */
 const QUEUE_PREVIEW = typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('queue-preview') || '');
 
 /** dev-api's queue, as heard: drawn when there is one; a queue that cannot be had keeps what was drawn. */
 export function takeQueue(queue: Json) {
-  if (QUEUE_PREVIEW === 'syncing') {
-    home.queue.standing = { state: 'setup', note: 'Connect GitHub to see the pull requests and issues waiting on you.' };
+  if (QUEUE_PREVIEW === 'syncing' || QUEUE_PREVIEW === 'reading') {
+    home.queue.connectedAt = home.queue.connectedAt || Date.now() - 25_000;
+    home.queue.standing = QUEUE_PREVIEW === 'syncing' ? { state: 'setup', note: 'Connect GitHub to see the pull requests and issues waiting on you.' } : { state: 'fresh', note: '' };
+    home.queue.work = QUEUE_PREVIEW === 'reading' ? {
+      login: '', reviewing: [], mine: [], issues: [], assignedPrs: [], unassigned: [], missing: 93,
+    } : null;
     home.queue.heard = true;
 
     return;
@@ -304,9 +311,13 @@ export function homeStore(): Json {
 
 /**
  * Refresh: read again what dev-api holds for every source in use. `github` also asks dev-api to read
- * GitHub now, which waits for its poll (up to two minutes), so the page offers it on its own.
+ * GitHub now, which waits for its poll (up to two minutes), so the page offers it on its own. `pressed` is the
+ * page's own Refresh, which what is read outside these sources (the skills notice) follows too.
  */
-export async function refreshHome(github = false): Promise<void> {
+export async function refreshHome(github = false, pressed = false): Promise<void> {
+  if (pressed) {
+    home.refreshes++;
+  }
   home.queue.reading = true;
   try {
     await Promise.all([
@@ -340,6 +351,31 @@ export function queueSyncingNow(): boolean {
 export function noteGithubConnected(): void {
   home.queue.connectedAt = Date.now();
   refreshHome(true).catch(() => undefined);
+  followFirstRead();
+}
+
+let following: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Until the lists have their first read with the token, ask dev-api again every QUEUE_SYNC_RETRY_MS while its poll
+ * last ran without one (queueSyncRetry, 2026-12-01b N7), rather than wait three minutes for its next turn.
+ */
+function followFirstRead(): void {
+  if (following) {
+    clearTimeout(following);
+  }
+  following = setTimeout(() => {
+    following = null;
+    if (!queueSyncingNow() || Date.now() - home.queue.connectedAt >= QUEUE_SYNC_MAX_MS) {
+      return;
+    }
+    if (queueSyncRetry({
+      syncing: true, standing: home.queue.standing, connectedAt: home.queue.connectedAt, reading: home.queue.reading,
+    })) {
+      refreshHome(true).catch(() => undefined);
+    }
+    followFirstRead();
+  }, QUEUE_SYNC_RETRY_MS);
 }
 
 /** Every section of the queue was drawn: what the widgets wait on before they say "nothing". */

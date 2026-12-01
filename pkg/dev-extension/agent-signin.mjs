@@ -18,7 +18,7 @@
 //
 // Plain JavaScript with the flow's reads and writes handed in (`io`), so tests/agent-signin.test.mjs can drive
 // it through every screen without a pod; agent-signin.ts hands it the real ones.
-import { CONNECTIONS } from './connections.mjs';
+import { CONNECTIONS, connectionAccountShown } from './connections.mjs';
 import { loginFrom } from './chat-state.mjs';
 
 /** The name of the conversation the sign-in runs in. It is never listed in the drawer (`by: 'api'`). */
@@ -37,6 +37,16 @@ export const SIGNIN_CODE_MS = 45_000;
 export const SIGNIN_LOOK_MS = 1_000;
 /** How long a sign-in made in this tab stands against a health read older than it (the plan-usage read is every 5 minutes). */
 export const SIGNIN_TRUST_MS = 6 * 60_000;
+/**
+ * How long a sign-in the sheet was closed on is kept waiting for its code (2026-12-01b, N4): opening the sheet again, from
+ * any Sign in in this browser, shows the same page rather than quietly starting another, so a code got from a page opened
+ * earlier still works. Older than this, the next open ends it and says the page is a new one.
+ */
+export const SIGNIN_KEEP_MS = 60 * 60_000;
+/** How old a sign-in page is before the sheet says it may have stopped working. */
+export const SIGNIN_OLD_MS = 15 * 60_000;
+/** How often an open sheet looks that its sign-in is still waiting for a code. */
+export const SIGNIN_ALIVE_MS = 30_000;
 
 /** The sheet's words: one line on what it is and one on what it is for (connections.mjs's, shared with Settings). */
 export const SIGNIN_COPY = {
@@ -52,13 +62,24 @@ export const SIGNIN_COPY = {
   already:  'Claude Code is already signed in.',
   refused:  'That code was not accepted. Codes work once: start over for a new sign-in page.',
   failed:   'The sign-in could not start.',
+  newLink:  'Get a new link',
+  expired:  'This sign-in page has closed. Get a new link to sign in.',
+  replaced: 'This is a new sign-in page. The one opened before no longer works.',
 };
+
+/** The Agent CLI card's line while Claude Code is signed out (2026-12-01b, N8), and the drawer's (N5). */
+export const SIGNIN_AGENT_CLI = {
+  signedOut: 'No conversation, fix or review can start until Claude Code is signed in.',
+  // Another CLI chosen: its conversations still start, Claude Code's do not.
+  signedOutOther: 'Conversations held with Claude Code cannot start until it is signed in.',
+};
+export const SIGNIN_DRAWER = { line: 'Sign in to Claude Code to talk to your agent.', action: 'Sign in' };
 
 /** What the chat says when the conversation's Claude Code is signed out (C8), and its button. */
 export const SIGNIN_CHAT = { line: 'Claude Code isn\'t signed in', action: 'Sign in' };
 
 /** The steps the sheet draws, in the order a sign-in meets them; `?signin-preview=<step>` draws any of them. */
-export const SIGNIN_STEPS = ['starting', 'url', 'checking', 'done', 'already', 'refused', 'failed'];
+export const SIGNIN_STEPS = ['starting', 'url', 'checking', 'done', 'already', 'refused', 'failed', 'expired'];
 
 /** A sign-in page for the previews, which open nothing and start nothing. */
 export const SIGNIN_PREVIEW_URL = 'https://claude.ai/oauth/authorize?code=true&client_id=preview&state=preview';
@@ -92,6 +113,82 @@ export function signinHealth(health, { signedInAt = 0, now = Date.now() } = {}) 
   }
 
   return { ...health, cli: { ...health.cli, claude: { ...health.cli.claude, state: 'signed-in', detail: '' } }, attention: Math.max(0, (Number(health.attention) || 0) - 1) };
+}
+
+/**
+ * When the sheet's sign-in page was made, in a sentence (N4): "Link made 3 minutes ago.", and once it is SIGNIN_OLD_MS
+ * old, what to do if it has stopped working. '' before there is one.
+ */
+export function signinLinkAge(at, now = Date.now()) {
+  if (!at) {
+    return '';
+  }
+  const minutes = Math.floor(Math.max(0, now - at) / 60_000);
+  const hours = Math.round(minutes / 60);
+  let ago = 'just now';
+
+  if (minutes >= 90) {
+    ago = `${ hours } hours ago`;
+  } else if (minutes >= 1) {
+    ago = `${ minutes } minute${ minutes === 1 ? '' : 's' } ago`;
+  }
+
+  return `Link made ${ ago }.${ now - at >= SIGNIN_OLD_MS ? ` If it has stopped working, choose ${ SIGNIN_COPY.newLink }.` : '' }`;
+}
+
+/** A kept sign-in as this browser stored it (`{ id, url, at }` as JSON), or null when there is none to read. */
+export function signinKeptOf(raw) {
+  try {
+    const kept = JSON.parse(String(raw || ''));
+
+    return kept && typeof kept.id === 'string' && kept.id && typeof kept.url === 'string' && Number(kept.at) > 0 ? { id: kept.id, url: kept.url, at: Number(kept.at) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a kept sign-in is young enough to show again (SIGNIN_KEEP_MS). */
+export function signinKeepable(kept, now = Date.now()) {
+  return !!kept && now - kept.at < SIGNIN_KEEP_MS;
+}
+
+/**
+ * The Agent CLI card's Claude Code row (N8), in ConnectionRow's shape: whether it is signed in, and Sign in when not.
+ * `cli` is the one new conversations start with, which decides what a signed-out Claude Code stops.
+ */
+export function agentSigninRow(health, { cli = 'claude', signedInAt = 0, now = Date.now() } = {}) {
+  const claude = signinHealth(health, { signedInAt, now })?.cli?.claude || {};
+  const base = {
+    id: 'agent-signin', name: 'Claude Code', state: claude.state || 'unknown', line: [], note: '', caret: [],
+  };
+
+  if (claude.state === 'signed-in') {
+    return {
+      ...base, statusText: 'Signed in', tone: 'done', line: [connectionAccountShown(claude.account), claude.plan].filter(Boolean), face: { id: 'open', label: 'Open the agent' },
+    };
+  }
+  if (claude.state === 'signed-out') {
+    return {
+      ...base, statusText: 'Not signed in', tone: 'attention', note: (cli || 'claude') === 'claude' ? SIGNIN_AGENT_CLI.signedOut : SIGNIN_AGENT_CLI.signedOutOther, face: { id: 'signin', label: 'Sign in' },
+    };
+  }
+
+  return {
+    ...base, statusText: 'Not checked yet', tone: 'secondary', face: { id: 'signin', label: 'Sign in' },
+  };
+}
+
+/**
+ * `?cli-preview=signed-out` reads Claude Code as signed out, for captures of what a signed-out Rancher shows (Settings'
+ * Agent CLI card and Connections row, the drawer). A Sign in pressed there still reads dev-api's own health before it
+ * starts anything (signinStart), so it starts nothing where Claude Code is signed in.
+ */
+export function signinPreviewHealth(health, search = '') {
+  if (new URLSearchParams(String(search || '')).get('cli-preview') !== 'signed-out') {
+    return health;
+  }
+
+  return { ...(health || {}), cli: { ...(health?.cli || {}), claude: { ...(health?.cli?.claude || {}), state: 'signed-out', detail: 'Claude is signed out.' } } };
 }
 
 /** The bottom of a screen, where claude's footer is: the last few lines with anything on them. */
@@ -242,6 +339,48 @@ export async function signinStart(io) {
     await io.end(id).catch(() => {});
     throw e;
   }
+}
+
+/**
+ * Show a kept sign-in again (N4): `{ step: 'url', id, url, at }` when its claude still shows its sign-in page,
+ * `{ step: 'already' }` when Claude Code is read signed in (the kept one is ended), or null when it cannot be shown
+ * again (it is ended, and a new one is the caller's to start). Starts nothing.
+ */
+export async function signinResume(io, kept) {
+  const health = await io.health().catch(() => null);
+
+  if (health?.cli?.claude?.state === 'signed-in') {
+    await io.end(kept.id).catch(() => {});
+
+    return { step: 'already' };
+  }
+  const seen = signinScreen(await io.screen(kept.id).catch(() => ''));
+
+  if (seen.step === 'url' && seen.url) {
+    return {
+      step: 'url', id: kept.id, url: seen.url, at: seen.url === kept.url ? kept.at : clock(io),
+    };
+  }
+  await io.end(kept.id).catch(() => {});
+
+  return null;
+}
+
+/**
+ * Whether a sign-in the sheet shows is still waiting for its code: false when its conversation is gone (a 404) or its
+ * claude shows something other than its sign-in page; true when the screen could not be read for another reason.
+ */
+export async function signinAlive(io, id) {
+  let screen = '';
+
+  try {
+    screen = await io.screen(id);
+  } catch (e) {
+    return Number(e?.status) !== 404;
+  }
+  const step = signinScreen(screen).step;
+
+  return step === 'url' || step === '';
 }
 
 /**

@@ -736,6 +736,8 @@ export function myWorkReads({
  * And, for the pull request view (2026-11-26), what GitHub's own page shows that the store does not
  * keep: the pull request's events (asked to review, marked ready, force-pushed, assigned, milestoned),
  * its review comments with the review each was written in, and a second page of check runs.
+ *
+ * And a repository's strata.json, for the Notes backup sheet's warning about another Rancher's notes.
  */
 export function myWorkReadPath(asked) {
   const p = String(asked || '');
@@ -755,6 +757,8 @@ export function myWorkReadPath(asked) {
     new RegExp(`^\\/repos\\/${ repo }$`),
     // First steps' pasted link (onboarding P4, 1.4): the issue or pull request, for its kind and whether it is open.
     new RegExp(`^\\/repos\\/${ repo }\\/issues\\/\\d+$`),
+    // The Notes backup sheet (the fresh-install test, N3): whose notes a repository holds, before a backup goes there.
+    new RegExp(`^\\/repos\\/${ repo }\\/contents\\/strata\\.json$`),
   ];
 
   return p.length < 300 && !p.includes('..') && allowed.some((re) => re.test(p)) ? p : '';

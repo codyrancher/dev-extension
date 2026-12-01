@@ -71,7 +71,7 @@
     "DockPanel": {
       "source": "ui/layout/DockPanel.vue",
       "purpose": "Fixed, edge-docked, resizable panel container (bottom, left, or right edge)",
-      "props": ["placement", "size", "dragging"],
+      "props": ["placement", "size", "dragging", "layer"],
       "replaces": ["div.mc-agent", "div (fixed drawer)"]
     },
     "Page": {

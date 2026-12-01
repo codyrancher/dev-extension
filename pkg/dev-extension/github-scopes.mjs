@@ -27,7 +27,10 @@ export const GITHUB_SCOPES = [
     name: 'read:org', purpose: 'Read your organizations and teams, for review requests and single sign-on.', required: false, without: 'review requests to your teams are not seen',
   },
   {
-    name: 'user:email', purpose: 'Read your email, for the author of your commits.', required: false, without: 'you type your commit email yourself',
+    // What is really lost: the commit email is still filled in, from the public profile or GitHub's noreply address
+    // (connections.mjs, connectionAuthorFrom); only a primary email that is not on the profile is out of reach
+    // (2026-12-01b, N11: the sheet said "you type your commit email yourself", then filled it in).
+    name: 'user:email', purpose: 'Read your email, for the author of your commits.', required: false, without: 'your commit email comes from your public profile or is GitHub\'s noreply address',
   },
   {
     name: 'project', purpose: 'Move the card on your board when a fix starts.', required: false, without: 'the card on your board does not move when a fix starts',

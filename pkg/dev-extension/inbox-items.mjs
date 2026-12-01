@@ -19,6 +19,12 @@ export const INBOX_GROUP_LABEL = { blocking: 'Blocking', needs: 'Needs you', fyi
 /** How long before the agents' sign-in expires that it is worth saying. */
 export const INBOX_CREDENTIAL_WARN_MS = 2 * 60 * 60_000;
 
+/**
+ * How long after setup finished in this tab a service read down is taken as one still starting (2026-12-01b, N2): the
+ * health read can be from before setup made it, and is read again only every minute.
+ */
+export const INBOX_SETTLE_MS = 2 * 60_000;
+
 const INBOX_SERVICE_NAMES = {
   confluence: 'Confluence', figma: 'Figma', jira: 'Jira', vpn: 'the VPN', author: 'its commit author',
 };
@@ -68,7 +74,7 @@ export function inboxShort(text, max) {
 
 /**
  * Every item, Blocking first, then Needs you, then FYI. `src`:
- *   install       installState: { checked, phase, devApiReachable, devApiStatus, steps }
+ *   install       installState: { checked, phase, devApiReachable, devApiStatus, steps, setupDoneAt }
  *   setup         setup-status's SetupStatus, or null
  *   health        GET /system/health, or null
  *   update        `{ ours, installed, release }`: this tab's version, Rancher's installed one, /live's release
@@ -113,9 +119,16 @@ export function inboxItems(src) {
     }
   }
   const rowFor = { 'external-services-api': 'extApi', 'ui-aggregator-api': 'uiAgg', agent: 'agent' };
+  const settling = !!install.setupDoneAt && now - install.setupDoneAt < INBOX_SETTLE_MS;
+  const aggregator = (s.health?.services || []).find((one) => one?.id === 'ui-aggregator-api');
+  // The APIService answers only once the aggregator's pod does: while that pod is starting or rolling, it is starting too.
+  const aggregatorStarting = aggregator?.state === 'starting' || !!aggregator?.rolling;
 
   for (const service of s.health?.services || []) {
     if (service.state !== 'down' && service.state !== 'missing') {
+      continue;
+    }
+    if (settling || (service.id === 'aggregator-apiservice' && aggregatorStarting)) {
       continue;
     }
     if (items.some((i) => i.id === `setup-${ rowFor[service.id] }`)) {

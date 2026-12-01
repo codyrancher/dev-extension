@@ -222,9 +222,10 @@ export function afterP5bShare(src) {
  * Jira and Confluence addresses read from the cluster's settings rather than written in (875): 1,532. Then onboarding
  * P3's credential check where code already was - its route, the handler's argument, the server's wiring and import,
  * its OpenAPI entry and version 6, the fork among the page's GitHub writes, and the two no-token sentences (about
- * 750): about 2,280. Held a little above.
+ * 750): about 2,280. Then a GitHub token not in the held LIST of stores looked for in a new one, so the reads right
+ * after Connect GitHub are made with it (2026-12-01b, N1 and N7: 148): about 2,430. Held a little above.
  */
-export const AFTER_P5B_EXT_SCATTERED = 2_300;
+export const AFTER_P5B_EXT_SCATTERED = 2_450;
 
 /** The bytes of `src` (external-services-api's shipped server) that the threads read's and P1's settings' whole pieces are. */
 export function afterP5bExtShare(src) {

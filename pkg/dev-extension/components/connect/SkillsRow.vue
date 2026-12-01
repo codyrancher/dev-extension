@@ -26,6 +26,13 @@ export default {
 
   mixins: [NarrowMixin],
 
+  props: {
+    /** A read the host made already, `{ answer, failure }` (My Work's notice): drawn rather than read again. */
+    held: { type: Object, default: null },
+  },
+
+  emits: ['saved'],
+
   data() {
     return {
       answer: null, failure: null, busy: false, sheet: false, text: '', result: null, checking: false, copy: SKILLS_ROW_COPY,
@@ -51,11 +58,29 @@ export default {
     },
   },
 
+  watch: {
+    held(state) {
+      if (state) {
+        this.take(state);
+      }
+    },
+  },
+
   mounted() {
-    this.read();
+    if (this.held) {
+      this.take(this.held);
+    } else {
+      this.read();
+    }
   },
 
   methods: {
+    /** A read made elsewhere, as read() would have kept it. */
+    take({ answer = null, failure = null }) {
+      this.answer = answer && !answer.repo ? { ...answer, repo: devSettings().skillsRepo || '', source: devSettings().skillsRepo ? 'chosen' : '' } : answer;
+      this.failure = answer ? null : failure;
+    },
+
     async read(check = false) {
       // `?skills-preview=none` draws a Rancher with no skills repository, for captures (skills-row.mjs); it reads nothing.
       const preview = skillsRowPreview(typeof window === 'undefined' ? '' : window.location.search);
@@ -138,6 +163,7 @@ export default {
         this.answer = answer;
         this.failure = null;
         this.result = { tone: 'done', text: skillsRowSaved(answer) };
+        this.$emit('saved');
         setTimeout(() => {
           this.sheet = false;
         }, 1000);

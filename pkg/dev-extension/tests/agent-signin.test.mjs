@@ -202,7 +202,8 @@ test('the sheet: what it is and what it is for, the CLI\'s page, a masked box, o
   assert.doesNotMatch(sheet, /<(div|span|button|a|input)\b|\bstyle=|\bclass=|<style/, 'ui primitives only');
   assert.doesNotMatch(sheet, /\stitle="/, 'no native tooltips');
   assert.doesNotMatch(JSON.stringify(SIGNIN_COPY), /\bDev\b/, 'the product is Workbench');
-  assert.deepEqual(SIGNIN_STEPS, ['starting', 'url', 'checking', 'done', 'already', 'refused', 'failed']);
+  // `expired`: a sign-in that stopped waiting for its code while the sheet showed it (2026-12-01b, N4).
+  assert.deepEqual(SIGNIN_STEPS, ['starting', 'url', 'checking', 'done', 'already', 'refused', 'failed', 'expired']);
 
   const shell = read('pages/DevShell.vue');
 

@@ -7,12 +7,15 @@
  * is signed in. What it is and what it is for, then the CLI's own sign-in: its page to open, a masked box for the
  * code that page shows, and one button. The flow and its guard are agent-signin.ts's and agent-signin.mjs's;
  * this only draws `signinAsk`. The header's × is Not now.
+ *
+ * The page's link says when it was made, and the button's menu always offers Get a new link, whether or not a code
+ * is typed (2026-12-01b, N4: the ▾ was disabled with Sign in, so a stale page had no way out but closing).
  */
 import {
   Row, Stack, UiField, UiIcon, UiLink, UiModal, UiResultLine, UiSecretInput, UiSpinner, UiSplitButton, UiText,
 } from '../ui';
 import { NarrowMixin } from '../design/narrow';
-import { SIGNIN_COPY } from '../agent-signin.mjs';
+import { SIGNIN_COPY, signinLinkAge } from '../agent-signin.mjs';
 import {
   signinAsk, sendAgentSigninCode, restartAgentSignin, closeAgentSignin,
 } from '../agent-signin';
@@ -32,6 +35,8 @@ export default {
       copy: SIGNIN_COPY,
       code: '',
       ids:  { result: `agent-signin-result-${ signinAsk.seq }` },
+      /** The clock the link's age is said by, moved every half minute while the sheet is open. */
+      now:  Date.now(),
     };
   },
 
@@ -43,6 +48,11 @@ export default {
     /** The sign-in page is up: its link and the box for its code are drawn. */
     paging() {
       return ['url', 'checking', 'refused'].includes(this.step) && !!this.ask.url;
+    },
+
+    /** "Link made 3 minutes ago." for a page this sheet started; a chat's own page has no time to say. */
+    age() {
+      return this.step === 'url' ? signinLinkAge(this.ask.at, this.now) : '';
     },
 
     host() {
@@ -61,6 +71,7 @@ export default {
       case 'already': return { tone: 'done', busy: false, text: this.copy.already };
       case 'refused': return { tone: 'error', busy: false, text: this.copy.refused };
       case 'failed': return { tone: 'error', busy: false, text: [this.copy.failed, this.ask.error].filter(Boolean).join(' ') };
+      case 'expired': return { tone: 'error', busy: false, text: this.copy.expired };
       default: return { tone: 'secondary', busy: false, text: '' };
       }
     },
@@ -73,12 +84,15 @@ export default {
       if (this.step === 'failed') {
         return { id: 'over', label: 'Try again' };
       }
+      if (this.step === 'expired') {
+        return { id: 'over', label: this.copy.newLink };
+      }
 
       return { id: 'send', label: this.step === 'checking' ? 'Checking…' : 'Sign in' };
     },
 
     caret() {
-      return this.step === 'url' ? [{ id: 'over', label: 'Start over with a new sign-in page' }] : [];
+      return this.step === 'url' ? [{ id: 'over', label: this.copy.newLink }] : [];
     },
 
     disabled() {
@@ -95,6 +109,16 @@ export default {
     'ask.url'() {
       this.code = '';
     },
+  },
+
+  mounted() {
+    this.tick = setInterval(() => {
+      this.now = Date.now();
+    }, 30_000);
+  },
+
+  beforeUnmount() {
+    clearInterval(this.tick);
   },
 
   methods: {
@@ -168,6 +192,15 @@ export default {
           />
         </UiLink>
         <UiText
+          v-if="age || ask.note"
+          as="p"
+          size="sm"
+          tone="muted"
+          data-testid="agent-signin-age"
+        >
+          {{ [ask.note, age].filter(Boolean).join(' ') }}
+        </UiText>
+        <UiText
           as="p"
           size="md"
           tone="secondary"
@@ -221,7 +254,7 @@ export default {
           :value="face.id"
           :menu="caret"
           :label="face.label"
-          :disabled="disabled && step !== 'checking'"
+          :face-disabled="disabled && step !== 'checking'"
           :busy="step === 'checking'"
           :done="step === 'done' || step === 'already'"
           :done-label="step === 'already' ? 'Already signed in' : 'Signed in'"

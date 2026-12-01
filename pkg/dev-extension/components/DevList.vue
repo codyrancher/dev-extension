@@ -531,7 +531,10 @@ export default {
           size="sm"
           tone="muted"
         >
-          {{ empty }}
+          <!-- A host may say more than a sentence here, a link to where the rows come from (the Workspaces page, N13). -->
+          <slot name="empty">
+            {{ empty }}
+          </slot>
         </UiText>
       </Box>
     </Stack>
