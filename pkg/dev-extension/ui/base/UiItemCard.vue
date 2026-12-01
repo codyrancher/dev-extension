@@ -729,9 +729,12 @@ export default {
 }
 
 /*
- * Stacked (`stacked`): the lead a row above the title, the body under it, the action beside both - as a phone draws
- * the lead, at every width.
+ * Stacked (`stacked`, the Workbench, 2026-12-01): its own tiers, so the wide three-column one never applies (a
+ * container of its own name). Under 600 the phone's; from 600 the lead a row above the title, the body under it, the
+ * action beside both; from 1100 the card's state a column of its own (below).
  */
+.ui-item-card.ui-item-card--decision.ui-item-card--stacked { container-name: ui-item-card-stacked; }
+
 .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead .ui-item-card__frame {
   grid-template-columns: minmax(0, 1fr) var(--dev-card-action, 256px);
   grid-template-areas:   "lead action" "body action";
@@ -894,38 +897,6 @@ export default {
   .ui-item-card--decision.ui-item-card--with-lead.ui-item-card--no-info .ui-item-card__meta { grid-column: 2 / 4; }
 }
 
-/* Stacked on a wide card: the medium arrangement still - the text one column, the action beside it. */
-@container ui-item-card (min-width: 1278px) {
-  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__frame,
-  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-meta .ui-item-card__frame {
-    grid-template-columns: minmax(0, 1fr) var(--dev-card-action, 256px);
-    grid-template-areas:   "body action";
-    column-gap:            var(--dev-space-5);
-  }
-
-  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-detail .ui-item-card__frame { grid-template-areas: "body action" "detail action"; }
-
-  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead .ui-item-card__frame,
-  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead.ui-item-card--with-meta .ui-item-card__frame {
-    grid-template-columns: minmax(0, 1fr) var(--dev-card-action, 256px);
-    grid-template-areas:   "lead action" "body action";
-  }
-
-  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead.ui-item-card--with-detail .ui-item-card__frame,
-  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead.ui-item-card--with-meta.ui-item-card--with-detail .ui-item-card__frame {
-    grid-template-areas: "lead action" "body action" "detail action";
-  }
-
-  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__body {
-    display:        flex;
-    flex-direction: column;
-  }
-
-  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__excerpt { margin-top: var(--dev-space-1); }
-
-  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__action { justify-self: stretch; }
-}
-
 /* A phone (the card under 600, or a viewport of 760 or less): one column, the action across the card's foot. */
 @mixin decision-phone {
   .ui-item-card--decision .ui-item-card__frame,
@@ -966,6 +937,43 @@ export default {
 
 @container ui-item-card (max-width: 597.98px) {
   @include decision-phone;
+}
+
+@container ui-item-card-stacked (max-width: 597.98px) {
+  @include decision-phone;
+}
+
+/*
+ * Stacked and wide (the card 1100 and over; the person, 2026-12-01: "isn't it weird that it doesn't complete all the
+ * space?"): the width used rather than capped. What the item is on the left - its references, title and the line under
+ * it; where it stands in a column of its own - its board, labels and review (`meta`), level with the references, so
+ * the states line up from card to card down the list; the action on the right. The card is as tall as its taller column.
+ */
+@container ui-item-card-stacked (min-width: 1100px) {
+  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__frame,
+  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead .ui-item-card__frame,
+  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-detail .ui-item-card__frame,
+  .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead.ui-item-card--with-detail .ui-item-card__frame {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) var(--dev-card-action, 256px);
+    /* A last free row takes what the state column adds, so the left column's lines stay together. */
+    grid-template-rows:    auto auto auto 1fr auto;
+    grid-template-areas:   "lead meta action" "title meta action" "excerpt meta action" ". meta action" "detail detail action";
+    column-gap:            var(--dev-space-6);
+  }
+
+  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__body { display: contents; }
+
+  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__title { grid-area: title; }
+
+  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__meta {
+    grid-area:   meta;
+    align-self:  start;
+    margin-top:  0;
+  }
+
+  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__excerpt { grid-area: excerpt; }
+
+  .ui-item-card--decision.ui-item-card--stacked .ui-item-card__detail { grid-area: detail; }
 }
 
 @media (max-width: 760px) {

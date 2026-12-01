@@ -1634,14 +1634,11 @@ export default {
     data-testid="next-up"
   >
     <!--
-      The Workbench at most the content width (the design review, 2026-12-01: on a wide screen a card's button sat
-      a screen's width from its title), its box the page's full width as every My Work section's is. "GitHub as of …"
-      is in the widget's header (HomeFrame). Off duty, nothing here says so (§9).
+      The Workbench the box's full width, as every My Work section is (the person, 2026-12-01: a capped column left
+      an empty band and "GitHub as of …" alone in the corner); a wide card uses the width for a column of its own state
+      (UiItemCard `stacked`). "GitHub as of …" is in the widget's header (HomeFrame). Off duty, nothing here says so (§9).
     -->
-    <Box
-      max-width="var(--dev-content-max, 1200px)"
-      data-testid="workbench-column"
-    >
+    <Box data-testid="workbench-column">
       <Stack gap="3">
         <UiText
           role="status"
