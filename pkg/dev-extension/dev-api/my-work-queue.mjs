@@ -31,7 +31,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
  */
 // 2 (2026-11-27): `mergeState`, which every held row needs read once more to have.
 // 3 (2026-11-27): `reviewedAt` from the person's own reviews, and `myReviewState`.
-export const MY_WORK_SHOW_VERSION = 3;
+// 4 (2026-12-01): `reviews`, each reviewer's latest review, and `relatedIssue`, a "Related Issue" section's issue.
+export const MY_WORK_SHOW_VERSION = 4;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -226,6 +227,36 @@ export function myWorkRuns(rollup) {
  * their last review of any kind; `state` the last that took a side (APPROVED, CHANGES_REQUESTED or
  * DISMISSED), else COMMENTED, as GitHub's own decision counts it. A pending review is not submitted.
  */
+/**
+ * The issue a pull request's "Related Issue" section names, `{ number, url }`, or null: Harvester's PR template asks for
+ * one there instead of a "Fixes #n" (harvester/harvester-ui-extension#1216: "Related Issue" then
+ * "harvester/harvester#12118"). Read from the whole description, as the section often starts past what `body` keeps:
+ * a link to an issue, an `owner/name#n`, or a `#n` of the pull request's own repository, on the heading's line or the
+ * next three.
+ */
+export function myWorkRelatedIssue(text, repo = '') {
+  const lines = String(text || '').split(/\r?\n/);
+  const at = lines.findIndex((l) => /^\s*#*\s*related issues?\b/i.test(l));
+
+  if (at < 0) {
+    return null;
+  }
+  const near = lines.slice(at, at + 4).join('\n').replace(/^\s*#*\s*related issues?(\(s\))?\s*:?/i, '');
+  const link = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)/i.exec(near);
+
+  if (link) {
+    return { number: Number(link[2]), url: `https://github.com/${ link[1] }/issues/${ link[2] }` };
+  }
+  const named = /(?:^|[\s(])([\w.-]+\/[\w.-]+)#(\d+)\b/.exec(near);
+
+  if (named) {
+    return { number: Number(named[2]), url: `https://github.com/${ named[1] }/issues/${ named[2] }` };
+  }
+  const own = /(?:^|[\s(])#(\d+)\b/.exec(near);
+
+  return own && repo ? { number: Number(own[1]), url: `https://github.com/${ repo }/issues/${ own[1] }` } : null;
+}
+
 export function myWorkMyReview(node, me = '') {
   if (!me) {
     return null;
@@ -272,6 +303,9 @@ export function myWorkShow(node, me = '') {
       myReviewState:  String(mine?.state || ''),
       commentedAt:    String(talk[talk.length - 1]?.createdAt || ''),
       reviewers:      myWorkNodes(node.reviewRequests).map((r) => String(r.requestedReviewer?.login || r.requestedReviewer?.name || '')).filter(Boolean),
+      // Each reviewer's latest review (Next up's reviewers): who approved, who asked for changes, who commented.
+      reviews:        myWorkNodes(node.latestReviews).map((r) => ({ login: String(r.author?.login || ''), state: String(r.state || ''), at: String(r.submittedAt || '') })).filter((r) => r.login),
+      relatedIssue:   myWorkRelatedIssue(node.bodyText, node.repository?.nameWithOwner || ''),
       // Enough to tell a description from the absence of one, which is all anything reads of it.
       body:           String(node.bodyText || '').slice(0, 1000),
     };
@@ -503,6 +537,8 @@ export function myWorkQueue({
       reviewRequested: requested,
       commentedAt:    show.commentedAt || '',
       reviewers:      show.reviewers || [],
+      reviews:        show.reviews || [],
+      relatedIssue:   show.relatedIssue ?? null,
       body:           show.body || '',
     };
   };
@@ -550,6 +586,8 @@ export function myWorkQueue({
       milestoneDue:  show.milestoneDue || '',
       assignedAt:    show.assignedAt || '',
       projectStatus: boards.map?.[key] || null,
+      // When anything last moved on it (Next up's "updated").
+      updatedAt:     s.updatedAt || '',
     };
   });
 

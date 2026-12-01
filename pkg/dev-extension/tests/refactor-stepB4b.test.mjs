@@ -340,6 +340,9 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     reviewRequested: true,
     commentedAt:     '2026-11-10T00:00:00Z',
     reviewers:       [ME, 'ui'],
+    // Since 2026-12-01 (show v4): each reviewer's latest review, and a "Related Issue" section's issue, for Next up.
+    reviews:         [],
+    relatedIssue:    null,
     body:            'What it does, in a line.',
   });
   assert.equal(byNumber[2].reviewedAt, '2026-11-11T12:00:00Z', 'their own latest review, not another\'s');
@@ -371,6 +374,8 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     milestoneDue:  '2026-12-01T00:00:00Z',
     assignedAt:    '2026-10-05T00:00:00Z',
     projectStatus: null,
+    // Since 2026-12-01: when anything last moved on it, for Next up's "updated".
+    updatedAt:     '2026-11-14T10:00:00Z',
   });
   assert.deepEqual(five.projectStatus, BOARDS.map['x/y#5']);
 });
