@@ -213,6 +213,12 @@ export function nextUpRepoGroups(items = [], context = {}, {
   if (chosen && !chosen.endsWith('/*') && !counts.has(chosen)) {
     counts.set(chosen, 0);
   }
+  // What is left out keeps its row at 0, so it can always be ticked back.
+  const out = (hidden || []).map(nextUpRepoId).filter(Boolean);
+
+  for (const id of out.filter((h) => !h.endsWith('/*') && !counts.has(h))) {
+    counts.set(id, 0);
+  }
   const byOwner = new Map();
 
   for (const [full, count] of counts) {
@@ -223,8 +229,10 @@ export function nextUpRepoGroups(items = [], context = {}, {
     }
     byOwner.get(owner).push({ id: full, name, count });
   }
-  if (chosen.endsWith('/*') && !byOwner.has(chosen.slice(0, -2))) {
-    byOwner.set(chosen.slice(0, -2), []);
+  for (const id of [chosen, ...out].filter((h) => h.endsWith('/*'))) {
+    if (!byOwner.has(id.slice(0, -2))) {
+      byOwner.set(id.slice(0, -2), []);
+    }
   }
   const find = lower(search).trim();
   const order = (a, b) => (b.count - a.count) || (a.name || a.owner).localeCompare(b.name || b.owner);

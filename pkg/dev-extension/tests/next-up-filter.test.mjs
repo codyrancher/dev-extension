@@ -230,3 +230,11 @@ test('left-out repositories leave Next up: the cards, the snoozed ones and the c
     ['rancher', false, ['dashboard:true']],
   ]);
 });
+
+test('what is left out keeps its row at 0 when it has no cards, so it can be ticked back', () => {
+  const picker = nextUpRepoGroups(cards, ctx, { hidden: ['octo-user/*', 'rancher/ux'] });
+  const rows = Object.fromEntries(picker.owners.map((o) => [o.owner, [o.hidden, o.count, o.repos.map((r) => `${ r.name }:${ r.count }:${ r.hidden }`)]]));
+
+  assert.deepEqual(rows['octo-user'], [true, 0, []]);
+  assert.ok(rows.rancher[2].includes('ux:0:true'));
+});

@@ -90,9 +90,20 @@ export default {
       return this.groups.owners.filter((o) => !o.hidden).map((o) => ({ ...o, repos: o.repos.filter((r) => !r.hidden) })).filter((o) => o.repos.length);
     },
 
-    /** Every repository there is to choose between, before the search, and how many of them are still in. */
+    /**
+     * The Show in Next up panel's list: every repository with cards in any type of work, what is left out included and
+     * marked, searched as typed. Not the chosen tab's, because what is left out is left out of every tab, and a tab
+     * with none of a hidden repository's cards would otherwise drop the one row that brings it back.
+     */
+    showGroups() {
+      return nextUpRepoGroups(this.items, this.context, {
+        filter: 'all', repo: this.repo, search: this.search, hidden: this.hidden,
+      });
+    },
+
+    /** Every repository with cards in any type of work, before the search, and how many of them are still in. */
     tally() {
-      const all = nextUpRepoGroups(this.items, this.context, { filter: this.filter, hidden: this.hidden }).owners;
+      const all = nextUpRepoGroups(this.items, this.context, { filter: 'all', hidden: this.hidden }).owners;
       const repos = all.flatMap((o) => o.repos.map((r) => ({ ...r, out: o.hidden || r.hidden })));
 
       return { total: repos.length, shown: repos.filter((r) => !r.out).length };
@@ -447,7 +458,7 @@ export default {
             size="xs"
             tone="muted"
           >
-            Untick an owner or a repository to leave it out of Next up, its cards and its counts.
+            Untick an owner or a repository to leave it out of Next up, in every tab, its cards and its counts.
           </UiText>
           <UiInput
             v-if="searchable"
@@ -460,7 +471,7 @@ export default {
           />
           <Divider />
           <template
-            v-for="group in groups.owners"
+            v-for="group in showGroups.owners"
             :key="group.id"
           >
             <Row gap="0">
