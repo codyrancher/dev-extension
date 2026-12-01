@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TONE_RANK, workbenchRank, workbenchOrder, WORKBENCH_SECTIONS, workbenchSections, workbenchWithin, WORKBENCH_KIND,
+  TONE_RANK, workbenchRank, workbenchOrder, WORKBENCH_SECTIONS, workbenchSections, workbenchWithin, WORKBENCH_KIND, spread, workbenchEpic,
 } from '../workbench-order.mjs';
 import { ATTENTION_RANK } from '../stage-derive.mjs';
 import { mineItems } from '../next-up.mjs';
@@ -37,10 +37,9 @@ test('an own pull request with nothing to do is still a card, in Development: wa
   assert.deepEqual([waiting.task, waiting.why, nextUpKindOf(waiting)], ['pr-ongoing', '', 'development']);
   assert.equal(nextUpTone(waiting).tone, 'waiting');
   assert.equal(mineItems([pr({ checks: { failing: 0, pending: 3, total: 49 } })])[0].why, '3 checks running');
-  const still = new Date(Date.now() - 9 * 86_400_000 - 3_600_000).toISOString();
-
-  assert.equal(mineItems([pr({ updatedAt: still })])[0].why, 'No activity for 9 days');
-  assert.equal(mineItems([pr({ updatedAt: new Date(Date.now() - 86_400_000).toISOString() })])[0].why, '', 'a day is not still');
+  // How long it waited is the references' "Updated"; its draft or approval are its chips (the second round).
+  assert.equal(mineItems([pr({ updatedAt: new Date(Date.now() - 9 * 86_400_000).toISOString() })])[0].why, '');
+  assert.equal(mineItems([pr({ reviewDecision: 'APPROVED' })])[0].why, '');
   const [draft] = mineItems([pr({ draft: true, checks: { failing: 0, pending: 1, total: 4 } })]);
 
   assert.deepEqual([draft.task, nextUpTone(draft).tone], ['pr-ongoing', 'attention']);
@@ -69,7 +68,7 @@ const within = (milestone, pr, task = '') => workbenchWithin({ milestone, refs: 
 
 test('what orders a card inside its section', () => {
   assert.deepEqual(workbenchWithin({ milestone: ms('v1.10.0', '2026-12-10T00:00:00Z'), refs: at('2026-11-01T00:00:00Z'), task: 'review-asked' }, NOW), {
-    soon: 0, due: Date.parse('2026-12-10T00:00:00Z'), kind: 0, milestone: 0, updated: Date.parse('2026-11-01T00:00:00Z'),
+    soon: 0, due: Date.parse('2026-12-10T00:00:00Z'), kind: 0, theirs: 1, milestone: 0, updated: Date.parse('2026-11-01T00:00:00Z'),
   });
   assert.equal(within(ms('v1.9.0', '2026-11-20T00:00:00Z')).soon, 0, 'overdue');
   assert.deepEqual([within(ms('v1.14.0', '2027-01-22T00:00:00Z')).soon, within(ms('v1.14.0', '2027-01-22T00:00:00Z')).milestone], [1, 0], 'due, not soon: a milestone like any other');
@@ -102,6 +101,42 @@ test('Waiting on others: the longest waiting first (who to nudge); undated last;
   const card = (key, pr) => ({ key, r: ATTENTION_RANK.theirs, within: within(null, pr, 'pr-ongoing') });
   const items = [card('3h', '2026-12-01T09:00:00Z'), card('undated-a', ''), card('9d', '2026-11-22T00:00:00Z'), card('1d', '2026-11-30T12:00:00Z'), card('undated-b', '')];
 
+
   assert.deepEqual(workbenchOrder(items, (i) => i.r, (i) => i.within).map((i) => i.key), ['9d', '1d', '3h', 'undated-a', 'undated-b']);
   assert.deepEqual(workbenchOrder(items, (i) => i.r).map((i) => i.key)[0], '3h', 'without withinOf: the order they came in');
+});
+
+// ── The design review's second round (2026-12-01) ──
+
+test('Waiting on others: your own work first, the longest waiting first; what you reviewed after it, the latest first', () => {
+  const card = (key, task, pr) => ({ key, r: ATTENTION_RANK.theirs, within: within(null, pr, task) });
+  const items = [
+    card('reviewed-43d', 'review-response', '2026-10-19T00:00:00Z'),
+    card('mine-2d', 'pr-ongoing', '2026-11-29T00:00:00Z'),
+    card('reviewed-1d', 'review-response', '2026-11-30T00:00:00Z'),
+    card('docs-9d', 'docs-in-progress', '2026-11-22T00:00:00Z'),
+  ];
+
+  assert.deepEqual(workbenchOrder(items, (i) => i.r, (i) => i.within).map((i) => i.key), ['docs-9d', 'mine-2d', 'reviewed-1d', 'reviewed-43d']);
+});
+
+test('no more than three of one kind among a section\'s first cards; the rest after them, in order', () => {
+  const kinds = ['r1', 'r2', 'r3', 'r4', 'r5', 'f1', 'c1', 'c2', 'b1'];
+  const kindOf = (k) => ({ r: 0, f: 1, c: 2, b: 4 }[k[0]]);
+
+  assert.deepEqual(spread(kinds, 6, kindOf), ['r1', 'r2', 'r3', 'f1', 'c1', 'c2', 'r4', 'r5', 'b1']);
+  assert.deepEqual(spread(['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7'], 6, kindOf), ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7'], 'one kind: filled from the rest');
+  assert.deepEqual(spread(kinds, Infinity, kindOf), kinds, 'a section never folded is not spread');
+  assert.deepEqual(spread(kinds, 6), kinds, 'without kinds');
+  const [mine] = workbenchSections(kinds.map((key) => ({ key })), () => ATTENTION_RANK.mine, {}, (i) => kindOf(i.key));
+
+  assert.deepEqual(mine.shown.map((i) => i.key), ['r1', 'r2', 'r3', 'f1', 'c1', 'c2']);
+});
+
+test('an epic is a plan: as late as work not started', () => {
+  assert.equal(workbenchEpic({ title: '#12 [EPIC] Configurable dashboards' }), true);
+  assert.equal(workbenchEpic({ labels: ['kind/epic'] }), true);
+  assert.equal(workbenchEpic({ data: { issue: { labels: [{ name: 'Epic' }] } } }), true);
+  assert.equal(workbenchEpic({ title: 'Fix the epic-sized bug', labels: ['kind/bug'] }), false);
+  assert.equal(workbenchWithin({ task: 'issue-in-progress', epic: true }, NOW).kind, 4);
 });

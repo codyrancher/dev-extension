@@ -668,21 +668,18 @@ export function draftsToGo(drafts = []) {
  * What an own pull request with nothing to do on it is waiting on, in words, and its state: `{ why, data: { state } }`.
  * A draft is the person's to finish; otherwise it waits on its checks, or on its reviewers - named - or approval.
  */
-function ongoingOf(pr, now = Date.now()) {
+function ongoingOf(pr) {
   const checks = pr.checks?.pending ? `${ plural(pr.checks.pending, 'check', 'checks') } running` : '';
-  // The reviewers are the card's review row; what it lacks is how long nothing has happened (the design review,
-  // 2026-12-01): said once the pull request has been still three days.
-  const idle = Math.floor((now - (Date.parse(pr.updatedAt || '') || now)) / 86_400_000);
-  const quiet = idle >= 3 ? `No activity for ${ idle } days` : '';
-
+  // The reviewers are the card's review row (the design review, 2026-12-01), so the line does not name them again.
+  // Its draft or approval are its chips, and how long it waited is the references' "Updated": only checks running is new.
   if (pr.draft) {
-    return { why: ['A draft', checks, quiet].filter(Boolean).join(' · '), data: { state: 'draft' } };
+    return { why: checks, data: { state: 'draft' } };
   }
   if (pr.reviewDecision === 'APPROVED') {
-    return { why: ['Approved', checks].filter(Boolean).join(' · '), data: { state: 'approved' } };
+    return { why: checks, data: { state: 'approved' } };
   }
 
-  return { why: [quiet, checks].filter(Boolean).join(' · '), data: { state: checks ? 'checks' : 'review' } };
+  return { why: checks, data: { state: checks ? 'checks' : 'review' } };
 }
 
 export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = {}) {
@@ -1143,15 +1140,19 @@ export const PREP_LINE = {
     const me = lower(ctx?.me);
     const open = (ctx?.threads || []).filter((x) => !x.resolved);
     const theirs = open.filter((x) => !me || lower(x.lastAuthor) !== me);
+
+    if (allThreadsAnswered(ctx?.threads, ctx?.me)) {
+      // Its button asks them again (NextUpWidget actionsOf): the line says why, and whom.
+      const again = ctx?.again?.length ? atNames(ctx.again) : 'the reviewer';
+
+      return text(`You answered ${ open.length === 1 ? 'the open thread' : `all ${ open.length } open threads` } · ask ${ again } to look again`);
+    }
     // What was said in words: a suggestion's code block is not a sentence.
     const said = (body) => firstSentence(String(body || '').replace(/```[\s\S]*?(?:```|$)/g, ' ')).trim();
     const t = theirs.find((x) => said(x.body));
 
     if (t) {
       return text(`${ t.lastAuthor ? `@${ t.lastAuthor }: ` : '' }“${ said(t.body).slice(0, 140) }”`);
-    }
-    if (open.length && !theirs.length) {
-      return text(`You answered every open thread (${ open.length }) · the reviewer has not looked again`);
     }
 
     return text(open.length ? `${ n(open.length, 'open thread', 'open threads') } · changes requested` : 'Changes were requested');
@@ -1182,7 +1183,7 @@ export const PREP_LINE = {
   'needs-reviewers':   () => text('Nobody is asked to review it'),
   'no-pr':             () => null,
   'draft-to-read':     (item) => text(item.data?.status?.label || 'The agent’s draft'),
-  'draft-green':       (item) => text(Number(item.data?.pr?.checks?.total) ? `Checks passing · ${ n(Number(item.data.pr.checks.total), 'check passes', 'checks pass') }` : 'Checks passing'),
+  'draft-green':       (item) => text(Number(item.data?.pr?.checks?.total) ? (Number(item.data.pr.checks.total) === 1 ? 'Its check passes' : `All ${ Number(item.data.pr.checks.total) } checks pass`) : 'Checks passing'),
   behind:              () => text('Behind its base branch · no conflicts expected'),
   thin:                (item) => text(String(item.data?.pr?.body || '').trim() ? 'The description is short' : 'The description is empty'),
   dependabot:          (item) => {
@@ -1200,9 +1201,21 @@ export const PREP_LINE = {
     }
     const said = plainLine(approval.body || '');
 
-    return { text: said ? `Approved by @${ approval.author }: “${ clip(said, 140) }”` : `Approved by @${ approval.author }`, login: approval.author };
+    // Who approved is the review row; what they said with it is not (the design review's second round, 2026-12-01).
+    return said ? { text: `@${ approval.author }: “${ clip(said, 140) }”`, login: approval.author } : null;
   },
 };
+
+/**
+ * Whether the person answered every open thread of their pull request (the design review's second round,
+ * 2026-12-01): then a feedback card's next step is asking the reviewer to look again, not addressing feedback.
+ */
+export function allThreadsAnswered(threads = [], me = '') {
+  const who = lower(me);
+  const open = (threads || []).filter((t) => !t.resolved);
+
+  return !!who && open.length > 0 && open.every((t) => lower(t.lastAuthor) === who);
+}
 
 /**
  * A card's prep line (PREP_LINE), or null when its task has none or the data does not say. An agent's card

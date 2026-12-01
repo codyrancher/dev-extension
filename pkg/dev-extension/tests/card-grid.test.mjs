@@ -115,9 +115,12 @@ test('the prep line, by type: a review\'s author, a merge\'s approval, an agent\
   // A first review: the author and the size (decision-sources.md §1.1).
   assert.equal(prepLineOf({ task: 'review-asked', data: { pr: { author: 'reviewer-three', stat: { files: 41, added: 3844, removed: 26 } } } }).text, '@reviewer-three · 41 files, +3,844 −26');
   assert.equal(prepLineOf({ task: 'merge' }), null, 'no approvals read yet: nothing');
-  // Resolve in the card: "Approved by @x: '<message>'", truncated (the merge card's content).
-  assert.equal(prepLineOf({ task: 'merge' }, { approvals: [{ author: 'reviewer-four', body: 'LGTM, **thanks** for [this](https://x)' }] }).text, 'Approved by @reviewer-four: “LGTM, thanks for this”');
-  assert.equal(prepLineOf({ task: 'dependabot', data: { kind: 'cleared' } }, { approvals: [{ author: 'a', body: '' }] }).text, 'Approved by @a');
+  // Resolve in the card: what the approver said, truncated (the merge card's content); who approved is the card's
+  // review row, so a bare approval says nothing more (the Workbench's design review, 2026-12-01).
+  assert.equal(prepLineOf({ task: 'merge' }, { approvals: [{ author: 'reviewer-four', body: 'LGTM, **thanks** for [this](https://x)' }] }).text, '@reviewer-four: “LGTM, thanks for this”');
+  assert.equal(prepLineOf({ task: 'merge' }, { approvals: [{ author: 'reviewer-four', body: '' }] }), null);
+  assert.equal(prepLineOf({ task: 'dependabot', data: { kind: 'cleared' } }, { approvals: [{ author: 'a', body: 'Safe.' }] }).text, '@a: “Safe.”');
+  assert.equal(prepLineOf({ task: 'dependabot', data: { kind: 'cleared', pr: { packageName: 'vite', fromVersion: '5.4.1', toVersion: '5.4.2' } } }, { approvals: [{ author: 'a', body: '' }] }).text, 'vite 5.4.1 → 5.4.2', 'a bare approval: the bump\'s own line');
   assert.equal(prepLineOf({ task: 'dependabot', data: { kind: 'red' } }, { approvals: [{ author: 'a' }] }), null);
   assert.equal(prepLineOf({ task: 'agent-question', data: { said: 'Which **base** branch?' } }).text, 'Which base branch?');
   assert.equal(prepLineOf({ task: 'agent-stopped', data: { said: 'Done; see [PR](https://x).' } }).text, 'Done; see PR.');

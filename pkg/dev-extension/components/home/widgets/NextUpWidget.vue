@@ -26,7 +26,7 @@ import { actionsDoc } from '../../../actions-store';
 import { queueFacts } from '../../../stage-facts.mjs';
 import { advisoryOf } from '../../../reviews';
 import {
-  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, groupOf, prepLineOf, agentFigure,
+  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, groupOf, prepLineOf, agentFigure, allThreadsAnswered,
   snoozeKeyOf, doneMatches,
   orderSettled, ORDER_HOLD_MS, faceDoes,
 } from '../../../next-up.mjs';
@@ -45,7 +45,7 @@ import {
   attentionTone, attentionReason, agentBackgroundOf, attentionRank,
 } from '../../../workspace-status';
 import {
-  workbenchRank, workbenchOrder, workbenchSections, workbenchWithin, WORKBENCH_STEP,
+  workbenchRank, workbenchOrder, workbenchSections, workbenchWithin, workbenchEpic, WORKBENCH_STEP,
 } from '../../../workbench-order.mjs';
 
 /** Each section's dot, in its cards' edge color (UiItemCard's tones). */
@@ -183,6 +183,8 @@ export default {
       resolved: {},
       /** The section under the jump bar (its chip marked), '' before the list is drawn. */
       inView: '',
+      /** Whether the jump bar is pinned: only then is a chip marked "you are here" (at rest the chips are a contents list). */
+      pinned: false,
       // The order right from first paint (criterion 137): the list is drawn once what ranks it has landed.
       /** Whether the list has been drawn (latched: after that only the 6-second outcome rule moves a card). */
       drawn: false,
@@ -461,7 +463,8 @@ export default {
       const held = this.frozen && this.frozenRanks;
       const rankOf = (item) => (held && this.frozenRanks[item.key]) || this.rankOf(item);
       // Unassigned work is an offer, not a state of the person's work: its own line after the sections (pickUp).
-      const sections = workbenchSections(this.flat.filter((item) => item.task !== 'pick-up'), rankOf, this.whole);
+      // No more than three of one kind among a section's first cards (workbench-order.mjs spread).
+      const sections = workbenchSections(this.flat.filter((item) => item.task !== 'pick-up'), rankOf, this.whole, (item) => this.withinOf(item).kind);
 
       // A card just resolved stays where it was a moment ("Sent", "Done · Undo"), in its section, even once the data drops it.
       for (const { item, index } of Object.values(this.resolved)) {
@@ -949,7 +952,9 @@ export default {
     withinOf(item) {
       const info = this.infoOf(item);
 
-      return workbenchWithin({ milestone: info.milestone, refs: info.refs, task: item.task });
+      return workbenchWithin({
+        milestone: info.milestone, refs: info.refs, task: item.task, epic: workbenchEpic(item),
+      });
     },
 
     /** The workspace a card is worked in `{ name, full }`, or null when it has none. */
@@ -1037,7 +1042,7 @@ export default {
 
     /**
      * A section's Show more, in words that add up (the design review, 2026-12-01: "Show 20 more of 20"): the rest when a
-     * step holds them ("Show the other 12"), else a step and what is left ("Show 20 more · 50 left").
+     * step holds them ("Show the other 12"), else a step of what is left ("Show 20 more of 50").
      */
     moreLabel(section) {
       const left = section.items.length - section.shown.length;
@@ -1046,7 +1051,7 @@ export default {
         return 'Show 1 more';
       }
 
-      return left <= WORKBENCH_STEP ? `Show the other ${ left }` : `Show ${ WORKBENCH_STEP } more · ${ left } left`;
+      return left <= WORKBENCH_STEP ? `Show the other ${ left }` : `Show ${ WORKBENCH_STEP } more of ${ left }`;
     },
 
     /** The jump bar's height while it is pinned, and the room under it a jumped-to heading lands in. */
@@ -1065,7 +1070,9 @@ export default {
 
         return;
       }
-      const line = (root.querySelector('[data-testid="workbench-jump-bar"]')?.getBoundingClientRect().bottom || 0) + 24;
+      // A section is the one in view once its heading is a third of the way up the window (the design review's
+      // second round: just under the bar, the last section's cards filled the screen before it was marked).
+      const line = Math.max((root.querySelector('[data-testid="workbench-jump-bar"]')?.getBoundingClientRect().bottom || 0) + 24, window.innerHeight * 0.35);
       let current = '';
 
       for (const section of this.sections) {
@@ -1148,6 +1155,14 @@ export default {
 
       if (this.started[item.key]) {
         return { ...actions, primary: { id: 'open-started', label: 'Open it', opens: true } };
+      }
+      // Every open thread answered (the design review's second round, 2026-12-01): the next step is asking the
+      // reviewer to look again, so that is the button; addressing feedback stays one press away in its menu.
+      if (['changes-requested', 'fix-feedback'].includes(item.task) && allThreadsAnswered(this.data.context[item.subject]?.threads, this.work.login)) {
+        const ask = nextUpRowActions({ ...item, task: 'rerequest' }).primary;
+        const address = { id: 'run-primary', label: actions.primary.label, primary: actions.primary, group: 'look' };
+
+        return { ...actions, primary: ask, menu: [address, ...actions.menu], groups: [[address], ...actions.groups] };
       }
 
       return actions;
@@ -1376,7 +1391,10 @@ export default {
     },
 
     async runMenu(item, m) {
-      if (m.id === 'look-first') {
+      if (m.id === 'run-primary' && m.primary) {
+        // The task's own face, moved into the menu (actionsOf).
+        await this.runPrimary(item, m.primary);
+      } else if (m.id === 'look-first') {
         // Looking without starting anything: its workspace as it is, or its pull request's view.
         if (m.workspace) {
           this.openWorkspace(item, m.workspace, null);
@@ -1789,6 +1807,7 @@ export default {
             controls
             tone="raised"
             data-testid="workbench-jump-bar"
+            @stuck="pinned = $event"
           >
             <Box
               as="nav"
@@ -1806,8 +1825,8 @@ export default {
                   v-for="section in sections"
                   :key="section.id"
                   size="sm"
-                  :selected="section.id === inView"
-                  :aria-current="section.id === inView ? 'location' : null"
+                  :selected="pinned && section.id === inView"
+                  :aria-current="pinned && section.id === inView ? 'location' : null"
                   :data-testid="`workbench-jump-${ section.id }`"
                   @click="jumpTo(section.id)"
                 >
@@ -1832,6 +1851,7 @@ export default {
             v-if="!loading && flat.length"
             pad="4"
             pad-inline="0"
+            :flush-top="sections.length > 1"
           >
           <Stack gap="6">
             <Stack

@@ -42,13 +42,25 @@ export const WORKBENCH_KIND = {
 };
 
 /**
+ * Waiting on others has its own two kinds (the design review's second round, 2026-12-01: the section is where the
+ * person decides whom to nudge): 0 the person's own work waiting on somebody - the longest waiting first; 1 what the
+ * person reviewed and its author now moves - the latest activity first, so one abandoned for weeks sinks.
+ */
+export const WORKBENCH_THEIRS_KIND = { 'pr-ongoing': 0, 'docs-in-progress': 0 };
+
+/** An epic is a plan, not a fix to start (the design review's second round): as late as work not started. */
+export const workbenchEpic = (item) => /^\s*\[epic\]/i.test(String(item?.title || '').replace(/^#\d+\s+/, '')) || (item?.labels || item?.data?.issue?.labels || []).some((l) => /(^|\/)epic$/i.test(String(l?.name || l)));
+
+/**
  * What orders a card inside its section, `{ soon, due, kind, milestone, updated }` (workbenchOrder compares them in
  * that order). `soon` 0 is a milestone overdue or due within two weeks - drawn red or amber (next-up-refs.mjs
  * milestoneDue) - soonest first; then the kind of work (WORKBENCH_KIND); then a card with a milestone (Jira's fix
  * version too) before one without; then by the date the card says ("Updated 3 days ago": its pull request's, else its
  * issue's) - the most recent first, except in Waiting on others, where the longest waiting is first (who to nudge).
  */
-export function workbenchWithin({ milestone = null, refs = [], task = '' } = {}, now = Date.now()) {
+export function workbenchWithin({
+  milestone = null, refs = [], task = '', epic = false,
+} = {}, now = Date.now()) {
   const due = Date.parse(milestone?.due || '');
   const soon = ['error', 'attention'].includes(milestoneDue(milestone?.due, now)?.tone);
   const dated = (refs || []).filter((r) => r?.updatedAt && Number.isFinite(Date.parse(r.updatedAt)));
@@ -57,7 +69,8 @@ export function workbenchWithin({ milestone = null, refs = [], task = '' } = {},
   return {
     soon:      soon ? 0 : 1,
     due:       soon ? due : 0,
-    kind:      WORKBENCH_KIND[task] ?? 3,
+    kind:      epic ? 4 : (WORKBENCH_KIND[task] ?? 3),
+    theirs:    WORKBENCH_THEIRS_KIND[task] ?? 1,
     milestone: milestone?.title ? 0 : 1,
     updated:   lead ? Date.parse(lead.updatedAt) : 0,
   };
@@ -74,11 +87,14 @@ export function workbenchOrder(items, rankOf, withinOf = null) {
     }
     const x = a.within;
     const y = b.within;
-    // Waiting on others: the longest waiting first; everywhere else the latest change first. Undated cards last.
-    const stale = a.rank === ATTENTION_RANK.theirs;
+    // Waiting on others: the person's own work first, the longest waiting first; what they reviewed after it, and
+    // everywhere else, the latest change first. Undated cards last.
+    const theirs = a.rank === ATTENTION_RANK.theirs;
+    const kind = theirs ? x.theirs - y.theirs : x.kind - y.kind;
+    const stale = theirs && x.theirs === 0;
     const when = (x.updated && y.updated) ? (stale ? x.updated - y.updated : y.updated - x.updated) : (y.updated ? 1 : 0) - (x.updated ? 1 : 0);
 
-    return (x.soon - y.soon) || (x.due - y.due) || (x.kind - y.kind) || (x.milestone - y.milestone) || when;
+    return (x.soon - y.soon) || (x.due - y.due) || kind || (x.milestone - y.milestone) || when;
   };
 
   return (items || []).map((item, at) => ({
@@ -101,7 +117,7 @@ export const WORKBENCH_SECTIONS = [
     rank: ATTENTION_RANK.mine, id: 'mine', title: 'Your turn', hint: 'Yours to move: a review, feedback, a fix', cap: 6,
   },
   {
-    rank: ATTENTION_RANK.theirs, id: 'theirs', title: 'Waiting on others', hint: 'A reviewer, a check or the reporter has it', cap: 3,
+    rank: ATTENTION_RANK.theirs, id: 'theirs', title: 'Waiting on others', hint: 'Someone else moves next: a reviewer, the author, a check', cap: 3,
   },
   {
     rank: ATTENTION_RANK.moving, id: 'moving', title: 'In progress', hint: 'An agent is working, or it has not started', cap: 3,
@@ -114,13 +130,47 @@ export const WORKBENCH_SECTIONS = [
 /** How many more cards a section's Show more brings: a step, not the whole of a long section at once. */
 export const WORKBENCH_STEP = 20;
 
+/** At most this many cards of one kind among a section's first ones. */
+export const WORKBENCH_PER_KIND = 3;
+
+/**
+ * A section's first `cap` cards with no more than WORKBENCH_PER_KIND of one kind (`kindOf`), the rest after them in
+ * their order (the design review's second round: six reviews first hid the person's own red pull requests behind Show
+ * more). Fewer kinds than that fill up from the rest, in order.
+ */
+export function spread(items, cap, kindOf = null) {
+  if (!kindOf || !Number.isFinite(cap) || items.length <= cap) {
+    return items;
+  }
+  const first = [];
+  const later = [];
+  const count = new Map();
+
+  for (const item of items) {
+    const kind = kindOf(item);
+    const had = count.get(kind) || 0;
+
+    if (first.length < cap && had < WORKBENCH_PER_KIND) {
+      first.push(item);
+      count.set(kind, had + 1);
+    } else {
+      later.push(item);
+    }
+  }
+  while (first.length < cap && later.length) {
+    first.push(later.shift());
+  }
+
+  return [...first, ...later];
+}
+
 /**
  * The ordered cards as sections, `[{ ...section, items, shown }]`, only those with cards: `shown` its first `cap`, and
  * WORKBENCH_STEP more for each time the person asked (`opened[id]`, a count; `true` for every one).
  */
-export function workbenchSections(items, rankOf, opened = {}) {
+export function workbenchSections(items, rankOf, opened = {}, kindOf = null) {
   return WORKBENCH_SECTIONS.map((section) => {
-    const mine = (items || []).filter((item) => (rankOf(item) || ATTENTION_RANK.moving) === section.rank);
+    const mine = spread((items || []).filter((item) => (rankOf(item) || ATTENTION_RANK.moving) === section.rank), section.cap, kindOf);
     const asked = opened[section.id];
     const count = asked === true ? mine.length : section.cap + (Number(asked) || 0) * WORKBENCH_STEP;
 

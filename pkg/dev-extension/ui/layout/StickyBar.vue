@@ -49,11 +49,16 @@ export default {
     },
   },
 
+  emits: ['stuck'],
   data() {
     return { stuck: false, inset: 0 };
   },
 
   watch: {
+    /** Pinned or not, told to the host (the Workbench marks its section chip only while its bar is pinned). */
+    stuck(now) {
+      this.$emit('stuck', now);
+    },
     sticky() {
       this.observe();
     },
@@ -77,16 +82,20 @@ export default {
      * showed the card under the bar). The bar is drawn that much further out, so it sits on the scroller's very edge.
      */
     scrollerPad() {
+      const at = this.scroller();
+
+      return at ? parseFloat(getComputedStyle(at)[this.edge === 'bottom' ? 'paddingBottom' : 'paddingTop']) || 0 : 0;
+    },
+
+    /** The element that scrolls it, or null for the page itself. */
+    scroller() {
       let at = this.$refs.sentinel?.parentElement;
 
       while (at && at !== document.body && !/(auto|scroll|overlay)/.test(getComputedStyle(at).overflowY)) {
         at = at.parentElement;
       }
-      if (!at || at === document.body) {
-        return 0;
-      }
 
-      return parseFloat(getComputedStyle(at)[this.edge === 'bottom' ? 'paddingBottom' : 'paddingTop']) || 0;
+      return at && at !== document.body ? at : null;
     },
 
     observe() {
@@ -100,9 +109,12 @@ export default {
       // The sentinel leaves the scroller's edge exactly when the bar starts to stick.
       const bottom = this.edge === 'bottom';
 
+      // Measured against its own scroller, so a bar pinned under an app bar is stuck from the moment it pins.
       this.observer = new IntersectionObserver(([entry]) => {
         this.stuck = !entry.isIntersecting && (bottom ? entry.boundingClientRect.top > (entry.rootBounds?.bottom ?? Infinity) - 1 : entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0) + 1);
-      }, { rootMargin: bottom ? '0px 0px -1px 0px' : '-1px 0px 0px 0px', threshold: [0] });
+      }, {
+        root: this.scroller(), rootMargin: bottom ? '0px 0px -1px 0px' : '-1px 0px 0px 0px', threshold: [0],
+      });
       this.observer.observe(this.$refs.sentinel);
     },
   },

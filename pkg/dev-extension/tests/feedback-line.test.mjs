@@ -2,7 +2,7 @@
 // reply or an empty quote (the design review, 2026-12-01: a card read `@you: “”`).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prepLineOf } from '../next-up.mjs';
+import { prepLineOf, allThreadsAnswered } from '../next-up.mjs';
 
 const card = { task: 'changes-requested', origin: 'pr', data: {} };
 const line = (threads, me = 'octo-user') => prepLineOf(card, { threads, me })?.text;
@@ -16,8 +16,15 @@ test('the first open thread a reviewer spoke last in, with a sentence to quote',
   ]), '@octo-reviewer: “Please keep the old name.”');
 });
 
-test('every open thread answered by the person: says so, and quotes nothing', () => {
-  assert.equal(line([{ resolved: false, lastAuthor: 'Octo-User', body: '' }, { resolved: false, lastAuthor: 'octo-user', body: 'Fixed.' }]), 'You answered every open thread (2) · the reviewer has not looked again');
+test('every open thread answered by the person: ask them to look again, and whom', () => {
+  const answered = [{ resolved: false, lastAuthor: 'Octo-User', body: '' }, { resolved: false, lastAuthor: 'octo-user', body: 'Fixed.' }];
+
+  assert.equal(line(answered), 'You answered all 2 open threads · ask the reviewer to look again');
+  assert.equal(prepLineOf(card, { threads: answered.slice(1), me: 'octo-user', again: ['octo-reviewer'] })?.text, 'You answered the open thread · ask @octo-reviewer to look again');
+  assert.equal(allThreadsAnswered(answered, 'octo-user'), true);
+  assert.equal(allThreadsAnswered([...answered, { resolved: false, lastAuthor: 'octo-reviewer' }], 'octo-user'), false);
+  assert.equal(allThreadsAnswered([{ resolved: true, lastAuthor: 'octo-reviewer' }], 'octo-user'), false, 'no open thread: nothing to ask about');
+  assert.equal(allThreadsAnswered(answered, ''), false, 'without a login, not known');
 });
 
 test('open threads with nothing to quote, or no threads read yet', () => {
