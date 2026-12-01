@@ -811,9 +811,14 @@ export default {
 
   .ui-item-card--decision .ui-item-card__lead {
     flex-direction: row;
-    gap:            var(--dev-space-3);
+    flex-wrap:      wrap;
+    align-items:    center;
+    gap:            2px var(--dev-space-3);
     margin-top:     0;
     margin-bottom:  var(--dev-space-1);
+
+    /* In a row each part is as wide as its words, in the column's order: repository, issue, pull request. */
+    > * { flex: 0 0 auto; width: auto; }
   }
 }
 
