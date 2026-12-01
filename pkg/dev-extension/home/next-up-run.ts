@@ -8,7 +8,7 @@ import { pressed, NOT_PRESSED } from './next-up-press.mjs';
 import { requireSetup } from './setup-gate';
 import { requireAuthor } from '../connect';
 import {
-  startPrReview, startIssueFix, startAlertFix, startDependabotReview, startCiTriage, startJiraTriage, startDiscussion,
+  startPrReview, startIssueFix, startAlertFix, startDependabotReview, startCiTriage, startJiraTriage, startDiscussion, ownPrRequest,
   ensureWorkspace,
 } from '../reviews';
 import { patchPrefs } from '../prefs';
@@ -62,10 +62,17 @@ async function workspaceFor(item: Json): Promise<string> {
   if (item.workspace) {
     return item.workspace;
   }
-  const name = await ensureWorkspace(homeStore(), `pr-${ item.number }`, item.data?.pr?.title || item.title || '', repoOf(item), true, { pr: item.number });
+  // The person's own pull request (a card that is not a review): their work on it goes where it lives, its fix
+  // workspace or a developer workspace on its branch (own-pr-workspace.mjs), not a review of it.
+  const own = String(item.task || '').startsWith('review-') ? null : await ownPrRequest({ number: item.number }, repoOf(item));
+  const title = item.data?.pr?.title || item.title || '';
+  const name = own
+    ? await ensureWorkspace(homeStore(), own.name, title, repoOf(item), true, own.context, { ...(own.role ? { role: own.role } : {}), branch: own.branch, branchRepo: own.branchRepo })
+    : await ensureWorkspace(homeStore(), `pr-${ item.number }`, title, repoOf(item), true, { pr: item.number });
+  const identity = own ? (own.context?.issue ? { kind: 'fix', issue: own.context.issue } : { kind: 'other' }) : { kind: 'review', pr: item.number };
 
   noteWorkspace({
-    name, repo: repoOf(item), identity: { kind: 'review', pr: item.number }, createdAt: new Date().toISOString(), state: 'creating', title: item.title || '',
+    name, repo: repoOf(item), identity, createdAt: new Date().toISOString(), state: 'creating', title: item.title || '',
   });
 
   return name;

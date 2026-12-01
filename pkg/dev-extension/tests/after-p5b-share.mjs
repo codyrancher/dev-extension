@@ -116,9 +116,12 @@
  * about 35,730 in all. Then onboarding P3 where code already was: the credential check's and the sign-out's routes and
  * OpenAPI entries, githubOwner, a new workspace's owner and the VPN login by secretOwnerOf, the checkout's author from
  * the workspace's own person, the profile and repository among a page's live reads, the services' version 6 and the
- * reworded VPN and browser sentences (about 2,000): about 37,700 in all. Held a little above.
+ * reworded VPN and browser sentences (about 2,000): about 37,700 in all. Then Next up's work of 2026-12-01 where
+ * code already was - the milestones read with the pull requests, a Related Issue's milestone, every board's status, a
+ * search GitHub did not answer keeping its set - and a workspace made on a branch for the person's own pull request
+ * (setupRequest's `branch`, its annotations, the checkout of it; about 1,900): about 39,000 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 38_000;
+export const AFTER_P5B_SCATTERED = 39_500;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since

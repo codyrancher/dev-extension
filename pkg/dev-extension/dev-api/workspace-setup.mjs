@@ -160,6 +160,17 @@ export function setupRequest(body) {
   if (role && !/^[a-z][a-z0-9-]{0,30}$/.test(role)) {
     throw setupBad(`"${ role.slice(0, 40) }" is not a role.`);
   }
+  // The branch a new workspace is checked out on, and the repository it is in (2026-12-01): the person's own pull
+  // request worked on where it lives, so a push updates it. Strict, since the checkout script names it.
+  const branch = String(b.branch || '').trim();
+  const branchRepo = String(b.branchRepo || '').trim();
+
+  if (branch && (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch) || /^[-./]|\.\.|\/\/|[./]$|\.lock$/.test(branch))) {
+    throw setupBad(`"${ branch.slice(0, 60) }" is not a branch name.`);
+  }
+  if (branchRepo && !SETUP_REPO.test(branchRepo)) {
+    throw setupBad(`"${ branchRepo.slice(0, 80) }" is not a repository. Name one as owner/name.`);
+  }
   if (b.cluster && b.cluster !== 'local') {
     throw setupBad('Workspaces are made on the local cluster; every one runs there now.');
   }
@@ -181,6 +192,7 @@ export function setupRequest(body) {
     rancherUrl,
     role,
     context,
+    ...(branch ? { branch, branchRepo } : {}),
     create:  b.create !== false,
     message: b.message == null ? null : messageRequest(b.message),
   };

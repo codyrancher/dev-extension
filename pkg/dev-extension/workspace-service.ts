@@ -50,6 +50,9 @@ export interface WorkspaceRequest {
   role?: string;
   /** What the work is for: the skills are laid out for it, and since step 17 the workspace is labelled with it. */
   context?: { issue?: number | null; pr?: number | null; bug?: string };
+  /** A new workspace's branch, checked out tracking the repository that holds it (own-pr-workspace.mjs). */
+  branch?: string;
+  branchRepo?: string;
   /** false: refuse rather than make a workspace that is not there. */
   create?: boolean;
   message?: FirstMessage | null;

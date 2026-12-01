@@ -259,7 +259,10 @@ export default {
       const statuses = this.data.statuses;
       const context = this.data.context;
       const dependabot = dependabotOf(homeRepo());
-      const workspaceOfPr = (pr) => workspaceOf(prWork(pr).context, pr.repo);
+      // Its fix workspace (prWork), else the workspace whose status read it as that pull request and is not a review
+      // of it: a developer workspace on its branch (own-pr-workspace.mjs), whose pull request Dev reads off the branch.
+      const workspaceOfPr = (pr) => workspaceOf(prWork(pr).context, pr.repo) || Object.keys(statuses || {}).find((ws) => Number(statuses[ws]?.pr) === Number(pr.number) && statuses[ws]?.kind !== 'review'
+        && String(this.workspaceRows[ws]?.repo || 'rancher/dashboard').toLowerCase() === String(pr.repo || '').toLowerCase()) || '';
 
       const discussions = home.prefs?.discussions || {};
       const agents = agentItems(this.data.conversations, {

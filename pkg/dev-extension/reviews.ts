@@ -33,6 +33,8 @@ import {
   rerunFailed, setIssueStatus, githubReadNow, githubLogin
 } from './github';
 import type { GithubBoardStatus } from './github';
+import { readGithubItem } from './github-store';
+import { ownPrPlace } from './own-pr-workspace.mjs';
 import { DEV_API_IN_CLUSTER } from './config/constants';
 import {
   identityOf, identityIs, identityAsked, identityLeasedName,
@@ -758,9 +760,9 @@ async function creationValues(store: Store | undefined, request: WorkspaceReques
  * the whole of what makes a workspace for another repository work: everything downstream reads it
  * from there, and nothing can infer it, because `pr-1208` says a number and not whose.
  */
-export async function ensureWorkspace(store: Store, name: string, title = '', repo = DEFAULT_REPO, ask = true, context: WorkspaceRequest['context'] = undefined): Promise<string> {
+export async function ensureWorkspace(store: Store, name: string, title = '', repo = DEFAULT_REPO, ask = true, context: WorkspaceRequest['context'] = undefined, more: Pick<WorkspaceRequest, 'role' | 'branch' | 'branchRepo'> = {}): Promise<string> {
   const request: WorkspaceRequest = {
-    name, title, repo, ...(context ? { context } : {}),
+    name, title, repo, ...(context ? { context } : {}), ...more,
   };
   const answer = await requestWorkspace({ ...request, ...(await creationValues(store, request, ask)) });
 
@@ -994,17 +996,35 @@ export async function startDependabotReview(store: Store, pr: { number: number }
   return { workspace: started.workspace, conversation: started.conversation, created: started.created };
 }
 
+/**
+ * Where the person's own work on a pull request goes, when it is theirs (own-pr-workspace.mjs): its fix workspace
+ * when its branch is `issue-<n>`, else a developer workspace on its branch. null for somebody else's, or when its
+ * branch cannot be read - the caller keeps its review workspace then.
+ */
+export async function ownPrRequest(pr: { number: number }, repo = DEFAULT_REPO): Promise<(Pick<WorkspaceRequest, 'name' | 'context' | 'role' | 'branch' | 'branchRepo'>) | null> {
+  const [item, me] = await Promise.all([readGithubItem(repo, pr.number).catch(() => null), githubLogin().catch(() => '')]);
+  const detail = item?.detail;
+
+  if (!detail || !me || String(detail.author || '').toLowerCase() !== me.toLowerCase()) {
+    return null;
+  }
+
+  return ownPrPlace(detail);
+}
+
 /** Triage red CI: the first step of the harness's smart rerun, as a conversation of its own each time. */
 export async function startCiTriage(store: Store, pr: { number: number; title?: string; issue?: { number: number } | null }, repo = DEFAULT_REPO, inWorkspace = '', template = '', vars: Record<string, string> = {}): Promise<Started> {
   const failures = await ciFailures(pr.number, repo).catch(() => ({ checks: [] }));
   const details = (failures.checks || []).slice(0, 6).map((c: Json) => `- ${ c.name }: ${ c.conclusion }${ c.title ? ` - ${ c.title }` : '' }${ c.summary ? `\n  ${ c.summary.slice(0, 300) }` : '' } (${ c.url })`).join('\n');
   const read = details || '(read them from $CLAUDE_HARNESS_API/my-work/pr/' + pr.number + '/ci)';
   const words = template || editedTemplate('fix-ci', actionsDoc());
+  // The person's own pull request is fixed where their work on it is, not in a review of it (own-pr-workspace.mjs).
+  const own = inWorkspace ? null : await ownPrRequest(pr, repo);
   const started = await startWork(store, {
-    name:    inWorkspace || prWorkspaceName(pr),
+    name:    inWorkspace || own?.name || prWorkspaceName(pr),
     title:   pr.title || '',
     repo,
-    context: { pr: pr.number, issue: pr.issue?.number || null },
+    ...(own ? { context: own.context, ...(own.role ? { role: own.role } : {}), branch: own.branch, branchRepo: own.branchRepo } : { context: { pr: pr.number, issue: pr.issue?.number || null } }),
     message: {
       title:  `CI #${ pr.number }`,
       find:   'none',

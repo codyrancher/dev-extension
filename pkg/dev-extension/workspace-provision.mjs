@@ -372,10 +372,19 @@ export function repoFromGitConfig(text) {
  * the pod made from the same value (checkoutRepo). An `upstream` naming another repository is
  * pointed at this one, which is what mends a checkout the old script set up.
  */
+/** Where a workspace made for a branch keeps it, and the repository it is in (dev-api wsMakeInstallation). */
+export const BRANCH_ANNOTATION = 'dev.rancher.io/branch';
+export const BRANCH_REPO_ANNOTATION = 'dev.rancher.io/branch-repo';
+
 export function checkoutScript({
-  name = '', email = '', fork = '', github = '', pr = 0, repo = '',
+  name = '', email = '', fork = '', github = '', pr = 0, repo = '', annotations = null, branch = annotations?.[BRANCH_ANNOTATION] || '', branchRepo = annotations?.[BRANCH_REPO_ANNOTATION] || '',
 }) {
   const asked = REPO_SLUG.test(String(repo || '').trim()) ? String(repo).trim() : '';
+  // A workspace made for a branch (the person's own pull request, 2026-12-01; its Installation's annotations, as
+  // dev-api made it): that branch, tracking the remote that holds it - branchRepo's, the fork as origin else
+  // upstream - so a push updates the pull request. Names as setupRequest let them through, and quoted.
+  const onBranch = !pr && /^[A-Za-z0-9._/-]{1,200}$/.test(String(branch)) ? String(branch) : '';
+  const branchFrom = REPO_SLUG.test(String(branchRepo || '').trim()) ? String(branchRepo).trim().toLowerCase() : '';
 
   return [
     `cd $WS/dashboard 2>/dev/null || { echo NO-CHECKOUT; exit 0; }`,
@@ -402,9 +411,13 @@ export function checkoutScript({
     // The PR's head, once, and only onto a clean default branch: a workspace somebody has
     // already worked in is theirs.
     pr ? `if [ ! -f $WS/.pr-checkout ] && [ -z "$(git status --porcelain --untracked-files=no)" ] && git rev-parse --abbrev-ref HEAD | grep -qE '^(master|main)$'; then git fetch --depth 200 upstream pull/${ pr }/head:pr-${ pr } && git checkout pr-${ pr } && echo ${ pr } > $WS/.pr-checkout; fi` : 'true',
+    // The branch's own, once, and only onto a clean default branch, as the PR's is. Only when there is one: a
+    // workspace with none is provisioned byte for byte as before.
+    ...(onBranch ? [`B='${ onBranch }'; if [ ! -f $WS/.branch-checkout ] && [ -z "$(git status --porcelain --untracked-files=no)" ] && git rev-parse --abbrev-ref HEAD | grep -qE '^(master|main)$'; then R=origin; [ -n '${ branchFrom }' ] && [ "$(lower "$(slug origin)")" != '${ branchFrom }' ] && [ "$(lower "$(slug upstream)")" = '${ branchFrom }' ] && R=upstream; git fetch --depth 200 "$R" "+refs/heads/$B:refs/remotes/$R/$B" && git checkout -B "$B" --track "$R/$B" && echo "$B" > $WS/.branch-checkout; fi`] : []),
     '[ -d $WS/node_modules/playwright-core ] || (cd $WS && npm install --no-save --silent playwright-core >/dev/null 2>&1 || echo "playwright-core install failed")',
     'git rev-parse -q --verify HEAD >/dev/null 2>&1 || echo CHECKOUT-PENDING',
     pr ? `[ -f $WS/.pr-checkout ] || ! git rev-parse --abbrev-ref HEAD 2>/dev/null | grep -qE '^(master|main)$' || echo CHECKOUT-PENDING` : 'true',
+    ...(onBranch ? [`[ -f $WS/.branch-checkout ] || ! git rev-parse --abbrev-ref HEAD 2>/dev/null | grep -qE '^(master|main)$' || echo CHECKOUT-PENDING`] : []),
     'echo CHECKOUT-OK',
   ].join('\n');
 }

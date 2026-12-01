@@ -65,7 +65,7 @@ import { idleStops, IDLE_STOP_MS, IDLE_VIEW_MS } from './idle-stop.mjs';
 import { stampVersion } from '../versioned-store.mjs';
 import {
   seedMark, workspaceTree, rootScript, nodeScript, rootCommand, nodeCommand, baseScript, seedCheckScript, seedCurrent, seedScript, toolsCheckScript, toolsMissing, toolsScript,
-  rancherTokenScript, firstWorkingTokenScript, environmentScript, checkoutScript, repoFromGitConfig,
+  rancherTokenScript, firstWorkingTokenScript, environmentScript, checkoutScript, repoFromGitConfig, BRANCH_ANNOTATION, BRANCH_REPO_ANNOTATION,
 } from '../workspace-provision.mjs';
 import {
   credentialScript, credentialHelperWanted, CREDENTIAL_HELPER_LABEL, CREDENTIAL_HELPER_VALUE, CREDENTIAL_HELPER_NAME, credentialEarlyWanted, credentialLayEarly, credentialHelperSource,
@@ -17173,6 +17173,8 @@ async function wsMakeInstallation(name, asked, owner, instances) {
       metadata:   {
         name,
         labels,
+        // The branch it is checked out on, when it is made for one (setupRequest `branch`): its checkout reads it.
+        ...(asked.branch ? { annotations: { [BRANCH_ANNOTATION]: asked.branch, [BRANCH_REPO_ANNOTATION]: asked.branchRepo || '' } } : {}),
         // So a delete waits for the Bundle to go, and finishDeletes lets it go once it has.
         finalizers: [CLEANUP_FINALIZER],
       },
@@ -17849,8 +17851,9 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
   // pull/<n> is somebody else's work for any other one. With none named, the script reads it off
   // the clone, which the pod made from the same value.
   const repo = String(instance?.spec?.values?.repo || '').trim();
+  // A workspace made for a branch keeps it in its annotations (wsMakeInstallation), which the script reads.
   const script = checkoutScript({
-    name, email, fork: String(login ?? ''), github, pr: ctx.pr || 0, repo,
+    name, email, fork: String(login ?? ''), github, pr: ctx.pr || 0, repo, annotations: instance?.metadata?.annotations,
   });
 
   say('setting up the checkout');
