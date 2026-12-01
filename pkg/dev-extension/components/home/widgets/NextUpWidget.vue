@@ -32,6 +32,7 @@ import {
 import {
   NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
   NEXT_UP_REPO_PREF, nextUpRepoId, nextUpRepoOf, NEXT_UP_HIDDEN_PREF, nextUpHidden, withoutHidden, issueHasMyPr,
+  NEXT_UP_MILESTONE_PREF, nextUpMilestoneChoice,
 } from '../../../next-up-filter.mjs';
 import {
   nextUpRefs, repoBadge, prReviewers, prDecision, updatedLine, codePrs, nextUpMilestone, milestoneDue, REVIEWER_STATES,
@@ -191,6 +192,8 @@ export default {
       repoChosen: null,
       /** The repositories and owners left out this visit, null until the picker changes them. */
       hiddenChosen: null,
+      /** The milestones chosen this visit (`owner/title`, '~none'), null until the picker changes them. */
+      milestonesChosen: null,
       /** This browser's copy of the choices, read once on opening (readLocalChoices). */
       localChoices: readLocalChoices(),
     };
@@ -325,6 +328,13 @@ export default {
       return nextUpRepoId(this.repoChosen !== null ? this.repoChosen : (typeof saved === 'string' ? saved : this.localChoices.repo));
     },
 
+    /** The milestones on show (none is any milestone): this visit's choice, else the person's saved one. */
+    milestoneFilter() {
+      const list = this.milestonesChosen || home.prefs?.focus?.nextUpMilestones || this.localChoices.milestones;
+
+      return Array.isArray(list) ? [...new Set(list.map(nextUpMilestoneChoice).filter(Boolean))] : [];
+    },
+
     /**
      * What the filters read a card by: its workspace's status and repository, and the issues the person's own PRs
      * close. A workspace that names no repository is rancher/dashboard's, as next-up.mjs workspaceItems takes it.
@@ -367,12 +377,14 @@ export default {
         statuses:       this.data.statuses || {},
         withPr:         issuesWithMyPr(this.work.mine),
         workspaceRepos: Object.fromEntries((home.workspaces || []).map((w) => [w.name, w.repo || 'rancher/dashboard'])),
+        // Its milestone, as its card draws it (next-up-refs.mjs nextUpMilestone), for the milestone filter.
+        milestoneOf:    (item) => nextUpMilestone(item, this.refsContext),
       };
     },
 
     /** Each filter chip's count, within the chosen repository: the widget's own count stays the whole list. */
     filterCounts() {
-      return nextUpFilterCounts(this.listed.items, this.filterContext, this.repoFilter);
+      return nextUpFilterCounts(this.listed.items, this.filterContext, this.repoFilter, this.milestoneFilter);
     },
 
     /** The filter's line, once there is a list to filter: on the whole list, so a choice that empties it can be undone. */
@@ -382,7 +394,7 @@ export default {
 
     /** The listed groups with only the cards both rows keep; announcements and the widget's count still read `listed`. */
     filteredGroups() {
-      return filterNextUpGroups(this.listed.groups, this.filter, this.filterContext, this.repoFilter);
+      return filterNextUpGroups(this.listed.groups, this.filter, this.filterContext, this.repoFilter, this.milestoneFilter);
     },
 
     /** The groups as drawn: less what was done this visit, held still while focus is in the list. */
@@ -678,6 +690,15 @@ export default {
       if (this.repoFilter && nextUpHidden(this.repoFilter.replace(/\/\*$/, '/'), next)) {
         this.chooseRepo('');
       }
+    },
+
+    /** The milestones chosen (none is any milestone), from the filter line: shown at once, and kept beside the filter's. */
+    chooseMilestones(list) {
+      const next = [...new Set((list || []).map(nextUpMilestoneChoice).filter(Boolean))];
+
+      this.milestonesChosen = next;
+      writeLocalChoices({ milestones: next });
+      patchPrefs([{ op: 'set', path: NEXT_UP_MILESTONE_PREF, value: next }]).catch(() => {});
     },
 
     /** A repository, a whole owner (`owner/*`) or every repository (''), from the filter line: shown at once, and kept beside the filter's. */
@@ -1419,7 +1440,7 @@ export default {
           {{ said }}
         </UiText>
 
-        <!-- The filter's line (NextUpFilterBar): the type of work as tabs, and the repository as one picker. -->
+        <!-- The filter's line (NextUpFilterBar): the type of work as tabs, the repository and the milestones as pickers. -->
         <NextUpFilterBar
           v-if="filterShown"
           :filter="filter"
@@ -1427,10 +1448,12 @@ export default {
           :counts="filterCounts"
           :items="listedAll.items"
           :hidden="hiddenRepos"
+          :milestones="milestoneFilter"
           :context="filterContext"
           @update:filter="chooseFilter"
           @update:repo="chooseRepo"
           @update:hidden="chooseHidden"
+          @update:milestones="chooseMilestones"
         />
 
         <UiNoticeRow

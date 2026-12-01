@@ -9,6 +9,10 @@
 //   - the Show in Next up panel: a checkmark per owner and repository, as the View menu's columns have: untick one and
 //     it leaves Next up altogether (`hidden`), its cards and its counts; under a separator, the reset.
 //
+// And the milestones as a second button (2026-12-01): a list with checkmarks, by owner since a card's milestone is its
+// plan's and so its owner's (rancher's v2.17.0 is dashboard's and rancher's), each owner's due first then by version;
+// several can be ticked, one release per product, and "Any milestone" clears them.
+//
 // It only chooses: NextUpWidget keeps the choices (the person's preferences and this browser's copy) and filters the
 // cards, and the tabs control its list (`next-up-<filter>`).
 import {
@@ -16,9 +20,9 @@ import {
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 import {
-  NEXT_UP_FILTERS, nextUpRepoGroups, nextUpRepoLabel,
+  NEXT_UP_FILTERS, nextUpRepoGroups, nextUpRepoLabel, nextUpMilestoneGroups, nextUpMilestoneLabel,
 } from '../../next-up-filter.mjs';
-import { ownerHue } from '../../next-up-refs.mjs';
+import { ownerHue, milestoneDue } from '../../next-up-refs.mjs';
 
 /** Past this many repositories the picker opens with a search. */
 const SEARCH_FROM = 8;
@@ -63,13 +67,18 @@ export default {
       type:    Array,
       default: () => [],
     },
+    /** The milestones chosen (`owner/title`, '~none' for work with none); none chosen is any milestone. */
+    milestones: {
+      type:    Array,
+      default: () => [],
+    },
   },
 
-  emits: ['update:filter', 'update:repo', 'update:hidden'],
+  emits: ['update:filter', 'update:repo', 'update:hidden', 'update:milestones'],
 
   data() {
     return {
-      open: false, search: '', panel: 'repo', opened: {},
+      open: false, search: '', panel: 'repo', opened: {}, milestonesOpen: false, milestoneSearch: '',
     };
   },
 
@@ -84,8 +93,30 @@ export default {
      */
     groups() {
       return nextUpRepoGroups(this.items, this.context, {
-        filter: this.filter, repo: this.repo, search: this.search, hidden: this.hidden,
+        filter: this.filter, repo: this.repo, search: this.search, hidden: this.hidden, milestones: this.milestones,
       });
+    },
+
+    /** The milestone picker's list (nextUpMilestoneGroups): within the tab and the repository, searched as typed. */
+    milestoneGroups() {
+      return nextUpMilestoneGroups(this.items, this.context, {
+        filter: this.filter, repo: this.repo, milestones: this.milestones, search: this.milestoneSearch, hidden: this.hidden,
+      });
+    },
+
+    /** The milestone button, once any card has a milestone line or some are chosen. */
+    milestonePickerShown() {
+      const all = nextUpMilestoneGroups(this.items, this.context, { hidden: this.hidden });
+
+      return all.owners.length > 0 || this.milestones.length > 0;
+    },
+
+    milestoneSearchable() {
+      return this.milestoneGroups.owners.reduce((n, o) => n + o.milestones.length, 0) > SEARCH_FROM || !!this.milestoneSearch;
+    },
+
+    milestoneLabel() {
+      return nextUpMilestoneLabel(this.milestones);
     },
 
     /** The Repository panel's owners: only what is still in Next up. */
@@ -204,6 +235,46 @@ export default {
 
       return el?.$el || el || null;
     },
+
+    /** The milestone button: open its picker with the search empty, or close it. */
+    toggleMilestones() {
+      if (this.milestonesOpen) {
+        this.closeMilestones();
+
+        return;
+      }
+      this.milestoneSearch = '';
+      this.milestonesOpen = true;
+      this.$nextTick(() => this.$refs.milestoneSearch?.focus?.());
+    },
+
+    closeMilestones() {
+      this.milestonesOpen = false;
+      this.milestoneSearch = '';
+    },
+
+    milestoneAnchorEl() {
+      const el = this.$refs.milestoneButton;
+
+      return el?.$el || el || null;
+    },
+
+    /** A milestone's checkmark: ticked or unticked, the picker left open so another can be. */
+    toggleMilestone(id) {
+      this.$emit('update:milestones', this.milestones.includes(id) ? this.milestones.filter((m) => m !== id) : [...this.milestones, id]);
+    },
+
+    /** Any milestone: every choice let go of. */
+    anyMilestone() {
+      if (this.milestones.length) {
+        this.$emit('update:milestones', []);
+      }
+    },
+
+    /** When a milestone is due, in words and a tone (next-up-refs.mjs milestoneDue), or null. */
+    dueOf(m) {
+      return milestoneDue(m.due);
+    },
   },
 };
 </script>
@@ -248,6 +319,200 @@ export default {
         @click="chooseRepo('')"
       />
     </Row>
+    <Row
+      v-if="milestonePickerShown"
+      gap="1"
+    >
+      <UiButton
+        ref="milestoneButton"
+        variant="tertiary"
+        size="small"
+        right-icon="chevron-down"
+        :aria-expanded="milestonesOpen ? 'true' : 'false'"
+        aria-haspopup="true"
+        data-testid="next-up-milestone-button"
+        @click="toggleMilestones"
+      >
+        {{ milestoneLabel }}
+      </UiButton>
+      <UiIconButton
+        v-if="milestones.length"
+        icon="icon-close"
+        size="sm"
+        aria-label="Show any milestone"
+        data-testid="next-up-milestone-clear"
+        @click="anyMilestone"
+      />
+    </Row>
+
+    <!--
+      The milestones, by owner: a checkmark each, the picker staying open so several can be ticked (one release per
+      product). Its counts are within the tab and the repository; a ticked one with no cards here stays, at 0.
+    -->
+    <UiPopover
+      :open="milestonesOpen"
+      :anchor="milestoneAnchorEl()"
+      :sheet="narrow"
+      :width="narrow ? '' : '320px'"
+      aria-label="Choose milestones"
+      @close="closeMilestones"
+    >
+      <Box
+        :pad="narrow ? 4 : 2"
+        :max-height="narrow ? '70vh' : 'min(480px, 64vh)'"
+        scroll="y"
+        data-testid="next-up-milestone-picker"
+      >
+        <Stack gap="1">
+          <UiInput
+            v-if="milestoneSearchable"
+            ref="milestoneSearch"
+            v-model="milestoneSearch"
+            type="search"
+            placeholder="Find a milestone"
+            aria-label="Find a milestone"
+            clearable
+          />
+          <UiMenuItem
+            :selected="!milestones.length"
+            data-testid="next-up-milestone-any"
+            @click="anyMilestone"
+          >
+            <Box
+              min-width="16px"
+              :shrink="false"
+            >
+              <UiIcon
+                v-if="!milestones.length"
+                name="icon-checkmark"
+                size="sm"
+                tone="accent"
+              />
+            </Box>
+            <UiText size="xs">
+              Any milestone
+            </UiText>
+            <Spacer />
+            <UiText
+              size="xs"
+              tone="muted"
+              tabular
+            >
+              {{ milestoneGroups.any }}
+            </UiText>
+          </UiMenuItem>
+          <Divider />
+          <template
+            v-for="group in milestoneGroups.owners"
+            :key="group.owner"
+          >
+            <!-- An owner names its milestones; it is not a choice of its own. -->
+            <Box
+              pad-inline="2"
+              :data-testid="`next-up-milestone-owner-${ group.owner }`"
+            >
+              <Row
+                gap="1"
+                align="center"
+              >
+                <UiDot
+                  size="sm"
+                  :color="colorOf(group.owner)"
+                />
+                <UiText
+                  size="xs"
+                  weight="semibold"
+                >
+                  {{ group.owner }}
+                </UiText>
+              </Row>
+            </Box>
+            <UiMenuItem
+              v-for="m in group.milestones"
+              :key="m.id"
+              role="menuitemcheckbox"
+              :aria-checked="m.chosen ? 'true' : 'false'"
+              :data-testid="`next-up-milestone-${ m.id }`"
+              @click="toggleMilestone(m.id)"
+            >
+              <Box
+                min-width="16px"
+                :shrink="false"
+              >
+                <UiIcon
+                  v-if="m.chosen"
+                  name="icon-checkmark"
+                  size="sm"
+                  tone="accent"
+                />
+              </Box>
+              <UiText
+                size="xs"
+                :tone="m.count ? 'default' : 'muted'"
+              >
+                {{ m.title }}
+              </UiText>
+              <UiText
+                v-if="dueOf(m)"
+                size="xs"
+                :tone="dueOf(m).tone"
+              >
+                · {{ dueOf(m).text }}
+              </UiText>
+              <Spacer />
+              <UiText
+                size="xs"
+                tone="muted"
+                tabular
+              >
+                {{ m.count }}
+              </UiText>
+            </UiMenuItem>
+          </template>
+          <UiText
+            v-if="milestoneSearch && !milestoneGroups.owners.length"
+            size="xs"
+            tone="muted"
+          >
+            No milestone matches "{{ milestoneSearch }}".
+          </UiText>
+          <Divider />
+          <!-- Work that no release holds: planned work never put in a milestone. -->
+          <UiMenuItem
+            role="menuitemcheckbox"
+            :aria-checked="milestoneGroups.none.chosen ? 'true' : 'false'"
+            data-testid="next-up-milestone-none"
+            @click="toggleMilestone(milestoneGroups.none.id)"
+          >
+            <Box
+              min-width="16px"
+              :shrink="false"
+            >
+              <UiIcon
+                v-if="milestoneGroups.none.chosen"
+                name="icon-checkmark"
+                size="sm"
+                tone="accent"
+              />
+            </Box>
+            <UiText
+              size="xs"
+              :tone="milestoneGroups.none.count ? 'default' : 'muted'"
+            >
+              No milestone
+            </UiText>
+            <Spacer />
+            <UiText
+              size="xs"
+              tone="muted"
+              tabular
+            >
+              {{ milestoneGroups.none.count }}
+            </UiText>
+          </UiMenuItem>
+        </Stack>
+      </Box>
+    </UiPopover>
 
     <!-- Under its button, or along the bottom of a phone's screen, as the reviewers' picker is. -->
     <!-- A fixed width, so the search, the hint and the counts wrap inside it rather than run past its edge. -->

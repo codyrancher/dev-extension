@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   NEXT_UP_FILTERS, nextUpFilterId, closedIssueKey, issuesWithMyPr, nextUpKindOf, nextUpFilterCounts, filterNextUpGroups,
   nextUpRepoId, nextUpRepoOf, nextUpRepoGroups, nextUpRepoLabel, nextUpKeeps, nextUpHidden, withoutHidden, issueHasMyPr,
+  NEXT_UP_MILESTONE_PREF, NEXT_UP_NO_MILESTONE, nextUpMilestoneChoice, nextUpMilestoneOf, nextUpMilestoneGroups, nextUpMilestoneLabel,
 } from '../next-up-filter.mjs';
 import {
   workspaceItems, mineItems, reviewingItems, otherItems, agentItems,
@@ -267,4 +268,62 @@ test('an issue is already a PR of the person\'s: an open one of theirs closes or
   assert.equal(issueHasMyPr({ ...issue, prs: [{ repo: 'harvester/harvester-ui-extension', number: 1263, state: 'MERGED', merged: true }] }), true, 'merged: nothing left for them');
   assert.equal(issueHasMyPr({ ...issue, prs: [{ number: 5, state: 'OPEN', merged: false }] }), true);
   assert.equal(issueHasMyPr({ ...issue, prs: [{ number: 6, state: 'CLOSED', merged: false }] }), false, 'a closed, unmerged PR links nothing');
+});
+
+// ── Milestones (2026-12-01) ──
+
+const ms = (title, owner = 'rancher', due = '') => ({ title, url: title ? `https://github.com/${ owner }/x/milestone/1` : '', due });
+const msCards = [
+  { key: 'a', origin: 'pr', task: 'pr-red', repo: 'rancher/dashboard', m: ms('v2.17.0') },
+  { key: 'b', origin: 'pr', task: 'review-asked', repo: 'rancher/dashboard', m: ms('v2.18.0'), data: { pr: { reviewRequested: true } } },
+  { key: 'c', origin: 'issue', task: 'issue-not-started', repo: 'rancher/rancher', m: ms('v2.17.0') },
+  { key: 'd', origin: 'pr', task: 'pr-red', repo: 'harvester/harvester-ui-extension', m: ms('v1.10.0', 'harvester', '2026-12-18T00:00:00Z') },
+  { key: 'e', origin: 'pr', task: 'pr-red', repo: 'harvester/harvester-ui-extension', m: ms('v1.11.0', 'harvester') },
+  { key: 'f', origin: 'pr', task: 'pr-red', repo: 'harvester/docs', m: ms('Planning', 'harvester') },
+  { key: 'g', origin: 'pr', task: 'pr-red', repo: 'rancher/dashboard', m: ms('') },
+  { key: 'h', origin: 'agent', task: 'agent-question', workspace: '', m: null },
+  { key: 'i', origin: 'pr', task: 'pr-red', repo: 'rancher/dashboard', m: ms('v2.16.1') },
+];
+const msCtx = { milestoneOf: (item) => item.m };
+
+test('a milestone is its owner\'s, as `owner/title`; work with none is "~none"; a card that is not work has none at all', () => {
+  assert.deepEqual(msCards.map((c) => nextUpMilestoneOf(c, msCtx)?.id ?? null), ['rancher/v2.17.0', 'rancher/v2.18.0', 'rancher/v2.17.0', 'harvester/v1.10.0', 'harvester/v1.11.0', 'harvester/Planning', NEXT_UP_NO_MILESTONE, null, 'rancher/v2.16.1']);
+  assert.equal(nextUpMilestoneOf({ origin: 'bug', m: { title: 'v2.13.1', url: '' } }, { milestoneOf: (i) => i.m }).id, 'jira/v2.13.1');
+  assert.deepEqual(['Rancher/v2.17.0', '~none', 'nope', '/x', 'a/', ''].map(nextUpMilestoneChoice), ['rancher/v2.17.0', '~none', '', '', '', '']);
+  assert.equal(NEXT_UP_MILESTONE_PREF, 'focus.nextUpMilestones');
+});
+
+test('one release per product, ticked together, keeps both; none chosen keeps every card; "~none" keeps the unplanned work', () => {
+  const keep = (milestones) => msCards.filter((c) => nextUpKeeps(c, { milestones }, msCtx)).map((c) => c.key);
+
+  assert.deepEqual(keep([]), msCards.map((c) => c.key));
+  assert.deepEqual(keep(['rancher/v2.17.0', 'harvester/v1.10.0']), ['a', 'c', 'd'], 'rancher\'s v2.17.0 from two repositories');
+  assert.deepEqual(keep(['~none']), ['g']);
+  assert.deepEqual(nextUpFilterCounts(msCards, msCtx, '', ['rancher/v2.17.0']).all, 2);
+  assert.deepEqual(filterNextUpGroups([{ id: 'x', items: msCards, snoozed: [] }], 'all', msCtx, 'harvester/*', ['harvester/v1.10.0'])[0].items.map((c) => c.key), ['d']);
+});
+
+test('the picker: by owner, each owner\'s milestones due first then by version, counted in the tab and the repository', () => {
+  const all = nextUpMilestoneGroups(msCards, msCtx);
+
+  assert.deepEqual(all.owners.map((o) => [o.owner, o.milestones.map((m) => `${ m.title } ${ m.count }`)]), [
+    ['rancher', ['v2.16.1 1', 'v2.17.0 2', 'v2.18.0 1']],
+    ['harvester', ['v1.10.0 1', 'v1.11.0 1', 'Planning 1']],
+  ]);
+  assert.deepEqual([all.any, all.total, all.none.count], [9, 9, 1]);
+  const review = nextUpMilestoneGroups(msCards, msCtx, { filter: 'review' });
+
+  assert.deepEqual(review.owners.find((o) => o.owner === 'rancher').milestones.map((m) => `${ m.title } ${ m.count }`), ['v2.16.1 0', 'v2.17.0 0', 'v2.18.0 1'], 'every row stays, at 0 where the tab has none');
+  const harvester = nextUpMilestoneGroups(msCards, msCtx, { repo: 'harvester/*', milestones: ['rancher/v2.17.0'] });
+
+  assert.deepEqual(harvester.owners.map((o) => [o.owner, o.milestones.map((m) => `${ m.title } ${ m.count } ${ m.chosen }`)]), [
+    ['harvester', ['v1.10.0 1 false', 'v1.11.0 1 false', 'Planning 1 false']],
+    ['rancher', ['v2.17.0 0 true']],
+  ], 'the repository\'s owner only, and a chosen one out of it at 0, to untick');
+  assert.deepEqual(nextUpMilestoneGroups(msCards, msCtx, { search: 'v1.1' }).owners.map((o) => o.milestones.map((m) => m.title)), [['v1.10.0', 'v1.11.0']]);
+  assert.equal(nextUpMilestoneGroups(msCards, msCtx, { hidden: ['harvester/*'] }).owners.length, 1, 'left out of Next up, left out here');
+});
+
+test('the button says any milestone, the one chosen, or how many', () => {
+  assert.deepEqual([[], ['harvester/v1.10.0'], ['~none'], ['rancher/v2.17.0', 'harvester/v1.10.0']].map(nextUpMilestoneLabel), ['Any milestone', 'harvester v1.10.0', 'No milestone', '2 milestones']);
 });

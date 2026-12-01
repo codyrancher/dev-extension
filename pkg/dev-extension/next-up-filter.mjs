@@ -201,19 +201,75 @@ function repoIn(where, chosen) {
   return chosen.endsWith('/*') ? where.startsWith(chosen.slice(0, -1)) : where === chosen;
 }
 
-/** Whether a card passes the type of work (`all` passes everything) and the repository ('' passes everything). */
-export function nextUpKeeps(item, { filter = 'all', repo = '' } = {}, context = {}) {
+// ── Milestones (the person, 2026-12-01) ────────────────────────────────────────────────────────────
+//
+// A card's milestone is its plan's (next-up-refs.mjs nextUpMilestone: the issue's first), so a milestone is its
+// owner's rather than a repository's: rancher's v2.17.0 is rancher/dashboard's and rancher/rancher's, harvester's
+// v1.10.0 is on harvester-ui-extension's and docs' cards too. A milestone is chosen as `owner/title`; several can be
+// (one release per product is a release cycle), and none chooses every card.
+
+/** Where the person's milestone choice is kept: a list of `owner/title`, and NEXT_UP_NO_MILESTONE. */
+export const NEXT_UP_MILESTONE_PREF = 'focus.nextUpMilestones';
+
+/** The choice for the cards that are work with no milestone: planned work no release holds. */
+export const NEXT_UP_NO_MILESTONE = '~none';
+
+/** A milestone choice as it is kept: `owner/title` with the owner in lower case, NEXT_UP_NO_MILESTONE, or ''. */
+export function nextUpMilestoneChoice(id) {
+  const text = String(id ?? '').trim();
+
+  if (text === NEXT_UP_NO_MILESTONE) {
+    return text;
+  }
+  const at = text.indexOf('/');
+
+  return at > 0 && at < text.length - 1 && /^[a-z0-9_.-]+$/i.test(text.slice(0, at)) ? `${ lower(text.slice(0, at)) }/${ text.slice(at + 1) }` : '';
+}
+
+/**
+ * A card's milestone as the filter reads it, `{ id, owner, title, due }`, or null for a card that is not GitHub's or
+ * Jira's work (an agent's, a workspace's without a pull request), which no milestone choice keeps. `context.milestoneOf`
+ * is the card's milestone (NextUpWidget: next-up-refs.mjs nextUpMilestone): its owner is the one its GitHub link names,
+ * and a Jira bug's fix version is Jira's.
+ */
+export function nextUpMilestoneOf(item, context = {}) {
+  const m = typeof context.milestoneOf === 'function' ? context.milestoneOf(item) : null;
+
+  if (!m) {
+    return null;
+  }
+  if (!m.title) {
+    return {
+      id: NEXT_UP_NO_MILESTONE, owner: '', title: '', due: '',
+    };
+  }
+  const owner = lower(/github\.com\/([^/]+)\//i.exec(String(m.url || ''))?.[1] || (item?.origin === 'bug' ? 'jira' : String(nextUpRepoOf(item, context)).split('/')[0]));
+
+  return {
+    id: `${ owner }/${ m.title }`, owner, title: String(m.title), due: String(m.due || ''),
+  };
+}
+
+/** Whether a card is in a milestone choice: none chosen keeps every card. */
+function milestoneIn(item, milestones, context) {
+  const chosen = (milestones || []).map(nextUpMilestoneChoice).filter(Boolean);
+
+  return !chosen.length || chosen.includes(nextUpMilestoneOf(item, context)?.id);
+}
+
+/** Whether a card passes the type of work (`all` passes everything), the repository ('' passes everything) and the milestones (none passes everything). */
+export function nextUpKeeps(item, { filter = 'all', repo = '', milestones = [] } = {}, context = {}) {
   const id = nextUpFilterId(filter);
   const where = nextUpRepoId(repo);
 
-  return (id === 'all' || nextUpKindOf(item, context) === id) && (!where || repoIn(nextUpRepoOf(item, context), where));
+  return (id === 'all' || nextUpKindOf(item, context) === id) && (!where || repoIn(nextUpRepoOf(item, context), where)) && milestoneIn(item, milestones, context);
 }
 
-/** How many cards each filter holds, `{ all, review, development, new, documentation, newdoc }`, within the chosen repository. */
-export function nextUpFilterCounts(items = [], context = {}, repo = '') {
+/** How many cards each filter holds, `{ all, review, development, new, documentation, newdoc }`, within the chosen repository and milestones. */
+export function nextUpFilterCounts(items = [], context = {}, repo = '', milestones = []) {
   const counts = Object.fromEntries(NEXT_UP_FILTERS.map((f) => [f.id, 0]));
 
-  for (const item of (items || []).filter((i) => nextUpKeeps(i, { repo }, context))) {
+  for (const item of (items || []).filter((i) => nextUpKeeps(i, { repo, milestones }, context))) {
     counts.all++;
     const kind = nextUpKindOf(item, context);
 
@@ -235,9 +291,9 @@ export function nextUpFilterCounts(items = [], context = {}, repo = '') {
  * `search` keeps the repositories whose `owner/name` holds it, and the owners with any left.
  */
 export function nextUpRepoGroups(items = [], context = {}, {
-  filter = 'all', repo = '', search = '', hidden = [],
+  filter = 'all', repo = '', search = '', hidden = [], milestones = [],
 } = {}) {
-  const inFilter = (items || []).filter((i) => nextUpKeeps(i, { filter }, context));
+  const inFilter = (items || []).filter((i) => nextUpKeeps(i, { filter, milestones }, context));
   const counts = new Map();
   const every = new Map();
 
@@ -311,14 +367,139 @@ export function nextUpRepoLabel(repo) {
 }
 
 /**
- * next-up.mjs nextUp's groups with only the cards both choices keep, the snoozed ones too; with neither chosen (All,
- * every repository) the groups are left as they are.
+ * next-up.mjs nextUp's groups with only the cards every choice keeps, the snoozed ones too; with none chosen (All,
+ * every repository, any milestone) the groups are left as they are.
  */
-export function filterNextUpGroups(groups = [], filter = 'all', context = {}, repo = '') {
-  if (nextUpFilterId(filter) === 'all' && !nextUpRepoId(repo)) {
+export function filterNextUpGroups(groups = [], filter = 'all', context = {}, repo = '', milestones = []) {
+  if (nextUpFilterId(filter) === 'all' && !nextUpRepoId(repo) && !(milestones || []).length) {
     return groups;
   }
-  const keep = (item) => nextUpKeeps(item, { filter, repo }, context);
+  const keep = (item) => nextUpKeeps(item, { filter, repo, milestones }, context);
 
   return (groups || []).map((g) => ({ ...g, items: (g.items || []).filter(keep), snoozed: (g.snoozed || []).filter(keep) }));
+}
+
+/** A milestone title's version numbers, for its order: `v1.10.0` before `v1.11.0`, a title with none after. */
+function versionOf(title) {
+  const m = /(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(String(title || ''));
+
+  return m ? [Number(m[1]), Number(m[2] || 0), Number(m[3] || 0)] : null;
+}
+
+/** Due first, the soonest first; then by version; then by title. */
+function milestoneOrder(a, b) {
+  const da = Date.parse(a.due || '');
+  const db = Date.parse(b.due || '');
+
+  if (!Number.isNaN(da) || !Number.isNaN(db)) {
+    if (Number.isNaN(da) || Number.isNaN(db)) {
+      return Number.isNaN(da) ? 1 : -1;
+    }
+    if (da !== db) {
+      return da - db;
+    }
+  }
+  const va = versionOf(a.title);
+  const vb = versionOf(b.title);
+
+  if (va || vb) {
+    if (!va || !vb) {
+      return va ? -1 : 1;
+    }
+    for (let i = 0; i < 3; i++) {
+      if (va[i] !== vb[i]) {
+        return va[i] - vb[i];
+      }
+    }
+  }
+
+  return a.title.localeCompare(b.title);
+}
+
+/**
+ * The milestone picker's list, `{ any, total, owners, none }`: each owner `{ owner, count, milestones }` and each
+ * milestone `{ id, title, due, count, chosen }`, and `none` the cards that are work with no milestone `{ id, count,
+ * chosen }`. Its rows are every milestone of the cards in the chosen repository, in any type of work, and the chosen
+ * ones even with none; its counts are within the type of work and the repository, as the cards are, without what the
+ * person left out of Next up (`hidden`). Owners with the most cards first; each owner's milestones due first, then by
+ * version (milestoneOrder). `search` keeps the milestones whose `owner title` holds it. `any` is the cards whatever
+ * their milestone, `total` the ones the choice keeps.
+ */
+export function nextUpMilestoneGroups(items = [], context = {}, {
+  filter = 'all', repo = '', milestones = [], search = '', hidden = [],
+} = {}) {
+  const chosen = (milestones || []).map(nextUpMilestoneChoice).filter(Boolean);
+  const rows = new Map();
+  let none = 0;
+  let total = 0;
+  let any = 0;
+  const row = (m) => {
+    if (!rows.has(m.id)) {
+      rows.set(m.id, {
+        id: m.id, owner: m.owner, title: m.title, due: m.due, count: 0, chosen: chosen.includes(m.id),
+      });
+    }
+
+    return rows.get(m.id);
+  };
+
+  for (const item of (items || []).filter((i) => nextUpKeeps(i, { repo }, context) && !nextUpHidden(nextUpRepoOf(i, context), hidden))) {
+    const m = nextUpMilestoneOf(item, context);
+    const counted = nextUpKeeps(item, { filter }, context);
+
+    any += counted ? 1 : 0;
+    total += counted && milestoneIn(item, chosen, context) ? 1 : 0;
+    if (!m) {
+      continue;
+    }
+    if (m.id === NEXT_UP_NO_MILESTONE) {
+      none += counted ? 1 : 0;
+    } else {
+      row(m).count += counted ? 1 : 0;
+    }
+  }
+  for (const id of chosen.filter((c) => c !== NEXT_UP_NO_MILESTONE && !rows.has(c))) {
+    const at = id.indexOf('/');
+
+    row({
+      id, owner: id.slice(0, at), title: id.slice(at + 1), due: '',
+    });
+  }
+  const find = lower(search).trim();
+  const byOwner = new Map();
+
+  for (const r of rows.values()) {
+    if (find && !lower(`${ r.owner } ${ r.title }`).includes(find)) {
+      continue;
+    }
+    if (!byOwner.has(r.owner)) {
+      byOwner.set(r.owner, []);
+    }
+    byOwner.get(r.owner).push(r);
+  }
+  const owners = [...byOwner].map(([owner, list]) => ({ owner, count: list.reduce((n, r) => n + r.count, 0), milestones: list.sort(milestoneOrder) }))
+    .sort((a, b) => (b.count - a.count) || a.owner.localeCompare(b.owner));
+
+  return {
+    any,
+    total,
+    owners,
+    none: {
+      id: NEXT_UP_NO_MILESTONE, count: none, chosen: chosen.includes(NEXT_UP_NO_MILESTONE),
+    },
+  };
+}
+
+/** What the milestone button says: "Any milestone", the one chosen (`harvester v1.10.0`, "No milestone"), or how many. */
+export function nextUpMilestoneLabel(milestones = []) {
+  const chosen = (milestones || []).map(nextUpMilestoneChoice).filter(Boolean);
+
+  if (!chosen.length) {
+    return 'Any milestone';
+  }
+  if (chosen.length > 1) {
+    return `${ chosen.length } milestones`;
+  }
+
+  return chosen[0] === NEXT_UP_NO_MILESTONE ? 'No milestone' : chosen[0].replace('/', ' ');
 }

@@ -40,8 +40,8 @@ test('every key the patch route accepts comes back out of prefsOf, and a key thi
     defaultRancher: 'https://r', cli: 'agy', seenSince: 5, trackedIssues: ['a#1'], seen: { ws: 3 },
     focus: {
       pinned: ['k'], snoozed: { k: 'x' }, done: { d: 'y' }, awaiting: { a: { conversation: 'c' } },
-      // Next up's filter (2026-12-01): the type of work, the repository, and what is left out.
-      nextUpFilter: 'review', nextUpRepo: 'o/r', nextUpHidden: ['o/*'],
+      // Next up's filter (2026-12-01): the type of work, the repository, what is left out, and the milestones.
+      nextUpFilter: 'review', nextUpRepo: 'o/r', nextUpHidden: ['o/*'], nextUpMilestones: ['o/v1.0.0', '~none'],
     },
     discussions: { 'r#1:2': { session: 's', at: 't' } },
     setupDone: 'done', githubUser: 'octo', notesBackup: 'disabled', setupLater: ['jira'], interruptDuty: 'on', inbox: { github: { fp: 'none', dismissed: 1 } }, firstSteps: { since: '2026-11-29T00:00:00.000Z' },
