@@ -14236,7 +14236,23 @@ async function recordAutoEvents(events) {
  */
 async function lightGithubRead(me) {
   const queries = watchQueries(me);
-  const first = (await graphqlPartial(GITHUB_LIGHT_QUERY, queries)).data || {};
+  // The four searches in one query, or - when together they pass GitHub's ten seconds and it answers a 5xx - each
+  // alone, all at once: the same first pages, in four answers. 2026-12-02: each took 4 to 7 s alone and the four
+  // together 10.7 s, a 502 every poll, so My Work stood still. A search that fails alone too keeps its set.
+  let first;
+
+  try {
+    first = (await graphqlPartial(GITHUB_LIGHT_QUERY, queries)).data || {};
+  } catch (e) {
+    if (!/^GitHub (5\d\d|undefined)\b/.test(String(e?.message || ''))) {
+      throw e;
+    }
+    const sets = Object.keys(queries);
+    const one = `query($q: String!) { page: search(query: $q, type: ISSUE, first: 100) { issueCount pageInfo { hasNextPage endCursor } nodes { ${ GITHUB_LIGHT_FIELDS } } } }`;
+    const each = await Promise.all(sets.map((set) => graphqlPartial(one, { q: queries[set] }).then((answer) => answer?.data?.page || null, () => null)));
+
+    first = Object.fromEntries(sets.map((set, i) => [set, each[i]]));
+  }
   const nodes = new Map();
   const hints = {};
   const counts = {};

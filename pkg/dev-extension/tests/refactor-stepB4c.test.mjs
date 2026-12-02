@@ -552,7 +552,9 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
     // status read after the shows (myWorkIssueBoards), a query of its own.
     'async function pollGithubEvents(': '44f8573b0327d71607dba142a904e9599318fb9e55d2fa2a2473e344e425475f',
     // Re-pinned 2026-12-01: it says which searches GitHub did not answer (`failed`: a field null, a page cut off).
-    'async function lightGithubRead(':  '27c2a46a9601c6d6b8f5a2af8aa453678ab1248d44d7839fa37f05ffc5db616b',
+    // Re-pinned 2026-12-02: the four searches together past GitHub's ten seconds (a 5xx, every poll) are read each
+    // alone, at once; the query and what a read answers are as they were.
+    'async function lightGithubRead(':  '9f095d427d269d69657b0bfba5c04398796f1770396970a9ee5d7860f213e5d8',
     // Re-pinned 2026-12-02: after the events are appended, the Assistant says the ones meant for the person (a review
     // asked of them, and that request taken back once done: assistantFromEvents); what it evaluates and runs is as it was.
     'async function recordAutoEvents(': '4f8d5a82766d30d43b3782f5ff570ee5fbcd327591d4819b5320eaca775b98c0',

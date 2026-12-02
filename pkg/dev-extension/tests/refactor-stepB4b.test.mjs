@@ -462,6 +462,49 @@ test('each set keeps its search\'s order, across pages, each item once', async()
   assert.equal(light.counts.requested, 3);
 });
 
+test('the four searches together past GitHub\'s ten seconds (a 5xx): each read alone, the same sets; one that fails alone keeps its own', async() => {
+  const sets = {
+    assigned:  { issueCount: 2, nodes: [{ id: 'B' }, { id: 'A' }], pageInfo: { hasNextPage: false } },
+    requested: { issueCount: 1, nodes: [{ id: 'C' }], pageInfo: { hasNextPage: false } },
+    reviewed:  null,
+    authored:  { issueCount: 1, nodes: [{ id: 'C' }], pageInfo: { hasNextPage: false } },
+  };
+  const asked = [];
+  const { lightGithubRead } = built({
+    watchQueries,
+    GITHUB_LIGHT_QUERY:      'Q',
+    GITHUB_LIGHT_PAGE_QUERY: 'P',
+    GITHUB_LIGHT_FIELDS:     'F',
+    graphqlPartial:          async(query, vars) => {
+      if (query === 'Q') {
+        throw new Error('GitHub 502: no answer');
+      }
+      const set = Object.keys(watchQueries(ME)).find((k) => watchQueries(ME)[k] === vars.q);
+
+      asked.push(set);
+      if (!sets[set]) {
+        throw new Error('GitHub 502: no answer');
+      }
+
+      return { data: { page: sets[set] } };
+    },
+    workspaceItems:          () => [],
+  }, slice('async function lightGithubRead('), ['lightGithubRead']);
+  const light = await lightGithubRead(ME);
+
+  assert.deepEqual(asked.sort(), ['assigned', 'authored', 'requested', 'reviewed'], 'each set, once');
+  assert.deepEqual(light.order, {
+    assigned: ['B', 'A'], requested: ['C'], reviewed: [], authored: ['C'],
+  });
+  assert.deepEqual(light.failed, ['reviewed'], 'the one that failed alone too keeps what it last found');
+  // Anything but GitHub's own 5xx is the poll's error, as before.
+  const refused = built({
+    watchQueries, GITHUB_LIGHT_QUERY: 'Q', GITHUB_LIGHT_PAGE_QUERY: 'P', GITHUB_LIGHT_FIELDS: 'F', graphqlPartial: async() => { throw new Error('No GitHub token is set.'); }, workspaceItems: () => [],
+  }, slice('async function lightGithubRead('), ['lightGithubRead']);
+
+  await assert.rejects(refused.lightGithubRead(ME), /No GitHub token/);
+});
+
 test('where the poll stands: never, waiting, failing, late, ok - and no clock in the reason, so a frame is not news for time alone', () => {
   assert.equal(myWorkPollState({}, '', null, NOW).state, 'never');
   assert.match(myWorkPollState({ ok: false, error: 'No GitHub token, or GitHub would not say whose it is.' }, '', null, NOW).reason, /No GitHub token/);
