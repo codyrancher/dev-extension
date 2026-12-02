@@ -145,7 +145,7 @@ export default {
 <template>
   <Box
     pad="4"
-    data-testid="assistant"
+    data-testid="assistant-composer"
   >
     <Stack gap="4">
       <Stack gap="1">
