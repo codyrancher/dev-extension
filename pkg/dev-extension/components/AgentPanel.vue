@@ -61,7 +61,7 @@ import { writeDraft } from '../page-memory.mjs';
 import AssistantComposer from './assistant/AssistantComposer.vue';
 import { createConversation } from '../conversations';
 import { assistantLive, workbenchSnapshot, rememberAsk } from '../assistant';
-import { askContext, askTitle } from '../assistant-prompts.mjs';
+import { askContext, askTitle, depthLaunch } from '../assistant-prompts.mjs';
 import { NarrowMixin } from '../design/narrow';
 import { panelPrompts } from '../drawer-prompts';
 import { agentCredentialGone } from '../credential';
@@ -822,7 +822,7 @@ export default {
       try {
         const snapshot = workbenchSnapshot(ask.scope);
         const made = await createConversation({
-          by: 'panel', from: 'assistant', cli: 'claude', title: askTitle(ask), context: askContext({ snapshot: snapshot?.text || '' }), prompt: ask.text, start: true,
+          by: 'panel', from: 'assistant', cli: 'claude', ...depthLaunch(ask.depth), title: askTitle(ask), context: askContext({ snapshot: snapshot?.text || '' }), prompt: ask.text, start: true,
         });
 
         rememberAsk(ask);

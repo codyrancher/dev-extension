@@ -24,13 +24,29 @@ export const ASSISTANT_TIMES = [
   { id: 'day', label: 'Today', say: 'I have the rest of the day.' },
 ];
 
+/**
+ * How much thinking an ask gets: Quick (Sonnet, medium effort: ranking a list the agent is handed needs little, and a
+ * casual ask should come back in seconds) or Thorough (the person's Settings default for Claude Code).
+ */
+export const ASSISTANT_DEPTHS = [
+  { id: 'quick', label: 'Quick', launch: { model: 'sonnet', effort: 'medium' }, say: 'Sonnet, medium effort' },
+  { id: 'thorough', label: 'Thorough', launch: {}, say: 'your default model' },
+];
+
+/** What an ask's conversation launches with, for its depth. */
+export function depthLaunch(depth) {
+  return { ...(ASSISTANT_DEPTHS.find((d) => d.id === depth) || ASSISTANT_DEPTHS[0]).launch };
+}
+
 /** Which of the person's work: what the Workbench shows now (its tab and filter), or all of it. */
 export const ASSISTANT_SCOPES = [
   { id: 'view', label: 'This view' },
   { id: 'all', label: 'All my work' },
 ];
 
-export const ASSISTANT_DEFAULTS = { intent: 'review', scope: 'view', time: '2h' };
+export const ASSISTANT_DEFAULTS = {
+  intent: 'review', scope: 'view', time: '2h', depth: 'quick',
+};
 
 const byId = (list, id, fallback) => list.find((x) => x.id === id) || list.find((x) => x.id === fallback) || list[0];
 
@@ -54,14 +70,24 @@ export function askTitle({ intent, time } = {}) {
   return `${ i.title } · ${ t.label }`;
 }
 
-/** How the agent answers: picks drawn as a short list, each with its evidence and the card's own button. */
+/**
+ * How the agent answers: the plan in a line, then picks in one fixed shape - a numbered bold line with the reference
+ * linked, then Why and Effort · Next as two short bullets - so a narrow dock reads them at a glance (the first real
+ * ask, 2026-12-02, came back as five dense paragraphs all numbered 1).
+ */
 export const ANSWER_FORMAT = [
   'The person asked Workbench\'s Assistant what to work on. Answer with picks, not a report.',
   '',
   'How to answer:',
-  '- At most 5 picks, best first. For each: the reference (owner/repo#n) and its title in bold; one line on why,',
-  '  with the evidence (assigned, the milestone and its date, who is waiting, checks, size); the effort (minutes or',
-  '  hours); and the next step, named as the card\'s button in Workbench (for example "Start the review", "Start fix").',
+  '- First, the plan in one sentence.',
+  '- Then at most 5 picks, best first, each in exactly this shape (a bold numbered line, then two bullets):',
+  '',
+  '  **1. [owner/repo#n](https://github.com/owner/repo/issues/n) · The title**',
+  '  - **Why:** one line, with the evidence: assigned, the milestone and its date, who waits, checks, labels, column.',
+  '  - **Effort:** minutes or hours · **Next:** the card\'s button in Workbench, such as *Start fix* or *Start the review*.',
+  '',
+  '  Number them yourself (1. to 5.); a card with an issue and its pull request links both.',
+  '- Then, only if it helps, one line: **Skipped:** the others and why, in a few words each.',
   '- Rank what Workbench already lists for the person. Look on GitHub only if they ask about new work.',
   '- Fit the time they have: 30 minutes means small things.',
   '- Do not start, post or change anything: the person presses the card\'s button in Workbench.',
@@ -155,7 +181,7 @@ export function withRecent(list = [], ask = {}, now = new Date().toISOString()) 
   }
   const was = (list || []).find((a) => norm(a.text) === text);
   const entry = {
-    text, intent: ask.intent || '', scope: ask.scope || '', time: ask.time || '', at: now, uses: (was?.uses || 0) + 1, starred: !!was?.starred,
+    text, intent: ask.intent || '', scope: ask.scope || '', time: ask.time || '', depth: ask.depth || '', at: now, uses: (was?.uses || 0) + 1, starred: !!was?.starred,
   };
   const rest = (list || []).filter((a) => norm(a.text) !== text);
   const kept = [entry, ...recentOrder(rest)];

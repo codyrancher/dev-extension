@@ -3,8 +3,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  composeAsk, askTitle, askContext, snapshotText, withRecent, withStar, withoutAsk, recentOrder, RECENT_MAX, ANSWER_FORMAT,
+  composeAsk, askTitle, askContext, snapshotText, withRecent, withStar, withoutAsk, recentOrder, RECENT_MAX, ANSWER_FORMAT, depthLaunch,
 } from '../assistant-prompts.mjs';
+
+test('an ask is Quick (Sonnet, medium) unless the person asks for Thorough (their own default)', () => {
+  assert.deepEqual(depthLaunch('quick'), { model: 'sonnet', effort: 'medium' });
+  assert.deepEqual(depthLaunch('thorough'), {});
+  assert.deepEqual(depthLaunch(''), { model: 'sonnet', effort: 'medium' });
+});
 
 test('the options write an editable sentence: the intent, the time box, and the view when it narrows the work', () => {
   assert.equal(composeAsk({ intent: 'review', scope: 'view', time: '2h', viewName: 'Fleet' }), 'What should I review next? I have about 2 hours. Only my Fleet work.');
@@ -24,7 +30,8 @@ test('the agent gets the answer\'s shape and the Workbench as it is, or where to
   const without = askContext({});
 
   assert.match(without, /curl -s "\$API\/my-work\/queue"/);
-  assert.match(ANSWER_FORMAT, /At most 5 picks/);
+  assert.match(ANSWER_FORMAT, /at most 5 picks/);
+  assert.match(ANSWER_FORMAT, /\*\*1\. \[owner\/repo#n\]\(https:\/\/github\.com\/owner\/repo\/issues\/n\) · The title\*\*/);
   assert.match(ANSWER_FORMAT, /Do not start, post or change anything/);
 });
 

@@ -11,7 +11,7 @@ import {
   Box, Row, Spacer, Stack, UiButton, UiChip, UiIconButton, UiMenuItem, UiText, UiTextarea,
 } from '../../ui';
 import {
-  ASSISTANT_INTENTS, ASSISTANT_SCOPES, ASSISTANT_TIMES, ASSISTANT_DEFAULTS, composeAsk,
+  ASSISTANT_INTENTS, ASSISTANT_SCOPES, ASSISTANT_TIMES, ASSISTANT_DEPTHS, ASSISTANT_DEFAULTS, composeAsk,
 } from '../../assistant-prompts.mjs';
 import { readAsks, starAsk, forgetAsk } from '../../assistant';
 
@@ -67,6 +67,11 @@ export default {
   computed: {
     INTENTS: () => ASSISTANT_INTENTS,
     TIMES:   () => ASSISTANT_TIMES,
+    DEPTHS:  () => ASSISTANT_DEPTHS,
+    /** What the ask runs on, said under the box. */
+    depthSay() {
+      return (ASSISTANT_DEPTHS.find((d) => d.id === this.picked.depth) || ASSISTANT_DEPTHS[0]).say;
+    },
     /** "This view · Fleet" when a view narrows the Workbench; "All my work" always. */
     scopes() {
       return ASSISTANT_SCOPES.map((s) => ({ ...s, label: s.id === 'view' && this.view ? `This view · ${ this.view }` : s.label }))
@@ -102,6 +107,10 @@ export default {
       this.edited = false;
       this.text = this.composed;
     },
+    /** How much thinking: the sentence stays as it is. */
+    pickDepth(id) {
+      this.picked = { ...this.picked, depth: id };
+    },
     typed(text) {
       this.text = text;
       this.edited = text.trim() !== this.composed.trim();
@@ -117,13 +126,13 @@ export default {
         return;
       }
       this.$emit('ask', {
-        text, intent: this.picked.intent, scope: this.withWorkbench ? this.picked.scope : 'all', time: this.picked.time,
+        text, intent: this.picked.intent, scope: this.withWorkbench ? this.picked.scope : 'all', time: this.picked.time, depth: this.picked.depth,
       });
     },
     /** An ask from before: its words and options back in the box, to change or send. */
     reuse(a) {
       this.picked = {
-        intent: a.intent || this.picked.intent, scope: a.scope || this.picked.scope, time: a.time || this.picked.time,
+        intent: a.intent || this.picked.intent, scope: a.scope || this.picked.scope, time: a.time || this.picked.time, depth: a.depth || this.picked.depth,
       };
       this.text = a.text;
       this.edited = a.text.trim() !== this.composed.trim();
@@ -232,6 +241,29 @@ export default {
             {{ t.label }}
           </UiChip>
         </Row>
+        <!-- Quick by default: a casual ask should come back in seconds (the first real ask took 68 s at the default). -->
+        <Row
+          gap="2"
+          wrap
+          data-testid="assistant-depths"
+        >
+          <UiText
+            size="sm"
+            tone="muted"
+          >
+            Answer
+          </UiText>
+          <UiChip
+            v-for="d in DEPTHS"
+            :key="d.id"
+            :selected="picked.depth === d.id"
+            :aria-pressed="picked.depth === d.id ? 'true' : 'false'"
+            :data-testid="`assistant-depth-${ d.id }`"
+            @click="pickDepth(d.id)"
+          >
+            {{ d.label }}
+          </UiChip>
+        </Row>
       </Stack>
 
       <Stack gap="2">
@@ -250,7 +282,7 @@ export default {
             size="xs"
             tone="muted"
           >
-            {{ withWorkbench ? 'With the cards on your Workbench' : 'Reads your work from GitHub' }} · Claude Code · runs when you press Ask
+            {{ withWorkbench ? 'With the cards on your Workbench' : 'Reads your work from GitHub' }} · Claude Code, {{ depthSay }} · runs when you press Ask
           </UiText>
           <Spacer />
           <UiButton
