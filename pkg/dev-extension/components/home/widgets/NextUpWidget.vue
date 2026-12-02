@@ -1303,8 +1303,7 @@ export default {
         // The reasons, then the lengths, each kind under its caption as on a desktop (the design review's third round).
         ...(snoozes.length > 1 ? [{ id: 'snooze', label: 'Snooze…', icon: 'icon-pause', children: snoozes.flatMap((m, n) => [
           ...(n && m.group !== snoozes[n - 1].group ? [{ id: `snooze-divider-${ n }`, divider: true }] : []),
-          ...(snoozes.some((x) => x.group === 'reasons') && (!n || m.group !== snoozes[n - 1].group) ? [{ id: `snooze-caption-${ m.group }`, caption: SNOOZE_CAPTIONS[m.group] }] : []),
-          { ...row(m), label: short(m.label) },
+          { ...row(m), label: short(m.label), ...(snoozes.some((x) => x.group === 'reasons') && (!n || m.group !== snoozes[n - 1].group) ? { caption: SNOOZE_CAPTIONS[m.group] } : {}) },
         ]) }] : []),
         ...menu.filter((m) => m.group !== 'look' && !snoozing(m)).map(row),
       ];

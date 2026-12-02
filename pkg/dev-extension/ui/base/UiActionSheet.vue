@@ -30,8 +30,8 @@ export default {
     /**
      * The actions: `{ id, label, icon?, description?, children? }` (`description` a second line under the label); a
      * row with children opens them in place. `{ id, divider: true }`
-     * is a rule between two groups, as a split button's menu draws one; `{ id, caption: 'Words' }` names the group
-     * under it, in small muted words, and is not a control (Snooze's "Until it changes" and "For a while", 2026-12-02).
+     * is a rule between two groups, as a split button's menu draws one; a row's `caption` names the group it starts,
+     * in small muted words over it, not a control (Snooze's "Until it changes" and "For a while", 2026-12-02).
      */
     items: {
       type:    Array,
@@ -223,17 +223,17 @@ export default {
             :key="row.id"
           >
             <div
+              v-if="row.caption"
+              class="ui-action-sheet__caption"
+              :data-testid="`ui-action-sheet-caption-${ row.id }`"
+            >
+              {{ row.caption }}
+            </div>
+            <div
               v-if="row.divider"
               role="separator"
               class="ui-action-sheet__divider"
             />
-            <div
-              v-else-if="row.caption"
-              class="ui-action-sheet__caption"
-              :data-testid="`ui-action-sheet-${ row.id }`"
-            >
-              {{ row.caption }}
-            </div>
             <button
               v-else
               type="button"
