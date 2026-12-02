@@ -8,6 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.87603 2026-12-02 The Workbench has one filter with Repository and Milestone in it, and an Assistant that suggests what to work on and says what needs you; My Work keeps updating when GitHub is slow.
 0.3.87602 2026-12-01 Next up is now the Workbench: what blocks someone first, a column for where each item stands, saved views like GitHub project views, and issues linked only by Fixes or Related Issue.
 0.3.87601 2026-12-01 The same as 0.3.876, built from our own copy of Dev; nothing looks different.
 0.3.879 2026-12-01 The agent drawer closes on a phone, Next up describes each button truthfully, and the menu and Tools explain themselves.
