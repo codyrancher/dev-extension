@@ -181,3 +181,12 @@ test('rancher/dashboard#13946: an epic a merged PR only mentions keeps its card;
   assert.equal(issueTracks({ ...epic, prs: [{ ...mention, closes: true }] }).code.state, 'done', 'Fixes #13946');
   assert.equal(issueTracks({ ...epic, prs: [{ ...mention, related: true }] }).code.state, 'done', 'Related Issue: #13946');
 });
+
+test('a teammate\'s Related Issue PR is the issue\'s: open, under way (no New work card); merged, done', () => {
+  const theirs = { repo: 'harvester/harvester-ui-extension', number: 1300, state: 'OPEN', merged: false, related: true, mine: false };
+  const issue = assigned(12345, ['area/ui'], [theirs]);
+
+  assert.equal(issueTracks(issue).code.state, 'ongoing');
+  assert.deepEqual(cardsOf([issue]), []);
+  assert.equal(issueTracks(assigned(12345, ['area/ui'], [{ ...theirs, state: 'MERGED', merged: true }])).code.state, 'done');
+});

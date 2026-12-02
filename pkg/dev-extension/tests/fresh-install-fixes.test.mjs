@@ -393,3 +393,24 @@ test('every issue under a Related Issue heading, not only the first; the templat
 
   assert.equal(show.prs[0].related, true, 'the second issue it names is its too');
 });
+
+test('an issue\'s timeline PRs by anyone that link it are kept, with whose they are; somebody else\'s mention is not (2026-12-01)', () => {
+  const ref = (number, login, bodyText, extra = {}) => ({
+    source: { number, url: 'u', state: 'OPEN', merged: false, author: { login }, repository: { nameWithOwner: 'harvester/harvester-ui-extension' }, bodyText }, ...extra,
+  });
+  const show = myWorkShow({
+    url:        'https://github.com/harvester/harvester/issues/12345',
+    myWorkRefs: {
+      nodes: [
+        ref(1300, 'teammate', 'Related Issue(s):\nharvester/harvester#12345'),
+        ref(1301, 'teammate', 'Unrelated, but see harvester/harvester#12345'),
+        ref(1302, 'octocat', 'A mention of harvester/harvester#12345'),
+        { subject: { number: 1303, url: 'u', state: 'OPEN', merged: false, author: { login: 'teammate' }, repository: { nameWithOwner: 'harvester/harvester-ui-extension' }, bodyText: '' } },
+      ],
+    },
+  }, 'octocat');
+
+  assert.deepEqual(show.prs.map((p) => [p.number, p.mine, p.closes, p.related]), [
+    [1300, false, false, true], [1302, true, false, false], [1303, false, true, false],
+  ]);
+});

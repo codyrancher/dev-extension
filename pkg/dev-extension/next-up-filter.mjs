@@ -65,8 +65,9 @@ export function closedIssueKey(pr) {
 export function issueHasMyPr(issue, withPr = new Set()) {
   const key = `${ lower(issue?.repo) }#${ Number(issue?.number) }`;
 
-  // Only a PR that is the issue's by the link rules (link-rules.mjs linksIssue): a mention is not one.
-  return withPr.has(key) || (issue?.prs || []).filter(linksIssue).some((p) => p?.merged || String(p?.state || '').toUpperCase() === 'OPEN');
+  // Only a PR of theirs (a timeline PR read before `mine` was kept is theirs) that is the issue's by the link rules
+  // (link-rules.mjs linksIssue): a mention is not one, nor a teammate's PR.
+  return withPr.has(key) || (issue?.prs || []).filter((p) => p?.mine !== false && linksIssue(p)).some((p) => p?.merged || String(p?.state || '').toUpperCase() === 'OPEN');
 }
 
 /** The issues the person's own pull requests close, as `owner/repo#n`. */

@@ -329,3 +329,10 @@ test('the picker: by owner, each owner\'s milestones due first then by version, 
 test('the button says any milestone, the one chosen, or how many', () => {
   assert.deepEqual([[], ['harvester/v1.10.0'], ['~none'], ['rancher/v2.17.0', 'harvester/v1.10.0']].map(nextUpMilestoneLabel), ['Any milestone', 'harvester v1.10.0', 'No milestone', '2 milestones']);
 });
+
+test('a teammate\'s PR that links an issue is not the person\'s own PR of it', () => {
+  const issue = { repo: 'harvester/harvester', number: 12345 };
+
+  assert.equal(issueHasMyPr({ ...issue, prs: [{ number: 1300, state: 'OPEN', merged: false, related: true, mine: false }] }), false);
+  assert.equal(issueHasMyPr({ ...issue, prs: [{ number: 1300, state: 'OPEN', merged: false, related: true, mine: true }] }), true);
+});

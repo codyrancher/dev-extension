@@ -48,7 +48,9 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 //    heading (`related`), beside whether it closes it (`closes`): only those two link a PR to an issue (the person:
 //    "just consider Fixes #NNN and Related Issue"), never a mention (rancher/dashboard#13946, an epic a merged PR mentioned).
 // 15 (2026-12-01): `related` from every issue under the heading (myWorkRelatedIssues), not only the first.
-export const MY_WORK_SHOW_VERSION = 15;
+// 16 (2026-12-01): an issue's timeline PRs by anyone that link it (a teammate's Related Issue PR), each with `mine`;
+//    one linked from the issue's Development box (a ConnectedEvent) `closes` it.
+export const MY_WORK_SHOW_VERSION = 16;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -443,7 +445,7 @@ export function myWorkIssuePrs(node, me = '') {
     const pr = ref?.source || ref?.subject;
     const repo = String(pr?.repository?.nameWithOwner || '');
 
-    if (!pr?.number || !repo || !(me && myWorkSame(pr.author?.login, me))) {
+    if (!pr?.number || !repo) {
       continue;
     }
     const key = `${ repo.toLowerCase() }#${ Number(pr.number) }`;
@@ -451,6 +453,15 @@ export function myWorkIssuePrs(node, me = '') {
 
     // Whether it names this issue under its Related Issue heading (Harvester's, Longhorn's), among however many it names.
     const named = myWorkRelatedIssues(pr.bodyText, repo).some((i) => i.url.toLowerCase() === target);
+    // "Fixes #n" (GitHub's willCloseTarget), or linked from the issue's Development box (a ConnectedEvent's subject).
+    const closes = !!ref.willCloseTarget || !!ref.subject || !!was?.closes;
+    const mine = !!me && myWorkSame(pr.author?.login, me);
+
+    // The person's own PRs, and anyone's that is the issue's by the link rules (a teammate's Related Issue PR counts
+    // the moment it merges); somebody else's mention is not kept.
+    if (!mine && !closes && !(target && named) && !was) {
+      continue;
+    }
 
     seen.set(key, {
       repo,
@@ -458,8 +469,9 @@ export function myWorkIssuePrs(node, me = '') {
       url:     String(pr.url || ''),
       state:   String(pr.state || ''),
       merged:  !!pr.merged,
-      closes:  !!ref.willCloseTarget || !!was?.closes,
+      closes,
       related: (!!target && named) || !!was?.related,
+      mine:    mine || !!was?.mine,
     });
   }
 

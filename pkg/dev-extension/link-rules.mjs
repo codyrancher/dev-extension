@@ -8,8 +8,9 @@
  *                  whoever wrote it - a teammate's, a bot's backport (dev-api myWorkIssueShow `closingPrs`)
  *   related-issue  the pull request names it under a "Related Issue" heading (Harvester's template), or an "Issue" or
  *                  "Which issue(s) this PR fixes" one (Longhorn's); dev-api my-work-queue.mjs myWorkRelatedIssue reads
- *                  the whole description - of an open PR in the queue, and of each PR on the issue's timeline
- *                  (myWorkIssuePrs `related`)
+ *                  the whole description - of an open PR in the queue, and of each PR on the issue's timeline,
+ *                  whoever wrote it (myWorkIssuePrs `related`): merged, the issue's code is done - a teammate's
+ *                  Harvester PR counts as their "Fixes" one would
  * Nothing else: a pull request that only mentions an issue is not its (rancher/dashboard#13946, an epic, came off the
  * list because a merged PR mentioned it). The issue's timeline is where its PRs are found, not why they count.
  *
