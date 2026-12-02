@@ -198,6 +198,12 @@ export default {
       // (an inactive panel is hidden with v-show), so coming back to a conversation is instant
       // and its scrollback is intact, while one nobody has opened here holds no socket at all.
       seen:          [],
+      /**
+       * The Assistant's messages that were unseen when it came in front (`<key>|<fp>`): marked New for as long as it
+       * stays there, though their marks are kept as seen after 800ms (design round 1, 2026-12-02: a New gone before
+       * anyone could read it said nothing).
+       */
+      freshKeys:     {},
       /** Conversations just started here that agents-api's cached listing may not have caught up with yet. */
       optimisticIds: [],
       loading:       false,
@@ -315,6 +321,11 @@ export default {
       return assistantView();
     },
 
+    /** The Assistant's tab on top of an open panel. */
+    assistantInFront() {
+      return this.open && this.active === ASSISTANT_TAB;
+    },
+
     /** What the Assistant has in front of the person: its tab on top of an open panel, with messages to show. */
     feedSeen() {
       return this.open && this.active === ASSISTANT_TAB ? this.feedView.shown.filter((m) => m.unseen).map((m) => `${ m.key }|${ m.fp }`).join(',') : '';
@@ -353,7 +364,15 @@ export default {
     feedSeen(now) {
       clearTimeout(this.seenTimer);
       if (now) {
+        this.freshKeys = { ...this.freshKeys, ...Object.fromEntries(now.split(',').map((k) => [k, true])) };
         this.seenTimer = setTimeout(() => markAssistantSeen(this.feedView.shown), 800);
+      }
+    },
+
+    /** The Assistant out of sight: what was new is seen. */
+    assistantInFront(now) {
+      if (!now) {
+        this.freshKeys = {};
       }
     },
 
@@ -1305,6 +1324,7 @@ export default {
                 :now="assistantFeed.now"
                 :pick-button="pickButton"
                 :automations-href="automationsHref"
+                :fresh="freshKeys"
                 @act="actOn"
                 @dismiss="dismissMessage"
                 @pick="onPick"

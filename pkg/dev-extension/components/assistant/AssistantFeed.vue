@@ -43,6 +43,11 @@ export default {
       type:    Function,
       default: () => null,
     },
+    /** What was unseen when the feed came in front (`<key>|<fp>`): still New while it is. */
+    fresh: {
+      type:    Object,
+      default: () => ({}),
+    },
     /** The Automations page's address, for an automation's name in a run's line. */
     automationsHref: {
       type:    String,
@@ -67,6 +72,10 @@ export default {
     faceOf,
     rowStateOf,
     shortRef,
+    /** New to the person: unseen, or unseen when the feed came in front; never once it is done. */
+    isNew(m) {
+      return !m.resolvedAt && (m.unseen || !!this.fresh[`${ m.key }|${ m.fp }`]);
+    },
     toneOf(m) {
       return m.resolvedAt ? 'done' : (TONES[m.level] || 'muted');
     },
@@ -168,7 +177,7 @@ export default {
           v-for="m in section.items"
           :key="m.key"
           :state="rowStateOf(m)"
-          :marker="m.unseen && !m.resolvedAt"
+          :marker="isNew(m)"
           :data-testid="`assistant-message-${ m.kind }`"
         >
           <template #title>
@@ -177,7 +186,7 @@ export default {
               weight="medium"
             >
               <UiText
-                v-if="m.unseen && !m.resolvedAt"
+                v-if="isNew(m)"
                 as="span"
                 sr-only
               >
@@ -274,7 +283,7 @@ export default {
               wrap
             >
               <UiBadge
-                v-if="m.unseen && !m.resolvedAt"
+                v-if="isNew(m)"
                 tone="accent"
                 size="xs"
                 data-testid="assistant-message-new"
