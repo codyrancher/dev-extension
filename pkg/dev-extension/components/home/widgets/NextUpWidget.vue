@@ -75,6 +75,7 @@ import { taskDone } from '../../../task-done';
 import { listenForPresses, pressNow } from '../../../home/next-up-presses';
 import { workspaceRoute } from '../../../home/run-action';
 import { NarrowMixin } from '../../../design/narrow';
+import { identityFromName } from '../../../workspace-identity.mjs';
 
 // Loaded on the first press that opens a workspace: nothing of the workspace page is fetched while nobody asks.
 const WorkspaceModal = defineAsyncComponent(() => import('../../WorkspaceModal.vue'));
@@ -305,7 +306,13 @@ export default {
           discussions, seenSince: home.prefs?.seenSince || 0, statuses, workspaces: home.workspaces, covered: new Set(agents.map((i) => i.conversation)),
         }),
         ...workspaceItems({
-          statuses, workspaces: home.workspaces, conversations: this.data.conversations, context, reviewed: this.reviewedByMe,
+          statuses,
+          workspaces:   home.workspaces,
+          conversations: this.data.conversations,
+          context,
+          reviewed:     this.reviewedByMe,
+          // A fix workspace whose issue's code is done elsewhere has nothing left in it (link-rules.mjs issueTracks).
+          issueDone:    (w) => this.issueDoneFor(w),
         }),
         ...mineItems(this.work.mine, { workspaceOf: workspaceOfPr, context }),
         ...reviewingItems(this.work.reviewing, this.work.assignedPrs, { context }),
@@ -946,6 +953,18 @@ export default {
       const status = item.workspace ? this.data.statuses?.[item.workspace] : null;
 
       return workbenchRank(this.infoOf(item).tone.tone, status ? attentionRank(status) : 0);
+    },
+
+    /**
+     * Whether a fix workspace's issue has its code done without it: a merged pull request closes it, whoever wrote it,
+     * or QA has it (link-rules.mjs issueTracks). Only for an issue the person is assigned (the queue's rows).
+     */
+    issueDoneFor(w) {
+      const number = identityFromName(w?.name).issue;
+      const repo = String(w?.repo || 'rancher/dashboard').toLowerCase();
+      const row = number ? (this.work.issues || []).find((r) => Number(r.number) === number && String(r.repo || '').toLowerCase() === repo) : null;
+
+      return !!row && issueTracks(row, this.openByIssue).code?.state === 'done';
     },
 
     /** What orders a card inside its section (workbench-order.mjs workbenchWithin): its milestone, its kind of work, its last change. */

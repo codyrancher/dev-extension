@@ -537,7 +537,9 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
   // label pills.
   // Re-pinned 2026-12-01: an issue's count of open linked pull requests (closedByPullRequestsReferences' totalCount, one field
   // more in MY_WORK_ISSUE_FIELDS), so First steps never offers to start a fix that already has one (the fresh-install test, W1).
-  assert.equal(sha(GITHUB_NODES_QUERY), '48a77b71ddfe5f84dd9470b0e8161cdd797574e8df1a1bae13b8f1109b5e3ead', 'GITHUB_NODES_QUERY is still read');
+  // Re-pinned 2026-12-01: the pull requests that close an issue, not only their count (`closingPrs`, number, state and
+  // merged, whoever wrote them), so a fix workspace knows its issue was fixed without it (rancher/dashboard#20010).
+  assert.equal(sha(GITHUB_NODES_QUERY), '8bbf55b1fcbe5c70f9452596b8277fef2b579d8984a2eb1ab4eb274cceae9862', 'GITHUB_NODES_QUERY is still read');
   const pins = {
     // Re-pinned 2026-11-28: a batch GitHub could not answer (cut off, ~29s) is read again in sevens (myWorkNodesRead),
     // and the status counts what came back with nothing (`unread`); the poll is otherwise as it was.

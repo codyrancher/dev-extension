@@ -153,3 +153,14 @@ test('with QA and require/doc: the docs follow, its code line says With QA; an o
   assert.deepEqual(codePrs(issueTracks(issue)).map((c) => c.badges.map((b) => b.label)), [['With QA']]);
   assert.equal(issueTracks({ ...issue, prs: [pr('harvester/harvester-ui-extension', 9, 'OPEN')] }).code.state, 'ongoing');
 });
+
+// ── Closed by anyone's merged pull request (rancher/dashboard#20010, 2026-12-01) ──
+
+test('rancher/dashboard#20010: closed by a bot\'s merged backport, so its code is done, whoever wrote it', () => {
+  const closing = { repo: 'rancher/dashboard', number: 20011, url: 'u', state: 'MERGED', merged: true };
+  const issue = { ...assigned(20010, ['kind/bug'], []), repo: 'rancher/dashboard', closingPrs: [closing] };
+
+  assert.equal(issueTracks(issue).code.state, 'done');
+  assert.deepEqual(cardsOf([issue]), []);
+  assert.equal(issueTracks({ ...issue, closingPrs: [{ ...closing, state: 'OPEN', merged: false }] }).code.state, 'ongoing', 'open: under way');
+});

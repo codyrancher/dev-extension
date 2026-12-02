@@ -40,7 +40,9 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // "Issue" heading read as a related issue.
 // 10 (2026-12-01): Longhorn's "Issue" heading as GitHub's bodyText has it, without its #s.
 // 11 (2026-12-01): an issue's `linkedPrs` (0.3.878's closedByPullRequestsReferences count), read for the held ones too.
-export const MY_WORK_SHOW_VERSION = 11;
+// 12 (2026-12-01): an issue's `closingPrs`, each pull request that closes it and whether it merged, whoever wrote it
+//    (rancher/dashboard#20010: closed by a bot's backport the person's fix workspace never knew of).
+export const MY_WORK_SHOW_VERSION = 12;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -135,7 +137,7 @@ export const MY_WORK_ISSUE_FIELDS = `
         ... on ConnectedEvent { subject { ... on PullRequest { number url state merged author { login } repository { nameWithOwner } } } }
       }
     }
-    closedByPullRequestsReferences(first: 1, includeClosedPrs: false) { totalCount }`;
+    closedByPullRequestsReferences(first: 5, includeClosedPrs: false) { totalCount nodes { number url state merged repository { nameWithOwner } } }`;
 
 /** One issue as the pool and the tracker draw it. */
 const MY_WORK_ISSUE_ROW = `
@@ -366,6 +368,10 @@ export function myWorkShow(node, me = '') {
     milestoneDue: String(node?.milestone?.dueOn || ''),
     assignedAt:   assigned.length ? String(assigned[assigned.length - 1].createdAt || '') : '',
     linkedPrs:    Number(node?.closedByPullRequestsReferences?.totalCount) || 0,
+    // The pull requests that close it, open or merged, whoever wrote them (link-rules.mjs "closes").
+    closingPrs:   myWorkNodes(node?.closedByPullRequestsReferences).filter((p) => Number(p?.number) > 0).map((p) => ({
+      repo: String(p.repository?.nameWithOwner || '').toLowerCase(), number: Number(p.number), url: String(p.url || ''), state: String(p.state || ''), merged: !!p.merged,
+    })),
   };
 }
 
@@ -742,6 +748,7 @@ export function myWorkQueue({
       milestoneDue:  show.milestoneDue || '',
       assignedAt:    show.assignedAt || '',
       linkedPrs:     Number(show.linkedPrs) || 0,
+      closingPrs:    show.closingPrs || [],
       projectStatus: boards.map?.[key] || null,
       // When anything last moved on it (Next up's "updated").
       updatedAt:     s.updatedAt || '',

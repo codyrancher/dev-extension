@@ -583,7 +583,7 @@ export function foldDiscussions(items = []) {
  * for the rows on show: `{ findingsPending, findingsGood, drafts }` by subject.
  */
 export function workspaceItems({
-  statuses = {}, workspaces = [], conversations = [], context = {}, reviewed = new Set(),
+  statuses = {}, workspaces = [], conversations = [], context = {}, reviewed = new Set(), issueDone = () => false,
 } = {}) {
   const out = [];
   const busy = new Set((conversations || []).filter((c) => c.workspace && ['working', 'input'].includes(c.state)).map((c) => c.workspace));
@@ -623,6 +623,10 @@ export function workspaceItems({
         push('review-unstarted');
       }
     } else if (s.kind === 'fix') {
+      // Its issue's code is done without a PR of its own (`issueDone`: a teammate's or a bot's merged PR closes it,
+      // or QA has it): nothing is left in it, as once its own PR merged (rancher/dashboard#20010, 2026-12-01).
+      const doneElsewhere = !s.pr && issueDone(w, s);
+
       if ((ctx.drafts || []).length) {
         push('reply-drafts', { data: { drafts: ctx.drafts, draftsIn: ctx.draftsIn || '' } });
       }
@@ -630,6 +634,8 @@ export function workspaceItems({
         push('fix-feedback');
       } else if (s.stage === 'draft') {
         push('draft-to-read');
+      } else if (doneElsewhere) {
+        // No card.
       } else if (s.stage === 'code' && !s.pr && idle) {
         push('no-pr');
       } else if (['assess', 'code'].includes(s.stage) && idle) {

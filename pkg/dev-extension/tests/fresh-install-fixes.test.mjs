@@ -193,7 +193,8 @@ test('W1: First steps offers an issue with no open pull request, and counts the 
   assert.equal(issueHasOpenPr(issue(19512, { repo: 'other/repo' }), work), false, 'the same number in another repository');
   assert.equal(firstWork(work).find((o) => o.kind === 'issue').row.number, 19600);
   // GitHub's linked pull requests, read with the issue.
-  assert.match(MY_WORK_ISSUE_FIELDS, /closedByPullRequestsReferences\(first: 1, includeClosedPrs: false\) \{ totalCount \}/);
+  // Its count, and since 2026-12-01 the pull requests themselves (`closingPrs`: rancher/dashboard#20010, closed by a bot's backport).
+  assert.match(MY_WORK_ISSUE_FIELDS, /closedByPullRequestsReferences\(first: \d+, includeClosedPrs: false\) \{ totalCount /);
   assert.equal(myWorkShow({ closedByPullRequestsReferences: { totalCount: 2 } }, 'octocat').linkedPrs, 2);
   const q = myWorkQueue({
     github: {
@@ -342,4 +343,16 @@ test('C7: the SUSE lab connections are a group of their own, behind "Show SUSE l
   assert.match(section, /lab: this\.labOn/);
   assert.match(section, /await saveClusterSetting\('suseLab', on \? 'on' : 'off'\);/);
   assert.match(section, /data-testid="connections-suse-lab-switch"/);
+});
+
+test('an issue\'s closing pull requests, each with whether it merged, whoever wrote it (rancher/dashboard#20010)', () => {
+  const show = myWorkShow({
+    closedByPullRequestsReferences: {
+      totalCount: 1,
+      nodes:      [{ number: 20011, url: 'https://github.com/rancher/dashboard/pull/20011', state: 'MERGED', merged: true, repository: { nameWithOwner: 'Rancher/Dashboard' } }],
+    },
+  }, 'octocat');
+
+  assert.deepEqual(show.closingPrs, [{ repo: 'rancher/dashboard', number: 20011, url: 'https://github.com/rancher/dashboard/pull/20011', state: 'MERGED', merged: true }]);
+  assert.deepEqual(myWorkShow({}, 'octocat').closingPrs, []);
 });
