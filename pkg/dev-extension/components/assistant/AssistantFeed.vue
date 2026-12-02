@@ -6,7 +6,7 @@
  * shows: the dock (AgentPanel) does what a button says.
  */
 import {
-  Row, Spacer, Stack, UiButton, UiIconButton, UiItemCard, UiText,
+  Row, Spacer, Stack, UiButton, UiItemCard, UiText,
 } from '../../ui';
 import { actionsOf, agoOf } from '../../assistant-feed.mjs';
 
@@ -18,7 +18,7 @@ export default {
   name: 'AssistantFeed',
 
   components: {
-    Row, Spacer, Stack, UiButton, UiIconButton, UiItemCard, UiText,
+    Row, Spacer, Stack, UiButton, UiItemCard, UiText,
   },
 
   props: {
@@ -68,34 +68,24 @@ export default {
       >
         {{ section.title }} · {{ section.items.length }}
       </UiText>
+      <!-- The Workbench's own card (its decision layout, stacked for the dock's width, the tone's edge down its side). -->
       <UiItemCard
         v-for="m in section.items"
         :key="m.key"
         as="div"
+        layout="decision"
+        stacked
+        edge
         :tone="toneOf(m)"
         :data-testid="`assistant-message-${ m.kind }`"
       >
         <template #title>
-          <Row
-            gap="2"
-            align="start"
+          <UiText
+            size="sm"
+            :weight="m.unseen && !m.resolvedAt ? 'bold' : 'semibold'"
           >
-            <UiText
-              size="sm"
-              :weight="m.unseen && !m.resolvedAt ? 'bold' : 'semibold'"
-            >
-              {{ m.title }}
-            </UiText>
-            <Spacer />
-            <UiIconButton
-              v-if="!m.live"
-              icon="icon-close"
-              size="sm"
-              :aria-label="`Dismiss “${ m.title }”`"
-              data-testid="assistant-message-dismiss"
-              @click="$emit('dismiss', m)"
-            />
-          </Row>
+            {{ m.title }}
+          </UiText>
         </template>
         <template #meta>
           <UiText
@@ -133,7 +123,7 @@ export default {
           </Stack>
         </template>
         <template
-          v-if="actionsOf(m).length"
+          v-if="actionsOf(m).length || !m.live"
           #footer
         >
           <Row
@@ -150,6 +140,18 @@ export default {
               @click="$emit('act', { message: m, action: a })"
             >
               {{ a.label }}
+            </UiButton>
+            <Spacer />
+            <!-- Put away until it says something new; an agent asking now is not put away, it is answered. -->
+            <UiButton
+              v-if="!m.live"
+              variant="link"
+              size="small"
+              :aria-label="`Dismiss “${ m.title }”`"
+              data-testid="assistant-message-dismiss"
+              @click="$emit('dismiss', m)"
+            >
+              Dismiss
             </UiButton>
           </Row>
         </template>
