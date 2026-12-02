@@ -8,6 +8,7 @@ import {
   Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiLink, UiList, UiListRow, UiText,
 } from '../../ui';
 import { agoOf } from '../../assistant-feed.mjs';
+import { reasonSnoozable } from '../../snooze-reasons.mjs';
 import { NarrowMixin } from '../../design/narrow';
 
 export default {
@@ -62,6 +63,11 @@ export default {
   },
 
   methods: {
+    /** An agent's question is only ever snoozed for a while: no reason for it. */
+    reasonable(item) {
+      return reasonSnoozable(item);
+    },
+
     refOf(item) {
       return item?.repo && item?.number ? `${ String(item.repo).replace(/^[^/]+\//, '') }#${ item.number }` : '';
     },
@@ -197,21 +203,35 @@ export default {
                 Unsnooze
               </UiButton>
               <UiButton
-                v-if="group.id !== '~time'"
+                v-if="reasonable(entry.item)"
                 variant="link"
                 size="small"
-                :aria-label="`Change the reason of ${ titleOf(entry.item) }`"
+                :aria-label="`${ group.id === '~time' ? 'Give a reason to' : 'Change the reason of' } ${ titleOf(entry.item) }`"
                 data-testid="workbench-snoozed-change"
                 @click="$emit('change', entry.item)"
               >
-                Change reason…
+                {{ group.id === '~time' ? 'Add a reason…' : 'Change reason…' }}
               </UiButton>
             </Row>
           </template>
+          <!--
+            Beside the row on a desktop: the reason's link, then Unsnooze at the edge, so every Unsnooze is in one column
+            (the design review's fourth round). A timed one can be given a reason, which moves it under that reason.
+          -->
           <template
             v-if="!narrow"
             #actions
           >
+            <UiButton
+              v-if="reasonable(entry.item)"
+              variant="link"
+              size="small"
+              :aria-label="`${ group.id === '~time' ? 'Give a reason to' : 'Change the reason of' } ${ titleOf(entry.item) }`"
+              data-testid="workbench-snoozed-change"
+              @click="$emit('change', entry.item)"
+            >
+              {{ group.id === '~time' ? 'Add a reason…' : 'Change reason…' }}
+            </UiButton>
             <UiButton
               variant="secondary"
               size="small"
@@ -220,16 +240,6 @@ export default {
               @click="$emit('unsnooze', entry.item)"
             >
               Unsnooze
-            </UiButton>
-            <UiButton
-              v-if="group.id !== '~time'"
-              variant="link"
-              size="small"
-              :aria-label="`Change the reason of ${ titleOf(entry.item) }`"
-              data-testid="workbench-snoozed-change"
-              @click="$emit('change', entry.item)"
-            >
-              Change reason…
             </UiButton>
           </template>
         </UiListRow>
