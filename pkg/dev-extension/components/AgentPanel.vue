@@ -1187,89 +1187,101 @@ export default {
         label="Assistant"
         :weight="orderedSessions.length + 1"
       >
-        <!-- What dev-api says to the person (spec step 2a): above the ask, the most pressing first. -->
-        <Box
-          v-if="feedView.shown.length"
-          pad="4"
-          data-testid="assistant-feed-box"
-        >
-          <AssistantFeed
-            :sections="feedView.sections"
-            :now="assistantFeed.now"
-            @act="actOn"
-            @dismiss="dismissMessage"
-          />
-        </Box>
-        <!-- Signed out, nothing here can start: said first, with the one press that fixes it (2026-12-01b, N5). -->
-        <Box pad-inline="4">
-          <Row
-            v-if="signedOut"
-            gap="3"
-            align="center"
-            justify="between"
-            wrap
-            data-testid="agent-panel-signin"
-          >
-            <UiText as="p">
-              {{ signinCopy.line }}
-            </UiText>
-            <UiButton
-              variant="primary"
-              data-testid="agent-panel-signin-button"
-              @click="signIn"
-            >
-              {{ signinCopy.action }}
-            </UiButton>
-          </Row>
-        </Box>
-        <AssistantComposer
-          ref="assistant"
-          :view="assistantLive.view"
-          :with-workbench="!!assistantLive.snapshot"
-          :counts="assistantLive.counts"
-          :intent="assistantLive.intent"
-          :opened="assistantLive.opened"
-          :busy="assistantBusy"
-          :pending="pendingAsk"
-          :error="assistantError"
-          @ask="askAssistant"
-          @open-pending="openPending"
-        />
         <!--
-          The panel's other starters (onboarding P4, R16): a prompt that fills a new conversation's box without
-          sending. "What should I work on first?" is the Assistant's own now, so it is not offered twice.
+          One scroller for the whole tab: the tab panel is a flex column that hides its overflow (for a terminal), so the
+          feed and the ask, taller together than the dock, overlapped rather than scrolled.
         -->
         <Box
-          v-if="!loading"
-          pad="4"
-          data-testid="agent-panel-start"
+          fill
+          scroll="y"
+          data-testid="assistant-scroller"
         >
-          <Stack gap="2">
-            <UiText
-              size="xs"
-              weight="semibold"
-              tone="muted"
+          <Box :shrink="false">
+            <!-- What dev-api says to the person (spec step 2a): above the ask, the most pressing first. -->
+            <Box
+              v-if="feedView.shown.length"
+              pad="4"
+              data-testid="assistant-feed-box"
             >
-              Other things to ask
-            </UiText>
-            <UiText
-              as="p"
-              size="sm"
-              tone="secondary"
-            >
-              It can also act for you when you ask: it sees everything in Workbench on this Rancher and acts as you, with your access. Pick a prompt to start a conversation with it, then change it or send it.
-            </UiText>
-            <Stack gap="1">
-              <UiLinkAction
-                v-for="prompt in otherPrompts"
-                :key="prompt"
-                data-testid="agent-panel-prompt"
-                @click="pickPrompt(prompt)"
+              <AssistantFeed
+                :sections="feedView.sections"
+                :now="assistantFeed.now"
+                @act="actOn"
+                @dismiss="dismissMessage"
+              />
+            </Box>
+            <!-- Signed out, nothing here can start: said first, with the one press that fixes it (2026-12-01b, N5). -->
+            <Box pad-inline="4">
+              <Row
+                v-if="signedOut"
+                gap="3"
+                align="center"
+                justify="between"
+                wrap
+                data-testid="agent-panel-signin"
               >
-                {{ prompt }}
-              </UiLinkAction>
-            </Stack>
-          </Stack>
+                <UiText as="p">
+                  {{ signinCopy.line }}
+                </UiText>
+                <UiButton
+                  variant="primary"
+                  data-testid="agent-panel-signin-button"
+                  @click="signIn"
+                >
+                  {{ signinCopy.action }}
+                </UiButton>
+              </Row>
+            </Box>
+            <AssistantComposer
+              ref="assistant"
+              :view="assistantLive.view"
+              :with-workbench="!!assistantLive.snapshot"
+              :counts="assistantLive.counts"
+              :intent="assistantLive.intent"
+              :opened="assistantLive.opened"
+              :busy="assistantBusy"
+              :pending="pendingAsk"
+              :error="assistantError"
+              @ask="askAssistant"
+              @open-pending="openPending"
+            />
+            <!--
+              The panel's other starters (onboarding P4, R16): a prompt that fills a new conversation's box without
+              sending. "What should I work on first?" is the Assistant's own now, so it is not offered twice.
+            -->
+            <Box
+              v-if="!loading"
+              pad="4"
+              data-testid="agent-panel-start"
+            >
+              <Stack gap="2">
+                <UiText
+                  size="xs"
+                  weight="semibold"
+                  tone="muted"
+                >
+                  Other things to ask
+                </UiText>
+                <UiText
+                  as="p"
+                  size="sm"
+                  tone="secondary"
+                >
+                  It can also act for you when you ask: it sees everything in Workbench on this Rancher and acts as you, with your access. Pick a prompt to start a conversation with it, then change it or send it.
+                </UiText>
+                <Stack gap="1">
+                  <UiLinkAction
+                    v-for="prompt in otherPrompts"
+                    :key="prompt"
+                    data-testid="agent-panel-prompt"
+                    @click="pickPrompt(prompt)"
+                  >
+                    {{ prompt }}
+                  </UiLinkAction>
+                </Stack>
+              </Stack>
+            </Box>
+          </Box>
         </Box>
       </Tab>
       <Tab
