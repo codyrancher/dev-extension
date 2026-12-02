@@ -122,8 +122,8 @@
     },
     "UiButton": {
       "source": "ui/base/UiButton.vue",
-      "purpose": "Standard action button wrapping Rancher's RcButton; carries the result of what it started (busy, then done with an optional doneLabel). Heights from the tokens: xs 24, small 28, medium 32, large 44; `variant=\"danger\"` for a destructive action: the error color on the secondary's shape, never filled, an error tint on hover and press",
-      "props": ["variant", "size", "leftIcon", "rightIcon", "disabled", "minWidth", "busy", "done", "doneLabel", "flush"],
+      "purpose": "Standard action button wrapping Rancher's RcButton; carries the result of what it started (busy, then done with an optional doneLabel). Heights from the tokens: xs 24, small 28, medium 32, large 44; `variant=\"danger\"` for a destructive action: the error color on the secondary's shape, never filled, an error tint on hover and press; `muted` draws a link in the muted color (a Dismiss beside real actions)",
+      "props": ["variant", "size", "leftIcon", "rightIcon", "disabled", "minWidth", "busy", "done", "doneLabel", "flush", "muted"],
       "replaces": ["button"]
     },
     "UiIconButton": {

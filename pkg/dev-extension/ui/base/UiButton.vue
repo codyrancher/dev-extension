@@ -88,6 +88,15 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * A link in the muted color, the body's on hover (`variant="link"`): a word beside a row's real actions that is
+     * not one of them - a feed item's Dismiss, as UiNoticeRow draws its own (the Assistant, 2026-12-02).
+     */
+    muted: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   computed: {
@@ -103,7 +112,7 @@ export default {
   <RcButton
     v-clean-tooltip="title || undefined"
     class="ui-button"
-    :class="[`ui-button--${ size }`, { 'ui-button--uniform': !!minWidth, 'ui-button--done': done && !spinning, 'ui-button--danger': variant === 'danger', 'ui-button--success': variant === 'success', 'ui-button--flush': flush }]"
+    :class="[`ui-button--${ size }`, { 'ui-button--uniform': !!minWidth, 'ui-button--done': done && !spinning, 'ui-button--danger': variant === 'danger', 'ui-button--success': variant === 'success', 'ui-button--flush': flush, 'ui-button--muted': muted }]"
     :style="minWidth ? { minWidth } : undefined"
     :variant="variant === 'danger' || variant === 'success' ? 'secondary' : variant"
     :size="size === 'xs' ? 'small' : size"
@@ -173,6 +182,13 @@ export default {
   min-height:  var(--ui-button-flush-h, 24px);
   padding:     0;
   gap:         var(--dev-space-2);
+}
+
+// A muted link: the muted color (4.5:1 on the page in both themes), the body's on hover, over RcButton's link color.
+.ui-button.ui-button--muted.variant-link {
+  color: var(--muted);
+
+  &:hover:not(:disabled) { color: var(--body-text); }
 }
 
 // The error color on the secondary's shape: 4.5:1 or more on the page in both themes. Over the secondary's own colors,

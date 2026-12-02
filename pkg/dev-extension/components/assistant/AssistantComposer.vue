@@ -12,8 +12,9 @@
  *   - an ask on its way is said here ("ranking 22 Fleet cards · Quick") until its conversation is working.
  */
 import {
-  Box, Row, Spacer, Stack, UiButton, UiChip, UiIconButton, UiMenuItem, UiSpinner, UiText, UiTextarea,
+  Box, Row, Spacer, Stack, UiButton, UiChip, UiHeading, UiIconButton, UiMenuItem, UiSpinner, UiText, UiTextarea,
 } from '../../ui';
+import { isNarrow } from '../../design/narrow';
 import {
   ASSISTANT_INTENTS, ASSISTANT_SCOPES, ASSISTANT_TIMES, ASSISTANT_DEPTHS, ASSISTANT_DEFAULTS, composeAsk, defaultIntent,
 } from '../../assistant-prompts.mjs';
@@ -26,7 +27,7 @@ export default {
   name: 'AssistantComposer',
 
   components: {
-    Box, Row, Spacer, Stack, UiButton, UiChip, UiIconButton, UiMenuItem, UiSpinner, UiText, UiTextarea,
+    Box, Row, Spacer, Stack, UiButton, UiChip, UiHeading, UiIconButton, UiMenuItem, UiSpinner, UiText, UiTextarea,
   },
 
   props: {
@@ -68,6 +69,14 @@ export default {
       type:    String,
       default: '',
     },
+    /**
+     * The feed has something to read (design round 1, 2026-12-02): the ask is one line over it - its sentence, Change
+     * and Ask - until the person opens its options, or comes by the Workbench's Suggested work (`opened`).
+     */
+    quiet: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['ask', 'open-pending'],
@@ -80,13 +89,19 @@ export default {
       asks:   readAsks(),
       LABEL_WIDTH,
       /** Seconds since the ask on its way was made, while it is. */
-      waited: 0,
+      waited:   0,
+      /** Its options open over a feed (`quiet`): by Change, or by coming for it. */
+      expanded: false,
     };
   },
 
   computed: {
     TIMES:  () => ASSISTANT_TIMES,
     DEPTHS: () => ASSISTANT_DEPTHS,
+    /** The options shown: always with nothing in the feed, else when opened for them. */
+    full() {
+      return !this.quiet || this.expanded;
+    },
     scope() {
       return this.withWorkbench ? this.picked.scope : 'all';
     },
@@ -97,11 +112,11 @@ export default {
     intents() {
       return ASSISTANT_INTENTS.map((i) => ({ ...i, count: this.here ? this.here[i.id] ?? null : null, why: this.here?.why?.[i.id] || '' }));
     },
-    /** "This view · Fleet" when a view narrows the Workbench; "Everything shown" always. */
+    /** The saved view by its name ("Fleet") or "This filter"; "All of Workbench" always. */
     scopes() {
       return ASSISTANT_SCOPES.map((s) => ({
         ...s,
-        label: s.id === 'view' && this.view ? `This view · ${ this.view }` : s.label,
+        label: s.id === 'view' && this.view ? this.view : s.label,
         count: this.counts?.[s.id === 'view' ? 'view' : 'all']?.cards ?? null,
       })).filter((s) => s.id !== 'view' || this.withWorkbench);
     },
@@ -154,9 +169,19 @@ export default {
       immediate: true,
     },
     opened: {
-      handler() {
+      handler(now, before) {
         this.picked = { ...this.picked, intent: this.intent || defaultIntent(this.here) };
         this.asks = readAsks();
+        // Came by Suggested work: the options open, and on a desktop the cursor is in the ask (a phone keeps its keyboard down).
+        if (before !== undefined) {
+          this.expanded = true;
+          this.$nextTick(() => {
+            this.$el?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+            if (!isNarrow()) {
+              this.$el?.querySelector?.('textarea')?.focus?.({ preventScroll: true });
+            }
+          });
+        }
       },
       immediate: true,
     },
@@ -206,6 +231,10 @@ export default {
     forget(a) {
       this.asks = forgetAsk(a.text);
     },
+    /** Its answer came (the dock): back to its one line over the feed. */
+    fold() {
+      this.expanded = false;
+    },
     /** After an ask: the list as kept (the dock keeps it). */
     reload() {
       this.asks = readAsks();
@@ -220,26 +249,81 @@ export default {
     data-testid="assistant-composer"
   >
     <Stack gap="4">
-      <Stack gap="1">
-        <UiText
-          size="md"
-          weight="semibold"
+      <Row
+        gap="3"
+        align="center"
+      >
+        <Box
+          fill
+          min-width="0"
         >
-          Suggested work
-        </UiText>
-        <UiText
-          size="sm"
-          tone="secondary"
+          <Stack gap="1">
+            <UiHeading :level="3">
+              Suggested work
+            </UiHeading>
+            <UiText
+              v-if="!full"
+              size="sm"
+              tone="secondary"
+              truncate
+              data-testid="assistant-summary"
+            >
+              {{ text }}
+            </UiText>
+            <UiText
+              v-else
+              size="sm"
+              tone="secondary"
+            >
+              The agent ranks your Workbench cards and says why. Nothing starts until you press.
+            </UiText>
+          </Stack>
+        </Box>
+        <template v-if="!full">
+          <UiButton
+            variant="link"
+            size="small"
+            flush
+            aria-expanded="false"
+            data-testid="assistant-change"
+            @click="expanded = true"
+          >
+            Change
+          </UiButton>
+          <UiButton
+            variant="primary"
+            size="small"
+            :busy="busy"
+            :disabled="!text.trim()"
+            data-testid="assistant-ask"
+            @click="ask"
+          >
+            Ask
+          </UiButton>
+        </template>
+        <UiButton
+          v-else-if="quiet"
+          variant="link"
+          size="small"
+          flush
+          muted
+          aria-expanded="true"
+          data-testid="assistant-hide-options"
+          @click="expanded = false"
         >
-          Pick what you want and how long you have. The agent ranks the work Workbench lists for you, says why, and
-          names the button to press. It only suggests: nothing starts until you press.
-        </UiText>
-      </Stack>
+          Hide options
+        </UiButton>
+      </Row>
 
-      <Stack gap="2">
+      <Stack
+        v-if="full"
+        gap="2"
+      >
         <Row
           gap="2"
           wrap
+          role="group"
+          aria-label="I want to"
           data-testid="assistant-intents"
         >
           <Box :min-width="LABEL_WIDTH">
@@ -254,6 +338,7 @@ export default {
             v-for="i in intents"
             :key="i.id"
             :selected="picked.intent === i.id"
+            :solid="picked.intent === i.id"
             :aria-pressed="picked.intent === i.id ? 'true' : 'false'"
             :title="i.why"
             :data-testid="`assistant-intent-${ i.id }`"
@@ -264,7 +349,7 @@ export default {
               v-if="i.count !== null"
               as="span"
               size="xs"
-              tone="muted"
+              :tone="picked.intent === i.id ? 'default' : 'muted'"
               tabular
             >
               {{ i.count }}
@@ -275,6 +360,8 @@ export default {
           v-if="scopes.length > 1"
           gap="2"
           wrap
+          role="group"
+          aria-label="From"
           data-testid="assistant-scopes"
         >
           <Box :min-width="LABEL_WIDTH">
@@ -289,6 +376,7 @@ export default {
             v-for="s in scopes"
             :key="s.id"
             :selected="picked.scope === s.id"
+            :solid="picked.scope === s.id"
             :aria-pressed="picked.scope === s.id ? 'true' : 'false'"
             :data-testid="`assistant-scope-${ s.id }`"
             @click="pick('scope', s.id)"
@@ -298,7 +386,7 @@ export default {
               v-if="s.count !== null"
               as="span"
               size="xs"
-              tone="muted"
+              :tone="picked.scope === s.id ? 'default' : 'muted'"
               tabular
             >
               {{ s.count }}
@@ -308,6 +396,8 @@ export default {
         <Row
           gap="2"
           wrap
+          role="group"
+          aria-label="I have"
           data-testid="assistant-times"
         >
           <Box :min-width="LABEL_WIDTH">
@@ -322,6 +412,7 @@ export default {
             v-for="t in TIMES"
             :key="t.id"
             :selected="picked.time === t.id"
+            :solid="picked.time === t.id"
             :aria-pressed="picked.time === t.id ? 'true' : 'false'"
             :data-testid="`assistant-time-${ t.id }`"
             @click="pick('time', t.id)"
@@ -333,6 +424,8 @@ export default {
         <Row
           gap="2"
           wrap
+          role="group"
+          aria-label="Depth"
           data-testid="assistant-depths"
         >
           <Box :min-width="LABEL_WIDTH">
@@ -340,13 +433,14 @@ export default {
               size="sm"
               tone="muted"
             >
-              Answer
+              Depth
             </UiText>
           </Box>
           <UiChip
             v-for="d in DEPTHS"
             :key="d.id"
             :selected="picked.depth === d.id"
+            :solid="picked.depth === d.id"
             :aria-pressed="picked.depth === d.id ? 'true' : 'false'"
             :data-testid="`assistant-depth-${ d.id }`"
             @click="pick('depth', d.id)"
@@ -356,7 +450,10 @@ export default {
         </Row>
       </Stack>
 
-      <Stack gap="2">
+      <Stack
+        v-if="full"
+        gap="2"
+      >
         <UiTextarea
           :model-value="text"
           :rows="3"
@@ -408,6 +505,11 @@ export default {
             Ask
           </UiButton>
         </Row>
+      </Stack>
+      <Stack
+        v-if="error || pending"
+        gap="2"
+      >
         <UiText
           v-if="error"
           size="sm"
@@ -416,7 +518,7 @@ export default {
         >
           {{ error }}
         </UiText>
-          <!-- An ask on its way: said here, under its Ask, until the agent has answered; then that tab opens. -->
+        <!-- An ask on its way: said here, under its Ask, until the agent has answered; then that tab opens. -->
         <Row
           v-if="pending"
           gap="2"
@@ -448,7 +550,7 @@ export default {
 
       <!-- The person's asks in this browser: starred first, then the newest; a press puts one back in the box. -->
       <Stack
-        v-if="asks.length"
+        v-if="full && asks.length"
         gap="1"
         data-testid="assistant-asks"
       >

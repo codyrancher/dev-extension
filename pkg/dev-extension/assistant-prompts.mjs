@@ -52,9 +52,10 @@ export function depthLaunch(depth) {
 
 /** Which of the person's work: what the Workbench shows now (its tab and filter), or all of it. */
 export const ASSISTANT_SCOPES = [
-  { id: 'view', label: 'This view' },
-  // Not "all": the repositories the person left out of the Workbench are left out here too (the review, 2026-12-02).
-  { id: 'all', label: 'Everything shown' },
+  // The Workbench's filter (or its saved view, by name - the composer says it): what the person narrowed it to.
+  { id: 'view', label: 'This filter' },
+  // The Workbench's whole count (its header's): the repositories the person left out are left out here too.
+  { id: 'all', label: 'All of Workbench' },
 ];
 
 export const ASSISTANT_DEFAULTS = {

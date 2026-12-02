@@ -1,24 +1,30 @@
 <script>
 /**
  * The Assistant's feed (spec step 2a): what dev-api says to the person - a review asked of them, an automation's run,
- * an agent stopped on a question - as cards in sections (assistant-feed.mjs): Needs you, Today, Earlier. Each card says
- * what it is about, why it is here and when, and has its own button and a dismiss; one done elsewhere says so. It only
- * shows: the dock (AgentPanel) does what a button says.
+ * an agent stopped on a question, the picks of their own ask - in sections (assistant-feed.mjs): Needs you and Picks
+ * for you as cards, Today and Earlier as one row each, Earlier folded.
+ *
+ * Design round 1 (2026-12-02): each reads by the words the person knows it by (the pull request's or the issue's
+ * title, the agent's question) with who, where it stands, its reference and when in one muted line (faceOf); one button
+ * a message - the Workbench card's own where the Workbench has that card - and a quiet Dismiss. It only shows: the dock
+ * (AgentPanel) does what a button says.
  */
 import {
-  Box, Row, Spacer, Stack, UiButton, UiChip, UiItemCard, UiLink, UiText,
+  Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiHeading, UiItemCard, UiLink, UiList, UiListRow, UiText,
 } from '../../ui';
-import { actionsOf, agoOf } from '../../assistant-feed.mjs';
+import {
+  actionsOf, agoOf, faceOf, rowStateOf, shortRef,
+} from '../../assistant-feed.mjs';
 
 const TONES = {
-  asking: 'asking', needs: 'attention', fyi: 'muted', idea: 'muted',
+  asking: 'asking', needs: 'attention', fyi: 'muted', idea: 'accent',
 };
 
 export default {
   name: 'AssistantFeed',
 
   components: {
-    Box, Row, Spacer, Stack, UiButton, UiChip, UiItemCard, UiLink, UiText,
+    Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiHeading, UiItemCard, UiLink, UiList, UiListRow, UiText,
   },
 
   props: {
@@ -32,40 +38,80 @@ export default {
       type:    Number,
       default: () => Date.now(),
     },
-    /** A pick's own button (the Workbench card's, step 2b): `{ label, starts, does }`, or null when My Work is not drawn. */
+    /** A Workbench card's own button by its reference (step 2b): `{ label, starts, does }`, or null when My Work is not drawn. */
     pickButton: {
       type:    Function,
       default: () => null,
+    },
+    /** The Automations page's address, for an automation's name in a run's line. */
+    automationsHref: {
+      type:    String,
+      default: '',
     },
   },
 
   emits: ['act', 'dismiss', 'pick', 'ask-about', 'followup'],
 
   data() {
-    return { confirming: '' };
+    return {
+      /** The pick or card button asking first (`<message key>|<ref>`). */
+      confirming:  '',
+      /** What was pressed on a pick, by `<message key>|<ref>`: its button's words, said in its place. */
+      pressed:     {},
+      earlierOpen: false,
+    };
   },
 
   methods: {
     actionsOf,
-    agoOf,
+    faceOf,
+    rowStateOf,
+    shortRef,
     toneOf(m) {
       return m.resolvedAt ? 'done' : (TONES[m.level] || 'muted');
     },
-    /** A pick pressed: a start asks first, on the pick itself; anything else goes at once. */
+    ago(m) {
+      return agoOf(m.updatedAt || m.at, this.now);
+    },
+    /** A message's one button: the Workbench card's own, for a review whose card the Workbench has. */
+    buttonOf(m) {
+      const a = actionsOf(m)[0];
+      const card = a?.ref ? this.pickButton(a.ref) : null;
+
+      return a && card ? {
+        ...a, id: 'card', label: card.label, external: false, starts: card.starts,
+      } : a || null;
+    },
+    /** A message's button pressed: the card's (asking first for a start, on the card), else what the action says. */
+    act(m) {
+      const a = this.buttonOf(m);
+
+      if (a?.id === 'card') {
+        this.press(m, { ref: a.ref, url: m.url, title: faceOf(m).title });
+      } else if (a) {
+        this.$emit('act', { message: m, action: a });
+      }
+    },
+    /** A pick (or a card's button) pressed: a start asks first, in its place; anything else goes at once. */
     press(m, p) {
       const button = this.pickButton(p.ref);
+      const key = `${ m.key }|${ p.ref }`;
 
-      if (button?.starts && this.confirming !== `${ m.key }|${ p.ref }`) {
-        this.confirming = `${ m.key }|${ p.ref }`;
+      if (button?.starts && this.confirming !== key) {
+        this.confirming = key;
 
         return;
       }
       this.confirming = '';
+      if (button) {
+        this.pressed = { ...this.pressed, [key]: button.label };
+      }
       this.$emit('pick', { message: m, pick: p });
     },
-    /** Why it is here, and when: "Nancy asked you by name · 3 min ago". */
-    metaOf(m) {
-      return [m.why, agoOf(m.updatedAt || m.at, this.now)].filter(Boolean).join(' · ');
+    confirmOf(ref) {
+      const button = this.pickButton(ref);
+
+      return button ? `${ button.label } on ${ shortRef(ref) }? It ${ button.does }.` : '';
     },
   },
 };
@@ -73,7 +119,7 @@ export default {
 
 <template>
   <Stack
-    gap="4"
+    gap="5"
     data-testid="assistant-feed"
   >
     <Stack
@@ -82,222 +128,415 @@ export default {
       gap="2"
       :data-testid="`assistant-feed-${ section.id }`"
     >
-      <UiText
-        size="xs"
-        weight="semibold"
-        tone="muted"
+      <Row
+        gap="2"
+        align="baseline"
       >
-        {{ section.title }} · {{ section.items.length }}
-      </UiText>
-      <!-- The Workbench's own card (its decision layout, stacked for the dock's width, the tone's edge down its side). -->
-      <UiItemCard
-        v-for="m in section.items"
-        :key="m.key"
-        as="div"
-        layout="decision"
-        stacked
-        edge
-        :tone="toneOf(m)"
-        :data-testid="`assistant-message-${ m.kind }`"
-      >
-        <template #title>
-          <UiText
-            size="sm"
-            :weight="m.unseen && !m.resolvedAt ? 'bold' : 'semibold'"
-          >
-            {{ m.title }}
-          </UiText>
-        </template>
-        <template #meta>
-          <UiText
-            size="xs"
-            tone="muted"
-          >
-            {{ metaOf(m) }}
-          </UiText>
-        </template>
-        <!-- An ask's picks (step 2b): each the Workbench card's own button, Ask about this, and its link. -->
-        <template
-          v-if="m.kind === 'suggestion' && (m.picks || []).length"
-          #detail
+        <UiHeading :level="3">
+          {{ section.title }}
+        </UiHeading>
+        <UiText
+          size="sm"
+          tone="muted"
+          tabular
         >
-          <Stack gap="2">
-            <Box
-              v-for="(p, i) in m.picks"
-              :key="p.ref"
-              pad="2"
-              bordered
-              radius="ctl"
-              :data-testid="`assistant-pick-${ i + 1 }`"
+          {{ section.items.length }}
+        </UiText>
+        <template v-if="section.id === 'earlier'">
+          <Spacer />
+          <UiButton
+            variant="link"
+            size="small"
+            flush
+            muted
+            :aria-expanded="earlierOpen ? 'true' : 'false'"
+            data-testid="assistant-earlier-toggle"
+            @click="earlierOpen = !earlierOpen"
+          >
+            {{ earlierOpen ? 'Hide' : 'Show' }}
+          </UiButton>
+        </template>
+      </Row>
+
+      <!-- Today and Earlier: one row each, its state glyph, its one button and Dismiss at the end. -->
+      <UiList
+        v-if="section.compact && (section.id !== 'earlier' || earlierOpen)"
+        boxed
+        :label="section.title"
+      >
+        <UiListRow
+          v-for="m in section.items"
+          :key="m.key"
+          :state="rowStateOf(m)"
+          :marker="m.unseen && !m.resolvedAt"
+          :data-testid="`assistant-message-${ m.kind }`"
+        >
+          <template #title>
+            <UiText
+              size="sm"
+              weight="medium"
             >
-              <Stack gap="1">
-                <Row
-                  gap="1"
-                  wrap
-                >
-                  <UiText
-                    size="sm"
-                    weight="semibold"
-                  >
-                    {{ i + 1 }}.
-                  </UiText>
-                  <UiLink
-                    :href="p.url"
-                    external
-                  >
-                    {{ p.ref }}
-                  </UiLink>
-                </Row>
-                <UiText
-                  size="sm"
-                  weight="semibold"
-                >
-                  {{ p.title }}
-                </UiText>
-                <UiText
-                  v-if="p.why"
-                  size="sm"
-                >
-                  {{ p.why }}
-                </UiText>
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  {{ [p.effort && `Effort: ${ p.effort }`, p.next && !pickButton(p.ref) && `Next on its card: ${ p.next }`].filter(Boolean).join(' · ') }}
-                </UiText>
-                <!-- A start says what it does first, here on the pick (nothing else asks first in the dock). -->
-                <Row
-                  v-if="confirming === `${ m.key }|${ p.ref }`"
-                  gap="2"
-                  wrap
-                  role="group"
-                  :aria-label="`${ pickButton(p.ref) && pickButton(p.ref).label } on ${ p.ref }?`"
-                >
-                  <UiText size="xs">
-                    {{ pickButton(p.ref) && pickButton(p.ref).label }} on {{ p.ref }}? It {{ pickButton(p.ref) && pickButton(p.ref).does }}.
-                  </UiText>
-                  <UiButton
-                    variant="primary"
-                    size="small"
-                    data-testid="assistant-pick-confirm"
-                    @click="press(m, p)"
-                  >
-                    {{ pickButton(p.ref) && pickButton(p.ref).label }}
-                  </UiButton>
-                  <UiButton
-                    variant="link"
-                    size="small"
-                    flush
-                    @click="confirming = ''"
-                  >
-                    Not now
-                  </UiButton>
-                </Row>
-                <Row
-                  v-else
-                  gap="2"
-                  wrap
-                >
-                  <UiButton
-                    :variant="i === 0 ? 'primary' : 'secondary'"
-                    size="small"
-                    :right-icon="pickButton(p.ref) ? '' : 'external-link'"
-                    data-testid="assistant-pick-press"
-                    @click="pickButton(p.ref) ? press(m, p) : $emit('pick', { message: m, pick: p })"
-                  >
-                    {{ pickButton(p.ref) ? pickButton(p.ref).label : 'Open on GitHub' }}
-                  </UiButton>
-                  <UiButton
-                    variant="secondary"
-                    size="small"
-                    data-testid="assistant-pick-ask"
-                    @click="$emit('ask-about', { message: m, pick: p })"
-                  >
-                    Ask about this
-                  </UiButton>
-                </Row>
-              </Stack>
-            </Box>
-            <!-- The agent's follow-ups: a press asks it, in the same conversation. -->
-            <Row
-              v-if="(m.followups || []).length"
-              gap="2"
-              wrap
-              data-testid="assistant-followups"
-            >
-              <UiChip
-                v-for="f in m.followups"
-                :key="f"
-                size="sm"
-                @click="$emit('followup', { message: m, text: f })"
+              <UiText
+                v-if="m.unseen && !m.resolvedAt"
+                as="span"
+                sr-only
               >
-                {{ f }}
-              </UiChip>
-            </Row>
-          </Stack>
-        </template>
-        <template
-          v-if="m.text || m.result || m.resolvedAt"
-          #excerpt
-        >
-          <Stack gap="1">
-            <UiText
-              v-if="m.text"
-              size="sm"
-            >
-              {{ m.text }}
+                New:
+              </UiText>
+              {{ faceOf(m).title }}
             </UiText>
+          </template>
+          <template #meta>
             <UiText
-              v-if="m.result"
-              size="sm"
-              tone="secondary"
-            >
-              {{ m.result }}
-            </UiText>
-            <UiText
-              v-if="m.resolvedAt"
               size="xs"
               tone="muted"
             >
-              Done · {{ m.resolvedWhy || 'handled elsewhere' }}
+              <template v-if="faceOf(m).automation">
+                Your
+                <UiLink
+                  :href="automationsHref || undefined"
+                  tone="muted"
+                  data-testid="assistant-message-automations"
+                  @click.prevent="$emit('act', { message: m, action: { id: 'automations' } })"
+                >{{ faceOf(m).automation }}</UiLink>
+                automation ·
+              </template>
+              {{ faceOf(m).lead }}
+              <template v-if="faceOf(m).ref && faceOf(m).url">
+                · <UiLink
+                  :href="faceOf(m).url"
+                  external
+                  tone="muted"
+                >{{ shortRef(faceOf(m).ref) }}</UiLink>
+              </template>
+              · {{ ago(m) }}
+              <template v-if="m.resolvedAt">
+                · Done: {{ m.resolvedWhy || 'handled elsewhere' }}
+              </template>
+              <template v-else-if="faceOf(m).note">
+                · {{ faceOf(m).note }}
+              </template>
             </UiText>
-          </Stack>
-        </template>
-        <template
-          v-if="actionsOf(m).length || !m.live"
-          #footer
-        >
-          <Row
-            gap="2"
-            wrap
+          </template>
+          <template
+            v-if="buttonOf(m) || !m.live"
+            #actions
           >
             <UiButton
-              v-for="a in actionsOf(m)"
-              :key="a.id"
-              :variant="a.primary ? 'primary' : 'secondary'"
+              v-if="buttonOf(m)"
+              variant="secondary"
               size="small"
-              :right-icon="a.external ? 'external-link' : ''"
-              :data-testid="`assistant-message-${ a.id }`"
-              @click="$emit('act', { message: m, action: a })"
+              :right-icon="buttonOf(m).external ? 'external-link' : ''"
+              :data-testid="`assistant-message-${ buttonOf(m).id }`"
+              @click="act(m)"
             >
-              {{ a.label }}
+              {{ buttonOf(m).label }}
             </UiButton>
-            <Spacer />
-            <!-- Put away until it says something new; an agent asking now is not put away, it is answered. -->
             <UiButton
               v-if="!m.live"
               variant="link"
               size="small"
-              :aria-label="`Dismiss “${ m.title }”`"
+              muted
+              :aria-label="`Dismiss “${ faceOf(m).title }”`"
               data-testid="assistant-message-dismiss"
               @click="$emit('dismiss', m)"
             >
               Dismiss
             </UiButton>
-          </Row>
-        </template>
-      </UiItemCard>
+          </template>
+        </UiListRow>
+      </UiList>
+
+      <!-- Needs you and the picks: the Workbench's own card (decision layout, stacked for the dock, its tone's edge). -->
+      <template v-else-if="!section.compact">
+        <UiItemCard
+          v-for="m in section.items"
+          :key="m.key"
+          as="div"
+          layout="decision"
+          stacked
+          edge
+          :tone="toneOf(m)"
+          :data-testid="`assistant-message-${ m.kind }`"
+        >
+          <template #title>
+            <UiText
+              size="sm"
+              weight="semibold"
+            >
+              {{ faceOf(m).title }}
+            </UiText>
+          </template>
+          <template #meta>
+            <Row
+              gap="2"
+              align="center"
+              wrap
+            >
+              <UiBadge
+                v-if="m.unseen && !m.resolvedAt"
+                tone="accent"
+                size="xs"
+                data-testid="assistant-message-new"
+              >
+                New
+              </UiBadge>
+              <UiText
+                size="xs"
+                tone="muted"
+              >
+                <template v-if="faceOf(m).automation">
+                  Your
+                  <UiLink
+                    :href="automationsHref || undefined"
+                    tone="muted"
+                    data-testid="assistant-message-automations"
+                    @click.prevent="$emit('act', { message: m, action: { id: 'automations' } })"
+                  >{{ faceOf(m).automation }}</UiLink>
+                  automation ·
+                </template>
+                {{ m.kind === 'suggestion' ? m.why : faceOf(m).lead }}
+                <template v-if="faceOf(m).ref && faceOf(m).url">
+                  · <UiLink
+                    :href="faceOf(m).url"
+                    external
+                    tone="muted"
+                  >{{ shortRef(faceOf(m).ref) }}</UiLink>
+                </template>
+                · {{ ago(m) }}
+              </UiText>
+            </Row>
+          </template>
+
+          <template
+            v-if="faceOf(m).note"
+            #excerpt
+          >
+            <UiText
+              size="sm"
+              tone="secondary"
+            >
+              {{ faceOf(m).note }}
+            </UiText>
+          </template>
+
+          <!-- An ask's picks (step 2b): the title first with its effort, the reference and why under it, the card's own button. -->
+          <template
+            v-if="m.kind === 'suggestion' && (m.picks || []).length"
+            #detail
+          >
+            <Stack gap="3">
+              <template
+                v-for="(p, i) in m.picks"
+                :key="p.ref"
+              >
+                <Divider v-if="i" />
+                <Stack
+                  gap="1"
+                  :data-testid="`assistant-pick-${ i + 1 }`"
+                >
+                  <Row
+                    gap="2"
+                    align="start"
+                  >
+                    <UiText
+                      size="sm"
+                      weight="semibold"
+                    >
+                      {{ i + 1 }}. {{ p.title }}
+                    </UiText>
+                    <Spacer />
+                    <UiBadge
+                      v-if="p.effort"
+                      size="xs"
+                      data-testid="assistant-pick-effort"
+                    >
+                      {{ p.effort }}
+                    </UiBadge>
+                  </Row>
+                  <UiText
+                    size="sm"
+                    tone="secondary"
+                  >
+                    <UiLink
+                      :href="p.url"
+                      external
+                    >{{ shortRef(p.ref) }}</UiLink>
+                    <template v-if="p.why">
+                      · {{ p.why }}
+                    </template>
+                  </UiText>
+                  <UiText
+                    v-if="p.next && !pickButton(p.ref)"
+                    size="xs"
+                    tone="muted"
+                  >
+                    Next on its Workbench card: {{ p.next }}
+                  </UiText>
+                  <!-- Pressed: said in its place; the card is where it goes on. -->
+                  <UiText
+                    v-if="pressed[`${ m.key }|${ p.ref }`]"
+                    size="sm"
+                    tone="done"
+                    role="status"
+                    data-testid="assistant-pick-pressed"
+                  >
+                    {{ pressed[`${ m.key }|${ p.ref }`] }}: pressed. Its Workbench card shows how it goes.
+                  </UiText>
+                  <!-- A start says what it does first, here on the pick (nothing else asks first in the dock). -->
+                  <Row
+                    v-else-if="confirming === `${ m.key }|${ p.ref }`"
+                    gap="2"
+                    align="center"
+                    wrap
+                    role="group"
+                    :aria-label="confirmOf(p.ref)"
+                  >
+                    <UiText size="sm">
+                      {{ confirmOf(p.ref) }}
+                    </UiText>
+                    <UiButton
+                      variant="primary"
+                      size="small"
+                      data-testid="assistant-pick-confirm"
+                      @click="press(m, p)"
+                    >
+                      {{ pickButton(p.ref) && pickButton(p.ref).label }}
+                    </UiButton>
+                    <UiButton
+                      variant="link"
+                      size="small"
+                      flush
+                      @click="confirming = ''"
+                    >
+                      Not now
+                    </UiButton>
+                  </Row>
+                  <Row
+                    v-else
+                    gap="3"
+                    align="center"
+                    wrap
+                  >
+                    <UiButton
+                      :variant="i === 0 ? 'primary' : 'secondary'"
+                      size="small"
+                      :right-icon="pickButton(p.ref) ? '' : 'external-link'"
+                      data-testid="assistant-pick-press"
+                      @click="pickButton(p.ref) ? press(m, p) : $emit('pick', { message: m, pick: p })"
+                    >
+                      {{ pickButton(p.ref) ? pickButton(p.ref).label : 'Open on GitHub' }}
+                    </UiButton>
+                    <UiButton
+                      variant="link"
+                      size="small"
+                      flush
+                      data-testid="assistant-pick-ask"
+                      @click="$emit('ask-about', { message: m, pick: p })"
+                    >
+                      Ask about this
+                    </UiButton>
+                  </Row>
+                </Stack>
+              </template>
+              <!-- The agent's follow-ups: a press asks it, in the same conversation. -->
+              <Stack
+                v-if="(m.followups || []).length"
+                gap="2"
+              >
+                <Divider />
+                <UiText
+                  size="xs"
+                  weight="semibold"
+                  tone="muted"
+                >
+                  Ask next
+                </UiText>
+                <Row
+                  gap="2"
+                  wrap
+                  data-testid="assistant-followups"
+                >
+                  <UiChip
+                    v-for="f in m.followups"
+                    :key="f"
+                    size="sm"
+                    @click="$emit('followup', { message: m, text: f })"
+                  >
+                    {{ f }}
+                  </UiChip>
+                </Row>
+              </Stack>
+            </Stack>
+          </template>
+
+          <template
+            v-if="buttonOf(m) || !m.live"
+            #footer
+          >
+            <!-- The Workbench card's start asks first, here, as a pick's does. -->
+            <Row
+              v-if="buttonOf(m) && confirming === `${ m.key }|${ buttonOf(m).ref }`"
+              gap="2"
+              align="center"
+              wrap
+              role="group"
+              :aria-label="confirmOf(buttonOf(m).ref)"
+            >
+              <UiText size="sm">
+                {{ confirmOf(buttonOf(m).ref) }}
+              </UiText>
+              <UiButton
+                variant="primary"
+                size="small"
+                data-testid="assistant-message-confirm"
+                @click="act(m)"
+              >
+                {{ buttonOf(m).label }}
+              </UiButton>
+              <UiButton
+                variant="link"
+                size="small"
+                flush
+                @click="confirming = ''"
+              >
+                Not now
+              </UiButton>
+            </Row>
+            <Row
+              v-else
+              gap="2"
+              align="center"
+              wrap
+            >
+              <UiButton
+                v-if="buttonOf(m)"
+                :variant="buttonOf(m).primary ? 'primary' : 'secondary'"
+                size="small"
+                :right-icon="buttonOf(m).external ? 'external-link' : ''"
+                :data-testid="`assistant-message-${ buttonOf(m).id }`"
+                @click="act(m)"
+              >
+                {{ buttonOf(m).label }}
+              </UiButton>
+              <Spacer />
+              <!-- Put away until it says something new; an agent asking now is not put away, it is answered. -->
+              <UiButton
+                v-if="!m.live"
+                variant="link"
+                size="small"
+                flush
+                muted
+                :aria-label="`Dismiss “${ faceOf(m).title }”`"
+                data-testid="assistant-message-dismiss"
+                @click="$emit('dismiss', m)"
+              >
+                Dismiss
+              </UiButton>
+            </Row>
+          </template>
+        </UiItemCard>
+      </template>
     </Stack>
   </Stack>
 </template>

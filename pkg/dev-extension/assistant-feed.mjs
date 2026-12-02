@@ -39,11 +39,12 @@ export function feedOf(messages = [], marks = {}, now = Date.now()) {
   const recent = (m) => now - (Date.parse(m.updatedAt || m.at || '') || now) < DAY;
   // An ask's picks (step 2b) have a section of their own, under what needs the person: the answer they asked for.
   const picked = (m) => m.kind === 'suggestion' && !m.resolvedAt;
+  // Needs you and the picks are cards; Today and Earlier are one row each (`compact`), and Earlier starts folded.
   const sections = [
     { id: 'now', title: 'Needs you', items: shown.filter(open) },
     { id: 'suggested', title: 'Picks for you', items: shown.filter(picked) },
-    { id: 'today', title: 'Today', items: shown.filter((m) => !open(m) && !picked(m) && recent(m)) },
-    { id: 'earlier', title: 'Earlier', items: shown.filter((m) => !open(m) && !picked(m) && !recent(m)) },
+    { id: 'today', title: 'Today', compact: true, items: shown.filter((m) => !open(m) && !picked(m) && recent(m)) },
+    { id: 'earlier', title: 'Earlier', compact: true, items: shown.filter((m) => !open(m) && !picked(m) && !recent(m)) },
   ].filter((s) => s.items.length);
   const pressing = shown.filter(open);
   const unseenNews = shown.filter((m) => !open(m) && !m.resolvedAt && m.unseen);
@@ -63,26 +64,95 @@ export function feedOf(messages = [], marks = {}, now = Date.now()) {
   };
 }
 
-/** What a message's own button does, by kind: answer an agent, watch a run, open the pull request. */
+/**
+ * What a message's own button does, by kind: answer an agent (or a run waiting on the person), watch or read a run,
+ * open the pull request - which the dock swaps for the Workbench card's own button when it has that card (`ref`).
+ * One button a message; the automation's page is its name in the meta line (faceOf), GitHub its reference there.
+ */
 export function actionsOf(message) {
   const out = [];
 
   if (message?.resolvedAt) {
     return out;
   }
-  if (message?.kind === 'agent-asking' || (message?.conversation && message?.level === 'asking')) {
+  if (message?.kind === 'agent-asking' || (message?.conversation && (message?.level === 'asking' || message?.state === 'waiting'))) {
     out.push({ id: 'open-conversation', label: 'Answer', primary: true });
   } else if (message?.kind === 'automation-run' && message?.conversation) {
     out.push({ id: 'open-conversation', label: message.state === 'done' || message.state === 'failed' ? 'Read the run' : 'Watch', primary: message.level === 'needs' });
-  }
-  if (message?.kind === 'automation-run') {
-    out.push({ id: 'automations', label: 'Automations' });
-  }
-  if (message?.url) {
-    out.push({ id: 'open-url', label: message.kind === 'review-requested' ? 'Open the pull request' : 'Open on GitHub', primary: message.kind === 'review-requested', external: true });
+  } else if (message?.kind === 'review-requested' && message?.url) {
+    out.push({
+      id: 'open-url', label: 'Open the pull request', primary: true, external: true, ref: message.subject?.ref || '',
+    });
+  } else if (message?.url) {
+    out.push({ id: 'open-url', label: 'Open on GitHub', external: true });
   }
 
   return out;
+}
+
+/** `rancher/dashboard#20015` as a line has room for it: `dashboard#20015`. */
+export function shortRef(ref) {
+  return String(ref || '').replace(/^[^/#\s]+\//, '');
+}
+
+const RUN_SAY = {
+  requested: 'about to start', starting: 'starting', running: 'running', waiting: 'waiting on you', done: 'finished', failed: 'failed',
+};
+
+/**
+ * A message as the feed draws it (design round 1, 2026-12-02): the words the person knows it by first - the pull
+ * request's or the issue's title, the agent's question, their own ask - and the rest in one muted line:
+ * `{ title, lead, automation, ref, url, note }`. `lead` says who or what and where it stands ("octo-reviewer asked for
+ * your review", "Your fix-when-assigned automation · waiting on you"), `automation` is the automation's name (the
+ * line's link to its page), `ref` and `url` the issue or pull request, `note` a second line (the options an agent
+ * offers, a run's result, a plan). dev-api's own title is the fallback, so a message of a kind this does not know
+ * reads as before.
+ */
+export function faceOf(m = {}) {
+  const ref = m.subject?.ref || '';
+  const face = {
+    title: m.title || '', lead: m.why || '', automation: '', ref, url: m.url || '', note: m.text || '',
+  };
+
+  if (m.kind === 'review-requested') {
+    const who = /^(.+) asked you by name$/.exec(m.why || '')?.[1];
+
+    return {
+      ...face, title: m.text || m.title || '', lead: who ? `${ who } asked for your review` : 'Your review was asked for', note: '',
+    };
+  }
+  if (m.kind === 'automation-run') {
+    const asking = m.level === 'asking';
+
+    return {
+      ...face,
+      title:      m.text || m.title || '',
+      lead:       asking ? 'asking you' : (RUN_SAY[m.state] || m.state || ''),
+      automation: m.source?.name || '',
+      note:       asking ? m.why || '' : m.result || '',
+    };
+  }
+  if (m.kind === 'agent-asking') {
+    const options = /^Options: (.+)$/.exec(m.why || '')?.[1];
+
+    return {
+      ...face, title: m.text || m.title || '', lead: `${ String(m.title || '').replace(/ is asking you$/, '') } is asking you`, note: options ? `Options: ${ options }` : '',
+    };
+  }
+
+  return face;
+}
+
+/** A row's state glyph (UiListRow `state`) for Today and Earlier: done, failed, running, or none. */
+export function rowStateOf(m = {}) {
+  if (m.resolvedAt || m.state === 'done') {
+    return 'ok';
+  }
+  if (m.state === 'failed') {
+    return 'error';
+  }
+
+  return ['requested', 'starting', 'running'].includes(m.state) ? 'running' : '';
 }
 
 /** "3 min ago", "2 h ago", "yesterday", for a message's time. */

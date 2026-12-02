@@ -55,7 +55,7 @@ export default {
     tone: {
       type:      String,
       default:   'attention',
-      validator: (v) => ['asking', 'attention', 'error', 'done', 'waiting', 'working', 'background', 'muted'].includes(v),
+      validator: (v) => ['asking', 'attention', 'error', 'done', 'waiting', 'working', 'background', 'muted', 'accent'].includes(v),
     },
     /**
      * A decision card read top to bottom at every width (the Workbench, 2026-12-01): its `lead` a row above the title
@@ -299,6 +299,8 @@ export default {
   // An agent's subagents working while it has stopped: running too, a darker blue than `working`.
   &--background { --ui-item-card-tone: var(--status-background); }
   &--muted     { --ui-item-card-tone: var(--muted); }
+  // For the person, not waiting on them: the Assistant's answer to their own ask (2026-12-02), in the accent.
+  &--accent    { --ui-item-card-tone: var(--dev-accent); }
 
   /* The first item is not set apart (the person, 2026-11-27: "do this next" stuck out); its host fills its button. */
 

@@ -55,7 +55,7 @@ import { readPrefs } from '../prefs';
 import SIcon from './ui/SIcon.vue';
 import SMenu from './ui/SMenu.vue';
 import {
-  Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiLinkAction, UiNoticeRow, UiText
+  Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText
 } from '../ui';
 import { writeDraft } from '../page-memory.mjs';
 import AssistantComposer from './assistant/AssistantComposer.vue';
@@ -164,7 +164,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed,
+    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed,
   },
 
   data() {
@@ -318,6 +318,15 @@ export default {
     /** What the Assistant has in front of the person: its tab on top of an open panel, with messages to show. */
     feedSeen() {
       return this.open && this.active === ASSISTANT_TAB ? this.feedView.shown.filter((m) => m.unseen).map((m) => `${ m.key }|${ m.fp }`).join(',') : '';
+    },
+
+    /** The Automations page's address, for an automation's name in the feed (the dock is its own app: no router of its own). */
+    automationsHref() {
+      try {
+        return dashboardApp()?.config?.globalProperties?.$router?.resolve({ name: AGENTS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } })?.href || '';
+      } catch (e) {
+        return '';
+      }
     },
 
     /** The empty panel's starters less the one the Assistant asks itself. */
@@ -988,7 +997,9 @@ export default {
       if (asked && !picked && this.active === ASSISTANT_TAB) {
         this.show(asked.id);
       } else if (picked) {
-        this.$nextTick(() => this.$el?.querySelector?.('[data-testid="assistant-scroller"]')?.scrollTo?.({ top: 0, behavior: 'smooth' }));
+        // The ask folds to its line, and the picks come into view under it.
+        this.$refs.assistant?.fold?.();
+        this.$nextTick(() => this.$el?.querySelector?.('[data-testid="assistant-feed-suggested"]')?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
       }
     },
 
@@ -1244,23 +1255,6 @@ export default {
           data-testid="assistant-scroller"
         >
           <Box :shrink="false">
-            <!-- What dev-api says to the person (spec step 2a): above the ask, the most pressing first. -->
-            <Box
-              v-if="feedView.shown.length"
-              pad="4"
-              data-testid="assistant-feed-box"
-            >
-              <AssistantFeed
-                :sections="feedView.sections"
-                :now="assistantFeed.now"
-                :pick-button="pickButton"
-                @act="actOn"
-                @dismiss="dismissMessage"
-                @pick="onPick"
-                @ask-about="onAskAbout"
-                @followup="onFollowup"
-              />
-            </Box>
             <!-- Signed out, nothing here can start: said first, with the one press that fixes it (2026-12-01b, N5). -->
             <Box pad-inline="4">
               <Row
@@ -1293,9 +1287,31 @@ export default {
               :busy="assistantBusy"
               :pending="pendingAsk"
               :error="assistantError"
+              :quiet="feedView.shown.length > 0"
               @ask="askAssistant"
               @open-pending="openPending"
             />
+            <!--
+              What dev-api says to the person (spec step 2a), under the ask (design round 1, 2026-12-02: the ask was
+              1,200px down a full feed, under Suggested work's own press): the most pressing first.
+            -->
+            <Box
+              v-if="feedView.shown.length"
+              pad-inline="4"
+              data-testid="assistant-feed-box"
+            >
+              <AssistantFeed
+                :sections="feedView.sections"
+                :now="assistantFeed.now"
+                :pick-button="pickButton"
+                :automations-href="automationsHref"
+                @act="actOn"
+                @dismiss="dismissMessage"
+                @pick="onPick"
+                @ask-about="onAskAbout"
+                @followup="onFollowup"
+              />
+            </Box>
             <!--
               The panel's other starters (onboarding P4, R16): a prompt that fills a new conversation's box without
               sending. "What should I work on first?" is the Assistant's own now, so it is not offered twice.
@@ -1306,19 +1322,15 @@ export default {
               data-testid="agent-panel-start"
             >
               <Stack gap="2">
-                <UiText
-                  size="xs"
-                  weight="semibold"
-                  tone="muted"
-                >
+                <UiHeading :level="3">
                   Other things to ask
-                </UiText>
+                </UiHeading>
                 <UiText
                   as="p"
                   size="sm"
                   tone="secondary"
                 >
-                  It can also act for you when you ask: it sees everything in Workbench on this Rancher and acts as you, with your access. Pick a prompt to start a conversation with it, then change it or send it.
+                  A new conversation, as you, with your access: change the prompt or send it.
                 </UiText>
                 <Stack gap="1">
                   <UiLinkAction

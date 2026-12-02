@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  feedOf, markKey, actionsOf, agoOf,
+  feedOf, markKey, actionsOf, agoOf, faceOf, shortRef, rowStateOf,
 } from '../assistant-feed.mjs';
 
 const NOW = Date.parse('2026-12-02T15:00:00Z');
@@ -55,12 +55,41 @@ test('an ask\'s picks have their own section, under Needs you; they count as new
 test('each message\'s buttons follow what it is about', () => {
   assert.deepEqual(actionsOf(asking).map((a) => a.label), ['Answer']);
   assert.deepEqual(actionsOf(review).map((a) => a.label), ['Open the pull request']);
-  assert.deepEqual(actionsOf({ ...run, state: 'running' }).map((a) => a.label), ['Watch', 'Automations']);
-  assert.deepEqual(actionsOf(run).map((a) => a.label), ['Read the run', 'Automations']);
+  assert.deepEqual(actionsOf({ ...run, state: 'running' }).map((a) => a.label), ['Watch'], 'one button: the automation\'s page is its name');
+  assert.deepEqual(actionsOf(run).map((a) => a.label), ['Read the run']);
+  assert.deepEqual(actionsOf({ ...run, state: 'waiting', level: 'needs' }).map((a) => [a.label, !!a.primary]), [['Answer', true]], 'a run waiting on the person is answered');
+  assert.equal(actionsOf({ ...review, subject: { ref: 'rancher/dashboard#16021' } })[0].ref, 'rancher/dashboard#16021', 'the card\'s own button, when the Workbench has it');
   assert.deepEqual(actionsOf({ ...review, resolvedAt: 'x' }), [], 'done elsewhere: nothing to press');
   assert.equal(agoOf('2026-12-02T14:57:00Z', NOW), '3 min ago');
   assert.equal(agoOf('2026-12-02T12:00:00Z', NOW), '3 h ago');
   assert.equal(agoOf('2026-12-01T12:00:00Z', NOW), 'yesterday');
+});
+
+test('each message reads by the words the person knows it by; the rest in one line', () => {
+  const rr = faceOf({
+    kind: 'review-requested', title: 'Review requested · rancher/dashboard#20015', text: 'Fleet: show the deploy errors', why: 'octo-reviewer asked you by name', url: 'u', subject: { ref: 'rancher/dashboard#20015' },
+  });
+
+  assert.deepEqual([rr.title, rr.lead, rr.ref, rr.note], ['Fleet: show the deploy errors', 'octo-reviewer asked for your review', 'rancher/dashboard#20015', '']);
+  const waiting = faceOf({
+    kind: 'automation-run', level: 'needs', state: 'waiting', title: 'fix-when-assigned is waiting on you on rancher/dashboard#19990', text: 'Tooltip hides the cluster name', why: 'Your automation, on issue.assigned', source: { name: 'fix-when-assigned' }, subject: { ref: 'rancher/dashboard#19990' },
+  });
+
+  assert.deepEqual([waiting.title, waiting.automation, waiting.lead], ['Tooltip hides the cluster name', 'fix-when-assigned', 'waiting on you'], 'no event name, no slug in the title');
+  const done = faceOf({
+    kind: 'automation-run', state: 'done', text: 'Show chart defaults', result: 'Opened draft PR #20008', source: { name: 'fix-when-assigned' },
+  });
+
+  assert.deepEqual([done.lead, done.note], ['finished', 'Opened draft PR #20008']);
+  const asking = faceOf({
+    kind: 'agent-asking', title: 'Review dashboard#19994 is asking you', text: 'Keep the old wizard step?', why: 'Options: Keep it · Fold it in',
+  });
+
+  assert.deepEqual([asking.title, asking.lead, asking.note], ['Keep the old wizard step?', 'Review dashboard#19994 is asking you', 'Options: Keep it · Fold it in']);
+  assert.equal(faceOf({ kind: 'something-new', title: 'As dev-api says', why: 'w' }).title, 'As dev-api says', 'a kind it does not know reads as before');
+  assert.equal(shortRef('rancher/dashboard#20015'), 'dashboard#20015');
+  assert.deepEqual([rowStateOf({ state: 'done' }), rowStateOf({ state: 'failed' }), rowStateOf({ state: 'running' }), rowStateOf({ resolvedAt: 'x' }), rowStateOf({})], ['ok', 'error', 'running', 'ok', '']);
+  assert.deepEqual(feedOf([run, old], {}, NOW).sections.map((x) => [x.id, !!x.compact]), [['today', true], ['earlier', true]], 'Today and Earlier are rows');
 });
 
 import { agentItems } from '../next-up.mjs';
