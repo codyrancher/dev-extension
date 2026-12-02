@@ -39,12 +39,30 @@ export function feedOf(messages = [], marks = {}, now = Date.now()) {
   const recent = (m) => now - (Date.parse(m.updatedAt || m.at || '') || now) < DAY;
   // An ask's picks (step 2b) have a section of their own, under what needs the person: the answer they asked for.
   const picked = (m) => m.kind === 'suggestion' && !m.resolvedAt;
-  // Needs you and the picks are cards; Today and Earlier are one row each (`compact`), and Earlier starts folded.
+  // An automation's run on what a Needs you item is about is said on that item (round 2: the same pull request was a
+  // Review card and a Today row under one title, and Review could start a second agent beside the automation's).
+  const refOf = (m) => String(m.subject?.ref || '').toLowerCase();
+  const byRef = new Map(shown.filter(open).filter(refOf).map((m) => [refOf(m), m]));
+  const folded = new Set();
+
+  for (const m of shown) {
+    const host = !open(m) && !m.resolvedAt && m.kind === 'automation-run' && byRef.get(refOf(m));
+
+    if (host && host !== m) {
+      host.alongside = [...(host.alongside || []), {
+        key: m.key, automation: m.source?.name || '', state: m.state || '', conversation: m.conversation || '', workspace: m.workspace || '',
+      }];
+      folded.add(m.key);
+    }
+  }
+  const rest = (m) => !open(m) && !picked(m) && !folded.has(m.key);
+  // Needs you and the picks are cards; Today and Earlier are one row each (`compact`), and Earlier starts folded. Done is
+  // not news: a resolved one goes to Earlier whatever its age (round 2).
   const sections = [
     { id: 'now', title: 'Needs you', items: shown.filter(open) },
     { id: 'suggested', title: 'Picks for you', items: shown.filter(picked) },
-    { id: 'today', title: 'Today', compact: true, items: shown.filter((m) => !open(m) && !picked(m) && recent(m)) },
-    { id: 'earlier', title: 'Earlier', compact: true, items: shown.filter((m) => !open(m) && !picked(m) && !recent(m)) },
+    { id: 'today', title: 'Today', compact: true, items: shown.filter((m) => rest(m) && recent(m) && !m.resolvedAt) },
+    { id: 'earlier', title: 'Earlier', compact: true, items: shown.filter((m) => rest(m) && (!recent(m) || m.resolvedAt)) },
   ].filter((s) => s.items.length);
   const pressing = shown.filter(open);
   const unseenNews = shown.filter((m) => !open(m) && !m.resolvedAt && m.unseen);
@@ -95,7 +113,7 @@ export function shortRef(ref) {
   return String(ref || '').replace(/^[^/#\s]+\//, '');
 }
 
-const RUN_SAY = {
+export const RUN_SAY = {
   requested: 'about to start', starting: 'starting', running: 'running', waiting: 'waiting on you', done: 'finished', failed: 'failed',
 };
 
@@ -135,12 +153,27 @@ export function faceOf(m = {}) {
   if (m.kind === 'agent-asking') {
     const options = /^Options: (.+)$/.exec(m.why || '')?.[1];
 
+    // Round 2: "Review dashboard#19994 is asking you" read as an order to review it; the conversation is named as one.
     return {
-      ...face, title: m.text || m.title || '', lead: `${ String(m.title || '').replace(/ is asking you$/, '') } is asking you`, note: options ? `Options: ${ options }` : '',
+      ...face, title: m.text || m.title || '', lead: `Your agent in “${ String(m.title || '').replace(/ is asking you$/, '') }”`, note: options ? `Its choices: ${ options }` : '',
     };
   }
 
   return face;
+}
+
+/** What a pick's press did, said in its place: "Fix started. Follow it on its Workbench card." */
+export function pressedSay(label) {
+  const verb = /^Start (\S+)/.exec(String(label || ''))?.[1];
+
+  return verb ? `${ verb[0].toUpperCase() }${ verb.slice(1) } started. Follow it on its Workbench card.` : `${ label }: pressed. Follow it on its Workbench card.`;
+}
+
+/** A message done elsewhere, in its line: "done, you reviewed it". */
+export function resolvedSay(m = {}) {
+  const why = String(m.resolvedWhy || 'handled elsewhere');
+
+  return `done, ${ why[0].toLowerCase() }${ why.slice(1) }`;
 }
 
 /** A row's state glyph (UiListRow `state`) for Today and Earlier: done, failed, running, or none. */

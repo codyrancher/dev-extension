@@ -18,7 +18,9 @@ import { isNarrow } from '../../design/narrow';
 import {
   ASSISTANT_INTENTS, ASSISTANT_SCOPES, ASSISTANT_TIMES, ASSISTANT_DEPTHS, ASSISTANT_DEFAULTS, composeAsk, defaultIntent,
 } from '../../assistant-prompts.mjs';
-import { readAsks, starAsk, forgetAsk } from '../../assistant';
+import {
+  readAsks, starAsk, forgetAsk, assistantLive,
+} from '../../assistant';
 
 /** The label column: the rows' choices start in one line. */
 const LABEL_WIDTH = '64px';
@@ -77,6 +79,11 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /** Something in the feed needs the person: the one-line ask's Ask steps back to secondary, so Answer leads. */
+    pressing: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['ask', 'open-pending'],
@@ -98,6 +105,10 @@ export default {
   computed: {
     TIMES:  () => ASSISTANT_TIMES,
     DEPTHS: () => ASSISTANT_DEPTHS,
+    /** Suggested work pressed (assistant.ts), read once. */
+    wantsOptions() {
+      return assistantLive.wantsOptions;
+    },
     /** The options shown: always with nothing in the feed, else when opened for them. */
     full() {
       return !this.quiet || this.expanded;
@@ -169,19 +180,29 @@ export default {
       immediate: true,
     },
     opened: {
-      handler(now, before) {
+      handler() {
         this.picked = { ...this.picked, intent: this.intent || defaultIntent(this.here) };
         this.asks = readAsks();
-        // Came by Suggested work: the options open, and on a desktop the cursor is in the ask (a phone keeps its keyboard down).
-        if (before !== undefined) {
-          this.expanded = true;
-          this.$nextTick(() => {
-            this.$el?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
-            if (!isNarrow()) {
-              this.$el?.querySelector?.('textarea')?.focus?.({ preventScroll: true });
-            }
-          });
+      },
+      immediate: true,
+    },
+    /**
+     * Came by Suggested work - with the dock open or mounting this fresh (round 2: a shut dock opened on the one line):
+     * the options open, and on a desktop the cursor is in the ask (a phone keeps its keyboard down).
+     */
+    wantsOptions: {
+      handler(now) {
+        if (!now) {
+          return;
         }
+        assistantLive.wantsOptions = false;
+        this.expanded = true;
+        this.$nextTick(() => {
+          this.$el?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+          if (!isNarrow()) {
+            this.$el?.querySelector?.('textarea')?.focus?.({ preventScroll: true });
+          }
+        });
       },
       immediate: true,
     },
@@ -249,71 +270,78 @@ export default {
     data-testid="assistant-composer"
   >
     <Stack gap="4">
-      <Row
-        gap="3"
-        align="center"
+      <Box
+        :bordered="!full"
+        :radius="full ? 'none' : 'ctl'"
+        :pad="full ? 0 : 3"
+        data-testid="assistant-ask-line"
       >
-        <Box
-          fill
-          min-width="0"
+        <Row
+          gap="3"
+          align="center"
         >
-          <Stack gap="1">
-            <UiHeading :level="3">
-              Suggested work
-            </UiHeading>
-            <UiText
-              v-if="!full"
-              size="sm"
-              tone="secondary"
-              truncate
-              data-testid="assistant-summary"
+          <Box
+            fill
+            min-width="0"
+          >
+            <Stack gap="1">
+              <UiHeading :level="3">
+                Suggested work
+              </UiHeading>
+              <UiText
+                v-if="!full"
+                size="sm"
+                tone="secondary"
+                truncate
+                data-testid="assistant-summary"
+              >
+                {{ text }}
+              </UiText>
+              <UiText
+                v-else
+                size="sm"
+                tone="secondary"
+              >
+                The agent ranks your Workbench cards and says why. Nothing starts until you press.
+              </UiText>
+            </Stack>
+          </Box>
+          <template v-if="!full">
+            <UiButton
+              variant="link"
+              size="small"
+              flush
+              aria-expanded="false"
+              data-testid="assistant-change"
+              @click="expanded = true"
             >
-              {{ text }}
-            </UiText>
-            <UiText
-              v-else
-              size="sm"
-              tone="secondary"
+              Change
+            </UiButton>
+            <UiButton
+              :variant="pressing ? 'secondary' : 'primary'"
+              size="small"
+              :busy="busy"
+              :disabled="!text.trim()"
+              data-testid="assistant-ask"
+              @click="ask"
             >
-              The agent ranks your Workbench cards and says why. Nothing starts until you press.
-            </UiText>
-          </Stack>
-        </Box>
-        <template v-if="!full">
+              Ask
+            </UiButton>
+          </template>
           <UiButton
+            v-else-if="quiet"
             variant="link"
             size="small"
             flush
-            aria-expanded="false"
-            data-testid="assistant-change"
-            @click="expanded = true"
+            muted
+            aria-expanded="true"
+            data-testid="assistant-hide-options"
+            @click="expanded = false"
           >
-            Change
+            Hide options
           </UiButton>
-          <UiButton
-            variant="primary"
-            size="small"
-            :busy="busy"
-            :disabled="!text.trim()"
-            data-testid="assistant-ask"
-            @click="ask"
-          >
-            Ask
-          </UiButton>
-        </template>
-        <UiButton
-          v-else-if="quiet"
-          variant="link"
-          size="small"
-          flush
-          muted
-          aria-expanded="true"
-          data-testid="assistant-hide-options"
-          @click="expanded = false"
-        >
-          Hide options
-        </UiButton>
-      </Row>
+        </Row>
+      </Box>
 
       <Stack
         v-if="full"

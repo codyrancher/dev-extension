@@ -13,7 +13,7 @@ import {
   Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiHeading, UiItemCard, UiLink, UiList, UiListRow, UiText,
 } from '../../ui';
 import {
-  actionsOf, agoOf, faceOf, rowStateOf, shortRef,
+  actionsOf, agoOf, faceOf, rowStateOf, shortRef, pressedSay, resolvedSay, RUN_SAY,
 } from '../../assistant-feed.mjs';
 
 const TONES = {
@@ -67,11 +67,39 @@ export default {
     };
   },
 
+  computed: {
+    /**
+     * New marks a difference (round 2: New on every card was noise): per card only while the feed also holds what was
+     * seen; else the sections' counts say it.
+     */
+    mixed() {
+      const all = this.sections.flatMap((s) => s.items);
+
+      return all.some((m) => this.isNew(m)) && all.some((m) => !this.isNew(m));
+    },
+  },
+
   methods: {
     actionsOf,
     faceOf,
     rowStateOf,
     shortRef,
+    pressedSay,
+    resolvedSay,
+    runSay(state) {
+      return RUN_SAY[state] || state || '';
+    },
+    /** "3", "3 new", or "3 · 1 new". */
+    countOf(section) {
+      const n = section.items.length;
+      const fresh = section.items.filter((m) => this.isNew(m)).length;
+
+      if (!fresh) {
+        return `${ n }`;
+      }
+
+      return fresh === n ? `${ n } new` : `${ n } · ${ fresh } new`;
+    },
     /** New to the person: unseen, or unseen when the feed came in front; never once it is done. */
     isNew(m) {
       return !m.resolvedAt && (m.unseen || !!this.fresh[`${ m.key }|${ m.fp }`]);
@@ -148,15 +176,15 @@ export default {
           size="sm"
           tone="muted"
           tabular
+          :data-testid="`assistant-count-${ section.id }`"
         >
-          {{ section.items.length }}
+          {{ countOf(section) }}
         </UiText>
         <template v-if="section.id === 'earlier'">
           <Spacer />
           <UiButton
             variant="link"
             size="small"
-            flush
             muted
             :aria-expanded="earlierOpen ? 'true' : 'false'"
             data-testid="assistant-earlier-toggle"
@@ -204,7 +232,6 @@ export default {
                 Your
                 <UiLink
                   :href="automationsHref || undefined"
-                  tone="muted"
                   data-testid="assistant-message-automations"
                   @click.prevent="$emit('act', { message: m, action: { id: 'automations' } })"
                 >{{ faceOf(m).automation }}</UiLink>
@@ -220,7 +247,7 @@ export default {
               </template>
               · {{ ago(m) }}
               <template v-if="m.resolvedAt">
-                · Done: {{ m.resolvedWhy || 'handled elsewhere' }}
+                · {{ resolvedSay(m) }}
               </template>
               <template v-else-if="faceOf(m).note">
                 · {{ faceOf(m).note }}
@@ -283,7 +310,7 @@ export default {
               wrap
             >
               <UiBadge
-                v-if="isNew(m)"
+                v-if="mixed && isNew(m)"
                 tone="accent"
                 size="xs"
                 data-testid="assistant-message-new"
@@ -298,7 +325,6 @@ export default {
                   Your
                   <UiLink
                     :href="automationsHref || undefined"
-                    tone="muted"
                     data-testid="assistant-message-automations"
                     @click.prevent="$emit('act', { message: m, action: { id: 'automations' } })"
                   >{{ faceOf(m).automation }}</UiLink>
@@ -314,19 +340,62 @@ export default {
                 </template>
                 · {{ ago(m) }}
               </UiText>
+              <!-- Nothing to press but Dismiss (the picks): it ends the line rather than a row of its own. -->
+              <template v-if="!buttonOf(m) && !m.live">
+                <Spacer />
+                <UiButton
+                  variant="link"
+                  size="small"
+                  flush
+                  muted
+                  :aria-label="`Dismiss “${ faceOf(m).title }”`"
+                  data-testid="assistant-message-dismiss"
+                  @click="$emit('dismiss', m)"
+                >
+                  Dismiss
+                </UiButton>
+              </template>
             </Row>
           </template>
 
           <template
-            v-if="faceOf(m).note"
+            v-if="faceOf(m).note || (m.alongside || []).length"
             #excerpt
           >
-            <UiText
-              size="sm"
-              tone="secondary"
-            >
-              {{ faceOf(m).note }}
-            </UiText>
+            <Stack gap="1">
+              <UiText
+                v-if="faceOf(m).note"
+                size="sm"
+                tone="secondary"
+              >
+                {{ faceOf(m).note }}
+              </UiText>
+              <!-- An automation already on it: said here, not as a row of its own under the same title. -->
+              <Row
+                v-for="a in m.alongside || []"
+                :key="a.key"
+                gap="2"
+                align="center"
+                wrap
+                data-testid="assistant-message-alongside"
+              >
+                <UiText
+                  size="sm"
+                  tone="secondary"
+                >
+                  Your {{ a.automation || '' }} automation is on it · {{ runSay(a.state) }}
+                </UiText>
+                <UiButton
+                  v-if="a.conversation"
+                  variant="link"
+                  size="small"
+                  flush
+                  @click="$emit('act', { message: { conversation: a.conversation, workspace: a.workspace }, action: { id: 'open-conversation' } })"
+                >
+                  Watch
+                </UiButton>
+              </Row>
+            </Stack>
           </template>
 
           <!-- An ask's picks (step 2b): the title first with its effort, the reference and why under it, the card's own button. -->
@@ -390,7 +459,7 @@ export default {
                     role="status"
                     data-testid="assistant-pick-pressed"
                   >
-                    {{ pressed[`${ m.key }|${ p.ref }`] }}: pressed. Its Workbench card shows how it goes.
+                    {{ pressedSay(pressed[`${ m.key }|${ p.ref }`]) }}
                   </UiText>
                   <!-- A start says what it does first, here on the pick (nothing else asks first in the dock). -->
                   <Row
@@ -480,7 +549,7 @@ export default {
           </template>
 
           <template
-            v-if="buttonOf(m) || !m.live"
+            v-if="buttonOf(m)"
             #footer
           >
             <!-- The Workbench card's start asks first, here, as a pick's does. -->

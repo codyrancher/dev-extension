@@ -441,7 +441,7 @@ export default {
       const few = (list, sign) => [...list.slice(0, 2).map((t) => `${ sign } ${ t }`), ...(list.length > 2 ? [`${ sign } ${ list.length - 2 } more`] : [])];
 
       return {
-        count:   `${ this.filterCounts.all } of ${ this.listed.items.length } cards in all tabs`,
+        count:   `${ this.filterCounts.all } of ${ this.listed.items.length } cards${ this.narrow ? '' : ' in all tabs' }`,
         name:    view?.name || '',
         edited,
         changes: edited ? [...few(diff.added, '+'), ...few(diff.removed, '−')].join(' ') : '',
@@ -2204,7 +2204,7 @@ export default {
             data-testid="workbench-views-line-hidden"
             @click="manageRepos"
           >
-            {{ hiddenRepoCount }} {{ hiddenRepoCount === 1 ? 'repository' : 'repositories' }} hidden
+            {{ hiddenRepoCount }} {{ narrow ? (hiddenRepoCount === 1 ? 'repo' : 'repos') : (hiddenRepoCount === 1 ? 'repository' : 'repositories') }} hidden
           </UiButton>
           <UiText
             v-for="problem in viewParsed.problems"

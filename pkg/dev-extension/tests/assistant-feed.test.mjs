@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  feedOf, markKey, actionsOf, agoOf, faceOf, shortRef, rowStateOf,
+  feedOf, markKey, actionsOf, agoOf, faceOf, shortRef, rowStateOf, pressedSay, resolvedSay,
 } from '../assistant-feed.mjs';
 
 const NOW = Date.parse('2026-12-02T15:00:00Z');
@@ -28,7 +28,7 @@ test('sections: what needs the person and is open, then today, then earlier; dis
   assert.equal(dismissed.shown.some((m) => m.key === review.key), false);
   assert.equal(feedOf([review], { [markKey(review)]: { fp: 'rr|0', dismissed: 1 } }, NOW).shown.length, 1, 'dismissed at another fingerprint: news again');
   assert.equal(feedOf([asking], { [markKey(asking)]: { fp: 'q1', dismissed: 1 } }, NOW).shown.length, 1, 'an agent asking now cannot be dismissed away');
-  assert.equal(feedOf([{ ...review, resolvedAt: '2026-12-02T14:59:00Z' }], {}, NOW).sections[0].id, 'today', 'resolved: no longer Needs you');
+  assert.equal(feedOf([{ ...review, resolvedAt: '2026-12-02T14:59:00Z' }], {}, NOW).sections[0].id, 'earlier', 'resolved: no longer Needs you, and not news');
 });
 
 test('the badge: red with an agent asking, amber with someone waiting, else unseen news; it pulses while anything is unseen', () => {
@@ -85,11 +85,28 @@ test('each message reads by the words the person knows it by; the rest in one li
     kind: 'agent-asking', title: 'Review dashboard#19994 is asking you', text: 'Keep the old wizard step?', why: 'Options: Keep it · Fold it in',
   });
 
-  assert.deepEqual([asking.title, asking.lead, asking.note], ['Keep the old wizard step?', 'Review dashboard#19994 is asking you', 'Options: Keep it · Fold it in']);
+  assert.deepEqual([asking.title, asking.lead, asking.note], ['Keep the old wizard step?', 'Your agent in “Review dashboard#19994”', 'Its choices: Keep it · Fold it in'], 'not an order to review');
   assert.equal(faceOf({ kind: 'something-new', title: 'As dev-api says', why: 'w' }).title, 'As dev-api says', 'a kind it does not know reads as before');
   assert.equal(shortRef('rancher/dashboard#20015'), 'dashboard#20015');
   assert.deepEqual([rowStateOf({ state: 'done' }), rowStateOf({ state: 'failed' }), rowStateOf({ state: 'running' }), rowStateOf({ resolvedAt: 'x' }), rowStateOf({})], ['ok', 'error', 'running', 'ok', '']);
   assert.deepEqual(feedOf([run, old], {}, NOW).sections.map((x) => [x.id, !!x.compact]), [['today', true], ['earlier', true]], 'Today and Earlier are rows');
+  assert.equal(pressedSay('Start fix'), 'Fix started. Follow it on its Workbench card.');
+  assert.equal(pressedSay('Open'), 'Open: pressed. Follow it on its Workbench card.');
+  assert.equal(resolvedSay({ resolvedWhy: 'You reviewed it' }), 'done, you reviewed it');
+});
+
+test('an automation\'s run on what a Needs you item is about is said on that item, not as a row of its own', () => {
+  const rr = { ...review, subject: { ref: 'rancher/dashboard#16021', type: 'pr' } };
+  const running = {
+    ...run, key: 'run:review-requests:r1', fp: 'running', state: 'running', subject: { ref: 'Rancher/Dashboard#16021', type: '' }, source: { name: 'review-requests' }, conversation: 'agent_auto-review-requests-2',
+  };
+  const feed = feedOf([rr, running, old], {}, NOW);
+
+  assert.deepEqual(feed.sections.map((s) => [s.id, s.items.map((m) => m.key)]), [['now', ['rancher/dashboard#16021']], ['earlier', ['run:fix:r0']]]);
+  assert.deepEqual(feed.sections[0].items[0].alongside, [{
+    key: 'run:review-requests:r1', automation: 'review-requests', state: 'running', conversation: 'agent_auto-review-requests-2', workspace: '',
+  }]);
+  assert.equal(feedOf([rr, { ...running, resolvedAt: 'x' }], {}, NOW).sections.length, 2, 'a run that is done keeps its own row');
 });
 
 import { agentItems } from '../next-up.mjs';

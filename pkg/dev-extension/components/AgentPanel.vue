@@ -55,7 +55,7 @@ import { readPrefs } from '../prefs';
 import SIcon from './ui/SIcon.vue';
 import SMenu from './ui/SMenu.vue';
 import {
-  Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText
+  Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText
 } from '../ui';
 import { writeDraft } from '../page-memory.mjs';
 import AssistantComposer from './assistant/AssistantComposer.vue';
@@ -164,7 +164,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed,
+    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed,
   },
 
   data() {
@@ -869,6 +869,7 @@ export default {
       this.setOpen(true);
       assistantLive.intent = intent;
       assistantLive.opened += 1;
+      assistantLive.wantsOptions = true;
       this.show(ASSISTANT_TAB);
     },
 
@@ -1193,14 +1194,27 @@ export default {
       @reorder="reorderTabs"
     >
       <template #tab-header="{ tab }">
-        <UiText
+        <Row
           v-if="tab.name === ASSISTANT_TAB"
-          size="sm"
-          weight="semibold"
-          data-testid="assistant-tab"
+          gap="2"
+          align="center"
         >
-          Assistant
-        </UiText>
+          <UiText
+            size="sm"
+            weight="semibold"
+            data-testid="assistant-tab"
+          >
+            Assistant
+          </UiText>
+          <UiBadge
+            v-if="feedView.badge.count"
+            size="xs"
+            :tone="feedView.badge.tone === 'neutral' ? 'default' : feedView.badge.tone"
+            data-testid="assistant-tab-count"
+          >
+            {{ feedView.badge.count }}
+          </UiBadge>
+        </Row>
         <ConversationTab
           v-else-if="byId(tab.name)"
           :conversation="byId(tab.name)"
@@ -1307,6 +1321,7 @@ export default {
               :pending="pendingAsk"
               :error="assistantError"
               :quiet="feedView.shown.length > 0"
+              :pressing="feedView.sections.some((s) => s.id === 'now')"
               @ask="askAssistant"
               @open-pending="openPending"
             />

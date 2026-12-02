@@ -157,6 +157,11 @@ export default {
   }
 }
 
+// A phone's boxed list keeps 10px either side (UiList): the dot inside it, not on its border.
+@media (max-width: 760px) {
+  .ui-list-row--marker::before { left: -9px; }
+}
+
 .ui-list-row__lead {
   align-self:  start;
   min-width:   1.5em;
