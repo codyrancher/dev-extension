@@ -18,7 +18,9 @@
 // (workbench-views.mjs withViewChoice), so the field says everything applied and a saved view keeps all of it. Their
 // counts are within the filter less their own terms (`repoContext`, `milestoneContext`), as GitHub's suggestions are.
 // The tabs are a line of their own, and under them one line: the Views button, the filter filling the line, the two
-// pickers; on a phone the filter has a line of its own and the three buttons the line under it.
+// pickers; on a phone the three buttons share a line and the filter has the line under it. A chosen picker or view is
+// an outlined button with a checkmark and its value, the same in both themes (the review's third round: the kit's
+// tertiary fill is a strong navy in dark and a faint tint in light, so it cannot mean "on").
 //
 // It only chooses: NextUpWidget keeps the choices (the person's preferences and this browser's copy) and filters the
 // cards, and the tabs control its list (`next-up-<filter>`).
@@ -185,6 +187,11 @@ export default {
       return this.titles.length > 0 || this.noMilestone;
     },
 
+    /** What the pickers' numbers count: the cards in the tab on show (the line under the filters says all tabs). */
+    countsIn() {
+      return this.filter === 'all' ? 'Counts in all tabs' : `Counts in ${ NEXT_UP_FILTERS.find((f) => f.id === this.filter)?.label || 'this tab' }`;
+    },
+
     /** The Repository panel's owners: only what is still in Next up. */
     repoOwners() {
       return this.groups.owners.filter((o) => !o.hidden).map((o) => {
@@ -326,6 +333,13 @@ export default {
       this.repoSearch = '';
     },
 
+    /** From the line under the filters ("10 repositories hidden"): the picker opened on Manage repositories. */
+    openManage() {
+      this.repoSearch = '';
+      this.panel = 'show';
+      this.open = true;
+    },
+
     anchorEl() {
       const el = this.$refs.button;
 
@@ -427,7 +441,8 @@ export default {
       <UiButton
         v-if="pickerShown"
         ref="button"
-        :variant="repos.length ? 'tertiary' : 'secondary'"
+        variant="secondary"
+        :left-icon="repos.length ? 'checkmark' : ''"
         size="medium"
         right-icon="chevron-down"
         :aria-expanded="open ? 'true' : 'false'"
@@ -441,7 +456,8 @@ export default {
       <UiButton
         v-if="milestonePickerShown"
         ref="milestoneButton"
-        :variant="milestoneChosen ? 'tertiary' : 'secondary'"
+        variant="secondary"
+        :left-icon="milestoneChosen ? 'checkmark' : ''"
         size="medium"
         right-icon="chevron-down"
         :aria-expanded="milestonesOpen ? 'true' : 'false'"
@@ -480,6 +496,12 @@ export default {
         data-testid="next-up-milestone-picker"
       >
         <Stack gap="1">
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            {{ countsIn }}
+          </UiText>
           <UiInput
             v-if="milestoneSearchable"
             ref="milestoneSearch"
@@ -652,6 +674,12 @@ export default {
           v-if="panel === 'repo'"
           gap="1"
         >
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            {{ countsIn }}
+          </UiText>
           <UiInput
             v-if="searchable"
             ref="search"

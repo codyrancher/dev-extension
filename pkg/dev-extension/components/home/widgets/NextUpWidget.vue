@@ -218,6 +218,8 @@ export default {
       hiddenChosen: null,
       /** The milestones chosen this visit (`owner/title`, '~none'), null until the picker changes them. */
       milestonesChosen: null,
+      /** The view the field's × let go of, offered back on the line until another choice is made. */
+      lastView: '',
       /** The view this visit (workbench-views.mjs): the filter typed, the saved view chosen, the saved views as changed. */
       searchChosen: null, viewChosen: null, viewsChanged: null, importing: false, importError: '',
       /** This browser's copy of the choices, read once on opening (readLocalChoices). */
@@ -482,6 +484,21 @@ export default {
 
     filterContext() {
       return this.contextFor(this.viewParsed);
+    },
+
+    /** How many repositories with cards the person left out of the Workbench: said on the line, as a way to them. */
+    hiddenRepoCount() {
+      if (!this.hiddenRepos.length) {
+        return 0;
+      }
+      const repos = new Set(this.listedAll.items.map((i) => nextUpRepoOf(i, this.filterContext)).filter(Boolean));
+
+      return [...repos].filter((r) => nextUpHidden(r, this.hiddenRepos)).length;
+    },
+
+    /** The view to go back to after the field's ×, while it is still saved. */
+    backTo() {
+      return this.lastView && !this.viewInUse && !this.viewParsed.terms.length ? (this.savedViews[this.lastView]?.name || '') : '';
     },
 
     /** The repository picker's counts: the filter less its `repo:` terms, as GitHub counts a suggestion. */
@@ -970,6 +987,19 @@ export default {
       patchPrefs([...ops, ...this.oldChoiceOps()]).catch(() => {});
     },
 
+    /** The field's ×: everything let go of, the view in use offered back on the line ("Back to Fleet"). */
+    clearAll() {
+      const was = this.viewInUse;
+
+      this.chooseView('');
+      this.lastView = was;
+    },
+
+    /** The line's way to the repositories left out: the repository picker opened on Manage repositories. */
+    manageRepos() {
+      this.$refs.bar?.openManage?.();
+    },
+
     /** The line's Save: the view in use takes the filter as it is now. */
     saveEdited() {
       const view = this.savedViews[this.viewInUse];
@@ -986,6 +1016,7 @@ export default {
 
     /** A filter typed: in use at once, no saved view's unless it still is one's. */
     chooseSearch(text) {
+      this.lastView = '';
       this.searchChosen = String(text || '');
       this.keepView({ search: this.searchChosen }, [{ op: 'set', path: VIEW_SEARCH_PREF, value: this.searchChosen }]);
     },
@@ -994,6 +1025,7 @@ export default {
     chooseView(id) {
       const view = this.savedViews[id];
 
+      this.lastView = '';
       this.viewChosen = view ? id : '';
       this.searchChosen = view ? String(view.filter || '') : '';
       this.keepView({ view: this.viewChosen, search: this.searchChosen }, [
@@ -1930,6 +1962,7 @@ export default {
         -->
         <NextUpFilterBar
           v-if="filterShown"
+          ref="bar"
           :filter="filter"
           :search="viewSearch"
           :counts="filterCounts"
@@ -1962,7 +1995,7 @@ export default {
             <WorkbenchFilterField
               :search="viewSearch"
               @search="chooseSearch"
-              @clear="chooseView('')"
+              @clear="clearAll"
             />
           </template>
         </NextUpFilterBar>
@@ -1971,7 +2004,7 @@ export default {
           Revert), or Save as a view for a filter of the person's own; and what in it is not read.
         -->
         <Row
-          v-if="filterShown && (viewLine || viewParsed.problems.length)"
+          v-if="filterShown && (viewLine || viewParsed.problems.length || hiddenRepoCount || backTo)"
           gap="2"
           wrap
           data-testid="workbench-views-line"
@@ -1986,7 +2019,7 @@ export default {
             </UiText>
             <template v-if="viewLine.edited">
               <UiButton
-                variant="link"
+                variant="secondary"
                 size="xs"
                 data-testid="workbench-views-line-save"
                 @click="saveEdited"
@@ -2020,6 +2053,25 @@ export default {
               Save as a view…
             </UiButton>
           </template>
+          <UiButton
+            v-else-if="backTo"
+            variant="link"
+            size="xs"
+            data-testid="workbench-views-line-back"
+            @click="chooseView(lastView)"
+          >
+            Back to {{ backTo }}
+          </UiButton>
+          <!-- What is left out of the Workbench altogether, so no filter is hidden (the review's third round). -->
+          <UiButton
+            v-if="hiddenRepoCount"
+            variant="link"
+            size="xs"
+            data-testid="workbench-views-line-hidden"
+            @click="manageRepos"
+          >
+            {{ hiddenRepoCount }} {{ hiddenRepoCount === 1 ? 'repository' : 'repositories' }} hidden
+          </UiButton>
           <UiText
             v-for="problem in viewParsed.problems"
             :key="problem"

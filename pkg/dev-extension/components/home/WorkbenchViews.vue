@@ -13,6 +13,7 @@ import {
   Box, Divider, Row, Spacer, Stack, UiButton, UiIcon, UiIconButton, UiInput, UiMenuItem, UiPopover, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
+import { viewDiff } from '../../workbench-views.mjs';
 
 export default {
   name: 'WorkbenchViews',
@@ -71,17 +72,22 @@ export default {
     active() {
       return this.views?.[this.viewId] || null;
     },
-    /** Whether the filter in use differs from the saved view in use. */
+    /** Whether the filter in use differs from the saved view in use, term by term as the line says it (viewDiff). */
     edited() {
-      return !!this.active && this.search.trim() !== String(this.active.filter || '').trim();
+      if (!this.active) {
+        return false;
+      }
+      const { added, removed } = viewDiff(this.active.filter || '', this.search);
+
+      return added.length + removed.length > 0;
     },
     /** The button's words: the view in use, named as one (a view's name can be a product's: Fleet), else "Views". */
     label() {
-      return this.active ? `View: ${ this.active.name }` : 'Views';
+      return this.active ? `View: ${ this.active.name }${ this.edited ? ' (changed)' : '' }` : 'Views';
     },
-    /** On a phone, where the three buttons share one line: the view's name alone (the fill says one is in use). */
+    /** On a phone, where the three buttons share one line: the view's name alone (the checkmark says one is in use). */
     shortLabel() {
-      return this.active ? this.active.name : 'Views';
+      return this.active ? `${ this.active.name }${ this.edited ? '*' : '' }` : 'Views';
     },
     /** What the panel's save offers: nothing to save, the view in use to update, or a new view. */
     draft() {
@@ -164,7 +170,8 @@ export default {
   <Box data-testid="workbench-views">
     <UiButton
       ref="button"
-      :variant="active ? 'tertiary' : 'secondary'"
+      variant="secondary"
+      :left-icon="active ? 'checkmark' : ''"
       :size="size"
       right-icon="chevron-down"
       :aria-expanded="open ? 'true' : 'false'"
