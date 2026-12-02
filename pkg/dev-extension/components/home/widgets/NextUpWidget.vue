@@ -63,8 +63,9 @@ const SNOOZE_CAPTIONS = { reasons: 'Snooze until it changes', later: 'Snooze for
 /** A snooze row's words under its caption: "Snooze: Waiting on the backend" → "Waiting on the backend", "Snooze 1 hour" → "1 hour". */
 const snoozeWords = (label) => {
   const rest = String(label || '').replace(/^Snooze:? /, '');
+  const words = rest === 'with a reason…' ? 'Pick or name a reason…' : rest;
 
-  return rest === 'with a reason…' ? 'Pick or name a reason…' : rest;
+  return `${ words.charAt(0).toUpperCase() }${ words.slice(1) }`;
 };
 
 const SECTION_COLORS = {
@@ -1293,11 +1294,7 @@ export default {
       const snoozing = (m) => String(m.id).startsWith('snooze') || String(m.id).startsWith('reason');
       const snoozes = menu.filter(snoozing);
       // Each row as a sentence starts: "Pick or name a reason…", "Until tomorrow 9:00", "A week".
-      const short = (label) => {
-        const rest = snoozeWords(label);
-
-        return `${ rest.charAt(0).toUpperCase() }${ rest.slice(1) }`;
-      };
+      const short = snoozeWords;
 
       return [
         ...menu.filter((m) => m.group === 'look').map(row),
