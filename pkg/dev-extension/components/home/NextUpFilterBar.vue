@@ -172,13 +172,13 @@ export default {
     /** The milestone button's words: what the filter asks for, else the picker's name. */
     milestoneLabel() {
       if (this.noMilestone && !this.titles.length) {
-        return 'No milestone';
+        return 'Milestone: none';
       }
       if (this.titles.length > 1 || (this.titles.length && this.noMilestone)) {
-        return `${ this.titles.length + (this.noMilestone ? 1 : 0) } milestones`;
+        return `Milestones: ${ this.titles.length + (this.noMilestone ? 1 : 0) }`;
       }
 
-      return this.titles.length ? viewChoice(this.search, 'milestone')[0] : 'Milestone';
+      return this.titles.length ? `Milestone: ${ viewChoice(this.search, 'milestone')[0] }` : 'Milestone';
     },
 
     milestoneChosen() {
@@ -225,10 +225,13 @@ export default {
     /** The repository button's words: what the filter asks for, else the picker's name. */
     label() {
       if (this.repos.length > 1) {
-        return `${ this.repos.length } repositories`;
+        return `Repositories: ${ this.repos.length }`;
+      }
+      if (!this.repos.length) {
+        return 'Repository';
       }
 
-      return this.repo ? nextUpRepoLabel(this.repo) : (this.repos[0] || 'Repository');
+      return `Repo: ${ this.repo ? nextUpRepoLabel(this.repo).replace(/^All /, 'all of ') : this.repos[0] }`;
     },
   },
 
@@ -271,7 +274,7 @@ export default {
     /** A repository, a whole owner, or every repository (''): written into the filter's `repo:`, and the picker closes. */
     chooseRepo(id) {
       this.close();
-      const next = withViewChoice(this.search, 'repo', id ? [id] : []);
+      const next = withViewChoice(this.search, 'repo', id ? [id] : [], { first: true });
 
       if (next !== this.search) {
         this.$emit('update:search', next);
@@ -341,14 +344,14 @@ export default {
       const asked = viewChoice(this.search, 'milestone');
       const next = m.chosen ? asked.filter((x) => String(x).toLowerCase() !== t) : [...asked, m.title];
 
-      this.$emit('update:search', withViewValue(withViewChoice(this.search, 'milestone', next), 'no', 'milestone', false));
+      this.$emit('update:search', withViewValue(withViewChoice(this.search, 'milestone', next, { first: true }), 'no', 'milestone', false));
     },
 
     /** No milestone: `no:milestone` on its own, or let go of. */
     toggleNoMilestone() {
       const without = withViewChoice(this.search, 'milestone', []);
 
-      this.$emit('update:search', withViewValue(this.noMilestone ? this.search : without, 'no', 'milestone', !this.noMilestone));
+      this.$emit('update:search', withViewValue(this.noMilestone ? this.search : without, 'no', 'milestone', !this.noMilestone, { first: true }));
     },
 
     /** Any milestone: the filter's milestone terms let go of. */
@@ -396,12 +399,6 @@ export default {
       :wrap="narrow"
       data-testid="workbench-filter-row"
     >
-      <Box
-        v-if="narrow"
-        min-width="100%"
-      >
-        <slot name="field" />
-      </Box>
       <slot name="views" />
       <slot
         v-if="!narrow"
@@ -410,12 +407,12 @@ export default {
       <UiButton
         v-if="pickerShown"
         ref="button"
-        :variant="repos.length ? 'secondary' : 'tertiary'"
+        :variant="repos.length ? 'tertiary' : 'secondary'"
         size="medium"
         right-icon="chevron-down"
         :aria-expanded="open ? 'true' : 'false'"
         aria-haspopup="true"
-        :aria-label="repos.length ? `Repository: ${ label }` : 'Repository'"
+        :aria-label="label"
         data-testid="next-up-repo-button"
         @click="toggle"
       >
@@ -424,17 +421,24 @@ export default {
       <UiButton
         v-if="milestonePickerShown"
         ref="milestoneButton"
-        :variant="milestoneChosen ? 'secondary' : 'tertiary'"
+        :variant="milestoneChosen ? 'tertiary' : 'secondary'"
         size="medium"
         right-icon="chevron-down"
         :aria-expanded="milestonesOpen ? 'true' : 'false'"
         aria-haspopup="true"
-        :aria-label="milestoneChosen ? `Milestone: ${ milestoneLabel }` : 'Milestone'"
+        :aria-label="milestoneLabel"
         data-testid="next-up-milestone-button"
         @click="toggleMilestones"
       >
         {{ milestoneLabel }}
       </UiButton>
+      <!-- On a phone the field is the line under the buttons: the view, then the filter it set (the review, round 2). -->
+      <Box
+        v-if="narrow"
+        min-width="100%"
+      >
+        <slot name="field" />
+      </Box>
     </Row>
 
     <!--
@@ -514,7 +518,7 @@ export default {
                 />
                 <UiText
                   size="xs"
-                  weight="semibold"
+                  tone="muted"
                 >
                   {{ group.owner }}
                 </UiText>
@@ -614,7 +618,7 @@ export default {
       :anchor="anchorEl()"
       :sheet="narrow"
       :width="narrow ? '' : '320px'"
-      :aria-label="panel === 'repo' ? 'Choose a repository' : 'Show in the Workbench'"
+      :aria-label="panel === 'repo' ? 'Choose a repository' : 'Manage repositories'"
       @close="close"
     >
       <Box
@@ -777,7 +781,7 @@ export default {
               :shrink="false"
             />
             <UiText size="xs">
-              Show in the Workbench
+              Manage repositories
             </UiText>
             <Spacer />
             <UiText
@@ -785,7 +789,7 @@ export default {
               tone="muted"
               tabular
             >
-              {{ tally.shown }} of {{ tally.total }}
+              {{ tally.shown }} of {{ tally.total }} shown
             </UiText>
             <UiIcon
               name="icon-chevron-right"
@@ -813,7 +817,7 @@ export default {
               size="xs"
               weight="semibold"
             >
-              Show in the Workbench
+              Manage repositories
             </UiText>
             <Spacer />
             <UiText

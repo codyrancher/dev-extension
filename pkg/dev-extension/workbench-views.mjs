@@ -130,24 +130,50 @@ export function viewChoice(text, key) {
  * `key:values` added at the end when there are any. The rest stays as it was typed, and so do a `-key:` term and
  * anything past what is read (a group with "or").
  */
-export function withViewChoice(text, key, values = []) {
+export function withViewChoice(text, key, values = [], { first = false } = {}) {
   const k = lower(key);
   const { terms, tail } = termsOf(text);
   const kept = terms.filter((t) => t.not || t.key !== k).map((t) => t.raw);
   const list = [...new Set((values || []).map((v) => String(v ?? '').trim()).filter(Boolean))];
+  const term = list.length ? [`${ k }:${ list.map(viewValue).join(',') }`] : [];
 
-  return [...kept, ...(list.length ? [`${ k }:${ list.map(viewValue).join(',') }`] : []), ...(tail ? [tail] : [])].join(' ');
+  // `first`: a picker's term leads, so a long filter's end, past the field's edge, never hides what was just picked.
+  return [...(first ? term : []), ...kept, ...(first ? [] : term), ...(tail ? [tail] : [])].join(' ');
+}
+
+/**
+ * What a filter changed from another (a saved view's): `{ added, removed }`, each the terms as typed, in their order.
+ * Terms are compared as written, spaces aside, so `repo:a` picked onto a view is one term added.
+ */
+export function viewDiff(from = '', to = '') {
+  const norm = (t) => t.raw.replace(/\s+/g, ' ');
+  const a = termsOf(from).terms.map(norm);
+  const b = termsOf(to).terms.map(norm);
+  const left = [...b];
+  const removed = [];
+
+  for (const t of a) {
+    const at = left.indexOf(t);
+
+    if (at >= 0) {
+      left.splice(at, 1);
+    } else {
+      removed.push(t);
+    }
+  }
+
+  return { added: left, removed };
 }
 
 /**
  * The filter with one value of a qualifier taken in (`on`) or out: `no:milestone` beside `no:label`. Only for the
  * qualifiers whose values all have to hold (`no:`, `has:`), where `no:a no:b` and `no:a,b` say the same.
  */
-export function withViewValue(text, key, value, on) {
+export function withViewValue(text, key, value, on, options = {}) {
   const v = lower(value);
   const rest = viewChoice(text, key).filter((x) => lower(x) !== v);
 
-  return withViewChoice(text, key, on ? [...rest, v] : rest);
+  return withViewChoice(text, key, on ? [...rest, v] : rest, options);
 }
 
 /** A value as a test: `*` is any text; without one, the whole value (or, for words and titles, any part of the text). */

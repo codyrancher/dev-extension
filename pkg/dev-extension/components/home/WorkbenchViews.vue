@@ -59,7 +59,7 @@ export default {
 
   data() {
     return {
-      open: false, naming: false, name: '', bringing: false, link: '',
+      open: false, naming: false, name: '', bringing: false, link: '', removing: '',
     };
   },
 
@@ -75,9 +75,9 @@ export default {
     edited() {
       return !!this.active && this.search.trim() !== String(this.active.filter || '').trim();
     },
-    /** The button's words: the view in use, else "Views". */
+    /** The button's words: the view in use, named as one (a view's name can be a product's: Fleet), else "Views". */
     label() {
-      return this.active ? this.active.name : 'Views';
+      return this.active ? `View: ${ this.active.name }` : 'Views';
     },
     /** What the panel's save offers: nothing to save, the view in use to update, or a new view. */
     draft() {
@@ -106,6 +106,12 @@ export default {
     },
     close() {
       this.open = false;
+      this.removing = '';
+    },
+    /** A view's trash asks first: its row says so, with Remove and Keep (the review, round 2: it deleted at once). */
+    remove(id) {
+      this.removing = '';
+      this.$emit('remove', id);
     },
     choose(id) {
       this.$emit('choose', id);
@@ -127,11 +133,14 @@ export default {
       this.naming = false;
       this.close();
     },
-    /** From the line under the filters (NextUpWidget's "Save as a view"): the panel opened on its name. */
-    saveFromLine() {
+    /** From the line under the filters (NextUpWidget's "Save as a view", "Save as new…"): the panel opened on its name. */
+    saveFromLine(asNew = false) {
       this.open = true;
       this.bringing = false;
       this.startSaving();
+      if (asNew) {
+        this.name = '';
+      }
     },
     startBringing() {
       this.bringing = true;
@@ -151,12 +160,12 @@ export default {
   <Box data-testid="workbench-views">
     <UiButton
       ref="button"
-      :variant="active ? 'secondary' : 'tertiary'"
+      :variant="active ? 'tertiary' : 'secondary'"
       :size="size"
       right-icon="chevron-down"
       :aria-expanded="open ? 'true' : 'false'"
       aria-haspopup="true"
-      :aria-label="active ? `View: ${ active.name }` : 'Views'"
+      :aria-label="label"
       data-testid="workbench-views-button"
       @click="toggle"
     >
@@ -250,12 +259,36 @@ export default {
               </UiMenuItem>
             </Box>
             <UiIconButton
+              v-if="removing !== v.id"
               icon="icon-trash"
               size="sm"
               :aria-label="`Remove the view ${ v.name }`"
               :data-testid="`workbench-view-remove-${ v.id }`"
-              @click="$emit('remove', v.id)"
+              @click="removing = v.id"
             />
+            <Row
+              v-else
+              gap="1"
+              role="group"
+              :aria-label="`Remove the view ${ v.name }?`"
+            >
+              <UiButton
+                variant="danger"
+                size="xs"
+                :data-testid="`workbench-view-remove-yes-${ v.id }`"
+                @click="remove(v.id)"
+              >
+                Remove
+              </UiButton>
+              <UiButton
+                variant="tertiary"
+                size="xs"
+                :data-testid="`workbench-view-remove-no-${ v.id }`"
+                @click="removing = ''"
+              >
+                Keep
+              </UiButton>
+            </Row>
           </Row>
           <Divider />
 

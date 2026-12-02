@@ -122,3 +122,18 @@ test('no:milestone taken in and out beside the other no: values; a value with a 
   assert.equal(viewValue('Rancher 2.13.1'), '"Rancher 2.13.1"');
   assert.equal(viewValue('v2.17.0'), 'v2.17.0');
 });
+
+import { viewDiff } from '../workbench-views.mjs';
+
+test('a picker\'s term can lead the filter, so a long filter\'s end never hides it', () => {
+  assert.equal(withViewChoice(FLEET, 'milestone', ['v2.17.0'], { first: true }), `milestone:v2.17.0 ${ FLEET.trim() }`);
+  assert.equal(withViewChoice(`milestone:v2.17.0 ${ FLEET }`, 'milestone', ['v2.18.0'], { first: true }), `milestone:v2.18.0 ${ FLEET.trim() }`);
+  assert.equal(withViewValue('label:x', 'no', 'milestone', true, { first: true }), 'no:milestone label:x');
+});
+
+test('what a filter changed from its saved view: the terms added and the ones taken out, as typed', () => {
+  assert.deepEqual(viewDiff(FLEET, `milestone:v2.17.0 ${ FLEET }`), { added: ['milestone:v2.17.0'], removed: [] });
+  assert.deepEqual(viewDiff(FLEET, FLEET.replace(' -status:Done', '')), { added: [], removed: ['-status:Done'] });
+  assert.deepEqual(viewDiff(FLEET, `  ${ FLEET.trim() }   `), { added: [], removed: [] }, 'spaces are not a change');
+  assert.deepEqual(viewDiff('repo:a/b', 'repo:c/d'), { added: ['repo:c/d'], removed: ['repo:a/b'] });
+});

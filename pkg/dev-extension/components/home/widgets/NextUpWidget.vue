@@ -41,7 +41,7 @@ import {
 import { nextUpTone } from '../../../next-up-tone.mjs';
 import { nextUpBoards, issueLabels, nextUpBoardStatus } from '../../../next-up-labels.mjs';
 import {
-  parseView, viewFacts, viewKeeps, viewId, VIEW_SEARCH_PREF, VIEW_ID_PREF, VIEWS_PREF, viewChoice, withViewChoice, withViewValue,
+  parseView, viewFacts, viewKeeps, viewId, VIEW_SEARCH_PREF, VIEW_ID_PREF, VIEWS_PREF, viewChoice, withViewChoice, withViewValue, viewDiff,
 } from '../../../workbench-views.mjs';
 import WorkbenchViews from '../WorkbenchViews.vue';
 import WorkbenchFilterField from '../WorkbenchFilterField.vue';
@@ -430,11 +430,16 @@ export default {
         return null;
       }
       const view = this.savedViews[this.viewInUse] || null;
+      const diff = view ? viewDiff(view.filter || '', this.viewSearch) : { added: [], removed: [] };
+      const edited = diff.added.length + diff.removed.length > 0;
+      // What changed, as terms: two of each at most, then how many more (the review, round 2: "changed" said nothing).
+      const few = (list, sign) => [...list.slice(0, 2).map((t) => `${ sign } ${ t }`), ...(list.length > 2 ? [`${ sign } ${ list.length - 2 } more`] : [])];
 
       return {
-        count:  `${ this.filterCounts.all } of ${ this.listed.items.length } cards`,
-        name:   view?.name || '',
-        edited: !!view && this.viewSearch.trim() !== String(view.filter || '').trim(),
+        count:   `${ this.filterCounts.all } of ${ this.listed.items.length } cards in all tabs`,
+        name:    view?.name || '',
+        edited,
+        changes: edited ? [...few(diff.added, '+'), ...few(diff.removed, '−')].join(' ') : '',
       };
     },
 
@@ -688,16 +693,35 @@ export default {
       return firstStepsShown();
     },
 
-    /** What Next up is, said when it is empty (first-run-copy.mjs); with a filter on and cards under All, that the filter has none. */
+    /**
+     * What Next up is, said when it is empty (first-run-copy.mjs); with cards it only hides, why: the filter (with how
+     * many it keeps under All, and Show all your work beside it), or the tab.
+     */
     emptySentence() {
-      if ((this.filter !== 'all' || this.repoFilter) && this.listed.items.length > 0) {
+      if (this.listed.items.length > 0) {
         const type = this.filter === 'all' ? '' : `${ NEXT_UP_FILTERS.find((f) => f.id === this.filter)?.label || '' } `;
-        const where = !this.repoFilter ? '' : (this.repoFilter.endsWith('/*') ? ` in ${ this.repoFilter.slice(0, -2) }'s repositories` : ` in ${ this.repoFilter }`);
 
-        return `No ${ type }cards${ where } right now. Everything else is under All and All repositories.`;
+        if (this.viewParsed.terms.length) {
+          const all = this.filterCounts.all;
+          const elsewhere = this.filter !== 'all' && all > 0 ? ` ${ all === 1 ? 'One card under All does' : `${ all } cards under All do` }.` : '';
+
+          return `No ${ type }card matches this filter.${ elsewhere }`;
+        }
+        if (this.filter !== 'all') {
+          return `No ${ type }cards right now. Everything else is under All.`;
+        }
       }
 
       return emptySentence(this.widget);
+    },
+
+    /** The empty list's way out when it is the filter that empties it: back to the view it changed, else all the work. */
+    emptyAction() {
+      if (!(this.listed.items.length > 0 && this.viewParsed.terms.length)) {
+        return '';
+      }
+
+      return this.viewLine?.edited ? `Revert to ${ this.viewLine.name }` : 'Show all your work';
     },
 
     runningNow() {
@@ -955,9 +979,9 @@ export default {
       }
     },
 
-    /** The line's Save as a view: the Views panel opened on the name. */
+    /** The line's Save as a view (or Save as new, for a changed view): the Views panel opened on an empty name. */
     saveAsView() {
-      this.$refs.views?.saveFromLine?.();
+      this.$refs.views?.saveFromLine?.(true);
     },
 
     /** A filter typed: in use at once, no saved view's unless it still is one's. */
@@ -1958,7 +1982,7 @@ export default {
               tone="muted"
               role="status"
             >
-              {{ viewLine.name ? `${ viewLine.name }${ viewLine.edited ? ', changed' : '' } · ` : '' }}{{ viewLine.count }}
+              {{ viewLine.edited ? `${ viewLine.name } ${ viewLine.changes } · ` : '' }}{{ viewLine.count }}
             </UiText>
             <template v-if="viewLine.edited">
               <UiButton
@@ -1967,7 +1991,15 @@ export default {
                 data-testid="workbench-views-line-save"
                 @click="saveEdited"
               >
-                Save
+                Update {{ viewLine.name }}
+              </UiButton>
+              <UiButton
+                variant="link"
+                size="xs"
+                data-testid="workbench-views-line-save-as"
+                @click="saveAsView"
+              >
+                Save as new…
               </UiButton>
               <UiButton
                 variant="link"
@@ -1985,7 +2017,7 @@ export default {
               data-testid="workbench-views-line-save-as"
               @click="saveAsView"
             >
-              Save as a view
+              Save as a view…
             </UiButton>
           </template>
           <UiText
@@ -2015,7 +2047,9 @@ export default {
           tone="muted"
           quiet-message
           :message="emptySentence"
+          :action="emptyAction"
           data-testid="next-up-nothing"
+          @action="chooseView(viewLine?.edited ? viewInUse : '')"
         />
 
         <Stack
@@ -2136,6 +2170,14 @@ export default {
                 gap="2"
                 wrap
               >
+                <!-- Named for what they do, so they are not read as more filters under the filter's line (the review, round 2). -->
+                <UiText
+                  size="xs"
+                  tone="muted"
+                  aria-hidden="true"
+                >
+                  Jump to
+                </UiText>
                 <UiChip
                   v-for="section in sections"
                   :key="section.id"
