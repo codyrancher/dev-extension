@@ -59,7 +59,7 @@ import {
 } from '../ui';
 import { writeDraft } from '../page-memory.mjs';
 import AssistantComposer from './assistant/AssistantComposer.vue';
-import { createConversation } from '../conversations';
+import { createConversation, onConversations, heardConversations } from '../conversations';
 import { assistantLive, workbenchSnapshot, rememberAsk } from '../assistant';
 import { askContext, askTitle, depthLaunch } from '../assistant-prompts.mjs';
 import { NarrowMixin } from '../design/narrow';
@@ -353,6 +353,7 @@ export default {
 
     this.stopPolling();
     clearInterval(this.pendingTimer);
+    this.stopPendingWatch?.();
     this.endGrab();
     this.stopSignin?.();
     window.removeEventListener('resize', this.clamp);
@@ -839,7 +840,7 @@ export default {
         // Said on the Assistant while its pane starts - a blank "Reading this conversation…" for half a minute was the
         // design review's fourth point - and opened once the agent is working on it.
         this.pendingAsk = {
-          id: made.id, text: ask.text, cards: snapshot?.count || 0, view: ask.scope === 'view' ? (snapshot?.view || '') : '', depth: ask.depth || '',
+          id: made.id, text: ask.text, cards: snapshot?.count || 0, view: ask.scope === 'view' ? (snapshot?.view || '') : '', depth: ask.depth || '', at: Date.now(),
         };
         this.watchPending(made.id);
       } catch (e) {
@@ -850,25 +851,33 @@ export default {
     },
 
     /**
-     * The ask's conversation, read every few seconds until its agent is at it (any state but none): then its tab
-     * opens, if the person is still on the Assistant; at most a minute and a quarter, then it opens anyway.
+     * The ask's conversation, followed in dev-api's document (pushed on the page's socket, read again every few
+     * seconds when it is not) until its agent has answered: seen working and stopped again. Then
+     * its tab opens with the answer in it, if the person is still on the Assistant - opening it as soon as the pane
+     * started showed "Reading this conversation…" for half a minute (the design review's second round). Two minutes
+     * at most, then it opens anyway.
      */
     watchPending(id) {
       clearInterval(this.pendingTimer);
+      this.stopPendingWatch?.();
       const began = Date.now();
+      let worked = false;
+      const look = (answer) => {
+        const row = ((answer?.conversations || [])).find((c) => String(c?.id) === id);
 
-      this.pendingTimer = setInterval(async() => {
-        let row = null;
+        const waited = Date.now() - began;
 
-        try {
-          row = (await agentSessions()).find((session) => session.id === id) || null;
-        } catch {
-          // The next beat asks again.
-        }
-        if ((row?.state && row.state !== 'none') || Date.now() - began > 75_000) {
+        worked = worked || row?.state === 'working';
+        // Stopped after working, or quiet past the start with no working seen between two reads: answered.
+        if ((worked && ['idle', 'input'].includes(row?.state)) || (waited > 15_000 && row?.state === 'idle') || waited > 120_000) {
           this.openPending();
         }
-      }, 2_500);
+      };
+
+      this.stopPendingWatch = onConversations(look);
+      this.pendingTimer = setInterval(() => {
+        heardConversations().then(look).catch(() => look(null));
+      }, 3_000);
     },
 
     /** The ask's conversation opened: its tab, unless the person went elsewhere meanwhile. */
@@ -876,6 +885,8 @@ export default {
       const asked = this.pendingAsk;
 
       clearInterval(this.pendingTimer);
+      this.stopPendingWatch?.();
+      this.stopPendingWatch = null;
       this.pendingAsk = null;
       if (asked && this.active === ASSISTANT_TAB) {
         this.show(asked.id);

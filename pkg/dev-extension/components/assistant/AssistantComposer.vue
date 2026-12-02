@@ -79,6 +79,8 @@ export default {
       edited: false,
       asks:   readAsks(),
       LABEL_WIDTH,
+      /** Seconds since the ask on its way was made, while it is. */
+      waited: 0,
     };
   },
 
@@ -93,7 +95,7 @@ export default {
       return this.counts?.[this.scope === 'view' ? 'view' : 'all'] || null;
     },
     intents() {
-      return ASSISTANT_INTENTS.map((i) => ({ ...i, count: this.here ? this.here[i.id] ?? null : null }));
+      return ASSISTANT_INTENTS.map((i) => ({ ...i, count: this.here ? this.here[i.id] ?? null : null, why: this.here?.why?.[i.id] || '' }));
     },
     /** "This view · Fleet" when a view narrows the Workbench; "Everything shown" always. */
     scopes() {
@@ -126,6 +128,22 @@ export default {
   },
 
   watch: {
+    /** An ask on its way: its seconds counted, as a sign it is moving. */
+    pending: {
+      handler(now) {
+        clearInterval(this.ticking);
+        this.waited = 0;
+        if (now) {
+          const at = now.at || Date.now();
+
+          this.ticking = setInterval(() => {
+            this.waited = Math.round((Date.now() - at) / 1000);
+          }, 1000);
+        }
+      },
+      immediate: true,
+    },
+
     /** The options write the sentence until the person writes their own. */
     composed: {
       handler(now) {
@@ -142,6 +160,10 @@ export default {
       },
       immediate: true,
     },
+  },
+
+  beforeUnmount() {
+    clearInterval(this.ticking);
   },
 
   methods: {
@@ -214,35 +236,6 @@ export default {
         </UiText>
       </Stack>
 
-      <!-- An ask on its way: said here until its conversation is working, then that tab opens. -->
-      <Row
-        v-if="pending"
-        gap="2"
-        wrap
-        data-testid="assistant-pending"
-      >
-        <UiSpinner size="sm" />
-        <Box
-          fill
-          min-width="0"
-        >
-          <UiText
-            size="sm"
-            role="status"
-          >
-            Asking “{{ pending.text }}”{{ pending.cards ? ` · ranking ${ pending.cards } ${ pending.view ? `${ pending.view } ` : '' }cards` : '' }} · {{ pending.depth === 'thorough' ? 'Thorough, a minute or two' : 'Quick, usually under a minute' }}
-          </UiText>
-        </Box>
-        <UiButton
-          variant="link"
-          size="small"
-          data-testid="assistant-pending-open"
-          @click="$emit('open-pending')"
-        >
-          Open it now
-        </UiButton>
-      </Row>
-
       <Stack gap="2">
         <Row
           gap="2"
@@ -262,6 +255,7 @@ export default {
             :key="i.id"
             :selected="picked.intent === i.id"
             :aria-pressed="picked.intent === i.id ? 'true' : 'false'"
+            :title="i.why"
             :data-testid="`assistant-intent-${ i.id }`"
             @click="pick('intent', i.id)"
           >
@@ -422,6 +416,34 @@ export default {
         >
           {{ error }}
         </UiText>
+          <!-- An ask on its way: said here, under its Ask, until the agent has answered; then that tab opens. -->
+        <Row
+          v-if="pending"
+          gap="2"
+          wrap
+          data-testid="assistant-pending"
+        >
+          <UiSpinner size="sm" />
+          <Box
+            fill
+            min-width="0"
+          >
+            <UiText
+              size="sm"
+              role="status"
+            >
+              Asking “{{ pending.text }}”{{ pending.cards ? ` · ranking ${ pending.cards } ${ pending.view ? `${ pending.view } ` : '' }cards` : '' }} · {{ pending.depth === 'thorough' ? 'Thorough, a minute or two' : 'Quick, usually under a minute' }} · {{ waited }} s
+            </UiText>
+          </Box>
+          <UiButton
+            variant="link"
+            size="small"
+            data-testid="assistant-pending-open"
+            @click="$emit('open-pending')"
+          >
+            Open it now
+          </UiButton>
+        </Row>
       </Stack>
 
       <!-- The person's asks in this browser: starred first, then the newest; a press puts one back in the box. -->

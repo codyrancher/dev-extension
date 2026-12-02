@@ -504,11 +504,20 @@ export default {
       const of = (context, tabs) => {
         const items = filterNextUpGroups(this.listed.groups, 'all', context).flatMap((g) => g.items).filter((item) => item.task !== 'pick-up');
 
+        const parts = [['Development', tabs.development], ['New work', tabs.new], ['Documentation', tabs.documentation], ['New doc', tabs.newdoc]].filter(([, n]) => n);
+
         return {
           develop:   (tabs.development || 0) + (tabs.new || 0) + (tabs.documentation || 0) + (tabs.newdoc || 0),
           review:    tabs.review || 0,
           attention: items.filter((item) => urgent.includes(this.rankOf(item))).length,
-          cards:     items.length,
+          // As the Workbench counts them, the unassigned issues' line too: "22 of 91" and the header's 91 agree.
+          cards:     tabs.all || 0,
+          // What each choice's number is made of, for its chip's hover: no one tab is Develop or Catch up.
+          why:       {
+            develop:   parts.length ? parts.map(([tab, n]) => `${ n } in ${ tab }`).join(' + ') : 'No card in Development, New work or the docs tabs',
+            review:    'The Review tab',
+            attention: 'Agents asking you and Your turn, in every tab',
+          },
         };
       };
       const everything = this.contextFor(parseView(''));
