@@ -229,14 +229,15 @@ export function myWorkExcerpt(body) {
 }
 
 /**
- * A bot's login: stage-derive.mjs isBot's rule (the page's), and Copilot's reviewer. Its comments are CI and tooling
- * notes, never a person moving the work, so they wake no snoozed card (a github-actions "Auto-Retry Failed Run" did).
+ * A bot: GitHub says so (the author is a Bot), else stage-derive.mjs isBot's rule by login (the page's), with Copilot and
+ * Mergify. Its comments are CI and tooling notes, never a person moving the work, so they wake no snoozed card (a
+ * github-actions "Auto-Retry Failed Run" and a Mergify merge-queue note did).
  */
-const myWorkBot = (login) => /\[bot\]$|-bot$/i.test(login || '') || /^(github-actions|dependabot|codecov|renovate|copilot)/i.test(login || '');
+const myWorkBot = (author) => author?.__typename === 'Bot' || /\[bot\]$|-bot$/i.test(author?.login || '') || /^(github-actions|dependabot|codecov|renovate|copilot|mergify)/i.test(author?.login || '');
 
 /** The latest comment by a person other than the person, its time, author, link and words ('' each for none): what wakes a card snoozed for a reason (snooze-reasons.mjs). */
 const myWorkHeard = (node, me) => {
-  const last = myWorkNodes(node?.comments).filter((c) => c?.createdAt && !myWorkSame(c.author?.login, me) && !myWorkBot(c.author?.login)).pop();
+  const last = myWorkNodes(node?.comments).filter((c) => c?.createdAt && !myWorkSame(c.author?.login, me) && !myWorkBot(c.author)).pop();
 
   return {
     heardAt: String(last?.createdAt || ''), heardBy: String(last?.author?.login || ''), heardUrl: String(last?.url || ''), heardText: myWorkExcerpt(last?.body),

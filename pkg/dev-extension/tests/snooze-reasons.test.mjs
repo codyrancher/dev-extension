@@ -233,6 +233,9 @@ test('a bot is never news: its comment is not heard, its review wakes nothing', 
         { createdAt: '2026-12-01T00:00:00Z', url: 'u1', body: 'Please retest.', author: { login: 'ana' } },
         { createdAt: '2026-12-02T00:00:00Z', url: 'u2', body: 'Auto-Retry Failed Run', author: { login: 'github-actions' } },
         { createdAt: '2026-12-02T01:00:00Z', url: 'u3', body: 'Coverage', author: { login: 'codecov[bot]' } },
+        // Any bot GitHub names as one, whatever its login (Mergify's merge-queue note).
+        { createdAt: '2026-12-02T02:00:00Z', url: 'u4', body: 'Tick the box to add this pull request to the merge queue', author: { __typename: 'Bot', login: 'mergify' } },
+        { createdAt: '2026-12-02T03:00:00Z', url: 'u5', body: 'Queued', author: { __typename: 'Bot', login: 'some-new-helper' } },
       ],
     },
   };

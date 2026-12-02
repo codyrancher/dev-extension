@@ -49,7 +49,8 @@ export const EVENT_NAMES = {
   workspace: ['stage.changed'],
 };
 
-const COMMENT = 'id url body createdAt lastEditedAt author { login }';
+// The author's kind too (2026-12-03): a Bot's comment never wakes a card snoozed for a reason (my-work-queue.mjs).
+const COMMENT = 'id url body createdAt lastEditedAt author { __typename login }';
 
 const ITEM_COMMON = `
   id number title url state body lastEditedAt updatedAt createdAt

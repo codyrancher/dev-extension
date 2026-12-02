@@ -525,7 +525,9 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
   // the fixtures' logins and ids became placeholders (P1): the poll's code is as it was, which the pins below hold.
   assert.equal(sha(JSON.stringify({ first, second })), 'ac097933edbc8fde3d8d87a2464ed1fd61b4155287ea09b255f97ec5fd2e3d56');
   assert.deepEqual(second.events.map((e) => e.name).sort(), [...EVENT_NAMES.github].sort(), 'every name, once');
-  assert.equal(sha(read('dev-api/automation-events.mjs')), '33c2595f1c8f407246a26552de58cfd4c0b070b1b68014f8f8f64cf17aa9995d');
+  // Re-pinned 2026-12-03 (our fork): a comment's author says whether it is a Bot (COMMENT), so a bot's comment never wakes
+  // a card snoozed for a reason (my-work-queue.mjs myWorkHeard); the poll's output on the fixtures is as it was.
+  assert.equal(sha(read('dev-api/automation-events.mjs')), '659f55c43c462224935346f71c64037b769ec3c19ff30004863856d465108b0a');
   assert.equal(sha(read('dev-api/automation-rules.mjs')), '9e404ac2024e795b233af0b960516cd37db5d4812b30a671b0e50eeddfcbf849');
   // Re-pinned 2026-11-27: Next up reads each PR's `mergeStateStatus` (conflicts, behind), one field more in MY_WORK_PR_FIELDS;
   // and again that day for the person's own reviews (latestReviews' `state`; read from the poll's reviews(last: 20), the
@@ -541,7 +543,8 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
   // merged, whoever wrote them), so a fix workspace knows its issue was fixed without it (rancher/dashboard#20010).
   // Re-pinned again 2026-12-01: a pull request's own labels (`myWorkLabels`), for the Workbench's views; then each
   // timeline PR's description (`bodyText`), so only Fixes #n and Related Issue link a PR to an issue, never a mention.
-  assert.equal(sha(GITHUB_NODES_QUERY), '8b219b81d6f45911e98a74470f8e82db1fdee8cd5b796435c05053b2835b9ecb', 'GITHUB_NODES_QUERY is still read');
+  // Re-pinned 2026-12-03 (our fork): each comment's author's `__typename`, for the same bot check.
+  assert.equal(sha(GITHUB_NODES_QUERY), '43cbe24e55fc324efbf4e2283081447c7b9a9eb21366c1db58e75f808f8cbd7c', 'GITHUB_NODES_QUERY is still read');
   const pins = {
     // Re-pinned 2026-11-28: a batch GitHub could not answer (cut off, ~29s) is read again in sevens (myWorkNodesRead),
     // and the status counts what came back with nothing (`unread`); the poll is otherwise as it was.
