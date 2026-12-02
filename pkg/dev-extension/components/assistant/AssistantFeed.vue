@@ -68,6 +68,24 @@ export default {
     };
   },
 
+  computed: {
+    /** How many in Earlier are new. */
+    earlierNew() {
+      const earlier = this.sections.find((s) => s.id === 'earlier');
+
+      return earlier ? earlier.items.filter((m) => this.isNew(m)).length : 0;
+    },
+  },
+
+  watch: {
+    /** Something new in an Earlier the person folded: it opens again, rather than marking it seen unshown. */
+    earlierNew(now, before) {
+      if (now > before) {
+        this.earlierOpen = null;
+      }
+    },
+  },
+
   methods: {
     actionsOf,
     faceOf,
