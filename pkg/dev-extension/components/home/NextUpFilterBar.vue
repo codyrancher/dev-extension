@@ -13,6 +13,13 @@
 // plan's and so its owner's (rancher's v2.17.0 is dashboard's and rancher's), each owner's due first then by version;
 // several can be ticked, one release per product, and "Any milestone" clears them.
 //
+// Since 2026-12-02 (the person: "the 3 added filters all together there doesn't work quite well") the two pickers keep
+// nothing of their own: they read their checkmarks from the filter's `repo:` and `milestone:` terms and write them back
+// (workbench-views.mjs withViewChoice), so the field says everything applied and a saved view keeps all of it. Their
+// counts are within the filter less their own terms (`repoContext`, `milestoneContext`), as GitHub's suggestions are.
+// The tabs are a line of their own, and under them one line: the view and its filter, filling it, then the two pickers,
+// which go under the field where the line is too narrow for them.
+//
 // It only chooses: NextUpWidget keeps the choices (the person's preferences and this browser's copy) and filters the
 // cards, and the tabs control its list (`next-up-<filter>`).
 import {
@@ -20,8 +27,10 @@ import {
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 import {
-  NEXT_UP_FILTERS, nextUpRepoGroups, nextUpRepoLabel, nextUpMilestoneGroups, nextUpMilestoneLabel,
+  NEXT_UP_FILTERS, NEXT_UP_NO_MILESTONE, nextUpRepoGroups, nextUpRepoId, nextUpRepoLabel, nextUpMilestoneGroups, nextUpMilestoneOf,
+  nextUpKeeps, nextUpHidden, nextUpRepoOf,
 } from '../../next-up-filter.mjs';
+import { viewChoice, withViewChoice, withViewValue } from '../../workbench-views.mjs';
 import { ownerHue, milestoneDue } from '../../next-up-refs.mjs';
 
 /** Past this many repositories the picker opens with a search. */
@@ -42,8 +51,8 @@ export default {
       type:    String,
       default: 'all',
     },
-    /** The repository chosen: `owner/name`, a whole owner `owner/*`, or '' for every repository. */
-    repo: {
+    /** The filter in use (GitHub's project syntax): the pickers' choices are its `repo:` and `milestone:` terms. */
+    search: {
       type:    String,
       default: '',
     },
@@ -67,22 +76,46 @@ export default {
       type:    Array,
       default: () => [],
     },
-    /** The milestones chosen (`owner/title`, '~none' for work with none); none chosen is any milestone. */
-    milestones: {
-      type:    Array,
-      default: () => [],
+    /** What a card is read by for the repository picker's counts: the filter less its `repo:` terms. */
+    repoContext: {
+      type:    Object,
+      default: null,
+    },
+    /** And for the milestone picker's: the filter less its `milestone:` terms and `no:milestone`. */
+    milestoneContext: {
+      type:    Object,
+      default: null,
     },
   },
 
-  emits: ['update:filter', 'update:repo', 'update:hidden', 'update:milestones'],
+  emits: ['update:filter', 'update:hidden', 'update:search'],
 
   data() {
     return {
-      open: false, search: '', panel: 'repo', opened: {}, milestonesOpen: false, milestoneSearch: '',
+      open: false, repoSearch: '', panel: 'repo', opened: {}, milestonesOpen: false, milestoneSearch: '',
     };
   },
 
   computed: {
+    /** The repositories the filter asks for (`repo:`), in lower case. */
+    repos() {
+      return viewChoice(this.search, 'repo').map((r) => String(r).toLowerCase());
+    },
+
+    /** The one repository or owner checked in the picker, '' for every repository or several typed. */
+    repo() {
+      return this.repos.length === 1 ? nextUpRepoId(this.repos[0]) : '';
+    },
+
+    /** The milestone titles the filter asks for (`milestone:`), in lower case, and whether it asks for none. */
+    titles() {
+      return viewChoice(this.search, 'milestone').map((t) => String(t).toLowerCase());
+    },
+
+    noMilestone() {
+      return viewChoice(this.search, 'no').some((v) => String(v).toLowerCase() === 'milestone');
+    },
+
     tabs() {
       return NEXT_UP_FILTERS.map((f) => ({ id: f.id, label: f.label, count: this.counts[f.id] ?? 0 }));
     },
@@ -92,31 +125,64 @@ export default {
      * none), searched as typed, with what is left out marked.
      */
     groups() {
-      return nextUpRepoGroups(this.items, this.context, {
-        filter: this.filter, repo: this.repo, search: this.search, hidden: this.hidden, milestones: this.milestones,
+      return nextUpRepoGroups(this.items, this.repoContext || this.context, {
+        filter: this.filter, repo: this.repo, search: this.repoSearch, hidden: this.hidden,
       });
     },
 
-    /** The milestone picker's list (nextUpMilestoneGroups): within the tab and the repository, searched as typed. */
+    /**
+     * The milestone picker's list (nextUpMilestoneGroups): within the tab and the filter less its milestone terms,
+     * searched as typed, checked by the titles the filter asks for (a title is every owner's that has it). A title asked
+     * for that no card here has keeps a row at 0, so it can be let go of. "No milestone" counts what `no:milestone`
+     * keeps: work whose milestone line says none, and work no release could hold (an agent's).
+     */
     milestoneGroups() {
-      return nextUpMilestoneGroups(this.items, this.context, {
-        filter: this.filter, repo: this.repo, milestones: this.milestones, search: this.milestoneSearch, hidden: this.hidden,
-      });
+      const ctx = this.milestoneContext || this.context;
+      const list = nextUpMilestoneGroups(this.items, ctx, { filter: this.filter, search: this.milestoneSearch, hidden: this.hidden });
+      const owners = list.owners.map((o) => ({ ...o, milestones: o.milestones.map((m) => ({ ...m, chosen: this.titles.includes(String(m.title).toLowerCase()) })) }));
+      const seen = new Set(owners.flatMap((o) => o.milestones.map((m) => String(m.title).toLowerCase())));
+      const missing = this.titles.filter((t) => !seen.has(t) && (!this.milestoneSearch || t.includes(this.milestoneSearch.toLowerCase())));
+
+      if (missing.length) {
+        owners.push({
+          owner: '', count: 0, milestones: missing.map((t) => ({ id: `~asked/${ t }`, title: viewChoice(this.search, 'milestone').find((x) => String(x).toLowerCase() === t) || t, due: '', count: 0, chosen: true })),
+        });
+      }
+      const none = (this.items || []).filter((i) => nextUpKeeps(i, { filter: this.filter }, ctx) && !nextUpHidden(nextUpRepoOf(i, ctx), this.hidden))
+        .filter((i) => {
+          const m = nextUpMilestoneOf(i, ctx);
+
+          return !m || m.id === NEXT_UP_NO_MILESTONE;
+        }).length;
+
+      return { ...list, owners, none: { id: NEXT_UP_NO_MILESTONE, count: none, chosen: this.noMilestone } };
     },
 
-    /** The milestone button, once any card has a milestone line or some are chosen. */
+    /** The milestone button, once any card has a milestone line or the filter asks for one. */
     milestonePickerShown() {
       const all = nextUpMilestoneGroups(this.items, this.context, { hidden: this.hidden });
 
-      return all.owners.length > 0 || this.milestones.length > 0;
+      return all.owners.length > 0 || this.titles.length > 0 || this.noMilestone;
     },
 
     milestoneSearchable() {
       return this.milestoneGroups.owners.reduce((n, o) => n + o.milestones.length, 0) > SEARCH_FROM || !!this.milestoneSearch;
     },
 
+    /** The milestone button's words: what the filter asks for, else the picker's name. */
     milestoneLabel() {
-      return nextUpMilestoneLabel(this.milestones);
+      if (this.noMilestone && !this.titles.length) {
+        return 'No milestone';
+      }
+      if (this.titles.length > 1 || (this.titles.length && this.noMilestone)) {
+        return `${ this.titles.length + (this.noMilestone ? 1 : 0) } milestones`;
+      }
+
+      return this.titles.length ? viewChoice(this.search, 'milestone')[0] : 'Milestone';
+    },
+
+    milestoneChosen() {
+      return this.titles.length > 0 || this.noMilestone;
     },
 
     /** The Repository panel's owners: only what is still in Next up. */
@@ -135,7 +201,7 @@ export default {
      */
     showGroups() {
       return nextUpRepoGroups(this.items, this.context, {
-        filter: 'all', repo: this.repo, search: this.search, hidden: this.hidden,
+        filter: 'all', repo: this.repo, search: this.repoSearch, hidden: this.hidden,
       });
     },
 
@@ -151,13 +217,18 @@ export default {
       return this.tally.total > SEARCH_FROM;
     },
 
-    /** The picker, when there are two repositories to choose between, one is chosen, or some are left out. */
+    /** The picker, when there are two repositories to choose between, one is asked for, or some are left out. */
     pickerShown() {
-      return this.tally.total > 1 || !!this.repo || this.hidden.length > 0;
+      return this.tally.total > 1 || this.repos.length > 0 || this.hidden.length > 0;
     },
 
+    /** The repository button's words: what the filter asks for, else the picker's name. */
     label() {
-      return nextUpRepoLabel(this.repo);
+      if (this.repos.length > 1) {
+        return `${ this.repos.length } repositories`;
+      }
+
+      return this.repo ? nextUpRepoLabel(this.repo) : (this.repos[0] || 'Repository');
     },
   },
 
@@ -176,7 +247,7 @@ export default {
      * chosen repository, and always while searching.
      */
     isOpen(group) {
-      if (this.search) {
+      if (this.repoSearch) {
         return true;
       }
       if (group.owner in this.opened) {
@@ -197,18 +268,20 @@ export default {
       this.$emit('update:hidden', out ? rest : [...rest, id]);
     },
 
-    /** A repository, a whole owner, or every repository (''): the picker closes and the widget takes it. */
+    /** A repository, a whole owner, or every repository (''): written into the filter's `repo:`, and the picker closes. */
     chooseRepo(id) {
       this.close();
-      if (id !== this.repo) {
-        this.$emit('update:repo', id);
+      const next = withViewChoice(this.search, 'repo', id ? [id] : []);
+
+      if (next !== this.search) {
+        this.$emit('update:search', next);
       }
     },
 
     /** Move between the two panels, the search kept for the one opened. */
     goTo(panel) {
       this.panel = panel;
-      this.search = '';
+      this.repoSearch = '';
       this.$nextTick(() => this.$refs.search?.focus?.());
     },
 
@@ -219,7 +292,7 @@ export default {
 
         return;
       }
-      this.search = '';
+      this.repoSearch = '';
       this.panel = 'repo';
       this.open = true;
       this.$nextTick(() => this.$refs.search?.focus?.());
@@ -227,7 +300,7 @@ export default {
 
     close() {
       this.open = false;
-      this.search = '';
+      this.repoSearch = '';
     },
 
     anchorEl() {
@@ -259,15 +332,29 @@ export default {
       return el?.$el || el || null;
     },
 
-    /** A milestone's checkmark: ticked or unticked, the picker left open so another can be. */
-    toggleMilestone(id) {
-      this.$emit('update:milestones', this.milestones.includes(id) ? this.milestones.filter((m) => m !== id) : [...this.milestones, id]);
+    /**
+     * A milestone's checkmark: its title taken into the filter's `milestone:` or out of it, and "No milestone" let go of
+     * (a card has a milestone or none, so asking for both would keep nothing). The picker stays open so another can be.
+     */
+    toggleMilestone(m) {
+      const t = String(m.title).toLowerCase();
+      const asked = viewChoice(this.search, 'milestone');
+      const next = m.chosen ? asked.filter((x) => String(x).toLowerCase() !== t) : [...asked, m.title];
+
+      this.$emit('update:search', withViewValue(withViewChoice(this.search, 'milestone', next), 'no', 'milestone', false));
     },
 
-    /** Any milestone: every choice let go of. */
+    /** No milestone: `no:milestone` on its own, or let go of. */
+    toggleNoMilestone() {
+      const without = withViewChoice(this.search, 'milestone', []);
+
+      this.$emit('update:search', withViewValue(this.noMilestone ? this.search : without, 'no', 'milestone', !this.noMilestone));
+    },
+
+    /** Any milestone: the filter's milestone terms let go of. */
     anyMilestone() {
-      if (this.milestones.length) {
-        this.$emit('update:milestones', []);
+      if (this.milestoneChosen) {
+        this.$emit('update:search', withViewValue(withViewChoice(this.search, 'milestone', []), 'no', 'milestone', false));
       }
     },
 
@@ -280,14 +367,14 @@ export default {
 </script>
 
 <template>
-  <Row
+  <Stack
     gap="2"
-    wrap
     data-testid="next-up-filter"
   >
     <!--
       In a box that may shrink (Box: min-width 0), so on a phone the strip scrolls inside the row rather than running
       past the widget's edge, and its end fades where more tabs are (the design review's fourth round, 2026-12-01).
+      A line of its own (2026-12-02): the filter's line under it has the width a typed filter needs.
     -->
     <Box>
       <UiTabBar
@@ -299,58 +386,54 @@ export default {
         @update:model-value="chooseFilter"
       />
     </Box>
-    <Spacer />
-    <!-- The host's view control (NextUpWidget: WorkbenchViews), before the pickers. -->
-    <slot name="view" />
+    <!--
+      The filter's line: the host's view and its field (NextUpWidget: WorkbenchViews) taking what the pickers leave,
+      then the pickers; where the line cannot hold the field at its least, the pickers go under it.
+    -->
     <Row
-      v-if="pickerShown"
-      gap="1"
+      gap="2"
+      wrap
+      data-testid="workbench-filter-row"
     >
-      <UiButton
-        ref="button"
-        variant="tertiary"
-        size="small"
-        right-icon="chevron-down"
-        :aria-expanded="open ? 'true' : 'false'"
-        aria-haspopup="true"
-        data-testid="next-up-repo-button"
-        @click="toggle"
+      <Box
+        fill
+        min-width="min(100%, 360px)"
       >
-        {{ label }}
-      </UiButton>
-      <UiIconButton
-        v-if="repo"
-        icon="icon-close"
-        size="sm"
-        aria-label="Show every repository"
-        data-testid="next-up-repo-clear"
-        @click="chooseRepo('')"
-      />
-    </Row>
-    <Row
-      v-if="milestonePickerShown"
-      gap="1"
-    >
-      <UiButton
-        ref="milestoneButton"
-        variant="tertiary"
-        size="small"
-        right-icon="chevron-down"
-        :aria-expanded="milestonesOpen ? 'true' : 'false'"
-        aria-haspopup="true"
-        data-testid="next-up-milestone-button"
-        @click="toggleMilestones"
+        <slot name="view" />
+      </Box>
+      <Row
+        v-if="pickerShown || milestonePickerShown"
+        gap="2"
       >
-        {{ milestoneLabel }}
-      </UiButton>
-      <UiIconButton
-        v-if="milestones.length"
-        icon="icon-close"
-        size="sm"
-        aria-label="Show any milestone"
-        data-testid="next-up-milestone-clear"
-        @click="anyMilestone"
-      />
+        <UiButton
+          v-if="pickerShown"
+          ref="button"
+          :variant="repos.length ? 'secondary' : 'tertiary'"
+          size="small"
+          right-icon="chevron-down"
+          :aria-expanded="open ? 'true' : 'false'"
+          aria-haspopup="true"
+          :aria-label="repos.length ? `Repository: ${ label }` : 'Repository'"
+          data-testid="next-up-repo-button"
+          @click="toggle"
+        >
+          {{ label }}
+        </UiButton>
+        <UiButton
+          v-if="milestonePickerShown"
+          ref="milestoneButton"
+          :variant="milestoneChosen ? 'secondary' : 'tertiary'"
+          size="small"
+          right-icon="chevron-down"
+          :aria-expanded="milestonesOpen ? 'true' : 'false'"
+          aria-haspopup="true"
+          :aria-label="milestoneChosen ? `Milestone: ${ milestoneLabel }` : 'Milestone'"
+          data-testid="next-up-milestone-button"
+          @click="toggleMilestones"
+        >
+          {{ milestoneLabel }}
+        </UiButton>
+      </Row>
     </Row>
 
     <!--
@@ -382,7 +465,7 @@ export default {
             clearable
           />
           <UiMenuItem
-            :selected="!milestones.length"
+            :selected="!milestoneChosen"
             data-testid="next-up-milestone-any"
             @click="anyMilestone"
           >
@@ -391,7 +474,7 @@ export default {
               :shrink="false"
             >
               <UiIcon
-                v-if="!milestones.length"
+                v-if="!milestoneChosen"
                 name="icon-checkmark"
                 size="sm"
                 tone="accent"
@@ -416,6 +499,7 @@ export default {
           >
             <!-- An owner names its milestones; it is not a choice of its own. Inset as a row is, its dot over the checkmarks. -->
             <Box
+              v-if="group.owner"
               pad-inline="4"
               :data-testid="`next-up-milestone-owner-${ group.owner }`"
             >
@@ -441,7 +525,7 @@ export default {
               role="menuitemcheckbox"
               :aria-checked="m.chosen ? 'true' : 'false'"
               :data-testid="`next-up-milestone-${ m.id }`"
-              @click="toggleMilestone(m.id)"
+              @click="toggleMilestone(m)"
             >
               <Box
                 min-width="16px"
@@ -490,7 +574,7 @@ export default {
             role="menuitemcheckbox"
             :aria-checked="milestoneGroups.none.chosen ? 'true' : 'false'"
             data-testid="next-up-milestone-none"
-            @click="toggleMilestone(milestoneGroups.none.id)"
+            @click="toggleNoMilestone"
           >
             <Box
               min-width="16px"
@@ -546,7 +630,7 @@ export default {
           <UiInput
             v-if="searchable"
             ref="search"
-            v-model="search"
+            v-model="repoSearch"
             type="search"
             placeholder="Find a repository"
             aria-label="Find a repository"
@@ -675,11 +759,11 @@ export default {
             </template>
           </template>
           <UiText
-            v-if="search && !repoOwners.length"
+            v-if="repoSearch && !repoOwners.length"
             size="xs"
             tone="muted"
           >
-            No repository with cards matches "{{ search }}".
+            No repository with cards matches "{{ repoSearch }}".
           </UiText>
           <Divider />
           <!-- As the View menu's "Columns configuration": its value on the right, and a panel of its own. -->
@@ -748,7 +832,7 @@ export default {
           <UiInput
             v-if="searchable"
             ref="search"
-            v-model="search"
+            v-model="repoSearch"
             type="search"
             placeholder="Find a repository"
             aria-label="Find a repository"
@@ -866,5 +950,5 @@ export default {
         </Stack>
       </Box>
     </UiPopover>
-  </Row>
+  </Stack>
 </template>

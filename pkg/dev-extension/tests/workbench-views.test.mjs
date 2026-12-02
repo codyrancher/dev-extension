@@ -82,3 +82,43 @@ test('a view\'s id, and a GitHub project view\'s link', () => {
   assert.deepEqual(projectViewLink('https://github.com/users/octo-user/projects/3'), { owner: 'octo-user', kind: 'user', number: 3, view: 0 });
   assert.equal(projectViewLink('https://github.com/rancher/dashboard/issues/1'), null);
 });
+
+// ── The pickers write into the filter (2026-12-02) ──────────────────────────────────────────────────────────────
+import {
+  viewChoice, withViewChoice, withViewValue, viewValue,
+} from '../workbench-views.mjs';
+
+test('a picker reads its qualifier from the filter: its own terms, not the - ones', () => {
+  assert.deepEqual(viewChoice(`${ FLEET } repo:rancher/dashboard`, 'repo'), ['rancher/dashboard']);
+  assert.deepEqual(viewChoice('repo:a/b,c/d -repo:e/f repo:g/h', 'repo'), ['a/b', 'c/d', 'g/h']);
+  assert.deepEqual(viewChoice('milestone:"Rancher 2.13.1",v2.17.0', 'milestone'), ['Rancher 2.13.1', 'v2.17.0']);
+  assert.deepEqual(viewChoice(FLEET, 'repo'), []);
+  assert.deepEqual(viewChoice('no:label,milestone', 'no'), ['label', 'milestone']);
+});
+
+test('a picker writes its qualifier back, the rest of the filter as it was typed', () => {
+  assert.equal(withViewChoice(FLEET, 'repo', ['rancher/dashboard']), `${ FLEET.trim() } repo:rancher/dashboard`);
+  assert.equal(withViewChoice(`${ FLEET } repo:rancher/dashboard`, 'repo', ['rancher/*']), `${ FLEET.trim() } repo:rancher/*`);
+  assert.equal(withViewChoice(`${ FLEET } repo:rancher/dashboard`, 'repo', []), FLEET.trim(), 'every repository: the term gone');
+  assert.equal(withViewChoice('-repo:a/b repo:c/d fleet', 'repo', []), '-repo:a/b fleet', 'a - term is the person\'s own');
+  assert.equal(withViewChoice('', 'milestone', ['Rancher 2.13.1', 'v2.17.0']), 'milestone:"Rancher 2.13.1",v2.17.0');
+  assert.equal(withViewChoice('label:x (a or b)', 'repo', ['r/s']), 'label:x repo:r/s (a or b)', 'what is not read is kept');
+  // What it writes reads back as what was picked, and keeps the same cards.
+  const written = withViewChoice(FLEET, 'milestone', ['v2.17.0']);
+
+  assert.deepEqual(viewChoice(written, 'milestone'), ['v2.17.0']);
+  assert.equal(keeps(written, card()), true);
+  assert.equal(keeps(written, card({ milestone: 'v2.18.0' })), false);
+  assert.equal(keeps(withViewChoice('', 'repo', ['rancher/*']), card()), true, 'a whole owner');
+  assert.equal(keeps(withViewChoice('', 'repo', ['harvester/*']), card()), false);
+});
+
+test('no:milestone taken in and out beside the other no: values; a value with a space is quoted', () => {
+  assert.equal(withViewValue('label:x', 'no', 'milestone', true), 'label:x no:milestone');
+  assert.equal(withViewValue('no:label label:x', 'no', 'milestone', true), 'label:x no:label,milestone');
+  assert.equal(withViewValue('no:label,milestone label:x', 'no', 'milestone', false), 'label:x no:label');
+  assert.equal(withViewValue('no:milestone', 'no', 'milestone', false), '');
+  assert.equal(keeps('no:milestone', card({ milestone: '' })), true);
+  assert.equal(viewValue('Rancher 2.13.1'), '"Rancher 2.13.1"');
+  assert.equal(viewValue('v2.17.0'), 'v2.17.0');
+});

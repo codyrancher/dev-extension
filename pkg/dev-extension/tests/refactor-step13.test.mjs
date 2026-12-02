@@ -807,14 +807,12 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     // Next up's filter and repository chips (2026-12-01): one key each under `focus`, only on a chip's press.
     'components/home/widgets/NextUpWidget.vue': [
       /patchPrefs\(\[\{ op: 'set', path: NEXT_UP_FILTER_PREF, value: next \}\]\)\.catch\(/,
-      /patchPrefs\(\[\{ op: 'set', path: NEXT_UP_REPO_PREF, value: next \}\]\)\.catch\(/,
       // The repositories and owners left out of Next up, from the picker's checkboxes.
       /patchPrefs\(\[\{ op: 'set', path: NEXT_UP_HIDDEN_PREF, value: next \}\]\)\.catch\(/,
-      // The milestones chosen, from the milestone picker's checkmarks.
-      /patchPrefs\(\[\{ op: 'set', path: NEXT_UP_MILESTONE_PREF, value: next \}\]\)\.catch\(/,
       // The Workbench's views (2026-12-01): the filter typed, the view chosen, the views saved - one call for them all
-      // (keepView), on a press or once typing rests.
-      /patchPrefs\(ops\)\.catch\(/,
+      // (keepView), on a press or once typing rests. Since 2026-12-02 the repository and milestone pickers write into
+      // that filter, so their own saves are gone; the same call lets their old keys go once (oldChoiceOps).
+      /patchPrefs\(\[\.\.\.ops, \.\.\.this\.oldChoiceOps\(\)\]\)\.catch\(/,
     ],
   };
   const files = [];

@@ -79,6 +79,77 @@ export function parseView(text = '') {
   return { terms, ignored, problems };
 }
 
+// ── The pickers write into the filter (the person, 2026-12-02: "the 3 added filters all together there doesn't work
+// quite well") ──────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// The filter is the one place a choice lives: the Repository and Milestone pickers read their checkmarks from its
+// `repo:` and `milestone:` terms and write them back, as GitHub's own filter bar does with what is picked from its
+// suggestions. So what the field says is everything applied, a saved view keeps all of it, and one × lets go of it.
+
+/** A filter's terms where they are typed: `{ not, key, values, raw }`, and `tail` the text past what is read. */
+function termsOf(text = '') {
+  const source = String(text || '');
+  const terms = [];
+  let at = 0;
+
+  while (at < source.length) {
+    TERM.lastIndex = at;
+    const m = TERM.exec(source);
+
+    if (!m || !m[0].trim()) {
+      break;
+    }
+    at = TERM.lastIndex;
+    terms.push({
+      not: !!m[1], key: lower(m[2]), values: valuesOf(m[3]), raw: m[0].trim(),
+    });
+  }
+
+  return { terms, tail: source.slice(at).trim() };
+}
+
+/** A value as it is written in a filter: quoted when it holds a space, a comma or a quote's room. */
+export function viewValue(value) {
+  const v = String(value ?? '').trim();
+
+  return /[\s,()]/.test(v) ? `"${ v.replace(/"/g, '') }"` : v;
+}
+
+/**
+ * What a filter asks of one qualifier, its `-` terms aside: `repo:a,b repo:c` is ['a', 'b', 'c'], as typed. What a
+ * picker shows checked.
+ */
+export function viewChoice(text, key) {
+  const k = lower(key);
+
+  return [...new Set(termsOf(text).terms.filter((t) => !t.not && t.key === k).flatMap((t) => t.values))];
+}
+
+/**
+ * The filter with one qualifier's own terms said again: every `key:` term that is not a `-` one taken out, and
+ * `key:values` added at the end when there are any. The rest stays as it was typed, and so do a `-key:` term and
+ * anything past what is read (a group with "or").
+ */
+export function withViewChoice(text, key, values = []) {
+  const k = lower(key);
+  const { terms, tail } = termsOf(text);
+  const kept = terms.filter((t) => t.not || t.key !== k).map((t) => t.raw);
+  const list = [...new Set((values || []).map((v) => String(v ?? '').trim()).filter(Boolean))];
+
+  return [...kept, ...(list.length ? [`${ k }:${ list.map(viewValue).join(',') }`] : []), ...(tail ? [tail] : [])].join(' ');
+}
+
+/**
+ * The filter with one value of a qualifier taken in (`on`) or out: `no:milestone` beside `no:label`. Only for the
+ * qualifiers whose values all have to hold (`no:`, `has:`), where `no:a no:b` and `no:a,b` say the same.
+ */
+export function withViewValue(text, key, value, on) {
+  const v = lower(value);
+  const rest = viewChoice(text, key).filter((x) => lower(x) !== v);
+
+  return withViewChoice(text, key, on ? [...rest, v] : rest);
+}
+
 /** A value as a test: `*` is any text; without one, the whole value (or, for words and titles, any part of the text). */
 function testOf(value, { part = false } = {}) {
   const v = lower(value);

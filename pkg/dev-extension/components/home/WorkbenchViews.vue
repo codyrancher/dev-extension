@@ -5,6 +5,11 @@
  * its name), saving what is typed, and bringing in a GitHub project view by its link - and the field beside it is the
  * filter itself, applied as it is typed. With one in use the button says which, in the accent color, and × clears it.
  * The widget keeps the choice (NextUpWidget: preferences); this only asks for it.
+ *
+ * 2026-12-02 (the person: the three filters together did not work well): the field fills the filter's line, so a
+ * typed filter can be read whole; its own × lets go of everything (the view too), and emptying it does the same; the
+ * button names the view in use, or says Views, and whether it was changed is said on the line under the filters
+ * (NextUpWidget), with its Save and Revert there.
  */
 import {
   Box, Divider, Row, Spacer, Stack, UiButton, UiIcon, UiIconButton, UiInput, UiMenuItem, UiPopover, UiText,
@@ -70,13 +75,9 @@ export default {
     edited() {
       return !!this.active && this.search.trim() !== String(this.active.filter || '').trim();
     },
-    /** The button's words: the view in use, "Filtered" for a filter of the person's own, else "Views". */
+    /** The button's words: the view in use, else "Views". */
     label() {
-      if (this.active) {
-        return this.edited ? `${ this.active.name } · edited` : this.active.name;
-      }
-
-      return this.search.trim() ? 'Filtered' : 'Views';
+      return this.active ? this.active.name : 'Views';
     },
   },
 
@@ -112,10 +113,15 @@ export default {
     close() {
       this.open = false;
     },
-    /** Typed: applied once typing rests, or at once on Enter. */
+    /** Typed: applied once typing rests, or at once on Enter; emptied (its × or by hand): everything let go of at once. */
     typed(text) {
       this.draft = text;
       clearTimeout(this.typing);
+      if (!String(text || '').trim()) {
+        this.clear();
+
+        return;
+      }
       this.typing = setTimeout(() => this.apply(), TYPE_REST_MS);
     },
     apply() {
@@ -125,8 +131,11 @@ export default {
       }
     },
     clear() {
+      clearTimeout(this.typing);
       this.draft = '';
-      this.$emit('choose', '');
+      if (this.search || this.viewId) {
+        this.$emit('choose', '');
+      }
     },
     choose(id) {
       this.$emit('choose', id);
@@ -148,6 +157,12 @@ export default {
       this.$emit('save', { name, filter: this.draft.trim() });
       this.naming = false;
       this.close();
+    },
+    /** From the line under the filters (NextUpWidget's "Save as a view"): the panel opened on its name. */
+    saveFromLine() {
+      this.open = true;
+      this.bringing = false;
+      this.startSaving();
     },
     startBringing() {
       this.bringing = true;
@@ -181,30 +196,23 @@ export default {
     >
       {{ label }}
     </UiButton>
+    <!-- The filter: as wide as the line leaves it, so a view's whole filter can be read; its × lets go of it all. -->
     <Box
-      :min-width="narrow ? '0' : '240px'"
-      :max-width="narrow ? '' : '360px'"
       fill
+      min-width="0"
     >
       <UiInput
         :model-value="draft"
         type="search"
         icon="icon-search"
-        placeholder="label:area/fleet -status:Done"
+        clearable
+        placeholder="Filter: label:area/fleet repo:rancher/dashboard -status:Done"
         aria-label="Filter the Workbench, as a GitHub project view does"
         data-testid="workbench-views-search"
         @update:model-value="typed"
         @keydown.enter="apply"
       />
     </Box>
-    <UiIconButton
-      v-if="search || viewId"
-      icon="icon-close"
-      size="sm"
-      aria-label="Show all your work"
-      data-testid="workbench-views-clear"
-      @click="clear"
-    />
 
     <!-- The saved views, saving what is typed, and bringing in a GitHub project view. -->
     <UiPopover
@@ -243,44 +251,55 @@ export default {
             </UiText>
           </UiMenuItem>
           <Divider v-if="list.length" />
+          <!-- A view, and its trash in a column of its own: the filter under its name is cut short before it. -->
           <Row
             v-for="v in list"
             :key="v.id"
             gap="1"
             align="center"
           >
-            <UiMenuItem
-              :selected="v.id === viewId"
-              :data-testid="`workbench-view-${ v.id }`"
-              @click="choose(v.id)"
+            <Box
+              fill
+              min-width="0"
             >
-              <Box
-                min-width="16px"
-                :shrink="false"
+              <UiMenuItem
+                :selected="v.id === viewId"
+                :data-testid="`workbench-view-${ v.id }`"
+                @click="choose(v.id)"
               >
-                <UiIcon
-                  v-if="v.id === viewId"
-                  name="icon-checkmark"
-                  size="sm"
-                  tone="accent"
-                />
-              </Box>
-              <Stack gap="1">
-                <UiText
-                  size="xs"
-                  weight="semibold"
+                <Box
+                  min-width="16px"
+                  :shrink="false"
                 >
-                  {{ v.name }}
-                </UiText>
-                <UiText
-                  size="xs"
-                  tone="muted"
-                  truncate
+                  <UiIcon
+                    v-if="v.id === viewId"
+                    name="icon-checkmark"
+                    size="sm"
+                    tone="accent"
+                  />
+                </Box>
+                <Box
+                  fill
+                  min-width="0"
                 >
-                  {{ v.project?.title ? `${ v.project.title } · ` : '' }}{{ v.filter || 'everything' }}
-                </UiText>
-              </Stack>
-            </UiMenuItem>
+                  <Stack gap="1">
+                    <UiText
+                      size="xs"
+                      weight="semibold"
+                    >
+                      {{ v.name }}
+                    </UiText>
+                    <UiText
+                      size="xs"
+                      tone="muted"
+                      truncate
+                    >
+                      {{ v.project?.title ? `${ v.project.title } · ` : '' }}{{ v.filter || 'everything' }}
+                    </UiText>
+                  </Stack>
+                </Box>
+              </UiMenuItem>
+            </Box>
             <UiIconButton
               icon="icon-trash"
               size="sm"

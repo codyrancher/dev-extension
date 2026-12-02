@@ -33,7 +33,7 @@ import {
 import {
   NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
   NEXT_UP_REPO_PREF, nextUpRepoId, nextUpRepoOf, NEXT_UP_HIDDEN_PREF, nextUpHidden, withoutHidden, issueHasMyPr,
-  NEXT_UP_MILESTONE_PREF, nextUpMilestoneChoice,
+  NEXT_UP_MILESTONE_PREF, NEXT_UP_NO_MILESTONE, nextUpMilestoneChoice,
 } from '../../../next-up-filter.mjs';
 import {
   nextUpRefs, repoBadge, prReviewers, prDecision, updatedLine, codePrs, nextUpMilestone, milestoneDue, REVIEWER_STATES,
@@ -41,7 +41,7 @@ import {
 import { nextUpTone } from '../../../next-up-tone.mjs';
 import { nextUpBoards, issueLabels, nextUpBoardStatus } from '../../../next-up-labels.mjs';
 import {
-  parseView, viewFacts, viewKeeps, viewId, VIEW_SEARCH_PREF, VIEW_ID_PREF, VIEWS_PREF,
+  parseView, viewFacts, viewKeeps, viewId, VIEW_SEARCH_PREF, VIEW_ID_PREF, VIEWS_PREF, viewChoice, withViewChoice, withViewValue,
 } from '../../../workbench-views.mjs';
 import WorkbenchViews from '../WorkbenchViews.vue';
 import { devApi } from '../../../reviews';
@@ -381,11 +381,15 @@ export default {
       return Array.isArray(list) ? [...new Set(list.map(nextUpMilestoneChoice).filter(Boolean))] : [];
     },
 
-    /** The filter in use (GitHub's project syntax, workbench-views.mjs): this visit's, else the person's saved one. */
+    /**
+     * The filter in use (GitHub's project syntax, workbench-views.mjs): this visit's, else the person's saved one. A
+     * repository or milestones chosen before the pickers wrote into the filter (2026-12-02) are folded in as its
+     * `repo:` and `milestone:` terms, until the next choice saves the filter with them and lets the old keys go.
+     */
     viewSearch() {
       const text = this.searchChosen ?? home.prefs?.focus?.nextUpSearch ?? this.localChoices.search;
 
-      return typeof text === 'string' ? text : '';
+      return this.withOldChoices(typeof text === 'string' ? text : '');
     },
 
     /** The saved view in use, by id ('' for none). */
@@ -415,14 +419,22 @@ export default {
       return new Map();
     },
 
-    /** How many cards the view keeps, of all of them: the line under the filter while one is in use. */
-    viewSummary() {
+    /**
+     * The line under the filters while one is in use: how many cards it keeps of all of them, the view it is and
+     * whether it was changed since it was saved (its Save and Revert beside it), or Save as a view for a filter of the
+     * person's own.
+     */
+    viewLine() {
       if (!this.viewParsed.terms.length) {
-        return '';
+        return null;
       }
-      const name = this.savedViews[this.viewInUse]?.name;
+      const view = this.savedViews[this.viewInUse] || null;
 
-      return `${ name ? `${ name }: ` : '' }${ this.filterCounts.all } of ${ this.listed.items.length } cards`;
+      return {
+        count:  `${ this.filterCounts.all } of ${ this.listed.items.length } cards`,
+        name:   view?.name || '',
+        edited: !!view && this.viewSearch.trim() !== String(view.filter || '').trim(),
+      };
     },
 
     /**
@@ -463,22 +475,22 @@ export default {
     },
 
     filterContext() {
-      return {
-        statuses:       this.data.statuses || {},
-        withPr:         issuesWithMyPr(this.work.mine),
-        workspaceRepos: Object.fromEntries((home.workspaces || []).map((w) => [w.name, w.repo || 'rancher/dashboard'])),
-        // Its milestone, as its card draws it (next-up-refs.mjs nextUpMilestone), for the milestone filter.
-        milestoneOf:    (item) => nextUpMilestone(item, this.refsContext),
-        // The view in use (workbench-views.mjs), one lens over every tab and count; none: no lens.
-        ...(this.viewParsed.terms.length ? {
-          viewKeeps: (item) => viewKeeps(this.viewParsed, this.viewFactsFor(item), { project: this.savedViews[this.viewInUse]?.project || null, me: this.work.login || '' }),
-        } : {}),
-      };
+      return this.contextFor(this.viewParsed);
     },
 
-    /** Each filter chip's count, within the chosen repository: the widget's own count stays the whole list. */
+    /** The repository picker's counts: the filter less its `repo:` terms, as GitHub counts a suggestion. */
+    repoPickerContext() {
+      return this.contextFor(parseView(withViewChoice(this.viewSearch, 'repo', [])));
+    },
+
+    /** The milestone picker's: the filter less its `milestone:` terms and `no:milestone`. */
+    milestonePickerContext() {
+      return this.contextFor(parseView(withViewValue(withViewChoice(this.viewSearch, 'milestone', []), 'no', 'milestone', false)));
+    },
+
+    /** Each filter chip's count, within the filter: the widget's own count stays the whole list. */
     filterCounts() {
-      return nextUpFilterCounts(this.listed.items, this.filterContext, this.repoFilter, this.milestoneFilter);
+      return nextUpFilterCounts(this.listed.items, this.filterContext);
     },
 
     /** The filter's line, once there is a list to filter: on the whole list, so a choice that empties it can be undone. */
@@ -488,7 +500,7 @@ export default {
 
     /** The listed groups with only the cards both rows keep; announcements and the widget's count still read `listed`. */
     filteredGroups() {
-      return filterNextUpGroups(this.listed.groups, this.filter, this.filterContext, this.repoFilter, this.milestoneFilter);
+      return filterNextUpGroups(this.listed.groups, this.filter, this.filterContext);
     },
 
     /** The groups as drawn: less what was done this visit, held still while focus is in the list. */
@@ -835,8 +847,11 @@ export default {
       this.hiddenChosen = next;
       writeLocalChoices({ hidden: next });
       patchPrefs([{ op: 'set', path: NEXT_UP_HIDDEN_PREF, value: next }]).catch(() => {});
-      if (this.repoFilter && nextUpHidden(this.repoFilter.replace(/\/\*$/, '/'), next)) {
-        this.chooseRepo('');
+      const asked = viewChoice(this.viewSearch, 'repo');
+      const still = asked.filter((r) => !nextUpHidden(String(r).toLowerCase().replace(/\/\*$/, '/'), next));
+
+      if (still.length !== asked.length) {
+        this.chooseSearch(withViewChoice(this.viewSearch, 'repo', still));
       }
     },
 
@@ -867,10 +882,81 @@ export default {
       return cache.get(item.key);
     },
 
-    /** The view's choices kept: this browser's copy, and the person's preferences. */
+    /**
+     * What the filters read a card by, for a filter read (workbench-views.mjs parseView): its workspace's status and
+     * repository, the issues the person's own PRs close, its milestone as its card draws it, and the filter, one lens
+     * over every tab and count (none: no lens).
+     */
+    contextFor(parsed) {
+      return {
+        statuses:       this.data.statuses || {},
+        withPr:         issuesWithMyPr(this.work.mine),
+        workspaceRepos: Object.fromEntries((home.workspaces || []).map((w) => [w.name, w.repo || 'rancher/dashboard'])),
+        milestoneOf:    (item) => nextUpMilestone(item, this.refsContext),
+        ...(parsed.terms.length ? {
+          viewKeeps: (item) => viewKeeps(parsed, this.viewFactsFor(item), { project: this.savedViews[this.viewInUse]?.project || null, me: this.work.login || '' }),
+        } : {}),
+      };
+    },
+
+    /**
+     * A filter with the repository and milestones chosen before the pickers wrote into it (focus.nextUpRepo and
+     * focus.nextUpMilestones), as its terms: `repo:owner/name` or `repo:owner/*`, a milestone's title (`owner/title`
+     * kept), `no:milestone` for "No milestone". The filter's own terms win.
+     */
+    withOldChoices(text) {
+      let out = text;
+      const repo = this.repoFilter;
+      const titles = this.milestoneFilter.filter((m) => m !== NEXT_UP_NO_MILESTONE).map((m) => m.slice(m.indexOf('/') + 1));
+
+      if (repo && !viewChoice(out, 'repo').length) {
+        out = withViewChoice(out, 'repo', [repo]);
+      }
+      if (titles.length && !viewChoice(out, 'milestone').length) {
+        out = withViewChoice(out, 'milestone', titles);
+      } else if (this.milestoneFilter.includes(NEXT_UP_NO_MILESTONE) && !titles.length) {
+        out = withViewValue(out, 'no', 'milestone', true);
+      }
+
+      return out;
+    },
+
+    /** The old keys let go of once the filter is saved with them in it. */
+    oldChoiceOps() {
+      const ops = [];
+
+      if (this.repoFilter) {
+        this.repoChosen = '';
+        writeLocalChoices({ repo: '' });
+        ops.push({ op: 'set', path: NEXT_UP_REPO_PREF, value: '' });
+      }
+      if (this.milestoneFilter.length) {
+        this.milestonesChosen = [];
+        writeLocalChoices({ milestones: [] });
+        ops.push({ op: 'set', path: NEXT_UP_MILESTONE_PREF, value: [] });
+      }
+
+      return ops;
+    },
+
+    /** The view's choices kept: this browser's copy, and the person's preferences (the old pickers' keys let go of). */
     keepView(change, ops) {
       writeLocalChoices(change);
-      patchPrefs(ops).catch(() => {});
+      patchPrefs([...ops, ...this.oldChoiceOps()]).catch(() => {});
+    },
+
+    /** The line's Save: the view in use takes the filter as it is now. */
+    saveEdited() {
+      const view = this.savedViews[this.viewInUse];
+
+      if (view) {
+        this.saveView({ name: view.name, filter: this.viewSearch.trim() });
+      }
+    },
+
+    /** The line's Save as a view: the Views panel opened on the name. */
+    saveAsView() {
+      this.$refs.views?.saveFromLine?.();
     },
 
     /** A filter typed: in use at once, no saved view's unless it still is one's. */
@@ -932,26 +1018,6 @@ export default {
       } finally {
         this.importing = false;
       }
-    },
-
-    chooseMilestones(list) {
-      const next = [...new Set((list || []).map(nextUpMilestoneChoice).filter(Boolean))];
-
-      this.milestonesChosen = next;
-      writeLocalChoices({ milestones: next });
-      patchPrefs([{ op: 'set', path: NEXT_UP_MILESTONE_PREF, value: next }]).catch(() => {});
-    },
-
-    /** A repository, a whole owner (`owner/*`) or every repository (''), from the filter line: shown at once, and kept beside the filter's. */
-    chooseRepo(id) {
-      const next = nextUpRepoId(id);
-
-      if (next === this.repoFilter) {
-        return;
-      }
-      this.repoChosen = next;
-      writeLocalChoices({ repo: next });
-      patchPrefs([{ op: 'set', path: NEXT_UP_REPO_PREF, value: next }]).catch(() => {});
     },
 
 
@@ -1833,24 +1899,28 @@ export default {
           {{ said }}
         </UiText>
 
-        <!-- The filter's line (NextUpFilterBar): the type of work as tabs, the repository and the milestones as pickers. -->
+        <!--
+          The filters (NextUpFilterBar): the type of work as tabs, and under them the view and its filter, the repository
+          and the milestone pickers writing into that filter.
+        -->
         <NextUpFilterBar
           v-if="filterShown"
           :filter="filter"
-          :repo="repoFilter"
+          :search="viewSearch"
           :counts="filterCounts"
           :items="listedAll.items"
           :hidden="hiddenRepos"
-          :milestones="milestoneFilter"
           :context="filterContext"
+          :repo-context="repoPickerContext"
+          :milestone-context="milestonePickerContext"
           @update:filter="chooseFilter"
-          @update:repo="chooseRepo"
           @update:hidden="chooseHidden"
-          @update:milestones="chooseMilestones"
+          @update:search="chooseSearch"
         >
           <!-- The view (workbench-views.mjs): GitHub's project filter over every tab and count, and the saved ones. -->
           <template #view>
             <WorkbenchViews
+              ref="views"
               :search="viewSearch"
               :view-id="viewInUse"
               :views="savedViews"
@@ -1864,21 +1934,52 @@ export default {
             />
           </template>
         </NextUpFilterBar>
-        <!-- While a view is in use: how much of the work it keeps, and what in its filter is not read. -->
+        <!--
+          While a filter is in use: how much of the work it keeps, the view it is and whether it was changed (Save,
+          Revert), or Save as a view for a filter of the person's own; and what in it is not read.
+        -->
         <Row
-          v-if="filterShown && (viewSummary || viewParsed.problems.length)"
-          gap="3"
+          v-if="filterShown && (viewLine || viewParsed.problems.length)"
+          gap="2"
           wrap
           data-testid="workbench-views-line"
         >
-          <UiText
-            v-if="viewSummary"
-            size="xs"
-            tone="muted"
-            role="status"
-          >
-            {{ viewSummary }}
-          </UiText>
+          <template v-if="viewLine">
+            <UiText
+              size="xs"
+              tone="muted"
+              role="status"
+            >
+              {{ viewLine.name ? `${ viewLine.name }${ viewLine.edited ? ', changed' : '' } · ` : '' }}{{ viewLine.count }}
+            </UiText>
+            <template v-if="viewLine.edited">
+              <UiButton
+                variant="link"
+                size="xs"
+                data-testid="workbench-views-line-save"
+                @click="saveEdited"
+              >
+                Save
+              </UiButton>
+              <UiButton
+                variant="link"
+                size="xs"
+                data-testid="workbench-views-line-revert"
+                @click="chooseView(viewInUse)"
+              >
+                Revert
+              </UiButton>
+            </template>
+            <UiButton
+              v-else-if="!viewLine.name"
+              variant="link"
+              size="xs"
+              data-testid="workbench-views-line-save-as"
+              @click="saveAsView"
+            >
+              Save as a view
+            </UiButton>
+          </template>
           <UiText
             v-for="problem in viewParsed.problems"
             :key="problem"
