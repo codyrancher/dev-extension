@@ -6,16 +6,19 @@
  * The widget does the writes (NextUpWidget: home/next-up-run.ts saveSnoozeReasons); this only asks.
  */
 import {
-  Box, Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiIconButton, UiInput, UiMenuItem, UiModal, UiText,
+  Box, Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiIconButton, UiInput, UiMenuItem, UiModal, UiPopover, UiText,
 } from '../../ui';
+import { NarrowMixin } from '../../design/narrow';
 import { reasonName, reasonNamed, editReasonsProblem } from '../../snooze-reasons.mjs';
 
 export default {
   name: 'SnoozeReasonsModal',
 
   components: {
-    Box, Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiIconButton, UiInput, UiMenuItem, UiModal, UiText,
+    Box, Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiIconButton, UiInput, UiMenuItem, UiModal, UiPopover, UiText,
   },
+
+  mixins: [NarrowMixin],
 
   props: {
     /** `pick` (a card to snooze) or `edit` (the reasons themselves). */
@@ -77,6 +80,36 @@ export default {
 
     modalTitle() {
       return this.view === 'edit' ? 'Edit reasons' : 'Snooze until it changes';
+    },
+
+    /** What frames it: the modal's props on a desktop, the bottom sheet's on a phone. */
+    frame() {
+      return this.narrow
+        ? { open: true, sheet: true, 'aria-label': this.modalTitle }
+        : {
+          width: 'sm', title: this.modalTitle, testid: 'snooze-reasons',
+        };
+    },
+
+    /** The footer's controls, the same in either frame: Edit reasons… or Back on the left, Cancel and Save on the right. */
+    footer() {
+      const editing = this.view === 'edit';
+
+      return [
+        ...(!editing && this.reasons.length ? [{
+          key: 'edit', variant: 'link', size: 'small', flush: true, label: 'Edit reasons…', testid: 'snooze-reasons-edit-open', press: this.toEdit,
+        }] : []),
+        ...(editing && this.mode === 'pick' ? [{
+          key: 'back', variant: 'link', size: 'small', flush: true, leftIcon: 'chevron-left', label: 'Back', press: this.back,
+        }] : []),
+        { key: 'spacer', spacer: true },
+        {
+          key: 'cancel', variant: 'secondary', label: 'Cancel', press: () => (editing && this.mode === 'pick' ? this.back() : this.$emit('close')),
+        },
+        ...(editing ? [{
+          key: 'save', variant: 'primary', label: 'Save', disabled: !this.changed || !!this.problem || this.busy, testid: 'snooze-reasons-save', press: this.save,
+        }] : []),
+      ];
     },
   },
 
@@ -160,12 +193,26 @@ export default {
 </script>
 
 <template>
-  <UiModal
-    width="sm"
-    :title="modalTitle"
-    testid="snooze-reasons"
+  <!--
+    A modal on a desktop; on a phone the kit's bottom sheet, as tall as what it holds (the design review: the full-screen
+    modal was two-thirds empty), opened from the sheet the card's caret already is.
+  -->
+  <component
+    :is="narrow ? 'UiPopover' : 'UiModal'"
+    v-bind="frame"
     @close="$emit('close')"
   >
+    <Box
+      v-bind="narrow ? { pad: 4, maxHeight: '80vh', scroll: 'y' } : {}"
+      :data-testid="narrow ? 'snooze-reasons' : null"
+    >
+    <Stack :gap="narrow ? 4 : 0">
+    <UiHeading
+      v-if="narrow"
+      :level="3"
+    >
+      {{ modalTitle }}
+    </UiHeading>
     <!-- Pick: the reasons, one press each, then a new one typed. -->
     <Stack
       v-if="view === 'pick'"
@@ -415,49 +462,62 @@ export default {
       </UiText>
     </Stack>
 
-    <template #footer>
+    <Row
+      v-if="narrow"
+      gap="2"
+      align="center"
+      wrap
+    >
+      <template
+        v-for="b in footer"
+        :key="b.key"
+      >
+        <Spacer v-if="b.spacer" />
+        <UiButton
+          v-else
+          :variant="b.variant"
+          :size="b.size"
+          :flush="b.flush"
+          :left-icon="b.leftIcon"
+          :disabled="b.disabled"
+          :data-testid="b.testid"
+          @click="b.press"
+        >
+          {{ b.label }}
+        </UiButton>
+      </template>
+    </Row>
+    </Stack>
+    </Box>
+
+    <template
+      v-if="!narrow"
+      #footer
+    >
       <Row
         gap="2"
         align="center"
         fill
       >
-        <UiButton
-          v-if="view === 'pick' && reasons.length"
-          variant="link"
-          size="small"
-          flush
-          data-testid="snooze-reasons-edit-open"
-          @click="toEdit"
+        <template
+          v-for="b in footer"
+          :key="b.key"
         >
-          Edit reasons…
-        </UiButton>
-        <UiButton
-          v-if="view === 'edit' && mode === 'pick'"
-          variant="link"
-          size="small"
-          flush
-          left-icon="chevron-left"
-          @click="back"
-        >
-          Back
-        </UiButton>
-        <Spacer />
-        <UiButton
-          variant="secondary"
-          @click="view === 'edit' && mode === 'pick' ? back() : $emit('close')"
-        >
-          Cancel
-        </UiButton>
-        <UiButton
-          v-if="view === 'edit'"
-          variant="primary"
-          :disabled="!changed || !!problem || busy"
-          data-testid="snooze-reasons-save"
-          @click="save"
-        >
-          Save
-        </UiButton>
+          <Spacer v-if="b.spacer" />
+          <UiButton
+            v-else
+            :variant="b.variant"
+            :size="b.size"
+            :flush="b.flush"
+            :left-icon="b.leftIcon"
+            :disabled="b.disabled"
+            :data-testid="b.testid"
+            @click="b.press"
+          >
+            {{ b.label }}
+          </UiButton>
+        </template>
       </Row>
     </template>
-  </UiModal>
+  </component>
 </template>

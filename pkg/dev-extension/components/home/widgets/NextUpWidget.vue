@@ -13,7 +13,7 @@
 // (home/next-up-run.ts): opening, refreshing and reading only read.
 import { defineAsyncComponent } from 'vue';
 import {
-  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, UiSplitButton,
+  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiQuote, UiSkeleton, UiSplitButton,
   UiText,
 } from '../../../ui';
 import ActionButton from '../../actions/ActionButton.vue';
@@ -89,7 +89,7 @@ import {
   startNextUp, startNextUpPrompt, markNextUp, unsnoozeNextUp, undoDoneNextUp, saveSnoozeReasons,
 } from '../../../home/next-up-run';
 import {
-  snoozeReasons, newReasonId, nextReasonColor, wokeBy, wokeParts, reasonSnoozable, snoozeForOps, clearSnoozeOps, editReasonsOps, withReasonRows, snoozedGroups,
+  snoozeReasons, newReasonId, nextReasonColor, wokeBy, wokeParts, wokeExcerpt, doneFromSnoozedOps, reasonSnoozable, snoozeForOps, clearSnoozeOps, editReasonsOps, withReasonRows, snoozedGroups,
 } from '../../../snooze-reasons.mjs';
 import { agoOf } from '../../../assistant-feed.mjs';
 import SnoozeReasonsModal from '../SnoozeReasonsModal.vue';
@@ -188,7 +188,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton,
+    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiQuote, UiSkeleton, ActionButton, UiSplitButton,
     UiText, WorkspaceModal,
     NextUpFilterBar, QueueSyncLine, WorkbenchViews, WorkbenchFilterField, SnoozeReasonsModal, SnoozedSection,
   },
@@ -707,7 +707,7 @@ export default {
 
         if (woke.length) {
           out[item.key] = {
-            name: byId[mark.reason].name, color: byId[mark.reason].color, reason: mark.reason, ago: agoOf(mark.at), parts: wokeParts(woke),
+            name: byId[mark.reason].name, color: byId[mark.reason].color, reason: mark.reason, ago: agoOf(mark.at), parts: wokeParts(woke), excerpt: wokeExcerpt(woke),
           };
         }
       }
@@ -1303,7 +1303,9 @@ export default {
         // The reasons, then the lengths, each kind under its caption as on a desktop (the design review's third round).
         ...(snoozes.length > 1 ? [{ id: 'snooze', label: 'Snooze…', icon: 'icon-pause', children: snoozes.flatMap((m, n) => [
           ...(n && m.group !== snoozes[n - 1].group ? [{ id: `snooze-divider-${ n }`, divider: true }] : []),
-          { ...row(m), label: short(m.label), ...(snoozes.some((x) => x.group === 'reasons') && (!n || m.group !== snoozes[n - 1].group) ? { caption: SNOOZE_CAPTIONS[m.group] } : {}) },
+          {
+            ...row(m), label: short(m.label), ariaLabel: `${ SNOOZE_CAPTIONS[m.group] || 'Snooze' }: ${ short(m.label) }`, ...(snoozes.some((x) => x.group === 'reasons') && (!n || m.group !== snoozes[n - 1].group) ? { caption: SNOOZE_CAPTIONS[m.group] } : {}),
+          },
         ]) }] : []),
         ...menu.filter((m) => m.group !== 'look' && !snoozing(m)).map(row),
       ];
@@ -1327,16 +1329,15 @@ export default {
         }
         // The two kinds of snooze captioned (the design review's second round: the menu said how long only on a phone).
         if (reasons && m.group !== group && ['reasons', 'later'].includes(m.group)) {
-          rows.push({
-            id: `caption-${ m.group }`, label: SNOOZE_CAPTIONS[m.group], disabled: true, testid: `next-up-menu-caption-${ m.group }`,
-          });
+          rows.push({ id: `caption-${ m.group }`, caption: SNOOZE_CAPTIONS[m.group], testid: `next-up-menu-caption-${ m.group }` });
         }
         group = m.group;
         // Under its caption a snooze is said without "Snooze": "Waiting on the backend", "1 hour".
         const captioned = reasons && ['reasons', 'later'].includes(m.group) && /^snooze|^reason/.test(m.id);
 
+        // A caption is not read out with the row under it: the row says its kind itself to a screen reader.
         rows.push({
-          id: `m${ menu.indexOf(m) }`, label: captioned ? snoozeWords(m.label) : m.label, icon: m.external ? 'icon-external-link' : '', testid: `next-up-menu-${ m.id }`,
+          id: `m${ menu.indexOf(m) }`, label: captioned ? snoozeWords(m.label) : m.label, ...(captioned ? { ariaLabel: `${ SNOOZE_CAPTIONS[m.group] }: ${ snoozeWords(m.label) }` } : {}), icon: m.external ? 'icon-external-link' : '', testid: `next-up-menu-${ m.id }`,
         });
       }
 
@@ -2049,6 +2050,15 @@ export default {
       this.clear(item);
       this.notice(`${ item.title } is in Snoozed until it changes.`);
       this.focusAfter(item, true);
+    },
+
+    /** Done on a snoozed card, from Snoozed: off the list until it changes, its snoozes taken off in the same save. */
+    async doneFromSnoozed(item) {
+      const done = await saveSnoozeReasons(doneFromSnoozedOps(item, snoozeKeyOf(item)), pressNow());
+
+      if (done.ok) {
+        this.notice(`${ item.title } is done: off your list until it changes.`);
+      }
     },
 
     /** A card back from a snooze: its "snoozed before" line taken off, the card staying. */
@@ -3039,6 +3049,14 @@ export default {
                           >{{ part.text }}</UiLink><template v-else>{{ part.text }}</template>{{ part.after }}
                         </template>.
                       </UiText>
+                      <!-- What the comment said, so Snooze again or Dismiss is decided here (the design review's fifth round). -->
+                      <UiQuote
+                        v-if="wokeMap[item.key].excerpt"
+                        :lines="2"
+                        data-testid="next-up-woke-excerpt"
+                      >
+                        {{ wokeMap[item.key].excerpt }}
+                      </UiQuote>
                       <!-- Two groups that wrap only between them: the reason and when, then its two buttons side by side. -->
                       <Row
                         gap="3"
@@ -3292,6 +3310,7 @@ export default {
             @unsnooze="unsnooze"
             @edit="openEditReasons"
             @change="openReasons"
+            @done="doneFromSnoozed"
           />
         </Stack>
       </Stack>

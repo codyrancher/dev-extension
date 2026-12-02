@@ -24,7 +24,9 @@ export default {
 
   props: {
     /**
-     * `{ id, label, icon?, mark?, note?, what?, description?, danger?, disabled?, divider?, testid? }` per line.
+     * `{ id, label, icon?, mark?, note?, what?, description?, danger?, disabled?, divider?, testid?, ariaLabel? }` per
+     * line; `ariaLabel` is what a screen reader says for a row whose words lean on its caption. `{ id, caption }` is a
+     * caption over the rows after it, small muted words that are not a control (Snooze's two groups, 2026-12-03).
      * `description` is a second line under the label, smaller and muted (what a post records on GitHub).
      * `icon` is an SIcon name or a font class (`icon-edit`); `mark` is a CLI's mark instead of an
      * icon; `what` is the row's tooltip; `testid` its `data-testid`, for a test that drives the
@@ -267,6 +269,14 @@ export default {
             class="s-menu__divider"
           />
           <div
+            v-else-if="item.caption"
+            class="s-menu__caption"
+            role="presentation"
+            :data-testid="item.testid || null"
+          >
+            {{ item.caption }}
+          </div>
+          <div
             v-else-if="item.choices"
             class="s-menu__choices"
             role="group"
@@ -308,6 +318,7 @@ export default {
             }"
             v-clean-tooltip="item.what || undefined"
             :disabled="item.disabled"
+            :aria-label="item.ariaLabel || null"
             :data-testid="item.testid || null"
             @click.stop="choose(item)"
             @mousedown.middle.prevent
@@ -506,5 +517,13 @@ export default {
   height:     1px;
   margin:     var(--dev-space-1) 0;
   background: var(--border);
+}
+
+.s-menu__caption {
+  padding:     var(--dev-space-1) var(--dev-space-4) 2px;
+  font-size:   11px;
+  font-weight: 600;
+  line-height: 16px;
+  color:       var(--muted);
 }
 </style>

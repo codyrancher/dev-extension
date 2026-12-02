@@ -53,7 +53,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 17 (2026-12-01): `related` from the issues listed under the heading, not a sentence's (rancher/rancher#57632's epic).
 // 18 (2026-12-02): `heardAt`/`heardBy`, the latest comment by someone other than the person, on a PR and an issue: what
 //    wakes a card snoozed for a reason (snooze-reasons.mjs).
-export const MY_WORK_SHOW_VERSION = 18;
+// 19 (2026-12-03): `heardText`, that comment in one short line, said where the card comes back from Snoozed.
+export const MY_WORK_SHOW_VERSION = 19;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -207,11 +208,32 @@ query MyWorkTracked($owner: String!, $name: String!) {
 const myWorkNodes = (conn) => (Array.isArray(conn?.nodes) ? conn.nodes.filter(Boolean) : []);
 const myWorkSame = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase();
 
-/** The latest comment by someone other than the person, its time, author and link ('' each for none): what wakes a card snoozed for a reason (snooze-reasons.mjs). */
+/**
+ * A comment in one short line, for the note on a card back from Snoozed: what it quotes, its code, its images, its
+ * HTML comments and its links' targets left out, at most 160 characters, cut at a word.
+ */
+export function myWorkExcerpt(body) {
+  const text = String(body || '')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/```[\s\S]*?```/g, ' [code] ')
+    .split('\n').filter((line) => !/^\s*>/.test(line)).map((line) => line.replace(/^\s*#+\s+/, '')).join(' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' [image] ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\*\*|__|[`*]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return text.length > 160 ? `${ text.slice(0, 160).replace(/\s+\S*$/, '') }…` : text;
+}
+
+/** The latest comment by someone other than the person, its time, author, link and words ('' each for none): what wakes a card snoozed for a reason (snooze-reasons.mjs). */
 const myWorkHeard = (node, me) => {
   const last = myWorkNodes(node?.comments).filter((c) => c?.createdAt && !myWorkSame(c.author?.login, me)).pop();
 
-  return { heardAt: String(last?.createdAt || ''), heardBy: String(last?.author?.login || ''), heardUrl: String(last?.url || '') };
+  return {
+    heardAt: String(last?.createdAt || ''), heardBy: String(last?.author?.login || ''), heardUrl: String(last?.url || ''), heardText: myWorkExcerpt(last?.body),
+  };
 };
 
 /**
@@ -801,6 +823,7 @@ export function myWorkQueue({
       heardAt:        show.heardAt || '',
       heardBy:        show.heardBy || '',
       heardUrl:       show.heardUrl || '',
+      heardText:      show.heardText || '',
       reviewers:      show.reviewers || [],
       reviews:        show.reviews || [],
       relatedIssue:   show.relatedIssue ?? null,
@@ -863,6 +886,7 @@ export function myWorkQueue({
       heardAt:       show.heardAt || '',
       heardBy:       show.heardBy || '',
       heardUrl:      show.heardUrl || '',
+      heardText:     show.heardText || '',
       // The person's own pull requests that reference it, open or merged (myWorkIssuePrs).
       prs:           show.prs || [],
     };

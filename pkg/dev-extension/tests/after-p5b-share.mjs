@@ -134,9 +134,10 @@
  * /assistant/messages, suggestionMessage) and the daily limit on asks where conversations are made (assistantCapVerdict,
  * its ledger; about 4,900): about 63,400 in all by the strictest. Then snooze with a reason (2026-12-02): its two
  * preference fields in the patch table and the queue's latest comment by someone else on a pull request and an issue
- * (about 600): about 64,500 in all by the strictest. Held a little above.
+ * (about 600): about 64,500 in all by the strictest. Then that comment's words in one line (myWorkExcerpt, `heardText`;
+ * about 700): about 65,200 in all by the strictest. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 65_000;
+export const AFTER_P5B_SCATTERED = 66_000;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since

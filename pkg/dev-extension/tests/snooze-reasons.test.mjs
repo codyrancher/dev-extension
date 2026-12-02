@@ -4,10 +4,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   snoozeReasons, reasonNamed, newReasonId, fingerprintOf, wokeBy, sayWoke, reasonSnoozable, snoozeForOps, clearSnoozeOps,
-  editReasonsOps, editReasonsProblem, reasonRows, withReasonRows, snoozedGroups, reasonName, REASON_COLORS, nextReasonColor, wokeParts,
+  editReasonsOps, editReasonsProblem, reasonRows, withReasonRows, snoozedGroups, reasonName, REASON_COLORS, nextReasonColor, wokeParts, wokeExcerpt, doneFromSnoozedOps,
 } from '../snooze-reasons.mjs';
 import { nextUp, nextUpRowActions } from '../next-up.mjs';
 import { prefsPatchCheck, prefsPatchApply } from '../prefs-patch.mjs';
+import { myWorkExcerpt } from '../dev-api/my-work-queue.mjs';
 
 const T0 = '2026-12-02T10:00:00Z';
 const later = (min) => new Date(Date.parse(T0) + min * 60_000).toISOString();
@@ -201,4 +202,25 @@ test('the Snoozed section: each reason with its cards, then those snoozed for a 
   assert.deepEqual(groups.map((g) => [g.id, g.items.map((e) => e.item.key)]), [['a', ['o/r#1']], ['~time', ['o/r#2']]]);
   assert.equal(groups[1].items[0].until, later(60));
   assert.deepEqual(snoozedGroups([], focus), []);
+});
+
+test('the comment that brought a card back, in one short line, and Done from Snoozed', () => {
+  const body = '> Earlier: can you check?\n\nThe **backend** fix is in [#123](https://github.com/o/r/pull/123).\n```\nlog\n```\n<!-- hidden -->![shot](x.png) Please retest.';
+
+  assert.equal(myWorkExcerpt(body), 'The backend fix is in #123. [code] [image] Please retest.');
+  assert.equal(myWorkExcerpt('word '.repeat(60)).length <= 161, true);
+  assert.match(myWorkExcerpt('word '.repeat(60)), /word…$/);
+  assert.equal(myWorkExcerpt(''), '');
+  const mark = { reason: 'r', at: T0, was: fingerprintOf(prCard(), 'me') };
+  const woke = wokeBy(prCard({ heardAt: later(2), heardBy: 'ana', heardText: 'Merged, please retest.' }), mark, 'me');
+
+  assert.equal(wokeExcerpt(woke), 'Merged, please retest.');
+  assert.equal(wokeExcerpt(wokeBy(prCard({ pushedAt: later(2) }), mark, 'me')), '');
+  // Done: the mark, and both snoozes off, in one save.
+  const ops = doneFromSnoozedOps(prCard(), 'o/r#1', T0);
+
+  assert.equal(prefsPatchCheck(ops), '');
+  const out = prefsPatchApply({ focus: { snoozed: { 'o/r#1': later(60) }, snoozedFor: { 'o/r#1': mark } } }, ops).focus;
+
+  assert.deepEqual([out.done, out.snoozed, out.snoozedFor], [{ 'o/r#1': T0 }, {}, {}]);
 });

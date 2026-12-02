@@ -346,6 +346,7 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     heardAt:         '2026-11-10T00:00:00Z',
     heardBy:         'bob',
     heardUrl:        '',
+    heardText:       'hi',
     reviewers:       [ME, 'ui'],
     // Since 2026-12-01 (show v4): each reviewer's latest review, and a "Related Issue" section's issue, for Next up.
     reviews:         [],
@@ -398,6 +399,7 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     heardAt:       '',
     heardBy:       '',
     heardUrl:      '',
+    heardText:     '',
     // Since 2026-12-01 (show v5): the person's own pull requests that reference it, from its timeline.
     prs:           [],
   });

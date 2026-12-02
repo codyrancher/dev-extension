@@ -163,7 +163,9 @@ export function wokeBy(item, mark, me = '') {
       out.push({ kind: 'commit', text: 'new commits' });
     }
     if (since(pr.heardAt, was.heard)) {
-      out.push({ kind: 'comment', text: pr.heardBy ? `a new comment by @${ pr.heardBy }` : 'a new comment', url: String(pr.heardUrl || '') });
+      out.push({
+        kind: 'comment', text: pr.heardBy ? `a new comment by @${ pr.heardBy }` : 'a new comment', url: String(pr.heardUrl || ''), excerpt: String(pr.heardText || ''),
+      });
     }
     for (const r of (pr.reviews || []).filter((r) => !same(r.login, me) && since(r.at, was.review))) {
       out.push({ kind: 'review', text: `@${ r.login } ${ REVIEW_SAYS[r.state] || 'reviewed' }` });
@@ -173,7 +175,9 @@ export function wokeBy(item, mark, me = '') {
     }
   } else if (issue) {
     if (since(issue.heardAt, was.heard)) {
-      out.push({ kind: 'comment', text: issue.heardBy ? `a new comment by @${ issue.heardBy }` : 'a new comment', url: String(issue.heardUrl || '') });
+      out.push({
+        kind: 'comment', text: issue.heardBy ? `a new comment by @${ issue.heardBy }` : 'a new comment', url: String(issue.heardUrl || ''), excerpt: String(issue.heardText || ''),
+      });
     }
     const before = new Set(Array.isArray(was.prs) ? was.prs : []);
 
@@ -224,6 +228,23 @@ export function snoozeForOps(item, {
     ...(isNew ? [{ op: 'set', path: `${ SNOOZE_REASONS_PREF }.${ id }`, value: { name: reasonName(name), at, ...(color ? { color } : {}) } }] : []),
     { op: 'set', path: `${ SNOOZED_FOR_PREF }.${ item.key }`, value: { reason: id, at, was: fingerprintOf(item, me) } },
     { op: 'delete', path: `focus.snoozed.${ item.key }` },
+  ];
+}
+
+/** A comment's words in the note, when one brought the card back ('' for none): what it said, so it can be judged in place. */
+export function wokeExcerpt(list) {
+  return (list || []).find((w) => w.kind === 'comment' && w.excerpt)?.excerpt || '';
+}
+
+/**
+ * Done on a snoozed card (from the Snoozed section): the Done mark, and its snoozes taken off, so when it changes it comes
+ * back as any card does, not as one back from Snoozed. `snoozeKey` is the key its timed snooze is under.
+ */
+export function doneFromSnoozedOps(item, snoozeKey = item?.key, at = new Date().toISOString()) {
+  return [
+    { op: 'set', path: `focus.done.${ item.key }`, value: at },
+    { op: 'delete', path: `${ SNOOZED_FOR_PREF }.${ item.key }` },
+    { op: 'delete', path: `focus.snoozed.${ snoozeKey }` },
   ];
 }
 

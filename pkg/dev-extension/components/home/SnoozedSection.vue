@@ -5,7 +5,7 @@
  * used first) and then those snoozed for a while, one row each with Unsnooze. Edit reasons opens the reasons.
  */
 import {
-  Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiLink, UiList, UiListRow, UiText,
+  Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiLink, UiList, UiListRow, UiSplitButton, UiText,
 } from '../../ui';
 import { agoOf } from '../../assistant-feed.mjs';
 import { reasonSnoozable } from '../../snooze-reasons.mjs';
@@ -15,7 +15,7 @@ export default {
   name: 'SnoozedSection',
 
   components: {
-    Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiLink, UiList, UiListRow, UiText,
+    Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiLink, UiList, UiListRow, UiSplitButton, UiText,
   },
 
   mixins: [NarrowMixin],
@@ -42,9 +42,14 @@ export default {
     },
   },
 
-  emits: ['unsnooze', 'edit', 'change'],
+  emits: ['unsnooze', 'edit', 'change', 'done'],
 
   computed: {
+    /** Where a row's control goes: beside it on a desktop, under it on a phone. */
+    actionsSlot() {
+      return this.narrow ? 'detail' : 'actions';
+    },
+
     total() {
       return this.groups.reduce((n, g) => n + g.items.length, 0);
     },
@@ -66,6 +71,28 @@ export default {
     /** An agent's question is only ever snoozed for a while: no reason for it. */
     reasonable(item) {
       return reasonSnoozable(item);
+    },
+
+    /** A row's caret: its reason (to change, or to give a timed one), then Done. None for an agent's question. */
+    rowMenu(item, group) {
+      if (!this.reasonable(item)) {
+        return [];
+      }
+
+      return [
+        {
+          id: 'change', label: group.id === '~time' ? 'Add a reason…' : 'Change reason…', testid: 'workbench-snoozed-change',
+        },
+        { id: 'done', label: 'Done', testid: 'workbench-snoozed-done' },
+      ];
+    },
+
+    pick(item, id) {
+      if (id === 'unsnooze') {
+        this.$emit('unsnooze', item);
+      } else if (id === 'change' || id === 'done') {
+        this.$emit(id, item);
+      }
     },
 
     refOf(item) {
@@ -183,56 +210,27 @@ export default {
               {{ whenOf(entry) }}
             </UiText>
           </template>
-          <!-- On a phone the buttons go under the row, its whole width; beside it they left the title two words a line. -->
-          <template
-            v-if="narrow"
-            #detail
-          >
-            <Row
-              gap="2"
-              align="center"
-              wrap
-            >
-              <UiButton
-                variant="secondary"
-                size="small"
-                :aria-label="`Unsnooze ${ titleOf(entry.item) }`"
-                data-testid="workbench-snoozed-unsnooze"
-                @click="$emit('unsnooze', entry.item)"
-              >
-                Unsnooze
-              </UiButton>
-              <UiButton
-                v-if="reasonable(entry.item)"
-                variant="link"
-                size="small"
-                :aria-label="`${ group.id === '~time' ? 'Give a reason to' : 'Change the reason of' } ${ titleOf(entry.item) }`"
-                data-testid="workbench-snoozed-change"
-                @click="$emit('change', entry.item)"
-              >
-                {{ group.id === '~time' ? 'Add a reason…' : 'Change reason…' }}
-              </UiButton>
-            </Row>
-          </template>
           <!--
-            Beside the row on a desktop: the reason's link, then Unsnooze at the edge, so every Unsnooze is in one column
-            (the design review's fourth round). A timed one can be given a reason, which moves it under that reason.
+            One control per row (the design review's fifth round): Unsnooze, and its caret with the reason (change it, or give
+            a timed one one) and Done. Beside the row on a desktop, so every Unsnooze is in one column; under it on a phone.
           -->
-          <template
-            v-if="!narrow"
-            #actions
-          >
-            <UiButton
-              v-if="reasonable(entry.item)"
-              variant="link"
-              size="small"
-              :aria-label="`${ group.id === '~time' ? 'Give a reason to' : 'Change the reason of' } ${ titleOf(entry.item) }`"
-              data-testid="workbench-snoozed-change"
-              @click="$emit('change', entry.item)"
+          <template #[actionsSlot]>
+            <UiSplitButton
+              v-if="rowMenu(entry.item, group).length"
+              variant="secondary"
+              small
+              :options="[{ id: 'unsnooze', label: 'Unsnooze' }]"
+              value="unsnooze"
+              label="Unsnooze"
+              :menu="rowMenu(entry.item, group)"
+              :more-label="`More for ${ titleOf(entry.item) }`"
+              testid="workbench-snoozed-unsnooze"
+              @pick="pick(entry.item, $event)"
             >
-              {{ group.id === '~time' ? 'Add a reason…' : 'Change reason…' }}
-            </UiButton>
+              Unsnooze
+            </UiSplitButton>
             <UiButton
+              v-else
               variant="secondary"
               size="small"
               :aria-label="`Unsnooze ${ titleOf(entry.item) }`"

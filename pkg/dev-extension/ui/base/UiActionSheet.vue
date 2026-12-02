@@ -240,6 +240,7 @@ export default {
               class="ui-action-sheet__row"
               :data-testid="`ui-action-sheet-${ row.id }`"
               :aria-haspopup="row.children && row.children.length ? 'true' : undefined"
+              :aria-label="row.ariaLabel || undefined"
               @click="choose(row)"
             >
               <i
