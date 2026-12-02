@@ -287,7 +287,10 @@ export default {
         right:  `padding-right: ${ width }px`,
       }[this.placement];
 
-      return side ? `.dashboard-root { ${ side }; }` : '';
+      // A phone draws any placement as a sheet across the bottom, 85dvh tall (DockPanel's own 760px query): the room
+      // goes there too. 2026-12-02: docked right on a phone, the page was squeezed into what the panel's width left of
+      // 400px (about 160px, a word a line) while the sheet covered the rest.
+      return side ? `.dashboard-root { ${ side }; } @media (max-width: 760px) { .dashboard-root { padding-left: 0; padding-right: 0; padding-bottom: 85dvh; } }` : '';
     },
 
     /**

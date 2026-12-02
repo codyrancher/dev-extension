@@ -13,12 +13,15 @@ import { home, serviceState } from '../../home/home-data';
 import { setupCardTitle } from '../../setup-status.mjs';
 import { firstStepsNow } from '../../home/first-steps';
 import { widgetDescription } from '../../first-run-copy.mjs';
+import { NarrowMixin } from '../../design/narrow';
 
 /** The widgets whose content is GitHub's. */
 const GITHUB_WIDGETS = ['next-up', 'pr-list', 'issue-list', 'dependabot'];
 
 export default {
   name: 'HomeFrame',
+
+  mixins: [NarrowMixin],
 
   components: {
     Box, Section, UiButton, UiIcon, UiText,
@@ -174,8 +177,12 @@ export default {
         >
           Suggested work
         </UiButton>
+        <!--
+          A phone's widget head is one 48px row (ui/layout/Page.vue): beside Suggested work, GitHub's age did not fit, and
+          the title was squeezed to "Work" under the button (2026-12-02). My Work's own "updated N ago" still says it.
+        -->
         <UiText
-          v-if="githubAge"
+          v-if="githubAge && !(suggests && narrow)"
           size="sm"
           tone="muted"
           data-testid="next-up-github-age"
