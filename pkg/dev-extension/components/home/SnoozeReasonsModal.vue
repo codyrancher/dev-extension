@@ -211,27 +211,25 @@ export default {
           :data-testid="`snooze-reason-${ r.id }`"
           @click="pick(r)"
         >
-          <Box
-            fill
-            min-width="0"
+          <!-- The label as wide as its name, as on a card, and its count right after it (the design review). -->
+          <Row
+            gap="2"
+            align="center"
           >
-            <!-- In a row of its own, so the label is as wide as its name, as a label on a card is. -->
-            <Row>
-              <UiBadge
-                size="sm"
-                :color="r.color"
-              >
-                {{ r.name }}
-              </UiBadge>
-            </Row>
-          </Box>
-          <UiText
-            size="xs"
-            tone="muted"
-            tabular
-          >
-            {{ countSay(r.id) }}
-          </UiText>
+            <UiBadge
+              size="sm"
+              :color="r.color"
+            >
+              {{ r.name }}
+            </UiBadge>
+            <UiText
+              size="xs"
+              tone="muted"
+              tabular
+            >
+              {{ countSay(r.id) }}
+            </UiText>
+          </Row>
         </UiMenuItem>
       </Stack>
       <Stack gap="1">
@@ -368,7 +366,6 @@ export default {
               </UiText>
               <UiIconButton
                 icon="icon-trash"
-                size="sm"
                 :aria-label="`Delete the reason ${ r.name }`"
                 :aria-expanded="removing === r.id ? 'true' : 'false'"
                 :data-testid="`snooze-reason-delete-${ r.id }`"
@@ -384,6 +381,11 @@ export default {
               role="group"
               :aria-label="`Delete the reason ${ r.name }?`"
             >
+              <!-- Under the field, not under the dot. -->
+              <Box
+                min-width="8px"
+                :shrink="false"
+              />
               <UiButton
                 variant="danger"
                 size="xs"

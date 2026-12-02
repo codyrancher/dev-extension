@@ -8,6 +8,7 @@ import {
   Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiLink, UiList, UiListRow, UiText,
 } from '../../ui';
 import { agoOf } from '../../assistant-feed.mjs';
+import { NarrowMixin } from '../../design/narrow';
 
 export default {
   name: 'SnoozedSection',
@@ -15,6 +16,8 @@ export default {
   components: {
     Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiLink, UiList, UiListRow, UiText,
   },
+
+  mixins: [NarrowMixin],
 
   props: {
     /** snoozedGroups: `{ id, name, items: [{ item, at?, until? }] }` each. */
@@ -50,10 +53,11 @@ export default {
       const reasons = this.groups.some((g) => g.id !== '~time');
       const timed = this.groups.some((g) => g.id === '~time');
 
-      return [
-        reasons ? 'Back on new commits, or a comment or review from someone else' : '',
-        timed ? (reasons ? 'or when their time is up' : 'Back when their time is up') : '',
-      ].filter(Boolean).join(', ');
+      if (reasons && timed) {
+        return 'Each comes back on a new commit, someone else’s comment or review, or when its time is up';
+      }
+
+      return reasons ? 'Each comes back on a new commit, or someone else’s comment or review' : 'Each comes back when its time is up';
     },
   },
 
@@ -151,36 +155,64 @@ export default {
           data-testid="workbench-snoozed-row"
         >
           <template #title>
-            <UiLink
-              v-if="entry.item.url"
-              :href="entry.item.url"
-              external
-              tone="default"
-            >
-              <UiText
-                size="sm"
-                weight="medium"
-              >
-                {{ titleOf(entry.item) }}
-              </UiText>
-            </UiLink>
             <UiText
-              v-else
               size="sm"
               weight="medium"
             >
               {{ titleOf(entry.item) }}
             </UiText>
           </template>
+          <!-- The reference is the link to GitHub (a linked title is padded for a finger on a phone and ran into this line). -->
           <template #meta>
             <UiText
               size="xs"
               tone="muted"
             >
-              {{ [refOf(entry.item), whenOf(entry)].filter(Boolean).join(' · ') }}
+              <template v-if="refOf(entry.item) && entry.item.url">
+                <UiLink
+                  :href="entry.item.url"
+                  external
+                  tone="muted"
+                >{{ refOf(entry.item) }}</UiLink> ·
+              </template>
+              {{ whenOf(entry) }}
             </UiText>
           </template>
-          <template #actions>
+          <!-- On a phone the buttons go under the row, its whole width; beside it they left the title two words a line. -->
+          <template
+            v-if="narrow"
+            #detail
+          >
+            <Row
+              gap="2"
+              align="center"
+              wrap
+            >
+              <UiButton
+                variant="secondary"
+                size="small"
+                :aria-label="`Unsnooze ${ titleOf(entry.item) }`"
+                data-testid="workbench-snoozed-unsnooze"
+                @click="$emit('unsnooze', entry.item)"
+              >
+                Unsnooze
+              </UiButton>
+              <UiButton
+                v-if="group.id !== '~time'"
+                variant="link"
+                size="small"
+                :aria-label="`Change the reason of ${ titleOf(entry.item) }`"
+                data-testid="workbench-snoozed-change"
+                @click="$emit('change', entry.item)"
+              >
+                Change reason…
+              </UiButton>
+            </Row>
+          </template>
+          <template
+            v-if="!narrow"
+            #actions
+          >
             <UiButton
               v-if="group.id !== '~time'"
               variant="link"

@@ -78,7 +78,7 @@ import {
   startNextUp, startNextUpPrompt, markNextUp, unsnoozeNextUp, undoDoneNextUp, saveSnoozeReasons,
 } from '../../../home/next-up-run';
 import {
-  snoozeReasons, newReasonId, nextReasonColor, wokeBy, sayWoke, reasonSnoozable, snoozeForOps, clearSnoozeOps, editReasonsOps, withReasonRows, snoozedGroups,
+  snoozeReasons, newReasonId, nextReasonColor, wokeBy, wokeParts, reasonSnoozable, snoozeForOps, clearSnoozeOps, editReasonsOps, withReasonRows, snoozedGroups,
 } from '../../../snooze-reasons.mjs';
 import { agoOf } from '../../../assistant-feed.mjs';
 import SnoozeReasonsModal from '../SnoozeReasonsModal.vue';
@@ -696,7 +696,7 @@ export default {
 
         if (woke.length) {
           out[item.key] = {
-            name: byId[mark.reason].name, color: byId[mark.reason].color, reason: mark.reason, ago: agoOf(mark.at), why: sayWoke(woke),
+            name: byId[mark.reason].name, color: byId[mark.reason].color, reason: mark.reason, ago: agoOf(mark.at), parts: wokeParts(woke),
           };
         }
       }
@@ -1312,9 +1312,17 @@ export default {
       const rows = [];
       let group = '';
 
+      const reasons = menu.some((m) => m.group === 'reasons');
+
       for (const m of menu) {
         if (rows.length && m.group !== group) {
           rows.push({ id: `divider-${ rows.length }`, divider: true });
+        }
+        // The two kinds of snooze captioned (the design review's second round: the menu said how long only on a phone).
+        if (reasons && m.group !== group && ['reasons', 'later'].includes(m.group)) {
+          rows.push({
+            id: `caption-${ m.group }`, label: m.group === 'reasons' ? 'Until it changes' : 'For a while', disabled: true, testid: `next-up-menu-caption-${ m.group }`,
+          });
         }
         group = m.group;
         rows.push({
@@ -2361,17 +2369,26 @@ export default {
           >
             {{ hiddenRepoCount }} {{ narrow ? (hiddenRepoCount === 1 ? 'repo' : 'repos') : (hiddenRepoCount === 1 ? 'repository' : 'repositories') }} hidden
           </UiButton>
-          <!-- What is snoozed is left out of the list too: the way to it from any tab, a phone's too (the design review). -->
-          <UiButton
-            v-if="allSnoozed.length"
-            variant="link"
-            flush
-            size="xs"
-            data-testid="workbench-views-line-snoozed"
-            @click="jumpTo('snoozed')"
-          >
-            {{ allSnoozed.length }} snoozed
-          </UiButton>
+          <!-- What is snoozed is left out of the list too: on a phone, which has no jump bar, the way to it (the design review). -->
+          <template v-if="allSnoozed.length && narrow">
+            <UiText
+              v-if="hiddenRepoCount"
+              size="xs"
+              tone="muted"
+              aria-hidden="true"
+            >
+              ·
+            </UiText>
+            <UiButton
+              variant="link"
+              flush
+              size="xs"
+              data-testid="workbench-views-line-snoozed"
+              @click="jumpTo('snoozed')"
+            >
+              {{ allSnoozed.length }} snoozed
+            </UiButton>
+          </template>
           <UiText
             v-for="problem in viewParsed.problems"
             :key="problem"
@@ -3000,43 +3017,64 @@ export default {
                         size="sm"
                         tone="secondary"
                       >
-                        Back: {{ wokeMap[item.key].why }}.
+                        Back:
+                        <template
+                          v-for="part in wokeMap[item.key].parts"
+                          :key="part.text"
+                        >
+                          <UiLink
+                            v-if="part.url"
+                            :href="part.url"
+                            external
+                          >{{ part.text }}</UiLink><template v-else>{{ part.text }}</template>{{ part.after }}
+                        </template>.
                       </UiText>
+                      <!-- Two groups that wrap only between them: the reason and when, then its two buttons side by side. -->
                       <Row
-                        gap="2"
+                        gap="3"
                         align="center"
                         wrap
                       >
-                        <UiBadge
-                          size="sm"
-                          :color="wokeMap[item.key].color"
+                        <Row
+                          gap="2"
+                          align="center"
                         >
-                          {{ wokeMap[item.key].name }}
-                        </UiBadge>
-                        <UiText
-                          size="xs"
-                          tone="muted"
+                          <UiBadge
+                            size="sm"
+                            :color="wokeMap[item.key].color"
+                          >
+                            {{ wokeMap[item.key].name }}
+                          </UiBadge>
+                          <UiText
+                            size="xs"
+                            tone="muted"
+                            nowrap
+                          >
+                            snoozed {{ wokeMap[item.key].ago }}
+                          </UiText>
+                        </Row>
+                        <Row
+                          gap="2"
+                          align="center"
                         >
-                          snoozed {{ wokeMap[item.key].ago }}
-                        </UiText>
-                        <UiButton
-                          variant="secondary"
-                          size="xs"
-                          data-testid="next-up-woke-again"
-                          @click="snoozeFor(item, { id: wokeMap[item.key].reason })"
-                        >
-                          Snooze again
-                        </UiButton>
-                        <UiButton
-                          variant="link"
-                          size="xs"
-                          muted
-                          :aria-label="`Dismiss the note that ${ cardTitle(item) } is back from Snoozed`"
-                          data-testid="next-up-woke-clear"
-                          @click="clearWoke(item)"
-                        >
-                          Dismiss
-                        </UiButton>
+                          <UiButton
+                            variant="secondary"
+                            size="xs"
+                            data-testid="next-up-woke-again"
+                            @click="snoozeFor(item, { id: wokeMap[item.key].reason })"
+                          >
+                            Snooze again
+                          </UiButton>
+                          <UiButton
+                            variant="secondary"
+                            size="xs"
+                            :aria-label="`Dismiss the note that ${ cardTitle(item) } is back from Snoozed`"
+                            data-testid="next-up-woke-clear"
+                            @click="clearWoke(item)"
+                          >
+                            Dismiss
+                          </UiButton>
+                        </Row>
                       </Row>
                     </Stack>
                     <UiText

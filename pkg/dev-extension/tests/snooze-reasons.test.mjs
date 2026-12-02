@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   snoozeReasons, reasonNamed, newReasonId, fingerprintOf, wokeBy, sayWoke, reasonSnoozable, snoozeForOps, clearSnoozeOps,
-  editReasonsOps, editReasonsProblem, reasonRows, withReasonRows, snoozedGroups, reasonName, REASON_COLORS, nextReasonColor,
+  editReasonsOps, editReasonsProblem, reasonRows, withReasonRows, snoozedGroups, reasonName, REASON_COLORS, nextReasonColor, wokeParts,
 } from '../snooze-reasons.mjs';
 import { nextUp, nextUpRowActions } from '../next-up.mjs';
 import { prefsPatchCheck, prefsPatchApply } from '../prefs-patch.mjs';
@@ -72,6 +72,13 @@ test('a pull request wakes on new commits, a comment or review by someone else, 
   assert.deepEqual(woke.map((w) => w.kind), ['commit', 'comment', 'review', 'draft']);
   assert.equal(sayWoke(woke), 'new commits, a new comment by @ana, @cy asked for changes and it is ready for review');
   assert.equal(sayWoke(woke.slice(0, 1)), 'new commits');
+  // Drawn in parts, a comment's with its link.
+  const parts = wokeParts(wokeBy(prCard({ draft: true, pushedAt: later(3), heardAt: later(4), heardBy: 'ana', heardUrl: 'https://github.com/o/r/pull/1#issuecomment-9' }), mark, 'me'));
+
+  assert.deepEqual(parts, [
+    { text: 'new commits', url: '', after: ' and ' },
+    { text: 'a new comment by @ana', url: 'https://github.com/o/r/pull/1#issuecomment-9', after: '' },
+  ]);
 });
 
 test('a value not read when snoozed counts from the snooze, so a first read is not news', () => {
@@ -136,7 +143,12 @@ test('Edit reasons: a rename keeps the id; a deletion takes its cards\' marks; t
   assert.equal(prefsPatchCheck(ops), '');
   const out = prefsPatchApply({ focus }, ops).focus;
 
-  assert.deepEqual(out.snoozeReasons, { a: { name: 'Waiting on backend', at: T0 } });
+  assert.deepEqual(out.snoozeReasons, { a: { name: 'Waiting on backend', at: T0, color: REASON_COLORS[0] } });
+  // A deletion keeps every other reason's color: the one it was drawn in is kept with it on the same save.
+  const kept = prefsPatchApply({ focus }, editReasonsOps(focus, { deleted: ['a'] })).focus;
+
+  assert.equal(kept.snoozeReasons.b.color, snoozeReasons(focus).find((r) => r.id === 'b').color);
+  assert.equal(snoozeReasons(kept)[0].color, snoozeReasons(focus).find((r) => r.id === 'b').color);
   assert.deepEqual(Object.keys(out.snoozedFor), ['o/r#1']);
   assert.deepEqual(editReasonsOps(focus, { names: { a: 'Backend' } }), [], 'an unchanged name writes nothing');
   assert.equal(editReasonsProblem(reasons, { names: { a: 'design' } }), 'Two reasons are called “Design”.');

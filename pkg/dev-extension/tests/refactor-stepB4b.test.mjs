@@ -345,6 +345,7 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     // Since show v18 (2026-12-02): the latest comment by someone other than the person, what wakes a reason's snooze.
     heardAt:         '2026-11-10T00:00:00Z',
     heardBy:         'bob',
+    heardUrl:        '',
     reviewers:       [ME, 'ui'],
     // Since 2026-12-01 (show v4): each reviewer's latest review, and a "Related Issue" section's issue, for Next up.
     reviews:         [],
@@ -396,6 +397,7 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     // Since show v18 (2026-12-02): the latest comment by someone else (none in the fixture's issue).
     heardAt:       '',
     heardBy:       '',
+    heardUrl:      '',
     // Since 2026-12-01 (show v5): the person's own pull requests that reference it, from its timeline.
     prs:           [],
   });

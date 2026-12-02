@@ -28,9 +28,13 @@ export const REASON_NAME_MAX = 60;
 /**
  * A reason is drawn as a label (the person: "like labels"), each in its own color, kept with it from when it is made
  * (the first of these no other reason has): GitHub's stronger label colors, readable as a tinted badge in both themes
- * (the design review: the soft ones faded on white), and neither green nor red, which say approved and changes asked.
+ * (the design review: the soft ones faded on white). Not green or red (approved, changes asked), not the link's blue
+ * (a label beside Snooze again read as a second button), not amber (Back from Snoozed), not gray (For a while).
  */
-export const REASON_COLORS = ['#1d76db', '#8250df', '#bf8700', '#0e7c86', '#d93f0b', '#bf3989', '#57606a'];
+export const REASON_COLORS = ['#8250df', '#0e7c86', '#bf3989', '#953800', '#5f6b00'];
+
+/** The timed snoozes' group, drawn as a neutral label of the same shape. */
+export const FOR_A_WHILE_COLOR = '#6e7781';
 
 /** The color a new reason gets: the first no reason has yet, else the next round the list. */
 export function nextReasonColor(reasons = []) {
@@ -159,7 +163,7 @@ export function wokeBy(item, mark, me = '') {
       out.push({ kind: 'commit', text: 'new commits' });
     }
     if (since(pr.heardAt, was.heard)) {
-      out.push({ kind: 'comment', text: pr.heardBy ? `a new comment by @${ pr.heardBy }` : 'a new comment' });
+      out.push({ kind: 'comment', text: pr.heardBy ? `a new comment by @${ pr.heardBy }` : 'a new comment', url: String(pr.heardUrl || '') });
     }
     for (const r of (pr.reviews || []).filter((r) => !same(r.login, me) && since(r.at, was.review))) {
       out.push({ kind: 'review', text: `@${ r.login } ${ REVIEW_SAYS[r.state] || 'reviewed' }` });
@@ -169,7 +173,7 @@ export function wokeBy(item, mark, me = '') {
     }
   } else if (issue) {
     if (since(issue.heardAt, was.heard)) {
-      out.push({ kind: 'comment', text: issue.heardBy ? `a new comment by @${ issue.heardBy }` : 'a new comment' });
+      out.push({ kind: 'comment', text: issue.heardBy ? `a new comment by @${ issue.heardBy }` : 'a new comment', url: String(issue.heardUrl || '') });
     }
     const before = new Set(Array.isArray(was.prs) ? was.prs : []);
 
@@ -187,6 +191,14 @@ export function wokeBy(item, mark, me = '') {
   }
 
   return out;
+}
+
+/** wokeBy's reasons as parts to draw, each with what follows it (", ", " and ", ''), a comment's with its link. */
+export function wokeParts(list) {
+  const seen = new Set();
+  const parts = (list || []).filter((w) => !seen.has(w.text) && seen.add(w.text));
+
+  return parts.map((w, i) => ({ text: w.text, url: w.url || '', after: i === parts.length - 1 ? '' : i === parts.length - 2 ? ' and ' : ', ' }));
 }
 
 /** wokeBy's reasons in one clause: "a new comment by @ana, new commits and @bo approved". */
@@ -227,13 +239,18 @@ export function clearSnoozeOps(key) {
 export function editReasonsOps(focus = {}, { names = {}, deleted = [] } = {}) {
   const stored = objectOf(focus.snoozeReasons);
   const gone = new Set(deleted || []);
+  const shown = new Map(snoozeReasons(focus).map((r) => [r.id, r]));
   const ops = [];
 
-  for (const [id, name] of Object.entries(names || {})) {
-    const next = reasonName(name);
+  for (const [id, r] of shown) {
+    const next = reasonName(names?.[id] ?? r.name);
+    const renamed = next && next !== reasonName(stored[id]?.name);
+    // A reason kept without its color (or with one no longer offered) is given the one it is drawn in, on the same
+    // save, so deleting another never moves it to a new color (the design review's second round).
+    const colorless = stored[id]?.color !== r.color;
 
-    if (!gone.has(id) && stored[id] && next && next !== reasonName(stored[id].name)) {
-      ops.push({ op: 'set', path: `${ SNOOZE_REASONS_PREF }.${ id }`, value: { ...stored[id], name: next } });
+    if (!gone.has(id) && (renamed || (colorless && (gone.size || renamed)))) {
+      ops.push({ op: 'set', path: `${ SNOOZE_REASONS_PREF }.${ id }`, value: { ...stored[id], name: renamed ? next : reasonName(stored[id]?.name), color: r.color } });
     }
   }
   for (const id of gone) {
@@ -313,7 +330,9 @@ export function snoozedGroups(asleep = [], focus = {}, reasons = snoozeReasons(f
   const marks = objectOf(focus.snoozedFor);
   const timed = objectOf(focus.snoozed);
   const byReason = new Map((reasons || []).map((r) => [r.id, { ...r, items: [] }]));
-  const forAWhile = { id: '~time', name: 'For a while', items: [] };
+  const forAWhile = {
+    id: '~time', name: 'For a while', color: FOR_A_WHILE_COLOR, items: [],
+  };
 
   for (const item of asleep || []) {
     const mark = marks[item.key];

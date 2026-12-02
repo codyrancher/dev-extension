@@ -207,11 +207,11 @@ query MyWorkTracked($owner: String!, $name: String!) {
 const myWorkNodes = (conn) => (Array.isArray(conn?.nodes) ? conn.nodes.filter(Boolean) : []);
 const myWorkSame = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase();
 
-/** The latest comment by someone other than the person, `{ at, by }` ('' each for none): what wakes a card snoozed for a reason (snooze-reasons.mjs). */
+/** The latest comment by someone other than the person, its time, author and link ('' each for none): what wakes a card snoozed for a reason (snooze-reasons.mjs). */
 const myWorkHeard = (node, me) => {
   const last = myWorkNodes(node?.comments).filter((c) => c?.createdAt && !myWorkSame(c.author?.login, me)).pop();
 
-  return { heardAt: String(last?.createdAt || ''), heardBy: String(last?.author?.login || '') };
+  return { heardAt: String(last?.createdAt || ''), heardBy: String(last?.author?.login || ''), heardUrl: String(last?.url || '') };
 };
 
 /**
@@ -800,6 +800,7 @@ export function myWorkQueue({
       commentedAt:    show.commentedAt || '',
       heardAt:        show.heardAt || '',
       heardBy:        show.heardBy || '',
+      heardUrl:       show.heardUrl || '',
       reviewers:      show.reviewers || [],
       reviews:        show.reviews || [],
       relatedIssue:   show.relatedIssue ?? null,
@@ -861,6 +862,7 @@ export function myWorkQueue({
       updatedAt:     s.updatedAt || '',
       heardAt:       show.heardAt || '',
       heardBy:       show.heardBy || '',
+      heardUrl:      show.heardUrl || '',
       // The person's own pull requests that reference it, open or merged (myWorkIssuePrs).
       prs:           show.prs || [],
     };
