@@ -57,6 +57,16 @@ import {
 } from '../../../workbench-order.mjs';
 
 /** Each section's dot, in its cards' edge color (UiItemCard's tones). */
+/** The two kinds of snooze, captioned in the caret's menu and the phone's sheet (snooze-reasons.mjs). */
+const SNOOZE_CAPTIONS = { reasons: 'Snooze until it changes', later: 'Snooze for a while' };
+
+/** A snooze row's words under its caption: "Snooze: Waiting on the backend" → "Waiting on the backend", "Snooze 1 hour" → "1 hour". */
+const snoozeWords = (label) => {
+  const rest = String(label || '').replace(/^Snooze:? /, '');
+
+  return rest === 'with a reason…' ? 'Pick or name a reason…' : rest;
+};
+
 const SECTION_COLORS = {
   asking: 'var(--status-asking)', mine: 'var(--status-attention)', theirs: 'var(--status-waiting)', moving: 'var(--status-working)', done: 'var(--status-done)',
 };
@@ -1282,9 +1292,9 @@ export default {
       // The reasons first, then the lengths (snooze-reasons.mjs reasonRows): "Waiting on backend", "With a reason…", "1 hour".
       const snoozing = (m) => String(m.id).startsWith('snooze') || String(m.id).startsWith('reason');
       const snoozes = menu.filter(snoozing);
-      // Each row as a sentence starts: "With a reason…", "Until tomorrow 9:00", "A week".
+      // Each row as a sentence starts: "Pick or name a reason…", "Until tomorrow 9:00", "A week".
       const short = (label) => {
-        const rest = label.replace(/^Snooze:? /, '');
+        const rest = snoozeWords(label);
 
         return `${ rest.charAt(0).toUpperCase() }${ rest.slice(1) }`;
       };
@@ -1293,10 +1303,11 @@ export default {
         ...menu.filter((m) => m.group === 'look').map(row),
         // One length is a row of its own ("Snooze 1 hour"); several open in place under "Snooze…".
         ...(snoozes.length === 1 ? [{ ...row(snoozes[0]), icon: 'icon-pause' }] : []),
-        // The reasons, then the lengths: "Until it changes" under each reason, a line between the two kinds.
+        // The reasons, then the lengths, each kind under its caption as on a desktop (the design review's third round).
         ...(snoozes.length > 1 ? [{ id: 'snooze', label: 'Snooze…', icon: 'icon-pause', children: snoozes.flatMap((m, n) => [
           ...(n && m.group !== snoozes[n - 1].group ? [{ id: `snooze-divider-${ n }`, divider: true }] : []),
-          { ...row(m), label: short(m.label), ...(m.reason ? { description: 'Until it changes' } : {}) },
+          ...(snoozes.some((x) => x.group === 'reasons') && (!n || m.group !== snoozes[n - 1].group) ? [{ id: `snooze-caption-${ m.group }`, caption: SNOOZE_CAPTIONS[m.group] }] : []),
+          { ...row(m), label: short(m.label) },
         ]) }] : []),
         ...menu.filter((m) => m.group !== 'look' && !snoozing(m)).map(row),
       ];
@@ -1321,12 +1332,15 @@ export default {
         // The two kinds of snooze captioned (the design review's second round: the menu said how long only on a phone).
         if (reasons && m.group !== group && ['reasons', 'later'].includes(m.group)) {
           rows.push({
-            id: `caption-${ m.group }`, label: m.group === 'reasons' ? 'Until it changes' : 'For a while', disabled: true, testid: `next-up-menu-caption-${ m.group }`,
+            id: `caption-${ m.group }`, label: SNOOZE_CAPTIONS[m.group], disabled: true, testid: `next-up-menu-caption-${ m.group }`,
           });
         }
         group = m.group;
+        // Under its caption a snooze is said without "Snooze": "Waiting on the backend", "1 hour".
+        const captioned = reasons && ['reasons', 'later'].includes(m.group) && /^snooze|^reason/.test(m.id);
+
         rows.push({
-          id: `m${ menu.indexOf(m) }`, label: m.label, icon: m.external ? 'icon-external-link' : '', testid: `next-up-menu-${ m.id }`,
+          id: `m${ menu.indexOf(m) }`, label: captioned ? snoozeWords(m.label) : m.label, icon: m.external ? 'icon-external-link' : '', testid: `next-up-menu-${ m.id }`,
         });
       }
 

@@ -185,7 +185,7 @@ export default {
           size="sm"
           tone="secondary"
         >
-          It moves to Snoozed. On new commits, or a comment or review from someone else, it comes back with a note
+          It moves to Snoozed. When there is a new commit, or someone else’s comment or review, it comes back with a note
           saying why.
         </UiText>
       </Stack>

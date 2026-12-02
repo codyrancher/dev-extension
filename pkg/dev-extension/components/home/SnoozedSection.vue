@@ -172,7 +172,6 @@ export default {
                 <UiLink
                   :href="entry.item.url"
                   external
-                  tone="muted"
                 >{{ refOf(entry.item) }}</UiLink> ·
               </template>
               {{ whenOf(entry) }}
@@ -214,6 +213,15 @@ export default {
             #actions
           >
             <UiButton
+              variant="secondary"
+              size="small"
+              :aria-label="`Unsnooze ${ titleOf(entry.item) }`"
+              data-testid="workbench-snoozed-unsnooze"
+              @click="$emit('unsnooze', entry.item)"
+            >
+              Unsnooze
+            </UiButton>
+            <UiButton
               v-if="group.id !== '~time'"
               variant="link"
               size="small"
@@ -222,15 +230,6 @@ export default {
               @click="$emit('change', entry.item)"
             >
               Change reason…
-            </UiButton>
-            <UiButton
-              variant="secondary"
-              size="small"
-              :aria-label="`Unsnooze ${ titleOf(entry.item) }`"
-              data-testid="workbench-snoozed-unsnooze"
-              @click="$emit('unsnooze', entry.item)"
-            >
-              Unsnooze
             </UiButton>
           </template>
         </UiListRow>
