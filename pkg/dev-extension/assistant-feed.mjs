@@ -162,11 +162,32 @@ export function faceOf(m = {}) {
   return face;
 }
 
-/** What a pick's press did, said in its place: "Fix started. Follow it on its Workbench card." */
+/**
+ * What a pick's press did, said in its place: "Fix started." for Start fix, "Review started." for Start the review
+ * (round 3: the first word after Start made "The started."), else the button by name - always where to follow it.
+ */
 export function pressedSay(label) {
-  const verb = /^Start (\S+)/.exec(String(label || ''))?.[1];
+  const words = String(label || '').trim();
+  const what = /^Start (?:the |a |an )?(\S+)/i.exec(words)?.[1];
 
-  return verb ? `${ verb[0].toUpperCase() }${ verb.slice(1) } started. Follow it on its Workbench card.` : `${ label }: pressed. Follow it on its Workbench card.`;
+  return what ? `${ what[0].toUpperCase() }${ what.slice(1) } started. Follow it on its Workbench card.` : `Pressed “${ words }”. Follow it on its Workbench card.`;
+}
+
+/**
+ * An automation's run said on the item it is about (feedOf `alongside`), by how it stands: on it and Watch while it
+ * runs, finished or failed and Read the run after (round 3: a finished run read "is on it · finished").
+ */
+export function alongsideSay(a = {}) {
+  const name = a.automation ? `Your ${ a.automation } automation` : 'Your automation';
+
+  if (a.state === 'done') {
+    return { words: `${ name } finished`, action: 'Read the run' };
+  }
+  if (a.state === 'failed') {
+    return { words: `${ name } failed`, action: 'Read the run' };
+  }
+
+  return { words: `${ name } is on it`, action: 'Watch', running: true };
 }
 
 /** A message done elsewhere, in its line: "done, you reviewed it". */

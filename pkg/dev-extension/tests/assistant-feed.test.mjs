@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  feedOf, markKey, actionsOf, agoOf, faceOf, shortRef, rowStateOf, pressedSay, resolvedSay,
+  feedOf, markKey, actionsOf, agoOf, faceOf, shortRef, rowStateOf, pressedSay, resolvedSay, alongsideSay,
 } from '../assistant-feed.mjs';
 
 const NOW = Date.parse('2026-12-02T15:00:00Z');
@@ -91,7 +91,9 @@ test('each message reads by the words the person knows it by; the rest in one li
   assert.deepEqual([rowStateOf({ state: 'done' }), rowStateOf({ state: 'failed' }), rowStateOf({ state: 'running' }), rowStateOf({ resolvedAt: 'x' }), rowStateOf({})], ['ok', 'error', 'running', 'ok', '']);
   assert.deepEqual(feedOf([run, old], {}, NOW).sections.map((x) => [x.id, !!x.compact]), [['today', true], ['earlier', true]], 'Today and Earlier are rows');
   assert.equal(pressedSay('Start fix'), 'Fix started. Follow it on its Workbench card.');
-  assert.equal(pressedSay('Open'), 'Open: pressed. Follow it on its Workbench card.');
+  assert.equal(pressedSay('Start the review'), 'Review started. Follow it on its Workbench card.', 'not "The started."');
+  assert.equal(pressedSay('Open the pull request'), 'Pressed “Open the pull request”. Follow it on its Workbench card.');
+  assert.deepEqual([alongsideSay({ automation: 'review-requests', state: 'running' }).words, alongsideSay({ automation: 'r', state: 'done' }).action, alongsideSay({ state: 'failed' }).words], ['Your review-requests automation is on it', 'Read the run', 'Your automation failed'], 'a finished run is not "on it"');
   assert.equal(resolvedSay({ resolvedWhy: 'You reviewed it' }), 'done, you reviewed it');
 });
 

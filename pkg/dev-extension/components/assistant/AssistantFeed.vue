@@ -13,7 +13,7 @@ import {
   Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiHeading, UiItemCard, UiLink, UiList, UiListRow, UiText,
 } from '../../ui';
 import {
-  actionsOf, agoOf, faceOf, rowStateOf, shortRef, pressedSay, resolvedSay, RUN_SAY,
+  actionsOf, agoOf, faceOf, rowStateOf, shortRef, pressedSay, resolvedSay, alongsideSay,
 } from '../../assistant-feed.mjs';
 
 const TONES = {
@@ -63,7 +63,8 @@ export default {
       confirming:  '',
       /** What was pressed on a pick, by `<message key>|<ref>`: its button's words, said in its place. */
       pressed:     {},
-      earlierOpen: false,
+      /** Earlier, opened or folded by the person; until then open while it holds something new (round 3: news folded away was marked seen unread). */
+      earlierOpen: null,
     };
   },
 
@@ -74,15 +75,17 @@ export default {
     shortRef,
     pressedSay,
     resolvedSay,
-    runSay(state) {
-      return RUN_SAY[state] || state || '';
-    },
+    alongsideSay,
     /**
      * New marks a difference (round 2: New on every card was noise): on a card only while its section also holds what
      * was seen; else the section's count says it ("3 new").
      */
     mixedIn(section) {
       return section.items.some((m) => this.isNew(m)) && section.items.some((m) => !this.isNew(m));
+    },
+    /** Earlier open: as the person left it, else while it holds something new. */
+    earlierShown(section) {
+      return this.earlierOpen ?? section.items.some((m) => this.isNew(m));
     },
     /** "3", "3 new", or "3 · 1 new". */
     countOf(section) {
@@ -140,10 +143,12 @@ export default {
       }
       this.$emit('pick', { message: m, pick: p });
     },
-    confirmOf(ref) {
+    /** What a start asks first; beside an automation already on the same item, that too (round 3). */
+    confirmOf(ref, m = null) {
       const button = this.pickButton(ref);
+      const busy = (m?.alongside || []).find((a) => alongsideSay(a).running);
 
-      return button ? `${ button.label } on ${ shortRef(ref) }? It ${ button.does }.` : '';
+      return button ? `${ button.label } on ${ shortRef(ref) }? It ${ button.does }.${ busy ? ` ${ alongsideSay(busy).words } already.` : '' }` : '';
     },
   },
 };
@@ -181,18 +186,18 @@ export default {
             variant="link"
             size="small"
             muted
-            :aria-expanded="earlierOpen ? 'true' : 'false'"
+            :aria-expanded="earlierShown(section) ? 'true' : 'false'"
             data-testid="assistant-earlier-toggle"
-            @click="earlierOpen = !earlierOpen"
+            @click="earlierOpen = !earlierShown(section)"
           >
-            {{ earlierOpen ? 'Hide' : 'Show' }}
+            {{ earlierShown(section) ? 'Hide' : 'Show' }}
           </UiButton>
         </template>
       </Row>
 
       <!-- Today and Earlier: one row each, its state glyph, its one button and Dismiss at the end. -->
       <UiList
-        v-if="section.compact && (section.id !== 'earlier' || earlierOpen)"
+        v-if="section.compact && (section.id !== 'earlier' || earlierShown(section))"
         boxed
         :label="section.title"
       >
@@ -379,7 +384,9 @@ export default {
                   size="sm"
                   tone="secondary"
                 >
-                  Your {{ a.automation || '' }} automation is on it · {{ runSay(a.state) }}
+                  {{ alongsideSay(a).words }}<template v-if="a.conversation">
+                    ·
+                  </template>
                 </UiText>
                 <UiButton
                   v-if="a.conversation"
@@ -388,7 +395,7 @@ export default {
                   flush
                   @click="$emit('act', { message: { conversation: a.conversation, workspace: a.workspace }, action: { id: 'open-conversation' } })"
                 >
-                  Watch
+                  {{ alongsideSay(a).action }}
                 </UiButton>
               </Row>
             </Stack>
@@ -555,10 +562,10 @@ export default {
               align="center"
               wrap
               role="group"
-              :aria-label="confirmOf(buttonOf(m).ref)"
+              :aria-label="confirmOf(buttonOf(m).ref, m)"
             >
               <UiText size="sm">
-                {{ confirmOf(buttonOf(m).ref) }}
+                {{ confirmOf(buttonOf(m).ref, m) }}
               </UiText>
               <UiButton
                 variant="primary"
