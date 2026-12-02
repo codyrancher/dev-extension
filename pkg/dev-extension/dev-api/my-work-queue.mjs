@@ -47,7 +47,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 14 (2026-12-01): each of an issue's timeline pull requests says whether it names the issue under its Related Issue
 //    heading (`related`), beside whether it closes it (`closes`): only those two link a PR to an issue (the person:
 //    "just consider Fixes #NNN and Related Issue"), never a mention (rancher/dashboard#13946, an epic a merged PR mentioned).
-export const MY_WORK_SHOW_VERSION = 14;
+// 15 (2026-12-01): `related` from every issue under the heading (myWorkRelatedIssues), not only the first.
+export const MY_WORK_SHOW_VERSION = 15;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -305,6 +306,50 @@ export function myWorkRelatedIssue(text, repo = '') {
   return own && repo ? { number: Number(own[1]), url: `https://github.com/${ repo }/issues/${ own[1] }` } : null;
 }
 
+/**
+ * Every issue a description names under its Related Issue heading (Harvester's "Related Issue(s)", Longhorn's "Issue"
+ * and "Which issue(s) this PR fixes"), in order, once each: a link, `owner/name#n`, or `#n` in `repo`. Read from the
+ * heading to the template's next heading, at most 8 lines (2026-12-01: a PR that names two issues names both).
+ */
+export function myWorkRelatedIssues(text, repo = '') {
+  const lines = String(text || '').split(/\r?\n/);
+  const at = lines.findIndex((l) => /^\s*#*\s*\**\s*related issues?\b/i.test(l) || /^\s*#*\s*(?:issues?|which issues?(?:\(s\))? this pr fixes)\s*:?\s*$/i.test(l));
+
+  if (at < 0) {
+    return [];
+  }
+  const next = /^\s*#*\s*\**\s*(?:problem|solution|test plan|what this pr does|special notes|additional (?:documentation|context)|occurred changes|areas or cases|screenshots?|checklist|technical notes)\b/i;
+  const section = [lines[at].replace(/^\s*#*\s*\**\s*(?:related issues?(\(s\))?|issues?|which issues?(?:\(s\))? this pr fixes)\s*\**\s*:?/i, '')];
+
+  for (const line of lines.slice(at + 1, at + 9)) {
+    if (next.test(line)) {
+      break;
+    }
+    section.push(line);
+  }
+  const found = new Map();
+  const add = (owner, n) => {
+    const url = `https://github.com/${ owner }/issues/${ Number(n) }`;
+
+    if (!found.has(url.toLowerCase())) {
+      found.set(url.toLowerCase(), { number: Number(n), url });
+    }
+  };
+  const ref = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)|(?:^|[\s(,])([\w.-]+\/[\w.-]+)#(\d+)\b|(?:^|[\s(,])#(\d+)\b/g;
+
+  for (const m of section.join('\n').matchAll(ref)) {
+    if (m[1]) {
+      add(m[1], m[2]);
+    } else if (m[3]) {
+      add(m[3], m[4]);
+    } else if (m[5] && repo) {
+      add(repo, m[5]);
+    }
+  }
+
+  return [...found.values()];
+}
+
 export function myWorkMyReview(node, me = '') {
   if (!me) {
     return null;
@@ -404,8 +449,8 @@ export function myWorkIssuePrs(node, me = '') {
     const key = `${ repo.toLowerCase() }#${ Number(pr.number) }`;
     const was = seen.get(key);
 
-    // Whether it names this issue under its Related Issue heading (Harvester's, Longhorn's): its description, read.
-    const named = myWorkRelatedIssue(pr.bodyText, repo);
+    // Whether it names this issue under its Related Issue heading (Harvester's, Longhorn's), among however many it names.
+    const named = myWorkRelatedIssues(pr.bodyText, repo).some((i) => i.url.toLowerCase() === target);
 
     seen.set(key, {
       repo,
@@ -414,7 +459,7 @@ export function myWorkIssuePrs(node, me = '') {
       state:   String(pr.state || ''),
       merged:  !!pr.merged,
       closes:  !!ref.willCloseTarget || !!was?.closes,
-      related: (!!target && String(named?.url || '').toLowerCase() === target) || !!was?.related,
+      related: (!!target && named) || !!was?.related,
     });
   }
 

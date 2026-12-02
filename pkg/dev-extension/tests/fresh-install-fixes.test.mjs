@@ -27,7 +27,7 @@ import { browserSessionLine, BROWSER_SESSION_PATH } from '../browser-session.mjs
 import { strataBackupView, strataBackupPreselect, STRATA_BACKUP_NEW_NAME } from '../strata/backup-view.mjs';
 import { strataBackupCheckRepo, strataBackupForeignSentence, strataBackupFiles } from '../dev-api/strata-backup.mjs';
 import { strataBackupForeign } from '../strata-backup-owner.mjs';
-import { myWorkShow, myWorkQueue, MY_WORK_ISSUE_FIELDS } from '../dev-api/my-work-queue.mjs';
+import { myWorkShow, myWorkQueue, MY_WORK_ISSUE_FIELDS, myWorkRelatedIssues } from '../dev-api/my-work-queue.mjs';
 import { devSettingsFrom } from '../dev-settings.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -375,4 +375,21 @@ test('an issue\'s timeline PRs: whether each closes it or names it as its Relate
   }, 'octocat');
 
   assert.deepEqual(show.prs.map((p) => [p.number, p.closes, p.related]), [[18624, false, false], [19000, true, false], [1263, false, true], [1264, false, false]]);
+});
+
+test('every issue under a Related Issue heading, not only the first; the template\'s next heading ends it (2026-12-01)', () => {
+  const body = 'Problem:\nIt fails.\nSolution:\nFix it.\nRelated Issue(s):\nhttps://github.com/harvester/harvester/issues/12135\nharvester/harvester#12136, #7\nTest plan:\n1. See #99';
+
+  assert.deepEqual(myWorkRelatedIssues(body, 'harvester/harvester-ui-extension').map((i) => i.url), [
+    'https://github.com/harvester/harvester/issues/12135', 'https://github.com/harvester/harvester/issues/12136', 'https://github.com/harvester/harvester-ui-extension/issues/7',
+  ]);
+  assert.deepEqual(myWorkRelatedIssues('Related Issue: #5, #6', 'o/r').map((i) => i.number), [5, 6], 'on the heading\'s own line');
+  assert.deepEqual(myWorkRelatedIssues('Which issue(s) this PR fixes:\nIssue longhorn/longhorn#10257 longhorn/longhorn#13735\nWhat this PR does / why we need it:\n#1', 'longhorn/longhorn-ui').map((i) => i.number), [10257, 13735]);
+  assert.deepEqual(myWorkRelatedIssues('Fixes #19853\nSee #14549', 'rancher/dashboard'), [], 'no heading: no related issue');
+  const show = myWorkShow({
+    url:        'https://github.com/harvester/harvester/issues/12136',
+    myWorkRefs: { nodes: [{ willCloseTarget: false, source: { number: 1262, url: 'u', state: 'MERGED', merged: true, author: { login: 'octocat' }, repository: { nameWithOwner: 'harvester/harvester-ui-extension' }, bodyText: body } }] },
+  }, 'octocat');
+
+  assert.equal(show.prs[0].related, true, 'the second issue it names is its too');
 });
