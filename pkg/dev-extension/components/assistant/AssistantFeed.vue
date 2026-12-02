@@ -147,13 +147,13 @@ export default {
                   >
                     {{ p.ref }}
                   </UiLink>
-                  <UiText
-                    size="sm"
-                    weight="semibold"
-                  >
-                    · {{ p.title }}
-                  </UiText>
                 </Row>
+                <UiText
+                  size="sm"
+                  weight="semibold"
+                >
+                  {{ p.title }}
+                </UiText>
                 <UiText
                   v-if="p.why"
                   size="sm"
@@ -164,7 +164,7 @@ export default {
                   size="xs"
                   tone="muted"
                 >
-                  {{ [p.effort && `Effort: ${ p.effort }`, p.next && `Next: ${ p.next }`].filter(Boolean).join(' · ') }}
+                  {{ [p.effort && `Effort: ${ p.effort }`, p.next && !pickButton(p.ref) && `Next on its card: ${ p.next }`].filter(Boolean).join(' · ') }}
                 </UiText>
                 <!-- A start says what it does first, here on the pick (nothing else asks first in the dock). -->
                 <Row

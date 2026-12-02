@@ -41,7 +41,7 @@ export function feedOf(messages = [], marks = {}, now = Date.now()) {
   const picked = (m) => m.kind === 'suggestion' && !m.resolvedAt;
   const sections = [
     { id: 'now', title: 'Needs you', items: shown.filter(open) },
-    { id: 'suggested', title: 'Suggested work', items: shown.filter(picked) },
+    { id: 'suggested', title: 'Picks for you', items: shown.filter(picked) },
     { id: 'today', title: 'Today', items: shown.filter((m) => !open(m) && !picked(m) && recent(m)) },
     { id: 'earlier', title: 'Earlier', items: shown.filter((m) => !open(m) && !picked(m) && !recent(m)) },
   ].filter((s) => s.items.length);
