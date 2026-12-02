@@ -356,3 +356,23 @@ test('an issue\'s closing pull requests, each with whether it merged, whoever wr
   assert.deepEqual(show.closingPrs, [{ repo: 'rancher/dashboard', number: 20011, url: 'https://github.com/rancher/dashboard/pull/20011', state: 'MERGED', merged: true }]);
   assert.deepEqual(myWorkShow({}, 'octocat').closingPrs, []);
 });
+
+test('an issue\'s timeline PRs: whether each closes it or names it as its Related Issue; a mention is neither (2026-12-01)', () => {
+  const issue = 'https://github.com/rancher/dashboard/issues/13946';
+  const pr = (number, bodyText, willCloseTarget = false, repo = 'rancher/dashboard') => ({
+    willCloseTarget, source: { number, url: `https://github.com/${ repo }/pull/${ number }`, state: 'MERGED', merged: true, author: { login: 'octocat' }, repository: { nameWithOwner: repo }, bodyText },
+  });
+  const show = myWorkShow({
+    url:        issue,
+    myWorkRefs: {
+      nodes: [
+        pr(18624, 'Summary\nFixes #15728\nAlso see #13946 for the epic.'),
+        pr(19000, 'Summary\nFixes #13946', true),
+        pr(1263, 'Related Issue\nhttps://github.com/rancher/dashboard/issues/13946', false, 'harvester/harvester-ui-extension'),
+        pr(1264, 'Related Issue\nhttps://github.com/rancher/dashboard/issues/1', false, 'harvester/harvester-ui-extension'),
+      ],
+    },
+  }, 'octocat');
+
+  assert.deepEqual(show.prs.map((p) => [p.number, p.closes, p.related]), [[18624, false, false], [19000, true, false], [1263, false, true], [1264, false, false]]);
+});

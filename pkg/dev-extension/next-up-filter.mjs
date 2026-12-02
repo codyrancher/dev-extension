@@ -16,7 +16,7 @@
  * and each counts within the other's choice, so a number is what choosing it shows.
  */
 
-import { isDocsRepo } from './link-rules.mjs';
+import { isDocsRepo, linksIssue } from './link-rules.mjs';
 
 /** The filters, in the order the chips are drawn. `all` is the default and filters nothing. */
 export const NEXT_UP_FILTERS = [
@@ -65,7 +65,8 @@ export function closedIssueKey(pr) {
 export function issueHasMyPr(issue, withPr = new Set()) {
   const key = `${ lower(issue?.repo) }#${ Number(issue?.number) }`;
 
-  return withPr.has(key) || (issue?.prs || []).some((p) => p?.merged || String(p?.state || '').toUpperCase() === 'OPEN');
+  // Only a PR that is the issue's by the link rules (link-rules.mjs linksIssue): a mention is not one.
+  return withPr.has(key) || (issue?.prs || []).filter(linksIssue).some((p) => p?.merged || String(p?.state || '').toUpperCase() === 'OPEN');
 }
 
 /** The issues the person's own pull requests close, as `owner/repo#n`. */

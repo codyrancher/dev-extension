@@ -3,14 +3,15 @@
  * 2026-12-01: "how we connect issues to PRs should mostly be special rules"). Each repository says it its own way, so
  * the rules are named and listed here rather than spread through the code that applies them.
  *
- * LINK RULES - when a pull request is an issue's:
+ * LINK RULES - when a pull request is an issue's (the person, 2026-12-01: "just consider Fixes #NNN and Related Issue"):
  *   closes         the pull request closes it: "Fixes #n" (GitHub's closingIssuesReferences, or its Development box),
  *                  whoever wrote it - a teammate's, a bot's backport (dev-api myWorkIssueShow `closingPrs`)
  *   related-issue  the pull request names it under a "Related Issue" heading (Harvester's template), or an "Issue" or
  *                  "Which issue(s) this PR fixes" one (Longhorn's); dev-api my-work-queue.mjs myWorkRelatedIssue reads
- *                  the whole description
- *   timeline       one of the person's own pull requests references it, open or merged: GitHub's cross-reference on
- *                  the issue's timeline, whatever the template calls it (dev-api myWorkIssuePrs)
+ *                  the whole description - of an open PR in the queue, and of each PR on the issue's timeline
+ *                  (myWorkIssuePrs `related`)
+ * Nothing else: a pull request that only mentions an issue is not its (rancher/dashboard#13946, an epic, came off the
+ * list because a merged PR mentioned it). The issue's timeline is where its PRs are found, not why they count.
  *
  * TRACK RULES - what an issue needs before nothing is left for the person:
  *   code           every issue: a merged pull request in a repository that is not a docs one
@@ -32,8 +33,12 @@ const lower = (v) => String(v || '').toLowerCase();
 export const LINK_RULES = [
   { id: 'closes', says: 'The pull request closes the issue ("Fixes #n", or linked from its Development box)' },
   { id: 'related-issue', says: 'The pull request names the issue under a "Related Issue" heading (Harvester), or an "Issue" one (Longhorn)' },
-  { id: 'timeline', says: 'One of your pull requests references the issue, open or merged' },
 ];
+
+/** Whether one of an issue's timeline pull requests is its by the link rules: it closes it, or names it as its Related Issue. */
+export function linksIssue(pr) {
+  return !!(pr?.closes || pr?.related);
+}
 
 /** The repositories a docs pull request is in. */
 export const DOCS_REPOS = ['harvester/docs'];
@@ -110,7 +115,7 @@ export function issueTracks(issue, openByIssue = new Map()) {
   const key = `${ lower(issue?.repo) }#${ Number(issue?.number) }`;
   const seen = new Map();
 
-  for (const pr of [...(issue?.prs || []), ...(issue?.closingPrs || []), ...(openByIssue.get(key) || [])]) {
+  for (const pr of [...(issue?.prs || []).filter(linksIssue), ...(issue?.closingPrs || []), ...(openByIssue.get(key) || [])]) {
     const id = `${ lower(pr?.repo) }#${ Number(pr?.number) }`;
 
     if (pr?.number && !seen.has(id)) {

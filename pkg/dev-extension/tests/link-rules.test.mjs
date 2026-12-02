@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  LINK_RULES, TRACK_RULES, DOCS_REPOS, DOCS_LABEL, isDocsRepo, openPrsByIssue, trackState, issueTracks, QA_COLUMNS, withQa,
+  LINK_RULES, TRACK_RULES, DOCS_REPOS, DOCS_LABEL, isDocsRepo, openPrsByIssue, trackState, issueTracks, QA_COLUMNS, withQa, linksIssue,
 } from '../link-rules.mjs';
 import { codePrs } from '../next-up-refs.mjs';
 import { otherItems, mineItems } from '../next-up.mjs';
@@ -15,10 +15,13 @@ import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
 devSettingsUse(devSettingsFrom({ extensionRepo: 'octo-org/dev-extension-priv', skillsRepo: 'octo-org/skills-priv' }));
 
 const issue = (extra = {}) => ({ repo: 'harvester/harvester', number: 9418, labels: [], prs: [], ...extra });
-const pr = (repo, number, state, merged = false) => ({ repo, number, state, merged });
+// A timeline PR that names the issue under its Related Issue heading, as Harvester's do (a mention would not count).
+const pr = (repo, number, state, merged = false) => ({
+  repo, number, state, merged, related: true,
+});
 
 test('the rules are named and said in one place', () => {
-  assert.deepEqual(LINK_RULES.map((r) => r.id), ['closes', 'related-issue', 'timeline']);
+  assert.deepEqual(LINK_RULES.map((r) => r.id), ['closes', 'related-issue']);
   assert.deepEqual(TRACK_RULES.map((r) => r.id), ['code', 'docs']);
   assert.ok([...LINK_RULES, ...TRACK_RULES].every((r) => r.says));
   assert.deepEqual(DOCS_REPOS, ['harvester/docs']);
@@ -163,4 +166,18 @@ test('rancher/dashboard#20010: closed by a bot\'s merged backport, so its code i
   assert.equal(issueTracks(issue).code.state, 'done');
   assert.deepEqual(cardsOf([issue]), []);
   assert.equal(issueTracks({ ...issue, closingPrs: [{ ...closing, state: 'OPEN', merged: false }] }).code.state, 'ongoing', 'open: under way');
+});
+
+// ── Only "Fixes #n" and Related Issue link a PR to an issue (the person, 2026-12-01) ──
+
+test('rancher/dashboard#13946: an epic a merged PR only mentions keeps its card; Fixes or Related Issue would be its code', () => {
+  const mention = { repo: 'rancher/dashboard', number: 18624, state: 'MERGED', merged: true };
+  const epic = { ...assigned(13946, ['Epic', 'area/fleet'], [mention]), repo: 'rancher/dashboard' };
+
+  assert.equal(linksIssue(mention), false);
+  assert.equal(issueTracks(epic).code.state, 'new');
+  assert.deepEqual(issueTracks(epic).code.prs, []);
+  assert.equal(cardsOf([epic]).length, 1, 'still on the list');
+  assert.equal(issueTracks({ ...epic, prs: [{ ...mention, closes: true }] }).code.state, 'done', 'Fixes #13946');
+  assert.equal(issueTracks({ ...epic, prs: [{ ...mention, related: true }] }).code.state, 'done', 'Related Issue: #13946');
 });

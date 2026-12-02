@@ -44,7 +44,10 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 //    (rancher/dashboard#20010: closed by a bot's backport the person's fix workspace never knew of).
 // 13 (2026-12-01): a pull request's `labels`, and its issue's (`labels` on `issue` and `relatedIssue`), for the
 //    Workbench's views (workbench-views.mjs: a PR's card is in the view its issue is).
-export const MY_WORK_SHOW_VERSION = 13;
+// 14 (2026-12-01): each of an issue's timeline pull requests says whether it names the issue under its Related Issue
+//    heading (`related`), beside whether it closes it (`closes`): only those two link a PR to an issue (the person:
+//    "just consider Fixes #NNN and Related Issue"), never a mention (rancher/dashboard#13946, an epic a merged PR mentioned).
+export const MY_WORK_SHOW_VERSION = 14;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -136,8 +139,8 @@ export const MY_WORK_ISSUE_FIELDS = `
     timelineItems(last: 20, itemTypes: [ASSIGNED_EVENT]) { nodes { ... on AssignedEvent { createdAt assignee { ... on User { login } } } } }
     myWorkRefs: timelineItems(last: 20, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) {
       nodes {
-        ... on CrossReferencedEvent { willCloseTarget source { ... on PullRequest { number url state merged author { login } repository { nameWithOwner } } } }
-        ... on ConnectedEvent { subject { ... on PullRequest { number url state merged author { login } repository { nameWithOwner } } } }
+        ... on CrossReferencedEvent { willCloseTarget source { ... on PullRequest { number url state merged author { login } repository { nameWithOwner } bodyText } } }
+        ... on ConnectedEvent { subject { ... on PullRequest { number url state merged author { login } repository { nameWithOwner } bodyText } } }
       }
     }
     closedByPullRequestsReferences(first: 5, includeClosedPrs: false) { totalCount nodes { number url state merged repository { nameWithOwner } } }`;
@@ -389,6 +392,7 @@ export function myWorkShow(node, me = '') {
  */
 export function myWorkIssuePrs(node, me = '') {
   const seen = new Map();
+  const target = String(node?.url || '').toLowerCase();
 
   for (const ref of myWorkNodes(node?.myWorkRefs)) {
     const pr = ref?.source || ref?.subject;
@@ -400,8 +404,17 @@ export function myWorkIssuePrs(node, me = '') {
     const key = `${ repo.toLowerCase() }#${ Number(pr.number) }`;
     const was = seen.get(key);
 
+    // Whether it names this issue under its Related Issue heading (Harvester's, Longhorn's): its description, read.
+    const named = myWorkRelatedIssue(pr.bodyText, repo);
+
     seen.set(key, {
-      repo, number: Number(pr.number), url: String(pr.url || ''), state: String(pr.state || ''), merged: !!pr.merged, closes: !!ref.willCloseTarget || !!was?.closes,
+      repo,
+      number:  Number(pr.number),
+      url:     String(pr.url || ''),
+      state:   String(pr.state || ''),
+      merged:  !!pr.merged,
+      closes:  !!ref.willCloseTarget || !!was?.closes,
+      related: (!!target && String(named?.url || '').toLowerCase() === target) || !!was?.related,
     });
   }
 

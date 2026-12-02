@@ -260,14 +260,16 @@ test('what is left out keeps its row at 0 when it has no cards, so it can be tic
   assert.ok(rows.rancher[2].includes('ux:0:true'));
 });
 
-test('an issue is already a PR of the person\'s: an open one of theirs closes or names it, or its timeline holds one of theirs, open or merged', () => {
+test('an issue is already a PR of the person\'s: an open one of theirs closes or names it, or its timeline holds one of theirs that does, open or merged', () => {
   const issue = { repo: 'harvester/harvester', number: 12135 };
 
   assert.equal(issueHasMyPr(issue), false);
   assert.equal(issueHasMyPr(issue, new Set(['harvester/harvester#12135'])), true, 'from the PR\'s side');
-  assert.equal(issueHasMyPr({ ...issue, prs: [{ repo: 'harvester/harvester-ui-extension', number: 1263, state: 'MERGED', merged: true }] }), true, 'merged: nothing left for them');
-  assert.equal(issueHasMyPr({ ...issue, prs: [{ number: 5, state: 'OPEN', merged: false }] }), true);
-  assert.equal(issueHasMyPr({ ...issue, prs: [{ number: 6, state: 'CLOSED', merged: false }] }), false, 'a closed, unmerged PR links nothing');
+  assert.equal(issueHasMyPr({ ...issue, prs: [{ repo: 'harvester/harvester-ui-extension', number: 1263, state: 'MERGED', merged: true, related: true }] }), true, 'merged, its Related Issue: nothing left for them');
+  assert.equal(issueHasMyPr({ ...issue, prs: [{ number: 5, state: 'OPEN', merged: false, closes: true }] }), true);
+  assert.equal(issueHasMyPr({ ...issue, prs: [{ number: 6, state: 'CLOSED', merged: false, closes: true }] }), false, 'a closed, unmerged PR links nothing');
+  // rancher/dashboard#13946 (2026-12-01): a merged PR that only mentions it is not its.
+  assert.equal(issueHasMyPr({ ...issue, prs: [{ number: 18624, state: 'MERGED', merged: true }] }), false, 'a mention links nothing');
 });
 
 // ── Milestones (2026-12-01) ──
