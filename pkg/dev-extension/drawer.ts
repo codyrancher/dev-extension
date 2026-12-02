@@ -38,7 +38,9 @@ export const PLACEMENTS = ['left', 'bottom', 'right'] as const;
 export type Placement = typeof PLACEMENTS[number];
 
 /** Bottom, because that is the one that existed before there was a choice. */
-export const DEFAULT_PLACEMENT: Placement = 'bottom';
+// Right since 2026-12-02 (the Assistant): beside the Workbench it talks about rather than under it. A placement
+// this browser chose is kept.
+export const DEFAULT_PLACEMENT: Placement = 'right';
 
 export interface Geometry {
   /** Docked bottom. */

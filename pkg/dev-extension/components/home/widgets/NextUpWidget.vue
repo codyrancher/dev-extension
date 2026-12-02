@@ -45,13 +45,15 @@ import {
 } from '../../../workbench-views.mjs';
 import WorkbenchViews from '../WorkbenchViews.vue';
 import WorkbenchFilterField from '../WorkbenchFilterField.vue';
+import { provideWorkbenchSnapshot, assistantLive } from '../../../assistant';
+import { snapshotText } from '../../../assistant-prompts.mjs';
 import { devApi } from '../../../reviews';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
 import {
   attentionTone, attentionReason, agentBackgroundOf, attentionRank,
 } from '../../../workspace-status';
 import {
-  workbenchRank, workbenchOrder, workbenchSections, workbenchWithin, workbenchEpic, WORKBENCH_STEP,
+  workbenchRank, workbenchOrder, workbenchSections, workbenchWithin, workbenchEpic, WORKBENCH_STEP, WORKBENCH_SECTIONS,
 } from '../../../workbench-order.mjs';
 
 /** Each section's dot, in its cards' edge color (UiItemCard's tones). */
@@ -252,7 +254,8 @@ export default {
       }
     };
     window.addEventListener('scroll', this.onScrolled, { capture: true, passive: true });
-    this.stops = [watchNextUp(), watchDuty()];
+    // The Assistant's asks take the Workbench as the person sees it while it is drawn (assistant.ts).
+    this.stops = [watchNextUp(), watchDuty(), provideWorkbenchSnapshot((scope) => this.assistantSnapshot(scope))];
     if (!dependabotOf(homeRepo()).loaded) {
       readDependabot(homeRepo());
     }
@@ -484,6 +487,11 @@ export default {
 
     filterContext() {
       return this.contextFor(this.viewParsed);
+    },
+
+    /** The saved view in use, by name ('' for none or a filter of the person's own). */
+    assistantViewName() {
+      return this.savedViews[this.viewInUse]?.name || '';
     },
 
     /** How many repositories with cards the person left out of the Workbench: said on the line, as a way to them. */
@@ -756,6 +764,14 @@ export default {
   },
 
   watch: {
+    /** The saved view in use, by name, for the Assistant's "This view · Fleet". */
+    assistantViewName: {
+      handler(name) {
+        assistantLive.view = name;
+      },
+      immediate: true,
+    },
+
     /** The jump bar's marked chip, once the sections are drawn or change. */
     sectionIds() {
       this.$nextTick(() => this.spy());
@@ -993,6 +1009,46 @@ export default {
 
       this.chooseView('');
       this.lastView = was;
+    },
+
+    /**
+     * The Workbench as the Assistant's agent is given it (assistant-prompts.mjs snapshotText): `view`, the tab and
+     * filter on show, in their sections; `all`, every card, no tab or filter. Each card one line - its reference,
+     * title, next step, milestone, board, labels and why - as the card itself says them.
+     */
+    assistantSnapshot(scope = 'view') {
+      const all = scope === 'all';
+      const items = all
+        ? workbenchOrder(filterNextUpGroups(this.listed.groups, 'all', this.contextFor(parseView(''))).flatMap((g) => g.items), (item) => this.rankOf(item), (item) => this.withinOf(item))
+        : this.ordered;
+      const every = Object.fromEntries(WORKBENCH_SECTIONS.map((section) => [section.id, true]));
+      const sections = workbenchSections(items.filter((item) => item.task !== 'pick-up'), (item) => this.rankOf(item), every)
+        .map((section) => ({ title: section.title, items: section.items.map((item) => this.snapshotCard(item)) }));
+      const view = all ? '' : this.assistantViewName;
+
+      return {
+        view,
+        text: snapshotText({
+          tab: all ? 'All' : (NEXT_UP_FILTERS.find((f) => f.id === this.filter)?.label || ''), view, filter: all ? '' : this.viewSearch.trim(), sections,
+        }),
+      };
+    },
+
+    /** One card as the snapshot's line: what the card says of it. */
+    snapshotCard(item) {
+      const info = this.cardInfo[item.key] || this.infoOf(item);
+      const ref = (info.refs || []).map((r) => r.ref).join(' + ') || (item.workspace ? `workspace ${ item.workspace }` : item.key);
+      const milestone = info.milestone?.title ? `${ info.milestone.title }${ info.milestone.when?.text ? ` (${ info.milestone.when.text })` : '' }` : '';
+
+      return {
+        ref,
+        title:  this.cardTitle(item),
+        next:   this.primaryOf(item)?.label || '',
+        milestone,
+        board:  (info.board || []).map((b) => b.title || b.name).join(', '),
+        labels: (info.labels || []).map((l) => l.name).join(', '),
+        why:    item.why || item.needs || '',
+      };
     },
 
     /** The line's way to the repositories left out: the repository picker opened on Manage repositories. */

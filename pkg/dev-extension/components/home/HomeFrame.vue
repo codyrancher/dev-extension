@@ -2,7 +2,11 @@
 // One widget on My Work: a collapsible section with its count and the widget's own content, which is
 // loaded only when it is open (home/widgets.ts). Whether it starts collapsed is the layout's; opening and
 // closing it here lasts the visit, since the layout is the ConfigMap's to say (home-layout.mjs).
-import { Box, Section, UiIcon, UiText } from '../../ui';
+import { isAdminUser } from '@shell/store/type-map';
+import {
+  Box, Section, UiButton, UiIcon, UiText,
+} from '../../ui';
+import { openAssistant } from '../../overlay';
 import { WIDGETS } from '../../home/widgets';
 import { WIDGET_TYPES } from '../../home-layout.mjs';
 import { home, serviceState } from '../../home/home-data';
@@ -17,7 +21,7 @@ export default {
   name: 'HomeFrame',
 
   components: {
-    Box, Section, UiIcon, UiText,
+    Box, Section, UiButton, UiIcon, UiText,
   },
 
   props: {
@@ -34,6 +38,14 @@ export default {
   emits: ['update:open', 'hide'],
 
   computed: {
+    /**
+     * The Workbench's Suggested work (the Assistant, spec step 1): the dock open on the Assistant, for anyone the
+     * dock opens for (Rancher's administrators, as its gate says).
+     */
+    suggests() {
+      return this.widget.type === 'next-up' && isAdminUser(this.$store.getters);
+    },
+
     entry() {
       return WIDGETS[this.widget.type];
     },
@@ -106,6 +118,11 @@ export default {
   },
 
   methods: {
+    /** Suggested work: the dock on the Assistant, the person picking what they want. */
+    suggest() {
+      openAssistant('');
+    },
+
     /** Focus the widget itself, for an old tab's link. */
     focusFrame() {
       (this.$refs.root?.$el || this.$refs.root)?.focus?.();
@@ -145,9 +162,18 @@ export default {
         />
       </template>
       <template
-        v-if="githubAge || (firstSteps && !firstSteps.closing)"
+        v-if="githubAge || suggests || (firstSteps && !firstSteps.closing)"
         #actions
       >
+        <UiButton
+          v-if="suggests"
+          variant="secondary"
+          size="small"
+          data-testid="workbench-suggested-work"
+          @click="suggest"
+        >
+          Suggested work
+        </UiButton>
         <UiText
           v-if="githubAge"
           size="sm"
@@ -157,7 +183,7 @@ export default {
           {{ githubAge }}
         </UiText>
         <UiText
-          v-else
+          v-else-if="firstSteps && !firstSteps.closing"
           size="md"
           tone="muted"
           data-testid="first-steps-count"

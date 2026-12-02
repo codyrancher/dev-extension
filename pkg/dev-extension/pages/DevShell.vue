@@ -694,8 +694,8 @@ export default {
         <UiIconButton
           v-if="!narrow"
           size="bar"
-          aria-label="Ask Workbench"
-          hint="Toggle Ask Workbench (Ctrl+Shift+`)"
+          aria-label="Assistant"
+          hint="Toggle the Assistant (Ctrl+Shift+`): ask what to work on, or talk to your agent"
           aria-keyshortcuts="Control+Shift+Backquote"
           :aria-expanded="drawerLive.open ? 'true' : 'false'"
           :active="drawerLive.open"

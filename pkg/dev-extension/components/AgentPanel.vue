@@ -58,6 +58,10 @@ import {
   Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiLinkAction, UiNoticeRow, UiText
 } from '../ui';
 import { writeDraft } from '../page-memory.mjs';
+import AssistantComposer from './assistant/AssistantComposer.vue';
+import { createConversation } from '../conversations';
+import { assistantLive, workbenchSnapshot, rememberAsk } from '../assistant';
+import { askContext, askTitle } from '../assistant-prompts.mjs';
 import { NarrowMixin } from '../design/narrow';
 import { panelPrompts } from '../drawer-prompts';
 import { agentCredentialGone } from '../credential';
@@ -81,6 +85,12 @@ import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../config/constants'
 import {
   readDrawerState, writeDrawerState, arrange, PLACEMENTS, DEFAULT_PLACEMENT, MIN_SIZE, VIEWPORT_MARGIN, drawerLive,
 } from '../drawer';
+
+/**
+ * The Assistant's tab (spec step 1, 2026-12-02): pinned first, never a conversation - where the person asks what to
+ * work on. Its name is no conversation id (those are agent-<n> or agent_<where>-<n>), so it cannot meet one.
+ */
+const ASSISTANT_TAB = 'assistant';
 
 /** The id of the one stylesheet this panel reserves the dashboard's room with. */
 const RESERVATION_ID = 'mc-agent-reservation';
@@ -145,7 +155,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet
+    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer,
   },
 
   data() {
@@ -187,6 +197,11 @@ export default {
       forking:  '',
       /** The Rancher user the pod is currently acting as, or '' when it has no identity. */
       identity: '',
+      /** The Assistant's ask on its way, and why the last could not be made. */
+      assistantBusy:  false,
+      assistantError: '',
+      assistantLive,
+      ASSISTANT_TAB,
 
       placement: stored.placement,
       geometry:  { ...stored.geometry },
@@ -278,6 +293,11 @@ export default {
     /** Claude Code is read signed out, and it is what this person's conversations run: the empty panel asks for the sign-in first. */
     signedOut() {
       return signinNeeded(this.cliHealth, { cli: this.defaultCli || 'claude', signedInAt: agentSignedInAt() });
+    },
+
+    /** The empty panel's starters less the one the Assistant asks itself. */
+    otherPrompts() {
+      return (this.prompts || []).filter((prompt) => !/^What should I work on/i.test(prompt));
     },
 
     menuItems() {
@@ -584,6 +604,8 @@ export default {
       // none brought one back the moment the last was closed, and again on every reopen. It says
       // so instead, under the + that starts one.
       if (!this.sessions.length) {
+        this.select(ASSISTANT_TAB);
+
         return;
       }
 
@@ -593,7 +615,7 @@ export default {
       // one, and a reload always came back on the first conversation.
       const stored = readDrawerState().active;
       const order = this.restoredTab ? [this.active, stored] : [stored, this.active];
-      const wanted = order.find((id) => id && this.sessions.some((session) => session.id === id));
+      const wanted = order.find((id) => id && (id === ASSISTANT_TAB || this.sessions.some((session) => session.id === id)));
 
       if (wanted) {
         this.restoredTab = true;
@@ -653,6 +675,13 @@ export default {
     /** Show one conversation, mounting its terminal the first time. */
     select(id) {
       if (!id) {
+        return;
+      }
+      if (id === ASSISTANT_TAB) {
+        this.restoredTab = true;
+        this.active = id;
+        this.remember();
+
         return;
       }
 
@@ -767,6 +796,51 @@ export default {
       }
     },
 
+    /**
+     * The dock open on the Assistant's tab (the Workbench's Suggested work, overlay.ts openAssistant): `intent` picks
+     * what the person wants, '' keeps their last.
+     */
+    showAssistant(intent = '') {
+      this.setOpen(true);
+      assistantLive.intent = intent;
+      assistantLive.opened += 1;
+      this.show(ASSISTANT_TAB);
+    },
+
+    /**
+     * An ask (AssistantComposer): a conversation with Claude Code, whose hook is what hands the agent its staged
+     * context - the answer's shape and the Workbench as the person sees it (assistant-prompts.mjs askContext) - and
+     * the ask sent as its first message, in one call to dev-api (POST /conversations stages, then queues, then starts
+     * the pane). The person pressed Ask, so it is sent; a tab of its own, as any conversation here.
+     */
+    async askAssistant(ask) {
+      this.assistantError = '';
+      if (!await requireSetup(['agent'], 'An ask starts a conversation with your coding agent.')) {
+        return;
+      }
+      this.assistantBusy = true;
+      try {
+        const snapshot = workbenchSnapshot(ask.scope);
+        const made = await createConversation({
+          by: 'panel', from: 'assistant', cli: 'claude', title: askTitle(ask), context: askContext({ snapshot: snapshot?.text || '' }), prompt: ask.text, start: true,
+        });
+
+        rememberAsk(ask);
+        this.$refs.assistant?.reload?.();
+        if (!this.optimisticIds.includes(made.id)) {
+          this.optimisticIds = [...this.optimisticIds, made.id];
+        }
+        this.sessions = [...this.sessions, {
+          id: made.id, title: made.title || askTitle(ask), state: 'none', cli: '',
+        }];
+        this.show(made.id);
+      } catch (e) {
+        this.assistantError = e?.message || String(e);
+      } finally {
+        this.assistantBusy = false;
+      }
+    },
+
     show(id) {
       this.select(id);
       this.$nextTick(() => this.$refs.tabs?.select?.(id));
@@ -853,7 +927,10 @@ export default {
 
     /** A tab became the active one. The strip decides which; this records it. */
     /** The strip dragged into a new order: drawn in it, and kept in this browser. */
-    reorderTabs(order) {
+    reorderTabs(dragged) {
+      // The Assistant stays first: only the conversations' order is kept.
+      const order = (dragged || []).filter((id) => id !== ASSISTANT_TAB);
+
       this.tabOrder = order;
       writeTabOrder('agent-panel', order);
     },
@@ -935,8 +1012,16 @@ export default {
       @reorder="reorderTabs"
     >
       <template #tab-header="{ tab }">
+        <UiText
+          v-if="tab.name === ASSISTANT_TAB"
+          size="sm"
+          weight="semibold"
+          data-testid="assistant-tab"
+        >
+          Assistant
+        </UiText>
         <ConversationTab
-          v-if="byId(tab.name)"
+          v-else-if="byId(tab.name)"
           :conversation="byId(tab.name)"
           :agent="byId(tab.name).state || 'none'"
           :cli="byId(tab.name).cli || ''"
@@ -992,6 +1077,74 @@ export default {
           />
         </Row>
       </template>
+      <!-- The Assistant, pinned first: where the person asks what to work on (spec step 1). -->
+      <Tab
+        :name="ASSISTANT_TAB"
+        label="Assistant"
+        :weight="orderedSessions.length + 1"
+      >
+        <!-- Signed out, nothing here can start: said first, with the one press that fixes it (2026-12-01b, N5). -->
+        <Box pad-inline="4">
+          <Row
+            v-if="signedOut"
+            gap="3"
+            align="center"
+            justify="between"
+            wrap
+            data-testid="agent-panel-signin"
+          >
+            <UiText as="p">
+              {{ signinCopy.line }}
+            </UiText>
+            <UiButton
+              variant="primary"
+              data-testid="agent-panel-signin-button"
+              @click="signIn"
+            >
+              {{ signinCopy.action }}
+            </UiButton>
+          </Row>
+        </Box>
+        <AssistantComposer
+          ref="assistant"
+          :view="assistantLive.view"
+          :with-workbench="!!assistantLive.snapshot"
+          :intent="assistantLive.intent"
+          :opened="assistantLive.opened"
+          :busy="assistantBusy"
+          :error="assistantError"
+          @ask="askAssistant"
+        />
+        <!--
+          The panel's other starters (onboarding P4, R16): a prompt that fills a new conversation's box without
+          sending. "What should I work on first?" is the Assistant's own now, so it is not offered twice.
+        -->
+        <Box
+          v-if="!loading"
+          pad="4"
+          data-testid="agent-panel-start"
+        >
+          <Stack gap="2">
+            <UiText
+              as="p"
+              size="sm"
+              tone="secondary"
+            >
+              Or talk to it about anything: this agent can see everything in Workbench on this Rancher and acts as you, with your access. Pick a prompt to start a conversation with it, then change it or send it.
+            </UiText>
+            <Stack gap="1">
+              <UiLinkAction
+                v-for="prompt in otherPrompts"
+                :key="prompt"
+                data-testid="agent-panel-prompt"
+                @click="pickPrompt(prompt)"
+              >
+                {{ prompt }}
+              </UiLinkAction>
+            </Stack>
+          </Stack>
+        </Box>
+      </Tab>
       <Tab
         v-for="(session, i) in orderedSessions"
         :key="session.id"
@@ -1048,52 +1201,6 @@ export default {
       data-testid="agent-panel-error"
       @close="error = ''"
     />
-    <!-- No conversation yet: what this agent is, and three prompts that fill the box without sending (P4, R16). -->
-    <Box
-      v-if="!loading && !sessions.length"
-      pad="4"
-      data-testid="agent-panel-start"
-    >
-      <Stack gap="3">
-        <!-- Signed out, nothing here can start: said first, with the one press that fixes it (2026-12-01b, N5). -->
-        <Row
-          v-if="signedOut"
-          gap="3"
-          align="center"
-          justify="between"
-          wrap
-          data-testid="agent-panel-signin"
-        >
-          <UiText as="p">
-            {{ signinCopy.line }}
-          </UiText>
-          <UiButton
-            variant="primary"
-            data-testid="agent-panel-signin-button"
-            @click="signIn"
-          >
-            {{ signinCopy.action }}
-          </UiButton>
-        </Row>
-        <UiText
-          as="p"
-          size="md"
-          tone="secondary"
-        >
-          This agent can see everything in Workbench on this Rancher and acts as you, with your access. Pick a prompt to start a conversation with it, then change it or send it.
-        </UiText>
-        <Stack gap="1">
-          <UiLinkAction
-            v-for="prompt in prompts"
-            :key="prompt"
-            data-testid="agent-panel-prompt"
-            @click="pickPrompt(prompt)"
-          >
-            {{ prompt }}
-          </UiLinkAction>
-        </Stack>
-      </Stack>
-    </Box>
     <NewConversationModal
       v-if="choosing"
       :initial-cli="defaultCli"

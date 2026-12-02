@@ -220,6 +220,14 @@ export async function openAgentPanel(session = ''): Promise<void> {
   }
 }
 
+/**
+ * The panel open on its Assistant tab (spec step 1): where the person asks what to work on - the Workbench's
+ * Suggested work. `intent` picks what they want ('develop', 'review', 'attention'); '' keeps their last.
+ */
+export async function openAssistant(intent = ''): Promise<void> {
+  panelInstance().showAssistant?.(intent);
+}
+
 /** Open the panel, or close it when it is open: Dev's header's Ask Dev, as the chord does. */
 export function toggleAgentPanel(): void {
   panelInstance().toggle?.();
