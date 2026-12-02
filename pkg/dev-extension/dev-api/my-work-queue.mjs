@@ -50,7 +50,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 15 (2026-12-01): `related` from every issue under the heading (myWorkRelatedIssues), not only the first.
 // 16 (2026-12-01): an issue's timeline PRs by anyone that link it (a teammate's Related Issue PR), each with `mine`;
 //    one linked from the issue's Development box (a ConnectedEvent) `closes` it.
-export const MY_WORK_SHOW_VERSION = 16;
+// 17 (2026-12-01): `related` from the issues listed under the heading, not a sentence's (rancher/rancher#57632's epic).
+export const MY_WORK_SHOW_VERSION = 17;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -309,9 +310,12 @@ export function myWorkRelatedIssue(text, repo = '') {
 }
 
 /**
- * Every issue a description names under its Related Issue heading (Harvester's "Related Issue(s)", Longhorn's "Issue"
- * and "Which issue(s) this PR fixes"), in order, once each: a link, `owner/name#n`, or `#n` in `repo`. Read from the
- * heading to the template's next heading, at most 8 lines (2026-12-01: a PR that names two issues names both).
+ * Every issue a description lists under its Related Issue heading (Harvester's "Related Issue(s)", Longhorn's and
+ * rancher/rancher's "Issue", "Which issue(s) this PR fixes"), in order, once each: a link, `owner/name#n`, or `#n` in
+ * `repo`. Read from the heading to the template's next heading, at most 8 lines (2026-12-01: a PR that names two issues
+ * names both). Listed, not mentioned: a line counts when it is only references once its bullet and a label are taken
+ * off ("- `flag`: <link>", "#5, #6", "Issue longhorn/longhorn#1"); a sentence under the heading does not
+ * (rancher/rancher#57632's "Part of the epic <link>." named the epic, which the PR is not the fix of).
  */
 export function myWorkRelatedIssues(text, repo = '') {
   const lines = String(text || '').split(/\r?\n/);
@@ -339,13 +343,26 @@ export function myWorkRelatedIssues(text, repo = '') {
   };
   const ref = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)|(?:^|[\s(,])([\w.-]+\/[\w.-]+)#(\d+)\b|(?:^|[\s(,])#(\d+)\b/g;
 
-  for (const m of section.join('\n').matchAll(ref)) {
-    if (m[1]) {
-      add(m[1], m[2]);
-    } else if (m[3]) {
-      add(m[3], m[4]);
-    } else if (m[5] && repo) {
-      add(repo, m[5]);
+  // A list line: its bullet, a short label before a colon, and a leading word (Issue, Fixes, Related to) taken off.
+  const listed = (line) => line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, '')
+    .replace(/^[^:]{0,60}:\s*(?=https?:\/\/github\.com|[\w.-]+\/[\w.-]+#\d|#\d)/, '')
+    .replace(/^\s*(?:issues?|fixes|closes|resolves|related(?:\s+to)?)\b\s*:?\s*/i, '');
+
+  for (const line of section) {
+    const text = listed(line);
+
+    // Only references, commas and "and" left: a list of issues; any other word: a sentence, which names no issue.
+    if (!text.trim() || text.replace(ref, ' ').replace(/[\s,;&.]+|\band\b/gi, '') !== '') {
+      continue;
+    }
+    for (const m of text.matchAll(ref)) {
+      if (m[1]) {
+        add(m[1], m[2]);
+      } else if (m[3]) {
+        add(m[3], m[4]);
+      } else if (m[5] && repo) {
+        add(repo, m[5]);
+      }
     }
   }
 

@@ -414,3 +414,11 @@ test('an issue\'s timeline PRs by anyone that link it are kept, with whose they 
     [1300, false, false, true], [1302, true, false, false], [1303, false, true, false],
   ]);
 });
+
+test('listed under the heading, not mentioned in a sentence there: rancher/rancher#57632 is not the epic\'s (2026-12-01)', () => {
+  const body = 'Issue:\n- ui-configurable-tables: https://github.com/rancher/rancher/issues/57691\n- ui-configurable-dashboards: https://github.com/rancher/rancher/issues/57690\nPart of the epic https://github.com/rancher/rancher/issues/57592. The side bar and side menu flags will follow with their features.\nProblem\nThe dashboard is adding two features.';
+
+  assert.deepEqual(myWorkRelatedIssues(body, 'rancher/rancher').map((i) => i.number), [57691, 57690]);
+  assert.deepEqual(myWorkRelatedIssues('Related Issue(s):\nThis is related to #1234 and the fix in #99', 'o/r'), [], 'a sentence names no issue');
+  assert.deepEqual(myWorkRelatedIssues('Related Issue(s):\n- #12\n1. o/r#13 and #14', 'o/r').map((i) => i.number), [12, 13, 14], 'bullets, numbers, "and"');
+});
