@@ -11,10 +11,10 @@
  *     (`was`, fingerprintOf). It sleeps until what it is now differs (wokeBy), then shows again in its own section
  *     saying why; the mark stays until the person snoozes it again or clears it.
  *
- * What wakes a card is what someone else did: a pull request's new commits, a comment or a review by someone other
- * than the person, draft turned ready (or back); an issue's comment by someone else, or a pull request linked to it
- * opened, merged or closed. Not a label, a title, a check run, or the person's own comment: those are not news. A card
- * that is neither (a workspace, a Jira bug) wakes when it moves at all (its changedAt).
+ * What wakes a card: a pull request's new commits (anyone's), a comment or a review by someone other than the person,
+ * draft turned ready (or back); an issue's comment by someone else, or a pull request linked to it opened, merged or
+ * closed. Not a label, a title, a check run, or the person's own comment or review: those are not news. A card that is
+ * neither (a workspace, a Jira bug) wakes when it moves at all (its changedAt).
  *
  * Pure, for tests/snooze-reasons.test.mjs. The writes are home/next-up-run.ts saveSnoozeReasons, one per press.
  */
@@ -26,20 +26,17 @@ export const SNOOZED_FOR_PREF = 'focus.snoozedFor';
 export const REASON_NAME_MAX = 60;
 
 /**
- * A reason is drawn as a label (the person: "like labels"), in one of GitHub's soft label colors by its id: not the
- * repositories' hues (next-up-refs.mjs REPO_HUES), so a reason is never read as a repository.
+ * A reason is drawn as a label (the person: "like labels"), each in its own color, kept with it from when it is made
+ * (the first of these no other reason has): GitHub's stronger label colors, readable as a tinted badge in both themes
+ * (the design review: the soft ones faded on white), and neither green nor red, which say approved and changes asked.
  */
-export const REASON_COLORS = ['#c5def5', '#d4c5f9', '#fef2c0', '#c2e0c6', '#f9d0c4', '#bfdadc', '#e6d3b3'];
+export const REASON_COLORS = ['#1d76db', '#8250df', '#bf8700', '#0e7c86', '#d93f0b', '#bf3989', '#57606a'];
 
-/** A reason's color, the same wherever it is drawn. */
-export function reasonColor(id) {
-  let h = 0;
+/** The color a new reason gets: the first no reason has yet, else the next round the list. */
+export function nextReasonColor(reasons = []) {
+  const used = new Set((reasons || []).map((r) => r.color));
 
-  for (const c of String(id || '')) {
-    h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0;
-  }
-
-  return REASON_COLORS[h % REASON_COLORS.length];
+  return REASON_COLORS.find((c) => !used.has(c)) || REASON_COLORS[(reasons || []).length % REASON_COLORS.length];
 }
 
 const time = (v) => {
@@ -61,10 +58,12 @@ export function reasonName(text) {
  * first few): `marks` is how many cards carry it, asleep or back.
  */
 export function snoozeReasons(focus = {}) {
+  // Each its kept color; one kept without (or with a color no longer offered) gets one by its place among them.
   const list = Object.entries(objectOf(focus.snoozeReasons))
     .filter(([id, r]) => id && reasonName(r?.name))
-    .map(([id, r]) => ({
-      id, name: reasonName(r.name), color: reasonColor(id), at: String(r.at || ''), usedAt: String(r.at || ''), marks: 0,
+    .sort(([, a], [, b]) => time(a.at) - time(b.at))
+    .map(([id, r], i) => ({
+      id, name: reasonName(r.name), color: REASON_COLORS.includes(r.color) ? r.color : REASON_COLORS[i % REASON_COLORS.length], at: String(r.at || ''), usedAt: String(r.at || ''), marks: 0,
     }));
   const byId = new Map(list.map((r) => [r.id, r]));
 
@@ -206,9 +205,11 @@ export function reasonSnoozable(item) {
  * The operations that snooze a card for a reason (prefs-patch.mjs): the reason itself when it is new, the card's mark
  * with what it is now, and any timed snooze taken off (a card is snoozed one way at a time).
  */
-export function snoozeForOps(item, { id, name = '', isNew = false, me = '', at = new Date().toISOString() }) {
+export function snoozeForOps(item, {
+  id, name = '', color = '', isNew = false, me = '', at = new Date().toISOString(),
+}) {
   return [
-    ...(isNew ? [{ op: 'set', path: `${ SNOOZE_REASONS_PREF }.${ id }`, value: { name: reasonName(name), at } }] : []),
+    ...(isNew ? [{ op: 'set', path: `${ SNOOZE_REASONS_PREF }.${ id }`, value: { name: reasonName(name), at, ...(color ? { color } : {}) } }] : []),
     { op: 'set', path: `${ SNOOZED_FOR_PREF }.${ item.key }`, value: { reason: id, at, was: fingerprintOf(item, me) } },
     { op: 'delete', path: `focus.snoozed.${ item.key }` },
   ];
@@ -271,8 +272,9 @@ export function editReasonsProblem(reasons, { names = {}, deleted = [] } = {}) {
 }
 
 /**
- * The menu's rows for a card's reasons, in its `later` group before the timed snoozes: the last few reasons used, one
- * press each ("Snooze: Waiting on backend"), and "Snooze with a reason…", which opens the reasons.
+ * The menu's rows for a card's reasons, a group of their own before the timed snoozes (the design review: the snoozes
+ * in two groups, until it changes and for a while): the last few reasons used, one press each ("Snooze: Waiting on
+ * backend"), and "Snooze with a reason…", which opens them all.
  */
 export function reasonRows(item, reasons = [], { most = 3 } = {}) {
   if (!reasonSnoozable(item)) {
@@ -280,12 +282,15 @@ export function reasonRows(item, reasons = [], { most = 3 } = {}) {
   }
 
   return [
-    ...(reasons || []).slice(0, most).map((r) => ({ id: `reason:${ r.id }`, label: `Snooze: ${ r.name }`, reason: r.id, group: 'later' })),
-    { id: 'reason-pick', label: 'Snooze with a reason…', group: 'later' },
+    ...(reasons || []).slice(0, most).map((r) => ({ id: `reason:${ r.id }`, label: `Snooze: ${ r.name }`, reason: r.id, group: 'reasons' })),
+    { id: 'reason-pick', label: 'Snooze with a reason…', group: 'reasons' },
   ];
 }
 
-/** A card's actions (nextUpRowActions) with its reason rows put before the first timed snooze. */
+/**
+ * A card's actions (nextUpRowActions) with its reason rows before the timed snoozes, and Done in a group of its own
+ * after them, so the menu draws three groups where it drew one: until it changes, for a while, Done.
+ */
 export function withReasonRows(actions, item, reasons = []) {
   const rows = reasonRows(item, reasons);
 
@@ -293,9 +298,11 @@ export function withReasonRows(actions, item, reasons = []) {
     return actions;
   }
   const at = actions.menu.findIndex((m) => String(m.id).startsWith('snooze'));
-  const menu = at < 0 ? [...actions.menu, ...rows] : [...actions.menu.slice(0, at), ...rows, ...actions.menu.slice(at)];
+  const placed = at < 0 ? [...actions.menu, ...rows] : [...actions.menu.slice(0, at), ...rows, ...actions.menu.slice(at)];
+  const menu = placed.map((m) => (m.id === 'done' && m.group === 'later' ? { ...m, group: 'done' } : m));
+  const order = [...new Set(menu.map((m) => m.group))];
 
-  return { ...actions, menu, groups: (actions.groups || []).map((g) => (g.some((m) => m.group === 'later') ? menu.filter((m) => m.group === 'later') : g)) };
+  return { ...actions, menu, groups: order.map((g) => menu.filter((m) => m.group === g)) };
 }
 
 /**

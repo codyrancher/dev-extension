@@ -185,7 +185,8 @@ export default {
           size="sm"
           tone="secondary"
         >
-          It moves to Snoozed and comes back by itself when someone else comments, reviews or pushes to it, saying why.
+          It moves to Snoozed. On new commits, or a comment or review from someone else, it comes back with a note
+          saying why.
         </UiText>
       </Stack>
       <Stack
@@ -205,6 +206,7 @@ export default {
         <UiMenuItem
           v-for="r in reasons"
           :key="r.id"
+          :selected="!!typedReason && typedReason.id === r.id"
           :disabled="busy"
           :data-testid="`snooze-reason-${ r.id }`"
           @click="pick(r)"
@@ -213,12 +215,15 @@ export default {
             fill
             min-width="0"
           >
-            <UiBadge
-              size="sm"
-              :color="r.color"
-            >
-              {{ r.name }}
-            </UiBadge>
+            <!-- In a row of its own, so the label is as wide as its name, as a label on a card is. -->
+            <Row>
+              <UiBadge
+                size="sm"
+                :color="r.color"
+              >
+                {{ r.name }}
+              </UiBadge>
+            </Row>
           </Box>
           <UiText
             size="xs"
@@ -245,7 +250,7 @@ export default {
             <UiInput
               ref="typed"
               v-model="typed"
-              placeholder="e.g. Waiting on the backend"
+              placeholder="Name a new reason"
               aria-label="A new reason"
               data-testid="snooze-reason-new"
               @keydown.enter="snoozeTyped"
@@ -265,7 +270,7 @@ export default {
           size="xs"
           tone="muted"
         >
-          That is your reason “{{ typedReason.name }}”: Snooze uses it.
+          That is your reason “{{ typedReason.name }}”, marked above: Snooze uses it.
         </UiText>
       </Stack>
       <UiText
@@ -302,14 +307,17 @@ export default {
         gap="2"
         data-testid="snooze-reasons-edit"
       >
-        <Row
+        <Stack
           v-for="r in reasons"
           :key="r.id"
-          gap="2"
-          align="center"
+          gap="1"
           :data-testid="`snooze-reason-edit-${ r.id }`"
         >
-          <template v-if="deleted.includes(r.id)">
+          <Row
+            v-if="deleted.includes(r.id)"
+            gap="2"
+            align="center"
+          >
             <Box
               fill
               min-width="0"
@@ -317,9 +325,8 @@ export default {
               <UiText
                 size="sm"
                 tone="muted"
-                truncate
               >
-                “{{ r.name }}” is deleted on Save{{ count(r.id) ? `, and its ${ count(r.id) } snoozed come back` : '' }}
+                “{{ r.name }}” is deleted on Save{{ count(r.id) ? `, and its ${ count(r.id) === 1 ? 'card returns' : `${ count(r.id) } cards return` } to your list` : '' }}.
               </UiText>
             </Box>
             <UiButton
@@ -330,42 +337,50 @@ export default {
             >
               Undo
             </UiButton>
-          </template>
+          </Row>
           <template v-else>
-            <UiDot
-              size="sm"
-              :color="r.color"
-            />
-            <Box
-              fill
-              min-width="0"
-            >
-              <UiInput
-                :model-value="nameOf(r)"
-                size="sm"
-                :aria-label="`The reason ${ r.name }`"
-                @update:model-value="rename(r, $event)"
-                @keydown.enter="save"
-              />
-            </Box>
-            <UiText
-              size="xs"
-              tone="muted"
-              tabular
-            >
-              {{ countSay(r.id) }}
-            </UiText>
-            <UiIconButton
-              v-if="removing !== r.id"
-              icon="icon-trash"
-              size="sm"
-              :aria-label="`Delete the reason ${ r.name }`"
-              :data-testid="`snooze-reason-delete-${ r.id }`"
-              @click="removing = r.id"
-            />
             <Row
-              v-else
-              gap="1"
+              gap="2"
+              align="center"
+            >
+              <UiDot
+                size="sm"
+                :color="r.color"
+              />
+              <Box
+                fill
+                min-width="0"
+              >
+                <UiInput
+                  :model-value="nameOf(r)"
+                  size="sm"
+                  :aria-label="`The reason ${ r.name }`"
+                  @update:model-value="rename(r, $event)"
+                  @keydown.enter="save"
+                />
+              </Box>
+              <UiText
+                size="xs"
+                tone="muted"
+                tabular
+              >
+                {{ countSay(r.id) }}
+              </UiText>
+              <UiIconButton
+                icon="icon-trash"
+                size="sm"
+                :aria-label="`Delete the reason ${ r.name }`"
+                :aria-expanded="removing === r.id ? 'true' : 'false'"
+                :data-testid="`snooze-reason-delete-${ r.id }`"
+                @click="removing = removing === r.id ? '' : r.id"
+              />
+            </Row>
+            <!-- Asked under the name, so the field keeps its width (the design review). -->
+            <Row
+              v-if="removing === r.id"
+              gap="2"
+              align="center"
+              wrap
               role="group"
               :aria-label="`Delete the reason ${ r.name }?`"
             >
@@ -375,10 +390,10 @@ export default {
                 :data-testid="`snooze-reason-delete-yes-${ r.id }`"
                 @click="remove(r.id)"
               >
-                {{ count(r.id) ? `Delete, ${ count(r.id) } back` : 'Delete' }}
+                {{ count(r.id) ? `Delete and unsnooze ${ count(r.id) }` : 'Delete' }}
               </UiButton>
               <UiButton
-                variant="tertiary"
+                variant="secondary"
                 size="xs"
                 @click="removing = ''"
               >
@@ -386,7 +401,7 @@ export default {
               </UiButton>
             </Row>
           </template>
-        </Row>
+        </Stack>
       </Stack>
       <UiText
         v-if="problem || error"
@@ -402,6 +417,7 @@ export default {
       <Row
         gap="2"
         align="center"
+        fill
       >
         <UiButton
           v-if="view === 'pick' && reasons.length"

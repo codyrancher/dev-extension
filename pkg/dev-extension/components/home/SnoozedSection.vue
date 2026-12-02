@@ -38,11 +38,22 @@ export default {
     },
   },
 
-  emits: ['unsnooze', 'edit'],
+  emits: ['unsnooze', 'edit', 'change'],
 
   computed: {
     total() {
       return this.groups.reduce((n, g) => n + g.items.length, 0);
+    },
+
+    /** When they come back: on a change for a reason, at their time for a while (the design review: say both when both are here). */
+    backSay() {
+      const reasons = this.groups.some((g) => g.id !== '~time');
+      const timed = this.groups.some((g) => g.id === '~time');
+
+      return [
+        reasons ? 'Back on new commits, or a comment or review from someone else' : '',
+        timed ? (reasons ? 'or when their time is up' : 'Back when their time is up') : '',
+      ].filter(Boolean).join(', ');
     },
   },
 
@@ -68,7 +79,7 @@ export default {
 
 <template>
   <Stack
-    gap="3"
+    gap="4"
     tabindex="-1"
     aria-label="Snoozed"
     data-testid="workbench-section-snoozed"
@@ -89,7 +100,7 @@ export default {
         size="xs"
         tone="muted"
       >
-        Back by itself when someone else comments, reviews or pushes
+        {{ backSay }}
       </UiText>
       <Spacer />
       <UiButton
@@ -106,29 +117,21 @@ export default {
     <Stack
       v-for="group in groups"
       :key="group.id"
-      gap="1"
+      gap="2"
       :data-testid="`workbench-snoozed-${ group.id }`"
     >
       <Row
         gap="2"
         align="center"
       >
+        <!-- A reason in its color, as on a card; the timed ones as a plain label of the same shape. -->
         <UiBadge
-          v-if="group.id !== '~time'"
           size="sm"
-          :color="group.color"
+          :color="group.color || ''"
           data-testid="workbench-snoozed-reason"
         >
           {{ group.name }}
         </UiBadge>
-        <UiText
-          v-else
-          size="xs"
-          weight="semibold"
-          tone="muted"
-        >
-          {{ group.name }}
-        </UiText>
         <UiText
           size="xs"
           tone="muted"
@@ -148,7 +151,21 @@ export default {
           data-testid="workbench-snoozed-row"
         >
           <template #title>
+            <UiLink
+              v-if="entry.item.url"
+              :href="entry.item.url"
+              external
+              tone="default"
+            >
+              <UiText
+                size="sm"
+                weight="medium"
+              >
+                {{ titleOf(entry.item) }}
+              </UiText>
+            </UiLink>
             <UiText
+              v-else
               size="sm"
               weight="medium"
             >
@@ -160,17 +177,20 @@ export default {
               size="xs"
               tone="muted"
             >
-              <template v-if="refOf(entry.item) && entry.item.url">
-                <UiLink
-                  :href="entry.item.url"
-                  external
-                  tone="muted"
-                >{{ refOf(entry.item) }}</UiLink> ·
-              </template>
-              {{ whenOf(entry) }}
+              {{ [refOf(entry.item), whenOf(entry)].filter(Boolean).join(' · ') }}
             </UiText>
           </template>
           <template #actions>
+            <UiButton
+              v-if="group.id !== '~time'"
+              variant="link"
+              size="small"
+              :aria-label="`Change the reason of ${ titleOf(entry.item) }`"
+              data-testid="workbench-snoozed-change"
+              @click="$emit('change', entry.item)"
+            >
+              Change reason…
+            </UiButton>
             <UiButton
               variant="secondary"
               size="small"

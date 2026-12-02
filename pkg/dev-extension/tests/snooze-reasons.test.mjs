@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   snoozeReasons, reasonNamed, newReasonId, fingerprintOf, wokeBy, sayWoke, reasonSnoozable, snoozeForOps, clearSnoozeOps,
-  editReasonsOps, editReasonsProblem, reasonRows, withReasonRows, snoozedGroups, reasonName,
+  editReasonsOps, editReasonsProblem, reasonRows, withReasonRows, snoozedGroups, reasonName, REASON_COLORS, nextReasonColor,
 } from '../snooze-reasons.mjs';
 import { nextUp, nextUpRowActions } from '../next-up.mjs';
 import { prefsPatchCheck, prefsPatchApply } from '../prefs-patch.mjs';
@@ -48,6 +48,10 @@ test('the reasons: kept by id, the most recently used first, a name typed again 
   assert.equal(newReasonId('Backend', reasons), 'backend-2');
   assert.equal(newReasonId('', reasons), 'reason');
   assert.equal(reasonName(`  two\n lines ${ 'x'.repeat(80) }`).length, 60);
+  // Each its own color: a kept one, else by when it was made; a new one the first no reason has.
+  assert.deepEqual(reasons.map((r) => r.color), [REASON_COLORS[0], REASON_COLORS[1]]);
+  assert.equal(nextReasonColor(reasons), REASON_COLORS[2]);
+  assert.equal(snoozeReasons({ snoozeReasons: { x: { name: 'X', color: REASON_COLORS[4] } } })[0].color, REASON_COLORS[4]);
 });
 
 test('a pull request wakes on new commits, a comment or review by someone else, and draft turned ready - and says so', () => {
@@ -150,7 +154,13 @@ test('the menu: the last three reasons one press each and "Snooze with a reasonâ
   const ids = actions.menu.map((m) => m.id);
 
   assert.deepEqual(ids.slice(ids.indexOf('reason:a'), ids.indexOf('reason:a') + 3), ['reason:a', 'reason-pick', 'snooze-1h']);
-  assert.ok(actions.groups.some((g) => g.some((m) => m.id === 'reason-pick') && g.some((m) => m.id === 'done')), 'in the later group');
+  // Three groups where there was one: until it changes, for a while, Done.
+  const groups = actions.groups.map((g) => g.map((m) => m.id));
+
+  assert.ok(groups.some((g) => g.join() === 'reason:a,reason-pick'));
+  assert.ok(groups.some((g) => g.join() === 'snooze-1h,snooze-4h,snooze-tomorrow,snooze-week'));
+  assert.ok(groups.some((g) => g.join() === 'done'));
+  assert.equal(actions.menu.length, groups.flat().length);
   assert.equal(withReasonRows(nextUpRowActions(card), { key: 'c', task: 'agent-plan' }, reasons).menu.some((m) => m.id === 'reason-pick'), false);
 });
 

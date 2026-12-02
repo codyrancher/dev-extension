@@ -78,7 +78,7 @@ import {
   startNextUp, startNextUpPrompt, markNextUp, unsnoozeNextUp, undoDoneNextUp, saveSnoozeReasons,
 } from '../../../home/next-up-run';
 import {
-  snoozeReasons, newReasonId, wokeBy, sayWoke, reasonSnoozable, snoozeForOps, clearSnoozeOps, editReasonsOps, withReasonRows, snoozedGroups,
+  snoozeReasons, newReasonId, nextReasonColor, wokeBy, sayWoke, reasonSnoozable, snoozeForOps, clearSnoozeOps, editReasonsOps, withReasonRows, snoozedGroups,
 } from '../../../snooze-reasons.mjs';
 import { agoOf } from '../../../assistant-feed.mjs';
 import SnoozeReasonsModal from '../SnoozeReasonsModal.vue';
@@ -1293,7 +1293,11 @@ export default {
         ...menu.filter((m) => m.group === 'look').map(row),
         // One length is a row of its own ("Snooze 1 hour"); several open in place under "Snooze…".
         ...(snoozes.length === 1 ? [{ ...row(snoozes[0]), icon: 'icon-pause' }] : []),
-        ...(snoozes.length > 1 ? [{ id: 'snooze', label: 'Snooze…', icon: 'icon-pause', children: snoozes.map((m) => ({ ...row(m), label: short(m.label) })) }] : []),
+        // The reasons, then the lengths: "Until it changes" under each reason, a line between the two kinds.
+        ...(snoozes.length > 1 ? [{ id: 'snooze', label: 'Snooze…', icon: 'icon-pause', children: snoozes.flatMap((m, n) => [
+          ...(n && m.group !== snoozes[n - 1].group ? [{ id: `snooze-divider-${ n }`, divider: true }] : []),
+          { ...row(m), label: short(m.label), ...(m.reason ? { description: 'Until it changes' } : {}) },
+        ]) }] : []),
         ...menu.filter((m) => m.group !== 'look' && !snoozing(m)).map(row),
       ];
     },
@@ -1549,7 +1553,7 @@ export default {
     spy() {
       const root = this.$refs.list?.$el;
 
-      if (!root?.querySelector || this.sections.length < 2) {
+      if (!root?.querySelector || (this.sections.length < 2 && !this.allSnoozed.length)) {
         this.inView = '';
 
         return;
@@ -2001,7 +2005,7 @@ export default {
       const reasonId = id || newReasonId(name, this.reasons);
       const label = name || this.reasons.find((r) => r.id === id)?.name || '';
       const ops = snoozeForOps(item, {
-        id: reasonId, name, isNew: !id, me: this.work.login || '',
+        id: reasonId, name, color: id ? '' : nextReasonColor(this.reasons), isNew: !id, me: this.work.login || '',
       });
 
       this.errors = { ...this.errors, [item.key]: '' };
@@ -2357,6 +2361,17 @@ export default {
           >
             {{ hiddenRepoCount }} {{ narrow ? (hiddenRepoCount === 1 ? 'repo' : 'repos') : (hiddenRepoCount === 1 ? 'repository' : 'repositories') }} hidden
           </UiButton>
+          <!-- What is snoozed is left out of the list too: the way to it from any tab, a phone's too (the design review). -->
+          <UiButton
+            v-if="allSnoozed.length"
+            variant="link"
+            flush
+            size="xs"
+            data-testid="workbench-views-line-snoozed"
+            @click="jumpTo('snoozed')"
+          >
+            {{ allSnoozed.length }} snoozed
+          </UiButton>
           <UiText
             v-for="problem in viewParsed.problems"
             :key="problem"
@@ -2490,7 +2505,7 @@ export default {
             screen is for.
           -->
           <StickyBar
-            v-if="!loading && flat.length && sections.length > 1 && !narrow"
+            v-if="!loading && flat.length && (sections.length > 1 || allSnoozed.length) && !narrow"
             controls
             tone="raised"
             data-testid="workbench-jump-bar"
@@ -2566,7 +2581,7 @@ export default {
             v-if="!loading && flat.length"
             pad="4"
             pad-inline="0"
-            :flush-top="sections.length > 1 && !narrow"
+            :flush-top="(sections.length > 1 || allSnoozed.length) && !narrow"
           >
           <Stack gap="6">
             <Stack
@@ -2710,6 +2725,15 @@ export default {
                     >
                       {{ updatedOf(item).text }}
                     </UiText>
+                    <!-- Back from Snoozed: said where the eye lands first, the why under the title (the design review). -->
+                    <UiBadge
+                      v-if="wokeMap[item.key]"
+                      size="sm"
+                      tone="attention"
+                      data-testid="next-up-woke-badge"
+                    >
+                      Back from Snoozed
+                    </UiBadge>
                   </template>
                   <!-- The title is not a control: the split button's face is the one way in (nextup-workspace-modal.md §2). -->
                   <template #title>
@@ -2962,47 +2986,59 @@ export default {
                     v-if="errors[item.key] || cleared[item.key] || wokeMap[item.key]"
                     #detail
                   >
-                    <!-- Back from a snooze for a reason: which, and why it is back, until snoozed again or cleared. -->
-                    <Row
+                    <!--
+                      Back from a snooze for a reason: why first, on a line of its own, then the reason as its label, when, and
+                      Snooze again or Dismiss (the note goes, the card stays), until one is pressed (the design review: two lines,
+                      the label never inside a sentence).
+                    -->
+                    <Stack
                       v-if="wokeMap[item.key]"
-                      gap="2"
-                      align="center"
-                      wrap
+                      gap="1"
                       data-testid="next-up-woke"
                     >
                       <UiText
                         size="sm"
                         tone="secondary"
                       >
-                        Back: {{ wokeMap[item.key].why }}. Snoozed {{ wokeMap[item.key].ago }} for
+                        Back: {{ wokeMap[item.key].why }}.
                       </UiText>
-                      <UiBadge
-                        size="sm"
-                        :color="wokeMap[item.key].color"
+                      <Row
+                        gap="2"
+                        align="center"
+                        wrap
                       >
-                        {{ wokeMap[item.key].name }}
-                      </UiBadge>
-                      <UiButton
-                        variant="link"
-                        size="small"
-                        flush
-                        data-testid="next-up-woke-again"
-                        @click="snoozeFor(item, { id: wokeMap[item.key].reason })"
-                      >
-                        Snooze again
-                      </UiButton>
-                      <UiButton
-                        variant="link"
-                        size="small"
-                        flush
-                        muted
-                        :aria-label="`Clear “snoozed for ${ wokeMap[item.key].name }” on ${ cardTitle(item) }`"
-                        data-testid="next-up-woke-clear"
-                        @click="clearWoke(item)"
-                      >
-                        Clear
-                      </UiButton>
-                    </Row>
+                        <UiBadge
+                          size="sm"
+                          :color="wokeMap[item.key].color"
+                        >
+                          {{ wokeMap[item.key].name }}
+                        </UiBadge>
+                        <UiText
+                          size="xs"
+                          tone="muted"
+                        >
+                          snoozed {{ wokeMap[item.key].ago }}
+                        </UiText>
+                        <UiButton
+                          variant="secondary"
+                          size="xs"
+                          data-testid="next-up-woke-again"
+                          @click="snoozeFor(item, { id: wokeMap[item.key].reason })"
+                        >
+                          Snooze again
+                        </UiButton>
+                        <UiButton
+                          variant="link"
+                          size="xs"
+                          muted
+                          :aria-label="`Dismiss the note that ${ cardTitle(item) } is back from Snoozed`"
+                          data-testid="next-up-woke-clear"
+                          @click="clearWoke(item)"
+                        >
+                          Dismiss
+                        </UiButton>
+                      </Row>
+                    </Stack>
                     <UiText
                       v-if="errors[item.key]"
                       size="sm"
@@ -3207,6 +3243,7 @@ export default {
             :editable="reasons.length > 0"
             @unsnooze="unsnooze"
             @edit="openEditReasons"
+            @change="openReasons"
           />
         </Stack>
       </Stack>
