@@ -1012,15 +1012,15 @@ export default {
     },
 
     /**
-     * The Workbench as the Assistant's agent is given it (assistant-prompts.mjs snapshotText): `view`, the tab and
-     * filter on show, in their sections; `all`, every card, no tab or filter. Each card one line - its reference,
-     * title, next step, milestone, board, labels and why - as the card itself says them.
+     * The Workbench as the Assistant's agent is given it (assistant-prompts.mjs snapshotText): `view`, the view or
+     * filter in use over every tab - the ask's intent says which kind of work, not the tab the person happened to be
+     * on; `all`, every card. In their sections, each card one line - its reference, title, next step, milestone,
+     * board, labels and why - as the card itself says them.
      */
     assistantSnapshot(scope = 'view') {
       const all = scope === 'all';
-      const items = all
-        ? workbenchOrder(filterNextUpGroups(this.listed.groups, 'all', this.contextFor(parseView(''))).flatMap((g) => g.items), (item) => this.rankOf(item), (item) => this.withinOf(item))
-        : this.ordered;
+      const context = all ? this.contextFor(parseView('')) : this.filterContext;
+      const items = workbenchOrder(filterNextUpGroups(this.listed.groups, 'all', context).flatMap((g) => g.items), (item) => this.rankOf(item), (item) => this.withinOf(item));
       const every = Object.fromEntries(WORKBENCH_SECTIONS.map((section) => [section.id, true]));
       const sections = workbenchSections(items.filter((item) => item.task !== 'pick-up'), (item) => this.rankOf(item), every)
         .map((section) => ({ title: section.title, items: section.items.map((item) => this.snapshotCard(item)) }));
@@ -1028,9 +1028,7 @@ export default {
 
       return {
         view,
-        text: snapshotText({
-          tab: all ? 'All' : (NEXT_UP_FILTERS.find((f) => f.id === this.filter)?.label || ''), view, filter: all ? '' : this.viewSearch.trim(), sections,
-        }),
+        text: snapshotText({ view, filter: all ? '' : this.viewSearch.trim(), sections }),
       };
     },
 
