@@ -233,6 +233,26 @@ export default {
 
       return `Repo: ${ this.repo ? nextUpRepoLabel(this.repo).replace(/^All /, 'all of ') : this.repos[0] }`;
     },
+
+    /**
+     * The buttons' words on a phone, where the three share one line: the value alone once there is one (the fill says
+     * it is chosen, the name says what), the picker's short name before. Their aria-label keeps the long words.
+     */
+    shortLabel() {
+      if (this.repos.length > 1) {
+        return `${ this.repos.length } repos`;
+      }
+      if (!this.repos.length) {
+        return 'Repo';
+      }
+      const id = this.repo || this.repos[0];
+
+      return id.endsWith('/*') ? `all ${ id.slice(0, -2) }` : id.split('/').pop();
+    },
+
+    shortMilestoneLabel() {
+      return this.milestoneChosen ? this.milestoneLabel.replace(/^Milestones?: /, '').replace(/^none$/, 'No milestone').replace(/^(\d+)$/, '$1 milestones') : 'Milestone';
+    },
   },
 
   methods: {
@@ -416,7 +436,7 @@ export default {
         data-testid="next-up-repo-button"
         @click="toggle"
       >
-        {{ label }}
+        {{ narrow ? shortLabel : label }}
       </UiButton>
       <UiButton
         v-if="milestonePickerShown"
@@ -430,7 +450,7 @@ export default {
         data-testid="next-up-milestone-button"
         @click="toggleMilestones"
       >
-        {{ milestoneLabel }}
+        {{ narrow ? shortMilestoneLabel : milestoneLabel }}
       </UiButton>
       <!-- On a phone the field is the line under the buttons: the view, then the filter it set (the review, round 2). -->
       <Box

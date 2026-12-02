@@ -79,6 +79,10 @@ export default {
     label() {
       return this.active ? `View: ${ this.active.name }` : 'Views';
     },
+    /** On a phone, where the three buttons share one line: the view's name alone (the fill says one is in use). */
+    shortLabel() {
+      return this.active ? this.active.name : 'Views';
+    },
     /** What the panel's save offers: nothing to save, the view in use to update, or a new view. */
     draft() {
       return this.search;
@@ -169,7 +173,7 @@ export default {
       data-testid="workbench-views-button"
       @click="toggle"
     >
-      {{ label }}
+      {{ narrow ? shortLabel : label }}
     </UiButton>
 
     <!-- The saved views, saving what is typed, and bringing in a GitHub project view. -->
