@@ -200,6 +200,8 @@ export default {
       /** The Assistant's ask on its way, and why the last could not be made. */
       assistantBusy:  false,
       assistantError: '',
+      /** An ask made and not yet working (`{ id, text, cards, view, depth }`): said on the Assistant until it is. */
+      pendingAsk:     null,
       assistantLive,
       ASSISTANT_TAB,
 
@@ -350,6 +352,7 @@ export default {
     document.getElementById(RESERVATION_ID)?.remove();
 
     this.stopPolling();
+    clearInterval(this.pendingTimer);
     this.endGrab();
     this.stopSignin?.();
     window.removeEventListener('resize', this.clamp);
@@ -833,11 +836,49 @@ export default {
         this.sessions = [...this.sessions, {
           id: made.id, title: made.title || askTitle(ask), state: 'none', cli: '',
         }];
-        this.show(made.id);
+        // Said on the Assistant while its pane starts - a blank "Reading this conversation…" for half a minute was the
+        // design review's fourth point - and opened once the agent is working on it.
+        this.pendingAsk = {
+          id: made.id, text: ask.text, cards: snapshot?.count || 0, view: ask.scope === 'view' ? (snapshot?.view || '') : '', depth: ask.depth || '',
+        };
+        this.watchPending(made.id);
       } catch (e) {
         this.assistantError = e?.message || String(e);
       } finally {
         this.assistantBusy = false;
+      }
+    },
+
+    /**
+     * The ask's conversation, read every few seconds until its agent is at it (any state but none): then its tab
+     * opens, if the person is still on the Assistant; at most a minute and a quarter, then it opens anyway.
+     */
+    watchPending(id) {
+      clearInterval(this.pendingTimer);
+      const began = Date.now();
+
+      this.pendingTimer = setInterval(async() => {
+        let row = null;
+
+        try {
+          row = (await agentSessions()).find((session) => session.id === id) || null;
+        } catch {
+          // The next beat asks again.
+        }
+        if ((row?.state && row.state !== 'none') || Date.now() - began > 75_000) {
+          this.openPending();
+        }
+      }, 2_500);
+    },
+
+    /** The ask's conversation opened: its tab, unless the person went elsewhere meanwhile. */
+    openPending() {
+      const asked = this.pendingAsk;
+
+      clearInterval(this.pendingTimer);
+      this.pendingAsk = null;
+      if (asked && this.active === ASSISTANT_TAB) {
+        this.show(asked.id);
       }
     },
 
@@ -1109,11 +1150,14 @@ export default {
           ref="assistant"
           :view="assistantLive.view"
           :with-workbench="!!assistantLive.snapshot"
+          :counts="assistantLive.counts"
           :intent="assistantLive.intent"
           :opened="assistantLive.opened"
           :busy="assistantBusy"
+          :pending="pendingAsk"
           :error="assistantError"
           @ask="askAssistant"
+          @open-pending="openPending"
         />
         <!--
           The panel's other starters (onboarding P4, R16): a prompt that fills a new conversation's box without
@@ -1126,11 +1170,18 @@ export default {
         >
           <Stack gap="2">
             <UiText
+              size="xs"
+              weight="semibold"
+              tone="muted"
+            >
+              Other things to ask
+            </UiText>
+            <UiText
               as="p"
               size="sm"
               tone="secondary"
             >
-              Or talk to it about anything: this agent can see everything in Workbench on this Rancher and acts as you, with your access. Pick a prompt to start a conversation with it, then change it or send it.
+              It can also act for you when you ask: it sees everything in Workbench on this Rancher and acts as you, with your access. Pick a prompt to start a conversation with it, then change it or send it.
             </UiText>
             <Stack gap="1">
               <UiLinkAction

@@ -14,7 +14,7 @@
 export const ASSISTANT_INTENTS = [
   { id: 'develop', label: 'Develop', ask: 'What should I develop next?', title: 'What to develop' },
   { id: 'review', label: 'Review', ask: 'What should I review next?', title: 'What to review' },
-  { id: 'attention', label: 'Needs my attention', ask: 'What needs my attention right now?', title: 'What needs me' },
+  { id: 'attention', label: 'Catch up', ask: 'What needs my attention right now?', title: 'What needs me' },
 ];
 
 /** How long the person has. */
@@ -33,6 +33,18 @@ export const ASSISTANT_DEPTHS = [
   { id: 'thorough', label: 'Thorough', launch: {}, say: 'your default model' },
 ];
 
+/**
+ * The intent an ask opens on: the first, in the order a person unblocks others first, that has cards to rank in the
+ * scope (`counts`: the Workbench's develop, review and attention counts), so the default ask is never an empty one.
+ */
+export function defaultIntent(counts = null) {
+  if (!counts) {
+    return ASSISTANT_DEFAULTS.intent;
+  }
+
+  return ['review', 'attention', 'develop'].find((id) => Number(counts[id]) > 0) || 'develop';
+}
+
 /** What an ask's conversation launches with, for its depth. */
 export function depthLaunch(depth) {
   return { ...(ASSISTANT_DEPTHS.find((d) => d.id === depth) || ASSISTANT_DEPTHS[0]).launch };
@@ -41,7 +53,8 @@ export function depthLaunch(depth) {
 /** Which of the person's work: what the Workbench shows now (its tab and filter), or all of it. */
 export const ASSISTANT_SCOPES = [
   { id: 'view', label: 'This view' },
-  { id: 'all', label: 'All my work' },
+  // Not "all": the repositories the person left out of the Workbench are left out here too (the review, 2026-12-02).
+  { id: 'all', label: 'Everything shown' },
 ];
 
 export const ASSISTANT_DEFAULTS = {
@@ -79,15 +92,19 @@ export const ANSWER_FORMAT = [
   'The person asked Workbench\'s Assistant what to work on. Answer with picks, not a report.',
   '',
   'How to answer:',
-  '- First, the plan in one sentence.',
-  '- Then at most 5 picks, best first, each in exactly this shape (a bold numbered line, then two bullets):',
+  '- First, the plan in one sentence, with the picks\' total effort.',
+  '- Then the picks, best first. Their efforts together fit the time the person has: 30 minutes is 1 pick,',
+  '  about 2 hours is 2 or 3, the rest of the day up to 5. Each in exactly this shape (a bold numbered line, then',
+  '  two bullets):',
   '',
   '  **1. [owner/repo#n](https://github.com/owner/repo/issues/n) · The title**',
-  '  - **Why:** one line, with the evidence: assigned, the milestone and its date, who waits, checks, labels, column.',
+  '  - **Why:** one line, only from what the card says: assigned, the milestone and its date, who waits, checks, labels,',
+  '    column. Nothing it does not say.',
   '  - **Effort:** minutes or hours · **Next:** the card\'s button in Workbench, such as *Start fix* or *Start the review*.',
   '',
   '  Number them yourself (1. to 5.); a card with an issue and its pull request links both.',
-  '- Then, only if it helps, one line: **Skipped:** the others and why, in a few words each.',
+  '- Then, only if it helps, one line: **Skipped:** the others grouped by reason, with how many, no numbers',
+  '  (for example "4 need a prototype first, 2 are blocked on the backend").',
   '- Rank what Workbench already lists for the person. Look on GitHub only if they ask about new work.',
   '- Fit the time they have: 30 minutes means small things.',
   '- Do not start, post or change anything: the person presses the card\'s button in Workbench.',

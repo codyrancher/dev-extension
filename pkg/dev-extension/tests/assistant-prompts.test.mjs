@@ -3,8 +3,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  composeAsk, askTitle, askContext, snapshotText, withRecent, withStar, withoutAsk, recentOrder, RECENT_MAX, ANSWER_FORMAT, depthLaunch,
+  composeAsk, askTitle, askContext, snapshotText, withRecent, withStar, withoutAsk, recentOrder, RECENT_MAX, ANSWER_FORMAT, depthLaunch, defaultIntent,
 } from '../assistant-prompts.mjs';
+
+test('the ask opens on an intent with cards to rank: review, then catching up, then developing', () => {
+  assert.equal(defaultIntent({ review: 0, attention: 15, develop: 22 }), 'attention');
+  assert.equal(defaultIntent({ review: 3, attention: 15, develop: 22 }), 'review');
+  assert.equal(defaultIntent({ review: 0, attention: 0, develop: 0 }), 'develop');
+  assert.equal(defaultIntent(null), 'review', 'no Workbench on the page: the default');
+});
 
 test('an ask is Quick (Sonnet, medium) unless the person asks for Thorough (their own default)', () => {
   assert.deepEqual(depthLaunch('quick'), { model: 'sonnet', effort: 'medium' });
@@ -30,7 +37,8 @@ test('the agent gets the answer\'s shape and the Workbench as it is, or where to
   const without = askContext({});
 
   assert.match(without, /curl -s "\$API\/my-work\/queue"/);
-  assert.match(ANSWER_FORMAT, /at most 5 picks/);
+  assert.match(ANSWER_FORMAT, /30 minutes is 1 pick,\n\s+about 2 hours is 2 or 3/);
+  assert.match(ANSWER_FORMAT, /Nothing it does not say/);
   assert.match(ANSWER_FORMAT, /\*\*1\. \[owner\/repo#n\]\(https:\/\/github\.com\/owner\/repo\/issues\/n\) · The title\*\*/);
   assert.match(ANSWER_FORMAT, /Do not start, post or change anything/);
 });

@@ -1,25 +1,32 @@
 <script>
 /**
  * The Assistant's ask (assistant-prompts.mjs, spec step 1): options - what the person wants to do, which of their
- * work, how long they have - that write an editable sentence, Ask, and the person's asks to reuse (starred first).
- * It only asks: the dock (AgentPanel) makes the conversation, with the Workbench's snapshot beside it.
+ * work, how long they have, how much thinking - that write an editable sentence, Ask, and the person's asks to reuse
+ * (starred first). It only asks: the dock (AgentPanel) makes the conversation, with the Workbench's snapshot beside it.
  *
  * The person, 2026-12-02: "we click on suggested work, we receive like a modal that is mostly the prompt. Would be
- * easier if the prompt is suggested or has options."
+ * easier if the prompt is suggested or has options." The design review of the first build (6/10) shaped this one:
+ *   - each choice says how many cards it has to rank, and the ask opens on one that has some (defaultIntent);
+ *   - once the person writes their own words, a choice keeps them: it changes only which cards go with the ask;
+ *   - one label column, so the rows line up; "Catch up" and "Everything shown" for what they really are;
+ *   - an ask on its way is said here ("ranking 22 Fleet cards · Quick") until its conversation is working.
  */
 import {
-  Box, Row, Spacer, Stack, UiButton, UiChip, UiIconButton, UiMenuItem, UiText, UiTextarea,
+  Box, Row, Spacer, Stack, UiButton, UiChip, UiIconButton, UiMenuItem, UiSpinner, UiText, UiTextarea,
 } from '../../ui';
 import {
-  ASSISTANT_INTENTS, ASSISTANT_SCOPES, ASSISTANT_TIMES, ASSISTANT_DEPTHS, ASSISTANT_DEFAULTS, composeAsk,
+  ASSISTANT_INTENTS, ASSISTANT_SCOPES, ASSISTANT_TIMES, ASSISTANT_DEPTHS, ASSISTANT_DEFAULTS, composeAsk, defaultIntent,
 } from '../../assistant-prompts.mjs';
 import { readAsks, starAsk, forgetAsk } from '../../assistant';
+
+/** The label column: the rows' choices start in one line. */
+const LABEL_WIDTH = '64px';
 
 export default {
   name: 'AssistantComposer',
 
   components: {
-    Box, Row, Spacer, Stack, UiButton, UiChip, UiIconButton, UiMenuItem, UiText, UiTextarea,
+    Box, Row, Spacer, Stack, UiButton, UiChip, UiIconButton, UiMenuItem, UiSpinner, UiText, UiTextarea,
   },
 
   props: {
@@ -33,7 +40,12 @@ export default {
       type:    Boolean,
       default: false,
     },
-    /** The intent it was opened for, '' to keep the person's last. */
+    /** The Workbench's counts per choice, by scope (`{ view, all }`), or null with no Workbench on the page. */
+    counts: {
+      type:    Object,
+      default: null,
+    },
+    /** The intent it was opened for, '' to open on one with cards. */
     intent: {
       type:    String,
       default: '',
@@ -47,38 +59,69 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /** The ask on its way (AgentPanel): `{ text, cards, view, depth }`, until its conversation is working. */
+    pending: {
+      type:    Object,
+      default: null,
+    },
     error: {
       type:    String,
       default: '',
     },
   },
 
-  emits: ['ask'],
+  emits: ['ask', 'open-pending'],
 
   data() {
     return {
-      picked: { ...ASSISTANT_DEFAULTS, intent: this.intent || ASSISTANT_DEFAULTS.intent },
+      picked: { ...ASSISTANT_DEFAULTS },
       text:   '',
       edited: false,
       asks:   readAsks(),
+      LABEL_WIDTH,
     };
   },
 
   computed: {
-    INTENTS: () => ASSISTANT_INTENTS,
-    TIMES:   () => ASSISTANT_TIMES,
-    DEPTHS:  () => ASSISTANT_DEPTHS,
+    TIMES:  () => ASSISTANT_TIMES,
+    DEPTHS: () => ASSISTANT_DEPTHS,
+    scope() {
+      return this.withWorkbench ? this.picked.scope : 'all';
+    },
+    /** The counts in the scope picked, or null. */
+    here() {
+      return this.counts?.[this.scope === 'view' ? 'view' : 'all'] || null;
+    },
+    intents() {
+      return ASSISTANT_INTENTS.map((i) => ({ ...i, count: this.here ? this.here[i.id] ?? null : null }));
+    },
+    /** "This view · Fleet" when a view narrows the Workbench; "Everything shown" always. */
+    scopes() {
+      return ASSISTANT_SCOPES.map((s) => ({
+        ...s,
+        label: s.id === 'view' && this.view ? `This view · ${ this.view }` : s.label,
+        count: this.counts?.[s.id === 'view' ? 'view' : 'all']?.cards ?? null,
+      })).filter((s) => s.id !== 'view' || this.withWorkbench);
+    },
+    composed() {
+      return composeAsk({ ...this.picked, scope: this.scope, viewName: this.view });
+    },
     /** What the ask runs on, said under the box. */
     depthSay() {
       return (ASSISTANT_DEPTHS.find((d) => d.id === this.picked.depth) || ASSISTANT_DEPTHS[0]).say;
     },
-    /** "This view · Fleet" when a view narrows the Workbench; "All my work" always. */
-    scopes() {
-      return ASSISTANT_SCOPES.map((s) => ({ ...s, label: s.id === 'view' && this.view ? `This view · ${ this.view }` : s.label }))
-        .filter((s) => s.id !== 'view' || this.withWorkbench);
-    },
-    composed() {
-      return composeAsk({ ...this.picked, scope: this.withWorkbench ? this.picked.scope : 'all', viewName: this.view });
+    /** What goes with the ask, said under the box. */
+    withWhat() {
+      if (!this.withWorkbench) {
+        return 'Reads your work from GitHub';
+      }
+      const n = this.here?.cards;
+
+      if (n === undefined || n === null) {
+        return 'With the cards on your Workbench';
+      }
+
+      return `With your ${ n } ${ this.scope === 'view' && this.view ? `${ this.view } ` : '' }card${ n === 1 ? '' : 's' }`;
     },
   },
 
@@ -92,24 +135,22 @@ export default {
       },
       immediate: true,
     },
-    opened() {
-      if (this.intent) {
-        this.picked = { ...this.picked, intent: this.intent };
-      }
-      this.asks = readAsks();
+    opened: {
+      handler() {
+        this.picked = { ...this.picked, intent: this.intent || defaultIntent(this.here) };
+        this.asks = readAsks();
+      },
+      immediate: true,
     },
   },
 
   methods: {
+    /** A choice: the options' words follow it, unless the person wrote their own, which it keeps. */
     pick(key, id) {
       this.picked = { ...this.picked, [key]: id };
-      // A choice after writing your own: the options' words again, as the choice asks.
-      this.edited = false;
-      this.text = this.composed;
-    },
-    /** How much thinking: the sentence stays as it is. */
-    pickDepth(id) {
-      this.picked = { ...this.picked, depth: id };
+      if (!this.edited) {
+        this.text = this.composed;
+      }
     },
     typed(text) {
       this.text = text;
@@ -126,7 +167,7 @@ export default {
         return;
       }
       this.$emit('ask', {
-        text, intent: this.picked.intent, scope: this.withWorkbench ? this.picked.scope : 'all', time: this.picked.time, depth: this.picked.depth,
+        text, intent: this.picked.intent, scope: this.scope, time: this.picked.time, depth: this.picked.depth,
       });
     },
     /** An ask from before: its words and options back in the box, to change or send. */
@@ -162,16 +203,45 @@ export default {
           size="md"
           weight="semibold"
         >
-          What should you work on?
+          Suggested work
         </UiText>
         <UiText
           size="sm"
           tone="secondary"
         >
-          Pick what you want and how long you have. The agent ranks the work Workbench already lists for you, says why,
-          and names the button to press. It suggests; you press.
+          Pick what you want and how long you have. The agent ranks the work Workbench lists for you, says why, and
+          names the button to press. It only suggests: nothing starts until you press.
         </UiText>
       </Stack>
+
+      <!-- An ask on its way: said here until its conversation is working, then that tab opens. -->
+      <Row
+        v-if="pending"
+        gap="2"
+        wrap
+        data-testid="assistant-pending"
+      >
+        <UiSpinner size="sm" />
+        <Box
+          fill
+          min-width="0"
+        >
+          <UiText
+            size="sm"
+            role="status"
+          >
+            Asking “{{ pending.text }}”{{ pending.cards ? ` · ranking ${ pending.cards } ${ pending.view ? `${ pending.view } ` : '' }cards` : '' }} · {{ pending.depth === 'thorough' ? 'Thorough, a minute or two' : 'Quick, usually under a minute' }}
+          </UiText>
+        </Box>
+        <UiButton
+          variant="link"
+          size="small"
+          data-testid="assistant-pending-open"
+          @click="$emit('open-pending')"
+        >
+          Open it now
+        </UiButton>
+      </Row>
 
       <Stack gap="2">
         <Row
@@ -179,14 +249,16 @@ export default {
           wrap
           data-testid="assistant-intents"
         >
-          <UiText
-            size="sm"
-            tone="muted"
-          >
-            I want to
-          </UiText>
+          <Box :min-width="LABEL_WIDTH">
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              I want to
+            </UiText>
+          </Box>
           <UiChip
-            v-for="i in INTENTS"
+            v-for="i in intents"
             :key="i.id"
             :selected="picked.intent === i.id"
             :aria-pressed="picked.intent === i.id ? 'true' : 'false'"
@@ -194,6 +266,15 @@ export default {
             @click="pick('intent', i.id)"
           >
             {{ i.label }}
+            <UiText
+              v-if="i.count !== null"
+              as="span"
+              size="xs"
+              tone="muted"
+              tabular
+            >
+              {{ i.count }}
+            </UiText>
           </UiChip>
         </Row>
         <Row
@@ -202,12 +283,14 @@ export default {
           wrap
           data-testid="assistant-scopes"
         >
-          <UiText
-            size="sm"
-            tone="muted"
-          >
-            From
-          </UiText>
+          <Box :min-width="LABEL_WIDTH">
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              From
+            </UiText>
+          </Box>
           <UiChip
             v-for="s in scopes"
             :key="s.id"
@@ -217,6 +300,15 @@ export default {
             @click="pick('scope', s.id)"
           >
             {{ s.label }}
+            <UiText
+              v-if="s.count !== null"
+              as="span"
+              size="xs"
+              tone="muted"
+              tabular
+            >
+              {{ s.count }}
+            </UiText>
           </UiChip>
         </Row>
         <Row
@@ -224,12 +316,14 @@ export default {
           wrap
           data-testid="assistant-times"
         >
-          <UiText
-            size="sm"
-            tone="muted"
-          >
-            I have
-          </UiText>
+          <Box :min-width="LABEL_WIDTH">
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              I have
+            </UiText>
+          </Box>
           <UiChip
             v-for="t in TIMES"
             :key="t.id"
@@ -247,19 +341,21 @@ export default {
           wrap
           data-testid="assistant-depths"
         >
-          <UiText
-            size="sm"
-            tone="muted"
-          >
-            Answer
-          </UiText>
+          <Box :min-width="LABEL_WIDTH">
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              Answer
+            </UiText>
+          </Box>
           <UiChip
             v-for="d in DEPTHS"
             :key="d.id"
             :selected="picked.depth === d.id"
             :aria-pressed="picked.depth === d.id ? 'true' : 'false'"
             :data-testid="`assistant-depth-${ d.id }`"
-            @click="pickDepth(d.id)"
+            @click="pick('depth', d.id)"
           >
             {{ d.label }}
           </UiChip>
@@ -274,6 +370,29 @@ export default {
           data-testid="assistant-text"
           @update:model-value="typed"
         />
+        <!-- Their own words: the choices above now change only which cards go with them. -->
+        <Row
+          v-if="edited"
+          gap="2"
+          wrap
+          data-testid="assistant-own-words"
+        >
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            Your own words are kept; the choices above change only which cards go with them.
+          </UiText>
+          <UiButton
+            variant="link"
+            size="small"
+            flush
+            data-testid="assistant-reset"
+            @click="reset"
+          >
+            Use the options' words
+          </UiButton>
+        </Row>
         <Row
           gap="2"
           wrap
@@ -282,18 +401,9 @@ export default {
             size="xs"
             tone="muted"
           >
-            {{ withWorkbench ? 'With the cards on your Workbench' : 'Reads your work from GitHub' }} · Claude Code, {{ depthSay }} · runs when you press Ask
+            {{ withWhat }} · Claude Code, {{ depthSay }}
           </UiText>
           <Spacer />
-          <UiButton
-            v-if="edited"
-            variant="link"
-            size="small"
-            data-testid="assistant-reset"
-            @click="reset"
-          >
-            Use the options' words
-          </UiButton>
           <UiButton
             variant="primary"
             :busy="busy"

@@ -494,6 +494,28 @@ export default {
       return this.savedViews[this.viewInUse]?.name || '';
     },
 
+    /**
+     * How many cards each of the Assistant's choices has to rank, in the view and in everything shown: develop (the
+     * Development, New work and docs tabs), review (the Review tab) and attention (agents asking and your turn), so
+     * its chips say them and the ask opens on one with cards (assistant-prompts.mjs defaultIntent).
+     */
+    assistantCounts() {
+      const urgent = WORKBENCH_SECTIONS.filter((s) => s.id === 'asking' || s.id === 'mine').map((s) => s.rank);
+      const of = (context, tabs) => {
+        const items = filterNextUpGroups(this.listed.groups, 'all', context).flatMap((g) => g.items).filter((item) => item.task !== 'pick-up');
+
+        return {
+          develop:   (tabs.development || 0) + (tabs.new || 0) + (tabs.documentation || 0) + (tabs.newdoc || 0),
+          review:    tabs.review || 0,
+          attention: items.filter((item) => urgent.includes(this.rankOf(item))).length,
+          cards:     items.length,
+        };
+      };
+      const everything = this.contextFor(parseView(''));
+
+      return { view: of(this.filterContext, this.filterCounts), all: of(everything, nextUpFilterCounts(this.listed.items, everything)) };
+    },
+
     /** How many repositories with cards the person left out of the Workbench: said on the line, as a way to them. */
     hiddenRepoCount() {
       if (!this.hiddenRepos.length) {
@@ -772,6 +794,14 @@ export default {
       immediate: true,
     },
 
+    /** The Assistant's choices' counts, as the Workbench's own change. */
+    assistantCounts: {
+      handler(counts) {
+        assistantLive.counts = counts;
+      },
+      immediate: true,
+    },
+
     /** The jump bar's marked chip, once the sections are drawn or change. */
     sectionIds() {
       this.$nextTick(() => this.spy());
@@ -1028,7 +1058,8 @@ export default {
 
       return {
         view,
-        text: snapshotText({ view, filter: all ? '' : this.viewSearch.trim(), sections }),
+        count: sections.reduce((n, section) => n + section.items.length, 0),
+        text:  snapshotText({ view, filter: all ? '' : this.viewSearch.trim(), sections }),
       };
     },
 

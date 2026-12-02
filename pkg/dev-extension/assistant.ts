@@ -17,6 +17,16 @@ import {
 export interface WorkbenchSnapshot {
   text: string;
   view: string;
+  /** How many cards it holds. */
+  count: number;
+}
+
+/** The Workbench's counts for the ask's choices, by scope: develop, review, attention (agents asking, your turn). */
+export interface AssistantCounts {
+  develop: number;
+  review: number;
+  attention: number;
+  cards: number;
 }
 
 export interface AssistantAsk {
@@ -34,10 +44,14 @@ export const assistantLive = reactive<{
   snapshot: null | ((scope: string) => WorkbenchSnapshot);
   /** The saved view the Workbench is narrowed to, by name ('' for none), for the ask's "This view · Fleet". */
   view: string;
+  /** Its counts for each choice, in the view and in everything shown; null with no widget on the page. */
+  counts: null | { view: AssistantCounts; all: AssistantCounts };
   /** The intent the dock was opened for (the widget's Suggested work says none: the person picks), and a beat per opening. */
   intent: string;
   opened: number;
-}>({ snapshot: null, view: '', intent: '', opened: 0 });
+}>({
+  snapshot: null, view: '', counts: null, intent: '', opened: 0,
+});
 
 /** The widget offers its snapshot while it is drawn; the answer takes it back. */
 export function provideWorkbenchSnapshot(fn: (scope: string) => WorkbenchSnapshot): () => void {
@@ -47,6 +61,7 @@ export function provideWorkbenchSnapshot(fn: (scope: string) => WorkbenchSnapsho
     if (assistantLive.snapshot === fn) {
       assistantLive.snapshot = null;
       assistantLive.view = '';
+      assistantLive.counts = null;
     }
   };
 }
