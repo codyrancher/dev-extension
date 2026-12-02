@@ -25,6 +25,23 @@ export const SNOOZED_FOR_PREF = 'focus.snoozedFor';
 /** A reason's name is short: it is a label on a card and a heading in Snoozed. */
 export const REASON_NAME_MAX = 60;
 
+/**
+ * A reason is drawn as a label (the person: "like labels"), in one of GitHub's soft label colors by its id: not the
+ * repositories' hues (next-up-refs.mjs REPO_HUES), so a reason is never read as a repository.
+ */
+export const REASON_COLORS = ['#c5def5', '#d4c5f9', '#fef2c0', '#c2e0c6', '#f9d0c4', '#bfdadc', '#e6d3b3'];
+
+/** A reason's color, the same wherever it is drawn. */
+export function reasonColor(id) {
+  let h = 0;
+
+  for (const c of String(id || '')) {
+    h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0;
+  }
+
+  return REASON_COLORS[h % REASON_COLORS.length];
+}
+
 const time = (v) => {
   const t = Date.parse(v || '');
 
@@ -47,7 +64,7 @@ export function snoozeReasons(focus = {}) {
   const list = Object.entries(objectOf(focus.snoozeReasons))
     .filter(([id, r]) => id && reasonName(r?.name))
     .map(([id, r]) => ({
-      id, name: reasonName(r.name), at: String(r.at || ''), usedAt: String(r.at || ''), marks: 0,
+      id, name: reasonName(r.name), color: reasonColor(id), at: String(r.at || ''), usedAt: String(r.at || ''), marks: 0,
     }));
   const byId = new Map(list.map((r) => [r.id, r]));
 

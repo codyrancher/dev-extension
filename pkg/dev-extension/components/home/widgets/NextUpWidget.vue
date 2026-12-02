@@ -687,15 +687,17 @@ export default {
      */
     wokeMap() {
       const marks = home.prefs?.focus?.snoozedFor || {};
-      const names = Object.fromEntries(this.reasons.map((r) => [r.id, r.name]));
+      const byId = Object.fromEntries(this.reasons.map((r) => [r.id, r]));
       const out = {};
 
       for (const item of this.listed.items) {
         const mark = marks[item.key];
-        const woke = mark && names[mark.reason] && reasonSnoozable(item) ? wokeBy(item, mark, this.work.login || '') : [];
+        const woke = mark && byId[mark.reason] && reasonSnoozable(item) ? wokeBy(item, mark, this.work.login || '') : [];
 
         if (woke.length) {
-          out[item.key] = { name: names[mark.reason], reason: mark.reason, ago: agoOf(mark.at), why: sayWoke(woke) };
+          out[item.key] = {
+            name: byId[mark.reason].name, color: byId[mark.reason].color, reason: mark.reason, ago: agoOf(mark.at), why: sayWoke(woke),
+          };
         }
       }
 
@@ -1280,10 +1282,11 @@ export default {
       // The reasons first, then the lengths (snooze-reasons.mjs reasonRows): "Waiting on backend", "With a reason…", "1 hour".
       const snoozing = (m) => String(m.id).startsWith('snooze') || String(m.id).startsWith('reason');
       const snoozes = menu.filter(snoozing);
+      // Each row as a sentence starts: "With a reason…", "Until tomorrow 9:00", "A week".
       const short = (label) => {
         const rest = label.replace(/^Snooze:? /, '');
 
-        return /^with /.test(rest) ? `W${ rest.slice(1) }` : rest;
+        return `${ rest.charAt(0).toUpperCase() }${ rest.slice(1) }`;
       };
 
       return [
@@ -2963,21 +2966,22 @@ export default {
                     <Row
                       v-if="wokeMap[item.key]"
                       gap="2"
-                      align="baseline"
+                      align="center"
                       wrap
                       data-testid="next-up-woke"
                     >
-                      <UiIcon
-                        name="icon-pause"
-                        size="sm"
-                        tone="muted"
-                      />
                       <UiText
                         size="sm"
                         tone="secondary"
                       >
-                        Snoozed for “{{ wokeMap[item.key].name }}” {{ wokeMap[item.key].ago }} · back: {{ wokeMap[item.key].why }}
+                        Back: {{ wokeMap[item.key].why }}. Snoozed {{ wokeMap[item.key].ago }} for
                       </UiText>
+                      <UiBadge
+                        size="sm"
+                        :color="wokeMap[item.key].color"
+                      >
+                        {{ wokeMap[item.key].name }}
+                      </UiBadge>
                       <UiButton
                         variant="link"
                         size="small"

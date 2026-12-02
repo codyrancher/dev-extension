@@ -116,6 +116,7 @@ export default {
         <UiBadge
           v-if="group.id !== '~time'"
           size="sm"
+          :color="group.color"
           data-testid="workbench-snoozed-reason"
         >
           {{ group.name }}

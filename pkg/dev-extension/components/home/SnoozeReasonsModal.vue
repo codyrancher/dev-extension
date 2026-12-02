@@ -6,7 +6,7 @@
  * The widget does the writes (NextUpWidget: home/next-up-run.ts saveSnoozeReasons); this only asks.
  */
 import {
-  Box, Row, Spacer, Stack, UiButton, UiIcon, UiIconButton, UiInput, UiMenuItem, UiModal, UiText,
+  Box, Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiIconButton, UiInput, UiMenuItem, UiModal, UiText,
 } from '../../ui';
 import { reasonName, reasonNamed, editReasonsProblem } from '../../snooze-reasons.mjs';
 
@@ -14,7 +14,7 @@ export default {
   name: 'SnoozeReasonsModal',
 
   components: {
-    Box, Row, Spacer, Stack, UiButton, UiIcon, UiIconButton, UiInput, UiMenuItem, UiModal, UiText,
+    Box, Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiIconButton, UiInput, UiMenuItem, UiModal, UiText,
   },
 
   props: {
@@ -163,7 +163,6 @@ export default {
   <UiModal
     width="sm"
     :title="modalTitle"
-    :subtitle="view === 'pick' ? title : ''"
     testid="snooze-reasons"
     @close="$emit('close')"
   >
@@ -172,13 +171,23 @@ export default {
       v-if="view === 'pick'"
       gap="4"
     >
-      <UiText
-        as="p"
-        size="sm"
-        tone="secondary"
-      >
-        It moves to Snoozed and comes back by itself when someone else comments, reviews or pushes to it, saying why.
-      </UiText>
+      <Stack gap="1">
+        <UiText
+          v-if="title"
+          size="sm"
+          weight="semibold"
+          data-testid="snooze-reasons-card"
+        >
+          {{ title }}
+        </UiText>
+        <UiText
+          as="p"
+          size="sm"
+          tone="secondary"
+        >
+          It moves to Snoozed and comes back by itself when someone else comments, reviews or pushes to it, saying why.
+        </UiText>
+      </Stack>
       <Stack
         v-if="reasons.length"
         gap="1"
@@ -201,25 +210,15 @@ export default {
           @click="pick(r)"
         >
           <Box
-            min-width="16px"
-            :shrink="false"
-          >
-            <UiIcon
-              name="icon-pause"
-              size="sm"
-              tone="muted"
-            />
-          </Box>
-          <Box
             fill
             min-width="0"
           >
-            <UiText
+            <UiBadge
               size="sm"
-              truncate
+              :color="r.color"
             >
               {{ r.name }}
-            </UiText>
+            </UiBadge>
           </Box>
           <UiText
             size="xs"
@@ -333,6 +332,10 @@ export default {
             </UiButton>
           </template>
           <template v-else>
+            <UiDot
+              size="sm"
+              :color="r.color"
+            />
             <Box
               fill
               min-width="0"
@@ -422,7 +425,7 @@ export default {
         </UiButton>
         <Spacer />
         <UiButton
-          variant="tertiary"
+          variant="secondary"
           @click="view === 'edit' && mode === 'pick' ? back() : $emit('close')"
         >
           Cancel
