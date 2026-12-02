@@ -1195,8 +1195,10 @@ test('both size budgets hold, and the queue\'s code is in dev-api\'s bundle and 
   const share = b4bShare(devSource);
 
   // 42,000 since 2026-12-01: the board read's own builder (myWorkBoardOf, each board's color and link) and Longhorn's
-  // headings in myWorkRelatedIssue grew its pieces past 40,000 (40,009).
-  assert.ok(share > 25_000 && share < 42_000, `B4b's pieces: ${ share } bytes`);
+  // headings in myWorkRelatedIssue grew its pieces past 40,000 (40,009). 46,000 the same day: the Workbench's link
+  // rules - closingPrs, every issue listed under a Related Issue heading (myWorkRelatedIssues), the timeline PRs by
+  // anyone that link an issue, and the labels the views read - grew them to 44,478.
+  assert.ok(share > 25_000 && share < 46_000, `B4b's pieces: ${ share } bytes`);
   // Step B4c's events shadow came after, then C3's caller gate, C4a's callers' writes and C4b's
   // automation writes, and each is measured out as B4b measured its own (tests/b4c-share.mjs,
   // tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).

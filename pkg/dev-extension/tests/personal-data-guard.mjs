@@ -135,12 +135,16 @@ function caseOk(original) {
     original === original[0].toUpperCase() + original.slice(1).toLowerCase();
 }
 
-function scanIdentifiers(text, lower, compiled, blobs, push) {
+function scanIdentifiers(text, lower, compiled, blobs, push, decodable = []) {
   if (!compiled) {
     return;
   }
   const { salt, marks, byKey } = compiled;
   let b = 0;
+  // A run that decodes (scanText scans what it decodes to): a name its encoded letters spell by chance is not one
+  // (2026-12-01: dev-api's gzipped bundle spelled a first name in nearly every build, in a stretch a change later in
+  // the source never moved).
+  const inDecodable = (i) => decodable.some(([start, end]) => start <= i && i < end);
 
   for (let i = 0; i + 3 <= lower.length; i++) {
     if (!marks[keyAt(lower, i)]) {
@@ -155,7 +159,7 @@ function scanIdentifiers(text, lower, compiled, blobs, push) {
       if (i + e.len > lower.length || !edgesHold(lower, i, e.len, e.edge)) {
         continue;
       }
-      if (inBlob && !caseOk(text.slice(i, i + e.len))) {
+      if (inBlob && (!caseOk(text.slice(i, i + e.len)) || inDecodable(i))) {
         continue;
       }
       if (digestOf(lower.slice(i, i + e.len), salt) === e.digest) {
@@ -399,16 +403,14 @@ export function scanText(input, { compiled, depth = 0, mask = [] } = {}) {
     });
   };
 
-  scanIdentifiers(text, lower, compiled, blobs, push);
+  // The runs that decode, each once: scanned for what they say below, and not for what their letters spell.
+  const decodable = depth < 2 ? blobs.map(([start, end, run]) => [start, end, decodePayload(run)]).filter(([, , d]) => d !== null) : [];
+
+  scanIdentifiers(text, lower, compiled, blobs, push, decodable);
   scanShapes(text, push);
 
   if (depth < 2) {
-    for (const [start, , run] of blobs) {
-      const decoded = decodePayload(run);
-
-      if (decoded === null) {
-        continue;
-      }
+    for (const [start, , decoded] of decodable) {
       const line = lineAt(starts, start);
       const end = text.indexOf('\n', starts[line]);
 

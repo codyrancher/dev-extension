@@ -216,3 +216,19 @@ test('--stdin checks a commit message or a pull request body the same way, and -
 
   assert.deepEqual(entry, entryFor(SYNTHETIC, SALT, { label: 'synthetic login' }));
 });
+
+test('a payload that decodes is scanned for what it says, not for what its encoded letters spell (2026-12-01)', () => {
+  const name = 'zqvorbla';
+  const compiled = compileIdentifiers({ salt: SALT, identifiers: [entryFor(name, SALT, { label: 'synthetic first name', edge: 'part' })] });
+  // Six bytes whose base64 is exactly the name, after a prefix of a multiple of three bytes: the run spells it.
+  const spelled = Buffer.from(name, 'base64');
+  const prefix = Buffer.from('Plain words for a payload, 1234567890 ABC xyz!!'.padEnd(48, '.'));
+  const run = Buffer.concat([prefix, spelled, Buffer.from(' and more plain words after it, 42.')]).toString('base64');
+
+  assert.ok(run.includes(name), 'the encoded letters spell it');
+  assert.deepEqual(scanText(`export const P = "${ run }";\n`, { compiled }), [], 'not a hit: the decoded text does not hold it');
+  const says = Buffer.from(`${ prefix.toString() } written as ${ name } in the text itself, 2026.`).toString('base64');
+  const hits = scanText(`export const P = "${ says }";\n`, { compiled });
+
+  assert.deepEqual(hits.map((h) => [h.rule, h.decoded]), [['synthetic first name', true]], 'what it decodes to is still read');
+});

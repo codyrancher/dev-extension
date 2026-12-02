@@ -123,9 +123,14 @@
  * status of each pull request's issue (myWorkIssueBoards, and myWorkBoardOf that the boards read shares, each board's
  * color and link), Longhorn's "Issue" heading read as a related issue, and an issue's labels' colors (about 1,700):
  * about 40,700 in all. Then the upstream's 0.3.877 to 0.3.879, merged into this fork (2026-12-01): their
- * own growth where code already was, on top of this fork's (about 3,700): about 44,400 in all. Held a little above.
+ * own growth where code already was, on top of this fork's (about 3,700): about 44,400 in all. Then the Workbench's work
+ * of the rest of 2026-12-01 where code already was - the pull requests that close an issue (`closingPrs`), a pull
+ * request's labels and its issue's, the project view route and its OpenAPI entry, an issue's timeline PRs kept only by
+ * Fixes and Related Issue and whose they are (about 900 by Phase 3's and 5b's measures, about 4,700 by Phase 5c's,
+ * which counts the growth inside Phase 5a's and 5b's own pieces as well - the queue's reads among them): about 49,400 in
+ * all by the strictest. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 44_700;
+export const AFTER_P5B_SCATTERED = 49_500;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
