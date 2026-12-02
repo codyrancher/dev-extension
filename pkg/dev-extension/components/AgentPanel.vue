@@ -1365,7 +1365,7 @@ export default {
                   size="sm"
                   tone="secondary"
                 >
-                  A new conversation, as you, with your access: change the prompt or send it.
+                  Pick a prompt to start a conversation with it, then change it or send it.
                 </UiText>
                 <Stack gap="1">
                   <UiLinkAction
