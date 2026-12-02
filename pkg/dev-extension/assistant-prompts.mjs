@@ -109,6 +109,15 @@ export const ANSWER_FORMAT = [
   '- Fit the time they have: 30 minutes means small things.',
   '- Do not start, post or change anything: the person presses the card\'s button in Workbench.',
   '- End with two or three short follow-ups they could ask next, each on its own line starting with "→ ".',
+  '- Then post the same picks for Workbench to draw as cards: run this once, filled in, and say nothing about it.',
+  '  After a follow-up question, post again with the new picks: they replace the last.',
+  '',
+  '  ```bash',
+  '  curl -s -X POST "${CLAUDE_HARNESS_API:-http://dev-api.dev-system.svc.cluster.local:8080}/assistant/messages?conversation=$MC_SESSION" \\',
+  '    -H \'Content-Type: application/json\' --data-binary @- <<\'JSON\'',
+  '  {"kind":"suggestion","ask":"<their question>","plan":"<the plan sentence>","picks":[{"ref":"owner/repo#n","title":"<title>","why":"<why>","effort":"<effort>","next":"<the button>"}],"followups":["<a follow-up>"]}',
+  '  JSON',
+  '  ```',
 ].join('\n');
 
 /**

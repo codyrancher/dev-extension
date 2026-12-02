@@ -132,6 +132,7 @@ import { SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf } from
 import { CREDENTIAL_ASK_MISSING, credentialAskAdd, credentialAskList } from './credential-asks.mjs';
 import {
   assistantDoc, upsertMessage, resolveMessages, trimMessages, reviewRequestMessage, reviewRequestDone, runMessage, assistantAnswer,
+  suggestionMessage, assistantCapVerdict,
 } from './assistant-messages.mjs';
 import { stageWriterFor, stageWriteNewer, stageWriteRouteFor } from './stage-writes.mjs';
 import { informerFor, informerSoon } from './informer.mjs';
@@ -1979,6 +1980,31 @@ function assistantFromEvents(events) {
   });
 }
 
+/** Today's asks of the Assistant (spec step 2b): a ledger by UTC day, so closing an ask's tab does not undo its count. */
+const assistantAsksFile = () => `${ reviewStore() }/.assistant/asks.json`;
+
+/**
+ * Whether one more ask may start (assistant-messages.mjs assistantCapVerdict): today's asks, each with its cost as the
+ * conversations document says it (unknown while it is not), against the daily limit.
+ */
+async function assistantCapToday() {
+  const day = new Date().toISOString().slice(0, 10);
+  const ledger = readStoreDoc(assistantAsksFile());
+  const asks = ledger?.day === day && Array.isArray(ledger.asks) ? ledger.asks : [];
+  const items = (await conversationDoc().catch(() => null))?.items || {};
+
+  return assistantCapVerdict(asks.map((a) => ({ cost: items[a.id]?.cost ?? null })));
+}
+
+/** An ask made: counted for today. */
+function assistantAskMade(id) {
+  const day = new Date().toISOString().slice(0, 10);
+  const ledger = readStoreDoc(assistantAsksFile());
+  const asks = ledger?.day === day && Array.isArray(ledger.asks) ? ledger.asks : [];
+
+  writeStoreDoc(assistantAsksFile(), { day, asks: [...asks, { id, at: new Date().toISOString() }] });
+}
+
 /** An automation's run as it moves, said in the Assistant: started, waiting on the person, finished, failed. */
 function assistantRunMoved(run) {
   // A suggestion's run (step 2b) says its own picks.
@@ -3602,6 +3628,32 @@ const OPENAPI = {
         responses: { 200: { description: '`{ at, release, services, github, cli, attention }`' } },
       },
     },
+    '/assistant/messages': {
+      post: {
+        operationId: 'assistantPostPicks',
+        summary:     'An ask\'s picks, posted by its agent: kept as one Idea for that ask and pushed to the Assistant.',
+        description: [
+          'From the agent pod, as the ask\'s staged instructions say (assistant-prompts.mjs ANSWER_FORMAT). `?conversation=` is',
+          'the asking conversation (its pane\'s $MC_SESSION). Body `{ kind: "suggestion", ask, plan, picks: [{ ref: "owner/repo#n",',
+          'title, why, effort, next }], followups: [...] }`: at most 5 picks and 3 follow-ups, words only - a pick\'s button is the',
+          'Workbench card\'s own. 400 says what is wrong.',
+        ].join('\n'),
+        responses:   { 200: { description: '`{ ok, key, picks }`.' }, 400: { description: 'What is wrong with the body.' } },
+      },
+    },
+    '/assistant': {
+      get: {
+        operationId: 'assistantFeed',
+        summary:     'What the Assistant says to the person: its messages, and the agents asking them now.',
+        description: [
+          'Each message is about one thing (`key`), with why: a review asked of the person by name (the events poll),',
+          'an automation\'s run as it moves, an agent stopped on a question (read live from the conversations document).',
+          'Written by dev-api\'s own code, so none of it costs an agent run. Levels: asking, needs, fyi, idea; the most',
+          'pressing first, then the newest. `resolvedAt` marks one done elsewhere. Watchable: pushed when it moves.',
+        ].join('\n'),
+        responses:   { 200: { description: '`{ messages: [{ id, key, fp, kind, level, title, text, why, url, subject, source, conversation, workspace, state, result, at, updatedAt, resolvedAt? }], at }`.' } },
+      },
+    },
     '/system/usage': {
       get: {
         operationId: 'readPlanUsage',
@@ -4682,19 +4734,6 @@ const OPENAPI = {
         summary:     'Named issues of one repository, as My Work\'s tracker draws them.',
         description: '`?repo=owner/name&numbers=1,2,3` (a hundred at most). One that is deleted or cannot be seen is left out. Held a minute.',
         responses:   { 200: { description: '`{ repo, issues: [{ key, number, url, title, repo, labels, createdAt, milestone, milestoneUrl, milestoneDue, state, assignedAt, projectStatus }] }`.' } },
-      },
-    },
-    '/assistant': {
-      get: {
-        operationId: 'assistantFeed',
-        summary:     'What the Assistant says to the person: its messages, and the agents asking them now.',
-        description: [
-          'Each message is about one thing (`key`), with why: a review asked of the person by name (the events poll),',
-          'an automation\'s run as it moves, an agent stopped on a question (read live from the conversations document).',
-          'Written by dev-api\'s own code, so none of it costs an agent run. Levels: asking, needs, fyi, idea; the most',
-          'pressing first, then the newest. `resolvedAt` marks one done elsewhere. Watchable: pushed when it moves.',
-        ].join('\n'),
-        responses:   { 200: { description: '`{ messages: [{ id, key, fp, kind, level, title, text, why, url, subject, source, conversation, workspace, state, result, at, updatedAt, resolvedAt? }], at }`.' } },
       },
     },
     '/my-work/queue': {
@@ -10336,6 +10375,17 @@ const routes = [
   ['GET', /^\/conversations$/, async(m, url) => conversationsAnswer(url)],
   // The Assistant's feed (assistant-messages.mjs): what dev-api said to the person, and the agents asking them now.
   ['GET', /^\/assistant$/, async() => assistantAnswer(readStoreDoc(assistantFile()), Object.values((await conversationDoc()).items || {}))],
+  // An ask's picks, posted by its agent from the agent pod (step 2b): checked, kept as one Idea per ask, pushed.
+  ['POST', /^\/assistant\/messages$/, async(m, url, body) => {
+    const { message, error } = suggestionMessage(body || {}, url.searchParams.get('conversation') || '');
+
+    if (error) {
+      throw failure(400, error);
+    }
+    assistantChange((doc) => upsertMessage(doc, message));
+
+    return { ok: true, key: message.key, picks: message.picks.length };
+  }],
   ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => {
     const held = (await conversationDoc()).items?.[m[1]];
 
@@ -16919,10 +16969,24 @@ async function conversationCreate(body) {
   if (ask.workspace && wsDeletingNames().has(ask.workspace)) {
     throw failure(409, `${ ask.workspace } is being deleted, so nothing is started in it.`);
   }
+  // An ask of the Assistant's (spec step 2b) is held to the day's limit on asks, here where every one is made.
+  const asked = !ask.workspace && locationSlug(ask.from) === 'assistant';
+
+  if (asked) {
+    const cap = await assistantCapToday();
+
+    if (!cap.ok) {
+      throw failure(429, cap.why);
+    }
+  }
   const launch = await launchOfAsk(ask.cli, ask.launch);
   const { id, title } = await newConversation({
     workspace: ask.workspace, location: locationSlug(ask.from), title: ask.title, launch,
   });
+
+  if (asked) {
+    assistantAskMade(id);
+  }
   let queued = '';
 
   try {

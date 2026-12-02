@@ -41,6 +41,17 @@ test('the badge: red with an agent asking, amber with someone waiting, else unse
   assert.deepEqual(feedOf([run], seen, NOW).badge, { count: 0, tone: 'neutral', pulse: false });
 });
 
+test('an ask\'s picks have their own section, under Needs you; they count as news, not as waiting', () => {
+  const picks = {
+    key: 'ask:agent_assistant-9', fp: 'p1', kind: 'suggestion', level: 'idea', title: 'What should I develop next?', conversation: 'agent_assistant-9', picks: [{ ref: 'rancher/dashboard#18309' }], updatedAt: '2026-12-02T14:59:00Z',
+  };
+  const feed = feedOf([review, picks, run], {}, NOW);
+
+  assert.deepEqual(feed.sections.map((s) => s.id), ['now', 'suggested', 'today']);
+  assert.equal(feed.badge.count, 1, 'the review waits; the picks are news');
+  assert.deepEqual(actionsOf(picks), [], 'a pick\'s buttons are its own, not the message\'s');
+});
+
 test('each message\'s buttons follow what it is about', () => {
   assert.deepEqual(actionsOf(asking).map((a) => a.label), ['Answer']);
   assert.deepEqual(actionsOf(review).map((a) => a.label), ['Open the pull request']);
@@ -50,4 +61,17 @@ test('each message\'s buttons follow what it is about', () => {
   assert.equal(agoOf('2026-12-02T14:57:00Z', NOW), '3 min ago');
   assert.equal(agoOf('2026-12-02T12:00:00Z', NOW), '3 h ago');
   assert.equal(agoOf('2026-12-01T12:00:00Z', NOW), 'yesterday');
+});
+
+import { agentItems } from '../next-up.mjs';
+
+test('an ask of the Assistant\'s is never "The agent reported back" in the Workbench', () => {
+  const rows = [
+    { id: 'agent_assistant-9', state: 'idle', said: 'Plan: two picks', changedAt: '2026-12-02T14:59:00Z' },
+    { id: 'agent-3', state: 'idle', said: 'Done', changedAt: '2026-12-02T14:59:00Z' },
+  ];
+  const ids = agentItems(rows, {}).map((i) => i.conversation || i.key);
+
+  assert.equal(ids.some((id) => String(id).includes('agent_assistant-9')), false);
+  assert.equal(ids.some((id) => String(id).includes('agent-3')), true, 'another drawer conversation still reports back');
 });

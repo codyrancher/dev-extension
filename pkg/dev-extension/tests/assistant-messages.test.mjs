@@ -105,3 +105,41 @@ test('kept for their time, the newest few hundred; a resolved one two days', () 
   assert.equal(trimMessages(one, NOW + 3 * 86_400_000).messages.length, 0, 'resolved, two days');
   assert.deepEqual(assistantDoc({ nope: 1 }), { messages: [] });
 });
+
+import { suggestionMessage, assistantCapVerdict, ASSISTANT_CAP } from '../dev-api/assistant-messages.mjs';
+
+test('an ask\'s picks, as its agent posts them: checked, words only, one message per ask, never louder than an idea', () => {
+  const body = {
+    ask: 'What should I develop next? I have about 2 hours.', plan: 'Two picks, about 2 hours.',
+    picks: [
+      { ref: 'rancher/dashboard#18309', title: 'Empty OCI version fails late', why: 'kind/bug, target, v2.17.0', effort: '~1 hour', next: 'Start fix', button: 'Merge' },
+      { ref: 'not a ref', title: 'dropped' },
+      { ref: 'rancher/dashboard#19971', title: 'App Bundle deletion flow', why: 'target, no prototype needed', effort: '~1 hour', next: 'Start fix' },
+    ],
+    followups: ['Which is smallest?', 'Show the conflicts on #18229', 'A third', 'A fourth is dropped'],
+    level: 'asking',
+  };
+  const { message } = suggestionMessage(body, 'agent_assistant-9');
+
+  assert.equal(message.key, 'ask:agent_assistant-9');
+  assert.equal(message.level, 'idea', 'the agent cannot raise its own answer');
+  assert.deepEqual(message.picks.map((p) => p.ref), ['rancher/dashboard#18309', 'rancher/dashboard#19971']);
+  assert.equal(message.picks[0].url, 'https://github.com/rancher/dashboard/issues/18309');
+  assert.equal('button' in message.picks[0], false, 'nothing but words');
+  assert.equal(message.followups.length, 3);
+  assert.equal(message.why, '2 picks from your ask');
+  assert.match(suggestionMessage({ picks: body.picks }).error, /conversation/);
+  assert.match(suggestionMessage({ picks: [{ ref: 'nope' }] }, 'c').error, /picks/);
+  assert.equal(suggestionMessage({ ...body, picks: Array.from({ length: 9 }, (_, i) => ({ ref: `o/r#${ i + 1 }` })) }, 'c').message.picks.length, 5);
+});
+
+test('the daily limit on asks: twenty runs, five dollars, an unknown cost counted at fifty cents', () => {
+  assert.deepEqual(assistantCapVerdict([]), { ok: true, why: '', runs: 0, spent: 0 });
+  assert.equal(assistantCapVerdict(Array.from({ length: ASSISTANT_CAP.runs }, () => ({ cost: 0.01 }))).ok, false);
+  const pricey = assistantCapVerdict([{ cost: 2.5 }, { cost: 2.6 }]);
+
+  assert.equal(pricey.ok, false);
+  assert.match(pricey.why, /\$5\.10, at the \$5 limit/);
+  assert.equal(assistantCapVerdict(Array.from({ length: 9 }, () => ({ cost: null }))).spent, 4.5, 'nine unknown: $4.50');
+  assert.equal(assistantCapVerdict(Array.from({ length: 10 }, () => ({ cost: null }))).ok, false, 'ten unknown: at the limit');
+});

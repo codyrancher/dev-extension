@@ -762,7 +762,7 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5a\'s piece
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
   // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
-  assert.ok(devApiAsSent() < 435_000, `about 332,600, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 427,900 since the Assistant feed (2026-12-02) (${ devApiAsSent() })`);
+  assert.ok(devApiAsSent() < 435_000, `about 332,600, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02) (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5aShare(devSource);
 

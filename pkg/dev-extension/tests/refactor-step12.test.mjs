@@ -1116,6 +1116,8 @@ const WRITES = [
   ['POST /my-work/pr/1/reply-drafts/send', true], ['POST /my-work/pr/1/ci/rerun', true],
   ['PUT /comment-style', true], ['POST /comment-style/check', true], ['PUT /agent-defaults', true],
   ['POST /ci/flakes', true], ['DELETE /ci/flakes/k-1', true], ['POST /ci/flakes/k-1/seen', true],
+  // An ask's picks, posted by its agent (the Assistant's step 2b): written by the holder, as every store document is.
+  ['POST /assistant/messages', true],
   ['POST /my-work/jira/SURE-1/recommendation', true], ['POST /my-work/jira/SURE-1/recommendation/github', true], ['PUT /my-work/jira/SURE-1/recommendation', true],
   ['POST /my-work/jira/SURE-1/recommendation/dismiss', true], ['POST /my-work/jira/SURE-1/apply', true], ['POST /my-work/jira/SURE-1/attach', true],
   ['POST /my-work/jira/SURE-1/run/triage', true], ['DELETE /my-work/jira/changes', true],

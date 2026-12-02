@@ -44,7 +44,7 @@ export function messageId(key) {
   return `m${ h.toString(36) }`;
 }
 
-const FIELDS = ['fp', 'kind', 'level', 'title', 'text', 'why', 'url', 'subject', 'source', 'conversation', 'workspace', 'state', 'result'];
+const FIELDS = ['fp', 'kind', 'level', 'title', 'text', 'why', 'url', 'subject', 'source', 'conversation', 'workspace', 'state', 'result', 'picks', 'followups'];
 
 /**
  * The document with one message put in by its key: new, or the one there changed (a new `fp` makes it news again and
@@ -211,4 +211,80 @@ export function assistantAnswer(doc, conversations = [], now = Date.now()) {
     .sort((a, b) => (Number(!!a.resolvedAt) - Number(!!b.resolvedAt)) || ((RANK[a.level] ?? 9) - (RANK[b.level] ?? 9)) || String(b.updatedAt || b.at || '').localeCompare(String(a.updatedAt || a.at || '')));
 
   return { messages, at: new Date(now).toISOString() };
+}
+
+// ── Suggested work (spec step 2b): an ask's picks, posted by its agent ────────────────────────────────────
+
+/** At most this many picks in one answer, and follow-ups after them. */
+export const SUGGESTION_PICKS = 5;
+export const SUGGESTION_FOLLOWUPS = 3;
+
+const REF = /^[\w.-]+\/[\w.-]+#\d+$/;
+const line = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/**
+ * An ask's answer as the agent posts it (POST /assistant/messages, from the agent pod: ANSWER_FORMAT tells it how),
+ * checked: `{ message }`, or `{ error }` saying what is wrong. One message per ask's conversation, so a follow-up's new
+ * picks replace the last; an Idea, never louder (the agent cannot make its own answer a Needs you). Each pick a
+ * reference (owner/repo#n), its title, why, effort and the card's next step - words only: what a pick's button does is
+ * the Workbench card's own, never the agent's.
+ */
+export function suggestionMessage(body = {}, conversation = '') {
+  const id = line(conversation || body.conversation, 120);
+  const picks = (Array.isArray(body.picks) ? body.picks : []).slice(0, SUGGESTION_PICKS).map((p) => ({
+    ref:    line(p?.ref, 120),
+    title:  line(p?.title, 200),
+    why:    line(p?.why, 300),
+    effort: line(p?.effort, 60),
+    next:   line(p?.next, 60),
+  })).filter((p) => REF.test(p.ref));
+
+  if (!id) {
+    return { error: 'conversation is the asking conversation\'s id ($MC_SESSION), in the query or the body' };
+  }
+  if (!picks.length && !line(body.plan, 10)) {
+    return { error: 'picks is a list of { ref: "owner/repo#n", title, why, effort, next }, at least one, or a plan' };
+  }
+  const followups = (Array.isArray(body.followups) ? body.followups : []).map((f) => line(f, 160)).filter(Boolean).slice(0, SUGGESTION_FOLLOWUPS);
+
+  return {
+    message: {
+      key:          `ask:${ id }`,
+      fp:           JSON.stringify(picks.map((p) => p.ref)) + line(body.plan, 80),
+      kind:         'suggestion',
+      level:        'idea',
+      title:        line(body.ask, 200) || 'Suggested work',
+      text:         line(body.plan, 400),
+      why:          picks.length ? `${ picks.length } pick${ picks.length === 1 ? '' : 's' } from your ask` : 'Your ask',
+      conversation: id,
+      picks:        picks.map((p) => ({ ...p, url: `https://github.com/${ p.ref.replace('#', '/issues/') }` })),
+      followups,
+      source:       { type: 'ask', conversation: id },
+    },
+  };
+}
+
+/** The daily limit on the Assistant's asks: the runs started and what they cost, enforced where a conversation is made. */
+export const ASSISTANT_CAP = { runs: 20, dollars: 5 };
+
+/** What a run whose cost is not known yet counts as, toward the dollars. */
+export const UNKNOWN_RUN_COST = 0.5;
+
+/**
+ * Whether one more ask may start today: `{ ok, why, runs, spent }`. `runs` are today's asks' conversations
+ * (`{ cost }`, null while not known), each unknown cost counted as UNKNOWN_RUN_COST, so a burst of asks cannot outrun
+ * the dollars before their costs are in.
+ */
+export function assistantCapVerdict(runs = [], cap = ASSISTANT_CAP) {
+  const spent = (runs || []).reduce((n, r) => n + (r?.cost !== null && r?.cost !== undefined && Number.isFinite(Number(r.cost)) ? Number(r.cost) : UNKNOWN_RUN_COST), 0);
+  const count = (runs || []).length;
+
+  if (count >= cap.runs) {
+    return { ok: false, why: `Today's ${ cap.runs } asks are made; the limit starts again tomorrow (UTC).`, runs: count, spent };
+  }
+  if (spent >= cap.dollars) {
+    return { ok: false, why: `Today's asks have cost about $${ spent.toFixed(2) }, at the $${ cap.dollars } limit; it starts again tomorrow (UTC).`, runs: count, spent };
+  }
+
+  return { ok: true, why: '', runs: count, spent };
 }

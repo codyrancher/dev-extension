@@ -39,6 +39,9 @@ test('the agent gets the answer\'s shape and the Workbench as it is, or where to
   assert.match(without, /curl -s "\$API\/my-work\/queue"/);
   assert.match(ANSWER_FORMAT, /30 minutes is 1 pick,\n\s+about 2 hours is 2 or 3/);
   assert.match(ANSWER_FORMAT, /Nothing it does not say/);
+  // The picks posted for the Assistant's cards (step 2b), to dev-api from the pod, as the asking conversation.
+  assert.match(ANSWER_FORMAT, /\/assistant\/messages\?conversation=\$MC_SESSION/);
+  assert.match(ANSWER_FORMAT, /"kind":"suggestion"/);
   assert.match(ANSWER_FORMAT, /\*\*1\. \[owner\/repo#n\]\(https:\/\/github\.com\/owner\/repo\/issues\/n\) · The title\*\*/);
   assert.match(ANSWER_FORMAT, /Do not start, post or change anything/);
 });

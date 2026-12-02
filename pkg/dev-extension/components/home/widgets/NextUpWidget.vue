@@ -45,7 +45,7 @@ import {
 } from '../../../workbench-views.mjs';
 import WorkbenchViews from '../WorkbenchViews.vue';
 import WorkbenchFilterField from '../WorkbenchFilterField.vue';
-import { provideWorkbenchSnapshot, assistantLive } from '../../../assistant';
+import { provideWorkbenchSnapshot, provideWorkbenchCard, assistantLive } from '../../../assistant';
 import { snapshotText } from '../../../assistant-prompts.mjs';
 import { devApi } from '../../../reviews';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
@@ -255,7 +255,7 @@ export default {
     };
     window.addEventListener('scroll', this.onScrolled, { capture: true, passive: true });
     // The Assistant's asks take the Workbench as the person sees it while it is drawn (assistant.ts).
-    this.stops = [watchNextUp(), watchDuty(), provideWorkbenchSnapshot((scope) => this.assistantSnapshot(scope))];
+    this.stops = [watchNextUp(), watchDuty(), provideWorkbenchSnapshot((scope) => this.assistantSnapshot(scope)), provideWorkbenchCard((ref) => this.assistantCard(ref))];
     if (!dependabotOf(homeRepo()).loaded) {
       readDependabot(homeRepo());
     }
@@ -487,6 +487,23 @@ export default {
 
     filterContext() {
       return this.contextFor(this.viewParsed);
+    },
+
+    /** Every card by its issue's and its pull request's reference (`owner/repo#n`, lower case), for the Assistant's picks. */
+    assistantRefIndex() {
+      const index = new Map();
+
+      for (const item of this.listedAll.items) {
+        const { issue, pr } = nextUpRefs(item, this.refsContext);
+
+        for (const r of [pr, issue].filter(Boolean)) {
+          if (!index.has(r.ref.toLowerCase())) {
+            index.set(r.ref.toLowerCase(), item);
+          }
+        }
+      }
+
+      return index;
     },
 
     /** The saved view in use, by name ('' for none or a filter of the person's own). */
@@ -1069,6 +1086,24 @@ export default {
         view,
         count: sections.reduce((n, section) => n + section.items.length, 0),
         text:  snapshotText({ view, filter: all ? '' : this.viewSearch.trim(), sections }),
+      };
+    },
+
+    /**
+     * A card's own button for one of the Assistant's picks (step 2b), by its issue or pull request: its face's words,
+     * whether a press starts an agent and what it does (next-up.mjs faceDoes), and the press itself - exactly the
+     * card's, through `pick`. Null for a card the Workbench does not have, or one with nothing to press.
+     */
+    assistantCard(ref) {
+      const item = this.assistantRefIndex.get(String(ref || '').toLowerCase());
+      const primary = item ? this.primaryOf(item) : null;
+
+      if (!primary?.label || primary.disabled) {
+        return null;
+      }
+
+      return {
+        label: primary.label, starts: primary.rule === 'start', does: faceDoes(item, primary), press: () => this.pick(item, '__primary'),
       };
     },
 

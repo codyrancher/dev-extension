@@ -64,7 +64,9 @@ import {
   assistantFeed, assistantView, followAssistant, markAssistantSeen, dismissAssistant,
 } from '../assistant';
 import { workspaceRoute } from '../home/run-action';
-import { createConversation, onConversations, heardConversations } from '../conversations';
+import {
+  createConversation, onConversations, heardConversations, sendToPane,
+} from '../conversations';
 import { assistantLive, workbenchSnapshot, rememberAsk } from '../assistant';
 import { askContext, askTitle, depthLaunch } from '../assistant-prompts.mjs';
 import { NarrowMixin } from '../design/narrow';
@@ -932,6 +934,43 @@ export default {
       dismissAssistant(message);
     },
 
+    /** A pick's button: the Workbench card's own (while My Work is drawn), else the pick on GitHub. */
+    pickButton(ref) {
+      return assistantLive.card ? assistantLive.card(ref) : null;
+    },
+
+    /** A pick pressed (after its own confirm, for a start): the card's press, exactly as on the card; else GitHub. */
+    onPick({ pick }) {
+      const card = this.pickButton(pick.ref);
+
+      if (card) {
+        card.press();
+      } else if (pick.url) {
+        window.open(pick.url, '_blank', 'noopener');
+      }
+    },
+
+    /** Ask about this: the ask's own conversation, its box holding the pick, for the person to finish and send. */
+    onAskAbout({ message, pick }) {
+      if (message?.conversation) {
+        writeDraft(message.conversation, `About ${ pick.ref } (${ pick.title }): `);
+        this.show(message.conversation);
+      }
+    },
+
+    /** A follow-up chip: asked in the ask's own conversation, which then posts its new picks over these. */
+    async onFollowup({ message, text }) {
+      if (!message?.conversation) {
+        return;
+      }
+      try {
+        await sendToPane(message.conversation, text);
+        this.show(message.conversation);
+      } catch (e) {
+        this.assistantError = e?.message || String(e);
+      }
+    },
+
     /** The ask's conversation opened: its tab, unless the person went elsewhere meanwhile. */
     openPending() {
       const asked = this.pendingAsk;
@@ -940,8 +979,13 @@ export default {
       this.stopPendingWatch?.();
       this.stopPendingWatch = null;
       this.pendingAsk = null;
-      if (asked && this.active === ASSISTANT_TAB) {
+      // Its picks came as cards (step 2b): they are the answer, here on the Assistant; else the chat, as before.
+      const picked = asked && assistantFeed.messages.some((m) => m.kind === 'suggestion' && m.conversation === asked.id);
+
+      if (asked && !picked && this.active === ASSISTANT_TAB) {
         this.show(asked.id);
+      } else if (picked) {
+        this.$nextTick(() => this.$el?.querySelector?.('[data-testid="assistant-scroller"]')?.scrollTo?.({ top: 0, behavior: 'smooth' }));
       }
     },
 
@@ -1206,8 +1250,12 @@ export default {
               <AssistantFeed
                 :sections="feedView.sections"
                 :now="assistantFeed.now"
+                :pick-button="pickButton"
                 @act="actOn"
                 @dismiss="dismissMessage"
+                @pick="onPick"
+                @ask-about="onAskAbout"
+                @followup="onFollowup"
               />
             </Box>
             <!-- Signed out, nothing here can start: said first, with the one press that fixes it (2026-12-01b, N5). -->

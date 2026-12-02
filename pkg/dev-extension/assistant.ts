@@ -53,9 +53,25 @@ export const assistantLive = reactive<{
   /** The intent the dock was opened for (the widget's Suggested work says none: the person picks), and a beat per opening. */
   intent: string;
   opened: number;
+  /**
+   * A Workbench card's own button by its issue or pull request (`owner/repo#n`), while the widget is drawn (step 2b):
+   * `{ label, starts, does, press }`, or null for a card it does not have. What a pick's button does is the card's.
+   */
+  card: null | ((ref: string) => null | { label: string; starts: boolean; does: string; press: () => void });
 }>({
-  snapshot: null, view: '', counts: null, intent: '', opened: 0,
+  snapshot: null, view: '', counts: null, intent: '', opened: 0, card: null,
 });
+
+/** The widget lends its cards' own buttons while it is drawn; the answer takes them back. */
+export function provideWorkbenchCard(fn: (ref: string) => null | { label: string; starts: boolean; does: string; press: () => void }): () => void {
+  assistantLive.card = fn;
+
+  return () => {
+    if (assistantLive.card === fn) {
+      assistantLive.card = null;
+    }
+  };
+}
 
 /** The widget offers its snapshot while it is drawn; the answer takes it back. */
 export function provideWorkbenchSnapshot(fn: (scope: string) => WorkbenchSnapshot): () => void {

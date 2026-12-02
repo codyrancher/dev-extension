@@ -130,9 +130,11 @@
  * which counts the growth inside Phase 5a's and 5b's own pieces as well - the queue's reads among them): about 49,400 in
  * all by the strictest. Then the Assistant's feed (2026-12-02, its spec's step 2a): assistant-messages.mjs, its document
  * and the hooks where events are recorded and runs move, GET /assistant, its watch and its OpenAPI entry (about 9,000):
- * about 58,500 in all by the strictest. Held a little above.
+ * about 58,500 in all by the strictest. Then its suggested work (step 2b): an ask's picks posted by its agent (POST
+ * /assistant/messages, suggestionMessage) and the daily limit on asks where conversations are made (assistantCapVerdict,
+ * its ledger; about 4,900): about 63,400 in all by the strictest. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 59_000;
+export const AFTER_P5B_SCATTERED = 64_000;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since

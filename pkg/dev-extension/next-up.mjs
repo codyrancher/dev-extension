@@ -394,6 +394,11 @@ export function agentItems(conversations = [], {
     if (!c?.id || c.resting || ['working', 'none'].includes(c.state) || discussing.has(c.id)) {
       continue;
     }
+    // An ask of the Assistant's (its id says where it began: `agent_assistant-<n>`) is answered in the Assistant, as
+    // cards of its own: never "The agent reported back" here too (spec step 2b).
+    if (/_assistant-\d+$/.test(c.id)) {
+      continue;
+    }
     // A workspace's conversation outlives its workspace in the listing (an ended one stays as news for a while): once
     // the workspace list is read and the workspace is not on it, it was deleted, and its cards go with it.
     // A tree left on disk after its workspace was deleted (its row says no app) is not a workspace with work in it either.

@@ -37,10 +37,13 @@ export function feedOf(messages = [], marks = {}, now = Date.now()) {
   }).filter((m) => !m.dismissed);
   const open = (m) => !m.resolvedAt && PRESSING.includes(m.level);
   const recent = (m) => now - (Date.parse(m.updatedAt || m.at || '') || now) < DAY;
+  // An ask's picks (step 2b) have a section of their own, under what needs the person: the answer they asked for.
+  const picked = (m) => m.kind === 'suggestion' && !m.resolvedAt;
   const sections = [
     { id: 'now', title: 'Needs you', items: shown.filter(open) },
-    { id: 'today', title: 'Today', items: shown.filter((m) => !open(m) && recent(m)) },
-    { id: 'earlier', title: 'Earlier', items: shown.filter((m) => !open(m) && !recent(m)) },
+    { id: 'suggested', title: 'Suggested work', items: shown.filter(picked) },
+    { id: 'today', title: 'Today', items: shown.filter((m) => !open(m) && !picked(m) && recent(m)) },
+    { id: 'earlier', title: 'Earlier', items: shown.filter((m) => !open(m) && !picked(m) && !recent(m)) },
   ].filter((s) => s.items.length);
   const pressing = shown.filter(open);
   const unseenNews = shown.filter((m) => !open(m) && !m.resolvedAt && m.unseen);
