@@ -257,12 +257,17 @@ function milestoneIn(item, milestones, context) {
   return !chosen.length || chosen.includes(nextUpMilestoneOf(item, context)?.id);
 }
 
-/** Whether a card passes the type of work (`all` passes everything), the repository ('' passes everything) and the milestones (none passes everything). */
+/**
+ * Whether a card passes the type of work (`all` passes everything), the repository ('' passes everything), the
+ * milestones (none passes everything) and the view (`context.viewKeeps`, the Workbench's saved filter: one lens over
+ * every tab and count, workbench-views.mjs; none passes everything).
+ */
 export function nextUpKeeps(item, { filter = 'all', repo = '', milestones = [] } = {}, context = {}) {
   const id = nextUpFilterId(filter);
   const where = nextUpRepoId(repo);
 
-  return (id === 'all' || nextUpKindOf(item, context) === id) && (!where || repoIn(nextUpRepoOf(item, context), where)) && milestoneIn(item, milestones, context);
+  return (id === 'all' || nextUpKindOf(item, context) === id) && (!where || repoIn(nextUpRepoOf(item, context), where)) && milestoneIn(item, milestones, context)
+    && (typeof context.viewKeeps !== 'function' || context.viewKeeps(item));
 }
 
 /** How many cards each filter holds, `{ all, review, development, new, documentation, newdoc }`, within the chosen repository and milestones. */
@@ -371,7 +376,7 @@ export function nextUpRepoLabel(repo) {
  * every repository, any milestone) the groups are left as they are.
  */
 export function filterNextUpGroups(groups = [], filter = 'all', context = {}, repo = '', milestones = []) {
-  if (nextUpFilterId(filter) === 'all' && !nextUpRepoId(repo) && !(milestones || []).length) {
+  if (nextUpFilterId(filter) === 'all' && !nextUpRepoId(repo) && !(milestones || []).length && typeof context.viewKeeps !== 'function') {
     return groups;
   }
   const keep = (item) => nextUpKeeps(item, { filter, repo, milestones }, context);

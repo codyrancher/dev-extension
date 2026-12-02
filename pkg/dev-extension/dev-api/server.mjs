@@ -4298,6 +4298,9 @@ const OPENAPI = {
     '/github/signin/cancel': {
       post: { operationId: 'githubSigninCancel', summary: 'Throw away the sign-in being made.', responses: { 200: { description: '{ state: cancelled }' } } },
     },
+    '/github/project-view': {
+      get: { operationId: 'githubProjectView', summary: 'A GitHub project view\'s name and filter, ?url=<its link>, for the Workbench\'s saved views: { name, filter, project: { title, url } }.', responses: { 200: { description: 'The view.' }, 400: { description: 'Not a project view\'s link.' } } },
+    },
     '/github/signin/signout': {
       post: { operationId: 'githubSigninSignout', summary: 'Sign the shared browser out of github.com for everyone on this Rancher: its session cookies are dropped. GitHub\'s own session list keeps it until it is ended there.', responses: { 200: { description: '{ signedOut, cookies }' } } },
     },
@@ -10953,6 +10956,7 @@ const routes = [
     return { repo, releases: await myWorkSide.releases(repo, limit) };
   }],
   ['GET', /^\/github\/issues$/, async(m, url) => githubIssuesFor(url)],
+  ['GET', /^\/github\/project-view$/, async(m, url) => githubProjectView(String(url.searchParams.get('url') || ''))],
   // My Work's queues, served here since step B4b: GitHub's from the events poll, Jira's held a minute.
   ['GET', /^\/my-work\/queue$/, async() => myWorkQueueAnswer()],
   ['POST', /^\/my-work\/queue\/refresh$/, async() => myWorkQueueRefresh()],
@@ -14330,6 +14334,29 @@ const myWorkSide = myWorkReads({
 /** Tell every page watching My Work's GitHub queue to read it again; the hub sends only what moved. */
 function myWorkQueuePublish() {
   hubPublish((pathname) => pathname === '/my-work/queue');
+}
+
+/**
+ * GET /github/project-view?url=: a GitHub project view's name and filter, as the person reads it, for the Workbench's
+ * saved views (workbench-views.mjs, 2026-12-01). A project's own link is its title and no filter.
+ */
+async function githubProjectView(link) {
+  const m = /github\.com\/(orgs|users)\/([\w.-]+)\/projects\/(\d+)(?:\/views\/(\d+))?/i.exec(link);
+
+  if (!m) {
+    throw Object.assign(new Error('A GitHub project view\'s link: https://github.com/orgs/<org>/projects/<n>/views/<n>'), { status: 400 });
+  }
+  const who = m[1].toLowerCase() === 'orgs' ? 'organization' : 'user';
+  const data = await graphql(`query($login: String!, $number: Int!, $view: Int!, $one: Boolean!) { ${ who }(login: $login) { projectV2(number: $number) { title url view(number: $view) @include(if: $one) { name filter } } } }`, {
+    login: m[2], number: Number(m[3]), view: Number(m[4]) || 1, one: !!m[4],
+  });
+  const project = data?.[who]?.projectV2;
+
+  if (!project) {
+    throw Object.assign(new Error(`No project ${ m[3] } you can read at ${ m[2] }.`), { status: 404 });
+  }
+
+  return { name: String(project.view?.name || project.title || ''), filter: String(project.view?.filter || ''), project: { title: String(project.title || ''), url: String(project.url || '') } };
 }
 
 /** GET /my-work/queue: the poll's snapshot as My Work's sections (myWorkQueue), from any process. */

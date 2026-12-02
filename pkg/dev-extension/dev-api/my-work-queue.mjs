@@ -42,7 +42,9 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 11 (2026-12-01): an issue's `linkedPrs` (0.3.878's closedByPullRequestsReferences count), read for the held ones too.
 // 12 (2026-12-01): an issue's `closingPrs`, each pull request that closes it and whether it merged, whoever wrote it
 //    (rancher/dashboard#20010: closed by a bot's backport the person's fix workspace never knew of).
-export const MY_WORK_SHOW_VERSION = 12;
+// 13 (2026-12-01): a pull request's `labels`, and its issue's (`labels` on `issue` and `relatedIssue`), for the
+//    Workbench's views (workbench-views.mjs: a PR's card is in the view its issue is).
+export const MY_WORK_SHOW_VERSION = 13;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -90,6 +92,7 @@ export const MY_WORK_PR_FIELDS = `
     reviewDecision mergeStateStatus changedFiles additions deletions bodyText
     milestone { title url dueOn }
     closingIssuesReferences(first: 1) { nodes { number url milestone { title url dueOn } } }
+    myWorkLabels: labels(first: 10) { nodes { name color } }
     latestReviews(first: 20) { nodes { author { login } state submittedAt } }
     myWorkHead: commits(last: 1) {
       nodes {
@@ -335,6 +338,8 @@ export function myWorkShow(node, me = '') {
       mergeState:     String(node.mergeStateStatus || ''),
       // The issue it closes, with that issue's milestone: the plan's, which a pull request often does not repeat.
       issue:          myWorkNodes(node.closingIssuesReferences)[0] ? { number: Number(myWorkNodes(node.closingIssuesReferences)[0].number), url: String(myWorkNodes(node.closingIssuesReferences)[0].url || ''), ...myWorkMilestone(myWorkNodes(node.closingIssuesReferences)[0].milestone) } : null,
+      // Its own labels (the Workbench's views); its issue's come with its board (myWorkIssueBoards).
+      labels:         myWorkNodes(node.myWorkLabels).map((l) => String(l?.name || '')).filter(Boolean),
       ...myWorkMilestone(node.milestone),
       stat:           node.changedFiles === undefined || node.changedFiles === null
         ? null
@@ -575,7 +580,7 @@ export async function myWorkIssueBoards(items, ids, read) {
   let data;
 
   try {
-    data = (await read(`query { ${ urls.map((u, i) => `b${ i }: resource(url: ${ JSON.stringify(u) }) { ... on Issue { projectItems(first: 5) { nodes { project { title url } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name color } } } } } }`).join(' ') } }`))?.data;
+    data = (await read(`query { ${ urls.map((u, i) => `b${ i }: resource(url: ${ JSON.stringify(u) }) { ... on Issue { labels(first: 10) { nodes { name } } projectItems(first: 5) { nodes { project { title url } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name color } } } } } }`).join(' ') } }`))?.data;
   } catch {
     return;
   }
@@ -588,7 +593,8 @@ export async function myWorkIssueBoards(items, ids, read) {
       const answer = byUrl[show?.[key]?.url];
 
       if (answer) {
-        items[id] = { ...items[id], show: { ...items[id].show, [key]: { ...items[id].show[key], board: myWorkBoardOf(answer.projectItems) } } };
+        // Its board, and its labels (the Workbench's views: a pull request's card is in the view its issue is).
+        items[id] = { ...items[id], show: { ...items[id].show, [key]: { ...items[id].show[key], board: myWorkBoardOf(answer.projectItems), labels: myWorkNodes(answer.labels).map((l) => String(l?.name || '')).filter(Boolean) } } };
       }
     }
   }
@@ -697,6 +703,7 @@ export function myWorkQueue({
       reviewers:      show.reviewers || [],
       reviews:        show.reviews || [],
       relatedIssue:   show.relatedIssue ?? null,
+      labels:         show.labels || [],
       milestone:      show.milestone || '',
       milestoneUrl:   show.milestoneUrl || '',
       milestoneDue:   show.milestoneDue || '',

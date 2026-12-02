@@ -39,7 +39,12 @@ import {
   nextUpRefs, repoBadge, prReviewers, prDecision, updatedLine, codePrs, nextUpMilestone, milestoneDue, REVIEWER_STATES,
 } from '../../../next-up-refs.mjs';
 import { nextUpTone } from '../../../next-up-tone.mjs';
-import { nextUpBoards, issueLabels } from '../../../next-up-labels.mjs';
+import { nextUpBoards, issueLabels, nextUpBoardStatus } from '../../../next-up-labels.mjs';
+import {
+  parseView, viewFacts, viewKeeps, viewId, VIEW_SEARCH_PREF, VIEW_ID_PREF, VIEWS_PREF,
+} from '../../../workbench-views.mjs';
+import WorkbenchViews from '../WorkbenchViews.vue';
+import { devApi } from '../../../reviews';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
 import {
   attentionTone, attentionReason, agentBackgroundOf, attentionRank,
@@ -165,7 +170,7 @@ export default {
   components: {
     Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton,
     UiText, WorkspaceModal,
-    NextUpFilterBar, QueueSyncLine,
+    NextUpFilterBar, QueueSyncLine, WorkbenchViews,
   },
 
   props: {
@@ -212,6 +217,8 @@ export default {
       hiddenChosen: null,
       /** The milestones chosen this visit (`owner/title`, '~none'), null until the picker changes them. */
       milestonesChosen: null,
+      /** The view this visit (workbench-views.mjs): the filter typed, the saved view chosen, the saved views as changed. */
+      searchChosen: null, viewChosen: null, viewsChanged: null, importing: false, importError: '',
       /** This browser's copy of the choices, read once on opening (readLocalChoices). */
       localChoices: readLocalChoices(),
     };
@@ -374,6 +381,50 @@ export default {
       return Array.isArray(list) ? [...new Set(list.map(nextUpMilestoneChoice).filter(Boolean))] : [];
     },
 
+    /** The filter in use (GitHub's project syntax, workbench-views.mjs): this visit's, else the person's saved one. */
+    viewSearch() {
+      const text = this.searchChosen ?? home.prefs?.focus?.nextUpSearch ?? this.localChoices.search;
+
+      return typeof text === 'string' ? text : '';
+    },
+
+    /** The saved view in use, by id ('' for none). */
+    viewInUse() {
+      const id = this.viewChosen ?? home.prefs?.focus?.nextUpView ?? this.localChoices.view;
+
+      return typeof id === 'string' && this.savedViews[id] ? id : '';
+    },
+
+    /** The person's saved views by id, `{ name, filter, project?, source? }`. */
+    savedViews() {
+      const views = this.viewsChanged || home.prefs?.focus?.nextUpViews || this.localChoices.views;
+
+      return views && typeof views === 'object' && !Array.isArray(views) ? views : {};
+    },
+
+    /** The filter read; its board is the saved view's project, when it came from one (status: reads that board). */
+    viewParsed() {
+      return parseView(this.viewSearch);
+    },
+
+    /** A new cache of the cards' facts whenever what they are read from changes (viewFactsFor). */
+    viewFactsCache() {
+      // Read for their dependency: the facts come from these.
+      void [this.refsContext, this.work, this.data.statuses];
+
+      return new Map();
+    },
+
+    /** How many cards the view keeps, of all of them: the line under the filter while one is in use. */
+    viewSummary() {
+      if (!this.viewParsed.terms.length) {
+        return '';
+      }
+      const name = this.savedViews[this.viewInUse]?.name;
+
+      return `${ name ? `${ name }: ` : '' }${ this.filterCounts.all } of ${ this.listed.items.length } cards`;
+    },
+
     /**
      * What the filters read a card by: its workspace's status and repository, and the issues the person's own PRs
      * close. A workspace that names no repository is rancher/dashboard's, as next-up.mjs workspaceItems takes it.
@@ -418,6 +469,10 @@ export default {
         workspaceRepos: Object.fromEntries((home.workspaces || []).map((w) => [w.name, w.repo || 'rancher/dashboard'])),
         // Its milestone, as its card draws it (next-up-refs.mjs nextUpMilestone), for the milestone filter.
         milestoneOf:    (item) => nextUpMilestone(item, this.refsContext),
+        // The view in use (workbench-views.mjs), one lens over every tab and count; none: no lens.
+        ...(this.viewParsed.terms.length ? {
+          viewKeeps: (item) => viewKeeps(this.viewParsed, this.viewFactsFor(item), { project: this.savedViews[this.viewInUse]?.project || null, me: this.work.login || '' }),
+        } : {}),
       };
     },
 
@@ -786,6 +841,99 @@ export default {
     },
 
     /** The milestones chosen (none is any milestone), from the filter line: shown at once, and kept beside the filter's. */
+    /** A card's facts as a view reads them (workbench-views.mjs viewFacts), from what the card shows; kept until its data changes. */
+    viewFactsFor(item) {
+      const cache = this.viewFactsCache;
+
+      if (!cache.has(item.key)) {
+        const { issue, pr, prRow } = nextUpRefs(item, this.refsContext);
+        const issueRow = issue ? this.refsContext.issueRows?.[issue.ref] : null;
+        const status = nextUpBoardStatus(item, this.refsContext, issue?.ref || '', prRow);
+
+        cache.set(item.key, viewFacts({
+          title:     this.cardTitle(item),
+          repos:     [item.repo, issue?.repo, pr?.repo, nextUpRepoOf(item, this.filterContext)],
+          // Its own labels and its issue's: a pull request's card is in the view its issue is.
+          labels:    [item.data?.issue?.labels, issueRow?.labels, prRow?.labels, prRow?.issue?.labels, prRow?.relatedIssue?.labels].flatMap((l) => l || []),
+          boards:    status ? ((status.boards || []).length ? status.boards : [status]) : [],
+          milestone: nextUpMilestone(item, this.refsContext)?.title || '',
+          // The queue's issues are the ones the person is assigned: theirs, and a pull request for one.
+          assignees: item.origin === 'issue' || issueRow ? [this.work.login || ''] : [],
+          kind:      pr ? 'pr' : (issue ? 'issue' : ''),
+          draft:     !!(prRow?.draft || item.data?.draft),
+        }));
+      }
+
+      return cache.get(item.key);
+    },
+
+    /** The view's choices kept: this browser's copy, and the person's preferences. */
+    keepView(change, ops) {
+      writeLocalChoices(change);
+      patchPrefs(ops).catch(() => {});
+    },
+
+    /** A filter typed: in use at once, no saved view's unless it still is one's. */
+    chooseSearch(text) {
+      this.searchChosen = String(text || '');
+      this.keepView({ search: this.searchChosen }, [{ op: 'set', path: VIEW_SEARCH_PREF, value: this.searchChosen }]);
+    },
+
+    /** A saved view chosen ('' for all the person's work): its filter in use. */
+    chooseView(id) {
+      const view = this.savedViews[id];
+
+      this.viewChosen = view ? id : '';
+      this.searchChosen = view ? String(view.filter || '') : '';
+      this.keepView({ view: this.viewChosen, search: this.searchChosen }, [
+        { op: 'set', path: VIEW_ID_PREF, value: this.viewChosen }, { op: 'set', path: VIEW_SEARCH_PREF, value: this.searchChosen },
+      ]);
+    },
+
+    /** A view saved by name (the same name updates it), and in use; a project view's board kept with it. */
+    saveView({ name, filter, project = null, source = '' }) {
+      const id = viewId(name);
+      const view = { name: String(name).trim(), filter: String(filter || ''), ...(project ? { project } : (this.savedViews[id]?.project ? { project: this.savedViews[id].project } : {})), ...(source ? { source } : {}) };
+
+      this.viewsChanged = { ...this.savedViews, [id]: view };
+      this.viewChosen = id;
+      this.searchChosen = view.filter;
+      this.keepView({ views: this.viewsChanged, view: id, search: view.filter }, [
+        { op: 'set', path: `${ VIEWS_PREF }.${ id }`, value: view }, { op: 'set', path: VIEW_ID_PREF, value: id }, { op: 'set', path: VIEW_SEARCH_PREF, value: view.filter },
+      ]);
+    },
+
+    /** A saved view removed; in use, all the person's work is shown again. */
+    removeView(id) {
+      const { [id]: _gone, ...rest } = this.savedViews;
+      const ops = [{ op: 'delete', path: `${ VIEWS_PREF }.${ id }` }];
+
+      this.viewsChanged = rest;
+      if (this.viewInUse === id) {
+        this.viewChosen = '';
+        this.searchChosen = '';
+        ops.push({ op: 'set', path: VIEW_ID_PREF, value: '' }, { op: 'set', path: VIEW_SEARCH_PREF, value: '' });
+      }
+      this.keepView({ views: rest, view: this.viewChosen ?? this.viewInUse, search: this.searchChosen ?? this.viewSearch }, ops);
+    },
+
+    /** A GitHub project view brought in by its link (dev-api GET /github/project-view): saved under its name, and in use. */
+    async importView(link) {
+      this.importing = true;
+      this.importError = '';
+      try {
+        const answer = await devApi(`/github/project-view?url=${ encodeURIComponent(link) }`);
+
+        this.saveView({
+          name: answer?.name || 'Project view', filter: answer?.filter || '', project: answer?.project || null, source: link,
+        });
+      } catch (e) {
+        this.importError = String(e?.message || e || 'It could not be read.');
+      } finally {
+        this.importing = false;
+      }
+    },
+
     chooseMilestones(list) {
       const next = [...new Set((list || []).map(nextUpMilestoneChoice).filter(Boolean))];
 
@@ -1699,7 +1847,47 @@ export default {
           @update:repo="chooseRepo"
           @update:hidden="chooseHidden"
           @update:milestones="chooseMilestones"
-        />
+        >
+          <!-- The view (workbench-views.mjs): GitHub's project filter over every tab and count, and the saved ones. -->
+          <template #view>
+            <WorkbenchViews
+              :search="viewSearch"
+              :view-id="viewInUse"
+              :views="savedViews"
+              :importing="importing"
+              :import-error="importError"
+              @search="chooseSearch"
+              @choose="chooseView"
+              @save="saveView"
+              @remove="removeView"
+              @import="importView"
+            />
+          </template>
+        </NextUpFilterBar>
+        <!-- While a view is in use: how much of the work it keeps, and what in its filter is not read. -->
+        <Row
+          v-if="filterShown && (viewSummary || viewParsed.problems.length)"
+          gap="3"
+          wrap
+          data-testid="workbench-views-line"
+        >
+          <UiText
+            v-if="viewSummary"
+            size="xs"
+            tone="muted"
+            role="status"
+          >
+            {{ viewSummary }}
+          </UiText>
+          <UiText
+            v-for="problem in viewParsed.problems"
+            :key="problem"
+            size="xs"
+            tone="attention"
+          >
+            {{ problem }}
+          </UiText>
+        </Row>
 
         <UiNoticeRow
           v-if="githubLine"

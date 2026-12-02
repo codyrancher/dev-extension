@@ -234,7 +234,7 @@ test('the operations: set, delete, add and remove, on a field, a list, a map and
 test('what is refused, before anything is read: an op not one of four, a path not in the table, add or remove off a list or of a non-string, a set of the wrong kind, too many, `__proto__`', () => {
   // And the open discussions since 2026-11-19, the person's rather than a browser's (open-discussions.ts), Next
   // up's interrupt duty since 2026-11-27 (home/interrupt-duty.ts), Next up's filter since 2026-12-01 (next-up-filter.mjs), and the conversations closed since then.
-  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.snoozed', 'focus.done', 'discussions', 'setupDone', 'githubUser', 'notesBackup', 'setupLater', 'inbox', 'interruptDuty', 'focus.nextUpFilter', 'focus.nextUpRepo', 'focus.nextUpHidden', 'focus.nextUpMilestones', 'firstSteps', 'closedConversations']);
+  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.snoozed', 'focus.done', 'discussions', 'setupDone', 'githubUser', 'notesBackup', 'setupLater', 'inbox', 'interruptDuty', 'focus.nextUpFilter', 'focus.nextUpRepo', 'focus.nextUpHidden', 'focus.nextUpMilestones', 'focus.nextUpSearch', 'focus.nextUpView', 'focus.nextUpViews', 'firstSteps', 'closedConversations']);
   // A map's key is whatever follows its name: Next up's keys have colons, slashes and dots.
   assert.deepEqual(prefsPatchPath('focus.snoozed.github:rancher/ui.plugins#12'), { field: 'focus.snoozed', key: 'github:rancher/ui.plugins#12' });
   assert.deepEqual(prefsPatchPath('seen.lte-pr-1'), { field: 'seen', key: 'lte-pr-1' });
@@ -812,6 +812,9 @@ test('every page site that writes the preferences makes one patchPrefs per save,
       /patchPrefs\(\[\{ op: 'set', path: NEXT_UP_HIDDEN_PREF, value: next \}\]\)\.catch\(/,
       // The milestones chosen, from the milestone picker's checkmarks.
       /patchPrefs\(\[\{ op: 'set', path: NEXT_UP_MILESTONE_PREF, value: next \}\]\)\.catch\(/,
+      // The Workbench's views (2026-12-01): the filter typed, the view chosen, the views saved - one call for them all
+      // (keepView), on a press or once typing rests.
+      /patchPrefs\(ops\)\.catch\(/,
     ],
   };
   const files = [];

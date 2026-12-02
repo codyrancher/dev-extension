@@ -22,7 +22,7 @@ export const IGNORED_BOARDS = ['https://github.com/orgs/rancher/projects/99'];
  * person's issues), else its pull request's issue's - the one it closes or names under Related Issue, read with the
  * pull request (dev-api myWorkIssueBoards) - so a review's issue says its column too.
  */
-function statusOf(item, { issueRows = {} } = {}, ref = '', prRow = null) {
+export function nextUpBoardStatus(item, { issueRows = {} } = {}, ref = '', prRow = null) {
   const row = prRow || item?.data?.pr || null;
 
   return item?.data?.issue?.projectStatus || (ref ? issueRows[ref]?.projectStatus : null) || row?.issue?.board || row?.relatedIssue?.board || null;
@@ -34,7 +34,7 @@ function statusOf(item, { issueRows = {} } = {}, ref = '', prRow = null) {
  * the sprint's), gray. Two at most; none for a card whose issue is on no board.
  */
 export function nextUpBoards(item, context = {}, issueRef = '', prRow = null) {
-  const status = statusOf(item, context, issueRef, prRow);
+  const status = nextUpBoardStatus(item, context, issueRef, prRow);
 
   if (!status?.name) {
     return [];

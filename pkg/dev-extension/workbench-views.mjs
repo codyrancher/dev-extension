@@ -1,0 +1,185 @@
+/**
+ * The Workbench's views (the person, 2026-12-01: "filtering by project ... a search or something similar that we can
+ * save, similar to what we have on GitHub"): a filter written in GitHub's project syntax, matched against what each card
+ * shows, one lens over every tab and count (NextUpWidget's filterContext `viewKeeps`, next-up-filter.mjs nextUpKeeps).
+ * A view is saved with a name, and may come from a GitHub project view (its link: dev-api GET /github/project-view),
+ * whose project then says which board `status:` reads.
+ *
+ * The syntax is the part of GitHub's that the team's project views use:
+ *   label: status: repo: milestone: assignee: title: is: has: no:, and plain words (in the title)
+ *   -key:value    not
+ *   key:a,b,"c d" any of them
+ *   area/*        a wildcard, in any value
+ * Space between terms is "and". `( ... ) or ( ... )` groups are not read: a filter with them is said back, not applied.
+ * A project field the cards do not carry (priority:, a sprint, an iteration) is said back and left out; GitHub's
+ * display words (sort:, group:, slice:, layout:) are left out quietly. Pure, for tests/workbench-views.test.mjs.
+ */
+
+const lower = (v) => String(v ?? '').trim().toLowerCase();
+
+/** Where the person's views are kept (prefs-patch.mjs): the filter in use, the saved view it is, and the saved views by id. */
+export const VIEW_SEARCH_PREF = 'focus.nextUpSearch';
+export const VIEW_ID_PREF = 'focus.nextUpView';
+export const VIEWS_PREF = 'focus.nextUpViews';
+
+/** The qualifiers read, each against one of a card's facts (viewFacts). */
+export const VIEW_KEYS = ['label', 'status', 'repo', 'milestone', 'assignee', 'title', 'is', 'has', 'no'];
+
+/** GitHub's words about how a view is drawn, not what it holds. */
+const DISPLAY_KEYS = ['sort', 'group', 'slice', 'layout', 'field', 'column'];
+
+/** One term at a time: an optional `-`, an optional `key:`, then a value list (quoted parts may hold spaces and commas). */
+const TERM = /\s*(-)?(?:([a-z][\w-]*):)?((?:"[^"]*"|[^\s",()]+)(?:,(?:"[^"]*"|[^\s",()]+))*)/iy;
+
+/** A value list's parts, unquoted: `a,"b c"` is ['a', 'b c']. */
+function valuesOf(text) {
+  return (String(text).match(/"[^"]*"|[^,]+/g) || []).map((v) => v.replace(/^"|"$/g, '').trim()).filter(Boolean);
+}
+
+/**
+ * A filter read: `{ terms, problems, ignored }`. Each term `{ not, key, values }` (`key` '' for plain words).
+ * `problems` are sentences for the person (what is not applied, and why); `ignored` the keys left out.
+ */
+export function parseView(text = '') {
+  const source = String(text || '');
+  const terms = [];
+  const ignored = [];
+  const problems = [];
+
+  if (/[()]/.test(source) || /(^|\s)or(\s|$)/i.test(source)) {
+    return { terms: [], ignored: [], problems: ['Groups with "or" are not read yet, so this filter is not applied.'] };
+  }
+  TERM.lastIndex = 0;
+  let at = 0;
+
+  while (at < source.length) {
+    TERM.lastIndex = at;
+    const m = TERM.exec(source);
+
+    if (!m || !m[0].trim()) {
+      break;
+    }
+    at = TERM.lastIndex;
+    const key = lower(m[2]);
+    const values = valuesOf(m[3]);
+
+    if (!values.length) {
+      continue;
+    }
+    if (!key || VIEW_KEYS.includes(key)) {
+      terms.push({ not: !!m[1], key, values });
+    } else if (!DISPLAY_KEYS.includes(key) && !ignored.includes(key)) {
+      ignored.push(key);
+    }
+  }
+  if (ignored.length) {
+    problems.push(`${ ignored.map((k) => `${ k }:`).join(', ') } ${ ignored.length === 1 ? 'is a field' : 'are fields' } the Workbench does not read yet: left out.`);
+  }
+
+  return { terms, ignored, problems };
+}
+
+/** A value as a test: `*` is any text; without one, the whole value (or, for words and titles, any part of the text). */
+function testOf(value, { part = false } = {}) {
+  const v = lower(value);
+
+  if (!v.includes('*')) {
+    return part ? (text) => lower(text).includes(v) : (text) => lower(text) === v;
+  }
+  const re = new RegExp(`^${ v.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') }$`, 'i');
+
+  return (text) => re.test(String(text ?? ''));
+}
+
+/** Whether a board is the view's project's: by its link, else by its title. */
+function onProject(board, project) {
+  if (!project) {
+    return true;
+  }
+  const url = (u) => lower(u).replace(/\/+$/, '').replace(/\/views\/\d+$/, '');
+
+  return (project.url && board.url && url(board.url) === url(project.url)) || (!!project.title && lower(board.project) === lower(project.title));
+}
+
+/**
+ * A card's facts as a view reads them, from what the card shows: `{ title, repos, labels, boards, milestone, assignees,
+ * kind, draft }` - its issue's labels and board columns for a pull request's card too, so a PR waiting on the person's
+ * review is in the view its issue is.
+ */
+export function viewFacts({
+  title = '', repos = [], labels = [], boards = [], milestone = '', assignees = [], kind = '', draft = false,
+} = {}) {
+  return {
+    title:     String(title || ''),
+    repos:     [...new Set((repos || []).map(lower).filter(Boolean))],
+    labels:    [...new Set((labels || []).map((l) => lower(l?.name ?? l)).filter(Boolean))],
+    boards:    (boards || []).filter((b) => b?.name).map((b) => ({ project: String(b.project || ''), url: String(b.url || ''), name: lower(b.name) })),
+    milestone: lower(milestone),
+    assignees: [...new Set((assignees || []).map(lower).filter(Boolean))],
+    kind:      lower(kind),
+    draft:     !!draft,
+  };
+}
+
+/** Whether one term holds for a card's facts, before its `-`. */
+function holds(term, facts, { project = null, me = '' } = {}) {
+  const any = (list, value, opts) => list.some(testOf(value, opts));
+  const { key, values } = term;
+
+  switch (key) {
+  case '':
+    return values.every((v) => testOf(v, { part: true })(facts.title));
+  case 'title':
+    return values.some((v) => testOf(v, { part: !v.includes('*') })(facts.title));
+  case 'label':
+    return values.some((v) => any(facts.labels, v));
+  case 'status': {
+    const boards = facts.boards.filter((b) => onProject(b, project));
+
+    return values.some((v) => any(boards.map((b) => b.name), v));
+  }
+  case 'repo':
+    return values.some((v) => any(facts.repos, v));
+  case 'milestone':
+    return values.some((v) => testOf(v)(facts.milestone));
+  case 'assignee':
+    return values.some((v) => any(facts.assignees, v === '@me' ? me : v));
+  case 'is':
+    return values.some((v) => ({
+      open: true, closed: false, issue: facts.kind === 'issue', pr: facts.kind === 'pr', draft: facts.draft,
+    }[lower(v)] ?? false));
+  case 'has':
+  case 'no': {
+    const has = (v) => ({
+      label: facts.labels.length > 0, milestone: !!facts.milestone, assignee: facts.assignees.length > 0, status: facts.boards.some((b) => onProject(b, project)),
+    }[lower(v)] ?? false);
+    const all = values.every(has);
+
+    return key === 'has' ? all : values.every((v) => !has(v));
+  }
+  default:
+    return true;
+  }
+}
+
+/** Whether a card is in a view: every term holds (a `-` term: does not). No terms: every card is. */
+export function viewKeeps(view, facts, options = {}) {
+  return (view?.terms || []).every((term) => holds(term, facts, options) !== term.not);
+}
+
+/** A view's id from its name: what it is kept by in the person's preferences (`focus.nextUpViews.<id>`). */
+export function viewId(name) {
+  return lower(name).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'view';
+}
+
+/**
+ * A GitHub project view's link read: `{ owner, kind: 'organization'|'user', number, view }`, or null. `view` is 0 for a
+ * project's own link (its first view).
+ */
+export function projectViewLink(url = '') {
+  const m = /github\.com\/(orgs|users)\/([\w.-]+)\/projects\/(\d+)(?:\/views\/(\d+))?/i.exec(String(url || ''));
+
+  return m ? {
+    owner: lower(m[2]), kind: lower(m[1]) === 'orgs' ? 'organization' : 'user', number: Number(m[3]), view: Number(m[4]) || 0,
+  } : null;
+}

@@ -300,6 +300,8 @@ export default {
       />
     </Box>
     <Spacer />
+    <!-- The host's view control (NextUpWidget: WorkbenchViews), before the pickers. -->
+    <slot name="view" />
     <Row
       v-if="pickerShown"
       gap="1"

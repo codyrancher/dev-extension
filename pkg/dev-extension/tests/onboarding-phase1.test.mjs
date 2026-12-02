@@ -42,6 +42,8 @@ test('every key the patch route accepts comes back out of prefsOf, and a key thi
       pinned: ['k'], snoozed: { k: 'x' }, done: { d: 'y' }, awaiting: { a: { conversation: 'c' } },
       // Next up's filter (2026-12-01): the type of work, the repository, what is left out, and the milestones.
       nextUpFilter: 'review', nextUpRepo: 'o/r', nextUpHidden: ['o/*'], nextUpMilestones: ['o/v1.0.0', '~none'],
+      // The Workbench's views (2026-12-01): the filter in use, the saved view it is, the saved views.
+      nextUpSearch: 'label:area/fleet', nextUpView: 'fleet', nextUpViews: { fleet: { name: 'Fleet', filter: 'label:area/fleet' } },
     },
     discussions: { 'r#1:2': { session: 's', at: 't' } },
     setupDone: 'done', githubUser: 'octo', notesBackup: 'disabled', setupLater: ['jira'], interruptDuty: 'on', inbox: { github: { fp: 'none', dismissed: 1 } }, firstSteps: { since: '2026-11-29T00:00:00.000Z' },

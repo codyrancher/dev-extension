@@ -55,6 +55,11 @@ export const PREFS_PATCH_FIELDS = {
   'focus.nextUpHidden': 'list',
   // The milestones chosen (`owner/title`, or '~none' for work with no milestone; none chosen keeps every card).
   'focus.nextUpMilestones': 'list',
+  // The Workbench's views (workbench-views.mjs, 2026-12-01): the filter in use (GitHub's project syntax, '' for none),
+  // the saved view it is (its id, '' for none), and the saved views by id, `{ name, filter, project?, source? }`.
+  'focus.nextUpSearch':     'value',
+  'focus.nextUpView':       'value',
+  'focus.nextUpViews':      'map',
   // First steps (onboarding P4, first-steps.mjs): one record per person, `since`, `fix`, `review`, `ask`, `hidden`, `closed`.
   firstSteps:       'map',
   // A workspace's conversations closed from their tab, by conversation id: when (WorkspaceRail.vue). Reopened, the key goes.

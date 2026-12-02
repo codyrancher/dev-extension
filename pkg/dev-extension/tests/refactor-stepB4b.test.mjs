@@ -346,6 +346,8 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     // Since 2026-12-01 (show v4): each reviewer's latest review, and a "Related Issue" section's issue, for Next up.
     reviews:         [],
     relatedIssue:    null,
+    // Since 2026-12-01 (show v13): its own labels, for the Workbench's views.
+    labels:          [],
     // Since show v6 (2026-12-01): its own milestone, for the card's milestone line.
     milestone:       '',
     milestoneUrl:    '',
