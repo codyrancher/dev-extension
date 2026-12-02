@@ -553,7 +553,9 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
     'async function pollGithubEvents(': '44f8573b0327d71607dba142a904e9599318fb9e55d2fa2a2473e344e425475f',
     // Re-pinned 2026-12-01: it says which searches GitHub did not answer (`failed`: a field null, a page cut off).
     'async function lightGithubRead(':  '27c2a46a9601c6d6b8f5a2af8aa453678ab1248d44d7839fa37f05ffc5db616b',
-    'async function recordAutoEvents(': '681a555dfa2445b008efdc1e6d1df3c3a0be4cd2165f79b8c2a574505cd0148f',
+    // Re-pinned 2026-12-02: after the events are appended, the Assistant says the ones meant for the person (a review
+    // asked of them, and that request taken back once done: assistantFromEvents); what it evaluates and runs is as it was.
+    'async function recordAutoEvents(': '4f8d5a82766d30d43b3782f5ff570ee5fbcd327591d4819b5320eaca775b98c0',
     'function autoAppend(':             '2c5ebf4c4ec7160c5420d6fb40547ef6dd3ee1446f2f1d3490c5d2ddea78ac2d',
     // Step 14 took the number-only composite out of what a frame publishes; the shadow's part is as it was.
     'function githubFrame(':            'e608405139c9ee89ce84f4f31aa69660f9a5e873247f3dc7baa07e8e827386ff',

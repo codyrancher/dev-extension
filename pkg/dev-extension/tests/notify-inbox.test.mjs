@@ -436,7 +436,7 @@ test('the bell is the last control on the right of the Dev bar', () => {
 
   // Ask Dev (onboarding P4, R15; the Assistant since 2026-12-02) sits immediately before it; the bell stays last. The usage meters (UsageMeters, from the
   // sidebar's foot since 2026-11-30) come between the spacer and Ask Dev.
-  assert.match(shell, /<Spacer \/>\n[\s\S]{0,700}<UiIconButton\n\s+v-if="!narrow"\n\s+size="bar"\n\s+(?:label="(?:Ask Workbench|Assistant)"\n\s+)?aria-label="(?:Ask Workbench|Assistant)"[\s\S]{0,500}<\/UiIconButton>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
+  assert.match(shell, /<Spacer \/>\n[\s\S]{0,700}<UiIconButton\n\s+v-if="!narrow"\n\s+size="bar"\n\s+(?:label="(?:Ask Workbench|Assistant)"\n\s+)?:?aria-label="(?:Ask Workbench|Assistant|assistantBadge[^"]*)"[\s\S]{0,500}<\/UiIconButton>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
   assert.equal(fs.existsSync(path.join(PKG, 'components', 'StatusChip.vue')), false, 'the chip it replaces is gone');
 });
 

@@ -804,6 +804,10 @@ test('every page site that writes the preferences makes one patchPrefs per save,
       // Undo of a Done, on its own press (2026-11-27).
       /await patchPrefs\(\[\{ op: 'delete', path: `focus\.done\.\$\{ item\.key \}` \}\]\)/,
     ],
+    // The Assistant's feed (2026-12-02): its seen and dismissed marks, the inbox's map, keyed `ai:<message key>`.
+    'assistant.ts': [
+      /patchPrefs\(Object\.entries\(next\)\.map\(\(\[id, value\]\) => \(\{ op: 'set', path: `inbox\.\$\{ id \}`, value \}\)\) as any\)\.catch\(/,
+    ],
     // Next up's filter and repository chips (2026-12-01): one key each under `focus`, only on a chip's press.
     'components/home/widgets/NextUpWidget.vue': [
       /patchPrefs\(\[\{ op: 'set', path: NEXT_UP_FILTER_PREF, value: next \}\]\)\.catch\(/,

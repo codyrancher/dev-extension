@@ -12,6 +12,10 @@ import { readKept, writeKept } from './page-memory.mjs';
 import {
   withRecent, withStar, withoutAsk, recentOrder,
 } from './assistant-prompts.mjs';
+import { watch as watchPath } from './events';
+import { readPrefs, patchPrefs } from './prefs';
+import { inboxStateMerge, inboxStateMark } from './inbox-state.mjs';
+import { feedOf, markKey } from './assistant-feed.mjs';
 
 /** The Workbench as the agent is given it: the text, and the view it is narrowed to (its name, for the ask's sentence). */
 export interface WorkbenchSnapshot {
@@ -105,4 +109,84 @@ export function starAsk(text: string, starred: boolean): AssistantAsk[] {
 
 export function forgetAsk(text: string): AssistantAsk[] {
   return keepAsks(withoutAsk(readAsks(), text));
+}
+
+// ── The feed (spec step 2a): what dev-api says to the person, and their marks ──────────────────────────────
+
+type Json = Record<string, any>;
+
+const MARKS_KEY = 'assistant.marks';
+
+function readLocalMarks(): Record<string, Json> {
+  try {
+    const kept = JSON.parse(readKept(MARKS_KEY) || '{}');
+
+    return kept && typeof kept === 'object' ? kept : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * dev-api's messages (GET /assistant, pushed as they move) and the person's marks on them - the inbox's (`prefs.inbox`,
+ * `ai:<key>`), in their preferences and this browser, the newer winning (inbox-state.mjs). Shared by the page's app
+ * (the header's badge) and the dock's (the feed).
+ */
+export const assistantFeed = reactive<{ messages: Json[]; prefsMarks: Record<string, Json>; localMarks: Record<string, Json>; ready: boolean; now: number }>({
+  messages: [], prefsMarks: {}, localMarks: readLocalMarks(), ready: false, now: Date.now(),
+});
+
+let following = false;
+
+/** Follow the feed, once per page: dev-api pushes it; the read every quarter minute is only a floor. */
+export function followAssistant(): void {
+  if (following) {
+    return;
+  }
+  following = true;
+  watchPath('/assistant', (answer: Json) => {
+    assistantFeed.messages = Array.isArray(answer?.messages) ? answer.messages : [];
+    assistantFeed.ready = true;
+    assistantFeed.now = Date.now();
+  }, { every: 15_000 });
+  readPrefs().then((prefs: Json) => {
+    assistantFeed.prefsMarks = Object.fromEntries(Object.entries(prefs?.inbox || {}).filter(([id]) => id.startsWith('ai:'))) as Record<string, Json>;
+  }).catch(() => undefined);
+}
+
+function assistantMarks(): Record<string, Json> {
+  return inboxStateMerge(assistantFeed.prefsMarks, assistantFeed.localMarks) as Record<string, Json>;
+}
+
+/** The feed as drawn: sections, every message shown, and the Assistant button's badge (assistant-feed.mjs). */
+export function assistantView(): Json {
+  return feedOf(assistantFeed.messages, assistantMarks(), assistantFeed.now);
+}
+
+/** Marks kept here at once and in the person's preferences, in one write. */
+function keepMarks(next: Record<string, Json>): void {
+  assistantFeed.localMarks = { ...assistantFeed.localMarks, ...next };
+  writeKept(MARKS_KEY, JSON.stringify(assistantFeed.localMarks));
+  patchPrefs(Object.entries(next).map(([id, value]) => ({ op: 'set', path: `inbox.${ id }`, value })) as any).catch(() => undefined);
+}
+
+/** The messages the person has had in front of them: seen at their fingerprint, so the badge stops pulsing for them. */
+export function markAssistantSeen(messages: Json[]): void {
+  const merged = assistantMarks();
+  const now = Date.now();
+  const next: Record<string, Json> = {};
+
+  for (const m of messages || []) {
+    if (m?.unseen) {
+      next[markKey(m)] = inboxStateMark(merged[markKey(m)], m, 'seen', now);
+    }
+  }
+  if (Object.keys(next).length) {
+    keepMarks(next);
+  }
+}
+
+/** One message put away, until it says something new. */
+export function dismissAssistant(message: Json): void {
+  keepMarks({ [markKey(message)]: inboxStateMark(assistantMarks()[markKey(message)], message, 'dismissed', Date.now()) });
 }

@@ -130,6 +130,9 @@ import {
 import { reviewSubmitFor } from './review-submit.mjs';
 import { SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf } from './system-health.mjs';
 import { CREDENTIAL_ASK_MISSING, credentialAskAdd, credentialAskList } from './credential-asks.mjs';
+import {
+  assistantDoc, upsertMessage, resolveMessages, trimMessages, reviewRequestMessage, reviewRequestDone, runMessage, assistantAnswer,
+} from './assistant-messages.mjs';
 import { stageWriterFor, stageWriteNewer, stageWriteRouteFor } from './stage-writes.mjs';
 import { informerFor, informerSoon } from './informer.mjs';
 import { automationWritesFor } from './automation-writes.mjs';
@@ -1926,6 +1929,64 @@ const reviewDocs = reviewDocsFor({
  * belongs to no pull request and no workspace, so it has no subject and nothing stages it.
  */
 const dependabotFile = () => `${ reviewStore() }/.dependabot/reviews.json`;
+
+/** The Assistant's messages (assistant-messages.mjs, spec step 2a): one document, written whole. */
+const assistantFile = () => `${ reviewStore() }/.assistant/messages.json`;
+
+/**
+ * Change the Assistant's messages: `change(doc)` answers `{ doc, changed }`, written and pushed to the pages watching
+ * GET /assistant when it changed. Never throws: what the Assistant says is never why an event or a run went wrong.
+ */
+function assistantChange(change) {
+  try {
+    const { doc, changed } = change(assistantDoc(readStoreDoc(assistantFile())));
+
+    if (changed) {
+      writeStoreDoc(assistantFile(), trimMessages(doc));
+      hubPublish((p) => p === '/assistant');
+    }
+  } catch (e) {
+    console.error(`[dev-api] assistant: ${ e?.message || e }`);
+  }
+}
+
+/**
+ * Events as the Assistant says them, for nothing: a review asked of the person by name, and that same request taken
+ * back once they reviewed it or the pull request ended.
+ */
+function assistantFromEvents(events) {
+  assistantChange((start) => {
+    let doc = start;
+    let changed = false;
+
+    for (const e of events) {
+      let step = null;
+
+      if (e.name === 'pr.review-requested' && !e.payload?.self) {
+        step = upsertMessage(doc, reviewRequestMessage(e));
+      } else if (reviewRequestDone(e)) {
+        const why = e.name === 'pr.reviewed' ? 'You reviewed it' : `It was ${ e.name === 'pr.merged' ? 'merged' : 'closed' }`;
+
+        step = resolveMessages(doc, (m) => m.kind === 'review-requested' && m.key === e.subject, why);
+      }
+      if (step) {
+        doc = step.doc;
+        changed = changed || step.changed;
+      }
+    }
+
+    return { doc, changed };
+  });
+}
+
+/** An automation's run as it moves, said in the Assistant: started, waiting on the person, finished, failed. */
+function assistantRunMoved(run) {
+  // A suggestion's run (step 2b) says its own picks.
+  if (!run || /^suggest-/.test(String(run.automation || ''))) {
+    return;
+  }
+  assistantChange((doc) => upsertMessage(doc, runMessage(run)));
+}
 
 /**
  * Read a document out of the store. The filesystem is the only place it is kept.
@@ -4621,6 +4682,19 @@ const OPENAPI = {
         summary:     'Named issues of one repository, as My Work\'s tracker draws them.',
         description: '`?repo=owner/name&numbers=1,2,3` (a hundred at most). One that is deleted or cannot be seen is left out. Held a minute.',
         responses:   { 200: { description: '`{ repo, issues: [{ key, number, url, title, repo, labels, createdAt, milestone, milestoneUrl, milestoneDue, state, assignedAt, projectStatus }] }`.' } },
+      },
+    },
+    '/assistant': {
+      get: {
+        operationId: 'assistantFeed',
+        summary:     'What the Assistant says to the person: its messages, and the agents asking them now.',
+        description: [
+          'Each message is about one thing (`key`), with why: a review asked of the person by name (the events poll),',
+          'an automation\'s run as it moves, an agent stopped on a question (read live from the conversations document).',
+          'Written by dev-api\'s own code, so none of it costs an agent run. Levels: asking, needs, fyi, idea; the most',
+          'pressing first, then the newest. `resolvedAt` marks one done elsewhere. Watchable: pushed when it moves.',
+        ].join('\n'),
+        responses:   { 200: { description: '`{ messages: [{ id, key, fp, kind, level, title, text, why, url, subject, source, conversation, workspace, state, result, at, updatedAt, resolvedAt? }], at }`.' } },
       },
     },
     '/my-work/queue': {
@@ -10260,6 +10334,8 @@ const routes = [
     return agentsApi(workspace ? `/conversations?workspace=${ encodeURIComponent(workspace) }` : '/conversations');
   }],
   ['GET', /^\/conversations$/, async(m, url) => conversationsAnswer(url)],
+  // The Assistant's feed (assistant-messages.mjs): what dev-api said to the person, and the agents asking them now.
+  ['GET', /^\/assistant$/, async() => assistantAnswer(readStoreDoc(assistantFile()), Object.values((await conversationDoc()).items || {}))],
   ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => {
     const held = (await conversationDoc()).items?.[m[1]];
 
@@ -12832,6 +12908,9 @@ const WATCHABLE = [
   [/^\/agent-seed\/rollout$/, 30_000],
   [/^\/workspaces$/, 5_000],
   [/^\/conversations$/, 5_000],
+  // The Assistant's feed: pushed by every message written (assistantChange); the floor is for the agents asking, read
+  // live from the conversations document.
+  [/^\/assistant$/, 5_000],
   // Published by start, stop, renew and the reaper (toolsMoved); read often only while a leased
   // tool is coming up or going, which nothing announces.
   [/^\/tools\/[a-z0-9-]+$/, toolsWatchEvery],
@@ -13832,6 +13911,7 @@ function updateAutoRun(name, id, changes) {
   }
   runs[at] = { ...runs[at], ...changes };
   autoSaveRuns(name, runs);
+  assistantRunMoved(runs[at]);
 
   return runs[at];
 }
@@ -14093,6 +14173,7 @@ async function recordAutoEvents(events) {
     }
   }
   autoAppend(fresh);
+  assistantFromEvents(fresh);
   for (const [def, run, event] of starts) {
     startAutoRun(def, run, event).catch(() => {});
   }

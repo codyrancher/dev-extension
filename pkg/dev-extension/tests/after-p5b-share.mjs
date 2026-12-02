@@ -128,9 +128,11 @@
  * request's labels and its issue's, the project view route and its OpenAPI entry, an issue's timeline PRs kept only by
  * Fixes and Related Issue and whose they are (about 900 by Phase 3's and 5b's measures, about 4,700 by Phase 5c's,
  * which counts the growth inside Phase 5a's and 5b's own pieces as well - the queue's reads among them): about 49,400 in
- * all by the strictest. Held a little above.
+ * all by the strictest. Then the Assistant's feed (2026-12-02, its spec's step 2a): assistant-messages.mjs, its document
+ * and the hooks where events are recorded and runs move, GET /assistant, its watch and its OpenAPI entry (about 9,000):
+ * about 58,500 in all by the strictest. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 49_500;
+export const AFTER_P5B_SCATTERED = 59_000;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since

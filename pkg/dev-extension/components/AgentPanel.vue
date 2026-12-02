@@ -59,6 +59,11 @@ import {
 } from '../ui';
 import { writeDraft } from '../page-memory.mjs';
 import AssistantComposer from './assistant/AssistantComposer.vue';
+import AssistantFeed from './assistant/AssistantFeed.vue';
+import {
+  assistantFeed, assistantView, followAssistant, markAssistantSeen, dismissAssistant,
+} from '../assistant';
+import { workspaceRoute } from '../home/run-action';
 import { createConversation, onConversations, heardConversations } from '../conversations';
 import { assistantLive, workbenchSnapshot, rememberAsk } from '../assistant';
 import { askContext, askTitle, depthLaunch } from '../assistant-prompts.mjs';
@@ -81,7 +86,9 @@ import { requireSetup, watchSetupStatus, setupHealth } from '../setup-status';
 import { askAgentSignin, agentSignedInAt } from '../agent-signin';
 import { signinNeeded, SIGNIN_DRAWER } from '../agent-signin.mjs';
 import { dashboardApp } from '../dashboard-app';
-import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../config/constants';
+import {
+  DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, AGENTS_ROUTE,
+} from '../config/constants';
 import {
   readDrawerState, writeDrawerState, arrange, PLACEMENTS, DEFAULT_PLACEMENT, MIN_SIZE, VIEWPORT_MARGIN, drawerLive,
 } from '../drawer';
@@ -155,7 +162,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer,
+    Box, DockPanel, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed,
   },
 
   data() {
@@ -203,6 +210,7 @@ export default {
       /** An ask made and not yet working (`{ id, text, cards, view, depth }`): said on the Assistant until it is. */
       pendingAsk:     null,
       assistantLive,
+      assistantFeed,
       ASSISTANT_TAB,
 
       placement: stored.placement,
@@ -297,6 +305,16 @@ export default {
       return signinNeeded(this.cliHealth, { cli: this.defaultCli || 'claude', signedInAt: agentSignedInAt() });
     },
 
+    /** The Assistant's feed as drawn (assistant.ts, assistant-feed.mjs): its sections and the messages shown. */
+    feedView() {
+      return assistantView();
+    },
+
+    /** What the Assistant has in front of the person: its tab on top of an open panel, with messages to show. */
+    feedSeen() {
+      return this.open && this.active === ASSISTANT_TAB ? this.feedView.shown.filter((m) => m.unseen).map((m) => `${ m.key }|${ m.fp }`).join(',') : '';
+    },
+
     /** The empty panel's starters less the one the Assistant asks itself. */
     otherPrompts() {
       return (this.prompts || []).filter((prompt) => !/^What should I work on/i.test(prompt));
@@ -317,6 +335,14 @@ export default {
    * read that it was open, so this runs once and does not have to guard against being early.
    */
   watch: {
+    /** The feed in front of the person for a moment (as the inbox's 800ms): seen, so the badge stops pulsing for it. */
+    feedSeen(now) {
+      clearTimeout(this.seenTimer);
+      if (now) {
+        this.seenTimer = setTimeout(() => markAssistantSeen(this.feedView.shown), 800);
+      }
+    },
+
     // A stylesheet rather than an inline style on the element, because `.dashboard-root` is
     // rendered by whichever layout the current route asked for and is replaced when the route
     // moves between them. A rule survives that; a style attribute set on the old element does
@@ -353,6 +379,7 @@ export default {
 
     this.stopPolling();
     clearInterval(this.pendingTimer);
+    clearTimeout(this.seenTimer);
     this.stopPendingWatch?.();
     this.endGrab();
     this.stopSignin?.();
@@ -419,6 +446,7 @@ export default {
         if (wasOpen) {
           return;
         }
+        followAssistant();
         panelPrompts().then((prompts) => {
           this.prompts = prompts;
         });
@@ -880,6 +908,30 @@ export default {
       }, 3_000);
     },
 
+    /**
+     * A feed message's button (assistant-feed.mjs actionsOf): its pull request on GitHub, its conversation - in its
+     * workspace's page, or a tab here for a drawer's - or the Automations page. Nothing starts: these only open.
+     */
+    actOn({ message, action }) {
+      const router = dashboardApp()?.config?.globalProperties?.$router;
+
+      if (action?.id === 'open-url' && message?.url) {
+        window.open(message.url, '_blank', 'noopener');
+      } else if (action?.id === 'open-conversation' && message?.conversation) {
+        if (message.workspace) {
+          router?.push(workspaceRoute(message.workspace, { open: 'conversation', focus: message.conversation })).catch(() => {});
+        } else {
+          this.show(message.conversation);
+        }
+      } else if (action?.id === 'automations') {
+        router?.push({ name: AGENTS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } }).catch(() => {});
+      }
+    },
+
+    dismissMessage(message) {
+      dismissAssistant(message);
+    },
+
     /** The ask's conversation opened: its tab, unless the person went elsewhere meanwhile. */
     openPending() {
       const asked = this.pendingAsk;
@@ -1135,6 +1187,19 @@ export default {
         label="Assistant"
         :weight="orderedSessions.length + 1"
       >
+        <!-- What dev-api says to the person (spec step 2a): above the ask, the most pressing first. -->
+        <Box
+          v-if="feedView.shown.length"
+          pad="4"
+          data-testid="assistant-feed-box"
+        >
+          <AssistantFeed
+            :sections="feedView.sections"
+            :now="assistantFeed.now"
+            @act="actOn"
+            @dismiss="dismissMessage"
+          />
+        </Box>
         <!-- Signed out, nothing here can start: said first, with the one press that fixes it (2026-12-01b, N5). -->
         <Box pad-inline="4">
           <Row

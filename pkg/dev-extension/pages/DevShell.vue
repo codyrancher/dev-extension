@@ -35,6 +35,7 @@ import VersionSheets from '../components/version/VersionSheets.vue';
 import InboxBell from '../components/InboxBell.vue';
 import ChatMark from '../components/ChatMark.vue';
 import { toggleAgentPanel } from '../overlay';
+import { followAssistant, assistantView } from '../assistant';
 import { drawerLive } from '../drawer';
 import ClusterSetup from '../components/setup/ClusterSetup.vue';
 import {
@@ -148,6 +149,11 @@ export default {
   },
 
   computed: {
+    /** The Assistant button's badge (assistant.ts, assistant-feed.mjs): red with an agent asking, amber with someone waiting. */
+    assistantBadge() {
+      return assistantView().badge;
+    },
+
     /** The newest thing waiting for a VPN login, if the tunnel is down. */
     vpnLatestAsk() {
       const asks = this.vpn && this.vpn.phase !== 'connected' ? this.vpn.asks || [] : [];
@@ -327,6 +333,8 @@ export default {
   },
 
   async mounted() {
+    // The Assistant's feed, for the header's badge on every Workbench page (spec step 2a).
+    followAssistant();
     this.stopSetupHost = registerAskHost();
     // The saved credentials checked once a day, on a person's visit (onboarding P3, section 7): never on an automated load.
     this.stopDaily = pageVisit().onVisit(() => {
@@ -694,8 +702,11 @@ export default {
         <UiIconButton
           v-if="!narrow"
           size="bar"
-          aria-label="Assistant"
+          :aria-label="assistantBadge.count ? `Assistant: ${ assistantBadge.count } for you` : 'Assistant'"
           hint="Toggle the Assistant (Ctrl+Shift+`): ask what to work on, or talk to your agent"
+          :badge="assistantBadge.count || ''"
+          :badge-tone="assistantBadge.tone"
+          :pulse="assistantBadge.pulse"
           aria-keyshortcuts="Control+Shift+Backquote"
           :aria-expanded="drawerLive.open ? 'true' : 'false'"
           :active="drawerLive.open"
