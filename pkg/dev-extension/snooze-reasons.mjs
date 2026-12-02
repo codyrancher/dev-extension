@@ -19,7 +19,12 @@
  * Pure, for tests/snooze-reasons.test.mjs. The writes are home/next-up-run.ts saveSnoozeReasons, one per press.
  */
 
+import { isBot } from './stage-derive.mjs';
+
 export const SNOOZE_REASONS_PREF = 'focus.snoozeReasons';
+
+/** A bot, whose review is no news: the page's rule (stage-derive.mjs), and Copilot's reviewer. */
+const bot = (login) => isBot(login) || /^copilot/i.test(login || '');
 export const SNOOZED_FOR_PREF = 'focus.snoozedFor';
 
 /** A reason's name is short: it is a label on a card and a heading in Snoozed. */
@@ -107,7 +112,7 @@ export function newReasonId(name, reasons = []) {
 
 /** A pull request's latest review by someone other than the person, as its time ('' for none). */
 function lastReviewAt(reviews, me) {
-  return (reviews || []).filter((r) => !same(r.login, me)).map((r) => String(r.at || '')).sort((a, b) => time(b) - time(a))[0] || '';
+  return (reviews || []).filter((r) => !same(r.login, me) && !bot(r.login)).map((r) => String(r.at || '')).sort((a, b) => time(b) - time(a))[0] || '';
 }
 
 /** An issue's linked pull requests as `repo#n:STATE`, sorted: what opened, merged or closed since shows as a difference. */
@@ -167,7 +172,7 @@ export function wokeBy(item, mark, me = '') {
         kind: 'comment', text: pr.heardBy ? `a new comment by @${ pr.heardBy }` : 'a new comment', url: String(pr.heardUrl || ''), excerpt: String(pr.heardText || ''),
       });
     }
-    for (const r of (pr.reviews || []).filter((r) => !same(r.login, me) && since(r.at, was.review))) {
+    for (const r of (pr.reviews || []).filter((r) => !same(r.login, me) && !bot(r.login) && since(r.at, was.review))) {
       out.push({ kind: 'review', text: `@${ r.login } ${ REVIEW_SAYS[r.state] || 'reviewed' }` });
     }
     if (typeof was.draft === 'boolean' && was.draft !== !!pr.draft) {

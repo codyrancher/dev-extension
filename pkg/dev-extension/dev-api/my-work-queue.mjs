@@ -54,7 +54,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 18 (2026-12-02): `heardAt`/`heardBy`, the latest comment by someone other than the person, on a PR and an issue: what
 //    wakes a card snoozed for a reason (snooze-reasons.mjs).
 // 19 (2026-12-03): `heardText`, that comment in one short line, said where the card comes back from Snoozed.
-export const MY_WORK_SHOW_VERSION = 19;
+// 20 (2026-12-03): a bot's comment is not heard (a CI retry note brought a snoozed card back).
+export const MY_WORK_SHOW_VERSION = 20;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -227,9 +228,15 @@ export function myWorkExcerpt(body) {
   return text.length > 160 ? `${ text.slice(0, 160).replace(/\s+\S*$/, '') }…` : text;
 }
 
-/** The latest comment by someone other than the person, its time, author, link and words ('' each for none): what wakes a card snoozed for a reason (snooze-reasons.mjs). */
+/**
+ * A bot's login: stage-derive.mjs isBot's rule (the page's), and Copilot's reviewer. Its comments are CI and tooling
+ * notes, never a person moving the work, so they wake no snoozed card (a github-actions "Auto-Retry Failed Run" did).
+ */
+const myWorkBot = (login) => /\[bot\]$|-bot$/i.test(login || '') || /^(github-actions|dependabot|codecov|renovate|copilot)/i.test(login || '');
+
+/** The latest comment by a person other than the person, its time, author, link and words ('' each for none): what wakes a card snoozed for a reason (snooze-reasons.mjs). */
 const myWorkHeard = (node, me) => {
-  const last = myWorkNodes(node?.comments).filter((c) => c?.createdAt && !myWorkSame(c.author?.login, me)).pop();
+  const last = myWorkNodes(node?.comments).filter((c) => c?.createdAt && !myWorkSame(c.author?.login, me) && !myWorkBot(c.author?.login)).pop();
 
   return {
     heardAt: String(last?.createdAt || ''), heardBy: String(last?.author?.login || ''), heardUrl: String(last?.url || ''), heardText: myWorkExcerpt(last?.body),

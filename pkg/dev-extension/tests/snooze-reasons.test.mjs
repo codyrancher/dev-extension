@@ -8,7 +8,7 @@ import {
 } from '../snooze-reasons.mjs';
 import { nextUp, nextUpRowActions } from '../next-up.mjs';
 import { prefsPatchCheck, prefsPatchApply } from '../prefs-patch.mjs';
-import { myWorkExcerpt } from '../dev-api/my-work-queue.mjs';
+import { myWorkExcerpt, myWorkShow } from '../dev-api/my-work-queue.mjs';
 
 const T0 = '2026-12-02T10:00:00Z';
 const later = (min) => new Date(Date.parse(T0) + min * 60_000).toISOString();
@@ -223,4 +223,22 @@ test('the comment that brought a card back, in one short line, and Done from Sno
   const out = prefsPatchApply({ focus: { snoozed: { 'o/r#1': later(60) }, snoozedFor: { 'o/r#1': mark } } }, ops).focus;
 
   assert.deepEqual([out.done, out.snoozed, out.snoozedFor], [{ 'o/r#1': T0 }, {}, {}]);
+});
+
+test('a bot is never news: its comment is not heard, its review wakes nothing', () => {
+  const node = {
+    __typename: 'Issue',
+    comments: {
+      nodes: [
+        { createdAt: '2026-12-01T00:00:00Z', url: 'u1', body: 'Please retest.', author: { login: 'ana' } },
+        { createdAt: '2026-12-02T00:00:00Z', url: 'u2', body: 'Auto-Retry Failed Run', author: { login: 'github-actions' } },
+        { createdAt: '2026-12-02T01:00:00Z', url: 'u3', body: 'Coverage', author: { login: 'codecov[bot]' } },
+      ],
+    },
+  };
+
+  assert.deepEqual([myWorkShow(node, 'me').heardBy, myWorkShow(node, 'me').heardText], ['ana', 'Please retest.']);
+  const mark = { reason: 'r', at: T0, was: fingerprintOf(prCard(), 'me') };
+
+  assert.deepEqual(wokeBy(prCard({ reviews: [{ login: 'copilot-pull-request-reviewer', state: 'COMMENTED', at: later(5) }] }), mark, 'me'), []);
 });
