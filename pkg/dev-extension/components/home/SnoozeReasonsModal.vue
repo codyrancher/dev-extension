@@ -1,0 +1,442 @@
+<script>
+/**
+ * Snooze with a reason (snooze-reasons.mjs, 2026-12-02), in one modal with two views:
+ *   - `pick`, for a card: the person's reasons, one press each, or a new one typed; the card sleeps until it changes;
+ *   - `edit`, "Edit reasons": every reason's name to change, and Delete, which brings its snoozed cards back.
+ * The widget does the writes (NextUpWidget: home/next-up-run.ts saveSnoozeReasons); this only asks.
+ */
+import {
+  Box, Row, Spacer, Stack, UiButton, UiIcon, UiIconButton, UiInput, UiMenuItem, UiModal, UiText,
+} from '../../ui';
+import { reasonName, reasonNamed, editReasonsProblem } from '../../snooze-reasons.mjs';
+
+export default {
+  name: 'SnoozeReasonsModal',
+
+  components: {
+    Box, Row, Spacer, Stack, UiButton, UiIcon, UiIconButton, UiInput, UiMenuItem, UiModal, UiText,
+  },
+
+  props: {
+    /** `pick` (a card to snooze) or `edit` (the reasons themselves). */
+    mode: {
+      type:    String,
+      default: 'pick',
+    },
+    /** The card's title, in pick: what is being snoozed. */
+    title: {
+      type:    String,
+      default: '',
+    },
+    /** The person's reasons (snoozeReasons): `{ id, name }` each, the most recently used first. */
+    reasons: {
+      type:    Array,
+      default: () => [],
+    },
+    /** How many cards each reason has asleep, by id. */
+    asleep: {
+      type:    Object,
+      default: () => ({}),
+    },
+    /** A write on its way, and why the last one did not happen. */
+    busy: {
+      type:    Boolean,
+      default: false,
+    },
+    error: {
+      type:    String,
+      default: '',
+    },
+  },
+
+  emits: ['snooze', 'save', 'close'],
+
+  data() {
+    return {
+      view: this.mode, typed: '', names: {}, deleted: [], removing: '',
+    };
+  },
+
+  computed: {
+    /** The reason the typed name already is, if any: Snooze uses it rather than adding a second of that name. */
+    typedReason() {
+      return reasonNamed(this.reasons, this.typed);
+    },
+
+    edits() {
+      return { names: this.names, deleted: this.deleted };
+    },
+
+    problem() {
+      return editReasonsProblem(this.reasons, this.edits);
+    },
+
+    changed() {
+      return this.deleted.length > 0 || this.reasons.some((r) => this.names[r.id] !== undefined && reasonName(this.names[r.id]) !== r.name);
+    },
+
+    modalTitle() {
+      return this.view === 'edit' ? 'Edit reasons' : 'Snooze until it changes';
+    },
+  },
+
+  mounted() {
+    this.focusFirst();
+  },
+
+  methods: {
+    focusFirst() {
+      this.$nextTick(() => {
+        const el = this.view === 'pick' && !this.reasons.length ? this.$refs.typed?.$el?.querySelector('input') : null;
+
+        el?.focus();
+      });
+    },
+
+    count(id) {
+      return Number(this.asleep[id]) || 0;
+    },
+
+    countSay(id) {
+      const n = this.count(id);
+
+      return n ? `${ n } snoozed` : 'none snoozed';
+    },
+
+    pick(reason) {
+      if (!this.busy) {
+        this.$emit('snooze', { id: reason.id });
+      }
+    },
+
+    snoozeTyped() {
+      const name = reasonName(this.typed);
+
+      if (!name || this.busy) {
+        return;
+      }
+      this.$emit('snooze', this.typedReason ? { id: this.typedReason.id } : { name });
+    },
+
+    nameOf(r) {
+      return this.names[r.id] ?? r.name;
+    },
+
+    rename(r, value) {
+      this.names = { ...this.names, [r.id]: value };
+    },
+
+    remove(id) {
+      this.deleted = [...new Set([...this.deleted, id])];
+      this.removing = '';
+    },
+
+    keep(id) {
+      this.deleted = this.deleted.filter((d) => d !== id);
+    },
+
+    toEdit() {
+      this.view = 'edit';
+    },
+
+    back() {
+      this.names = {};
+      this.deleted = [];
+      this.removing = '';
+      if (this.mode === 'pick') {
+        this.view = 'pick';
+      } else {
+        this.$emit('close');
+      }
+    },
+
+    save() {
+      if (!this.busy && this.changed && !this.problem) {
+        this.$emit('save', { names: { ...this.names }, deleted: [...this.deleted] });
+      }
+    },
+  },
+};
+</script>
+
+<template>
+  <UiModal
+    width="sm"
+    :title="modalTitle"
+    :subtitle="view === 'pick' ? title : ''"
+    testid="snooze-reasons"
+    @close="$emit('close')"
+  >
+    <!-- Pick: the reasons, one press each, then a new one typed. -->
+    <Stack
+      v-if="view === 'pick'"
+      gap="4"
+    >
+      <UiText
+        as="p"
+        size="sm"
+        tone="secondary"
+      >
+        It moves to Snoozed and comes back by itself when someone else comments, reviews or pushes to it, saying why.
+      </UiText>
+      <Stack
+        v-if="reasons.length"
+        gap="1"
+        role="group"
+        aria-label="Your reasons"
+        data-testid="snooze-reasons-list"
+      >
+        <UiText
+          size="xs"
+          weight="semibold"
+          tone="muted"
+        >
+          Your reasons
+        </UiText>
+        <UiMenuItem
+          v-for="r in reasons"
+          :key="r.id"
+          :disabled="busy"
+          :data-testid="`snooze-reason-${ r.id }`"
+          @click="pick(r)"
+        >
+          <Box
+            min-width="16px"
+            :shrink="false"
+          >
+            <UiIcon
+              name="icon-pause"
+              size="sm"
+              tone="muted"
+            />
+          </Box>
+          <Box
+            fill
+            min-width="0"
+          >
+            <UiText
+              size="sm"
+              truncate
+            >
+              {{ r.name }}
+            </UiText>
+          </Box>
+          <UiText
+            size="xs"
+            tone="muted"
+            tabular
+          >
+            {{ countSay(r.id) }}
+          </UiText>
+        </UiMenuItem>
+      </Stack>
+      <Stack gap="1">
+        <UiText
+          size="xs"
+          weight="semibold"
+          tone="muted"
+        >
+          {{ reasons.length ? 'Or a new reason' : 'A reason' }}
+        </UiText>
+        <Row
+          gap="2"
+          align="center"
+        >
+          <Box fill>
+            <UiInput
+              ref="typed"
+              v-model="typed"
+              placeholder="e.g. Waiting on the backend"
+              aria-label="A new reason"
+              data-testid="snooze-reason-new"
+              @keydown.enter="snoozeTyped"
+            />
+          </Box>
+          <UiButton
+            variant="primary"
+            :disabled="!typed.trim() || busy"
+            data-testid="snooze-reason-new-snooze"
+            @click="snoozeTyped"
+          >
+            Snooze
+          </UiButton>
+        </Row>
+        <UiText
+          v-if="typedReason"
+          size="xs"
+          tone="muted"
+        >
+          That is your reason “{{ typedReason.name }}”: Snooze uses it.
+        </UiText>
+      </Stack>
+      <UiText
+        v-if="error"
+        size="sm"
+        tone="error"
+        role="alert"
+      >
+        {{ error }}
+      </UiText>
+    </Stack>
+
+    <!-- Edit: each reason's name, and Delete, which brings its cards back. -->
+    <Stack
+      v-else
+      gap="4"
+    >
+      <UiText
+        as="p"
+        size="sm"
+        tone="secondary"
+      >
+        A new name stays on every card snoozed with it. Deleting a reason brings its snoozed cards back.
+      </UiText>
+      <UiText
+        v-if="!reasons.length"
+        size="sm"
+        tone="muted"
+      >
+        No reasons yet. Snooze a card with a reason to add one.
+      </UiText>
+      <Stack
+        v-else
+        gap="2"
+        data-testid="snooze-reasons-edit"
+      >
+        <Row
+          v-for="r in reasons"
+          :key="r.id"
+          gap="2"
+          align="center"
+          :data-testid="`snooze-reason-edit-${ r.id }`"
+        >
+          <template v-if="deleted.includes(r.id)">
+            <Box
+              fill
+              min-width="0"
+            >
+              <UiText
+                size="sm"
+                tone="muted"
+                truncate
+              >
+                “{{ r.name }}” is deleted on Save{{ count(r.id) ? `, and its ${ count(r.id) } snoozed come back` : '' }}
+              </UiText>
+            </Box>
+            <UiButton
+              variant="link"
+              size="small"
+              flush
+              @click="keep(r.id)"
+            >
+              Undo
+            </UiButton>
+          </template>
+          <template v-else>
+            <Box
+              fill
+              min-width="0"
+            >
+              <UiInput
+                :model-value="nameOf(r)"
+                size="sm"
+                :aria-label="`The reason ${ r.name }`"
+                @update:model-value="rename(r, $event)"
+                @keydown.enter="save"
+              />
+            </Box>
+            <UiText
+              size="xs"
+              tone="muted"
+              tabular
+            >
+              {{ countSay(r.id) }}
+            </UiText>
+            <UiIconButton
+              v-if="removing !== r.id"
+              icon="icon-trash"
+              size="sm"
+              :aria-label="`Delete the reason ${ r.name }`"
+              :data-testid="`snooze-reason-delete-${ r.id }`"
+              @click="removing = r.id"
+            />
+            <Row
+              v-else
+              gap="1"
+              role="group"
+              :aria-label="`Delete the reason ${ r.name }?`"
+            >
+              <UiButton
+                variant="danger"
+                size="xs"
+                :data-testid="`snooze-reason-delete-yes-${ r.id }`"
+                @click="remove(r.id)"
+              >
+                {{ count(r.id) ? `Delete, ${ count(r.id) } back` : 'Delete' }}
+              </UiButton>
+              <UiButton
+                variant="tertiary"
+                size="xs"
+                @click="removing = ''"
+              >
+                Keep
+              </UiButton>
+            </Row>
+          </template>
+        </Row>
+      </Stack>
+      <UiText
+        v-if="problem || error"
+        size="sm"
+        tone="error"
+        role="alert"
+      >
+        {{ problem || error }}
+      </UiText>
+    </Stack>
+
+    <template #footer>
+      <Row
+        gap="2"
+        align="center"
+      >
+        <UiButton
+          v-if="view === 'pick' && reasons.length"
+          variant="link"
+          size="small"
+          flush
+          data-testid="snooze-reasons-edit-open"
+          @click="toEdit"
+        >
+          Edit reasons…
+        </UiButton>
+        <UiButton
+          v-if="view === 'edit' && mode === 'pick'"
+          variant="link"
+          size="small"
+          flush
+          left-icon="chevron-left"
+          @click="back"
+        >
+          Back
+        </UiButton>
+        <Spacer />
+        <UiButton
+          variant="tertiary"
+          @click="view === 'edit' && mode === 'pick' ? back() : $emit('close')"
+        >
+          Cancel
+        </UiButton>
+        <UiButton
+          v-if="view === 'edit'"
+          variant="primary"
+          :disabled="!changed || !!problem || busy"
+          data-testid="snooze-reasons-save"
+          @click="save"
+        >
+          Save
+        </UiButton>
+      </Row>
+    </template>
+  </UiModal>
+</template>

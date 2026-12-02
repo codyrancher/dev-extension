@@ -557,7 +557,7 @@ test('every Next up runner refuses without a press, and every start asks the set
   const run = fs.readFileSync(path.join(here, '..', 'home', 'next-up-run.ts'), 'utf8');
   const runners = [...run.matchAll(/export async function (\w+)\(([^)]*)\)/g)];
 
-  assert.deepEqual(runners.map((m) => m[1]), ['startNextUp', 'startNextUpPrompt', 'markNextUp', 'undoDoneNextUp', 'unsnoozeNextUp']);
+  assert.deepEqual(runners.map((m) => m[1]), ['startNextUp', 'startNextUpPrompt', 'markNextUp', 'saveSnoozeReasons', 'undoDoneNextUp', 'unsnoozeNextUp']);
   for (const [, name] of runners) {
     const body = run.slice(run.indexOf(`export async function ${ name }(`));
 

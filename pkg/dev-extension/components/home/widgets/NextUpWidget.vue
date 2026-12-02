@@ -75,8 +75,14 @@ import {
 } from '../../../home/next-up-data';
 import { duty, watchDuty } from '../../../home/interrupt-duty';
 import {
-  startNextUp, startNextUpPrompt, markNextUp, unsnoozeNextUp, undoDoneNextUp,
+  startNextUp, startNextUpPrompt, markNextUp, unsnoozeNextUp, undoDoneNextUp, saveSnoozeReasons,
 } from '../../../home/next-up-run';
+import {
+  snoozeReasons, newReasonId, wokeBy, sayWoke, reasonSnoozable, snoozeForOps, clearSnoozeOps, editReasonsOps, withReasonRows, snoozedGroups,
+} from '../../../snooze-reasons.mjs';
+import { agoOf } from '../../../assistant-feed.mjs';
+import SnoozeReasonsModal from '../SnoozeReasonsModal.vue';
+import SnoozedSection from '../SnoozedSection.vue';
 import { workspaceEmbeds } from '../../../home/open-workspace';
 import { markConversationRead } from '../../../conversation-reads';
 import { taskDone } from '../../../task-done';
@@ -173,7 +179,7 @@ export default {
   components: {
     Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton,
     UiText, WorkspaceModal,
-    NextUpFilterBar, QueueSyncLine, WorkbenchViews, WorkbenchFilterField,
+    NextUpFilterBar, QueueSyncLine, WorkbenchViews, WorkbenchFilterField, SnoozeReasonsModal, SnoozedSection,
   },
 
   props: {
@@ -202,8 +208,10 @@ export default {
       /** How many cards one row of the grid holds at this width (280px minimum, 10px gap; three on a phone). */
       perRow: 0,
       HERO_FILLED, MENU_MIN, MENU_MAX, REVIEWER_STATES, REVIEWERS_SHOWN, SECTION_COLORS, WORKBENCH_STEP,
-      /** Groups shown whole, and groups whose snoozed rows are shown. */
-      whole: {}, snoozedOpen: {},
+      /** Groups shown whole. */
+      whole: {},
+      /** Snooze with a reason (snooze-reasons.mjs): the modal, `{ mode: 'pick' | 'edit', item }` or null, and its write. */
+      reasonModal: null, reasonBusy: false, reasonError: '',
       /** The list as it was when focus went into it, held still (criterion 29), and its order then. */
       frozen: null, frozenAt: 0, frozenFlat: null, frozenRanks: null,
       /** What the live regions say: a new agent asking, and "N new" per group. */
@@ -359,7 +367,7 @@ export default {
       const marks = home.prefs?.focus || {};
 
       return nextUp(this.items, {
-        ...this.scope, hideRules: this.config.hideRules || [], snoozed: marks.snoozed || {}, done: marks.done || {}, finished: this.data.finished, interruptDuty: this.duty.on,
+        ...this.scope, hideRules: this.config.hideRules || [], snoozed: marks.snoozed || {}, snoozedFor: marks.snoozedFor || {}, me: this.work.login || '', done: marks.done || {}, finished: this.data.finished, interruptDuty: this.duty.on,
       });
     },
 
@@ -645,6 +653,53 @@ export default {
     /** Every card on show, in order: what the page reads its cards' details for. */
     visible() {
       return this.sections.flatMap((s) => s.shown);
+    },
+
+    /** The person's snooze reasons (snooze-reasons.mjs), the most recently used first. */
+    reasons() {
+      return snoozeReasons(home.prefs?.focus || {});
+    },
+
+    /** How many cards each reason has asleep, in every tab: the modal's "3 snoozed". */
+    asleepByReason() {
+      const marks = home.prefs?.focus?.snoozedFor || {};
+      const out = {};
+
+      for (const item of this.listedAll.groups.flatMap((g) => g.snoozed)) {
+        const id = marks[item.key]?.reason;
+
+        if (id) {
+          out[id] = (out[id] || 0) + 1;
+        }
+      }
+
+      return out;
+    },
+
+    /** The Snoozed section: the snoozed cards of this tab and filter, under their reasons, then those snoozed for a while. */
+    snoozedSections() {
+      return snoozedGroups(this.allSnoozed.map((item) => ({ ...item, snoozeKey: snoozeKeyOf(item) })), home.prefs?.focus || {}, this.reasons);
+    },
+
+    /**
+     * The cards back from a snooze for a reason, by key: `{ name, ago, why }`, said on the card ("Snoozed for “X” 3 days
+     * ago · back: a new comment by @ana") until it is snoozed again or cleared.
+     */
+    wokeMap() {
+      const marks = home.prefs?.focus?.snoozedFor || {};
+      const names = Object.fromEntries(this.reasons.map((r) => [r.id, r.name]));
+      const out = {};
+
+      for (const item of this.listed.items) {
+        const mark = marks[item.key];
+        const woke = mark && names[mark.reason] && reasonSnoozable(item) ? wokeBy(item, mark, this.work.login || '') : [];
+
+        if (woke.length) {
+          out[item.key] = { name: names[mark.reason], reason: mark.reason, ago: agoOf(mark.at), why: sayWoke(woke) };
+        }
+      }
+
+      return out;
     },
 
     allSnoozed() {
@@ -1222,14 +1277,21 @@ export default {
     sheetItems(item) {
       const { menu } = this.actionsOf(item);
       const row = (m) => ({ id: `m${ menu.indexOf(m) }`, label: m.label, icon: m.external ? 'icon-external-link' : '' });
-      const snoozes = menu.filter((m) => String(m.id).startsWith('snooze'));
+      // The reasons first, then the lengths (snooze-reasons.mjs reasonRows): "Waiting on backend", "With a reason…", "1 hour".
+      const snoozing = (m) => String(m.id).startsWith('snooze') || String(m.id).startsWith('reason');
+      const snoozes = menu.filter(snoozing);
+      const short = (label) => {
+        const rest = label.replace(/^Snooze:? /, '');
+
+        return /^with /.test(rest) ? `W${ rest.slice(1) }` : rest;
+      };
 
       return [
         ...menu.filter((m) => m.group === 'look').map(row),
         // One length is a row of its own ("Snooze 1 hour"); several open in place under "Snooze…".
         ...(snoozes.length === 1 ? [{ ...row(snoozes[0]), icon: 'icon-pause' }] : []),
-        ...(snoozes.length > 1 ? [{ id: 'snooze', label: 'Snooze…', icon: 'icon-pause', children: snoozes.map((m) => ({ ...row(m), label: m.label.replace(/^Snooze /, '') })) }] : []),
-        ...menu.filter((m) => m.group !== 'look' && !String(m.id).startsWith('snooze')).map(row),
+        ...(snoozes.length > 1 ? [{ id: 'snooze', label: 'Snooze…', icon: 'icon-pause', children: snoozes.map((m) => ({ ...row(m), label: short(m.label) })) }] : []),
+        ...menu.filter((m) => m.group !== 'look' && !snoozing(m)).map(row),
       ];
     },
 
@@ -1494,7 +1556,8 @@ export default {
       const line = Math.max((root.querySelector('[data-testid="workbench-jump-bar"]')?.getBoundingClientRect().bottom || 0) + 24, window.innerHeight * 0.35);
       let current = '';
 
-      for (const section of this.sections) {
+      // Snoozed last, after the sections (snooze-reasons.mjs).
+      for (const section of [...this.sections, ...(this.allSnoozed.length ? [{ id: 'snoozed' }] : [])]) {
         const at = root.querySelector(`[data-testid="workbench-section-${ section.id }"]`);
 
         if (at && at.getBoundingClientRect().top <= line) {
@@ -1570,7 +1633,8 @@ export default {
     },
 
     actionsOf(item) {
-      const actions = nextUpRowActions(item);
+      // Snooze with a reason: the last few reasons one press each, and "Snooze with a reason…" (snooze-reasons.mjs).
+      const actions = withReasonRows(nextUpRowActions(item), item, this.reasons);
 
       if (this.started[item.key]) {
         return { ...actions, primary: { id: 'open-started', label: 'Open it', opens: true } };
@@ -1822,6 +1886,10 @@ export default {
         }
       } else if (m.id === 'open-drawer') {
         await this.openDrawer(item);
+      } else if (m.id === 'reason-pick') {
+        this.openReasons(item);
+      } else if (m.reason) {
+        await this.snoozeFor(item, { id: m.reason });
       } else if (m.id.startsWith('snooze')) {
         await this.mark(item, { snoozeUntil: m.until, label: String(m.label || '').replace(/^Snooze /, '') });
       } else if (m.id === 'done') {
@@ -1876,6 +1944,10 @@ export default {
       });
 
       if (done.ok) {
+        // A card is snoozed one way at a time: a timed snooze takes its reason off.
+        if (!mark.done && home.prefs?.focus?.snoozedFor?.[item.key]) {
+          await saveSnoozeReasons(clearSnoozeOps(item.key), pressNow());
+        }
         // Done on a discussion's card is reading it, as of what the agent last said: its tab and highlight clear too.
         if (mark.done) {
           for (const result of item.data?.discussion?.results || []) {
@@ -1892,10 +1964,86 @@ export default {
     },
 
     async unsnooze(item) {
-      // Under the key it was snoozed by (a question's is that question's).
+      // Under the key it was snoozed by (a question's is that question's); one for a reason, by its own key.
       const snoozed = { ...item, key: snoozeKeyOf(item) };
+      const focus = home.prefs?.focus || {};
 
-      await unsnoozeNextUp(snoozed, pressNow());
+      if (focus.snoozedFor?.[item.key]) {
+        await saveSnoozeReasons(clearSnoozeOps(item.key), pressNow());
+      }
+      if (focus.snoozed?.[snoozed.key] || !focus.snoozedFor?.[item.key]) {
+        await unsnoozeNextUp(snoozed, pressNow());
+      }
+    },
+
+    // ── Snooze with a reason (snooze-reasons.mjs, 2026-12-02) ──
+
+    /** The reasons for a card: one press snoozes it until it changes. */
+    openReasons(item) {
+      this.reasonError = '';
+      this.reasonModal = { mode: 'pick', item };
+    },
+
+    /** Edit reasons, from the Snoozed section. */
+    openEditReasons() {
+      this.reasonError = '';
+      this.reasonModal = { mode: 'edit', item: null };
+    },
+
+    /** A card snoozed for a reason (`id`), or for a new one (`name`), until it changes; again for a card that is back. */
+    async snoozeFor(item, { id = '', name = '' }) {
+      if (!item) {
+        return;
+      }
+      const reasonId = id || newReasonId(name, this.reasons);
+      const label = name || this.reasons.find((r) => r.id === id)?.name || '';
+      const ops = snoozeForOps(item, {
+        id: reasonId, name, isNew: !id, me: this.work.login || '',
+      });
+
+      this.errors = { ...this.errors, [item.key]: '' };
+      this.reasonError = '';
+      this.reasonBusy = true;
+      this.busy = item.key;
+      const done = await saveSnoozeReasons(ops, pressNow()).finally(() => {
+        this.reasonBusy = false;
+        this.busy = '';
+      });
+
+      if (!done.ok) {
+        if (this.reasonModal) {
+          this.reasonError = done.error || 'That did not save.';
+        } else if (!done.cancelled) {
+          this.errors = { ...this.errors, [item.key]: done.error || 'That did not work.' };
+        }
+
+        return;
+      }
+      this.reasonModal = null;
+      this.settle(item, `✓ Snoozed: ${ label }, until it changes`, (press) => saveSnoozeReasons(clearSnoozeOps(item.key), press));
+      this.clear(item);
+      this.notice(`${ item.title } is in Snoozed until it changes.`);
+      this.focusAfter(item, true);
+    },
+
+    /** A card back from a snooze: its "snoozed before" line taken off, the card staying. */
+    async clearWoke(item) {
+      await saveSnoozeReasons(clearSnoozeOps(item.key), pressNow());
+    },
+
+    /** Edit reasons' Save: names changed, reasons deleted with their cards' marks. */
+    async saveReasonEdits(edits) {
+      this.reasonBusy = true;
+      this.reasonError = '';
+      const done = await saveSnoozeReasons(editReasonsOps(home.prefs?.focus || {}, edits), pressNow()).finally(() => {
+        this.reasonBusy = false;
+      });
+
+      if (done.ok) {
+        this.reasonModal = null;
+      } else {
+        this.reasonError = done.error || 'That did not save.';
+      }
     },
 
     /**
@@ -2386,6 +2534,27 @@ export default {
                     {{ section.items.length }}
                   </UiText>
                 </UiChip>
+                <!-- Snoozed, last: where a snoozed card went (snooze-reasons.mjs). -->
+                <UiChip
+                  v-if="allSnoozed.length"
+                  size="sm"
+                  :selected="pinned && inView === 'snoozed'"
+                  data-testid="workbench-jump-snoozed"
+                  @click="jumpTo('snoozed')"
+                >
+                  <UiDot
+                    size="sm"
+                    color="var(--status-idle)"
+                  />
+                  Snoozed
+                  <UiText
+                    as="span"
+                    size="xs"
+                    tone="muted"
+                  >
+                    {{ allSnoozed.length }}
+                  </UiText>
+                </UiChip>
               </Row>
             </Box>
           </StickyBar>
@@ -2787,9 +2956,49 @@ export default {
                   </template>
                   <!-- What a press here said back: a refusal, or that what was read has not caught up yet. -->
                   <template
-                    v-if="errors[item.key] || cleared[item.key]"
+                    v-if="errors[item.key] || cleared[item.key] || wokeMap[item.key]"
                     #detail
                   >
+                    <!-- Back from a snooze for a reason: which, and why it is back, until snoozed again or cleared. -->
+                    <Row
+                      v-if="wokeMap[item.key]"
+                      gap="2"
+                      align="baseline"
+                      wrap
+                      data-testid="next-up-woke"
+                    >
+                      <UiIcon
+                        name="icon-pause"
+                        size="sm"
+                        tone="muted"
+                      />
+                      <UiText
+                        size="sm"
+                        tone="secondary"
+                      >
+                        Snoozed for “{{ wokeMap[item.key].name }}” {{ wokeMap[item.key].ago }} · back: {{ wokeMap[item.key].why }}
+                      </UiText>
+                      <UiButton
+                        variant="link"
+                        size="small"
+                        flush
+                        data-testid="next-up-woke-again"
+                        @click="snoozeFor(item, { id: wokeMap[item.key].reason })"
+                      >
+                        Snooze again
+                      </UiButton>
+                      <UiButton
+                        variant="link"
+                        size="small"
+                        flush
+                        muted
+                        :aria-label="`Clear “snoozed for ${ wokeMap[item.key].name }” on ${ cardTitle(item) }`"
+                        data-testid="next-up-woke-clear"
+                        @click="clearWoke(item)"
+                      >
+                        Clear
+                      </UiButton>
+                    </Row>
                     <UiText
                       v-if="errors[item.key]"
                       size="sm"
@@ -2986,50 +3195,32 @@ export default {
             </UiLink>
           </Row>
 
-          <Row
-            v-if="!loading && allSnoozed.length"
-            gap="2"
-            wrap
-          >
-            <UiButton
-              v-if="allSnoozed.length"
-              variant="link"
-              size="small"
-              @click="snoozedOpen = { ...snoozedOpen, all: !snoozedOpen.all }"
-            >
-              {{ allSnoozed.length }} snoozed
-            </UiButton>
-          </Row>
-          <UiList
-            v-if="snoozedOpen.all && allSnoozed.length"
-            grid
-            min-card="280px"
-            :max-cols="3"
-            label="Workbench, snoozed"
-          >
-            <UiItemCard
-              v-for="item in allSnoozed"
-              :key="item.key"
-              tone="muted"
-            >
-              <template #title>
-                {{ cardTitle(item) }}
-              </template>
-              <template #footer>
-                <UiButton
-                  variant="secondary"
-                  @click="unsnooze(item)"
-                >
-                  Unsnooze
-                </UiButton>
-              </template>
-            </UiItemCard>
-          </UiList>
+          <!-- Snoozed (snooze-reasons.mjs, 2026-12-02): its own section, the cards under their reasons, each with Unsnooze. -->
+          <SnoozedSection
+            v-if="!loading && snoozedSections.length"
+            :groups="snoozedSections"
+            :title-of="cardTitle"
+            :editable="reasons.length > 0"
+            @unsnooze="unsnooze"
+            @edit="openEditReasons"
+          />
         </Stack>
       </Stack>
     </Box>
 
 
+    <SnoozeReasonsModal
+      v-if="reasonModal"
+      :mode="reasonModal.mode"
+      :title="reasonModal.item ? cardTitle(reasonModal.item) : ''"
+      :reasons="reasons"
+      :asleep="asleepByReason"
+      :busy="reasonBusy"
+      :error="reasonError"
+      @snooze="snoozeFor(reasonModal.item, $event)"
+      @save="saveReasonEdits"
+      @close="reasonModal = null"
+    />
     <WorkspaceModal
       v-if="modal"
       :name="modal.name"

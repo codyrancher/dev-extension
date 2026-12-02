@@ -18,8 +18,8 @@ test('Undo only where it is true: Snooze and Done have it; a start has none', ()
   const widget = read('components/home/widgets/NextUpWidget.vue');
   const settles = [...widget.matchAll(/this\.settle\(item, ([^;]*)\);/g)].map((m) => m[1]);
 
-  // A start settles with no Undo, and "Open it"; only Snooze and Done pass one.
-  assert.deepEqual(settles.filter((args) => /\(press\) =>/.test(args)).length, 1);
+  // A start settles with no Undo, and "Open it"; only Snooze and Done pass one, and since 2026-12-02 Snooze with a reason.
+  assert.deepEqual(settles.filter((args) => /\(press\) =>/.test(args)).length, 2);
   assert.match(widget, /this\.settle\(item, `✓ Started in \$\{ done\.workspace \|\| 'its workspace' \}`, null, done\);/);
   // Nothing is answered or marked inside a card any more (the person, 2026-11-27).
   assert.doesNotMatch(widget, /Answer sent|markDrafts/);

@@ -25,6 +25,10 @@ export interface NextUpMarks {
   snoozed: Record<string, string>;
   /** Card key to when it was dealt with, so it does not come straight back. */
   done: Record<string, string>;
+  /** Snooze with a reason (snooze-reasons.mjs): the person's reasons by id. */
+  snoozeReasons?: Record<string, { name: string; at: string }>;
+  /** Card key to its reason, when, and what it was then: asleep until it changes from that. */
+  snoozedFor?: Record<string, { reason: string; at: string; was: Record<string, unknown> }>;
 }
 
 export interface DevPrefs {

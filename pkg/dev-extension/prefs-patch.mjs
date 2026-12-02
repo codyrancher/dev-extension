@@ -34,6 +34,10 @@ export const PREFS_PATCH_FIELDS = {
   // Next up's Snooze and Done, by card key (home/next-up-run.ts), under the name they were first kept by.
   'focus.snoozed':  'map',
   'focus.done':     'map',
+  // Snooze with a reason (snooze-reasons.mjs, 2026-12-02): the person's reasons by id, `{ name, at }`, and the cards
+  // snoozed for one by key, `{ reason, at, was }`, asleep until the card changes from `was`.
+  'focus.snoozeReasons': 'map',
+  'focus.snoozedFor':    'map',
   // The discussions open under findings and threads, by `<repo>#<pr>:<comment>` (open-discussions.ts).
   discussions:      'map',
   // First-run onboarding state: quick setup completion, preferred GitHub login, and Notes backup opt-in.

@@ -213,6 +213,26 @@ export async function markNextUp(item: Json, mark: { snoozeUntil?: string; done?
   }
 }
 
+/**
+ * Snooze with a reason (snooze-reasons.mjs, 2026-12-02): a card snoozed for one, snoozed again or cleared, and the Edit
+ * reasons modal's renames and deletions - each one save of the operations snooze-reasons.mjs builds, on a press.
+ */
+export async function saveSnoozeReasons(ops: Json[], press: Event | null): Promise<NextUpResult> {
+  if (!pressed(press)) {
+    return NOT_PRESSED;
+  }
+  if (!ops.length) {
+    return { ok: true };
+  }
+  try {
+    await patchPrefs(ops as Json);
+
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error)?.message || String(e) };
+  }
+}
+
 /** Undo Done: the done mark taken away, on a press. */
 export async function undoDoneNextUp(item: Json, press: Event | null): Promise<NextUpResult> {
   if (!pressed(press)) {

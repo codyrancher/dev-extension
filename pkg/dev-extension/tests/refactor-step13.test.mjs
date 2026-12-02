@@ -234,7 +234,7 @@ test('the operations: set, delete, add and remove, on a field, a list, a map and
 test('what is refused, before anything is read: an op not one of four, a path not in the table, add or remove off a list or of a non-string, a set of the wrong kind, too many, `__proto__`', () => {
   // And the open discussions since 2026-11-19, the person's rather than a browser's (open-discussions.ts), Next
   // up's interrupt duty since 2026-11-27 (home/interrupt-duty.ts), Next up's filter since 2026-12-01 (next-up-filter.mjs), and the conversations closed since then.
-  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.snoozed', 'focus.done', 'discussions', 'setupDone', 'githubUser', 'notesBackup', 'setupLater', 'inbox', 'interruptDuty', 'focus.nextUpFilter', 'focus.nextUpRepo', 'focus.nextUpHidden', 'focus.nextUpMilestones', 'focus.nextUpSearch', 'focus.nextUpView', 'focus.nextUpViews', 'firstSteps', 'closedConversations']);
+  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.snoozed', 'focus.done', 'focus.snoozeReasons', 'focus.snoozedFor', 'discussions', 'setupDone', 'githubUser', 'notesBackup', 'setupLater', 'inbox', 'interruptDuty', 'focus.nextUpFilter', 'focus.nextUpRepo', 'focus.nextUpHidden', 'focus.nextUpMilestones', 'focus.nextUpSearch', 'focus.nextUpView', 'focus.nextUpViews', 'firstSteps', 'closedConversations']);
   // A map's key is whatever follows its name: Next up's keys have colons, slashes and dots.
   assert.deepEqual(prefsPatchPath('focus.snoozed.github:rancher/ui.plugins#12'), { field: 'focus.snoozed', key: 'github:rancher/ui.plugins#12' });
   assert.deepEqual(prefsPatchPath('seen.lte-pr-1'), { field: 'seen', key: 'lte-pr-1' });
@@ -803,6 +803,8 @@ test('every page site that writes the preferences makes one patchPrefs per save,
       /await patchPrefs\(\[\{ op: 'delete', path: `focus\.snoozed\.\$\{ item\.key \}` \}\]\)/,
       // Undo of a Done, on its own press (2026-11-27).
       /await patchPrefs\(\[\{ op: 'delete', path: `focus\.done\.\$\{ item\.key \}` \}\]\)/,
+      // Snooze with a reason (2026-12-02): one save of snooze-reasons.mjs's operations per press.
+      /await patchPrefs\(ops as Json\);/,
     ],
     // The Assistant's feed (2026-12-02): its seen and dismissed marks, the inbox's map, keyed `ai:<message key>`.
     'assistant.ts': [

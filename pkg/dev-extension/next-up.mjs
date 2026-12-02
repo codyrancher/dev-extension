@@ -19,6 +19,7 @@ import { unreadByWorkspace, conversationReadAt } from './conversation-unread.mjs
 import { actionApplies } from './action-applies.mjs';
 import { queueFacts } from './stage-facts.mjs';
 import { workspaceItemName } from './first-run-copy.mjs';
+import { wokeBy, reasonSnoozable } from './snooze-reasons.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
@@ -1399,10 +1400,12 @@ export function stillSnoozed(until, now = Date.now()) {
  * - scoped to the widget's repositories, and the hidden rules taken out, except agents, which are never
  *   filtered;
  * - one row per subject; Done and Snooze applied;
- * - ranked by the table, and split into its groups. `snoozed` is what a snooze hides, for "N snoozed".
+ * - ranked by the table, and split into its groups. `snoozed` is what a snooze hides, for the Snoozed section: a timed
+ *   snooze (`snoozed`, key → until) or one for a reason (`snoozedFor`, key → `{ reason, at, was }`) until the card
+ *   changes from what it was (snooze-reasons.mjs wokeBy; `me` is the person, whose own comments and reviews are not news).
  */
 export function nextUp(items, {
-  repos = [], without = [], hideRules = [], snoozed = {}, done = {}, finished = [], now = Date.now(), interruptDuty = false, order = NEXT_UP_ORDER,
+  repos = [], without = [], hideRules = [], snoozed = {}, snoozedFor = {}, me = '', done = {}, finished = [], now = Date.now(), interruptDuty = false, order = NEXT_UP_ORDER,
 } = {}) {
   const table = orderFor({ interruptDuty, order });
   const only = new Set((repos || []).map(lower));
@@ -1419,7 +1422,9 @@ export function nextUp(items, {
     if (stillDone(item, done[item.key]) || finishedHides(item, finished)) {
       continue;
     }
-    (stillSnoozed(snoozed[snoozeKeyOf(item)], now) ? asleep : shown).push(item);
+    const forReason = reasonSnoozable(item) && snoozedFor?.[item.key];
+
+    (stillSnoozed(snoozed[snoozeKeyOf(item)], now) || (forReason?.reason && !wokeBy(item, forReason, me).length) ? asleep : shown).push(item);
   }
 
   return {

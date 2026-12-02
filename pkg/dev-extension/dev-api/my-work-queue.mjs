@@ -51,7 +51,9 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 16 (2026-12-01): an issue's timeline PRs by anyone that link it (a teammate's Related Issue PR), each with `mine`;
 //    one linked from the issue's Development box (a ConnectedEvent) `closes` it.
 // 17 (2026-12-01): `related` from the issues listed under the heading, not a sentence's (rancher/rancher#57632's epic).
-export const MY_WORK_SHOW_VERSION = 17;
+// 18 (2026-12-02): `heardAt`/`heardBy`, the latest comment by someone other than the person, on a PR and an issue: what
+//    wakes a card snoozed for a reason (snooze-reasons.mjs).
+export const MY_WORK_SHOW_VERSION = 18;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -204,6 +206,13 @@ query MyWorkTracked($owner: String!, $name: String!) {
 
 const myWorkNodes = (conn) => (Array.isArray(conn?.nodes) ? conn.nodes.filter(Boolean) : []);
 const myWorkSame = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase();
+
+/** The latest comment by someone other than the person, `{ at, by }` ('' each for none): what wakes a card snoozed for a reason (snooze-reasons.mjs). */
+const myWorkHeard = (node, me) => {
+  const last = myWorkNodes(node?.comments).filter((c) => c?.createdAt && !myWorkSame(c.author?.login, me)).pop();
+
+  return { heardAt: String(last?.createdAt || ''), heardBy: String(last?.author?.login || '') };
+};
 
 /**
  * The head commit's checks, one per name: its latest attempt. GitHub's rollup lists superseded runs
@@ -418,6 +427,7 @@ export function myWorkShow(node, me = '') {
       reviewedAt:     String(mine?.submittedAt || ''),
       myReviewState:  String(mine?.state || ''),
       commentedAt:    String(talk[talk.length - 1]?.createdAt || ''),
+      ...myWorkHeard(node, me),
       reviewers:      myWorkNodes(node.reviewRequests).map((r) => String(r.requestedReviewer?.login || r.requestedReviewer?.name || '')).filter(Boolean),
       // Each reviewer's latest review (Next up's reviewers): who approved, who asked for changes, who commented.
       reviews:        myWorkNodes(node.latestReviews).map((r) => ({ login: String(r.author?.login || ''), state: String(r.state || ''), at: String(r.submittedAt || '') })).filter((r) => r.login),
@@ -438,6 +448,7 @@ export function myWorkShow(node, me = '') {
     milestone:    String(node?.milestone?.title || ''),
     milestoneUrl: String(node?.milestone?.url || ''),
     milestoneDue: String(node?.milestone?.dueOn || ''),
+    ...myWorkHeard(node, me),
     assignedAt:   assigned.length ? String(assigned[assigned.length - 1].createdAt || '') : '',
     linkedPrs:    Number(node?.closedByPullRequestsReferences?.totalCount) || 0,
     // The pull requests that close it, open or merged, whoever wrote them (link-rules.mjs "closes").
@@ -787,6 +798,8 @@ export function myWorkQueue({
       fresh:          !myWorkShowStale(s),
       reviewRequested: requested,
       commentedAt:    show.commentedAt || '',
+      heardAt:        show.heardAt || '',
+      heardBy:        show.heardBy || '',
       reviewers:      show.reviewers || [],
       reviews:        show.reviews || [],
       relatedIssue:   show.relatedIssue ?? null,
@@ -846,6 +859,8 @@ export function myWorkQueue({
       projectStatus: boards.map?.[key] || null,
       // When anything last moved on it (Next up's "updated").
       updatedAt:     s.updatedAt || '',
+      heardAt:       show.heardAt || '',
+      heardBy:       show.heardBy || '',
       // The person's own pull requests that reference it, open or merged (myWorkIssuePrs).
       prs:           show.prs || [],
     };
