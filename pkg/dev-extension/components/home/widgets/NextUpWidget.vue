@@ -44,6 +44,7 @@ import {
   parseView, viewFacts, viewKeeps, viewId, VIEW_SEARCH_PREF, VIEW_ID_PREF, VIEWS_PREF, viewChoice, withViewChoice, withViewValue,
 } from '../../../workbench-views.mjs';
 import WorkbenchViews from '../WorkbenchViews.vue';
+import WorkbenchFilterField from '../WorkbenchFilterField.vue';
 import { devApi } from '../../../reviews';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
 import {
@@ -170,7 +171,7 @@ export default {
   components: {
     Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiSkeleton, ActionButton, UiSplitButton,
     UiText, WorkspaceModal,
-    NextUpFilterBar, QueueSyncLine, WorkbenchViews,
+    NextUpFilterBar, QueueSyncLine, WorkbenchViews, WorkbenchFilterField,
   },
 
   props: {
@@ -1917,8 +1918,8 @@ export default {
           @update:hidden="chooseHidden"
           @update:search="chooseSearch"
         >
-          <!-- The view (workbench-views.mjs): GitHub's project filter over every tab and count, and the saved ones. -->
-          <template #view>
+          <!-- The views (workbench-views.mjs): the saved ones, and bringing in a GitHub project view. -->
+          <template #views>
             <WorkbenchViews
               ref="views"
               :search="viewSearch"
@@ -1926,11 +1927,18 @@ export default {
               :views="savedViews"
               :importing="importing"
               :import-error="importError"
-              @search="chooseSearch"
               @choose="chooseView"
               @save="saveView"
               @remove="removeView"
               @import="importView"
+            />
+          </template>
+          <!-- The filter, GitHub's project syntax over every tab and count: every choice is a term of it. -->
+          <template #field>
+            <WorkbenchFilterField
+              :search="viewSearch"
+              @search="chooseSearch"
+              @clear="chooseView('')"
             />
           </template>
         </NextUpFilterBar>

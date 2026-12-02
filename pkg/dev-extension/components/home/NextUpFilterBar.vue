@@ -17,8 +17,8 @@
 // nothing of their own: they read their checkmarks from the filter's `repo:` and `milestone:` terms and write them back
 // (workbench-views.mjs withViewChoice), so the field says everything applied and a saved view keeps all of it. Their
 // counts are within the filter less their own terms (`repoContext`, `milestoneContext`), as GitHub's suggestions are.
-// The tabs are a line of their own, and under them one line: the view and its filter, filling it, then the two pickers,
-// which go under the field where the line is too narrow for them.
+// The tabs are a line of their own, and under them one line: the Views button, the filter filling the line, the two
+// pickers; on a phone the filter has a line of its own and the three buttons the line under it.
 //
 // It only chooses: NextUpWidget keeps the choices (the person's preferences and this browser's copy) and filters the
 // cards, and the tabs control its list (`next-up-<filter>`).
@@ -387,53 +387,54 @@ export default {
       />
     </Box>
     <!--
-      The filter's line: the host's view and its field (NextUpWidget: WorkbenchViews) taking what the pickers leave,
-      then the pickers; where the line cannot hold the field at its least, the pickers go under it.
+      The filter's line: the host's Views button (WorkbenchViews), its filter field (WorkbenchFilterField) taking what
+      the buttons leave, then the pickers, all a medium button's height. On a phone the field is a line of its own, so a
+      filter can be read, and the three buttons share the line under it.
     -->
     <Row
       gap="2"
-      wrap
+      :wrap="narrow"
       data-testid="workbench-filter-row"
     >
       <Box
-        fill
-        min-width="min(100%, 360px)"
+        v-if="narrow"
+        min-width="100%"
       >
-        <slot name="view" />
+        <slot name="field" />
       </Box>
-      <Row
-        v-if="pickerShown || milestonePickerShown"
-        gap="2"
+      <slot name="views" />
+      <slot
+        v-if="!narrow"
+        name="field"
+      />
+      <UiButton
+        v-if="pickerShown"
+        ref="button"
+        :variant="repos.length ? 'secondary' : 'tertiary'"
+        size="medium"
+        right-icon="chevron-down"
+        :aria-expanded="open ? 'true' : 'false'"
+        aria-haspopup="true"
+        :aria-label="repos.length ? `Repository: ${ label }` : 'Repository'"
+        data-testid="next-up-repo-button"
+        @click="toggle"
       >
-        <UiButton
-          v-if="pickerShown"
-          ref="button"
-          :variant="repos.length ? 'secondary' : 'tertiary'"
-          size="small"
-          right-icon="chevron-down"
-          :aria-expanded="open ? 'true' : 'false'"
-          aria-haspopup="true"
-          :aria-label="repos.length ? `Repository: ${ label }` : 'Repository'"
-          data-testid="next-up-repo-button"
-          @click="toggle"
-        >
-          {{ label }}
-        </UiButton>
-        <UiButton
-          v-if="milestonePickerShown"
-          ref="milestoneButton"
-          :variant="milestoneChosen ? 'secondary' : 'tertiary'"
-          size="small"
-          right-icon="chevron-down"
-          :aria-expanded="milestonesOpen ? 'true' : 'false'"
-          aria-haspopup="true"
-          :aria-label="milestoneChosen ? `Milestone: ${ milestoneLabel }` : 'Milestone'"
-          data-testid="next-up-milestone-button"
-          @click="toggleMilestones"
-        >
-          {{ milestoneLabel }}
-        </UiButton>
-      </Row>
+        {{ label }}
+      </UiButton>
+      <UiButton
+        v-if="milestonePickerShown"
+        ref="milestoneButton"
+        :variant="milestoneChosen ? 'secondary' : 'tertiary'"
+        size="medium"
+        right-icon="chevron-down"
+        :aria-expanded="milestonesOpen ? 'true' : 'false'"
+        aria-haspopup="true"
+        :aria-label="milestoneChosen ? `Milestone: ${ milestoneLabel }` : 'Milestone'"
+        data-testid="next-up-milestone-button"
+        @click="toggleMilestones"
+      >
+        {{ milestoneLabel }}
+      </UiButton>
     </Row>
 
     <!--

@@ -64,6 +64,16 @@ export default {
       default: false,
     },
 
+    /**
+     * Height: `md` the form field's (38), or `sm` a toolbar's (32, a medium button's), for a field that sits in a line of
+     * buttons. A phone gives every control 44 either way (design/mobile.css).
+     */
+    size: {
+      type:      String,
+      default:   'md',
+      validator: (v) => ['md', 'sm'].includes(v),
+    },
+
     /** Visual style: `default` bordered form input, `title` heading-scale input, or `flush` edge-to-edge filter bar. */
     variant: {
       type:      String,
@@ -91,7 +101,7 @@ export default {
     class="ui-input"
     :class="[
       `ui-input--variant-${ variant }`,
-      { 'ui-input--with-icon': !!icon, 'ui-input--clearable': clearable && !!modelValue, 'ui-input--hidden': hidden },
+      { 'ui-input--with-icon': !!icon, 'ui-input--clearable': clearable && !!modelValue, 'ui-input--hidden': hidden, 'ui-input--sm': size === 'sm' },
     ]"
   >
     <i
@@ -182,6 +192,7 @@ export default {
     }
   }
 
+  &--sm &__control { height: var(--dev-control, 32px); }
   &--with-icon &__control { padding-left: 34px; }
   &--clearable &__control { padding-right: 32px; }
   &--hidden { display: none; }

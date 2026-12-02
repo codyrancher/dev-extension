@@ -2,22 +2,17 @@
 /**
  * The Workbench's views (workbench-views.mjs, 2026-12-01): a filter in GitHub's project syntax over every tab and
  * count, and the person's saved ones. A "Views" button opens them - all your work, each saved view (its filter under
- * its name), saving what is typed, and bringing in a GitHub project view by its link - and the field beside it is the
- * filter itself, applied as it is typed. With one in use the button says which, in the accent color, and × clears it.
- * The widget keeps the choice (NextUpWidget: preferences); this only asks for it.
+ * its name), saving the filter in use, and bringing in a GitHub project view by its link. With one in use the button
+ * says which. The widget keeps the choice (NextUpWidget: preferences); this only asks for it.
  *
- * 2026-12-02 (the person: the three filters together did not work well): the field fills the filter's line, so a
- * typed filter can be read whole; its own × lets go of everything (the view too), and emptying it does the same; the
- * button names the view in use, or says Views, and whether it was changed is said on the line under the filters
- * (NextUpWidget), with its Save and Revert there.
+ * 2026-12-02 (the person: the three filters together did not work well): the field is a component of its own
+ * (WorkbenchFilterField), so the filter's line can put this button with the pickers and the field where the width says;
+ * whether the view was changed is said on the line under the filters (NextUpWidget), with its Save and Revert there.
  */
 import {
   Box, Divider, Row, Spacer, Stack, UiButton, UiIcon, UiIconButton, UiInput, UiMenuItem, UiPopover, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
-
-/** How long typing rests before the filter is applied: each letter re-reading every card would stutter. */
-const TYPE_REST_MS = 300;
 
 export default {
   name: 'WorkbenchViews',
@@ -29,7 +24,7 @@ export default {
   mixins: [NarrowMixin],
 
   props: {
-    /** The filter in use (GitHub's project syntax), '' for none. */
+    /** The filter in use (GitHub's project syntax), '' for none: what Save keeps. */
     search: {
       type:    String,
       default: '',
@@ -53,13 +48,18 @@ export default {
       type:    String,
       default: '',
     },
+    /** The button's size: medium beside the filter field in a toolbar. */
+    size: {
+      type:    String,
+      default: 'medium',
+    },
   },
 
-  emits: ['search', 'choose', 'save', 'remove', 'import'],
+  emits: ['choose', 'save', 'remove', 'import'],
 
   data() {
     return {
-      draft: this.search, open: false, naming: false, name: '', bringing: false, link: '',
+      open: false, naming: false, name: '', bringing: false, link: '',
     };
   },
 
@@ -71,13 +71,17 @@ export default {
     active() {
       return this.views?.[this.viewId] || null;
     },
-    /** Whether what is typed differs from the saved view in use. */
+    /** Whether the filter in use differs from the saved view in use. */
     edited() {
       return !!this.active && this.search.trim() !== String(this.active.filter || '').trim();
     },
     /** The button's words: the view in use, else "Views". */
     label() {
       return this.active ? this.active.name : 'Views';
+    },
+    /** What the panel's save offers: nothing to save, the view in use to update, or a new view. */
+    draft() {
+      return this.search;
     },
   },
 
@@ -89,16 +93,6 @@ export default {
         this.close();
       }
     },
-    /** A choice made elsewhere (a view picked, the filter cleared) shows in the field. */
-    search(now) {
-      if (now !== this.draft) {
-        this.draft = now;
-      }
-    },
-  },
-
-  beforeUnmount() {
-    clearTimeout(this.typing);
   },
 
   methods: {
@@ -113,37 +107,12 @@ export default {
     close() {
       this.open = false;
     },
-    /** Typed: applied once typing rests, or at once on Enter; emptied (its × or by hand): everything let go of at once. */
-    typed(text) {
-      this.draft = text;
-      clearTimeout(this.typing);
-      if (!String(text || '').trim()) {
-        this.clear();
-
-        return;
-      }
-      this.typing = setTimeout(() => this.apply(), TYPE_REST_MS);
-    },
-    apply() {
-      clearTimeout(this.typing);
-      if (this.draft !== this.search) {
-        this.$emit('search', this.draft);
-      }
-    },
-    clear() {
-      clearTimeout(this.typing);
-      this.draft = '';
-      if (this.search || this.viewId) {
-        this.$emit('choose', '');
-      }
-    },
     choose(id) {
       this.$emit('choose', id);
       this.close();
     },
-    /** Save what is typed under a name: the view in use's name to update it, else a new one. */
+    /** Save the filter in use under a name: the view in use's name to update it, else a new one. */
     startSaving() {
-      this.apply();
       this.name = this.edited ? this.active.name : '';
       this.naming = true;
       this.$nextTick(() => this.$refs.name?.$el?.querySelector?.('input')?.focus());
@@ -179,40 +148,20 @@ export default {
 </script>
 
 <template>
-  <Row
-    gap="1"
-    align="center"
-    data-testid="workbench-views"
-  >
+  <Box data-testid="workbench-views">
     <UiButton
       ref="button"
-      :variant="active || search ? 'secondary' : 'tertiary'"
-      size="small"
+      :variant="active ? 'secondary' : 'tertiary'"
+      :size="size"
       right-icon="chevron-down"
       :aria-expanded="open ? 'true' : 'false'"
       aria-haspopup="true"
+      :aria-label="active ? `View: ${ active.name }` : 'Views'"
       data-testid="workbench-views-button"
       @click="toggle"
     >
       {{ label }}
     </UiButton>
-    <!-- The filter: as wide as the line leaves it, so a view's whole filter can be read; its × lets go of it all. -->
-    <Box
-      fill
-      min-width="0"
-    >
-      <UiInput
-        :model-value="draft"
-        type="search"
-        icon="icon-search"
-        clearable
-        placeholder="Filter: label:area/fleet repo:rancher/dashboard -status:Done"
-        aria-label="Filter the Workbench, as a GitHub project view does"
-        data-testid="workbench-views-search"
-        @update:model-value="typed"
-        @keydown.enter="apply"
-      />
-    </Box>
 
     <!-- The saved views, saving what is typed, and bringing in a GitHub project view. -->
     <UiPopover
@@ -429,5 +378,5 @@ export default {
         </Stack>
       </Box>
     </UiPopover>
-  </Row>
+  </Box>
 </template>

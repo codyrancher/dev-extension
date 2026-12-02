@@ -206,7 +206,7 @@
     "UiInput": {
       "source": "ui/base/UiInput.vue",
       "purpose": "Single-line text, search, or borderless title input",
-      "props": ["modelValue", "type", "name", "autocomplete", "placeholder", "icon", "clearable", "disabled", "ariaLabel", "variant"],
+      "props": ["modelValue", "type", "name", "autocomplete", "placeholder", "icon", "clearable", "disabled", "ariaLabel", "size", "variant"],
       "replaces": ["input"]
     },
     "UiTextarea": {
