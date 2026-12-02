@@ -67,18 +67,6 @@ export default {
     };
   },
 
-  computed: {
-    /**
-     * New marks a difference (round 2: New on every card was noise): per card only while the feed also holds what was
-     * seen; else the sections' counts say it.
-     */
-    mixed() {
-      const all = this.sections.flatMap((s) => s.items);
-
-      return all.some((m) => this.isNew(m)) && all.some((m) => !this.isNew(m));
-    },
-  },
-
   methods: {
     actionsOf,
     faceOf,
@@ -88,6 +76,13 @@ export default {
     resolvedSay,
     runSay(state) {
       return RUN_SAY[state] || state || '';
+    },
+    /**
+     * New marks a difference (round 2: New on every card was noise): on a card only while its section also holds what
+     * was seen; else the section's count says it ("3 new").
+     */
+    mixedIn(section) {
+      return section.items.some((m) => this.isNew(m)) && section.items.some((m) => !this.isNew(m));
     },
     /** "3", "3 new", or "3 · 1 new". */
     countOf(section) {
@@ -308,9 +303,10 @@ export default {
               gap="2"
               align="center"
               wrap
+              fill
             >
               <UiBadge
-                v-if="mixed && isNew(m)"
+                v-if="mixedIn(section) && isNew(m)"
                 tone="accent"
                 size="xs"
                 data-testid="assistant-message-new"
