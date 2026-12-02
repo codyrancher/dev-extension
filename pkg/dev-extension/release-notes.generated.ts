@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.87602",
+    "date": "2026-12-01",
+    "summary": "Next up is now the Workbench: what blocks someone first, a column for where each item stands, saved views like GitHub project views, and issues linked only by Fixes or Related Issue."
+  },
+  {
     "version": "0.3.87601",
     "date": "2026-12-01",
     "summary": "The same as 0.3.876, built from our own copy of Dev; nothing looks different."
