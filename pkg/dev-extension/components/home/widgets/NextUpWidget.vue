@@ -2028,6 +2028,7 @@ export default {
               </UiButton>
               <UiButton
                 variant="link"
+                flush
                 size="xs"
                 data-testid="workbench-views-line-save-as"
                 @click="saveAsView"
@@ -2036,6 +2037,7 @@ export default {
               </UiButton>
               <UiButton
                 variant="link"
+                flush
                 size="xs"
                 data-testid="workbench-views-line-revert"
                 @click="chooseView(viewInUse)"
@@ -2046,6 +2048,7 @@ export default {
             <UiButton
               v-else-if="!viewLine.name"
               variant="link"
+              flush
               size="xs"
               data-testid="workbench-views-line-save-as"
               @click="saveAsView"
@@ -2056,6 +2059,7 @@ export default {
           <UiButton
             v-else-if="backTo"
             variant="link"
+            flush
             size="xs"
             data-testid="workbench-views-line-back"
             @click="chooseView(lastView)"
@@ -2066,6 +2070,7 @@ export default {
           <UiButton
             v-if="hiddenRepoCount"
             variant="link"
+            flush
             size="xs"
             data-testid="workbench-views-line-hidden"
             @click="manageRepos"

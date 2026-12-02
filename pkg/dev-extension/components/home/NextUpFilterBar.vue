@@ -496,12 +496,14 @@ export default {
         data-testid="next-up-milestone-picker"
       >
         <Stack gap="1">
-          <UiText
-            size="xs"
-            tone="muted"
-          >
-            {{ countsIn }}
-          </UiText>
+          <Box pad-inline="4">
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              {{ countsIn }}
+            </UiText>
+          </Box>
           <UiInput
             v-if="milestoneSearchable"
             ref="milestoneSearch"
@@ -674,12 +676,14 @@ export default {
           v-if="panel === 'repo'"
           gap="1"
         >
-          <UiText
-            size="xs"
-            tone="muted"
-          >
-            {{ countsIn }}
-          </UiText>
+          <Box pad-inline="4">
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              {{ countsIn }}
+            </UiText>
+          </Box>
           <UiInput
             v-if="searchable"
             ref="search"
