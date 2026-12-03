@@ -657,7 +657,8 @@ test('step 17\'s leftover: an Installation is what its labels say; a name is rea
   });
   assert.doesNotMatch(fnOf(read('workspace-identity.mjs'), 'export function identityOf('), /identityFromName\(labels|thing\.metadata\.name/);
   // B4c's pinned automation-events.mjs keeps its own name rule until its switch.
-  assert.equal(sha(read('dev-api/automation-events.mjs')), '33c2595f1c8f407246a26552de58cfd4c0b070b1b68014f8f8f64cf17aa9995d');
+  // Re-pinned 2026-12-03 (our fork): a comment's author says whether it is a Bot (COMMENT), for snooze's bot check.
+  assert.equal(sha(read('dev-api/automation-events.mjs')), '659f55c43c462224935346f71c64037b769ec3c19ff30004863856d465108b0a');
 });
 
 /** identityBackfill from server.mjs over `items`, with its record on a disk in a temporary directory. */

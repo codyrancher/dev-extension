@@ -111,7 +111,8 @@ test('no more at a time than one batch may start runs for, the longest waiting f
 });
 
 test('the event is offered beside the pinned list without touching it, in dev-api\'s answer and the editor', () => {
-  assert.equal(crypto.createHash('sha256').update(read('dev-api/automation-events.mjs')).digest('hex'), '33c2595f1c8f407246a26552de58cfd4c0b070b1b68014f8f8f64cf17aa9995d', 'step B4c\'s pin holds');
+  // Re-pinned 2026-12-03 (our fork): a comment's author says whether it is a Bot (COMMENT), for snooze's bot check.
+  assert.equal(crypto.createHash('sha256').update(read('dev-api/automation-events.mjs')).digest('hex'), '659f55c43c462224935346f71c64037b769ec3c19ff30004863856d465108b0a', 'step B4c\'s pin holds');
   // Through automationEventNames since, which adds the names recorded beside these (automation-event-names.test.mjs).
   assert.match(server, /names: {3}automationEventNames\(\{ \.\.\.EVENT_NAMES, workspace: \[\.\.\.EVENT_NAMES\.workspace, WORKSPACE_COST_EVENT\] \}, auto\.events\),/);
   assert.match(read('pages/AgentEdit.vue'), /const EVENT_NAMES = \{ \.\.\.PINNED_EVENT_NAMES, workspace: \[\.\.\.PINNED_EVENT_NAMES\.workspace, WORKSPACE_COST_EVENT\] \};/);
