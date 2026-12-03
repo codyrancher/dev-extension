@@ -3175,6 +3175,7 @@ export default {
                       wrap
                     >
                       <UiText
+                        v-if="errors[item.key]"
                         size="sm"
                         tone="error"
                         role="alert"
