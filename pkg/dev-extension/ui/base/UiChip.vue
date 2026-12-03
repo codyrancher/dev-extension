@@ -171,8 +171,12 @@ export default {
   &--tone-done      { border-color: var(--status-done); color: var(--status-done); }
   &--tone-error     { border-color: var(--status-error); color: var(--status-error); }
 
-  &:hover:not(:disabled) {
-    background: var(--default-hover-bg, var(--sortable-table-header-bg));
+  // A hover tint only where there is a pointer to hover: on a touch screen a tapped chip kept it and read as chosen
+  // (Snooze's reasons on a phone, the design review, 2026-12-03).
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      background: var(--default-hover-bg, var(--sortable-table-header-bg));
+    }
   }
 
   // Selected: the selected tint, opaque, with an accent edge (design/tokens.css). A quieter word inside it
@@ -197,9 +201,11 @@ export default {
     background:   transparent;
     color:        var(--muted);
 
-    &:hover:not(:disabled) {
-      background: var(--nav-hover, var(--accent-btn));
-      color:      var(--body-text);
+    @media (hover: hover) {
+      &:hover:not(:disabled) {
+        background: var(--nav-hover, var(--accent-btn));
+        color:      var(--body-text);
+      }
     }
 
     &.ui-chip--selected {
@@ -238,8 +244,10 @@ export default {
     background:   var(--dev-accent);
     color:        var(--dev-on-accent, var(--body-bg));
 
-    &:hover:not(:disabled) {
-      background: color-mix(in srgb, var(--dev-accent) 88%, var(--body-text));
+    @media (hover: hover) {
+      &:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--dev-accent) 88%, var(--body-text));
+      }
     }
 
     &:disabled {
