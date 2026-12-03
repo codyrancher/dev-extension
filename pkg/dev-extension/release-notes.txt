@@ -8,6 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.87612 2026-12-03 Conversation tabs scroll sideways and keep the open conversation in view, and a guided tour can now play on a workspace page.
 0.3.87611 2026-12-03 The Workbench menu's button pulses too while What's new has a tour you have not played.
 0.3.87610 2026-12-03 What's new says New, and pulses in the Workbench menu, until you have played this version's tour.
 0.3.87609 2026-12-03 In How it works, a skill's words that were cut short now end at a whole word.

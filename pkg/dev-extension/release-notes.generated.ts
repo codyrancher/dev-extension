@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.87612",
+    "date": "2026-12-03",
+    "summary": "Conversation tabs scroll sideways and keep the open conversation in view, and a guided tour can now play on a workspace page."
+  },
+  {
     "version": "0.3.87611",
     "date": "2026-12-03",
     "summary": "The Workbench menu's button pulses too while What's new has a tour you have not played."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.861",
     "date": "2026-11-26",
     "summary": "Pages look the same on a phone as on a desktop, and Antigravity's helper agents are followed correctly."
-  },
-  {
-    "version": "0.3.860",
-    "date": "2026-11-24",
-    "summary": "Antigravity stays marked as working while its background tasks and helper agents run."
   }
 ];
 
