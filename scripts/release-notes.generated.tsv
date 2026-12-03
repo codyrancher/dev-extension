@@ -1,1 +1,1 @@
-0.3.879	784e4c497b803d4d	The agent drawer closes on a phone, Next up describes each button truthfully, and the menu and Tools explain themselves.
+0.3.880	784e4c497b803d4d	Installing from GitHub works on Rancher v2.16: the repository is added as a Helm index and turns Active in seconds instead of staying on Downloading.

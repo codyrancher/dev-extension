@@ -21,18 +21,28 @@
 //   - publish-guard-allowlist.json: a file (its version written `<v>`), a rule, the exact number of hits allowed and a
 //     reason of 20 or more characters. Third-party code bundled from node_modules is what it is for. An entry that
 //     allows nothing fails, as the tree's allowlist does, and there may be at most eight;
-//   - `--allow-site`, the public site's own address (B1, 2026-12-01): a chart Rancher installs from GitHub names the
-//     repository it lives in, which is under its owner's login. Exactly that address, as a whole URL (the site's base
-//     and, for raw.githubusercontent.com, the repository's github.com page), is blanked in the chart archives and the
-//     site's index, never in the tree or the built package, so the login anywhere else is still a hit.
+//   - `--allow-site`, the public site's own address (B1, 2026-12-01), given once for the catalog and once for the plugin
+//     site: a chart Rancher installs from GitHub names the repository it lives in, which is under its owner's login.
+//     Exactly those addresses, as whole URLs (each base and, for raw.githubusercontent.com, the repository's github.com
+//     page), are blanked in the chart archives and the site's index, never in the tree or the built package, so the
+//     login anywhere else is still a hit.
 //
-//   node scripts/publish-guard.mjs --site <public site> --base <https site> [--allow-site <url>] [--allow-value <o/n>]
+//   node scripts/publish-guard.mjs --site <catalog> --base <https site> --plugin-site <bundles> --plugin-base <https site>
+//                                  [--allow-site <url> ...] [--allow-value <o/n>]
 //
-// `--site` is the pass over what a public site will serve, whole (B1): its index.yaml and every chart archive under
-// assets/, held to the personal-data rules and to the public URL rules (publishUrlHits): nothing that is not https,
-// no private, loopback or link-local address, no cluster-internal name (`*.svc`, `*.cluster.local`, `*.local`,
-// `*.internal`), no instance address (sslip.io, nip.io), and every plugin endpoint and icon under `--base`. A site
-// that still lists a version laid out for the in-cluster repository fails it, which is the point.
+// `--site` is the pass over what a public site will serve, whole (B1), which is two trees since 2026-12-03, so that a
+// clone of the catalog stays small (Rancher v2.16 clones a Git repository with go-git under a two-minute limit):
+//   - the catalog (`--site`, served from `--base`): its index.yaml and every chart archive under assets/, held to the
+//     personal-data rules and to the public URL rules (publishUrlHits): nothing that is not https, no private, loopback
+//     or link-local address, no cluster-internal name (`*.svc`, `*.cluster.local`, `*.local`, `*.internal`), no instance
+//     address (sslip.io, nip.io), the icon under `--base` and every plugin endpoint under `--plugin-base`. It holds
+//     index.yaml, icon.svg and the chart archives and nothing else, no plugin bundle above all, and stays under
+//     PUBLISH_CATALOG_BUDGET bytes, so that a clone of it is quick however many versions it keeps;
+//   - the plugin bundles (`--plugin-site`, served from `--plugin-base`), which Rancher fetches file by file and never
+//     clones: `extensions/<chart>/<v>/` and `<v>.tgz` of exactly the versions the catalog lists, each chart's endpoints
+//     naming its own, and each files.txt listing its plugin's files. Their contents are the built package's, which the
+//     `--dist` pass holds to the personal-data rules when the version is laid out.
+// A site that still lists a version laid out for the in-cluster repository, or for one tree, fails it, which is the point.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -175,11 +185,11 @@ export function publishGuardSiteUrls(base = '') {
   return raw ? [base, `https://github.com/${ raw[1] }/${ raw[2] }`] : [base];
 }
 
-/** `text` with each of `base`'s whole URLs blanked (same length, so lines stay put); unchanged without one. */
+/** `text` with each whole URL of `base` (one address, or a list) blanked (same length, so lines stay put); unchanged without one. */
 export function publishGuardUnsite(text, base = '') {
   const esc = (v) => v.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
-  return publishGuardSiteUrls(base).reduce((t, url) => t.replace(new RegExp(`${ esc(url) }(?![A-Za-z0-9._-])`, 'g'), (m) => '#'.repeat(m.length)), text);
+  return [].concat(base || []).flatMap(publishGuardSiteUrls).reduce((t, url) => t.replace(new RegExp(`${ esc(url) }(?![A-Za-z0-9._-])`, 'g'), (m) => '#'.repeat(m.length)), text);
 }
 
 /** The public URL rules (B1), each a hit's `rule` and how it is printed. */
@@ -189,7 +199,14 @@ export const PUBLISH_URL_RULES = {
   'internal-host':    'a cluster-internal host name',
   'instance-address': 'an address of one instance (sslip.io, nip.io)',
   'outside-site':     'a plugin endpoint or icon outside the public site',
+  'outside-plugin':   'a plugin endpoint outside the plugin site',
 };
+
+/** The most a catalog tree may weigh, in bytes: a few hundred KB at twenty versions, so a clone of it never takes long. */
+export const PUBLISH_CATALOG_BUDGET = 2 * 1024 * 1024;
+
+/** The files a catalog tree serves: its index, its icon and the chart archives. */
+const PUBLISH_CATALOG_FILE = /^(index\.yaml|icon\.svg|assets\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.tgz)$/;
 
 /** Whether an IPv4 address is one nobody outside a network can reach: private, loopback, link-local, CGNAT or 0/8. */
 export function publishPrivateV4(ip) {
@@ -227,10 +244,11 @@ function publishHostRule(host) {
 /**
  * The public URL rules' hits in one text, as `{ line, rule }`, one per line and rule: every URL is https and names a
  * host anybody can reach, an address written without a scheme is not private either, and with `base` every chart line
- * that tells Rancher where to fetch from (`endpoint`, `compressedEndpoint`, `icon`) is under it. A relative URL (the
- * index's `assets/...`) is inside the repository Rancher cloned, so it passes.
+ * that tells Rancher where to fetch from (`endpoint`, `compressedEndpoint`, `icon`) is under it, or with `pluginBase`
+ * too, the icon under `base` and the two endpoints under `pluginBase`. A relative URL (the index's `assets/...`) is
+ * under the address Rancher read the index from, so it passes.
  */
-export function publishUrlHits(text, { base = '' } = {}) {
+export function publishUrlHits(text, { base = '', pluginBase = '' } = {}) {
   const hits = [];
   const seen = new Set();
   const push = (line, rule) => {
@@ -267,10 +285,12 @@ export function publishUrlHits(text, { base = '' } = {}) {
       push(line, 'instance-address');
     }
     const where = /^\s*-?\s*(endpoint|compressedEndpoint|icon):\s*["']?([^"'\s]*)/.exec(l);
+    const plugin = pluginBase && where && where[1] !== 'icon';
+    const under = plugin ? pluginBase : base;
 
     // A Helm template line (`{{ .Values.plugin.endpoint }}`) only repeats values.yaml, which is checked itself.
-    if (base && where && !where[2].startsWith('{{') && !where[2].startsWith(`${ base.replace(/\/+$/, '') }/`)) {
-      push(line, 'outside-site');
+    if (under && where && !where[2].startsWith('{{') && !where[2].startsWith(`${ under.replace(/\/+$/, '') }/`)) {
+      push(line, plugin ? 'outside-plugin' : 'outside-site');
     }
   });
 
@@ -299,13 +319,28 @@ export async function publishGuardScanDir(dir, {
   return hits;
 }
 
+/** A tree's files as it is served: every regular file but a checkout's own `.git`. */
+function publishServedFiles(dir) {
+  return fs.existsSync(dir) ? publishGuardFiles(dir).filter((f) => !/^\.git(\/|$)/.test(f)) : [];
+}
+
+/** The chart a Chart.yaml and values.yaml describe: its name, version and the two plugin endpoints. */
+function publishChartOf(chartYaml = '', valuesYaml = '') {
+  const field = (text, key) => (new RegExp(`^\\s*${ key }:\\s*["']?([^"'\\s]+)`, 'm').exec(text) || [])[1] || '';
+
+  return {
+    name: field(chartYaml, 'name'), version: field(chartYaml, 'version'), endpoint: field(valuesYaml, 'endpoint'), compressed: field(valuesYaml, 'compressedEndpoint'),
+  };
+}
+
 /**
- * The pass over a public site as it will be served (B1): its index.yaml and the files of every chart archive under
- * assets/, against the personal-data rules (no allowlist: a chart is this repository's own few lines) and the public
- * URL rules. `{ lines }`, each `site: <file>:<line>: <rule>`, never the matched text.
+ * The pass over a public site as it will be served (B1): the catalog's index.yaml and the files of every chart archive
+ * under assets/, against the personal-data rules (no allowlist: a chart is this repository's own few lines) and the
+ * public URL rules; what the catalog holds and weighs; and with `pluginSite`, the plugin bundles against the charts
+ * that name them. `{ lines }`, each `site: <file>:<line>: <rule>` or `plugin: <file>: <why>`, never the matched text.
  */
 export async function publishGuardSite(site, {
-  base = '', pkg = PKG, allowValue = '', allowSite = '',
+  base = '', pluginBase = '', pluginSite = '', budget = PUBLISH_CATALOG_BUDGET, pkg = PKG, allowValue = '', allowSite = '',
 } = {}) {
   const { guard, mask } = await guardOf(pkg);
   const compiled = guard.compileIdentifiers(guard.loadDigests(path.join(pkg, 'tests', 'personal-data-digests.json')));
@@ -314,7 +349,7 @@ export async function publishGuardSite(site, {
     for (const h of guard.scanText(publishGuardUnsite(publishGuardUnline(text, allowValue), allowSite), { compiled, mask })) {
       lines.push(`site: ${ guard.formatHit({ ...h, file: name }) }`);
     }
-    for (const h of publishUrlHits(text, { base })) {
+    for (const h of publishUrlHits(text, { base, pluginBase })) {
       lines.push(`site: ${ name }:${ h.line }: ${ PUBLISH_URL_RULES[h.rule] }`);
     }
   };
@@ -324,23 +359,90 @@ export async function publishGuardSite(site, {
     return { lines: ['site: index.yaml: missing'] };
   }
   scan('index.yaml', fs.readFileSync(index, 'utf8'));
+  // What a clone of the catalog fetches: Rancher v2.16 gives a Git repository two minutes for it, whole.
+  let bytes = 0;
+  const bundles = new Set();
+
+  for (const file of publishServedFiles(site)) {
+    bytes += fs.statSync(path.join(site, file)).size;
+    if (/^extensions\//.test(file)) {
+      bundles.add(file.split('/').slice(0, 3).join('/').replace(/\.tgz$/, ''));
+    } else if (!PUBLISH_CATALOG_FILE.test(file)) {
+      lines.push(`site: ${ file }: a file the catalog does not serve`);
+    }
+  }
+  bundles.forEach((b) => lines.push(`site: ${ b }: a plugin bundle in the catalog, which Rancher clones`));
+  if (bytes > budget) {
+    lines.push(`site: ${ bytes } bytes, over the catalog's budget of ${ budget }`);
+  }
   const assets = path.join(site, 'assets');
+  const charts = [];
 
   for (const archive of fs.existsSync(assets) ? publishGuardFiles(assets).filter((f) => f.endsWith('.tgz')) : []) {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-guard-site-'));
 
     try {
       execFileSync('tar', ['-xzf', path.join(assets, archive), '-C', scratch], { stdio: ['ignore', 'ignore', 'pipe'] });
-      for (const file of publishGuardFiles(scratch)) {
+      const files = publishGuardFiles(scratch);
+      const top = (name) => files.find((f) => f.split('/').length === 2 && f.endsWith(`/${ name }`));
+
+      for (const file of files) {
         const buf = fs.readFileSync(path.join(scratch, file));
 
         if (!guard.isBinary(buf)) {
           scan(`assets/${ archive }:${ file }`, buf.toString('utf8'));
         }
       }
+      const read = (f) => (f ? fs.readFileSync(path.join(scratch, f), 'utf8') : '');
+
+      charts.push({ archive, ...publishChartOf(read(top('Chart.yaml')), read(top('values.yaml'))) });
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
+  }
+  if (pluginBase) {
+    // Each chart loads its own version's bundle from the plugin site, the directory and its archive.
+    for (const c of charts) {
+      const want = `${ pluginBase.replace(/\/+$/, '') }/extensions/${ c.name }/${ c.version }`;
+
+      if (c.endpoint !== want || c.compressed !== `${ want }.tgz`) {
+        lines.push(`site: assets/${ c.archive }: its plugin endpoints are not ${ c.name } ${ c.version }'s on the plugin site`);
+      }
+    }
+  }
+  if (pluginSite) {
+    // The bundles of exactly the versions the catalog lists, so every endpoint answers and nothing unlisted is served.
+    const listed = new Set(charts.map((c) => `${ c.name }/${ c.version }`));
+    const found = new Map();
+
+    for (const file of publishServedFiles(pluginSite)) {
+      const m = /^extensions\/([A-Za-z0-9._-]+\/\d+\.\d+\.\d+)(?:(\.tgz)|\/(files\.txt)|\/(plugin\/.+))$/.exec(file);
+
+      if (!m) {
+        lines.push(`plugin: ${ file }: a file outside the plugin bundles`);
+        continue;
+      }
+      const at = found.get(m[1]) || { tgz: false, list: false, plugin: [] };
+
+      if (m[2]) {
+        at.tgz = true;
+      } else if (m[3]) {
+        at.list = true;
+      } else {
+        at.plugin.push(m[4]);
+      }
+      found.set(m[1], at);
+    }
+    for (const key of listed) {
+      const at = found.get(key);
+
+      if (!at?.tgz || !at.list || !at.plugin.length) {
+        lines.push(`plugin: extensions/${ key }: the catalog lists it, and its bundle is ${ at ? 'incomplete' : 'not here' }`);
+      } else if (fs.readFileSync(path.join(pluginSite, 'extensions', key, 'files.txt'), 'utf8').split('\n').filter(Boolean).sort().join('\n') !== at.plugin.sort().join('\n')) {
+        lines.push(`plugin: extensions/${ key }/files.txt: does not list the plugin's files`);
+      }
+    }
+    [...found.keys()].filter((key) => !listed.has(key)).forEach((key) => lines.push(`plugin: extensions/${ key }: no chart in the catalog names it`));
   }
 
   return { lines };
@@ -362,7 +464,7 @@ export async function publishGuardScanArchive(archive, opts = {}) {
 /** The whole check: `{ lines, ok }`, each line naming where, file, line and rule. */
 export async function publishGuard({
   tree = '', dist = '', archives = [], pkg = PKG, allowlist = JSON.parse(fs.readFileSync(PUBLISH_ALLOWLIST_FILE, 'utf8')), vendor = publishGuardVendorHashes(), treeAllowlist = null, allowValue = '',
-  allowSite = '', site = '', base = '',
+  allowSite = '', site = '', base = '', pluginSite = '', pluginBase = '', budget = PUBLISH_CATALOG_BUDGET,
 } = {}) {
   const { guard } = await guardOf(pkg);
   const lines = [];
@@ -404,7 +506,7 @@ export async function publishGuard({
   }
   if (site) {
     lines.push(...(await publishGuardSite(site, {
-      base, pkg, allowValue, allowSite
+      base, pluginBase, pluginSite, budget, pkg, allowValue, allowSite
     })).lines);
   }
 
@@ -412,7 +514,7 @@ export async function publishGuard({
 }
 
 async function main(argv) {
-  const opts = { archives: [] };
+  const opts = { archives: [], allowSite: [] };
 
   for (let i = 0; i < argv.length; i++) {
     const [flag, value] = [argv[i], argv[i + 1]];
@@ -426,11 +528,15 @@ async function main(argv) {
     } else if (flag === '--allow-value' && PUBLISH_ALLOW_VALUE.test(String(value || ''))) {
       opts.allowValue = value;
     } else if (flag === '--allow-site' && PUBLISH_ALLOW_SITE.test(String(value || ''))) {
-      opts.allowSite = value;
+      opts.allowSite.push(value);
     } else if (flag === '--site' && value) {
       opts.site = value;
     } else if (flag === '--base' && /^https:\/\//.test(String(value || ''))) {
       opts.base = value;
+    } else if (flag === '--plugin-site' && value) {
+      opts.pluginSite = value;
+    } else if (flag === '--plugin-base' && /^https:\/\//.test(String(value || ''))) {
+      opts.pluginBase = value;
     } else {
       console.error(`publish-guard: unknown argument ${ flag }`);
 
@@ -439,12 +545,12 @@ async function main(argv) {
     i++;
   }
   if (!opts.tree && !opts.dist && !opts.archives.length && !opts.site) {
-    console.error('usage: publish-guard.mjs --tree <checkout> --dist <dir> --archive <tgz> [...] | --site <dir> --base <https site>');
+    console.error('usage: publish-guard.mjs --tree <checkout> --dist <dir> --archive <tgz> [...] | --site <dir> --base <https site> --plugin-site <dir> --plugin-base <https site>');
 
     return 2;
   }
-  if (opts.site && !opts.base) {
-    console.error('publish-guard: --site needs --base, the https address the site is served from');
+  if (opts.site && (!opts.base || !opts.pluginSite || !opts.pluginBase)) {
+    console.error('publish-guard: --site needs --base, the https address the catalog is served from, and --plugin-site and --plugin-base, the bundles\' tree and address');
 
     return 2;
   }

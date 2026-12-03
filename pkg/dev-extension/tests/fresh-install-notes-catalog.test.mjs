@@ -168,26 +168,32 @@ test('N9, N10: both READMEs name the form\'s button as v2.16 does and say how lo
   const readme = readRoot('README.md');
 
   assert.match(readme, /copy these values and click \*\*Add Repository\*\* \(\*\*Create\*\* on v2\.10 to v2\.14\):/);
-  assert.match(readme, /3\. Wait until the repository is \*\*Active\*\* \(it shows a red \*Downloading\* for up to three minutes first\)/);
-  assert.doesNotMatch(readme, /click \*\*Create\*\*:|a minute or two/);
+  // "Downloading for up to three minutes" was Rancher v2.16's clone failing and retrying (2026-12-03); the Helm index
+  // is read in seconds, and so is the Git route's clone once the branch holds the charts alone and the repository no tags.
+  assert.match(readme, /3\. Wait until the repository is \*\*Active\*\*, which takes a few seconds, then/);
+  assert.doesNotMatch(readme, /click \*\*Create\*\*:|a minute or two|Downloading|three minutes/);
 
   const chart = releasePromoteReadme(readRoot('scripts/chart-readme.md'), { repo: 'octo-org/dev-extension' });
 
   assert.match(chart, /fill in these fields and click \*\*Add Repository\*\* \(\*\*Create\*\* on v2\.10 to v2\.14\):/);
-  assert.match(chart, /3\. Wait until the repository is \*\*Active\*\* \(it shows a red \*Downloading\* for up to three minutes first\)/);
-  assert.doesNotMatch(chart, /click \*\*Create\*\*:|a minute or two/);
+  assert.match(chart, /3\. Wait until the repository is \*\*Active\*\*, which takes a few seconds, then/);
+  assert.doesNotMatch(chart, /click \*\*Create\*\*:|a minute or two|Downloading|three minutes/);
 });
 
-test('N17: the catalog\'s DETAIL has the Git address alone in a block at the panel\'s full width, so it never breaks in a word', () => {
+test('N17: the catalog\'s DETAIL has each address alone in a block at the panel\'s full width', () => {
   const chart = releasePromoteReadme(readRoot('scripts/chart-readme.md'), { repo: 'octo-org/dev-extension' });
   const lines = chart.split('\n');
-  const at = lines.indexOf('```text');
+  const blocks = lines.map((l, i) => (l === '```text' ? i : -1)).filter((i) => i >= 0);
 
-  assert.deepEqual(lines.slice(at - 2, at + 3), ['**Git Repo URL:**', '', '```text', 'https://github.com/octo-org/dev-extension', '```'], 'one block, holding only the address');
-  assert.equal(lines.filter((l) => l.startsWith('```')).length, 2, 'and no other block');
-  // Out of the numbered list (no indent), so no list padding narrows it: the steps go on at 3.
-  assert.match(chart, /\n\n\*\*Name:\*\* `workbench`\n\n\*\*Git Repo URL:\*\*\n\n```text\n/);
+  assert.deepEqual(blocks.map((at) => lines.slice(at - 2, at + 3)), [
+    ['**Index URL:**', '', '```text', 'https://raw.githubusercontent.com/octo-org/dev-extension/charts', '```'],
+    ['**Git Repo URL:**', '', '```text', 'https://github.com/octo-org/dev-extension', '```'],
+  ], 'one block for each address, holding only the address');
+  assert.equal(lines.filter((l) => l.startsWith('```')).length, 4, 'and no other block');
+  // Out of the numbered list (no indent), so no list padding narrows them: the steps go on at 3.
+  assert.match(chart, /\n\n\*\*Name:\*\* `workbench`\n\n\*\*Index URL:\*\*\n\n```text\n/);
   assert.match(chart, /\n\*\*Git Branch:\*\* `charts`\n\n3\. Wait until/);
-  // At the DETAIL panel's 13.5px Roboto Mono (0.6em a character) the address alone fits the ~433px inside the block.
+  // At the DETAIL panel's 13.5px Roboto Mono (0.6em a character) the Git address fits the ~433px inside the block. The
+  // raw index address does not (it may wrap after "dev-"); it is still one block, so copying it gives it whole.
   assert.ok('https://github.com/octo-org/dev-extension'.length * 13.5 * 0.6 < 433);
 });

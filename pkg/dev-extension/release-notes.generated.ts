@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.880",
+    "date": "2026-12-03",
+    "summary": "Installing from GitHub works on Rancher v2.16: the repository is added as a Helm index and turns Active in seconds instead of staying on Downloading."
+  },
+  {
     "version": "0.3.879",
     "date": "2026-12-01",
     "summary": "The agent drawer closes on a phone, Next up describes each button truthfully, and the menu and Tools explain themselves."

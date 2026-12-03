@@ -50,13 +50,13 @@
   {
     "file": "README.md",
     "rule": "github login",
-    "count": 2,
-    "reason": "The install route names the public repository Rancher installs Workbench from and the public skills repository new installations follow, both under the owner's login (the person, 2026-12-01: point at GitHub to do the install)."
+    "count": 3,
+    "reason": "The install routes name the public repository Rancher installs Workbench from (its Helm index URL and its Git address) and the public skills repository new installations follow, all under the owner's login (the person, 2026-12-01: point at GitHub to do the install)."
   },
   {
     "file": "README.md",
     "rule": "first name",
-    "count": 2,
-    "reason": "The same two lines: the owner's login, which the public repositories' addresses carry, contains the first name."
+    "count": 3,
+    "reason": "The same three lines: the owner's login, which the public repositories' addresses carry, contains the first name."
   }
 ]

@@ -26,10 +26,16 @@
 #                              dev-api reads off Dev's UIPlugin. Never in the tree; unset, the chart names none.
 #   CHART_README               an https site only: a README.md for the chart, which Rancher shows under DETAIL on the
 #                              Extensions page (L1). promote-release.mjs renders it from scripts/chart-readme.md.
+#   PLUGIN_URL                 an https site only, and required there: where the plugin bundles are served from, a site
+#                              of their own (the public repository's `plugin` branch beside `charts`). The bundles are
+#                              laid out in <work>/plugin rather than beside the charts, and committed there as the one
+#                              commit of a new `plugin` branch; the chart's endpoints name PLUGIN_URL, its icon REPO_URL.
 #
 # An https REPO_URL is a public site (promote-release.mjs, B1): besides the guard over the tree, the build and the new
 # chart, the site is checked whole once its index is written (publish-guard.mjs --site), so a version laid out for the
-# in-cluster repository, whose endpoints are this cluster's address, can never be listed on it.
+# in-cluster repository, whose endpoints are this cluster's address, can never be listed on it. Its catalog holds the
+# charts alone, so that a clone of it is a few hundred KB rather than about 14 MB a version: Rancher v2.16 clones a Git
+# repository with go-git under a two-minute limit for the whole clone (2026-12-03).
 #
 # Nothing here reaches the network: fetching the branch and pushing the commit are the caller's, which is what
 # lets the two callers fetch and push their own ways (the workstation with its own credentials, the Job with the
@@ -44,12 +50,23 @@ REPO_URL=${REPO_URL:-http://10.43.200.80}
 KEEP=${KEEP:-10}
 HELM=${HELM:-helm}
 SITE=$WORK/site
-mkdir -p "$SITE"
+PLUGIN=$SITE
+PLUGIN_URL=${PLUGIN_URL:-}
+case "$REPO_URL" in
+  https://*)
+    case "$PLUGIN_URL" in
+      https://*) PLUGIN=$WORK/plugin ;;
+      *) echo "refused: $REPO_URL is an https site, whose plugin bundles are served from a site of their own: set PLUGIN_URL" >&2; exit 1 ;;
+    esac
+    ;;
+  *) PLUGIN_URL="" ;;
+esac
+mkdir -p "$SITE" "$PLUGIN"
 # helm is given paths relative to <work>, which is its working directory whichever way it runs.
 cd "$WORK"
 
 # The plugin: extensions/<pkg>/<v>/plugin/*, files.txt, and <v>.tgz for the compressed endpoint.
-EXT=$SITE/extensions/$PKG
+EXT=$PLUGIN/extensions/$PKG
 rm -rf "${EXT:?}/$V" "$EXT/$V.tgz"
 mkdir -p "$EXT/$V/plugin"
 cp -R "$ROOT/dist-pkg/$PKG-$V/." "$EXT/$V/plugin/"
@@ -62,6 +79,7 @@ CHART=$WORK/chart/$PKG
 mkdir -p "$CHART"
 cp -R "$ROOT/scripts/chart-template/." "$CHART/"
 rm -f "$CHART/icon.svg"
+[ -z "$PLUGIN_URL" ] || sed -i "s#__REPO_URL__/extensions/#$PLUGIN_URL/extensions/#g" "$CHART/values.yaml"
 sed -i "s#__VERSION__#$V#g; s#__REPO_URL__#$REPO_URL#g" "$CHART/Chart.yaml" "$CHART/values.yaml"
 # The default skills repository, when the publisher names one: one line under plugin.metadata, checked to be there.
 DEFAULT_SKILLS_REPO=${DEFAULT_SKILLS_REPO:-}
@@ -113,7 +131,7 @@ case "$REPO_URL" in
   https://*)
     command -v node >/dev/null || { echo "refused: $REPO_URL is an https site and node is not here to run scripts/publish-guard.mjs" >&2; exit 1; }
     node "$ROOT/scripts/publish-guard.mjs" --tree "${GUARD_TREE:-$ROOT}" --dist "$ROOT/dist-pkg/$PKG-$V" --allow-site "$REPO_URL" \
-      --archive "$SITE/assets/$PKG/$PKG-$V.tgz" ${DEFAULT_SKILLS_REPO:+--allow-value "$DEFAULT_SKILLS_REPO"} >&2 \
+      --allow-site "$PLUGIN_URL" --archive "$SITE/assets/$PKG/$PKG-$V.tgz" ${DEFAULT_SKILLS_REPO:+--allow-value "$DEFAULT_SKILLS_REPO"} >&2 \
       || { rm -rf "${EXT:?}/$V" "$EXT/$V.tgz" "$SITE/assets/$PKG/$PKG-$V.tgz"; echo "refused: the publish guard found hits; $V is not laid out" >&2; exit 1; }
     ;;
 esac
@@ -124,6 +142,14 @@ drop=$(echo "$versions" | head -n -"$KEEP")
 for old in $drop; do
   rm -rf "${EXT:?}/$old" "$EXT/$old.tgz" "$SITE/assets/$PKG/$PKG-$old.tgz"
 done
+# A plugin site of its own serves the bundles of the versions the index lists and no others: one a promotion left there
+# without its chart (its catalog push refused) goes.
+if [ "$PLUGIN" != "$SITE" ]; then
+  kept=" $(ls "$SITE/assets/$PKG" | sed -n "s/^$PKG-\(.*\)\.tgz$/\1/p" | tr '\n' ' ')"
+  for b in $(ls "$EXT" | sed 's/\.tgz$//' | sort -u); do
+    case "$kept" in *" $b "*) ;; *) rm -rf "${EXT:?}/$b" "$EXT/$b.tgz" ;; esac
+  done
+fi
 
 # The index, from what is there, with relative URLs (the ClusterRepo's URL is their base).
 $HELM repo index "site/assets/$PKG" --url "assets/$PKG" >/dev/null
@@ -133,7 +159,7 @@ grep -q "^    version: $V$" "$SITE/index.yaml" || { echo "index.yaml does not li
 case "$REPO_URL" in
   https://*)
     node "$ROOT/scripts/publish-guard.mjs" --site "$SITE" --base "$REPO_URL" --allow-site "$REPO_URL" \
-      ${DEFAULT_SKILLS_REPO:+--allow-value "$DEFAULT_SKILLS_REPO"} >&2 \
+      --plugin-site "$PLUGIN" --plugin-base "$PLUGIN_URL" --allow-site "$PLUGIN_URL" ${DEFAULT_SKILLS_REPO:+--allow-value "$DEFAULT_SKILLS_REPO"} >&2 \
       || { echo "refused: the public site would serve what the publish guard refuses (a version laid out for another site? promote with --fresh); nothing is committed" >&2; exit 1; }
     ;;
 esac
@@ -144,3 +170,9 @@ git -C "$SITE" init -q
 git -C "$SITE" checkout -q -b charts
 git -C "$SITE" add -A
 git -C "$SITE" -c user.name="${GIT_NAME:-}" -c user.email="${GIT_EMAIL:-}" commit -q -m "$PKG $V (keeps $KEEP versions)"
+if [ "$PLUGIN" != "$SITE" ]; then
+  git -C "$PLUGIN" init -q
+  git -C "$PLUGIN" checkout -q -b plugin
+  git -C "$PLUGIN" add -A
+  git -C "$PLUGIN" -c user.name="${GIT_NAME:-}" -c user.email="${GIT_EMAIL:-}" commit -q -m "$PKG $V plugin bundles (keeps $KEEP versions)"
+fi

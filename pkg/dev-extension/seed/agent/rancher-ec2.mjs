@@ -151,7 +151,50 @@ async function ubuntu(cred) {
  * The two sysctls are not optional - Rancher runs k3s inside this container and the default
  * inotify limits are too low for it, which shows up as a Rancher that starts and then wedges.
  */
-function userData(image, password, registryAuth = '') {
+/**
+ * RANCHER_EC2_LIMIT as tc writes a rate (`8mbit`, `512kbit`), or '' when unset; anything else is refused, since it is
+ * written into the instance's user-data.
+ */
+export function rancherEc2Limit(value = '') {
+  const rate = String(value || '').trim().toLowerCase();
+
+  if (rate && !/^[1-9]\d{0,5}(kbit|mbit)$/.test(rate)) {
+    throw new Error(`RANCHER_EC2_LIMIT is a rate such as 8mbit or 512kbit, not "${ value }"`);
+  }
+
+  return rate;
+}
+
+/**
+ * A slow link, for a validation run that has to see what Rancher does over one (RANCHER_EC2_LIMIT): the image is pulled
+ * at full speed first, then a token bucket of `rate` holds the primary interface both ways before Rancher starts, so
+ * its own downloads (a catalog's clone, a plugin's files) run as they would at the far end of that link. tc shapes only
+ * what leaves an interface, so what arrives is sent through an ifb device and shaped there; where the kernel has no
+ * ifb, a policer drops what arrives over the rate instead. Either way the box says which in /var/log/rancher-limit,
+ * and a limit that cannot be applied stops the script before Rancher starts, rather than measure an open link.
+ */
+function limitScript(image, rate) {
+  if (!rate) {
+    return '';
+  }
+
+  return `docker pull ${ image }
+IF=$(ip -o route show default | awk '{ print $5; exit }')
+tc qdisc replace dev "$IF" root tbf rate ${ rate } burst 64kb latency 400ms
+tc qdisc add dev "$IF" handle ffff: ingress
+if modprobe ifb numifbs=1 && { ip link show ifb0 >/dev/null 2>&1 || ip link add ifb0 type ifb; }; then
+  ip link set ifb0 up
+  tc qdisc replace dev ifb0 root tbf rate ${ rate } burst 64kb latency 400ms
+  tc filter add dev "$IF" parent ffff: protocol all u32 match u32 0 0 action mirred egress redirect dev ifb0
+  echo "${ rate } both ways on $IF (ifb0 shapes what arrives)" > /var/log/rancher-limit
+else
+  tc filter add dev "$IF" parent ffff: protocol all u32 match u32 0 0 police rate ${ rate } burst 64kb drop flowid :1
+  echo "${ rate } out of $IF; what arrives is policed at ${ rate }" > /var/log/rancher-limit
+fi
+`;
+}
+
+export function userData(image, password, registryAuth = '', limit = '') {
   /*
    * When a SUSE registry login is set, the box logs in before it runs anything; a Prime image
    * pulls anonymously without one (see registryAuth). The credentials are passed to docker on stdin rather than as
@@ -192,7 +235,7 @@ IP=$(curl -s -H "X-aws-ec2-metadata-token: $TOK" http://169.254.169.254/latest/m
 HOST="\${IP}.sslip.io"
 echo "$HOST" > /var/log/rancher-host
 
-${ login }docker run -d --name rancher --privileged --restart=unless-stopped \\
+${ login }${ limitScript(image, limit) }docker run -d --name rancher --privileged --restart=unless-stopped \\
   -p 80:80 -p 443:443 \\
   -e CATTLE_BOOTSTRAP_PASSWORD='${ password }' \\
   ${ image } --acme-domain "$HOST"
@@ -352,7 +395,7 @@ async function create(cred, name, opts) {
     InstanceType:                                  opts.type,
     MinCount:                                      '1',
     MaxCount:                                      '1',
-    UserData:                                      userData(opts.image, password, opts.registryAuth),
+    UserData:                                      userData(opts.image, password, opts.registryAuth, opts.limit),
     'BlockDeviceMapping.1.DeviceName':             '/dev/sda1',
     'BlockDeviceMapping.1.Ebs.VolumeSize':         String(opts.rootSize),
     // gp3 for the same reason the Apps Plus app chose it: a gp2 root's baseline is 3 IOPS per
@@ -959,6 +1002,7 @@ async function main() {
     ami:           process.env.RANCHER_EC2_AMI || '',
     password:      process.env.RANCHER_EC2_PASSWORD || '',
     dryRun:        process.env.RANCHER_EC2_DRYRUN === '1',
+    limit:         rancherEc2Limit(process.env.RANCHER_EC2_LIMIT),
   };
 
   if (!opts.credential) {
