@@ -67,6 +67,14 @@
   --dev-font-2xl-lh: 24px;
   --dev-font-3xl:    20px;
   --dev-font-3xl-lh: 26px;
+  /*
+   * The display size, for a story's one claim and the numbers that back it (UiHero, UiStat) and nothing
+   * else: product text stays on the eight above. 22/28 on a phone.
+   */
+  --dev-font-display:       26px;
+  --dev-font-display-lh:    32px;
+  --dev-font-display-sm:    22px;
+  --dev-font-display-sm-lh: 28px;
 
   /*
    * One heading ladder, Section's (the most used), which UiHeading follows too: h1 20, h2 18, h3 15,

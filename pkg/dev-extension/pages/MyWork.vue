@@ -14,6 +14,7 @@ import {
   UiSkeleton, UiEmptyState,
 } from '../ui';
 import HomeFrame from '../components/home/HomeFrame.vue';
+import TrustSheet from '../components/trust/TrustSheet.vue';
 import {
   layoutOf, widgetForHash, LAYOUT_HINT, MY_WORK_LAYOUT,
 } from '../home-layout.mjs';
@@ -44,13 +45,15 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiText, UiDialog, UiSplitButton, UiSkeleton, UiEmptyState, HomeFrame,
+    Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiText, UiDialog, UiSplitButton, UiSkeleton, UiEmptyState, HomeFrame, TrustSheet,
   },
 
   data() {
     return {
       home,
       layoutSource,
+      /** Why you can trust it (components/trust/TrustSheet.vue): how a fix and a review are made here. */
+      trustOpen:    false,
       /** Widgets opened or closed on this visit: the layout says how each starts. */
       opened:       {},
       /** Get set up, hidden on this visit after it said "You're set up". */
@@ -382,6 +385,14 @@ export default {
         gap="2"
         align="center"
       >
+        <UiButton
+          variant="link"
+          left-icon="icon-info"
+          data-testid="my-work-trust-open"
+          @click="trustOpen = true"
+        >
+          How it works
+        </UiButton>
         <UiSplitButton
           variant="secondary"
           :options="refreshOptions"
@@ -538,6 +549,10 @@ export default {
       :confirm-label="home.asking.confirmLabel"
       @confirm="home.asking.answer(true)"
       @cancel="home.asking.answer(false)"
+    />
+    <TrustSheet
+      v-if="trustOpen"
+      @close="trustOpen = false"
     />
   </Page>
 </template>

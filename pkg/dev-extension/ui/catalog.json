@@ -485,6 +485,40 @@
       "props": ["state", "strong", "spoken"],
       "slots": ["default", "quote", "fix"],
       "replaces": ["UiDot + text", "li with a status icon"]
+    },
+    "UiHero": {
+      "source": "ui/base/UiHero.vue",
+      "purpose": "The opening of a story told inside the product (an explainer): a small uppercase accent `eyebrow`, the `title` as a real heading at the display size (26/32, 22/28 on a phone), the `lede` under it and the default slot for what backs the claim (UiStats, a button), on a soft accent wash with one faint glow at its top right",
+      "props": ["eyebrow", "title", "lede", "headingLevel"],
+      "slots": ["default"],
+      "replaces": ["section.hero"]
+    },
+    "UiStat": {
+      "source": "ui/base/UiStat.vue",
+      "purpose": "One number that makes a point: the `value` at the display size in tabular figures (accent by default, `tone=\"default\"` body ink), the `label` at 13/18 under it and an optional muted `detail` at 12/16 for where it comes from; one group to a screen reader",
+      "props": ["value", "label", "detail", "tone"],
+      "replaces": ["div.stat", "dl (one big figure)"]
+    },
+    "UiFeature": {
+      "source": "ui/base/UiFeature.vue",
+      "purpose": "One point of a story as a tile: an icon in a tinted 32px square of a categorical `hue`, a 14/20 semibold `title`, the default slot at 13/18 secondary and a `meta` slot for small facts; `interactive` makes the whole tile a button (named by its title, described by its text) that emits `select`",
+      "props": ["icon", "hue", "title", "interactive"],
+      "slots": ["default", "meta"],
+      "replaces": ["div.feature-card"]
+    },
+    "UiTimeline": {
+      "source": "ui/base/UiTimeline.vue",
+      "purpose": "A vertical run of UiTimelineSteps on one rail, as an ordered list named by `ariaLabel`; each step draws its own stretch of the rail",
+      "props": ["ariaLabel"],
+      "slots": ["default"],
+      "replaces": ["ol.timeline"]
+    },
+    "UiTimelineStep": {
+      "source": "ui/base/UiTimelineStep.vue",
+      "purpose": "One step of a UiTimeline: a 28px node (`step` a numbered ring, `milestone` a filled square with an `icon`, `person` a green ring with an `icon` for a step the person takes), a small uppercase `meta` above the `title` heading and the default slot; `current` fills the node with a halo and sets aria-current, `last` ends the rail",
+      "props": ["variant", "marker", "icon", "meta", "title", "headingLevel", "current", "last"],
+      "slots": ["default"],
+      "replaces": ["li.timeline-step"]
     }
   }
 }

@@ -50,6 +50,11 @@ export { default as UiDecisionStack } from './UiDecisionStack.vue';
 export { default as UiSecretInput } from './UiSecretInput.vue';
 export { default as UiResultLine } from './UiResultLine.vue';
 export { default as UiStatusLine } from './UiStatusLine.vue';
+export { default as UiHero } from './UiHero.vue';
+export { default as UiStat } from './UiStat.vue';
+export { default as UiFeature } from './UiFeature.vue';
+export { default as UiTimeline } from './UiTimeline.vue';
+export { default as UiTimelineStep } from './UiTimelineStep.vue';
 
 // General-purpose data, overlay, and action primitives already battle-tested in the extension.
 export { default as UiTable } from '../../components/ui/DevTable.vue';

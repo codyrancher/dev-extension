@@ -35,6 +35,7 @@ import CommentAttachments from './pr/CommentAttachments.vue';
 import ArtifactViewer from './pr/ArtifactViewer.vue';
 import WorkspaceArtifacts from './WorkspaceArtifacts.vue';
 import StageSteps from './StageSteps.vue';
+import TrustSheet from './trust/TrustSheet.vue';
 import CodeView from './code/CodeView.vue';
 import ThreadCard from './pr/ThreadCard.vue';
 import { fromRailRows } from './code/rows';
@@ -170,7 +171,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, FindingsSection, DiscussionContext, WorkspaceSetupStage,
+    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, FindingsSection, DiscussionContext, WorkspaceSetupStage, TrustSheet,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -222,6 +223,8 @@ export default {
 
   data() {
     return {
+      /** Why you can trust it (components/trust/TrustSheet.vue), open over this workspace at its stage. */
+      trustOpen: false,
       /** The GitHub login this dashboard acts as (github.ts githubLogin): whether the pull request is the person's own. */
       ghLogin:   '',
       /** The conversations document's rows for this workspace, by id: state, event, changedAt (conversation-unread.mjs). */
@@ -417,6 +420,13 @@ export default {
   },
 
   computed: {
+    /** The story the trust sheet tells here: a fix's or a review's, and none for any other workspace. */
+    trustFlowKind() {
+      const kind = this.status?.kind;
+
+      return kind === 'fix' || kind === 'review' ? kind : '';
+    },
+
     /** What each conversation needs from the person: 'question', 'results' (unread) or '' (conversation-unread.mjs). */
     unread() {
       return Object.fromEntries(Object.values(this.convRows).map((row) => [row.id, conversationUnread(this.withTitle(row), this.readMarks, this.readSince)]));
@@ -4504,7 +4514,24 @@ export default {
             </UiText>
           </UiChip>
         </Row>
+        <Spacer v-if="trustFlowKind" />
+        <UiButton
+          v-if="trustFlowKind"
+          variant="link"
+          size="small"
+          left-icon="icon-info"
+          data-testid="dev-trust-open"
+          @click="trustOpen = true"
+        >
+          How this works
+        </UiButton>
       </Row>
+      <TrustSheet
+        v-if="trustOpen"
+        :flow="trustFlowKind"
+        :stage="status.stage || ''"
+        @close="trustOpen = false"
+      />
 
       <StageSteps
         v-if="steps.length"
