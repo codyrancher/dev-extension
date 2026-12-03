@@ -25,12 +25,19 @@ fs.writeFileSync(path.join(dir, 'page-calls-stub.mjs'), `
 export const streamNotes = [];
 export function notePageStream(note) { streamNotes.push(note); }
 `);
+// What a refused read hands the session guard (session-guard.ts), kept for the 401 test.
+fs.writeFileSync(path.join(dir, 'session-guard-stub.mjs'), `
+export const guardNotes = [];
+export function noteRancherAnswer(answer) { guardNotes.push(answer); }
+`);
 fs.writeFileSync(path.join(dir, 'pod-state.ts'), fs.readFileSync(path.join(PKG, 'pod-state.ts'), 'utf8')
   .replace(/from '\.\/api'/, "from './api-stub.mjs'")
   .replace(/from '\.\/page-calls'/, "from './page-calls-stub.mjs'")
+  .replace(/from '\.\/session-guard'/, "from './session-guard-stub.mjs'")
   .replace(/from '\.\/ui-aggregator-stream\.mjs'/, `from '${ pathToFileURL(path.join(PKG, 'ui-aggregator-stream.mjs')).href }'`));
 
 const { podStateText, podFeedState, resetPodState, PodStateUnavailable, forgetPushedLists } = await import(pathToFileURL(path.join(dir, 'pod-state.ts')).href);
+const { guardNotes } = await import(pathToFileURL(path.join(dir, 'session-guard-stub.mjs')).href);
 
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -201,21 +208,26 @@ test('a 401 is asked once more, quietly; one that stays is said for whose it is,
   globalThis.fetch = async(url) => {
     it.asked.push(String(url));
     if (refusals-- > 0) {
-      // Rancher's cluster proxy refusing the tab's session: a Kubernetes Status, no version.
-      return new Response(JSON.stringify({ kind: 'Status', status: 'Failure', message: 'Unauthorized', reason: 'Unauthorized', code: 401 }), { status: 401 });
+      // Rancher's cluster proxy refusing the tab's session: a Kubernetes Status, no version, X-Api-Cattle-Auth false.
+      return new Response(JSON.stringify({ kind: 'Status', status: 'Failure', message: 'Unauthorized', reason: 'Unauthorized', code: 401 }), { status: 401, headers: { 'x-api-cattle-auth': 'false' } });
     }
 
     return text('read after all');
   };
+  guardNotes.length = 0;
   assert.equal(await podStateText('/sessions'), 'read after all', 'a session renewed in a moment is read, and nothing is said');
   assert.equal(it.asked.length, 2);
+  assert.deepEqual(guardNotes, [], 'a refusal its second ask got past is not the session guard\'s');
 
   resetPodState();
   refusals = 2;
   await assert.rejects(podStateText('/sessions'), (e) => e instanceof PodStateUnavailable && /^Rancher did not accept this tab's session/.test(e.message) && !/dev-api answered 401/.test(e.message));
+  assert.deepEqual(guardNotes, [{ status: 401, cattleAuth: 'false', version: 0 }], 'one that stays asks the session guard, once');
   resetPodState();
+  guardNotes.length = 0;
   globalThis.fetch = async() => service(401, { error: 'No.' });
   await assert.rejects(podStateText('/sessions'), /agents-api did not accept dev-api's token, which dev-api is renewing/);
+  assert.deepEqual(guardNotes, [{ status: 401, cattleAuth: null, version: 3 }], 'agents-api\'s 401 goes with its version, which the guard never takes for the session');
 });
 
 test('an answer that is not ok, or too old, is that read\'s exec and not the service\'s', async() => {

@@ -59,6 +59,7 @@ import {
   WORKSPACE_PORT_ANNOTATION, WORKSPACE_SCHEME_ANNOTATION, WORKSPACE_TITLE_ANNOTATION, DEFAULT_WORKSPACE_PORT, DEFAULT_WORKSPACE_SCHEME, PREVIEW_ANNOTATION,
   APP_INSTANCE,
 } from './config/constants';
+import { noteRancherAnswer } from './session-guard';
 
 // The labels live in config/constants now, beside the Apps Plus names that use them; re-exported
 // so the components that always imported them from here keep working.
@@ -534,6 +535,8 @@ export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: 
       clearTimeout(timer);
     }
   }
+  // Rancher refusing this tab's session is the shell's to act on, and the shell hears only its own store's requests.
+  noteRancherAnswer({ status: resp.status, cattleAuth: resp.headers.get('x-api-cattle-auth') });
   const data = await resp.json().catch(() => ({}));
 
   if (!resp.ok) {

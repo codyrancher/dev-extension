@@ -17,6 +17,7 @@
 //     read "Partial answer API Error: Connection lost mid-response…" as one bubble.
 import { splitPasted, promptTextOf, metaTurnStart } from './chat-state.mjs';
 import { elapsedText } from './subagents.mjs';
+import { toolKind, plain } from './chat-format.mjs';
 
 /*
  * Who the log is for.
@@ -592,13 +593,49 @@ export const CREDENTIAL_WAITS = [
   },
 ];
 
+/**
+ * A line of grep's, git grep's or rg's output, `path:line:` for a match and `path-line-` for its context: a file's
+ * text, so a match in it is code or docs that mention a refusal, never a refusal (2026-12-03: a grep for `401` drew
+ * "GitHub is disconnected" over a valid token).
+ */
+const CREDENTIAL_GREP_LINE = /^\s*[^\s:]*[./][^\s:]*(?::\d+:|-\d+-)/;
+
 /** The waits a stretch of what the agent said or a tool answered shows, each once. */
 export function credentialWaits(text) {
-  const s = String(text || '');
+  const s = String(text || '').split('\n').filter((line) => !CREDENTIAL_GREP_LINE.test(line)).join('\n');
 
   if (!/token|VPN|GitHub|Figma|credentials|401|AWS|RANCHER_EC2_CREDENTIAL|registry|clientId|Let's Encrypt|LETSENCRYPT_EMAIL/i.test(s)) {
     return [];
   }
 
   return CREDENTIAL_WAITS.filter((w) => w.re.test(s)).map(({ service, label, action }) => ({ service, label, action: action || '' }));
+}
+
+/** Tools whose answer is a file's or a search's text: what they show is listed, not said by a service. */
+const CREDENTIAL_LISTING_KINDS = ['read', 'write', 'edit', 'search', 'find'];
+/** Commands that only print files. A command is a listing when every step of it is one of these or a quiet step. */
+const CREDENTIAL_LISTING_COMMAND = /^(?:cat|sed|head|tail|grep|egrep|fgrep|rg|ag|nl|less|more|awk|diff|git\s+(?:show|diff|grep|log|blame))\b/;
+/** Steps that print nothing a service said: moving, assigning (`n=$(grep -n ...)`), testing, the agent's own echo. */
+const CREDENTIAL_QUIET_STEP = /^(?:cd|pushd|export|set|true|test|echo|printf|\[\[?)(?:\s|$)|^\w+=/;
+
+/** Whether a tool call printed files rather than ran something that answered: its result is never news of a refusal. */
+function credentialListing(tool) {
+  if (CREDENTIAL_LISTING_KINDS.includes(toolKind(tool?.name))) {
+    return true;
+  }
+  const input = tool?.input && typeof tool.input === 'object' ? tool.input : {};
+  // Each step of `a && b; c`, unwrapped from the live checkout's `dev-shell '...'`; a pipe stays one step, so
+  // `kubectl logs | grep` is kubectl's answer and `sed -n | head` is a listing.
+  const steps = String(plain(input.command ?? input.CommandLine ?? '')).split(/&&|\|\||;/)
+    .map((step) => step.trim().replace(/^\S*dev-shell\s+/, '').replace(/^['"({]+/, '').trim())
+    .filter((step) => step && !CREDENTIAL_QUIET_STEP.test(step));
+
+  return steps.length > 0 && steps.every((step) => CREDENTIAL_LISTING_COMMAND.test(step));
+}
+
+/** A turn's waits: what the agent said and what its tools answered, leaving out tools that only printed files. */
+export function credentialWaitsOf(text, tools) {
+  const answers = (Array.isArray(tools) ? tools : []).filter((t) => typeof t?.result === 'string' && !credentialListing(t)).map((t) => t.result);
+
+  return credentialWaits([text, ...answers].join('\n'));
 }

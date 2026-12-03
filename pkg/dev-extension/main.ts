@@ -36,6 +36,7 @@ import { guardThemeWrites } from './theme-guard';
 import { installScrollbars } from './scrollbars';
 import { whenLoggedIn } from './dashboard-app';
 import { startLiveFeed } from './live-feed';
+import { startSessionGuard, stopSessionGuard } from './session-guard';
 import { startDevSettings } from './settings-source';
 import { CHANNEL } from './channel';
 import { hideLivePillEarly, tipLivePill } from './live-pill';
@@ -99,6 +100,12 @@ export default function(plugin: IPlugin): void {
   // UIPlugin once a slot serves its first build and none is there, and the release. After sign-in, like the agent:
   // the login page has nobody to ask for.
   whenLoggedIn(startLiveFeed);
+
+  // A Rancher session that ends logs out the way Rancher does (session-guard.ts): Workbench's own requests never
+  // reach the shell's store, which is the only place the shell hears a 401. Armed only while somebody is signed in;
+  // stopped when the shell unloads the extension, which its logout does first.
+  startSessionGuard();
+  plugin.addUninstallHook(stopSessionGuard);
 
   // The cluster's settings (dev-system/dev-settings): which repository is Dev's own, where Jira is. After
   // sign-in, like the live feed; every key is unset until then, which each feature already treats as off.

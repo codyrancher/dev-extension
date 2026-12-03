@@ -587,7 +587,10 @@ export function reconcileRecord(stored0, d, { now = new Date().toISOString(), fa
   if (!d.soft) {
     return accept(false, true);
   }
-  if (!stored.hard && stageRank(d.kind, d.stage) > stageRank(d.kind, stored.stage)) {
+  // A hard Agent review is only ever "the pass is running" (passRunning), which ends with the pass: a
+  // pass that finished with nothing to post derives a soft Your pass, and holding the hard stage
+  // against it left the workspace on Agent review for good.
+  if ((!stored.hard || stored.stage === 'agent') && stageRank(d.kind, d.stage) > stageRank(d.kind, stored.stage)) {
     return accept(false, false);
   }
 

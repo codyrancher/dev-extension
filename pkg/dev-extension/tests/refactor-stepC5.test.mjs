@@ -1215,9 +1215,11 @@ test('the page: the agents\' event stream through the aggregator, dev-api\'s roa
   // dev-api's base URL, api.ts' DEV_API since step 21.
   fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `export const DEV_API = '${ PASS.slice(0, -'/agents-api'.length) }';\n`);
   fs.writeFileSync(path.join(dir, 'page-calls-stub.mjs'), 'export function notePageStream(note) { globalThis.c5PodState.notes.push(note); }\n');
+  fs.writeFileSync(path.join(dir, 'session-guard-stub.mjs'), 'export function noteRancherAnswer() {}\n');
   fs.writeFileSync(path.join(dir, 'pod-state.ts'), read('pod-state.ts')
     .replace(/from '\.\/api'/, "from './api-stub.mjs'")
     .replace(/from '\.\/page-calls'/, "from './page-calls-stub.mjs'")
+    .replace(/from '\.\/session-guard'/, "from './session-guard-stub.mjs'")
     .replace(/from '\.\/ui-aggregator-stream\.mjs'/, `from '${ pathToFileURL(path.join(PKG, 'ui-aggregator-stream.mjs')).href }'`));
   globalThis.fetch = async(url, init = {}) => {
     const at = String(url);

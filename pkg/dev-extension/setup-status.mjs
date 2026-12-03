@@ -207,6 +207,43 @@ export function setupStatusOf(src) {
   };
 }
 
+/** The steps a credential a conversation named is read from: `failed`, or `todo` once setup was read. */
+export const SETUP_MISSING_FROM_STEPS = ['github', 'jira', 'confluence', 'figma', 'vpn'];
+
+/**
+ * Whether a credential a conversation's words named (credentialWaits, chat-transcript.mjs) is missing or broken now,
+ * decided as requireSetup decides each need and asking nothing. null when it could not be read, which the chat takes
+ * as no:
+ *   status   setupStatusOf's answer, read just now
+ *   keys     the person's secret keys it was made from; empty is how a failed read of the store answers (api.ts)
+ *   github   GitHub's verdict on their token: `unreachable` is a token nobody could check
+ *   session  dev-api's GET /github/session, for the shared browser's sign-in
+ */
+export function setupCredentialMissing(service, {
+  status, keys, github, session,
+} = {}) {
+  if (service === 'github-signin') {
+    return session && session.reachable !== false && typeof session.signedIn === 'boolean' ? !session.signedIn : null;
+  }
+  if (!Array.isArray(keys) || !keys.length) {
+    return null;
+  }
+  if (service === 'registry') {
+    return !(keys.includes('PRIME_REGISTRY_USER') && keys.includes('PRIME_REGISTRY_PASSWORD'));
+  }
+  const step = SETUP_MISSING_FROM_STEPS.includes(service) ? (status?.steps || []).find((st) => st.id === service) : undefined;
+
+  if (!step || (service === 'github' && github?.state === 'unreachable')) {
+    return null;
+  }
+
+  if (step.state === 'failed') {
+    return true;
+  }
+
+  return step.state === 'todo' ? (status?.checked ? true : null) : false;
+}
+
 /**
  * How many workspaces are this person's. A workspace made before the owner label existed, or listed by a
  * dev-api older than its `owner` field, is the cluster owner's: one person per cluster was the rule then.

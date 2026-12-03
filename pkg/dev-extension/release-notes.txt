@@ -8,6 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.882 2026-12-03 Workbench signs you out when your Rancher session ends, the chat asks for a credential only when one is really missing, and a review that finishes with nothing to post no longer stays on Agent review.
 0.3.881 2026-12-03 Installing from GitHub works on Rancher v2.16, with the repository added as a Helm index, and idle Antigravity conversations are rested like Claude ones.
 0.3.879 2026-12-01 The agent drawer closes on a phone, Next up describes each button truthfully, and the menu and Tools explain themselves.
 0.3.878 2026-12-01 A smoother first run: My Work fills in sooner, sign-in links stay put, notes and the app builder explain themselves, and the setup screens are clearer.

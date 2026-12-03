@@ -43,7 +43,7 @@ import SubagentPanel from './chat/SubagentPanel.vue';
 import SubagentLaunch from './chat/SubagentLaunch.vue';
 import SubagentAnnouncer from './chat/SubagentAnnouncer.vue';
 import CredentialWait from './chat/CredentialWait.vue';
-import { credentialWaits } from '../chat-transcript.mjs';
+import { credentialWaitsOf } from '../chat-transcript.mjs';
 import { STRIP_STATE_RESERVE, showLabel, stripState, workingLabel } from '../subagent-show.mjs';
 import {
   STATE_WORD, rowElapsed, costText, launchRow, LAUNCH_TOOLS, isLive,
@@ -285,7 +285,7 @@ export default {
         if (m.role !== 'assistant' && m.role !== 'note') {
           continue;
         }
-        const waits = credentialWaits([m.text, ...(m.tools || []).map((t) => (typeof t.result === 'string' ? t.result : ''))].join('\n'));
+        const waits = credentialWaitsOf(m.text, m.tools);
 
         if (waits.length) {
           out[m.key] = waits;

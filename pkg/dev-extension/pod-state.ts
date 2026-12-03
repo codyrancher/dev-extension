@@ -33,6 +33,7 @@
 import { DEV_API } from './api';
 import { uiAggStreamUrl, uiAggStreamAnswer } from './ui-aggregator-stream.mjs';
 import { notePageStream } from './page-calls';
+import { noteRancherAnswer } from './session-guard';
 
 // The same local alias the other modules here use rather than a shared export.
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -184,7 +185,9 @@ export async function podStateText(path: string): Promise<string> {
     watch(name);
   }
 
-  let { status, version, answer } = await ask(path);
+  let {
+    status, version, answer, cattleAuth,
+  } = await ask(path);
 
   /*
    * A 401 is asked once more before it is believed.
@@ -198,7 +201,9 @@ export async function podStateText(path: string): Promise<string> {
    */
   if (status === 401) {
     await new Promise((resolve) => setTimeout(resolve, RETRY_401_MS));
-    ({ status, version, answer } = await ask(path));
+    ({
+      status, version, answer, cattleAuth,
+    } = await ask(path));
   }
 
   // Before the status, because the status is only meaningful from a service this page knows.
@@ -220,6 +225,8 @@ export async function podStateText(path: string): Promise<string> {
     throw new PodStateUnavailable(version ? `agents-api does not serve ${ at } yet` : `dev-api does not pass ${ at } through`);
   }
   if (status === 401) {
+    // Still refused: the session guard asks Rancher once whether the session has ended, and the shell logs out if so.
+    noteRancherAnswer({ status, cattleAuth, version });
     throw down(version
       ? 'agents-api did not accept dev-api\'s token, which dev-api is renewing: it should read again in a moment'
       : 'Rancher did not accept this tab\'s session (it may have expired): reload the page if this stays');
@@ -237,9 +244,10 @@ export async function podStateText(path: string): Promise<string> {
 
 /**
  * One request, and the version its answer carries: the `X-State-Api` header dev-api passes on,
- * else the body's own. 0 is an answer with neither, which is one of dev-api's own.
+ * else the body's own. 0 is an answer with neither, which is one of dev-api's own. `cattleAuth` is
+ * Rancher's `X-Api-Cattle-Auth`, `false` when Rancher itself refused the tab's session.
  */
-async function ask(path: string): Promise<{ status: number; version: number; answer: Json }> {
+async function ask(path: string): Promise<{ status: number; version: number; answer: Json; cattleAuth: string | null }> {
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), READ_TIMEOUT_MS);
 
@@ -250,7 +258,9 @@ async function ask(path: string): Promise<{ status: number; version: number; ans
     });
     const answer = await resp.json().catch(() => null);
 
-    return { status: resp.status, version: Number(resp.headers.get('x-state-api')) || Number(answer?.version) || 0, answer };
+    return {
+      status: resp.status, version: Number(resp.headers.get('x-state-api')) || Number(answer?.version) || 0, answer, cattleAuth: resp.headers.get('x-api-cattle-auth'),
+    };
   } catch (e) {
     throw down(`dev-api could not be reached: ${ (e as Error)?.message || e }`);
   } finally {

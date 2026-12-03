@@ -44,6 +44,117 @@ test('20: a missing credential in what the agent said or a tool answered is a no
   assert.match(source('components/chat/ChatTurn.vue'), /<CredentialWait v-for="w in waits"/);
 });
 
+// 2026-12-03, twice in a row in a conversation watched on a phone: an agent's grep for `401` matched a line of
+// home/run-action.ts and the chat said "GitHub is disconnected" over a valid token, then a `sed -n` of
+// CREDENTIAL_WAITS itself drew every wait it lists. Words are a reason to look; Workbench's own reading decides.
+test('20: a credential wait is drawn only when Workbench confirms the credential is missing, and code a tool printed is never one', async() => {
+  const { credentialWaits, credentialWaitsOf } = await import(pathToFileURL(path.join(root, 'chat-transcript.mjs')).href);
+  const { setupStatusOf, setupCredentialMissing } = await import(pathToFileURL(path.join(root, 'setup-status.mjs')).href);
+  const install = {
+    checked: true, admin: true, phase: 'ready', devApiReachable: true, steps: [],
+  };
+  const allKeys = ['GH_TOKEN', 'JIRA_TOKEN', 'CONFLUENCE_TOKEN', 'FIGMA_API_KEY', 'VPN_REMOTE', 'VPN_USERNAME', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH', 'PRIME_REGISTRY_USER', 'PRIME_REGISTRY_PASSWORD'];
+  const reading = (keys, github) => ({
+    status: setupStatusOf({
+      install, keys, github, prefs: {}, read: true,
+    }),
+    keys,
+    github,
+  });
+  const setUp = reading(allKeys, { state: 'ok', fatal: false, login: 'octocat' });
+  // CredentialWait's rule: a wait is drawn, and its prompt opened, only for a confirmed `true`.
+  const drawn = (waits, read) => waits.filter((w) => setupCredentialMissing(w.service, read) === true).map((w) => w.service);
+
+  // The first: a grep's match line, from the Grep tool and from a shell grep alike, and the line on its own.
+  const runAction = source('home/run-action.ts').split('\n');
+  const n = runAction.findIndex((line) => /bad credentials/.test(line));
+  const grepLine = `home/run-action.ts:${ n + 1 }:${ runAction[n] }`;
+
+  assert.ok(n >= 0);
+  assert.deepEqual(credentialWaits(grepLine), [], 'a grep line never counts');
+  assert.deepEqual(credentialWaits(`home/run-action.ts-${ n + 1 }-${ runAction[n] }`), [], 'nor its context form');
+  assert.deepEqual(credentialWaitsOf('Looking for where 401 is handled.', [{ name: 'Grep', input: { pattern: '401' }, result: runAction[n] }]), []);
+  assert.deepEqual(credentialWaitsOf('', [{ name: 'Bash', input: { command: 'grep -rn 401 pkg/dev-extension/home | head' }, result: runAction[n] }]), []);
+  assert.deepEqual(credentialWaitsOf('', [{ name: 'Read', input: { file_path: '/x/home/run-action.ts' }, result: runAction[n] }]), []);
+
+  // The second: CREDENTIAL_WAITS's own source, printed with sed through the live checkout's dev-shell. Each wait matches
+  // its own text, so the scanner alone would draw them all; neither the listing nor the reading lets one through.
+  const transcript = source('chat-transcript.mjs');
+  const listed = transcript.slice(transcript.indexOf('export const CREDENTIAL_WAITS = ['), transcript.indexOf('\n];\n', transcript.indexOf('export const CREDENTIAL_WAITS = [')));
+  const everyWait = credentialWaits(listed);
+
+  assert.deepEqual(everyWait.map((w) => w.service), ['github', 'confluence', 'jira', 'github-signin', 'aws', 'registry', 'rancher-oauth', 'cert-email'], 'what the chat drew on 2026-12-03');
+  for (const command of [
+    'sed -n 567,594p pkg/dev-extension/chat-transcript.mjs',
+    'cd /workspaces/lte-live/dashboard && /workspaces/lte-live/bin/dev-shell \'sed -n 567,594p pkg/dev-extension/chat-transcript.mjs\'',
+    'cd pkg/dev-extension && grep -n "re:" chat-transcript.mjs | cat -A | head -40',
+    // The shape the agent used on 2026-12-03: a grep, a line number found with another, a test, then sed.
+    'cd pkg/dev-extension && grep -n "credentialWaits\\|CREDENTIAL" chat-transcript.mjs | head -12; n=$(grep -n "export function credentialWaits" chat-transcript.mjs | cut -d: -f1); [ -n "$n" ] && sed -n "$((n-40)),$((n+40))p" chat-transcript.mjs',
+    'sed -n 1,40p chat-transcript.mjs; echo ---; git show HEAD:pkg/dev-extension/chat-transcript.mjs | head -80',
+  ]) {
+    assert.deepEqual(credentialWaitsOf('', [{ name: 'Bash', input: { command }, result: listed }]), [], command);
+  }
+  assert.deepEqual(credentialWaitsOf('', [{ name: 'run_command', input: { CommandLine: '"sed -n 560,610p chat-transcript.mjs"' }, result: listed }]), [], 'agy\'s quoted CommandLine');
+  assert.deepEqual(drawn(everyWait, setUp), [], 'with everything set up, nothing is drawn even where the words matched');
+
+  // A real refusal still counts: gh's own words, a git push's, and a Workbench script's, from a command that ran.
+  const ghRefused = credentialWaitsOf('', [{ name: 'Bash', input: { command: 'gh api user' }, result: 'gh: Bad credentials (HTTP 401)' }]);
+  const pushRefused = credentialWaitsOf('', [{ name: 'Bash', input: { command: 'git push origin HEAD 2>&1 | tail -3' }, result: 'remote: Invalid username or token.\nfatal: Authentication failed for \'https://github.com/o/r.git/\'' }]);
+
+  assert.deepEqual(ghRefused.map((w) => w.service), ['github']);
+  assert.deepEqual(pushRefused.map((w) => w.service), ['github']);
+  assert.deepEqual(credentialWaitsOf('', [{ name: 'Bash', input: { command: 'grep -rn todo src; curl -s "$API/confluence/search?q=x"' }, result: '{"error":"No Confluence token. Set one in Settings."}' }]).map((w) => w.service), ['confluence'], 'a listing step beside a real call does not hide the call');
+  assert.deepEqual(credentialWaitsOf('', [{ name: 'Bash', input: { command: 'kubectl logs deploy/x | grep -i jira' }, result: '400: No Jira token' }]).map((w) => w.service), ['jira'], 'a pipe into grep is the command\'s answer');
+
+  // Drawn only once the reading agrees: GitHub's step failed (the token refused), or no token at all.
+  assert.deepEqual(drawn(ghRefused, reading(allKeys, { state: 'refused', fatal: true })), ['github']);
+  assert.deepEqual(drawn(ghRefused, reading(['JIRA_TOKEN'], null)), ['github'], 'no GitHub token saved');
+  assert.deepEqual(drawn(ghRefused, setUp), [], 'a token GitHub accepts');
+  assert.equal(setupCredentialMissing('jira', reading(['GH_TOKEN'], { state: 'ok' })), true);
+  assert.equal(setupCredentialMissing('registry', reading(['GH_TOKEN', 'PRIME_REGISTRY_USER'], { state: 'ok' })), true, 'half a registry login');
+
+  // null, not read, hides it: an empty store (how a failed read answers), a token nobody could check, setup not
+  // probed yet, a service setup does not know, and a shared browser that is not answering.
+  assert.equal(setupCredentialMissing('github', reading([], null)), null);
+  assert.equal(setupCredentialMissing('github', reading(allKeys, { state: 'unreachable', fatal: false })), null);
+  assert.equal(setupCredentialMissing('jira', {
+    status: setupStatusOf({
+      install: { ...install, checked: false }, keys: ['GH_TOKEN'], prefs: {}, read: true,
+    }),
+    keys: ['GH_TOKEN'],
+  }), null);
+  assert.equal(setupCredentialMissing('something-else', setUp), null);
+  assert.equal(setupCredentialMissing('github-signin', { session: { signedIn: false, reachable: false } }), null);
+  assert.equal(setupCredentialMissing('github-signin', { session: null }), null);
+  assert.equal(setupCredentialMissing('github-signin', { session: { signedIn: false, reachable: true } }), true);
+  assert.equal(setupCredentialMissing('github-signin', { session: { signedIn: true, reachable: true, login: 'octocat' } }), false);
+  assert.deepEqual(drawn(ghRefused, reading([], null)), [], 'null draws nothing');
+
+  // The page: nothing drawn or opened before the reading says `true`, read as requireSetup reads, never prompting.
+  const wait = source('components/chat/CredentialWait.vue');
+
+  assert.match(wait, /missing\.value = \(await credentialMissing\(props\.wait\.service\)\) === true;/);
+  assert.match(wait, /if \(missing\.value && !gone && props\.latest && !askedByItself\.has\(key\) && !askState\.open\) \{/);
+  assert.match(wait, /<Row v-if="missing && wait\.service === 'github'"/);
+  assert.match(wait, /<Row v-else-if="missing" /);
+  const gate = source('setup-status.ts');
+  const reader = gate.slice(gate.indexOf('async function credentialMissingNow('));
+
+  assert.match(reader, /const status = await refreshSetupStatus\(true\);\n\n\s+return setupCredentialMissing\(service, \{ status, keys: sources\.keys, github: sources\.github \}\);/);
+  assert.match(reader, /devFetch\(`\$\{ DEV_API \}\/github\/session`/);
+  assert.doesNotMatch(reader, /\bask\(|promptForSecret|openSetupPrompt|requireAws|requireRancherOauth|requireCertEmail/, 'the reading never prompts');
+  const connect = source('connect.ts');
+
+  for (const [need, check] of [['Aws', 'awsMissing'], ['RancherOauth', 'rancherOauthMissing'], ['CertEmail', 'certEmailMissing']]) {
+    const body = connect.slice(connect.indexOf(`export async function require${ need }(`), connect.indexOf(`export async function ${ check }(`));
+
+    assert.match(body, new RegExp(`if \\(await ${ check }\\(\\) === false\\) \\{\\n\\s+return true;`), `require${ need } and the chat read the same thing`);
+    assert.doesNotMatch(connect.slice(connect.indexOf(`export async function ${ check }(`)).split('\n}\n')[0], /\bask\(/);
+  }
+  assert.match(source('components/ChatPane.vue'), /const waits = credentialWaitsOf\(m\.text, m\.tools\);/);
+  assert.match(source('components/chat/ChatTurn.vue'), /\? credentialWaitsOf\(props\.turn\.text, props\.turn\.toolRows\)/);
+});
+
 test('prose is capped at --dev-prose-max (720px) in UiRichText, for the chat and a description alike; code, tables and diffs are not', () => {
   assert.match(source('design/tokens.css'), /--dev-prose-max: 720px;/);
   const rich = source('ui/base/UiRichText.vue');

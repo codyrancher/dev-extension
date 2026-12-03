@@ -911,19 +911,23 @@ async function devFetchRig() {
     decl('COMING_BACK'), 'const RETRY_PAUSE_MS = [0];', decl('PROXIED_API'),
     'const csrfHeader = () => ({ \'X-Api-Csrf\': \'csrf\' });',
     'const notePageWrite = (write) => globalThis.devFetchRig.notes.push(write);',
+    'const noteRancherAnswer = (answer) => globalThis.devFetchRig.guard.push(answer);',
     'const fetch = (url, init) => globalThis.devFetchRig.fetch(url, init);',
     fnSlice(api, 'export async function devFetch(') + '\n}\n',
   ].join('\n'));
-  const it = { notes: [], calls: [], answer: () => [200, {}] };
+  const it = {
+    notes: [], calls: [], guard: [], answer: () => [200, {}],
+  };
 
   globalThis.devFetchRig = {
     notes: it.notes,
+    guard: it.guard,
     fetch: async(url, init) => {
       it.calls.push({ url, method: init.method || 'GET', body: init.body, headers: init.headers });
-      const [status, body] = it.answer(url, init);
+      const [status, body, headers = {}] = it.answer(url, init);
 
       return {
-        ok: status >= 200 && status < 300, status, json: async() => (typeof body === 'string' ? JSON.parse(body) : body),
+        ok: status >= 200 && status < 300, status, headers: new Headers(headers), json: async() => (typeof body === 'string' ? JSON.parse(body) : body),
       };
     },
   };
@@ -933,6 +937,20 @@ async function devFetchRig() {
 
   return { it, devFetch: mod.devFetch };
 }
+
+test('devFetch hands every answer\'s status and X-Api-Cattle-Auth to the session guard, which alone decides what a 401 is', async() => {
+  const { it, devFetch } = await devFetchRig();
+
+  // Rancher refusing the tab's session, on a read of Steve.
+  it.answer = () => [401, { type: 'error', status: '401', message: 'Unauthorized 401: must authenticate' }, { 'x-api-cattle-auth': 'false' }];
+  await assert.rejects(devFetch('/k8s/clusters/local/v1/configmaps/dev-system/dev-my-work'), (e) => e.status === 401);
+  // GitHub refusing a token behind dev-api, with the session alive.
+  it.answer = () => [401, { message: 'Bad credentials' }, { 'x-api-cattle-auth': 'true' }];
+  await assert.rejects(devFetch(`${ SERVICE_PROXY }/my-work/dependabot/reviews`), (e) => e.status === 401);
+  it.answer = () => [200, {}, { 'x-api-cattle-auth': 'true' }];
+  await devFetch(`${ SERVICE_PROXY }/registrar`);
+  assert.deepEqual(it.guard, [{ status: 401, cattleAuth: 'false' }, { status: 401, cattleAuth: 'true' }, { status: 200, cattleAuth: 'true' }]);
+});
 
 test('devFetch sends each of the page\'s writes to dev-api through the aggregator, falls back only when it never reached dev-api, and leaves every other request alone', async() => {
   const { it, devFetch } = await devFetchRig();
