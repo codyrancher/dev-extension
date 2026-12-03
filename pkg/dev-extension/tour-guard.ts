@@ -4,7 +4,8 @@
  * whose check passed. The same rule the tours' checks have always held the page to, now held by the page itself:
  *
  *   - passed: Rancher's who-am-I (a POST that reads) and Rancher's own preference saves, which it makes on its own as
- *     a person moves between pages and which a tour cannot avoid;
+ *     a person moves between pages and which a tour cannot avoid, and likewise a workspace page's own visit writes
+ *     (tour-writes.mjs says which);
  *   - answered as saved, never sent: the Workbench's preferences (a tab, a view, a filter a tour shows), so the page
  *     draws what it would and the person's own are as they were on the next load;
  *   - refused: every other write. The tour's card says one was stopped (`onBlocked`).
