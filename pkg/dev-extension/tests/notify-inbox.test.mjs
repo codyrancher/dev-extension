@@ -395,15 +395,16 @@ test('new items are said once, Blocking assertively and Needs you politely; focu
 
 // ── The Dev bar: Dev Live, the pill, the bell, interrupt duty (24 to 26, 35 to 52) ───────────
 
-test('a live tab reads "workbench" over "rancher dev · live" in its own colour, never pulses, and is named "Workbench menu, Live build"; a stable tab pulses only while live differs', () => {
+test('a live tab reads "workbench" over "rancher dev · live" in its own colour, never pulses for Live, and is named "Workbench menu, Live build"; a stable tab pulses for Live only while live differs', () => {
   const shell = read('pages/DevShell.vue');
 
   assert.match(shell, /label="workbench"\n\s+:parts="\['work', 'bench'\]"\n\s+sub="rancher dev"\n\s+brand\n\s+:live="liveTab"/);
   assert.match(shell, /pulse\(\) \{\n\s+return this\.switcherSeen !== null && switcherPulses\(this\.liveDiff, \{ liveTab: this\.liveTab, seenFp: this\.switcherSeen, menuOpen: this\.menu \}\);/);
-  assert.match(shell, /return 'Workbench menu, Live build';/);
+  assert.match(shell, /switcherLabel\(\) \{\n\s+return workbenchMenuLabel\(\{ liveTab: this\.liveTab,/);
+  assert.match(read('whats-new.mjs'), /const name = liveTab \? 'Workbench menu, Live build' : 'Workbench menu';/);
   const brand = read('ui/base/UiBrandButton.vue');
 
-  assert.match(brand, /'ui-brand-button--pulse': pulse && !live/, 'Dev Live never animates');
+  assert.match(brand, /'ui-brand-button--pulse': pulse,/, 'Dev Live breathes only when its host asks, never for Live (switcherPulses)');
   assert.match(brand, /&--live:not\(\.ui-brand-button--worded\) &__label \{\n\s+color: var\(--dev-live\);/);
   const tokens = read('design/tokens.css');
 

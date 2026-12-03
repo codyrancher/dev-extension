@@ -57,7 +57,7 @@ import { isNarrow, onNarrowChange } from '../design/narrow';
 import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── theme ── the live note on "Dev Live"
 import LiveMenu from '../components/LiveMenu.vue';
 import WhatsNewSheet from '../components/tour/WhatsNewSheet.vue';
-import { unplayedWhatsNew } from '../whats-new.mjs';
+import { unplayedWhatsNew, workbenchMenuLabel } from '../whats-new.mjs';
 import { playedTours } from '../tour-play';
 import { releaseNotice } from '../release-notice';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
@@ -222,13 +222,17 @@ export default {
       return this.switcherSeen !== null && switcherPulses(this.liveDiff, { liveTab: this.liveTab, seenFp: this.switcherSeen, menuOpen: this.menu });
     },
 
-    /** The switcher's accessible name: what it is, which build, and why it pulses; once seen, its own name, "Dev". */
-    switcherLabel() {
-      if (this.liveTab) {
-        return 'Workbench menu, Live build';
-      }
+    /**
+     * The Workbench menu button pulses for either of two things not seen yet, each by its own rule: Live's above, and
+     * What's new's tour not played in this browser, in any tab, until it is played (whatsNewPulse).
+     */
+    brandPulse() {
+      return this.pulse || this.whatsNewPulse;
+    },
 
-      return this.pulse ? `Workbench menu. New: ${ this.liveDiff.why }` : undefined;
+    /** The switcher's accessible name: what it is, which build, and why it pulses, saying both reasons when both apply. */
+    switcherLabel() {
+      return workbenchMenuLabel({ liveTab: this.liveTab, liveWhy: this.pulse ? this.liveDiff.why : '', whatsNew: this.whatsNewPulse });
     },
 
     /** The installed version has a tour this browser has not played (whats-new.mjs): What's new pulses until it is. */
@@ -578,7 +582,8 @@ export default {
         <Box ref="brandWrap">
           <!--
             "Dev Live" in a live tab, in the live colour, in place of the floating Live pill (the person,
-            2026-11-27). The slow pulse is the stable tab's alone, while live differs.
+            2026-11-27). The slow pulse is for Live in a stable tab while live differs, and for What's new in any tab
+            while its tour is not played here.
           -->
           <UiBrandButton
             label="workbench"
@@ -588,7 +593,7 @@ export default {
             :live="liveTab"
             :live-note="liveNote"
             :open="menu"
-            :pulse="pulse"
+            :pulse="brandPulse"
             :aria-label="switcherLabel"
             data-testid="dev-menu-toggle"
             @click="menu = !menu"

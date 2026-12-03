@@ -634,7 +634,7 @@ test('live differing from stable pulses the switcher and the Live entries slowly
   for (const name of ['UiBrandButton', 'UiIconButton', 'UiMenuItem']) {
     assert.ok(entries.some(([key, entry]) => key === name && entry.props?.includes('pulse')), `${ name } catalogs pulse`);
   }
-  assert.match(read('pages/DevShell.vue'), /:pulse="pulse"\n\s+:aria-label="switcherLabel"/);
+  assert.match(read('pages/DevShell.vue'), /:pulse="brandPulse"\n\s+:aria-label="switcherLabel"/);
   const menu = read('components/LiveMenu.vue');
 
   assert.match(menu, /data-testid="dev-menu-live-switch"[\s\S]{0,200}:pulse="!!\(liveDiff && liveDiff\.differs\)"\n\s+:aria-label="liveDiff && liveDiff\.differs \? `Switch this tab to Workbench Live\. \$\{ liveDiff\.why \}` : undefined"/);

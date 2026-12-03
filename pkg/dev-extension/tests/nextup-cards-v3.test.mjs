@@ -188,7 +188,7 @@ test('the Dev switcher pulses until the person has seen what live has, again for
   assert.equal(SWITCHER_SEEN_MS, 800);
   const shell = read('pages/DevShell.vue');
 
-  assert.match(shell, /return this\.pulse \? `Workbench menu\. New: \$\{ this\.liveDiff\.why \}` : undefined;/);
+  assert.match(shell, /liveWhy: this\.pulse \? this\.liveDiff\.why : ''/, 'the switcher says why while Live pulses');
   assert.match(shell, /return `dev-switcher-seen\.\$\{ this\.owner \|\| 'anyone' \}`;/);
   assert.match(shell, /if \(this\.menu && fp && fp !== this\.switcherSeen\) \{\n\s+this\.switcherSeen = fp;\n\s+writeKept\(this\.switcherSeenKey, fp\);/);
   const brand = read('ui/base/UiBrandButton.vue');

@@ -57,7 +57,8 @@ export default {
 
     /**
      * The live build's look: the label in the live colour (`--dev-live`), for a switcher that names the live mode in
-     * words ("Dev Live"). Never animated: a pulse is for drawing someone toward live, not for being on it.
+     * words ("Dev Live"). Being live is never a reason to pulse (a pulse draws someone toward live, not being on it),
+     * but `pulse` still breathes here for something else not yet seen.
      */
     live: {
       type:    Boolean,
@@ -66,7 +67,7 @@ export default {
 
     /**
      * What the live build has to say, with `live` (channel.ts noteOnBadge): a newer build waiting, shown as "↻", or a
-     * failed one, as "⚠" with the label in the error color. The note itself is the tooltip. A live tab never pulses.
+     * failed one, as "⚠" with the label in the error color. The note itself is the tooltip.
      */
     liveNote: {
       type:    String,
@@ -91,7 +92,7 @@ export default {
   <button
     type="button"
     class="ui-brand-button"
-    :class="{ 'ui-brand-button--open': open, 'ui-brand-button--pulse': pulse && !live, 'ui-brand-button--live': live, 'ui-brand-button--brand': brand, 'ui-brand-button--worded': !!sub, 'ui-brand-button--waiting': liveState === 'waiting', 'ui-brand-button--failed': liveState === 'failed' }"
+    :class="{ 'ui-brand-button--open': open, 'ui-brand-button--pulse': pulse, 'ui-brand-button--live': live, 'ui-brand-button--brand': brand, 'ui-brand-button--worded': !!sub, 'ui-brand-button--waiting': liveState === 'waiting', 'ui-brand-button--failed': liveState === 'failed' }"
     v-clean-tooltip="liveState ? liveNote : undefined"
     :aria-expanded="showChevron ? (open ? 'true' : 'false') : undefined"
     :aria-haspopup="showChevron ? 'true' : undefined"

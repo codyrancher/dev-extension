@@ -57,3 +57,23 @@ export function unplayedWhatsNew(tours, { installed = '', played = [] } = {}) {
 
   return tour ? tour.id : '';
 }
+
+/** Why the Workbench menu's button pulses while What's new has a tour this browser has not played. */
+export const WHATS_NEW_WHY = 'What\'s new has a tour of this version you have not played yet.';
+
+/**
+ * The Workbench menu button's accessible name (pages/DevShell.vue): what it is, which build, and why it pulses. Two
+ * reasons sit side by side and each is said while it applies, Live's first: `liveWhy` while the Live switcher pulses
+ * (live-differs.mjs switcherPulses, with liveDiffers's `why`), and `whatsNew` while What's new has a tour not played
+ * here (unplayedWhatsNew). A stable tab with neither is undefined, so the button is named by its own words.
+ */
+export function workbenchMenuLabel({ liveTab = false, liveWhy = '', whatsNew = false } = {}) {
+  const name = liveTab ? 'Workbench menu, Live build' : 'Workbench menu';
+  const why = [liveWhy, whatsNew ? WHATS_NEW_WHY : ''].filter(Boolean).join(' ');
+
+  if (why) {
+    return `${ name }. New: ${ why }`;
+  }
+
+  return liveTab ? name : undefined;
+}
