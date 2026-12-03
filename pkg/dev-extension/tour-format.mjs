@@ -10,6 +10,9 @@
  * `unless` (a selector that must, or must not, be on the page), so a step sets itself up from any other step: Back, a
  * jump and a reload all play the same step the same way ("open the sheet unless it is open").
  *
+ * A tour's `end` (a `go` and a `do`, as a step's) puts the page back when it ends, by Finish, End tour or Escape: the
+ * sheet it opened closed. Then the player takes the person back to the page they started the tour from.
+ *
  * The card's words are a small Markdown: paragraphs, `- ` lists, **bold** and `code` (tourText). They are drawn by
  * components, never as HTML, so a tour cannot put markup on the page.
  *
@@ -248,6 +251,25 @@ function names(value, where, problems) {
   return list;
 }
 
+/** A step's or the end's `go` and `do`, read into `out`. */
+function moves(value, where, out, problems) {
+  if (value.go !== undefined) {
+    out.go = tourPath(value.go);
+    if (!out.go) {
+      problems.push(`${ where }: go "${ String(value.go).slice(0, 40) }" is not a path inside the dashboard`);
+    }
+  }
+  if (value.do !== undefined) {
+    if (!Array.isArray(value.do) || value.do.length > TOUR_LIMITS.actions) {
+      problems.push(`${ where }: do is a list of up to ${ TOUR_LIMITS.actions } actions`);
+    } else {
+      out.do = value.do.map((a, i) => action(a, `${ where } action ${ i + 1 }`, problems)).filter(Boolean);
+    }
+  }
+
+  return out;
+}
+
 function step(value, index, ids, problems) {
   const where = `step ${ index + 1 }`;
 
@@ -288,19 +310,7 @@ function step(value, index, ids, problems) {
   if (info) {
     out.info = info;
   }
-  if (value.go !== undefined) {
-    out.go = tourPath(value.go);
-    if (!out.go) {
-      problems.push(`${ where }: go "${ String(value.go).slice(0, 40) }" is not a path inside the dashboard`);
-    }
-  }
-  if (value.do !== undefined) {
-    if (!Array.isArray(value.do) || value.do.length > TOUR_LIMITS.actions) {
-      problems.push(`${ where }: do is a list of up to ${ TOUR_LIMITS.actions } actions`);
-    } else {
-      out.do = value.do.map((a, i) => action(a, `${ where } action ${ i + 1 }`, problems)).filter(Boolean);
-    }
-  }
+  moves(value, where, out, problems);
   if (value.target !== undefined) {
     const list = Array.isArray(value.target) ? value.target : [value.target];
 
@@ -392,6 +402,15 @@ export function readTour(raw) {
   }
   const ids = new Set();
   const read = steps.slice(0, TOUR_LIMITS.steps).map((s, i) => step(s, i, ids, problems)).filter(Boolean);
+  let end = null;
+
+  if (raw.end !== undefined) {
+    if (!isObj(raw.end)) {
+      problems.push('end is { go, do }');
+    } else {
+      end = moves(raw.end, 'end', {}, problems);
+    }
+  }
 
   if (problems.length) {
     return { tour: null, problems };
@@ -399,7 +418,7 @@ export function readTour(raw) {
 
   return {
     tour: {
-      format: TOUR_FORMAT, id, title, ...(summary ? { summary } : {}), channel, ...(start ? { start } : {}), credits, ...(Object.keys(about).length ? { about } : {}), steps: read,
+      format: TOUR_FORMAT, id, title, ...(summary ? { summary } : {}), channel, ...(start ? { start } : {}), credits, ...(Object.keys(about).length ? { about } : {}), steps: read, ...(end && (end.go || end.do?.length) ? { end } : {}),
     },
     problems,
   };

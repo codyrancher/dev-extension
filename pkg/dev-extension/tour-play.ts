@@ -30,6 +30,8 @@ export const tourState = reactive({
   tour:    null as any,
   index:   0,
   ready:   false,
+  /** The tour's end running: the page put back, the card and the veil out of the way. */
+  ending:  false,
   error:   '',
   blocked: [] as string[],
   boxes:   [] as Box[],
@@ -50,6 +52,8 @@ let run = 0;
 let frame = 0;
 let mounted = false;
 let unguard: () => void = () => {};
+/** The page the person started the tour on, to go back to when it ends. */
+let startPath = '';
 let measure: () => { width: number; height: number } = () => ({ width: TOUR_CARD_WIDTH.card, height: 0 });
 let held: { index: number; at: number; groups: Element[][] } = { index: -1, at: 0, groups: [] };
 
@@ -278,7 +282,7 @@ async function act(a: any, my: number): Promise<void> {
 
 function remember(): void {
   try {
-    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ tour: tourState.tour, index: tourState.index }));
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ tour: tourState.tour, index: tourState.index, from: startPath }));
   } catch (e) {}
 }
 
@@ -381,7 +385,7 @@ function onKey(e: KeyboardEvent): void {
   if (!e.isTrusted || !tourState.tour || typing(document.activeElement) || e.altKey || e.ctrlKey || e.metaKey) {
     return;
   }
-  const to = { Escape: stopTour, ArrowRight: nextStep, ArrowLeft: backStep }[e.key];
+  const to = { Escape: endTour, ArrowRight: nextStep, ArrowLeft: backStep }[e.key];
 
   if (to) {
     e.preventDefault();
@@ -404,7 +408,7 @@ function mount(): void {
   // The player handed in, not imported back by the component: the two would import each other
   const app = createApp(TourPlayer, {
     player: {
-      state: tourState, next: nextStep, back: backStep, stop: stopTour, setCardMeasure,
+      state: tourState, next: nextStep, back: backStep, stop: endTour, setCardMeasure,
     },
   });
 
@@ -428,9 +432,10 @@ export function tourProblem(raw: any): string {
 
 /**
  * Play a tour from its first step, or `index`. A tour that cannot be played (readTour's problems, or a Live tour in a
- * stable tab) is refused with why, before anything on the page moves.
+ * stable tab) is refused with why, before anything on the page moves. `from` is the page to go back to at the end
+ * (a resumed tour's); else the page it is started on.
  */
-export async function playTour(raw: any, index = 0): Promise<void> {
+export async function playTour(raw: any, index = 0, from = ''): Promise<void> {
   const problem = tourProblem(raw);
 
   if (problem) {
@@ -440,6 +445,7 @@ export async function playTour(raw: any, index = 0): Promise<void> {
 
   stopTour();
   mount();
+  startPath = from || String(router()?.currentRoute?.value?.fullPath || '');
   tourState.tour = tour;
   unguard = guardTourWrites((what) => {
     if (!tourState.blocked.includes(what)) {
@@ -465,6 +471,40 @@ export async function playTourById(id: string, index = 0): Promise<void> {
   await playTour(await fetchTour(id), index);
 }
 
+/**
+ * End the tour the way a person does (Finish, End tour, Escape): its `end` puts the page back, with no write let out
+ * while it does, then the person is back on the page they started it on.
+ */
+export async function endTour(): Promise<void> {
+  const { tour } = tourState;
+
+  if (!tour) {
+    return;
+  }
+  const my = ++run;
+
+  Object.assign(tourState, { ready: false, ending: true, boxes: [] });
+  try {
+    if (tour.end?.go) {
+      await go(tour.end.go, my);
+    }
+    for (const a of tour.end?.do || []) {
+      await act(a, my);
+    }
+    if (startPath) {
+      await go(startPath, my);
+    }
+  } catch (e) {
+    if (e instanceof Cancelled) {
+      return;
+    }
+  }
+  if (my === run) {
+    stopTour();
+  }
+}
+
+/** Stop at once, the page left as it is: another tour starting, or the check's own reset. */
 export function stopTour(): void {
   run += 1;
   unguard();
@@ -475,7 +515,7 @@ export function stopTour(): void {
   }
   window.removeEventListener('keydown', onKey, true);
   Object.assign(tourState, {
-    tour: null, ready: false, error: '', blocked: [], boxes: [],
+    tour: null, ready: false, ending: false, error: '', blocked: [], boxes: [],
   });
   forget();
 }
@@ -489,7 +529,7 @@ export function nextStep(): void {
   if (index < tour.steps.length - 1) {
     show(index + 1);
   } else {
-    stopTour();
+    endTour();
   }
 }
 
@@ -513,11 +553,11 @@ export function resumeTour(): void {
     kept = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null');
   } catch (e) {}
   if (kept?.tour) {
-    playTour(kept.tour, kept.index || 0).catch(() => forget());
+    playTour(kept.tour, kept.index || 0, kept.from || '').catch(() => forget());
   }
 }
 
 /** The handle the my-guided-tour skill's check plays a tour by, in the agent's own browser. */
 (window as any).__devTour = {
-  play: playTour, playById: playTourById, list: listTours, stop: stopTour, next: nextStep, back: backStep, jump: jumpTo, state: tourState,
+  play: playTour, playById: playTourById, list: listTours, stop: endTour, abort: stopTour, next: nextStep, back: backStep, jump: jumpTo, state: tourState,
 };

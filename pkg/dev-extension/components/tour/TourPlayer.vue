@@ -16,7 +16,7 @@ export default {
   },
 
   props: {
-    /** `{ state, next, back, stop, setCardMeasure }` from tour-play.ts. */
+    /** `{ state, next, back, stop, setCardMeasure }` from tour-play.ts; `stop` ends the tour as a person does. */
     player: {
       type:     Object,
       required: true,
@@ -71,7 +71,7 @@ export default {
 </script>
 
 <template>
-  <template v-if="tour && step">
+  <template v-if="tour && step && !state.ending">
     <UiSpotlight :boxes="state.boxes" />
     <UiCoachCard
       ref="card"

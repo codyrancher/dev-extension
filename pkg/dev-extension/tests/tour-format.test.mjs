@@ -111,3 +111,14 @@ test('a card\'s words: paragraphs, lists, bold and code, and nothing else read a
   assert.deepEqual(tourText('a line\nthe same paragraph'), [{ kind: 'p', parts: [{ text: 'a line the same paragraph' }] }]);
   assert.deepEqual(tourText(''), []);
 });
+
+test('a tour\'s end puts the page back with a go and actions, read as a step\'s are', () => {
+  const end = { go: '/dev/c/_/my-work', do: [{ click: '[data-testid="trust-close"]', if: '[data-testid="trust-sheet"]' }] };
+
+  assert.deepEqual(readTour(tour({ end })).tour.end, end);
+  assert.equal('end' in readTour(tour()).tour, false);
+  assert.match(readTour(tour({ end: { do: [{ key: 'Enter' }] } })).problems.join(), /end action 1: key "Enter"/);
+  assert.match(readTour(tour({ end: { go: 'https://example.com' } })).problems.join(), /end: go/);
+  assert.match(readTour(tour({ end: 'close' })).problems.join(), /end is \{ go, do \}/);
+});
+
