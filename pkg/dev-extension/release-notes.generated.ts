@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.87611",
+    "date": "2026-12-03",
+    "summary": "The Workbench menu's button pulses too while What's new has a tour you have not played."
+  },
+  {
     "version": "0.3.87610",
     "date": "2026-12-03",
     "summary": "What's new says New, and pulses in the Workbench menu, until you have played this version's tour."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.860",
     "date": "2026-11-24",
     "summary": "Antigravity stays marked as working while its background tasks and helper agents run."
-  },
-  {
-    "version": "0.3.859",
-    "date": "2026-11-24",
-    "summary": "Workspaces are ordered by what needs you, and a draft pull request asks for reviewers, its checklist and its board status."
   }
 ];
 
