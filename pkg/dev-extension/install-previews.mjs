@@ -35,31 +35,77 @@ export const PREVIEW_FAILURES = {
 /** The P2 PM's run: the shared browser refused a download (429 from ghcr.io, where lscr.io redirects) while rows still start. */
 const PREVIEW_BROWSER_RATE = 'failed to pull and unpack image "lscr.io/linuxserver/chromium@sha256:03e51eb010a4": failed to resolve reference: unexpected status from HEAD request to https://ghcr.io/v2/linuxserver/chromium/manifests/sha256:03e51eb010a4: 429 Too Many Requests';
 
+/** The shared browser's registry not reachable from the node. */
+const PREVIEW_BROWSER_UNREACHABLE = 'failed to pull and unpack image "lscr.io/linuxserver/chromium@sha256:03e51eb010a4": failed to resolve reference: dial tcp: lookup lscr.io: no such host';
+
+/** Lap 3b's reset: the shared browser's 1.1 GB download cut off partway, 36 minutes in, over an 8 Mbit/s link. */
+const PREVIEW_RESET = 'failed to pull and unpack image "lscr.io/linuxserver/chromium@sha256:03e51eb010a4": failed to copy: read tcp 10.42.0.15:56474->203.0.113.9:443: read: connection reset by peer';
+
+/** A row's download as install-messages.mjs installDownloadOf reads it: `node`, `browser`, `again` (pulling after a reset) or `interrupted`. */
+function previewDownload(kind, now, minutes) {
+  const node = kind === 'node';
+
+  return {
+    image:       node ? 'node:24' : 'lscr.io/linuxserver/chromium',
+    size:        node ? '410 MB' : '1.1 GB',
+    since:       now - minutes * 60_000,
+    tries:       kind === 'again' ? 3 : 1,
+    pulling:     kind !== 'interrupted',
+    interrupted: ['again', 'interrupted'].includes(kind) ? PREVIEW_RESET : '',
+  };
+}
+
+/** The phases where rows download over a slow link (lap 3b): what the browser's row does in each, and for how long. */
+const PREVIEW_SLOW_LINK = {
+  downloading:                 ['browser', 6],
+  'browser-interrupted':       ['interrupted', 36],
+  'ready-browser-long':        ['browser', 22],
+  'ready-browser-again':       ['again', 47],
+  'ready-browser-interrupted': ['interrupted', 36],
+};
+
 /**
  * Setup rows as they would stand: `phase` is `progress`, `slow`, `failed-<id>`, `browser-failed` (the browser failed
- * while blocking rows still start), `ready` or `ready-browser(-failed)`.
+ * while blocking rows still start), `downloading` (node:24 and the browser six minutes into a slow download),
+ * `browser-interrupted` (the browser's download cut off while node:24 still downloads), `ready`, `ready-browser(-failed)`,
+ * or `ready-browser-long`, `-again` and `-interrupted` (setup done, the browser 22 or 47 minutes into its download, or cut off).
  */
 export function previewSetupRows(phase, now = Date.now()) {
   const failed = phase.startsWith('failed-') ? PREVIEW_FAILURES[phase.slice(7)] : null;
+  const slowLink = PREVIEW_SLOW_LINK[phase];
   const readyUpTo = {
-    progress: 3, 'browser-failed': 3, slow: 5, ready: 8, 'ready-browser': 7, 'ready-browser-failed': 7,
+    progress: 3, 'browser-failed': 3, slow: 5, ready: 8, 'ready-browser': 7, 'ready-browser-failed': 7, 'ready-browser-long': 7, 'ready-browser-again': 7, 'ready-browser-interrupted': 7,
   }[phase] ?? 5;
 
   return ROWS.map(([id, label, resourceLabel], n) => {
     const typicalMs = INSTALL_TYPICAL_MS[id] || 60_000;
     const row = {
-      id, label, resourceLabel, href: '#', typicalMs, optional: id === 'browser', failure: null, doing: '', reason: '',
+      id, label, resourceLabel, href: '#', typicalMs, optional: id === 'browser', failure: null, doing: '', reason: '', downloading: null,
       status: 'pending', startedAt: 0, tookMs: 0,
     };
 
     if (failed && failed[0] === id) {
       return { ...row, status: 'failed', failure: failed[1]() };
     }
+    if (slowLink && id === 'browser') {
+      return {
+        ...row, status: 'running', startedAt: now - slowLink[1] * 60_000, firstStartedAt: now - slowLink[1] * 60_000, downloading: previewDownload(slowLink[0], now, slowLink[1]),
+      };
+    }
+    if (slowLink && n < readyUpTo && readyUpTo === 7) {
+      return { ...row, status: 'ready', tookMs: Math.round(typicalMs * 0.8) };
+    }
+    if (slowLink) {
+      // Every service waits on node:24 at once; the namespaces, permissions and types do not.
+      return ['cluster', 'rbac', 'apps'].includes(id) ? { ...row, status: 'ready', tookMs: Math.round(typicalMs * 0.8) } : {
+        ...row, status: 'running', startedAt: now - 6 * 60_000, downloading: previewDownload('node', now, 6),
+      };
+    }
     if (n < readyUpTo) {
       return { ...row, status: 'ready', tookMs: Math.round(typicalMs * 0.8) };
     }
     if (phase === 'ready-browser-failed' && id === 'browser') {
-      return { ...row, status: 'failed', failure: PREVIEW_FAILURES['pull-unreachable'][1]() };
+      return { ...row, status: 'failed', failure: installPullFailure(PREVIEW_BROWSER_UNREACHABLE, { image: 'lscr.io/linuxserver/chromium@sha256:03e51eb010a4', container: 'github-browser' }) };
     }
     if (phase === 'browser-failed' && id === 'browser') {
       return {
@@ -69,8 +115,13 @@ export function previewSetupRows(phase, now = Date.now()) {
     if (n === readyUpTo || (['progress', 'browser-failed'].includes(phase) && n < 7) || id === 'browser') {
       const slow = phase === 'slow' && n === readyUpTo;
 
+      const minutes = typicalMs * 0.5 / 60_000;
+
       return {
-        ...row, status: 'running', startedAt: now - (slow ? typicalMs * 2.4 : typicalMs * 0.5), doing: id === 'browser' ? 'Downloading lscr.io/linuxserver/chromium' : (n === readyUpTo ? 'Downloading node:24' : ''),
+        ...row,
+        status:      'running',
+        startedAt:   now - (slow ? typicalMs * 2.4 : typicalMs * 0.5),
+        downloading: slow ? null : (id === 'browser' ? previewDownload('browser', now, minutes) : (n === readyUpTo ? previewDownload('node', now, minutes) : null)),
       };
     }
 
@@ -105,6 +156,18 @@ export function previewRemovalRows(phase, now = Date.now()) {
 /** Every preview id the gate draws, for visual-parity. */
 export const SETUP_PREVIEWS = [
   'consent', 'checks-running', 'checks-local', 'checks-nodes', 'checks-size', 'checks-size-warn', 'checks-arch', 'checks-unreadable', 'checks-leftover', 'checks-leftover-terminating', 'checks-leftover-folders', 'checks-leftover-newer',
-  'progress', 'progress-slow', 'progress-interrupted', 'progress-browser-failed', ...Object.keys(PREVIEW_FAILURES).map((id) => `progress-failed-${ id }`),
-  'ready', 'ready-browser', 'ready-browser-failed', 'down', 'removing', 'removing-stuck', 'removed', 'removed-reinstall', 'notice', 'remove-review',
+  'progress', 'progress-slow', 'progress-interrupted', 'progress-browser-failed', 'progress-downloading', 'progress-browser-interrupted', ...Object.keys(PREVIEW_FAILURES).map((id) => `progress-failed-${ id }`),
+  'ready', 'ready-browser', 'ready-browser-failed', 'ready-browser-long', 'ready-browser-again', 'ready-browser-interrupted', 'down', 'removing', 'removing-stuck', 'removed', 'removed-reinstall', 'notice', 'remove-review',
 ];
+
+/**
+ * Tools' shared browser for `?browser-preview=` (lap 3b's P4, P5): `downloading` (22 minutes in), `downloading-again`
+ * (its third try after a reset), `interrupted` (cut off, waiting to try again) or `failed` (lscr.io unreachable); null
+ * for anything else, and the page draws what it read. A preview changes what is drawn and nothing else.
+ */
+export function previewBrowserRow(search, now = Date.now()) {
+  const id = new URLSearchParams(String(search || '')).get('browser-preview') || '';
+  const phase = { downloading: 'ready-browser-long', 'downloading-again': 'ready-browser-again', interrupted: 'ready-browser-interrupted', failed: 'ready-browser-failed' }[id];
+
+  return phase ? previewSetupRows(phase, now).find((r) => r.id === 'browser') : null;
+}

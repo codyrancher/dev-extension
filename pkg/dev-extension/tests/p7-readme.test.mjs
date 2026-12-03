@@ -130,7 +130,8 @@ test('C5: ## Quick start install includes the video, copyable repository input v
   assert.ok(install.indexOf('Index URL:') < install.indexOf('Git Repo URL:'), 'the Helm index first');
   assert.match(install, /\*\*Active\*\*, which takes a few seconds/);
   assert.doesNotMatch(install, /Downloading|three minutes|github\.io|<owner>|yellow banner/);
-  assert.match(install, /\*\*Extensions -> Available\*\*, find \*\*Workbench\*\*, and click \*\*Install\*\*/);
+  // v2.15 and v2.16 draw no Install button on the card: it is in the card's menu (lap 3a's note).
+  assert.match(install, /\*\*Extensions -> Available\*\*, find \*\*Workbench\*\*, and click \*\*Install\*\* \(on v2\.15 and later it is in the card's three-dot menu\)/);
   assert.match(install, /the \*\*Reload\*\* button at the top/);
   assert.match(install, /\*\*Set up Workbench\*\*/);
   // The requirements, why Rancher warns before installing (C6), and where skills come from.

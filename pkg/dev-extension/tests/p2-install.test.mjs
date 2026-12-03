@@ -629,9 +629,14 @@ test('Grading round 3, F1: the heading and Retry setup follow blocking rows only
   assert.equal(installHeading({ failed: 0, slow: 0 }).title, 'Setting up Workbench…');
   const rows = read('components/setup/SetupRows.vue');
 
-  assert.match(rows, /v-if="row\.optional && row\.status === 'failed' && !removal"/);
+  // Its own Retry beside whatever is under its row (failed, slow, or a download cut off), and its fix names that button,
+  // on setup and on Tools alike (lap 3b's P5: Tools said "press Retry setup" beside "Retry the shared browser").
+  assert.match(rows, /v-if="ownRetry\(row\)"/);
+  assert.match(rows, /ownRetry\(row\) \{\n\s+return row\.optional && !this\.removal && !!this\.under\(row\);/);
   assert.match(rows, /data-testid="dev-setup-row-retry"\n\s+@click="\$emit\('retry', row\.id\)"/);
-  assert.match(rows, /replace\(\/Retry setup\/g, 'Retry the shared browser'\)/);
+  assert.match(read('install-messages.mjs'), /replace\(\/Retry setup\/g, 'Retry the shared browser'\)/);
+  assert.match(rows, /return installRowMessage\(row, this\.now, \{ removal: this\.removal \}\);/);
+  assert.match(read('components/setup/SharedBrowserState.vue'), /return installRowMessage\(this\.row, this\.now\);/);
   assert.match(setup, /@retry="retryBrowser"/);
 });
 

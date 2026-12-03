@@ -1,6 +1,10 @@
 // A credential checked with its provider before it is saved (onboarding P3, P-5): the page's connect sheet
 // sends the value it holds, this asks the provider once from the cluster, and the answer says only what it
-// meant - `{ state, identity, version, host, expiresAt }`, state ok, refused, expired, unreachable or not-found.
+// meant - `{ state, identity, version, host, expiresAt, status }`, state ok, refused, expired, unreachable or not-found.
+// Refused is the provider turning the credential down and nothing else: a provider that is down, in maintenance or
+// rate limiting says nothing about the credential, and is `unreachable` with the status it answered, so the page
+// keeps what it knew rather than telling the person their token stopped working (2026-12-03: Confluence's 503
+// maintenance page was reported as "Your Confluence token stopped working (it was refused).").
 // The value goes to the provider and nowhere else: never into the answer, an error, a log line or a cache, and
 // no message the provider wrote is passed back, since a provider may quote what it was sent.
 //
@@ -50,16 +54,38 @@ export function connectionCheckGithubExpiry(header) {
   return Number.isNaN(t) ? '' : new Date(t).toISOString();
 }
 
-/** What an HTTP status means for a credential: 2xx ok, 401 refused, 403 refused, 404 not-found, else refused. */
-function connectionCheckState(status) {
-  if (status >= 200 && status < 300) {
-    return 'ok';
+/**
+ * What an answer means for a credential. A 401, or a 403 that is not a rate limit, is the provider refusing it; 404 is
+ * the address. A 2xx is ok only with the provider's JSON in it, since a maintenance or sign-in page can come back as a
+ * 200. Anything else (no answer, a 5xx, a 429, a redirect, a page that is not the API's) is the provider not serving the
+ * read: `unreachable`, which the page does not count against the credential.
+ */
+export function connectionCheckState(answer) {
+  const status = Number(answer?.status) || 0;
+
+  if (status === 401 || (status === 403 && !connectionCheckRateLimited(answer))) {
+    return 'refused';
   }
   if (status === 404) {
     return 'not-found';
   }
+  if (status >= 200 && status < 300 && answer.body && typeof answer.body === 'object') {
+    return 'ok';
+  }
 
-  return 'refused';
+  return 'unreachable';
+}
+
+/** A 403 that is a rate limit rather than a refusal: the provider says it has no requests left (GitHub does). */
+function connectionCheckRateLimited(answer) {
+  return String(answer?.headers?.get?.('x-ratelimit-remaining') ?? '') === '0';
+}
+
+/** The answer for a provider that did not serve the read: the status it gave, when it gave one. */
+function connectionCheckUnreachable(host, answer) {
+  const status = Number(answer?.status) || 0;
+
+  return status ? { state: 'unreachable', host, status } : { state: 'unreachable', host };
 }
 
 /**
@@ -92,12 +118,13 @@ export function connectionCheckService({ fetch, settings = () => ({}) }) {
 
   async function github(value) {
     const user = await connectionCheckCall('https://api.github.com/user', { authorization: `Bearer ${ value }` });
+    const state = connectionCheckState(user);
 
-    if (!user.status) {
-      return { state: 'unreachable', host: 'api.github.com' };
+    if (state === 'refused') {
+      return { state, host: 'api.github.com' };
     }
-    if (user.status !== 200) {
-      return { state: 'refused', host: 'api.github.com' };
+    if (state !== 'ok') {
+      return connectionCheckUnreachable('api.github.com', user);
     }
 
     return {
@@ -118,8 +145,9 @@ export function connectionCheckService({ fetch, settings = () => ({}) }) {
     const host = connectionCheckHost(at);
     const probe = await connectionCheckCall(id === 'jira-address' ? `${ at }/rest/api/2/serverInfo` : `${ at }/rest/api/space?limit=1`);
 
-    if (!probe.status) {
-      return { state: 'unreachable', host };
+    // Down or in maintenance (a 5xx, a 429) is not a wrong address.
+    if (!probe.status || probe.status >= 500 || probe.status === 429) {
+      return connectionCheckUnreachable(host, probe);
     }
     // Confluence may refuse an anonymous read of a space; an answer in its JSON from its REST API is it answering.
     if (id === 'confluence-address' && [200, 401, 403].includes(probe.status) && probe.body && typeof probe.body === 'object') {
@@ -141,15 +169,17 @@ export function connectionCheckService({ fetch, settings = () => ({}) }) {
     const host = connectionCheckHost(at);
     const me = await connectionCheckCall(id === 'jira' ? `${ at }/rest/api/2/myself` : `${ at }/rest/api/user/current`, { authorization: `Bearer ${ value }` });
 
-    if (!me.status) {
-      return { state: 'unreachable', host };
+    const state = connectionCheckState(me);
+
+    if (state === 'unreachable') {
+      return connectionCheckUnreachable(host, me);
     }
-    // Confluence answers an unknown token as the anonymous user rather than with a 401.
-    if (me.status === 200 && (me.body?.type === 'anonymous' || (!me.body?.displayName && !me.body?.name))) {
+    if (state !== 'ok') {
+      return { state, host };
+    }
+    // Confluence answers an unknown token as the anonymous user rather than with a 401: its JSON, with no one in it.
+    if (me.body.type === 'anonymous' || (!me.body.displayName && !me.body.name)) {
       return { state: 'refused', host };
-    }
-    if (me.status !== 200) {
-      return { state: connectionCheckState(me.status) === 'not-found' ? 'not-found' : 'refused', host };
     }
     const name = String(me.body.displayName || me.body.name || '').slice(0, 120);
     const login = String(me.body.name || me.body.username || '').slice(0, 80);
@@ -160,11 +190,13 @@ export function connectionCheckService({ fetch, settings = () => ({}) }) {
   async function figma(value) {
     const me = await connectionCheckCall('https://api.figma.com/v1/me', { 'x-figma-token': value });
 
-    if (!me.status) {
-      return { state: 'unreachable', host: 'api.figma.com' };
+    const state = connectionCheckState(me);
+
+    if (state === 'refused') {
+      return { state, host: 'api.figma.com' };
     }
-    if (me.status !== 200) {
-      return { state: 'refused', host: 'api.figma.com' };
+    if (state !== 'ok') {
+      return connectionCheckUnreachable('api.figma.com', me);
     }
     const handle = String(me.body?.handle || '').slice(0, 80);
 
@@ -176,8 +208,8 @@ export function connectionCheckService({ fetch, settings = () => ({}) }) {
     const host = CONNECTION_CHECK_REGISTRY;
     const ping = await connectionCheckCall(`https://${ host }/v2/`);
 
-    if (!ping.status) {
-      return { state: 'unreachable', host };
+    if (!ping.status || ping.status >= 500 || ping.status === 429) {
+      return connectionCheckUnreachable(host, ping);
     }
     const challenge = String(ping.headers.get?.('www-authenticate') || '');
     const realm = (/realm="([^"]+)"/.exec(challenge) || [])[1] || '';
@@ -189,11 +221,13 @@ export function connectionCheckService({ fetch, settings = () => ({}) }) {
     const basic = Buffer.from(`${ username }:${ value }`).toString('base64');
     const token = await connectionCheckCall(`${ realm }?service=${ encodeURIComponent(service) }&account=${ encodeURIComponent(username) }`, { authorization: `Basic ${ basic }` });
 
-    if (!token.status) {
-      return { state: 'unreachable', host };
+    const state = connectionCheckState(token);
+
+    if (state === 'unreachable') {
+      return connectionCheckUnreachable(host, token);
     }
 
-    return token.status === 200 ? { state: 'ok', host, identity: String(username).slice(0, 80) } : { state: 'refused', host };
+    return state === 'ok' ? { state, host, identity: String(username).slice(0, 80) } : { state, host };
   }
 
   /** `POST /connections/check`'s body, `{ id, value, base, username }`, answered by what the provider said. */

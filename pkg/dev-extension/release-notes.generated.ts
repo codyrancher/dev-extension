@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.883",
+    "date": "2026-12-03",
+    "summary": "Notifications can be dismissed again, an outage no longer reads as a refused token, and on a slow connection setup finishes by itself and says what it is downloading."
+  },
+  {
     "version": "0.3.882",
     "date": "2026-12-03",
     "summary": "Workbench signs you out when your Rancher session ends, the chat asks for a credential only when one is really missing, and a review that finishes with nothing to post no longer stays on Agent review."

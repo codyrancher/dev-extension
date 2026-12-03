@@ -62,6 +62,7 @@ export function installersOf({ api, ensure, apps }) {
     'const UI_AGG_SERVER = \'the aggregator, as shipped\';',
     'const UI_AGG_RETRY_S = [20, 40, 80, 160];',
     'let uiAggRetries = 0;',
+    'let uiAggPending = null; let uiAggTimer = null; let uiAggAsking = false;',
     'const installFailures = new Map();',
     'async function devFetch(path, init = {}) { return T.fetch(path, init); }',
     'function note(scope, what) { T.said.push([\'note\', scope, what]); }',

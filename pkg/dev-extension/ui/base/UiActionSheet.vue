@@ -9,7 +9,7 @@
  * The host mounts it with v-if and returns focus to the control that opened it on `close`; this takes
  * focus to its first row as it opens and keeps Tab inside itself while it is open. It goes on the
  * shared layer pile (components/layers.ts), so Escape reaches it before anything under it, and it sits
- * above the drawer and any dialog already open.
+ * above the drawer, any dialog and any popover already open.
  */
 import { depthOf, openLayer, pressBegan } from '../../components/layers';
 
@@ -54,8 +54,13 @@ export default {
       return this.opened ? (this.opened.children || []) : this.items;
     },
 
+    /**
+     * The popover's tier, not a dialog's. On a desktop a caret's rows are a popover menu; on a phone they are this
+     * sheet, and it opens from inside popovers too (the inbox's sheet, whose version item has a caret). On the
+     * dialog's tier it sat under the popover it was opened from, unseen, with its scrim darkening the page.
+     */
     layerStyle() {
-      return this.depth ? { zIndex: `calc(var(--dev-z-modal) + ${ this.depth })` } : null;
+      return this.depth ? { zIndex: `calc(var(--dev-z-popover) + ${ this.depth })` } : null;
     },
   },
 
@@ -269,7 +274,7 @@ export default {
 .ui-action-sheet {
   position:        fixed;
   inset:           0;
-  z-index:         var(--dev-z-modal);
+  z-index:         var(--dev-z-popover);
   display:         flex;
   align-items:     flex-end;
   justify-content: center;

@@ -18,7 +18,7 @@ import { strataBackupForeign } from '../strata-backup-owner.mjs';
 import { strataBackupCheckRepo, strataBackupForeignSentence } from '../dev-api/strata-backup.mjs';
 import { myWorkReadPath } from '../dev-api/my-work-queue.mjs';
 import { installCreates, installCreatesText } from '../install-objects.mjs';
-import { releasePromoteReadme } from '../release-promote.mjs';
+import { releasePromoteReadme, RELEASE_PROMOTE_ADDRESS_STYLE } from '../release-promote.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -180,20 +180,25 @@ test('N9, N10: both READMEs name the form\'s button as v2.16 does and say how lo
   assert.doesNotMatch(chart, /click \*\*Create\*\*:|a minute or two|Downloading|three minutes/);
 });
 
-test('N17: the catalog\'s DETAIL has each address alone in a block at the panel\'s full width', () => {
+test('N17, lap 3b P6: the catalog\'s DETAIL has each address alone in a block at the panel\'s full width, which never wraps', () => {
   const chart = releasePromoteReadme(readRoot('scripts/chart-readme.md'), { repo: 'octo-org/dev-extension' });
   const lines = chart.split('\n');
-  const blocks = lines.map((l, i) => (l === '```text' ? i : -1)).filter((i) => i >= 0);
+  const blocks = lines.map((l, i) => (l.startsWith('<pre') ? i : -1)).filter((i) => i >= 0);
+  const block = (address) => `<pre style="${ RELEASE_PROMOTE_ADDRESS_STYLE }"><code style="${ RELEASE_PROMOTE_ADDRESS_STYLE }">${ address }</code></pre>`;
 
-  assert.deepEqual(blocks.map((at) => lines.slice(at - 2, at + 3)), [
-    ['**Index URL:**', '', '```text', 'https://raw.githubusercontent.com/octo-org/dev-extension/charts', '```'],
-    ['**Git Repo URL:**', '', '```text', 'https://github.com/octo-org/dev-extension', '```'],
+  assert.deepEqual(blocks.map((at) => lines.slice(at - 2, at + 1)), [
+    ['**Index URL:**', '', block('https://raw.githubusercontent.com/octo-org/dev-extension/charts')],
+    ['**Git Repo URL:**', '', block('https://github.com/octo-org/dev-extension')],
   ], 'one block for each address, holding only the address');
-  assert.equal(lines.filter((l) => l.startsWith('```')).length, 4, 'and no other block');
+  assert.equal(lines.filter((l) => l.startsWith('```')).length, 0, 'and no other block');
   // Out of the numbered list (no indent), so no list padding narrows them: the steps go on at 3.
-  assert.match(chart, /\n\n\*\*Name:\*\* `workbench`\n\n\*\*Index URL:\*\*\n\n```text\n/);
+  assert.match(chart, /\n\n\*\*Name:\*\* `workbench`\n\n\*\*Index URL:\*\*\n\n<pre /);
   assert.match(chart, /\n\*\*Git Branch:\*\* `charts`\n\n3\. Wait until/);
-  // At the DETAIL panel's 13.5px Roboto Mono (0.6em a character) the Git address fits the ~433px inside the block. The
-  // raw index address does not (it may wrap after "dev-"); it is still one block, so copying it gives it whole.
-  assert.ok('https://github.com/octo-org/dev-extension'.length * 13.5 * 0.6 < 433);
+  // At the DETAIL panel's 13.5px Roboto Mono (0.6em a character) the raw index address is wider than the ~433px inside
+  // the block, and Rancher's ChartReadme.vue gives every pre and code `white-space: break-spaces; word-break:
+  // break-word`, so it broke after "dev-" (lap 3b's P6). The block's own style keeps it on one line and scrolls it:
+  // Rancher's sanitizer (purifyHTML) limits tags, not attributes, and pre and code are among its tags.
+  assert.ok('https://raw.githubusercontent.com/octo-org/dev-extension/charts'.length * 13.5 * 0.6 > 433);
+  assert.match(RELEASE_PROMOTE_ADDRESS_STYLE, /white-space: pre;.*overflow-x: auto;.*word-break: normal/);
+  assert.doesNotMatch(chart, /\u00ad|\u200b|&shy;|<wbr/, 'nothing that would be copied with the address');
 });

@@ -1,12 +1,15 @@
 <script>
 // The rows of setup and of removal (P2's design 1.4 and 2.3): a state glyph, the label, the state and its times
-// ("Starting · 48 s, usually 90 s", "Ready · took 1 min 12 s"), the object's name as a link to its page in Rancher,
-// and under a slow or failed row what happened, the cluster's reason quoted and the fix (R13). No row ever shows a
-// reason without a fix line (R19): a failure with no fix is drawn as its reason and the stuck fix.
+// ("Starting · 48 s, usually 90 s", "Ready · took 1 min 12 s"), what it is downloading and for how long, the object's
+// name as a link to its page in Rancher, and under a slow or failed row, or a download cut off, what happened, the
+// cluster's reason quoted and the fix (R13). No row ever shows a reason without a fix line (R19): a failure with no
+// fix is drawn as its reason and the stuck fix.
 import {
   Row, Stack, UiButton, UiIcon, UiLink, UiList, UiListRow, UiStatusLine, UiText,
 } from '../../ui';
-import { installRowWords, installRowSlow, installMessage } from '../../install-messages.mjs';
+import {
+  installRowWords, installRowIsSlow, installRowMessage, installDownloadLine, installDownloadWords,
+} from '../../install-messages.mjs';
 
 export default {
   name: 'SetupRows',
@@ -18,7 +21,7 @@ export default {
   emits: ['retry'],
 
   props: {
-    /** `{ id, label, status, startedAt, typicalMs, tookMs, href, resourceLabel, failure, doing, optional, words, running }`. */
+    /** `{ id, label, status, startedAt, typicalMs, tookMs, href, resourceLabel, failure, doing, downloading, optional, words, running }`. */
     rows: { type: Array, required: true },
     now: { type: Number, required: true },
     removal: { type: Boolean, default: false },
@@ -28,7 +31,7 @@ export default {
 
   methods: {
     slow(row) {
-      return installRowSlow({ state: row.status, startedAt: row.startedAt, typicalMs: row.typicalMs }, this.now);
+      return installRowIsSlow(row, this.now);
     },
 
     rowState(row) {
@@ -39,7 +42,7 @@ export default {
         return 'error';
       }
       if (row.status === 'running') {
-        return this.slow(row) ? 'warn' : 'running';
+        return this.under(row) ? 'warn' : 'running';
       }
 
       return 'idle';
@@ -49,9 +52,17 @@ export default {
       if (row.status === 'ready' && row.words) {
         return row.words;
       }
+      if (row.status === 'running' && row.downloading && !this.removal && !this.slow(row)) {
+        return installDownloadWords(row.downloading);
+      }
+      let state = row.status === 'pending' ? 'waiting' : row.status;
+
+      if (row.status === 'running') {
+        state = this.slow(row) ? 'slow' : 'running';
+      }
 
       return installRowWords({
-        state:     row.status === 'running' && this.slow(row) ? 'slow' : (row.status === 'pending' ? 'waiting' : row.status),
+        state,
         elapsedMs: row.startedAt ? this.now - row.startedAt : 0,
         typicalMs: row.typicalMs,
         tookMs:    row.tookMs,
@@ -59,30 +70,27 @@ export default {
       });
     },
 
-    /** What sits under a row: its failure, its stuck line, or what it is doing. */
+    /** What sits under a row: its failure, its interrupted download, or its stuck line (install-messages.mjs). */
     under(row) {
-      if (row.status === 'failed') {
-        const failure = row.failure?.fix ? row.failure : { ...installMessage('stuck', { object: row.resourceLabel }, row.failure?.quote || row.reason || row.detail || ''), what: row.failure?.what || '' };
+      return installRowMessage(row, this.now, { removal: this.removal });
+    },
 
-        // A row setup does not wait for has its own Retry (below), not setup's.
-        return row.optional && !this.removal ? { ...failure, fix: String(failure.fix || '').replace(/Retry setup/g, 'Retry the shared browser') } : failure;
-      }
-      if (row.status === 'running' && this.slow(row)) {
-        return installMessage('stuck', { object: row.resourceLabel }, row.reason || '');
-      }
-
-      return null;
+    /** The shared browser's own Retry, beside whatever is under its row: setup never waits for it. */
+    ownRetry(row) {
+      return row.optional && !this.removal && !!this.under(row);
     },
 
     second(row) {
       if (row.status !== 'running' || this.slow(row)) {
         return '';
       }
+      const doing = installDownloadLine(row.downloading, this.now) || row.doing || '';
+
       if (row.optional && !this.removal) {
-        return row.doing ? `${ row.doing }. Workbench opens without waiting for this one.` : 'Workbench opens without waiting for this one.';
+        return doing ? `${ doing }. Workbench opens without waiting for this one.` : 'Workbench opens without waiting for this one.';
       }
 
-      return row.doing || row.running || '';
+      return doing || row.running || '';
     },
   },
 };
@@ -176,7 +184,7 @@ export default {
           </template>
         </UiStatusLine>
         <Row
-          v-if="row.optional && row.status === 'failed' && !removal"
+          v-if="ownRetry(row)"
           justify="end"
         >
           <UiButton

@@ -15,6 +15,7 @@
 // their preferences, who may use Dev (administrators only) and their workspaces. It writes nothing
 // itself; the prompts it opens write, and only once dev-api answers (`canAct`).
 import { reactive, watch as vueWatch } from 'vue';
+import { storeScopeRun } from './store-scope.mjs';
 import { installState } from './install-state';
 import {
   setSecretKeys, secretValue, currentOwner, devFetch, DEV_API,
@@ -220,6 +221,12 @@ function start(): void {
     return;
   }
   started = true;
+  // Started once per tab, so it runs in the tab's scope: in the first caller's, the watchers below stopped when that
+  // component unmounted and setup was never derived again (store-scope.mjs).
+  storeScopeRun(follow);
+}
+
+function follow(): void {
   vueWatch(() => [installState.phase, installState.checked, installState.admin, installState.devApiReachable, installState.steps.map((s) => s.status).join()], recompute);
   vueWatch(sources, recompute, { deep: true });
   vueWatch(() => answeredState.map, recompute);

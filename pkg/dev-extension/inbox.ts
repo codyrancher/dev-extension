@@ -28,6 +28,7 @@ import { readKept, writeKept } from './page-memory.mjs';
 import { inboxItems, inboxView as viewOf, inboxLater } from './inbox-items.mjs';
 import { inboxStateMerge, inboxStateMark, inboxStateCarryOver, inboxSeen } from './inbox-state.mjs';
 import { liveDiffers } from './live-differs.mjs';
+import { storeScopeRun } from './store-scope.mjs';
 import { releasePinLine, releasePinStops } from './release-pin.mjs';
 import { onReleaseNews } from './release-install';
 import { updates, updatesView, watchUpdates } from './release-updates';
@@ -234,6 +235,13 @@ function start(): void {
     return;
   }
   started = true;
+  // Started once per tab, so it runs in the tab's scope: in the first caller's, every watcher below stopped with that
+  // component and the inbox never derived its list again (store-scope.mjs).
+  storeScopeRun(follow);
+}
+
+/** Everything the inbox follows, set up once. */
+function follow(): void {
   watchReleaseNotice();
   watchUpdates();
   // The release hand-off's news, which used to be a growl (release-install.ts).

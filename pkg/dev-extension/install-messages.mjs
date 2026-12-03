@@ -16,7 +16,36 @@ const QUOTE_MAX = 400;
 const PULL_RATE = /toomanyrequests|rate limit|429 too many requests/i;
 const PULL_MISSING = /manifest unknown|not found|pull access denied|repository does not exist|requested access to the resource is denied|unauthorized|no matching manifest/i;
 const PULL_UNREACHABLE = /i\/o timeout|dial tcp|no such host|connection refused|connection reset|tls handshake timeout|context deadline exceeded|network is unreachable|client\.timeout exceeded|temporary failure in name resolution|eof$/i;
+// A layer cut off partway: containerd says "failed to copy" once it is fetching layers, so the registry was reached.
+const PULL_PARTWAY = /failed to copy|unexpected eof|short read/i;
+const PULL_NOT_REACHED = /dial tcp|no such host|connection refused|temporary failure in name resolution|network is unreachable|tls handshake/i;
 const ADMISSION = /podsecurity|violates|admission webhook|denied the request|privileged|hostpath/i;
+
+/** How long a new try of a pull that failed outright must run before it counts as downloading: a refused one fails sooner. */
+export const INSTALL_PULL_SETTLE_MS = 60_000;
+
+/** The images setup pulls, by name without tag digest, and their size as a person reads it (install-checks.mjs measured them). */
+export const INSTALL_IMAGE_SIZES = { 'node:24': '410 MB', 'lscr.io/linuxserver/chromium': '1.1 GB' };
+
+/** An image without its digest: what the rows name. */
+export function installImageName(image) {
+  return String(image || '').replace(/@sha256:[0-9a-f]+$/, '');
+}
+
+/** An image's size as the rows say it, '' when it is not one setup knows. */
+export function installImageSize(image) {
+  return INSTALL_IMAGE_SIZES[installImageName(image)] || '';
+}
+
+/**
+ * Whether a pull's failure is a download cut off partway (lap 3b's P5: "failed to copy: read tcp …: connection reset by
+ * peer" after 36 minutes), which the kubelet tries again by itself, rather than a registry this node cannot reach.
+ */
+export function installPullInterrupted(reason) {
+  const text = String(reason || '');
+
+  return PULL_PARTWAY.test(text) && !PULL_NOT_REACHED.test(text) && !PULL_RATE.test(text) && !PULL_MISSING.test(text);
+}
 
 /** A reason as it is quoted: one line, trimmed, cut at a word past QUOTE_MAX. */
 export function installQuote(reason) {
@@ -110,6 +139,10 @@ export const INSTALL_FAILURES = {
     what: `This cluster could not reach ${ v.registry } to download ${ installImageOf(v) }.`,
     fix:  `Workbench downloads its images from ${ INSTALL_REGISTRIES }. Let this node reach them, then press Retry setup. Private registries and mirrors are not supported yet.`,
   }),
+  'pull-interrupted': (v) => ({
+    what: `The download of ${ installImageOf(v) }${ v.size ? ` (${ v.size })` : '' } was interrupted partway, and is being retried.`,
+    fix:  'Kubernetes tries again by itself within five minutes. Over a slow link a download this large can be cut off more than once. Press Retry setup to try again now.',
+  }),
   'pull-missing': (v) => ({
     what: `${ installImageOf(v) } could not be downloaded.`,
     fix:  `This is a fault in Workbench ${ v.version }, not in your cluster. Copy the details and report it.`,
@@ -153,6 +186,9 @@ export function installPullFailure(reason, vars) {
 
   if (PULL_RATE.test(text)) {
     return installMessage('pull-rate', { ...vars, registry: installRegistryIn(text, vars.image) }, text);
+  }
+  if (installPullInterrupted(text)) {
+    return installMessage('pull-interrupted', { ...vars, size: installImageSize(vars.image) }, text);
   }
   if (PULL_UNREACHABLE.test(text)) {
     return installMessage('pull-unreachable', { ...vars, registry: installRegistryOf(vars.image) }, text);
@@ -201,9 +237,10 @@ export function installPodFailure({ pods = [], events = [], logLine = '' } = {},
 
       if (/ErrImagePull|ImagePullBackOff|InvalidImageName/.test(reason)) {
         const image = s.image || '';
-        // Under a BackOff the message is "Back-off pulling image"; the cause is in the last Failed event.
+        // Under a BackOff the message is "Back-off pulling image"; the cause is in the last Failed event that says one,
+        // not the kubelet's bare "Error: ImagePullBackOff" beside it, which read as "could not reach" whatever the cause.
         const cause = [waiting.message, ...eventsFor(events, name).filter((e) => e.reason === 'Failed').map((e) => e.message)]
-          .find((m) => m && !/^Back-off pulling image/i.test(m)) || waiting.message || reason;
+          .find((m) => m && !/^(?:Back-off pulling image|Error: (?:ErrImagePull|ImagePullBackOff)$)/i.test(m)) || waiting.message || reason;
 
         const at = {
           ...vars, image, pod: name, container: s.name || '',
@@ -241,7 +278,118 @@ export function installApiServiceFailure(apiService) {
   return installMessage('apiservice', {}, `${ available.reason || 'Unavailable' }: ${ available.message || '' }`.replace(/: $/, ''));
 }
 
-/** The words after a row's label, by state: "Starting", "Taking longer than usual", "Ready". */
+/** The kubelet's image events by what they say: a pull started, finished, failed, or waiting out its back-off. */
+function installPullEventKind(e) {
+  const reason = String(e?.reason || '');
+  const message = String(e?.message || '');
+
+  if (reason === 'Pulling') {
+    return 'pulling';
+  }
+  if (reason === 'Pulled') {
+    return 'pulled';
+  }
+  if (reason === 'BackOff' && /^Back-off pulling image/i.test(message)) {
+    return 'backoff';
+  }
+  if (reason === 'Failed' && /^(?:Failed to pull image|Error: (?:ErrImagePull|ImagePullBackOff))/i.test(message)) {
+    return 'failed';
+  }
+
+  return '';
+}
+
+const installEventAt = (e) => Date.parse(e?.series?.lastObservedTime || e?.lastTimestamp || e?.eventTime || e?.firstTimestamp || '') || 0;
+
+// Events carry whole seconds: in a tie the one that ends a try is the newer, since a try that failed at once starts first.
+const INSTALL_PULL_RANK = {
+  pulling: 0, backoff: 1, failed: 1, pulled: 2,
+};
+
+/**
+ * One pod's image pull from its events: `{ kind, at, image, since, tries, cause }`, null when it has none. `kind` is
+ * the newest (pulling, pulled, failed, backoff); `since` when its first try began, `tries` how many have begun, and
+ * `cause` the last failure's reason. A pod's status cannot say this: while the kubelet tries again it keeps the last
+ * try's ImagePullBackOff (lap 3b: "did not start" through a second 9-minute download).
+ */
+export function installPodPull(podName, events) {
+  const mine = (events || [])
+    .filter((e) => podName && e?.involvedObject?.name === podName)
+    .map((e) => ({ e, kind: installPullEventKind(e), at: installEventAt(e) }))
+    .filter((x) => x.kind)
+    .sort((a, b) => b.at - a.at || INSTALL_PULL_RANK[b.kind] - INSTALL_PULL_RANK[a.kind]);
+
+  if (!mine.length) {
+    return null;
+  }
+  const pulling = mine.find((x) => x.kind === 'pulling');
+  const failure = mine.find((x) => x.kind === 'failed' && /^Failed to pull image/i.test(String(x.e.message)));
+  const image = (/image "([^"]+)"/.exec(String(pulling?.e.message || failure?.e.message || '')) || [])[1] || '';
+
+  return {
+    kind:  mine[0].kind,
+    at:    mine[0].at,
+    image,
+    since: pulling ? (Date.parse(pulling.e.firstTimestamp || '') || pulling.at) : 0,
+    tries: pulling ? Math.max(1, Number(pulling.e.count) || 1) : 0,
+    cause: failure ? String(failure.e.message).replace(/^Failed to pull image "[^"]*":\s*/i, '') : '',
+  };
+}
+
+/**
+ * What a row is downloading, the one reading setup's rows, the bell and Tools share (lap 3b's P3, P4, P5): `{ image,
+ * size, since, tries, pulling, interrupted }`, or null when no download is under way. `pulling` while the kubelet is
+ * pulling now: after a failure that was not an interruption, only once the new try has run INSTALL_PULL_SETTLE_MS, so a
+ * registry this node cannot reach stays a failure. `interrupted` quotes the last try's reason when it was cut off
+ * partway; with `pulling` false the kubelet is waiting out its back-off and tries again by itself.
+ */
+export function installDownloadOf(pods, events, now) {
+  for (const pod of pods || []) {
+    const statuses = [...(pod?.status?.initContainerStatuses || []), ...(pod?.status?.containerStatuses || [])];
+
+    if (pod?.metadata?.deletionTimestamp || (statuses.length && statuses.every((s) => s?.state?.running || s?.state?.terminated))) {
+      continue;
+    }
+    const pull = installPodPull(pod?.metadata?.name, events);
+
+    if (!pull || pull.kind === 'pulled') {
+      continue;
+    }
+    const interrupted = pull.cause && installPullInterrupted(pull.cause) ? installQuote(pull.cause) : '';
+    const pulling = pull.kind === 'pulling' && (!pull.cause || !!interrupted || now - pull.at >= INSTALL_PULL_SETTLE_MS);
+
+    if (pulling || interrupted) {
+      return {
+        image: installImageName(pull.image), size: installImageSize(pull.image), since: pull.since, tries: pull.tries, pulling, interrupted,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * A download's line under its row, after the row's own word ("Downloading", "Download interrupted"): what, how big and
+ * for how long, "node:24 (410 MB) · 6 min so far", and "trying again" once a try was cut off. Why it was cut off, and
+ * what to press, is the message under the row (installRowMessage), not this line.
+ */
+export function installDownloadLine(download, now) {
+  if (!download) {
+    return '';
+  }
+  const what = `${ download.image }${ download.size ? ` (${ download.size })` : '' }`;
+  const elapsed = download.since ? ` · ${ installDuration(now - download.since) } so far` : '';
+  const again = download.pulling && download.interrupted ? ' · trying again; the last try was interrupted' : '';
+
+  return `${ what }${ again }${ elapsed }`;
+}
+
+/** The words for a row's download (installDownloadOf): "Downloading", or "Download interrupted" while it waits to try again. */
+export function installDownloadWords(download) {
+  return download && !download.pulling ? 'Download interrupted' : 'Downloading';
+}
+
+/** The words after a row's label, by state: "Starting", "Taking longer than usual", "Ready"; a download's are installDownloadWords. */
 export function installRowWords({ state, removal = false }) {
   if (state === 'ready') {
     return removal ? 'Removed' : 'Ready';
@@ -259,9 +407,83 @@ export function installRowWords({ state, removal = false }) {
   return removal ? 'Waiting' : 'Not started';
 }
 
-/** Whether a running row is slow: past twice its typical time with no known fault. */
-export function installRowSlow({ state, startedAt, typicalMs }, now) {
-  return state === 'running' && startedAt > 0 && typicalMs > 0 && now - startedAt > 2 * typicalMs;
+/** Whether a running row is slow: past twice its typical time with no known fault, and not downloading. */
+export function installRowSlow({
+  state, startedAt, typicalMs, downloading = null,
+}, now) {
+  return state === 'running' && !downloading && startedAt > 0 && typicalMs > 0 && now - startedAt > 2 * typicalMs;
+}
+
+/** installRowSlow of an install row as install-state.ts keeps it. */
+export function installRowIsSlow(row, now) {
+  return installRowSlow({
+    state: row?.status, startedAt: row?.startedAt, typicalMs: row?.typicalMs, downloading: row?.downloading,
+  }, now);
+}
+
+/** A download cut off partway whose next try has not begun: the one download Retry can hurry. */
+export function installRowRetrying(row) {
+  return row?.status === 'running' && !!row.downloading?.interrupted && !row.downloading.pulling;
+}
+
+/**
+ * What sits under a row, on setup and on Tools: its failure, its interrupted download, its stuck line, or null. A row
+ * setup does not wait for (the shared browser) has a Retry of its own, so its fix names that button (lap 3b's P5).
+ */
+export function installRowMessage(row, now, { removal = false } = {}) {
+  let message = null;
+
+  if (row?.status === 'failed') {
+    message = row.failure?.fix ? row.failure : { ...installMessage('stuck', { object: row.resourceLabel }, row.failure?.quote || row.reason || row.detail || ''), what: row.failure?.what || '' };
+  } else if (installRowRetrying(row)) {
+    message = installMessage('pull-interrupted', { image: row.downloading.image, size: row.downloading.size }, row.downloading.interrupted);
+  } else if (installRowIsSlow(row, now)) {
+    message = installMessage('stuck', { object: row.resourceLabel }, row.reason || '');
+  }
+
+  return message && row.optional && !removal ? { ...message, fix: String(message.fix || '').replace(/Retry setup/g, 'Retry the shared browser') } : message;
+}
+
+/** The shared browser is on its way (running, or failed and offered Retry): Tools says so in place of its session. */
+export function installBrowserComing(row) {
+  return row?.status === 'running' || row?.status === 'failed';
+}
+
+/**
+ * Tools' line for a shared browser still on its way (lap 3b's P4), from the same reading as setup's row: what it
+ * downloads and for how long, or that it is starting. A failure or a download cut off is installRowMessage's.
+ */
+export function installBrowserToolsLine(row, now) {
+  const download = row?.downloading;
+  const tail = 'Workbench works without it; it is only needed to attach recordings to GitHub.';
+
+  if (!download?.pulling) {
+    return `The shared browser is starting. ${ tail }`;
+  }
+  const what = `${ download.image }${ download.size ? ` (${ download.size })` : '' }`;
+  const elapsed = download.since ? `, ${ installDuration(now - download.since) } so far` : '';
+
+  return download.interrupted ? `The shared browser is downloading ${ what } again${ elapsed }; its last try was interrupted. ${ tail }` : `The shared browser is still downloading ${ what }${ elapsed }. ${ tail }`;
+}
+
+/**
+ * "Workbench is ready." and the shared browser still coming (lap 3b's P2): a time left only while its download is within
+ * its usual time; past that, how long it has been downloading, and no guess at the rest.
+ */
+export function installBrowserLine(row, now) {
+  const download = row?.downloading;
+  const since = download?.since || row?.firstStartedAt || row?.startedAt || now;
+  const elapsed = Math.max(0, now - since);
+  const typical = row?.typicalMs || 90_000;
+
+  if (installRowRetrying(row)) {
+    return 'Workbench is ready. The shared browser\'s download was interrupted and is being retried; Workbench works without it.';
+  }
+  if (elapsed < typical) {
+    return `Workbench is ready. The shared browser finishes downloading in the background (about ${ Math.max(1, Math.ceil((typical - elapsed) / 60_000)) } min).`;
+  }
+
+  return `Workbench is ready. The shared browser is still downloading (${ installDuration(elapsed) } so far); Workbench works without it.`;
 }
 
 /**
@@ -284,7 +506,9 @@ export function installHeading({ failed = 0, slow = 0, removal = false }) {
   };
 }
 
-/** The counter line: "5 of 8 ready · 1 failed · 1 slow". */
-export function installCounter({ done, total, failed = 0, slow = 0, removal = false }) {
-  return [`${ done } of ${ total } ${ removal ? 'removed' : 'ready' }`, failed ? `${ failed } failed` : '', slow ? `${ slow } slow` : ''].filter(Boolean).join(' · ');
+/** The counter line: "5 of 8 ready · 1 failed · 1 slow · 2 downloading". */
+export function installCounter({
+  done, total, failed = 0, slow = 0, downloading = 0, removal = false,
+}) {
+  return [`${ done } of ${ total } ${ removal ? 'removed' : 'ready' }`, failed ? `${ failed } failed` : '', slow ? `${ slow } slow` : '', downloading ? `${ downloading } downloading` : ''].filter(Boolean).join(' · ');
 }

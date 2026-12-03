@@ -25,8 +25,12 @@ export function githubTokenScopes(header) {
  *
  * `{ state, fatal, login, scopes, missing, detail, ssoUrl }`:
  *   state   ok, refused (401: wrong, revoked or expired), missing-scope (works, but not for everything),
- *           forbidden (403 for another reason), unreachable (no answer: a network, not a token, problem);
+ *           forbidden (403 for another reason), unreachable (no answer, or GitHub not serving the read: down, in
+ *           maintenance or rate limiting; a GitHub problem, not a token one, so the token was not checked);
  *   fatal   the token cannot be used for fixes and reviews: refused, forbidden, or without `repo`.
+ *
+ * Only GitHub turning the token down (401, or a 403 that is not its rate limit) is fatal. A 5xx or a rate limit is
+ * GitHub's trouble, not the token's: made fatal, it marks the GitHub step failed and asks for a token that works.
  */
 export function githubTokenVerdict(user, orgs) {
   const status = Number(user?.status) || 0;
@@ -41,9 +45,14 @@ export function githubTokenVerdict(user, orgs) {
       state: 'refused', fatal: true, login: '', scopes: [], missing: [], detail: `GitHub refused this token (401${ user?.body?.message ? `: ${ user.body.message }` : '' }). It is mistyped, revoked or expired.`,
     };
   }
-  if (status !== 200) {
+  if (status === 403 && !/rate limit/i.test(String(user?.body?.message || ''))) {
     return {
       state: 'forbidden', fatal: true, login: '', scopes: [], missing: [], detail: `GitHub answered ${ status }${ user?.body?.message ? `: ${ user.body.message }` : '' }.`,
+    };
+  }
+  if (status !== 200) {
+    return {
+      state: 'unreachable', fatal: false, login: '', scopes: [], missing: [], detail: `GitHub is not answering right now (${ status }), so the token was not checked.`,
     };
   }
   const login = String(user?.body?.login || '');

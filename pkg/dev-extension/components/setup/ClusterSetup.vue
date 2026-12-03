@@ -25,7 +25,7 @@ import {
 } from '../../install-checks.mjs';
 import { installCreates, installObjectLine, installCreatesText } from '../../install-objects.mjs';
 import {
-  installRowSlow, installHeading, installCounter, installDuration,
+  installRowIsSlow, installRowRetrying, installHeading, installCounter, installDuration, installBrowserLine,
 } from '../../install-messages.mjs';
 import { previewSetupRows, previewRemovalRows } from '../../install-previews.mjs';
 import { removalEnd, removalStays } from '../../install-removal.mjs';
@@ -255,11 +255,13 @@ export default {
 
     tally() {
       const failed = this.rows.filter((r) => r.status === 'failed').length;
-      const slow = this.rows.filter((r) => installRowSlow({ state: r.status, startedAt: r.startedAt, typicalMs: r.typicalMs }, this.now)).length;
+      const slow = this.rows.filter((r) => installRowIsSlow(r, this.now)).length;
       const done = this.rows.filter((r) => r.status === 'ready').length;
+      // What is downloading is said as such, not as slow (lap 3b's P3); one cut off and waiting to try again is not.
+      const downloading = this.rows.filter((r) => r.status === 'running' && r.downloading?.pulling).length;
 
       return {
-        failed, slow, done, total: this.rows.length,
+        failed, slow, done, downloading, total: this.rows.length,
       };
     },
 
@@ -281,7 +283,7 @@ export default {
 
       return {
         failed: rows.filter((r) => r.status === 'failed').length,
-        slow:   rows.filter((r) => installRowSlow({ state: r.status, startedAt: r.startedAt, typicalMs: r.typicalMs }, this.now)).length,
+        slow:   rows.filter((r) => installRowIsSlow(r, this.now)).length,
       };
     },
 
@@ -305,10 +307,11 @@ export default {
       return this.preview === 'progress-interrupted' || this.install.interrupted;
     },
 
+    /** The row Retry setup is offered for: failed, slow, or a download cut off and waiting to try again. Never one downloading. */
     trouble() {
       const rows = this.rows.filter((r) => !r.optional);
 
-      return rows.find((r) => r.status === 'failed') || rows.find((r) => installRowSlow({ state: r.status, startedAt: r.startedAt, typicalMs: r.typicalMs }, this.now));
+      return rows.find((r) => r.status === 'failed') || rows.find((r) => installRowIsSlow(r, this.now)) || rows.find((r) => installRowRetrying(r));
     },
 
     progressMenu() {
@@ -328,12 +331,9 @@ export default {
       return this.rows.find((r) => r.id === 'browser');
     },
 
-    /** Whole minutes the shared browser usually still needs, at least 1: its row's usual time less what has gone. */
-    browserMinutes() {
-      const row = this.browserRow;
-      const since = row?.firstStartedAt || row?.startedAt || this.now;
-
-      return Math.max(1, Math.ceil(((row?.typicalMs || 90_000) - (this.now - since)) / 60_000));
+    /** "Workbench is ready." and how the shared browser stands: a time left only within its usual time (P2). */
+    browserLine() {
+      return installBrowserLine(this.browserRow, this.now);
     },
 
     held() {
@@ -360,7 +360,7 @@ export default {
 
     removalTally() {
       const failed = this.removalRows.filter((r) => r.status === 'failed').length;
-      const slow = this.removalRows.filter((r) => installRowSlow({ state: r.status, startedAt: r.startedAt, typicalMs: r.typicalMs }, this.now)).length;
+      const slow = this.removalRows.filter((r) => installRowIsSlow(r, this.now)).length;
 
       return {
         failed, slow, done: this.removalRows.filter((r) => r.status === 'ready').length, total: this.removalRows.length, removal: true,
@@ -610,7 +610,7 @@ export default {
     /** "Copy the details": every slow or failed row, its words, the quoted reason, and Dev's version. */
     details(rows, what) {
       const version = require('../../package.json').version;
-      const bad = rows.filter((r) => r.status === 'failed' || installRowSlow({ state: r.status, startedAt: r.startedAt, typicalMs: r.typicalMs }, this.now));
+      const bad = rows.filter((r) => r.status === 'failed' || installRowIsSlow(r, this.now) || installRowRetrying(r));
 
       return [`Workbench ${ version }, ${ what } on ${ window.location.host }`, ...bad.map((r) => `- ${ r.label }: ${ r.failure?.what || 'taking longer than usual' }${ r.failure?.quote || r.reason ? `\n  ${ r.failure?.quote || r.reason }` : '' }${ r.failure?.fix ? `\n  ${ r.failure.fix }` : '' }`)].join('\n');
     },
@@ -912,14 +912,15 @@ export default {
       </UiText>
       <Stack gap="2">
         <!-- "Everything" only once the shared browser is up too: while it downloads, Dev is ready and says how long the rest
-             takes (the final cold reader read "Everything Dev needs is running" beside a browser still downloading). -->
+             takes, or once past its usual time how long it has taken (the final cold reader read "Everything Dev needs is
+             running" beside a browser still downloading; lap 3b read "about 1 min" after 22 minutes of it). -->
         <UiStatusLine
           v-if="browserRow && !['ready', 'failed'].includes(browserRow.status)"
           state="ok"
           strong
           data-testid="dev-setup-browser"
         >
-          Workbench is ready. The shared browser finishes downloading in the background (about {{ browserMinutes }} min).
+          {{ browserLine }}
         </UiStatusLine>
         <UiStatusLine
           v-else

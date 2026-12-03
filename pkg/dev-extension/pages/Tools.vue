@@ -33,6 +33,9 @@ import { ask as askConnect } from '../connect';
 import { browserSessionLine, browserSessionPreview, BROWSER_SESSION_PATH } from '../browser-session.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
 import SharedBrowserState from '../components/setup/SharedBrowserState.vue';
+import { installState } from '../install-state';
+import { installBrowserComing } from '../install-messages.mjs';
+import { previewBrowserRow } from '../install-previews.mjs';
 import { BROWSER_CONTEXTS_PATH, browserContextClose, browserTabClose } from '../browser-contexts';
 import { watch as watchApi } from '../events';
 import {
@@ -124,6 +127,15 @@ export default {
     /** The browser card's line for its github.com session, and whether to offer Sign in (browser-session.mjs). */
     sessionLine() {
       return browserSessionLine(this.browserSession);
+    },
+
+    /**
+     * The shared browser is still downloading, starting or failed (setup's own row): SharedBrowserState says so, and
+     * the card does not also say "not answering", or offer a sign-in, a browser to open or its contexts, before it is
+     * there (lap 3b's P4).
+     */
+    browserComing() {
+      return installBrowserComing(previewBrowserRow(window.location.search) || installState.steps.find((s) => s.id === 'browser'));
     },
 
     /**
@@ -685,14 +697,17 @@ export default {
           <SharedBrowserState />
           <!-- The session as Settings says it: dev-api's /github/signin, read and watched here too (W5). -->
           <UiText
-            v-if="sessionLine.text"
+            v-if="sessionLine.text && !browserComing"
             as="p"
             tone="muted"
             data-testid="tools-github-session"
           >
             {{ sessionLine.text }}
           </UiText>
-          <Row gap="2">
+          <Row
+            v-if="!browserComing"
+            gap="2"
+          >
             <UiButton
               v-if="sessionLine.state === 'signed-out'"
               variant="primary"
@@ -716,18 +731,20 @@ export default {
             closing the context closes them all. Idle ones close by themselves; these are the hands-on way.
           -->
           <UiText
+            v-if="!browserComing"
             as="p"
             tone="muted"
           >
             A workspace's context holds its own tabs and Rancher logins. One nothing has used for {{ Math.round((browserContexts && browserContexts.idleMs || 7200000) / 3600000) }} hours closes by itself, tabs and all.
           </UiText>
           <UiBanner
-            v-if="browserContexts && !browserContexts.reachable"
+            v-if="browserContexts && !browserContexts.reachable && !browserComing"
             color="warning"
           >
             {{ browserContexts.detail }}
           </UiBanner>
           <UiTable
+            v-if="!browserComing"
             :headers="contextHeaders"
             :rows="contextRows()"
             :empty="browserContexts ? 'No workspace is using the browser.' : 'Reading the browser…'"

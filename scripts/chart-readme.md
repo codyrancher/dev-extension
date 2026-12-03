@@ -7,7 +7,7 @@ Fix issues and review pull requests in workspaces with coding agents, inside you
 1. Open **Extensions**, then the three-dot menu at the top right, then **Manage Repositories**, and click **Add Repository** (**Create** on Rancher v2.10 to v2.14).
 __REPOSITORY_STEP__
 
-3. Wait until the repository is **Active**, which takes a few seconds, then open **Extensions -> Available**, find **Workbench** and click **Install**.
+3. Wait until the repository is **Active**, which takes a few seconds, then open **Extensions -> Available**, find **Workbench** and click **Install** (on v2.15 and later it is in the card's three-dot menu).
 4. Click **Reload** at the top of the Extensions page, then open **Workbench** in the side menu and click **Set up Workbench**.
 
 ## Requirements

@@ -43,13 +43,27 @@ export interface InstallStep {
   tookMs: number;
   /** Does not hold the gate: Dev opens without it (the shared browser, P2's R10). */
   optional: boolean;
-  /** A second line while it runs ("Downloading node:24"), '' for none. */
+  /** A second line while it runs ("Making the workspace templates"), '' for none. */
   doing: string;
+  /** What its pod is downloading (install-messages.mjs installDownloadOf), null when nothing is: not slow, not stuck. */
+  downloading: InstallDownload | null;
+}
+
+export interface InstallDownload {
+  image: string;
+  size: string;
+  /** When its first try began (ms, the cluster's clock). */
+  since: number;
+  tries: number;
+  /** The kubelet is pulling now; false while it waits out its back-off after an interrupted try. */
+  pulling: boolean;
+  /** The last try's reason when it was cut off partway, '' otherwise. */
+  interrupted: string;
 }
 
 function step(id: string, label: string, detail: string, href: string, resourceLabel: string, optional = false): InstallStep {
   return {
-    id, label, status: 'pending', detail, href, resourceLabel, startedAt: 0, typicalMs: (INSTALL_TYPICAL_MS as Record<string, number>)[id] || 60_000, stuck: false, reason: '', failure: null, firstStartedAt: 0, tookMs: 0, optional, doing: '',
+    id, label, status: 'pending', detail, href, resourceLabel, startedAt: 0, typicalMs: (INSTALL_TYPICAL_MS as Record<string, number>)[id] || 60_000, stuck: false, reason: '', failure: null, firstStartedAt: 0, tookMs: 0, optional, doing: '', downloading: null,
   };
 }
 
@@ -162,6 +176,9 @@ export function setInstallStep(id: string, status: InstallStepStatus, detail?: s
       row.startedAt = 0;
     } else if (status !== 'running') {
       row.startedAt = 0;
+    }
+    if (status !== 'running') {
+      row.downloading = null;
     }
     if (status === 'ready') {
       row.failure = null;
