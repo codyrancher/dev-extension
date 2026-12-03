@@ -8,6 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.87606 2026-12-03 Guided tours: the Workbench menu lists this Rancher's tours and plays them over the real page, and an admin can ask the Live workspace's agent for a tour of what Live changed.
 0.3.87605 2026-12-03 How it works, on My Work and in each fix or review workspace, shows step by step how a fix or a review is made, which skills it follows, and the proof each one leaves.
 0.3.87604 2026-12-03 Snooze a Workbench card for a reason until someone moves it: your reasons are kept like labels, snoozed cards wait in their own section, and a card that comes back says why.
 0.3.87603 2026-12-02 The Workbench has one filter with Repository and Milestone in it, and an Assistant that suggests what to work on and says what needs you; My Work keeps updating when GitHub is slow.

@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.87606",
+    "date": "2026-12-03",
+    "summary": "Guided tours: the Workbench menu lists this Rancher's tours and plays them over the real page, and an admin can ask the Live workspace's agent for a tour of what Live changed."
+  },
+  {
     "version": "0.3.87605",
     "date": "2026-12-03",
     "summary": "How it works, on My Work and in each fix or review workspace, shows step by step how a fix or a review is made, which skills it follows, and the proof each one leaves."

@@ -1,1 +1,1 @@
-0.3.87605	784e4c497b803d4d	How it works, on My Work and in each fix or review workspace, shows step by step how a fix or a review is made, which skills it follows, and the proof each one leaves.
+0.3.87606	784e4c497b803d4d	Guided tours: the Workbench menu lists this Rancher's tours and plays them over the real page, and an admin can ask the Live workspace's agent for a tour of what Live changed.
