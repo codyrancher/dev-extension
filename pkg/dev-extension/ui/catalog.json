@@ -495,14 +495,14 @@
     },
     "UiStat": {
       "source": "ui/base/UiStat.vue",
-      "purpose": "One number that makes a point: the `value` at the display size in tabular figures (accent by default, `tone=\"default\"` body ink), the `label` at 13/18 under it and an optional muted `detail` at 12/16 for where it comes from; one group to a screen reader",
+      "purpose": "One number that makes a point: the `value` at the display size in tabular figures (accent by default, `tone=\"default\"` body ink), the `label` at 13/18 under it and an optional muted `detail` at 12/16 for where it comes from",
       "props": ["value", "label", "detail", "tone"],
       "replaces": ["div.stat", "dl (one big figure)"]
     },
     "UiStatGroup": {
       "source": "ui/base/UiStatGroup.vue",
-      "purpose": "A run of UiStats read together: up to `max` across (each at least 140px), two across on a phone rather than one per row; a named group to a screen reader with `label`",
-      "props": ["max", "label"],
+      "purpose": "A run of UiStats read together: up to `max` across (each at least 140px), `phoneCols` across on a phone (2, or 3 for short figures) rather than one per row; a named group to a screen reader with `label`",
+      "props": ["max", "phoneCols", "label"],
       "slots": ["default"],
       "replaces": ["Grid of UiStats"]
     },
@@ -522,10 +522,22 @@
     },
     "UiTimelineStep": {
       "source": "ui/base/UiTimelineStep.vue",
-      "purpose": "One step of a UiTimeline: a 28px node (`step` a numbered ring, `milestone` a filled square with an `icon`, `person` a green ring with an `icon` for a step the person takes), a small uppercase `meta` above the `title` heading and the default slot; `current` fills the node with a halo and sets aria-current, `last` ends the rail",
-      "props": ["variant", "marker", "icon", "meta", "title", "headingLevel", "current", "last"],
+      "purpose": "One step of a UiTimeline: its UiTimelineNode on the rail (`milestone` a numbered square, `step` a ring, `person` a green ring), a small uppercase `meta` above the `title` heading (focusable by `focusHeading()`) and the default slot at the prose width; `kindLabel` said before the title to a screen reader only, `current` fills the mark with aria-current and a `currentLabel` tag, `last` ends the rail; stops 20px clear of its scroller's top",
+      "props": ["variant", "marker", "icon", "meta", "title", "kindLabel", "headingLevel", "current", "currentLabel", "last"],
       "slots": ["default"],
       "replaces": ["li.timeline-step"]
+    },
+    "UiTimelineNode": {
+      "source": "ui/base/UiTimelineNode.vue",
+      "purpose": "The mark on a UiTimeline's rail, shared with UiTimelineKey: `milestone` a 28px tinted square with its `marker`, `step` a 22px accent ring with an `icon` or `marker`, `person` a 22px green ring; `current` filled with a halo; hidden from assistive technology",
+      "props": ["variant", "marker", "icon", "current"],
+      "replaces": ["span.timeline-dot"]
+    },
+    "UiTimelineKey": {
+      "source": "ui/base/UiTimelineKey.vue",
+      "purpose": "What a UiTimeline's marks mean, drawn with the same UiTimelineNodes: `items` `[{ variant, marker?, icon?, label }]` in a wrapping row, a list to a screen reader",
+      "props": ["items", "ariaLabel"],
+      "replaces": ["ul.legend"]
     }
   }
 }

@@ -56,6 +56,8 @@ export { default as UiStatGroup } from './UiStatGroup.vue';
 export { default as UiFeature } from './UiFeature.vue';
 export { default as UiTimeline } from './UiTimeline.vue';
 export { default as UiTimelineStep } from './UiTimelineStep.vue';
+export { default as UiTimelineNode } from './UiTimelineNode.vue';
+export { default as UiTimelineKey } from './UiTimelineKey.vue';
 
 // General-purpose data, overlay, and action primitives already battle-tested in the extension.
 export { default as UiTable } from '../../components/ui/DevTable.vue';

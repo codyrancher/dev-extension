@@ -1,35 +1,39 @@
 <script>
-// Why you can trust it: how a fix and a review are made here, for someone who has never used it (trust-story.mjs
-// tells it; this draws it). One sheet, two tabs, each the same shape: the claim and the numbers behind it, what you
-// get with every one (each tile goes to the step that makes it), the steps on one rail (the Workbench's stages and
-// your own steps as marks, the skills your agent follows as numbers, each with what it leaves and where it stops),
-// why it holds up, and what it has done on rancher/dashboard.
+// How it works, and why you can trust it: how a fix and a review are made here, for someone who has never used it
+// (trust-story.mjs tells it; this draws it). One sheet, two tabs, each the same shape and in the order a sceptic
+// asks: the claim and its numbers, a real one start to finish, what you get with every one (each tile goes to the
+// step that makes it), then every step on one rail, grouped by the workspace page's own stages, numbered as its
+// stepper numbers them. Under each stage, what your agent does there (each step names the skill it follows, its
+// rule, and How exactly) and what is yours to do.
 //
-// The skills are read from the repository in use when the sheet opens (GET /skills), so each step's skill is a link
-// to its own text and "In the skill's words" is the skill's own description, not ours. A skill the repository lacks
-// is said to be missing at its step, and above the rail.
+// The skills are read from the repository in use when the sheet opens (GET /skills): each step links its skill's
+// text, How exactly quotes what the agent is told, and a skill the repository lacks is said to be missing.
 //
-// Opened from My Work's header and from a fix or review workspace's stage row; from a workspace it opens on that
-// workspace's flow, at its stage, with that step marked.
+// Opened from My Work's header and from a fix or review workspace's title row, both called How it works. From a
+// workspace it opens on that workspace's flow, at the top, with a line saying which stage the workspace is at and
+// a button to it; that stage is marked You are here.
 import {
-  Stack, Row, Grid, Box, UiModal, UiTabBar, UiHero, UiStat, UiStatGroup, UiFeature, UiTimeline, UiTimelineStep, UiText, UiHeading, UiLink, UiIcon, UiDisclosure, UiQuote, UiButton, UiBadge
+  Stack, Row, Grid, Box, UiModal, UiTabBar, UiHero, UiStat, UiStatGroup, UiFeature, UiTimeline, UiTimelineStep, UiTimelineKey, UiText, UiHeading, UiLink, UiIcon, UiDisclosure, UiQuote, UiButton, UiBadge
 } from '../../ui';
 import {
-  TRUST_FLOWS, TRUST_PRINCIPLES, trustFlow, trustStepForStage, trustNumbers, trustSkillsKnown, trustSkillsMissing
+  TRUST_FLOWS, TRUST_KEY, trustFlow, trustStepForStage, trustStageOf, trustSkillsKnown, trustSkillsMissing
 } from '../../trust-story.mjs';
 import { listSkills } from '../../skills';
 import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../../config/constants';
 
-/** A step's place in the page, for the tiles and a workspace's stage to go to. */
+/** A step's place in the page, for the tiles and the workspace line to go to. */
 function domId(id) {
   return `trust-step-${ id }`;
 }
+
+/** How many of a step's skills are named in its Follows line; the rest are in How exactly. */
+const FOLLOWS_SHOWN = 2;
 
 export default {
   name: 'TrustSheet',
 
   components: {
-    Stack, Row, Grid, Box, UiModal, UiTabBar, UiHero, UiStat, UiStatGroup, UiFeature, UiTimeline, UiTimelineStep, UiText, UiHeading, UiLink, UiIcon, UiDisclosure, UiQuote, UiButton, UiBadge
+    Stack, Row, Grid, Box, UiModal, UiTabBar, UiHero, UiStat, UiStatGroup, UiFeature, UiTimeline, UiTimelineStep, UiTimelineKey, UiText, UiHeading, UiLink, UiIcon, UiDisclosure, UiQuote, UiButton, UiBadge
   },
 
   props: {
@@ -38,10 +42,15 @@ export default {
       type:    String,
       default: 'fix',
     },
-    /** A workspace's stage (stage-derive's key): the sheet opens at its step and marks it. */
+    /** A workspace's stage (stage-derive's key): the sheet says so at its top and marks that stage. */
     stage: {
       type:    String,
       default: '',
+    },
+    /** The footer's button, which closes the sheet: where it goes back to. */
+    backLabel: {
+      type:    String,
+      default: 'Close',
     },
   },
 
@@ -49,12 +58,12 @@ export default {
 
   data() {
     return {
-      shown:   trustFlow(this.flow).id,
+      shown:  trustFlow(this.flow).id,
       /** GET /skills' answer, null until it is read; `failed` when it could not be. */
-      answer:  null,
-      failed:  false,
-      /** The steps whose "How exactly" is open, by id. */
-      opened:  {},
+      answer: null,
+      failed: false,
+      /** The steps whose How exactly is open, by id. */
+      opened: {},
     };
   },
 
@@ -67,8 +76,8 @@ export default {
       return TRUST_FLOWS.map((f) => ({ id: f.id, label: f.label }));
     },
 
-    numbers() {
-      return trustNumbers(this.shown);
+    key() {
+      return TRUST_KEY;
     },
 
     known() {
@@ -79,13 +88,13 @@ export default {
       return trustSkillsMissing(this.shown, this.answer);
     },
 
-    /** The step a workspace is at: only on the flow it opened on. */
+    /** The stage row a workspace is at: only on the flow it opened on. */
     currentId() {
       return this.stage && this.shown === trustFlow(this.flow).id ? trustStepForStage(this.shown, this.stage) : '';
     },
 
-    principles() {
-      return TRUST_PRINCIPLES;
+    current() {
+      return this.story.journey.find((j) => j.id === this.currentId) || null;
     },
 
     lastIndex() {
@@ -96,21 +105,19 @@ export default {
       return this.answer?.repo || '';
     },
 
-    /** Where the steps come from, in a sentence, and what is missing from it. */
-    sourceLine() {
+    /** What a skill is, in one sentence, and what the repository in use lacks. */
+    skillsLine() {
+      const where = this.repo ? ` in ${ this.repo }` : '';
+      const line = `Your agent does not improvise. Every step it takes follows a written skill, a file${ where } you can open and read.`;
+
       if (this.failed) {
-        return 'The skills could not be read just now, so each step shows what it follows without the skill\'s own words.';
+        return `${ line } The skills could not be read just now, so the steps below show no skill's own words.`;
       }
-      if (!this.answer) {
-        return 'Reading the skills your agents follow…';
-      }
-      const from = this.repo ? `Read from ${ this.repo }: the skills your agents follow.` : 'Read from the skills your agents follow.';
-
       if (!this.missing.length) {
-        return `${ from } Each step names the skill it follows, and opens it.`;
+        return line;
       }
 
-      return `${ from } ${ this.missing.length } of them ${ this.missing.length === 1 ? 'is' : 'are' } not there, so ${ this.missing.length === 1 ? 'its step does' : 'their steps do' } not run as told here: ${ this.missing.join(', ') }.`;
+      return `${ line } ${ this.missing.length === 1 ? 'One of them is' : `${ this.missing.length } of them are` } not there, so ${ this.missing.length === 1 ? 'its step does' : 'their steps do' } not run as told here: ${ this.missing.join(', ') }.`;
     },
 
     skillsPage() {
@@ -129,9 +136,6 @@ export default {
   },
 
   async mounted() {
-    if (this.currentId) {
-      this.$nextTick(() => this.go(this.currentId, false));
-    }
     try {
       this.answer = await listSkills();
     } catch (e) {
@@ -147,7 +151,7 @@ export default {
       return { ...this.skillsPage, query: { skill: name } };
     },
 
-    /** Bring a step into view, and open its "How exactly" when a tile sent the reader there. */
+    /** Bring a step into view and put focus on its heading; open its How exactly when a tile sent the reader. */
     go(id, open = true) {
       if (open) {
         this.opened = { ...this.opened, [id]: true };
@@ -156,6 +160,7 @@ export default {
         const el = document.getElementById(domId(id));
 
         el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        el?.querySelector('h1, h2, h3, h4, h5, h6')?.focus({ preventScroll: true });
       });
     },
 
@@ -163,15 +168,35 @@ export default {
       this.opened = { ...this.opened, [id]: open };
     },
 
-    /** The first of a step's skills the repository describes, for "In the skill's words". */
-    words(step) {
-      const name = (step.skills || []).find((n) => this.known[n]?.description);
-
-      return name ? { name, text: this.known[name].description } : null;
+    /** The skills named in a step's Follows line. */
+    follows(step) {
+      return (step.skills || []).slice(0, FOLLOWS_SHOWN);
     },
 
-    stepVariant(j) {
-      return j.kind === 'step' ? 'step' : j.kind;
+    /** How many more skills a step follows than its Follows line names. */
+    more(step) {
+      return Math.max(0, (step.skills || []).length - FOLLOWS_SHOWN);
+    },
+
+    /** Each of a step's skills the repository describes, with what the agent is told. */
+    told(step) {
+      return (step.skills || []).filter((n) => this.known[n]?.description).map((n) => ({ name: n, text: this.known[n].description }));
+    },
+
+    /** Where a tile's point is made: the step, and the stage it is at. */
+    tileWhere(e) {
+      const step = this.story.journey.find((j) => j.id === e.step);
+      const at = trustStageOf(this.shown, e.step);
+
+      return step ? `${ at ? `${ at.title } · ` : '' }${ step.title }` : '';
+    },
+
+    kindLabel(j) {
+      return { milestone: j.meta, person: 'Yours to do', step: 'Your agent' }[j.kind] || '';
+    },
+
+    exampleUrl(example) {
+      return `https://github.com/${ example.repo }/pull/${ example.number }`;
     },
   },
 };
@@ -179,9 +204,8 @@ export default {
 
 <template>
   <UiModal
-    title="Why you can trust it"
-    size="wide"
-    :padded="true"
+    title="How it works"
+    width="lg"
     testid="trust-sheet"
     @close="$emit('close')"
   >
@@ -190,17 +214,51 @@ export default {
         v-model="shown"
         :tabs="tabs"
         aria-label="Which story"
-        id-prefix="trust-tab"
+        id-prefix="trust"
         size="sm"
         data-testid="trust-tabs"
       />
 
       <Stack
-        :id="`trust-tab-${ shown }`"
+        :id="`trust-${ shown }`"
         gap="6"
         role="tabpanel"
+        :aria-labelledby="`trust-tab-${ shown }`"
         data-testid="trust-panel"
       >
+        <Box
+          v-if="current"
+          tone="accent"
+          bordered
+          radius="ctl"
+          pad="4"
+          data-testid="trust-here"
+        >
+          <Row
+            gap="4"
+            align="center"
+            justify="between"
+            wrap
+          >
+            <UiText size="sm">
+              This workspace is at <UiText
+                size="sm"
+                weight="semibold"
+              >
+                {{ current.title }}
+              </UiText>, {{ current.meta.toLowerCase() }}.
+            </UiText>
+            <UiButton
+              variant="secondary"
+              size="small"
+              data-testid="trust-here-go"
+              @click="go(current.id, false)"
+            >
+              Show me that stage
+            </UiButton>
+          </Row>
+        </Box>
+
         <UiHero
           :eyebrow="story.hero.eyebrow"
           :title="story.hero.title"
@@ -217,291 +275,6 @@ export default {
             />
           </UiStatGroup>
         </UiHero>
-
-        <Stack
-          gap="4"
-          data-testid="trust-evidence"
-        >
-          <Stack gap="1">
-            <UiHeading :level="3">
-              {{ story.evidenceTitle }}
-            </UiHeading>
-            <UiText
-              size="sm"
-              tone="muted"
-            >
-              Each one is made by a step below. Choose one to see how.
-            </UiText>
-          </Stack>
-          <Grid
-            min-col-width="240px"
-            :max-cols="3"
-            gap="4"
-          >
-            <UiFeature
-              v-for="e in story.evidence"
-              :key="e.id"
-              :icon="e.icon"
-              :hue="e.hue"
-              :title="e.title"
-              interactive
-              :data-testid="`trust-evidence-${ e.id }`"
-              @select="go(e.step)"
-            >
-              {{ e.text }}
-            </UiFeature>
-          </Grid>
-        </Stack>
-
-        <Stack
-          gap="4"
-          data-testid="trust-journey"
-        >
-          <Stack gap="2">
-            <UiHeading :level="3">
-              {{ story.journeyTitle }}
-            </UiHeading>
-            <Row
-              gap="5"
-              row-gap="2"
-              wrap
-              align="center"
-            >
-              <Row
-                gap="2"
-                align="center"
-              >
-                <UiIcon
-                  name="icon-quick-action"
-                  tone="accent"
-                  size="sm"
-                />
-                <UiText size="sm">
-                  The Workbench
-                </UiText>
-              </Row>
-              <Row
-                gap="2"
-                align="center"
-              >
-                <UiBadge
-                  tone="accent"
-                  size="sm"
-                >
-                  1
-                </UiBadge>
-                <UiText size="sm">
-                  A skill your agent follows
-                </UiText>
-              </Row>
-              <Row
-                gap="2"
-                align="center"
-              >
-                <UiIcon
-                  name="icon-user"
-                  hue="green"
-                  size="sm"
-                />
-                <UiText size="sm">
-                  Yours to do
-                </UiText>
-              </Row>
-            </Row>
-            <UiText
-              size="sm"
-              :tone="missing.length ? 'attention' : 'muted'"
-              data-testid="trust-source"
-            >
-              {{ sourceLine }}
-            </UiText>
-          </Stack>
-
-          <UiTimeline :aria-label="story.label">
-            <UiTimelineStep
-              v-for="(j, i) in story.journey"
-              :id="domId(j.id)"
-              :key="j.id"
-              :variant="stepVariant(j)"
-              :marker="numbers[j.id] || ''"
-              :icon="j.kind === 'step' ? '' : j.icon"
-              :meta="j.meta || ''"
-              :title="j.title"
-              :current="j.id === currentId"
-              :last="i === lastIndex"
-              :data-testid="`trust-step-${ j.id }`"
-            >
-              <UiText as="p">
-                {{ j.text }}
-              </UiText>
-
-              <template v-if="j.kind === 'step'">
-                <Row
-                  gap="3"
-                  row-gap="2"
-                  wrap
-                  align="center"
-                  data-testid="trust-step-skills"
-                >
-                  <UiText
-                    size="xs"
-                    tone="muted"
-                    uppercase
-                    weight="semibold"
-                  >
-                    {{ j.skills.length === 1 ? 'Skill' : 'Skills' }}
-                  </UiText>
-                  <template
-                    v-for="name in j.skills"
-                    :key="name"
-                  >
-                    <UiLink
-                      v-if="known[name].present"
-                      :to="skillTo(name)"
-                      :title="known[name].description || `Open ${ name } in Skills`"
-                    >
-                      <UiText
-                        size="sm"
-                        mono
-                      >
-                        {{ name }}
-                      </UiText>
-                    </UiLink>
-                    <UiBadge
-                      v-else
-                      tone="attention"
-                      size="sm"
-                      :title="`${ name } is not in ${ repo || 'the skills repository' }`"
-                    >
-                      {{ name }} · missing
-                    </UiBadge>
-                  </template>
-                </Row>
-
-                <Stack
-                  gap="2"
-                  data-testid="trust-step-evidence"
-                >
-                  <Row
-                    v-for="ev in j.evidence"
-                    :key="ev.label"
-                    gap="3"
-                    align="center"
-                  >
-                    <UiIcon
-                      :name="ev.icon"
-                      tone="accent"
-                      size="sm"
-                    />
-                    <UiText size="sm">
-                      {{ ev.label }}
-                      <UiText
-                        v-if="ev.where"
-                        size="sm"
-                        tone="muted"
-                      >
-                        · {{ ev.where }}
-                      </UiText>
-                    </UiText>
-                  </Row>
-                </Stack>
-
-                <Box
-                  tone="accent"
-                  bordered
-                  radius="ctl"
-                  pad="4"
-                  data-testid="trust-step-gate"
-                >
-                  <Row
-                    gap="3"
-                    align="start"
-                  >
-                    <UiIcon
-                      name="icon-lock"
-                      tone="accent"
-                      size="sm"
-                    />
-                    <UiText
-                      size="sm"
-                      weight="medium"
-                    >
-                      {{ j.gate }}
-                    </UiText>
-                  </Row>
-                </Box>
-
-                <UiDisclosure
-                  flush
-                  :open="!!opened[j.id]"
-                  data-testid="trust-step-how"
-                  @update:open="toggle(j.id, $event)"
-                >
-                  <template #summary>
-                    <UiText
-                      size="sm"
-                      weight="semibold"
-                    >
-                      How exactly
-                    </UiText>
-                  </template>
-                  <Stack
-                    gap="3"
-                    data-testid="trust-step-how-body"
-                  >
-                    <Row
-                      v-for="line in j.how"
-                      :key="line"
-                      gap="3"
-                      align="start"
-                    >
-                      <UiIcon
-                        name="icon-checkmark"
-                        tone="done"
-                        size="xs"
-                      />
-                      <UiText size="sm">
-                        {{ line }}
-                      </UiText>
-                    </Row>
-                    <UiQuote
-                      v-if="words(j)"
-                      :cite="`In the skill's own words · ${ words(j).name }`"
-                      :lines="0"
-                      data-testid="trust-step-words"
-                    >
-                      {{ words(j).text }}
-                    </UiQuote>
-                  </Stack>
-                </UiDisclosure>
-              </template>
-            </UiTimelineStep>
-          </UiTimeline>
-        </Stack>
-
-        <Stack
-          gap="4"
-          data-testid="trust-principles"
-        >
-          <UiHeading :level="3">
-            Why it holds up
-          </UiHeading>
-          <Grid
-            min-col-width="240px"
-            :max-cols="3"
-            gap="4"
-          >
-            <UiFeature
-              v-for="p in principles"
-              :key="p.title"
-              :icon="p.icon"
-              :hue="p.hue"
-              :title="p.title"
-            >
-              {{ p.text }}
-            </UiFeature>
-          </Grid>
-        </Stack>
 
         <Stack
           v-if="proof"
@@ -530,21 +303,22 @@ export default {
                   >
                     {{ proof.example.state }}
                   </UiBadge>
-                  <UiLink
-                    :href="`https://github.com/${ proof.example.repo }/pull/${ proof.example.number }`"
-                    external
-                  >
+                  <UiText weight="semibold">
                     #{{ proof.example.number }} {{ proof.example.title }}
-                  </UiLink>
+                  </UiText>
                 </Row>
                 <UiText
+                  v-if="proof.example.cause"
                   size="sm"
                   tone="secondary"
                 >
                   The cause, in one sentence: {{ proof.example.cause }}
                 </UiText>
               </Stack>
-              <UiStatGroup :max="3">
+              <UiStatGroup
+                :max="3"
+                :phone-cols="3"
+              >
                 <UiStat
                   v-for="f in proof.example.facts"
                   :key="f.label"
@@ -554,13 +328,22 @@ export default {
                   tone="default"
                 />
               </UiStatGroup>
+              <UiLink
+                :href="exampleUrl(proof.example)"
+                external
+              >
+                {{ proof.example.watch }}
+              </UiLink>
             </Stack>
           </Box>
           <Stack gap="3">
             <UiText size="sm">
-              Since {{ proof.record.since }}, rancher/dashboard pull requests with this flow's Before and After videos:
+              {{ proof.record.intro }}
             </UiText>
-            <UiStatGroup :max="4">
+            <UiStatGroup
+              :max="3"
+              :phone-cols="3"
+            >
               <UiStat
                 v-for="s in proof.record.stats"
                 :key="s.label"
@@ -575,19 +358,263 @@ export default {
               wrap
             >
               <UiLink
+                v-if="proof.record.search"
                 :href="proof.record.search"
                 external
               >
-                See them on GitHub
+                {{ proof.record.link }}
               </UiLink>
               <UiText
                 size="xs"
                 tone="muted"
               >
-                Counted on {{ proof.record.asOf }}
+                {{ proof.record.asOf }}
               </UiText>
             </Row>
           </Stack>
+        </Stack>
+
+        <Stack
+          gap="4"
+          data-testid="trust-evidence"
+        >
+          <UiHeading :level="3">
+            {{ story.evidenceTitle }}
+          </UiHeading>
+          <Grid
+            min-col-width="240px"
+            :max-cols="3"
+            gap="4"
+          >
+            <UiFeature
+              v-for="e in story.evidence"
+              :key="e.id"
+              :icon="e.icon"
+              :hue="e.hue"
+              :title="e.title"
+              interactive
+              :data-testid="`trust-evidence-${ e.id }`"
+              @select="go(e.step)"
+            >
+              {{ e.text }}
+              <template #meta>
+                <UiText
+                  size="xs"
+                  tone="accent"
+                  weight="medium"
+                >
+                  {{ tileWhere(e) }} →
+                </UiText>
+              </template>
+            </UiFeature>
+          </Grid>
+        </Stack>
+
+        <Stack
+          gap="4"
+          data-testid="trust-journey"
+        >
+          <Stack gap="3">
+            <UiHeading :level="3">
+              {{ story.journeyTitle }}
+            </UiHeading>
+            <UiText
+              :tone="missing.length ? 'attention' : 'secondary'"
+              data-testid="trust-skills-line"
+            >
+              {{ skillsLine }}
+            </UiText>
+            <UiTimelineKey
+              :items="key"
+              aria-label="What the marks mean"
+            />
+          </Stack>
+
+          <UiTimeline :aria-label="story.label">
+            <UiTimelineStep
+              v-for="(j, i) in story.journey"
+              :id="domId(j.id)"
+              :key="j.id"
+              :variant="j.kind"
+              :marker="j.marker || ''"
+              :icon="j.kind === 'milestone' ? '' : j.icon"
+              :meta="j.kind === 'step' ? '' : j.meta"
+              :title="j.title"
+              :kind-label="kindLabel(j)"
+              :current="j.id === currentId"
+              current-label="You are here"
+              :last="i === lastIndex"
+              :data-testid="`trust-step-${ j.id }`"
+            >
+              <UiText as="p">
+                {{ j.text }}
+              </UiText>
+
+              <template v-if="j.kind === 'step'">
+                <Row
+                  gap="3"
+                  row-gap="1"
+                  wrap
+                  align="center"
+                  data-testid="trust-step-skills"
+                >
+                  <UiText
+                    size="xs"
+                    tone="muted"
+                    uppercase
+                    weight="semibold"
+                  >
+                    Follows
+                  </UiText>
+                  <template
+                    v-for="name in follows(j)"
+                    :key="name"
+                  >
+                    <UiLink
+                      v-if="known[name].present"
+                      :to="skillTo(name)"
+                      :title="`Open the ${ name } skill`"
+                    >
+                      <UiText
+                        size="sm"
+                        mono
+                      >
+                        {{ name }}
+                      </UiText>
+                    </UiLink>
+                    <UiBadge
+                      v-else
+                      tone="attention"
+                      size="sm"
+                      :title="`${ name } is not in ${ repo || 'the skills repository' }`"
+                    >
+                      {{ name }} · missing
+                    </UiBadge>
+                  </template>
+                  <UiText
+                    v-if="more(j)"
+                    size="sm"
+                    tone="muted"
+                  >
+                    and {{ more(j) }} more
+                  </UiText>
+                </Row>
+
+                <Row
+                  gap="3"
+                  align="start"
+                  data-testid="trust-step-rule"
+                >
+                  <UiBadge
+                    tone="accent"
+                    size="sm"
+                  >
+                    Rule
+                  </UiBadge>
+                  <UiText
+                    size="sm"
+                    weight="medium"
+                  >
+                    {{ j.rule }}
+                  </UiText>
+                </Row>
+
+                <UiDisclosure
+                  flush
+                  :open="!!opened[j.id]"
+                  data-testid="trust-step-how"
+                  @update:open="toggle(j.id, $event)"
+                >
+                  <template #summary>
+                    <UiText
+                      size="sm"
+                      weight="semibold"
+                    >
+                      How exactly
+                    </UiText>
+                    <UiText sr-only>
+                      : {{ j.title }}
+                    </UiText>
+                  </template>
+                  <Stack
+                    gap="4"
+                    data-testid="trust-step-how-body"
+                  >
+                    <Stack gap="2">
+                      <Row
+                        v-for="line in j.how"
+                        :key="line"
+                        gap="3"
+                        align="start"
+                      >
+                        <UiIcon
+                          name="icon-checkmark"
+                          tone="done"
+                          size="xs"
+                        />
+                        <UiText size="sm">
+                          {{ line }}
+                        </UiText>
+                      </Row>
+                    </Stack>
+                    <Stack gap="2">
+                      <UiText
+                        size="xs"
+                        tone="muted"
+                        uppercase
+                        weight="semibold"
+                      >
+                        What it leaves you
+                      </UiText>
+                      <Row
+                        v-for="ev in j.evidence"
+                        :key="ev.label"
+                        gap="3"
+                        align="start"
+                      >
+                        <UiIcon
+                          :name="ev.icon"
+                          tone="accent"
+                          size="sm"
+                        />
+                        <UiText size="sm">
+                          {{ ev.label }}
+                          <UiText
+                            size="sm"
+                            tone="muted"
+                          >
+                            · {{ ev.where }}
+                          </UiText>
+                        </UiText>
+                      </Row>
+                    </Stack>
+                    <Stack
+                      v-if="told(j).length"
+                      gap="2"
+                      data-testid="trust-step-told"
+                    >
+                      <UiText
+                        size="xs"
+                        tone="muted"
+                        uppercase
+                        weight="semibold"
+                      >
+                        What the agent is told
+                      </UiText>
+                      <UiQuote
+                        v-for="t in told(j)"
+                        :key="t.name"
+                        :cite="t.name"
+                        :lines="0"
+                      >
+                        {{ t.text }}
+                      </UiQuote>
+                    </Stack>
+                  </Stack>
+                </UiDisclosure>
+              </template>
+            </UiTimelineStep>
+          </UiTimeline>
         </Stack>
       </Stack>
     </Stack>
@@ -604,9 +631,9 @@ export default {
           size="sm"
           tone="muted"
         >
-          Every step names the skill it follows.
+          Every skill is a file you can read.
           <UiLink :to="skillsPage">
-            Read the skills
+            Open the skills
           </UiLink>
         </UiText>
         <UiButton
@@ -614,7 +641,7 @@ export default {
           data-testid="trust-close"
           @click="$emit('close')"
         >
-          Close
+          {{ backLabel }}
         </UiButton>
       </Row>
     </template>

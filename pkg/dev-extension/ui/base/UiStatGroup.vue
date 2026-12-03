@@ -1,6 +1,6 @@
 <script>
 /**
- * A run of UiStats read together: up to `max` across (each at least 140px), two across on a phone, never one
+ * A run of UiStats read together: up to `max` across (each at least 140px), two across on a phone (`phoneCols`, 3 for short figures), never one
  * per row (a Grid goes to one column there, which turns four numbers into a screen of them). A list to a screen
  * reader when `label` names it.
  */
@@ -12,6 +12,11 @@ export default {
     max: {
       type:    Number,
       default: 4,
+    },
+    /** How many across on a phone: 2, or 3 for short figures. */
+    phoneCols: {
+      type:    Number,
+      default: 2,
     },
     /** What the numbers are, for a screen reader. */
     label: {
@@ -25,7 +30,7 @@ export default {
 <template>
   <div
     class="ui-stat-group"
-    :style="{ '--ui-stat-group-max': max }"
+    :style="{ '--ui-stat-group-max': max, '--ui-stat-group-phone': phoneCols }"
     :role="label ? 'group' : undefined"
     :aria-label="label || undefined"
   >
@@ -43,7 +48,7 @@ export default {
 
 @media (max-width: 760px) {
   .ui-stat-group {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(var(--ui-stat-group-phone, 2), minmax(0, 1fr));
     gap:                   var(--dev-space-5) var(--dev-space-4);
   }
 }

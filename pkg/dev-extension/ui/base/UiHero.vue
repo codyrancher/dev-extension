@@ -97,6 +97,8 @@ export default {
   }
 }
 
+:global(body.theme-dark) .ui-hero::after { opacity: 0.4; }
+
 .ui-hero__eyebrow {
   display:        block;
   margin-bottom:  var(--dev-space-3);

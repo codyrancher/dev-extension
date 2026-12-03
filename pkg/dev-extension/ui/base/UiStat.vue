@@ -2,8 +2,8 @@
 /**
  * One number that makes a point, with what it counts under it: the `value` at the display size (26/32,
  * tabular figures), the `label` at 13/18, and an optional `detail` at 12/16 muted for where the number comes
- * from. `tone="accent"` draws the value in the accent. A row of them goes in a Grid; each is one group to a
- * screen reader, read value then label.
+ * from. `tone="accent"` draws the value in the accent. A row of them goes in a UiStatGroup; a screen reader
+ * reads each in order: value, label, detail.
  */
 export default {
   name: 'UiStat',
@@ -40,7 +40,6 @@ export default {
   <div
     class="ui-stat"
     :class="`ui-stat--${ tone }`"
-    role="group"
   >
     <span class="ui-stat__value">{{ value }}</span>
     <span class="ui-stat__label">{{ label }}</span>

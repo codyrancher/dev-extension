@@ -552,6 +552,7 @@ export default {
     />
     <TrustSheet
       v-if="trustOpen"
+      back-label="Back to My Work"
       @close="trustOpen = false"
     />
   </Page>

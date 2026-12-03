@@ -4523,13 +4523,14 @@ export default {
           data-testid="dev-trust-open"
           @click="trustOpen = true"
         >
-          How this works
+          How it works
         </UiButton>
       </Row>
       <TrustSheet
         v-if="trustOpen"
         :flow="trustFlowKind"
         :stage="status.stage || ''"
+        back-label="Back to the workspace"
         @close="trustOpen = false"
       />
 
