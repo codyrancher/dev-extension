@@ -56,7 +56,7 @@ import {
 import { isNarrow, onNarrowChange } from '../design/narrow';
 import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── theme ── the live note on "Dev Live"
 import LiveMenu from '../components/LiveMenu.vue';
-import ToursSheet from '../components/tour/ToursSheet.vue';
+import WhatsNewSheet from '../components/tour/WhatsNewSheet.vue';
 import LiveTourRow from '../components/LiveTourRow.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
@@ -78,13 +78,13 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, ToursSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
   },
 
   data() {
     return {
       drawer: false, menu: false, socketsBlocked: false, ownAddress: '', drawerLive,
-      /** The Rancher's guided tours (components/tour/ToursSheet.vue), opened from the menu. */
+      /** What's new (components/tour/WhatsNewSheet.vue): the tours of this version and, for an admin, of Live. */
       toursOpen: false,
       /** The workbench mark (assets/workbench-mark.svg), the anvil and the horns in their two blues, for the switcher and its menu. */
       workbenchMark: require('../assets/workbench-mark.svg'),
@@ -610,12 +610,12 @@ export default {
                 >
                   <template #icon>
                     <UiIcon
-                      name="icon-compass"
+                      name="icon-star"
                       size="xs"
                       tone="muted"
                     />
                   </template>
-                  Guided tours
+                  What's new
                 </UiMenuItem>
                 <!--
                   Interrupt duty: the person's Dev-wide state, set here and nowhere else (home/interrupt-duty.ts). Only
@@ -843,7 +843,7 @@ export default {
       />
       <!-- The update road's sheets (onboarding P5): What changed, Go back, and the one confirmation. -->
       <VersionSheets />
-      <ToursSheet
+      <WhatsNewSheet
         v-if="toursOpen"
         @close="toursOpen = false"
       />
