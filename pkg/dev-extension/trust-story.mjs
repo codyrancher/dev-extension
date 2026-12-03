@@ -540,8 +540,26 @@ export function trustSkillNames(flowId) {
  * GET /skills' answer, or null while it is being read (every skill then counts as present, with no description,
  * so nothing reads as missing before it is known).
  */
+/** The length dev-api cuts a skill's description at (dev-api/server.mjs skillDescription): one that long was cut. */
+export const SKILL_DESCRIPTION_MAX = 300;
+
+/**
+ * A skill's description as the sheet quotes it: one dev-api cut at its limit ends at its last whole word with "…", not
+ * mid-word ("Use when asked to reproduc", the person's How it works on 0.3.87605).
+ */
+export function skillWords(text) {
+  const s = String(text || '').trim();
+
+  if (s.length < SKILL_DESCRIPTION_MAX) {
+    return s;
+  }
+  const cut = s.slice(0, s.lastIndexOf(' ') > 0 ? s.lastIndexOf(' ') : s.length).replace(/[\s,;:(\-–]+$/, '');
+
+  return `${ cut }…`;
+}
+
 export function trustSkillsKnown(flowId, answer) {
-  const listed = new Map((answer?.skills || []).map((s) => [s?.name, s?.description || '']));
+  const listed = new Map((answer?.skills || []).map((s) => [s?.name, skillWords(s?.description)]));
   const out = {};
 
   for (const name of trustSkillNames(flowId)) {

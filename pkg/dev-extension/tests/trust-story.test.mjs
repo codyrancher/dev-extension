@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TRUST_FLOWS, TRUST_KEY, TRUST_HUES, trustFlow, trustFlowForKind, trustStepForStage, trustStageOf, trustSkillNames, trustSkillsKnown, trustSkillsMissing, trustIcons
+  TRUST_FLOWS, TRUST_KEY, TRUST_HUES, trustFlow, trustFlowForKind, trustStepForStage, trustStageOf, trustSkillNames, trustSkillsKnown, trustSkillsMissing, trustIcons, skillWords, SKILL_DESCRIPTION_MAX
 } from '../trust-story.mjs';
 import { STAGE_LABELS } from '../stage-derive.mjs';
 
@@ -170,3 +170,19 @@ test('the record adds up, is a dated snapshot, and links to where it can be chec
     assert.equal(f.proof.example.repo, 'rancher/dashboard');
   }
 });
+
+test('a skill\'s description dev-api cut at its limit ends at a whole word with an ellipsis, never mid-word', () => {
+  const cut = 'Record a video that reproduces this project\'s original issue. Identifies the issue from the project context, brings the sidecars up, iterates against the live Rancher UI until the bug triggers, then captures one clean scripted recording into /workspace/artifacts/reproduce. Use when asked to reproduc';
+
+  assert.equal(cut.length, SKILL_DESCRIPTION_MAX);
+  assert.equal(skillWords(cut), cut.slice(0, cut.lastIndexOf(' ')) + '…');
+  assert.match(skillWords(cut), /asked to…$/);
+  assert.equal(skillWords('A short one.'), 'A short one.');
+  assert.equal(skillWords(''), '');
+  // The sheet's quotes go through it
+  const flow = TRUST_FLOWS[0].id;
+  const name = trustSkillNames(flow)[0];
+
+  assert.match(trustSkillsKnown(flow, { skills: [{ name, description: cut }] })[name].description, /…$/);
+});
+
