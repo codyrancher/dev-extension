@@ -39,8 +39,6 @@ export const tourState = reactive({
 });
 
 const RESUME_KEY = 'dev.tour';
-/** A tour to play once this tab has reloaded: a Live tour asked for in a stable tab, which reloads into Live first. */
-const NEXT_KEY = 'dev.tour.next';
 const HOST_ID = 'dev-tour-player';
 /** How long a page gets to draw after a press or a move, and how long a step waits for what it points at. */
 const SETTLE_MS = 350;
@@ -547,27 +545,15 @@ export function jumpTo(index: number): void {
   }
 }
 
-/** Play this tour (by id) once the tab has reloaded: for a Live tour, after channel.ts's switch to Live. */
-export function playAfterReload(id: string): void {
-  try {
-    sessionStorage.setItem(NEXT_KEY, id);
-  } catch (e) {}
-}
-
-/** After a reload: the tour this tab was playing, at its step; else one asked for before the reload. */
+/** After a reload: the tour this tab was playing, at its step. */
 export function resumeTour(): void {
   let kept: any = null;
-  let next = '';
 
   try {
     kept = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null');
-    next = sessionStorage.getItem(NEXT_KEY) || '';
-    sessionStorage.removeItem(NEXT_KEY);
   } catch (e) {}
   if (kept?.tour) {
     playTour(kept.tour, kept.index || 0, kept.from || '').catch(() => forget());
-  } else if (next) {
-    playTourById(next).catch(() => {});
   }
 }
 

@@ -1,13 +1,13 @@
 <script>
-// The tour of what this Live build changed (live-tour.mjs), under the Dev menu's Live section and, like it, an admin's:
-// Make a tour of what's new asks the Live workspace's agent for one (the my-guided-tour skill), in a conversation of its
-// own; this browser then says it is being made; once it is saved (GET /tours, pushed on dev-api's hub) Play the tour of
-// what's new plays it, here in a Live tab, or after switching this tab to Live. Its own component beside LiveMenu.vue:
-// the section is the slot's, and its tests hold it to just that.
+// Current Live changes (live-tour.mjs): in the Workbench menu of a Live tab only, under What's new, for an admin as the
+// Live section is. While this Live build differs from the installed version: Make a tour of the current Live changes asks
+// the Live workspace's agent for one (the my-guided-tour skill), in a conversation of its own; this browser then says it
+// is being made; once it is saved (GET /tours, pushed on dev-api's hub) Current Live changes plays it. A normal tab shows
+// none of it: What's new is the tour there (whats-new.mjs). Its own component, not LiveMenu.vue's: that section is the
+// slot's, and its tests hold it to just that.
 import { isAdminUser } from '@shell/store/type-map';
 import { watch as watchApi } from '../events';
 import { OUR_VERSION } from '../api';
-import { switchToLive } from '../channel';
 import { liveTabOf } from '../live-menu.mjs';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import { liveReleaseSha } from '../live-differs.mjs';
@@ -16,7 +16,7 @@ import {
 } from '../live-tour.mjs';
 import { requestWorkspace } from '../workspace-service';
 import { releaseNotice } from '../release-notice';
-import { playTourById, playAfterReload } from '../tour-play';
+import { playTourById } from '../tour-play';
 import {
   Box, Stack, UiIcon, UiMenuItem, UiText
 } from '../ui';
@@ -143,24 +143,17 @@ export default {
       }
     },
 
-    /** Play it: here in a Live tab; a stable tab switches to Live first, and the tour plays once it has. */
+    /** Play it, here: this item is only in a Live tab. */
     play() {
-      const { id } = this.row;
-
       this.$emit('close');
-      if (this.tab.active === 'live') {
-        playTourById(id).catch(() => {});
-      } else {
-        playAfterReload(id);
-        switchToLive();
-      }
+      playTourById(this.row.id).catch(() => {});
     },
   },
 };
 </script>
 
 <template>
-  <template v-if="admin && row.state">
+  <template v-if="admin && tab.active === 'live' && row.state">
     <UiMenuItem
       v-if="row.state === 'make' || row.state === 'play'"
       :data-testid="`dev-menu-live-tour-${ row.state }`"

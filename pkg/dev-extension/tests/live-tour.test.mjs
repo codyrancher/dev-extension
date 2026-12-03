@@ -31,7 +31,8 @@ test('make, then asked for this build in this browser, then play once it is save
   const play = liveTourRow({ differs: true, build, asked: { id: 'live-3f2a1c9e' }, tours: [{ id: 'live-3f2a1c9e', steps: 6 }] });
 
   assert.equal(play.state, 'play');
-  assert.equal(play.detail, '6 steps, made for this Live build');
+  assert.equal(play.label, 'Current Live changes');
+  assert.match(play.detail, /: 6 steps$/);
 });
 
 test('the ask names the skill, both commits, uncommitted changes, and the tour\'s id, channel and about', () => {

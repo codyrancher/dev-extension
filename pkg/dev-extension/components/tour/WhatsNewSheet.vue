@@ -1,15 +1,14 @@
 <script>
-// What's new, from the Workbench menu (whats-new.mjs; tour-play.ts plays a tour): the tour of the version installed here,
-// for everyone, and, for an admin, the tour of the Live build being tried. Each with how many steps, when it was saved,
-// the two versions it compares, and Play; a tour of the other kind of tab says where it plays instead. Playing one
-// closes the sheet first, so the tour has the page.
+// What's new, from the Workbench menu in every tab (whats-new.mjs; tour-play.ts plays a tour): the tour of what the
+// version installed here changed, for everyone, with how many steps, when it was saved, the two versions it compares,
+// and Play. The Live build's own tour is not here: it is Current Live changes, in a Live tab (LiveTourRow.vue). Playing
+// one closes the sheet first, so the tour has the page.
 import { isAdminUser } from '@shell/store/type-map';
 import {
   Stack, Row, Box, Spacer, UiModal, UiText, UiButton, UiBadge, UiEmptyState, UiLoading
 } from '../../ui';
 import { CHANNEL } from '../../channel';
 import { OUR_VERSION } from '../../api';
-import { devApi } from '../../reviews';
 import { releaseNotice } from '../../release-notice';
 import { tourPlaysIn } from '../../tour-format.mjs';
 import { whatsNewTours } from '../../whats-new.mjs';
@@ -28,7 +27,7 @@ export default {
 
   data() {
     return {
-      all: null, liveSha: '', failed: false, opening: '', problem: {},
+      all: null, failed: false, opening: '', problem: {},
     };
   },
 
@@ -50,7 +49,7 @@ export default {
     },
 
     tours() {
-      return this.all === null ? null : whatsNewTours(this.all, { installed: this.installed, liveSha: this.liveSha, admin: this.admin });
+      return this.all === null ? null : whatsNewTours(this.all, { installed: this.installed });
     },
 
     emptyTitle() {
@@ -62,15 +61,14 @@ export default {
         return 'Try again in a moment.';
       }
 
-      return this.admin ? 'Under Live dev, Make a tour of what\'s new asks the Live workspace\'s agent for a tour of the Live build. When that build is released, its tour becomes the tour of the new version, here for everyone.' : 'The tour of each new version shows here once it is made.';
+      return this.admin ? 'In a Live tab, Current Live changes in the Workbench menu asks the Live workspace\'s agent for a tour of the Live build. When that build is released, its tour becomes this one, for everyone.' : 'The tour of what each new version changed shows here once it is made.';
     },
   },
 
   async mounted() {
     try {
-      const [all, live] = await Promise.all([listTours(), this.admin ? devApi('/live').catch(() => null) : null]);
+      const all = await listTours();
 
-      this.liveSha = String(live?.build?.sha || '');
       this.all = Array.isArray(all) ? all : [];
     } catch (e) {
       this.failed = true;
@@ -87,8 +85,8 @@ export default {
       return t.channel === 'live' ? 'Plays in a Live tab' : 'Plays in a tab that is not Live';
     },
 
-    kind(t) {
-      return t.channel === 'live' ? 'Live' : 'This version';
+    kind() {
+      return 'This version';
     },
 
     meta(t) {
@@ -167,11 +165,8 @@ export default {
                   <UiText weight="semibold">
                     {{ t.title }}
                   </UiText>
-                  <UiBadge
-                    size="sm"
-                    :tone="t.channel === 'live' ? 'accent' : 'default'"
-                  >
-                    {{ kind(t) }}
+                  <UiBadge size="sm">
+                    {{ kind() }}
                   </UiBadge>
                 </Row>
                 <UiText

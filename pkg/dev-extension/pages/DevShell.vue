@@ -617,6 +617,11 @@ export default {
                   </template>
                   What's new
                 </UiMenuItem>
+                <!-- In a Live tab only: the tour of what this Live build has that the installed version does not (live-tour.mjs). -->
+                <LiveTourRow
+                  :live-diff="liveDiff"
+                  @close="menu = false"
+                />
                 <!--
                   Interrupt duty: the person's Dev-wide state, set here and nowhere else (home/interrupt-duty.ts). Only
                   while the SUSE lab connections are shown, since all it does is bring SUSE's Jira bugs into Next up.
@@ -661,11 +666,6 @@ export default {
                   tab to it. Nothing to start or stop. It draws nothing for anyone else; the Live badge is the way back.
                 -->
                 <LiveMenu
-                  :live-diff="liveDiff"
-                  @close="menu = false"
-                />
-                <!-- Under it, an admin's tour of what this Live build changed (live-tour.mjs): asked for, then played. -->
-                <LiveTourRow
                   :live-diff="liveDiff"
                   @close="menu = false"
                 />
