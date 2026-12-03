@@ -21,9 +21,9 @@ test('5: the chat has no flash and no info banner; a failed click is an error li
   // A retry clears it; nothing clears it on a timer.
   assert.match(pane, /\/\/ Clicked again: a retry, which clears what the last one said\.\n\s*this\.pathError = null;/);
   assert.doesNotMatch(pane, /pathError = null;\n\s*\}, \d+\)/);
-  // What the "mine" buttons found is not an error: a short word beside them.
+  // What the "mine" buttons found is not an error: a short word under them, in the status bar's note (2026-12-03).
   assert.match(pane, /this\.sayMine\('No earlier message of yours in what was read\./);
-  assert.match(pane, /v-if="mineNote"\n\s*size="xs"\n\s*tone="muted"\n\s*role="status"/);
+  assert.match(pane, /role="status"\n\s*data-testid="chat-status-note"\n\s*>[\s\S]*?v-if="mineNote"\n\s*size="xs"\n\s*tone="muted"/);
 });
 
 test('20: a missing credential in what the agent said or a tool answered is a note with Connect', async() => {

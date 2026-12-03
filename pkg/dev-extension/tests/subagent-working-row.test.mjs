@@ -235,8 +235,25 @@ test('a conversation\'s text fills its turn: UiRichText `transcript`, no 720 cap
   assert.match(source('design/tokens.css'), /--dev-transcript-lh-sm: 18px;\n\s+--dev-transcript-lh-md: 20px;\n\s+--dev-transcript-lh-lg: 22px;/);
 });
 
-test('the status row is one line on a phone: its words truncate rather than wrap, and only an error wraps it', () => {
-  // The left takes what the controls leave; an error, which has to be read whole, takes at least half and wraps the row.
-  assert.match(source('components/ChatPane.vue'), /<Row\n\s*gap="2"\n\s*align="center"\n\s*justify="end"\n\s*:wrap="!!error"\n\s*>\n\s*<Box\n\s*v-if="statusLeft"\n\s*fill\n\s*:min-width="error \? '50%' : ''"\n\s*>/);
+test('the status row is one line on a phone: its words truncate rather than wrap, and a sentence is a note on its own row', () => {
+  // The left takes what the controls leave; an error, a read that keeps failing and what "mine" found are notes under
+  // the controls (StatusBar), read whole: beside them on a phone they were a column of a word or two a line (2026-12-03).
+  const pane = source('components/ChatPane.vue');
+
+  assert.match(pane, /<StatusBar>\n\s*<Box\n\s*v-if="statusLeft"\n\s*fill\n\s*>/);
+  assert.doesNotMatch(pane, /:wrap="!!error"|:min-width="error \? '50%' : ''"/);
+  assert.match(pane, /<template #controls>[\s\S]*?&#8593; mine[\s\S]*?<\/template>/);
+  assert.match(pane, /<template\n\s*v-if="error \|\| stale \|\| mineNote"\n\s*#note\n\s*>/);
+  const note = pane.slice(pane.indexOf('#note'), pane.indexOf('</StatusBar>'));
+
+  for (const id of ['chat-error', 'chat-stale', 'chat-mine-note']) {
+    assert.ok(note.includes(`data-testid="${ id }"`), id);
+  }
+  assert.match(note, /<UiText\n\s*size="xs"\n\s*tone="secondary"\n\s*>\n\s*\{\{ stale \}\}/, 'a read that keeps failing is said quietly, not in red');
+  const bar = source('ui/layout/StatusBar.vue');
+
+  assert.match(bar, /&__status \{\n\s*flex: 1 1 auto;\n\s*min-width: 0;/, 'the status truncates');
+  assert.match(bar, /&__controls \{\n\s*display: flex;\n\s*flex: 0 0 auto;/, 'the controls keep their width');
+  assert.match(bar, /class="ui-status-bar__note"/, 'the note is a row of its own');
   assert.match(source('components/chat/SubagentStrip.vue'), /tone="subtle"\n\s*radius="xs"/, 'the opened list on a ground that shows in both themes');
 });

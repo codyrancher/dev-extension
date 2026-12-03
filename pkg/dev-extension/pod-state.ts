@@ -63,6 +63,15 @@ const WANT_VERSION = 3;
  */
 const COOLDOWN_MS = 10_000;
 /**
+ * The cooldown after a request that never reached dev-api (`fetch` threw: "Failed to fetch", an abort), doubling
+ * with each one in a row up to UNREACHED_COOLDOWN_LONGEST_MS. That is a phone's tab making its first requests before
+ * its network is back, or a request dropped while dev-api rolls - over in a second as a rule - and ten seconds of
+ * refusing every read after one of them was ten seconds of a chat saying it could not read (2026-12-03). Such a
+ * request costs dev-api nothing; a service that answers badly still waits the whole COOLDOWN_MS.
+ */
+const UNREACHED_COOLDOWN_FIRST_MS = 1_000;
+const UNREACHED_COOLDOWN_LONGEST_MS = 4_000;
+/**
  * How long a route that came back 404 is left before it is asked for again.
  *
  * A route, not the service: everything else it serves is fine, and the circuit stays closed. It is
@@ -111,7 +120,11 @@ interface Feed {
 const it = {
   /** When the circuit opened; 0 while it is closed. */
   downSince: 0,
+  /** How long it stays open: COOLDOWN_MS, or less after a request that never reached dev-api. */
+  downFor:   COOLDOWN_MS,
   why:       '',
+  /** Requests in a row that never reached dev-api, for their cooldown; any answer sets it back to 0. */
+  unreached: 0,
   /**
    * Routes that came back 404, without their query strings, and until when they are left alone.
    *
@@ -127,8 +140,9 @@ const it = {
 };
 
 /** Stop asking for a while, and say why when somebody does. */
-function down(why: string): PodStateUnavailable {
+function down(why: string, ms = COOLDOWN_MS): PodStateUnavailable {
   it.downSince = Date.now();
+  it.downFor = ms;
   it.why = why;
   it.heard = false;
   // A service being left alone means left alone, the stream included.
@@ -153,7 +167,7 @@ function route(path: string): string {
  * @returns The `text` field of the service's answer.
  */
 export async function podStateText(path: string): Promise<string> {
-  if (it.downSince && Date.now() - it.downSince < COOLDOWN_MS) {
+  if (it.downSince && Date.now() - it.downSince < it.downFor) {
     throw new PodStateUnavailable(it.why);
   }
   // The cooldown is over: one more try.
@@ -258,11 +272,14 @@ async function ask(path: string): Promise<{ status: number; version: number; ans
     });
     const answer = await resp.json().catch(() => null);
 
+    it.unreached = 0;
+
     return {
       status: resp.status, version: Number(resp.headers.get('x-state-api')) || Number(answer?.version) || 0, answer, cattleAuth: resp.headers.get('x-api-cattle-auth'),
     };
   } catch (e) {
-    throw down(`dev-api could not be reached: ${ (e as Error)?.message || e }`);
+    it.unreached++;
+    throw down(`dev-api could not be reached: ${ (e as Error)?.message || e }`, Math.min(UNREACHED_COOLDOWN_LONGEST_MS, UNREACHED_COOLDOWN_FIRST_MS * 2 ** (it.unreached - 1)));
   } finally {
     clearTimeout(timer);
   }
@@ -579,7 +596,7 @@ export function resetPodState(): void {
     clearTimeout(feed.soon);
   }
   Object.assign(it, {
-    downSince: 0, why: '', missing: new Map(), heard: false, feed: null,
+    downSince: 0, downFor: COOLDOWN_MS, why: '', unreached: 0, missing: new Map(), heard: false, feed: null,
   });
 }
 

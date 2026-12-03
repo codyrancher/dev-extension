@@ -1,1 +1,1 @@
-0.3.883	784e4c497b803d4d	Notifications can be dismissed again, an outage no longer reads as a refused token, and on a slow connection setup finishes by itself and says what it is downloading.
+0.3.884	784e4c497b803d4d	A conversation opens at once from what this browser last read, and a brief network drop no longer shows an error in the chat.

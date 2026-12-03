@@ -201,6 +201,59 @@ test('dev-api or agents-api not answering opens the circuit, and nothing is aske
   await assert.rejects(podStateText('/origins'), /dev-api could not be reached/);
 });
 
+test('a request that never reached dev-api is tried again in a second, then two, then every four; an answer starts it over (2026-12-03)', async() => {
+  fakeClock();
+  const it = network();
+  const fetched = globalThis.fetch;
+  let unreachable = true;
+
+  // A phone's tab back from the background, its network not up yet: fetch throws, as Chrome's "Failed to fetch".
+  globalThis.fetch = async(url) => {
+    if (unreachable) {
+      it.asked.push(String(url));
+      throw new TypeError('Failed to fetch');
+    }
+
+    return fetched(url);
+  };
+  await assert.rejects(podStateText('/sessions'), /dev-api could not be reached: Failed to fetch/);
+  let asked = it.asked.length;
+
+  clock += 900;
+  assert.equal(await viaHttp('/sessions'), false);
+  assert.equal(it.asked.length, asked, 'left alone for a second, not ten');
+  clock += 200;
+  assert.equal(await viaHttp('/sessions'), false, 'tried again after a second');
+  assert.equal(it.asked.length, ++asked);
+  clock += 1_500;
+  assert.equal(await viaHttp('/sessions'), false);
+  assert.equal(it.asked.length, asked, 'two seconds after the second');
+  clock += 600;
+  assert.equal(await viaHttp('/sessions'), false);
+  assert.equal(it.asked.length, ++asked);
+  // However long it goes on, asked again every four seconds: a request that never arrives costs dev-api nothing.
+  for (let i = 0; i < 6; i++) {
+    clock += 4_000;
+    await viaHttp('/sessions');
+  }
+  asked = it.asked.length;
+  clock += 3_900;
+  assert.equal(await viaHttp('/sessions'), false);
+  assert.equal(it.asked.length, asked, 'left alone for four seconds');
+  clock += 100;
+  assert.equal(await viaHttp('/sessions'), false);
+  assert.equal(it.asked.length, asked + 1, 'and asked again after them');
+  unreachable = false;
+  clock += 4_000;
+  assert.equal(await viaHttp('/sessions'), true, 'reached, and read');
+  unreachable = true;
+  await assert.rejects(podStateText('/sessions'), /could not be reached/);
+  asked = it.asked.length;
+  clock += 1_100;
+  assert.equal(await viaHttp('/sessions'), false);
+  assert.equal(it.asked.length, asked + 1, 'an answer between starts the count again: a second');
+});
+
 test('a 401 is asked once more, quietly; one that stays is said for whose it is, never as "dev-api answered 401"', async() => {
   const it = network();
   let refusals = 1;

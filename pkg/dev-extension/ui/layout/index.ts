@@ -14,3 +14,4 @@ export { default as DockPanel } from './DockPanel.vue';
 export { default as Tiles } from './Tiles.vue';
 export { default as Tile } from './Tile.vue';
 export { default as StickyBar } from './StickyBar.vue';
+export { default as StatusBar } from './StatusBar.vue';

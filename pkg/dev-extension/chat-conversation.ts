@@ -61,6 +61,12 @@ import {
 } from './chat-frames.mjs';
 import { chatReadScript } from './chat-read.mjs';
 import {
+  chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine,
+} from './chat-quiet.mjs';
+import {
+  chatCacheKey, chatCacheSnapshot, chatCacheJoins, chatCacheFits, chatCacheHeld, chatCacheHold, chatCacheLetGo, chatCacheStore,
+} from './chat-cache.mjs';
+import {
   chatSocketQuery, chatSocketRetry, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS,
 } from './chat-socket.mjs';
 import { wasStable } from './events-retry.mjs';
@@ -88,6 +94,7 @@ import {
   podExecOnce, statPodPath, readPodFileBase64, listPodDir, imagePathFor, kubectlPrefix, fitImage, type PodTarget,
 } from './pod';
 import { agentPod, sessionCommand } from './agent';
+import { currentOwner } from './api';
 import { taskDone } from './task-done';
 import { connectionLooksSecret } from './connections.mjs';
 import { chatSignedOut } from './agent-signin.mjs';
@@ -95,6 +102,14 @@ import { askAgentSignin, SIGNIN_PREVIEW } from './agent-signin';
 import type { SessionMode } from './agent';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** The conversations this browser keeps (chat-cache.mjs), in IndexedDB; opened on first use, shared by every chat. */
+const KEPT = chatCacheStore(typeof indexedDB === 'undefined' ? null : indexedDB);
+/** The longest a chat waits to learn whose it is, and then for what this browser kept, before reading from nothing. */
+const KEPT_OWNER_WAIT_MS = 1_200;
+const KEPT_LOOK_WAIT_MS = 600;
+/** How often what a chat holds is kept while its transcript grows. */
+const KEPT_SAVE_MS = 2_000;
 
 /** Where the conversation is, and what it is allowed to touch. The host's props, in other words. */
 export interface ConversationSource {
@@ -587,6 +602,16 @@ export function useConversation(source: () => ConversationSource) {
   const grew = ref(0);
   const restarted = ref(0);
   const error = ref('');
+  /**
+   * What the chat says about its reads failing, or '' (chat-quiet.mjs): a failed read is retried quietly, and only
+   * reads failing for CHAT_QUIET_AFTER_MS with none getting through say anything, in one quiet line that the next
+   * good read takes away. `error` is for what a press of the person's did not do.
+   */
+  const stale = ref('');
+  /** The run of failed reads this line is about; reset by any read that lands. */
+  let trouble = chatTroubleNone();
+  /** What is drawn is this browser's kept copy (chat-cache.mjs), and no read has joined it yet. */
+  const fromCache = ref(false);
   const polling = ref(false);
   /** The time the view's derivations were last made at: what "still writing" is asked against. */
   const clock = ref(Date.now());
@@ -1327,7 +1352,8 @@ export function useConversation(source: () => ConversationSource) {
       entries.value = parseEntries(all);
       prepended.value++;
     } catch (e: any) {
-      error.value = e.message || String(e);
+      // A read like any other: retried by asking again, and said only if reads go on failing (chat-quiet.mjs).
+      readFailed(e.message || String(e));
     } finally {
       loadingEarlier.value = false;
     }
@@ -1350,7 +1376,7 @@ export function useConversation(source: () => ConversationSource) {
 
   /** Everything the transcript, the pane, the hook and the subagents say, in one round trip. */
   async function readByAsking(): Promise<void> {
-    if (!enabled.value || polling.value || !inView()) {
+    if (!enabled.value || polling.value || !inView() || restoring || !chatTroubleDue(trouble, Date.now())) {
       return;
     }
     polling.value = true;
@@ -1390,11 +1416,35 @@ export function useConversation(source: () => ConversationSource) {
       prunePending();
       clearManager(messages.value.length > before);
       error.value = '';
+      readOk();
       polledAt.value = new Date().toISOString();
     } catch (e: any) {
-      error.value = e.message || String(e);
+      readFailed(e.message || String(e));
     } finally {
       polling.value = false;
+    }
+  }
+
+  /** A read that failed: nothing said yet, and the next one after a wait that grows (chat-quiet.mjs). */
+  function readFailed(why: string): void {
+    trouble = chatTroubleFailed(trouble, Date.now(), why);
+    sayTrouble();
+  }
+
+  /** A read that landed: whatever was failing is over. */
+  function readOk(): void {
+    if (trouble.count) {
+      trouble = chatTroubleNone();
+    }
+    sayTrouble();
+  }
+
+  /** The quiet line for how long reads have been failing, or ''; again on the tick, since the time is in it. */
+  function sayTrouble(): void {
+    const line = chatTroubleLine(trouble, Date.now(), { held: messages.value.length > 0 });
+
+    if (stale.value !== line) {
+      stale.value = line;
     }
   }
 
@@ -1436,6 +1486,27 @@ export function useConversation(source: () => ConversationSource) {
       restarted.value++;
     }
 
+    /*
+     * The first read joined to a kept copy (chat-cache.mjs) says whether the copy is still this file's: nothing new,
+     * or bytes that begin with a whole record. Bytes that begin mid-record are a file rewritten in place, so the copy
+     * goes and the conversation is read again from nothing. A different or shorter file was a restart, above.
+     */
+    if (fromCache.value && span.restart) {
+      fromCache.value = false;
+    } else if (fromCache.value && span.use) {
+      const joined = frame.data === null ? 'ok' : chatCacheJoins(remainder.value + frame.data);
+
+      if (joined === 'rewritten') {
+        forgetKept();
+
+        return false;
+      }
+      if (joined === 'ok') {
+        fromCache.value = false;
+        keepSoon();
+      }
+    }
+
     // Where this read began is where the held history begins - but only on the read that began
     // it. Every read after that one is a delta from the end and says nothing about the front.
     if (span.use && frame.from !== null && !offset.value) {
@@ -1462,6 +1533,7 @@ export function useConversation(source: () => ConversationSource) {
         restarted.value++;
       }
       grew.value++;
+      keepSoon();
     }
 
     if (view.value !== 'main' && from.sub !== view.value) {
@@ -3132,7 +3204,7 @@ export function useConversation(source: () => ConversationSource) {
 
   /** Open the push from the offsets the view holds; nothing while one is open or waiting to be. */
   function follow(): void {
-    if (socket || retryTimer || probing || !pushable()) {
+    if (socket || retryTimer || probing || restoring || !pushable()) {
       return;
     }
     const forPane = paneId.value;
@@ -3276,8 +3348,10 @@ export function useConversation(source: () => ConversationSource) {
     if (frame?.kind === 'read') {
       takePushed(frame);
     } else if (frame?.kind === 'error') {
-      error.value = `Not read just now - ${ frame.error }. This is the conversation as it was last read.`;
+      // agents-api's read failed: the same rule as one by asking, said only if it goes on (chat-quiet.mjs).
+      readFailed(String(frame.error || 'agents-api could not read it'));
     } else if (frame?.kind === 'same') {
+      readOk();
       polledAt.value = new Date().toISOString();
     }
     // A beat says only that the socket is there, which `heardAt` has taken.
@@ -3289,7 +3363,7 @@ export function useConversation(source: () => ConversationSource) {
     const nonce = String(frame.n || '');
 
     if (typeof frame.text !== 'string' || !isFramed(frame.text, nonce)) {
-      error.value = 'agents-api pushed a read without its frames, so nothing was taken from it.';
+      readFailed('agents-api pushed a read without its frames, so nothing was taken from it.');
 
       return;
     }
@@ -3299,6 +3373,7 @@ export function useConversation(source: () => ConversationSource) {
     prunePending();
     clearManager(messages.value.length > before);
     error.value = '';
+    readOk();
     polledAt.value = new Date().toISOString();
     if (!joins) {
       resync();
@@ -3376,9 +3451,10 @@ export function useConversation(source: () => ConversationSource) {
    * whenever it can be.
    */
   function tick(): void {
-    if (!enabled.value || !inView()) {
+    if (!enabled.value || !inView() || restoring) {
       return;
     }
+    sayTrouble();
     if (socket) {
       const quiet = Date.now() - heardAt;
 
@@ -3414,9 +3490,141 @@ export function useConversation(source: () => ConversationSource) {
   function onVisibility(): void {
     if (!inView()) {
       unfollow();
+      // A phone may not bring this tab back: what it holds is kept now.
+      keepNow();
     } else if (enabled.value) {
+      // What failed before the tab was put away is not a run of failures now: it starts again from here.
+      trouble = chatTroubleNone();
+      sayTrouble();
       begin();
     }
+  }
+
+  /* ── Kept by this browser (chat-cache.mjs) ───────────────────────────────────────────────── */
+
+  /** Whose conversations this chat keeps and finds: the Rancher principal, '' until known (and then nothing is kept). */
+  let keptOwner = '';
+  /** The conversation the held lines are of, so a view moving to another keeps the one it is leaving. */
+  let heldFor = paneId.value;
+  /** Looking for a kept copy: nothing reads until it is drawn or found missing. */
+  let restoring: Promise<void> | null = null;
+  /** Raw record to kept record, so a save leans only what is new. */
+  const leanMemo = new Map<string, string | null>();
+  let keepTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const pause = (ms: number) => new Promise<null>((resolve) => {
+    setTimeout(() => resolve(null), ms);
+  });
+
+  /**
+   * Draw what this browser kept of the conversation, if anything, before the first read: that read then asks only
+   * for what came after it. Memory first (the drawer closed and opened again), then IndexedDB (a reload). Nothing
+   * is drawn for a conversation that is not the person's own key, or once a read has landed.
+   */
+  async function restore(pane: string): Promise<void> {
+    if (!inAgentPod.value || !pane) {
+      return;
+    }
+    const asking = currentOwner().catch(() => '');
+
+    // Known late is still known: what is held from then on is kept, though this open drew nothing kept.
+    asking.then((known) => {
+      keptOwner ||= known;
+    });
+    const owner = await Promise.race([asking, pause(KEPT_OWNER_WAIT_MS)]) || '';
+
+    if (pane !== paneId.value) {
+      return;
+    }
+    keptOwner ||= owner;
+    const key = chatCacheKey(owner, pane);
+    const fits = (snap: any) => chatCacheFits(snap, { owner, id: pane, cli: cli.value }) && pane === paneId.value && !offset.value && !lines.value.length;
+
+    if (!key) {
+      return;
+    }
+    let snap: any = chatCacheHeld(key);
+
+    if (!fits(snap)) {
+      snap = await Promise.race([KEPT.get(key), pause(KEPT_LOOK_WAIT_MS)]);
+      if (!fits(snap)) {
+        return;
+      }
+      chatCacheHold(snap);
+    }
+    file.value = snap.file;
+    offset.value = snap.offset;
+    historyStart.value = snap.start;
+    lines.value = snap.lines.slice();
+    remainder.value = '';
+    messages.value = parseTranscript(lines.value);
+    entries.value = parseEntries(lines.value);
+    // The state is not derived from it: whether the conversation is running, working or asking is the first read's.
+    fromCache.value = true;
+    restarted.value++;
+    prunePending();
+  }
+
+  /** Look for a kept copy, then read: the push, or by asking; and the menus' reads, which need no transcript. */
+  function startReading(): void {
+    const pane = paneId.value;
+    const looking: Promise<void> = restore(pane).catch(() => {}).then(() => {
+      if (restoring === looking) {
+        restoring = null;
+      }
+      if (pane === paneId.value && enabled.value) {
+        begin();
+      }
+    });
+
+    restoring = looking;
+    readCommands();
+    readOptions();
+    readThinking();
+  }
+
+  /** Keep what is held a moment from now, at most once every KEPT_SAVE_MS while the transcript grows. */
+  function keepSoon(): void {
+    if (!keepTimer && keptOwner) {
+      keepTimer = setTimeout(keepNow, KEPT_SAVE_MS);
+    }
+  }
+
+  /** Keep what is held now: in memory at once, and in IndexedDB behind it. Not a kept copy no read has joined yet. */
+  function keepNow(): void {
+    if (keepTimer) {
+      clearTimeout(keepTimer);
+      keepTimer = null;
+    }
+    if (!keptOwner || !inAgentPod.value || fromCache.value) {
+      return;
+    }
+    const snap = chatCacheSnapshot({
+      owner: keptOwner, id: heldFor, cli: cli.value, file: file.value, offset: offset.value, remainder: remainder.value, lines: lines.value,
+    }, { memo: leanMemo });
+
+    if (snap) {
+      chatCacheHold(snap);
+      KEPT.put(snap);
+    }
+  }
+
+  /** The kept copy was not this file's any more: forgotten, and the conversation read again from nothing. */
+  function forgetKept(): void {
+    const key = chatCacheKey(keptOwner, heldFor);
+
+    chatCacheLetGo(key);
+    KEPT.drop(key);
+    fromCache.value = false;
+    file.value = '';
+    offset.value = 0;
+    historyStart.value = 0;
+    lines.value = [];
+    remainder.value = '';
+    messages.value = [];
+    entries.value = [];
+    leanMemo.clear();
+    restarted.value++;
   }
 
   /* ── Lifecycle ────────────────────────────────────────────────────────────────────────────── */
@@ -3477,6 +3685,17 @@ export function useConversation(source: () => ConversationSource) {
    * view, or this one's CLI found to be another (its transcript is somewhere else and reads differently).
    */
   function readAgain(now: string): void {
+    // The conversation being left, kept as it was; not this one under another CLI, whose transcript is elsewhere.
+    if (heldFor !== now) {
+      keepNow();
+    }
+    heldFor = now;
+    trouble = chatTroubleNone();
+    stale.value = '';
+    fromCache.value = false;
+    leanMemo.clear();
+    // Nothing of this conversation has been read yet: what the last one's read said is not this one's.
+    polledAt.value = '';
     messages.value = [];
     lines.value = [];
     remainder.value = '';
@@ -3507,10 +3726,7 @@ export function useConversation(source: () => ConversationSource) {
     attempts = 0;
     refusedFor = '';
     if (enabled.value) {
-      begin();
-      readCommands();
-      readOptions();
-      readThinking();
+      startReading();
     }
   }
 
@@ -3549,16 +3765,14 @@ export function useConversation(source: () => ConversationSource) {
 
       return;
     }
-    begin();
-    readCommands();
-    readOptions();
-    readThinking();
+    startReading();
   }, { immediate: true });
 
   onMounted(() => {
     timer = setInterval(tick, POLL_MS);
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onVisibility);
+      window.addEventListener('pagehide', keepNow);
     }
   });
 
@@ -3573,7 +3787,10 @@ export function useConversation(source: () => ConversationSource) {
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', keepNow);
     }
+    // Kept for the next time this conversation is opened in this tab: the drawer closed, or the page left.
+    keepNow();
     unhear();
     unfollow();
   });
@@ -3605,6 +3822,8 @@ export function useConversation(source: () => ConversationSource) {
     pushed,
     clock,
     error,
+    stale,
+    fromCache,
     turns,
     view,
     agents,

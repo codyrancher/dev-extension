@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.884",
+    "date": "2026-12-03",
+    "summary": "A conversation opens at once from what this browser last read, and a brief network drop no longer shows an error in the chat."
+  },
+  {
     "version": "0.3.883",
     "date": "2026-12-03",
     "summary": "Notifications can be dismissed again, an outage no longer reads as a refused token, and on a slow connection setup finishes by itself and says what it is downloading."
