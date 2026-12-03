@@ -88,9 +88,10 @@ const FIX = {
       repo:   'rancher/dashboard',
       title:  'Keep welcome modal dismissed when refreshing immediately after close',
       state:  'Merged',
-      cause:  'saving the choice first read it back from the server, and a refresh right after Close cut that read off, so the choice was never saved.',
+      causeLabel: 'The cause, in one sentence:',
+      cause:      'saving the choice first read it back from the server, and a refresh right after Close cut that read off, so the choice was never saved.',
       facts:  [
-        { value: '135', label: 'lines of fix' },
+        { value: '135', label: 'lines changed' },
         { value: '343', label: 'lines of tests', detail: 'Unit and end-to-end' },
         { value: '2', label: 'videos', detail: 'Before, and after' },
       ],
@@ -100,7 +101,7 @@ const FIX = {
       intro:  'Since August 2026, 73 pull requests on rancher/dashboard carry this flow\'s Before and After videos: 62 merged, 9 open, 2 closed.',
       stats:  [
         { value: '72', label: 'came with tests', detail: 'The other only added Storybook examples' },
-        { value: '35', label: 'lines of fix', detail: 'In the median one' },
+        { value: '35', label: 'lines changed', detail: 'In the median one' },
         { value: '134', label: 'lines of tests', detail: 'In the median one' },
       ],
       link:   'See all 73 on GitHub',
@@ -131,7 +132,8 @@ const FIX = {
   ],
   journeyTitle: 'Every step, stage by stage',
   journey:      [
-    stage('fix', 'assess', 'Assess', 1, FIX_STAGES, 'You press Fix it on an issue, or it starts by itself when the issue is assigned to you and that automation is on. The issue gets a workspace of its own, with the code and a browser. You need not watch: your list brings it back when the agent needs you.'),
+    stage('fix', 'assess', 'Assess', 1, FIX_STAGES, 'The issue gets a workspace of its own, with the code and a browser. You need not watch: your list brings it back when the agent needs you.'),
+    yours('fix-press', 'assess', 'You press Fix it', 'On the issue\'s card. With the Fix issues I\'m assigned automation on, it starts by itself when an issue is assigned to you.'),
     agent('fix-assess', 'assess', {
       skills:   ['my-issue-assess'],
       title:    'Pin down the problem',
@@ -245,7 +247,8 @@ const FIX = {
     }),
     yours('fix-read', 'code', 'You read it', 'The card comes back saying the fix is ready. Read the change, watch both videos and read the report. Ask the agent anything in its conversation.'),
 
-    stage('fix', 'draft', 'Draft PR', 3, FIX_STAGES, 'You press Open draft pull request when you are happy with the fix.'),
+    stage('fix', 'draft', 'Draft PR', 3, FIX_STAGES, 'The fix goes to GitHub as a draft. Marking it ready is yours.'),
+    yours('fix-open', 'draft', 'You press Open draft pull request', 'When you are happy with the fix, and not before.'),
     agent('fix-open-pr', 'draft', {
       skills:   ['my-pr-create', 'my-pr-fill-template', 'my-pr-checklist'],
       title:    'A pull request a reviewer can run',
@@ -267,10 +270,11 @@ const FIX = {
     stage('fix', 'review', 'In review', 4, FIX_STAGES, 'A teammate reviews it. Your list brings the card back if a check fails or someone comments.'),
 
     stage('fix', 'feedback', 'Feedback', 5, FIX_STAGES, 'A reviewer asked for changes.'),
+    yours('fix-address', 'feedback', 'You press Address the feedback', 'Or the Address feedback automation does, when it is on.'),
     agent('fix-feedback', 'feedback', {
       skills:   ['my-pr-address-feedback'],
       title:    'Answer every comment',
-      text:     'Press Address the feedback, or let its automation start it. Each comment is checked against the code: the ones that are right get fixed, and every one gets a drafted reply.',
+      text:     'Each comment is checked against the code: the ones that are right get fixed, and every one gets a drafted reply.',
       evidence: [{ icon: ICON.comment, label: 'A drafted reply to each comment', where: WHERE.replies }],
       rule:     'It drafts and never posts: you send the replies. It never closes a thread; that is the reviewer\'s call.',
       how:      [
@@ -283,7 +287,7 @@ const FIX = {
     stage('fix', 'approved', 'Approved', 6, FIX_STAGES, 'The reviewer approved it.'),
     yours('fix-merge', 'approved', 'You merge', 'Merge is yours to press.'),
 
-    stage('fix', 'merged', 'Merged', 7, FIX_STAGES, 'Done. Delete the workspace when you no longer need it.'),
+    stage('fix', 'merged', 'Merged', 7, FIX_STAGES, 'The fix is in, with its videos and tests on record.'),
   ],
 };
 
@@ -298,8 +302,8 @@ const REVIEW = {
     title:   'Every comment is proven before you read it',
     lede:    'Separate agents review the pull request, each on one question. A fresh agent then tries to prove each comment, and anything the main branch already had is dropped. Nothing is posted until you say so.',
     stats:   [
-      { value: '8', label: 'review passes', detail: 'Each one its own agent' },
-      { value: '1', label: 'fresh agent per comment', detail: 'To prove it, or correct it' },
+      { value: '8', label: 'review passes', detail: 'The list of what it must do, then seven checks' },
+      { value: '10 of 13', label: 'comments came with a video or screenshot', detail: 'In the 7 reviews posted this way' },
       { value: '2', label: 'demo videos', detail: 'The bug without the change, then with it' },
       { value: '0', label: 'comments posted without you', detail: 'You mark each one, then submit' },
     ],
@@ -311,8 +315,9 @@ const REVIEW = {
       repo:   'rancher/dashboard',
       title:  'New UX design of the Import YAML dialog',
       state:  'Merged',
-      cause:  '',
-      facts:  [
+      causeLabel: 'What it caught:',
+      cause:      'after a failed import, focus fell to the page so Esc did nothing; screen readers never heard the chosen namespace; and a label had drifted from the design.',
+      facts:      [
         { value: '2', label: 'demo videos', detail: 'At the top of the review' },
         { value: '4', label: 'comments' },
         { value: '3', label: 'with a video or screenshot', detail: 'The fourth links to the code' },
@@ -327,6 +332,7 @@ const REVIEW = {
       ],
       link:   '',
       search: '',
+      prs:    [19760, 19811, 19830, 19883, 19887, 19892, 19932],
       asOf:   'A snapshot from 3 December 2026',
     },
   },
@@ -339,7 +345,7 @@ const REVIEW = {
       id: 'criteria', icon: ICON.list, hue: 'violet', title: 'What it must do, written first', step: 'review-criteria', text: 'A numbered list from the issue and every comment on it, each item quoting the words that ask for it.',
     },
     {
-      id: 'passes', icon: ICON.show, hue: 'blue', title: 'Seven reviewers, one question each', step: 'review-passes', text: 'What it must do, simpler code, side effects, reuse, tests, the design and accessibility, each a fresh agent.',
+      id: 'passes', icon: ICON.show, hue: 'blue', title: 'Seven more passes, one question each', step: 'review-passes', text: 'What it must do, simpler code, side effects, reuse, tests, the design and accessibility, each a fresh agent.',
     },
     {
       id: 'proof', icon: ICON.shot, hue: 'orange', title: 'Each comment proven', step: 'review-verify', text: 'A video, a boxed screenshot or a failing test, ready to watch before anything is posted.',
@@ -353,7 +359,8 @@ const REVIEW = {
   ],
   journeyTitle: 'Every step, stage by stage',
   journey:      [
-    stage('review', 'agent', 'Agent review', 1, REVIEW_STAGES, 'You press Start the review on a pull request. It gets a workspace of its own, and the review runs there while you do something else.'),
+    stage('review', 'agent', 'Agent review', 1, REVIEW_STAGES, 'The pull request gets a workspace of its own, and the review runs there while you do something else.'),
+    yours('review-press', 'agent', 'You press Start the review', 'On the pull request\'s card or page.'),
     agent('review-scope', 'agent', {
       skills:   ['my-pr-full-review'],
       title:    'Size the review to the change',
@@ -391,8 +398,8 @@ const REVIEW = {
     }),
     agent('review-passes', 'agent', {
       skills:   ['my-pr-review', 'my-pr-review-acceptance-verify', 'my-pr-review-simplify', 'my-pr-review-side-effects', 'my-pr-review-component-reuse', 'my-pr-review-test-coverage', 'my-pr-review-design-fidelity', 'my-pr-review-a11y'],
-      title:    'Seven reviewers, each on one question',
-      text:     'A first reviewer reads the change for bugs. Then seven more, each a fresh agent that has not seen the others\' results, look at one thing each.',
+      title:    'Seven more passes, each on one question',
+      text:     'A first reviewer reads the change for bugs. Then seven more passes, each a fresh agent that has not seen the others\' results, look at one thing each.',
       evidence: [
         { icon: ICON.check, label: 'A verdict on each item of the list', where: WHERE.artifacts },
         { icon: ICON.show, label: 'Accessibility measured in each state', where: WHERE.artifacts },
@@ -452,10 +459,11 @@ const REVIEW = {
     stage('review', 'submitted', 'Submitted', 3, REVIEW_STAGES, 'Your review is on GitHub. It is the author\'s turn.'),
 
     stage('review', 'response', 'Developer responded', 4, REVIEW_STAGES, 'The author pushed changes or replied.'),
+    yours('review-look', 'response', 'You press See the new commits', 'When the card comes back to say the author answered.'),
     agent('review-again', 'response', {
       skills:   ['my-pr-review-new-commits'],
       title:    'Check what changed',
-      text:     'Press See the new commits. Each of your comments is marked addressed, answered or not addressed, checked the way it was first shown, and only the new changes are reviewed.',
+      text:     'Each of your comments is marked addressed, answered or not addressed, checked the way it was first shown, and only the new changes are reviewed.',
       evidence: [{ icon: ICON.list, label: 'Where each of your comments stands', where: WHERE.findings }],
       rule:     'A problem in code the new changes did not touch goes in the summary, not a new comment: no moving the goalposts.',
       how:      [

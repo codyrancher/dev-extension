@@ -39,6 +39,13 @@ export default {
   data() {
     return { uid: `ui-feature-${ Math.random().toString(36).slice(2, 9) }` };
   },
+
+  computed: {
+    /** A button's description: its text, then its meta (where it leads). */
+    describedBy() {
+      return [this.$slots.default && `${ this.uid }-body`, this.$slots.meta && `${ this.uid }-meta`].filter(Boolean).join(' ') || undefined;
+    },
+  },
 };
 </script>
 
@@ -49,7 +56,7 @@ export default {
     :class="[`ui-feature--hue-${ hue }`, { 'ui-feature--interactive': interactive }]"
     :type="interactive ? 'button' : undefined"
     :aria-labelledby="interactive ? `${ uid }-title` : undefined"
-    :aria-describedby="interactive && $slots.default ? `${ uid }-body` : undefined"
+    :aria-describedby="interactive ? describedBy : undefined"
     @click="interactive && $emit('select')"
   >
     <span
@@ -71,6 +78,7 @@ export default {
       ><slot /></span>
       <span
         v-if="$slots.meta"
+        :id="`${ uid }-meta`"
         class="ui-feature__meta"
       ><slot name="meta" /></span>
     </span>
@@ -97,6 +105,8 @@ export default {
   color:                 var(--body-text);
   font:                  inherit;
   text-align:            left;
+  // Rancher sets `button { white-space: nowrap }`: an interactive tile is a button, and its words must wrap.
+  white-space:           normal;
 
   &--interactive {
     cursor:     pointer;

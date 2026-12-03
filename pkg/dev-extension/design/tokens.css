@@ -385,6 +385,8 @@ body {
 body {
   /* Text a step quieter than the body's: excerpts, descriptions, an agent's last words. */
   --dev-text-secondary: #d3d1d8;
+  /* UiHero's glow, quieter on dark, where the accent's circle reads as a smudge at full strength. */
+  --dev-hero-glow: 0.4;
 
   /*
    * The boundary of a control - an input, a chip, an outlined button - at 3:1 against what it sits on
@@ -456,6 +458,7 @@ body {
 }
 
 body.theme-light {
+  --dev-hero-glow: 1;
   /*
    * The status palette on white: one family at one perceived lightness (OKLCH L 0.51), each at its dark
    * twin's hue, soft by being less saturated rather than paler, and 4.5:1 or more on every light ground

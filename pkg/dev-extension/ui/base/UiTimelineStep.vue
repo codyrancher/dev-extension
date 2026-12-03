@@ -3,7 +3,7 @@
  * One step of a UiTimeline: its mark on the rail (UiTimelineNode: `milestone` a numbered square, `step` a ring,
  * `person` a green ring), a small `meta` line above the `title` (a real heading at `headingLevel`), and the default
  * slot under it, at most the product's prose width. `kindLabel` is said before the title to a screen reader only
- * ("Stage 2 of 7", "Your agent", "You"), since the mark is not read. `current` marks the step the reader is at: a
+ * ("Stage 2 of 7", "Your agent", "You"), since the mark is not read; the visible meta is then not read again. `current` marks the step the reader is at: a
  * filled mark, `aria-current="step"` and, with `currentLabel`, a small tag beside the meta ("You are here").
  * `last` ends the rail here. The heading takes focus (`focusHeading()`) for a link that sends the reader to the
  * step; an `id` given to the step lands on its list item, which stops 20px clear of its scroller's top.
@@ -100,7 +100,10 @@ export default {
         v-if="meta || (current && currentLabel)"
         class="ui-timeline-step__meta"
       >
-        <span v-if="meta">{{ meta }}</span>
+        <span
+          v-if="meta"
+          :aria-hidden="kindLabel ? 'true' : undefined"
+        >{{ meta }}</span>
         <span
           v-if="current && currentLabel"
           class="ui-timeline-step__here"

@@ -93,11 +93,10 @@ export default {
     border-radius:  50%;
     background:     radial-gradient(circle, color-mix(in srgb, var(--dev-accent) 24%, transparent) 0%, transparent 70%);
     content:        '';
+    opacity:        var(--dev-hero-glow, 1);
     pointer-events: none;
   }
 }
-
-:global(body.theme-dark) .ui-hero::after { opacity: 0.4; }
 
 .ui-hero__eyebrow {
   display:        block;

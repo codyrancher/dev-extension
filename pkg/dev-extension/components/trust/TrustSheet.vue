@@ -19,6 +19,7 @@ import {
   TRUST_FLOWS, TRUST_KEY, trustFlow, trustStepForStage, trustStageOf, trustSkillsKnown, trustSkillsMissing
 } from '../../trust-story.mjs';
 import { listSkills } from '../../skills';
+import { NarrowMixin } from '../../design/narrow';
 import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../../config/constants';
 
 /** A step's place in the page, for the tiles and the workspace line to go to. */
@@ -53,6 +54,8 @@ export default {
       default: 'Close',
     },
   },
+
+  mixins: [NarrowMixin],
 
   emits: ['close'],
 
@@ -312,7 +315,7 @@ export default {
                   size="sm"
                   tone="secondary"
                 >
-                  The cause, in one sentence: {{ proof.example.cause }}
+                  {{ proof.example.causeLabel }} {{ proof.example.cause }}
                 </UiText>
               </Stack>
               <UiStatGroup
@@ -364,6 +367,19 @@ export default {
               >
                 {{ proof.record.link }}
               </UiLink>
+              <template v-if="proof.record.prs">
+                <UiText size="sm">
+                  The reviews:
+                </UiText>
+                <UiLink
+                  v-for="n in proof.record.prs"
+                  :key="n"
+                  :href="exampleUrl({ repo: proof.example.repo, number: n })"
+                  external
+                >
+                  #{{ n }}
+                </UiLink>
+              </template>
               <UiText
                 size="xs"
                 tone="muted"
@@ -403,7 +419,13 @@ export default {
                   tone="accent"
                   weight="medium"
                 >
-                  {{ tileWhere(e) }} →
+                  <UiText sr-only>
+                    Leads to
+                  </UiText>
+                  {{ tileWhere(e) }}
+                  <UiText aria-hidden="true">
+                    →
+                  </UiText>
                 </UiText>
               </template>
             </UiFeature>
@@ -631,7 +653,9 @@ export default {
           size="sm"
           tone="muted"
         >
-          Every skill is a file you can read.
+          <template v-if="!narrow">
+            Every skill is a file you can read.
+          </template>
           <UiLink :to="skillsPage">
             Open the skills
           </UiLink>
