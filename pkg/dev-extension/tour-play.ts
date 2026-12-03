@@ -557,7 +557,10 @@ export function resumeTour(): void {
   }
 }
 
-/** The handle the my-guided-tour skill's check plays a tour by, in the agent's own browser. */
+/**
+ * The handle the my-guided-tour skill's check plays a tour by, in the agent's own browser. `read` is every problem
+ * readTour finds (none: the tour is well formed), so the check can list them all at once.
+ */
 (window as any).__devTour = {
-  play: playTour, playById: playTourById, list: listTours, stop: endTour, abort: stopTour, next: nextStep, back: backStep, jump: jumpTo, state: tourState,
+  read: (raw: any) => readTour(raw).problems, play: playTour, playById: playTourById, list: listTours, stop: endTour, abort: stopTour, next: nextStep, back: backStep, jump: jumpTo, state: tourState,
 };
