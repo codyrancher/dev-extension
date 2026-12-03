@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.87608",
+    "date": "2026-12-03",
+    "summary": "What's new plays in every tab, and Current Live changes, in a Live tab only, makes and plays the tour of the Live build."
+  },
+  {
     "version": "0.3.87607",
     "date": "2026-12-03",
     "summary": "Guided tours is now What's new: the tour of what this version changed, for everyone, and for an admin the tour of the Live build."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.857",
     "date": "2026-11-23",
     "summary": "Workspace tabs are tidier, a new tab puts the cursor in its message box, and colors are easier to read."
-  },
-  {
-    "version": "0.3.856",
-    "date": "2026-11-23",
-    "summary": "Toolbars group their tables, and cloud credentials for new Ranchers are chosen in a redesigned section."
   }
 ];
 
