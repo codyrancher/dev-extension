@@ -164,6 +164,8 @@ export default {
   flex-direction: column;
   gap:            var(--dev-space-2);
   min-width:      0;
+  // A step is read, not scanned: its lines stop at the product's prose width however wide the rail's box is.
+  max-width:      var(--dev-prose-max, 720px);
   padding-top:    4px;
 }
 

@@ -52,6 +52,7 @@ export { default as UiResultLine } from './UiResultLine.vue';
 export { default as UiStatusLine } from './UiStatusLine.vue';
 export { default as UiHero } from './UiHero.vue';
 export { default as UiStat } from './UiStat.vue';
+export { default as UiStatGroup } from './UiStatGroup.vue';
 export { default as UiFeature } from './UiFeature.vue';
 export { default as UiTimeline } from './UiTimeline.vue';
 export { default as UiTimelineStep } from './UiTimelineStep.vue';

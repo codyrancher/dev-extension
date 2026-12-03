@@ -499,6 +499,13 @@
       "props": ["value", "label", "detail", "tone"],
       "replaces": ["div.stat", "dl (one big figure)"]
     },
+    "UiStatGroup": {
+      "source": "ui/base/UiStatGroup.vue",
+      "purpose": "A run of UiStats read together: up to `max` across (each at least 140px), two across on a phone rather than one per row; a named group to a screen reader with `label`",
+      "props": ["max", "label"],
+      "slots": ["default"],
+      "replaces": ["Grid of UiStats"]
+    },
     "UiFeature": {
       "source": "ui/base/UiFeature.vue",
       "purpose": "One point of a story as a tile: an icon in a tinted 32px square of a categorical `hue`, a 14/20 semibold `title`, the default slot at 13/18 secondary and a `meta` slot for small facts; `interactive` makes the whole tile a button (named by its title, described by its text) that emits `select`",

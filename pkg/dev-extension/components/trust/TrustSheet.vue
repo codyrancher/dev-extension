@@ -12,7 +12,7 @@
 // Opened from My Work's header and from a fix or review workspace's stage row; from a workspace it opens on that
 // workspace's flow, at its stage, with that step marked.
 import {
-  Stack, Row, Grid, Box, UiModal, UiTabBar, UiHero, UiStat, UiFeature, UiTimeline, UiTimelineStep, UiText, UiHeading, UiLink, UiIcon, UiDisclosure, UiQuote, UiButton, UiBadge
+  Stack, Row, Grid, Box, UiModal, UiTabBar, UiHero, UiStat, UiStatGroup, UiFeature, UiTimeline, UiTimelineStep, UiText, UiHeading, UiLink, UiIcon, UiDisclosure, UiQuote, UiButton, UiBadge
 } from '../../ui';
 import {
   TRUST_FLOWS, TRUST_PRINCIPLES, trustFlow, trustStepForStage, trustNumbers, trustSkillsKnown, trustSkillsMissing
@@ -29,7 +29,7 @@ export default {
   name: 'TrustSheet',
 
   components: {
-    Stack, Row, Grid, Box, UiModal, UiTabBar, UiHero, UiStat, UiFeature, UiTimeline, UiTimelineStep, UiText, UiHeading, UiLink, UiIcon, UiDisclosure, UiQuote, UiButton, UiBadge
+    Stack, Row, Grid, Box, UiModal, UiTabBar, UiHero, UiStat, UiStatGroup, UiFeature, UiTimeline, UiTimelineStep, UiText, UiHeading, UiLink, UiIcon, UiDisclosure, UiQuote, UiButton, UiBadge
   },
 
   props: {
@@ -181,6 +181,7 @@ export default {
   <UiModal
     title="Why you can trust it"
     size="wide"
+    :padded="true"
     testid="trust-sheet"
     @close="$emit('close')"
   >
@@ -206,11 +207,7 @@ export default {
           :lede="story.hero.lede"
           data-testid="trust-hero"
         >
-          <Grid
-            min-col-width="150px"
-            :max-cols="4"
-            gap="5"
-          >
+          <UiStatGroup :max="4">
             <UiStat
               v-for="s in story.hero.stats"
               :key="s.label"
@@ -218,7 +215,7 @@ export default {
               :label="s.label"
               :detail="s.detail"
             />
-          </Grid>
+          </UiStatGroup>
         </UiHero>
 
         <Stack
@@ -547,11 +544,7 @@ export default {
                   The cause, in one sentence: {{ proof.example.cause }}
                 </UiText>
               </Stack>
-              <Grid
-                min-col-width="150px"
-                :max-cols="3"
-                gap="5"
-              >
+              <UiStatGroup :max="3">
                 <UiStat
                   v-for="f in proof.example.facts"
                   :key="f.label"
@@ -560,18 +553,14 @@ export default {
                   :detail="f.detail || ''"
                   tone="default"
                 />
-              </Grid>
+              </UiStatGroup>
             </Stack>
           </Box>
           <Stack gap="3">
             <UiText size="sm">
               Since {{ proof.record.since }}, rancher/dashboard pull requests with this flow's Before and After videos:
             </UiText>
-            <Grid
-              min-col-width="150px"
-              :max-cols="4"
-              gap="5"
-            >
+            <UiStatGroup :max="4">
               <UiStat
                 v-for="s in proof.record.stats"
                 :key="s.label"
@@ -579,7 +568,7 @@ export default {
                 :label="s.label"
                 :detail="s.detail"
               />
-            </Grid>
+            </UiStatGroup>
             <Row
               gap="3"
               align="center"
