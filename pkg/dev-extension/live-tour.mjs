@@ -32,6 +32,15 @@ export function liveTourTitle(sha) {
 }
 
 /**
+ * Whether a tour of what Live changed is worth asking for: Live differs from the installed version (live-differs.mjs),
+ * or that cannot be told because the installed release's commit is not known (a release built outside dev-api's runner
+ * leaves its record empty) while a Live build serves. The ask then says how to find that commit.
+ */
+export function liveTourWorthAsking({ differs = false, installedSha = '', build = null } = {}) {
+  return !!differs || (!installedSha && Number(build?.serving) > 0);
+}
+
+/**
  * The Live section's tour row: `{ state, id, label, detail }`, state '' (no row: Live is the installed version, or its
  * build is not known), 'make', 'asked' (this browser asked for this build's tour) or 'play' (it is saved).
  */

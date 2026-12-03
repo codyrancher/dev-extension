@@ -12,7 +12,7 @@ import { liveTabOf } from '../live-menu.mjs';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import { liveReleaseSha } from '../live-differs.mjs';
 import {
-  liveTourRow, liveTourPrompt, liveTourTitle, liveTourWorkspace
+  liveTourRow, liveTourPrompt, liveTourTitle, liveTourWorkspace, liveTourWorthAsking
 } from '../live-tour.mjs';
 import { requestWorkspace } from '../workspace-service';
 import { releaseNotice } from '../release-notice';
@@ -70,9 +70,19 @@ export default {
       return liveTourWorkspace(this.record);
     },
 
+    installed() {
+      return releaseNotice.installed || OUR_VERSION;
+    },
+
+    /** The commit the installed release was built from, as dev-api's release record knows it; '' when it does not. */
+    installedSha() {
+      return liveReleaseSha(this.record?.release, this.installed);
+    },
+
     row() {
+      const differs = liveTourWorthAsking({ differs: !!this.liveDiff?.differs, installedSha: this.installedSha, build: this.record?.build });
       const row = liveTourRow({
-        differs: !!this.liveDiff?.differs, build: this.record?.build, tours: this.tours, asked: this.asked,
+        differs, build: this.record?.build, tours: this.tours, asked: this.asked,
       });
 
       // Nobody to ask while the Live slot has no workspace; a saved tour still plays
@@ -110,7 +120,6 @@ export default {
         return;
       }
       const build = this.record?.build || {};
-      const installed = releaseNotice.installed || OUR_VERSION;
       const { id } = this.row;
 
       this.asking = true;
@@ -120,7 +129,7 @@ export default {
           name:    this.workspace,
           create:  false,
           message: {
-            prompt: liveTourPrompt({ installed, installedSha: liveReleaseSha(this.record?.release, installed), build }), title: liveTourTitle(build.sha), once: id,
+            prompt: liveTourPrompt({ installed: this.installed, installedSha: this.installedSha, build }), title: liveTourTitle(build.sha), once: id,
           },
         });
         this.asked = { id, at: new Date().toISOString() };

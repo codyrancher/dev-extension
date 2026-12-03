@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  liveTourId, liveTourTitle, liveTourRow, liveTourPrompt, liveTourWorkspace, LIVE_TOUR_SKILL
+  liveTourId, liveTourTitle, liveTourRow, liveTourPrompt, liveTourWorkspace, liveTourWorthAsking, LIVE_TOUR_SKILL
 } from '../live-tour.mjs';
 import { readTour } from '../tour-format.mjs';
 
@@ -56,5 +56,13 @@ test('the ask goes to the workspace the Live slot is bound to, none while it is 
   assert.equal(liveTourWorkspace({ bound: { workspace: 'lte-live' } }), 'lte-live');
   assert.equal(liveTourWorkspace({ bound: { workspace: 'lte-live', removing: true } }), '');
   assert.equal(liveTourWorkspace(null), '');
+});
+
+test('worth asking when Live differs, or when the installed release\'s commit is not known and a build serves', () => {
+  assert.equal(liveTourWorthAsking({ differs: true, installedSha: 'd13df9e0', build }), true);
+  assert.equal(liveTourWorthAsking({ differs: false, installedSha: 'd13df9e0', build }), false);
+  // A release made outside dev-api's runner: its record has no commit, so nobody can say Live is the same
+  assert.equal(liveTourWorthAsking({ differs: false, installedSha: '', build }), true);
+  assert.equal(liveTourWorthAsking({ differs: false, installedSha: '', build: { ...build, serving: 0 } }), false);
 });
 
