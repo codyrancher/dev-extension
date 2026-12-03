@@ -8,6 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.87610 2026-12-03 What's new says New, and pulses in the Workbench menu, until you have played this version's tour.
 0.3.87609 2026-12-03 In How it works, a skill's words that were cut short now end at a whole word.
 0.3.87608 2026-12-03 What's new plays in every tab, and Current Live changes, in a Live tab only, makes and plays the tour of the Live build.
 0.3.87607 2026-12-03 Guided tours is now What's new: the tour of what this version changed, for everyone, and for an admin the tour of the Live build.

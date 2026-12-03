@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.87610",
+    "date": "2026-12-03",
+    "summary": "What's new says New, and pulses in the Workbench menu, until you have played this version's tour."
+  },
+  {
     "version": "0.3.87609",
     "date": "2026-12-03",
     "summary": "In How it works, a skill's words that were cut short now end at a whole word."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.859",
     "date": "2026-11-24",
     "summary": "Workspaces are ordered by what needs you, and a draft pull request asks for reviewers, its checklist and its board status."
-  },
-  {
-    "version": "0.3.858",
-    "date": "2026-11-24",
-    "summary": "Antigravity's first-run questions are answered for you, so a new conversation starts at once."
   }
 ];
 
