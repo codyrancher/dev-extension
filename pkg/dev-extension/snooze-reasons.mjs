@@ -57,9 +57,16 @@ const lower = (v) => String(v || '').toLowerCase();
 const objectOf = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const same = (a, b) => !!a && !!b && lower(a) === lower(b);
 
-/** A name as kept: one line, its spaces single, cut to REASON_NAME_MAX. */
+/** A name as kept: one line, its spaces single, at most REASON_NAME_MAX, cut at a word (never "…new API shape fo"). */
 export function reasonName(text) {
-  return String(text || '').replace(/\s+/g, ' ').trim().slice(0, REASON_NAME_MAX);
+  const one = String(text || '').replace(/\s+/g, ' ').trim();
+
+  if (one.length <= REASON_NAME_MAX) {
+    return one;
+  }
+  const cut = one.slice(0, REASON_NAME_MAX + 1).replace(/\s+\S*$/, '');
+
+  return (cut.length >= REASON_NAME_MAX / 2 ? cut : one.slice(0, REASON_NAME_MAX)).trim();
 }
 
 /**

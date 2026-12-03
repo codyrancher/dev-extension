@@ -55,7 +55,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 //    wakes a card snoozed for a reason (snooze-reasons.mjs).
 // 19 (2026-12-03): `heardText`, that comment in one short line, said where the card comes back from Snoozed.
 // 20 (2026-12-03): a bot's comment is not heard (a CI retry note brought a snoozed card back).
-export const MY_WORK_SHOW_VERSION = 20;
+// 21 (2026-12-03): a bot by GitHub's own word (the author's __typename), whatever its login (Mergify's merge-queue note).
+export const MY_WORK_SHOW_VERSION = 21;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];

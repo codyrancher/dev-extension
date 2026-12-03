@@ -49,6 +49,8 @@ test('the reasons: kept by id, the most recently used first, a name typed again 
   assert.equal(newReasonId('Backend', reasons), 'backend-2');
   assert.equal(newReasonId('', reasons), 'reason');
   assert.equal(reasonName(`  two\n lines ${ 'x'.repeat(80) }`).length, 60);
+  // A long name is cut at a word.
+  assert.equal(reasonName('Waiting on the backend team to agree on the new API shape for v2.17.x'), 'Waiting on the backend team to agree on the new API shape');
   // Each its own color: a kept one, else by when it was made; a new one the first no reason has.
   assert.deepEqual(reasons.map((r) => r.color), [REASON_COLORS[0], REASON_COLORS[1]]);
   assert.equal(nextReasonColor(reasons), REASON_COLORS[2]);

@@ -9,7 +9,9 @@ import {
   Box, Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiIconButton, UiInput, UiMenuItem, UiModal, UiPopover, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
-import { reasonName, reasonNamed, editReasonsProblem } from '../../snooze-reasons.mjs';
+import {
+  reasonName, reasonNamed, editReasonsProblem, REASON_NAME_MAX,
+} from '../../snooze-reasons.mjs';
 
 export default {
   name: 'SnoozeReasonsModal',
@@ -56,11 +58,16 @@ export default {
 
   data() {
     return {
-      view: this.mode, typed: '', names: {}, deleted: [], removing: '',
+      view: this.mode, typed: '', names: {}, deleted: [], removing: '', REASON_NAME_MAX,
     };
   },
 
   computed: {
+    /** The name a typed reason is kept as. */
+    keptName() {
+      return reasonName(this.typed);
+    },
+
     /** The reason the typed name already is, if any: Snooze uses it rather than adding a second of that name. */
     typedReason() {
       return reasonNamed(this.reasons, this.typed);
@@ -262,6 +269,7 @@ export default {
           <Row
             gap="2"
             align="center"
+            wrap
           >
             <UiBadge
               size="sm"
@@ -310,6 +318,15 @@ export default {
             Snooze
           </UiButton>
         </Row>
+        <!-- Said while typing, not found after: a long name is kept to its first words. -->
+        <UiText
+          v-if="!typedReason && typed.trim().length > REASON_NAME_MAX"
+          size="xs"
+          tone="muted"
+          data-testid="snooze-reason-too-long"
+        >
+          Kept as “{{ keptName }}”: a reason is {{ REASON_NAME_MAX }} characters at most.
+        </UiText>
         <UiText
           v-if="typedReason"
           size="xs"
