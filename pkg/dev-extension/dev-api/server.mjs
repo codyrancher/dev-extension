@@ -1709,6 +1709,65 @@ async function agentDefaultsSave(body = {}) {
   return kept;
 }
 
+// -- Guided tours (tour-format.mjs) ---------------------------------------------------------
+// The Rancher's tours, one key each in one ConfigMap. An agent saves one (the my-guided-tour skill; it reaches dev-api
+// with no credential, as for Strata) and the page plays it: the page reads a tour whole (readTour) before playing, so
+// this keeps only what can be stored and found again.
+const TOURS_DOC = 'dev-tours';
+const TOUR_MAX = 96 * 1024;
+
+/** GET /tours: what is there to play, newest saved first. */
+async function tours() {
+  let map;
+
+  try {
+    map = await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ TOURS_DOC }`);
+  } catch (e) {
+    if (e.status === 404) {
+      return [];
+    }
+    throw e;
+  }
+
+  return Object.values(map.data || {}).map((v) => {
+    try {
+      return JSON.parse(v);
+    } catch (e) {
+      return null;
+    }
+  }).filter((t) => t?.id).map((t) => ({
+    id: t.id, title: t.title, summary: t.summary || '', channel: t.channel || 'any', about: t.about || null, steps: (t.steps || []).length, saved: t.saved || null,
+  })).sort((a, b) => String(b.saved?.at || '').localeCompare(String(a.saved?.at || '')));
+}
+
+async function tourRead(id) {
+  const tour = await readDoc(TOURS_DOC, `${ id }.json`);
+
+  if (!tour) {
+    throw failure(404, `No tour ${ id } on this Rancher.`);
+  }
+
+  return tour;
+}
+
+/** PUT /tours/<id>: a tour of that id saved, or replaced. */
+async function tourSave(id, body) {
+  const size = JSON.stringify(body ?? null).length;
+
+  if (!body || typeof body !== 'object' || body.id !== id || body.format !== 1 || !Array.isArray(body.steps) || !body.steps.length) {
+    throw failure(400, 'A tour is { format: 1, id: the one in the path, title, steps: [...] }.');
+  }
+  if (size > TOUR_MAX) {
+    throw failure(400, `The tour is ${ size } bytes; at most ${ TOUR_MAX }.`);
+  }
+  const kept = { ...body, saved: { at: new Date().toISOString() } };
+
+  await writeDoc(TOURS_DOC, `${ id }.json`, kept, { 'dev.rancher.io/kind': 'tours' });
+  hubPublish((path) => path === '/tours' || path === `/tours/${ id }`);
+
+  return { id, saved: kept.saved };
+}
+
 /**
  * What each CLI offers to start with, read from the CLI in the agent pod: claude's model aliases from its
  * help, agy's models as `agy models` lists them, one per family with the efforts it has (its id is the
@@ -4857,6 +4916,13 @@ const OPENAPI = {
     },
     '/agent-defaults/choices': {
       get: { operationId: 'agentChoices', summary: 'What each CLI offers to start with, read from it in the agent pod: `{ claude: { models: [{ value, label, efforts }], efforts, modes }, agy: { ... } }`. agy\'s models are one per family, each with the efforts it has.', responses: { 200: { description: 'The choices.' } } },
+    },
+    '/tours': {
+      get: { operationId: 'tours', summary: 'The guided tours on this Rancher, newest saved first: `[{ id, title, summary, channel, about, steps, saved }]`.', responses: { 200: { description: 'The tours.' } } },
+    },
+    '/tours/{tourId}': {
+      get: { operationId: 'tourRead', summary: 'One guided tour, as saved (tour-format.mjs).', responses: { 200: { description: 'The tour.' }, 404: { description: 'No tour of that id.' } } },
+      put: { operationId: 'tourSave', summary: 'Save a guided tour (the my-guided-tour skill; tour-format.mjs): `{ format: 1, id, title, steps }`, the id the path\'s, at most 96 KB. It replaces a tour of that id.', responses: { 200: { description: '`{ id, saved: { at } }`.' }, 400: { description: 'Not a tour, or too big.' } } },
     },
     '/comment-style': {
       get: { operationId: 'commentStyle', summary: 'How a comment or reply should read on GitHub, as the person set it: `{ maxSentences, maxChars, noShas, noClassNames, noAgreeing, noCommands, noEmDash, videoOwnLine }` (a limit of 0 is none).', responses: { 200: { description: 'The profile.' } } },
@@ -11829,6 +11895,9 @@ const routes = [
   ['GET', /^\/agent-defaults$/, async() => agentDefaults()],
   ['PUT', /^\/agent-defaults$/, async(m, url, body) => agentDefaultsSave(body || {})],
   ['GET', /^\/agent-defaults\/choices$/, async() => agentChoices()],
+  ['GET', /^\/tours$/, async() => tours()],
+  ['GET', /^\/tours\/([a-z0-9][a-z0-9-]{0,63})$/, async(m) => tourRead(m[1])],
+  ['PUT', /^\/tours\/([a-z0-9][a-z0-9-]{0,63})$/, async(m, url, body) => tourSave(m[1], body)],
   ['POST', /^\/comment-style\/check$/, async(m, url, body) => ({ problems: commentStyleProblems(String(body?.body || ''), await commentStyle(), { review: !!body?.review }) })],
   ['POST', /^\/ci\/flakes$/, async(m, url, body) => ciFlakeAdd(body || {})],
   ['DELETE', /^\/ci\/flakes\/([a-z0-9-]+)$/, async(m) => ({ flakes: await ciFlakesWrite((await ciFlakes()).filter((f) => f.id !== m[1])) })],

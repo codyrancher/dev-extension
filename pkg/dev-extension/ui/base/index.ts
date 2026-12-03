@@ -58,6 +58,9 @@ export { default as UiTimeline } from './UiTimeline.vue';
 export { default as UiTimelineStep } from './UiTimelineStep.vue';
 export { default as UiTimelineNode } from './UiTimelineNode.vue';
 export { default as UiTimelineKey } from './UiTimelineKey.vue';
+export { default as UiSpotlight } from './UiSpotlight.vue';
+export { default as UiCoachCard } from './UiCoachCard.vue';
+export { default as UiProse } from './UiProse.vue';
 
 // General-purpose data, overlay, and action primitives already battle-tested in the extension.
 export { default as UiTable } from '../../components/ui/DevTable.vue';

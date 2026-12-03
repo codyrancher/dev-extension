@@ -39,6 +39,7 @@ import { startLiveFeed } from './live-feed';
 import { startDevSettings } from './settings-source';
 import { CHANNEL } from './channel';
 import { hideLivePillEarly, tipLivePill } from './live-pill';
+import { resumeTour } from './tour-play';
 
 // Init the package
 export default function(plugin: IPlugin): void {
@@ -99,6 +100,10 @@ export default function(plugin: IPlugin): void {
   // UIPlugin once a slot serves its first build and none is there, and the release. After sign-in, like the agent:
   // the login page has nobody to ask for.
   whenLoggedIn(startLiveFeed);
+
+  // A guided tour this tab was playing, at its step, after a reload (tour-play.ts). After sign-in: a tour plays over the
+  // dashboard, which the login page is not.
+  whenLoggedIn(resumeTour);
 
   // The cluster's settings (dev-system/dev-settings): which repository is Dev's own, where Jira is. After
   // sign-in, like the live feed; every key is unset until then, which each feature already treats as off.

@@ -1115,6 +1115,8 @@ const WRITES = [
   ['POST /my-work/pr/1/reply-draft', true], ['PUT /my-work/pr/1/reply-drafts/2', true], ['DELETE /my-work/pr/1/reply-drafts/2', true],
   ['POST /my-work/pr/1/reply-drafts/send', true], ['POST /my-work/pr/1/ci/rerun', true],
   ['PUT /comment-style', true], ['POST /comment-style/check', true], ['PUT /agent-defaults', true],
+  // A guided tour, saved by the agent that made it (tour-format.mjs, the my-guided-tour skill): the holder's, as every store document.
+  ['PUT /tours/how-it-works', true],
   ['POST /ci/flakes', true], ['DELETE /ci/flakes/k-1', true], ['POST /ci/flakes/k-1/seen', true],
   // An ask's picks, posted by its agent (the Assistant's step 2b): written by the holder, as every store document is.
   ['POST /assistant/messages', true],

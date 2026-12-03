@@ -27,6 +27,25 @@ export function dashboardStore(): any {
 }
 
 /**
+ * Give an app mounted on `document.body` the dashboard's context: its components, directives, injections and globals
+ * (`$store`, `$router`, a live `$route`, `t()`). The globals are copied as descriptors, since `$route` is a getter. The
+ * same steps overlay.ts and builder/overlay.ts each still write out for their own panel; the guided-tour player
+ * (tour-play.ts) is the first to use this one.
+ */
+export function adoptDashboardContext(app: any): void {
+  const host = dashboardApp();
+
+  if (!host) {
+    return;
+  }
+
+  Object.assign(app._context.components, host._context.components);
+  Object.assign(app._context.directives, host._context.directives);
+  Object.assign(app._context.provides, host._context.provides);
+  Object.defineProperties(app.config.globalProperties, Object.getOwnPropertyDescriptors(host.config.globalProperties));
+}
+
+/**
  * Wait for the dashboard's own Vue app, then hand over its store.
  *
  * A poll, and the reason it is one is worth stating because the first version of this had no

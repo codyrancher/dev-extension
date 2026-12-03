@@ -219,12 +219,15 @@
    *   modal    every dialog (DevModal). One opened over another adds its depth in the pile -
    *            see components/layers.ts.
    *   popover  menus, pickers and hover cards: over the dialog whose control opened them.
+   *   tour     a guided tour's veil and card (UiSpotlight, UiCoachCard): over every dialog and menu
+   *            the tour opens, which show through its holes.
    *   toast    what the page says back - growls, Undo, notices - over all of it,
    *            because a message under a veil is a message nobody reads.
    */
   --dev-z-panel:   900;
   --dev-z-modal:   1200;
   --dev-z-popover: 1400;
+  --dev-z-tour:    2400;
   --dev-z-toast:   2500;
 
   /*

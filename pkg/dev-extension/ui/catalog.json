@@ -506,6 +506,27 @@
       "slots": ["default"],
       "replaces": ["Grid of UiStats"]
     },
+    "UiSpotlight": {
+      "source": "ui/base/UiSpotlight.vue",
+      "purpose": "A veil over the whole screen with an outlined hole around each of `boxes` (`[{ x, y, width, height }]`, screen pixels, padded already): a guided tour's spotlight. Takes every press while up, holes included; layer --dev-z-tour; aria-hidden (the card says what is pointed at).",
+      "props": ["boxes", "radius"],
+      "slots": [],
+      "replaces": ["an SVG overlay with a mask written in a page"]
+    },
+    "UiCoachCard": {
+      "source": "ui/base/UiCoachCard.vue",
+      "purpose": "The card over a UiSpotlight that says what it points at: `eyebrow` (the tour) and `meta` (\"3 of 13\") over the `title` (an h2 focus goes to: `focusTitle()`), the words in the default slot, an `info` slot boxed under `infoLabel` (\"Additional information\"), `actions` for the buttons. Fixed at `top`/`left` with `width`, placed by its owner, which measures it with `size()`; one band over the spotlight.",
+      "props": ["title", "eyebrow", "meta", "infoLabel", "top", "left", "width"],
+      "slots": ["default", "info", "actions"],
+      "replaces": ["a positioned div with a tour's card styles"]
+    },
+    "UiProse": {
+      "source": "ui/base/UiProse.vue",
+      "purpose": "Words written elsewhere drawn without HTML: `blocks` of paragraphs `{ kind: 'p', parts }` and lists `{ kind: 'list', items: [parts] }`, each part `{ text, bold?, code? }` (tour-format.mjs tourText makes them). For text the page did not write, where UiRichText's trusted HTML would let its author put markup on the page; `size` sm or md.",
+      "props": ["blocks", "size"],
+      "slots": [],
+      "replaces": ["UiRichText with HTML from an outside author"]
+    },
     "UiFeature": {
       "source": "ui/base/UiFeature.vue",
       "purpose": "One point of a story as a tile: an icon in a tinted 32px square of a categorical `hue`, a 14/20 semibold `title`, the default slot at 13/18 secondary and a `meta` slot for small facts; `interactive` makes the whole tile a button (named by its title, described by its text) that emits `select`",
