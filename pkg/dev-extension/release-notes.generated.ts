@@ -9,9 +9,9 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
-    "version": "0.3.880",
+    "version": "0.3.881",
     "date": "2026-12-03",
-    "summary": "Installing from GitHub works on Rancher v2.16: the repository is added as a Helm index and turns Active in seconds instead of staying on Downloading."
+    "summary": "Installing from GitHub works on Rancher v2.16, with the repository added as a Helm index, and idle Antigravity conversations are rested like Claude ones."
   },
   {
     "version": "0.3.879",

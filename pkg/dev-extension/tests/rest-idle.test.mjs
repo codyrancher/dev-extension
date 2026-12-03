@@ -7,7 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { decide, inProgress, lastStampMs, IDLE_MS } from '../seed/agent/rest-idle.mjs';
+import {
+  decide, inProgress, lastStampMs, lastStepMs, IDLE_MS
+} from '../seed/agent/rest-idle.mjs';
 import { activityBucket } from '../agent-activity.mjs';
 import { paneReadyScript } from '../pane-send.mjs';
 
@@ -170,4 +172,125 @@ test('the drawer: closing the last conversation leaves it empty rather than star
   assert.match(panel, /if \(!this\.sessions\.length\) \{\s+return;\s+\}/);
   // Empty, it offers three prompts that fill a new conversation's box without sending (onboarding P4, R16).
   assert.match(panel, /v-if="!loading && !sessions\.length"\n\s+pad="4"\n\s+data-testid="agent-panel-start"[\s\S]*?@click="pickPrompt\(prompt\)"/);
+});
+
+/* ── Antigravity (agy-session.sh) ─────────────────────────────────────────────────────────────── */
+
+const UUID = '5e4ae061-0f24-4e9a-bb0e-6a4f1eeb1521';
+const step = (o) => ({ created_at: at(IDLE), status: 'DONE', ...o });
+const asked = step({ type: 'USER_INPUT', source: 'USER_EXPLICIT', content: 'do it' });
+const called = (name = 'run_command') => step({ type: 'PLANNER_RESPONSE', source: 'MODEL', tool_calls: [{ name, args: {} }] });
+const answered = step({ type: 'GENERIC', source: 'MODEL', content: 'Created At: 2026-11-02T11:28:00Z\nCompleted At: 2026-11-02T11:28:01Z' });
+const replied = step({ type: 'PLANNER_RESPONSE', source: 'MODEL', content: 'Done.' });
+const RULE = '─'.repeat(80);
+/** agy at its prompt, as the pane draws it. */
+const IDLE_SCREEN = [RULE, '>', RULE, '? for shortcuts                                    auto · Gemini 4 Neon · medium'].join('\n');
+const stop = (over = {}) => ({
+  event: 'Stop', at: at(IDLE), terminationReason: 'NO_TOOL_CALL', fullyIdle: true, cli: 'agy', ...over
+});
+
+const agyPane = (over = {}) => ({
+  command:      '/bin/bash /seed/agy-session.sh \'/workspace/.queue/agent-1\' \'/workspace/sessions/agent-1.id\'',
+  windows:      1,
+  agys:         1,
+  children:     [],
+  conversation: UUID,
+  queued:       false,
+  status:       {
+    at: at(IDLE), conversation: UUID, state: 'idle', confirming: false, queued: 0, tasks: 0, subagents: [{ name: 'self', role: 'r', status: 'completed' }],
+  },
+  hook:         stop(),
+  steps:        [asked, called(), answered, replied],
+  screen:       IDLE_SCREEN,
+  activity:     [IDLE],
+  ...over,
+});
+const withStatus = (over) => agyPane({ status: { ...agyPane().status, ...over } });
+
+test('an Antigravity pane idle past the limit, its turn over, may close', () => {
+  assert.equal(decide(agyPane(), NOW), '');
+});
+
+test('an agy pane closes only with one agy in it and a uuid to resume it by', () => {
+  assert.match(decide(agyPane({ agys: 0 }), NOW), /not one agy/);
+  assert.match(decide(agyPane({ agys: 2 }), NOW), /not one agy/);
+  assert.match(decide(agyPane({ windows: 2 }), NOW), /not one agy/);
+  // agy-session.sh resumes by the uuid alone: with none, its next start is a new conversation.
+  assert.match(decide(agyPane({ conversation: '' }), NOW), /resume/);
+  assert.match(decide(agyPane({ conversation: undefined }), NOW), /resume/);
+  assert.match(decide(agyPane({ conversation: 'not-a-conversation' }), NOW), /resume/);
+});
+
+test('agy working by its own state stays', () => {
+  for (const state of ['working', 'tool_use', 'initializing', 'reviewing', 'authenticating', 'error', '']) {
+    assert.match(decide(withStatus({ state }), NOW), /Antigravity says it is/, state);
+  }
+  assert.match(decide(withStatus({ confirming: true }), NOW), /not idle/, 'a permission it is asking for');
+  assert.match(decide(withStatus({ tasks: 1 }), NOW), /not idle/, 'a background task');
+  assert.match(decide(withStatus({ subagents: [{ name: 'self', role: 'r', status: 'running' }] }), NOW), /not idle/, 'a subagent');
+  assert.match(decide(agyPane({ screen: `${ RULE }\n>\n${ RULE }\nesc to cancel                    auto · Gemini 4 Neon · medium` }), NOW), /not idle/, 'a turn its footer says is running');
+  assert.match(decide(agyPane({ hook: stop({ fullyIdle: false }) }), NOW), /not idle/, 'a Stop that waits on background work');
+});
+
+test('a question agy is waiting on stays', () => {
+  const question = agyPane({ steps: [asked, called('ask_question')], hook: { event: 'PostInvocation', at: at(IDLE), cli: 'agy' } });
+
+  assert.notEqual(decide(question, NOW), '');
+  const dialog = fs.readFileSync(new URL('./fixtures/agy/screens/question-dialog.txt', import.meta.url), 'utf8').split('\n').filter((l) => !l.startsWith('#')).join('\n');
+
+  assert.match(decide({ ...question, screen: dialog }, NOW), /not idle: Waiting for your answer/);
+});
+
+test('a prompt queued for agy stays, in the queue directory or in its own input queue', () => {
+  assert.match(decide(agyPane({ queued: true }), NOW), /prompt is waiting/);
+  assert.match(decide(withStatus({ queued: 1 }), NOW), /queue/);
+  assert.match(decide(agyPane({ screen: `▸ and the tests too (alt+m to send immediately)\n${ IDLE_SCREEN }` }), NOW), /queue/);
+});
+
+test('agy active in the last thirty minutes stays, and so does one whose activity cannot be read', () => {
+  assert.match(decide(agyPane({ activity: [IDLE, NOW - IDLE_MS + 60_000] }), NOW), /active/);
+  assert.match(decide(agyPane({ activity: [IDLE, NaN] }), NOW), /could not be read/);
+  assert.match(decide(agyPane({ activity: [] }), NOW), /could not be read/);
+});
+
+test('a process under agy stays, unless it is an MCP server: an idle agy runs none', () => {
+  assert.match(decide(agyPane({ children: ['/bin/bash -c yarn test'] }), NOW), /running under agy/);
+  assert.match(decide(agyPane({ children: ['npx -y figma-developer-mcp --stdio', 'node vite.js'] }), NOW), /running under agy/);
+  assert.equal(decide(agyPane({ children: ['npx -y figma-developer-mcp --stdio'] }), NOW), '');
+});
+
+test('agy\'s state, transcript or screen that cannot be read keeps it', () => {
+  assert.match(decide(agyPane({ status: null }), NOW), /state could not be read/);
+  assert.match(decide(withStatus({ conversation: '0e1c0de9-22b1-4baf-a5b2-1835e72cd51f' }), NOW), /state could not be read/, 'another conversation\'s');
+  assert.match(decide(agyPane({ steps: null }), NOW), /transcript could not be read/);
+  assert.match(decide(agyPane({ screen: null }), NOW), /screen could not be read/);
+  assert.match(decide(agyPane({ steps: [] }), NOW), /no finished turn/);
+});
+
+test('a turn agy\'s steps leave open stays, unless agy stopped it short after its last step', () => {
+  const open = [asked, called(), answered];
+
+  assert.match(decide(agyPane({ steps: [asked, called()] }), NOW), /not ended/, 'a call with no result');
+  assert.match(decide(agyPane({ steps: open }), NOW), /not ended/, 'a result the model has not answered');
+  assert.match(decide(agyPane({ steps: [asked] }), NOW), /not ended/, 'a prompt with no reply');
+  assert.match(decide(agyPane({ steps: open, hook: stop() }), NOW), /not ended/, 'a Stop for a reply that is not in the steps is not believed');
+  // An error goes to agy's database, not its transcript (2 of the 25 rested by hand on 2026-12-03).
+  assert.equal(decide(agyPane({ steps: open, hook: stop({ terminationReason: 'ERROR', error: 'transport error (NotFound, HTTP 404)' }) }), NOW), '');
+  assert.equal(decide(agyPane({ steps: open, hook: stop({ terminationReason: 'USER_CANCELED' }) }), NOW), '');
+  assert.match(decide(agyPane({ steps: open, hook: stop({ terminationReason: 'ERROR', at: at(IDLE - 60_000) }) }), NOW), /not ended/, 'a Stop before the last step was an earlier turn\'s');
+});
+
+test('the last thing that happened in an agy transcript is its newest step', () => {
+  assert.equal(lastStepMs([step({ created_at: at(IDLE - 5000) }), step({}), { type: 'CHECKPOINT' }]), IDLE);
+  assert.ok(Number.isNaN(lastStepMs([{ type: 'CHECKPOINT' }])));
+  assert.ok(Number.isNaN(lastStepMs(null)));
+});
+
+test('agy\'s reader travels beside it in /seed, and its panes are read as agy\'s', () => {
+  const genSeed = fs.readFileSync(new URL('../../../scripts/gen-seed.mjs', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../seed/agent/rest-idle.mjs', import.meta.url), 'utf8');
+
+  assert.match(genSeed, /const SHARED = \[[^\]]*'agy-state\.mjs', 'agy-listing\.mjs'/);
+  assert.match(source, /await import\('\.\/agy-state\.mjs'\)/);
+  assert.match(source, /\/agy-session\\\.sh\/\.test\(row\.command\) \? readAgyConversation : readConversation/);
 });
