@@ -396,6 +396,8 @@ export default {
   min-width:     0;
   font-size:     15px;
   line-height:   20px;
+  white-space:   normal;
+  text-align:    left;
   overflow-wrap: anywhere;
 }
 

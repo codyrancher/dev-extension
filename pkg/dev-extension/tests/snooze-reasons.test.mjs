@@ -165,6 +165,8 @@ test('the menu: the last three reasons one press each and "Snooze with a reason�
 
   assert.deepEqual(reasonRows(card, reasons).map((r) => r.label), ['Snooze: A', 'Snooze: B', 'Snooze: C', 'Snooze with a reason…']);
   assert.deepEqual(reasonRows({ key: 'c', task: 'agent-plan' }, reasons), []);
+  // Before the first reason, nothing to pick: a new one.
+  assert.deepEqual(reasonRows(card, []).map((r) => r.label), ['Snooze with a new reason…']);
   const actions = withReasonRows(nextUpRowActions(card), card, reasons.slice(0, 1));
   const ids = actions.menu.map((m) => m.id);
 
@@ -213,6 +215,8 @@ test('the comment that brought a card back, in one short line, and Done from Sno
   assert.equal(myWorkExcerpt('word '.repeat(60)).length <= 161, true);
   assert.match(myWorkExcerpt('word '.repeat(60)), /word…$/);
   assert.equal(myWorkExcerpt(''), '');
+  // A template's headings and bold labels are left out; paragraphs are joined with " · ".
+  assert.equal(myWorkExcerpt('### Title\nModal closes outside\n\n**Steps**\nPress inside, release outside.'), 'Modal closes outside · Press inside, release outside.');
   const mark = { reason: 'r', at: T0, was: fingerprintOf(prCard(), 'me') };
   const woke = wokeBy(prCard({ heardAt: later(2), heardBy: 'ana', heardText: 'Merged, please retest.' }), mark, 'me');
 

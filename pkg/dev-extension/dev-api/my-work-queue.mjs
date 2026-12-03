@@ -56,7 +56,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 19 (2026-12-03): `heardText`, that comment in one short line, said where the card comes back from Snoozed.
 // 20 (2026-12-03): a bot's comment is not heard (a CI retry note brought a snoozed card back).
 // 21 (2026-12-03): a bot by GitHub's own word (the author's __typename), whatever its login (Mergify's merge-queue note).
-export const MY_WORK_SHOW_VERSION = 21;
+// 22 (2026-12-03): `heardText` without headings, its paragraphs joined with " · ".
+export const MY_WORK_SHOW_VERSION = 22;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -215,10 +216,15 @@ const myWorkSame = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b)
  * HTML comments and its links' targets left out, at most 160 characters, cut at a word.
  */
 export function myWorkExcerpt(body) {
+  // A heading, or a line that is bold and nothing else, is a template's label ("Title"), not what was said; paragraphs
+  // are joined with " · " so two of them do not run together (the design review's fifth round).
   const text = String(body || '')
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/```[\s\S]*?```/g, ' [code] ')
-    .split('\n').filter((line) => !/^\s*>/.test(line)).map((line) => line.replace(/^\s*#+\s+/, '')).join(' ')
+    .split(/\n\s*\n/)
+    .map((para) => para.split('\n').filter((line) => !/^\s*>/.test(line) && !/^\s*#+\s/.test(line) && !/^\s*(\*\*|__)[^*_]+(\*\*|__)\s*:?\s*$/.test(line)).join(' ').trim())
+    .filter(Boolean)
+    .join(' · ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' [image] ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/<[^>]+>/g, ' ')

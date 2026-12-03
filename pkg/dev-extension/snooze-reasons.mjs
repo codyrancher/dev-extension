@@ -36,7 +36,7 @@ export const REASON_NAME_MAX = 60;
  * (the design review: the soft ones faded on white). Not green or red (approved, changes asked), not the link's blue
  * (a label beside Snooze again read as a second button), not amber (Back from Snoozed), not gray (For a while).
  */
-export const REASON_COLORS = ['#8250df', '#0e7c86', '#bf3989', '#953800', '#5f6b00'];
+export const REASON_COLORS = ['#8250df', '#0e7c86', '#bf3989', '#953800', '#5f6b00', '#3e4aa8', '#c2410c', '#9a1b8f'];
 
 /** The timed snoozes' group, drawn as a neutral label of the same shape. */
 export const FOR_A_WHILE_COLOR = '#6e7781';
@@ -331,9 +331,10 @@ export function reasonRows(item, reasons = [], { most = 3 } = {}) {
     return [];
   }
 
+  // Before the first reason there is nothing to pick: "Name a reason…" (the design review's fifth round).
   return [
     ...(reasons || []).slice(0, most).map((r) => ({ id: `reason:${ r.id }`, label: `Snooze: ${ r.name }`, reason: r.id, group: 'reasons' })),
-    { id: 'reason-pick', label: 'Snooze with a reason…', group: 'reasons' },
+    { id: 'reason-pick', label: (reasons || []).length ? 'Snooze with a reason…' : 'Snooze with a new reason…', group: 'reasons' },
   ];
 }
 
@@ -378,5 +379,6 @@ export function snoozedGroups(asleep = [], focus = {}, reasons = snoozeReasons(f
     }
   }
 
-  return [...byReason.values(), forAWhile].filter((g) => g.items.length);
+  // In the order of their names, which a snooze does not move (the design review: the groups swapped places after Done).
+  return [...[...byReason.values()].sort((a, b) => a.name.localeCompare(b.name)), forAWhile].filter((g) => g.items.length);
 }

@@ -40,6 +40,11 @@ export default {
       type:    Number,
       default: () => Date.now(),
     },
+    /** What the last press here did, `{ text, undo? }`, or null: said under the heading, with Undo. */
+    note: {
+      type:    Object,
+      default: null,
+    },
   },
 
   emits: ['unsnooze', 'edit', 'change', 'done'],
@@ -151,6 +156,28 @@ export default {
         Edit reasons
       </UiButton>
     </Row>
+    <Row
+      v-if="note"
+      gap="2"
+      align="baseline"
+      wrap
+      role="status"
+      data-testid="workbench-snoozed-note"
+    >
+      <UiText size="sm">
+        {{ note.text }}
+      </UiText>
+      <UiButton
+        v-if="note.undo"
+        variant="link"
+        size="small"
+        flush
+        data-testid="workbench-snoozed-undo"
+        @click="note.undo($event)"
+      >
+        Undo
+      </UiButton>
+    </Row>
     <Stack
       v-for="group in groups"
       :key="group.id"
@@ -215,6 +242,8 @@ export default {
             a timed one one) and Done. Beside the row on a desktop, so every Unsnooze is in one column; under it on a phone.
           -->
           <template #[actionsSlot]>
+            <!-- As wide as its words, beside the row or under it (the design review: full-width on a phone, it filled the section). -->
+            <Row>
             <UiSplitButton
               v-if="rowMenu(entry.item, group).length"
               variant="secondary"
@@ -239,6 +268,7 @@ export default {
             >
               Unsnooze
             </UiButton>
+            </Row>
           </template>
         </UiListRow>
       </UiList>

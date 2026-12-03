@@ -63,7 +63,7 @@ const SNOOZE_CAPTIONS = { reasons: 'Snooze until it changes', later: 'Snooze for
 /** A snooze row's words under its caption: "Snooze: Waiting on the backend" → "Waiting on the backend", "Snooze 1 hour" → "1 hour". */
 const snoozeWords = (label) => {
   const rest = String(label || '').replace(/^Snooze:? /, '');
-  const words = rest === 'with a reason…' ? 'Pick or name a reason…' : rest;
+  const words = { 'with a reason…': 'Pick or name a reason…', 'with a new reason…': 'Name a reason…' }[rest] || rest;
 
   return `${ words.charAt(0).toUpperCase() }${ words.slice(1) }`;
 };
@@ -223,6 +223,8 @@ export default {
       whole: {},
       /** Snooze with a reason (snooze-reasons.mjs): the modal, `{ mode: 'pick' | 'edit', item }` or null, and its write. */
       reasonModal: null, reasonBusy: false, reasonError: '',
+      /** A snooze that did not save, by card key, for its Try again; and the Snoozed section's last outcome, with Undo. */
+      retries: {}, snoozedNote: null,
       /** The list as it was when focus went into it, held still (criterion 29), and its order then. */
       frozen: null, frozenAt: 0, frozenFlat: null, frozenRanks: null,
       /** What the live regions say: a new agent asking, and "N new" per group. */
@@ -2037,14 +2039,21 @@ export default {
       });
 
       if (!done.ok) {
+        // Said as what did not happen, not as the store's words (the design review's fifth round), with a way to try again.
+        const why = 'Couldn’t snooze it: Workbench can’t save right now.';
+
         if (this.reasonModal) {
-          this.reasonError = done.error || 'That did not save.';
+          this.reasonError = why;
         } else if (!done.cancelled) {
-          this.errors = { ...this.errors, [item.key]: done.error || 'That did not work.' };
+          this.errors = { ...this.errors, [item.key]: why };
+          this.retries = { ...this.retries, [item.key]: () => this.snoozeFor(item, { id, name }) };
         }
 
         return;
       }
+      const { [item.key]: _, ...retries } = this.retries;
+
+      this.retries = retries;
       this.reasonModal = null;
       this.settle(item, `✓ Snoozed: ${ label }, until it changes`, (press) => saveSnoozeReasons(clearSnoozeOps(item.key), press));
       this.clear(item);
@@ -2054,11 +2063,56 @@ export default {
 
     /** Done on a snoozed card, from Snoozed: off the list until it changes, its snoozes taken off in the same save. */
     async doneFromSnoozed(item) {
+      const undo = this.snoozedUndo(item, [{ op: 'delete', path: `focus.done.${ item.key }` }]);
       const done = await saveSnoozeReasons(doneFromSnoozedOps(item, snoozeKeyOf(item)), pressNow());
 
       if (done.ok) {
-        this.notice(`${ item.title } is done: off your list until it changes.`);
+        this.noteSnoozed(`✓ Done: ${ this.cardTitle(item) }, off your list until it changes`, undo);
+      } else {
+        this.noteSnoozed('Couldn’t mark it done: Workbench can’t save right now.');
       }
+    },
+
+    /** The Undo of a change made in Snoozed: its snoozes put back as they were, and `extra` (a Done taken off). */
+    snoozedUndo(item, extra = []) {
+      const focus = home.prefs?.focus || {};
+      const mark = focus.snoozedFor?.[item.key];
+      const until = focus.snoozed?.[snoozeKeyOf(item)];
+
+      return (press) => saveSnoozeReasons([
+        ...extra,
+        ...(mark ? [{ op: 'set', path: `focus.snoozedFor.${ item.key }`, value: mark }] : []),
+        ...(until ? [{ op: 'set', path: `focus.snoozed.${ snoozeKeyOf(item) }`, value: until }] : []),
+      ], press).then(() => {
+        this.snoozedNote = null;
+      });
+    },
+
+    /** What a press in Snoozed did, said at the top of the section a few seconds, with its Undo. */
+    noteSnoozed(text, undo = null) {
+      clearTimeout(this.snoozedNoteTimer);
+      this.snoozedNote = { text, undo };
+      this.snoozedNoteTimer = setTimeout(() => {
+        this.snoozedNote = null;
+      }, 8000);
+    },
+
+    /** Unsnooze from Snoozed: the card back in its section, said in Snoozed with Undo. */
+    async unsnoozeFromSnoozed(item) {
+      const undo = this.snoozedUndo(item);
+
+      await this.unsnooze(item);
+      this.noteSnoozed(`✓ Unsnoozed: ${ this.cardTitle(item) }`, undo);
+    },
+
+    /** A snooze that did not save, tried again from its card. */
+    retry(item) {
+      const again = this.retries[item.key];
+      const { [item.key]: _, ...retries } = this.retries;
+
+      this.retries = retries;
+      this.errors = { ...this.errors, [item.key]: '' };
+      again?.();
     },
 
     /** A card back from a snooze: its "snoozed before" line taken off, the card staying. */
@@ -2077,7 +2131,7 @@ export default {
       if (done.ok) {
         this.reasonModal = null;
       } else {
-        this.reasonError = done.error || 'That did not save.';
+        this.reasonError = 'Couldn’t save your reasons: Workbench can’t save right now.';
       }
     },
 
@@ -3050,13 +3104,22 @@ export default {
                         </template>.
                       </UiText>
                       <!-- What the comment said, so Snooze again or Dismiss is decided here (the design review's fifth round). -->
-                      <UiQuote
+                      <Box
                         v-if="wokeMap[item.key].excerpt"
-                        :lines="2"
-                        data-testid="next-up-woke-excerpt"
+                        max-width="72ch"
                       >
-                        {{ wokeMap[item.key].excerpt }}
-                      </UiQuote>
+                        <UiQuote
+                          :lines="2"
+                          data-testid="next-up-woke-excerpt"
+                        >
+                          <UiText
+                            size="sm"
+                            tone="secondary"
+                          >
+                            {{ wokeMap[item.key].excerpt }}
+                          </UiText>
+                        </UiQuote>
+                      </Box>
                       <!-- Two groups that wrap only between them: the reason and when, then its two buttons side by side. -->
                       <Row
                         gap="3"
@@ -3105,14 +3168,30 @@ export default {
                         </Row>
                       </Row>
                     </Stack>
-                    <UiText
+                    <Row
                       v-if="errors[item.key]"
-                      size="sm"
-                      tone="error"
-                      role="alert"
+                      gap="2"
+                      align="baseline"
+                      wrap
                     >
-                      {{ errors[item.key] }}
-                    </UiText>
+                      <UiText
+                        size="sm"
+                        tone="error"
+                        role="alert"
+                      >
+                        {{ errors[item.key] }}
+                      </UiText>
+                      <UiButton
+                        v-if="retries[item.key]"
+                        variant="link"
+                        size="small"
+                        flush
+                        data-testid="next-up-retry"
+                        @click="retry(item)"
+                      >
+                        Try again
+                      </UiButton>
+                    </Row>
                     <UiText
                       v-if="cleared[item.key]"
                       size="sm"
@@ -3307,7 +3386,8 @@ export default {
             :groups="snoozedSections"
             :title-of="cardTitle"
             :editable="reasons.length > 0"
-            @unsnooze="unsnooze"
+            :note="snoozedNote"
+            @unsnooze="unsnoozeFromSnoozed"
             @edit="openEditReasons"
             @change="openReasons"
             @done="doneFromSnoozed"

@@ -58,7 +58,7 @@ export default {
 
   data() {
     return {
-      view: this.mode, typed: '', names: {}, deleted: [], removing: '', REASON_NAME_MAX,
+      view: this.mode, typed: '', names: {}, deleted: [], removing: '', REASON_NAME_MAX, lastTry: null,
     };
   },
 
@@ -114,7 +114,7 @@ export default {
           key: 'cancel', variant: 'secondary', label: 'Cancel', press: () => (editing && this.mode === 'pick' ? this.back() : this.$emit('close')),
         },
         ...(editing ? [{
-          key: 'save', variant: 'primary', label: 'Save', disabled: !this.changed || !!this.problem || this.busy, testid: 'snooze-reasons-save', press: this.save,
+          key: 'save', variant: 'primary', label: this.error ? 'Try again' : 'Save', disabled: !this.changed || !!this.problem || this.busy, testid: 'snooze-reasons-save', press: this.save,
         }] : []),
       ];
     },
@@ -137,15 +137,24 @@ export default {
       return Number(this.asleep[id]) || 0;
     },
 
+    /** "2 snoozed", or nothing for a reason no card has (the design review: "none snoozed" was noise). */
     countSay(id) {
       const n = this.count(id);
 
-      return n ? `${ n } snoozed` : 'none snoozed';
+      return n ? `${ n } snoozed` : '';
+    },
+
+    /** The last snooze asked for, asked again after it could not be saved. */
+    tryAgain() {
+      if (this.lastTry && !this.busy) {
+        this.$emit('snooze', this.lastTry);
+      }
     },
 
     pick(reason) {
       if (!this.busy) {
-        this.$emit('snooze', { id: reason.id });
+        this.lastTry = { id: reason.id };
+        this.$emit('snooze', this.lastTry);
       }
     },
 
@@ -155,7 +164,8 @@ export default {
       if (!name || this.busy) {
         return;
       }
-      this.$emit('snooze', this.typedReason ? { id: this.typedReason.id } : { name });
+      this.lastTry = this.typedReason ? { id: this.typedReason.id } : { name };
+      this.$emit('snooze', this.lastTry);
     },
 
     nameOf(r) {
@@ -210,7 +220,7 @@ export default {
     @close="$emit('close')"
   >
     <Box
-      v-bind="narrow ? { pad: 4, maxHeight: '80vh', scroll: 'y' } : {}"
+      v-bind="narrow ? { pad: 4, maxHeight: '90vh', scroll: 'y' } : {}"
       :data-testid="narrow ? 'snooze-reasons' : null"
     >
     <Stack :gap="narrow ? 4 : 0">
@@ -243,8 +253,12 @@ export default {
           saying why.
         </UiText>
       </Stack>
-      <Stack
+      <!-- On a phone the list scrolls on its own, so the new reason and the buttons stay in sight (the design review). -->
+      <Box
         v-if="reasons.length"
+        v-bind="narrow ? { maxHeight: '34vh', scroll: 'y' } : {}"
+      >
+      <Stack
         gap="1"
         role="group"
         aria-label="Your reasons"
@@ -278,6 +292,7 @@ export default {
               {{ r.name }}
             </UiBadge>
             <UiText
+              v-if="count(r.id)"
               size="xs"
               tone="muted"
               tabular
@@ -287,6 +302,7 @@ export default {
           </Row>
         </UiMenuItem>
       </Stack>
+      </Box>
       <Stack gap="1">
         <UiText
           size="xs"
@@ -335,14 +351,31 @@ export default {
           That is your reason “{{ typedReason.name }}”, marked above: Snooze uses it.
         </UiText>
       </Stack>
-      <UiText
+      <Row
         v-if="error"
-        size="sm"
-        tone="error"
-        role="alert"
+        gap="2"
+        align="baseline"
+        wrap
       >
-        {{ error }}
-      </UiText>
+        <UiText
+          size="sm"
+          tone="error"
+          role="alert"
+        >
+          {{ error }}
+        </UiText>
+        <UiButton
+          v-if="lastTry"
+          variant="link"
+          size="small"
+          flush
+          :disabled="busy"
+          data-testid="snooze-reasons-retry"
+          @click="tryAgain"
+        >
+          Try again
+        </UiButton>
+      </Row>
     </Stack>
 
     <!-- Edit: each reason's name, and Delete, which brings its cards back. -->
@@ -364,8 +397,11 @@ export default {
       >
         No reasons yet. Snooze a card with a reason to add one.
       </UiText>
-      <Stack
+      <Box
         v-else
+        v-bind="narrow ? { maxHeight: '50vh', scroll: 'y' } : {}"
+      >
+      <Stack
         gap="2"
         data-testid="snooze-reasons-edit"
       >
@@ -422,6 +458,7 @@ export default {
                 />
               </Box>
               <UiText
+                v-if="count(r.id)"
                 size="xs"
                 tone="muted"
                 tabular
@@ -469,6 +506,7 @@ export default {
           </template>
         </Stack>
       </Stack>
+      </Box>
       <UiText
         v-if="problem || error"
         size="sm"
