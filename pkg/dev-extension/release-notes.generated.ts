@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.87609",
+    "date": "2026-12-03",
+    "summary": "In How it works, a skill's words that were cut short now end at a whole word."
+  },
+  {
     "version": "0.3.87608",
     "date": "2026-12-03",
     "summary": "What's new plays in every tab, and Current Live changes, in a Live tab only, makes and plays the tour of the Live build."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.858",
     "date": "2026-11-24",
     "summary": "Antigravity's first-run questions are answered for you, so a new conversation starts at once."
-  },
-  {
-    "version": "0.3.857",
-    "date": "2026-11-23",
-    "summary": "Workspace tabs are tidier, a new tab puts the cursor in its message box, and colors are easier to read."
   }
 ];
 
