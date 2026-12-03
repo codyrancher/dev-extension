@@ -132,7 +132,7 @@ const FIX = {
   ],
   journeyTitle: 'Every step, stage by stage',
   journey:      [
-    stage('fix', 'assess', 'Assess', 1, FIX_STAGES, 'The issue gets a workspace of its own, with the code and a browser. You need not watch: your list brings it back when the agent needs you.'),
+    stage('fix', 'assess', 'Assess', 1, FIX_STAGES, 'Your agent works out what is wrong, in a workspace of its own with the code and a browser. You need not watch: your list brings it back when the agent needs you.'),
     yours('fix-press', 'assess', 'You press Fix it', 'On the issue\'s card. With the Fix issues I\'m assigned automation on, it starts by itself when an issue is assigned to you.'),
     agent('fix-assess', 'assess', {
       skills:   ['my-issue-assess'],
@@ -247,7 +247,7 @@ const FIX = {
     }),
     yours('fix-read', 'code', 'You read it', 'The card comes back saying the fix is ready. Read the change, watch both videos and read the report. Ask the agent anything in its conversation.'),
 
-    stage('fix', 'draft', 'Draft PR', 3, FIX_STAGES, 'The fix goes to GitHub as a draft. Marking it ready is yours.'),
+    stage('fix', 'draft', 'Draft PR', 3, FIX_STAGES, 'The fix is on GitHub as a draft, for checks to run before anyone is asked to review it.'),
     yours('fix-open', 'draft', 'You press Open draft pull request', 'When you are happy with the fix, and not before.'),
     agent('fix-open-pr', 'draft', {
       skills:   ['my-pr-create', 'my-pr-fill-template', 'my-pr-checklist'],
@@ -302,7 +302,7 @@ const REVIEW = {
     title:   'Every comment is proven before you read it',
     lede:    'Separate agents review the pull request, each on one question. A fresh agent then tries to prove each comment, and anything the main branch already had is dropped. Nothing is posted until you say so.',
     stats:   [
-      { value: '8', label: 'review passes', detail: 'The list of what it must do, then seven checks' },
+      { value: '8', label: 'review passes', detail: 'A first read for bugs, then seven checks' },
       { value: '10 of 13', label: 'comments came with a video or screenshot', detail: 'In the 7 reviews posted this way' },
       { value: '2', label: 'demo videos', detail: 'The bug without the change, then with it' },
       { value: '0', label: 'comments posted without you', detail: 'You mark each one, then submit' },
@@ -345,7 +345,7 @@ const REVIEW = {
       id: 'criteria', icon: ICON.list, hue: 'violet', title: 'What it must do, written first', step: 'review-criteria', text: 'A numbered list from the issue and every comment on it, each item quoting the words that ask for it.',
     },
     {
-      id: 'passes', icon: ICON.show, hue: 'blue', title: 'Seven more passes, one question each', step: 'review-passes', text: 'What it must do, simpler code, side effects, reuse, tests, the design and accessibility, each a fresh agent.',
+      id: 'passes', icon: ICON.show, hue: 'blue', title: 'Seven checks, one question each', step: 'review-passes', text: 'What it must do, simpler code, side effects, reuse, tests, the design and accessibility, each a fresh agent.',
     },
     {
       id: 'proof', icon: ICON.shot, hue: 'orange', title: 'Each comment proven', step: 'review-verify', text: 'A video, a boxed screenshot or a failing test, ready to watch before anything is posted.',
@@ -359,7 +359,7 @@ const REVIEW = {
   ],
   journeyTitle: 'Every step, stage by stage',
   journey:      [
-    stage('review', 'agent', 'Agent review', 1, REVIEW_STAGES, 'The pull request gets a workspace of its own, and the review runs there while you do something else.'),
+    stage('review', 'agent', 'Agent review', 1, REVIEW_STAGES, 'Agents review the pull request in a workspace of its own, while you do something else.'),
     yours('review-press', 'agent', 'You press Start the review', 'On the pull request\'s card or page.'),
     agent('review-scope', 'agent', {
       skills:   ['my-pr-full-review'],
@@ -398,8 +398,8 @@ const REVIEW = {
     }),
     agent('review-passes', 'agent', {
       skills:   ['my-pr-review', 'my-pr-review-acceptance-verify', 'my-pr-review-simplify', 'my-pr-review-side-effects', 'my-pr-review-component-reuse', 'my-pr-review-test-coverage', 'my-pr-review-design-fidelity', 'my-pr-review-a11y'],
-      title:    'Seven more passes, each on one question',
-      text:     'A first reviewer reads the change for bugs. Then seven more passes, each a fresh agent that has not seen the others\' results, look at one thing each.',
+      title:    'A read for bugs, then seven checks',
+      text:     'A first reviewer reads the change for bugs. Then seven checks, each a fresh agent that has not seen the others\' results, look at one thing each.',
       evidence: [
         { icon: ICON.check, label: 'A verdict on each item of the list', where: WHERE.artifacts },
         { icon: ICON.show, label: 'Accessibility measured in each state', where: WHERE.artifacts },

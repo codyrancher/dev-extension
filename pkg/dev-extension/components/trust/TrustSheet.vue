@@ -422,10 +422,8 @@ export default {
                   <UiText sr-only>
                     Leads to
                   </UiText>
-                  {{ tileWhere(e) }}
-                  <UiText aria-hidden="true">
-                    →
-                  </UiText>
+                  <!-- One line, with no space before the arrow: a no-break space keeps it with the last word. -->
+                  {{ tileWhere(e) }}<UiText aria-hidden="true">&nbsp;→</UiText>
                 </UiText>
               </template>
             </UiFeature>
