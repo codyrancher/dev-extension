@@ -119,6 +119,11 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /** As wide as its words on a phone too, where a split button otherwise fills its row (a list row's own control). */
+    fit: {
+      type:    Boolean,
+      default: false,
+    },
     /** The work the press started is running: a spinner in the main half, both halves aria-disabled and deaf to presses, never drawn disabled (criterion 22). */
     busy: {
       type:    Boolean,
@@ -297,7 +302,7 @@ export default {
   <div
     v-clean-tooltip="title || undefined"
     class="split-btn"
-    :class="{ 'split-btn--block': block, 'split-btn--small': small, 'split-btn--pulse': pulse && !spinning && !disabled }"
+    :class="{ 'split-btn--block': block, 'split-btn--fit': fit, 'split-btn--small': small, 'split-btn--pulse': pulse && !spinning && !disabled }"
   >
     <button
       type="button"
@@ -566,6 +571,11 @@ export default {
 @media (max-width: 760px) {
   .split-btn {
     width: 100%;
+  }
+
+  .split-btn.split-btn--fit {
+    width:      auto;
+    align-self: flex-start;
   }
 
   .split-btn .split-btn__main {

@@ -353,8 +353,8 @@
     },
     "UiSplitButton": {
       "source": "components/SplitButton.vue",
-      "purpose": "Primary action with secondary dropdown menu; `menu` gives the caret rows of its own (dividers kept, never the face), `menuMin`/`menuMax` bound its width, `faceMin` sets a minimum face width, `faceDisabled` disables the face alone, `rightIcon` follows the face's label; `pulse` breathes the whole control (an accent halo) while what it opens is unseen; `variant` danger is a destructive action (the secondary's shape in the error color, tinted under a pointer and a press)",
-      "props": ["label", "options", "value", "variant", "disabled", "block", "busy", "done", "doneLabel", "moreSheet", "moreLabel", "small", "menu", "menuMin", "menuMax", "faceMin", "faceDisabled", "rightIcon", "pulse"],
+      "purpose": "Primary action with secondary dropdown menu; `menu` gives the caret rows of its own (dividers kept, never the face), `menuMin`/`menuMax` bound its width, `faceMin` sets a minimum face width, `faceDisabled` disables the face alone, `rightIcon` follows the face's label; `fit` keeps it as wide as its words on a phone (where it otherwise fills its row); `pulse` breathes the whole control (an accent halo) while what it opens is unseen; `variant` danger is a destructive action (the secondary's shape in the error color, tinted under a pointer and a press)",
+      "props": ["label", "options", "value", "variant", "disabled", "block", "fit", "busy", "done", "doneLabel", "moreSheet", "moreLabel", "small", "menu", "menuMin", "menuMax", "faceMin", "faceDisabled", "rightIcon", "pulse"],
       "replaces": ["div.split-btn"]
     },
     "UiNavItem": {

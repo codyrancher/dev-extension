@@ -5,7 +5,7 @@
  * used first) and then those snoozed for a while, one row each with Unsnooze. Edit reasons opens the reasons.
  */
 import {
-  Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiLink, UiList, UiListRow, UiSplitButton, UiText,
+  Box, Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiLink, UiList, UiListRow, UiSplitButton, UiText,
 } from '../../ui';
 import { agoOf } from '../../assistant-feed.mjs';
 import { reasonSnoozable } from '../../snooze-reasons.mjs';
@@ -15,7 +15,7 @@ export default {
   name: 'SnoozedSection',
 
   components: {
-    Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiLink, UiList, UiListRow, UiSplitButton, UiText,
+    Box, Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiLink, UiList, UiListRow, UiSplitButton, UiText,
   },
 
   mixins: [NarrowMixin],
@@ -156,28 +156,35 @@ export default {
         Edit reasons
       </UiButton>
     </Row>
-    <Row
+    <!-- The same row a card's outcome is (✓ what happened, Undo at its end), so both read as one thing (the design review). -->
+    <Box
       v-if="note"
-      gap="2"
-      align="baseline"
-      wrap
+      bordered
+      radius="card"
+      pad="3"
       role="status"
       data-testid="workbench-snoozed-note"
     >
-      <UiText size="sm">
-        {{ note.text }}
-      </UiText>
-      <UiButton
-        v-if="note.undo"
-        variant="link"
-        size="small"
-        flush
-        data-testid="workbench-snoozed-undo"
-        @click="note.undo($event)"
+      <Row
+        gap="2"
+        align="center"
       >
-        Undo
-      </UiButton>
-    </Row>
+        <UiText size="sm">
+          {{ note.text }}
+        </UiText>
+        <Spacer />
+        <UiButton
+          v-if="note.undo"
+          variant="link"
+          size="small"
+          flush
+          data-testid="workbench-snoozed-undo"
+          @click="note.undo($event)"
+        >
+          Undo
+        </UiButton>
+      </Row>
+    </Box>
     <Stack
       v-for="group in groups"
       :key="group.id"
@@ -248,6 +255,7 @@ export default {
               v-if="rowMenu(entry.item, group).length"
               variant="secondary"
               small
+              fit
               :options="[{ id: 'unsnooze', label: 'Unsnooze' }]"
               value="unsnooze"
               label="Unsnooze"

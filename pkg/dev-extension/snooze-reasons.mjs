@@ -36,16 +36,23 @@ export const REASON_NAME_MAX = 60;
  * (the design review: the soft ones faded on white). Not green or red (approved, changes asked), not the link's blue
  * (a label beside Snooze again read as a second button), not amber (Back from Snoozed), not gray (For a while).
  */
-export const REASON_COLORS = ['#8250df', '#0e7c86', '#bf3989', '#953800', '#5f6b00', '#3e4aa8', '#c2410c', '#9a1b8f'];
+// Six that stay apart at a label's size (the design review: an orange beside a brown, a magenta beside a pink, were one).
+export const REASON_COLORS = ['#8250df', '#0e7c86', '#bf3989', '#953800', '#5f6b00', '#3e4aa8'];
 
 /** The timed snoozes' group, drawn as a neutral label of the same shape. */
 export const FOR_A_WHILE_COLOR = '#6e7781';
 
-/** The color a new reason gets: the first no reason has yet, else the next round the list. */
+/** The color a new reason gets: the one fewest reasons have (the first of those in the list), so a new one never shares while another is free. */
 export function nextReasonColor(reasons = []) {
-  const used = new Set((reasons || []).map((r) => r.color));
+  const uses = new Map(REASON_COLORS.map((c) => [c, 0]));
 
-  return REASON_COLORS.find((c) => !used.has(c)) || REASON_COLORS[(reasons || []).length % REASON_COLORS.length];
+  for (const r of reasons || []) {
+    if (uses.has(r.color)) {
+      uses.set(r.color, uses.get(r.color) + 1);
+    }
+  }
+
+  return REASON_COLORS.reduce((best, c) => (uses.get(c) < uses.get(best) ? c : best), REASON_COLORS[0]);
 }
 
 const time = (v) => {

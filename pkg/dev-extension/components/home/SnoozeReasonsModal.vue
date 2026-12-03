@@ -6,7 +6,7 @@
  * The widget does the writes (NextUpWidget: home/next-up-run.ts saveSnoozeReasons); this only asks.
  */
 import {
-  Box, Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiIconButton, UiInput, UiMenuItem, UiModal, UiPopover, UiText,
+  Box, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiDot, UiHeading, UiIconButton, UiInput, UiMenuItem, UiModal, UiPopover, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 import {
@@ -17,7 +17,7 @@ export default {
   name: 'SnoozeReasonsModal',
 
   components: {
-    Box, Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiIconButton, UiInput, UiMenuItem, UiModal, UiPopover, UiText,
+    Box, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiDot, UiHeading, UiIconButton, UiInput, UiMenuItem, UiModal, UiPopover, UiText,
   },
 
   mixins: [NarrowMixin],
@@ -63,6 +63,11 @@ export default {
   },
 
   computed: {
+    /** A snooze that could not be saved, waiting to be tried again (the main button says so). */
+    retrying() {
+      return !!this.error && !!this.lastTry;
+    },
+
     /** The name a typed reason is kept as. */
     keptName() {
       return reasonName(this.typed);
@@ -117,6 +122,15 @@ export default {
           key: 'save', variant: 'primary', label: this.error ? 'Try again' : 'Save', disabled: !this.changed || !!this.problem || this.busy, testid: 'snooze-reasons-save', press: this.save,
         }] : []),
       ];
+    },
+  },
+
+  watch: {
+    /** Typing after a save that failed is a new snooze, not that one again: the button says Snooze. */
+    typed() {
+      if (this.error) {
+        this.lastTry = null;
+      }
     },
   },
 
@@ -256,7 +270,7 @@ export default {
       <!-- On a phone the list scrolls on its own, so the new reason and the buttons stay in sight (the design review). -->
       <Box
         v-if="reasons.length"
-        v-bind="narrow ? { maxHeight: '34vh', scroll: 'y' } : {}"
+        v-bind="narrow ? { maxHeight: '40vh', scroll: 'y' } : {}"
       >
       <Stack
         gap="1"
@@ -271,6 +285,28 @@ export default {
         >
           Your reasons
         </UiText>
+        <!-- On a phone the reasons wrap side by side, each a chip in its color: ten in a few lines, nothing hidden below. -->
+        <Row
+          v-if="narrow"
+          gap="2"
+          wrap
+        >
+          <UiChip
+            v-for="r in reasons"
+            :key="r.id"
+            size="sm"
+            :color="r.color"
+            :selected="!!typedReason && typedReason.id === r.id"
+            :disabled="busy"
+            :data-testid="`snooze-reason-${ r.id }`"
+            @click="pick(r)"
+          >
+            {{ r.name }}<template v-if="count(r.id)">
+              · {{ count(r.id) }}
+            </template>
+          </UiChip>
+        </Row>
+        <template v-else>
         <UiMenuItem
           v-for="r in reasons"
           :key="r.id"
@@ -301,6 +337,7 @@ export default {
             </UiText>
           </Row>
         </UiMenuItem>
+        </template>
       </Stack>
       </Box>
       <Stack gap="1">
@@ -325,13 +362,14 @@ export default {
               @keydown.enter="snoozeTyped"
             />
           </Box>
+          <!-- After a save that failed, the one way to try it again (the design review: a link beside it made two). -->
           <UiButton
             variant="primary"
-            :disabled="!typed.trim() || busy"
+            :disabled="busy || (!retrying && !typed.trim())"
             data-testid="snooze-reason-new-snooze"
-            @click="snoozeTyped"
+            @click="retrying ? tryAgain() : snoozeTyped()"
           >
-            Snooze
+            {{ retrying ? 'Try again' : 'Snooze' }}
           </UiButton>
         </Row>
         <!-- Said while typing, not found after: a long name is kept to its first words. -->
@@ -364,17 +402,6 @@ export default {
         >
           {{ error }}
         </UiText>
-        <UiButton
-          v-if="lastTry"
-          variant="link"
-          size="small"
-          flush
-          :disabled="busy"
-          data-testid="snooze-reasons-retry"
-          @click="tryAgain"
-        >
-          Try again
-        </UiButton>
       </Row>
     </Stack>
 
