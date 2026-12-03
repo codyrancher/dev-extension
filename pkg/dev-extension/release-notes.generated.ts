@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.87604",
+    "date": "2026-12-03",
+    "summary": "Snooze a Workbench card for a reason until someone moves it: your reasons are kept like labels, snoozed cards wait in their own section, and a card that comes back says why."
+  },
+  {
     "version": "0.3.87603",
     "date": "2026-12-02",
     "summary": "The Workbench has one filter with Repository and Milestone in it, and an Assistant that suggests what to work on and says what needs you; My Work keeps updating when GitHub is slow."
