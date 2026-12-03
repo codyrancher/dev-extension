@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.87607",
+    "date": "2026-12-03",
+    "summary": "Guided tours is now What's new: the tour of what this version changed, for everyone, and for an admin the tour of the Live build."
+  },
+  {
     "version": "0.3.87606",
     "date": "2026-12-03",
     "summary": "Guided tours: the Workbench menu lists this Rancher's tours and plays them over the real page, and an admin can ask the Live workspace's agent for a tour of what Live changed."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.856",
     "date": "2026-11-23",
     "summary": "Toolbars group their tables, and cloud credentials for new Ranchers are chosen in a redesigned section."
-  },
-  {
-    "version": "0.3.855",
-    "date": "2026-11-22",
-    "summary": "Dev waits until its services are ready before it opens, and Settings links straight to each section."
   }
 ];
 

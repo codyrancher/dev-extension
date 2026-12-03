@@ -1,1 +1,1 @@
-0.3.87606	784e4c497b803d4d	Guided tours: the Workbench menu lists this Rancher's tours and plays them over the real page, and an admin can ask the Live workspace's agent for a tour of what Live changed.
+0.3.87607	784e4c497b803d4d	Guided tours is now What's new: the tour of what this version changed, for everyone, and for an admin the tour of the Live build.
