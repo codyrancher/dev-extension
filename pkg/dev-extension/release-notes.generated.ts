@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.87605",
+    "date": "2026-12-03",
+    "summary": "How it works, on My Work and in each fix or review workspace, shows step by step how a fix or a review is made, which skills it follows, and the proof each one leaves."
+  },
+  {
     "version": "0.3.87604",
     "date": "2026-12-03",
     "summary": "Snooze a Workbench card for a reason until someone moves it: your reasons are kept like labels, snoozed cards wait in their own section, and a card that comes back says why."
