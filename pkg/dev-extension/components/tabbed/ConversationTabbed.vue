@@ -10,13 +10,19 @@
 //
 // And a second, `reorderable` (2026-11-23): its tabs can be dragged into another order, or moved with
 // Alt+Shift+Left/Right, and the strip says the new order (`reorder`) for its owner to keep and draw in
-// (tab-order.mjs). Off unless asked for. Everything else here is the shell's, unchanged, so any other
-// user of the fork looks exactly like a shell Tabbed. Keep it that way.
+// (tab-order.mjs). Off unless asked for.
+//
+// And a third (2026-12-03): a horizontal strip is one row that scrolls sideways, with the open tab kept on
+// screen (tab-scroll.mjs). A strip with more conversations than fit cut off the ones past its edge, the open one
+// included. The `tab-row-extras` slot sits after the scrolling tabs rather than inside them, so what a page puts
+// there (New, the closed conversations, the drawer's own close) stays put while the tabs scroll. When the tabs
+// fit, it looks as it did. Everything else here is the shell's, unchanged. Keep it that way.
 import head from 'lodash/head';
 import isEmpty from 'lodash/isEmpty';
 import { sortBy } from '@shell/utils/sort';
 import findIndex from 'lodash/findIndex';
 import { movedTabOrder, steppedTabOrder } from '../../tab-order.mjs';
+import { hiddenEdges, scrollToShow, wheelSideways } from '../../tab-scroll.mjs';
 
 // addObject/removeObject/findBy are the shell's own array helpers, inlined here rather than
 // imported from `@shell/utils/array`: that is a `.ts` file, and importing it pulls it into this
@@ -195,7 +201,36 @@ export default {
       dragging:      '',
       dropOn:        '',
       dropAfter:     false,
+      /** Whether tabs are scrolled past the strip's start and end, so that edge fades. */
+      edgeStart:     false,
+      edgeEnd:       false,
+      /** The tabs' names in order when the open one was last brought into view for a change of them. */
+      stripOrder:    '',
     };
+  },
+
+  mounted() {
+    // The strip's own width (a drawer dragged narrower) and each tab's (a title that arrives) can change with
+    // no tab being chosen, so the open tab is kept in view on those too.
+    if (typeof ResizeObserver !== 'undefined') {
+      this.stripObserver = new ResizeObserver((entries) => {
+        const active = this.$refs.tablist?.querySelector(':scope > li.tab.active');
+
+        if (entries.some((e) => e.target === this.$refs.tablist || e.target === active)) {
+          this.showActive();
+        } else {
+          this.noteEdges();
+        }
+      });
+    }
+    this.$nextTick(() => {
+      this.observeStrip();
+      this.showActive();
+    });
+  },
+
+  beforeUnmount() {
+    this.stripObserver?.disconnect();
   },
 
   computed: {
@@ -252,6 +287,21 @@ export default {
       } else if (useHash && activeTab?.name === windowHash) {
         this.select(activeTab.name);
       }
+
+      // A tab added, closed or moved: the open one can have been pushed out of view. A tab whose label alone
+      // changed (an unread reply) is none of those, and a strip scrolled along to look at it is left there.
+      const order = tabs.map((t) => t.name).join('\n');
+
+      if (order !== this.stripOrder) {
+        this.stripOrder = order;
+        this.$nextTick(() => {
+          this.observeStrip();
+          this.showActive();
+        });
+      }
+    },
+    activeTabName() {
+      this.$nextTick(() => this.showActive(true));
     },
     '$route.hash'() {
       if ( this.useHash ) {
@@ -388,6 +438,75 @@ export default {
       this.$nextTick(() => this.tabRefs[active.name]?.focus());
     },
 
+    /* ── Scrolling (a horizontal strip is one row that scrolls) ──────────────────────────────────── */
+
+    /** The open tab wholly on screen, clear of the faded edges: smoothly when the person chose it. */
+    showActive(smooth = false) {
+      const strip = this.$refs.tablist;
+      const tab = strip?.querySelector(':scope > li.tab.active');
+
+      if (!strip || this.sideTabs) {
+        return;
+      }
+      if (tab) {
+        const box = strip.getBoundingClientRect();
+        const at = tab.getBoundingClientRect();
+        const left = scrollToShow({
+          scrollLeft: strip.scrollLeft,
+          stripLeft:  box.left,
+          stripRight: box.right,
+          tabLeft:    at.left,
+          tabRight:   at.right,
+          inset:      parseFloat(getComputedStyle(strip).getPropertyValue('--strip-fade')) || 0,
+        });
+        const still = !smooth || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+
+        if (Math.abs(left - strip.scrollLeft) >= 1) {
+          strip.scrollTo({ left, behavior: still ? 'auto' : 'smooth' });
+        }
+      }
+      this.noteEdges();
+    },
+
+    noteEdges() {
+      const strip = this.$refs.tablist;
+
+      if (strip && !this.sideTabs) {
+        const { start, end } = hiddenEdges(strip);
+
+        this.edgeStart = start;
+        this.edgeEnd = end;
+      }
+    },
+
+    /** The strip and every tab in it, watched for a change of width. */
+    observeStrip() {
+      const strip = this.$refs.tablist;
+
+      if (!this.stripObserver || !strip || this.sideTabs) {
+        return;
+      }
+      this.stripObserver.disconnect();
+      this.stripObserver.observe(strip);
+      strip.querySelectorAll(':scope > li.tab').forEach((tab) => this.stripObserver.observe(tab));
+    },
+
+    /** An up-and-down wheel over the strip moves it sideways, until it is at that end; then the page has it. */
+    onStripWheel(event) {
+      const strip = this.$refs.tablist;
+      const by = strip && !this.sideTabs ? wheelSideways(event, strip.clientWidth) : 0;
+
+      if (!by) {
+        return;
+      }
+      const edges = hiddenEdges(strip);
+
+      if (by < 0 ? edges.start : edges.end) {
+        event.preventDefault();
+        strip.scrollBy({ left: by, behavior: 'instant' });
+      }
+    },
+
     selectNext(direction) {
       const { sortedTabs } = this;
       const currentIdx = sortedTabs.findIndex((x) => x.active);
@@ -443,107 +562,124 @@ export default {
     }"
     :data-testid="componentTestid"
   >
-    <ul
+    <!-- The row: the tabs, which scroll sideways, then the page's extras, which do not. -->
+    <div
       v-if="!hideTabs"
-      ref="tablist"
-      role="tablist"
-      class="tabs"
-      :class="{'clearfix':!sideTabs, 'vertical': sideTabs, 'horizontal': !sideTabs, 'remove-borders': removeBorders}"
-      :data-testid="`${componentTestid}-block`"
-      tabindex="0"
-      @keydown.right.prevent="(e) => (reorderable && e.altKey && e.shiftKey ? moveActive(1) : selectNext(1))"
-      @keydown.left.prevent="(e) => (reorderable && e.altKey && e.shiftKey ? moveActive(-1) : selectNext(-1))"
-      @keydown.down.prevent="selectNext(1)"
-      @keydown.up.prevent="selectNext(-1)"
+      class="tab-strip"
+      :class="{ 'tab-strip--side': sideTabs }"
     >
-      <!-- This is the tabs link... tabs appear here because they are injected from the "Tab" component -->
-      <li
-        v-for="tab in sortedTabs"
-        :id="tab.name"
-        :key="tab.name"
-        :data-testid="tab.name"
-        :class="{tab: true, active: tab.active, disabled: tab.disabled, error: (tab.error), dragging: dragging === tab.name, 'drop-before': dropOn === tab.name && !dropAfter, 'drop-after': dropOn === tab.name && dropAfter}"
-        :draggable="reorderable ? 'true' : null"
-        @dragstart="onDragStart(tab.name, $event)"
-        @dragover="onDragOver(tab.name, $event)"
-        @dragleave="onDragLeave(tab.name)"
-        @drop="onDrop(tab.name, $event)"
-        @dragend="onDragEnd"
-      >
-        <a
-          :id="`tab-${tab.name}`"
-          :ref="(el) => { if (el) tabRefs[tab.name] = el; }"
-          :data-testid="`btn-${tab.name}`"
-          :aria-controls="tab.name"
-          :aria-selected="tab.active"
-          :aria-label="tab.labelDisplay || ''"
-          role="tab"
-          :aria-keyshortcuts="reorderable ? 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight' : null"
-          :tabindex="tab.active ? '0' : '-1'"
-          @click.prevent="select(tab.name, $event)"
-          @keyup.enter.space="select(tab.name, $event)"
-        >
-          <!-- The tab header, overridable per tab; the default is the shell's own label markup. -->
-          <slot
-            name="tab-header"
-            :tab="tab"
-          >
-            <i
-              v-if="tab.labelIcon"
-              :class="`tab-label-icon icon ${tab.labelIcon}`"
-            />
-            <span>
-              {{ tab.labelDisplay }}
-            </span>
-            <span
-              v-if="tab.badge"
-              class="tab-badge"
-            >{{ tab.badge }}</span>
-          </slot>
-          <i
-            v-if="hasErrorIcon(tab)"
-            v-clean-tooltip="tab.errorIconTooltip || t('validation.tab')"
-            class="conditions-alert-icon icon-error"
-          />
-        </a>
-      </li>
-      <li
-        v-if="sideTabs && !sortedTabs.length"
-        class="tab disabled"
-      >
-        <a
-          href="#"
-          @click.prevent
-        >(None)</a>
-      </li>
       <ul
-        v-if="sideTabs && showTabsAddRemove"
-        class="tab-list-footer"
+        ref="tablist"
+        role="tablist"
+        class="tabs"
+        :class="{'clearfix':!sideTabs, 'vertical': sideTabs, 'horizontal': !sideTabs, 'remove-borders': removeBorders, 'fade-start': edgeStart, 'fade-end': edgeEnd}"
+        :data-testid="`${componentTestid}-block`"
+        tabindex="0"
+        @keydown.right.prevent="(e) => (reorderable && e.altKey && e.shiftKey ? moveActive(1) : selectNext(1))"
+        @keydown.left.prevent="(e) => (reorderable && e.altKey && e.shiftKey ? moveActive(-1) : selectNext(-1))"
+        @keydown.down.prevent="selectNext(1)"
+        @keydown.up.prevent="selectNext(-1)"
+        @scroll.passive="noteEdges"
+        @wheel="onStripWheel"
       >
-        <li>
-          <button
-            type="button"
-            class="btn bg-transparent"
-            data-testid="tab-list-add"
-            :aria-label="t('tabs.addItem')"
-            @click="tabAddClicked"
+        <!-- This is the tabs link... tabs appear here because they are injected from the "Tab" component -->
+        <li
+          v-for="tab in sortedTabs"
+          :id="tab.name"
+          :key="tab.name"
+          :data-testid="tab.name"
+          :class="{tab: true, active: tab.active, disabled: tab.disabled, error: (tab.error), dragging: dragging === tab.name, 'drop-before': dropOn === tab.name && !dropAfter, 'drop-after': dropOn === tab.name && dropAfter}"
+          :draggable="reorderable ? 'true' : null"
+          @dragstart="onDragStart(tab.name, $event)"
+          @dragover="onDragOver(tab.name, $event)"
+          @dragleave="onDragLeave(tab.name)"
+          @drop="onDrop(tab.name, $event)"
+          @dragend="onDragEnd"
+        >
+          <a
+            :id="`tab-${tab.name}`"
+            :ref="(el) => { if (el) tabRefs[tab.name] = el; }"
+            :data-testid="`btn-${tab.name}`"
+            :aria-controls="tab.name"
+            :aria-selected="tab.active"
+            :aria-label="tab.labelDisplay || ''"
+            role="tab"
+            :aria-keyshortcuts="reorderable ? 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight' : null"
+            :tabindex="tab.active ? '0' : '-1'"
+            @click.prevent="select(tab.name, $event)"
+            @keyup.enter.space="select(tab.name, $event)"
           >
-            <i class="icon icon-plus" />
-          </button>
-          <button
-            type="button"
-            class="btn bg-transparent"
-            :disabled="!sortedTabs.length"
-            data-testid="tab-list-remove"
-            :aria-label="t('tabs.removeItem')"
-            @click="tabRemoveClicked"
-          >
-            <i class="icon icon-minus" />
-          </button>
+            <!-- The tab header, overridable per tab; the default is the shell's own label markup. -->
+            <slot
+              name="tab-header"
+              :tab="tab"
+            >
+              <i
+                v-if="tab.labelIcon"
+                :class="`tab-label-icon icon ${tab.labelIcon}`"
+              />
+              <span>
+                {{ tab.labelDisplay }}
+              </span>
+              <span
+                v-if="tab.badge"
+                class="tab-badge"
+              >{{ tab.badge }}</span>
+            </slot>
+            <i
+              v-if="hasErrorIcon(tab)"
+              v-clean-tooltip="tab.errorIconTooltip || t('validation.tab')"
+              class="conditions-alert-icon icon-error"
+            />
+          </a>
         </li>
+        <li
+          v-if="sideTabs && !sortedTabs.length"
+          class="tab disabled"
+        >
+          <a
+            href="#"
+            @click.prevent
+          >(None)</a>
+        </li>
+        <ul
+          v-if="sideTabs && showTabsAddRemove"
+          class="tab-list-footer"
+        >
+          <li>
+            <button
+              type="button"
+              class="btn bg-transparent"
+              data-testid="tab-list-add"
+              :aria-label="t('tabs.addItem')"
+              @click="tabAddClicked"
+            >
+              <i class="icon icon-plus" />
+            </button>
+            <button
+              type="button"
+              class="btn bg-transparent"
+              :disabled="!sortedTabs.length"
+              data-testid="tab-list-remove"
+              :aria-label="t('tabs.removeItem')"
+              @click="tabRemoveClicked"
+            >
+              <i class="icon icon-minus" />
+            </button>
+          </li>
+        </ul>
+        <slot
+          v-if="sideTabs"
+          name="tab-row-extras"
+        />
       </ul>
-      <slot name="tab-row-extras" />
-    </ul>
+      <div
+        v-if="!sideTabs && $slots['tab-row-extras']"
+        class="tab-row-extras"
+      >
+        <slot name="tab-row-extras" />
+      </div>
+    </div>
     <div
       :class="{
         'tab-container': !!tabs.length || !!sideTabs,
@@ -581,6 +717,11 @@ export default {
 <style lang="scss" scoped>
 .tabbed-container {
   min-width: fit-content;
+  // A flat strip's rule, drawn by its row under the tabs and the extras alike (`.tab-strip`), not by the tab list:
+  // the list scrolls, so it clips whatever reaches past it, and the open tab's bar used to reach 1px over the list's
+  // own border. Drawn under the row, the bar lies over it as before. The list's border is turned off with
+  // !important, which is what it takes to beat design/tokens.css's.
+  --strip-rule: linear-gradient(var(--dev-card-border, var(--border)), var(--dev-card-border, var(--border))) left bottom / 100% 1px no-repeat;
 
   &--filled {
     display:        flex;
@@ -590,10 +731,13 @@ export default {
     min-width:      0;
     max-width:      100%;
 
+    .tab-strip {
+      background: var(--strip-rule);
+    }
+
     .tabs.horizontal {
-      border:        none;
-      border-bottom: 1px solid var(--border);
-      gap:           0;
+      border: none !important;
+      gap:    0;
     }
 
     .tab-container--flat {
@@ -624,16 +768,74 @@ export default {
     min-width: 0;
     max-width: 100%;
 
+    .tab-strip {
+      background: var(--strip-rule);
+    }
+
     .tabs.horizontal {
-      border:        none;
-      border-bottom: 1px solid var(--border);
-      gap:           0;
+      border: none !important;
+      gap:    0;
     }
 
     .tab-container--flat {
       display: none;
     }
   }
+}
+
+/*
+ * The row (2026-12-03): the tabs scroll sideways in a box of their own, as wide as they are until the row is full,
+ * and the extras after them take what is left (a Spacer in them still pushes the drawer's controls to its end) and
+ * never scroll. The scrollbar is hidden, as a phone's strip already had it: the edge with tabs past it fades, a wheel
+ * over the strip moves it, and the keyboard's arrows bring each tab into view as they choose it.
+ */
+.tab-strip {
+  display:     flex;
+  align-items: stretch;
+  min-width:   0;
+
+  &--side {
+    display: contents;
+  }
+
+  > .tabs.horizontal {
+    // How far an edge with tabs past it fades; the open tab is kept this far clear of it (showActive reads it).
+    --strip-fade: 32px;
+
+    flex:            0 1 auto;
+    flex-wrap:       nowrap;
+    min-width:       0;
+    overflow-x:      auto;
+    overflow-y:      hidden;
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+
+    li.tab {
+      flex:          0 0 auto;
+      margin-bottom: 0;
+    }
+
+    &.fade-start {
+      mask-image: linear-gradient(to right, transparent, currentColor var(--strip-fade));
+    }
+
+    &.fade-end {
+      mask-image: linear-gradient(to left, transparent, currentColor var(--strip-fade));
+    }
+
+    &.fade-start.fade-end {
+      mask-image: linear-gradient(to right, transparent, currentColor var(--strip-fade), currentColor calc(100% - var(--strip-fade)), transparent);
+    }
+  }
+}
+
+.tab-row-extras {
+  display:     flex;
+  flex:        1 0 auto;
+  align-items: center;
 }
 
 /* Reorderable: the tab in hand fades, and a bar on the side of the tab it would land beside. */
@@ -893,7 +1095,11 @@ export default {
 
 .tabs.horizontal {
   align-items: center;
+}
 
+// The extras are drawn after the tab list now, not in it: the same sizes reach them there.
+.tabs.horizontal,
+.tab-strip .tab-row-extras {
   // ── workspace design ── a tab's menu and the New split are 24 and 28, never under 24 (WCAG 2.5.8).
   :deep(.s-menu__trigger) {
     width:           24px;
