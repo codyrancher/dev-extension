@@ -57,6 +57,10 @@ import { isNarrow, onNarrowChange } from '../design/narrow';
 import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── theme ── the live note on "Dev Live"
 import LiveMenu from '../components/LiveMenu.vue';
 import WhatsNewSheet from '../components/tour/WhatsNewSheet.vue';
+import { unplayedWhatsNew } from '../whats-new.mjs';
+import { playedTours } from '../tour-play';
+import { releaseNotice } from '../release-notice';
+import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import LiveTourRow from '../components/LiveTourRow.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
@@ -64,7 +68,7 @@ import {
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
-import { probeDevApiHealth, currentOwner } from '../api';
+import { probeDevApiHealth, currentOwner, OUR_VERSION } from '../api';
 import { installState } from '../install-state';
 import { removalState } from '../install-remove';
 import { watch as watchApi } from '../events';
@@ -86,6 +90,9 @@ export default {
       drawer: false, menu: false, socketsBlocked: false, ownAddress: '', drawerLive,
       /** What's new (components/tour/WhatsNewSheet.vue): the tours of this version and, for an admin, of Live. */
       toursOpen: false,
+      /** The Rancher's tours (GET /tours) and the ones this browser has played: What's new pulses for one not played yet. */
+      tours:          [],
+      playedTours,
       /** The workbench mark (assets/workbench-mark.svg), the anvil and the horns in their two blues, for the switcher and its menu. */
       workbenchMark: require('../assets/workbench-mark.svg'),
       /** The one ask open over this page (connect.ts): GitHub, an integration, the first fix's confirmation. */
@@ -222,6 +229,16 @@ export default {
       }
 
       return this.pulse ? `Workbench menu. New: ${ this.liveDiff.why }` : undefined;
+    },
+
+    /** The installed version has a tour this browser has not played (whats-new.mjs): What's new pulses until it is. */
+    whatsNewPulse() {
+      return !!unplayedWhatsNew(this.tours, { installed: releaseNotice.installed || OUR_VERSION, played: this.playedTours.ids });
+    },
+
+    /** What's new's accessible name while it pulses, which says why; otherwise its own words. */
+    whatsNewLabel() {
+      return this.whatsNewPulse ? 'What\'s new. New: a tour of this version you have not played yet' : undefined;
     },
 
     switcherSeenKey() {
@@ -377,6 +394,9 @@ export default {
     this.stopVpn = watchApi(VPN_PATH, (value) => {
       this.vpn = value || null;
     }, { every: 5000 });
+    this.stopTours = watchApi('/tours', (list) => {
+      this.tours = Array.isArray(list) ? list : [];
+    }, { every: LIVE_FEED_EVERY_MS });
     this.stopGithubSignin = watchApi(GITHUB_SIGNIN_PATH, (value) => {
       this.githubSignin = value || null;
       if (value?.signedIn) {
@@ -422,6 +442,7 @@ export default {
     clearInterval(this.healthTimer);
     this.stopVpn?.();
     this.stopGithubSignin?.();
+    this.stopTours?.();
     document.removeEventListener('keydown', this.onKey);
   },
 
@@ -606,6 +627,8 @@ export default {
                 </UiMenuItem>
                 <UiMenuItem
                   data-testid="dev-menu-tours"
+                  :pulse="whatsNewPulse"
+                  :aria-label="whatsNewLabel"
                   @click="menu = false; toursOpen = true"
                 >
                   <template #icon>

@@ -20,6 +20,7 @@ import {
   around, onScreen, placeCard, TOUR_CARD_WIDTH, TOUR_PADDING
 } from './tour-place.mjs';
 import { guardTourWrites } from './tour-guard';
+import { PLAYED_KEY, readPlayed, withPlayed } from './whats-new.mjs';
 import TourPlayer from './components/tour/TourPlayer.vue';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -36,6 +37,37 @@ export const tourState = reactive({
   blocked: [] as string[],
   boxes:   [] as Box[],
   card:    { top: 0, left: 0, width: TOUR_CARD_WIDTH.card },
+});
+
+/**
+ * The tours this browser has played (whats-new.mjs's PLAYED_KEY): What's new says "New", and its menu item pulses, for
+ * the installed version's tour until it is in here. Reactive, so both stop the moment a tour starts.
+ */
+export const playedTours = reactive({ ids: readPlayedTours() });
+
+function readPlayedTours(): string[] {
+  try {
+    return readPlayed(window.localStorage.getItem(PLAYED_KEY));
+  } catch (e) {
+    return [];
+  }
+}
+
+/** Remember that this browser played the tour; a browser that will not store it is told again next time, nothing worse. */
+function notePlayed(id: string): void {
+  const ids = withPlayed(playedTours.ids, id);
+
+  playedTours.ids = ids;
+  try {
+    window.localStorage.setItem(PLAYED_KEY, JSON.stringify(ids));
+  } catch (e) {}
+}
+
+// Played in another tab of this browser is played here too.
+window.addEventListener('storage', (e) => {
+  if (e.key === PLAYED_KEY) {
+    playedTours.ids = readPlayed(e.newValue);
+  }
 });
 
 const RESUME_KEY = 'dev.tour';
@@ -444,6 +476,7 @@ export async function playTour(raw: any, index = 0, from = ''): Promise<void> {
   const { tour } = readTour(raw);
 
   stopTour();
+  notePlayed(tour.id);
   mount();
   startPath = from || String(router()?.currentRoute?.value?.fullPath || '');
   tourState.tour = tour;

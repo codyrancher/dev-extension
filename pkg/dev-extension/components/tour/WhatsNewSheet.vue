@@ -2,7 +2,8 @@
 // What's new, from the Workbench menu in every tab (whats-new.mjs; tour-play.ts plays a tour): the tour of what the
 // version installed here changed, for everyone, with how many steps, when it was saved, the two versions it compares,
 // and Play. The Live build's own tour is not here: it is Current Live changes, in a Live tab (LiveTourRow.vue). Playing
-// one closes the sheet first, so the tour has the page.
+// one closes the sheet first, so the tour has the page. The tour this browser has not played yet says New
+// (whats-new.mjs, tour-play.ts playedTours).
 import { isAdminUser } from '@shell/store/type-map';
 import {
   Stack, Row, Box, Spacer, UiModal, UiText, UiButton, UiBadge, UiEmptyState, UiLoading
@@ -11,9 +12,9 @@ import { CHANNEL } from '../../channel';
 import { OUR_VERSION } from '../../api';
 import { releaseNotice } from '../../release-notice';
 import { tourPlaysIn } from '../../tour-format.mjs';
-import { whatsNewTours } from '../../whats-new.mjs';
+import { whatsNewTours, unplayedWhatsNew } from '../../whats-new.mjs';
 import {
-  listTours, fetchTour, tourProblem, playTour
+  listTours, fetchTour, tourProblem, playTour, playedTours
 } from '../../tour-play';
 
 export default {
@@ -27,7 +28,7 @@ export default {
 
   data() {
     return {
-      all: null, failed: false, opening: '', problem: {},
+      all: null, failed: false, opening: '', problem: {}, played: playedTours,
     };
   },
 
@@ -50,6 +51,11 @@ export default {
 
     tours() {
       return this.all === null ? null : whatsNewTours(this.all, { installed: this.installed });
+    },
+
+    /** The tour this browser has not played yet, which says New; '' when there is none. */
+    unplayed() {
+      return this.all === null ? '' : unplayedWhatsNew(this.all, { installed: this.installed, played: this.played.ids });
     },
 
     emptyTitle() {
@@ -167,6 +173,14 @@ export default {
                   </UiText>
                   <UiBadge size="sm">
                     {{ kind() }}
+                  </UiBadge>
+                  <UiBadge
+                    v-if="t.id === unplayed"
+                    size="sm"
+                    tone="accent"
+                    :data-testid="`tours-new-${ t.id }`"
+                  >
+                    New
                   </UiBadge>
                 </Row>
                 <UiText

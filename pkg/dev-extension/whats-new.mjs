@@ -23,3 +23,37 @@ export function whatsNewTours(tours, { installed = '' } = {}) {
 
   return (Array.isArray(tours) ? tours : []).filter((t) => release && t?.id === release);
 }
+
+/**
+ * The tours this browser has played, kept in localStorage under this key as a JSON list of tour ids, newest last. It
+ * is what makes What's new say "New" for a tour until the person has played it here.
+ */
+export const PLAYED_KEY = 'dev.whatsNew.played';
+
+/** The most played ids kept: one tour a release, so the last few releases' are plenty and the key stays small. */
+export const PLAYED_MAX = 20;
+
+/** The played ids in what the key holds; anything it cannot read (nothing, bad JSON, not a list) is none played. */
+export function readPlayed(text) {
+  try {
+    const list = JSON.parse(text || '[]');
+
+    return Array.isArray(list) ? list.filter((id) => typeof id === 'string' && id) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+/** The played ids with `id` added as the newest, once, and only the newest PLAYED_MAX kept. */
+export function withPlayed(played, id) {
+  const list = (Array.isArray(played) ? played : []).filter((p) => p !== id);
+
+  return (id ? [...list, id] : list).slice(-PLAYED_MAX);
+}
+
+/** The id of the tour What's new lists that this browser has not played yet, or '' when there is none. */
+export function unplayedWhatsNew(tours, { installed = '', played = [] } = {}) {
+  const tour = whatsNewTours(tours, { installed }).find((t) => !(played || []).includes(t.id));
+
+  return tour ? tour.id : '';
+}
