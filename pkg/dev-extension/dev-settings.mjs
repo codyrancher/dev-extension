@@ -34,6 +34,9 @@ export const DEV_SETTINGS_KEYS = {
   jiraQueue: {
     env: 'DEV_JIRA_QUEUE', about: 'JSON: the saved filter per queue ({"filters":{"new":1,...},"dashboard":2,"teamField":"customfield_1","team":"UI"}). Unset: My Work shows no Jira queues',
   },
+  releasePlanning: {
+    env: 'DEV_RELEASE_PLANNING', about: 'JSON: the Releases page\'s sources ({"page":"<Confluence page id>","dashboard":"owner/name","rancher":"owner/name","dynamicContent":"owner/name"}). Unset: there is no Releases page',
+  },
   jiraTriageOwner: {
     env: 'DEV_JIRA_TRIAGE_OWNER', about: 'the Jira login a bug is assigned to when it needs a UI engineer, with an optional label after a space or as JSON {"login","label"}. Unset: the step asks who',
   },
@@ -109,6 +112,23 @@ function devSettingsQueue(value) {
   } : null;
 }
 
+/**
+ * The Releases page's sources: the Confluence planning page and the three repositories its checks read. Every one is
+ * needed, so a value missing any of them is unset rather than half a page.
+ */
+function devSettingsReleasePlanning(value) {
+  const doc = devSettingsJson(value);
+  const out = doc && /^\d{1,20}$/.test(String(doc.page ?? '')) ? { page: String(doc.page) } : null;
+
+  for (const key of ['dashboard', 'rancher', 'dynamicContent']) {
+    if (out) {
+      out[key] = devSettingsRepo(String(doc[key] || ''));
+    }
+  }
+
+  return out && out.dashboard && out.rancher && out.dynamicContent ? out : null;
+}
+
 function devSettingsTriageOwner(value, label) {
   const doc = value.startsWith('{') ? devSettingsJson(value) : null;
   const login = String(doc ? doc.login || '' : value.split(/\s+/)[0]).trim();
@@ -120,7 +140,7 @@ function devSettingsTriageOwner(value, label) {
 /**
  * The settings from the ConfigMap's data and an env, each key checked and anything that does not
  * fit its shape taken as unset: `{ extensionRepo, skillsRepo, jiraBase, confluenceBase, jiraQueue,
- * jiraTriageOwner, instanceAdminOrgs, labPage, suseLab }`.
+ * releasePlanning, jiraTriageOwner, instanceAdminOrgs, labPage, suseLab }`.
  */
 export function devSettingsFrom(data = {}, env = {}) {
   return {
@@ -129,6 +149,7 @@ export function devSettingsFrom(data = {}, env = {}) {
     jiraBase:          devSettingsBase(devSettingsText(data, env, 'jiraBase')) || DEV_SETTINGS_FIXED.jiraBase,
     confluenceBase:    devSettingsBase(devSettingsText(data, env, 'confluenceBase')) || DEV_SETTINGS_FIXED.confluenceBase,
     jiraQueue:         devSettingsQueue(devSettingsText(data, env, 'jiraQueue')),
+    releasePlanning:   devSettingsReleasePlanning(devSettingsText(data, env, 'releasePlanning')),
     jiraTriageOwner:   devSettingsTriageOwner(devSettingsText(data, env, 'jiraTriageOwner'), env?.DEV_JIRA_TRIAGE_OWNER_LABEL),
     instanceAdminOrgs: [...new Set(devSettingsText(data, env, 'instanceAdminOrgs').split(/[\s,]+/).filter((id) => /^\d{1,12}$/.test(id)))],
     labPage:           /^\d{1,20}$/.test(devSettingsText(data, env, 'labPage')) ? devSettingsText(data, env, 'labPage') : '',

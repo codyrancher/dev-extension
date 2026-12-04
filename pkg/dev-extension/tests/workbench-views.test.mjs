@@ -9,7 +9,7 @@ import {
 const BOARD = { url: 'https://github.com/orgs/rancher/projects/57', title: 'UI Project Board' };
 const FLEET = 'label:area/fleet -status:"Ice Box" -status:Done -status:"QA Review" -status:"QA Working" -status:"QA Blocked" -status:"To Test" ';
 const card = (extra = {}) => viewFacts({
-  title: 'Fleet: refine the dashboard', repos: ['rancher/dashboard'], labels: ['area/fleet', 'kind/enhancement'], boards: [{ project: 'UI Project Board', url: 'https://github.com/orgs/rancher/projects/57', name: 'Backlog' }], milestone: 'v2.17.0', assignees: ['octo-user'], kind: 'issue', ...extra,
+  title: 'Fleet: refine the dashboard', repo: 'rancher/dashboard', labels: ['area/fleet', 'kind/enhancement'], boards: [{ project: 'UI Project Board', url: 'https://github.com/orgs/rancher/projects/57', name: 'Backlog' }], milestone: 'v2.17.0', assignees: ['octo-user'], kind: 'issue', ...extra,
 });
 const keeps = (filter, facts, project = BOARD) => viewKeeps(parseView(filter), facts, { project, me: 'octo-user' });
 
@@ -37,8 +37,8 @@ test('lists, quotes and wildcards: Provisioning (45), No area label (49), Longho
   assert.equal(keeps('-label:area/* -status:Done', card({ labels: ['kind/bug'] })), true);
   const longhorn = 'repo:longhorn/longhorn -status:Done title:*[UI]*';
 
-  assert.equal(keeps(longhorn, card({ repos: ['longhorn/longhorn'], title: '[FEATURE][UI] Snapshot groups' })), true);
-  assert.equal(keeps(longhorn, card({ repos: ['longhorn/longhorn'], title: 'Backend only' })), false);
+  assert.equal(keeps(longhorn, card({ repo: 'longhorn/longhorn', title: '[FEATURE][UI] Snapshot groups' })), true);
+  assert.equal(keeps(longhorn, card({ repo: 'longhorn/longhorn', title: 'Backend only' })), false);
 });
 
 test('assignee:@me, milestone, is:, has:/no:, and plain words in the title', () => {
@@ -58,7 +58,7 @@ test('assignee:@me, milestone, is:, has:/no:, and plain words in the title', () 
 });
 
 test('a pull request\'s card is in the view its issue is: its issue\'s labels and columns count', () => {
-  const pr = viewFacts({ title: 'Fix the Fleet dashboard', repos: ['rancher/dashboard'], labels: ['area/fleet'], boards: [{ project: 'UI Project Board', url: BOARD.url, name: 'Review' }], kind: 'pr' });
+  const pr = viewFacts({ title: 'Fix the Fleet dashboard', repo: 'rancher/dashboard', labels: ['area/fleet'], boards: [{ project: 'UI Project Board', url: BOARD.url, name: 'Review' }], kind: 'pr' });
 
   assert.equal(viewKeeps(parseView(FLEET), pr, { project: BOARD }), true);
 });

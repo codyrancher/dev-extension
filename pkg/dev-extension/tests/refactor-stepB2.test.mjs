@@ -702,7 +702,9 @@ function devApiJira({ extServices, owner = '', disk = {} }) {
     }),
     devSettingsMissing,
   };
-  const client = between('// ── Jira and Confluence, through external-services-api', '// The versions a Rancher can be made from');
+  // The client ends where the Releases page's reads begin: they are another reader of Confluence, not the client, and
+  // their caches are made when the section is evaluated.
+  const client = between('// ── Jira and Confluence, through external-services-api', '// The Releases page (releases-read.mjs says why');
   const triage = between('// ── Jira triage: the steps the team\'s process runs a bug through', '// ── GitHub, through external-services-api');
   const names = ['jiraBase', 'JIRA_ATTACHMENT_MAX', 'atlassianCall', 'jiraFetch', 'jiraOr', 'confluenceCall', 'jiraKey', 'jiraTeamOf', 'jiraStateChecks', 'businessDaysSince', 'jiraTeamField', 'jiraTeam', 'jiraTriageOwner', 'attachJiraFile', 'jiraChanges'];
 

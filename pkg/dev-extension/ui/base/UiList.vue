@@ -42,6 +42,14 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /**
+     * A plain bulleted list of short lines (`UiText as="li"`, a release's planning notes): the browser's bullets and
+     * indent kept, the lines close together.
+     */
+    bullets: {
+      type:    Boolean,
+      default: false,
+    },
   },
 };
 </script>
@@ -49,7 +57,7 @@ export default {
 <template>
   <ul
     class="ui-list"
-    :class="{ 'ui-list--grid': grid, 'ui-list--capped': grid && maxCols > 0, 'ui-list--boxed': boxed && !grid, 'ui-list--cards': cards && !grid }"
+    :class="{ 'ui-list--grid': grid, 'ui-list--capped': grid && maxCols > 0, 'ui-list--boxed': boxed && !grid, 'ui-list--cards': cards && !grid, 'ui-list--bullets': bullets && !grid }"
     :style="grid ? { '--ui-list-min-card': minCard, '--ui-list-max-cols': maxCols || 1 } : undefined"
     role="list"
     :aria-label="label || undefined"
@@ -77,6 +85,14 @@ export default {
 .ui-list--cards {
   padding: 0;
   border:  0;
+}
+
+.ui-list--bullets {
+  gap:          var(--dev-space-1);
+  padding-left: var(--dev-space-5);
+  list-style:   disc outside;
+
+  :deep(li) { display: list-item; }
 }
 
 @media (max-width: 760px) {

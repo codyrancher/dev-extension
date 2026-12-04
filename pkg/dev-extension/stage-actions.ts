@@ -45,6 +45,9 @@ export interface StageAction {
  * @param s     the workspace's status (workspace-status.ts)
  * @param stage the stage being looked at - the current one, or a past one looked back at
  * @param issue the issue a fix workspace is named for, 0 for none
+ * @param docs  the issue a docs workspace writes for (docs-work.mjs docsWorkIssueOf), null for any other
+ * @param docsPr whether the workspace's repository is a docs repository (the `docsPr` fact, action-applies.mjs), whose
+ *              feedback the docs review skill answers whatever the workspace is named
  */
 /** What a working agent's stage says (onboarding P4, R22): the person need not watch. */
 const WORKING_LINE = 'You do not need to watch. Next up shows this when your agent needs you or when the fix is ready.';
@@ -53,7 +56,7 @@ const WORKING_LINE = 'You do not need to watch. Next up shows this when your age
 /** Restart CI: the failed jobs of every workflow run behind a failing check, run again. A fix's In review, Feedback and Approved. */
 const RESTART_CI: StageButton = { label: 'Re-run failed checks', run: 'rerunCi', title: 'Run the failed jobs of every workflow run behind a failing check again' };
 
-export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0): StageAction | null {
+export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, docs: { repo: string; number: number } | null = null, docsPr = false): StageAction | null {
   if (s.kind === 'fix') {
     switch (stage) {
     case 'assess':
@@ -68,7 +71,11 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
         return s.agent === 'input' ? {
           headline: 'The agent is waiting for an answer', detail: 'It asked something in its conversation and stopped until it hears back.', primary: { label: 'Answer it', run: 'openTab', arg: 'conversations' }, tools: [],
         } : {
-          headline: s.agent === 'working' ? 'The agent is working' : 'Nothing is on this branch yet', detail: 'This workspace is not for an issue: say what it is for in its conversation.', primary: null, tools: [],
+          headline: s.agent === 'working' ? 'The agent is working' : 'Nothing is on this branch yet',
+          // A docs workspace is for an issue of another repository, which its name carries (Start doc).
+          detail:   docs ? `This workspace writes the docs for ${ docs.repo } issue #${ docs.number }. Its agent writes them and opens them as a draft pull request.` : 'This workspace is not for an issue: say what it is for in its conversation.',
+          primary:  null,
+          tools:    [],
         };
       }
       if (s.agent === 'input') {
@@ -102,9 +109,10 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
       // Stopped with the work in the checkout and no PR: the change is the person's to read, and opening the draft
       // pull request is the one thing to press (onboarding P4, design 4.5). The branch is pushed by that press, so
       // nothing is on GitHub before it.
+      // A docs workspace's press runs the docs skill's draft step (the rail's openPr, docs-work.mjs), not my-pr-create.
       return {
-        headline: s.agent === 'working' ? 'Your agent is working' : 'The fix is ready for you',
-        detail:   s.agent === 'working' ? WORKING_LINE : 'Nothing is on GitHub yet. Read the change, then open a draft pull request: that pushes the branch, attaches the recordings and opens it as a draft.',
+        headline: s.agent === 'working' ? 'Your agent is working' : (docs ? 'The docs are ready for you' : 'The fix is ready for you'),
+        detail:   s.agent === 'working' ? WORKING_LINE : (docs ? 'Nothing is on GitHub yet. Read the change, then open a draft pull request: that checks the pages, pushes the branch to your fork and opens it as a draft.' : 'Nothing is on GitHub yet. Read the change, then open a draft pull request: that pushes the branch, attaches the recordings and opens it as a draft.'),
         primary:  s.agent === 'working' ? null : { label: 'Open draft pull request', run: 'openPr' },
         tools:    [],
       };
@@ -125,8 +133,9 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
         headline: 'Waiting for a reviewer', detail: 'Nothing here is yours until someone comments. Re-run failed checks runs the failed jobs again.', primary: null, tools: [RESTART_CI],
       };
     case 'feedback':
+      // A docs repository's feedback runs the docs review skill's mode C (docs-work.mjs), which posts no reply itself.
       return {
-        headline: 'Reviewers left comments after your last push', detail: 'The agent reads each comment, answers or changes the code, re-verifies and pushes. You read its report before anything else happens.', primary: null, tools: [RESTART_CI],
+        headline: 'Reviewers left comments after your last push', detail: docsPr ? 'The agent applies the reviewers\' suggestions, fixes the same pattern across the page, pushes to your fork and drafts the replies for you to send. You read its report before anything else happens.' : 'The agent reads each comment, answers or changes the code, re-verifies and pushes. You read its report before anything else happens.', primary: null, tools: [RESTART_CI],
       };
     case 'approved':
       // Approved and not merged: the merge is the person's, and it waits on CI. Merge refuses while

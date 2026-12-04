@@ -18,6 +18,12 @@ export default {
       default: '',
     },
 
+    /** A small muted line above the title (PageHeader's `eyebrow`). */
+    eyebrow: {
+      type:    String,
+      default: '',
+    },
+
     /** Fill available viewport height (for pages whose body is a tabbed/scrollable panel). */
     fill: {
       type:    Boolean,
@@ -52,6 +58,7 @@ export default {
     <PageHeader
       :title="title"
       :lede="lede"
+      :eyebrow="eyebrow"
     >
       <template
         v-if="$slots.lede"

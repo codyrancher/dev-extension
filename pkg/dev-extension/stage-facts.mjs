@@ -9,13 +9,15 @@
 import { reviewerStates, requestedNow, rerequestEligible } from './components/pr/pr-view.mjs';
 import { feedbackOf } from './stage-derive.mjs';
 import { ciStateOf } from './action-applies.mjs';
+import { docsWorkCodeRepoOf } from './docs-work.mjs';
 
 /**
  * The facts for `actionApplies`, from `status`, the store's `detail` (null until read), `viewer` (the person's GitHub
- * login, '' while unknown) and `findings` (the findings still to post that the page has drawn).
+ * login, '' while unknown), `findings` (the findings still to post that the page has drawn) and `repo` (the
+ * workspace's repository).
  */
 export function stageFacts({
-  status = null, detail = null, viewer = '', findings = 0,
+  status = null, detail = null, viewer = '', findings = 0, repo = '',
 } = {}) {
   const s = status || {};
   const m = detail?.meta || null;
@@ -43,6 +45,7 @@ export function stageFacts({
     responded:  s.stage === 'response' || !!s.pushedSince,
     agent:      s.agent || '',
     running:    s.agent === 'working' || s.tone === 'working',
+    docsPr:     !!docsWorkCodeRepoOf(repo),
   };
 }
 
@@ -63,5 +66,6 @@ export function queueFacts(row) {
     merge:    String(pr.mergeState || '').toLowerCase(),
     asked:    (pr.reviewers || []).length,
     reviewed: !!(pr.reviewedAt || pr.myReviewState),
+    docsPr:   !!docsWorkCodeRepoOf(pr.repo),
   };
 }

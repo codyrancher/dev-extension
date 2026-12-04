@@ -9,8 +9,8 @@ type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 let held: { at: number; answer: Json; failure: Json } | null = null;
 
-/** Why press `id` would start nothing (S1 to S5), or '' when it may start. */
-export async function skillsGateCheck(id: string): Promise<string> {
+/** Why press `id` on work in `workRepo` would start nothing (S1 to S5), or '' when it may start. */
+export async function skillsGateCheck(id: string, workRepo = ''): Promise<string> {
   if (!(SKILLS_GATE_NEEDS as Record<string, unknown>)[id]) {
     return '';
   }
@@ -22,5 +22,5 @@ export async function skillsGateCheck(id: string): Promise<string> {
     }
   }
 
-  return skillsGateRefusal(id, { ...held, repo: held.answer?.repo || devSettings().skillsRepo || '' });
+  return skillsGateRefusal(id, { ...held, repo: held.answer?.repo || devSettings().skillsRepo || '', workRepo });
 }

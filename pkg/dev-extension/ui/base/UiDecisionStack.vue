@@ -6,7 +6,8 @@
  * - desktop (the card 600 and over): the control `--dev-card-action` (256) by 32, the link 6 under it on its left
  *   edge;
  * - phone (the card under 600, or a viewport of 760 or less): the card's whole width, the control 44 tall with a
- *   44 caret, and the link a 44 row 4 under it, its label centered.
+ *   44 caret, and the link a 24 row 4 under it, its label centered, a link or button in it a 44 target that adds no
+ *   height.
  * A long label on a plain button wraps rather than spills.
  */
 export default {
@@ -88,7 +89,7 @@ export default {
   > :deep(*) { min-height: 24px; white-space: nowrap; }
 }
 
-/* A phone: the card's whole width, a 44 control with a 44 caret, and the link a 44 row 4 under it. */
+/* A phone: the card's whole width, a 44 control with a 44 caret, and the link a 24 row 4 under it. */
 @mixin phone {
   .ui-decision-stack {
     align-items: stretch;
@@ -114,13 +115,21 @@ export default {
   }
 
   /*
-   * A touch row only around something to touch (the design review's third round, 2026-12-01): words under the
-   * button ("No workspace yet") floated in an empty 44px row.
+   * Something to touch under the button keeps the 24 row words have ("No workspace yet"), so a card with a workspace
+   * is no taller than one without (the person, 2026-12-04; the design review's third round had made it a 44 row).
+   * Its target is 44 all the same, unseen: it reaches the stack's gap up to the button, and 16 down, the card's 12
+   * of padding and 4 of the space after it. It keeps its own width, centered as the words are.
    */
   .ui-decision-stack__link:has(a, button) {
-    min-height: 44px;
-
-    > :deep(*) { flex: 1 1 0; justify-content: center; min-height: 44px; }
+    :deep(a),
+    :deep(button) {
+      box-sizing:     border-box;
+      min-height:     44px;
+      padding-top:    var(--dev-space-2);
+      padding-bottom: 16px;
+      margin-top:     calc(-1 * var(--dev-space-2));
+      margin-bottom:  -16px;
+    }
   }
 }
 

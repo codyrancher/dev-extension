@@ -13,6 +13,17 @@ export default {
       default: '',
     },
 
+    /**
+     * `button` for a badge that opens what it names (My Work's workspace badge): the same pill inside a button, so it
+     * is reached by Tab and pressed by Enter or Space, with an edge on hover and a ring on keyboard focus. Its `title`
+     * is the button's, so it shows wherever the target is.
+     */
+    as: {
+      type:      String,
+      default:   'span',
+      validator: (v) => ['span', 'button'].includes(v),
+    },
+
     tone: {
       type:      String,
       default:   'default',
@@ -48,15 +59,42 @@ export default {
       type:    String,
       default: '',
     },
+
+    /** No fill, a dashed edge in the muted color: something that has not started (a planned release). */
+    outline: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /**
+     * A light muted fill inside a solid muted edge: something that could not be read. The edge keeps it visible on a
+     * tinted card, where the muted tone's own fill is the card's color, and solid keeps it apart from `outline`.
+     */
+    unknown: {
+      type:    Boolean,
+      default: false,
+    },
   },
 };
 </script>
 
 <template>
+  <!-- The button is the target and the pill inside it is the badge itself, so a 24 tall target leaves the pill its size. -->
+  <button
+    v-if="as === 'button'"
+    v-clean-tooltip="title || undefined"
+    type="button"
+    class="ui-badge-button"
+  >
+    <UiBadge v-bind="{ ...$props, as: 'span', title: '' }">
+      <slot />
+    </UiBadge>
+  </button>
   <span
+    v-else
     v-clean-tooltip="title || undefined"
     class="ui-badge"
-    :class="[color ? 'ui-badge--colored' : `ui-badge--tone-${ tone }`, `ui-badge--size-${ size }`, { 'ui-badge--dot': dot, 'ui-badge--scoped': !!scope }]"
+    :class="[color ? 'ui-badge--colored' : `ui-badge--tone-${ tone }`, `ui-badge--size-${ size }`, { 'ui-badge--dot': dot, 'ui-badge--scoped': !!scope, 'ui-badge--outline': outline, 'ui-badge--unknown': unknown }]"
     :style="color || dotColor ? { ...(color ? { '--ui-badge-color': color } : {}), ...(dotColor ? { '--ui-badge-dot': dotColor } : {}) } : undefined"
   >
     <template v-if="scope">
@@ -131,6 +169,19 @@ export default {
     background:    var(--ui-badge-dot, var(--ui-badge-color, currentColor));
   }
 
+  &--outline {
+    color:          var(--muted);
+    background:     transparent;
+    outline:        1px dashed var(--muted);
+    outline-offset: -1px;
+  }
+
+  &--unknown {
+    color:      var(--muted);
+    background: color-mix(in srgb, var(--muted) 10%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--muted) 55%, transparent);
+  }
+
   // A scoped label: the scope on a stronger fill of the color, the value on the badge's own, as one pill.
   &--scoped {
     gap:      0;
@@ -153,4 +204,40 @@ export default {
 .ui-badge--size-xs .ui-badge__value { padding: 2px 6px 2px 4px; }
 .ui-badge--size-md .ui-badge__scope { padding: 4px 6px 4px 10px; }
 .ui-badge--size-md .ui-badge__value { padding: 4px 10px 4px 6px; }
+
+// `as="button"`: a 24-tall target (WCAG 2.5.8) around the unchanged pill; under a decision card's button on a phone,
+// UiDecisionStack makes it 44 without making its row taller. On hover the pill takes an edge in its own text color,
+// which every tone already holds at 4.5:1 on its fill, so the edge shows in all of them; the product's one focus ring
+// goes on the pill, where the eye already is.
+.ui-badge-button {
+  display:     inline-flex;
+  align-items: center;
+  min-height:  24px;
+  padding:     0;
+  margin:      0;
+  border:      0;
+  background:  transparent;
+  color:       inherit;
+  font:        inherit;
+  cursor:      pointer;
+
+  // The pill is the button's picture, not a target of its own: the button's title is the one shown, where a pill's
+  // own tooltip, empty, took it away the moment the pointer reached the pill.
+  .ui-badge {
+    pointer-events: none;
+    transition:     box-shadow .12s ease;
+  }
+
+  // Only where there is a pointer to hover: on a touch screen a tapped badge kept its edge (UiChip's reason).
+  @media (hover: hover) {
+    &:hover .ui-badge { box-shadow: inset 0 0 0 1px currentColor; }
+  }
+
+  &:focus-visible { outline: none; }
+
+  &:focus-visible .ui-badge {
+    outline:        var(--dev-focus-ring);
+    outline-offset: var(--dev-focus-offset);
+  }
+}
 </style>

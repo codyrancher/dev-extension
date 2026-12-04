@@ -21,12 +21,19 @@ export default {
       type:    Boolean,
       default: true,
     },
+
+    /** `end` puts the side column on the right of the main one (a side card beside a panel); a phone stacks it under. */
+    sideAt: {
+      type:      String,
+      default:   'start',
+      validator: (v) => ['start', 'end'].includes(v),
+    },
   },
 
   computed: {
     layoutStyle() {
       return {
-        gridTemplateColumns: `${ this.sideWidth } minmax(0, 1fr)`,
+        gridTemplateColumns: this.sideAt === 'end' ? `minmax(0, 1fr) ${ this.sideWidth }` : `${ this.sideWidth } minmax(0, 1fr)`,
         gap:                 spaceVar(this.gap),
       };
     },
@@ -37,7 +44,7 @@ export default {
 <template>
   <div
     class="ui-split"
-    :class="{ 'ui-split--fill': fill }"
+    :class="{ 'ui-split--fill': fill, 'ui-split--end': sideAt === 'end' }"
     :style="layoutStyle"
   >
     <aside class="ui-split__side">
@@ -69,6 +76,8 @@ export default {
     overflow:       hidden;
   }
 }
+
+.ui-split--end > .ui-split__side { order: 2; }
 
 @media (max-width: 760px) {
   .ui-split {

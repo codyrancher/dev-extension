@@ -40,6 +40,32 @@ export function nextUpFilterId(id) {
 }
 
 /**
+ * What an empty tab says above its list: why nothing waits there - the view's filter (with how many cards All keeps), or
+ * the tab - and the snoozed cards it still holds, which stay listed under it (the person, 2026-12-04). `cards` is the
+ * work on show in every tab, `filtered` whether a view's filter is on, `all` what that filter keeps under All, and
+ * `firstRun` what is said when there is no work at all (first-run-copy.mjs).
+ */
+export function nextUpEmptySentence({
+  filter = 'all', cards = 0, filtered = false, all = 0, snoozed = 0, firstRun = '',
+} = {}) {
+  const id = nextUpFilterId(filter);
+  const type = id === 'all' ? '' : `${ NEXT_UP_FILTERS.find((f) => f.id === id).label } `;
+  const one = snoozed === 1;
+  const asleep = snoozed > 0 ? ` apart from the ${ one ? 'one' : snoozed } snoozed below` : '';
+
+  if (cards > 0 && filtered) {
+    const elsewhere = id !== 'all' && all > 0 ? ` ${ all === 1 ? 'One card under All does' : `${ all } cards under All do` }.` : '';
+
+    return snoozed > 0 ? `Only the ${ one ? 'one' : snoozed } snoozed ${ type }${ one ? 'card' : 'cards' } below ${ one ? 'matches' : 'match' } this filter.${ elsewhere }` : `No ${ type }card matches this filter.${ elsewhere }`;
+  }
+  if (cards > 0 && id !== 'all') {
+    return `No ${ type }cards right now${ asleep }. Everything else is under All.`;
+  }
+
+  return asleep ? `Nothing needs you here${ asleep }.` : firstRun;
+}
+
+/**
  * A pull request's issue, as `owner/repo#n`: the one it closes ("Fixes #n"), else the one its "Related Issue" section
  * names (Harvester's template). From its link, which names the issue's own repository (a pull request can close an
  * issue in another one), else the pull request's repository.

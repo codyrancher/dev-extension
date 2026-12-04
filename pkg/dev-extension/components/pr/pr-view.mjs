@@ -7,6 +7,7 @@
 // conversation's feed, with what each entry counts under and whether it is drawn whole or folded.
 import { isBot } from '../../stage-derive.mjs';
 import { actionApplies, ciStateOf } from '../../action-applies.mjs';
+import { docsWorkCodeRepoOf } from '../../docs-work.mjs';
 
 /** The pull request's state as GitHub labels it: a draft is open, but it is the draft that matters. */
 export function prState(meta = {}) {
@@ -783,6 +784,7 @@ export function viewFacts(state) {
     newCommits: state.since?.shas?.length || 0,
     running:    !!state.runActive,
     own:        !!state.own,
+    docsPr:     !!docsWorkCodeRepoOf(state.repo),
   };
 }
 

@@ -73,6 +73,9 @@ import {
 import {
   reviewPrompt, reviewAgainPrompt, fixPrompt, ANSWER_FEEDBACK_TEMPLATE, expandTemplate
 } from '../review-prompt.mjs';
+import {
+  docsWorkCodeRepoOf, docsWorkPrompt, docsWorkPressPrompt, docsWorkSkillFor,
+} from '../docs-work.mjs';
 import { pickConversation, isDiscussion } from '../conversation-pick.mjs';
 import { agyListingDetail } from '../agy-listing.mjs';
 import { locationSlug, conversationProject } from '../conversation-id.mjs';
@@ -119,7 +122,10 @@ import {
   WORKSPACE_COST_EVENT, workspaceCosts, workspaceCostsByCli, workspaceCostOf, workspaceCostEvents,
 } from './workspace-cost-events.mjs';
 import { automationEventNames } from './automation-event-names.mjs';
-import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releasedVersions, imageExists, registryTags } from './rancher-images.mjs';
+import {
+  STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, stagingHeads, releasedVersions, imageExists, imageCreated, registryTags,
+  registryToken,
+} from './rancher-images.mjs';
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWriteName } from './caller-writes.mjs';
@@ -191,6 +197,11 @@ import {
 import {
   labPageId, LAB_PAGE_TTL_MS, labInstancesFrom, labTarget,
 } from './lab-status.mjs';
+import {
+  RELEASES_TTL_MS, RELEASES_DOC, RELEASES_DOC_LABELS, releasesAlias, releasesMinor, releasesVersionsIn, releasesQuery, releasesStep3,
+  releasesTrim, releasesPrsIn, releasesTestsQuery, releasesChecksOf, releasesTablesOf, releasesPool, releasesMemoryNext, releasesStaging,
+  releasesTestsWanted, releasesTestsAnswer, releasesLookup, releasesPrimeKeep, releasesGithubErrors, releasesWithin, RELEASES_IMAGES_BUDGET_MS,
+} from './releases-read.mjs';
 import {
   CI_FLAKES_SEED, ciAssertionText, ciFlakeMatch, ciFlakeInvalid, ciRunOf, ciVerdictOf,
 } from './ci-flakes.mjs';
@@ -818,13 +829,16 @@ function jiraOr(fallback) {
  * One Confluence read, made by external-services-api with the caller's token: the search, a page,
  * or `/confluence/rest?path=` for the rest of its API. Read-only, as it always was.
  */
-async function confluenceCall(path) {
+async function confluenceCall(path, ask = { reason: 'A conversation tried to search Confluence, and no Confluence token is set.', renew: true }) {
   try {
     return await atlassianCall('confluence', path);
   } catch (e) {
-    // No token: the person is asked on their Dev page (credential-asks.mjs), and the caller still gets the 400.
-    if (CREDENTIAL_ASK_MISSING.test(String(e?.message || ''))) {
-      credentialAskNote({ service: 'confluence', owner: await ownerOfCaller(callerRequest.getStore()).catch(() => ''), reason: 'A conversation tried to search Confluence, and no Confluence token is set.' });
+    // No token: the person is asked on their Dev page (credential-asks.mjs), and the caller still gets the 400. A
+    // caller that reads on every page load (`renew: false`) asks once, not again while its ask is still open.
+    const open = () => credentialAskList(credentialAsks, Date.now()).asks.some((a) => a.service === 'confluence');
+
+    if (CREDENTIAL_ASK_MISSING.test(String(e?.message || '')) && (ask.renew || !open())) {
+      credentialAskNote({ service: 'confluence', owner: await ownerOfCaller(callerRequest.getStore()).catch(() => ''), reason: ask.reason });
     }
     throw e;
   }
@@ -891,14 +905,157 @@ async function labStatus(params) {
   };
 }
 
+// The Releases page (releases-read.mjs says why it is shaped so): one answer for the whole page, kept for
+// RELEASES_TTL_MS however many tabs ask, and read again, every cache below with it, on `?refresh`.
+const releasesHeld = heldFor(RELEASES_TTL_MS, () => releasesRead(devSettings().releasePlanning));
+// What a read keeps for the next one: a pull request's finished checks (`{ checks, at }`, for RELEASES_TESTS_TTL_MS),
+// a version's Prime image once it is there with its date, and a staging build's date (its tag names one build for
+// good). A lookup that failed is never kept.
+const releasesTests = new Map();
+const releasesPrime = new Map();
+const releasesStagingDates = new Map();
+
+/** GET /releases: the planning page, the dates memory, GitHub's history and tags, and the images. */
+async function releasesGet(url) {
+  if (!devSettings().releasePlanning) {
+    throw failure(404, devSettingsMissing('releasePlanning'));
+  }
+  const fresh = url.searchParams.has('refresh');
+
+  if (fresh) {
+    releasesTests.clear();
+    releasesPrime.clear();
+    releasesStagingDates.clear();
+  }
+
+  return releasesHeld.get(fresh);
+}
+
+async function releasesRead(planning) {
+  const at = new Date().toISOString();
+  const doc = (key) => readDoc(RELEASES_DOC, key).then((value) => ({ ok: true, value }), (e) => ({ ok: false, error: e.message || String(e) }));
+  const [memoryRead, seedRead, page] = await Promise.all([
+    doc('tables'),
+    doc('console'),
+    confluenceCall(`/confluence/rest?path=${ encodeURIComponent(`/rest/api/content/${ planning.page }?expand=body.storage,version`) }`, { reason: 'The Releases page reads the release dates from the planning page, and no Confluence token is set.', renew: false }).then(
+      (p) => ({ version: p?.version?.number || 0, storage: p?.body?.storage?.value || '' }),
+      (e) => ({ error: e.message || String(e) }),
+    ),
+  ]);
+  // Only the Lease holder writes, and a failed write is said rather than swallowed (a ConfigMap holds 1 MiB).
+  const { memory, write } = releasesMemoryNext(memoryRead, page.storage ? releasesTablesOf(page.storage) : null, at);
+
+  if (write && auto.holder) {
+    await writeDoc(RELEASES_DOC, 'tables', write, RELEASES_DOC_LABELS).catch((e) => {
+      memory.writeError = e.message || String(e);
+    });
+  }
+  const seed = seedRead.ok ? seedRead.value : { releases: [], error: seedRead.error };
+  const versions = [...new Set([
+    ...releasesVersionsIn([page.storage, ...Object.values(memory.tables)]),
+    ...(seed?.releases || []).flatMap((r) => (r.versions || []).map((v) => v.version)),
+  ])].filter((v) => /^v\d+\.\d+\.\d+$/.test(v));
+  const github = await graphqlPartial(releasesQuery(planning, versions)).then((b) => ({ data: releasesTrim(b.data), errors: releasesGithubErrors(b.errors) }), (e) => ({ data: null, errors: releasesGithubErrors([e]) }));
+  const step3 = releasesStep3(github.data?.r);
+  const d = github.data?.d || {};
+  const prs = releasesPrsIn([d.m?.bm, d.m?.vj, ...Object.keys(d).filter((k) => /^r\d/.test(k)).map((k) => d[k]?.vj)], d.m?.bm?.nodes?.at(-1)?.committedDate);
+  const [tests, images] = await Promise.all([releasesChecks(planning, prs, step3), releasesImages(versions.filter((v) => github.data?.r?.[`t${ releasesAlias(v) }`]))]);
+
+  return {
+    at, planning, versions, seed, memory, confluence: page, github, step3, ...tests, images,
+  };
+}
+
+/**
+ * Each pull request's end-to-end checks, eight to a query, and the pull requests of the commits behind step 3. A
+ * number the answer has no list for could not be read (null); one it was never asked about is not in `tests`.
+ */
+async function releasesChecks(planning, prs, step3) {
+  const now = Date.now();
+  const want = releasesTestsWanted(prs, releasesTests, now);
+  const chunks = [want.slice(0, 8)];
+  const read = new Map();
+  const errors = [];
+  let writers = {};
+
+  for (let i = 8; i < want.length; i += 8) {
+    chunks.push(want.slice(i, i + 8));
+  }
+  await releasesPool(chunks, 3, async(chunk) => {
+    const first = chunk === chunks[0];
+    const query = releasesTestsQuery(planning, chunk, first ? Object.fromEntries(Object.entries(step3).map(([m, s]) => [m, s?.oid || ''])) : {});
+    const body = query === 'query{}' ? {} : await graphqlPartial(query).catch((e) => ({ errors: [e] }));
+
+    errors.push(...(body.errors || []).map((e) => e.message || String(e)));
+    for (const n of chunk) {
+      read.set(n, body.data?.d?.[`p${ n }`] ? releasesChecksOf(body.data.d[`p${ n }`]) : null);
+    }
+    if (first) {
+      writers = body.data?.r || {};
+    }
+  });
+
+  return { tests: Object.fromEntries(prs.map((n) => [n, releasesTestsAnswer(releasesTests, n, read.get(n), now)])), step3Prs: writers, testErrors: errors };
+}
+
+/**
+ * The three images of every version with a rancher tag: Docker Hub's `v<line>-head` (its last push), staging's newest
+ * head build of the line (named by the staging chart index, dated by its image), and the Prime GA image with its build
+ * date. What could not be read is null, which the page shows as Unknown, and so is all that the pass had not reached
+ * when RELEASES_IMAGES_BUDGET_MS ran out: every request below ends with it.
+ */
+async function releasesImages(released) {
+  const minors = [...new Set(released.map(releasesMinor))];
+  const hub = {};
+  const errors = [];
+  const budget = AbortSignal.timeout(RELEASES_IMAGES_BUDGET_MS);
+  const within = releasesWithin(budget);
+  // One pull token per registry and read, shared by every lookup: a token that fails fails them all, and none is kept.
+  const tokens = new Map();
+  const token = (host) => {
+    if (!tokens.has(host)) {
+      tokens.set(host, registryToken(host, RANCHER_REPO, within));
+    }
+
+    return tokens.get(host);
+  };
+  const [, staging, prime] = await Promise.all([
+    releasesPool(minors, 4, async(m) => {
+      const tag = `v${ m }-head`;
+      // A 404 is no such tag; anything else that fails is Unknown (null).
+      const body = await within(`https://hub.docker.com/v2/repositories/${ RANCHER_REPO }/tags/${ tag }/`, { signal: AbortSignal.timeout(15_000) }).then((a) => (a.ok ? a.json() : a.status === 404 ? {} : null)).catch(() => null);
+
+      hub[m] = body ? { tag, exists: !!body.tag_last_pushed, date: body.tag_last_pushed || '' } : null;
+    }),
+    (async() => {
+      const host = IMAGE_REGISTRIES['prime-staging'];
+
+      return releasesStaging(minors, stagingHeads(await textOf(STAGING_CHARTS.latest, within)), async(t) => imageCreated(host, RANCHER_REPO, t, await token(host), within), releasesStagingDates, errors);
+    })().catch((e) => {
+      errors.push(`staging: ${ e.message }`);
+
+      return {};
+    }),
+    releasesLookup(released, releasesPrime, async(v) => imageCreated(IMAGE_REGISTRIES.prime, RANCHER_REPO, v, await token(IMAGE_REGISTRIES.prime), within), releasesPrimeKeep, errors),
+  ]);
+
+  if (budget.aborted) {
+    errors.unshift(`the image checks ran past ${ RELEASES_IMAGES_BUDGET_MS / 1000 } s`);
+  }
+
+  return {
+    hub, staging, prime, errors,
+  };
+}
+
 // The versions a Rancher can be made from, for a Prime build, and whether a tag is there at all.
 // Here rather than in the page because neither the chart repository nor the registries send
 // CORS headers. See dev-api/rancher-images.mjs.
 const RANCHER_VERSIONS_TTL_MS = 10 * 60_000;
 const rancherVersionsCache = new Map();
 
-async function textOf(url) {
-  const answer = await fetch(url);
+async function textOf(url, fetchImpl = fetch) {
+  const answer = await fetchImpl(url, { signal: AbortSignal.timeout(20_000) });
 
   if (!answer.ok) {
     throw failure(502, `${ new URL(url).host } answered ${ answer.status }.`);
@@ -3273,9 +3430,9 @@ const OPENAPI = {
                       cli:          { type: 'string', enum: ['', 'agy'] },
                       find:         { type: 'string', enum: ['title', 'any', 'none'] },
                       open:         { type: 'string', enum: ['send', 'leave', 'new'] },
-                      template:     { type: 'string', enum: MESSAGE_TEMPLATES, description: 'Instead of prompt: a first message dev-api writes for `pr` (for `fix`, `issue`), with the person\'s edits; `ship` is live dev\'s release checklist, for an experiment.' },
+                      template:     { type: 'string', enum: MESSAGE_TEMPLATES, description: 'Instead of prompt: a first message dev-api writes for `pr` (for `fix`, `issue`; for `doc`, `issue` of the repository whose docs the workspace\'s holds), with the person\'s edits; `ship` is live dev\'s release checklist, for an experiment.' },
                       pr:           { type: 'integer', description: 'The pull request a template is about; the workspace\'s own by default.' },
-                      issue:        { type: 'integer', description: 'The issue a `fix` is about; the workspace\'s own by default.' },
+                      issue:        { type: 'integer', description: 'The issue a `fix` or a `doc` is about; a `fix`\'s is the workspace\'s own by default.' },
                       newTitle:     { type: 'string', description: 'What a conversation made new is called, when it differs from `title`.' },
                       once:         { type: 'string', description: 'Sent once for this key: a repeat says where the first went and does nothing.' },
                     },
@@ -4910,6 +5067,10 @@ const OPENAPI = {
     '/lab': {
       get: { operationId: 'labStatus', summary: 'The lab before you try it: the VPN\'s state, the shared instances the Confluence page lists (the labPage setting; product, location, version, url, node - never their credentials; `?page=` another page), and whether each answers a TCP connect now. When the VPN is down, `tools vpn` asks the person to log in.', responses: { 200: { description: '{ vpn: { phase, connected, note }, instances: [{ product, location, version, url, node, reachable }], page, pageError, checkedAt }' } } },
     },
+    '/releases': {
+      get: { operationId: 'releasesGet', summary: 'The Releases page\'s sources in one answer, kept five minutes (`?refresh` reads again): the planning page (the releasePlanning setting) and the dates memory, which keeps every dated table the page has had; the dashboard\'s branches-metadata.json, version.js and ui-dynamic-content\'s versions.yaml histories with their pull requests, the release branches, every version\'s tags and step 3\'s setting; each step pull request\'s e2e-test checks; and the Docker Hub, staging (the staging chart index\'s newest head build of each line, dated in the registry) and Prime images. `?refresh` also drops what earlier reads kept. Writes only the dates memory (dev-system/dev-releases), and never after a failed read of it; 404 while the setting is unset.', responses: { 200: { description: '{ at, planning, versions, seed: { releases } | { releases: [], error }, memory: { tables, on, left, error?, writeError? }, confluence: { version, storage } | { error }, github: { data, errors }, step3, step3Prs, tests, testErrors, images: { hub, staging, prime, errors } }' } } },
+    },
+
     '/agent-defaults': {
       get: { operationId: 'agentDefaults', summary: 'What a new conversation\'s CLI starts with when its creator does not say: `{ cli, claude: { model, effort, mode }, agy: { ... } }`, \'\' for the CLI\'s own default. POST /conversations and a workspace message take `model`, `effort` and `mode` to start one otherwise.', responses: { 200: { description: 'The defaults.' } } },
       put: { operationId: 'agentDefaultsSave', summary: 'Change the defaults: `{ cli?, claude?, agy? }`, each CLI\'s fields merged. A value the CLI does not take is a 400.', responses: { 200: { description: 'The defaults kept.' }, 400: { description: 'A value its CLI does not take.' } } },
@@ -11891,6 +12052,7 @@ const routes = [
   ['GET', /^\/ci\/flakes$/, async() => ({ flakes: await ciFlakes() })],
   ['GET', /^\/comment-style$/, async() => commentStyle()],
   ['GET', /^\/lab$/, async(m, url) => labStatus(url.searchParams)],
+  ['GET', /^\/releases$/, async(m, url) => releasesGet(url)],
   ['PUT', /^\/comment-style$/, async(m, url, body) => commentStyleSave(body || {})],
   ['GET', /^\/agent-defaults$/, async() => agentDefaults()],
   ['PUT', /^\/agent-defaults$/, async(m, url, body) => agentDefaultsSave(body || {})],
@@ -18405,6 +18567,23 @@ async function wsSetupSettled(name, timeoutMs = WS_POD_WAIT_MS + 10 * 60_000) {
 // -- The routes' work -------------------------------------------------------------------------
 
 /**
+ * The repository a `doc` message's issue is in, for a workspace of `repo`; a 400 when the workspace is no docs
+ * repository's that Start doc knows, or no issue is named. Asked before a new workspace is made and again for the words.
+ */
+function docMessageCheck(repo, issue, workspace) {
+  const code = docsWorkCodeRepoOf(repo);
+
+  if (!code) {
+    throw failure(400, `A "doc" message is for a workspace of a docs repository Start doc knows, and ${ workspace } is one of ${ repo }.`);
+  }
+  if (!(issue > 0)) {
+    throw failure(400, `A "doc" message is about an issue of ${ code }: send "issue".`);
+  }
+
+  return code;
+}
+
+/**
  * The words of a named first message, for the pull request it is about: the review, the review of
  * the new commits, and the address-the-feedback prompt with the person's edit of it if there is one
  * (Settings → prompts, `answerFeedback`) - or, for a fix, the issue it is about: My Work's "Start
@@ -18441,8 +18620,24 @@ async function templatePrompt(template, {
 
     return edited ? expandTemplate(edited, vars) : fixPrompt(issue, repo);
   }
+  if (template === 'doc') {
+    // My Work's "Start doc" (docs-work.mjs): the workspace is a checkout of the docs repository, and the issue is
+    // one of the repository whose docs it holds, so the words name that one.
+    const code = docMessageCheck(repo, issue, workspace);
+    const edited = await actionsEditedBody('doc-issue');
+
+    return edited ? expandTemplate(edited, {
+      ...vars, repo: code, issueUrl: `https://github.com/${ code }/issues/${ issue }`, subject: `${ code } issue #${ issue }`, docsSkill: docsWorkSkillFor(code),
+    }) : docsWorkPrompt(issue, code);
+  }
   if (!(pr > 0)) {
     throw failure(400, `A "${ template }" message is about a pull request: send "pr", or name the workspace for one.`);
+  }
+  // A docs repository's pull request is reviewed and answered by the docs skills, whatever the code's words are.
+  const docsWords = docsWorkPressPrompt({ review: 'full-review', 'review-again': 'review-new-commits', 'address-feedback': 'address-feedback' }[template], { repo, pr });
+
+  if (docsWords) {
+    return docsWords;
   }
   if (template === 'review' || template === 'review-again') {
     const edited = await actionsEditedBody(template === 'review' ? 'full-review' : 'review-new-commits');
@@ -18570,6 +18765,10 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
       if (!asked.create) {
         throw failure(404, `There is no workspace called ${ name }.`);
       }
+      // A `doc` message that cannot be written is refused before anything is made, not after its workspace is.
+      if (asked.message?.template === 'doc') {
+        docMessageCheck(String(asked.repo || DEFAULT_REPO), Number(asked.message.issue) || identityOf({ name }).issue, name);
+      }
       // The person who made it, by their own principals when the page asked (P3, P-6): its pushes and its token are theirs.
       instance = await wsMakeInstallation(name, { ...asked, app }, await secretOwnerOf(req).catch(() => ''), instances);
       created = true;
@@ -18628,8 +18827,9 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
     const issue = message?.issue || identity.issue;
 
     // Starting assessment on an issue (from automations or workspace creation): move its project
-    // board status forward to Working / In Progress (no-op if already there or beyond).
-    if (issue > 0 && (created || message?.template === 'fix')) {
+    // board status forward to Working / In Progress (no-op if already there or beyond). Never for a
+    // `doc`: its issue is in another repository than the workspace's, and its code moved its board.
+    if (issue > 0 && message?.template !== 'doc' && (created || message?.template === 'fix')) {
       ghWrite({ action: 'set-issue-status', item: { repo, number: issue }, wanted: ['working', 'in progress'] }).catch(() => {});
     }
 

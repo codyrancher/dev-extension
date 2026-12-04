@@ -8,12 +8,13 @@ import { pressed, NOT_PRESSED } from './next-up-press.mjs';
 import { requireSetup } from './setup-gate';
 import { requireAuthor } from '../connect';
 import {
-  startPrReview, startIssueFix, startAlertFix, startDependabotReview, startCiTriage, startJiraTriage, startDiscussion, ownPrRequest,
+  startPrReview, startIssueFix, startIssueDocs, startAlertFix, startDependabotReview, startCiTriage, startJiraTriage, startDiscussion, ownPrRequest,
   ensureWorkspace,
 } from '../reviews';
 import { patchPrefs } from '../prefs';
 import { actionForBug, TRIAGE_ACTIONS } from '../jira';
 import { ANSWER_FEEDBACK_TEMPLATE } from '../review-prompt.mjs';
+import { docsWorkPressPrompt } from '../docs-work.mjs';
 import { homeStore, homeRepo, noteWorkspace } from './home-data';
 import { credentialOf, editedPrompt } from './run-action';
 import { editedTemplate } from '../action-registry.mjs';
@@ -46,6 +47,7 @@ function whyOf(id: string, item: Json): string {
     review:              `To review ${ n }, Workbench makes a workspace and starts your coding agent on it.`,
     'review-again':      `To review the new commits on ${ n }, Workbench starts your coding agent in its workspace.`,
     fix:                 `To fix ${ n }, Workbench makes a workspace and starts your coding agent on it.`,
+    doc:                 `To write the docs for ${ n }, Workbench makes a workspace on ${ item.data?.docsRepo || 'its docs repository' } and starts your coding agent on it.`,
     'fix-ci':            `To fix the checks on ${ n }, Workbench makes a workspace and starts your coding agent on it.`,
     'address-feedback':  `To address the feedback on ${ n }, Workbench starts your coding agent in its workspace.`,
     'create-pr':         'To put the work up for review, Workbench starts your coding agent in its workspace.',
@@ -96,20 +98,27 @@ export async function startNextUp(id: string, item: Json, press: Event | null, v
   if (!pressed(press)) {
     return NOT_PRESSED;
   }
+  // Start doc writes in the docs repository its card carries (docs-work.mjs); a project with none never offers it.
+  const docsRepo = String(item.data?.docsRepo || '');
+
+  if (id === 'doc' && !docsRepo) {
+    return { ok: false, error: `Workbench does not know where ${ repoOf(item) }'s docs are written, so nothing was started.` };
+  }
   if ((ACTIONS as Record<string, { starts?: boolean }>)[id]?.starts && !(await requireSetup(needsOf(id) as never, whyOf(id, item)))) {
     return { ok: false, cancelled: true };
   }
   const store = homeStore();
   const repo = repoOf(item);
   // The skills the press runs must be there before anything is made (onboarding P4, design 7.3: S1 to S5).
-  const noSkills = await skillsGateCheck(id).catch(() => '');
+  const noSkills = await skillsGateCheck(id, repo).catch(() => '');
 
   if (noSkills) {
     return { ok: false, error: noSkills };
   }
 
-  // The first fix confirms who commits and where it is pushed, once, before the workspace is made (P3, 3.3).
-  if (['fix', 'fix-ci', 'alert-fix'].includes(id) && !(await requireAuthor(repo))) {
+  // The first fix confirms who commits and where it is pushed, once, before the workspace is made (P3, 3.3). The docs
+  // are committed and pushed to the docs repository, so that is the fork it makes sure of.
+  if (['fix', 'fix-ci', 'alert-fix', 'doc'].includes(id) && !(await requireAuthor(id === 'doc' ? docsRepo : repo))) {
     return { ok: false, cancelled: true };
   }
   const pr = { number: item.number, title: item.data?.pr?.title || item.title || '', issue: item.data?.pr?.issue || null };
@@ -128,18 +137,22 @@ export async function startNextUp(id: string, item: Json, press: Event | null, v
         break;
       }
 
-      return await startSkill(item, 'Review the new commits', editedPrompt('review-new-commits', vars) || `Use the my-pr-review-new-commits skill on ${ repo } PR ${ item.number }.`);
+      return await startSkill(item, 'Review the new commits', docsWorkPressPrompt('review-new-commits', { repo, pr: item.number }) || editedPrompt('review-new-commits', vars) || `Use the my-pr-review-new-commits skill on ${ repo } PR ${ item.number }.`);
     case 'fix':
       started = await startIssueFix(store, { number: item.number, title: item.data?.issue?.title || item.title || '' }, repo, editedPrompt('fix-issue', vars));
+      break;
+    case 'doc':
+      started = await startIssueDocs(store, { number: item.number, title: item.data?.issue?.title || item.title || '' }, repo, docsRepo, editedPrompt('doc-issue', vars));
       break;
     case 'fix-ci':
       started = await startCiTriage(store, pr, repo, item.workspace || '', editedTemplate('fix-ci', actionsDoc()), vars);
       break;
     case 'address-feedback':
-      // The rail's feedback stage's own skill (workspace-rail.ts): fix what has merit, answer what does not, push.
-      return await startSkill(item, 'Address feedback', editedPrompt('address-feedback', vars) || fill(ANSWER_FEEDBACK_TEMPLATE, { repo, pr: item.number }));
+      // The rail's feedback stage's own skill (workspace-rail.ts): fix what has merit, answer what does not, push. A docs
+      // repository's pull request is answered by the docs review skill (docs-work.mjs).
+      return await startSkill(item, 'Address feedback', docsWorkPressPrompt('address-feedback', { repo, pr: item.number }) || editedPrompt('address-feedback', vars) || fill(ANSWER_FEEDBACK_TEMPLATE, { repo, pr: item.number }));
     case 'create-pr':
-      return await startSkill(item, 'Create the PR', editedPrompt('create-pr', vars) || 'Use the my-pr-create skill.');
+      return await startSkill(item, 'Create the PR', docsWorkPressPrompt('create-pr', { repo, workspace: { name: item.workspace, repo } }) || editedPrompt('create-pr', vars) || 'Use the my-pr-create skill.');
     case 'resolve-conflicts':
       return await startSkill(item, 'Resolve conflicts', editedPrompt('resolve-conflicts', vars) || `Rebase ${ repo } PR ${ item.number }'s branch onto its base branch, resolve the conflicts, re-verify, and push. Say what you changed.`);
     case 'describe':

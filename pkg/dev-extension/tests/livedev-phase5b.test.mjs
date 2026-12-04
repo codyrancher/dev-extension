@@ -207,7 +207,7 @@ test('release-site.sh is publish-local.sh\'s middle: the workstation runs it wit
 // ── 2. The ship template ─────────────────────────────────────────────────────────────────────────────
 
 test('the ship template: named in MESSAGE_TEMPLATES, accepted on POST /workspaces, written by dev-api with the checklist in order', () => {
-  assert.deepEqual(MESSAGE_TEMPLATES, ['review', 'review-again', 'address-feedback', 'fix', 'ship']);
+  assert.deepEqual(MESSAGE_TEMPLATES, ['review', 'review-again', 'address-feedback', 'fix', 'doc', 'ship']);
   assert.equal(setupRequest({ name: WS, create: false, message: { template: 'ship', title: 'Live dev', find: 'any' } }).message.template, 'ship');
   const words = releaseRunnerShipPrompt({ workspace: WS, main: '0.3.811', newest: '0.3.812' });
   const order = [
@@ -1048,7 +1048,8 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5b\'s piece
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
   // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
-  assert.ok(devApiAsSent() < 435_000, `about 348,400, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02) (${ devApiAsSent() })`);
+  // About 438,400 since the Releases page's route (2026-12-04): its line moved to 445,000.
+  assert.ok(devApiAsSent() < 445_000, `about 348,400, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04) (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5bShare(devSource);
 

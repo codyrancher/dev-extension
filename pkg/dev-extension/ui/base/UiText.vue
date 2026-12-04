@@ -15,7 +15,7 @@ export default {
     as: {
       type:      String,
       default:   'span',
-      validator: (v) => ['span', 'p', 'div', 'label', 'strong', 'em', 'small'].includes(v),
+      validator: (v) => ['span', 'p', 'div', 'label', 'strong', 'em', 'small', 'li'].includes(v),
     },
 
     size: {

@@ -2339,6 +2339,7 @@ const findingAfterNewCommits = computed(() => {
 });
 /** Everything the sentence, the face and the caret are worked out from (pr-view.mjs). */
 const viewState = computed(() => ({
+  repo:                   repo.value,
   own:                    ownPr.value,
   hosted:                 hosted.value,
   viewer:                 viewerLogin(),
@@ -2390,14 +2391,22 @@ const prButton = computed(() => {
     vars: prVars.value, facts: viewFacts(viewState.value), offered, face: prActionId(face.value.id), doc: actionsDoc(),
   });
 });
-/** The checks' button: fix them with the agent, or run the failed jobs again, and what else fits the checks. */
-const checksButton = computed(() => actionButton('pr-checks', {
-  vars:    prVars.value,
-  facts:   viewFacts(viewState.value),
-  offered: [{ id: 'fix-ci', host: 'fix-ci', label: triaging.value ? 'Opening…' : 'Fix checks with the agent' }, { id: 'rerun-ci', host: 'rerun-failed' }],
-  face:    'fix-ci',
-  doc:     actionsDoc(),
-}));
+/**
+ * The checks' button: fix them with the agent, or run the failed jobs again, and what else fits the checks. A docs
+ * repository's pull request has no agent fix (action-applies.mjs fix-ci): its failed checks are run again.
+ */
+const checksButton = computed(() => {
+  const facts = viewFacts(viewState.value);
+  const fix = !facts.docsPr;
+
+  return actionButton('pr-checks', {
+    vars:    prVars.value,
+    facts,
+    offered: [...(fix ? [{ id: 'fix-ci', host: 'fix-ci', label: triaging.value ? 'Opening…' : 'Fix checks with the agent' }] : []), { id: 'rerun-ci', host: 'rerun-failed' }],
+    face:    fix ? 'fix-ci' : 'rerun-ci',
+    doc:     actionsDoc(),
+  });
+});
 
 /**
  * A press of one of the view's action buttons: the view's own press as it always ran, or a prompt or a script of the

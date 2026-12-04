@@ -597,7 +597,8 @@ test('the first fix is confirmed on every way a fix starts (#7), and an agent\'s
   assert.match(read('components/WorkspacePr.vue'), /requireSetup\(\['github', 'agent', 'author'\], `Fixing #\$\{ number\.value \}'s checks/);
   assert.match(read('components/CreateWorkspaceModal.vue'), /requireSetup\(\['github', 'author'\]/);
   assert.match(read('home/run-action.ts'), /if \(COMMITS\.includes\(id\) && !\(await requireAuthor\(repo\)\)\)/, 'the issue list, Next up\'s card and a pasted link go through runAction');
-  assert.match(read('home/next-up-run.ts'), /\['fix', 'fix-ci', 'alert-fix'\]\.includes\(id\) && !\(await requireAuthor\(repo\)\)/);
+  // Start doc commits too, to the docs repository: its author and fork are that repository's (docs-work.mjs).
+  assert.match(read('home/next-up-run.ts'), /\['fix', 'fix-ci', 'alert-fix', 'doc'\]\.includes\(id\) && !\(await requireAuthor\(id === 'doc' \? docsRepo : repo\)\)/);
   assert.match(read('setup-status.ts'), /if \(need === 'author'\) \{\n\s+if \(!await requireAuthor\(ctx\.repo/);
   assert.equal(CREDENTIAL_ASK_SERVICES.author, 'GIT_EMAIL');
   assert.match(read('dev-api/server.mjs'), /if \(authorOwner && \(!name \|\| !email\)\) \{\n\s+credentialAskNote\(\{\n\s+service: 'author'/);

@@ -166,7 +166,9 @@ test('W2: until GitHub has been read with the token just connected, My Work load
   assert.equal(workOfQueue({ missing: 3 }).missing, 3);
   const next = read('components/home/widgets/NextUpWidget.vue');
 
-  assert.match(next, /v-else-if="!loading && !hero && !queueMissing && !syncing"/);
+  // The empty sentence waits for nothingWaits, which is false while syncing (and Snoozed stays under it, 2026-12-04).
+  assert.match(next, /v-else-if="nothingWaits"/);
+  assert.match(next, /nothingWaits\(\) \{\n\s+return !this\.loading && !this\.hero && !this\.queueMissing && !this\.syncing;/);
   // The line itself moved to QueueSyncLine.vue (my-work-standing.mjs's words), which counts the seconds (2026-12-01b, N7).
   assert.match(next, /<QueueSyncLine v-if="syncing" \/>/);
   assert.match(read('my-work-standing.mjs'), /return `Loading \$\{ what \} from GitHub…/);

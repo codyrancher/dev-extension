@@ -21,13 +21,27 @@ export default {
       type:    String,
       default: '',
     },
+    /** A small muted line above the title: the part of the product the page belongs to ("Planning"). */
+    eyebrow: {
+      type:    String,
+      default: '',
+    },
   },
 };
 </script>
 
 <template>
   <!-- A div, not a <header>: Rancher styles every bare header as a grid. -->
-  <div class="dev-page-header">
+  <div
+    class="dev-page-header"
+    :class="{ 'dev-page-header--eyebrow': eyebrow }"
+  >
+    <p
+      v-if="eyebrow"
+      class="dev-page-header__eyebrow"
+    >
+      {{ eyebrow }}
+    </p>
     <h1 class="dev-page-header__title">
       <slot name="title">
         {{ title }}
@@ -75,6 +89,15 @@ export default {
   overflow-wrap: anywhere;
 }
 
+.dev-page-header__eyebrow {
+  grid-column: 1;
+  grid-row:    1;
+  margin:      0;
+  color:       var(--muted);
+  font-size:   var(--dev-font-sm);
+  line-height: var(--dev-font-sm-lh);
+}
+
 .dev-page-header__lede {
   grid-column: 1;
   grid-row:    2;
@@ -100,6 +123,16 @@ export default {
   grid-row: 1 / span 2;
 }
 
+// With an eyebrow the title and the lede move down a row, and the actions stay beside the two. Doubled classes, so
+// this outranks the `:has` rule above.
+.dev-page-header.dev-page-header--eyebrow {
+  row-gap: var(--dev-space-1);
+
+  .dev-page-header__title   { grid-row: 2; }
+  .dev-page-header__lede    { grid-row: 3; }
+  .dev-page-header__actions { grid-row: 2 / span 2; }
+}
+
 @media (max-width: 760px) {
   .dev-page-header {
     gap:           var(--dev-space-2) var(--dev-space-3);
@@ -108,6 +141,13 @@ export default {
 
   .dev-page-header__title {
     min-height: 44px;
+  }
+
+  // A page with an eyebrow carries several controls; on a phone they take a row of their own under the lede.
+  .dev-page-header.dev-page-header--eyebrow .dev-page-header__actions {
+    grid-column:  1 / -1;
+    grid-row:     4;
+    justify-self: start;
   }
 }
 </style>

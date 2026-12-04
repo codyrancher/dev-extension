@@ -45,6 +45,52 @@ export async function run(ctx) {
   await ctx.snap('02-my-work-customize');
   await page.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
 
+  // Opening a workspace writes nothing from a tab marked as automation, so the spec still presses nothing that writes.
+  await ctx.step('A card\'s workspace badge opens that workspace over My Work, from the keyboard');
+  const key = async(k, code, vk, text) => {
+    await page.send('Input.dispatchKeyEvent', {
+      type: 'keyDown', key: k, code, windowsVirtualKeyCode: vk, ...(text ? { text } : {}),
+    });
+    await page.send('Input.dispatchKeyEvent', {
+      type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk,
+    });
+  };
+  // Any card's workspace pill: with no workspace there is no pill, only "No workspace yet".
+  const badge = await page.eval(`(() => {
+    const pill = document.querySelector('[data-testid="next-up-workspace"] .ui-badge');
+    const b = pill && pill.closest('[data-testid="next-up-workspace-open"]');
+
+    if (!pill) return null;
+    b?.scrollIntoView({ block: 'center' });
+    b?.focus();
+
+    return { name: pill.textContent.trim(), tag: b ? b.tagName : '', focused: !!b && document.activeElement === b };
+  })()`);
+  let badgeSaid = 'no card has a workspace';
+
+  if (badge) {
+    assert.equal(badge.tag, 'BUTTON', 'the workspace badge is a button');
+    assert.ok(badge.focused, 'the workspace badge takes keyboard focus');
+    await key('Enter', 'Enter', 13, '\r');
+    await page.waitFor('[data-testid="workspace-modal"] [role="dialog"]');
+    const shown = await page.eval(`document.querySelector('[data-testid="workspace-modal-name"]')?.textContent?.trim() || ''`);
+
+    assert.equal(shown.replace(/^lte-/, ''), badge.name, `the modal holds the badge's workspace (${ shown })`);
+    await ctx.snap('02-my-work-workspace-badge');
+    // It lands where Open it does, which can be a layer inside the workspace (its findings): Escape closes one at a time.
+    let after = { open: true };
+
+    for (let presses = 0; after.open && presses < 3; presses++) {
+      await key('Escape', 'Escape', 27);
+      await sleep(600);
+      after = await page.eval(`({ open: !!document.querySelector('[data-testid="workspace-modal"]'), focused: document.activeElement?.getAttribute('data-testid') || '' })`);
+    }
+
+    assert.equal(after.open, false, 'Escape closes the workspace');
+    assert.equal(after.focused, 'next-up-workspace-open', 'focus is back on the badge');
+    badgeSaid = `the ${ badge.name } badge opened its workspace`;
+  }
+
   await ctx.step('An old tab link lands on its widget');
   await page.goto(devUrl(baseUrl, 'my-work#dependabot', { channel }), { waitMs: 2500 });
   await page.waitFor('[data-testid="home-widget-dependabot"]');
@@ -65,5 +111,5 @@ export async function run(ctx) {
     await sleep(300);
   }
 
-  return `${ shape.widgets.length } widgets (${ shape.widgets.join(', ') }), ${ shape.rows } rows`;
+  return `${ shape.widgets.length } widgets (${ shape.widgets.join(', ') }), ${ shape.rows } rows, ${ badgeSaid }`;
 }

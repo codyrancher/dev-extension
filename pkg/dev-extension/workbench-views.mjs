@@ -199,16 +199,17 @@ function onProject(board, project) {
 }
 
 /**
- * A card's facts as a view reads them, from what the card shows: `{ title, repos, labels, boards, milestone, assignees,
+ * A card's facts as a view reads them, from what the card shows: `{ title, repo, labels, boards, milestone, assignees,
  * kind, draft }` - its issue's labels and board columns for a pull request's card too, so a PR waiting on the person's
- * review is in the view its issue is.
+ * review is in the view its issue is. Its repository is its own alone, the one its label shows, as GitHub's `repo:`
+ * matches (the person, 2026-12-04): a linked issue's repository let other repositories' cards into `repo:`.
  */
 export function viewFacts({
-  title = '', repos = [], labels = [], boards = [], milestone = '', assignees = [], kind = '', draft = false,
+  title = '', repo = '', labels = [], boards = [], milestone = '', assignees = [], kind = '', draft = false,
 } = {}) {
   return {
     title:     String(title || ''),
-    repos:     [...new Set((repos || []).map(lower).filter(Boolean))],
+    repo:      lower(repo),
     labels:    [...new Set((labels || []).map((l) => lower(l?.name ?? l)).filter(Boolean))],
     boards:    (boards || []).filter((b) => b?.name).map((b) => ({ project: String(b.project || ''), url: String(b.url || ''), name: lower(b.name) })),
     milestone: lower(milestone),
@@ -236,7 +237,7 @@ function holds(term, facts, { project = null, me = '' } = {}) {
     return values.some((v) => any(boards.map((b) => b.name), v));
   }
   case 'repo':
-    return values.some((v) => any(facts.repos, v));
+    return !!facts.repo && values.some((v) => testOf(v)(facts.repo));
   case 'milestone':
     return values.some((v) => testOf(v)(facts.milestone));
   case 'assignee':

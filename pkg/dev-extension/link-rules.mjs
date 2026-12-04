@@ -16,7 +16,8 @@
  *
  * TRACK RULES - what an issue needs before nothing is left for the person:
  *   code           every issue: a merged pull request in a repository that is not a docs one
- *   docs           an issue labelled require/doc as well: a merged pull request in a docs repository (harvester/docs)
+ *   docs           an issue labelled require/doc as well: a merged pull request in a docs repository (harvester/docs,
+ *                  longhorn/website)
  *
  * BOARD RULE - with QA: an issue whose board says QA has it (a QA_COLUMNS column on any of its boards) has its code
  *   done, whoever wrote it - a teammate's fix, a bot's backport (harvester/harvester#11247: outsider987's PR and
@@ -42,7 +43,7 @@ export function linksIssue(pr) {
 }
 
 /** The repositories a docs pull request is in. */
-export const DOCS_REPOS = ['harvester/docs'];
+export const DOCS_REPOS = ['harvester/docs', 'longhorn/website'];
 
 /** The label that says an issue needs its docs as well as its code. */
 export const DOCS_LABEL = 'require/doc';
@@ -76,7 +77,7 @@ export const TRACK_RULES = [
 
 /**
  * The pull requests the person's open ones say are an issue's (the closes and related-issue rules), by `owner/name#n`:
- * `{ repo, number, url, state: 'OPEN', merged: false }` each, from the queue's own pull requests (`mine`).
+ * `{ repo, number, url, state: 'OPEN', merged: false, mine: true }` each, from the queue's own pull requests (`mine`).
  */
 export function openPrsByIssue(mine = []) {
   const out = new Map();
@@ -91,7 +92,7 @@ export function openPrsByIssue(mine = []) {
     const key = at ? `${ lower(at[1]) }#${ Number(at[2]) }` : `${ lower(pr.repo) }#${ Number(issue.number) }`;
 
     out.set(key, [...(out.get(key) || []), {
-      repo: lower(pr.repo), number: Number(pr.number), url: pr.url || '', state: 'OPEN', merged: false,
+      repo: lower(pr.repo), number: Number(pr.number), url: pr.url || '', state: 'OPEN', merged: false, mine: true,
     }]);
   }
 
@@ -121,6 +122,9 @@ export function issueTracks(issue, openByIssue = new Map()) {
 
     if (pr?.number && !seen.has(id)) {
       seen.set(id, { ...pr, repo: lower(pr.repo) });
+    } else if (pr?.mine && seen.has(id)) {
+      // The person's own, from their open pull requests, though the issue's links named it first.
+      seen.set(id, { ...seen.get(id), mine: true });
     }
   }
   const prs = [...seen.values()];

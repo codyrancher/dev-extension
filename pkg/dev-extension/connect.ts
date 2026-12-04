@@ -16,6 +16,7 @@ import {
   saveSecrets, readSecretStore, forgetSecretStore, devFetch, DEV_API, clusterBase, DEV_SYSTEM_NAMESPACE, listCloudCredentials,
 } from './api';
 import { devSettings, DEV_SETTINGS_MAP } from './dev-settings.mjs';
+import { docsForkByName } from './docs-fork.mjs';
 import { readDevSettings } from './settings-source';
 import { githubTokenRead } from './github-token-check';
 import { readKept, writeKept } from './page-memory.mjs';
@@ -1079,9 +1080,11 @@ export async function authorNeed(repo: string): Promise<AuthorNeed> {
     if (forksFound.has(`${ profile.login }/${ repoName }`)) {
       fork = true;
     } else {
-      fork = await githubReadNow(`/repos/${ profile.login }/${ repoName }`)
-        .then((found: Json) => !!found?.full_name)
-        .catch((e: Json) => (Number(e?.status) === 404 ? false : null));
+      // A docs repository's fork counts only as a fork of it, under its name or the `-1`, `-2` GitHub gives it when the
+      // person's own repository has that name (docs-fork.mjs).
+      const found = await docsForkByName(githubReadNow, profile.login, repo);
+
+      fork = found === null ? null : !!found;
       if (fork) {
         forksFound.add(`${ profile.login }/${ repoName }`);
       }

@@ -25,6 +25,7 @@ import { actionApplies } from './action-applies.mjs';
 import { TRIAGE_MOVES } from './jira-steps.mjs';
 import { TASKS } from './next-up.mjs';
 import { ANSWER_FEEDBACK_TEMPLATE } from './review-prompt.mjs';
+import { DOCS_WORK_PROMPT, docsWorkPressPrompt } from './docs-work.mjs';
 import { STAGE_LABELS } from './stage-derive.mjs';
 
 /** What each kind is called where a kind is named (the modal's lists, the editor). */
@@ -55,6 +56,7 @@ export const ACTION_PLACEHOLDERS = {
   advisory:      'The advisory and its open alerts',
   bump:          'Where the agent reads the Dependabot bump',
   step:          'What the card is waiting on, in Next up\'s words',
+  docsSkill:     'The skill that writes the issue\'s docs, its project\'s own (Start doc)',
 };
 
 /** Placeholders filled by the runner as it runs, so a context that lists them always has them. */
@@ -99,6 +101,8 @@ const JIRA_STEP_PROMPT = (skill, step) => `Use the ${ skill } skill on {{ bug }}
 const ACTION_LIST = [
   // ── Prompts: the agent's work, on a whole pull request, issue or bug ──
   prompt('fix-issue', 'Fix it', 'Use the my-issue-fix skill to fix {{ repo }} issue {{ issue }} — this project was created for it.', { legacy: ['startFix'], gate: 'startFix' }),
+  // Start doc (docs-work.mjs): only where a docs card offers it, and only for a project whose docs repository is known.
+  prompt('doc-issue', 'Write the docs', DOCS_WORK_PROMPT, { gate: 'start-doc', spread: false }),
   prompt('full-review', 'Start the review', 'Use the my-pr-full-review skill to review {{ repo }} PR {{ pr }} — harness portal context, file through {{ context }}.', { legacy: ['startReview'], gate: 'start-review', when: others }),
   prompt('review-new-commits', 'See the new commits', 'Use the my-pr-review-new-commits skill on {{ repo }} PR {{ pr }} - the developer pushed new commits or replied since your review was submitted. File through {{ context }}.', { legacy: ['reviewAgain'], gate: 'review-again', when: others }),
   prompt('address-feedback', 'Address the feedback', ANSWER_FEEDBACK_TEMPLATE, { legacy: ['answerFeedback', 'my-pr-address-feedback'], when: own }),
@@ -218,18 +222,21 @@ const RAIL_OFFERS = {
 /** The press a Next up card's face starts, by task, when it starts something (next-up.mjs STARTS, as action ids). */
 const NEXT_STARTS = {
   'review-asked': 'full-review', 'review-unstarted': 'full-review', 'review-response': 'review-new-commits', 'issue-not-started': 'fix-issue', 'issue-in-progress': 'fix-issue', 'jira-bug': 'jira-triage', 'jira-urgent': 'jira-triage', 'changes-requested': 'address-feedback', 'fix-feedback': 'address-feedback', 'pr-red': 'fix-ci', conflicts: 'resolve-conflicts', 'no-pr': 'create-pr', thin: 'describe',
+  'docs-not-started': 'doc-issue',
 };
 const NEXT_AGENT = /^(agent-|discussion-)/;
 
 /** What a Next up card of `task` can fill and run: its face's start, its workspace at the item, its PR's view. */
 function nextContext(task) {
   const label = TASKS[task]?.label || task;
-  const issue = /^issue-/.test(task);
+  // A docs card not started is about its issue, as an issue's own card is: it has no pull request to fill.
+  const issue = /^issue-/.test(task) || task === 'docs-not-started';
   const bug = /^jira-/.test(task);
   const agent = NEXT_AGENT.test(task);
-  const vars = ['workspace', 'step', ...(bug ? BUG_VARS : issue ? ISSUE_VARS : agent ? ['subject', 'title'] : PR_VARS), ...(task === 'dependabot' ? ['bump', 'advisory'] : [])];
-  // An issue's docs track (link-rules.mjs): not started opens its issue; its docs pull request opens in its view.
-  const docs = { 'docs-not-started': ['open-issue'], 'docs-in-progress': ['open-pr-view', 'open-at-item'] }[task];
+  const vars = ['workspace', 'step', ...(bug ? BUG_VARS : issue ? ISSUE_VARS : agent ? ['subject', 'title'] : PR_VARS), ...(task === 'dependabot' ? ['bump', 'advisory'] : []), ...(task === 'docs-not-started' ? ['docsSkill'] : [])];
+  // An issue's docs track (link-rules.mjs): not started writes its docs (or opens its issue where Start doc does not
+  // know its docs repository); its docs pull request opens in its view.
+  const docs = { 'docs-not-started': ['doc-issue', 'open-issue'], 'docs-in-progress': ['open-pr-view', 'open-at-item'] }[task];
   const offers = docs || (task === 'pick-up' ? ['pick-one'] : task === 'dependabot' ? ['bot-review', 'alert-fix', 'open-at-item', 'open-pr-view'] : [
     ...(NEXT_STARTS[task] ? [NEXT_STARTS[task]] : []),
     'open-at-item',
@@ -289,7 +296,7 @@ export function railActionId(press = {}) {
 
 /** My Work's and Next up's presses (row-actions.mjs's ids, nextUpRowActions' faces) that the table calls otherwise. */
 const PLACE_IDS = {
-  review: 'full-review', fix: 'fix-issue', 'review-again': 'review-new-commits', 'open-checks': 'see-checks', rerun: 'rerun-ci', 'alert-workspace': 'open-workspace', open: 'open-at-item', 'open-pr': 'open-pr-view', 'open-url': 'pick-one',
+  review: 'full-review', fix: 'fix-issue', doc: 'doc-issue', 'review-again': 'review-new-commits', 'open-checks': 'see-checks', rerun: 'rerun-ci', 'alert-workspace': 'open-workspace', open: 'open-at-item', 'open-pr': 'open-pr-view', 'open-url': 'pick-one',
 };
 
 /** The action a My Work row's or a Next up card's press is, or '' for one the table does not know (Snooze, Done). */
@@ -614,6 +621,13 @@ export function actionPrompt(id, vars = {}, doc = null) {
 
   if (!action || action.kind === 'builtin') {
     return null;
+  }
+  // A docs repository's review, feedback and pull request are the docs skills' (docs-work.mjs), whatever the code's
+  // words say; a script or a clone of the person's is theirs.
+  const docs = !action.custom && action.kind === 'prompt' ? docsWorkPressPrompt(id, { repo: vars.repo, pr: vars.prNumber, workspace: { name: vars.workspace, repo: vars.repo } }) : '';
+
+  if (docs) {
+    return { kind: 'prompt', text: docs, title: actionLabel(action, vars) };
   }
   const text = fillTemplate(action.body, vars);
 

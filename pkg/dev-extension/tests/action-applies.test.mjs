@@ -220,9 +220,9 @@ test('the rail\'s facts read feedback, reviewers and findings as the stage does'
 test('the rail asks the rule for its stage actions and its skills, and draws no split button with none', () => {
   const rail = read('components/WorkspaceRail.vue');
 
-  assert.match(rail, /return applicableAction\(stageAction\(s, stage, this\.issue\), this\.actionFacts\);/);
+  assert.match(rail, /return applicableAction\(stageAction\(s, stage, this\.issue, docsWorkIssueOf\(this\.workspace\), this\.actionFacts\.docsPr\), this\.actionFacts\);/);
   assert.match(rail, /skillsFor\(this\.status\.kind, this\.shown\)\.filter\(\(b\) => actionApplies\(b\.skill, this\.actionFacts\)\)/);
-  assert.match(rail, /return stageFacts\(\{\n\s+status: this\.status, detail: this\.prDetail, viewer: this\.ghLogin, findings: this\.findingCount,\n\s+\}\);/);
+  assert.match(rail, /return stageFacts\(\{\n\s+status: this\.status, detail: this\.prDetail, viewer: this\.ghLogin, findings: this\.findingCount, repo: this\.repo,\n\s+\}\);/);
   // An empty row has no lead; the button is the registry's (action-registry.mjs), and one with nothing that can run now
   // draws nothing (one the person emptied is Edit actions… alone).
   assert.match(rail, /if \(!row\.length\) \{\n\s+return \{ lead: null, rest: \[\] \};/);

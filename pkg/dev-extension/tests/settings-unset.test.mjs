@@ -26,16 +26,23 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(path.join(PKG, file))).digest('hex');
 
 test('the settings: one reader, the env\'s DEV_* names win, and a value that is not the key\'s shape is unset', () => {
-  assert.deepEqual(Object.keys(DEV_SETTINGS_KEYS), ['extensionRepo', 'skillsRepo', 'jiraBase', 'confluenceBase', 'jiraQueue', 'jiraTriageOwner', 'instanceAdminOrgs', 'labPage', 'suseLab']);
+  assert.deepEqual(Object.keys(DEV_SETTINGS_KEYS), ['extensionRepo', 'skillsRepo', 'jiraBase', 'confluenceBase', 'jiraQueue', 'releasePlanning', 'jiraTriageOwner', 'instanceAdminOrgs', 'labPage', 'suseLab']);
   // Jira and Confluence are the two keys with a value when unset: their servers are fixed, not configured (2026-11-30).
   assert.deepEqual(devSettingsFrom(), {
-    extensionRepo: '', skillsRepo: '', jiraBase: DEV_SETTINGS_FIXED.jiraBase, confluenceBase: DEV_SETTINGS_FIXED.confluenceBase, jiraQueue: null, jiraTriageOwner: null, instanceAdminOrgs: [], labPage: '', suseLab: '',
+    extensionRepo: '', skillsRepo: '', jiraBase: DEV_SETTINGS_FIXED.jiraBase, confluenceBase: DEV_SETTINGS_FIXED.confluenceBase, jiraQueue: null, releasePlanning: null, jiraTriageOwner: null, instanceAdminOrgs: [], labPage: '', suseLab: '',
   });
   // Settings' "Show SUSE lab connections" (the fresh-install test, C7): on, off, or unset (derived from what is connected).
   assert.equal(devSettingsFrom({ suseLab: 'on' }).suseLab, 'on');
   assert.equal(devSettingsFrom({ suseLab: 'yes' }).suseLab, '', 'only on or off');
   assert.equal(devSettingsFrom({ labPage: '1000003' }).labPage, '1000003');
   assert.equal(devSettingsFrom({ labPage: 'the lab' }).labPage, '', 'a page id is a number');
+  // The Releases page's sources: the planning page and all three repositories, or no page at all.
+  const planning = { page: '1000004', dashboard: 'octo-org/ui', rancher: 'octo-org/server', dynamicContent: 'octo-org/content' };
+
+  assert.deepEqual(devSettingsFrom({ releasePlanning: JSON.stringify(planning) }).releasePlanning, planning);
+  assert.equal(devSettingsFrom({ releasePlanning: JSON.stringify({ ...planning, rancher: '' }) }).releasePlanning, null, 'every repository is needed');
+  assert.equal(devSettingsFrom({ releasePlanning: JSON.stringify({ ...planning, page: 'planning' }) }).releasePlanning, null, 'a page id is a number');
+  assert.equal(devSettingsFrom({ releasePlanning: 'rancher/dashboard' }).releasePlanning, null, 'JSON only');
   const s = devSettingsFrom({
     extensionRepo:     'octo-org/dev-extension',
     skillsRepo:        'not a repository',

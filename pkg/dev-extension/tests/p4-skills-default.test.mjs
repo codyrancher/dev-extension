@@ -150,6 +150,6 @@ test('S1 to S5 before any press starts an agent: nothing is made, and the press 
   const run = fs.readFileSync(new URL('../home/run-action.ts', import.meta.url), 'utf8');
   const next = fs.readFileSync(new URL('../home/next-up-run.ts', import.meta.url), 'utf8');
 
-  assert.ok(run.indexOf('await skillsGateCheck(id)') > 0 && run.indexOf('await skillsGateCheck(id)') < run.indexOf('switch (id)'), 'runAction: before the switch that makes things');
-  assert.ok(next.indexOf('await skillsGateCheck(id)') > 0 && next.indexOf('await skillsGateCheck(id)') < next.indexOf('switch (id)'), 'Next up: before its switch');
+  assert.ok(run.indexOf('await skillsGateCheck(id, repo)') > 0 && run.indexOf('await skillsGateCheck(id, repo)') < run.indexOf('switch (id)'), 'runAction: before the switch that makes things');
+  assert.ok(next.indexOf('await skillsGateCheck(id, repo)') > 0 && next.indexOf('await skillsGateCheck(id, repo)') < next.indexOf('switch (id)'), 'Next up: before its switch');
 });

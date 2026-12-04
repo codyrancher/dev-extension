@@ -5,7 +5,7 @@ import {
   DEV_SHELL_ROUTE, WORKSPACES_ROUTE, WORKSPACE_ROUTE,
   MY_WORK_ROUTE, TOOLS_ROUTE, TOOLS_PAGE, SETTINGS_ROUTE, AGENTS_ROUTE, AGENT_EDIT_PAGE, AGENT_EDIT_ROUTE,
   SKILLS_PAGE, SKILLS_ROUTE, STRATA_PAGE, STRATA_ROUTE, STRATA_NOTE_PAGE, STRATA_NOTE_ROUTE,
-  STRATA_LABEL_PAGE, STRATA_LABEL_ROUTE
+  STRATA_LABEL_PAGE, STRATA_LABEL_ROUTE, RELEASES_PAGE, RELEASES_ROUTE
 } from '../config/constants';
 import Skills from '../pages/Skills.vue';
 import AgentEdit from '../pages/AgentEdit.vue';
@@ -34,6 +34,9 @@ const devMeta = { product: DEV_PRODUCT, cluster: BLANK_CLUSTER };
 const Strata = () => import(/* webpackChunkName: "strata" */ '../pages/Strata.vue');
 const StrataNote = () => import(/* webpackChunkName: "strata" */ '../pages/StrataNote.vue');
 const StrataLabel = () => import(/* webpackChunkName: "strata" */ '../pages/StrataLabel.vue');
+
+/** The Releases page loads on first visit: only a cluster whose settings name the planning page shows it. */
+const Releases = () => import(/* webpackChunkName: "releases" */ '../pages/Releases.vue');
 
 /**
  * The Dev product's pages, inside a page template of this product's own.
@@ -108,6 +111,9 @@ const devRoutes: PluginRouteRecordRaw[] = [
         },
         {
           name: STRATA_LABEL_ROUTE, path: `${ STRATA_LABEL_PAGE }/:id`, component: StrataLabel, meta: devMeta
+        },
+        {
+          name: RELEASES_ROUTE, path: RELEASES_PAGE, component: Releases, meta: devMeta
         },
         // ── My Work: the landing route ──
         // Where pressing Dev arrives: it sends an admin with setup to finish to the setup page, and

@@ -27,6 +27,7 @@ export const SKILLS_PAGE = 'skills';
 export const STRATA_PAGE = 'strata';
 export const STRATA_NOTE_PAGE = 'strata/note';
 export const STRATA_LABEL_PAGE = 'strata/label';
+export const RELEASES_PAGE = 'releases';
 
 /** The product's own page template, which every page below is a child of. */
 export const DEV_SHELL_ROUTE = `${ DEV_PRODUCT }-c-cluster`;
@@ -43,6 +44,8 @@ export const SKILLS_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ SKILLS_PAGE }`;
 export const STRATA_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ STRATA_PAGE }`;
 export const STRATA_NOTE_ROUTE = `${ STRATA_ROUTE }-note`;
 export const STRATA_LABEL_ROUTE = `${ STRATA_ROUTE }-label`;
+// The Releases page, shown only on a cluster whose settings name the release planning page.
+export const RELEASES_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ RELEASES_PAGE }`;
 export const AGENT_EDIT_PAGE = 'automations/edit';
 export const AGENT_EDIT_ROUTE = `${ DEV_PRODUCT }-c-cluster-agent-edit`;
 // ── My Work: the landing route (pages/Home.vue) ──

@@ -10,12 +10,14 @@ import StrataMark from './StrataMark.vue';
 import ChatMark from './ChatMark.vue';
 import ClaudeLogo from './ClaudeLogo.vue';
 import { isAdminUser } from '@shell/store/type-map';
+import { settingsSource } from '../settings-source';
 import { NarrowMixin } from '../design/narrow';
 import {
   Row, Stack, UiIcon, UiNavItem
 } from '../ui';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE, MY_WORK_ROUTE, TOOLS_ROUTE, SETTINGS_ROUTE, AGENTS_ROUTE, STRATA_ROUTE
+  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE, MY_WORK_ROUTE, TOOLS_ROUTE, SETTINGS_ROUTE, AGENTS_ROUTE, STRATA_ROUTE,
+  RELEASES_ROUTE
 } from '../config/constants';
 
 export default {
@@ -71,6 +73,10 @@ export default {
         {
           label: 'Notes', mark: 'StrataMark', route: STRATA_ROUTE
         },
+        // Where the Rancher release stands, only on a cluster whose settings name its planning page.
+        {
+          label: 'Releases', icon: 'icon-history', route: RELEASES_ROUTE, setting: 'releasePlanning'
+        },
         /*
          * The terminal drawer's conversations, on a phone only: a laptop opens those with the chord, a phone has no
          * chord. The only entry that is not a page, which is why it carries an action. Admin only, as the drawer is.
@@ -90,7 +96,9 @@ export default {
     shown() {
       const admin = isAdminUser(this.$store.getters);
 
-      return this.globals.filter((g) => (!g.phone || this.narrow) && (!g.admin || admin) && (!g.workspaces || this.workspaces));
+      const settings = settingsSource.settings;
+
+      return this.globals.filter((g) => (!g.phone || this.narrow) && (!g.admin || admin) && (!g.workspaces || this.workspaces) && (!g.setting || settings[g.setting]));
     },
   },
 

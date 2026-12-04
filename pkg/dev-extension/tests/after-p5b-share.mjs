@@ -55,6 +55,13 @@
 //     end of `releaseTrackActive`, and server.mjs's `releaseTrackHeld` to the end of `releaseTrackLook`), and the
 //     runner's chart address read from the in-cluster repository's Service rather than assumed
 //     (release-runner.mjs's `releaseRunnerRepoUrlOf`, server.mjs's `releaseRunnerRepoUrlLook`).
+//   - GET /releases, the Releases page's sources in one answer (2026-12-04): the questions it asks GitHub and how it
+//     trims the answers (releases-read.mjs, `RELEASES_TTL_MS` to the end of `releasesLookup`), the route, the dates
+//     memory and the image reads (server.mjs, `releasesHeld` to the end of `releasesImages`), and the staging chart
+//     index's newest build per line and an image's build date (rancher-images.mjs, `stagingHeads` and `imageCreated`,
+//     review round 1). Its rules are the page's, so they are not here.
+//   - Start doc's `doc` message (2026-12-04): which docs repository holds which project's docs and the words a docs
+//     conversation opens with (docs-work.mjs, `DOCS_WORK_REPOS` to the end of `docsWorkspaceOf`).
 //
 // The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
@@ -135,9 +142,13 @@
  * its ledger; about 4,900): about 63,400 in all by the strictest. Then snooze with a reason (2026-12-02): its two
  * preference fields in the patch table and the queue's latest comment by someone else on a pull request and an issue
  * (about 600): about 64,500 in all by the strictest. Then that comment's words in one line (myWorkExcerpt, `heardText`;
- * about 700): about 65,200 in all by the strictest. Held a little above.
+ * about 700): about 65,200 in all by the strictest. Then the Releases page's route where code already was: its line in
+ * the route table and its OpenAPI entry (about 1,000; its two whole pieces are counted above): about 66,200 in all by
+ * the strictest. Then Start doc's `doc` message where code already was: its branch in templatePrompt, its name among
+ * the templates and in the OpenAPI entry, and the issue board left alone for it (about 800; docs-work.mjs is counted
+ * above): about 67,000 in all by the strictest. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 66_000;
+export const AFTER_P5B_SCATTERED = 68_000;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -227,7 +238,12 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const RELEASE_TRACK_VERIFY = ', 'function releaseTrackActive(')
     + afterP5bPiece(src, 'const releaseTrackHeld = ', 'async function releaseTrackLook(')
     + afterP5bPiece(src, 'function releaseRunnerRepoUrlOf(', 'function releaseRunnerRepoUrlOf(')
-    + afterP5bPiece(src, 'async function releaseRunnerRepoUrlLook(', 'async function releaseRunnerRepoUrlLook(');
+    + afterP5bPiece(src, 'async function releaseRunnerRepoUrlLook(', 'async function releaseRunnerRepoUrlLook(')
+    + afterP5bPiece(src, 'const RELEASES_TTL_MS = ', 'async function releasesLookup(')
+    + afterP5bPiece(src, 'const releasesHeld = ', 'async function releasesImages(')
+    + afterP5bPiece(src, 'function stagingHeads(', 'function stagingHeads(')
+    + afterP5bPiece(src, 'async function imageCreated(', 'async function imageCreated(')
+    + afterP5bPiece(src, 'const DOCS_WORK_REPOS = ', 'function docsWorkspaceOf(');
 }
 
 

@@ -256,6 +256,16 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * Shown only on a wide screen (`wide`) or only on a phone (`narrow`, 760px and under): the same thing placed where
+     * each layout reads it (the Releases page's next 30 days beside its panel, and above its list on a phone).
+     */
+    only: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'wide', 'narrow'].includes(v),
+    },
   },
 
   data() {
@@ -401,6 +411,8 @@ export default {
         'ui-box--viewport':     viewport,
         'ui-box--backdrop':     backdrop,
         'ui-box--elevated':     elevated,
+        'ui-box--only-wide':    only === 'wide',
+        'ui-box--only-narrow':  only === 'narrow',
       },
     ]"
     :style="boxStyle"
@@ -605,5 +617,14 @@ export default {
     position: relative;
     z-index:  45;
   }
+}
+
+// Each hides only where it is not wanted, so where it shows it keeps the display the rest of its props gave it.
+@media (min-width: 761px) {
+  .ui-box--only-narrow { display: none; }
+}
+
+@media (max-width: 760px) {
+  .ui-box--only-wide { display: none; }
 }
 </style>

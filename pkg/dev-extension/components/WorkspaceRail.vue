@@ -50,6 +50,7 @@ import { openConversation } from '../reviews';
 import { requireSetup } from '../setup-status';
 // ── end onboarding ──
 import { stageAction, sayInWorkspace } from '../stage-actions';
+import { docsWorkIssueOf, docsWorkPressPrompt } from '../docs-work.mjs';
 import WorkspaceSetupStage from './WorkspaceSetupStage.vue';
 import { postEffect } from '../review-post.mjs';
 import { applicableAction, actionApplies } from '../action-applies.mjs';
@@ -103,7 +104,7 @@ import {
 } from '../reviews';
 import ActionButton from './actions/ActionButton.vue';
 import {
-  actionButton, actionPrompt, legacyPromptsOf, railContextId, railActionId,
+  actionButton, actionPrompt, legacyPromptsOf, railContextId, railActionId, LEGACY_PROMPT_KEYS,
 } from '../action-registry.mjs';
 import { actionsDoc } from '../actions-store';
 import {
@@ -734,7 +735,7 @@ export default {
     /** What decides which of the stage's actions are offered now (action-applies.mjs): the status and the pull request read. */
     actionFacts() {
       return stageFacts({
-        status: this.status, detail: this.prDetail, viewer: this.ghLogin, findings: this.findingCount,
+        status: this.status, detail: this.prDetail, viewer: this.ghLogin, findings: this.findingCount, repo: this.repo,
       });
     },
 
@@ -1321,7 +1322,7 @@ export default {
       }
 
       // Only what makes sense now (the person, 2026-11-29): no Restart CI over a passing CI, no Merge before it can merge.
-      return applicableAction(stageAction(s, stage, this.issue), this.actionFacts);
+      return applicableAction(stageAction(s, stage, this.issue, docsWorkIssueOf(this.workspace), this.actionFacts.docsPr), this.actionFacts);
     },
   },
 
@@ -2855,6 +2856,12 @@ export default {
      * not an agent's: marking a PR ready, merging, opening a view.
      */
     promptOf(run) {
+      // A docs repository's review, feedback and pull request are the docs skills' (docs-work.mjs).
+      const docs = docsWorkPressPrompt(LEGACY_PROMPT_KEYS[run], { repo: this.repo, pr: this.status?.pr || this.pr, workspace: this.workspace });
+
+      if (docs) {
+        return docs;
+      }
       const template = this.prompts[run] || ACTION_TEMPLATES[run] || '';
 
       return template ? expandPrompt(template, this.varsNow()) : '';
@@ -2999,7 +3006,9 @@ export default {
       this.notice = '';
       this.done = null;
       try {
-        const text = skillPrompt(button, this.status, this.issue, this.workspace.name, this.templateOf(button), this.repo);
+        // A docs repository's feedback is the docs review skill's mode C, not my-pr-address-feedback (docs-work.mjs).
+        const docs = docsWorkPressPrompt(railActionId(button), { repo: this.repo, pr: this.status?.pr || this.pr, workspace: this.workspace });
+        const text = docs || skillPrompt(button, this.status, this.issue, this.workspace.name, this.templateOf(button), this.repo);
 
         const title = button.fresh ? `${ button.label } #${ this.status.pr || this.issue }` : '';
 
@@ -4046,7 +4055,8 @@ export default {
         return;
       }
       // ── end onboarding ──
-      const editedReview = this.prompts.startReview;
+      // A docs repository's review is the docs review skill's, which startPrReview sends (docs-work.mjs).
+      const editedReview = docsWorkPressPrompt('full-review', { repo: this.repo, pr: this.pr }) ? '' : this.prompts.startReview;
 
       if (editedReview) {
         await this.say(`Review #${ this.pr }`, expandPrompt(editedReview, this.varsNow()), true);
@@ -4090,7 +4100,9 @@ export default {
 
     /** The branch up for review: push, the recordings, the draft PR - the my-pr-create skill. */
     async openPr() {
-      await this.say('', this.promptOf('openPr'), true, '', 'Putting it up for review: the agent pushes the branch, uploads the recordings and opens the draft PR');
+      const docs = docsWorkIssueOf(this.workspace);
+
+      await this.say('', this.promptOf('openPr'), true, '', docs ? 'Opening the docs as a draft: the agent checks them, pushes the branch to your fork and opens the draft PR' : 'Putting it up for review: the agent pushes the branch, uploads the recordings and opens the draft PR');
     },
 
     /*

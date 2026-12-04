@@ -20,6 +20,7 @@ import { actionApplies } from './action-applies.mjs';
 import { queueFacts } from './stage-facts.mjs';
 import { workspaceItemName } from './first-run-copy.mjs';
 import { wokeBy, reasonSnoozable } from './snooze-reasons.mjs';
+import { docsWorkRepoFor, docsWorkCodeRepoOf } from './docs-work.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
@@ -55,8 +56,9 @@ export const TASKS = {
   'jira-bug':          { label: 'Jira bug needing a step', primary: { id: 'jira-triage', label: 'Triage', starts: true } },
   'issue-not-started': { label: 'Assigned, not started', primary: { id: 'fix', label: 'Start fix', starts: true } },
   'pick-up':           { label: 'Pick up unassigned work', primary: { id: 'open-source', label: 'Pick one', opens: true } },
-  // An issue's docs track (link-rules.mjs, require/doc): not started, its issue on GitHub; started, its docs PR in Dev.
-  'docs-not-started':  { label: 'Docs to write', primary: { id: 'open-source', label: 'Open the issue', opens: true } },
+  // An issue's docs track (link-rules.mjs, require/doc): not started, Start doc where its docs repository is known
+  // (docs-work.mjs), else its issue on GitHub; started, its docs PR in Dev.
+  'docs-not-started':  { label: 'Docs to write', primary: { id: 'doc', label: 'Start doc', starts: true } },
   'docs-in-progress':  { label: 'Docs in review', primary: { id: 'open-source', label: 'See the docs PR', opens: true } },
   // The person's own pull request with nothing to do on it now (2026-12-01, the Workbench): still on the list, as the
   // workspaces are, so ongoing work is seen - waiting on its review, its checks, or a draft to finish.
@@ -729,7 +731,8 @@ export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = 
     if (actionApplies('resolve-conflicts', facts)) {
       push('conflicts', { why: 'Checks mean nothing until it merges.' });
     }
-    if (actionApplies('fix-ci', facts)) {
+    // Its checks are failing, whether or not the agent may fix them: a docs pull request's are run again (faceRuleOf).
+    if (facts.open && facts.ci === 'failing') {
       push('pr-red', { why: `${ pr.checks.failing } check${ pr.checks.failing === 1 ? '' : 's' } failing`, data: { verdict: context[subject]?.verdict || null } });
     }
     if (!pr.draft && !asked && !changes && pr.reviewDecision !== 'APPROVED' && !again.length) {
@@ -842,12 +845,14 @@ export function reviewingItems(reviewing = [], assignedPrs = [], { context = {} 
  *
  * With `tracksOf` (link-rules.mjs issueTracks: `{ code, docs }`, each `{ state, prs }`) the tracks decide instead:
  * the issue's own card while its code is `new`; and for an issue that needs docs (require/doc), a "Docs:" card while
- * they are `new` once its code PR is open or merged (docs-not-started, its issue on GitHub: the docs follow the code),
+ * they are `new` once its code PR is open or merged (docs-not-started, Start doc or its issue: the docs follow the code),
  * or while its docs pull request is open (docs-in-progress, keyed as that pull request so its own card, when it has
- * one, is the same row). Merged is done: no card.
+ * one, is the same row). Merged is done: no card. A docs card carries the repository its docs are written in
+ * (`data.docsRepo`, docs-work.mjs; '' where none is known), and like the issue's own card it leaves once
+ * `hasDocsWorkspace` says Start doc made the workspace that writes them.
  */
 export function otherItems({
-  issues = [], hasWorkspace = () => false, hasPr = () => false, tracksOf = null, unassigned = [], poolRepo = 'rancher/dashboard',
+  issues = [], hasWorkspace = () => false, hasDocsWorkspace = () => false, hasPr = () => false, tracksOf = null, unassigned = [], poolRepo = 'rancher/dashboard',
 } = {}) {
   const out = [];
 
@@ -866,11 +871,11 @@ export function otherItems({
           ...base, subject: prKey(open.repo, open.number), key: `docs:${ prKey(issue.repo, issue.number) }`, task: 'docs-in-progress', repo: open.repo, number: open.number, url: open.url || `https://github.com/${ open.repo }/pull/${ open.number }`,
           title: `#${ issue.number } Docs: ${ issue.title }`, needs: TASKS['docs-in-progress'].label, why: `Docs PR ${ open.repo }#${ open.number } is open.`, origin: 'docs', cls: workClassOf({ repo: open.repo }), data: { issue, docsPr: open },
         });
-      } else if (tracks.code?.state !== 'new') {
+      } else if (tracks.code?.state !== 'new' && !hasDocsWorkspace(issue)) {
         // The docs wait for the code: a New doc card only once its code PR is open or merged (the person, 2026-12-01).
         out.push({
           ...base, subject: `docs:${ prKey(issue.repo, issue.number) }`, key: `docs:${ prKey(issue.repo, issue.number) }`, task: 'docs-not-started', title: `#${ issue.number } Docs: ${ issue.title }`,
-          needs: TASKS['docs-not-started'].label, why: 'It needs its docs as well (require/doc), and no docs PR is open or merged.', origin: 'docs', data: { issue },
+          needs: TASKS['docs-not-started'].label, why: 'It needs its docs as well (require/doc), and no docs PR is open or merged.', origin: 'docs', data: { issue, docsRepo: docsWorkRepoFor(issue.repo) },
         });
       }
     }
@@ -1462,6 +1467,7 @@ export function isAgentCard(item) {
 /** What a start starts, by task, when its work has no workspace yet (nextup-workspace-modal.md §2.1 rule 2). */
 const STARTS = {
   'review-asked': 'review', 'review-unstarted': 'review', 'issue-not-started': 'fix', 'issue-in-progress': 'fix', 'jira-bug': 'jira-triage', 'jira-urgent': 'jira-triage', 'changes-requested': 'address-feedback', 'fix-feedback': 'address-feedback', 'pr-red': 'fix-ci',
+  'docs-not-started': 'doc',
 };
 
 /** Tasks a start always begins, workspace or not: a review not started, an issue, a Jira step. */
@@ -1473,13 +1479,21 @@ const ALWAYS_STARTS = new Set(['review-asked', 'review-unstarted', 'issue-not-st
  * - `start` (2): starts the work in one press, then opens the modal on the started conversation;
  * - `pr` (3): a decision on a PR with no workspace: the workspace page's PR view in the modal;
  * - `drawer` (4): a drawer agent: the agent drawer at its conversation;
- * - `place` (5): GitHub in a new tab (Pick one).
+ * - `place` (5): GitHub in a new tab (Pick one, and the issue of a docs card whose docs repository is not known).
  */
 export function faceRuleOf(item) {
   const task = item?.task;
 
-  if (task === 'pick-up' || task === 'docs-not-started') {
+  if (task === 'docs-not-started') {
+    // Start doc where the docs repository is known (docs-work.mjs); else the issue on GitHub, as before Start doc.
+    return item.data?.docsRepo ? 'start' : 'place';
+  }
+  if (task === 'pick-up') {
     return 'place';
+  }
+  if (task === 'pr-red' && docsWorkCodeRepoOf(item.repo)) {
+    // A docs pull request's checks are never the agent's to fix (action-applies.mjs fix-ci): they open, to run again.
+    return item.workspace ? 'workspace' : 'pr';
   }
   if (isAgentCard(item) && !item.workspace) {
     return 'drawer';
@@ -1581,6 +1595,8 @@ function faceLabel(item, rule) {
   case 'issue-not-started':
   case 'issue-in-progress':
     return 'Start fix';
+  case 'docs-not-started':
+    return rule === 'start' ? 'Start doc' : 'Open the issue';
   case 'jira-bug':
   case 'jira-urgent':
     return item.data?.step || 'Triage';
@@ -1624,16 +1640,17 @@ function startOf(item) {
 export function nextUpRowActions(item, now = new Date()) {
   const rule = faceRuleOf(item);
   const link = workspaceLinkOf(item);
-  const pr = item?.number && item?.repo && !String(item.subject || '').startsWith('issue:') ? { repo: item.repo, number: Number(item.number) } : null;
+  // A docs card not started is about an issue, whatever its number: it has no pull request to look at.
+  const pr = item?.number && item?.repo && !/^(issue|docs):/.test(String(item.subject || '')) ? { repo: item.repo, number: Number(item.number) } : null;
   const primary = {
-    // A docs card not started opens its issue (action-registry.mjs open-issue), not the pool's "Pick one".
-    id: item?.task === 'docs-not-started' ? 'open-issue' : { workspace: 'open', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url' }[rule],
+    // A docs card that cannot start opens its issue (action-registry.mjs open-issue), not the pool's "Pick one".
+    id: item?.task === 'docs-not-started' && rule === 'place' ? 'open-issue' : { workspace: 'open', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url' }[rule],
     label: faceLabel(item, rule),
     rule,
     link,
     ...(rule === 'start' ? { starts: true } : {}),
     ...(rule === 'pr' ? { pr } : {}),
-    ...(['pick-up', 'docs-not-started'].includes(item?.task) ? { external: true, url: item.url } : {}),
+    ...(rule === 'place' ? { external: true, url: item.url } : {}),
     // Opening a report is viewing it: the press writes the conversation's read mark (conversation-reads.ts).
     ...(item?.task === 'agent-report' ? { views: true } : {}),
     // Whether the person reviewed it is not read yet: the face starts nothing until it is.
@@ -1649,7 +1666,8 @@ export function nextUpRowActions(item, now = new Date()) {
       { id: 'done', label: 'Done' },
     ].map((row) => ({ ...row, group: 'later' })),
     [
-      ...(item.url && !['pick-up', 'docs-not-started'].includes(item.task) ? [{ id: 'url', label: item.origin === 'bug' ? 'Open in Jira' : 'Open on GitHub', external: true }] : []),
+      // Not when the face is the same link. A docs card that starts its docs keeps its issue here, in its own words.
+      ...(item.url && rule !== 'place' ? [{ id: 'url', label: item.task === 'docs-not-started' ? 'Open the issue' : item.origin === 'bug' ? 'Open in Jira' : 'Open on GitHub', external: true }] : []),
       ...(item.workspace ? [{
         id: 'go-workspace', label: 'Go to the workspace page', leaves: true, link,
       }] : []),

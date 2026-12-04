@@ -48,6 +48,16 @@ export default {
       default:   '',
       validator: (v) => ['', 'sm'].includes(v),
     },
+
+    /**
+     * `segmented`: the tabs as one sunk control with the selected one raised (a view switch: Timeline, Calendar, List),
+     * rather than a strip over a panel.
+     */
+    variant: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'segmented'].includes(v),
+    },
   },
 
   emits: ['update:modelValue'],
@@ -120,7 +130,7 @@ export default {
 <template>
   <div
     class="ui-tab-bar"
-    :class="[size ? `ui-tab-bar--${ size }` : '', { 'ui-tab-bar--more-start': moreStart, 'ui-tab-bar--more-end': moreEnd }]"
+    :class="[size ? `ui-tab-bar--${ size }` : '', variant ? `ui-tab-bar--${ variant }` : '', { 'ui-tab-bar--more-start': moreStart, 'ui-tab-bar--more-end': moreEnd }]"
     role="tablist"
     :aria-label="ariaLabel || undefined"
     @scroll.passive="measure"
@@ -246,6 +256,30 @@ export default {
 // `size="sm"`: 32 tall on a desktop (the media rule below makes every tab 44 on a phone).
 .ui-tab-bar--sm .ui-tab-bar__tab { min-height: 32px; }
 
+// `variant="segmented"`: one sunk control, 32 tall, the selected tab raised on the page's ground.
+.ui-tab-bar--segmented {
+  display:       inline-flex;
+  gap:           0;
+  padding:       2px;
+  border:        1px solid var(--border);
+  border-radius: var(--dev-r-ctl);
+  background:    var(--sortable-table-header-bg);
+
+  .ui-tab-bar__tab {
+    min-height:    26px;
+    margin:        0;
+    padding:       0 var(--dev-space-5);
+    border:        0;
+    border-radius: calc(var(--dev-r-ctl) - 1px);
+    font-size:     var(--dev-font-sm);
+  }
+
+  .ui-tab-bar__tab--selected {
+    background: var(--body-bg);
+    box-shadow: 0 0 0 1px var(--border);
+  }
+}
+
 @media (max-width: 760px) {
   // ── workspace design ── On a phone the strip is one row that scrolls inside itself, with the short
   // labels ("Files", not "Files changed"), so tabs fit 390px and none wraps to a second row alone.
@@ -257,5 +291,6 @@ export default {
   // A tab is a finger's width tall on a phone.
   .ui-tab-bar__tab { min-height: 44px; padding: 0 var(--dev-space-2); gap: var(--dev-space-1); }
   .ui-tab-bar--sm .ui-tab-bar__tab { min-height: 44px; }
+  .ui-tab-bar--segmented .ui-tab-bar__tab { min-height: 44px; padding: 0 var(--dev-space-4); }
 }
 </style>

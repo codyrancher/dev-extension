@@ -61,6 +61,11 @@ export { default as UiTimelineKey } from './UiTimelineKey.vue';
 export { default as UiSpotlight } from './UiSpotlight.vue';
 export { default as UiCoachCard } from './UiCoachCard.vue';
 export { default as UiProse } from './UiProse.vue';
+export { default as UiGantt } from './UiGantt.vue';
+export { default as UiGanttMark } from './UiGanttMark.vue';
+export { default as UiGanttKey } from './UiGanttKey.vue';
+export { default as UiMonthGrid } from './UiMonthGrid.vue';
+export { default as UiRowTable } from './UiRowTable.vue';
 
 // General-purpose data, overlay, and action primitives already battle-tested in the extension.
 export { default as UiTable } from '../../components/ui/DevTable.vue';

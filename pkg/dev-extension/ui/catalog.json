@@ -20,8 +20,8 @@
     },
     "Box": {
       "source": "ui/layout/Box.vue",
-      "purpose": "Generic padded, bordered, surfaced, or scrollable container; `bordered=\"clear\"` a transparent 1px edge; `padInline` side padding apart from `pad`; `gutter=\"transcript\"` is a conversation's one inset, and with `scroll=\"y\"` it keeps its scrollbar's gutter and takes its width out of its right padding; `insetTop`/`insetBottom` pad by the gutter; `anchor=\"top-inset\"` floats at a conversation's top right on its inset; `scrollPadTop` (a length) is a scroller's `scroll-padding-top`, so scrollIntoView and focus stop clear of a sticky bar",
-      "props": ["as", "pad", "padInline", "flushTop", "flushBottom", "safeBottom", "gutter", "insetTop", "insetBottom", "clearance", "tone", "bordered", "radius", "fill", "scroll", "inset", "minWidth", "maxWidth", "maxHeight", "minHeight", "scrollPadTop", "sheet", "center", "viewport", "backdrop", "elevated", "anchor"],
+      "purpose": "Generic padded, bordered, surfaced, or scrollable container; `bordered=\"clear\"` a transparent 1px edge; `padInline` side padding apart from `pad`; `gutter=\"transcript\"` is a conversation's one inset, and with `scroll=\"y\"` it keeps its scrollbar's gutter and takes its width out of its right padding; `insetTop`/`insetBottom` pad by the gutter; `anchor=\"top-inset\"` floats at a conversation's top right on its inset; `scrollPadTop` (a length) is a scroller's `scroll-padding-top`, so scrollIntoView and focus stop clear of a sticky bar; `only` shows it only on a wide screen (`wide`) or only on a phone (`narrow`)",
+      "props": ["as", "pad", "padInline", "flushTop", "flushBottom", "safeBottom", "gutter", "insetTop", "insetBottom", "clearance", "tone", "bordered", "radius", "fill", "scroll", "inset", "minWidth", "maxWidth", "maxHeight", "minHeight", "scrollPadTop", "sheet", "center", "viewport", "backdrop", "elevated", "anchor", "only"],
       "replaces": ["div", "section", "article", "aside", "main", "nav", "form"]
     },
     "Spacer": {
@@ -64,7 +64,7 @@
     "SplitLayout": {
       "source": "ui/layout/SplitLayout.vue",
       "purpose": "Two-column master/detail split layout with fixed sidebar width",
-      "props": ["sideWidth", "gap", "fill"],
+      "props": ["sideWidth", "gap", "fill", "sideAt"],
       "slots": ["side", "default"],
       "replaces": ["div (2-col master/detail grid)"]
     },
@@ -84,14 +84,14 @@
     "Page": {
       "source": "ui/layout/Page.vue",
       "purpose": "Standard page frame with PageHeader, inset padding, and optional full-height fill",
-      "props": ["title", "lede", "fill"],
+      "props": ["title", "lede", "fill", "eyebrow"],
       "slots": ["default", "lede", "actions"],
       "replaces": ["main", "div.page"]
     },
     "PageHeader": {
       "source": "design/PageHeader.vue",
       "purpose": "Page title, lede, and trailing actions bar",
-      "props": ["title", "lede"],
+      "props": ["title", "lede", "eyebrow"],
       "slots": ["lede", "actions"],
       "replaces": ["header"]
     },
@@ -113,7 +113,7 @@
       "source": "ui/base/UiText.vue",
       "purpose": "Body, caption, or monospace text on shared size and tone tokens; `reserve` keeps the width of the words it names on one line, so a state word that changes never moves what follows it",
       "props": ["as", "size", "weight", "tone", "mono", "truncate", "nowrap", "uppercase", "srOnly", "tabular", "reserve"],
-      "replaces": ["span", "p", "small", "strong", "em"]
+      "replaces": ["span", "p", "small", "strong", "em", "li (as=\"li\" in a UiList)"]
     },
     "UiHeading": {
       "source": "ui/base/UiHeading.vue",
@@ -142,8 +142,8 @@
     },
     "UiBadge": {
       "source": "ui/base/UiBadge.vue",
-      "purpose": "Status or count pill using canonical status tokens; or tinted in any `color` (a GitHub label's, a board column's), with a leading `dot` of it for a state (or `dotColor`, the dot alone in a color on a neutral badge), or as a scoped label's two halves (`scope`: the scope on a stronger fill, the slot the value)",
-      "props": ["tone", "size", "color", "dot", "dotColor", "scope"],
+      "purpose": "Status or count pill using canonical status tokens; or tinted in any `color` (a GitHub label's, a board column's), with a leading `dot` of it for a state (or `dotColor`, the dot alone in a color on a neutral badge), or as a scoped label's two halves (`scope`: the scope on a stronger fill, the slot the value); `outline` (no fill, a dashed edge) for something still to come and `unknown` (a light fill in a solid muted edge) for something that could not be read; `as=\"button\"` the same pill as a button, for a badge that opens what it names (an edge on hover, the focus ring, a 24-tall target, its `title` on the button)",
+      "props": ["tone", "size", "color", "dot", "dotColor", "scope", "outline", "unknown", "as"],
       "replaces": ["span.badge"]
     },
     "UiDot": {
@@ -264,7 +264,7 @@
     "UiTabBar": {
       "source": "ui/base/UiTabBar.vue",
       "purpose": "Accessible tab strip with counts that only switches (v-model); the caller draws the panel, and nothing touches the URL; a tab's count may be words (\"1 failing\") and takes `countTone` (attention, error, done or accent); `size=\"sm\"` draws the tabs 32 tall (the desktop control scale), the default 36, both 44 on a phone",
-      "props": ["modelValue", "tabs", "ariaLabel", "idPrefix", "size"],
+      "props": ["modelValue", "tabs", "ariaLabel", "idPrefix", "size", "variant"],
       "events": ["update:modelValue"],
       "replaces": ["div[role=tablist]", "Tabbed inside a dialog"]
     },
@@ -415,8 +415,8 @@
     },
     "UiList": {
       "source": "ui/base/UiList.vue",
-      "purpose": "Unstyled semantic list (ul, role=list) holding UiListRows, with `boxed` for a bordered group box with horizontal padding or `cards` for a vertical stack of card rows, or with `grid` a wrapping grid of UiItemCards (as many columns as fit at minCard, one on a phone, equal heights per row)",
-      "props": ["label", "grid", "minCard", "maxCols", "boxed", "cards"],
+      "purpose": "Unstyled semantic list (ul, role=list) holding UiListRows, with `boxed` for a bordered group box with horizontal padding or `cards` for a vertical stack of card rows, with `bullets` a plain bulleted list of short lines (`UiText as=\"li\"`), or with `grid` a wrapping grid of UiItemCards (as many columns as fit at minCard, one on a phone, equal heights per row)",
+      "props": ["label", "grid", "minCard", "maxCols", "boxed", "cards", "bullets"],
       "slots": ["default"],
       "replaces": ["ul", "ol"]
     },
@@ -463,7 +463,7 @@
     },
     "UiDecisionStack": {
       "source": "ui/base/UiDecisionStack.vue",
-      "purpose": "A decision card's action: the one control (default slot, 256 by 32; Look closer is its split button's first caret row) and an optional `link` 6 under it; under 600 (the `ui-item-card` container) or on a phone the card's width, the control 44 tall and the link a 44 row 4 under it",
+      "purpose": "A decision card's action: the one control (default slot, 256 by 32; Look closer is its split button's first caret row) and an optional `link` 6 under it; under 600 (the `ui-item-card` container) or on a phone the card's width, the control 44 tall and the link a 24 row 4 under it, whose link or button is a 44 target that adds no height",
       "props": [],
       "slots": ["default", "link"],
       "replaces": ["div.decisions"]
@@ -533,6 +533,40 @@
       "props": ["blocks", "size"],
       "slots": [],
       "replaces": ["UiRichText with HTML from an outside author"]
+    },
+    "UiGantt": {
+      "source": "ui/base/UiGantt.vue",
+      "purpose": "A time grid of bars: a head column naming each row, month `columns` (a shortened `label` read by its whole `name`), `rows` of `lanes` of bars (a status tint, a quieter `finished`, a gray `unknown` or a dashed `outline`; an `icon` before the label; the label before, after or inside the box by `labelAt`; `selected` drawn with a 2px accent edge apart from the focus ring, open on a side the window cuts; a button that emits `select`), each bar's milestone `marks` (UiGanttMark diamonds with their labels under the bar, a mark whose `label` is empty named by its title alone), its `end` dot and a late run's dashed `extension`, and the accent `today` line; emits `track-width` with the track's width as drawn, so the caller can lay labels out for it; below 760px its `narrow` slot instead",
+      "props": ["columns", "rows", "today", "headLabel", "ariaLabel"],
+      "slots": ["narrow"],
+      "events": ["select", "track-width"],
+      "replaces": ["div (a hand-drawn timeline)"]
+    },
+    "UiGanttMark": {
+      "source": "ui/base/UiGanttMark.vue",
+      "purpose": "One mark of a UiGantt, shared with UiGanttKey and UiMonthGrid: a `diamond` or a `dot`, `kind` passed (filled), upcoming (hollow), late (the error color) or unknown (dashed, muted, a dot in its middle); decorative",
+      "props": ["kind", "shape"],
+      "replaces": ["span (a drawn diamond)"]
+    },
+    "UiGanttKey": {
+      "source": "ui/base/UiGanttKey.vue",
+      "purpose": "What a UiGantt's marks mean, drawn with the same UiGanttMarks: `items` `[{ kind, shape?, label }]`, or `{ icon, label }` for an icon the chart draws on a bar, in a wrapping row and a muted `note` for what needs words; `wideOnly` hides it on a phone, where the chart it explains is not drawn",
+      "props": ["items", "note", "ariaLabel", "wideOnly"],
+      "replaces": ["ul (a legend)"]
+    },
+    "UiMonthGrid": {
+      "source": "ui/base/UiMonthGrid.vue",
+      "purpose": "A month as a calendar table: `weekdays` over `weeks` of days, each day's `items` as buttons that emit `select` with their `value` (a UiGanttMark, an optional icon and the label in its tone), the neighboring months' days and their items dimmed, today marked; below 760px an agenda of the month's days that have items",
+      "props": ["caption", "weekdays", "weeks", "empty"],
+      "events": ["select"],
+      "replaces": ["table (a calendar)"]
+    },
+    "UiRowTable": {
+      "source": "ui/base/UiRowTable.vue",
+      "purpose": "A quiet table of aligned rows with a hairline between them (a panel's milestones or steps): one CSS track per `columns` entry, `rows` with a `key`, the `cell` slot per cell, optional `head`, a `selected` row key drawn as chosen (a tint and an accent edge); below 760px each row wraps, its first cell on a line of its own",
+      "props": ["columns", "rows", "head", "label", "selected"],
+      "slots": ["cell"],
+      "replaces": ["table (a simple aligned list)"]
     },
     "UiFeature": {
       "source": "ui/base/UiFeature.vue",

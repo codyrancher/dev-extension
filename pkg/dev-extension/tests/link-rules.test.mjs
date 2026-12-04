@@ -24,7 +24,9 @@ test('the rules are named and said in one place', () => {
   assert.deepEqual(LINK_RULES.map((r) => r.id), ['closes', 'related-issue']);
   assert.deepEqual(TRACK_RULES.map((r) => r.id), ['code', 'docs']);
   assert.ok([...LINK_RULES, ...TRACK_RULES].every((r) => r.says));
-  assert.deepEqual(DOCS_REPOS, ['harvester/docs']);
+  assert.deepEqual(DOCS_REPOS, ['harvester/docs', 'longhorn/website']);
+  assert.equal(isDocsRepo('longhorn/website'), true);
+  assert.equal(isDocsRepo('longhorn/longhorn-ui'), false);
   assert.equal(DOCS_LABEL, 'require/doc');
   assert.equal(isDocsRepo('Harvester/Docs'), true);
   assert.equal(isDocsRepo('harvester/harvester-ui-extension'), false);

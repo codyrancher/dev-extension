@@ -109,7 +109,7 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
     return { ok: false, cancelled: true };
   }
   // The skills the press runs must be there before anything is made (onboarding P4, design 7.3: S1 to S5).
-  const noSkills = await skillsGateCheck(id).catch(() => '');
+  const noSkills = await skillsGateCheck(id, repo).catch(() => '');
 
   if (noSkills) {
     return { ok: false, error: noSkills };

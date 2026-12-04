@@ -39,6 +39,7 @@ export const ACTIONS = {
   'open-github':     { label: 'Open on GitHub', icon: 'icon-external-link' },
   'copy-link':       { label: 'Copy link', icon: 'icon-copy' },
   fix:               { label: 'Start fix', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
+  doc:               { label: 'Start doc', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   unfollow:          { label: 'Unfollow', icon: 'icon-close' },
   'alert-fix':       { label: 'Start fix', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   'open-advisory':   { label: 'Open advisory', icon: 'icon-external-link' },

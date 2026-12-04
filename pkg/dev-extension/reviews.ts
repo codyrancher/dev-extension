@@ -41,6 +41,9 @@ import {
 } from './workspace-identity.mjs';
 import { defaultRancherValues, lastRancherValues } from './ranchers';
 import { reviewPrompt as sharedReviewPrompt, fixPrompt as sharedFixPrompt } from './review-prompt.mjs';
+import {
+  docsWorkCodeRepoOf, docsWorkName, docsWorkPrompt, docsWorkPressPrompt, docsWorkSkillFor,
+} from './docs-work.mjs';
 import { fillTemplate, editedTemplate } from './action-registry.mjs';
 import { actionsDoc } from './actions-doc';
 import { TRIAGE_ACTIONS, jiraWorkspaceName, roleForStep } from './jira-steps.mjs';
@@ -852,8 +855,11 @@ export async function startPrReview(store: Store, pr: { number: number; title?: 
     title:   pr.title || '',
     repo,
     context: { pr: pr.number, issue: pr.issue?.number || null },
-    // `prompt`: the person's words for it (Edit actions), filled in; else what shipped.
-    message: { title: `Review #${ pr.number }`, prompt: prompt || storedPrompt('full-review', prVarsOf(pr.number, repo, inWorkspace)) || reviewPrompt(pr.number, repo), from: `pr-${ pr.number }-review` },
+    // `prompt`: the person's words for it (Edit actions), filled in; else what shipped. A docs repository's pull request
+    // is reviewed by the docs review skill whatever the code's words are (docs-work.mjs).
+    message: {
+      title: `Review #${ pr.number }`, prompt: docsWorkPressPrompt('full-review', { repo, pr: pr.number }) || prompt || storedPrompt('full-review', prVarsOf(pr.number, repo, inWorkspace)) || reviewPrompt(pr.number, repo), from: `pr-${ pr.number }-review`,
+    },
   });
 
   if (!started.reused) {
@@ -893,6 +899,30 @@ export async function startIssueFix(store: Store, issue: { number: number; title
   return {
     workspace: started.workspace, conversation: started.conversation, created: started.created, ...await boardSoon
   };
+}
+
+/**
+ * Write an issue's docs: My Work's "Start doc" (docs-work.mjs). A workspace on the docs repository, named for the issue,
+ * with no context: the issue is in another repository, so the workspace is for no number of its own one, and with the
+ * developer role, so its stage follows the pull request its branch opens. The issue's board is left as it is: its code
+ * moved it. A `Docs #<n>` already there is sent the prompt again, as Start fix's is.
+ */
+export async function startIssueDocs(store: Store, issue: { number: number; title: string }, repo: string, docsRepo: string, prompt = ''): Promise<Started> {
+  const started = await startWork(store, {
+    name:    docsWorkName(issue.number, docsRepo),
+    title:   issue.title || '',
+    repo:    docsRepo,
+    role:    'developer',
+    message: {
+      title:  `Docs #${ issue.number }`,
+      prompt: prompt || storedPrompt('doc-issue', {
+        repo, issue: `#${ issue.number }`, issueNumber: String(issue.number), issueUrl: `https://github.com/${ repo }/issues/${ issue.number }`, subject: `${ repo } issue #${ issue.number }`, title: issue.title || '', docsSkill: docsWorkSkillFor(repo),
+      }) || docsWorkPrompt(issue.number, repo),
+      from: `issue-${ issue.number }-doc`,
+    },
+  });
+
+  return { workspace: started.workspace, conversation: started.conversation, created: started.created };
 }
 
 /**
@@ -1009,6 +1039,11 @@ export async function ownPrRequest(pr: { number: number }, repo = DEFAULT_REPO):
 
 /** Triage red CI: the first step of the harness's smart rerun, as a conversation of its own each time. */
 export async function startCiTriage(store: Store, pr: { number: number; title?: string; issue?: { number: number } | null }, repo = DEFAULT_REPO, inWorkspace = '', template = '', vars: Record<string, string> = {}): Promise<Started> {
+  // Never on a docs pull request, whatever offered it (action-applies.mjs fix-ci): the CI skills build the dashboard and
+  // commit without the sign-off its checks require. Its failed checks are run again instead.
+  if (docsWorkCodeRepoOf(repo)) {
+    throw new Error(`Fix checks does not run on ${ repo } pull requests: re-run their failed checks instead.`);
+  }
   const failures = await ciFailures(pr.number, repo).catch(() => ({ checks: [] }));
   const details = (failures.checks || []).slice(0, 6).map((c: Json) => `- ${ c.name }: ${ c.conclusion }${ c.title ? ` - ${ c.title }` : '' }${ c.summary ? `\n  ${ c.summary.slice(0, 300) }` : '' } (${ c.url })`).join('\n');
   const read = details || '(read them from $CLAUDE_HARNESS_API/my-work/pr/' + pr.number + '/ci)';

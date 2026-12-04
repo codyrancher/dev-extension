@@ -23,6 +23,7 @@ import { identityOf, identityAsked } from '../workspace-identity.mjs';
 /** server.mjs's: what the skills are laid out for, from what a workspace is for. */
 const identityContext = (identity) => ({ issue: identity.issue || null, pr: identity.pr || null });
 import { locationSlug } from '../conversation-id.mjs';
+import { docsWorkPressPrompt } from '../docs-work.mjs';
 
 const source = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
 const read = (file) => fs.readFileSync(new URL(`../${ file }`, import.meta.url), 'utf8');
@@ -580,6 +581,8 @@ test('a named message is written by dev-api, the person\'s edit of the feedback 
     reviewPrompt:             (pr, repo) => `review ${ repo }#${ pr }`,
     reviewAgainPrompt:        (pr, repo) => `again ${ repo }#${ pr }`,
     fixPrompt:                (issue, repo) => `fix ${ repo }#${ issue }`,
+    // A docs repository's review and feedback are the docs skills' (start-doc.test.mjs); a/b is no docs repository.
+    docsWorkPressPrompt,
     promptOverrides:          async() => ({ answerFeedback: 'Mine: {{ subject }} in {{ workspace }}' }),
     // The action buttons' document (action-registry.mjs): an edit of the review, none of the rest.
     actionsEditedBody:        async(id) => (id === 'full-review' ? 'Edited review of {{ pr }} in {{ repo }}, from {{ context }}' : ''),

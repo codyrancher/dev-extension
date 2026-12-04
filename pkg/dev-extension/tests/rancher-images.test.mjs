@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  chartEntries, stagingVersions, releasedVersions, bearerChallenge, imageExists, registryTags
+  chartEntries, stagingVersions, stagingHeads, releasedVersions, bearerChallenge, imageExists, imageCreated, registryTags
 } from '../dev-api/rancher-images.mjs';
 
 // The shape `helm repo index` writes, cut down: nested maps, quoted and bare values.
@@ -148,4 +148,50 @@ test('tags follow the registry\'s pages', async() => {
   const { fetchImpl } = registry({ tags: ['v2.16.0'] });
 
   assert.deepEqual(await registryTags('registry.rancher.com', 'rancher/rancher', fetchImpl), ['v2.16.0', 'v2.15.3']);
+});
+
+test('the newest head build of each line, by when its chart was published', () => {
+  const heads = stagingHeads(LATEST);
+
+  assert.deepEqual([...heads.keys()].sort(), [...new Set(chartEntries(LATEST).filter((c) => /-head$/.test(c.appVersion)).map((c) => c.appVersion.replace(/^v(\d+\.\d+).*/, '$1')))].sort());
+  for (const [line, head] of heads) {
+    const same = chartEntries(LATEST).filter((c) => c.appVersion.startsWith(`v${ line }.`) && /-[0-9a-f]{7,40}-head$/.test(c.appVersion));
+
+    assert.equal(head.created, same.map((c) => c.created).sort().at(-1), `the newest ${ line } build`);
+  }
+});
+
+test('an image\'s build date is its linux/amd64 config\'s, and every registry request has a time limit', async() => {
+  const calls = [];
+  const fetchImpl = async(url, init = {}) => {
+    calls.push({ url, init });
+    const path = new URL(url).pathname;
+    const reply = (status, body = {}) => ({ status, ok: status < 300, json: async() => body });
+
+    if (path.endsWith('/manifests/v2.16.0-abc1234-head')) {
+      return reply(200, { manifests: [{ digest: 'sha256:arm', platform: { os: 'linux', architecture: 'arm64' } }, { digest: 'sha256:amd', platform: { os: 'linux', architecture: 'amd64' } }] });
+    }
+    if (path.endsWith('/manifests/sha256:amd')) {
+      return reply(200, { config: { digest: 'sha256:cfg' } });
+    }
+    if (path.endsWith('/blobs/sha256:cfg')) {
+      return reply(200, { created: '2026-12-04T12:40:00Z' });
+    }
+    if (path.endsWith('/manifests/v2.16.9')) {
+      return reply(404);
+    }
+
+    return reply(503);
+  };
+
+  assert.deepEqual(await imageCreated('h', 'rancher/rancher', 'v2.16.0-abc1234-head', 'T', fetchImpl), { exists: true, created: '2026-12-04T12:40:00Z' });
+  assert.ok(calls.every((c) => c.init.signal instanceof AbortSignal && c.init.headers.authorization === 'Bearer T'));
+  assert.deepEqual(await imageCreated('h', 'rancher/rancher', 'v2.16.9', '', fetchImpl), { exists: false }, 'a 404 is no image');
+  await assert.rejects(imageCreated('h', 'rancher/rancher', 'v2.16.8', '', fetchImpl), /503/, 'a registry that will not say is not a "no"');
+
+  const { fetchImpl: registryFetch, calls: registryCalls } = registry();
+
+  await imageExists('stgregistry.suse.com', 'rancher/rancher', 'v2.16.0-9456b5a-head', registryFetch);
+  await registryTags('registry.rancher.com', 'rancher/rancher', registryFetch);
+  assert.ok(registryCalls.every((c) => c.init.signal instanceof AbortSignal), 'the token, the manifest and the tag list are each limited');
 });

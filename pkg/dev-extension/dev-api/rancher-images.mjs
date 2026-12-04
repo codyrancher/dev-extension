@@ -38,6 +38,9 @@ const RELEASES = 30;
 
 const TAG = /^[\w][\w.-]{0,127}$/;
 
+/** How long one registry request may take: a registry that hangs must not hold a page past its own wait. */
+const REGISTRY_TIMEOUT_MS = 20_000;
+
 /**
  * The charts in a Helm repository index, as `{ version, appVersion, created }`.
  *
@@ -81,14 +84,13 @@ function byLineDesc(a, b) {
 }
 
 /**
- * What the form offers for a staging build: the newest head of each line, newest line first,
- * then the newest alphas and RCs. The first is the default - the newest build of main.
+ * The newest head build of each line the `latest` chart index lists, by when its chart was
+ * published: `2.16` to `{ tag: 'v2.16.0-99327e5-head', created, line: [2, 16] }`.
  *
  * @param {string} latestYaml The `latest` chart index (head builds).
- * @param {string} alphaYaml The `alpha` chart index (alphas and RCs).
- * @returns {{ default: string, versions: { tag: string, note: string }[] }}
+ * @returns {Map<string, { tag: string, created: string, line: number[] }>}
  */
-export function stagingVersions(latestYaml, alphaYaml) {
+export function stagingHeads(latestYaml) {
   const newest = new Map();
 
   for (const chart of chartEntries(latestYaml)) {
@@ -104,7 +106,20 @@ export function stagingVersions(latestYaml, alphaYaml) {
       newest.set(key, { tag: chart.appVersion, created: chart.created, line });
     }
   }
-  const heads = [...newest.values()].sort(byLineDesc).map((h, i) => ({
+
+  return newest;
+}
+
+/**
+ * What the form offers for a staging build: the newest head of each line, newest line first,
+ * then the newest alphas and RCs. The first is the default - the newest build of main.
+ *
+ * @param {string} latestYaml The `latest` chart index (head builds).
+ * @param {string} alphaYaml The `alpha` chart index (alphas and RCs).
+ * @returns {{ default: string, versions: { tag: string, note: string }[] }}
+ */
+export function stagingVersions(latestYaml, alphaYaml) {
+  const heads = [...stagingHeads(latestYaml).values()].sort(byLineDesc).map((h, i) => ({
     tag:  h.tag,
     note: `${ i ? `newest ${ h.line.join('.') }` : 'newest main' } build, ${ h.created.slice(0, 10) }`,
   }));
@@ -159,7 +174,7 @@ export function bearerChallenge(header) {
  * token with no login, which is how an anonymous `docker pull` works.
  */
 export async function registryToken(host, repo, fetchImpl = fetch) {
-  const probe = await fetchImpl(`https://${ host }/v2/`);
+  const probe = await fetchImpl(`https://${ host }/v2/`, { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) });
 
   if (probe.status !== 401) {
     return '';
@@ -175,7 +190,7 @@ export async function registryToken(host, repo, fetchImpl = fetch) {
     url.searchParams.set('service', challenge.service);
   }
   url.searchParams.set('scope', `repository:${ repo }:pull`);
-  const answer = await fetchImpl(url.toString());
+  const answer = await fetchImpl(url.toString(), { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) });
 
   if (!answer.ok) {
     throw new Error(`${ url.host } would not issue a pull token (${ answer.status }).`);
@@ -208,6 +223,7 @@ export async function imageExists(host, repo, tag, fetchImpl = fetch) {
   const answer = await fetchImpl(`https://${ host }/v2/${ repo }/manifests/${ encodeURIComponent(tag) }`, {
     method:  'HEAD',
     headers: { accept: MANIFESTS, ...(token ? { authorization: `Bearer ${ token }` } : {}) },
+    signal:  AbortSignal.timeout(REGISTRY_TIMEOUT_MS),
   });
 
   if (answer.status === 404) {
@@ -221,6 +237,52 @@ export async function imageExists(host, repo, tag, fetchImpl = fetch) {
 }
 
 /**
+ * Whether an image is there and when it was built (its config's `created`): an index is
+ * followed to its linux/amd64 image. `{ exists: false }` for a 404, `{ exists: true, created }`
+ * otherwise (`created` is '' when the config does not say), and a throw when the registry would
+ * not answer.
+ *
+ * @param {string} host The registry, as IMAGE_REGISTRIES names it.
+ * @param {string} repo The repository.
+ * @param {string} tag The tag.
+ * @param {string} token A pull token from registryToken ('' for none).
+ * @returns {Promise<{ exists: boolean, created?: string }>}
+ */
+export async function imageCreated(host, repo, tag, token, fetchImpl = fetch) {
+  if (!TAG.test(tag)) {
+    return { exists: false };
+  }
+  const get = async(ref, accept) => {
+    const answer = await fetchImpl(`https://${ host }/v2/${ repo }/${ ref }`, {
+      headers: { accept, ...(token ? { authorization: `Bearer ${ token }` } : {}) },
+      signal:  AbortSignal.timeout(REGISTRY_TIMEOUT_MS),
+    });
+
+    if (answer.status === 404) {
+      return null;
+    }
+    if (!answer.ok) {
+      throw new Error(`${ host } answered ${ answer.status } for ${ repo }:${ tag }.`);
+    }
+
+    return answer.json();
+  };
+  let manifest = await get(`manifests/${ encodeURIComponent(tag) }`, MANIFESTS);
+
+  if (!manifest) {
+    return { exists: false };
+  }
+  if (manifest.manifests) {
+    const one = manifest.manifests.find((m) => m.platform?.architecture === 'amd64' && m.platform?.os === 'linux') || manifest.manifests[0];
+
+    manifest = one?.digest ? await get(`manifests/${ one.digest }`, MANIFESTS) : null;
+  }
+  const config = manifest?.config?.digest ? await get(`blobs/${ manifest.config.digest }`, 'application/json') : null;
+
+  return { exists: true, created: config?.created || '' };
+}
+
+/**
  * Every tag of a repository, following the registry's `Link` pages. Ten pages at most: the
  * registries here answer in one or two.
  */
@@ -230,7 +292,7 @@ export async function registryTags(host, repo, fetchImpl = fetch) {
   let next = `/v2/${ repo }/tags/list?n=10000`;
 
   for (let page = 0; next && page < 10; page++) {
-    const answer = await fetchImpl(`https://${ host }${ next }`, { headers: token ? { authorization: `Bearer ${ token }` } : {} });
+    const answer = await fetchImpl(`https://${ host }${ next }`, { headers: token ? { authorization: `Bearer ${ token }` } : {}, signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) });
 
     if (!answer.ok) {
       throw new Error(`${ host } would not list ${ repo }'s tags (${ answer.status }).`);

@@ -31,7 +31,7 @@ import {
   orderSettled, ORDER_HOLD_MS, faceDoes,
 } from '../../../next-up.mjs';
 import {
-  NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
+  NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, nextUpEmptySentence, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
   NEXT_UP_REPO_PREF, nextUpRepoId, nextUpRepoOf, NEXT_UP_HIDDEN_PREF, nextUpHidden, withoutHidden, issueHasMyPr,
   NEXT_UP_MILESTONE_PREF, NEXT_UP_NO_MILESTONE, nextUpMilestoneChoice,
 } from '../../../next-up-filter.mjs';
@@ -101,6 +101,7 @@ import { listenForPresses, pressNow } from '../../../home/next-up-presses';
 import { workspaceRoute } from '../../../home/run-action';
 import { NarrowMixin } from '../../../design/narrow';
 import { identityFromName } from '../../../workspace-identity.mjs';
+import { docsWorkspaceOf, docsWorkSkillFor } from '../../../docs-work.mjs';
 
 // Loaded on the first press that opens a workspace: nothing of the workspace page is fetched while nobody asks.
 const WorkspaceModal = defineAsyncComponent(() => import('../../WorkspaceModal.vue'));
@@ -121,7 +122,7 @@ const MENU_MAX = '320px';
 
 /** Next up's own starts (home/next-up-run.ts startNextUp), by action id: a shipped prompt a card starts its own way. */
 const NEXT_UP_STARTS = {
-  'full-review': 'review', 'fix-issue': 'fix', 'review-new-commits': 'review-again', 'fix-ci': 'fix-ci', 'address-feedback': 'address-feedback', 'create-pr': 'create-pr', 'resolve-conflicts': 'resolve-conflicts', describe: 'describe', 'alert-fix': 'alert-fix', 'bot-review': 'bot-review', 'jira-triage': 'jira-triage',
+  'full-review': 'review', 'fix-issue': 'fix', 'doc-issue': 'doc', 'review-new-commits': 'review-again', 'fix-ci': 'fix-ci', 'address-feedback': 'address-feedback', 'create-pr': 'create-pr', 'resolve-conflicts': 'resolve-conflicts', describe: 'describe', 'alert-fix': 'alert-fix', 'bot-review': 'bot-review', 'jira-triage': 'jira-triage',
 };
 
 /** Cards about the person's own pull request, and about someone else's they review: what decides `own` in the facts. */
@@ -354,6 +355,8 @@ export default {
         ...otherItems({
           issues:       this.work.issues,
           hasWorkspace: (issue) => !!workspaceOf({ issue: issue.number }, issue.repo),
+          // Start doc's workspace on the docs repository (docs-work.mjs): its docs card leaves once it is there.
+          hasDocsWorkspace: (issue) => !!docsWorkspaceOf(home.workspaces, issue),
           hasPr:        (issue) => issueHasMyPr(issue, this.filterContext.withPr),
           // The special rules (link-rules.mjs): the code track, and the docs one for require/doc.
           tracksOf:     (issue) => issueTracks(issue, this.openByIssue),
@@ -658,6 +661,14 @@ export default {
       return this.loading ? null : this.flat.find((item) => item.task === 'pick-up') || null;
     },
 
+    /**
+     * How many chips the jump bar would hold: a section's each, and Snoozed's. One is no bar: Snoozed alone sat 40 above
+     * the section it jumps to (the review, 2026-12-04).
+     */
+    jumpTargets() {
+      return this.sections.length + (this.allSnoozed.length ? 1 : 0);
+    },
+
     /** The sections drawn, by id: what the jump bar's marked chip is read again for. */
     sectionIds() {
       return this.sections.map((s) => s.id).join(',');
@@ -836,26 +847,19 @@ export default {
       return firstStepsShown();
     },
 
+    /** No card waits in this tab and filter (what is snoozed aside): the empty sentence is said above the list. */
+    nothingWaits() {
+      return !this.loading && !this.hero && !this.queueMissing && !this.syncing;
+    },
+
     /**
      * What Next up is, said when it is empty (first-run-copy.mjs); with cards it only hides, why: the filter (with how
-     * many it keeps under All, and Show all your work beside it), or the tab.
+     * many it keeps under All, and Show all your work beside it), or the tab; and what is snoozed here, listed below.
      */
     emptySentence() {
-      if (this.listed.items.length > 0) {
-        const type = this.filter === 'all' ? '' : `${ NEXT_UP_FILTERS.find((f) => f.id === this.filter)?.label || '' } `;
-
-        if (this.viewParsed.terms.length) {
-          const all = this.filterCounts.all;
-          const elsewhere = this.filter !== 'all' && all > 0 ? ` ${ all === 1 ? 'One card under All does' : `${ all } cards under All do` }.` : '';
-
-          return `No ${ type }card matches this filter.${ elsewhere }`;
-        }
-        if (this.filter !== 'all') {
-          return `No ${ type }cards right now. Everything else is under All.`;
-        }
-      }
-
-      return emptySentence(this.widget);
+      return nextUpEmptySentence({
+        filter: this.filter, cards: this.listed.items.length, filtered: this.viewParsed.terms.length > 0, all: this.filterCounts.all, snoozed: this.allSnoozed.length, firstRun: emptySentence(this.widget),
+      });
     },
 
     /** The empty list's way out when it is the filter that empties it: back to the view it changed, else all the work. */
@@ -1051,7 +1055,8 @@ export default {
 
         cache.set(item.key, viewFacts({
           title:     this.cardTitle(item),
-          repos:     [item.repo, issue?.repo, pr?.repo, nextUpRepoOf(item, this.filterContext)],
+          // Its own repository, the one its label shows, which the Repo picker counts it under.
+          repo:      nextUpRepoOf(item, this.filterContext),
           // Its own labels and its issue's: a pull request's card is in the view its issue is.
           labels:    [item.data?.issue?.labels, issueRow?.labels, prRow?.labels, prRow?.issue?.labels, prRow?.relatedIssue?.labels].flatMap((l) => l || []),
           boards:    status ? ((status.boards || []).length ? status.boards : [status]) : [],
@@ -1574,7 +1579,7 @@ export default {
     spy() {
       const root = this.$refs.list?.$el;
 
-      if (!root?.querySelector || (this.sections.length < 2 && !this.allSnoozed.length)) {
+      if (!root?.querySelector || this.jumpTargets < 2) {
         this.inView = '';
 
         return;
@@ -1751,10 +1756,14 @@ export default {
         Object.assign(vars, {
           bug: key, bugUrl: item.url || '', bugContext: `$CLAUDE_HARNESS_API/my-work/jira/${ key }`, subject: key,
         });
-      } else if (subject.startsWith('issue:') || (item.origin === 'issue' && n)) {
+      } else if (subject.startsWith('issue:') || item.task === 'docs-not-started' || (item.origin === 'issue' && n)) {
         Object.assign(vars, {
           issue: `#${ n }`, issueNumber: String(n), issueUrl: item.url || '', subject: `${ repo } issue #${ n }`,
         });
+        // Start doc's words name the project's own writing skill (docs-work.mjs).
+        if (item.task === 'docs-not-started') {
+          vars.docsSkill = docsWorkSkillFor(repo);
+        }
       } else if (n) {
         Object.assign(vars, {
           pr: `#${ n }`, prNumber: String(n), prUrl: item.url || `https://github.com/${ repo }/pull/${ n }`, subject: `${ repo } PR #${ n }`, context: `$CLAUDE_HARNESS_API/my-work/pr/${ n }`, contextClause: ` - its context: $CLAUDE_HARNESS_API/my-work/pr/${ n }.`, failures: `(read them from $CLAUDE_HARNESS_API/my-work/pr/${ n }/ci)`,
@@ -1775,10 +1784,17 @@ export default {
       const task = item.task;
 
       return {
-        ...(item.number ? queueFacts(this.prOf(item) || {}) : { pr: 0 }),
+        // With the card's repository when its pull request row has none, so a docs pull request is known as one.
+        ...(item.number ? queueFacts({ repo: item.repo, ...(this.prOf(item) || {}) }) : { pr: 0 }),
         ...(OWN_TASKS.has(task) ? { own: true } : (REVIEW_TASKS.has(task) ? { own: false } : {})),
         responded: ['review-response', 'review-look-again'].includes(task),
         feedback:  ['changes-requested', 'fix-feedback'].includes(task) ? 1 : 0,
+        // An issue's docs, with where Start doc writes them (action-applies.mjs start-doc). Its number is the issue's,
+        // so a pull request of the same number in its repository is not its pull request.
+        ...(task === 'docs-not-started' ? { pr: 0, docs: true, docsRepo: item.data?.docsRepo || '' } : {}),
+        // A docs pull request is the person's when it is one of their open ones (link-rules.mjs openPrsByIssue), which
+        // nobody starts a review of; anyone else's they may review.
+        ...(task === 'docs-in-progress' ? { own: !!item.data?.docsPr?.mine } : {}),
       };
     },
 
@@ -1833,12 +1849,15 @@ export default {
       return `${ this.primaryOf(item).label || 'Counting the findings' }: ${ this.cardTitle(item) }${ does ? `, ${ does }` : '' }`;
     },
 
-    /** "Open it" on a started agent's outcome row: its workspace over My Work, on the conversation it started. */
-    openStarted(item) {
+    /**
+     * "Open it" on a started agent's outcome row, or on a started card (its face, its workspace badge): its workspace
+     * over My Work, on the conversation it started; `back` is the test id focus goes back to when it closes.
+     */
+    openStarted(item, back = '') {
       const s = this.resolved[item.key]?.open || this.started[item.key];
 
       if (s?.workspace) {
-        this.openWorkspace(item, s.workspace, workspaceLinkOf(item, s));
+        this.openWorkspace(item, s.workspace, workspaceLinkOf(item, s), back);
       }
     },
     // ── end: what a card is about ──
@@ -2178,7 +2197,7 @@ export default {
      * A workspace in the modal, at `link`. Until the workspace page can be drawn embedded (home/open-workspace.ts),
      * its page with the same link, which lands on the same item.
      */
-    async openWorkspace(item, name, link) {
+    async openWorkspace(item, name, link, back = '') {
       if (!name) {
         return;
       }
@@ -2189,8 +2208,27 @@ export default {
       }
       this.keepScroll();
       this.modal = {
-        item, name, link: link || null, pr: null, title: this.cardTitle(item), url: item.url || '',
+        item, name, link: link || null, pr: null, title: this.cardTitle(item), url: item.url || '', back,
       };
+    },
+
+    /**
+     * The workspace badge under a card's button does what Open it does (the person, 2026-12-04): the card's workspace
+     * in the modal, where the face lands (its findings, its conversation), with the read mark an agent's report gets
+     * when opened, and once the card was started here, the conversation that start began; focus back on the badge
+     * when it closes, since the badge is what was pressed.
+     */
+    openCardWorkspace(item) {
+      const primary = this.primaryOf(item);
+
+      if (primary.id === 'open-started') {
+        return this.openStarted(item, 'next-up-workspace-open');
+      }
+      if (primary.views) {
+        this.viewed(item);
+      }
+
+      return this.openWorkspace(item, item.workspace, primary.link, 'next-up-workspace-open');
     },
 
     /** A pull request with no workspace: the workspace page's own PR view, in the same modal (§2.1 rule 3). */
@@ -2226,27 +2264,31 @@ export default {
       await openAgentPanel(String(item.conversation || ''));
     },
 
-    /** The modal closed: My Work where it was, and focus on the same card's face (the next card's if it left). */
+    /**
+     * The modal closed: My Work where it was, and focus on the same card's face, or on what opened it there (its
+     * workspace badge); the next card's face if it left.
+     */
     closed() {
       const item = this.modal?.item;
+      const back = this.modal?.back || '';
 
       this.modal = null;
-      this.restore(item, !!item && !this.visible.some((one) => one.key === item.key));
+      this.restore(item, !!item && !this.visible.some((one) => one.key === item.key), back);
     },
 
-    /** Back where the person was: the same scroll, and focus on the next row's primary (or this row's). */
-    restore(item, next) {
+    /** Back where the person was: the same scroll, and focus on the next row's primary (or this row's, or its `back`). */
+    restore(item, next, back = '') {
       const was = this.scrollWas;
 
       this.$nextTick(() => {
         if (was?.el) {
           was.el.scrollTop = was.top;
         }
-        this.focusAfter(item, next);
+        this.focusAfter(item, next, back);
       });
     },
 
-    focusAfter(item, next) {
+    focusAfter(item, next, back = '') {
       if (!item) {
         return;
       }
@@ -2258,7 +2300,7 @@ export default {
 
       this.$nextTick(() => {
         const row = this.$el?.querySelector?.(`[data-next-up-key="${ CSS.escape(key || '') }"]`);
-        const button = row?.querySelector('[data-testid="next-up-primary"]');
+        const button = (!next && back && row?.querySelector(`[data-testid="${ back }"]`)) || row?.querySelector('[data-testid="next-up-primary"]');
 
         button?.focus({ preventScroll: true });
       });
@@ -2485,18 +2527,20 @@ export default {
         />
         <!-- Empty (onboarding P4, R10): what Next up is and what a card's press does, then that nothing waits. -->
         <UiNoticeRow
-          v-else-if="!loading && !hero && !queueMissing && !syncing"
+          v-else-if="nothingWaits"
           as="div"
           tone="muted"
           quiet-message
+          :wrap="allSnoozed.length > 0"
           :message="emptySentence"
           :action="emptyAction"
           data-testid="next-up-nothing"
           @action="chooseView(viewLine?.edited ? viewInUse : '')"
         />
 
+        <!-- Under the empty sentence too while this tab and filter have snoozed cards: Snoozed stays where they went. -->
         <Stack
-          v-else
+          v-if="!githubLine && (!nothingWaits || allSnoozed.length)"
           :id="filterShown ? `next-up-${ filter }` : undefined"
           ref="list"
           gap="4"
@@ -2596,7 +2640,7 @@ export default {
             screen is for.
           -->
           <StickyBar
-            v-if="!loading && flat.length && (sections.length > 1 || allSnoozed.length) && !narrow"
+            v-if="!loading && jumpTargets > 1 && !narrow"
             controls
             tone="raised"
             data-testid="workbench-jump-bar"
@@ -2672,7 +2716,7 @@ export default {
             v-if="!loading && flat.length"
             pad="4"
             pad-inline="0"
-            :flush-top="(sections.length > 1 || allSnoozed.length) && !narrow"
+            :flush-top="jumpTargets > 1 && !narrow"
           >
           <Stack gap="6">
             <Stack
@@ -3250,11 +3294,19 @@ export default {
                           align="center"
                           data-testid="next-up-workspace"
                         >
-                          <!-- One there: an accent badge with its name, so a card with one stands out; none: quiet words. -->
+                          <!--
+                            One there: an accent badge with its name, so a card with one stands out, which opens it in the
+                            modal Open it uses (the person, 2026-12-04); none: quiet words.
+                          -->
                           <UiBadge
                             v-if="workspaceCaptionOf(item).name"
+                            as="button"
                             tone="accent"
                             size="xs"
+                            :aria-label="`Open the workspace ${ workspaceCaptionOf(item).name }`"
+                            :title="`Open ${ workspaceCaptionOf(item).name }`"
+                            data-testid="next-up-workspace-open"
+                            @click="openCardWorkspace(item)"
                           >
                             <UiIcon
                               name="icon-folder"

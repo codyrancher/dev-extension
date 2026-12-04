@@ -16,7 +16,9 @@
  *     post; `replies`: drafted replies to send;
  *   - `reviewed`, `newCommits`, `responded`: whether the person's review went, the commits since, and whether the
  *     author answered it; `own`: the pull request is the person's;
- *   - `agent`: what the workspace's agent is doing; `running`: a pass of it is under way.
+ *   - `agent`: what the workspace's agent is doing; `running`: a pass of it is under way;
+ *   - `docs`: the card is about an issue's docs, not its code; `docsRepo`: where Start doc writes them, '' when the
+ *     project's docs repository is not known (docs-work.mjs); `docsPr`: the pull request is in a docs repository.
  *
  * What is not read yet does not apply: an action appears once what it needs is known, and is never offered on a guess.
  */
@@ -33,6 +35,7 @@ const KINDS = {
   'resolve-conflicts': ['resolve-conflicts', 'conflicts'],
   'update-branch':     ['update-branch'],
   'start-fix':         ['startFix'],
+  'start-doc':         ['start-doc'],
   'open-pr':           ['openPr', 'create-pr'],
   'start-review':      ['startReview', 'start-review', 'review'],
   'review-again':      ['reviewAgain', 'review-new-commits'],
@@ -48,7 +51,7 @@ const KIND_OF = Object.fromEntries(Object.entries(KINDS).flatMap(([kind, ids]) =
  * The order a stage's press is chosen in when its own does not apply: what is waiting on the person first (an agent's
  * question, a red CI, feedback), then what moves the pull request on, then the rest.
  */
-const LIKELY = ['reply', 'restart-ci', 'fix-ci', 'resolve-conflicts', 'address-feedback', 'send-replies', 'merge', 'mark-ready', 'post-findings', 'review-again', 'start-review', 'approve', 'open-pr', 'start-fix', 'rerequest', 'request-reviewers', 'update-branch', 'delete-workspace'];
+const LIKELY = ['reply', 'restart-ci', 'fix-ci', 'resolve-conflicts', 'address-feedback', 'send-replies', 'merge', 'mark-ready', 'post-findings', 'review-again', 'start-review', 'approve', 'open-pr', 'start-fix', 'start-doc', 'rerequest', 'request-reviewers', 'update-branch', 'delete-workspace'];
 
 /** The kind of action an id is, or the id itself when no kind knows it. */
 export function actionKind(id) {
@@ -91,7 +94,9 @@ export function actionApplies(id, facts = {}) {
     // here: the restart reruns failed jobs, and a stuck one has not failed. `ci` is '' until it is read.
     return open && (f.ci === 'failing' || count(f.cancelled) > 0);
   case 'fix-ci':
-    return open && f.ci === 'failing';
+    // Not on a docs pull request: the CI skills build the dashboard and commit without a sign-off, which a docs
+    // repository's checks (DCO) refuse. Re-running its failed checks stays.
+    return open && f.ci === 'failing' && !f.docsPr;
   case 'mark-ready':
     return read && !!f.draft && green;
   case 'request-reviewers':
@@ -107,6 +112,10 @@ export function actionApplies(id, facts = {}) {
   case 'update-branch':
     return read && f.merge === 'behind';
   case 'start-fix':
+    // An issue's docs are not its code: a docs card never offers a fix.
+    return !count(f.pr) && !f.docs;
+  case 'start-doc':
+    return !count(f.pr) && !!f.docsRepo;
   case 'open-pr':
     return !count(f.pr);
   case 'start-review':
