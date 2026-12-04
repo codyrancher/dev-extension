@@ -51,7 +51,7 @@ import {
 import ask from './ask';
 import './hljs-theme.scss';
 import {
-  Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea
+  Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea
 } from '../ui';
 import { CONNECTION_CHAT_WARNING } from '../connections.mjs';
 import { SIGNIN_CHAT } from '../agent-signin.mjs';
@@ -67,7 +67,7 @@ export default {
   name: 'ChatPane',
 
   components: {
-    Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
+    Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
   },
 
   mixins: [ask],
@@ -1385,6 +1385,7 @@ export default {
                 :data-turn-role="m.role"
                 :data-turn-key="m.key"
                 :data-turn-new="m.key === firstNewKey ? 'first' : null"
+                data-copy-scope
               >
                 <Stack gap="2">
                   <Row
@@ -1442,6 +1443,15 @@ export default {
                       </UiButton>
                     </Row>
                     <UiBadge
+                      v-else-if="m.unconfirmed"
+                      size="xs"
+                      tone="waiting"
+                      :title="`Nothing read so far shows ${ agentName } has this, and the conversation has not been read through since it was sent. It is being checked; it is not called missing until a complete read says so.`"
+                      data-testid="chat-turn-unconfirmed"
+                    >
+                      not confirmed yet
+                    </UiBadge>
+                    <UiBadge
                       v-else-if="m.inQueue"
                       size="xs"
                       tone="waiting"
@@ -1465,6 +1475,20 @@ export default {
                     >
                       {{ openSummaries[m.key] ? 'Hide' : 'Show' }}
                     </UiButton>
+                    <!--
+                      The whole message as it was written (markdown, not the drawn HTML), at the row's end: on a
+                      desktop while the turn is hovered or focused, on a phone always. Refused, it selects the body.
+                    -->
+                    <template v-if="(m.role === 'assistant' || m.role === 'user') && m.text && m.text.trim()">
+                      <Spacer />
+                      <UiCopyButton
+                        :text="m.text"
+                        label="Copy message"
+                        selects="[data-copy-body]"
+                        reveal
+                        data-testid="chat-copy-message"
+                      />
+                    </template>
                   </Row>
                   <!-- One line at the turn's width, as the rest of the conversation's text is: it truncates there. -->
                   <Box
@@ -1604,6 +1628,8 @@ export default {
                                 block
                                 wrap
                                 max-height="320px"
+                                :copy="t.result"
+                                copy-label="Copy output"
                               >
                                 {{ t.result.slice(0, 6000) }}{{ t.result.length > 6000 ? '\n…' : '' }}
                               </UiCode>
@@ -1702,6 +1728,8 @@ export default {
                               block
                               wrap
                               max-height="320px"
+                              :copy="t.result"
+                              copy-label="Copy output"
                             >
                               {{ t.result.slice(0, 6000) }}{{ t.result.length > 6000 ? '\n…' : '' }}
                             </UiCode>
@@ -1738,7 +1766,9 @@ export default {
                     :html="m.html"
                     :size="richSize"
                     :mono="m.role === 'note'"
+                    :copyable="m.role !== 'note'"
                     transcript
+                    data-copy-body
                   />
                   <!-- What a note carries under its line: a background agent's report, a command's output. -->
                   <UiDisclosure
@@ -1767,6 +1797,7 @@ export default {
                     :html="m.html"
                     :size="richSize"
                     transcript
+                    data-copy-body
                   />
                   <Row
                     v-if="m.images.length"
@@ -2181,7 +2212,7 @@ export default {
           getting through; the next good read takes it away), and what the "mine" buttons found.
         -->
         <template
-          v-if="error || stale || mineNote"
+          v-if="error || stale || notice || mineNote"
           #note
         >
           <Stack
@@ -2215,6 +2246,15 @@ export default {
                 {{ stale }}
               </UiText>
             </Row>
+            <!-- Why Send again sent nothing: the check found the message recorded, queued, or could not tell. -->
+            <UiText
+              v-if="notice"
+              size="sm"
+              tone="secondary"
+              data-testid="chat-notice"
+            >
+              {{ notice }}
+            </UiText>
             <UiText
               v-if="mineNote"
               size="xs"

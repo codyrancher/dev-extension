@@ -1,6 +1,9 @@
 <script>
 // Trusted HTML / rendered markdown container with shared prose, inline, monospace, or ghost-overlay styling.
+import { h, render } from 'vue';
 import UiButton from './UiButton.vue';
+import UiCopyButton from './UiCopyButton.vue';
+import { decorateCopyBlocks } from '../copy.mjs';
 
 /** The fade at a clamp's foot, in px: text under it is as good as hidden, so focus there opens it too. */
 const CLAMP_FADE = 24;
@@ -77,6 +80,16 @@ export default {
       type:    String,
       default: 'Show the whole description',
     },
+
+    /**
+     * A copy control in the corner of every code block ("Copy code": its code, without fences or language) and every
+     * quote ("Copy quote": without its `>` markers), from the source the markup carries in `data-copy` (chat.ts's
+     * renderMarkdown), else the text as drawn. On a desktop it shows while the block is hovered or focused.
+     */
+    copyable: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['update:open'],
@@ -125,13 +138,50 @@ export default {
     if (this.clamp) {
       this.observe();
     }
+    this.decorate();
+  },
+
+  // After every render, not only a change of `html`: the clamp swaps the element the text is in.
+  updated() {
+    this.decorate();
   },
 
   beforeUnmount() {
     this.unobserve();
+    this.copySlots?.forEach((slot) => render(null, slot));
+    this.copySlots = [];
   },
 
   methods: {
+    /**
+     * The corner copy controls (`copyable`). They are drawn into the markup `v-html` wrote, which Vue does not own, so
+     * they are mounted here with the app's own context and unmounted here: those whose block a new `html` replaced, or
+     * all of them once the text is no longer copyable.
+     */
+    decorate() {
+      const root = this.$refs.body;
+
+      this.copySlots = (this.copySlots || []).filter((slot) => {
+        if (this.copyable && root?.contains(slot)) {
+          return true;
+        }
+        render(null, slot);
+
+        return false;
+      });
+      if (!this.copyable || !root) {
+        return;
+      }
+      this.copySlots.push(...decorateCopyBlocks(root, (slot, block) => {
+        const control = h(UiCopyButton, {
+          text: block.text, label: block.label, selects: block.select, placement: 'corner', reveal: true,
+        });
+
+        control.appContext = this.$.appContext;
+        render(control, slot);
+      }));
+    },
+
     /**
      * Measured now and on every change of the clipped box's size: an image loading under the clamp, or a narrower
      * window, can make text that fitted overflow and the reverse.
@@ -216,6 +266,7 @@ export default {
   <component
     :is="inline ? 'span' : 'div'"
     v-else
+    ref="body"
     class="ui-rich"
     :class="classes"
     :style="maxHeight ? { maxHeight } : undefined"
@@ -340,6 +391,24 @@ export default {
     border-left:  3px solid var(--border);
     color:        var(--muted);
   }
+  // `copyable`: the box around a block takes the block's margin, so its copy control sits on the block's own corner.
+  :deep(.ui-copy-block) {
+    position:  relative;
+    min-width: 0;
+    max-width: 100%;
+    margin:    var(--dev-space-2) 0;
+  }
+  :deep(.ui-copy-block[data-copy-block='quote']) { max-width: var(--dev-prose-max); }
+  &--transcript :deep(.ui-copy-block[data-copy-block='quote']) { max-width: none; }
+  :deep(.ui-copy-block > pre), :deep(.ui-copy-block > blockquote) { margin: 0; }
+  // A quote's lines wrap short of the control rather than under it, and a one-line block is as tall as the control
+  // (4px clear of the corner, 24 of glyph; on a phone 5 and 28), so it never reaches over the text below.
+  :deep(.ui-copy-block > blockquote) { padding-right: 32px; }
+  :deep(.ui-copy-block > pre), :deep(.ui-copy-block > blockquote) { box-sizing: border-box; min-height: 28px; }
+  @media (max-width: 760px) {
+    :deep(.ui-copy-block > pre), :deep(.ui-copy-block > blockquote) { min-height: 34px; }
+  }
+  :deep(.ui-copy-slot) { display: contents; }
   :deep(a) { color: var(--link); }
   :deep(.mc-chat__table-wrap) {
     max-width:  100%;

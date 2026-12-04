@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.885",
+    "date": "2026-12-04",
+    "summary": "Messages, quotes and code in a conversation can be copied in one tap, and the chat no longer says a delivered message has no record."
+  },
+  {
     "version": "0.3.884",
     "date": "2026-12-03",
     "summary": "A conversation opens at once from what this browser last read, and a brief network drop no longer shows an error in the chat."

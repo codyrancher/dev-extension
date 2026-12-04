@@ -85,7 +85,9 @@ test('UiCopyText copies its text on press, set off as a quote rather than boxed;
   const copy = source('ui/base/UiCopyText.vue');
   const item = source('ui/base/UiNavItem.vue');
 
-  assert.match(copy, /navigator\.clipboard\.writeText\(this\.text\)/);
+  // The clipboard, through the copy every control shares (ui/copy.mjs): a refusal selects the text instead.
+  assert.match(copy, /await copyOrSelect\(this\.text, \{ select: this\.\$refs\.text \}\) !== 'copied'/);
+  assert.match(source('ui/copy.mjs'), /await clipboard\.writeText\(text\);/);
   // The bar is a control's edge since 2026-11-27 (WCAG 1.4.11): `--dev-control-border`, 3:1 on its ground.
   assert.match(copy, /border:\s+none;\n(\s+\/\/[^\n]*\n)?\s+border-left:\s+2px solid var\(--dev-control-border\);\n\s+border-radius:\s+0;\n\s+background:\s+transparent;/, 'a quote bar, not a box');
   assert.match(copy, /role="status"\n\s*>\{\{ copied \? 'Copied' : '' \}\}/);

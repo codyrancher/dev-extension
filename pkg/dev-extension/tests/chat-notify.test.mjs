@@ -167,7 +167,8 @@ test('a conversation\'s text is the turn\'s width (workspace-roomier.md §1): th
   const pane = source('components/ChatPane.vue');
 
   assert.match(pane, /<Box\n\s*v-if="m\.role === 'summary' && !openSummaries\[m\.key\]"\n\s*>\n\s*<UiText\n\s*as="p"/);
-  assert.match(pane, /:mono="m\.role === 'note'"\n\s*transcript\n\s*\/>/, 'a message\'s body');
-  assert.match(pane, /v-else-if="m\.role === 'user'"\n\s*:html="m\.html"\n\s*:size="richSize"\n\s*transcript\n\s*\/>/, 'yours');
+  // `copyable` and `data-copy-body` are the copy controls' (chat-copy.test.mjs): the width is `transcript`'s.
+  assert.match(pane, /:mono="m\.role === 'note'"\n\s*:copyable="m\.role !== 'note'"\n\s*transcript\n\s*data-copy-body\n\s*\/>/, 'a message\'s body');
+  assert.match(pane, /v-else-if="m\.role === 'user'"\n\s*:html="m\.html"\n\s*:size="richSize"\n\s*transcript\n\s*data-copy-body\n\s*\/>/, 'yours');
   assert.doesNotMatch(pane, /max-width="var\(--dev-prose-max\)"/);
 });

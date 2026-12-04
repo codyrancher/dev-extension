@@ -42,6 +42,7 @@ import {
 import {
   ago, deriveState, foldModel, noModelEvidence, parseEntries, reconcilePending, unwrapPasted,
   questionStep, isPreviewQuestion, chatAboutKey, paneAsk, isCliText, promptKey, matchesPromptKey, sentSeen,
+  sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS,
 } from './chat-state.mjs';
 import {
   dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen,
@@ -59,7 +60,7 @@ import {
 import {
   frameNonce, isFramed, readFrames, readSpan, spliceEarlier,
 } from './chat-frames.mjs';
-import { chatReadScript } from './chat-read.mjs';
+import { chatReadScript, CHAT_READ_CAP } from './chat-read.mjs';
 import {
   chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine,
 } from './chat-quiet.mjs';
@@ -144,6 +145,8 @@ export interface ConversationTurn extends ChatMessage {
   queued: boolean;
   inQueue: boolean;
   failed: boolean;
+  /** Older than the wait and nothing read so far records it, but no complete read has said it is not there. */
+  unconfirmed?: boolean;
   toolRows: (ChatToolCall & { summary: string; summaryHtml: string })[];
 }
 
@@ -335,11 +338,19 @@ const PENDING_KEY = 'mc-chat.pending';
 /** How many pages back seekModel will read for a reply: a megabyte, on top of the first read's. */
 const MODEL_SEEK_PAGES = 4;
 
+/** Forward reads one check of a sent message may make (a megabyte each) before it says it cannot tell. */
+const SENT_CHECK_READS = 8;
+/** Earlier pages one check reads back, for a copy whose send is not in the transcript's tail. */
+const SENT_CHECK_PAGES = 4;
+/** How long the word on why Send again sent nothing stays under the box. */
+const NOTICE_MS = 10_000;
+
 function readPending(paneId: string): any[] {
   try {
     const all = JSON.parse(localStorage.getItem(PENDING_KEY) || '{}');
 
-    return Array.isArray(all[paneId]) ? all[paneId] : [];
+    // Not one of them `failed` from where it was kept: only this view's own check says that (storedPending).
+    return storedPending(all[paneId]);
   } catch {
     return [];
   }
@@ -608,6 +619,13 @@ export function useConversation(source: () => ConversationSource) {
    * good read takes away. `error` is for what a press of the person's did not do.
    */
   const stale = ref('');
+  /**
+   * Why a press of Send again sent nothing (resendPlan): not an error, and kept past the reads that clear `error`,
+   * since the read that follows the check is usually the one that draws the message as recorded. Gone after
+   * NOTICE_MS, or at the next send.
+   */
+  const notice = ref('');
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   /** The run of failed reads this line is about; reset by any read that lands. */
   let trouble = chatTroubleNone();
   /** What is drawn is this browser's kept copy (chat-cache.mjs), and no read has joined it yet. */
@@ -980,6 +998,7 @@ export function useConversation(source: () => ConversationSource) {
     queued:   !!m.queued,
     inQueue:  !!m.inQueue,
     failed:   !!m.failed,
+    unconfirmed: !!(m as any).unconfirmed && !m.failed,
     // Through the canonical layer on the way to the view: a tool call arrives here in whatever
     // vocabulary its CLI writes, and leaves with the badge and the one-line summary the view
     // draws, keyed on what the call DID. See chat-format.mjs - this is the one place a message
@@ -1752,6 +1771,190 @@ export function useConversation(source: () => ConversationSource) {
       busy:        state.value.phase === 'working',
       queuedCount: Math.max(Number((state.value as any).agyQueued) || 0, (state.value.queue || []).length),
     } as any) as any[];
+    checkUnconfirmed();
+  }
+
+  /* ── Whether a sent message arrived, asked of the conversation itself ─────────────────────── */
+
+  /** The copy being checked now ('' for none): one check at a time, whatever the tick does meanwhile. */
+  let checkingNow = '';
+  /** When each copy may be checked again after a check that could not answer, and how many it has had. */
+  const checkAgain = new Map<string, { at: number; tries: number }>();
+
+  /**
+   * A read made for one question: does the conversation have this copy (sentVerdict)?
+   *
+   * The full transcript records, never what the view holds - which may be this browser's lean kept copy that no
+   * read has joined, or reads that have been failing - from the byte the view held when the copy was sent, to the
+   * end of the file; or, for a copy with no such byte or a transcript that is not the one it was sent into, the
+   * file's tail read back to before the send. With the hook and the screen as they are now, for the queue and
+   * whether claude is busy. Throws when it cannot read: nothing is said then.
+   */
+  async function readSent(copy: any): Promise<any> {
+    const base = {
+      id: paneId.value, sub: '', soff: 0, projKey: projectKey(workdir.value), cli: cli.value, home: paneHome.value,
+    };
+    const held = Number(copy.sentOffset);
+    let off = copy.sentFile && Number.isFinite(held) && held > 0 ? held : 0;
+    // Whether this read begins at the byte held at the send: then nothing before the send is in it.
+    let fromSend = off > 0;
+    let lines: string[] = [];
+    let rest = '';
+    let from: number | null = null;
+    let readFile = '';
+    let complete = false;
+    let last: any = null;
+
+    for (let n = 0; n < SENT_CHECK_READS && !complete; n++) {
+      const nonce = frameNonce();
+      const frame = readFrames(await readChat({ ...base, off, nonce }, nonce), nonce);
+
+      last = frame;
+      if (!frame.file) {
+        // No transcript at all: nothing in it, and that is the whole of it.
+        from = 0;
+        complete = true;
+        break;
+      }
+      if (from === null && off && (frame.file !== copy.sentFile || (frame.size !== null && Number(frame.size) < off))) {
+        // Not the transcript it was sent into (a /clear, a resume), or shorter than it was: its tail, dated.
+        off = 0;
+        fromSend = false;
+        continue;
+      }
+      if (from === null) {
+        from = frame.from ?? off;
+        readFile = frame.file;
+      }
+      const parts = (rest + (frame.data || '')).split('\n');
+
+      rest = parts.pop() || '';
+      lines.push(...parts.filter((l) => l.trim()));
+      const size = Number(frame.size) || 0;
+
+      // A tail read ends at the end of the file by design; one from a byte ends there once it stops short of CAP.
+      complete = !off || size - (frame.from ?? off) < CHAT_READ_CAP;
+      off = size;
+    }
+    const all = () => lines.concat(rest.trim() ? [rest] : []);
+    let entries = parseEntries(all());
+    const oldest = () => entries.reduce((min: number, e: any) => Math.min(min, Date.parse(e?.timestamp || e?.created_at || '') || Infinity), Infinity);
+
+    // The tail of a long transcript may begin after the send: read back past it, a page at a time.
+    for (let page = 0; complete && !fromSend && readFile && from && page < SENT_CHECK_PAGES && oldest() > copy.sentAt - SENT_SLACK_MS; page++) {
+      const nonce = frameNonce();
+      const out = await runRead(
+        `/earlier?${ new URLSearchParams({
+          file: readFile, start: String(from), n: nonce, home: paneHome.value,
+        }) }`,
+        earlierScript({ file: readFile, start: from, nonce }),
+        (text) => text.includes(`@@FROM-${ nonce }`),
+      );
+      const back = readFrames(out, nonce);
+
+      if (back.back === null || back.from === null) {
+        break;
+      }
+      lines = spliceEarlier(lines, back.back, back.from);
+      from = back.from;
+      entries = parseEntries(all());
+    }
+    const now = Date.now();
+    const hookNow = last?.hook ?? null;
+    let derived: any = deriveState({
+      entries, hook: hookNow, attached: !!last?.attached, alive: !!last?.alive, paneText: last?.pane || '', now, cli: cli.value,
+    } as any);
+
+    if (cli.value === 'agy') {
+      derived = agyState(derived, {
+        entries, hook: hookNow, status: last?.agy ?? null, paneText: last?.pane || '', now,
+      });
+    }
+
+    return {
+      entries,
+      hook:        hookNow,
+      queue:       derived.queue || [],
+      busy:        derived.phase === 'working',
+      queuedCount: Math.max(Number(derived.agyQueued) || 0, (derived.queue || []).length),
+      file:        readFile,
+      from,
+      complete,
+      now,
+    };
+  }
+
+  /** Ask about one copy: its verdict, or `unknown` when the conversation could not be read. */
+  async function askSent(copy: any): Promise<'recorded' | 'queued' | 'unrecorded' | 'unknown'> {
+    try {
+      const read = await readSent(copy);
+      const others = pending.value.filter((x: any) => x.key !== copy.key).map((x: any) => String(x.text || ''));
+
+      return sentVerdict(copy, read, others) as any;
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /** A copy as the conversation's answer leaves it: gone, waiting in the queue, not recorded, or asked again later. */
+  function settleCopy(key: string, verdict: string): void {
+    const tries = (checkAgain.get(key)?.tries || 0) + 1;
+
+    if (verdict === 'recorded') {
+      checkAgain.delete(key);
+      pending.value = pending.value.filter((x: any) => x.key !== key);
+      // The line itself is the transcript's to draw: read on to it.
+      poll();
+
+      return;
+    }
+    if (verdict === 'unrecorded') {
+      checkAgain.delete(key);
+      pending.value = pending.value.map((x: any) => (x.key === key ? {
+        ...x, failed: true, unconfirmed: false, inQueue: false,
+      } : x));
+
+      return;
+    }
+    checkAgain.set(key, { at: Date.now() + sentCheckWait(tries), tries });
+    pending.value = pending.value.map((x: any) => {
+      if (x.key !== key) {
+        return x;
+      }
+
+      return verdict === 'queued' ? {
+        ...x, inQueue: true, unconfirmed: false, failed: false,
+      } : {
+        ...x, unconfirmed: true, failed: false, inQueue: false,
+      };
+    });
+  }
+
+  /**
+   * Check a copy the view has not seen recorded past the wait, one at a time: "no record" is said only once the
+   * conversation, read for the purpose, has none (sentVerdict); until then it is not confirmed. A check that could
+   * not read is tried again after a wait that grows (sentCheckWait).
+   */
+  function checkUnconfirmed(): void {
+    if (checkingNow || !enabled.value || !inView()) {
+      return;
+    }
+    const now = Date.now();
+    const copy = pending.value.find((p: any) => p.unconfirmed && !p.failed && (checkAgain.get(p.key)?.at || 0) <= now);
+
+    if (!copy) {
+      return;
+    }
+    const pane = paneId.value;
+
+    checkingNow = copy.key;
+    askSent(copy).then((verdict) => {
+      if (pane === paneId.value) {
+        settleCopy(copy.key, verdict);
+      }
+    }).finally(() => {
+      checkingNow = '';
+    });
   }
 
   /**
@@ -1795,6 +1998,7 @@ export function useConversation(source: () => ConversationSource) {
     if (!canSend.value) {
       return;
     }
+    sayNotice('');
     // A message that looks like a credential is held, with the warning above the box (onboarding P3, S-8): a
     // token goes where Dev asks for it, masked, never into a transcript. Send anyway lets one that only looks
     // like it through.
@@ -1845,6 +2049,10 @@ export function useConversation(source: () => ConversationSource) {
         at:       new Date().toISOString(),
         queued:   true,
         sentAt:   Date.now(),
+        // Where the transcript held here ended at the send: everything claude records for this message comes
+        // after it, so the check of whether it arrived reads from here and needs no clock (sentVerdict).
+        sentFile:   file.value,
+        sentOffset: file.value ? offset.value : null,
       };
 
       draft.value = '';
@@ -1973,10 +2181,47 @@ export function useConversation(source: () => ConversationSource) {
     }
   }
 
-  /** Send a message the pane never recorded, again. */
+  /**
+   * Send a message the pane never recorded, again - once the conversation, asked again now, still has no record of
+   * it. Otherwise nothing is typed, and the chat says why: claude already has it, it is waiting in claude's queue,
+   * or the conversation could not be read to tell (resendPlan). Pressing this is what put a message in twice.
+   */
+  function sayNotice(text: string): void {
+    notice.value = text;
+    if (noticeTimer) {
+      clearTimeout(noticeTimer);
+    }
+    noticeTimer = text ? setTimeout(() => {
+      notice.value = '';
+    }, NOTICE_MS) : null;
+  }
+
   async function resend(p: any): Promise<void> {
-    pending.value = pending.value.filter((x) => x.key !== p.key);
-    draft.value = p.text;
+    const copy = pending.value.find((x: any) => x.key === p.key) || p;
+
+    if (checkingNow === copy.key || sending.value) {
+      return;
+    }
+    checkingNow = copy.key;
+    pasting.value = 'Checking whether it arrived…';
+    let verdict: string;
+
+    try {
+      verdict = await askSent(copy);
+    } finally {
+      checkingNow = '';
+      pasting.value = '';
+    }
+    const plan = resendPlan(verdict as any, cli.value === 'agy' ? 'Antigravity' : 'Claude');
+
+    if (!plan.send) {
+      settleCopy(copy.key, verdict);
+      sayNotice(plan.note);
+
+      return;
+    }
+    pending.value = pending.value.filter((x) => x.key !== copy.key);
+    draft.value = copy.text;
     await send();
   }
 
@@ -3711,6 +3956,8 @@ export function useConversation(source: () => ConversationSource) {
       offset: 0, lines: [], remainder: '', messages: [],
     };
     pending.value = readPending(now);
+    checkAgain.clear();
+    checkingNow = '';
     options.value = noOptions();
     seekingModelIn = '';
     // Or the last conversation's model is what this one says until the first poll lands.
@@ -3780,6 +4027,7 @@ export function useConversation(source: () => ConversationSource) {
     if (timer) {
       clearInterval(timer);
     }
+    sayNotice('');
     flushDraft();
     if (typeof window !== 'undefined') {
       window.removeEventListener('pagehide', flushDraft);
@@ -3823,6 +4071,7 @@ export function useConversation(source: () => ConversationSource) {
     clock,
     error,
     stale,
+    notice,
     fromCache,
     turns,
     view,

@@ -185,8 +185,8 @@
     },
     "UiCode": {
       "source": "ui/base/UiCode.vue",
-      "purpose": "Inline code span or scrollable code block",
-      "props": ["block"],
+      "purpose": "Inline code span or scrollable code block; a block's `copy` (its whole text, which may be more than is shown) puts a UiCopyButton in its corner, named by `copyLabel`",
+      "props": ["block", "wrap", "maxHeight", "copy", "copyLabel"],
       "replaces": ["code", "pre"]
     },
     "UiZoomStage": {
@@ -201,6 +201,13 @@
       "source": "ui/base/UiCopyText.vue",
       "purpose": "Text that copies itself when pressed, with no box of its own",
       "props": ["text", "mono", "label"],
+      "events": ["copied"],
+      "replaces": ["button (copy to clipboard)"]
+    },
+    "UiCopyButton": {
+      "source": "ui/base/UiCopyButton.vue",
+      "purpose": "A small copy glyph that copies `text` (a string, or a function read at the press) and says \"Copied\" beside itself in a polite live region; where the clipboard refuses it selects `selects` (an element, a function, or a selector in the nearest `[data-copy-scope]`) and says how to copy it. `label` names what it copies (\"Copy message\"). `placement=\"corner\"` sits on the top right of a positioned `[data-copy-block]`; `reveal` hides it on a hovering desktop until its scope or block is hovered or focused (always shown on a phone, where it is a 44px target that does not grow its row). A press never moves the focus (a composer keeps its cursor); only a refusal focuses it, so the copy key copies the selection. Logic in ui/copy.mjs, shared with UiCopyText and UiRichText's `copyable`",
+      "props": ["text", "label", "placement", "reveal", "selects"],
       "events": ["copied"],
       "replaces": ["button (copy to clipboard)"]
     },
@@ -312,8 +319,8 @@
     },
     "UiRichText": {
       "source": "ui/base/UiRichText.vue",
-      "purpose": "Trusted HTML / rendered markdown container; `transcript` is a conversation's text: no 720 prose cap, 18/20/22 leading, 6px paragraphs; `clamp` (a length) clips taller text with a 24px fade and a link under it (`clampLabel`, \"Show less\" once open, aria-expanded), opened too by focus moving into the hidden part",
-      "props": ["html", "mono", "size", "inline", "ghost", "maxHeight", "fade", "transcript", "clamp", "clampLabel"],
+      "purpose": "Trusted HTML / rendered markdown container; `transcript` is a conversation's text: no 720 prose cap, 18/20/22 leading, 6px paragraphs; `clamp` (a length) clips taller text with a 24px fade and a link under it (`clampLabel`, \"Show less\" once open, aria-expanded), opened too by focus moving into the hidden part; `copyable` puts a UiCopyButton on the corner of every code block (\"Copy code\") and outermost quote (\"Copy quote\"), copying the `data-copy` source the markup carries (no fences, no `>`) or the text as drawn",
+      "props": ["html", "mono", "size", "inline", "ghost", "maxHeight", "fade", "transcript", "clamp", "clampLabel", "copyable"],
       "replaces": ["div[v-html]"]
     },
     "UiTable": {

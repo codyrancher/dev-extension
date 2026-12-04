@@ -39,7 +39,7 @@ test('UiRichText: a clamp clips with a 24px fade, a link under it says so, and f
   assert.match(rich, /if \(at && box && at\.bottom > box\.bottom - CLAMP_FADE\) \{\n\s+this\.open = true;/);
   assert.match(rich, /const CLAMP_FADE = 24;/);
   // Off (''), it is the element it always was.
-  assert.match(rich, /<component\n\s+:is="inline \? 'span' : 'div'"\n\s+v-else\n\s+class="ui-rich"\n\s+:class="classes"/);
+  assert.match(rich, /<component\n\s+:is="inline \? 'span' : 'div'"\n\s+v-else\n\s+ref="body"\n\s+class="ui-rich"\n\s+:class="classes"/);
   assert.ok(JSON.parse(read('ui/catalog.json')).base.UiRichText.props.includes('clamp'));
 });
 

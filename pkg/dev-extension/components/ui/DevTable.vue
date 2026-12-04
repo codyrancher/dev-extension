@@ -296,4 +296,19 @@ export default {
   color:       var(--muted);
   white-space: normal;
 }
+
+@media (max-width: 760px) {
+  // On a phone each row is a card (design/mobile.css), with height to spare and no pointer to hover for the rest of
+  // a line, so a line a cell would cut short wraps whole instead (lap 4's N3: a browser tab's title was cut mid-word).
+  .dev-table :deep(tbody td .ui-text--truncate) {
+    white-space:   normal;
+    overflow-wrap: anywhere;
+  }
+
+  // A cell with a button in it is drawn as a wrapping row of actions. A Stack of lines in one, each with a button of
+  // its own (the tabs and their Close), is lines: wrapped as a column it grew to its longest line and ran past the
+  // card, and each button grew to fill its line. It keeps to the cell, and each button follows its line, as on a desktop.
+  .dev-table :deep(tbody td > .stack) { flex-wrap: nowrap; }
+  .dev-table :deep(tbody td > .stack button) { flex: 0 0 auto; }
+}
 </style>

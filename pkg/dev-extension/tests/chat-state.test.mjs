@@ -169,9 +169,10 @@ test('a message sent to an Antigravity pane is retired by agy\'s own record of i
   assert.deepEqual(reconcilePending(pending, { entries, now: sentAt + 1000 }), []);
 });
 
-test('and one agy never recorded at all is still reported', () => {
+test('and one agy never recorded at all is still reported, as not confirmed until the check says more', () => {
   // Only a model step, which is not a prompt record of any kind - so nothing claims the message
-  // and, once the grace is up, the view says so rather than leaving it "sending" for ever.
+  // and, once the grace is up, the view says so rather than leaving it "sending" for ever. What it
+  // says is "not confirmed": "no record" is the conversation's own check's to say (sentVerdict).
   //
   // Note what this does NOT assert: a message is retired by a record of SOMETHING arriving
   // after it was sent, even under a different key, which is deliberate - claude rewrites what
@@ -184,7 +185,8 @@ test('and one agy never recorded at all is still reported', () => {
   }];
   const [left] = reconcilePending(pending, { entries, now: sentAt + 30000 });
 
-  assert.equal(left.failed, true);
+  assert.equal(left.unconfirmed, true);
+  assert.notEqual(left.failed, true);
 });
 
 test('a message sent to a resting conversation is not called unrecorded while it wakes', () => {
@@ -197,10 +199,11 @@ test('a message sent to a resting conversation is not called unrecorded while it
   assert.notEqual(waking.failed, true);
   assert.equal(reconcilePending(pending, { gone: true, now: sentAt + 2000 }), pending);
 
-  // Still gone well after any wake: then it says so.
+  // Still gone well after any wake: then it says it is not confirmed, and the check decides the rest.
   const [lost] = reconcilePending(pending, { gone: true, now: sentAt + 30000 });
 
-  assert.equal(lost.failed, true);
+  assert.equal(lost.unconfirmed, true);
+  assert.notEqual(lost.failed, true);
 });
 
 test('ago says how long ago in the unit worth reading, and nothing for no date', () => {

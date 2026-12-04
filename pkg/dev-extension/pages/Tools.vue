@@ -33,9 +33,8 @@ import { ask as askConnect } from '../connect';
 import { browserSessionLine, browserSessionPreview, BROWSER_SESSION_PATH } from '../browser-session.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
 import SharedBrowserState from '../components/setup/SharedBrowserState.vue';
-import { installState } from '../install-state';
+import { sharedBrowserRow } from '../install-state';
 import { installBrowserComing } from '../install-messages.mjs';
-import { previewBrowserRow } from '../install-previews.mjs';
 import { BROWSER_CONTEXTS_PATH, browserContextClose, browserTabClose } from '../browser-contexts';
 import { watch as watchApi } from '../events';
 import {
@@ -135,7 +134,7 @@ export default {
      * there (lap 3b's P4).
      */
     browserComing() {
-      return installBrowserComing(previewBrowserRow(window.location.search) || installState.steps.find((s) => s.id === 'browser'));
+      return installBrowserComing(sharedBrowserRow());
     },
 
     /**

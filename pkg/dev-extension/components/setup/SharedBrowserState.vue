@@ -5,10 +5,8 @@
 // ready, or on a page that has not read it (a non-administrator's). `?browser-preview=` draws a state for a capture
 // (install-previews.mjs) and changes nothing else.
 import { Row, Stack, UiButton, UiStatusLine } from '../../ui';
-import { installState, retryClusterInstall } from '../../install-state';
-import {
-  installBrowserComing, installBrowserToolsLine, installRowMessage, installRowRetrying,
-} from '../../install-messages.mjs';
+import { installState, retryClusterInstall, sharedBrowserRow } from '../../install-state';
+import { installBrowserAccount, installRowMessage } from '../../install-messages.mjs';
 import { previewBrowserRow } from '../../install-previews.mjs';
 
 export default {
@@ -25,20 +23,18 @@ export default {
   },
 
   computed: {
+    /** Setup's own row, as Settings' GitHub browser session row reads it too (lap 4's N1); a preview's, held for its clock. */
     row() {
-      return this.preview || this.install.steps.find((s) => s.id === 'browser') || null;
+      return this.preview || sharedBrowserRow();
     },
 
-    /** `failed`, `retrying` (a download cut off, waiting to try again), `coming` (downloading or starting), or ''. */
-    state() {
-      if (!installBrowserComing(this.row)) {
-        return '';
-      }
-      if (this.row.status === 'failed') {
-        return 'failed';
-      }
+    /** What is said of it: state `failed`, `retrying` (a download cut off, waiting to try again), `coming` or ''. */
+    account() {
+      return installBrowserAccount(this.row, this.now);
+    },
 
-      return installRowRetrying(this.row) ? 'retrying' : 'coming';
+    state() {
+      return this.account.state;
     },
 
     message() {
@@ -57,8 +53,6 @@ export default {
   },
 
   methods: {
-    installBrowserToolsLine,
-
     retry() {
       if (!this.preview) {
         retryClusterInstall();
@@ -79,7 +73,7 @@ export default {
       v-if="state !== 'coming'"
       state="warn"
     >
-      {{ state === 'failed' ? 'The shared browser did not start.' : 'The shared browser\'s download was interrupted, and is being retried.' }} Workbench works without it; it is only needed to attach recordings to GitHub.
+      {{ account.sentence }}
       <template
         v-if="message && message.quote"
         #quote
@@ -94,7 +88,7 @@ export default {
       v-else
       state="running"
     >
-      {{ installBrowserToolsLine(row, now) }}
+      {{ account.sentence }}
     </UiStatusLine>
     <Row
       v-if="state !== 'coming' && (install.admin || preview)"

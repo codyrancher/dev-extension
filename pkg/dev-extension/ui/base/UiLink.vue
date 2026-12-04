@@ -85,5 +85,10 @@ export default {
     align-items: center;
     min-height:  44px;
   }
+
+  // The touch-target backstop (design/mobile.css) gives a link with a tooltip 44px of height. Where the link is a box,
+  // as a flex item beside 44px buttons (a Tools card's image name beside "API"), its words stay in the middle of that
+  // height rather than at its top, 13px above the title (lap 4's N2). A link in a sentence is no box, and is untouched.
+  .ui-link { align-content: center; }
 }
 </style>

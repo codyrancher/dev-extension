@@ -7,6 +7,7 @@ export { default as UiBadge } from './UiBadge.vue';
 export { default as UiDot } from './UiDot.vue';
 export { default as UiIcon } from './UiIcon.vue';
 export { default as UiCopyText } from './UiCopyText.vue';
+export { default as UiCopyButton } from './UiCopyButton.vue';
 export { default as UiZoomStage } from './UiZoomStage.vue';
 export { default as UiSpinner } from './UiSpinner.vue';
 export { default as UiLoading } from './UiLoading.vue';

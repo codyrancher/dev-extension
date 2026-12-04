@@ -1,1 +1,1 @@
-0.3.884	784e4c497b803d4d	A conversation opens at once from what this browser last read, and a brief network drop no longer shows an error in the chat.
+0.3.885	784e4c497b803d4d	Messages, quotes and code in a conversation can be copied in one tap, and the chat no longer says a delivered message has no record.

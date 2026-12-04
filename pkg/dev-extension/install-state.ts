@@ -12,6 +12,7 @@ import { uiAggOnGroup } from './ui-aggregator-group.mjs';
 import {
   INSTALL_TYPICAL_MS, INSTALL_DEGRADED_GRACE_MS, installPhaseNext, installStepStuck, installPersistentProblems,
 } from './install-phase.mjs';
+import { previewBrowserRow } from './install-previews.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -157,6 +158,15 @@ export function registerInstallVerify(fn: () => Promise<void>) {
 /** Read the rows back from the cluster now, and keep reading while anything is coming up. */
 export async function verifyInstallNow(): Promise<void> {
   await verifyHandler?.().catch(() => undefined);
+}
+
+/**
+ * The shared browser's setup row: the one reading Tools and Settings say it from (lap 4's N1), so the two never
+ * disagree about whether it is downloading, failed or up. `?browser-preview=` draws a state instead, for a capture
+ * (install-previews.mjs), and changes nothing else.
+ */
+export function sharedBrowserRow(): InstallStep | null {
+  return (previewBrowserRow(window.location.search) as InstallStep | null) || installState.steps.find((s) => s.id === 'browser') || null;
 }
 
 /** Problems that are faults, not a rollout's normal words. */

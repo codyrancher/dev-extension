@@ -243,7 +243,7 @@ test('the status row is one line on a phone: its words truncate rather than wrap
   assert.match(pane, /<StatusBar>\n\s*<Box\n\s*v-if="statusLeft"\n\s*fill\n\s*>/);
   assert.doesNotMatch(pane, /:wrap="!!error"|:min-width="error \? '50%' : ''"/);
   assert.match(pane, /<template #controls>[\s\S]*?&#8593; mine[\s\S]*?<\/template>/);
-  assert.match(pane, /<template\n\s*v-if="error \|\| stale \|\| mineNote"\n\s*#note\n\s*>/);
+  assert.match(pane, /<template\n\s*v-if="error \|\| stale \|\| notice \|\| mineNote"\n\s*#note\n\s*>/);
   const note = pane.slice(pane.indexOf('#note'), pane.indexOf('</StatusBar>'));
 
   for (const id of ['chat-error', 'chat-stale', 'chat-mine-note']) {

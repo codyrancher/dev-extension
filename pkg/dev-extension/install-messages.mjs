@@ -449,21 +449,50 @@ export function installBrowserComing(row) {
   return row?.status === 'running' || row?.status === 'failed';
 }
 
+/** What Tools says after the shared browser's state: what it is needed for. */
+export const INSTALL_BROWSER_TAIL = 'Workbench works without it; it is only needed to attach recordings to GitHub.';
+
 /**
  * Tools' line for a shared browser still on its way (lap 3b's P4), from the same reading as setup's row: what it
- * downloads and for how long, or that it is starting. A failure or a download cut off is installRowMessage's.
+ * downloads and for how long, or that it is starting, then `tail`. A failure or a download cut off is installRowMessage's.
  */
-export function installBrowserToolsLine(row, now) {
+export function installBrowserToolsLine(row, now, tail = INSTALL_BROWSER_TAIL) {
   const download = row?.downloading;
-  const tail = 'Workbench works without it; it is only needed to attach recordings to GitHub.';
+  const end = tail ? ` ${ tail }` : '';
 
   if (!download?.pulling) {
-    return `The shared browser is starting. ${ tail }`;
+    return `The shared browser is starting.${ end }`;
   }
   const what = `${ download.image }${ download.size ? ` (${ download.size })` : '' }`;
   const elapsed = download.since ? `, ${ installDuration(now - download.since) } so far` : '';
 
-  return download.interrupted ? `The shared browser is downloading ${ what } again${ elapsed }; its last try was interrupted. ${ tail }` : `The shared browser is still downloading ${ what }${ elapsed }. ${ tail }`;
+  return download.interrupted ? `The shared browser is downloading ${ what } again${ elapsed }; its last try was interrupted.${ end }` : `The shared browser is still downloading ${ what }${ elapsed }.${ end }`;
+}
+
+/**
+ * The shared browser as setup's own row reads it, for each page that says it (lap 4's N1): Tools under the browser,
+ * and Settings' GitHub browser session row, which offers no sign-in until the browser is up. `state` is '' once it is
+ * up (or before the row is read), `coming` (downloading or starting), `retrying` (a download cut off, waiting to try
+ * again) or `failed`; `words` are its row's own ("Downloading", "Starting", "Download interrupted", "Failed");
+ * `sentence` says what it downloads and for how long, or what happened, then `tail`; `message` is the failure under
+ * its row (installRowMessage), null while it is only coming.
+ */
+export function installBrowserAccount(row, now, { tail = INSTALL_BROWSER_TAIL } = {}) {
+  if (!installBrowserComing(row)) {
+    return {
+      state: '', words: '', sentence: '', message: null,
+    };
+  }
+  const state = row.status === 'failed' ? 'failed' : (installRowRetrying(row) ? 'retrying' : 'coming');
+  const words = state !== 'failed' && row.downloading ? installDownloadWords(row.downloading) : installRowWords({ state: state === 'failed' ? 'failed' : 'running' });
+  const head = { failed: 'The shared browser did not start.', retrying: 'The shared browser\'s download was interrupted, and is being retried.' }[state];
+
+  return {
+    state,
+    words,
+    sentence: head ? `${ head }${ tail ? ` ${ tail }` : '' }` : installBrowserToolsLine(row, now, tail),
+    message:  state === 'coming' ? null : installRowMessage(row, now),
+  };
 }
 
 /**
