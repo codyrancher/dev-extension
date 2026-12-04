@@ -8,6 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.87614 2026-12-04 A Releases page shows each Rancher release step by step; Start doc drafts the docs of a Harvester or Longhorn issue; in My Work the workspace badge opens its workspace and repo: matches exactly.
 0.3.87613 2026-12-04 Dev 0.3.880 to 0.3.884 merged in: installing from GitHub works on Rancher v2.16, Workbench signs you out when your Rancher session ends, notifications can be dismissed, and conversations open at once.
 0.3.87612 2026-12-03 Conversation tabs scroll sideways and keep the open conversation in view, and a guided tour can now play on a workspace page.
 0.3.87611 2026-12-03 The Workbench menu's button pulses too while What's new has a tour you have not played.

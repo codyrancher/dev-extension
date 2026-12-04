@@ -1,1 +1,1 @@
-0.3.87613	784e4c497b803d4d	Dev 0.3.880 to 0.3.884 merged in: installing from GitHub works on Rancher v2.16, Workbench signs you out when your Rancher session ends, notifications can be dismissed, and conversations open at once.
+0.3.87614	784e4c497b803d4d	A Releases page shows each Rancher release step by step; Start doc drafts the docs of a Harvester or Longhorn issue; in My Work the workspace badge opens its workspace and repo: matches exactly.
