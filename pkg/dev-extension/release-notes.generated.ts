@@ -69,6 +69,26 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "summary": "The same as 0.3.876, built from our own copy of Dev; nothing looks different."
   },
   {
+    "version": "0.3.884",
+    "date": "2026-12-03",
+    "summary": "A conversation opens at once from what this browser last read, and a brief network drop no longer shows an error in the chat."
+  },
+  {
+    "version": "0.3.883",
+    "date": "2026-12-03",
+    "summary": "Notifications can be dismissed again, an outage no longer reads as a refused token, and on a slow connection setup finishes by itself and says what it is downloading."
+  },
+  {
+    "version": "0.3.882",
+    "date": "2026-12-03",
+    "summary": "Workbench signs you out when your Rancher session ends, the chat asks for a credential only when one is really missing, and a review that finishes with nothing to post no longer stays on Agent review."
+  },
+  {
+    "version": "0.3.881",
+    "date": "2026-12-03",
+    "summary": "Installing from GitHub works on Rancher v2.16, with the repository added as a Helm index, and idle Antigravity conversations are rested like Claude ones."
+  },
+  {
     "version": "0.3.879",
     "date": "2026-12-01",
     "summary": "The agent drawer closes on a phone, Next up describes each button truthfully, and the menu and Tools explain themselves."
@@ -137,26 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.865",
     "date": "2026-11-28",
     "summary": "My Work no longer stops waiting for GitHub on a slow read."
-  },
-  {
-    "version": "0.3.864",
-    "date": "2026-11-27",
-    "summary": "Next up opens the workspace in a large window on what needs you, and the Pull request view is redesigned."
-  },
-  {
-    "version": "0.3.863",
-    "date": "2026-11-27",
-    "summary": "Next up, the notifications bell, a light theme and a redesigned workspace page."
-  },
-  {
-    "version": "0.3.862",
-    "date": "2026-11-26",
-    "summary": "The change and Pull request views are rebuilt, and the coding agent's own dialogs are answered for you."
-  },
-  {
-    "version": "0.3.861",
-    "date": "2026-11-26",
-    "summary": "Pages look the same on a phone as on a desktop, and Antigravity's helper agents are followed correctly."
   }
 ];
 

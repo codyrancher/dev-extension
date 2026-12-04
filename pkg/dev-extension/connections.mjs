@@ -695,9 +695,15 @@ export function connectionGithubOutcome(user, sso = '', value = '', current = ''
       ...base, state: 'refused', tone: 'error', sentence: 'GitHub did not accept this token. Check that you copied all of it.',
     };
   }
-  if (status !== 200) {
+  if (status === 403) {
     return {
       ...base, state: 'refused', tone: 'error', sentence: 'GitHub did not accept this token. Check that you copied all of it.',
+    };
+  }
+  // GitHub down, in maintenance or rate limiting says nothing about the token: not checked, so not refused.
+  if (status !== 200) {
+    return {
+      ...base, state: 'unreachable', tone: 'attention', sentence: `GitHub is not answering right now (${ status }), so the token was not checked. Nothing was saved. Try again later.`,
     };
   }
   const login = String(user?.login || '');
@@ -778,8 +784,10 @@ export function connectionSuccess(id, found = {}, expiresAt = '', now = Date.now
 
 /**
  * What a check made from the cluster means (Jira, Confluence, Figma, the registry, the addresses): dev-api
- * answers `{ state, identity, version, host, expiresAt }` with state ok, refused, expired, forbidden,
- * unreachable or not-found, never the value or the provider's message.
+ * answers `{ state, identity, version, host, expiresAt, status }` with state ok, refused, expired, forbidden,
+ * unreachable or not-found, never the value or the provider's message. `unreachable` with a status is the provider
+ * answering but not serving the read (down, in maintenance, rate limited). A state this does not know is read as
+ * unreachable, never as a refusal: only the provider turning the credential down may say it stopped working.
  */
 export function connectionCheckOutcome(id, answer = {}, now = Date.now()) {
   const def = CONNECTIONS[id] || {};
@@ -788,11 +796,20 @@ export function connectionCheckOutcome(id, answer = {}, now = Date.now()) {
   const base = {
     canSave: false, saveAnyway: false, clearField: false, identity: '', scopes: [], expiresAt: '', link: null, differentLogin: '',
   };
-  const state = String(answer.state || 'unreachable');
+  const known = ['ok', 'unreachable', 'not-found', 'expired', 'refused', 'forbidden'];
+  const state = known.includes(answer.state) ? answer.state : 'unreachable';
+  const status = Number(answer.status) || 0;
 
   if (state === 'ok') {
     return {
       ...base, state: 'ok', tone: 'done', canSave: true, identity: String(answer.identity || ''), expiresAt: String(answer.expiresAt || ''), sentence: connectionSuccess(id, answer, answer.expiresAt, now),
+    };
+  }
+  if (state === 'unreachable' && status) {
+    const who = def.provider ? `${ def.provider.charAt(0).toUpperCase() }${ def.provider.slice(1) } is not answering at ${ host }` : `${ host } is not answering`;
+
+    return {
+      ...base, state, tone: 'attention', sentence: `${ who } right now (${ status }), so the ${ id.endsWith('-address') ? 'address' : noun } was not checked. Nothing was saved. Try again later.`,
     };
   }
   if (state === 'unreachable') {

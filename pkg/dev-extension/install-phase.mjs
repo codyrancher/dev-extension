@@ -46,11 +46,15 @@ export const INSTALL_WAITING = ['needs-consent', 'needs-admin'];
 /** Problems that describe a normal rollout rather than a fault. */
 const INSTALL_TRANSIENT = /^(?:waiting for |starting |restarting |rollout )/i;
 
-/** A row that has been running for more than twice its typical time. */
+/**
+ * A row that has been running for more than twice its typical time. A row whose pod is downloading its image is not
+ * (install-messages.mjs installDownloadOf): over a slow link that is waiting rightly, and the bell said "stuck" at a
+ * browser still downloading (lap 3b's P4).
+ */
 export function installStepStuck(step, now) {
   const typical = step?.typicalMs || INSTALL_TYPICAL_MS[step?.id] || 60_000;
 
-  return step?.status === 'running' && step.startedAt > 0 && now - step.startedAt > 2 * typical;
+  return step?.status === 'running' && !step.downloading && step.startedAt > 0 && now - step.startedAt > 2 * typical;
 }
 
 /** The recorded problems that are faults, as `[what, why]`. */

@@ -1,18 +1,22 @@
 // The install rows, read back from the cluster after an admin's install pass (install-onboarding F7, P2's R10 to R13):
 // a row is ready when what it covers runs: the two namespaces, the permissions, each Deployment Available, the
 // aggregator's APIService Available, the Apps Plus CRDs Established with the default template in them, the agent pod
-// and the shared browser. Until then it is running, with what it is doing; a pod's own reason, read from it and its
-// events, becomes a failure in a person's words (install-messages.mjs); past twice its typical time with no known
-// fault it is slow (install-phase.mjs).
+// and the shared browser. Until then it is running, with what it is doing; a pod pulling its image is downloading,
+// which is neither slow nor a fault (lap 3b); a pod's own reason, read from it and its events, becomes a failure in a
+// person's words (install-messages.mjs); past twice its typical time with no known fault it is slow (install-phase.mjs).
 //
 // Admins only: it reads Deployments, pods, events, an APIService and CRDs, which nobody else may. Everybody else
 // reads the same facts from dev-api's GET /system/health (status.ts).
-import { devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, OUR_VERSION } from './api';
+import {
+  devFetch, clusterBase, askUiAggregatorApiService, DEV_SYSTEM_NAMESPACE, OUR_VERSION,
+} from './api';
 import { CHANNEL } from './channel';
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { AGENT_NS, AGENT_OBJECT } from './pod';
 import { serviceReadinessOf, serviceReadinessApiService } from './service-readiness.mjs';
-import { installPodFailure, installApiServiceFailure } from './install-messages.mjs';
+import {
+  installPodFailure, installApiServiceFailure, installDownloadOf, installPodPull, installRowRetrying,
+} from './install-messages.mjs';
 import { installSetupReady } from './install-phase.mjs';
 import { DEFAULT_APP } from './config/constants';
 import {
@@ -45,9 +49,14 @@ const SERVICE_ROWS: { step: string; namespace: string; name: string; service: st
 
 const APPS_PLUS_CRD_NAMES = ['apps.appsplus.io', 'appinstances.appsplus.io'];
 
-/** How often the rows are read again while any is still coming up, and for how long at most. */
+/**
+ * How often the rows are read again while any is still coming up, and for how long at that pace. Past it they are
+ * still read, every half minute, while a setup is under way or a row is downloading: over a slow link a download takes
+ * longer than fifteen minutes, and a page that stopped reading kept "did not start" through the kubelet's next try (lap 3b).
+ */
 const VERIFY_EVERY_MS = 10_000;
 const VERIFY_FOR_MS = 15 * 60_000;
+const VERIFY_SLOW_EVERY_MS = 30_000;
 
 /** One object, null when it is not there (404), undefined when it could not be read. */
 async function readOne(path: string): Promise<Json> {
@@ -73,29 +82,28 @@ async function readEvents(namespace: string): Promise<Json[]> {
   return list?.items || [];
 }
 
-/** What a pulling pod is doing, from its newest Pulling event: "Downloading node:24". */
-function doingOf(pods: Json[], events: Json[]): string {
-  const names = new Set(pods.map((p) => p?.metadata?.name));
-  const pulling = events.filter((e) => names.has(e?.involvedObject?.name) && e.reason === 'Pulling')
-    .sort((a, b) => String(b.lastTimestamp || '').localeCompare(String(a.lastTimestamp || '')))[0];
-  const pulled = events.some((e) => names.has(e?.involvedObject?.name) && e.reason === 'Pulled');
-  const image = (/image "([^"]+)"/.exec(String(pulling?.message || '')) || [])[1] || '';
-
-  return pulling && !pulled && image ? `Downloading ${ image.replace(/@sha256:[0-9a-f]{12}[0-9a-f]+$/, '') }` : '';
-}
-
-/** A row's state from one Deployment's readiness and its pods, keeping it running while its own install step still runs. */
-function settleService(stepId: string, name: string, read: { state: string; reason: string; rolling?: boolean }, failure: Json, doing: string): void {
+/**
+ * A row's state from one Deployment's readiness, its pods and what they download, keeping it running while its own
+ * install step still runs. A download is not a fault: the row runs, saying what it downloads, until it is Ready or
+ * the pull fails outright (install-messages.mjs installDownloadOf).
+ */
+function settleService(stepId: string, name: string, read: { state: string; reason: string; rolling?: boolean }, failure: Json, download: Json): void {
   const row = installState.steps.find((s) => s.id === stepId);
 
   if (!row) {
     return;
   }
+  const downloaded = !!row.downloading && !download;
+
   if (read.state === 'ready') {
     if (!read.rolling) {
       markInstallWritten(name);
     }
     setInstallStep(stepId, 'ready', read.rolling ? 'Running; moving onto the new release…' : 'Running', read.reason);
+  } else if (download) {
+    setInstallStep(stepId, 'running', download.pulling ? 'Downloading its image…' : 'Its download was interrupted; trying again…', download.interrupted || read.reason);
+    row.downloading = download;
+    row.failure = null;
   } else if (failure) {
     setInstallStep(stepId, 'failed', failure.what, failure.quote);
     row.failure = failure;
@@ -106,7 +114,11 @@ function settleService(stepId: string, name: string, read: { state: string; reas
     setInstallStep(stepId, 'failed', `Not created. ${ installState.problems[`apps.deployments/${ name }`] || 'Retry setup to create it.' }`, installState.problems[`apps.deployments/${ name }`] || 'not created');
   } else {
     setInstallStep(stepId, 'running', read.reason ? `Waiting: ${ read.reason }` : 'Waiting for it to run…', read.reason);
-    row.doing = doing;
+    row.downloading = null;
+  }
+  // Its usual time counts from the end of its download, so a pod that starts after eleven minutes of it is not slow.
+  if (downloaded && row.status === 'running') {
+    row.startedAt = Date.now();
   }
 }
 
@@ -150,6 +162,7 @@ export async function readInstallReadiness(): Promise<boolean> {
     let failure = read.state === 'ready' ? null : installPodFailure({ pods, events: events[ns] } as Json, {
       service, version: OUR_VERSION, object: row.resourceLabel,
     });
+    const download = read.state === 'ready' ? null : installDownloadOf(pods, events[ns], Date.now());
 
     // The aggregator is only of use once the apiserver routes to it.
     if (step === 'uiAgg' && read.state === 'ready') {
@@ -158,11 +171,16 @@ export async function readInstallReadiness(): Promise<boolean> {
 
       if (api && api.state !== 'ready') {
         read = { state: api.state === 'down' ? 'down' : 'starting', reason: `APIService: ${ api.reason }`, rolling: false };
-        // Unavailable past its typical time is a fault waiting will not fix (FailedDiscoveryCheck): said as one.
-        failure = row.startedAt && Date.now() - row.startedAt > 2 * row.typicalMs ? installApiServiceFailure(apiService) : null;
+        // Unavailable past its typical time is a fault waiting will not fix (FailedDiscoveryCheck): said as one. The
+        // time counts from when the APIService was made too, which over a slow link is long after the row started.
+        const since = Math.max(row.startedAt || 0, Date.parse(apiService?.metadata?.creationTimestamp || '') || 0);
+
+        failure = since && Date.now() - since > 2 * row.typicalMs ? installApiServiceFailure(apiService) : null;
+        // Its pod is Ready and the APIService is not: an install on this page still waiting to make it asks now (P1).
+        askUiAggregatorApiService();
       }
     }
-    settleService(step, name, read, failure, doingOf(pods, events[ns]));
+    settleService(step, name, read, failure, download);
   }));
 
   const apps = installState.steps.find((s) => s.id === 'apps');
@@ -206,6 +224,11 @@ export async function readInstallReadiness(): Promise<boolean> {
   return settling || installState.steps.some((s) => s.status === 'running') || Object.keys(installState.writing).length > 0;
 }
 
+/** Past VERIFY_FOR_MS the rows are still read while a setup is under way or anything downloads. */
+function keepReading(): boolean {
+  return (!!installState.setupStartedAt && !installState.setupDoneAt) || installState.steps.some((s) => !!s.downloading);
+}
+
 /**
  * Retry setup's first move for a row whose pods wait on an image (P2's pass 4): those pods are deleted, so their
  * Deployment makes new ones that pull now, rather than after the kubelet's back-off of up to five minutes.
@@ -217,13 +240,16 @@ export async function kickWaitingPods(): Promise<void> {
   for (const { step, namespace, name } of SERVICE_ROWS) {
     const row = installState.steps.find((s) => s.id === step);
 
-    if (row?.status !== 'failed' || !/^pull-/.test(row.failure?.id || '')) {
+    if (!(row?.status === 'failed' && /^pull-/.test(row.failure?.id || '')) && !installRowRetrying(row)) {
       continue;
     }
+    const events = await readEvents(namespace);
+
     for (const pod of await readPods(namespace, name)) {
       const waiting = (pod?.status?.containerStatuses || []).some((c: Json) => /ImagePullBackOff|ErrImagePull/.test(c?.state?.waiting?.reason || ''));
 
-      if (waiting) {
+      // A pod the kubelet is pulling for again still says ImagePullBackOff; deleting it would throw that try away.
+      if (waiting && installPodPull(pod?.metadata?.name, events)?.kind !== 'pulling') {
         await devFetch(`${ LOCAL }/v1/pods/${ namespace }/${ pod.metadata.name }`, { method: 'DELETE' }).catch(() => undefined);
       }
     }
@@ -246,6 +272,8 @@ export async function verifyInstall(): Promise<void> {
 
     if (moving && Date.now() < loopUntil) {
       loop = setTimeout(again, VERIFY_EVERY_MS);
+    } else if (moving && keepReading()) {
+      loop = setTimeout(again, VERIFY_SLOW_EVERY_MS);
     }
   };
 

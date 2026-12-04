@@ -274,13 +274,22 @@ async function awsNetworks(credential: string, region: string): Promise<{ status
 }
 
 /** The person's Amazon cloud credentials as Rancher lists them: its id, name and default region; no key is read. */
-async function awsCredentials(): Promise<{ id: string; name: string; region: string }[]> {
+/** The Amazon EC2 cloud credentials this Rancher holds; null when the list could not be read. */
+async function awsCredentialsRead(): Promise<{ id: string; name: string; region: string }[] | null> {
   const list = await devFetch('/v3/cloudcredentials').catch(() => null);
 
-  return (list?.data || [])
+  if (!Array.isArray(list?.data)) {
+    return null;
+  }
+
+  return list.data
     .filter((c: Json) => c?.amazonec2credentialConfig)
     .map((c: Json) => ({ id: String(c.id || ''), name: String(c.name || c.id || ''), region: String(c.amazonec2credentialConfig?.defaultRegion || '') }))
     .filter((c: { id: string }) => c.id);
+}
+
+async function awsCredentials(): Promise<{ id: string; name: string; region: string }[]> {
+  return (await awsCredentialsRead()) || [];
 }
 
 /**
@@ -1151,9 +1160,7 @@ export async function requireAuthor(repo: string): Promise<boolean> {
  */
 export async function requireAws(): Promise<boolean> {
   try {
-    const creds = await awsCredentials();
-
-    if (creds.length > 0) {
+    if (await awsMissing() === false) {
       return true;
     }
 
@@ -1163,6 +1170,13 @@ export async function requireAws(): Promise<boolean> {
   }
 }
 
+/** requireAws's question without its ask: no Amazon EC2 cloud credential on this Rancher. null when unread. */
+export async function awsMissing(): Promise<boolean | null> {
+  const creds = await awsCredentialsRead();
+
+  return creds ? creds.length === 0 : null;
+}
+
 /**
  * The GitHub OAuth app gate for provisioned Rancher instances: true when a Client ID and secret are saved in
  * Dev's store or configured on this Rancher's GitHub AuthConfig, asking Set up GitHub OAuth app in place when
@@ -1170,17 +1184,7 @@ export async function requireAws(): Promise<boolean> {
  */
 export async function requireRancherOauth(): Promise<boolean> {
   try {
-    const store = await storeNow();
-
-    if (String(store.GITHUB_OAUTH_CLIENT_ID || '').trim() && String(store.GITHUB_OAUTH_CLIENT_SECRET || '').trim()) {
-      return true;
-    }
-    const [ghAuth, ghSecret] = await Promise.all([
-      devFetch('/v3/authconfigs/github').catch(() => null),
-      devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null),
-    ]);
-
-    if (ghAuth?.enabled && ghAuth?.clientId && ghSecret?.data?.clientsecret) {
+    if (await rancherOauthMissing() === false) {
       return true;
     }
 
@@ -1191,14 +1195,34 @@ export async function requireRancherOauth(): Promise<boolean> {
 }
 
 /**
+ * requireRancherOauth's question without its ask: no Client ID and secret in Dev's store or on this Rancher's GitHub
+ * AuthConfig. null when either could not be read; an empty store is how a failed read answers (api.ts's secretStore).
+ */
+export async function rancherOauthMissing(): Promise<boolean | null> {
+  const store = await storeNow();
+
+  if (String(store.GITHUB_OAUTH_CLIENT_ID || '').trim() && String(store.GITHUB_OAUTH_CLIENT_SECRET || '').trim()) {
+    return false;
+  }
+  const [ghAuth, ghSecret] = await Promise.all([
+    devFetch('/v3/authconfigs/github').catch(() => null),
+    devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null),
+  ]);
+
+  if (ghAuth?.enabled && ghAuth?.clientId && ghSecret?.data?.clientsecret) {
+    return false;
+  }
+
+  return Object.keys(store).length && ghAuth ? true : null;
+}
+
+/**
  * The share certificate email gate: true when a Let's Encrypt contact email is saved, asking Set up share
  * certificates in place when it is not; false for Not now. Never throws.
  */
 export async function requireCertEmail(): Promise<boolean> {
   try {
-    const store = await storeNow();
-
-    if (String(store.LETSENCRYPT_EMAIL || '').trim()) {
+    if (await certEmailMissing() === false) {
       return true;
     }
 
@@ -1206,4 +1230,15 @@ export async function requireCertEmail(): Promise<boolean> {
   } catch {
     return true;
   }
+}
+
+/** requireCertEmail's question without its ask: no Let's Encrypt contact email saved. null when the store is unread. */
+export async function certEmailMissing(): Promise<boolean | null> {
+  const store = await storeNow();
+
+  if (String(store.LETSENCRYPT_EMAIL || '').trim()) {
+    return false;
+  }
+
+  return Object.keys(store).length ? true : null;
 }

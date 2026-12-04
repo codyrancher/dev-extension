@@ -29,7 +29,9 @@ test('the terminal attaches only when it is on show or the chat has found the pa
 test('a resting conversation says so over its history, and how to wake it; the composer wakes it', () => {
   const chat = read('components/ChatPane.vue');
 
-  assert.match(chat, /v-else-if="state\.phase === 'absent' && messages\.length"[\s\S]{0,200}is resting\. Sending a message wakes it\./);
+  assert.match(chat, /v-else-if="restingShown"[\s\S]{0,200}is resting\. Sending a message wakes it\./);
+  // Once a read has landed: before it the history may be this browser's kept copy (chat-cache.mjs), and the state unread.
+  assert.match(chat, /restingShown\(\) \{\n\s*return !!\(this\.polledAt && this\.state\.phase === 'absent' && this\.messages\.length\);/);
   assert.match(chat, /<template v-if="!attached && !polledAt">\s+Reading this conversation…/);
   // Sending is what wakes it (chat-conversation.ts, send): a read first, then the wake.
   assert.match(read('chat-conversation.ts'), /if \(!attached\.value\) \{\s+await wake\(\);/);

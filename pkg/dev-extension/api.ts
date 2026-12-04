@@ -59,6 +59,7 @@ import {
   WORKSPACE_PORT_ANNOTATION, WORKSPACE_SCHEME_ANNOTATION, WORKSPACE_TITLE_ANNOTATION, DEFAULT_WORKSPACE_PORT, DEFAULT_WORKSPACE_SCHEME, PREVIEW_ANNOTATION,
   APP_INSTANCE,
 } from './config/constants';
+import { noteRancherAnswer } from './session-guard';
 
 // The labels live in config/constants now, beside the Apps Plus names that use them; re-exported
 // so the components that always imported them from here keep working.
@@ -534,6 +535,8 @@ export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: 
       clearTimeout(timer);
     }
   }
+  // Rancher refusing this tab's session is the shell's to act on, and the shell hears only its own store's requests.
+  noteRancherAnswer({ status: resp.status, cattleAuth: resp.headers.get('x-api-cattle-auth') });
   const data = await resp.json().catch(() => ({}));
 
   if (!resp.ok) {
@@ -3212,6 +3215,14 @@ async function ensureVersioned(type: string, namespace: string | null, name: str
  */
 const UI_AGG_RETRY_S = [5, 5, 5, 5, 5, 5, 10, 20, 40, 80, 160];
 let uiAggRetries = 0;
+/**
+ * The APIService this page is still waiting to make, and its one retry. Over a slow link the pod is Ready long after
+ * the retries above end (lap 3b's P1: 11 minutes, with node:24 downloading), so the readiness reads also ask as soon as
+ * they see the pod Ready (askUiAggregatorApiService), and setup finishes with nobody pressing Retry.
+ */
+let uiAggPending: { objects: Json; base: string } | null = null;
+let uiAggTimer: ReturnType<typeof setTimeout> | null = null;
+let uiAggAsking = false;
 
 /**
  * ui-aggregator-api, step C1: the Kubernetes aggregated API the extension will talk to for everything
@@ -3229,8 +3240,8 @@ let uiAggRetries = 0;
  *      one) that names its caBundle. An APIService that exists before anything serves it is a group
  *      whose discovery fails, and while any group's discovery fails the namespace controller finishes
  *      no namespace deletion on the cluster. A pod still rolling out, or one whose release is older
- *      (its source write failed, say), is asked again a few times over the next five minutes, and on
- *      the next page load after that.
+ *      (its source write failed, say), is asked again a few times over the next five minutes, as soon
+ *      as the readiness reads see its pod Ready (askUiAggregatorApiService), and on the next page load.
  *
  * Installation stays in the page, as the owner decided; quiet and recorded like the rest (noteInstall).
  */
@@ -3294,23 +3305,52 @@ async function ensureUiAggregatorApiService(objects: Json, base: string): Promis
   if (await installPinned(`apiservices/${ UI_AGG_APISERVICE }`)) {
     return;
   }
-  const served =await devFetch(`${ base }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/https:${ UI_AGG_NAME }:${ UI_AGG_SERVICE_PORT }/proxy${ UI_AGG_STATE_PATH }`, { timeoutMs: 10_000 }).catch((e: Error) => ({ unreachable: e?.message || String(e) }));
-  const release = String(served?.release || '');
-  // Under a pin naming this release (Phase 5c), only a pod of this release will do: a later one's is being replaced.
-  const current = !!release && (release === OUR_VERSION || (laterThan(release, OUR_VERSION) && !pinnedHere()));
-
-  if (!served?.ready || !served.caBundle || !current) {
-    const why = served?.unreachable ? `its Service reaches no Ready pod yet (${ served.unreachable })` : !current ? `the Ready pod runs ${ release || 'an unknown release' }, not ${ OUR_VERSION }` : served.why || 'it is not serving yet';
-
-    noteInstall(`apiservices/${ UI_AGG_APISERVICE }`, `waiting for ${ UI_AGG_NAME } to serve ${ UI_AGG_GROUP }: ${ why }`);
-    if (uiAggRetries < UI_AGG_RETRY_S.length) {
-      setTimeout(() => ensureUiAggregatorApiService(objects, base).catch(() => undefined), UI_AGG_RETRY_S[uiAggRetries++] * 1000);
-    }
-
+  // One ask at a time, checked after the await above: a retry and the readiness reads' ask would both write it.
+  if (uiAggAsking) {
     return;
   }
-  noteInstall(`apiservices/${ UI_AGG_APISERVICE }`, null);
-  await ensureVersioned('apiregistration.k8s.io.apiservices', null, UI_AGG_APISERVICE, objects.apiService(served.caBundle), 'apiService', base, true);
+  uiAggAsking = true;
+  if (uiAggTimer) {
+    clearTimeout(uiAggTimer);
+    uiAggTimer = null;
+  }
+  try {
+    const served =await devFetch(`${ base }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/https:${ UI_AGG_NAME }:${ UI_AGG_SERVICE_PORT }/proxy${ UI_AGG_STATE_PATH }`, { timeoutMs: 10_000 }).catch((e: Error) => ({ unreachable: e?.message || String(e) }));
+    const release = String(served?.release || '');
+    // Under a pin naming this release (Phase 5c), only a pod of this release will do: a later one's is being replaced.
+    const current = !!release && (release === OUR_VERSION || (laterThan(release, OUR_VERSION) && !pinnedHere()));
+
+    if (!served?.ready || !served.caBundle || !current) {
+      const why = served?.unreachable ? `its Service reaches no Ready pod yet (${ served.unreachable })` : !current ? `the Ready pod runs ${ release || 'an unknown release' }, not ${ OUR_VERSION }` : served.why || 'it is not serving yet';
+
+      noteInstall(`apiservices/${ UI_AGG_APISERVICE }`, `waiting for ${ UI_AGG_NAME } to serve ${ UI_AGG_GROUP }: ${ why }`);
+      uiAggPending = { objects, base };
+      if (uiAggRetries < UI_AGG_RETRY_S.length) {
+        uiAggTimer = setTimeout(() => ensureUiAggregatorApiService(objects, base).catch(() => undefined), UI_AGG_RETRY_S[uiAggRetries++] * 1000);
+      }
+
+      return;
+    }
+    uiAggPending = null;
+    noteInstall(`apiservices/${ UI_AGG_APISERVICE }`, null);
+    await ensureVersioned('apiregistration.k8s.io.apiservices', null, UI_AGG_APISERVICE, objects.apiService(served.caBundle), 'apiService', base, true);
+  } finally {
+    uiAggAsking = false;
+  }
+}
+
+/**
+ * The readiness reads saw the aggregator's pod Ready with no APIService: ask now, rather than at the next retry or none
+ * (lap 3b's P1). Nothing unless this page's install is still waiting to make it, so it writes nothing new: it is
+ * ensureUiAggregatorApiService's own retry, brought forward.
+ */
+export function askUiAggregatorApiService(): void {
+  if (CHANNEL === 'live' || !uiAggPending) {
+    return;
+  }
+  const { objects, base } = uiAggPending;
+
+  ensureUiAggregatorApiService(objects, base).catch(() => undefined);
 }
 
 /**

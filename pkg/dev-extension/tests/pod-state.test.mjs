@@ -25,12 +25,19 @@ fs.writeFileSync(path.join(dir, 'page-calls-stub.mjs'), `
 export const streamNotes = [];
 export function notePageStream(note) { streamNotes.push(note); }
 `);
+// What a refused read hands the session guard (session-guard.ts), kept for the 401 test.
+fs.writeFileSync(path.join(dir, 'session-guard-stub.mjs'), `
+export const guardNotes = [];
+export function noteRancherAnswer(answer) { guardNotes.push(answer); }
+`);
 fs.writeFileSync(path.join(dir, 'pod-state.ts'), fs.readFileSync(path.join(PKG, 'pod-state.ts'), 'utf8')
   .replace(/from '\.\/api'/, "from './api-stub.mjs'")
   .replace(/from '\.\/page-calls'/, "from './page-calls-stub.mjs'")
+  .replace(/from '\.\/session-guard'/, "from './session-guard-stub.mjs'")
   .replace(/from '\.\/ui-aggregator-stream\.mjs'/, `from '${ pathToFileURL(path.join(PKG, 'ui-aggregator-stream.mjs')).href }'`));
 
 const { podStateText, podFeedState, resetPodState, PodStateUnavailable, forgetPushedLists } = await import(pathToFileURL(path.join(dir, 'pod-state.ts')).href);
+const { guardNotes } = await import(pathToFileURL(path.join(dir, 'session-guard-stub.mjs')).href);
 
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -194,6 +201,59 @@ test('dev-api or agents-api not answering opens the circuit, and nothing is aske
   await assert.rejects(podStateText('/origins'), /dev-api could not be reached/);
 });
 
+test('a request that never reached dev-api is tried again in a second, then two, then every four; an answer starts it over (2026-12-03)', async() => {
+  fakeClock();
+  const it = network();
+  const fetched = globalThis.fetch;
+  let unreachable = true;
+
+  // A phone's tab back from the background, its network not up yet: fetch throws, as Chrome's "Failed to fetch".
+  globalThis.fetch = async(url) => {
+    if (unreachable) {
+      it.asked.push(String(url));
+      throw new TypeError('Failed to fetch');
+    }
+
+    return fetched(url);
+  };
+  await assert.rejects(podStateText('/sessions'), /dev-api could not be reached: Failed to fetch/);
+  let asked = it.asked.length;
+
+  clock += 900;
+  assert.equal(await viaHttp('/sessions'), false);
+  assert.equal(it.asked.length, asked, 'left alone for a second, not ten');
+  clock += 200;
+  assert.equal(await viaHttp('/sessions'), false, 'tried again after a second');
+  assert.equal(it.asked.length, ++asked);
+  clock += 1_500;
+  assert.equal(await viaHttp('/sessions'), false);
+  assert.equal(it.asked.length, asked, 'two seconds after the second');
+  clock += 600;
+  assert.equal(await viaHttp('/sessions'), false);
+  assert.equal(it.asked.length, ++asked);
+  // However long it goes on, asked again every four seconds: a request that never arrives costs dev-api nothing.
+  for (let i = 0; i < 6; i++) {
+    clock += 4_000;
+    await viaHttp('/sessions');
+  }
+  asked = it.asked.length;
+  clock += 3_900;
+  assert.equal(await viaHttp('/sessions'), false);
+  assert.equal(it.asked.length, asked, 'left alone for four seconds');
+  clock += 100;
+  assert.equal(await viaHttp('/sessions'), false);
+  assert.equal(it.asked.length, asked + 1, 'and asked again after them');
+  unreachable = false;
+  clock += 4_000;
+  assert.equal(await viaHttp('/sessions'), true, 'reached, and read');
+  unreachable = true;
+  await assert.rejects(podStateText('/sessions'), /could not be reached/);
+  asked = it.asked.length;
+  clock += 1_100;
+  assert.equal(await viaHttp('/sessions'), false);
+  assert.equal(it.asked.length, asked + 1, 'an answer between starts the count again: a second');
+});
+
 test('a 401 is asked once more, quietly; one that stays is said for whose it is, never as "dev-api answered 401"', async() => {
   const it = network();
   let refusals = 1;
@@ -201,21 +261,26 @@ test('a 401 is asked once more, quietly; one that stays is said for whose it is,
   globalThis.fetch = async(url) => {
     it.asked.push(String(url));
     if (refusals-- > 0) {
-      // Rancher's cluster proxy refusing the tab's session: a Kubernetes Status, no version.
-      return new Response(JSON.stringify({ kind: 'Status', status: 'Failure', message: 'Unauthorized', reason: 'Unauthorized', code: 401 }), { status: 401 });
+      // Rancher's cluster proxy refusing the tab's session: a Kubernetes Status, no version, X-Api-Cattle-Auth false.
+      return new Response(JSON.stringify({ kind: 'Status', status: 'Failure', message: 'Unauthorized', reason: 'Unauthorized', code: 401 }), { status: 401, headers: { 'x-api-cattle-auth': 'false' } });
     }
 
     return text('read after all');
   };
+  guardNotes.length = 0;
   assert.equal(await podStateText('/sessions'), 'read after all', 'a session renewed in a moment is read, and nothing is said');
   assert.equal(it.asked.length, 2);
+  assert.deepEqual(guardNotes, [], 'a refusal its second ask got past is not the session guard\'s');
 
   resetPodState();
   refusals = 2;
   await assert.rejects(podStateText('/sessions'), (e) => e instanceof PodStateUnavailable && /^Rancher did not accept this tab's session/.test(e.message) && !/dev-api answered 401/.test(e.message));
+  assert.deepEqual(guardNotes, [{ status: 401, cattleAuth: 'false', version: 0 }], 'one that stays asks the session guard, once');
   resetPodState();
+  guardNotes.length = 0;
   globalThis.fetch = async() => service(401, { error: 'No.' });
   await assert.rejects(podStateText('/sessions'), /agents-api did not accept dev-api's token, which dev-api is renewing/);
+  assert.deepEqual(guardNotes, [{ status: 401, cattleAuth: null, version: 3 }], 'agents-api\'s 401 goes with its version, which the guard never takes for the session');
 });
 
 test('an answer that is not ok, or too old, is that read\'s exec and not the service\'s', async() => {

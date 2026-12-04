@@ -2,21 +2,31 @@
 // are pkg/dev-extension/release-promote.mjs's). Run from the owner's checkout once /live says the release is verified,
 // as the Ship checklist's last step (pkg/dev-extension/CLAUDE.md, "Ship"):
 //
-//   node scripts/promote-release.mjs --version <v> --site <dir> --github <owner/name> --skills-repo <owner/name>
-//        [--branch charts] [--fresh] [--from <in-cluster repository>] [--live <dev-api>] [--dist <dist-pkg/dev-extension-<v>>]
-//        [--staging]
-//   node scripts/promote-release.mjs --version <v> --site <dir> --url <https://public-site> --skills-repo <owner/name> [...]
+//   node scripts/promote-release.mjs --version <v> --site <dir> --plugin-site <dir> --github <owner/name> --skills-repo <owner/name>
+//        [--branch charts] [--plugin-branch plugin] [--fresh] [--from <in-cluster repository>] [--live <dev-api>]
+//        [--dist <dist-pkg/dev-extension-<v>>] [--staging]
+//   node scripts/promote-release.mjs --version <v> --site <dir> --plugin-site <dir> --url <https://catalog>
+//        --plugin-url <https://bundles> --skills-repo <owner/name> [...]
 //
-//   --github owner/name   the public repository Rancher installs from as a Git repository (B1, B2, 2026-12-01): the site
-//            is its `charts` branch (--branch), and every URL in the chart (the plugin's endpoint and compressedEndpoint,
-//            the icon) is that branch's raw file on raw.githubusercontent.com, which Rancher fetches anonymously over
-//            https. The chart's README (Rancher's DETAIL section) names the repository and the branch to add.
-//   --url    any other https site instead, added to Rancher as a Helm index URL
-//   --site   the public site's files as they are now (a checkout of its branch, or a copy): the version is laid out
-//            there with scripts/release-site.sh (the publish guard over this tree, the plugin and the chart archive,
-//            then over the whole site; the newest 20 kept) and committed as one commit, ready for the caller to publish
-//   --fresh  lay the site out from nothing instead of over what --site holds: for the first promotion to a branch that
-//            held a copy of the private `charts`, whose versions name this cluster's address and fail the site guard
+// The public site is two trees (2026-12-03): the catalog, which Rancher reads as a Helm index over https or clones as a
+// Git repository, holds index.yaml, the icon and the chart archives alone (a few hundred KB); the plugin bundles, about
+// 14 MB a version, are a site of their own that Rancher fetches file by file and never clones. Rancher v2.16 clones a
+// Git repository with go-git under a two-minute limit for the whole clone, and go-git fetches every tag the repository
+// advertises with it, so with --github a repository that advertises any tag is refused (releasePromoteTagsRefusal).
+//
+//   --github owner/name   the public repository (B1, B2, 2026-12-01): the catalog is its `charts` branch (--branch) and
+//            the bundles its `plugin` branch (--plugin-branch), and every URL in the chart is a raw file of one of them on
+//            raw.githubusercontent.com, which Rancher fetches anonymously over https: the icon on `charts`, the plugin's
+//            endpoint and compressedEndpoint on `plugin`. The chart's README (Rancher's DETAIL section) names the
+//            catalog's raw address as the Helm index URL to add, and the repository and branch as the Git route.
+//   --url, --plugin-url   any other two https sites instead, the catalog added to Rancher as a Helm index URL
+//   --site, --plugin-site  each tree's files as they are now (a checkout of its branch, a copy, or nothing yet): the
+//            version is laid out over them with scripts/release-site.sh (the publish guard over this tree, the plugin
+//            and the chart archive, then over both trees whole; the newest 20 kept on both), and each is left as a
+//            repository of one commit on its branch, holding the published commit's objects when it was a checkout, so
+//            that a push sends only what is new
+//   --fresh  lay both trees out from nothing instead of over what they hold: for the first promotion over a catalog that
+//            still holds a layout the guard refuses (a copy of the private `charts`, or the bundles beside the charts)
 //   --from   where the verified release's plugin is read from: the in-cluster repository the runner published to
 //            (default http://dev-extension-repo.dev-system.svc); --dist a built plugin instead
 //   --live   dev-api, whose /live says what is verified (default $CLAUDE_HARNESS_API)
@@ -25,8 +35,8 @@
 //            (DEFAULT_SKILLS_REPO does the same); required, or --no-skills-repo to publish a chart without one
 //
 // helm is $HELM, else `helm` on the PATH, else helm v3.16.3 (the release Job's alpine/helm) downloaded for this run and
-// checked against its published sha256. It writes nothing but --site and a promotion.json beside it, and never touches
-// `charts` of this repository, dev-release or the cluster. --site ends as a repository of one commit on the branch.
+// checked against its published sha256. It writes nothing but the two trees and a promotion.json beside --site, and
+// never touches `charts` of this repository, dev-release or the cluster.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -35,7 +45,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
-  releasePromoteRefusal, releasePromoteSkillsRefusal, releasePromoteGithubBase, releasePromoteReadme, RELEASE_PROMOTE_KEEP, RELEASE_PROMOTE_BRANCH,
+  releasePromoteRefusal, releasePromoteSkillsRefusal, releasePromoteTagsRefusal, releasePromoteGithubBase, releasePromoteReadme, RELEASE_PROMOTE_KEEP,
+  RELEASE_PROMOTE_BRANCH, RELEASE_PROMOTE_PLUGIN_BRANCH,
 } from '../pkg/dev-extension/release-promote.mjs';
 import { releaseNotesTsvLine } from '../pkg/dev-extension/release-notes.mjs';
 
@@ -47,6 +58,9 @@ const site = path.resolve(String(args.site || ''));
 const github = String(args.github === true ? '' : (args.github || ''));
 const branch = String(args.branch === true ? '' : (args.branch || RELEASE_PROMOTE_BRANCH));
 const url = String((github ? releasePromoteGithubBase(github, branch) : args.url) || '').replace(/\/+$/, '');
+const pluginSite = path.resolve(String(args['plugin-site'] || ''));
+const pluginBranch = String(args['plugin-branch'] === true ? '' : (args['plugin-branch'] || RELEASE_PROMOTE_PLUGIN_BRANCH));
+const pluginUrl = String((github ? releasePromoteGithubBase(github, pluginBranch) : args['plugin-url']) || '').replace(/\/+$/, '');
 const from = String(args.from || 'http://dev-extension-repo.dev-system.svc').replace(/\/+$/, '');
 const live = String(args.live || process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080');
 const said = (state, why) => {
@@ -95,13 +109,22 @@ async function helmIn(work) {
   return path.join(work, 'helm', `linux-${ arch }`, 'helm');
 }
 
-if (!args.site || !/^https:\/\//.test(url) || (args.github && args.url)) {
-  console.error('usage: promote-release.mjs --version <v> --site <dir> (--github <owner/name> [--branch charts] | --url <https://site>) --skills-repo <owner/name> [--fresh] [--from <repo>] [--dist <dir>] [--live <dev-api>] [--staging]');
+if (!args.site || !args['plugin-site'] || site === pluginSite || !/^https:\/\//.test(url) || !/^https:\/\//.test(pluginUrl) || url === pluginUrl ||
+  (args.github && (args.url || args['plugin-url']))) {
+  console.error('usage: promote-release.mjs --version <v> --site <dir> --plugin-site <dir> (--github <owner/name> [--branch charts] [--plugin-branch plugin] | --url <https://catalog> --plugin-url <https://bundles>) --skills-repo <owner/name> [--fresh] [--from <repo>] [--dist <dir>] [--live <dev-api>] [--staging]');
   process.exit(2);
 }
+/** The tags a GitHub repository advertises, read anonymously as Rancher would, or null when they could not be read. */
+function publicTags(repo) {
+  const out = spawnSync('git', ['ls-remote', '--tags', '--refs', `https://github.com/${ repo }.git`], { encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+
+  return out.status === 0 ? out.stdout.split('\n').map((l) => (l.split('\t')[1] || '').replace(/^refs\/tags\//, '')).filter(Boolean) : null;
+}
+
 const skills = String(args['skills-repo'] === true ? '' : (args['skills-repo'] || process.env.DEFAULT_SKILLS_REPO || '')).trim();
 const release = args.staging ? null : await fetch(`${ live }/live`).then((r) => r.json()).then((l) => l.release).catch(() => null);
-const refusal = releasePromoteRefusal({ release, version, staging: !!args.staging }) || releasePromoteSkillsRefusal({ skills, without: !!args['no-skills-repo'] });
+const refusal = releasePromoteRefusal({ release, version, staging: !!args.staging }) || releasePromoteSkillsRefusal({ skills, without: !!args['no-skills-repo'] }) ||
+  (github ? releasePromoteTagsRefusal({ repo: github, tags: publicTags(github) }) : '');
 
 if (refusal) {
   said('refused', refusal);
@@ -153,10 +176,12 @@ try {
     throw new Error(`no summary for ${ version }: neither its chart nor this tree has one`);
   }
   fs.writeFileSync(path.join(root, 'scripts', 'release-notes.generated.tsv'), `${ line }\n`);
-  // The site as it is now, without its history: release-site.sh adds the version and keeps the newest 20. --fresh
-  // starts it empty, which is how the copy of the private site the public branch once held is replaced.
-  if (fs.existsSync(site) && !args.fresh) {
-    fs.cpSync(site, path.join(work, 'site'), { recursive: true, filter: (src) => !/(^|\/)\.git(\/|$)/.test(path.relative(site, src)) });
+  // The two trees as they are now, without their history: release-site.sh adds the version and keeps the newest 20 on
+  // both. --fresh starts them empty, which is how a catalog laid out some other way is replaced.
+  for (const [from, to] of [[site, 'site'], [pluginSite, 'plugin']]) {
+    if (fs.existsSync(from) && !args.fresh) {
+      fs.cpSync(from, path.join(work, to), { recursive: true, filter: (src) => !/(^|\/)\.git(\/|$)/.test(path.relative(from, src)) });
+    }
   }
   const helm = await helmIn(work);
   // The site's commit is the shipper's, as every commit of a release is: the checkout's own identity unless set.
@@ -176,19 +201,31 @@ try {
       HELM: helm,
       DEFAULT_SKILLS_REPO: skills,
       CHART_README: readme,
+      PLUGIN_URL: pluginUrl,
     },
   });
-  // release-site.sh names its branch `charts`; the site's commit goes on the branch it was promoted for.
-  if (branch !== 'charts') {
-    execFileSync('git', ['-C', path.join(work, 'site'), 'branch', '-m', 'charts', branch]);
-  }
-  fs.rmSync(site, { recursive: true, force: true });
-  fs.cpSync(path.join(work, 'site'), site, { recursive: true });
-  const listed = (yaml.load(fs.readFileSync(path.join(site, 'index.yaml'), 'utf8'))?.entries?.['dev-extension'] || []).map((e) => e.version);
-  const sha = execFileSync('git', ['-C', site, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const listed = (yaml.load(fs.readFileSync(path.join(work, 'site', 'index.yaml'), 'utf8'))?.entries?.['dev-extension'] || []).map((e) => e.version);
 
-  console.log(`${ site }: branch ${ branch }, one commit ${ sha }, ${ listed.length } version(s): ${ listed.join(' ') }`);
-  console.log(`plugin: ${ url }/extensions/dev-extension/${ version }`);
+  // release-site.sh names its branches `charts` and `plugin`; each commit goes on the branch it was promoted for. A tree
+  // that was a checkout gives its published commit's objects to the new one, so that publishing the new commit sends
+  // only what is new (one version's bundle, not twenty).
+  for (const [dir, from, name, want] of [[site, 'site', 'charts', branch], [pluginSite, 'plugin', 'plugin', pluginBranch]]) {
+    const laid = path.join(work, from);
+
+    if (name !== want) {
+      execFileSync('git', ['-C', laid, 'branch', '-m', name, want]);
+    }
+    if (fs.existsSync(path.join(dir, '.git'))) {
+      execFileSync('git', ['-c', 'safe.directory=*', '-C', laid, 'fetch', '-q', '--no-tags', '--update-shallow', dir, '+HEAD:refs/published'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.cpSync(laid, dir, { recursive: true });
+    const sha = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+
+    console.log(`${ dir }: branch ${ want }, one commit ${ sha }${ from === 'site' ? `, ${ listed.length } version(s): ${ listed.join(' ') }` : '' }`);
+  }
+  console.log(`catalog: ${ url }/index.yaml`);
+  console.log(`plugin: ${ pluginUrl }/extensions/dev-extension/${ version }`);
   said('promoted', '');
 } catch (e) {
   said('failed', String(e?.message || e).slice(0, 400));

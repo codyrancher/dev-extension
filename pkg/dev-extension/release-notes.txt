@@ -20,6 +20,10 @@
 0.3.87603 2026-12-02 The Workbench has one filter with Repository and Milestone in it, and an Assistant that suggests what to work on and says what needs you; My Work keeps updating when GitHub is slow.
 0.3.87602 2026-12-01 Next up is now the Workbench: what blocks someone first, a column for where each item stands, saved views like GitHub project views, and issues linked only by Fixes or Related Issue.
 0.3.87601 2026-12-01 The same as 0.3.876, built from our own copy of Dev; nothing looks different.
+0.3.884 2026-12-03 A conversation opens at once from what this browser last read, and a brief network drop no longer shows an error in the chat.
+0.3.883 2026-12-03 Notifications can be dismissed again, an outage no longer reads as a refused token, and on a slow connection setup finishes by itself and says what it is downloading.
+0.3.882 2026-12-03 Workbench signs you out when your Rancher session ends, the chat asks for a credential only when one is really missing, and a review that finishes with nothing to post no longer stays on Agent review.
+0.3.881 2026-12-03 Installing from GitHub works on Rancher v2.16, with the repository added as a Helm index, and idle Antigravity conversations are rested like Claude ones.
 0.3.879 2026-12-01 The agent drawer closes on a phone, Next up describes each button truthfully, and the menu and Tools explain themselves.
 0.3.878 2026-12-01 A smoother first run: My Work fills in sooner, sign-in links stay put, notes and the app builder explain themselves, and the setup screens are clearer.
 0.3.877 2026-12-01 Install straight from GitHub, sign in to Claude Code from a sheet, the Workbench name everywhere, and the fixes from a fresh-install test.

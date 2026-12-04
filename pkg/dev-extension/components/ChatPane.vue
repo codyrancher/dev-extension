@@ -43,7 +43,7 @@ import SubagentPanel from './chat/SubagentPanel.vue';
 import SubagentLaunch from './chat/SubagentLaunch.vue';
 import SubagentAnnouncer from './chat/SubagentAnnouncer.vue';
 import CredentialWait from './chat/CredentialWait.vue';
-import { credentialWaits } from '../chat-transcript.mjs';
+import { credentialWaitsOf } from '../chat-transcript.mjs';
 import { STRIP_STATE_RESERVE, showLabel, stripState, workingLabel } from '../subagent-show.mjs';
 import {
   STATE_WORD, rowElapsed, costText, launchRow, LAUNCH_TOOLS, isLive,
@@ -51,7 +51,7 @@ import {
 import ask from './ask';
 import './hljs-theme.scss';
 import {
-  Box, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea
+  Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea
 } from '../ui';
 import { CONNECTION_CHAT_WARNING } from '../connections.mjs';
 import { SIGNIN_CHAT } from '../agent-signin.mjs';
@@ -67,7 +67,7 @@ export default {
   name: 'ChatPane',
 
   components: {
-    Box, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
+    Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
   },
 
   mixins: [ask],
@@ -285,7 +285,7 @@ export default {
         if (m.role !== 'assistant' && m.role !== 'note') {
           continue;
         }
-        const waits = credentialWaits([m.text, ...(m.tools || []).map((t) => (typeof t.result === 'string' ? t.result : ''))].join('\n'));
+        const waits = credentialWaitsOf(m.text, m.tools);
 
         if (waits.length) {
           out[m.key] = waits;
@@ -314,7 +314,8 @@ export default {
     },
     /** Whether the agent or any subagent/background task is currently working. */
     anyWorking() {
-      return !!(this.working || this.subagents.some((r) => r && isLive(r)));
+      // Nothing until a read has landed: a kept copy (chat-cache.mjs) may have been working when it was kept.
+      return !!(this.polledAt && (this.working || this.subagents.some((r) => r && isLive(r))));
     },
     /** Whether there are working subagents/tasks for the person to inspect. */
     hasWorkingSubagents() {
@@ -336,7 +337,11 @@ export default {
     },
     /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
     statusLeft() {
-      return !!((this.view === 'main' && this.anyWorking) || this.signedOut || this.error || this.pasting || (this.state.phase === 'absent' && this.messages.length) || this.pane.gone);
+      return !!((this.view === 'main' && this.anyWorking) || this.signedOut || this.pasting || this.restingShown || this.pane.gone);
+    },
+    /** Resting, said once a read has landed: before it the transcript may be this browser's kept copy, and the state unread. */
+    restingShown() {
+      return !!(this.polledAt && this.state.phase === 'absent' && this.messages.length);
     },
     /** The subagent whose transcript is on show. */
     viewedRow() {
@@ -1159,6 +1164,7 @@ export default {
     :data-phase="state.phase"
     :data-hook="hook ? hook.event + (hook.notification ? ':' + hook.notification : '') : ''"
     :data-polled="polledAt"
+    :data-cached="fromCache ? 'yes' : 'no'"
     :data-pushed="pushed ? 'yes' : 'no'"
     :data-entries="entries.length"
     :data-file="file"
@@ -1978,12 +1984,13 @@ export default {
 
     <!--
       The status row (workspace-roomier.md §4): on the left what the conversation is doing - one word for
-      the work beside it (Working, or Done once nothing is going) with Show right after it, then an error,
+      the work beside it (Working, or Done once nothing is going) with Show right after it, then signed out,
       waking, resting or not running, each its own role="status" - and on the right the controls. 24 of
       content, 6 above and below. Show is outside the status: a press is not news to read out. The word's
       slot keeps the width of "Working" and the counts are in Show's name and its list (the person,
       2026-11-28), so the row is one length in every state and nothing in it moves while the person
-      scrolls on a phone.
+      scrolls on a phone. Until a read has landed, what is drawn may be this browser's kept copy
+      (chat-cache.mjs), so the row says nothing about whether the conversation is running.
     -->
     <Box
       gutter="transcript"
@@ -1992,18 +1999,14 @@ export default {
     >
       <!--
         One line at every width: the left takes what the controls leave, and its words truncate before Show
-        moves. An error alone wraps the row, the left taking at least half of it, because it is read whole.
+        moves. A sentence - what a press did not do, reads that keep failing, what the "mine" buttons found - is
+        a note on a row of its own under the controls (StatusBar), read whole: beside them on a phone it was a
+        column of one or two words a line (2026-12-03).
       -->
-      <Row
-        gap="2"
-        align="center"
-        justify="end"
-        :wrap="!!error"
-      >
+      <StatusBar>
         <Box
           v-if="statusLeft"
           fill
-          :min-width="error ? '50%' : ''"
         >
           <Row
             gap="3"
@@ -2053,7 +2056,7 @@ export default {
             </UiButton>
             <!-- What is left of the line: its words truncate here, with the whole of them in their title. -->
             <Box
-              v-if="signedOut || error || pasting || (state.phase === 'absent' && messages.length) || pane.gone"
+              v-if="signedOut || pasting || restingShown || pane.gone"
               fill
             >
               <Row
@@ -2076,13 +2079,6 @@ export default {
                     {{ signinChat.line }}
                   </UiText>
                   <UiText
-                    v-else-if="error"
-                    size="sm"
-                    tone="error"
-                  >
-                    {{ error }}
-                  </UiText>
-                  <UiText
                     v-else-if="pasting"
                     size="sm"
                     tone="muted"
@@ -2096,7 +2092,7 @@ export default {
                     not (PodTerminal attaches only when the terminal is wanted or the pane is running).
                   -->
                   <UiText
-                    v-else-if="state.phase === 'absent' && messages.length"
+                    v-else-if="restingShown"
                     size="sm"
                     tone="muted"
                     truncate
@@ -2129,10 +2125,7 @@ export default {
             </Box>
           </Row>
         </Box>
-        <Row
-          gap="4"
-          align="center"
-        >
+        <template #controls>
           <Row
             gap="1"
             align="center"
@@ -2155,15 +2148,6 @@ export default {
                 &#8594;
               </UiChip>
             </template>
-            <UiText
-              v-if="mineNote"
-              size="xs"
-              tone="muted"
-              role="status"
-              data-testid="chat-mine-note"
-            >
-              {{ mineNote }}
-            </UiText>
             <UiChip
               size="xs"
               :title="seekingMine ? 'Reading earlier for a message of yours…' : 'Your previous message'"
@@ -2190,8 +2174,58 @@ export default {
               &#8681; bottom
             </UiChip>
           </Row>
-        </Row>
-      </Row>
+        </template>
+        <!--
+          The notes, under the controls: what a press did not do (in red, until the next good read or the next try),
+          that reads have kept failing (chat-quiet.mjs: quiet, and only once they have failed for 20 s with none
+          getting through; the next good read takes it away), and what the "mine" buttons found.
+        -->
+        <template
+          v-if="error || stale || mineNote"
+          #note
+        >
+          <Stack
+            gap="1"
+            role="status"
+            data-testid="chat-status-note"
+          >
+            <UiText
+              v-if="error"
+              size="sm"
+              tone="error"
+              data-testid="chat-error"
+            >
+              {{ error }}
+            </UiText>
+            <Row
+              v-if="stale"
+              gap="2"
+              align="center"
+              data-testid="chat-stale"
+            >
+              <UiIcon
+                name="icon-info"
+                size="sm"
+                tone="attention"
+              />
+              <UiText
+                size="xs"
+                tone="secondary"
+              >
+                {{ stale }}
+              </UiText>
+            </Row>
+            <UiText
+              v-if="mineNote"
+              size="xs"
+              tone="muted"
+              data-testid="chat-mine-note"
+            >
+              {{ mineNote }}
+            </UiText>
+          </Stack>
+        </template>
+      </StatusBar>
     </Box>
 
     <Box

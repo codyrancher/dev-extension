@@ -1,8 +1,8 @@
 // Promotion to the public chart site (onboarding P5, U15, U16, U34): only a release that reached `verified` on the
 // owner's cluster is copied there, after the fact, by a step of its own (scripts/promote-release.mjs) that runs where
 // the publish guard can run. It reads what the in-cluster repository already serves and lays the version out on the
-// public site's files with scripts/release-site.sh (the guard over the tree, the plugin and the chart archive; the
-// newest 20 versions kept); pushing or uploading those files is its caller's. It never touches the `charts` branch,
+// public site's two trees, the catalog and the plugin bundles, with scripts/release-site.sh (the guard over the tree,
+// the plugin and the chart archive; the newest 20 versions kept on both); pushing or uploading them is its caller's. It never touches the `charts` branch,
 // the release record, the runner or the installed release, so a refused or failed promotion changes nothing about the
 // release already installed, and nothing about the owner's release waits for it.
 //
@@ -24,6 +24,31 @@ const RELEASE_PROMOTE_REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 export const RELEASE_PROMOTE_BRANCH = 'charts';
 
 /**
+ * The public repository's branch the plugin bundles are served from, beside `charts` (2026-12-03): Rancher fetches
+ * them file by file from its raw URL and never clones it, so a clone of `charts` stays a few hundred KB however many
+ * versions are kept, instead of about 14 MB a version.
+ */
+export const RELEASE_PROMOTE_PLUGIN_BRANCH = 'plugin';
+
+/**
+ * Why a promotion to the GitHub repository `repo` may not go out while it advertises `tags`, or '' when it advertises
+ * none (`tags` null: they could not be listed). Rancher v2.16 clones a Git repository with go-git under a two-minute
+ * limit for the whole clone, and go-git's default tag mode fetches every tag the repository advertises, with its
+ * history, whatever the branch and depth: with 367 old release tags that clone was 2.8 GB (2026-12-03, measured with
+ * go-git as Rancher calls it), and the repository stayed "Downloading". The public repository carries no tags.
+ */
+export function releasePromoteTagsRefusal({ repo = '', tags = [] } = {}) {
+  if (!tags) {
+    return `Could not list the tags of ${ repo }: a promotion goes out only once it is known to advertise none.`;
+  }
+  if (!tags.length) {
+    return '';
+  }
+
+  return `${ repo } advertises ${ tags.length } tag(s) (${ tags.slice(0, 2).join(', ') }${ tags.length > 2 ? ', ...' : '' }), and Rancher v2.16's clone of it fetches every tag with its history: delete them first (pkg/dev-extension/CLAUDE.md, "Promotion to the public site").`;
+}
+
+/**
  * The public site's base URL when it is a GitHub repository's branch, or '' for anything that is not `owner/name` and a
  * branch name: the branch's raw files on raw.githubusercontent.com, which Rancher fetches anonymously over https. Every
  * URL in the chart is under it (the plugin's endpoints and the icon), and the 2026-12-01 install test loaded a plugin
@@ -38,31 +63,44 @@ export function releasePromoteGithubBase(repo = '', branch = RELEASE_PROMOTE_BRA
 }
 
 /**
+ * An address as a block of its own that never wraps and scrolls sideways when the panel is narrower. Rancher's DETAIL
+ * (ChartReadme.vue) gives every pre and code `white-space: break-spaces; word-break: break-word`, which broke the raw
+ * index address after "dev-" at 1440 wide (lap 3b's P6); its sanitizer limits the tags, not the attributes, so the
+ * block's own style wins. Never a soft hyphen or zero-width space, which would be copied with the address.
+ */
+export const RELEASE_PROMOTE_ADDRESS_STYLE = 'white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal';
+
+/**
  * The chart's README (Rancher's DETAIL section, L1) from scripts/chart-readme.md: its `__REPOSITORY_STEP__` becomes the
- * Add Repository step for this site, the Git repository and branch for GitHub (`repo`), else the Helm index URL (`url`).
+ * Add Repository step for this site. The route is always the Helm index URL, which Rancher reads over https without
+ * cloning anything (`url`, or for GitHub (`repo`) the branch's raw address); a GitHub site adds the Git repository and
+ * branch as the other route, now that the branch holds the charts alone.
  *
- * Each value is a line of its own, out of the numbered list, and the address is a block alone: Rancher's DETAIL is a
- * narrow panel that wraps a code block wherever it may, and "Git Repo URL:" beside the address, indented by the list,
- * broke it after "dev-" (the fresh-install test, N17). The form's button is Add Repository on v2.15 and later (N9).
+ * Each value is a line of its own, out of the numbered list, and each address is a block alone that does not wrap
+ * (RELEASE_PROMOTE_ADDRESS_STYLE): Rancher's DETAIL is a narrow panel, and "Git Repo URL:" beside the address, indented
+ * by the list, broke it after "dev-" (the fresh-install test, N17). The form's button is Add Repository on v2.15 and
+ * later (N9).
  */
 export function releasePromoteReadme(template = '', { repo = '', branch = RELEASE_PROMOTE_BRANCH, url = '' } = {}) {
-  const address = (label, value) => [`**${ label }:**`, '', '```text', value, '```', ''];
-  const step = repo ? [
-    '2. For **Target**, choose **Git Repository** (on v2.10 to v2.13, *Git repository containing Helm chart or cluster template definitions*), fill in these fields and click **Add Repository** (**Create** on v2.10 to v2.14):',
-    '',
-    '**Name:** `workbench`',
-    '',
-    ...address('Git Repo URL', `https://github.com/${ repo }`),
-    `**Git Branch:** \`${ branch }\``,
-  ] : [
+  const html = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const address = (label, value) => [`**${ label }:**`, '', `<pre style="${ RELEASE_PROMOTE_ADDRESS_STYLE }"><code style="${ RELEASE_PROMOTE_ADDRESS_STYLE }">${ html(value) }</code></pre>`, ''];
+  const index = repo ? releasePromoteGithubBase(repo, branch) : url;
+  const step = [
     '2. For **Target**, choose **Helm Repository** (on v2.10 to v2.13, *http(s) URL to an index generated by Helm*), fill in these fields and click **Add Repository** (**Create** on v2.10 to v2.14):',
     '',
     '**Name:** `workbench`',
     '',
-    ...address('Index URL', url).slice(0, -1),
+    ...address('Index URL', index),
+    ...(repo ? [
+      'Or, for **Target**, choose **Git Repository** (on v2.10 to v2.13, *Git repository containing Helm chart or cluster template definitions*) and fill in these instead:',
+      '',
+      ...address('Git Repo URL', `https://github.com/${ repo }`),
+      `**Git Branch:** \`${ branch }\``,
+      '',
+    ] : []),
   ];
 
-  return String(template).replace('__REPOSITORY_STEP__', step.join('\n'));
+  return String(template).replace('__REPOSITORY_STEP__', step.slice(0, -1).join('\n'));
 }
 
 /**

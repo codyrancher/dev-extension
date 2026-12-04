@@ -36,6 +36,7 @@ import { guardThemeWrites } from './theme-guard';
 import { installScrollbars } from './scrollbars';
 import { whenLoggedIn } from './dashboard-app';
 import { startLiveFeed } from './live-feed';
+import { startSessionGuard, stopSessionGuard } from './session-guard';
 import { startDevSettings } from './settings-source';
 import { CHANNEL } from './channel';
 import { hideLivePillEarly, tipLivePill } from './live-pill';
@@ -104,6 +105,12 @@ export default function(plugin: IPlugin): void {
   // A guided tour this tab was playing, at its step, after a reload (tour-play.ts). After sign-in: a tour plays over the
   // dashboard, which the login page is not.
   whenLoggedIn(resumeTour);
+
+  // A Rancher session that ends logs out the way Rancher does (session-guard.ts): Workbench's own requests never
+  // reach the shell's store, which is the only place the shell hears a 401. Armed only while somebody is signed in;
+  // stopped when the shell unloads the extension, which its logout does first.
+  startSessionGuard();
+  plugin.addUninstallHook(stopSessionGuard);
 
   // The cluster's settings (dev-system/dev-settings): which repository is Dev's own, where Jira is. After
   // sign-in, like the live feed; every key is unset until then, which each feature already treats as off.

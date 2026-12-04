@@ -7,12 +7,15 @@
 //   refreshSetupStatus(fresh?)        read the sources again, after a save
 //   requireSetup(steps, why)          true when every step listed is done, asking in place for each that is
 //                                     not; false when the person cancels. Never throws, never navigates.
+//   credentialMissing(service)        whether a credential is missing or broken now, read the same way and never
+//                                     asked; null when it could not be read.
 //
 // The rules are setup-status.mjs's. This file reads the sources: the install's state, the person's
 // secret keys, GitHub's word on their token (asked from the browser), dev-api's GET /system/health,
 // their preferences, who may use Dev (administrators only) and their workspaces. It writes nothing
 // itself; the prompts it opens write, and only once dev-api answers (`canAct`).
 import { reactive, watch as vueWatch } from 'vue';
+import { storeScopeRun } from './store-scope.mjs';
 import { installState } from './install-state';
 import {
   setSecretKeys, secretValue, currentOwner, devFetch, DEV_API,
@@ -21,11 +24,13 @@ import { readPrefs, onPrefs, patchPrefs } from './prefs';
 import { watch as watchApi } from './events';
 import { watchMyWorkQueue, readMyWorkQueue } from './github';
 import { queueLoginOnce } from './queue-login.mjs';
-import { setupStatusOf } from './setup-status.mjs';
+import { setupStatusOf, setupCredentialMissing } from './setup-status.mjs';
 import { checkSavedGithubToken, GithubTokenVerdict } from './github-token-check';
 import { answeredState, loadAnswered, markAnswered } from './answered';
 import { openSetupPrompt, setupPromptHosted } from './setup-prompt';
-import { requireAuthor, requireAws, requireRancherOauth, requireCertEmail } from './connect';
+import {
+  requireAuthor, requireAws, requireRancherOauth, requireCertEmail, awsMissing, rancherOauthMissing, certEmailMissing, onConnectionSaved,
+} from './connect';
 import { promptForSecret } from './secret-prompt';
 import { askAgentSignin, requireAgentSignin, agentSignedInAt } from './agent-signin';
 import { signinHealth, signinPreviewHealth } from './agent-signin.mjs';
@@ -216,6 +221,12 @@ function start(): void {
     return;
   }
   started = true;
+  // Started once per tab, so it runs in the tab's scope: in the first caller's, the watchers below stopped when that
+  // component unmounted and setup was never derived again (store-scope.mjs).
+  storeScopeRun(follow);
+}
+
+function follow(): void {
   vueWatch(() => [installState.phase, installState.checked, installState.admin, installState.devApiReachable, installState.steps.map((s) => s.status).join()], recompute);
   vueWatch(sources, recompute, { deep: true });
   vueWatch(() => answeredState.map, recompute);
@@ -407,4 +418,53 @@ export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?
     // The gate must never be why an action fails: a fault here lets it run as it did before.
     return true;
   }
+}
+
+/** A check answered this recently is answered again as it was, so a conversation's many matches ask once. */
+const MISSING_FRESH_MS = 15_000;
+const missingAsked = new Map<string, { at: number; answer: Promise<boolean | null> }>();
+let missingForgets = false;
+
+/**
+ * Whether the credential a conversation's words name (credentialWaits, chat-transcript.mjs) is missing or broken right
+ * now, by Workbench's own reading: requireSetup's decision for each need (setupCredentialMissing), with none of its
+ * prompts. null when it could not be read, which a caller takes as no: words in a transcript are a reason to look,
+ * never the answer.
+ */
+export function credentialMissing(service: string): Promise<boolean | null> {
+  if (!missingForgets) {
+    missingForgets = true;
+    onConnectionSaved(() => missingAsked.clear());
+  }
+  const kept = missingAsked.get(service);
+
+  if (kept && Date.now() - kept.at < MISSING_FRESH_MS) {
+    return kept.answer;
+  }
+  const answer = credentialMissingNow(service).catch(() => null);
+
+  missingAsked.set(service, { at: Date.now(), answer });
+
+  return answer;
+}
+
+async function credentialMissingNow(service: string): Promise<boolean | null> {
+  if (service === 'aws') {
+    return awsMissing();
+  }
+  if (service === 'rancher-oauth') {
+    return rancherOauthMissing();
+  }
+  if (service === 'cert-email') {
+    return certEmailMissing();
+  }
+  if (service === 'github-signin') {
+    // The shared browser's cookies as dev-api reads them, asked directly: reviews.ts's reader retries through a sign-in.
+    const session = await devFetch(`${ DEV_API }/github/session`, { timeoutMs: 15_000 }).catch(() => null);
+
+    return setupCredentialMissing(service, { session });
+  }
+  const status = await refreshSetupStatus(true);
+
+  return setupCredentialMissing(service, { status, keys: sources.keys, github: sources.github });
 }

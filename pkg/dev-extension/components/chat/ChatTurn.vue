@@ -18,7 +18,7 @@ import { ago, fullTime, toolGroup } from '../../chat-state.mjs';
 import ChatToolRow from './ChatToolRow.vue';
 import SubagentLaunch from './SubagentLaunch.vue';
 import CredentialWait from './CredentialWait.vue';
-import { credentialWaits } from '../../chat-transcript.mjs';
+import { credentialWaitsOf } from '../../chat-transcript.mjs';
 import { launchRow, LAUNCH_TOOLS } from '../../subagents.mjs';
 import {
   Box, Row, Stack, UiButton, UiCode, UiDisclosure, UiImage, UiRichText, UiText,
@@ -47,7 +47,7 @@ const props = defineProps<{
 const group = computed(() => toolGroup(props.turn.toolRows));
 // A credential this turn was refused for, with a way to connect it: the inbox item's copy in place.
 const waits = computed(() => (props.turn.role === 'assistant' || props.turn.role === 'note'
-  ? credentialWaits([props.turn.text, ...(props.turn.toolRows || []).map((t: any) => (typeof t.result === 'string' ? t.result : ''))].join('\n'))
+  ? credentialWaitsOf(props.turn.text, props.turn.toolRows)
   : []));
 const launches = computed(() => (props.subagents?.length ? (props.turn.toolRows || []).filter((t: any) => LAUNCH_TOOLS.includes(t.name)).map((t: any) => ({ call: t, row: launchRow(props.subagents || [], t) })).filter((l: any) => l.row) : []));
 

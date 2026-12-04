@@ -542,7 +542,7 @@ test('the pin is read in one place, once a page load, on local, as the person th
       assert.doesNotMatch(text, /RELEASE_PIN_NAME|'dev-release'|releasePinOf\(/, `${ file } reads the pin through releasePin() alone`);
     }
   }
-  assert.deepEqual(functionsWith(/\breleasePin\(\)/, (line) => /^export function releasePin\(\)/.test(line)), ['api.ts:installPinned', 'components/LiveMenu.vue:handler', 'inbox.ts:start', 'pages/Settings.vue:readPin']);
+  assert.deepEqual(functionsWith(/\breleasePin\(\)/, (line) => /^export function releasePin\(\)/.test(line)), ['api.ts:installPinned', 'components/LiveMenu.vue:handler', 'inbox.ts:follow', 'pages/Settings.vue:readPin']);
   assert.equal(RELEASE_PIN_NAMESPACE, 'dev-system');
   assert.equal(RELEASE_PIN_NAME, 'dev-release');
   assert.equal(RELEASE_PIN_KEY, 'pin');

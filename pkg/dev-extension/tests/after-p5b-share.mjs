@@ -244,9 +244,11 @@ export function afterP5bShare(src) {
  * 750): about 2,280. Then a GitHub token not in the held LIST of stores looked for in a new one, so the reads right
  * after Connect GitHub are made with it (2026-12-01b, N1 and N7: 148): about 2,430. Then Next up's milestone on a
  * Dependabot bump (2026-12-01): the query's `milestone` and the three flat fields it is carried in, 184: about 2,610.
- * Held a little above.
+ * Then the check counting only a 401 or 403 as refused, its unreachable answers carrying the provider's status and its
+ * OpenAPI words saying so (2026-12-03: 110, merged into the Workbench beside the milestone): about 2,720. Held a little
+ * above.
  */
-export const AFTER_P5B_EXT_SCATTERED = 2_650;
+export const AFTER_P5B_EXT_SCATTERED = 2_750;
 
 /** The bytes of `src` (external-services-api's shipped server) that the threads read's and P1's settings' whole pieces are. */
 export function afterP5bExtShare(src) {

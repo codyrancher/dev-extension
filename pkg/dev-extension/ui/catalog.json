@@ -54,6 +54,13 @@
       "props": ["sticky", "controls", "tone", "edge"],
       "replaces": ["div (position: sticky)"]
     },
+    "StatusBar": {
+      "source": "ui/layout/StatusBar.vue",
+      "purpose": "A status row and its controls, with a note on a row of its own under both: the status takes what the controls leave and truncates, the controls keep their width, and the note (#note) is full width and wraps, so a sentence is never squeezed beside the controls on a phone (a conversation's foot)",
+      "props": ["gap"],
+      "slots": ["default", "controls", "note"],
+      "replaces": ["div (status left, controls right, note below)"]
+    },
     "SplitLayout": {
       "source": "ui/layout/SplitLayout.vue",
       "purpose": "Two-column master/detail split layout with fixed sidebar width",

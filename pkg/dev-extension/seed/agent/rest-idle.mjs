@@ -1,5 +1,5 @@
 /**
- * Close conversations that are doing nothing, so an idle one stops holding a claude.
+ * Close conversations that are doing nothing, so an idle one stops holding a claude or an agy.
  *
  * A conversation is its transcript, not its process: the session goes, the directory, the id and
  * the transcript stay, and the next attach or send resumes it where it was. What makes that safe is
@@ -10,6 +10,17 @@
  * In progress means: a turn with no end, a tool call with no result (which is also a question
  * waiting for its answer), something started in the background that has not reported back, a
  * wake-up still due, a cron not deleted, or any process under claude that is not an MCP server.
+ *
+ * An Antigravity conversation (agy-session.sh) closes with the same bias, read in agy's own terms.
+ * Its pane resumes by the uuid in its `<id>.id` (follow_conversation keeps it), so one without a
+ * uuid stays. In progress means: a prompt queued for it, here or in agy's own input queue; agy not
+ * idle by its `title` status, or as the chat reads it (agyState: a question, a permission, a plan
+ * to review, a sign-in, a turn running, background tasks or subagents, a Stop that is not fully
+ * idle); steps that say a turn has not ended or a call has no result (agyStepsBusy), unless agy's
+ * Stop hook came after them; or any process under agy that is not an MCP server, where an idle agy
+ * runs none at all. Until 2026-12-03 only claude closed: 28 idle agy processes built up, the oldest
+ * idle for 71 hours, each holding seven inotify instances, and together they used up the node's
+ * limit for the user they run as.
  *
  * `decide` has no disk and no clock of its own, and tests/rest-idle.test.mjs holds each refusal.
  * Run as the pane's user (sessions.sh rest-idle), since a tmux server belongs to a user. Run directly
@@ -38,6 +49,18 @@ const QUIET_CHILD = /mcp|\[MainThread\]/i;
 const CLOSES_PER_PASS = 20;
 
 const SESSIONS = '/workspace/sessions';
+/** The panes' home, spelled out as sessions.sh does: this runs through exec, where $HOME is root's. */
+const AGENT_HOME = '/workspace/.home';
+const AGY_CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The pane's last lines, as many as the chat reads (chat-read.mjs) for agyState to look at. */
+const SCREEN_LINES = 60;
+
+/**
+ * agy's own reading of what it is doing, the one the chat draws (agy-state.mjs). It is beside this
+ * file in /seed, where gen-seed.mjs copies it, and at the package's root in the repository, which
+ * is where the tests load this from. Without it no agy conversation closes.
+ */
+const agy = await import('./agy-state.mjs').catch(() => import('../../agy-state.mjs')).catch(() => null);
 
 /**
  * The last thing that happened in a transcript, or NaN.
@@ -49,6 +72,15 @@ export function lastStampMs(tail) {
   const stamps = String(tail || '').match(/"timestamp":"[^"]+"/g);
 
   return stamps ? Date.parse(stamps[stamps.length - 1].slice(13, -1)) : NaN;
+}
+
+/** The last thing that happened in an agy transcript, or NaN: each step carries its `created_at`. */
+export function lastStepMs(steps) {
+  return (steps || []).reduce((last, step) => {
+    const at = Date.parse(step?.created_at || '');
+
+    return Number.isFinite(at) && (Number.isNaN(last) || at > last) ? at : last;
+  }, NaN);
 }
 
 function contentOf(entry) {
@@ -161,6 +193,9 @@ export function inProgress(tail, now, wroteMs) {
  * @returns {string} Why it must stay, or '' when it may close.
  */
 export function decide(c, now) {
+  if (/agy-session\.sh/.test(c.command || '')) {
+    return decideAgy(c, now);
+  }
   if (!/claude-session\.sh/.test(c.command || '') || c.windows !== 1 || c.claudes !== 1) {
     return 'not one claude in its own pane';
   }
@@ -191,6 +226,90 @@ export function decide(c, now) {
   }
 
   return inProgress(c.tail, now, latest);
+}
+
+/**
+ * Whether one Antigravity conversation may close: `decide`'s bias, in what agy writes and draws.
+ *
+ * @param {object} c What was read about it.
+ * @param {number} c.windows Its tmux windows.
+ * @param {number} c.agys The agy processes directly under the pane.
+ * @param {string[]} c.children Every process under agy, as its arguments.
+ * @param {string} c.conversation The uuid this pane resumes by, from `<id>.id`.
+ * @param {boolean} c.queued Whether a prompt is waiting for it in the queue directory.
+ * @param {object|null} c.status agy's `title` status, `<id>.agy.json` (agyStatusOf's shape), or null.
+ * @param {object|null} c.hook The state file's last event, or null.
+ * @param {object[]|null} c.steps The end of its transcript, parsed, or null when it could not be read.
+ * @param {string|null} c.screen The pane's last lines, or null when they could not be read.
+ * @param {number[]} c.activity Every time something touched it, in ms; a NaN means unknown.
+ * @param {number} now The clock.
+ * @returns {string} Why it must stay, or '' when it may close.
+ */
+function decideAgy(c, now) {
+  if (c.windows !== 1 || c.agys !== 1) {
+    return 'not one agy in its own pane';
+  }
+  // agy-session.sh resumes by this uuid alone, and without one its next start is a new conversation.
+  if (!AGY_CONVERSATION.test(c.conversation || '')) {
+    return 'nothing to resume it by';
+  }
+  if (c.queued) {
+    return 'a prompt is waiting';
+  }
+  if (!agy) {
+    return 'what Antigravity is doing could not be read';
+  }
+  // A status about another conversation says nothing about this one: a /clear it has not caught up with.
+  if (!c.status || c.status.conversation !== c.conversation) {
+    return 'its state could not be read';
+  }
+  if (!Array.isArray(c.steps)) {
+    return 'its transcript could not be read';
+  }
+  if (typeof c.screen !== 'string') {
+    return 'its screen could not be read';
+  }
+  if (!c.activity?.length || c.activity.some((at) => !Number.isFinite(at))) {
+    return 'its last activity could not be read';
+  }
+  if (now - Math.max(...c.activity) < IDLE_MS) {
+    return 'active in the last 30 minutes';
+  }
+  if ((c.children || []).some((args) => !QUIET_CHILD.test(args))) {
+    return 'something is running under agy';
+  }
+  // agy's own word. The chat lets the footer outrank it; closing takes both to say idle.
+  if (c.status.state !== 'idle') {
+    return `Antigravity says it is ${ c.status.state || 'in no state' }`;
+  }
+  // Read as the chat reads it, from a base of working, so that nothing to go on reads as busy.
+  const read = agy.agyState({ phase: 'working', since: '' }, {
+    entries: c.steps, hook: c.hook, status: c.status, paneText: c.screen, now,
+  });
+
+  if (read.agyQueued > 0) {
+    return 'a prompt is waiting in Antigravity\'s queue';
+  }
+  if (read.phase !== 'idle') {
+    return `Antigravity is not idle: ${ read.status || read.phase }`;
+  }
+  const busy = agy.agyStepsBusy(c.steps);
+  /*
+   * A turn agy ended other than by a reply (an error, an Esc, one of its limits) ends its transcript on
+   * whatever it was doing, and an error is written to agy's database and seldom to the transcript: 2 of
+   * the 25 conversations rested by hand on 2026-12-03 stopped on a 404 and ended on a tool's result, so
+   * by their steps they would never close. agy's Stop hook, after the last step, says such a turn is
+   * over. One that ended with a reply (NO_TOOL_CALL) has the reply in its steps, so it is not trusted
+   * over them.
+   */
+  const stopped = c.hook?.event === 'Stop' && !!c.hook.terminationReason && c.hook.terminationReason !== 'NO_TOOL_CALL' &&
+    Date.parse(c.hook.at) >= lastStepMs(c.steps);
+
+  if (busy === null) {
+    return 'the transcript shows no finished turn';
+  }
+
+  return busy && !stopped ? 'the turn has not ended' : '';
 }
 
 function tmux(...args) {
@@ -267,17 +386,28 @@ function underneath(all, pid) {
   return found;
 }
 
+/** The id a pane resumes by, from `<id>.id`, or ''. */
+function conversationOf(id) {
+  try {
+    return fs.readFileSync(path.join(SESSIONS, `${ id }.id`), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+function jsonOf(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 /** Everything `decide` needs, from the pod. */
 function readConversation(id, row, clients, all) {
   const pane = Number(row.pane);
   const claudes = all.filter((p) => p.parent === pane && p.comm === 'claude');
-  const conversation = (() => {
-    try {
-      return fs.readFileSync(path.join(SESSIONS, `${ id }.id`), 'utf8').trim();
-    } catch {
-      return '';
-    }
-  })();
+  const conversation = conversationOf(id);
   let transcript = '';
   let hookMs = NaN;
 
@@ -312,6 +442,61 @@ function readConversation(id, row, clients, all) {
   };
 }
 
+/** Everything `decide` needs about an agy pane, from the pod. */
+function readAgyConversation(id, row, clients, all) {
+  const pane = Number(row.pane);
+  const agys = all.filter((p) => p.parent === pane && p.comm === 'agy');
+  const conversation = conversationOf(id);
+  const hook = jsonOf(path.join(SESSIONS, `${ id }.state.json`));
+  const status = jsonOf(path.join(SESSIONS, `${ id }.agy.json`));
+  const brain = path.join(AGENT_HOME, '.gemini', 'antigravity-cli', 'brain');
+  // By the uuid and not the state file's path: agy-session.sh's mark_started writes the state with no
+  // transcript every time agy starts, so a pane restored at boot names none until its next turn.
+  const tail = AGY_CONVERSATION.test(conversation) ? tailOf(path.join(brain, conversation, '.system_generated', 'logs', 'transcript_full.jsonl')) : null;
+  const steps = tail === null ? null : tail.split('\n').flatMap((line) => {
+    try {
+      const step = JSON.parse(line);
+
+      return step && typeof step === 'object' ? [step] : [];
+    } catch {
+      return [];
+    }
+  });
+  // A subagent writes a transcript of its own, listed under its parent's brain: see `states` in sessions.sh.
+  const subagents = (() => {
+    try {
+      const listed = fs.readdirSync(path.join(brain, conversation, '.system_generated', 'subagents')).filter((file) => file.endsWith('.json'));
+
+      return listed.map((file) => path.join(brain, path.basename(file, '.json'), '.system_generated', 'logs', 'transcript.jsonl'))
+        .filter((file) => fs.existsSync(file))
+        .map(mtimeOf);
+    } catch {
+      return [];
+    }
+  })();
+  const screen = (() => {
+    try {
+      return tmux('capture-pane', '-p', '-t', `mc-${ id }`).split('\n').slice(-SCREEN_LINES).join('\n');
+    } catch {
+      return null;
+    }
+  })();
+
+  return {
+    command:  row.command,
+    windows:  Number(row.windows),
+    agys:     agys.length,
+    children: agys.flatMap((p) => underneath(all, p.pid)).map((p) => p.args),
+    conversation,
+    queued:   fs.existsSync(path.join(path.dirname(SESSIONS), '.queue', id)),
+    status,
+    hook,
+    steps,
+    screen,
+    activity: [Number(row.activity) * 1000, lastStepMs(steps), Date.parse(hook?.at), Date.parse(status?.at), ...subagents, ...(clients.get(`mc-${ id }`) || [])],
+  };
+}
+
 function main(dryRun) {
   const now = Date.now();
   const all = processes();
@@ -335,9 +520,11 @@ function main(dryRun) {
     if (!id) {
       continue;
     }
-    const why = decide(readConversation(id, {
+    const row = {
       pane, windows, activity, command: command.join('|')
-    }, clients, all), now);
+    };
+    const read = /agy-session\.sh/.test(row.command) ? readAgyConversation : readConversation;
+    const why = decide(read(id, row, clients, all), now);
 
     if (why) {
       console.log(`KEEP ${ id }: ${ why }`);

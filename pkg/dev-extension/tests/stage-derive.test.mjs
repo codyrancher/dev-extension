@@ -161,6 +161,23 @@ test('the store: hard facts win, soft guesses only move forward, a hand-set stag
   assert.equal(reconcileRecord({ ...stored, repo: 'rancher/other' }, hard, opts).write, true);
 });
 
+test('a pass that finishes with nothing to post leaves Agent review, and nothing else moves a hard stage back or past', () => {
+  const opts = { now: T1, fallbackRepo: 'rancher/dashboard' };
+  const derive = (d, agent) => toDerived('review', reviewWork(pr(d), agent), 1, 'rancher/dashboard');
+  const running = reconcileRecord(undefined, derive({ run: { state: 'running' } }, 'working'), opts).record;
+
+  assert.deepEqual([running.stage, running.hard], ['agent', true]);
+
+  const done = derive({ run: { state: 'complete' } }, 'idle');
+
+  assert.deepEqual([done.stage, done.soft], ['findings', true]);
+  assert.equal(reconcileRecord(running, done, opts).record.stage, 'findings', 'the finished pass carries it forward');
+  // Only Agent review gives way: a soft guess still never undoes a stored hard stage above it.
+  assert.equal(reconcileRecord({ ...running, stage: 'approved' }, done, opts).write, false);
+  assert.equal(reconcileRecord({ ...running, stage: 'submitted' }, done, opts).write, false);
+  assert.equal(reconcileRecord(running, derive({}, 'idle'), opts).write, false, 'a soft Agent review is no move');
+});
+
 test('what the row shows: the derived words when the stages agree, the stage\'s own tone when not', () => {
   const w = { stage: 'feedback', label: 'respond to the review', tone: 'attention' };
 
