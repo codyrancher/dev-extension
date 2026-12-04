@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.87613",
+    "date": "2026-12-04",
+    "summary": "Dev 0.3.880 to 0.3.884 merged in: installing from GitHub works on Rancher v2.16, Workbench signs you out when your Rancher session ends, notifications can be dismissed, and conversations open at once."
+  },
+  {
     "version": "0.3.87612",
     "date": "2026-12-03",
     "summary": "Conversation tabs scroll sideways and keep the open conversation in view, and a guided tour can now play on a workspace page."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.866",
     "date": "2026-11-28",
     "summary": "My Work reads every pull request again, and never offers to start on a pull request you reviewed."
-  },
-  {
-    "version": "0.3.865",
-    "date": "2026-11-28",
-    "summary": "My Work no longer stops waiting for GitHub on a slow read."
   }
 ];
 
