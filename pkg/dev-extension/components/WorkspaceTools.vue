@@ -15,11 +15,12 @@ import {
 } from '../tools';
 import { DEFAULT_LEASE_MINUTES } from '../config/constants';
 import {
-  Card, Row, Section, Stack, UiBadge, UiButton, UiFacts, UiLink, UiLinkAction, UiModal, UiText,
+  Box, Card, Row, Section, Stack, UiBadge, UiButton, UiCopyButton, UiFacts, UiLink, UiLinkAction, UiModal, UiText,
 } from '../ui';
+import { previewState, removePreview, agentShares } from '../previews';
 import {
-  previewState, shareWorkspace, rebuildPreview, removePreview, retargetPreview, preferredShareHost, agentShares,
-} from '../previews';
+  STATIC_SHARE_COPY, SHARE_PROMPTS, sharePromptSent, staticSites,
+} from '../static-shares.mjs';
 import { listRanchers } from '../ranchers';
 import { devServerState, stopDevServer, startDevServer } from '../workspace-tools';
 import { watch } from '../events';
@@ -34,7 +35,7 @@ export default {
   name: 'WorkspaceTools',
 
   components: {
-    Card, Row, Section, Stack, UiBadge, UiButton, UiFacts, UiLink, UiLinkAction, UiModal, UiText,
+    Box, Card, Row, Section, Stack, UiBadge, UiButton, UiCopyButton, UiFacts, UiLink, UiLinkAction, UiModal, UiText,
   },
 
   props: {
@@ -80,7 +81,7 @@ export default {
     },
   },
 
-  emits: ['notice', 'error'],
+  emits: ['notice', 'error', 'prompt'],
 
   data() {
     return {
@@ -96,17 +97,19 @@ export default {
        *
        * A share is not a leased tool - it is an Installation that outlives the lease and has a
        * public address - but it answers the same question the tools row answers, "what can
-       * this workspace give me". Two kinds are built here, the dashboard and its Storybook, each
-       * an Installation of the dashboard-preview App; an agent can make more (agentMade).
+       * this workspace give me". An agent makes them (agentMade); the dashboard and Storybook
+       * Installations of the dashboard-preview App are read too, for a workspace that has one
+       * from before the sheet stopped building them (static-shares.mjs).
        */
       shares:   { dashboard: null, storybook: null },
-      /** Which Rancher a share talks to; the starred one unless somebody picks another. */
+      /** The Ranchers of the sidebar, to name the one a built dashboard talks to. */
       ranchers: [],
       /** Shares an agent made with the rancher-share App; see agentShares. */
       agentMade: [],
+      /** Whether the shares have been read once, so an empty list is not offered prompts before it is known to be empty. */
+      sharesRead: false,
       shareBusy: '',
-      /** The share kind whose Rancher is being chosen, '' when nothing is being chosen. */
-      picking:   '',
+      SHARE_PROMPTS,
       /**
        * Which entry is open for managing, as `share:dashboard` or `tool:storybook`; '' for none.
        *
@@ -130,36 +133,9 @@ export default {
      * say what *can* be attached as what is: the agent knows the four, and the person looking at
      * the page should not have to.
      */
-    /**
-     * The sites this panel builds - the branch's Rancher dashboard and its Storybook, each an
-     * Installation of the dashboard-preview App - with what each is doing now. A share an agent
-     * made is listed beside them (agentMade), not folded into one of these: it is a different App
-     * under its own name, managed where it was made.
-     */
-    shareRows() {
-      return [
-        { kind: 'dashboard', label: 'Rancher dashboard', icon: 'icon-longhorn', what: 'This branch\'s dashboard, built and served on a public address' },
-        { kind: 'storybook', label: 'Storybook', icon: 'icon-folder', what: 'This branch\'s Storybook, built and served on a public address' },
-      ].map((row) => {
-        const state = this.shares[row.kind];
-        // Whether a share EXISTS, which is not the same as whether it is serving yet. The buttons
-        // key off this - offering "Build" for one that exists would try to create a second
-        // Installation under a name that is derived and therefore taken.
-        const up = !!state?.exists;
-        const status = up ? (state.state || 'building') : 'absent';
-
-        return {
-          ...row,
-          state,
-          up,
-          status,
-          statusText: { absent: 'not shared', building: 'building', serving: 'serving', failed: 'failed' }[status] || status,
-          // Where to go, when there is somewhere: the public name first, else the proxied url.
-          href:       state?.host ? `https://${ state.host }` : (state?.url || ''),
-          where:      state?.rancherUrl || '',
-          whereName:  (this.ranchers.find((r) => r.url === state?.rancherUrl) || {}).name || '',
-        };
-      });
+    /** Every share this workspace has, one row each, whoever made it (static-shares.mjs). */
+    sites() {
+      return staticSites({ shares: this.shares, agentMade: this.agentMade, ranchers: this.ranchers });
     },
 
     /**
@@ -170,15 +146,16 @@ export default {
      * opens the list of everything this workspace is sharing says it in one place.
      */
     sharesEntry() {
-      const shared = this.shareRows.filter((row) => row.up).length + this.agentMade.length;
-      const building = this.shareRows.some((row) => row.status === 'building');
+      const shared = this.sites.length;
+      const building = this.sites.some((site) => site.status === 'building');
 
       return {
         id:     'shares',
         kind:   'shares',
         label:  'Static site share',
         icon:   'icon-globe',
-        what:   'Static builds of this branch - its dashboard and its Storybook, and any an agent made - served on public addresses.',
+        what:   STATIC_SHARE_COPY.what,
+        why:    STATIC_SHARE_COPY.why,
         up:     shared > 0,
         state:  building ? 'building' : shared ? `${ shared } shared` : 'none shared',
         // ── workspace design ── the link's badge: how many are shared, or that one is building; none says nothing.
@@ -391,72 +368,17 @@ export default {
       }
       // The other kind of share, which this panel used to be blind to.
       this.agentMade = await agentShares(this.$store, this.workspace).catch(() => []);
-      if (!this.ranchers.length) {
+      // Only to name the Rancher a built dashboard talks to, so only once there is one.
+      if (!this.ranchers.length && Object.values(this.shares).some((state) => state?.exists)) {
         this.ranchers = (await listRanchers(this.$store).catch(() => []))
           .filter((r) => r.url && (r.kind === 'host' || r.phase === 'ready'));
       }
+      this.sharesRead = true;
     },
 
-    /**
-     * Build it and serve it.
-     *
-     * The host is the starred Rancher's node when there is one, and this cluster otherwise -
-     * `preferredShareHost` already decides that, and deciding it again here would be a second
-     * opinion to keep in step. Which RANCHER the build talks to is a separate choice and is
-     * the select beside the row.
-     */
-    async share(kind, target = '') {
-      this.shareBusy = kind;
-      try {
-        const host = await preferredShareHost(this.$store);
-
-        await shareWorkspace(this.$store, this.workspace, kind, target, 'local', host);
-        this.$emit('notice', `The ${ kind } share is building. The link appears here when it is up.`);
-        await this.readShares();
-      } catch (e) {
-        this.$emit('error', e);
-      } finally {
-        this.shareBusy = '';
-      }
-    },
-
-    /** Build it again from the branch as it is now. */
-    async rebuild(kind) {
-      this.shareBusy = kind;
-      try {
-        /*
-         * The cluster the share is actually ON, not `local`.
-         *
-         * rebuildPreview deletes the share's pods to make it build again, and it looks for
-         * them on the cluster it is given. Hardcoding `local` meant that for every share with
-         * a public sslip address - which is exactly the ones hosted on a Rancher instance's
-         * node - it listed pods on the wrong cluster, found none, deleted nothing, and the
-         * panel said "the share is rebuilding" while nothing happened. `shareWorkspace` has
-         * always used `state.hostedOn || host.id`; this did not.
-         */
-        await rebuildPreview(this.workspace, this.shares[kind]?.hostedOn || 'local', kind);
-        this.$emit('notice', `The ${ kind } share is rebuilding from the branch as it is now.`);
-        await this.readShares();
-      } catch (e) {
-        this.$emit('error', e);
-      } finally {
-        this.shareBusy = '';
-      }
-    },
-
-    /**
-     * A Rancher was picked: share it, or point an existing share at it.
-     *
-     * One handler for both, because from here they are the same act - "serve this branch,
-     * talking to that Rancher" - and which code path it takes is just whether a build exists.
-     */
-    /**
-     * Open one entry's view. The shares are read again as their list opens, so it says what is
-     * being shared now - and the Ranchers with them, which only a share's choices need.
-     */
+    /** Open one entry's view. The shares are read again as their list opens, so it says what is being shared now. */
     openEntry(entry) {
       this.open = entry.id;
-      this.picking = '';
       if (entry.shares) {
         this.readShares().catch(() => {});
       }
@@ -464,52 +386,21 @@ export default {
 
     closeEntry() {
       this.open = '';
-      this.picking = '';
+    },
+
+    /**
+     * An example prompt pressed: into this workspace's conversation, sent by the rail (its sendPrompt, which asks for
+     * the coding agent first and starts a conversation when there is none), as the pull request view's prompts are.
+     * The sheet closes so the conversation it went to is what is in view.
+     */
+    sendPrompt(prompt) {
+      this.$emit('prompt', sharePromptSent(prompt));
+      this.closeEntry();
     },
 
     /** The lease a tool is attached for, said in the Renew button rather than left to be guessed. */
     leaseMinutes() {
       return DEFAULT_LEASE_MINUTES;
-    },
-
-    async chose(url) {
-      const kind = this.picking;
-
-      this.picking = '';
-      if (!kind || !url) {
-        return;
-      }
-      /*
-       * `exists`, not the object.
-       *
-       * previewState answers with a FULL PreviewState whose `exists` is false when there is no
-       * share - name, kind, empty url, `state: 'absent'` - so `this.shares[kind]` is truthy the
-       * moment the panel has polled once. Branching on the object meant every press took the
-       * retarget path and nothing was ever created: the modal closed, the row stayed "not
-       * built", and no share appeared.
-       */
-      if (this.shares[kind]?.exists) {
-        await this.retarget(kind, url);
-      } else {
-        await this.share(kind, url);
-      }
-    },
-
-    /** Point the built share at another Rancher. A build is routed, so this rebuilds it. */
-    async retarget(kind, url) {
-      if (!url) {
-        return;
-      }
-      this.shareBusy = kind;
-      try {
-        await retargetPreview(this.$store, this.workspace, kind, url);
-        this.$emit('notice', `The ${ kind } share now talks to ${ url }; it is rebuilding for it.`);
-        await this.readShares();
-      } catch (e) {
-        this.$emit('error', e);
-      } finally {
-        this.shareBusy = '';
-      }
     },
 
     async unshare(kind) {
@@ -518,7 +409,7 @@ export default {
         await removePreview(this.$store, this.workspace, kind);
         this.shares = { ...this.shares, [kind]: null };
         this.$emit('notice', `The ${ kind === 'storybook' ? 'Storybook' : 'dashboard' } site is taken down.`);
-        // The list stays open: it holds the other sites, and this one's Build button.
+        // The list stays open: it holds the other sites, or the prompts that make one.
         await this.readShares();
       } catch (e) {
         this.$emit('error', e);
@@ -616,24 +507,6 @@ export default {
       }
     },
 
-    siteTone(status) {
-      return status === 'serving' ? 'done' : status === 'building' ? 'attention' : status === 'failed' ? 'error' : 'muted';
-    },
-
-    siteFacts(site) {
-      const rows = [];
-
-      if (site.href) {
-        rows.push({ k: 'Address', v: site.href });
-      }
-      rows.push({ k: 'Talks to', v: site.whereName || site.where || 'nothing yet' });
-      if (site.status === 'failed' && site.state?.detail) {
-        rows.push({ k: 'Why', v: site.state.detail });
-      }
-
-      return rows;
-    },
-
     liveFacts(live) {
       const rows = [{ k: 'State', v: this.opened?.state || '' }];
 
@@ -697,209 +570,70 @@ export default {
     :title="opened.label"
     @close="closeEntry"
   >
-    <!-- Picking the Rancher is a step inside this view, not a second window over it. -->
-    <Stack
-      v-if="picking"
-      gap="4"
-    >
-      <UiText
-        as="p"
-        size="sm"
-        tone="muted"
-      >
-        Which Rancher should this build talk to?
-      </UiText>
-      <UiText
-        v-if="!ranchers.length"
-        as="p"
-        size="sm"
-        tone="muted"
-      >
-        No Rancher is ready to point at. This Rancher is always an option once the page has
-        read it; an instance appears here when it is up.
-      </UiText>
-      <Stack
-        v-else
-        gap="3"
-      >
-        <Card
-          v-for="r in ranchers"
-          :key="r.id"
-          as="button"
-          type="button"
-          interactive
-          tone="raised"
-          gap="1"
-          :disabled="!!shareBusy"
-          @click="chose(r.url)"
-        >
-          <UiText weight="semibold">
-            {{ r.name }}
-          </UiText>
-          <UiText
-            size="sm"
-            tone="muted"
-            mono
-          >
-            {{ r.url }}
-          </UiText>
-        </Card>
-      </Stack>
-      <Row
-        gap="2"
-        wrap
-      >
-        <UiButton
-          variant="secondary"
-          size="small"
-          @click="picking = ''"
-        >
-          Cancel
-        </UiButton>
-      </Row>
-    </Stack>
-
     <!--
-      Every static site this workspace shares, one row each: what it is, whether it is up, where
-      it is and what it talks to, and what can be done to it. The two this panel builds can be
-      built, rebuilt, pointed at another Rancher and released here; an agent's is listed with
-      its address and managed where it was made.
+      Every static site this workspace shares, one row each, whoever made it: what it is, whether it is up, its
+      link, and Open. One the sheet built before (static-shares.mjs) keeps its Release; an agent's is managed where it
+      was made. With none, two prompts that ask the agent for one, each sent to this workspace's conversation on a
+      press, or copied.
     -->
     <Stack
-      v-else-if="opened.shares"
+      v-if="opened.shares"
       gap="4"
+      data-testid="static-site-sheet"
     >
-      <UiText
-        as="p"
-        size="sm"
-        tone="muted"
+      <Stack gap="2">
+        <UiText as="p">
+          {{ opened.what }}
+        </UiText>
+        <UiText
+          as="p"
+          size="sm"
+          tone="secondary"
+        >
+          {{ opened.why }}
+        </UiText>
+      </Stack>
+      <Stack
+        v-if="sites.length"
+        gap="4"
       >
-        {{ opened.what }}
-      </UiText>
-      <Stack gap="4">
         <Section
-          v-for="site in shareRows"
-          :key="site.kind"
+          v-for="site in sites"
+          :key="site.key"
           boxed
           level="4"
           :icon="site.icon"
-          :title="site.label"
-          :data-testid="`static-site-${ site.kind }`"
+          :title="site.title"
+          :data-testid="site.testid"
         >
           <template #actions>
             <UiBadge
-              :tone="siteTone(site.status)"
+              :tone="site.tone"
               size="xs"
             >
               {{ site.statusText }}
             </UiBadge>
           </template>
           <Stack gap="3">
-            <UiFacts
-              v-if="site.up"
-              :rows="siteFacts(site)"
-            >
+            <UiFacts :rows="site.facts">
               <template #[`value:Address`]="{ row }">
-                <UiLink
-                  :href="row.v"
-                  external
-                >
-                  {{ row.v }}
-                </UiLink>
-              </template>
-            </UiFacts>
-            <UiText
-              v-else
-              as="p"
-              size="sm"
-              tone="muted"
-            >
-              {{ site.what }}.
-            </UiText>
-            <Row
-              gap="2"
-              wrap
-            >
-              <template v-if="site.up">
-                <UiLink
-                  v-if="site.href"
-                  :href="site.href"
-                  external
-                >
-                  <UiButton
-                    variant="primary"
-                    size="small"
-                  >
-                    Open
-                  </UiButton>
-                </UiLink>
-                <UiButton
-                  variant="secondary"
-                  size="small"
-                  :disabled="!!shareBusy"
-                  title="Build it again from the branch as it is now."
-                  @click="rebuild(site.kind)"
-                >
-                  {{ shareBusy === site.kind ? 'Working…' : 'Rebuild' }}
-                </UiButton>
-                <UiButton
-                  variant="secondary"
-                  size="small"
-                  :disabled="!!shareBusy"
-                  title="Point it at another Rancher. A build is routed for its target, so this rebuilds it."
-                  @click="picking = site.kind"
-                >
-                  Point at another Rancher
-                </UiButton>
-                <UiButton
-                  variant="secondary"
-                  size="small"
-                  :disabled="!!shareBusy"
-                  title="Take this site down."
-                  @click="unshare(site.kind)"
-                >
-                  Release
-                </UiButton>
-              </template>
-              <UiButton
-                v-else
-                variant="primary"
-                size="small"
-                :disabled="!!shareBusy"
-                @click="picking = site.kind"
-              >
-                {{ shareBusy === site.kind ? 'Building…' : 'Build and share' }}
-              </UiButton>
-            </Row>
-          </Stack>
-        </Section>
-        <Section
-          v-for="a in agentMade"
-          :key="a.name"
-          boxed
-          level="4"
-          icon="icon-globe"
-          :title="a.suffix || a.name"
-          data-testid="static-site-agent"
-        >
-          <template #actions>
-            <UiBadge
-              tone="muted"
-              size="xs"
-            >
-              made by the agent
-            </UiBadge>
-          </template>
-          <Stack gap="3">
-            <UiFacts :rows="[{ k: 'Address', v: a.url || '' }]">
-              <template #[`value:Address`]="{ row }">
-                <UiLink
+                <Row
                   v-if="row.v"
-                  :href="row.v"
-                  external
+                  gap="1"
+                  align="center"
                 >
-                  {{ row.v }}
-                </UiLink>
+                  <UiLink
+                    :href="row.v"
+                    external
+                  >
+                    {{ row.v }}
+                  </UiLink>
+                  <UiCopyButton
+                    :text="row.v"
+                    label="Copy link"
+                    data-testid="static-site-copy-link"
+                  />
+                </Row>
                 <UiText
                   v-else
                   tone="muted"
@@ -909,6 +643,7 @@ export default {
               </template>
             </UiFacts>
             <UiText
+              v-if="site.agent"
               as="p"
               size="sm"
               tone="muted"
@@ -917,12 +652,13 @@ export default {
               rebuild it or take it down.
             </UiText>
             <Row
-              v-if="a.url"
+              v-if="site.href || site.kind"
               gap="2"
               wrap
             >
               <UiLink
-                :href="a.url"
+                v-if="site.href"
+                :href="site.href"
                 external
               >
                 <UiButton
@@ -932,10 +668,76 @@ export default {
                   Open
                 </UiButton>
               </UiLink>
+              <UiButton
+                v-if="site.kind"
+                variant="secondary"
+                size="small"
+                :disabled="!!shareBusy"
+                title="Take this site down."
+                @click="unshare(site.kind)"
+              >
+                {{ shareBusy === site.kind ? 'Working…' : 'Release' }}
+              </UiButton>
             </Row>
           </Stack>
         </Section>
       </Stack>
+      <Stack
+        v-else-if="sharesRead"
+        gap="3"
+        data-testid="static-site-empty"
+      >
+        <UiText
+          as="p"
+          weight="semibold"
+        >
+          Nothing is shared yet
+        </UiText>
+        <UiText
+          as="p"
+          size="sm"
+          tone="secondary"
+        >
+          Ask the agent for one. A press sends the prompt to this workspace's conversation.
+        </UiText>
+        <Stack gap="2">
+          <Row
+            v-for="prompt in SHARE_PROMPTS"
+            :key="prompt.id"
+            gap="2"
+            align="center"
+          >
+            <Box fill>
+              <Card
+                as="button"
+                type="button"
+                interactive
+                tone="raised"
+                gap="1"
+                title="Send to this workspace's conversation"
+                :data-prompt="prompt.id"
+                data-testid="static-site-prompt"
+                @click="sendPrompt(prompt)"
+              >
+                <UiText>{{ prompt.text }}</UiText>
+              </Card>
+            </Box>
+            <UiCopyButton
+              :text="prompt.text"
+              label="Copy prompt"
+              data-testid="static-site-prompt-copy"
+            />
+          </Row>
+        </Stack>
+      </Stack>
+      <UiText
+        v-else
+        as="p"
+        size="sm"
+        tone="muted"
+      >
+        Reading…
+      </UiText>
     </Stack>
 
     <!-- The workspace's own dev server: the one thing that can be done to it. -->

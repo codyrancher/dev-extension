@@ -54,7 +54,9 @@ export const SCREENS = {
   'idle-titled-rule-captured-2.1.332.txt': { type: null, composer: true },
   'plan-long-captured-2.1.332.txt':        { type: 'plan', blocking: true, reply: 'feedback', scrolledPlan: true },
   'plan-approval-captured-2.1.332.txt':    { type: 'plan', blocking: true, options: ['Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session', 'Yes, manually approve edits', 'Tell Claude what to change'], reply: 'feedback', plan: 'Dummy plan (chat UI test)\n\nThere is no real work.\n\n1. After approval, reply plan test done.' },
-  'idle-classic-captured.txt':             { type: null, notices: { update: true } },
+  'idle-classic-captured.txt':             { type: null, notices: { update: 'installed' } },
+  // idle-classic-captured with its update line as 2.1.337 draws a failed one.
+  'auto-update-failed.txt':                { type: null, notices: { update: 'failed' } },
   'login-method-captured.txt':             { type: 'login-method', blocking: true, press: 'keys', options: ['Claude account with subscription', 'Anthropic Console account', '3rd-party platform'] },
   'login-method-fullscreen-2.1.332.txt':   { type: 'login-method', blocking: true, press: 'keys', options: ['Claude account with subscription', 'Anthropic Console account', '3rd-party platform'] },
   'login-oauth-url-captured.txt':          { type: 'picker', blocking: true, login: true },
@@ -135,7 +137,7 @@ export const CLI_STRINGS = [
   'Quick safety check', 'Yes, I trust this folder', 'Select login method:', 'Paste code here', 'What do you want to do?', 'New MCP server found in', 'requests your input',
   'Restore code and conversation', 'Choose the text style', 'How is Claude doing this session?', 'Would you like to proceed?', 'Ready to code?',
   // What only the screen says (paneNotices).
-  'Usage limit reached', 'ontinuing automatically', 'Compacting conversation', 'will retry in',
+  'Usage limit reached', 'ontinuing automatically', 'Compacting conversation', 'will retry in', 'Update installed', 'Auto-update failed',
   // Transcript records (chat-transcript.mjs, chat-state.mjs).
   'local_command', 'isApiErrorMessage', 'away_summary', 'compact_boundary', 'task-notification', 'queued_command', 'hook_system_message', 'hook_non_blocking_error',
   'hook_cancelled', 'auto-continuation', 'cross-session-message', 'cutUuid', 'continued-in', 'turn_duration', 'stop_hook_summary', 'queue-operation', 'Monitor event',
@@ -230,7 +232,7 @@ export function verifyScreens(dir = path.join(FIXTURES, 'screens')) {
       const n = paneNotices(text);
 
       for (const [k, v] of Object.entries(want.notices)) {
-        const ok = k === 'retry' ? JSON.stringify(n.retry) === JSON.stringify(v) : k === 'resume' ? n.resume?.at === v : !!n[k] === !!v;
+        const ok = k === 'retry' ? JSON.stringify(n.retry) === JSON.stringify(v) : k === 'resume' ? n.resume?.at === v : k === 'update' ? n.update === v : !!n[k] === !!v;
 
         if (!ok) {
           fail(`notice ${ k } read as ${ JSON.stringify(n[k]) }, expected ${ JSON.stringify(v) }`);

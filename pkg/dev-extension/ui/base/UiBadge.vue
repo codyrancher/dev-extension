@@ -62,7 +62,8 @@ export default {
   &--tone-attention,
   &--tone-asking,
   &--tone-waiting,
-  &--tone-error {
+  &--tone-error,
+  &--tone-info {
     color:      var(--ui-badge-tint);
     background: color-mix(in srgb, var(--ui-badge-tint) var(--dev-badge-fill), var(--body-bg));
   }
@@ -74,5 +75,6 @@ export default {
   &--tone-asking    { --ui-badge-tint: var(--status-asking); }
   &--tone-waiting   { --ui-badge-tint: var(--status-waiting); }
   &--tone-error     { --ui-badge-tint: var(--status-error); }
+  &--tone-info      { --ui-badge-tint: var(--status-info); }
 }
 </style>

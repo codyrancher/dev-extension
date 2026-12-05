@@ -841,10 +841,7 @@ export async function gatherEvidence(workspace: string, status: WorkspaceStatus,
     // The description as well as the comments. It was only the comments, so a recording in the
     // pull request's own body - which is where the demo of the change usually is - stayed a bare
     // link while the same recording in a comment under it played.
-    const urls = [...new Set([
-      ...assetUrls(String(d.meta?.body || '')),
-      ...[...(d.reviewComments || []), ...(d.discussion || [])].flatMap((c: Json) => assetUrls(String(c.body || ''))),
-    ])].slice(0, 40);
+    const urls = bodyAssetUrls(d).slice(0, 40);
 
     if (!urls.length) {
       return;
@@ -898,10 +895,7 @@ export async function recomposeEvidence(workspace: string, status: WorkspaceStat
   }
   const before = held.have.d;
   const have: Sources = { ...held.have, d, failed: { ...held.have.failed, pr: false } };
-  const urls = [...new Set([
-    ...assetUrls(String(d.meta?.body || '')),
-    ...[...(d.reviewComments || []), ...(d.discussion || [])].flatMap((c: Json) => assetUrls(String(c.body || ''))),
-  ])].slice(0, 40).filter((u) => !(u in (have.kinds || {})));
+  const urls = bodyAssetUrls(d).slice(0, 40).filter((u) => !(u in (have.kinds || {})));
 
   if (urls.length) {
     const kinds = await Promise.all(urls.map((u) => ghAssetKind(u)));
@@ -1727,9 +1721,27 @@ const ASSET_SOURCE = 'https:\\/\\/(?:github\\.com\\/user-attachments\\/(?:assets
 
 const isAsset = (url: string) => new RegExp(`^${ ASSET_SOURCE }$`).test(url) || /githubusercontent\.com\//.test(url);
 
-/** The attachment URLs a body carries, for asking what they are before drawing them. */
+/**
+ * The attachment URLs a body carries, for asking what they are before drawing them. Without the punctuation after
+ * one ("…/assets/<id>."), which GitHub's autolink leaves out of the link too, so the two agree on the address.
+ */
 export function assetUrls(text: string): string[] {
-  return [...new Set((text || '').match(new RegExp(ASSET_SOURCE, 'g')) || [])];
+  return [...new Set(((text || '').match(new RegExp(ASSET_SOURCE, 'g')) || []).map((u) => u.replace(/[?!.,:;*_~]+$/, '')))];
+}
+
+/**
+ * Every attachment URL in the bodies a pull request is drawn with: the description, the reviews' summaries, the threads
+ * and the comments under it, and what is not on GitHub yet, the replies an agent drafted and the findings. The drafts
+ * and findings were left out, so a recording in a drafted reply stayed a bare address on the Replies tab while the
+ * same recording, once posted, played (2026-12-04).
+ */
+export function bodyAssetUrls(d: Json, reviews: Json[] | null = null): string[] {
+  const bodies = [
+    d?.meta?.body,
+    ...[...(reviews || d?.reviews || []), ...(d?.reviewComments || []), ...(d?.discussion || []), ...(d?.replyDrafts || []), ...(d?.localComments || [])].map((c: Json) => c?.body),
+  ];
+
+  return [...new Set(bodies.flatMap((body) => assetUrls(String(body || ''))))];
 }
 
 /**
@@ -1737,7 +1749,7 @@ export function assetUrls(text: string): string[] {
  * drawn - an image as an image, a recording as a player, through the API with the token,
  * since the browser cannot load them from GitHub itself. A bare attachment URL on a line of
  * its own is what GitHub turns into a player, and it is turned into one here too, when the
- * API said it is a video; an unknown one stays a link.
+ * API said it is a video; one that cannot be shown here is a link to it on GitHub, named.
  */
 /** The marker an agent writes to place its own evidence in a comment: `[[attach:name.png]]`. */
 const ATTACHED = /\[\[attach:([^\]]+)\]\]/g;
@@ -1802,10 +1814,69 @@ const VIDEO_EXT: Record<string, string> = {
  * screen opens every recording in the same body side by side, filling the window. `#t=2`, because
  * the first frames of a recording of a page are usually the page before it has painted.
  */
-export function videoFrame(src: string, name: string, caption: string): string {
-  return `<span class="md-video" role="button" tabindex="0" data-video="${ escapeHtml(src) }" data-name="${ escapeHtml(name) }" data-caption="${ escapeHtml(caption) }" title="Play the recording"><video src="${ escapeHtml(src) }#t=2" preload="metadata" muted playsinline></video><span class="md-video__play" aria-hidden="true"></span><button type="button" class="md-video__fill" data-fill title="Fill the screen with the recordings in this comment, side by side">&#x2922; Fill screen</button></span>`;
+export function videoFrame(src: string, name: string, caption: string, github = '', type = ''): string {
+  const ext = (/\.(\w+)$/.exec(name)?.[1] || '').toLowerCase();
+  const playable = VIDEO_EXT[type] ? type : Object.keys(VIDEO_EXT).find((t) => VIDEO_EXT[t] === ext) || '';
+
+  // `data-type` and the hidden way out are for UiRichText, which puts the way out in the frame's place when this
+  // browser cannot play the type (WebM on an iPhone) or the recording fails to load: never an empty frame.
+  return `<span class="md-video" role="button" tabindex="0" data-video="${ attrText(src) }" data-name="${ attrText(name) }" data-caption="${ attrText(caption) }" data-type="${ playable }" title="Play the recording"><video src="${ attrText(src) }#t=2" preload="metadata" muted playsinline></video><span class="md-video__play" aria-hidden="true"></span><button type="button" class="md-video__fill" data-fill title="Fill the screen with the recordings in this comment, side by side">&#x2922; Fill screen</button><span class="md-video__fallback" hidden>${ mediaFallback(github || src, github ? 'Open the video on GitHub' : 'Open the recording', name) }</span></span>`;
 }
 
+/** Text for an attribute value: escapeHtml leaves quotes alone, and a name or a caption can hold one. */
+function attrText(text: string): string {
+  return escapeHtml(String(text || '')).replace(/"/g, '&quot;');
+}
+
+/** Text as marked wrote it, entities and all, back to the text, so it can be escaped once for where it goes. */
+function markedText(html: string): string {
+  return String(html || '').replace(/&quot;/g, '"').replace(/&#39;/g, '\'').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * An attachment that cannot be shown here, as a way to it: what to press and the file's name, in place of the picture or
+ * the player. Never the bare address, and never an empty frame, which is what a recording too large to send, one dev-api
+ * could not read, or WebM on an iPhone used to leave.
+ */
+export function mediaFallback(href: string, label: string, name: string): string {
+  return `<a class="md-media-fallback" target="_blank" rel="noopener" href="${ attrText(href) }"><span class="md-media-fallback__label">${ escapeHtml(label) }</span><span class="md-media-fallback__name">${ escapeHtml(name) }</span></a>`;
+}
+
+/**
+ * An attachment's file name: the last part of its address, with the extension its type gives when it has none. `kind` is
+ * a type or what ghAssetKind answered (`too-large video/webm`).
+ */
+export function assetName(url: string, kind = ''): string {
+  const last = decodeURIComponent(url.replace(/[?#].*$/, '').split('/').pop() || '') || 'attachment';
+  const ext = VIDEO_EXT[String(kind).split(' ').pop() || ''] || '';
+
+  return ext && !/\.\w{2,5}$/.test(last) ? `${ last }.${ ext }` : last;
+}
+
+/**
+ * A GitHub attachment that is a recording, as what draws it: the player, or the way to it on GitHub when dev-api will
+ * not send it. Null for anything else, which its caller draws.
+ */
+function recordingOf(href: string, kind: string, name: string): string | null {
+  const [, large, type] = /^(too-large )?(.*)$/.exec(kind) || [];
+
+  if (!/^video\//.test(type || '')) {
+    return null;
+  }
+
+  return large ? mediaFallback(href, 'Open the video on GitHub', name) : videoFrame(ghAssetUrl(href), name, '', href, type);
+}
+
+/** Whether an address is one of GitHub's attachments, as assetUrls finds them: what dev-api is asked about. */
+const isAttachment = (url: string) => new RegExp(`^${ ASSET_SOURCE }$`).test(url);
+
+/**
+ * `kinds` is what ghAssetKind answered for each attachment: a picture is drawn as one and a recording as a player,
+ * anywhere in the body - a bare address, a link with a name, or image syntax around a recording. One too large to send,
+ * one dev-api could not read (`failed`), or one not asked about yet is a link to it on GitHub with its name, where a
+ * bare address used to be left.
+ */
 export function renderBody(text: string, kinds: Record<string, string> = {}, evidence?: { pr: number; attachments: LocalAttachment[] }, repo = DEFAULT_REPO): string {
   let html = linkRefs(renderMd(text || ''), repo);
 
@@ -1813,19 +1884,43 @@ export function renderBody(text: string, kinds: Record<string, string> = {}, evi
     html = placeAttached(html, evidence.pr, evidence.attachments || []);
   }
 
-  html = html.replace(/<img([^>]*?)\ssrc="(https:\/\/[^"]+)"/g, (m, attrs, src) => (isAsset(src) ? `<img${ attrs } src="${ ghAssetUrl(src) }" loading="lazy"` : m));
-  // A bare attachment URL on its own - what GitHub itself turns into a player or a picture.
-  html = html.replace(/<a target="_blank" rel="noopener" href="(https:\/\/[^"]+)">([^<]*)<\/a>/g, (m, href, label) => {
-    if (label !== href || !isAsset(href)) {
+  html = html.replace(/<img([^>]*?)\ssrc="(https:\/\/[^"]+)"([^>]*)>/g, (m, before, escaped, after) => {
+    const src = markedText(escaped);
+
+    if (!isAsset(src)) {
       return m;
     }
-    const kind = kinds[href] || '';
+    const kind = kinds[src] || '';
+    const name = markedText(/\salt="([^"]*)"/.exec(`${ before }${ after }`)?.[1] || '') || assetName(src, kind);
 
-    if (/^video\//.test(kind)) {
-      return videoFrame(ghAssetUrl(href), `recording.${ VIDEO_EXT[kind] || 'mp4' }`, '');
+    if (kind.startsWith('too-large image/')) {
+      return mediaFallback(src, 'Open the image on GitHub', name);
+    }
+
+    return recordingOf(src, kind, name) ?? `<img${ before } src="${ ghAssetUrl(src) }" loading="lazy"${ after }>`;
+  });
+  // An attachment's address - what GitHub itself turns into a player or a picture when it is bare.
+  html = html.replace(/<a target="_blank" rel="noopener" href="(https:\/\/[^"]+)">([^<]*)<\/a>/g, (m, escaped, label) => {
+    const href = markedText(escaped);
+
+    if (!isAsset(href)) {
+      return m;
+    }
+    const bare = label === escaped;
+    const kind = kinds[href] || '';
+    const recording = recordingOf(href, kind, bare ? assetName(href, kind) : markedText(label));
+
+    if (recording) {
+      return recording;
+    }
+    if (!bare) {
+      return m;
     }
     if (/^image\//.test(kind)) {
-      return `<a target="_blank" rel="noopener" href="${ href }"><img src="${ ghAssetUrl(href) }" alt="attachment" loading="lazy"></a>`;
+      return `<a target="_blank" rel="noopener" href="${ escaped }"><img src="${ ghAssetUrl(href) }" alt="attachment" loading="lazy"></a>`;
+    }
+    if (isAttachment(href) && (!kind || kind === 'failed' || kind.startsWith('too-large '))) {
+      return mediaFallback(href, `Open the ${ kind.startsWith('too-large image/') ? 'image' : 'attachment' } on GitHub`, assetName(href, kind));
     }
 
     return m;

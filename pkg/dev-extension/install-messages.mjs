@@ -449,6 +449,72 @@ export function installBrowserComing(row) {
   return row?.status === 'running' || row?.status === 'failed';
 }
 
+/**
+ * How long the shared browser's Chromium is given to answer once its pod runs, before a read it does not answer is
+ * a fault. Its row is Ready as soon as the container starts, and on a new Rancher (lap 5) Chromium first answered
+ * 30 to 60 s after that, while the desktop and a new profile were made.
+ */
+export const INSTALL_BROWSER_ANSWER_MS = 2 * 60_000;
+
+/** How often a page reads the shared browser again while it is starting. */
+export const INSTALL_BROWSER_ASK_EVERY_MS = 5_000;
+
+/** When the newest container of `pods` started running (ms, the cluster's clock), 0 when none runs. */
+export function installPodsRunningSince(pods) {
+  let since = 0;
+
+  for (const pod of pods || []) {
+    for (const container of pod?.status?.containerStatuses || []) {
+      since = Math.max(since, Date.parse(container?.state?.running?.startedAt || '') || 0);
+    }
+  }
+
+  return since;
+}
+
+/** Where setup's row has the shared browser, to notice it arriving: `downloading`, `coming` (starting or failed) or `there`. */
+export function installBrowserPhase(row) {
+  if (!installBrowserComing(row)) {
+    return 'there';
+  }
+
+  return row.downloading ? 'downloading' : 'coming';
+}
+
+/** The row stopped downloading, or the browser is there: what was read of it before says nothing about it now. */
+export function installBrowserArrived(prev, next) {
+  return !!prev && prev !== next && (prev === 'downloading' || next === 'there');
+}
+
+/**
+ * What a page may say from a read of the shared browser itself, its contexts or its github.com session (an answer
+ * with `reachable`), beside setup's row (lap 5's R2). Tools was open as the browser arrived and showed the read it
+ * took while the image downloaded, "not answering", beside Sign in: the hub sends a path only when its answer changes,
+ * and every read until Chromium answered said the same.
+ *   `coming`   the row is downloading, starting or failed: its words say so, and nothing of the read;
+ *   `reading`  nothing read since this page saw the row arrive (`upAt`), or nothing read at all: say nothing yet;
+ *   `starting` read since, not answering, within INSTALL_BROWSER_ANSWER_MS of its pod starting (`runningSince`, or
+ *              `upAt` for a row without one);
+ *   `up`       it answered;
+ *   `down`     it did not answer, and has had its time: the read's words are a fault.
+ * `read` is `{ value, at }`, the answer and when it was asked for or arrived; `upAt` is 0 when the page never saw the
+ * row arrive.
+ */
+export function installBrowserReading(row, read, { upAt = 0, now }) {
+  if (installBrowserComing(row)) {
+    return 'coming';
+  }
+  if (!read?.value || read.at < upAt) {
+    return 'reading';
+  }
+  if (read.value.reachable !== false) {
+    return 'up';
+  }
+  const since = row?.runningSince || upAt;
+
+  return since && now - since < INSTALL_BROWSER_ANSWER_MS ? 'starting' : 'down';
+}
+
 /** What Tools says after the shared browser's state: what it is needed for. */
 export const INSTALL_BROWSER_TAIL = 'Workbench works without it; it is only needed to attach recordings to GitHub.';
 
@@ -475,11 +541,14 @@ export function installBrowserToolsLine(row, now, tail = INSTALL_BROWSER_TAIL) {
  * up (or before the row is read), `coming` (downloading or starting), `retrying` (a download cut off, waiting to try
  * again) or `failed`; `words` are its row's own ("Downloading", "Starting", "Download interrupted", "Failed");
  * `sentence` says what it downloads and for how long, or what happened, then `tail`; `message` is the failure under
- * its row (installRowMessage), null while it is only coming.
+ * its row (installRowMessage), null while it is only coming. `starting`: the row is Ready and the browser has not
+ * answered yet (installBrowserReading), which is said as a browser still starting (lap 5's R2).
  */
-export function installBrowserAccount(row, now, { tail = INSTALL_BROWSER_TAIL } = {}) {
+export function installBrowserAccount(row, now, { tail = INSTALL_BROWSER_TAIL, starting = false } = {}) {
   if (!installBrowserComing(row)) {
-    return {
+    return starting ? {
+      state: 'coming', words: installRowWords({ state: 'running' }), sentence: installBrowserToolsLine(null, now, tail), message: null,
+    } : {
       state: '', words: '', sentence: '', message: null,
     };
   }

@@ -2,8 +2,8 @@
 // The shared browser's setup state where it is next needed (P2's A3): on Tools, under the browser, after "Dev is installed."
 // has gone. Setup never waits for it, so what it downloads and for how long, a download cut off, or a failure is said
 // here in the words of setup's own row (install-messages.mjs), with Retry where a press helps. Draws nothing while it is
-// ready, or on a page that has not read it (a non-administrator's). `?browser-preview=` draws a state for a capture
-// (install-previews.mjs) and changes nothing else.
+// ready, or on a page that has not read it (a non-administrator's), unless `starting`: its row is Ready and it has not
+// answered yet (lap 5's R2). `?browser-preview=` draws a state for a capture (install-previews.mjs) and changes nothing else.
 import { Row, Stack, UiButton, UiStatusLine } from '../../ui';
 import { installState, retryClusterInstall, sharedBrowserRow } from '../../install-state';
 import { installBrowserAccount, installRowMessage } from '../../install-messages.mjs';
@@ -14,6 +14,14 @@ export default {
 
   components: {
     Row, Stack, UiButton, UiStatusLine,
+  },
+
+  props: {
+    /** Its row is Ready and its Chromium has not answered since (install-messages.mjs installBrowserReading). */
+    starting: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   data() {
@@ -30,7 +38,7 @@ export default {
 
     /** What is said of it: state `failed`, `retrying` (a download cut off, waiting to try again), `coming` or ''. */
     account() {
-      return installBrowserAccount(this.row, this.now);
+      return installBrowserAccount(this.row, this.now, { starting: this.starting });
     },
 
     state() {

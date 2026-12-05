@@ -251,11 +251,21 @@ export function countdownFrom(text, now = Date.now()) {
 /* ── What the screen says besides dialogs ────────────────────────────────────────────────────── */
 
 /**
+ * The CLI's own update line, beside or under its composer: "✔ Update installed · /restart to apply", or "· Restart to
+ * update" where its /restart is off, npm's "via npm · restart to apply", or a flag's own words after the dot.
+ */
+const UPDATE_INSTALLED = /\bUpdate installed\b[^\n]*·/;
+/** Its failures: "Auto-update failed · Run claude doctor", "Auto-update failed: no write permission…", "Couldn't update or restore". */
+const UPDATE_FAILED = /\bAuto-update failed\b|\bCouldn't update or restore\b/;
+
+/**
  * Things the conversation is doing that only its screen says, under a composer that is still
  * listening: an API retry, a compaction, an automatic resume after a usage limit, an update.
  *
+ * `update` is `installed` (a newer CLI is on disk and this one has to restart to run it), `failed`, or ''.
+ *
  * @param {string} paneText
- * @returns {{ retry: { error: string, inSeconds: number, attempt: number, of: number } | null, compacting: boolean, resume: { at: string, cancel: boolean } | null, update: string, context: string }}
+ * @returns {{ retry: { error: string, inSeconds: number, attempt: number, of: number } | null, compacting: boolean, resume: { at: string, cancel: boolean } | null, update: ''|'installed'|'failed', context: string }}
  */
 export function paneNotices(paneText) {
   const lines = screenLines(paneText).slice(-40);
@@ -270,6 +280,13 @@ export function paneNotices(paneText) {
   const status = (composer >= 0 ? lines.slice(Math.max(0, composer - 9), composer) : lines.slice(-8)).join('\n');
   const retry = /^\s*(?:⎿\s*)?API Error(?: \(([^)]*)\))?[^\n]*?will retry in (\d+)s(?:\s*·\s*attempt (\d+)\/(\d+))?[^\n]*(?:attempt|esc to interrupt)/im.exec(status);
   const resume = /(?:Usage limit reached[^\n]*?·\s*)?continuing automatically (?:at )?([^·\n]+?)\s*·\s*esc to cancel/i.exec(status);
+  /*
+   * The update line is drawn on the hint row just over the composer's rule, or in the footer under it, so it is read
+   * from there down and nowhere above: a reply that quotes "Update installed · /restart to apply" is text, and read
+   * anywhere in the last forty lines it would put a Restart button under a conversation with nothing to restart for.
+   */
+  const bottom = (composer >= 0 ? lines.slice(Math.max(0, composer - 4)) : lines.slice(-8)).join('\n');
+  const update = UPDATE_INSTALLED.test(bottom) ? 'installed' : (UPDATE_FAILED.test(bottom) ? 'failed' : '');
 
   return {
     retry:      retry ? {
@@ -277,7 +294,7 @@ export function paneNotices(paneText) {
     } : null,
     compacting: /^\s*[✻✽✶✳✢·∗*]\s*Compacting conversation…/m.test(status),
     resume:     resume ? { at: resume[1].trim(), cancel: true } : null,
-    update:     /Update installed · \/restart to apply/.test(flat) ? 'An update is installed; it applies when Claude restarts' : (/Auto-update failed/.test(flat) ? 'Claude could not update itself' : ''),
+    update,
     context:    /Context low \((\d+)% remaining\)/.exec(flat)?.[0] || '',
   };
 }
@@ -1110,6 +1127,34 @@ export function dialogFromState(state, paneText = '', picks = {}, more = {}) {
 /** Whether the screen still shows a composer: the conversation is listening. */
 export function paneHasComposer(paneText) {
   return composerAt(screenLines(paneText).slice(-60)) >= 0;
+}
+
+/** What the CLI draws in an empty composer: a suggestion on a new conversation's first prompt, and the queue's hint. */
+const COMPOSER_HINT = /^(?:Try "[^"\n]*"?|Press up to edit queued messages)$/;
+
+/**
+ * What is typed in the pane's own composer and not entered: its rows from the `❯` down to the rule under it, without
+ * the mark. '' for an empty box, a box showing only the CLI's hint, or no composer on screen. Anything else is words
+ * somebody typed at the terminal, or a paste the chat made that never went in, and a restart of the CLI drops them.
+ *
+ * @param {string} paneText
+ * @returns {string}
+ */
+export function composerDraft(paneText) {
+  const lines = screenLines(paneText).slice(-60);
+  const at = composerAt(lines);
+
+  if (at < 0) {
+    return '';
+  }
+  const rows = [lines[at].replace(/^\s*(?:❯|›|>)\s?/, '')];
+
+  for (let i = at + 1; i < lines.length && !/^\s*[─━]{3,}/.test(lines[i]); i++) {
+    rows.push(lines[i]);
+  }
+  const typed = rows.join('\n').trim();
+
+  return COMPOSER_HINT.test(typed) ? '' : typed;
 }
 
 /* ── Saying something while one is open ──────────────────────────────────────────────────────── */

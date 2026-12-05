@@ -103,16 +103,16 @@ test('N1: once the browser is up, Tools and Settings both go back to the session
 test('N1: Tools, its browser state and Settings read the one row, through sharedBrowserRow', () => {
   const state = read('install-state.ts');
 
-  assert.match(state, /export function sharedBrowserRow\(\): InstallStep \| null \{\n\s+return \(previewBrowserRow\(window\.location\.search\) as InstallStep \| null\) \|\| installState\.steps\.find\(\(s\) => s\.id === 'browser'\) \|\| null;/);
-  assert.match(read('pages/Tools.vue'), /return installBrowserComing\(sharedBrowserRow\(\)\);/);
+  assert.match(state, /export function sharedBrowserRow\(\): InstallStep \| null \{\n\s+return \(previewBrowserRow\(window\.location\.search\) as InstallStep \| null\) \|\| arrivingRow\(window\.location\.search\) \|\| installState\.steps\.find\(\(s\) => s\.id === 'browser'\) \|\| null;/);
+  assert.match(read('pages/Tools.vue'), /return installBrowserComing\(sharedBrowserRow\(\)\) \|\| this\.browserStarting;/);
   const shared = read('components/setup/SharedBrowserState.vue');
 
   assert.match(shared, /return this\.preview \|\| sharedBrowserRow\(\);/);
-  assert.match(shared, /return installBrowserAccount\(this\.row, this\.now\);/);
+  assert.match(shared, /return installBrowserAccount\(this\.row, this\.now, \{ starting: this\.starting \}\);/);
   assert.doesNotMatch(shared, /did not start\.'|was interrupted, and is being retried/, 'its words are install-messages.mjs\'s');
   const section = read('components/connect/ConnectionsSection.vue');
 
-  assert.match(section, /return installBrowserAccount\(sharedBrowserRow\(\), this\.now, \{ tail: '' \}\);/);
+  assert.match(section, /return installBrowserAccount\(sharedBrowserRow\(\), this\.now, \{ tail: '', starting: this\.browserStarting \}\);/);
   assert.match(section, /states\.browser = \{ \.\.\.states\.browser, setup: this\.browserSetup \};/);
   assert.match(section, /action === 'retry-browser' && !previewBrowserRow\(window\.location\.search\)\) \{\n(?:\s+\/\/.*\n)?\s+await retryClusterInstall\(\);/, 'a preview presses nothing');
   assert.match(section, /browserSessionPreview\(window\.location\.search, answer\)/, '?browser-preview=signed-out draws a new Rancher\'s session, as on Tools');

@@ -79,12 +79,20 @@ export function ghAssetUrl(url: string): string {
 
 const assetKinds = new Map<string, Promise<string>>();
 
-/** What an attachment is - `image/png`, `video/mp4` - asked once per URL. '' when unknown. */
+/**
+ * What an attachment is, asked once per URL: the type GitHub sent (`image/png`, `video/webm`), `too-large <type>` when
+ * dev-api will not send its bytes (it answers them 413), or `failed` when dev-api could not read it. renderBody draws
+ * each: a picture, a player, or a link to it on GitHub.
+ */
 export function ghAssetKind(url: string): Promise<string> {
   let kind = assetKinds.get(url);
 
   if (!kind) {
-    kind = api(`/my-work/gh-asset?meta=1&url=${ encodeURIComponent(url) }`).then((r: Json) => String(r?.type || '')).catch(() => '');
+    kind = api(`/my-work/gh-asset?meta=1&url=${ encodeURIComponent(url) }`).then((r: Json) => {
+      const type = String(r?.type || '');
+
+      return r?.tooBig ? `too-large ${ type }` : type || 'failed';
+    }).catch(() => 'failed');
     assetKinds.set(url, kind);
   }
 

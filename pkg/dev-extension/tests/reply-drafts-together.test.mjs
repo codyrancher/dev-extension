@@ -55,7 +55,8 @@ test('the panel: Mark good on each draft, no Send it, the count and Send the rep
   const section = read('components/review/FindingsSection.vue');
 
   assert.match(findings, /const good = drafts\.filter\(\(d\) => d\.status === 'approved'\)\.length;\n\n\s+return \{ all: drafts\.length, good, ready: good === drafts\.length \};/);
-  assert.match(section, /v-if="footerShown && replies && replies\.ready"[\s\S]*?testid="dev-replies-send"[\s\S]*?@pick="sendReplies"/);
+  // The footer's pick asks first (send), as every post does; sendReplies is what a yes runs.
+  assert.match(section, /v-if="footerShown && replies && replies\.ready"[\s\S]*?testid="dev-replies-send"[\s\S]*?@pick="send"/);
   assert.match(section, /`Send \$\{ t\.all \} repl\$\{ t\.all === 1 \? 'y' : 'ies' \}` : `Mark \$\{ t\.all - t\.good \} more to send`/);
   assert.match(section, /sendReplyDrafts\(this\.prNumber, this\.repo, how === 'send' \? \{\} : \{ rerequest: how === 'rerequest' \? 'only' : true \}\)/);
   assert.match(findings, /\{ id: 'sendRerequest', label: 'Send and re-request review', icon: 'icon-github' \}/);

@@ -18,7 +18,7 @@ import { APP_INSTANCE } from './config/constants';
 import {
   buildShare, workspaceBranch
 } from './workspace-tools';
-import { defaultRancher, ownRancherUrl, listRanchers } from './ranchers';
+import { ownRancherUrl } from './ranchers';
 import {
   acmeConfig, acmeRefusal, certState, EMPTY_ACME, CertState
 } from './acme';
@@ -76,26 +76,13 @@ export interface ShareHost {
 export const LOCAL_HOST: ShareHost = { id: 'local', fleet: 'local', ip: '' };
 
 /**
- * Where a share should be served from, when nobody says otherwise: a Rancher of the sidebar's.
+ * Where a share is served from, over a list of the sidebar's Ranchers somebody already has: the
+ * starred one when it is up, else any that is up, and this cluster only when none is. A Rancher
+ * instance has a public node and an ingress, so its share gets an sslip address a reviewer opens
+ * without an account here; this cluster serves only through its own login.
  *
- * That is the whole point of a share - a reviewer opens it without an account here. On this
- * cluster the only way in is this Rancher's service proxy, which asks for a login and is not a
- * link anyone outside can use; a Rancher instance has a public node and an ingress, so its
- * share gets an `<name>.dev-extension.<ip>.sslip.io` address that simply opens.
- *
- * The starred Rancher wins when it is up, since that is the one everything else here is
- * pointed at; otherwise any Rancher that is up will do. Only when there is none at all does a
- * share fall back to this cluster.
- */
-export async function preferredShareHost(store: Store): Promise<ShareHost> {
-  return pickShareHost(await listRanchers(store).catch(() => []), await defaultRancher().catch(() => ''));
-}
-
-/**
- * The same decision over a list somebody already has.
- *
- * Worth having separately because listing the Ranchers asks each cluster for its nodes, and two
- * callers listing it twice can disagree: the Share tab decided to host on a Rancher from one
+ * It takes the list rather than reading one because listing the Ranchers asks each cluster for its
+ * nodes, and two callers listing it twice can disagree: the Share tab decided to host on a Rancher from one
  * list and then looked its address up in another, where a slow cluster had answered nothing -
  * so the build was routed for this Rancher's proxy while everything on screen said otherwise.
  */

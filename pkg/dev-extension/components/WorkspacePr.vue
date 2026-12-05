@@ -1,13 +1,15 @@
 <script setup lang="ts">
 // The pull request a workspace is for: everything GitHub shows of it, and the review of it.
 //
-// One scroller, top to bottom (the pr-modal design, 2026-11-27, and its second design, 2026-11-30): the tabs, whose bar
-// sticks once it reaches the top; the tracker, only while something of the person's is unsent (the findings and the
-// drafted replies, each gone through in the workspace's own FindingsSection). The conversation is a view (Needs you,
-// Waiting, Everything) drawn in sections, Context first (the summary: what blocks the merge and who, the reviewers,
-// the facts and the description; the checks; the commits since the person's review), each section with its own
-// filters, a chip a kind of row in that kind's hue, and every entry one line opened in place; then the commits, the
-// checks, and the files changed with every thread beside its line. The header is the number (a link to GitHub), the
+// One scroller, top to bottom (the pr-modal design, 2026-11-27, its second design, 2026-11-30, the split of
+// 2026-12-04 and the walk of 2026-12-05): one line of what blocks the merge and who; the tabs, whose bar sticks once
+// it reaches the top (a phone's is one section switcher). Each thing is in the one tab that owns it (pr-view.mjs
+// entryTab): Overview the reviewers, the facts, the description and the activity that changed them; Conversation what
+// was said, as one walk through it (the workspace's own FindingsSection, `walk`): a box for each thing that needs the
+// person, every such thread drawn whole with their staged findings and drafted replies in it, what is new since their
+// review marked, and the threads that need nothing folded after them; Commits the pushes and what is new since the
+// person's review; then the checks, and the files changed (the diff's size at their top) with every thread beside its
+// line. The header is the number (a link to GitHub), the
 // author, the title and its state, and one split button whose face is the most likely next press (pr-view.mjs
 // prFace), and its caret the rest.
 //
@@ -31,7 +33,7 @@ import {
 import type { DiffRow } from './pr/diff';
 import {
   Box, Row, Spacer, SplitLayout, Stack, StickyBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiIcon, UiIconButton, UiLink, UiModal, UiPopover,
-  UiRichText, UiSpinner, UiTabBar, UiText, UiTextarea, UiToast, UiFacts, UiDot, UiModalHead, UiDisclosure, UiFeedRow, Divider
+  UiRichText, UiSpinner, UiTabBar, UiText, UiTextarea, UiToast, UiFacts, UiDot, UiModalHead, UiDisclosure, UiFeedRow, Divider, UiAttentionStrip
 } from '../ui';
 // Aliased: this file already has an `isNarrow` ref (the Files tab's media query), which shadowed the import.
 import { isNarrow as viewportIsNarrow, onNarrowChange } from '../design/narrow';
@@ -58,7 +60,8 @@ import { useAsk } from './ask';
 import {
   prDetail, holdPr, addComment, approveWithNothing, mergePr, rerunPrCi,
   prFile, commitsDiff, ciFailures, ciFailureDetail, reviewRun, cancelReview,
-  startPrReview, startCiTriage, prReviews, checkRunsOf, prThreads, amendPrReviewers, ghAssetKind, prEvents, prOnGithub, prReviewIds, DEFAULT_REPO
+  startPrReview, startCiTriage, prReviews, checkRunsOf, prThreads, amendPrReviewers, ghAssetKind, prEvents, prOnGithub, prReviewIds, DEFAULT_REPO,
+  sendReplyDrafts
 } from '../reviews';
 import type { LocalComment as LocalCommentData, ReviewRun } from '../reviews';
 import {
@@ -66,7 +69,7 @@ import {
 } from '../conversations';
 import { workspaceRepo } from '../workspace-status';
 import {
-  threads as railThreads, findingsItem, reviewerSuggestions, checklist, renderBody, assetUrls, ago, yourThreads, yourThreadsCounts, reviewMoment
+  threads as railThreads, findingsItem, reviewerSuggestions, checklist, renderBody, bodyAssetUrls, ago
 } from '../workspace-rail';
 import { githubStore } from '../github-store';
 import { numberTaskBoxes } from '../pr-body.mjs';
@@ -80,15 +83,19 @@ import { LINK_WAIT_MS } from '../workspace-link.mjs';
 import { conversationUnread } from '../conversation-unread.mjs';
 import { onReadMarks } from '../conversation-reads';
 import {
-  repliesTally, markState, itemTally, shipWithoutQuestion, shippedLine
+  repliesTally, itemTally, shipWithoutQuestion, shippedLine, postFindings, uploadsIn, uploadBlocker
 } from '../review-findings';
+import {
+  walkThreads, walkBoxes, walkCounts, walkTitle, reviewCardOf
+} from './review/walk.mjs';
+import { postBothAsComments, bothQuestion } from '../review-post.mjs';
 import {
   openDiscussions as sharedDiscussions, discussionsOf, onDiscussions, rememberDiscussion as shareDiscussion, forgetDiscussion as unshareDiscussion
 } from '../open-discussions';
 import {
-  prState, reviewerStates, checkRows, threadStates, timeline, filterEntries, stepEntry, discussionsFound, draftsBeyondThreads, sinceReviewOf,
-  prStatusLine, prFace, prMenu, viewFacts, feedEntries, chipCounts, filterName, rerequestEligible, collapsedDiscussions,
-  feedSections, sectionShown, setSectionKinds, feedRow, checksTabCount, entryKind, FEED_KINDS
+  prState, reviewerStates, checkRows, threadStates, timeline, discussionsFound, draftsBeyondThreads, sinceReviewOf,
+  prStatusLine, prFace, prMenu, viewFacts, feedEntries, rerequestEligible, collapsedDiscussions,
+  feedRow, entryKind, FEED_KINDS, entryTab, linkHome, prTabs, tabName
 } from './pr/pr-view.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -199,7 +206,7 @@ let stopPr: (() => void) | null = null;
 let unmounted = false;
 
 /** The tab on show, and the views' extra reads: each review's words, every check, each thread's state. */
-const tab = ref<'findings' | 'replies' | 'conversation' | 'commits' | 'checks' | 'files'>('conversation');
+const tab = ref<'overview' | 'conversation' | 'commits' | 'checks' | 'files'>('conversation');
 const ghReviews = ref<Json[] | null>(null);
 const runs = ref<Json[] | null>(null);
 const threadList = ref<Json[]>([]);
@@ -358,11 +365,7 @@ function readKinds() {
   if (!d) {
     return;
   }
-  const urls = [...new Set([
-    ...assetUrls(String(d.meta?.body || '')),
-    ...[...(d.reviewComments || []), ...(d.discussion || [])].flatMap((c: Json) => assetUrls(String(c.body || ''))),
-    ...(ghReviews.value || []).flatMap((r: Json) => assetUrls(String(r.body || ''))),
-  ])].slice(0, 60).filter((u) => !(u in kinds.value));
+  const urls = bodyAssetUrls({ ...d, localComments: localComments.value }, ghReviews.value).slice(0, 60).filter((u) => !(u in kinds.value));
 
   if (urls.length) {
     Promise.all(urls.map((u) => ghAssetKind(u))).then((got) => {
@@ -385,10 +388,12 @@ async function begin() {
   begun = true;
   restoreUiState();
   await load();
-  // With something unsent the view opens on the first unsent section tab (findings, else replies), not as it was left.
-  if (trackerShown.value && !props.focus) {
-    tab.value = findingsBox.value ? 'findings' : repliesBox.value ? 'replies' : 'conversation';
-    filter.value = '';
+  // With something unsent the view opens on the Conversation tab, where the staged items are, not as it was left.
+  if (walkUnsent.value && !props.focus) {
+    tab.value = 'conversation';
+  } else if (firstReview.value && !tabRestored && !props.focus) {
+    // A first look with nothing of the person's yet opens on the description, which is Overview's (§7.3).
+    tab.value = 'overview';
   }
   readCommentStyle().then((style: Json) => {
     commentStyle.value = style;
@@ -1274,12 +1279,12 @@ async function shipWithout() {
   if (!await requireSetup(['github'], `Approving #${ number.value } is done on GitHub as you.`)) {
     return;
   }
-  if (findingsBox.value && !findingsRef.value) {
-    tab.value = 'findings';
+  if (findingsCount.value && !walkRef.value) {
+    tab.value = 'conversation';
     await nextTick();
   }
-  if (findingsRef.value) {
-    await findingsRef.value.shipWithout();
+  if (walkRef.value && findingsCount.value) {
+    await walkRef.value.shipWithout();
 
     return;
   }
@@ -1297,6 +1302,54 @@ async function shipWithout() {
     toast(`Not approved: ${ e?.message || e }`, 'error');
   } finally {
     approving.value = false;
+  }
+}
+
+// ── Post as comments only, findings and drafted replies together (the person, 2026-12-04) ──
+const postingBoth = ref(false);
+
+/**
+ * The caret's "Post N findings and M replies as comments only", once both are marked good: one question naming both
+ * and their two reviews, then review-post.mjs postBothAsComments, findings first. The same writes the walk's own
+ * post and send make, and the same upload check before asking.
+ */
+async function postAllAsComments() {
+  const f = findingsCount.value;
+  const r = repliesCount.value;
+
+  if (postingBoth.value || !f?.ready || !r?.ready) {
+    return;
+  }
+  if (!await requireSetup(['github'], `Posting to #${ number.value } is done on GitHub as you.`)) {
+    return;
+  }
+  const blocked = await uploadBlocker(uploadsIn((walkItem.value?.items || []).filter((c: Json) => c.local)));
+
+  if (blocked) {
+    toast(blocked, 'error');
+
+    return;
+  }
+  if (!await ask(bothQuestion(number.value, f.all, r.all))) {
+    return;
+  }
+  postingBoth.value = true;
+  try {
+    const done = await postBothAsComments(number.value, { findings: f.all, replies: r.all }, {
+      post: (event: 'COMMENT') => postFindings(number.value, repo.value, event),
+      send: (opts: Json) => sendReplyDrafts(number.value, repo.value, opts),
+    });
+
+    if (done.findings) {
+      finished('findings-posted');
+    }
+    if (done.replies) {
+      finished('replies-sent');
+    }
+    toast(done.notice, done.failed ? 'error' : undefined);
+    await load();
+  } finally {
+    postingBoth.value = false;
   }
 }
 
@@ -1562,15 +1615,15 @@ function persistUiState() {
     reviewSession:      reviewSession.value,
     showReviewPanel:    showReviewPanel.value,
     tab:                tab.value,
-    filter:             filter.value,
-    sections:           sectionFilters.value,
     current:            currentKey.value,
     details:            detailsOpen.value,
-    pages:              { ...trackerPage },
     seen:               sessionSeen,
     reviewOf:           reviewOf.value?.login || '',
   }));
 }
+
+/** Whether the view was put back on the tab it was left on, which a first look's Overview then leaves alone. */
+let tabRestored = false;
 
 function restoreUiState() {
   try {
@@ -1602,8 +1655,10 @@ function restoreUiState() {
     if (s.showReviewPanel) {
       showReviewPanel.value = true;
     }
-    if (['findings', 'replies', 'conversation', 'commits', 'checks', 'files'].includes(s.tab)) {
-      tab.value = s.tab;
+    // The Findings and Replies tabs kept before 2026-12-05 are the Conversation tab's now (pr-view.mjs tabName).
+    if (tabName(s.tab)) {
+      tab.value = tabName(s.tab) as typeof tab.value;
+      tabRestored = true;
     }
     for (const [key, session] of s.threads || []) {
       threadDiscussing[key] = true;
@@ -1611,16 +1666,8 @@ function restoreUiState() {
         threadSessions[key] = String(session);
       }
     }
-    // The old index's filters are Needs you now (pr-view.mjs filterName).
-    if (typeof s.filter === 'string' && s.filter) {
-      filter.value = filterName(s.filter);
-    }
     currentKey.value = typeof s.current === 'string' ? s.current : '';
-    sectionFilters.value = s.sections && typeof s.sections === 'object' ? s.sections : {};
     detailsOpen.value = !!s.details;
-    for (const kind of ['findings', 'replies']) {
-      trackerPage[kind] = Number.isInteger(s.pages?.[kind]) ? s.pages[kind] : null;
-    }
     // Whose reviews were open in full: opened again once the reviews are known (reviewerRows).
     keptReviewOf = typeof s.reviewOf === 'string' ? s.reviewOf : '';
     sessionSeen = s.seen && typeof s.seen === 'object' ? { ...s.seen } : {};
@@ -1934,7 +1981,7 @@ const reviewerError = ref('');
 const readying = ref(false);
 const reviewersRef = ref<Json>(null);
 
-/** The reviewers strip, drawn inside the summary's row (a list's child, so its ref is a function's). */
+/** The reviewers strip, drawn on the Overview tab only while it is open (so its ref is a function's). */
 function setReviewersRef(el: Json) {
   reviewersRef.value = el;
 }
@@ -1993,59 +2040,82 @@ async function readyForReview() {
   });
 }
 
-// ── The tracker: what of the person's is not sent yet (§5), FindingsSection once per kind ──
+// ── The Conversation tab as one walk (2026-12-05): every thread whole, the person's staged items in them, a box each ──
 /** Comments of yours in a review on GitHub you have not submitted: only you can see them there. */
 const pendingOnGithub = computed(() => (detail.value?.reviewComments || []).filter((c: Json) => c.pending).length);
-const findingsRef = ref<Json>(null);
-const repliesRef = ref<Json>(null);
-const trackerEl = ref<Json>(null);
-/** The item each kind shows, as the person left it; null for where FindingsSection opens (the first to go). */
-const trackerPage = reactive<Record<string, number | null>>({ findings: null, replies: null });
+const walkRef = ref<Json>(null);
+/** The walk's current box and whether its grid is in view (FindingsSection's `walk`): the sticky bar's condensed strip. */
+const walkAt = ref(-1);
+const walkGrid = ref(true);
 
-/**
- * The findings as the rail's Findings sheet draws them (workspace-rail.ts findingsItem), reactive so that Mark good,
- * which changes the item in place, moves the head and the face at once. A finding whose discussion asks the person
- * something, or has an unread answer, carries it to its marker (§5.6).
- */
-const findingsBox = computed<Json>(() => {
-  if (!detail.value || !localComments.value.some((c) => !c.submitted_at)) {
-    return null;
+function onWalk(at: Json) {
+  walkAt.value = Number.isInteger(at?.at) ? at.at : -1;
+  walkGrid.value = at?.grid !== false;
+}
+
+/** The rail's cards of replies drafted to a review's summary, by their id (`review-<id>`). */
+const railReviewCards = computed(() => new Map(allCards.value.filter((c: Json) => c.reviewReply).map((c: Json) => [String(c.id), c])));
+
+/** Each review with words of its own, or replies drafted to its summary, as a thread of the walk (walk.mjs reviewCardOf). */
+const reviewCards = computed(() => {
+  const out = new Map<number, Json>();
+
+  for (const item of timelineItems.value as Json[]) {
+    if (item.kind === 'review') {
+      const card = reviewCardOf(item, { html: item.review?.body ? bodyHtml(item.review.body) : '', rail: railReviewCards.value.get(`review-${ item.review?.id }`) || null });
+
+      if (card) {
+        out.set(Number(item.review.id), card);
+      }
+    }
   }
-  const item: Json = findingsItem({ ...detail.value, localComments: localComments.value }, { pr: number.value, repo: repo.value, kinds: kinds.value });
 
-  for (const c of item.items) {
-    markItem(c, `l:${ c.id }`);
-  }
-
-  return item.items.length || item.skipped.length ? reactive(item) : null;
+  return out;
 });
 
 /**
- * The drafted replies: every thread card holding one, a review summary's included, then one card per draft whose
- * comment is gone (`gone`, which can only be discarded and keeps Send back until it is). Which drafts are gone is
- * known once GitHub's reviews are read; until then a summary's drafts stay in their own card.
+ * The walk (FindingsSection `walk`): the threads that need the person in the order they were said (walk.mjs
+ * walkThreads), with the replies drafted for them inside; then the drafts whose comment is gone (`gone`, which can
+ * only be discarded and keep Send back until they are); then the findings, staged as the review they go out in, at
+ * the end of the conversation where it will land. The threads that need nothing are folded after them, and the
+ * findings "Ship it without comments" set aside are last. Reactive, so that Mark good, which changes an item in
+ * place, moves the boxes, the counts and the face at once. An item whose discussion asks the person something, or has
+ * an unread answer, carries it to its box (§5.6). Which drafts are gone is known once GitHub's reviews are read;
+ * until then a summary's drafts stay in their own card.
  */
-const repliesBox = computed<Json>(() => {
+const walkItem = computed<Json>(() => {
   if (!detail.value) {
     return null;
   }
+  const findings: Json = localComments.value.some((c) => !c.submitted_at) ? findingsItem({ ...detail.value, localComments: localComments.value }, { pr: number.value, repo: repo.value, kinds: kinds.value }) : { items: [], skipped: [] };
   const gone = ghReviews.value ? beyond.value.unplaced : [];
   const goneIds = new Set(gone.map((d: Json) => Number(d.id)));
-  const cards = allCards.value.filter((c: Json) => (c.drafts || []).length && !(c.reviewReply && c.drafts.every((d: Json) => goneIds.has(Number(d.id)))));
-  const items: Json[] = [
-    ...cards.map((c: Json) => ({ ...c })),
-    ...gone.map((d: Json) => ({
-      id: `gone-${ d.id }`, gone: true, reviewReply: true, who: d.who, where: 'review', path: '', line: 0, body: '', at: d.at, answered: false, lastBy: d.who, lastByAuthor: false, thread: [], fresh: false,
-      drafts: [{ ...d, status: 'pending' }], replied: false, mine: true, pending: false, sent: false, rows: [], noPatch: false, url: '',
-    })),
-  ];
+  const extra = allCards.value.filter((c: Json) => c.reviewReply && (c.drafts || []).length && !c.drafts.every((d: Json) => goneIds.has(Number(d.id))));
+  const { attention, quiet } = walkThreads({
+    items: timelineItems.value, states: states.value, viewer: viewerLogin(), own: ownPr.value, since: sinceReview.value?.at || '', marks: marks.value, reviewCards: reviewCards.value, extra,
+  });
+  const goneCards = gone.map((d: Json) => ({
+    id: `gone-${ d.id }`, gone: true, reviewReply: true, who: d.who, where: 'review', path: '', line: 0, body: '', at: d.at, answered: false, lastBy: d.who, lastByAuthor: false, thread: [], fresh: false,
+    drafts: [{ ...d, status: 'pending' }], replied: false, mine: true, pending: false, sent: false, rows: [], noPatch: false, url: '', walk: { key: `t:gone-${ d.id }`, reason: 'staged', why: '' },
+  }));
 
-  for (const c of items) {
-    markItem(c, `t:${ c.id }`);
+  for (const c of attention) {
+    markItem(c, c.walk.key);
+  }
+  for (const c of findings.items) {
+    markItem(c, `l:${ c.id }`);
   }
 
-  return items.length ? reactive({ kind: 'comments', paged: true, items }) : null;
+  return reactive({
+    kind: 'walk', paged: false, items: [...attention, ...goneCards, ...findings.items], quiet, skipped: findings.skipped || [],
+  });
 });
+
+/** One box per thing that needs the person (walk.mjs walkBoxes), as the walk draws them, and what they add up to. */
+const walkBoxList = computed<Json[]>(() => (walkItem.value ? walkBoxes(walkItem.value.items, (walkItem.value.skipped || []).filter((c: Json) => c.status === 'skipped')) : []));
+const walkSaid = computed(() => walkCounts(walkBoxList.value, walkItem.value?.items || []));
+/** Something of the person's not sent: a finding or a drafted reply, or comments in a review on GitHub. */
+const walkUnsent = computed(() => walkSaid.value.staged > 0 || pendingOnGithub.value > 0);
 
 /** An item's marker carries its discussion's question (`asking`) or unread answer (`fresh`). */
 function markItem(c: Json, key: string) {
@@ -2056,25 +2126,9 @@ function markItem(c: Json, key: string) {
   }
 }
 
-const findingsCount = computed(() => itemTally(findingsBox.value));
-const repliesCount = computed(() => (repliesBox.value ? repliesTally(repliesBox.value.items) : null));
-const trackerShown = computed(() => !!findingsBox.value || !!repliesBox.value || pendingOnGithub.value > 0);
-const findingsHeading = computed(() => {
-  const n = findingsCount.value?.all || 0;
-
-  // Every one skipped: the shipped line under it says how many.
-  return n ? `${ n } finding${ n === 1 ? '' : 's' }${ runActive.value ? ' so far' : '' }` : 'Findings';
-});
-const repliesHeading = computed(() => {
-  const n = repliesCount.value?.all || 0;
-
-  return `${ n } drafted repl${ n === 1 ? 'y' : 'ies' }`;
-});
+const findingsCount = computed(() => itemTally(walkItem.value));
+const repliesCount = computed(() => (walkItem.value ? repliesTally(walkItem.value.items) : null));
 const githubPendingSaid = computed(() => `${ pendingOnGithub.value } comment${ pendingOnGithub.value === 1 ? '' : 's' } in your review on GitHub, not submitted`);
-/** The tracker box's name for a screen reader: "Not sent yet: 4 drafted replies". */
-const trackerLabel = computed(() => `Not sent yet: ${ [
-  findingsBox.value ? findingsHeading.value : '', repliesBox.value ? repliesHeading.value : '', pendingOnGithub.value ? githubPendingSaid.value : '',
-].filter(Boolean).join(', ') }`);
 
 /** The discussions open in the tracker, by the keys FindingsSection and ThreadCard keep them under. */
 const sectionDiscussing = computed(() => ({ ...threadDiscussing, ...Object.fromEntries([...openDiscussions].map((id) => [id, true])) }));
@@ -2104,33 +2158,6 @@ function onSectionSession(key: string | number, session: string) {
 function findingsPosted(notice: string, task: 'findings-posted' | 'review-submitted' = 'findings-posted') {
   toast(notice);
   finished(task);
-}
-
-/**
- * The tracker's Your threads and Comments links (workspace-rail.ts FindingsLinks): the threads counted as the
- * workspace's Your threads section counts them, the comments outside them as this view's own feed classifies them.
- */
-const trackerLinks = computed(() => {
-  if (!detail.value) {
-    return null;
-  }
-  const d = { ...detail.value, localComments: localComments.value };
-  const mine = yourThreads(d, reviewMoment(d), kinds.value);
-
-  return { threads: mine.length ? yourThreadsCounts(mine) : null, outside: counts.value.outside ?? null };
-});
-
-/**
- * A tracker link pressed: a workspace section is the host's (the view closes onto it), else a place in this view:
- * the conversation's first that needs the person, or its "Not in your threads".
- */
-function onFindingsLink(target: Json) {
-  if (target?.section && hosted.value) {
-    emit('action', `section:${ target.section }${ target.focus ? `@${ target.focus }` : '' }`);
-
-    return;
-  }
-  jumpToKey(String(target?.pr || ''));
 }
 
 // ── Questions and unread answers in discussions (§5.6, conversation-unread.mjs) ──
@@ -2180,106 +2207,29 @@ const trackerCollapsed = computed(() => collapsedDiscussions(sectionDiscussing.v
   opened: { ...raised, ...linkedDiscussions },
 }));
 
-// ── The conversation's feed: settled things folded to a row (§7.2), the chips over it (§7.1) ──
+// ── The feed: what Overview's activity is drawn from (pr-view.mjs feedEntries) ──
 const feed = computed<Json[]>(() => (detail.value ? feedEntries({
   items: timelineItems.value, states: states.value, viewer: viewerLogin(), own: ownPr.value, since: ownPr.value ? null : sinceReview.value, marks: marks.value,
 }) : []));
-const counts = computed(() => chipCounts(feed.value, { own: ownPr.value, since: ownPr.value ? null : sinceReview.value }));
-/** What a link last asked for (kept with the view's state); the conversation itself always shows everything. */
-const filter = ref('');
-const filterNow = computed(() => 'all');
-/**
- * The names a link's view is said with when it lands (`filter:<name>`): the conversation itself has no view picker,
- * it shows everything in its sections.
- */
-const chips = computed(() => [
-  { id: 'needs-you', label: 'Needs you', count: counts.value.needsYou },
-  { id: 'waiting', label: 'Waiting', count: counts.value.waiting },
-  { id: 'all', label: 'Everything', count: counts.value.all },
-  ...(filter.value === 'since-review' && counts.value.since !== null ? [{ id: 'since-review', label: 'Since your review', count: counts.value.since }] : []),
-  ...(filter.value === 'outside' ? [{ id: 'outside', label: 'Not in your threads', count: counts.value.outside || 0 }] : []),
-]);
-/** The row the page makes for Context: the summary (the blocker's sentence, the size). The checks are the Checks tab's. */
-const contextRows = computed<Json[]>(() => {
-  const m = detail.value?.meta;
-
-  if (!m) {
-    return [];
-  }
-  const files = Number(m.changedFiles) || 0;
-
-  return [
-    {
-      key: 'summary', kind: 'summary', title: 'Summary', place: `+${ m.additions ?? 0 } −${ m.deletions ?? 0 } · ${ files } file${ files === 1 ? '' : 's' }`, words: sentenceWords(), badges: [],
-    },
-  ];
-});
-/** Each section's filters, by section and kind (pr-view.mjs kindOn): the person's presses over the defaults. */
-const sectionFilters = ref<Json>({});
 const kindLook = Object.fromEntries(FEED_KINDS.map((k: Json) => [k.id, k]));
-/** The view's sections as drawn: each with its chips, its parts, and its rows with what each says on its line. */
-const sections = computed<Json[]>(() => feedSections({
-  entries: feed.value, view: filterNow.value, since: sinceReview.value, context: contextRows.value,
-}).map((sec: Json) => {
-  const shown = sectionShown(sec, sectionFilters.value);
 
-  return {
-    ...sec,
-    ...shown,
-    rows: shown.rows.map((e: Json) => {
-      const line = feedRow(e);
+/** An entry as a row draws it: its kind's icon and hue, and what its one line says. */
+function feedRowOf(e: Json): Json {
+  const line = feedRow(e);
 
-      return { ...e, look: kindLook[entryKind(e)], line: { ...line, said: [line.title, line.place, ...line.badges.map((b: Json) => b.label), line.age].filter(Boolean).join(', ') } };
-    }),
-  };
-}));
-/** The rows drawn now, in order: what J, K and N go through. */
-const shownFeed = computed<Json[]>(() => sections.value.flatMap((sec: Json) => sec.rows));
-
-/** Turn kinds (or a thread's parts) of one section on or off: a chip, All, Clear. */
-function setKinds(section: string, keys: string[], on: boolean) {
-  sectionFilters.value = setSectionKinds(sectionFilters.value, section, keys, on);
+  return { ...e, look: kindLook[entryKind(e)], line: { ...line, said: [line.title, line.place, ...line.badges.map((b: Json) => b.label), line.age].filter(Boolean).join(', ') } };
 }
+/** Overview's activity, oldest first: who was asked, labels, assignments, title and base changes, force-pushes. */
+const activity = computed<Json[]>(() => feed.value.filter((e) => entryTab(e) === 'overview').map(feedRowOf));
 
-/** Whether a section's threads show a part: their `code`, and their `earlier` replies. */
-function partOn(section: string, part: string): boolean {
-  return !!sections.value.find((sec: Json) => sec.id === section)?.parts?.find((x: Json) => x.id === part)?.on;
-}
-
-/** Whether a row is open: as the person left it, else closed (the summary opens for a link to the description). */
+/** Whether a row is open: as the person left it, else closed. */
 function rowOpen(e: Json): boolean {
-  return e.key in openRows ? !!openRows[e.key] : (e.kind === 'summary' && descOpen.value);
+  return !!openRows[e.key];
 }
 
-/**
- * Bring an entry into view under the filters: its view's section with its kind on, else Everything's. A link or a
- * key never lands on a row the filters hide.
- */
-function revealEntry(key: string) {
-  if (shownFeed.value.some((e) => e.key === key)) {
-    return;
-  }
-  const holding = (view: string) => feedSections({
-    entries: feed.value, view, since: sinceReview.value, context: contextRows.value,
-  }).find((sec: Json) => sec.entries.some((e: Json) => e.key === key));
-  let sec = holding(filterNow.value);
-
-  if (!sec) {
-    filter.value = 'all';
-    sec = holding('all');
-  }
-  const entry = sec?.entries.find((e: Json) => e.key === key);
-
-  if (sec && entry) {
-    sectionFilters.value = setSectionKinds(sectionFilters.value, sec.id, [entryKind(entry)], true);
-  }
-}
-
-/** The summary open and in view, where the sentence, the reviewers and the description now are. */
+/** The Overview tab, where the reviewers, the facts and the description are (the sentence is over the tabs). */
 function openSummary() {
-  tab.value = 'conversation';
-  revealEntry('summary');
-  openRows.summary = true;
+  tab.value = 'overview';
 }
 /** The folded rows opened in place, by entry key. */
 const openRows = reactive<Record<string, boolean>>({});
@@ -2353,7 +2303,7 @@ const viewState = computed(() => ({
   runFailed:              run.value?.state === 'failed',
   replies:                repliesCount.value,
   findings:               findingsCount.value,
-  needsYou:               counts.value.needsYou,
+  needsYou:               walkBoxList.value.filter((b: Json) => b.kind === 'thread').length,
   eligible:               rerequestEligible(reviewerRows.value, detail.value?.meta?.author || ''),
   everReviewed:           reviewerRows.value.some((r: Json) => r.state !== 'REQUESTED'),
   runActive:              runActive.value,
@@ -2384,7 +2334,9 @@ const prVars = computed(() => {
  * and every other action a pull request view can run now, in the person's order.
  */
 const prButton = computed(() => {
-  const offered = [face.value, ...menuRows.value.filter((r: Json) => !r.divider)].map((r: Json) => ({ id: prActionId(r.id), host: r.id, label: r.label })).filter((r: Json) => r.id);
+  const offered = [face.value, ...menuRows.value.filter((r: Json) => !r.divider)].map((r: Json) => ({
+    id: prActionId(r.id), host: r.id, label: r.label, description: r.description, disabled: r.disabled,
+  })).filter((r: Json) => r.id);
 
   return actionButton('pr-view', {
     vars: prVars.value, facts: viewFacts(viewState.value), offered, face: prActionId(face.value.id), doc: actionsDoc(),
@@ -2442,13 +2394,13 @@ const faceBusy = computed(() => {
   if (merging.value) {
     return 'Merging…';
   }
-  if (findingsRef.value?.posting) {
+  if (walkRef.value?.posting || postingBoth.value) {
     return 'Posting…';
   }
-  if (findingsRef.value?.shipping || approving.value) {
+  if (walkRef.value?.shipping || approving.value) {
     return 'Approving…';
   }
-  if (repliesRef.value?.sending) {
+  if (walkRef.value?.sending) {
     return 'Sending…';
   }
   if (startingReview.value) {
@@ -2475,11 +2427,6 @@ const detailFacts = computed(() => {
   rows.push({
     k: 'Branches', v: `${ m.headRef } → ${ m.baseRef }`, slot: 'branches', bare: true,
   });
-  if (!sheetNarrow.value || ownPr.value) {
-    rows.push({
-      k: 'Changes', v: `+${ m.additions } −${ m.deletions }`, slot: 'changes', bare: true,
-    });
-  }
   if (linkedIssues.value.length) {
     rows.push({ k: 'Closes', v: linkedIssues.value.map((ref: Json) => `#${ ref.number }`).join(', '), slot: 'closes' });
   }
@@ -2506,18 +2453,21 @@ function openOutside(href: string) {
   }
 }
 
-/** "Go through N": switch to the tracker's section tab and focus the next item to go's Mark good. */
-function goThrough(kind: 'findings' | 'replies') {
-  tab.value = kind;
-  nextTick(() => {
-    const box = elOf(trackerEl.value);
-    const scroller = elOf(scrollEl.value);
-
-    if (box && scroller) {
-      scroller.scrollTo({ top: scroller.scrollTop + box.getBoundingClientRect().top - scroller.getBoundingClientRect().top, behavior: 'smooth' });
+/** The walk, once the Conversation tab has drawn it: `then` with it, or nothing once the view is gone. */
+function withWalk(then: (walk: Json) => void, tries = 0) {
+  tab.value = 'conversation';
+  nextTick(() => setTimeout(() => {
+    if (walkRef.value) {
+      then(walkRef.value);
+    } else if (tries < 15 && !unmounted) {
+      withWalk(then, tries + 1);
     }
-    (kind === 'findings' ? findingsRef : repliesRef).value?.next?.();
-  });
+  }, tries ? 300 : 30));
+}
+
+/** "Go through N": the Conversation tab, landed on the box in view if it is still to go, else the next one, its Mark good focused. */
+function goThrough() {
+  withWalk((walk) => walk.toGo());
 }
 
 /** A press on the face or a caret row, by its id (pr-view.mjs prFace and prMenu). */
@@ -2530,37 +2480,32 @@ function runAction(id: string) {
     return;
   }
   if (id.startsWith('post:')) {
-    tab.value = 'findings';
-    nextTick(() => findingsRef.value?.decide?.(id.slice('post:'.length)));
+    withWalk((walk) => walk.decide(id.slice('post:'.length)));
 
     return;
   }
   switch (id) {
   case 'go-replies':
-    goThrough('replies');
-    break;
   case 'go-findings':
-    goThrough('findings');
+    goThrough();
     break;
   case 'send-replies':
-    tab.value = 'replies';
-    nextTick(() => repliesRef.value?.send?.('send'));
+    withWalk((walk) => walk.send('send'));
     break;
   case 'send-rerequest':
-    tab.value = 'replies';
-    nextTick(() => repliesRef.value?.send?.('sendRerequest'));
+    withWalk((walk) => walk.send('sendRerequest'));
     break;
   case 'rerequest-only':
-    tab.value = 'replies';
-    nextTick(() => repliesRef.value?.send?.('rerequest'));
+    withWalk((walk) => walk.send('rerequest'));
+    break;
+  case 'post-all-comments':
+    postAllAsComments();
     break;
   case 'post-findings':
-    tab.value = 'findings';
-    nextTick(() => findingsRef.value?.decide?.(props.verdict || 'requestChanges'));
+    withWalk((walk) => walk.decide(props.verdict || 'requestChanges'));
     break;
   case 'mark-all':
-    tab.value = 'findings';
-    nextTick(() => findingsRef.value?.markAll?.());
+    withWalk((walk) => walk.markAll());
     break;
   case 'add-summary':
     summaryOpen.value = true;
@@ -2683,81 +2628,53 @@ function faceEl(): HTMLElement | null {
   return dialog.querySelector('[data-testid="pr-face"]') as HTMLElement | null;
 }
 
-/** Which tracker item a key names: `l:<finding>`, `u:<gone draft>`, `rd:<draft>`, or a card's id (`t:<id>`, `review-<id>`). */
-function trackerSpot(key: string): { kind: 'findings' | 'replies'; index: number } | null {
-  const findings: Json[] = findingsBox.value?.items || [];
-  const replies: Json[] = repliesBox.value?.items || [];
-  const at = (kind: 'findings' | 'replies', index: number) => (index >= 0 ? { kind, index } : null);
+/**
+ * The walk's key for a link's: a review with no words of its own is no thread of the walk, so its link (`r:<id>`)
+ * lands on the first thread it started.
+ */
+function walkKeyOf(key: string): string {
+  const m = /^r:(.+)$/.exec(key);
 
-  if (key.startsWith('l:')) {
-    return at('findings', findings.findIndex((c) => String(c.id) === key.slice(2)));
+  if (!m || reviewCards.value.has(Number(m[1]))) {
+    return key;
   }
-  if (key.startsWith('u:')) {
-    return at('replies', replies.findIndex((c) => c.id === `gone-${ key.slice(2) }`));
-  }
-  if (key.startsWith('rd:')) {
-    return at('replies', replies.findIndex((c) => (c.drafts || []).some((d: Json) => String(d.id) === key.slice(3))));
-  }
+  const item = (timelineItems.value as Json[]).find((one) => one.kind === 'review' && String(one.review?.id) === m[1]);
 
-  return at('replies', replies.findIndex((c) => String(c.id) === key.replace(/^t:/, '')));
+  return item?.threads?.[0] ? `t:${ item.threads[0].id }` : key;
 }
 
-/** The first item of a kind still to go (a gone draft always is), else -1. */
-function firstToGo(kind: 'findings' | 'replies'): number {
-  return ((kind === 'findings' ? findingsBox : repliesBox).value?.items || []).findIndex((c: Json) => c.gone || markState(c) === 'todo');
-}
+/**
+ * Land on what a key names in the walk (FindingsSection's `land`, walk.mjs walkTarget): a finding (`l:`), a drafted
+ * reply (`rd:`, a gone one's `u:`), a thread (`t:`) or a review (`r:`, `review-<id>`), a folded one opened first. One
+ * that does not come within the wait falls back to the first thing that needs the person, and says so.
+ */
+function landWalk(key: string, said = '', tries = 0) {
+  const want = walkKeyOf(key);
 
-/** What landing on a tracker item says: "Drafted reply 1 of 4: shell/x.vue:56". */
-function trackerSaid(spot: { kind: 'findings' | 'replies'; index: number }): string {
-  const items: Json[] = (spot.kind === 'findings' ? findingsBox : repliesBox).value?.items || [];
-  const c = items[spot.index] || {};
-  const place = c.gone ? 'a comment that\'s gone' : c.where === 'discussion' ? 'the conversation' : c.where === 'review' ? 'a review\'s summary' : (c.where || '');
-
-  return `${ spot.kind === 'findings' ? 'Finding' : 'Drafted reply' } ${ spot.index + 1 } of ${ items.length }: ${ place }`;
-}
-
-/** Show one tracker item and land on it: its Mark good focused, or a gone draft's Discard. */
-function landTracker(spot: { kind: 'findings' | 'replies'; index: number }, said = '', tries = 0) {
-  tab.value = spot.kind;
-  trackerPage[spot.kind] = spot.index;
-  nextTick(() => setTimeout(() => {
-    const section = elOf(rootEl.value)?.querySelector?.(`[data-testid="findings-section"][data-section="${ spot.kind === 'findings' ? 'findings' : 'pr-replies' }"]`);
-    const item = section?.querySelector?.('[data-pr-tracker-item]') as HTMLElement | null;
-
-    if (!item) {
-      if (tries < 15 && !unmounted) {
-        landTracker(spot, said, tries + 1);
-      }
-
+  withWalk((walk) => {
+    if (walk.land(want, said)) {
       return;
     }
-    const focus = (item.querySelector('[data-testid="finding-mark-good"]') || item.querySelector('[data-testid="dev-draft-good"][aria-pressed="false"]') ||
-      item.querySelector('[data-testid="dev-draft-good"]') || item.querySelector('[data-testid="dev-draft-discard"]')) as HTMLElement | null;
-    const box = elOf(trackerEl.value);
-
-    // Where it lands: with the tracker's head at the top, never the item's top under it.
-    attend(item, {
-      label: said || trackerSaid(spot), focus, block: 'start', reveal: box,
-    });
-  }, tries ? 300 : 60));
+    if (stillWaiting() && tries < 20) {
+      setTimeout(() => landWalk(key, said, tries + 1), 300);
+    } else {
+      landNeedsYou('Couldn\'t find that comment; showing the first that needs you.');
+    }
+  });
 }
 
-/** A tracker item by key, landed; false when there is no such item. */
-function toTracker(key: string): boolean {
-  const spot = trackerSpot(key);
-
-  if (spot) {
-    landTracker(spot);
-  }
-
-  return !!spot;
+/** One box of the walk landed: its item in view, its Mark good focused, said. */
+function landBox(index: number, said = '') {
+  withWalk((walk) => walk.goBox(index, said));
 }
 
-/** The first of a kind still to go (else its first), waited for while the pull request is read. */
-function landFirst(kind: 'findings' | 'replies', fallback: () => void) {
-  const box = (kind === 'findings' ? findingsBox : repliesBox).value;
+/** The first box of a kind (`finding`, `reply`) still to go, else its first, waited for while the pull request is read. */
+function landFirst(kind: 'finding' | 'reply', fallback: () => void) {
+  const boxes = walkBoxList.value;
+  const todo = boxes.findIndex((b: Json) => b.kind === kind && b.state === 'todo');
+  const at = todo >= 0 ? todo : boxes.findIndex((b: Json) => b.kind === kind);
 
-  if (!box?.items?.length) {
+  if (at < 0) {
     if (stillWaiting()) {
       setTimeout(() => landFirst(kind, fallback), 300);
     } else {
@@ -2766,60 +2683,98 @@ function landFirst(kind: 'findings' | 'replies', fallback: () => void) {
 
     return;
   }
-  landTracker({ kind, index: Math.max(0, firstToGo(kind)) });
+  landBox(at);
 }
 
 /** What landing on an entry says: its place and who. */
 function entrySaid(e: Json): string {
-  return `${ e.place || 'Conversation' }${ e.who ? `, @${ e.who }` : '' }`;
+  return `${ e.place || (entryTab(e) === 'overview' ? 'Activity' : 'Conversation') }${ e.who ? `, @${ e.who }` : '' }`;
 }
 
 /**
- * Land on a feed entry, opened if folded, under a filter that shows it. A thread holding a drafted reply lands on its
- * tracker item instead (`follow`), so Mark good exists once. A key that does not come within the wait falls back to
- * the first entry that needs the person, and says so.
+ * Land on a feed entry in the tab that draws it (pr-view.mjs linkHome), opened if folded, under a filter that shows it:
+ * a push on its commit in Commits, an activity line in Overview, anything said in Conversation. A thread holding a
+ * drafted reply lands on its tracker item instead (`follow`), so Mark good exists once. A key that does not come
+ * within the wait falls back to the first entry that needs the person, and says so.
  */
-function landEntry(key: string, said = '', follow = true, tries = 0) {
+function landEntry(key: string, said = '', tries = 0) {
+  // What was said is the walk's: a finding, a drafted reply, a thread, a review.
+  if (/^(l|rd|t|r):|^review-/.test(key) || (/^u:/.test(key) && !/^u:e:/.test(key))) {
+    landWalk(key, said);
+
+    return;
+  }
+  const home = linkHome(key, { entries: feed.value, commits: detail.value?.commits || [] });
   const entry = feed.value.find((e) => e.key === key);
 
-  if (!entry) {
+  if (!home) {
     if (stillWaiting()) {
-      setTimeout(() => landEntry(key, said, follow, tries + 1), 300);
+      setTimeout(() => landEntry(key, said, tries + 1), 300);
     } else {
       landNeedsYou('Couldn\'t find that comment; showing the first that needs you.');
     }
 
     return;
   }
-  if (follow && entry.draft && entry.trackerId != null && toTracker(String(entry.trackerId))) {
+  if (home.tab === 'commits') {
+    landCommit(home.sha, said);
+
     return;
   }
-  tab.value = 'conversation';
-  revealEntry(key);
-  // A link, J and K only go to a row and highlight it: every row stays closed until it is clicked or Enter opens it.
+  if (home.tab === 'conversation') {
+    landWalk(key, said);
+
+    return;
+  }
+  tab.value = home.tab as typeof tab.value;
+  // A link only goes to a row and highlights it: every row stays closed until it is clicked or Enter opens it.
   currentKey.value = key;
   nextTick(() => setTimeout(() => {
     const el = elOf(rootEl.value)?.querySelector?.(`[data-anchor="${ key }"]`) as HTMLElement | null;
 
     if (!el) {
       if (tries < 15 && !unmounted) {
-        landEntry(key, said, follow, tries + 1);
+        landEntry(key, said, tries + 1);
       }
 
       return;
     }
-    attend(el, { label: said || entrySaid(entry), focus: el.matches('button') ? el : el.querySelector('button') });
+    attend(el, { label: said || (entry ? entrySaid(entry) : ''), focus: el.matches('button') ? el : el.querySelector('button') });
   }, tries ? 300 : 60));
 }
 
-/** The first entry that needs the person, under Needs you (`first:needs-you`). */
+/** One commit's row on the Commits tab, landed and said: a push's, or a link's (`c:<sha>`). */
+function landCommit(sha: string, said = '', tries = 0) {
+  tab.value = 'commits';
+  nextTick(() => setTimeout(() => {
+    const row = elOf(rootEl.value)?.querySelector?.(`[data-commit="${ sha }"]`) as HTMLElement | null;
+
+    if (!row) {
+      if (tries < 15 && !unmounted) {
+        landCommit(sha, said, tries + 1);
+      }
+
+      return;
+    }
+    const commit = (detail.value?.commits || []).find((c: Json) => c.sha === sha);
+
+    attend(row, { label: said || `Commit ${ sha.slice(0, 7) }${ commit ? `: ${ String(commit.message || '').split('\n')[0] }` : '' }`, focus: row.querySelector('button') });
+  }, tries ? 300 : 60));
+}
+
+/**
+ * The first thing in the walk that needs the person (`first:needs-you`): a thread with new comments or waiting on their
+ * answer, else a staged item still to go.
+ */
 function landNeedsYou(said = '') {
   whenRead(() => {
-    const first = filterEntries(feed.value, 'needs-you').find((e) => e.kind !== 'review');
+    const boxes = walkBoxList.value;
+    const thread = boxes.findIndex((b: Json) => b.state === 'new' || b.state === 'reply');
+    const at = thread >= 0 ? thread : boxes.findIndex((b: Json) => b.state === 'todo');
 
     tab.value = 'conversation';
-    if (first) {
-      landEntry(first.key, said || `Needs you: @${ first.who } on ${ first.place || 'the conversation' }`);
+    if (at >= 0) {
+      landBox(at, said);
     } else if (stillWaiting() && !threadList.value.length) {
       setTimeout(() => landNeedsYou(said), 400);
     } else {
@@ -2841,13 +2796,6 @@ function landEl(find: () => HTMLElement | null, said: string, focus: (el: HTMLEl
   }, tries ? 300 : 60));
 }
 
-/** The sentence as one line of words, its clauses stopped as the status row stops them (the summary's row). */
-function sentenceWords(): string {
-  const clauses = statusLine.value.clauses.map((c: Json, i: number) => `${ c.text }${ i < statusLine.value.clauses.length - 1 ? '.' : '' }`);
-
-  return [statusLine.value.lead, ...clauses].join(' ');
-}
-
 /** The sentence, as said: its lead and clauses. */
 function sentenceSaid(): string {
   return [statusLine.value.lead, ...statusLine.value.clauses.map((c: Json) => c.text)].join(' ');
@@ -2859,7 +2807,6 @@ function landFaceOr(ids: string[], said: string) {
     if (ids.includes(face.value.id)) {
       landEl(() => faceEl()?.parentElement || null, said, () => faceEl());
     } else {
-      openSummary();
       landEl(() => elOf(rootEl.value)?.querySelector?.('[data-testid="pr-status"]') as HTMLElement | null, said || sentenceSaid(), (el) => el.querySelector('a, button'));
     }
   });
@@ -2928,13 +2875,11 @@ function landDiscussion(key: string) {
       spot = card ? `t:${ card.id }` : '';
     }
     const mark = marks.value[spot] || '';
-    const place = spot.startsWith('l:') ? (findingsBox.value?.items || []).find((c: Json) => `l:${ c.id }` === spot)?.where || 'a finding' : (feed.value.find((e) => e.key === spot)?.place || 'the conversation');
+    const place = spot.startsWith('l:') ? (walkItem.value?.items || []).find((c: Json) => `l:${ c.id }` === spot)?.where || 'a finding' : (allCards.value.find((c: Json) => `t:${ c.id }` === spot)?.where || 'the conversation');
     const said = mark === 'asks' ? `The agent asks you something in ${ place }` : `New reply in the discussion of ${ place }`;
 
-    if (spot && toTracker(spot)) {
-      announce(said, elOf(rootEl.value));
-    } else if (spot) {
-      landEntry(spot, said);
+    if (spot) {
+      landWalk(spot, said);
     } else {
       landNeedsYou('Couldn\'t find that comment; showing the first that needs you.');
     }
@@ -2951,24 +2896,17 @@ function landDefault() {
     if (interacted || unmounted || firstReview.value) {
       return;
     }
-    for (const kind of ['findings', 'replies'] as const) {
-      const at = firstToGo(kind);
+    // The walk's first box still to go, else its first thread with new comments or waiting on an answer.
+    const boxes = walkBoxList.value;
+    const at = [boxes.findIndex((b: Json) => b.state === 'todo'), boxes.findIndex((b: Json) => b.state === 'new' || b.state === 'reply')].find((i) => i >= 0);
 
-      if (at >= 0) {
-        landTracker({ kind, index: at });
-
-        return;
-      }
-    }
-    const first = filterEntries(feed.value, 'needs-you').find((e) => e.kind !== 'review');
-
-    if (first) {
-      landEntry(first.key);
+    if (at !== undefined) {
+      landBox(at);
 
       return;
     }
-    // Nothing needs the person: the summary, where the blocker's sentence and the reviewers are.
-    if (tab.value === 'conversation') {
+    // Nothing needs the person: a Re-request in the reviewers on Overview, else the sentence over the tabs.
+    if (tab.value === 'conversation' && viewState.value.eligible?.length) {
       openSummary();
     }
     nextTick(() => setTimeout(() => {
@@ -3010,8 +2948,16 @@ function jumpToKey(key: string) {
   if (key.startsWith('tab:')) {
     const name = key.slice('tab:'.length);
 
-    if (['findings', 'replies', 'conversation', 'commits', 'checks', 'files'].includes(name)) {
-      tab.value = name as typeof tab.value;
+    // The Findings and Replies tabs are the Conversation tab's since 2026-12-05: a link to either lands on its first to go.
+    if (name === 'findings' || name === 'replies') {
+      whenRead(() => landFirst(name === 'findings' ? 'finding' : 'reply', () => {
+        tab.value = 'conversation';
+      }));
+
+      return;
+    }
+    if (tabName(name)) {
+      tab.value = tabName(name) as typeof tab.value;
     }
     if (name === 'checks') {
       openFirstFailingCheck();
@@ -3019,19 +2965,10 @@ function jumpToKey(key: string) {
 
     return;
   }
+  // The old index's views (Needs you, Waiting, Since your review, Not in your threads): the walk shows everything,
+  // so each lands on its first thing that needs the person.
   if (key.startsWith('filter:')) {
-    const name = filterName(key.slice('filter:'.length));
-
-    whenRead(() => {
-      tab.value = 'conversation';
-      const first = filterEntries(feed.value, name, sinceReview.value).find((e) => e.kind !== 'review');
-      const chip = chips.value.find((c) => c.id === name);
-
-      // The conversation shows everything; a link for one view lands on that view's first entry in it.
-      if (first?.key) {
-        landEntry(first.key, `${ chip?.label || 'All' } ${ chip?.count ?? '' }`.trim(), false);
-      }
-    });
+    landNeedsYou();
 
     return;
   }
@@ -3052,12 +2989,12 @@ function jumpToKey(key: string) {
     return;
   }
   if (key === 'first:draft') {
-    landFirst('replies', () => landNeedsYou('Couldn\'t find that comment; showing the first that needs you.'));
+    landFirst('reply', () => landNeedsYou('Couldn\'t find that comment; showing the first that needs you.'));
 
     return;
   }
   if (key === 'first:finding') {
-    landFirst('findings', () => landNeedsYou('Couldn\'t find that comment; showing the first that needs you.'));
+    landFirst('finding', () => landNeedsYou('Couldn\'t find that comment; showing the first that needs you.'));
 
     return;
   }
@@ -3083,13 +3020,14 @@ function jumpToKey(key: string) {
 
     return;
   }
+  // The walk's boxes, said as their summary ("4 of 6 marked good · 2 new"), the current box focused.
   if (key === 'your-review') {
     whenRead(() => {
-      tab.value = findingsBox.value ? 'findings' : repliesBox.value ? 'replies' : tab.value;
+      tab.value = 'conversation';
       landEl(
-        () => elOf(trackerEl.value)?.querySelector?.('[data-testid="findings-position"]') as HTMLElement | null,
-        String(elOf(trackerEl.value)?.querySelector?.('[data-testid="findings-position"]')?.textContent || '').replace(/\s+/g, ' ').trim(),
-        (el) => el.querySelector('button'),
+        () => elOf(rootEl.value)?.querySelector?.('[data-walk-grid]') as HTMLElement | null,
+        walkSaid.value.summary,
+        (el) => (el.querySelector('[aria-current="true"]') || el.querySelector('[data-testid="attention-strip-box"]')) as HTMLElement | null,
       );
     });
 
@@ -3141,18 +3079,10 @@ function jumpToKey(key: string) {
     return;
   }
   // ── end of the deep links ──
-  // An item of the tracker (`l:`, `u:`), else an entry of the feed (`t:`, `r:`).
-  whenRead(() => {
-    if ((key.startsWith('l:') || key.startsWith('u:')) && toTracker(key)) {
-      return;
-    }
-    if (key.startsWith('l:') || key.startsWith('u:')) {
-      landFirst(key.startsWith('l:') ? 'findings' : 'replies', () => landNeedsYou('Couldn\'t find that comment; showing the first that needs you.'));
-
-      return;
-    }
-    landEntry(key);
-  });
+  // What was said (a finding `l:`, a drafted reply `rd:` or a gone one's `u:`, a thread `t:`, a review `r:`) in the
+  // walk, else an entry of the feed (a push's `c:`, an update row's `u:e:`) or any commit (`c:<sha>`), each in the tab
+  // that draws it.
+  whenRead(() => landEntry(key));
 }
 
 /** How many times a Next up focus has waited for its data (the commits since a review) to arrive. */
@@ -3211,7 +3141,7 @@ function threadInDiff(c: Json) {
 
 /** A finding's row in Files changed: "Finding 3 of 9 · to go", landing on its tracker item. */
 function findingRow(c: LocalComment): string {
-  const items: Json[] = findingsBox.value?.items || [];
+  const items: Json[] = (walkItem.value?.items || []).filter((x: Json) => x.local);
   const at = items.findIndex((x) => x.id === c.id);
 
   return `Finding ${ at + 1 } of ${ items.length } · ${ c.status === 'approved' ? 'good' : 'to go' }`;
@@ -3279,10 +3209,9 @@ function stepFile(step: number) {
 }
 
 /**
- * The keyboard (§7.5): J and K walk the feed's entries under the filter, folded or not, and N goes to the next that
- * needs the person; Enter opens a focused folded row (its own button). Inside the tracker FindingsSection's own keys
- * apply, and in Files changed the brackets go file to file. Never while something is being typed, and never with a
- * modifier held, which is somebody else's shortcut.
+ * The keyboard (§7.5): on the Conversation tab J and K step through the walk's boxes, as ‹ and › do, and N goes to the
+ * next one still to go; in Files changed the brackets go file to file. Never while something is being typed, and
+ * never with a modifier held, which is somebody else's shortcut.
  */
 function onKey(event: KeyboardEvent) {
   const el = event.target as HTMLElement | null;
@@ -3297,23 +3226,14 @@ function onKey(event: KeyboardEvent) {
 
     return;
   }
-  if (tab.value !== 'conversation' || el.closest?.('[data-pr-tracker-box]')) {
+  if (tab.value !== 'conversation' || !walkRef.value || !['j', 'k', 'n'].includes(event.key)) {
     return;
   }
-  const walkable = shownFeed.value.filter((e) => e.kind !== 'who');
-  const walk = (list: Json[], step: number) => {
-    const next = stepEntry(list, currentKey.value, step);
-
-    if (next) {
-      event.preventDefault();
-      landEntry(next.key, '', false);
-    }
-  };
-
-  if (event.key === 'j' || event.key === 'k') {
-    walk(walkable, event.key === 'j' ? 1 : -1);
-  } else if (event.key === 'n') {
-    walk(walkable.filter((e) => e.needsYou || e.key === currentKey.value), 1);
+  event.preventDefault();
+  if (event.key === 'n') {
+    walkRef.value.next();
+  } else {
+    walkRef.value.step(event.key === 'j' ? 1 : -1);
   }
 }
 
@@ -3328,43 +3248,25 @@ const stopSheetNarrow = onNarrowChange((now) => {
 onBeforeUnmount(stopSheetNarrow);
 
 /**
- * The tabs (§6): a count only for what needs attention (the findings/replies still to go, the Needs you count, the
- * commits new since the person's review, the failing or running checks), never a total; the totals are each tab's title.
+ * The tabs (§6, split by what owns each thing on 2026-12-04; pr-view.mjs prTabs): a count only for what needs
+ * attention, each thing in one tab, never a total; the totals are each tab's title. A phone draws them as one section
+ * switcher (UiTabBar), so the counts keep their words there too.
  */
 const tabs = computed(() => {
   const d = detail.value;
-  const ci = d?.meta?.ci || {};
-  const c = counts.value;
-  const fresh = ownPr.value ? 0 : (sinceReview.value?.shas?.length || 0);
-  const commits = (d?.commits || []).length;
-  const files = (d?.files || []).length;
-  const passed = Math.max(0, (ci.total || 0) - (ci.failing || 0) - (ci.pending || 0));
-  const checksTab = checksTabCount(ci, sheetNarrow.value);
-  const f = findingsCount.value;
-  const r = repliesCount.value;
-  const fToGo = f ? Math.max(0, f.all - f.good) : 0;
-  const rToGo = r ? Math.max(0, r.all - r.good) : 0;
+  const m = d?.meta || {};
 
-  return [
-    ...(findingsBox.value ? [{
-      id: 'findings', label: 'Findings', count: fToGo ? (sheetNarrow.value ? fToGo : `${ fToGo } to go`) : (f?.all ? (sheetNarrow.value ? '✓' : 'ready') : ''), countTone: fToGo ? 'attention' : 'done', title: f ? `${ f.all } finding${ f.all === 1 ? '' : 's' }: ${ f.good } marked good, ${ fToGo } to go` : 'Findings',
-    }] : []),
-    ...(repliesBox.value ? [{
-      id: 'replies', label: 'Replies', count: rToGo ? (sheetNarrow.value ? rToGo : `${ rToGo } to go`) : (r?.all ? (sheetNarrow.value ? '✓' : 'ready') : ''), countTone: rToGo ? 'attention' : 'done', title: r ? `${ r.all } drafted repl${ r.all === 1 ? 'y' : 'ies' }: ${ r.good } marked good, ${ rToGo } to go` : 'Replies',
-    }] : []),
-    {
-      id: 'conversation', label: 'Conversation', count: c.needsYou || '', countTone: 'attention', title: `${ c.needsYou } need${ c.needsYou === 1 ? 's' : '' } you · ${ c.waiting } waiting on others · ${ c.all } in all`,
-    },
-    {
-      id: 'commits', label: 'Commits', count: fresh ? (sheetNarrow.value ? fresh : `${ fresh } new`) : '', countTone: 'accent', title: `${ commits } commit${ commits === 1 ? '' : 's' }`,
-    },
-    {
-      id: 'checks', label: 'Checks', count: checksTab.count, countTone: checksTab.tone, title: ci.total ? `${ ci.total } checks: ${ passed } passed, ${ ci.failing || 0 } failing, ${ ci.pending || 0 } running` : 'No checks have reported',
-    },
-    {
-      id: 'files', label: 'Files changed', short: 'Files', title: `${ files } file${ files === 1 ? '' : 's' }`,
-    },
-  ];
+  return prTabs({
+    walk:      { count: walkSaid.value.count, title: walkTitle(walkSaid.value, (walkItem.value?.items || []).filter((c: Json) => !c.local).length + (walkItem.value?.quiet || []).length) },
+    entries:   feed.value,
+    own:       ownPr.value,
+    since:     sinceReview.value,
+    commits:   (d?.commits || []).length,
+    files:     Number(m.changedFiles) || (d?.files || []).length,
+    additions: Number(m.additions) || 0,
+    deletions: Number(m.deletions) || 0,
+    ci:        m.ci || {},
+  });
 });
 
 watch(tabs, (list) => {
@@ -3374,7 +3276,7 @@ watch(tabs, (list) => {
 });
 
 watch(tab, () => persistUiState());
-watch([filter, currentKey, detailsOpen, sectionFilters], () => persistUiState(), { deep: true });
+watch([currentKey, detailsOpen], () => persistUiState());
 
 // ── The body: one scroller, the Files panel as tall as it under the pinned tab bar (§2.1) ──
 const scrollEl = ref<Json>(null);
@@ -3493,7 +3395,7 @@ function commitUrl(sha: string): string {
         -->
         <UiModalHead
           :label="`Pull request #${ number }${ detail ? `: ${ detail.meta.title }` : '' }`"
-          :footer="sheetNarrow && !!detail && !(tab === 'findings' && face.id === 'go-findings' && (findingsCount?.all || 0) <= 1) && !(tab === 'replies' && face.id === 'go-replies' && (repliesCount?.all || 0) <= 1)"
+          :footer="sheetNarrow && !!detail && !(tab === 'conversation' && ['go-findings', 'go-replies'].includes(face.id) && walkSaid.staged <= 1)"
         >
           <template #title>
             <UiLink
@@ -3683,14 +3585,58 @@ function commitUrl(sha: string): string {
               </UiText>
             </Row>
 
-            <!-- The tabs (§6): attention counts only, the totals in each tab's title; the bar sticks at the top. -->
+            <!--
+              The page's one line of summary, over the tabs (the person, 2026-12-04: the Conversation tab holds only what
+              was said): what blocks the merge, and who, its clauses each a link to the tab that holds it.
+            -->
+            <Row
+              v-if="detail"
+              role="status"
+              gap="2"
+              align="baseline"
+              data-testid="pr-status"
+              data-pr-focus="status"
+            >
+              <UiDot :tone="statusLine.tone" />
+              <Box>
+                <UiText weight="semibold">
+                  {{ statusLine.lead }}
+                </UiText>
+                <template
+                  v-for="(c, i) in statusLine.clauses"
+                  :key="c.text"
+                >
+                  {{ ' ' }}
+                  <UiLink
+                    v-if="c.to"
+                    href="#"
+                    :data-clause="c.to"
+                    @click.prevent="goClause(c.to)"
+                  >
+                    <UiText :tone="c.tone">
+                      {{ c.text }}{{ i < statusLine.clauses.length - 1 ? '.' : '' }}
+                    </UiText>
+                  </UiLink>
+                  <UiText
+                    v-else
+                    :tone="c.tone"
+                  >
+                    {{ c.text }}{{ i < statusLine.clauses.length - 1 ? '.' : '' }}
+                  </UiText>
+                </template>
+              </Box>
+            </Row>
+
+            <!-- The tabs (§6): attention counts only, the totals in each tab's title; the bar sticks at the top. A phone's is one section switcher (UiTabBar). -->
             <StickyBar
               v-if="detail"
               controls
             >
+              <!-- On a phone the row is the bar's whole width, so the section switcher in it is (the person, 2026-12-04). -->
               <Row
                 gap="2"
                 align="center"
+                :fill="sheetNarrow"
               >
                 <UiTabBar
                   v-model="tab"
@@ -3699,7 +3645,7 @@ function commitUrl(sha: string): string {
                   aria-label="Views of the pull request"
                   id-prefix="pr-view"
                 />
-                <Spacer />
+                <Spacer v-if="!sheetNarrow" />
                 <UiIconButton
                   v-if="!sheetNarrow && tab === 'conversation'"
                   ref="keysButton"
@@ -3710,107 +3656,33 @@ function commitUrl(sha: string): string {
                   @click="keysOpen = !keysOpen"
                 />
               </Row>
+              <!--
+                The walk's boxes, condensed to one row once their grid has scrolled away: ‹, a segment each filling the
+                rest of the row (the tabs' on a wide screen, its own under the switcher on a phone), ›. Pressing the bar
+                opens every box under it.
+              -->
+              <Box
+                v-if="tab === 'conversation' && walkBoxList.length && !walkGrid"
+                fill
+                min-width="240px"
+                data-testid="pr-walk-condensed"
+              >
+                <UiAttentionStrip
+                  condensed
+                  :items="walkBoxList"
+                  :current="walkAt"
+                  :summary="walkSaid.summary"
+                  label="What needs you on this pull request"
+                  @go="(i) => walkRef && walkRef.goBox(i)"
+                />
+              </Box>
             </StickyBar>
 
             <!--
-              ── The tracker (§5): only while something of the person's is unsent. The workspace's own FindingsSection
-              once per kind, their decisions made by the header's face through refs (`decision="host"`).
-            -->
-            <Box
-              v-if="detail && trackerShown && (tab === 'findings' || tab === 'replies' || (!findingsBox && !repliesBox && pendingOnGithub))"
-              ref="trackerEl"
-              as="section"
-              tone="raised"
-              bordered
-              radius="card"
-              :shrink="false"
-              :aria-label="trackerLabel"
-              data-pr-tracker-box
-            >
-              <Stack gap="0">
-                <FindingsSection
-                  v-if="findingsBox && tab === 'findings'"
-                  ref="findingsRef"
-                  :workspace="workspace.name || ''"
-                  :pr="number"
-                  :repo="repo"
-                  :section="{ id: 'findings', title: findingsHeading }"
-                  :item="findingsBox"
-                  :verdict="verdict || ''"
-                  :comment-style="commentStyle"
-                  :page="trackerPage.findings"
-                  :discussing="sectionDiscussing"
-                  :sessions="sectionSessions"
-                  :heading="findingsHeading"
-                  decision="host"
-                  :position-attrs="{ 'data-pr-tracker': 'findings' }"
-                  :collapsed="trackerCollapsed"
-                  :thread-actions="false"
-                  :own="ownPr"
-                  :links="trackerLinks"
-                  @page="(p) => { trackerPage.findings = p; persistUiState(); }"
-                  @discuss="pressDiscuss"
-                  @discuss-finding="onFindingDiscuss"
-                  @session="onSectionSession"
-                  @changed="pollComments"
-                  @refresh="load"
-                  @link="onFindingsLink"
-                  @posted="findingsPosted"
-                  @notice="toast($event)"
-                  @error="toast($event, 'error')"
-                  @shot="emit('shot', $event)"
-                />
-                <FindingsSection
-                  v-if="repliesBox && tab === 'replies'"
-                  ref="repliesRef"
-                  :workspace="workspace.name || ''"
-                  :pr="number"
-                  :repo="repo"
-                  :section="{ id: 'pr-replies', title: repliesHeading }"
-                  :item="repliesBox"
-                  :comment-style="commentStyle"
-                  :page="trackerPage.replies"
-                  :discussing="sectionDiscussing"
-                  :sessions="sectionSessions"
-                  :heading="repliesHeading"
-                  decision="host"
-                  :position-attrs="{ 'data-pr-tracker': 'replies' }"
-                  :collapsed="trackerCollapsed"
-                  :thread-actions="false"
-                  @page="(p) => { trackerPage.replies = p; persistUiState(); }"
-                  @discuss="pressDiscuss"
-                  @discuss-finding="onFindingDiscuss"
-                  @session="onSectionSession"
-                  @changed="load"
-                  @refresh="load"
-                  @notice="toast($event)"
-                  @error="toast($event, 'error')"
-                  @shot="emit('shot', $event)"
-                />
-                <Divider v-if="pendingOnGithub && ((findingsBox && tab === 'findings') || (repliesBox && tab === 'replies'))" />
-                <!-- Comments in the person's unsubmitted review on GitHub: said apart, never added to dev-api's counts. -->
-                <Box
-                  v-if="pendingOnGithub"
-                  pad="4"
-                  data-testid="pr-github-pending"
-                >
-                  <Row
-                    gap="2"
-                    align="center"
-                  >
-                    <UiDot tone="attention" />
-                    <UiText>
-                      {{ githubPendingSaid }}
-                    </UiText>
-                  </Row>
-                </Box>
-              </Stack>
-            </Box>
-
-            <!--
-              ── Conversation (the pull request view's second design, 2026-11-30): the view (Needs you, Waiting, Everything), then
-              its sections, each with its own filters and its rows one line each, opened in place (pr-view.mjs feedSections,
-              sectionShown, feedRow) ──
+              ── Conversation (the walk, 2026-12-05): what was said, as one walk through what needs the person. The
+              workspace's own FindingsSection (`walk`): a box for each staged finding and drafted reply and each thread
+              with new comments or waiting on an answer, every such thread whole in the order it was said with the staged
+              items in it, then the threads that need nothing folded to one row; its decisions are the header's face's.
             -->
             <Stack
               v-if="detail && tab === 'conversation'"
@@ -3835,496 +3707,252 @@ function commitUrl(sha: string): string {
                       Keyboard
                     </UiText>
                     <UiText size="sm">
-                      J, K: the next and previous entry under this filter, folded or not
+                      J, K: the next and previous box, as › and ‹ are
                     </UiText>
                     <UiText size="sm">
-                      N: the next entry that needs you
+                      N: the next one still to go
                     </UiText>
                     <UiText size="sm">
-                      Enter: open or close the row
-                    </UiText>
-                    <UiText
-                      size="xs"
-                      tone="muted"
-                    >
-                      Inside the tracker, J, K and N go through its items.
+                      ← →, Home, End: between the boxes, once one has focus
                     </UiText>
                   </Stack>
                 </Box>
               </UiPopover>
-
-              <Stack
-                gap="5"
-                role="feed"
-                aria-label="The conversation, by section"
+              <!-- Comments in the person's unsubmitted review on GitHub: said apart, never added to dev-api's counts. -->
+              <Row
+                v-if="pendingOnGithub"
+                gap="2"
+                align="center"
+                data-testid="pr-github-pending"
               >
-                <Box
-                  v-for="sec in sections"
-                  :key="sec.id"
-                  as="section"
-                  :aria-label="sec.label"
-                  :data-pr-section="sec.id"
-                >
-                  <Stack gap="1">
-                    <!-- The section's name, then its own filters: a chip a kind, in the kind's hue while it is on. -->
-                    <Row
-                      role="group"
-                      :aria-label="`Show in ${ sec.label }`"
-                      gap="2"
-                      align="center"
-                      wrap
-                      data-pr-section-filters
+                <UiDot tone="attention" />
+                <UiText>
+                  {{ githubPendingSaid }}
+                </UiText>
+              </Row>
+              <FindingsSection
+                v-if="walkItem"
+                ref="walkRef"
+                walk
+                :workspace="workspace.name || ''"
+                :pr="number"
+                :repo="repo"
+                :section="{ id: 'pr-conversation', title: 'Conversation' }"
+                :item="walkItem"
+                :verdict="verdict || ''"
+                :comment-style="commentStyle"
+                :discussing="sectionDiscussing"
+                :sessions="sectionSessions"
+                :states="states"
+                :raised="raised"
+                decision="host"
+                :collapsed="trackerCollapsed"
+                :own="ownPr"
+                @walk="onWalk"
+                @discuss="pressDiscuss"
+                @discuss-finding="onFindingDiscuss"
+                @session="onSectionSession"
+                @changed="pollComments(); load()"
+                @refresh="load"
+                @posted="findingsPosted"
+                @notice="toast($event)"
+                @error="toast($event, 'error')"
+                @shot="emit('shot', $event)"
+                @in-diff="threadInDiff"
+              />
+              <UiText
+                v-if="walkItem && !walkItem.items.length && !walkItem.quiet.length && !walkItem.skipped.length"
+                size="sm"
+                tone="muted"
+              >
+                Nothing has been said on it yet.
+              </UiText>
+            </Stack>
+
+            <!--
+              ── Overview: the reviewers, the facts and the description, then the activity that changed them (labels, assignments,
+              a title or base change, ready for review, a force-push), oldest first. Not the Conversation tab's: nothing was said.
+            -->
+            <Stack
+              v-else-if="detail && tab === 'overview'"
+              id="pr-view-overview"
+              role="tabpanel"
+              aria-labelledby="pr-view-tab-overview"
+              gap="4"
+              data-testid="pr-status-block"
+            >
+              <Reviewers
+                :ref="setReviewersRef"
+                layout="strip"
+                :repo="repo"
+                :pr="number"
+                :asked="reviewerProps.asked"
+                :approved="reviewerProps.approved"
+                :reviewed="reviewerProps.reviewed"
+                :suggested="suggestions"
+                :author="reviewerProps.author"
+                :viewer="viewerLogin()"
+                @changed="reviewersChanged"
+                @asked="finished('reviewers-requested')"
+                @error="reviewerError = $event"
+                @reviews="openReviewsOf"
+              />
+              <UiText
+                v-if="reviewerError"
+                as="p"
+                size="sm"
+                tone="error"
+              >
+                {{ reviewerError }}
+              </UiText>
+              <UiFacts
+                layout="strip"
+                :rows="detailFacts"
+                data-testid="pr-facts"
+              >
+                <template #value:author>
+                  <UiLink
+                    :href="`https://github.com/${ detail.meta.author }`"
+                    external
+                  >
+                    @{{ detail.meta.author }}
+                  </UiLink>
+                </template>
+                <template #value:branches>
+                  <UiCode>{{ detail.meta.headRef }}</UiCode> → <UiCode>{{ detail.meta.baseRef }}</UiCode>
+                </template>
+                <template #value:closes>
+                  <UiLink
+                    v-for="ref in linkedIssues"
+                    :key="`${ ref.repo }#${ ref.number }`"
+                    :href="`https://github.com/${ ref.repo }/issues/${ ref.number }`"
+                    external
+                    title="The issue this closes when it merges"
+                  >
+                    {{ ref.repo === repo ? '' : ref.repo }}#{{ ref.number }}
+                  </UiLink>
+                </template>
+                <template #value:milestone>
+                  <UiLink
+                    :href="ghMeta.milestone.url"
+                    external
+                  >
+                    {{ ghMeta.milestone.title }}
+                  </UiLink>
+                </template>
+              </UiFacts>
+              <Box
+                as="article"
+                aria-label="Description"
+                tabindex="-1"
+                data-anchor="description"
+              >
+                <Stack gap="2">
+                  <Row
+                    gap="2"
+                    align="center"
+                  >
+                    <UiText
+                      size="xs"
+                      weight="semibold"
+                      tone="muted"
+                      uppercase
+                    >
+                      Description
+                    </UiText>
+                    <Spacer />
+                    <UiLink
+                      :href="detail.meta.url"
+                      external
+                      tone="muted"
                     >
                       <UiText
                         size="xs"
-                        weight="semibold"
                         tone="muted"
-                        uppercase
                         nowrap
                       >
-                        {{ sec.label }}
+                        on GitHub
                       </UiText>
-                      <UiText
-                        size="xs"
-                        tone="muted"
-                        tabular
-                      >
-                        {{ sec.rows.length }}
-                      </UiText>
-                      <UiChip
-                        v-for="k in sec.kinds"
-                        :key="k.id"
-                        size="xs"
-                        :hue="k.on ? k.hue : ''"
-                        :aria-pressed="k.on ? 'true' : 'false'"
-                        :data-kind="k.id"
-                        :title="`${ k.on ? 'Hide' : 'Show' } ${ k.label.toLowerCase() } in ${ sec.label.toLowerCase() }`"
-                        @click="setKinds(sec.id, [k.id], !k.on)"
-                      >
-                        <UiIcon
-                          :name="k.icon"
-                          size="xs"
-                          :hue="k.on ? k.hue : ''"
-                          :tone="k.on ? 'default' : 'muted'"
-                        />
-                        <UiText
-                          size="xs"
-                          :tone="k.on ? 'default' : 'muted'"
-                        >
-                          {{ k.label }}
-                        </UiText>
-                        <UiText
-                          v-if="k.count !== null"
-                          size="xs"
-                          tone="muted"
-                          tabular
-                        >
-                          {{ k.count }}
-                        </UiText>
-                      </UiChip>
-                      <template v-if="sec.parts.length">
-                        <Divider orientation="vertical" />
-                        <UiText
-                          size="xs"
-                          tone="muted"
-                          nowrap
-                        >
-                          In threads
-                        </UiText>
-                        <UiChip
-                          v-for="k in sec.parts"
-                          :key="k.id"
-                          size="xs"
-                          :hue="k.on ? k.hue : ''"
-                          :aria-pressed="k.on ? 'true' : 'false'"
-                          :data-kind="k.id"
-                          :title="`${ k.on ? 'Hide' : 'Show' } ${ k.label.toLowerCase() } in ${ sec.label.toLowerCase() }`"
-                          @click="setKinds(sec.id, [k.id], !k.on)"
-                        >
-                          <UiIcon
-                            :name="k.icon"
-                            size="xs"
-                            :hue="k.on ? k.hue : ''"
-                            :tone="k.on ? 'default' : 'muted'"
-                          />
-                          <UiText
-                            size="xs"
-                            :tone="k.on ? 'default' : 'muted'"
-                          >
-                            {{ k.label }}
-                          </UiText>
-                        </UiChip>
-                      </template>
-                      <Spacer />
-                      <UiButton
-                        v-if="!sec.allOn"
-                        variant="link"
-                        size="xs"
-                        :aria-label="`Show everything in ${ sec.label.toLowerCase() }`"
-                        @click="setKinds(sec.id, sec.keys, true)"
-                      >
-                        All
-                      </UiButton>
-                      <UiText
-                        v-else
-                        size="xs"
-                        tone="muted"
-                      >
-                        All
-                      </UiText>
-                      <UiText
-                        size="xs"
-                        tone="muted"
-                        aria-hidden="true"
-                      >
-                        ·
-                      </UiText>
-                      <UiButton
-                        v-if="!sec.allOff"
-                        variant="link"
-                        size="xs"
-                        :aria-label="`Hide everything in ${ sec.label.toLowerCase() }`"
-                        @click="setKinds(sec.id, sec.keys, false)"
-                      >
-                        Clear
-                      </UiButton>
-                      <UiText
-                        v-else
-                        size="xs"
-                        tone="muted"
-                      >
-                        Clear
-                      </UiText>
-                    </Row>
+                    </UiLink>
+                  </Row>
+                  <UiRichText
+                    :key="descWhole ? 'whole' : 'clamped'"
+                    :html="description.html"
+                    :clamp="descWhole ? '' : '160px'"
+                    clamp-label="Show the whole description"
+                    @click="emit('body-click', $event, description)"
+                    @keydown.enter="emit('shot', $event)"
+                  />
+                </Stack>
+              </Box>
+              <Box
+                v-if="activity.length"
+                as="section"
+                aria-label="Activity"
+                data-testid="pr-activity"
+              >
+                <Stack gap="1">
+                  <Row
+                    gap="2"
+                    align="center"
+                  >
                     <UiText
-                      v-if="!sec.rows.length"
+                      size="xs"
+                      weight="semibold"
+                      tone="muted"
+                      uppercase
+                      nowrap
+                    >
+                      Activity
+                    </UiText>
+                    <UiText
+                      size="xs"
+                      tone="muted"
+                      tabular
+                    >
+                      {{ activity.length }}
+                    </UiText>
+                  </Row>
+                  <UiFeedRow
+                    v-for="e in activity"
+                    :key="e.key"
+                    :open="rowOpen(e)"
+                    :icon="e.look.icon"
+                    :hue="e.look.hue"
+                    :title="e.line.title"
+                    :place="e.line.place"
+                    :words="e.line.words"
+                    :age="e.line.age"
+                    :current="currentKey === e.key"
+                    :label="e.line.said"
+                    :data-anchor="e.key"
+                    :data-kind="e.look.id"
+                    tabindex="-1"
+                    @update:open="setRow(e.key, $event)"
+                  >
+                    <Stack
+                      v-if="e.kind === 'updates'"
+                      gap="1"
+                    >
+                      <UiText
+                        v-for="(ev, n) in e.events"
+                        :key="n"
+                        size="xs"
+                        tone="muted"
+                      >
+                        {{ ev.who }} {{ ev.what }} · {{ ago(ev.at) }}
+                      </UiText>
+                    </Stack>
+                    <UiText
+                      v-else-if="e.kind === 'who'"
                       size="sm"
                       tone="muted"
                     >
-                      Everything in {{ sec.label.toLowerCase() }} is hidden. Turn a filter on, or press All.
+                      {{ e.text }} · {{ ago(e.lastAt || e.at) }}
                     </UiText>
-                    <UiFeedRow
-                      v-for="e in sec.rows"
-                      :key="e.key"
-                      :open="rowOpen(e)"
-                      :icon="e.look.icon"
-                      :hue="e.look.hue"
-                      :title="e.line.title"
-                      :place="e.line.place"
-                      :words="e.line.words"
-                      :age="e.line.age"
-                      :current="currentKey === e.key"
-                      :go="!!e.draft"
-                      :label="e.line.said"
-                      :data-anchor="e.key"
-                      :data-kind="e.look.id"
-                      tabindex="-1"
-                      @update:open="setRow(e.key, $event)"
-                      @go="toTracker(String(e.trackerId))"
-                    >
-                      <template #badges>
-                        <UiBadge
-                          v-for="b in e.line.badges"
-                          :key="b.label"
-                          size="sm"
-                          :tone="b.tone"
-                        >
-                          {{ b.label }}
-                        </UiBadge>
-                      </template>
-                      <!-- The summary: what blocks the merge, the reviewers, the facts, then the description. -->
-                      <Stack
-                        v-if="e.kind === 'summary'"
-                        gap="3"
-                        data-testid="pr-status-block"
-                      >
-                        <Row
-                          role="status"
-                          gap="2"
-                          align="baseline"
-                          data-testid="pr-status"
-                          data-pr-focus="status"
-                        >
-                          <UiDot :tone="statusLine.tone" />
-                          <Box>
-                            <UiText weight="semibold">
-                              {{ statusLine.lead }}
-                            </UiText>
-                            <template
-                              v-for="(c, i) in statusLine.clauses"
-                              :key="c.text"
-                            >
-                              {{ ' ' }}
-                              <UiLink
-                                v-if="c.to"
-                                href="#"
-                                :data-clause="c.to"
-                                @click.prevent="goClause(c.to)"
-                              >
-                                <UiText :tone="c.tone">
-                                  {{ c.text }}{{ i < statusLine.clauses.length - 1 ? '.' : '' }}
-                                </UiText>
-                              </UiLink>
-                              <UiText
-                                v-else
-                                :tone="c.tone"
-                              >
-                                {{ c.text }}{{ i < statusLine.clauses.length - 1 ? '.' : '' }}
-                              </UiText>
-                            </template>
-                          </Box>
-                        </Row>
-                        <Reviewers
-                          :ref="setReviewersRef"
-                          layout="strip"
-                          :repo="repo"
-                          :pr="number"
-                          :asked="reviewerProps.asked"
-                          :approved="reviewerProps.approved"
-                          :reviewed="reviewerProps.reviewed"
-                          :suggested="suggestions"
-                          :author="reviewerProps.author"
-                          :viewer="viewerLogin()"
-                          @changed="reviewersChanged"
-                          @asked="finished('reviewers-requested')"
-                          @error="reviewerError = $event"
-                          @reviews="openReviewsOf"
-                        />
-                        <UiText
-                          v-if="reviewerError"
-                          as="p"
-                          size="sm"
-                          tone="error"
-                        >
-                          {{ reviewerError }}
-                        </UiText>
-                        <UiFacts
-                          layout="strip"
-                          :rows="detailFacts"
-                          data-testid="pr-facts"
-                        >
-                          <template #value:author>
-                            <UiLink
-                              :href="`https://github.com/${ detail.meta.author }`"
-                              external
-                            >
-                              @{{ detail.meta.author }}
-                            </UiLink>
-                          </template>
-                          <template #value:branches>
-                            <UiCode>{{ detail.meta.headRef }}</UiCode> → <UiCode>{{ detail.meta.baseRef }}</UiCode>
-                          </template>
-                          <template #value:changes>
-                            <UiText
-                              tone="done"
-                              mono
-                            >
-                              +{{ detail.meta.additions }}
-                            </UiText>
-                            <UiText
-                              tone="error"
-                              mono
-                            >
-                              −{{ detail.meta.deletions }}
-                            </UiText>
-                            <UiText
-                              v-if="!sheetNarrow"
-                              tone="muted"
-                            >
-                              in {{ detail.meta.changedFiles }} file{{ detail.meta.changedFiles === 1 ? '' : 's' }}
-                            </UiText>
-                          </template>
-                          <template #value:closes>
-                            <UiLink
-                              v-for="ref in linkedIssues"
-                              :key="`${ ref.repo }#${ ref.number }`"
-                              :href="`https://github.com/${ ref.repo }/issues/${ ref.number }`"
-                              external
-                              title="The issue this closes when it merges"
-                            >
-                              {{ ref.repo === repo ? '' : ref.repo }}#{{ ref.number }}
-                            </UiLink>
-                          </template>
-                          <template #value:milestone>
-                            <UiLink
-                              :href="ghMeta.milestone.url"
-                              external
-                            >
-                              {{ ghMeta.milestone.title }}
-                            </UiLink>
-                          </template>
-                        </UiFacts>
-                        <Box
-                          as="article"
-                          aria-label="Description"
-                          tabindex="-1"
-                          data-anchor="description"
-                        >
-                          <Stack gap="2">
-                            <Row
-                              gap="2"
-                              align="center"
-                            >
-                              <UiText
-                                size="xs"
-                                weight="semibold"
-                                tone="muted"
-                                uppercase
-                              >
-                                Description
-                              </UiText>
-                              <Spacer />
-                              <UiLink
-                                :href="detail.meta.url"
-                                external
-                                tone="muted"
-                              >
-                                <UiText
-                                  size="xs"
-                                  tone="muted"
-                                  nowrap
-                                >
-                                  on GitHub
-                                </UiText>
-                              </UiLink>
-                            </Row>
-                            <UiRichText
-                              :key="descWhole ? 'whole' : 'clamped'"
-                              :html="description.html"
-                              :clamp="descWhole ? '' : '160px'"
-                              clamp-label="Show the whole description"
-                              @click="emit('body-click', $event, description)"
-                              @keydown.enter="emit('shot', $event)"
-                            />
-                          </Stack>
-                        </Box>
-                      </Stack>
-                      <!-- A review: its words clamped; its threads are rows of their own. -->
-                      <Stack
-                        v-else-if="e.kind === 'review'"
-                        gap="2"
-                      >
-                        <UiRichText
-                          v-if="e.review.body"
-                          :html="bodyHtml(e.review.body)"
-                          clamp="72px"
-                          clamp-label="Show the whole review"
-                          @click="emit('shot', $event)"
-                        />
-                        <UiText
-                          v-else
-                          size="sm"
-                          tone="muted"
-                        >
-                          A review without words of its own.
-                        </UiText>
-                        <Row v-if="e.review.url">
-                          <UiLink
-                            :href="e.review.url"
-                            external
-                            tone="muted"
-                          >
-                            <UiText
-                              size="xs"
-                              tone="muted"
-                              nowrap
-                            >
-                              on GitHub
-                            </UiText>
-                          </UiLink>
-                        </Row>
-                      </Stack>
-                      <Stack
-                        v-else-if="e.kind === 'updates'"
-                        gap="1"
-                      >
-                        <UiText
-                          v-for="(ev, n) in e.events"
-                          :key="n"
-                          size="xs"
-                          tone="muted"
-                        >
-                          {{ ev.who }} {{ ev.what }} · {{ ago(ev.at) }}
-                        </UiText>
-                      </Stack>
-                      <Stack
-                        v-else-if="e.kind === 'push'"
-                        gap="1"
-                      >
-                        <Row
-                          v-for="c in e.commits"
-                          :key="c.sha"
-                          gap="2"
-                          align="center"
-                        >
-                          <UiLink
-                            :href="commitUrl(c.sha)"
-                            external
-                            tone="muted"
-                          >
-                            <UiCode>{{ c.sha.slice(0, 7) }}</UiCode>
-                          </UiLink>
-                          <UiText
-                            size="xs"
-                            truncate
-                          >
-                            {{ c.message.split('\n')[0] }}
-                          </UiText>
-                        </Row>
-                        <Row>
-                          <UiButton
-                            variant="tertiary"
-                            size="small"
-                            @click="tab = 'commits'"
-                          >
-                            Open in Commits
-                          </UiButton>
-                        </Row>
-                      </Stack>
-                      <UiText
-                        v-else-if="e.kind === 'who'"
-                        size="sm"
-                        tone="muted"
-                      >
-                        {{ e.text }} · {{ ago(e.lastAt || e.at) }}
-                      </UiText>
-                      <UiRichText
-                        v-else-if="e.kind === 'bot' && e.review"
-                        :html="bodyHtml(e.review.body)"
-                      />
-                      <!-- A thread or a comment: the workspace's own card, its code and earlier replies as the section's filters say. -->
-                      <ThreadCard
-                        v-else-if="e.thread"
-                        :thread="e.thread"
-                        :pr="number"
-                        :repo="repo"
-                        :workspace="workspace.name"
-                        :comment-style="commentStyle"
-                        :discussing="threadDiscussing"
-                        :sessions="threadSessions"
-                        :raised="raised"
-                        :state="states[e.thread.id] || null"
-                        :selected="currentKey === e.key"
-                        :in-diff="!!e.thread.path"
-                        :code="partOn(sec.id, 'code')"
-                        :latest="!partOn(sec.id, 'earlier')"
-                        @discuss="pressDiscuss"
-                        @session="rememberThreadSession"
-                        @error="toast($event, 'error')"
-                        @shot="emit('shot', $event)"
-                        @in-diff="threadInDiff(e.thread)"
-                      />
-                    </UiFeedRow>
-                  </Stack>
-                </Box>
-                <UiText
-                  v-if="!sections.length"
-                  size="sm"
-                  tone="muted"
-                >
-                  Nothing has been said on it yet.
-                </UiText>
-              </Stack>
+                  </UiFeedRow>
+                </Stack>
+              </Box>
             </Stack>
 
             <!-- ── Commits: which of them Files changed shows ── -->
@@ -4335,6 +3963,27 @@ function commitUrl(sha: string): string {
               aria-labelledby="pr-view-tab-commits"
             >
               <Stack gap="2">
+                <!-- What the tab counts, said once at its top: the commits, and how many came since the person's review. -->
+                <Row
+                  gap="2"
+                  align="baseline"
+                  wrap
+                  data-testid="pr-commits-summary"
+                >
+                  <UiText
+                    size="sm"
+                    weight="semibold"
+                  >
+                    {{ (detail.commits || []).length }} commit{{ (detail.commits || []).length === 1 ? '' : 's' }}
+                  </UiText>
+                  <UiText
+                    v-if="!ownPr && sinceReview && sinceReview.shas.length"
+                    size="sm"
+                    tone="accent"
+                  >
+                    {{ sinceReview.shas.length }} since your review
+                  </UiText>
+                </Row>
                 <Row
                   gap="2"
                   align="center"
@@ -4664,13 +4313,33 @@ function commitUrl(sha: string): string {
                 >
                   {{ sheetNarrow ? `Since review (${ sinceReview.shas.length })` : `Changed since your review: ${ sinceReview.shas.length } commit${ sinceReview.shas.length === 1 ? '' : 's' }` }}
                 </UiChip>
-                <UiText
-                  v-if="!sheetNarrow"
-                  size="xs"
-                  tone="muted"
+                <!-- The diff's size, the Files tab's own (it was the conversation's summary row until 2026-12-04). -->
+                <Row
+                  gap="1"
+                  align="baseline"
+                  data-testid="pr-files-stat"
                 >
-                  {{ detail.meta.changedFiles }} files · press a line number to comment, Shift+press for a range
-                </UiText>
+                  <UiText
+                    size="xs"
+                    tone="done"
+                    mono
+                  >
+                    +{{ detail.meta.additions }}
+                  </UiText>
+                  <UiText
+                    size="xs"
+                    tone="error"
+                    mono
+                  >
+                    −{{ detail.meta.deletions }}
+                  </UiText>
+                  <UiText
+                    size="xs"
+                    tone="muted"
+                  >
+                    · {{ detail.meta.changedFiles }} file{{ detail.meta.changedFiles === 1 ? '' : 's' }}{{ sheetNarrow ? '' : ' · press a line number to comment, Shift+press for a range' }}
+                  </UiText>
+                </Row>
                 <Spacer />
                 <UiButton
                   v-if="isNarrow"
@@ -4890,7 +4559,7 @@ function commitUrl(sha: string): string {
                                   v-if="(t.drafts || []).length"
                                   variant="tertiary"
                                   size="small"
-                                  @click="toTracker(`t:${ t.id }`)"
+                                  @click="landWalk(`t:${ t.id }`)"
                                 >
                                   {{ draftRow(t) }}
                                 </UiButton>
@@ -4917,7 +4586,7 @@ function commitUrl(sha: string): string {
                                 variant="tertiary"
                                 size="small"
                                 :data-local-comment="c.id"
-                                @click="toTracker(`l:${ c.id }`)"
+                                @click="landWalk(`l:${ c.id }`)"
                               >
                                 {{ findingRow(c) }} (the line moved)
                               </UiButton>
@@ -5024,7 +4693,7 @@ function commitUrl(sha: string): string {
                                       variant="tertiary"
                                       size="small"
                                       :data-gh-comment="t.id"
-                                      @click="toTracker(`t:${ t.id }`)"
+                                      @click="landWalk(`t:${ t.id }`)"
                                     >
                                       {{ draftRow(t) }}
                                     </UiButton>
@@ -5052,7 +4721,7 @@ function commitUrl(sha: string): string {
                                     variant="tertiary"
                                     size="small"
                                     :data-local-comment="c.id"
-                                    @click="toTracker(`l:${ c.id }`)"
+                                    @click="landWalk(`l:${ c.id }`)"
                                   >
                                     {{ findingRow(c) }}
                                   </UiButton>

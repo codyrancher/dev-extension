@@ -72,7 +72,10 @@ test('findings posted, replies sent, a review submitted, merged, marked ready, r
   assert.match(pr, /function findingsPosted\(notice: string, task: 'findings-posted' \| 'review-submitted' = 'findings-posted'\) \{\n\s+toast\(notice\);\n\s+finished\(task\);/);
   assert.match(pr, /@posted="findingsPosted"/);
   assert.match(pr, /const runs = await rerunPrCi\(number\.value, repo\.value\);\n\n\s+if \(runs\) \{\n\s+finished\('ci-rerun'\);/);
-  assert.doesNotMatch(pr, /sendReplyDrafts|submitReview/, 'one implementation of each send: FindingsSection\'s');
+  assert.doesNotMatch(pr, /submitReview/, 'one implementation of each send: FindingsSection\'s');
+  // Bar the joint post (findings and replies as comments, offered on every tab), which sends them itself and says so.
+  assert.deepEqual(pr.match(/sendReplyDrafts\(/g), ['sendReplyDrafts('], 'the joint post\'s send is the only one here');
+  assert.match(pr, /send: \(opts: Json\) => sendReplyDrafts\(number\.value, repo\.value, opts\),\n\s+\}\);\n\n\s+if \(done\.findings\) \{\n\s+finished\('findings-posted'\);\n\s+\}\n\s+if \(done\.replies\) \{\n\s+finished\('replies-sent'\);/);
   assert.match(pr, /finished\('agent-started', started\?\.conversation\?\.id \|\| ''\);/);
   assert.match(pr, /@asked="finished\('reviewers-requested'\)"/);
 });

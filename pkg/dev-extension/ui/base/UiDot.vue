@@ -68,6 +68,7 @@ export default {
   &--tone-asking    { background: var(--status-asking);    color: var(--status-asking); }
   &--tone-waiting   { background: var(--status-waiting);   color: var(--status-waiting); }
   &--tone-error     { background: var(--status-error);     color: var(--status-error); }
+  &--tone-info      { background: var(--status-info);      color: var(--status-info); }
 
   // Something running: the dot stays solid and a halo breathes around it (`dev-halo`, design/tokens.css).
   // It faded to 35% opacity before, which left a working dot at 1.7:1 on white, under the 3:1 a graphic needs.

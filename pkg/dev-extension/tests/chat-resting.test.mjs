@@ -31,7 +31,8 @@ test('a resting conversation says so over its history, and how to wake it; the c
 
   assert.match(chat, /v-else-if="restingShown"[\s\S]{0,200}is resting\. Sending a message wakes it\./);
   // Once a read has landed: before it the history may be this browser's kept copy (chat-cache.mjs), and the state unread.
-  assert.match(chat, /restingShown\(\) \{\n\s*return !!\(this\.polledAt && this\.state\.phase === 'absent' && this\.messages\.length\);/);
+  // Not while a restart from the update line is between its rest and its start (chat-restart.mjs).
+  assert.match(chat, /restingShown\(\) \{\n\s*return !!\(this\.polledAt && this\.state\.phase === 'absent' && this\.messages\.length\) && this\.restart\.step !== 'restarting';/);
   assert.match(chat, /<template v-if="!attached && !polledAt">\s+Reading this conversation…/);
   // Sending is what wakes it (chat-conversation.ts, send): a read first, then the wake.
   assert.match(read('chat-conversation.ts'), /if \(!attached\.value\) \{\s+await wake\(\);/);

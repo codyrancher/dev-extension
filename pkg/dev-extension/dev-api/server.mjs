@@ -6207,12 +6207,21 @@ async function fetchGithubAsset(assetUrl) {
     let main = '';
     let status = 0;
     let type = '';
+    let landed = '';
     const finished = new Promise((resolve) => {
       session.on('Network.responseReceived', (p) => {
         if (p.type === 'Document' || p.requestId === main) {
           main = p.requestId;
           status = p.response?.status || 0;
           type = p.response?.mimeType || '';
+          landed = p.response?.url || '';
+          // A recording never finishes loading here: Chrome plays it in a media document, which drops this
+          // request and asks for the file again in ranges, so neither event below comes for it, and every
+          // recording GitHub serves only to a signed-in browser (a drafted reply's, not posted yet) waited out
+          // the minute and failed. Where it landed is a signed address, read below without the browser.
+          if (status < 400 && /^(video|audio)\//.test(type)) {
+            resolve(-3);
+          }
         }
       });
       session.on('Network.loadingFinished', (p) => {
@@ -6236,6 +6245,23 @@ async function fetchGithubAsset(assetUrl) {
     }
     if (size === -1 || (status && status >= 400)) {
       throw failure(502, `GitHub asset -> ${ status || 'load failed' }`);
+    }
+    if (size === -3) {
+      const signed = await fetch(landed, { headers: { 'user-agent': ASSET_UA } });
+      const length = Number(signed.headers.get('content-length')) || 0;
+
+      if (!signed.ok) {
+        await signed.body?.cancel?.();
+        throw failure(502, `GitHub asset -> ${ signed.status }`);
+      }
+      if (length > 8 * 1024 * 1024) {
+        await signed.body?.cancel?.();
+      }
+      const value = length > 8 * 1024 * 1024 ? { type, body: null, tooBig: length } : { type, body: Buffer.from(await signed.arrayBuffer()) };
+
+      assetCache.set(assetUrl, { at: Date.now(), value });
+
+      return value;
     }
     if (size > 8 * 1024 * 1024) {
       const value = { type, body: null, tooBig: size };

@@ -128,11 +128,12 @@ test('P4: one reading everywhere: a downloading browser is not stuck, does not m
   assert.equal(installBrowserComing({ ...browser, status: 'ready' }), false);
   const tools = read('pages/Tools.vue');
 
-  assert.match(tools, /v-if="browserContexts && !browserContexts\.reachable && !browserComing"/, 'no "not answering" beside "still downloading"');
+  assert.match(tools, /<UiBanner\n\s+v-if="browserDown"/, 'no "not answering" beside "still downloading"');
+  assert.match(tools, /browserDown\(\) \{\n\s+return this\.contextsReading === 'down';/, 'down is never while the row is coming (lap5-fixes.test.mjs)');
   assert.match(tools, /<Row\n\s+v-if="!browserComing"\n\s+gap="2"\n\s+>\n\s+<UiButton\n\s+v-if="sessionLine\.state === 'signed-out'"/, 'no sign-in or Open for a browser not there yet');
   assert.match(tools, /<UiTable\n\s+v-if="!browserComing"\n\s+:headers="contextHeaders"/, 'no contexts of a browser not there yet');
   // Its line is installBrowserToolsLine's, through the account Settings reads too (lap 4's N1, lap4-fixes.test.mjs).
-  assert.match(read('components/setup/SharedBrowserState.vue'), /return installBrowserAccount\(this\.row, this\.now\);/);
+  assert.match(read('components/setup/SharedBrowserState.vue'), /return installBrowserAccount\(this\.row, this\.now, \{ starting: this\.starting \}\);/);
 });
 
 // ── P5: a download cut off ──────────────────────────────────────────────────────────────────────────────────────────

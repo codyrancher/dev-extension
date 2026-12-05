@@ -15,7 +15,7 @@ import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { AGENT_NS, AGENT_OBJECT } from './pod';
 import { serviceReadinessOf, serviceReadinessApiService } from './service-readiness.mjs';
 import {
-  installPodFailure, installApiServiceFailure, installDownloadOf, installPodPull, installRowRetrying,
+  installPodFailure, installApiServiceFailure, installDownloadOf, installPodPull, installRowRetrying, installPodsRunningSince,
 } from './install-messages.mjs';
 import { installSetupReady } from './install-phase.mjs';
 import { DEFAULT_APP } from './config/constants';
@@ -181,6 +181,8 @@ export async function readInstallReadiness(): Promise<boolean> {
       }
     }
     settleService(step, name, read, failure, download);
+    // A Ready pod's program may not answer yet: the shared browser's Chromium starts tens of seconds after (lap 5's R2).
+    row.runningSince = row.status === 'ready' ? installPodsRunningSince(pods) : 0;
   }));
 
   const apps = installState.steps.find((s) => s.id === 'apps');

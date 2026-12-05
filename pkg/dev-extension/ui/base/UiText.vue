@@ -144,6 +144,7 @@ export default {
   &--tone-asking    { color: var(--status-asking); }
   &--tone-waiting   { color: var(--status-waiting); }
   &--tone-error     { color: var(--status-error); }
+  &--tone-info      { color: var(--status-info); }
 
   &--mono {
     font-family: var(--mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);

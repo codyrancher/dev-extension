@@ -1,6 +1,7 @@
 /**
  * The pull request view's layout (the pr-modal design, 2026-11-27), as its source says it: one scroller, the status
- * block, a tracker that is the workspace's own FindingsSection, the tabs, and one split button in the header. What
+ * block, the tabs, a Conversation tab that is one walk drawn by the workspace's own FindingsSection (2026-12-05), and
+ * one split button in the header. What
  * the sentence, the face and the feed say is pr-view.mjs's, tested in pr-view.test.mjs; this holds the view to
  * drawing them, and to what went (the "Your review" box, the index column, LocalComment, Ship it).
  *
@@ -17,16 +18,18 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const pr = read('components/WorkspacePr.vue');
 const template = pr.slice(pr.indexOf('<template>'));
 
-test('one component: the tracker is FindingsSection, and LocalComment and PrIndex are gone', () => {
+test('one component: the Conversation tab\'s walk is FindingsSection, and LocalComment and PrIndex are gone', () => {
   assert.equal(fs.existsSync(path.join(PKG, 'components/pr/LocalComment.vue')), false);
   assert.equal(fs.existsSync(path.join(PKG, 'components/pr/PrIndex.vue')), false);
   assert.doesNotMatch(pr, /LocalComment\.vue|PrIndex/);
   assert.match(pr, /import FindingsSection from '\.\/review\/FindingsSection\.vue';/);
-  // Findings, then replies, each deciding through the header (`decision="host"`), with the hooks §5.3 names.
-  assert.match(template, /ref="findingsRef"[\s\S]{0,700}decision="host"\n\s+:position-attrs="\{ 'data-pr-tracker': 'findings' \}"/);
-  assert.match(template, /ref="repliesRef"[\s\S]{0,700}decision="host"\n\s+:position-attrs="\{ 'data-pr-tracker': 'replies' \}"/);
-  assert.match(template, /:section="\{ id: 'pr-replies', title: repliesHeading \}"/);
-  assert.match(template, /v-if="detail && trackerShown && \(tab === 'findings' \|\| tab === 'replies' \|\| \(!findingsBox && !repliesBox && pendingOnGithub\)\)"[\s\S]{0,300}data-pr-tracker-box/);
+  // One section for the findings and the drafted replies together (the walk, 2026-12-05), deciding through the header.
+  assert.equal((template.match(/<FindingsSection\b/g) || []).length, 1, 'one section, not one per kind');
+  assert.match(template, /<FindingsSection\n\s+v-if="walkItem"\n\s+ref="walkRef"\n\s+walk\n/);
+  assert.match(template, /ref="walkRef"[\s\S]{0,700}decision="host"/);
+  assert.match(template, /:section="\{ id: 'pr-conversation', title: 'Conversation' \}"/);
+  assert.match(template, /v-if="detail && tab === 'conversation'"\n\s+id="pr-view-conversation"\n\s+role="tabpanel"[\s\S]{0,1600}<FindingsSection/);
+  assert.doesNotMatch(template, /data-pr-tracker-box|tab === 'findings'|tab === 'replies'/, 'no tracker over the tabs, no Findings or Replies tab');
   // Findings come from the rail's own builder, so both hosts draw the same objects.
   assert.match(pr, /findingsItem\(\{ \.\.\.detail\.value, localComments: localComments\.value \}, \{ pr: number\.value, repo: repo\.value, kinds: kinds\.value \}\)/);
 });
@@ -35,7 +38,7 @@ test('nothing unsent, nothing drawn: no "Your review" box, no PR-level composer,
   for (const gone of [/Your review/, /data-anchor="your-review"/, /Nothing of yours/, /Add a comment for the whole PR/, /Comments index/, /No reviewers assigned yet/, /Merging is blocked/, /Ship it/, /Mark all good/, /pr-state-line/]) {
     assert.doesNotMatch(template, gone, String(gone));
   }
-  assert.match(pr, /const trackerShown = computed\(\(\) => !!findingsBox\.value \|\| !!repliesBox\.value \|\| pendingOnGithub\.value > 0\);/);
+  assert.match(pr, /const walkUnsent = computed\(\(\) => walkSaid\.value\.staged > 0 \|\| pendingOnGithub\.value > 0\);/);
 });
 
 test('the header: the number as a link, the author, the title, one state badge, one split button before ×; on a phone the face in the footer', () => {
@@ -61,20 +64,25 @@ test('one scroller, the bands in order, the tab bar in a StickyBar, Files as tal
   const at = (needle) => template.indexOf(needle);
 
   assert.match(template, /<Box\n\s+ref="scrollEl"\n\s+scroll="y"\n\s+fill\n\s+scroll-pad-top="42"/);
-  // The sentence and the reviewers are the conversation's Summary row now, not a band over the tabs.
-  assert.ok(at('<StickyBar') < at('data-testid="pr-status"'), 'the tabs, then the summary\'s sentence');
-  assert.ok(at('data-testid="pr-status"') < at('layout="strip"'), 'the sentence, then the reviewers');
-  assert.ok(at('<StickyBar') < at('data-pr-tracker-box'), 'the tabs before the tracker');
-  assert.match(template, /<StickyBar\n\s+v-if="detail"\n\s+controls\n\s+>\n\s+<Row[\s\S]{0,200}<UiTabBar[\s\S]{0,100}size="sm"/);
+  // The sentence is the page's one line of summary, over the tabs (2026-12-04); the reviewers are Overview's.
+  assert.ok(at('data-testid="pr-status"') < at('<StickyBar'), 'the summary\'s sentence, then the tabs');
+  assert.ok(at('<StickyBar') < at('layout="strip"'), 'the tabs, then the reviewers in Overview');
+  assert.ok(at('<StickyBar') < at('id="pr-view-conversation"'), 'the tabs, then the conversation');
+  assert.match(template, /<StickyBar\n\s+v-if="detail"\n\s+controls\n\s+>[\s\S]{0,200}<Row[\s\S]{0,200}<UiTabBar[\s\S]{0,100}size="sm"/);
+  // On a phone the row is the bar's width, so the section switcher UiTabBar draws there is (the person, 2026-12-04).
+  assert.match(template, /<Row\n\s+gap="2"\n\s+align="center"\n\s+:fill="sheetNarrow"\n\s+>\n\s+<UiTabBar/);
   assert.match(template, /:min-height="`\$\{ filesHeight \}px`"\n\s+:max-height="`\$\{ filesHeight \}px`"/);
   assert.match(pr, /filesHeight\.value = Math\.max\(240, el\.clientHeight - 32 - 10\);/);
 });
 
-test('the summary row: the sentence as a status row, the reviewers strip with every review state, the facts, the description', () => {
-  assert.match(template, /v-if="e\.kind === 'summary'"\n\s+gap="3"\n\s+data-testid="pr-status-block"/);
-  assert.match(template, /<Row\n\s+role="status"[\s\S]{0,200}data-testid="pr-status"\n\s+data-pr-focus="status"/);
+test('the sentence over the tabs as a status row; Overview: the reviewers strip with every review state, the facts, the description, the activity', () => {
+  assert.doesNotMatch(template, /e\.kind === 'summary'/, 'no Summary row in the conversation');
+  assert.match(template, /<Row\n\s+v-if="detail"\n\s+role="status"[\s\S]{0,200}data-testid="pr-status"\n\s+data-pr-focus="status"/);
+  assert.match(template, /v-else-if="detail && tab === 'overview'"\n\s+id="pr-view-overview"\n\s+role="tabpanel"\n\s+aria-labelledby="pr-view-tab-overview"\n\s+gap="4"\n\s+data-testid="pr-status-block"\n\s+>\n\s+<Reviewers/);
   assert.match(template, /<Reviewers\n\s+:ref="setReviewersRef"\n\s+layout="strip"[\s\S]{0,500}:viewer="viewerLogin\(\)"/);
-  assert.equal((template.match(/<Reviewers\b/g) || []).length, 1, 'one reviewers strip, in the summary');
+  assert.equal((template.match(/<Reviewers\b/g) || []).length, 1, 'one reviewers strip, in Overview');
+  assert.match(template, /aria-label="Activity"\n\s+data-testid="pr-activity"[\s\S]{0,800}v-for="e in activity"[\s\S]{0,600}:data-anchor="e\.key"/);
+  assert.match(pr, /const activity = computed<Json\[\]>\(\(\) => feed\.value\.filter\(\(e\) => entryTab\(e\) === 'overview'\)/);
   // Every non-author review's state, DISMISSED included: #19667 said "No reviewers assigned yet" because it was dropped.
   assert.match(pr, /reviewed: reviewerRows\.value\.filter\(\(r: Json\) => r\.state !== 'REQUESTED' && keep\(r\.login\)\)/);
   assert.match(pr, /reviewerSuggestions\(detail\.value, /);
@@ -82,20 +90,20 @@ test('the summary row: the sentence as a status row, the reviewers strip with ev
   assert.match(template, /aria-label="Description"/);
 });
 
-test('the conversation: one view of everything, the ⓘ popover beside the tabs, sections with their own filters, every entry a row opened in place', () => {
-  assert.doesNotMatch(template, /aria-label="Which comments to show"/, 'no Needs you / Waiting / Everything picker: it always shows everything');
-  assert.match(pr, /const filterNow = computed\(\(\) => 'all'\);/);
+test('the conversation: one walk with no sections or filters, the ⓘ popover beside the tabs, the boxes condensed into the tab bar', () => {
+  assert.doesNotMatch(template, /aria-label="Which comments to show"/, 'no Needs you / Waiting / Everything picker');
+  assert.doesNotMatch(template, /v-for="sec in sections"|v-for="k in sec\.kinds"|setKinds\(|partOn\(/, 'the sections and their filters went (2026-12-05)');
+  assert.doesNotMatch(pr, /feedSections|sectionShown|setSectionKinds|chipCounts|filterEntries/);
   assert.match(template, /icon="icon-info"\n\s+size="md"\n\s+aria-label="Keyboard shortcuts"/);
   assert.doesNotMatch(template, /J and K go to/);
   assert.match(template, /:clamp="descWhole \? '' : '160px'"\n\s+clamp-label="Show the whole description"/);
-  assert.match(template, /clamp="72px"\n\s+clamp-label="Show the whole review"/);
-  assert.match(template, /v-for="sec in sections"[\s\S]{0,200}as="section"/);
-  assert.match(template, /role="group"\n\s+:aria-label="`Show in \$\{ sec\.label \}`"/);
-  assert.match(template, /<UiChip\n\s+v-for="k in sec\.kinds"[\s\S]{0,200}:hue="k\.on \? k\.hue : ''"/);
-  assert.match(template, /@click="setKinds\(sec\.id, sec\.keys, true\)"[\s\S]{0,80}All/);
-  assert.match(template, /@click="setKinds\(sec\.id, sec\.keys, false\)"[\s\S]{0,80}Clear/);
-  assert.match(template, /<UiFeedRow\n\s+v-for="e in sec\.rows"\n\s+:key="e\.key"\n\s+:open="rowOpen\(e\)"/);
-  assert.match(template, /:code="partOn\(sec\.id, 'code'\)"\n\s+:latest="!partOn\(sec\.id, 'earlier'\)"/);
+  // Once the grid has scrolled away the boxes go on in the tab bar's StickyBar, condensed to one row.
+  assert.match(template, /v-if="tab === 'conversation' && walkBoxList\.length && !walkGrid"[\s\S]{0,200}<UiAttentionStrip\n\s+condensed\n\s+:items="walkBoxList"\n\s+:current="walkAt"/);
+  // The bar fills the rest of the row (the person, 2026-12-05: "just have the pagination fill the row").
+  assert.match(template, /v-if="tab === 'conversation' && walkBoxList\.length && !walkGrid"\n\s+fill\n\s+min-width="240px"/);
+  assert.ok(template.indexOf('<UiAttentionStrip') < template.indexOf('</StickyBar>'), 'inside the tab bar');
+  assert.match(template, /@walk="onWalk"/);
+  // Overview's activity is still rows opened in place.
   assert.match(template, /:data-anchor="e\.key"/);
 });
 
@@ -110,7 +118,7 @@ test('the props and emits the rail binds: `verdict`, and `action` for the skills
 
 test('every write asks first: approve, the summary, re-run, ready, merge', () => {
   // "Ship it without comments" asks through the findings section's shipWithout(), or with no findings, here.
-  assert.match(pr, /if \(findingsRef\.value\) \{\n\s+await findingsRef\.value\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+if \(!await ask\(shipWithoutQuestion\(number\.value, 0\)\)\) \{/);
+  assert.match(pr, /if \(walkRef\.value && findingsCount\.value\) \{\n\s+await walkRef\.value\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+if \(!await ask\(shipWithoutQuestion\(number\.value, 0\)\)\) \{/);
   assert.doesNotMatch(template, /v-if="approveOpen"/, 'no second approve dialog, and none that deletes the findings');
   assert.match(template, /<UiModal\n\s+v-if="summaryOpen"[\s\S]{0,600}:rows="6"/);
   assert.match(pr, /title: `Re-run the failed checks on #\$\{ number\.value \}\?`/);
@@ -127,7 +135,7 @@ test('the phone action sheet keeps the caret menu\'s group dividers', () => {
   assert.match(view, /<ActionButton\n\s+v-if="detail && sheetNarrow"/);
   // The sheet is the action button's: its actions, a rule, the place's own rows, a rule, Edit actions….
   assert.match(button, /\.\.\.\(own\.length \? \[\{ id: '__own', divider: true \}, \.\.\.own\] : \[\]\),\n\s+\{ id: '__last', divider: true \},/);
-  assert.match(sheet, /<div\n\s+v-if="row\.divider"\n\s+role="separator"\n\s+class="ui-action-sheet__divider"\n\s+\/>\n\s+<button\n\s+v-else/);
+  assert.match(sheet, /<div\n\s+v-if="row\.divider"\n\s+role="separator"\n\s+class="ui-action-sheet__divider"\n\s+\/>\n\s+<div\n\s+v-else\n\s+class="ui-action-sheet__item"[\s\S]{0,120}<button/);
 });
 
 test('a finding and a drafted reply show the lines they are on at every width, a phone\'s too (the person, 2026-12-01)', () => {

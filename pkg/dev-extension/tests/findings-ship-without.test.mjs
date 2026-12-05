@@ -35,7 +35,7 @@ test('the caret offers "Ship it without comments" at any time on someone else\'s
 });
 
 test('the findings footer\'s caret: the same row with the same words, after a divider, unless the pull request is the person\'s', () => {
-  assert.match(section, /import \{ SHIP_WITHOUT \} from '\.\.\/pr\/pr-view\.mjs';/);
+  assert.match(section, /import \{ SHIP_WITHOUT, ageShort \} from '\.\.\/pr\/pr-view\.mjs';/);
   assert.match(section, /const ship = this\.ownPr \? \[\] : \[\{ id: 'ship-divider', divider: true \}, \{ \.\.\.SHIP_WITHOUT, description: postEffect\('ship', t\.all\) \}\];/);
   assert.match(section, /what: `Mark the other \$\{ left \} good first`, description: postEffect\(v\.id, t\.all\),\n\s+\}\)\), \.\.\.ship\];/, 'while findings are still to go');
   assert.match(section, /label: `Post \$\{ t\.all \} finding\$\{ t\.all === 1 \? '' : 's' \} · \$\{ verdictWords\(v\.id\) \}`, description: postEffect\(v\.id, t\.all\),\n\s+\}\)\), \.\.\.ship\];/, 'once every one is marked good');
@@ -44,7 +44,7 @@ test('the findings footer\'s caret: the same row with the same words, after a di
   assert.match(section, /decideSheetRows\(\) \{\n\s+return this\.decideMenu\.map\(\(row\) => \(row\.divider \? \{ id: row\.id, divider: true \}/);
   assert.match(section, /:items="decideSheetRows"/);
   // Both hosts say whose pull request it is.
-  assert.match(read('components/WorkspacePr.vue'), /:own="ownPr"\n\s+:links="trackerLinks"/);
+  assert.match(read('components/WorkspacePr.vue'), /:collapsed="trackerCollapsed"\n\s+:own="ownPr"\n\s+@walk="onWalk"/);
   assert.match(read('components/WorkspaceRail.vue'), /:sessions="discussSession"\n\s+:own="ownPr"/);
   assert.match(read('components/WorkspaceRail.vue'), /return !me \|\| !author \|\| me === author;/, 'the rail: own until both are known');
 });
@@ -53,7 +53,7 @@ test('one implementation: an approval with nothing posted, then every finding in
   const ship = section.slice(section.indexOf('async shipWithout() {'), section.indexOf('async setSkipped('));
   const shared = /const \{ notice \} = await shipWithoutComments\((this\.prNumber|pr), this\.repo, live, \{\n\s+approve: approveWithNothing,/;
 
-  assert.match(ship, /if \(this\.own \|\| this\.shipping \|\| this\.posting \|\| !this\.prNumber \|\| !this\.isFindings\) \{/);
+  assert.match(ship, /if \(this\.own \|\| this\.shipping \|\| this\.posting \|\| !this\.prNumber \|\| !\(this\.isFindings \|\| this\.walk\)\) \{/, 'the findings section, or the Conversation tab\'s walk');
   assert.match(ship, /if \(!await this\.askQuestion\(shipWithoutQuestion\(this\.prNumber, live\.length\)\)\) \{\n\s+return;/, 'asks first');
   assert.match(ship, shared, 'the one implementation (review-findings.ts shipWithoutComments)');
   assert.match(ship, /mark: {4}\(c\) => this\.change\(c, \(\) => updateComment\(this\.prNumber, c\.id, \{ status: 'skipped' \}, this\.repo\)\)/);
@@ -63,7 +63,7 @@ test('one implementation: an approval with nothing posted, then every finding in
   const pr = read('components/WorkspacePr.vue');
 
   assert.match(pr, /case 'ship-without':\n\s+shipWithout\(\);/);
-  assert.match(pr, /if \(findingsRef\.value\) \{\n\s+await findingsRef\.value\.shipWithout\(\);/);
+  assert.match(pr, /if \(walkRef\.value && findingsCount\.value\) \{\n\s+await walkRef\.value\.shipWithout\(\);/);
   assert.doesNotMatch(pr, /approvePr\(/, 'the approval that deleted the findings is gone from the view');
   // Next up hears a submitted review.
   assert.match(section, /'review-submitted'\);/);
@@ -122,9 +122,8 @@ test('"Not in your threads": others\' words since the review, outside the person
   assert.equal(chipCounts(entries, { own: true, since: null }).outside, null, 'none on one\'s own');
   assert.equal(filterName('outside'), 'outside');
   assert.deepEqual(filterEntries(entries, 'outside', since).map((e) => e.key), ['t:2', 't:5']);
-  const pr = read('components/WorkspacePr.vue');
-
-  assert.match(pr, /\{ id: 'outside', label: 'Not in your threads', count: counts\.value\.outside \|\| 0 \}/);
+  // The pull request view has no views to pick since the walk (2026-12-05): a link to this one lands on the first thing that needs the person.
+  assert.match(read('components/WorkspacePr.vue'), /if \(key\.startsWith\('filter:'\)\) \{\n\s+landNeedsYou\(\);/);
 });
 
 test('the links line: links at the end of the findings, the counts in their names, pressed through the host', () => {
@@ -151,8 +150,8 @@ test('the links line: links at the end of the findings, the counts in their name
   assert.match(rail, /@link="followFindingsLink"/);
   assert.match(rail, /this\.linkWant = \{ section: target\.section, focus: target\.focus \|\| '' \};/);
   assert.match(rail, /const section = \/\^section:\(\[a-z0-9-\]\{1,60\}\)/, 'and from the pull request view inside it');
-  assert.match(pr, /emit\('action', `section:\$\{ target\.section \}\$\{ target\.focus \? `@\$\{ target\.focus \}` : '' \}`\);/);
-  assert.match(pr, /jumpToKey\(String\(target\?\.pr \|\| ''\)\);/);
+  // The pull request view's walk has every thread in it, so it draws no links to them (2026-12-05).
+  assert.doesNotMatch(pr, /:links=|@link=/);
   // The first thread with a reply since the review is a place a link can name.
   assert.deepEqual(sectionFocus('first-new'), { kind: 'first-new', id: '' });
   assert.equal(sectionFallback('your-threads', 'first-new'), 'first:needs-you');

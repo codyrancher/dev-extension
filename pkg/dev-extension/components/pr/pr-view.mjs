@@ -7,6 +7,7 @@
 // conversation's feed, with what each entry counts under and whether it is drawn whole or folded.
 import { isBot } from '../../stage-derive.mjs';
 import { actionApplies, ciStateOf } from '../../action-applies.mjs';
+import { replyEffect, bothEffect } from '../../review-post.mjs';
 
 /** The pull request's state as GitHub labels it: a draft is open, but it is the draft that matters. */
 export function prState(meta = {}) {
@@ -796,10 +797,23 @@ export function viewFacts(state) {
 export function prFace(state = {}) {
   const face = faceOf(state);
 
-  // One filled button at a time (§3.1): while a tracker item is still to go, the shown item's Mark good is
-  // the filled one, so a face that writes ("See the new commits" over a finding filed before the new
-  // commits) is drawn secondary until the items are gone through.
+  // One filled button at a time (§3.1): while a staged item is still to go, its Mark good is the filled one, so a
+  // face that writes ("See the new commits" over a finding filed before the new commits) is drawn secondary until
+  // the items are gone through.
   return face.variant === 'primary' && (toGo(state.findings) || toGo(state.replies)) ? { ...face, variant: 'secondary' } : face;
+}
+
+/**
+ * "Go through 3 findings and 2 replies": what the Conversation tab's boxes still have to go, findings and drafted
+ * replies together, since they are gone through in one walk (2026-12-05).
+ */
+function goThroughWords(findings, replies) {
+  const parts = [
+    toGo(findings) ? plural(toGo(findings), 'finding') : '',
+    toGo(replies) ? plural(toGo(replies), 'reply', 'replies') : '',
+  ].filter(Boolean);
+
+  return `Go through ${ parts.join(' and ') }`;
 }
 
 function faceOf(state) {
@@ -814,10 +828,12 @@ function faceOf(state) {
   const findings = state.findings;
   const repliesFace = () => {
     if (replies && toGo(replies)) {
-      return { id: 'go-replies', label: `Go through ${ plural(toGo(replies), 'reply', 'replies') }`, variant: 'secondary', external: false };
+      return { id: 'go-replies', label: goThroughWords(findings, replies), variant: 'secondary', external: false };
     }
     if (replies?.all) {
-      return { id: 'send-replies', label: `Send ${ plural(replies.all, 'reply', 'replies') }`, variant: 'primary', external: false };
+      return {
+        id: 'send-replies', label: `Send ${ plural(replies.all, 'reply', 'replies') }`, variant: 'primary', external: false, description: replyEffect(replies.all),
+      };
     }
 
     return null;
@@ -869,8 +885,12 @@ function faceOf(state) {
     // Both read as Next up's card does; in a workspace the press still runs the rail's review of the new commits.
     return state.hosted ? { id: 'review-new-commits', label: 'See the new commits', variant: 'primary', external: false } : { id: 'see-new-commits', label: 'See the new commits', variant: 'secondary', external: false };
   }
-  if (findings && toGo(findings)) {
-    return { id: 'go-findings', label: `Go through ${ plural(toGo(findings), 'finding') }`, variant: 'secondary', external: false };
+  // Until every finding and every drafted reply is marked good, going through them (the person, 2026-12-05: "mark
+  // everything good before submitting"); then posting.
+  if (toGo(findings) || (findings?.all && toGo(replies))) {
+    return {
+      id: toGo(findings) ? 'go-findings' : 'go-replies', label: goThroughWords(findings, replies), variant: 'secondary', external: false,
+    };
   }
   if (findings?.all) {
     return { id: 'post-findings', label: `Post ${ plural(findings.all, 'finding') }`, variant: 'primary', external: false };
@@ -897,6 +917,13 @@ export const POST_ROWS = [
   { verdict: 'postComments', label: 'Post as comments only' },
 ];
 
+/** A POST_ROWS verdict's words for the findings alone, counted: "Post 1 finding as comments only". */
+function findingsAlone(verdict, n) {
+  const what = plural(n, 'finding');
+
+  return { requestChanges: `Post ${ what } and ask for changes`, shipWithComments: `Post ${ what } and approve`, postComments: `Post ${ what } as comments only` }[verdict];
+}
+
 /**
  * Approving with nothing posted, the findings kept and marked skipped: one row with these words in the pull request
  * view's caret and in the findings section's (FindingsSection.vue), both run by the section's `shipWithout()`.
@@ -904,7 +931,8 @@ export const POST_ROWS = [
 export const SHIP_WITHOUT = { id: 'ship-without', label: 'Ship it without comments' };
 
 /**
- * The split button's caret (pr-modal design §3.3), as UiSplitButton's `menu`: `{ id, label, icon? }` rows in three
+ * The split button's caret (pr-modal design §3.3), as UiSplitButton's `menu`: `{ id, label, icon?, description?,
+ * disabled? }` rows (`description` what a send records, or what a waiting row waits on) in three
  * groups (this decision's alternatives; the agent; Open on GitHub last), `{ id, divider: true }` between two groups
  * that have rows. The face's own row never appears. `state` is prFace's, plus `{ verdict, prLevelFinding }`.
  */
@@ -923,16 +951,35 @@ export function prMenu(state = {}) {
   const agent = [];
 
   if (open) {
-    if (replies?.all && !toGo(replies) && can('rerequest')) {
-      first.push({ id: 'send-rerequest', label: 'Send and re-request review' }, { id: 'rerequest-only', label: 'Re-request review only…' });
+    // Drafted replies, whatever the face (the person, 2026-12-04: "Replies needs the ability to just post as comment
+    // as well, not just findings"): each send waits on the rest while one is still to go. A reply send is always a
+    // review that comments, so none of them carries a verdict.
+    if (replies?.all) {
+      const left = toGo(replies);
+      const wait = left ? { disabled: true, description: left === 1 ? 'Mark the last one good first' : `Mark the other ${ left } good first` } : null;
+
+      if (not('send-replies')) {
+        first.push({ id: 'send-replies', label: `Send ${ plural(replies.all, 'reply', 'replies') }`, ...(wait || { description: replyEffect(replies.all) }) });
+      }
+      if (can('rerequest')) {
+        first.push({ id: 'send-rerequest', label: 'Send and re-request review', ...(wait || { description: replyEffect(replies.all, true) }) }, { id: 'rerequest-only', label: 'Re-request review only…' });
+      }
     }
     if (findings && toGo(findings) >= 2) {
       first.push({ id: 'mark-all', label: `Mark all ${ toGo(findings) } good` });
     }
     if (findings?.all && !toGo(findings)) {
-      const used = POST_ROWS.some((r) => r.verdict === state.verdict) ? state.verdict : 'requestChanges';
+      // The person's own pull request posts as comments only (GitHub refuses the rest), and its face never posts.
+      const used = state.own ? '' : POST_ROWS.some((r) => r.verdict === state.verdict) ? state.verdict : 'requestChanges';
+      const rows = state.own ? POST_ROWS.filter((r) => r.verdict === 'postComments') : POST_ROWS;
 
-      first.push(...POST_ROWS.filter((r) => r.verdict !== used).map((r) => ({ id: `post:${ r.verdict }`, label: r.label })));
+      // Beside drafted replies each row counts what it posts, so posting the findings alone reads as that.
+      first.push(...rows.filter((r) => r.verdict !== used).map((r) => ({ id: `post:${ r.verdict }`, label: replies?.all ? findingsAlone(r.verdict, findings.all) : r.label })));
+      if (replies?.all && !toGo(replies)) {
+        first.push({
+          id: 'post-all-comments', label: `Post ${ plural(findings.all, 'finding') } and ${ plural(replies.all, 'reply', 'replies') } as comments only`, description: bothEffect(findings.all, replies.all),
+        });
+      }
     }
     if (!state.own && findings?.all && !state.prLevelFinding) {
       first.push({ id: 'add-summary', label: 'Add a summary…' });
@@ -1300,16 +1347,17 @@ export function openingFilter(counts = {}) {
   return 'all';
 }
 
-// ── The conversation by section (the pull request view's second design, 2026-11-30) ──────────────────────────────
+// ── The tabs (the split of 2026-12-04, and the walk of 2026-12-05) ───────────────────────────────────────────────
 //
-// The feed's entries placed in sections, each with its own filters: Context (the summary, the commits since the
-// person's review, and the reviews and bots, these two off until asked for; the checks are the Checks tab's), then what the view picked
-// (Needs you, Waiting on others), or under Everything every section: Needs you, Waiting on others, Done and History.
-// Every row is one line, opened in place; a row's kind decides its icon and hue, and the chip that hides it.
+// The Conversation tab holds only what was said (the person, 2026-12-04: "only conversation level details in this
+// tab"), drawn as one walk through it since 2026-12-05 (review/walk.mjs): every thread whole, the person's staged
+// findings and drafted replies in them, and a box per thing that needs the person. The rest of the feed is another
+// tab's (entryTab): a push is the Commits tab's, and the activity (labels, assignments, a title or base change, ready
+// for review, a force-push) is the Overview tab's, under the facts it changed; the summary's sentence is over the
+// tabs, and the checks are the Checks tab's.
 
-/** The kinds of rows, each with the icon and hue its rows and its filter chip share (ui/tokens HUES). */
+/** The kinds of rows, each with the icon and hue its rows are drawn with (ui/tokens HUES): Overview's activity. */
 export const FEED_KINDS = [
-  { id: 'summary', label: 'Summary', icon: 'icon-document', hue: 'orange' },
   { id: 'commits', label: 'Commits', icon: 'icon-commit', hue: 'teal' },
   { id: 'drafts', label: 'Drafts', icon: 'dev-agent', hue: 'violet' },
   { id: 'threads', label: 'Threads', icon: 'icon-comment', hue: 'blue' },
@@ -1320,22 +1368,62 @@ export const FEED_KINDS = [
   { id: 'bots', label: 'Bots', icon: 'icon-quick-action', hue: 'mauve' },
 ];
 
-/** What a thread's rows can hide inside themselves, under "In threads": its code, and all but its last message. */
-export const THREAD_PARTS = [
-  { id: 'code', label: 'Code', icon: 'icon-code', hue: 'green' },
-  { id: 'earlier', label: 'Earlier replies', icon: 'icon-comment', hue: 'blue' },
-];
+/** The pull request view's tabs, in their order. */
+export const PR_TABS = ['overview', 'conversation', 'commits', 'checks', 'files'];
 
-/** The sections' names. */
-export const SECTION_NAMES = {
-  context: 'Context', needs: 'Needs you', waiting: 'Waiting on others', done: 'Done', history: 'History', since: 'Since your review', outside: 'Not in your threads',
-};
+/**
+ * The tab a name means now: the Findings and Replies tabs, gone into the walk on 2026-12-05, are the Conversation tab's,
+ * so a link or a kept view naming either still lands there; '' for a name that is no tab.
+ */
+export function tabName(name = '') {
+  const n = String(name || '');
 
-/** The kind of a row: which chip hides it, and the icon and hue it is drawn with. */
-export function entryKind(e = {}) {
-  if (e.kind === 'summary') {
-    return e.kind;
+  return ['findings', 'replies'].includes(n) ? 'conversation' : PR_TABS.includes(n) ? n : '';
+}
+
+/**
+ * The tab an entry of the feed is drawn in: `commits` for a push, `overview` for the activity (a who's-up line or an
+ * "N updates" row), `conversation` for everything said.
+ */
+export function entryTab(e = {}) {
+  if (e.kind === 'push') {
+    return 'commits';
   }
+
+  return e.kind === 'who' || e.kind === 'updates' ? 'overview' : 'conversation';
+}
+
+/**
+ * Where a link's key lands now that pushes and activity are other tabs' (the person, 2026-12-04): `{ tab, key }` for
+ * an entry, or the description and reviewers on Overview (`summary`, `description` and `checklist` the description,
+ * as the summary row that held it); `{ tab: 'commits', sha }` for a push (its first commit) or any commit of the pull
+ * request (`c:<sha>`); null for a key that names nothing read yet.
+ */
+export function linkHome(key = '', { entries = [], commits = [] } = {}) {
+  const k = String(key || '');
+
+  if (['summary', 'description', 'checklist'].includes(k)) {
+    return { tab: 'overview', key: 'description' };
+  }
+  if (k === 'reviewers' || k === 'approvals') {
+    return { tab: 'overview', key: 'reviewers' };
+  }
+  const entry = entries.find((e) => e.key === k);
+
+  if (entry) {
+    const tab = entryTab(entry);
+
+    return tab === 'commits' ? { tab, sha: String(entry.commits?.[0]?.sha || '') } : { tab, key: k };
+  }
+  if (k.startsWith('c:') && commits.some((c) => c.sha === k.slice(2))) {
+    return { tab: 'commits', sha: k.slice(2) };
+  }
+
+  return null;
+}
+
+/** The kind of a row: the icon and hue it is drawn with. */
+export function entryKind(e = {}) {
   if (e.kind === 'push') {
     return 'commits';
   }
@@ -1358,114 +1446,12 @@ export function entryKind(e = {}) {
   return e.outdated ? 'outdated' : 'threads';
 }
 
-/** Off until the person asks for them: bots and activity anywhere, and the reviews in Context. */
-function kindOffAtFirst(section, kind) {
-  return kind === 'bots' || kind === 'activity' || (section === 'context' && kind === 'reviews');
-}
-
-/** Whether a section shows a kind (or a thread part, `code` and `earlier`), by the person's choice or the default. */
-export function kindOn(filters = {}, section = '', kind = '') {
-  const chosen = (filters || {})[section] || {};
-
-  return chosen[kind] !== undefined ? !!chosen[kind] : !kindOffAtFirst(section, kind);
-}
-
-/** A row's own number for its chip: a push counts its commits, anything else one. */
-function kindWeight(e) {
-  return e.kind === 'push' ? Math.max(1, (e.commits || []).length) : 1;
-}
-
 /**
- * The sections a view draws, in order, each `{ id, label, entries }` and only when it has entries: `context` (the
- * row the page makes, `summary`, then under Needs you and Waiting the pushes since the person's review,
- * the reviews and the bots), then the view's own. Everything (`all`) is Context, Needs you, Waiting on others, Done (resolved)
- * and History (the rest), each entry in the first that takes it. A link's `since-review` and `outside` are a section
- * of their own beside Context. A review's header is never a row of a thread's section: it is a Reviews row.
- */
-export function feedSections({
-  entries: all = [], view = 'needs-you', since = null, context = [],
-} = {}) {
-  // A review with no words of its own says nothing a row could show: its verdict is the reviewers' strip's, and its
-  // comments are rows of their own.
-  const entries = all.filter((e) => e.kind !== 'review' || String(e.review?.body ?? e.preview ?? '').trim());
-  const name = filterName(view);
-  const out = [];
-  const add = (id, list) => {
-    if (list.length) {
-      out.push({ id, label: SECTION_NAMES[id], entries: list });
-    }
-  };
-
-  if (name === 'all') {
-    const placed = new Set();
-    const take = (keep) => entries.filter((e) => !placed.has(e.key) && keep(e)).map((e) => {
-      placed.add(e.key);
-
-      return e;
-    });
-
-    add('context', [...context, ...take((e) => e.kind === 'push' && !!e.since)]);
-    add('needs', take((e) => !!e.needsYou && e.kind !== 'review'));
-    add('waiting', take((e) => !!e.waiting));
-    add('done', take((e) => !!e.resolved));
-    add('history', take(() => true));
-
-    return out;
-  }
-  const main = (name === 'needs-you' ? entries.filter((e) => e.needsYou) : name === 'waiting' ? entries.filter((e) => e.waiting) : filterEntries(entries, name, since))
-    .filter((e) => e.kind !== 'review');
-  const mine = new Set(main.map((e) => e.key));
-  const around = entries.filter((e) => !mine.has(e.key) && ((e.kind === 'push' && e.since) || e.kind === 'review' || e.kind === 'bot'));
-
-  add('context', [...context, ...around]);
-  add(name === 'needs-you' ? 'needs' : name === 'since-review' ? 'since' : name, main);
-
-  return out;
-}
-
-/**
- * One section as drawn under its filters: `kinds` (its chips, each with its count and whether it is on), `rows` (its
- * entries the filters keep), `parts` (Code and Earlier replies, when it has threads to open) and `keys` (what All and
- * Clear set).
- */
-export function sectionShown(section = {}, filters = {}) {
-  const list = section.entries || [];
-  const kinds = FEED_KINDS
-    .filter((k) => list.some((e) => entryKind(e) === k.id))
-    .map((k) => ({
-      ...k,
-      count: k.id === 'summary' ? null : list.filter((e) => entryKind(e) === k.id).reduce((n, e) => n + kindWeight(e), 0),
-      on:    kindOn(filters, section.id, k.id),
-    }));
-  const parts = list.some((e) => !!e.thread && !e.draft && (e.kind === 'thread' || e.kind === 'comment')) ? THREAD_PARTS.map((p) => ({ ...p, on: kindOn(filters, section.id, p.id) })) : [];
-  const keys = [...kinds.map((k) => k.id), ...parts.map((p) => p.id)];
-
-  return {
-    kinds,
-    parts,
-    keys,
-    rows:   list.filter((e) => kindOn(filters, section.id, entryKind(e))),
-    allOn:  keys.every((k) => kindOn(filters, section.id, k)),
-    allOff: keys.every((k) => !kindOn(filters, section.id, k)),
-  };
-}
-
-/** A section's filters with every one of `keys` set to `on`: its All and Clear. */
-export function setSectionKinds(filters = {}, section = '', keys = [], on = true) {
-  return { ...filters, [section]: { ...(filters[section] || {}), ...Object.fromEntries(keys.map((k) => [k, !!on])) } };
-}
-
-/**
- * What a row says on its one line (the page-made row, `summary`, says its own): the title (what a thread
- * is about, in its first words; who reviewed; what was pushed), the place, its state badges, the latest words (the
- * last reply and who wrote it, when there is one), and the age.
+ * What a row says on its one line: the title (what a thread is about, in its first words; who reviewed; what was
+ * pushed; what an activity line says), the place, its state badges, the latest words (the last reply and who wrote
+ * it, when there is one), and the age.
  */
 export function feedRow(e = {}) {
-  if (e.kind === 'summary') {
-    return {
-      title: e.title || '', place: e.place || '', words: e.words || '', badges: e.badges || [], age: e.age || '',
-    };
-  }
   const badges = [];
 
   if (e.badge) {
@@ -1528,4 +1514,45 @@ export function checksTabCount(ci = {}, narrow = false) {
   }
 
   return total ? { count: narrow ? '✓' : 'passing', tone: 'done' } : { count: '', tone: '' };
+}
+
+/**
+ * The view's tabs in order (§6, the person's split of 2026-12-04, and the walk of 2026-12-05), each
+ * `{ id, label, count, countTone, title }`. A count says only what needs the person, each thing once, never a total;
+ * the totals are the titles.
+ * - Overview: no count. Its title names what it holds, the activity among it.
+ * - Conversation: the walk's (review/walk.mjs walkCounts): the findings and drafted replies still to go and the
+ *   threads with new comments (or, on the person's own, waiting on their answer), nothing counted twice; `walk` is
+ *   `{ count, title }`.
+ * - Commits: the commits since the person's review (none on their own pull request).
+ * - Checks: failing, else running, else passing. Files changed: no count; its title is the diff's size.
+ *
+ * `entries` is the feed (feedEntries), `since` sinceReviewOf, `ci` the meta's checks.
+ */
+export function prTabs({
+  walk = null, entries = [], own = false, since = null, commits = 0, files = 0, additions = 0, deletions = 0, ci = {},
+} = {}) {
+  const needs = walk?.count || 0;
+  const updates = entries.filter((e) => entryTab(e) === 'overview').reduce((n, e) => n + (e.kind === 'updates' ? (e.events || []).length : 1), 0);
+  const fresh = own ? 0 : (since?.shas?.length || 0);
+  const passed = Math.max(0, (ci.total || 0) - (ci.failing || 0) - (ci.pending || 0));
+  const checks = checksTabCount(ci);
+
+  return [
+    {
+      id: 'overview', label: 'Overview', count: '', countTone: '', title: `The reviewers, the details and the description${ updates ? `, and ${ plural(updates, 'update') } of them` : '' }`,
+    },
+    {
+      id: 'conversation', label: 'Conversation', count: needs || '', countTone: 'attention', title: walk?.title || 'What was said, thread by thread',
+    },
+    {
+      id: 'commits', label: 'Commits', count: fresh ? `${ fresh } new` : '', countTone: 'accent', title: `${ plural(commits, 'commit') }${ fresh ? `, ${ fresh } since your review` : '' }`,
+    },
+    {
+      id: 'checks', label: 'Checks', count: checks.count, countTone: checks.tone, title: ci.total ? `${ ci.total } checks: ${ passed } passed, ${ ci.failing || 0 } failing, ${ ci.pending || 0 } running` : 'No checks have reported',
+    },
+    {
+      id: 'files', label: 'Files changed', count: '', countTone: '', title: `${ plural(files, 'file') } · +${ additions } −${ deletions }`,
+    },
+  ];
 }

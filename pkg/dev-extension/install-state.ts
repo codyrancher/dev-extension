@@ -6,13 +6,13 @@
 // says its thing runs (install-readiness.ts), not when the function that created it returned; a row
 // running past twice its typical time is stuck and carries the pod's own reason; and "Updating
 // cluster services" shows only while a Deployment is really rolling.
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { uiAggOnGroup } from './ui-aggregator-group.mjs';
 import {
   INSTALL_TYPICAL_MS, INSTALL_DEGRADED_GRACE_MS, installPhaseNext, installStepStuck, installPersistentProblems,
 } from './install-phase.mjs';
-import { previewBrowserRow } from './install-previews.mjs';
+import { previewBrowserRow, previewArrivingRow } from './install-previews.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -48,6 +48,8 @@ export interface InstallStep {
   doing: string;
   /** What its pod is downloading (install-messages.mjs installDownloadOf), null when nothing is: not slow, not stuck. */
   downloading: InstallDownload | null;
+  /** While it is ready, when its newest container started running (ms, the cluster's clock), 0 otherwise. */
+  runningSince: number;
 }
 
 export interface InstallDownload {
@@ -64,7 +66,7 @@ export interface InstallDownload {
 
 function step(id: string, label: string, detail: string, href: string, resourceLabel: string, optional = false): InstallStep {
   return {
-    id, label, status: 'pending', detail, href, resourceLabel, startedAt: 0, typicalMs: (INSTALL_TYPICAL_MS as Record<string, number>)[id] || 60_000, stuck: false, reason: '', failure: null, firstStartedAt: 0, tookMs: 0, optional, doing: '', downloading: null,
+    id, label, status: 'pending', detail, href, resourceLabel, startedAt: 0, typicalMs: (INSTALL_TYPICAL_MS as Record<string, number>)[id] || 60_000, stuck: false, reason: '', failure: null, firstStartedAt: 0, tookMs: 0, optional, doing: '', downloading: null, runningSince: 0,
   };
 }
 
@@ -160,13 +162,32 @@ export async function verifyInstallNow(): Promise<void> {
   await verifyHandler?.().catch(() => undefined);
 }
 
+/** When this page first drew `?browser-preview=arriving`, and its clock, which ticks only for that preview. */
+let arrivingFrom = 0;
+const arrivingClock = ref(0);
+
+/** `?browser-preview=arriving`'s row: downloading, then up, as its clock moves (install-previews.mjs). */
+function arrivingRow(search: string): InstallStep | null {
+  if (!arrivingFrom) {
+    if (!previewArrivingRow(search, 0, 0)) {
+      return null;
+    }
+    arrivingFrom = Date.now();
+    setInterval(() => {
+      arrivingClock.value = Date.now();
+    }, 1000);
+  }
+
+  return previewArrivingRow(search, Math.max(arrivingClock.value, arrivingFrom), arrivingFrom) as InstallStep | null;
+}
+
 /**
  * The shared browser's setup row: the one reading Tools and Settings say it from (lap 4's N1), so the two never
  * disagree about whether it is downloading, failed or up. `?browser-preview=` draws a state instead, for a capture
  * (install-previews.mjs), and changes nothing else.
  */
 export function sharedBrowserRow(): InstallStep | null {
-  return (previewBrowserRow(window.location.search) as InstallStep | null) || installState.steps.find((s) => s.id === 'browser') || null;
+  return (previewBrowserRow(window.location.search) as InstallStep | null) || arrivingRow(window.location.search) || installState.steps.find((s) => s.id === 'browser') || null;
 }
 
 /** Problems that are faults, not a rollout's normal words. */

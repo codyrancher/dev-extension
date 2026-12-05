@@ -35,8 +35,14 @@ import {
   isSkipped, shipWithoutQuestion, shipWithoutComments, shippedLine,
 } from '../../review-findings';
 import { findingsLinkRows } from '../../rail-links.mjs';
-import { SHIP_WITHOUT } from '../pr/pr-view.mjs';
-import { postEffect, postEffectLine, OWN_PR_REASON } from '../../review-post.mjs';
+import { SHIP_WITHOUT, ageShort } from '../pr/pr-view.mjs';
+import {
+  walkBoxes, walkCounts, nextToGoBox, stepBox, spyIndex, walkTarget, quietLine, threadKey,
+} from './walk.mjs';
+import { attend } from '../../design/attention';
+import {
+  postEffect, postEffectLine, replySendQuestion, OWN_PR_REASON,
+} from '../../review-post.mjs';
 import { swipeDirection, isSwipeExcluded } from '../../design/swipe-page.mjs';
 import { taskDone } from '../../task-done';
 import { NarrowMixin } from '../../design/narrow';
@@ -44,8 +50,8 @@ import ask from '../ask';
 import ThreadCard from '../pr/ThreadCard.vue';
 import CommentDiscussion from '../pr/CommentDiscussion.vue';
 import {
-  Box, Divider, Row, Spacer, Stack, StickyBar, UiActionSheet, UiButton, UiDialog, UiDisclosure, UiIconButton, UiLinkAction, UiMenu, UiModalHead,
-  UiPager, UiSplitButton, UiText, UiTextarea, UiToast,
+  Box, Divider, Row, Spacer, Stack, StickyBar, UiActionSheet, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiFeedRow, UiIconButton,
+  UiLinkAction, UiMenu, UiModalHead, UiPager, UiSplitButton, UiText, UiTextarea, UiToast,
 } from '../../ui';
 
 /**
@@ -63,7 +69,8 @@ export default {
   name: 'FindingsSection',
 
   components: {
-    Box, Divider, Row, Spacer, Stack, StickyBar, UiActionSheet, UiButton, UiDialog, UiDisclosure, UiIconButton, UiLinkAction, UiMenu, UiModalHead, UiPager, UiSplitButton, UiText, UiTextarea, UiToast, ThreadCard, CommentDiscussion,
+    Box, Divider, Row, Spacer, Stack, StickyBar, UiActionSheet, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiFeedRow, UiIconButton, UiLinkAction, UiMenu,
+    UiModalHead, UiPager, UiSplitButton, UiText, UiTextarea, UiToast, ThreadCard, CommentDiscussion,
   },
 
   mixins: [ask, NarrowMixin],
@@ -174,6 +181,29 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /**
+     * The conversation's walk (the pull request view's Conversation tab, 2026-12-05: "Findings should really just be
+     * what we see instead of conversations"): no pager, every thread that needs the person drawn whole in the order it
+     * was said (`item.items`, walk.mjs walkThreads), their staged findings and drafted replies inside, the threads that
+     * need nothing folded after them (`item.quiet`), and the skipped findings (`item.skipped`). One box per thing that
+     * needs the person (walk.mjs walkBoxes) in a strip at the top; the box of what is in view is current as the list
+     * scrolls, and `walk` is emitted as it moves (`{ at, grid }`, the grid in view or not) for the host's sticky bar.
+     * The decision is the host's (`decision="host"`).
+     */
+    walk: {
+      type:    Boolean,
+      default: false,
+    },
+    /** GitHub's resolved and outdated, by a thread's first comment's id (pr-view.mjs threadStates): the walk's cards draw them. */
+    states: {
+      type:    Object,
+      default: () => ({}),
+    },
+    /** The discussions opened by a press, which alone put their sheet up on a phone (ThreadCard `raised`). */
+    raised: {
+      type:    Object,
+      default: null,
+    },
   },
 
   /**
@@ -181,7 +211,7 @@ export default {
    * without comments", 'review-submitted'. `link` is `{ section?, focus?, pr }`: a section of the workspace (a host
    * without one goes to `pr`, a focus of the pull request view).
    */
-  emits: ['page', 'discuss', 'discuss-finding', 'session', 'changed', 'refresh', 'posted', 'notice', 'error', 'shot', 'tally', 'link'],
+  emits: ['page', 'discuss', 'discuss-finding', 'session', 'changed', 'refresh', 'posted', 'notice', 'error', 'shot', 'tally', 'link', 'walk', 'in-diff'],
 
   data() {
     return {
@@ -198,6 +228,11 @@ export default {
       /** "Marked good · Undo": a finding (`c`), a drafted reply (`draft`), or every finding marked at once (`list`). */
       undo:      null,
       style:     null,
+      /** The walk's current box (scroll-spy, or the last one pressed), its grid in view, and the folded threads opened. */
+      walkAt:    -1,
+      gridShown: true,
+      quietOpen: false,
+      quietRows: {},
     };
   },
 
@@ -254,7 +289,7 @@ export default {
 
     /** The findings "Ship it without comments" set aside: drawn in their own folded row, never paged through. */
     skippedItems() {
-      return this.isFindings ? (this.it?.skipped || []).filter(isSkipped) : [];
+      return this.isFindings || this.walk ? (this.it?.skipped || []).filter(isSkipped) : [];
     },
 
     /** One line each in the Skipped row: where, and the finding's first words. */
@@ -263,7 +298,7 @@ export default {
     },
 
     findings() {
-      const t = this.isFindings ? findingsTally([...this.counted, ...this.skippedItems]) : null;
+      const t = this.isFindings || this.walk ? findingsTally([...this.counted, ...this.skippedItems]) : null;
 
       return t && ['marked', 'own'].includes(POST_PREVIEW) ? { ...t, good: t.all, ready: t.all > 0 } : t;
     },
@@ -304,7 +339,52 @@ export default {
     },
 
     replies() {
-      return this.isFindings ? null : repliesTally(this.counted);
+      return this.isFindings && !this.walk ? null : repliesTally(this.counted);
+    },
+
+    /* ── The walk (`walk`) ── */
+
+    /** One box per thing that needs the person, in the order they are drawn (walk.mjs). */
+    boxes() {
+      return this.walk ? walkBoxes(this.items, this.skippedItems) : [];
+    },
+
+    walkSaid() {
+      return walkCounts(this.boxes, this.items);
+    },
+
+    /** The thread the current box is in, drawn as the one the person is at. */
+    walkThread() {
+      return this.boxes[this.walkAt]?.thread || '';
+    },
+
+    /** Where the staged review starts: the first finding, under "Your review · staged". */
+    firstFinding() {
+      return this.walk ? this.items.findIndex((c) => c.local) : -1;
+    },
+
+    quietItems() {
+      return this.walk ? (this.it?.quiet || []) : [];
+    },
+
+    /** "3 threads that need nothing (answered, resolved)". */
+    quietSummary() {
+      const n = this.quietItems.length;
+      const why = [...new Set(this.quietItems.map((c) => ({ answered: 'answered', resolved: 'resolved', bot: 'bots' })[c.walk?.why] || 'settled'))];
+
+      return `${ n } thread${ n === 1 ? '' : 's' } that need${ n === 1 ? 's' : '' } nothing (${ why.join(', ') })`;
+    },
+
+    /** Each folded thread's one line, and the look of its kind. */
+    quietLines() {
+      return this.quietItems.map((c) => {
+        const line = quietLine(c);
+        const look = c.walk?.why === 'resolved' ? { icon: 'icon-checkmark', hue: 'green' } : c.walk?.why === 'bot' ? { icon: 'icon-quick-action', hue: 'mauve' } : c.review ? { icon: 'icon-show', hue: 'green' } : { icon: 'icon-comment', hue: 'blue' };
+
+        return {
+          key: threadKey(c), card: c, ...line, ...look, age: ageShort(line.at),
+        };
+      });
     },
 
     tally() {
@@ -316,6 +396,10 @@ export default {
       const t = this.tally;
 
       return t ? `${ t.all }/${ t.good }/${ t.skipped || 0 }` : '';
+    },
+
+    walkKey() {
+      return `${ this.walkAt }/${ this.gridShown }`;
     },
 
     /**
@@ -449,6 +533,21 @@ export default {
         this.$emit('tally', this.tally);
       },
     },
+
+    /** The walk's place and its grid, for the host's sticky bar, as they change. */
+    walkKey: {
+      immediate: true,
+      handler() {
+        if (this.walk) {
+          this.$emit('walk', { at: this.walkAt, grid: this.gridShown });
+        }
+      },
+    },
+
+    /** Items arriving or leaving move what is in view: the spy reads again once they are drawn. */
+    'boxes.length'() {
+      this.$nextTick(() => this.spy());
+    },
   },
 
   mounted() {
@@ -462,12 +561,18 @@ export default {
         this.style = s;
       }).catch(() => {});
     }
+    if (this.walk) {
+      this.$nextTick(() => this.spyStart());
+    }
   },
 
   beforeUnmount() {
     if (this.onKeys) {
       document.removeEventListener('keydown', this.onKeys);
     }
+    this.spyBox?.removeEventListener('scroll', this.onSpy);
+    this.spyResize?.disconnect();
+    clearTimeout(this.landingTimer);
   },
 
   methods: {
@@ -486,6 +591,11 @@ export default {
 
     /** The next one to go, going round; with none, the footer's Post. */
     toNextToGo(focus = true) {
+      if (this.walk) {
+        const box = nextToGoBox(this.boxes, this.walkAt);
+
+        return box >= 0 ? this.goBox(box) : false;
+      }
       const next = nextToGo(this.counted, this.at);
 
       if (next < 0) {
@@ -504,7 +614,7 @@ export default {
      * still to go, else a gone draft's Discard.
      */
     focusMark() {
-      const card = this.$el?.querySelector?.('[data-pr-tracker-item]') || this.$el;
+      const card = (this.walk ? this.walkEl(this.boxes[this.walkAt]) : null) || this.$el?.querySelector?.('[data-pr-tracker-item]') || this.$el;
       const el = card?.querySelector?.('[data-testid="finding-mark-good"]') ||
         card?.querySelector?.('[data-testid="dev-draft-good"][aria-pressed="false"]') ||
         card?.querySelector?.('[data-testid="dev-draft-discard"]');
@@ -571,6 +681,181 @@ export default {
       }
     },
 
+    /* ── The walk: the strip, the scroll-spy, landing on a box ──────────────────────────── */
+
+    /** The scroller the walk is read in: the nearest ancestor that scrolls, whether or not it overflows yet. */
+    walkScroller() {
+      let box = this.$el?.parentElement || null;
+
+      while (box && box !== document.body) {
+        if (/(auto|scroll)/.test(getComputedStyle(box).overflowY)) {
+          return box;
+        }
+        box = box.parentElement;
+      }
+
+      return null;
+    },
+
+    /** Follow the scroller: each scroll and each change of size reads which box is in view, once a frame. */
+    spyStart() {
+      const box = this.walkScroller();
+
+      if (!box) {
+        return;
+      }
+      this.spyBox = box;
+      this.onSpy = () => {
+        if (!this.spyQueued) {
+          this.spyQueued = true;
+          requestAnimationFrame(() => {
+            this.spyQueued = false;
+            this.spy();
+          });
+        }
+      };
+      box.addEventListener('scroll', this.onSpy, { passive: true });
+      if (typeof ResizeObserver !== 'undefined' && this.$el) {
+        this.spyResize = new ResizeObserver(() => this.onSpy());
+        this.spyResize.observe(this.$el);
+      }
+      this.spy();
+    },
+
+    /** The element a box lands on: a finding's or a drafted reply's own box, else its thread's card. */
+    walkEl(b) {
+      const root = this.$el;
+
+      if (!b || !root?.querySelector) {
+        return null;
+      }
+
+      return root.querySelector(`[data-walk="${ b.key }"]`) || root.querySelector(`[data-walk-thread="${ b.thread }"]`);
+    },
+
+    /**
+     * The scroll-spy: the box whose item is the lowest at or above the reading line, a third of the way down the
+     * scroller (walk.mjs spyIndex), and whether the grid is still in view under the sticky tabs. A box just pressed
+     * stays current while its landing scrolls.
+     */
+    spy() {
+      const box = this.spyBox;
+
+      if (!this.walk || !box) {
+        return;
+      }
+      const r = box.getBoundingClientRect();
+      const grid = this.$refs.grid?.$el;
+
+      this.gridShown = !grid || grid.getBoundingClientRect().bottom > r.top + 56;
+      if (this.landing) {
+        return;
+      }
+      const tops = this.boxes.map((b) => {
+        const el = this.walkEl(b);
+
+        return el && el.offsetParent !== null ? el.getBoundingClientRect().top : null;
+      });
+      const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+      const at = spyIndex(tops, r.top + r.height / 3, { atEnd, bottom: r.bottom - 40 });
+
+      if (at >= 0) {
+        this.walkAt = at;
+      }
+    },
+
+    /**
+     * A box pressed (in the strip, the host's sticky bar, or by J, K and N): its item brought into view under the
+     * sticky bars, marked, and its Mark good focused (a gone draft's Discard), said as "Finding 2 of 9: a.vue:12".
+     */
+    goBox(i, said = '') {
+      const b = this.boxes[i];
+
+      if (!b) {
+        return false;
+      }
+      this.walkAt = i;
+      if (b.state === 'skipped') {
+        this.skippedOpen = true;
+      }
+      const quiet = this.quietItems.some((c) => threadKey(c) === b.thread);
+
+      if (quiet) {
+        this.quietOpen = true;
+        this.quietRows = { ...this.quietRows, [b.thread]: true };
+      }
+      this.landing = true;
+      clearTimeout(this.landingTimer);
+      this.landingTimer = setTimeout(() => {
+        this.landing = false;
+      }, 900);
+      this.$nextTick(() => setTimeout(() => {
+        const el = this.walkEl(b);
+
+        if (!el) {
+          return;
+        }
+        const focus = el.querySelector('[data-testid="finding-mark-good"]') || el.querySelector('[data-testid="dev-draft-good"]') ||
+          el.querySelector('[data-testid="dev-draft-discard"]') || el.querySelector('[data-testid="finding-restore"]');
+        const kind = b.kind === 'finding' ? 'Finding' : b.kind === 'reply' ? 'Drafted reply' : 'Thread';
+
+        attend(el, { label: said || `${ kind } ${ i + 1 } of ${ this.boxes.length }${ b.name ? `: ${ b.name }` : '' }`, focus });
+      }, 30));
+
+      return true;
+    },
+
+    /** The box `by` away from the current one, going round: the host's J and K. */
+    step(by = 1) {
+      return this.goBox(stepBox(this.boxes.length, this.walkAt, by));
+    },
+
+    /** The host's "Go through": the box in view when it is still to go, else the next one that is; false with none. */
+    toGo() {
+      const box = this.boxes[this.walkAt]?.state === 'todo' ? this.walkAt : nextToGoBox(this.boxes, this.walkAt);
+
+      return box >= 0 ? this.goBox(box) : false;
+    },
+
+    /**
+     * Land on what a key names (walk.mjs walkTarget): a finding, a drafted reply, a thread or a review; false when the
+     * walk does not hold it. A folded thread is opened first.
+     */
+    land(key, said = '') {
+      const threads = [...this.items.map((c) => this.keyOf(c)), ...this.quietItems.map((c) => threadKey(c)), ...this.skippedItems.map((c) => `l:${ c.id }`)];
+      const want = walkTarget(key, { boxes: this.boxes, threads });
+
+      if (!want) {
+        return false;
+      }
+      if (want.box >= 0) {
+        return this.goBox(want.box, said);
+      }
+      if (this.quietItems.some((c) => threadKey(c) === want.thread)) {
+        this.quietOpen = true;
+        this.quietRows = { ...this.quietRows, [want.thread]: true };
+      }
+      this.$nextTick(() => setTimeout(() => {
+        const el = this.$el?.querySelector?.(`[data-walk-thread="${ want.thread }"]`);
+
+        if (el) {
+          attend(el, { label: said || 'Thread' });
+        }
+      }, 30));
+
+      return true;
+    },
+
+    /** The key a card is landed on and spied by (walk.mjs threadKey), as its boxes name it. */
+    keyOf(c) {
+      return c?.walk?.key || threadKey(c);
+    },
+
+    /** A folded thread opened or closed in place. */
+    setQuietRow(key, open) {
+      this.quietRows = { ...this.quietRows, [key]: open };
+    },
+
     /* ── One finding ─────────────────────────────────────────────────────────────────── */
 
     /**
@@ -611,7 +896,7 @@ export default {
       }
       if (next === 'approved') {
         this.undo = { c, at: this.at };
-        if (this.paged) {
+        if (this.paged || this.walk) {
           this.toNextToGo();
         }
       }
@@ -624,7 +909,9 @@ export default {
       if (!was) {
         return;
       }
-      this.go(was.at);
+      if (!this.walk) {
+        this.go(was.at);
+      }
       if (was.restored) {
         this.setSkipped(was.restored, 'skipped');
       } else if (was.list) {
@@ -647,7 +934,7 @@ export default {
       }
       const marked = [];
 
-      for (const c of this.items.filter((one) => markState(one) === 'todo')) {
+      for (const c of this.items.filter((one) => one.local && markState(one) === 'todo')) {
         const before = c.status;
 
         c.status = 'approved';
@@ -684,8 +971,9 @@ export default {
         return;
       }
       this.undo = { draft, at: this.at };
-      if (markState(c) === 'good') {
-        if (this.paged) {
+      // In the walk each drafted reply has a box of its own: on to the next one still to go.
+      if (markState(c) === 'good' || this.walk) {
+        if (this.paged || this.walk) {
           this.toNextToGo();
         }
       } else {
@@ -758,9 +1046,9 @@ export default {
 
     /* ── The decision ────────────────────────────────────────────────────────────────── */
 
-    /** The host's "Go through": the next one to go after the one shown, going round, its Mark good focused. */
+    /** The host's "Go through": the next one to go after the one shown, going round, its Mark good focused; false with none. */
     next() {
-      this.toNextToGo();
+      return this.toNextToGo() !== false;
     },
 
     /**
@@ -783,7 +1071,7 @@ export default {
       if (this.findings) {
         this.confirmPost(post ? post[1] : FINDING_VERDICTS.some((v) => v.id === id) ? id : this.verdictNow);
       } else {
-        this.sendReplies('send');
+        this.send('send');
       }
     },
 
@@ -803,15 +1091,8 @@ export default {
 
         return;
       }
-      const question = how === 'rerequest' ? {
-        title:        `Re-request review on #${ this.prNumber }?`,
-        message:      'GitHub notifies whoever reviewed last and puts it back in their review queue. The replies stay drafted.',
-        confirmLabel: 'Re-request review',
-      } : {
-        title:        `Send ${ t.all } repl${ t.all === 1 ? 'y' : 'ies' } on #${ this.prNumber }?`,
-        message:      how === 'sendRerequest' ? 'They go to GitHub as one review of yours, and review is asked for again. There is no unsending them.' : 'They go to GitHub as one review of yours. There is no unsending them.',
-        confirmLabel: how === 'sendRerequest' ? 'Send and re-request' : 'Send',
-      };
+      // What appears on GitHub and that it carries no verdict: a reply send is always a review that comments.
+      const question = replySendQuestion(how, t.all, this.prNumber);
 
       if (!await this.askQuestion(question)) {
         return;
@@ -865,7 +1146,7 @@ export default {
      * (through its ref) both run this. Nothing on the person's own pull request, whose approval GitHub refuses.
      */
     async shipWithout() {
-      if (this.own || this.shipping || this.posting || !this.prNumber || !this.isFindings) {
+      if (this.own || this.shipping || this.posting || !this.prNumber || !(this.isFindings || this.walk)) {
         return;
       }
       const live = this.items.filter((c) => c.local && !c.answered && !isSkipped(c));
@@ -955,6 +1236,20 @@ export default {
   >
     <template v-if="it">
       <!--
+        The walk's strip: every box in sight, a summary line over them, ‹ and › at its end; the host's sticky bar
+        carries its condensed form once this has scrolled away.
+      -->
+      <UiAttentionStrip
+        v-if="walk && boxes.length"
+        ref="grid"
+        :items="boxes"
+        :current="walkAt"
+        :summary="walkSaid.summary"
+        label="What needs you on this pull request"
+        data-walk-grid
+        @go="(i) => goBox(i)"
+      />
+      <!--
         Where you are: at the top of the sheet's scroller while a long finding or its discussion scrolls. Under a
         heading: the heading first, then 20, then the boxes, on a raised box's ground and padded 10 a
         side; on a phone the heading's line, then the boxes on a row of their own, stuck together.
@@ -1026,92 +1321,103 @@ export default {
         data-testid="findings-scroller"
       >
         <Stack gap="3">
-          <ThreadCard
+          <template
             v-for="(c, j) in shown"
             :key="c.id || j"
-            :thread="c"
-            :bare="!!c.reviewReply"
-            :pr="prNumber"
-            :repo="repo"
-            :workspace="workspace"
-            :comment-style="styleNow"
-            :discussing="open"
-            :sessions="talks"
-            :collapsed="collapsed"
-            :thread-actions="threadActions"
-            :code="code"
-            :data-ask="`finding-${ c.id }`"
-            :data-pr-tracker-item="paged || j === at ? '' : null"
-            @discuss="onDiscuss"
-            @session="onSession"
-            @marked="(draft) => onDraftMarked(c, draft)"
-            @error="$emit('error', $event)"
-            @changed="refresh"
-            @shot="$emit('shot', $event)"
-            @touchstart.passive="onTouchStart"
-            @touchend.passive="onTouchEnd"
           >
-            <template #local>
-              <Stack
-                v-if="c.local && editingId === c.id"
-                gap="2"
+            <!-- The walk's staged review: the findings go out together as one review of yours, at the end of the conversation. -->
+            <Row
+              v-if="walk && j === firstFinding"
+              gap="2"
+              align="baseline"
+              wrap
+              data-testid="walk-staged-review"
+            >
+              <UiText weight="semibold">
+                Your review
+              </UiText>
+              <UiText
+                size="sm"
+                tone="muted"
               >
-                <UiTextarea
-                  v-model="editDraft"
-                  :rows="6"
-                  aria-label="The finding's text"
-                />
-                <Row gap="3">
-                  <UiButton
-                    size="small"
-                    variant="primary"
-                    :busy="busy === c.id"
-                    data-testid="finding-save"
-                    @click="saveEdit(c)"
-                  >
-                    Save
-                  </UiButton>
-                  <UiButton
-                    size="small"
-                    variant="tertiary"
-                    @click="cancelEdit"
-                  >
-                    Cancel
-                  </UiButton>
-                </Row>
-              </Stack>
-              <!--
-                This finding's actions, on its text's left edge (inside the same 1px and 6 as the message): Mark good
-                the one filled button while it is to go; Delete behind ⋯ on a desktop, its own button on a phone.
-              -->
-              <Box
-                v-else-if="c.local && !c.answered"
-                pad-inline="3"
-                bordered="clear"
-                data-testid="finding-actions"
-              >
-                <Stack gap="3">
-                <UiButton
-                  v-if="narrow"
-                  size="large"
-                  min-width="100%"
-                  :variant="c.status === 'approved' ? 'success' : 'primary'"
-                  left-icon="checkmark"
-                  :aria-pressed="c.status === 'approved' ? 'true' : 'false'"
-                  :disabled="busy === c.id"
-                  data-testid="finding-mark-good"
-                  @click="markGood(c)"
+                staged, not on GitHub yet
+              </UiText>
+            </Row>
+            <ThreadCard
+              :thread="c"
+              :bare="!!c.reviewReply && !c.review"
+              :pr="prNumber"
+              :repo="repo"
+              :workspace="workspace"
+              :comment-style="styleNow"
+              :discussing="open"
+              :sessions="talks"
+              :collapsed="collapsed"
+              :thread-actions="threadActions"
+              :code="code"
+              :staged="walk"
+              :threaded="walk"
+              :state="walk && !c.local ? (states[c.id] || null) : null"
+              :raised="raised"
+              :in-diff="walk && !c.local && !!c.path"
+              :selected="walk && walkThread === keyOf(c)"
+              :data-ask="`finding-${ c.id }`"
+              :data-pr-tracker-item="!walk && (paged || j === at) ? '' : null"
+              :data-walk-thread="walk ? keyOf(c) : null"
+              @discuss="onDiscuss"
+              @session="onSession"
+              @marked="(draft) => onDraftMarked(c, draft)"
+              @error="$emit('error', $event)"
+              @changed="refresh"
+              @shot="$emit('shot', $event)"
+              @in-diff="$emit('in-diff', c)"
+              @touchstart.passive="onTouchStart"
+              @touchend.passive="onTouchEnd"
+            >
+              <template #local>
+                <Stack
+                  v-if="c.local && editingId === c.id"
+                  gap="2"
                 >
-                  {{ c.status === 'approved' ? 'Marked good' : 'Mark good' }}
-                </UiButton>
-                <Row
-                  gap="3"
-                  align="center"
-                  wrap
+                  <UiTextarea
+                    v-model="editDraft"
+                    :rows="6"
+                    aria-label="The finding's text"
+                  />
+                  <Row gap="3">
+                    <UiButton
+                      size="small"
+                      variant="primary"
+                      :busy="busy === c.id"
+                      data-testid="finding-save"
+                      @click="saveEdit(c)"
+                    >
+                      Save
+                    </UiButton>
+                    <UiButton
+                      size="small"
+                      variant="tertiary"
+                      @click="cancelEdit"
+                    >
+                      Cancel
+                    </UiButton>
+                  </Row>
+                </Stack>
+                <!--
+                  This finding's actions, on its text's left edge (inside the same 1px and 6 as the message): Mark good
+                  the one filled button while it is to go; Delete behind ⋯ on a desktop, its own button on a phone.
+                -->
+                <Box
+                  v-else-if="c.local && !c.answered"
+                  pad-inline="3"
+                  bordered="clear"
+                  data-testid="finding-actions"
                 >
+                  <Stack gap="3">
                   <UiButton
-                    v-if="!narrow"
-                    size="small"
+                    v-if="narrow"
+                    size="large"
+                    min-width="100%"
                     :variant="c.status === 'approved' ? 'success' : 'primary'"
                     left-icon="checkmark"
                     :aria-pressed="c.status === 'approved' ? 'true' : 'false'"
@@ -1121,69 +1427,87 @@ export default {
                   >
                     {{ c.status === 'approved' ? 'Marked good' : 'Mark good' }}
                   </UiButton>
-                  <UiButton
-                    :size="narrow ? 'large' : 'small'"
-                    variant="secondary"
-                    data-testid="finding-edit"
-                    @click="startEdit(c)"
+                  <Row
+                    gap="3"
+                    align="center"
+                    wrap
                   >
-                    Edit
-                  </UiButton>
-                  <UiButton
-                    :size="narrow ? 'large' : 'small'"
-                    variant="secondary"
-                    :aria-expanded="open[c.id] ? 'true' : 'false'"
-                    data-testid="finding-discuss"
-                    @click="toggleDiscuss(c)"
-                  >
-                    Discuss
-                  </UiButton>
-                  <!-- A phone: Delete in sight beside the others (the person, 2026-11-28); a desktop keeps it behind ⋯. -->
-                  <UiButton
-                    v-if="narrow"
-                    size="large"
-                    variant="danger"
-                    :disabled="busy === c.id"
-                    data-testid="finding-delete"
-                    @click="deleteFinding(c)"
-                  >
-                    Delete
-                  </UiButton>
-                  <UiMenu
-                    v-else
-                    :items="[{ id: 'delete', label: 'Delete finding', icon: 'icon-delete', danger: true, testid: 'finding-delete' }]"
-                    align="left"
-                    @select="(id) => id === 'delete' && deleteFinding(c)"
-                  >
-                    <template #toggle="{ open: menuOpen, toggle }">
-                      <UiIconButton
-                        icon="icon-actions"
-                        size="md"
-                        tone="default"
-                        aria-label="More for this finding"
-                        :aria-expanded="menuOpen ? 'true' : 'false'"
-                        aria-haspopup="menu"
-                        data-testid="finding-more"
-                        @click="toggle"
-                      />
-                    </template>
-                  </UiMenu>
-                </Row>
-                </Stack>
-              </Box>
-              <CommentDiscussion
-                v-if="c.local && open[c.id]"
-                :pr="prNumber"
-                :repo="repo"
-                :workspace="workspace"
-                :comment="c"
-                :session="talks[c.id] || ''"
-                :collapsed="!!collapsed[c.id]"
-                @session="onSession(c.id, $event)"
-                @close="toggleDiscuss(c)"
-              />
-            </template>
-          </ThreadCard>
+                    <UiButton
+                      v-if="!narrow"
+                      size="small"
+                      :variant="c.status === 'approved' ? 'success' : 'primary'"
+                      left-icon="checkmark"
+                      :aria-pressed="c.status === 'approved' ? 'true' : 'false'"
+                      :disabled="busy === c.id"
+                      data-testid="finding-mark-good"
+                      @click="markGood(c)"
+                    >
+                      {{ c.status === 'approved' ? 'Marked good' : 'Mark good' }}
+                    </UiButton>
+                    <UiButton
+                      :size="narrow ? 'large' : 'small'"
+                      variant="secondary"
+                      data-testid="finding-edit"
+                      @click="startEdit(c)"
+                    >
+                      Edit
+                    </UiButton>
+                    <UiButton
+                      :size="narrow ? 'large' : 'small'"
+                      variant="secondary"
+                      :aria-expanded="open[c.id] ? 'true' : 'false'"
+                      data-testid="finding-discuss"
+                      @click="toggleDiscuss(c)"
+                    >
+                      Discuss
+                    </UiButton>
+                    <!-- A phone: Delete in sight beside the others (the person, 2026-11-28); a desktop keeps it behind ⋯. -->
+                    <UiButton
+                      v-if="narrow"
+                      size="large"
+                      variant="danger"
+                      :disabled="busy === c.id"
+                      data-testid="finding-delete"
+                      @click="deleteFinding(c)"
+                    >
+                      Delete
+                    </UiButton>
+                    <UiMenu
+                      v-else
+                      :items="[{ id: 'delete', label: 'Delete finding', icon: 'icon-delete', danger: true, testid: 'finding-delete' }]"
+                      align="left"
+                      @select="(id) => id === 'delete' && deleteFinding(c)"
+                    >
+                      <template #toggle="{ open: menuOpen, toggle }">
+                        <UiIconButton
+                          icon="icon-actions"
+                          size="md"
+                          tone="default"
+                          aria-label="More for this finding"
+                          :aria-expanded="menuOpen ? 'true' : 'false'"
+                          aria-haspopup="menu"
+                          data-testid="finding-more"
+                          @click="toggle"
+                        />
+                      </template>
+                    </UiMenu>
+                  </Row>
+                  </Stack>
+                </Box>
+                <CommentDiscussion
+                  v-if="c.local && open[c.id]"
+                  :pr="prNumber"
+                  :repo="repo"
+                  :workspace="workspace"
+                  :comment="c"
+                  :session="talks[c.id] || ''"
+                  :collapsed="!!collapsed[c.id]"
+                  @session="onSession(c.id, $event)"
+                  @close="toggleDiscuss(c)"
+                />
+              </template>
+            </ThreadCard>
+          </template>
 
           <!-- The findings "Ship it without comments" set aside: folded, each one restorable to go through and post. -->
           <UiDisclosure
@@ -1201,6 +1525,7 @@ export default {
                 :key="row.c.id"
                 gap="3"
                 align="center"
+                :data-walk="walk ? `l:${ row.c.id }` : null"
                 data-testid="findings-skipped-item"
               >
                 <Box
@@ -1246,6 +1571,67 @@ export default {
                   Restore all {{ skippedItems.length }}
                 </UiButton>
               </Row>
+            </Stack>
+          </UiDisclosure>
+
+          <!--
+            The walk's threads that need nothing (resolved, answered, a bot's, settled): one folded row after the ones
+            that need the person, and inside it each thread one line, opened in place to the whole thread.
+          -->
+          <UiDisclosure
+            v-if="quietItems.length"
+            v-model:open="quietOpen"
+            row
+            data-testid="walk-quiet"
+          >
+            <template #summary>
+              {{ quietSummary }} · {{ quietOpen ? 'Hide' : 'Show' }}
+            </template>
+            <Stack gap="1">
+              <UiFeedRow
+                v-for="q in quietLines"
+                :key="q.key"
+                :open="!!quietRows[q.key]"
+                :icon="q.icon"
+                :hue="q.hue"
+                :title="q.title"
+                :place="q.place"
+                :words="q.words"
+                :age="q.age"
+                :label="[q.title, q.place, q.badge, q.age].filter(Boolean).join(', ')"
+                :data-walk-thread="q.key"
+                @update:open="(on) => setQuietRow(q.key, on)"
+              >
+                <template #badges>
+                  <UiBadge
+                    v-if="q.badge"
+                    size="sm"
+                    :tone="q.badge === 'resolved' ? 'done' : 'muted'"
+                  >
+                    {{ q.badge }}
+                  </UiBadge>
+                </template>
+                <ThreadCard
+                  :thread="q.card"
+                  :pr="prNumber"
+                  :repo="repo"
+                  :workspace="workspace"
+                  :comment-style="styleNow"
+                  :discussing="open"
+                  :sessions="talks"
+                  :collapsed="collapsed"
+                  :state="states[q.card.id] || null"
+                  :raised="raised"
+                  :in-diff="!!q.card.path"
+                  threaded
+                  @discuss="onDiscuss"
+                  @session="onSession"
+                  @error="$emit('error', $event)"
+                  @changed="refresh"
+                  @shot="$emit('shot', $event)"
+                  @in-diff="$emit('in-diff', q.card)"
+                />
+              </UiFeedRow>
             </Stack>
           </UiDisclosure>
         </Stack>
@@ -1353,7 +1739,7 @@ export default {
               :block="narrow"
               variant="primary"
               testid="dev-replies-send"
-              @pick="sendReplies"
+              @pick="send"
             >
               {{ sending ? 'Sending…' : decisionLabel }}
             </UiSplitButton>

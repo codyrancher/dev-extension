@@ -38,6 +38,24 @@ export default {
       validator: (v) => ['solid', 'dashed'].includes(v),
     },
 
+    /**
+     * A bordered box's edge in a --status-* color, over a tint of it: something staged and still to go
+     * (`attention`), marked good (`done`), set aside (`idle`), or news to act on (`info`, a notice with its action).
+     * '' keeps the card border.
+     */
+    edgeTone: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'attention', 'done', 'idle', 'info'].includes(v),
+    },
+
+    /** `left`: a 2px rule down the left edge with room after it, a reply under what it answers. */
+    rule: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'left'].includes(v),
+    },
+
     radius: {
       type:      String,
       default:   'none',
@@ -383,6 +401,8 @@ export default {
       `ui-box--pos-${ position }`,
       `ui-box--indent-${ indent }`,
       anchor ? `ui-box--anchor-${ anchor }` : '',
+      edgeTone ? `ui-box--edge-${ edgeTone }` : '',
+      rule ? `ui-box--rule-${ rule }` : '',
       {
         'ui-box--bordered':     bordered === true,
         'ui-box--bordered-clear': bordered === 'clear',
@@ -443,6 +463,24 @@ export default {
   &--bordered#{&}--tone-subtle  { border-color: color-mix(in srgb, var(--body-text) 9%, transparent); }
   &--bordered#{&}--tone-warning { border-color: color-mix(in srgb, var(--warning) 35%, transparent); }
   &--dashed           { border-style: dashed; }
+
+  &--edge-attention   { --ui-box-edge: var(--status-attention); }
+  &--edge-done        { --ui-box-edge: var(--status-done); }
+  &--edge-idle        { --ui-box-edge: var(--status-idle); }
+  &--edge-info        { --ui-box-edge: var(--status-info); }
+
+  &--edge-attention,
+  &--edge-done,
+  &--edge-idle,
+  &--edge-info {
+    border-color: var(--ui-box-edge);
+    background:   color-mix(in srgb, var(--ui-box-edge) 7%, var(--body-bg));
+  }
+
+  &--rule-left {
+    border-left:  2px solid var(--dev-card-border);
+    padding-left: var(--dev-space-3);
+  }
 
   &--focus-ring       { border-color: var(--dev-accent); }
 

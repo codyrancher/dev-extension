@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.886",
+    "date": "2026-12-05",
+    "summary": "A pull request's conversation shows every thread in full with what needs you boxed, replies can go out as comments, and videos in comments play."
+  },
+  {
     "version": "0.3.885",
     "date": "2026-12-04",
     "summary": "Messages, quotes and code in a conversation can be copied in one tap, and the chat no longer says a delivered message has no record."

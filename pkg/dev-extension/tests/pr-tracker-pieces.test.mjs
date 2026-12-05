@@ -98,12 +98,16 @@ test('FindingsSection: decision="host" draws no footer, listens only on itself, 
   assert.match(section, /onOwnKeys\(event\) \{\n\s+if \(this\.host\) \{\n\s+this\.keys\(event, true\);/);
   assert.match(section, /if \(!own && \(!sheet \|\| !\(sheet\.contains\(t\) \|\| t === document\.body\)\)\) \{/);
   // The four the header calls through a ref, by these names.
-  assert.match(section, /next\(\) \{\n\s+this\.toNextToGo\(\);/);
+  assert.match(section, /next\(\) \{\n\s+return this\.toNextToGo\(\) !== false;/);
+  // The walk's own, for the pull request view's Conversation tab (2026-12-05): its boxes, J and K, and "Go through".
+  assert.match(section, /goBox\(i, said = ''\) \{/);
+  assert.match(section, /step\(by = 1\) \{\n\s+return this\.goBox\(stepBox\(this\.boxes\.length, this\.walkAt, by\)\);/);
+  assert.match(section, /toGo\(\) \{\n\s+const box = this\.boxes\[this\.walkAt\]\?\.state === 'todo' \? this\.walkAt : nextToGoBox\(this\.boxes, this\.walkAt\);/);
+  assert.match(section, /land\(key, said = ''\) \{/);
   assert.match(section, /this\.confirmPost\(post \? post\[1\] : FINDING_VERDICTS\.some\(\(v\) => v\.id === id\) \? id : this\.verdictNow\);/);
   assert.match(section, /async send\(how = 'send'\) \{/);
-  assert.match(section, /title: {8}`Send \$\{ t\.all \} repl\$\{ t\.all === 1 \? 'y' : 'ies' \} on #\$\{ this\.prNumber \}\?`,/);
-  assert.match(section, /'They go to GitHub as one review of yours\. There is no unsending them\.'/);
-  assert.match(section, /confirmLabel: how === 'sendRerequest' \? 'Send and re-request' : 'Send',/);
+  // The question's words are review-post.mjs replySendQuestion's (tests/reply-comments.test.mjs).
+  assert.match(section, /const question = replySendQuestion\(how, t\.all, this\.prNumber\);/);
   assert.match(section, /if \(!await this\.askQuestion\(question\)\) \{\n\s+return;\n\s+\}\n\s+await this\.sendReplies\(how\);/);
   assert.match(section, /async markAll\(\) \{/);
   assert.match(section, /c\.status = 'approved';\n\s+if \(await this\.change\(c, \(\) => updateComment\(this\.prNumber, c\.id, \{ status: 'approved' \}, this\.repo\)\) === false\) \{/, 'one write each, the press\'s path');
@@ -117,13 +121,13 @@ test('FindingsSection: decision="host" draws no footer, listens only on itself, 
 test('FindingsSection: the host\'s hooks, the code switch, asking markers and gone drafts that count as to go', () => {
   assert.match(section, /positionAttrs: \{\n\s+type: {4}Object,\n\s+default: \(\) => \(\{\}\),/);
   assert.match(section, /:code="code"/);
-  assert.match(section, /:data-pr-tracker-item="paged \|\| j === at \? '' : null"/);
+  assert.match(section, /:data-pr-tracker-item="!walk && \(paged \|\| j === at\) \? '' : null"/);
   assert.match(section, /return markersOf\(this\.counted\)\.map\(\(m, i\) => \(\{ \.\.\.m, asking: !!this\.items\[i\]\?\.asking \}\)\);/);
   assert.match(section, /return this\.items\.map\(\(c\) => \(c\.gone \? \{ \.\.\.c, drafts: \(c\.drafts \|\| \[\]\)\.map\(\(d\) => \(\{ \.\.\.d, status: 'pending' \}\)\) \} : c\)\);/);
-  assert.match(section, /return this\.isFindings \? null : repliesTally\(this\.counted\);/);
+  assert.match(section, /return this\.isFindings && !this\.walk \? null : repliesTally\(this\.counted\);/, 'the walk has both');
   // A drafted reply marked good in its card moves on as a finding does, with Undo.
   assert.match(section, /@marked="\(draft\) => onDraftMarked\(c, draft\)"/);
-  assert.match(section, /this\.undo = \{ draft, at: this\.at \};\n\s+if \(markState\(c\) === 'good'\) \{\n\s+if \(this\.paged\) \{\n\s+this\.toNextToGo\(\);/);
+  assert.match(section, /this\.undo = \{ draft, at: this\.at \};\n(\s+\/\/[^\n]*\n)*\s+if \(markState\(c\) === 'good' \|\| this\.walk\) \{\n\s+if \(this\.paged \|\| this\.walk\) \{\n\s+this\.toNextToGo\(\);/, 'in the walk each draft is a box of its own');
   assert.match(section, /card\?\.querySelector\?\.\('\[data-testid="dev-draft-good"\]\[aria-pressed="false"\]'\) \|\|\n\s+card\?\.querySelector\?\.\('\[data-testid="dev-draft-discard"\]'\)/);
 });
 
@@ -169,7 +173,7 @@ test('ThreadCard: a gone draft says why, offers only Discard (asking first), and
   assert.match(card, /const gone = computed\(\(\) => c\.value\.gone === true\);/);
   assert.match(card, /<UiBanner\n\s+v-if="gone"\n\s+color="warning"\n\s+label="Answers a comment that's gone: discard it\."/);
   assert.match(card, /v-if="!bare && !gone"/);
-  assert.match(card, /const replyable = computed\(\(\) => !c\.value\.local && !!props\.pr && !props\.bare && !gone\.value && props\.threadActions\);/);
+  assert.match(card, /const replyable = computed\(\(\) => !c\.value\.local && !c\.value\.review && !!props\.pr && !props\.bare && !gone\.value && props\.threadActions\);/);
   assert.match(card, /v-if="t\.rd && editingMsg !== t\.id && !gone"/);
   assert.match(card, /v-if="t\.rd && editingMsg !== t\.id && gone"[\s\S]{0,200}variant="primary"[\s\S]{0,200}data-testid="dev-draft-discard"\n\s+@click="dropDraft\(t\)"\n\s+>\n\s+Discard draft/);
   assert.match(card, /return t\.rd\.status === 'approved' && !gone\.value \?/, 'always to go');

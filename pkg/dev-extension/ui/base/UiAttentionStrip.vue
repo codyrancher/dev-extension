@@ -1,0 +1,408 @@
+<script>
+/**
+ * The index of what needs the person in a list they scroll (a pull request's Conversation tab, 2026-12-05): one box per
+ * item, every box in sight, each saying its state with a glyph as well as a color (○ to go, ✓ marked good, ● new
+ * comments, ↩ needs a reply, – skipped, on the canonical --status-* palette), the current one ringed.
+ *
+ * Two forms of one strip:
+ * - the grid (the default), at the top of the list: a summary line over the boxes, ‹ and › at its right end, and the
+ *   boxes wrapping into rows. Nothing ever scrolls sideways or is clipped; on a phone the boxes are 44 and seven fit a
+ *   row at 390.
+ * - `condensed`, for a sticky bar once the grid has scrolled away: ‹, one segment per item colored by its state (the
+ *   current one taller) filling the row, and › (the person, 2026-12-05: "just have the pagination fill the row"; where
+ *   the current one is, "Item 10 of 20, thread, new comments", is the bar's name for a screen reader). Pressing the
+ *   bar opens the whole grid under it; picking a box closes it. A segment is a few pixels at any count, so 25 or 60
+ *   items still fit.
+ *
+ * The boxes are one tab stop: ← and → move between them, Home and End go to the ends, Enter or Space goes to that one.
+ * `go` is emitted with the item's index (and the event); the host scrolls to it and says where `current` is now.
+ */
+import UiIconButton from './UiIconButton.vue';
+import {
+  stripState, boxName, stripBarName,
+} from '../attention-strip.mjs';
+
+export default {
+  name: 'UiAttentionStrip',
+
+  components: { UiIconButton },
+
+  props: {
+    /** One per item: `{ key, label, state: 'todo' | 'good' | 'new' | 'reply' | 'skipped', kind, name, fresh, asking }`. */
+    items: {
+      type:    Array,
+      default: () => [],
+    },
+
+    /** The item in view, 0-based; -1 for none. */
+    current: {
+      type:    Number,
+      default: -1,
+    },
+
+    /** The line over the grid ("4 of 6 marked good · 2 new"). */
+    summary: {
+      type:    String,
+      default: '',
+    },
+
+    /** The one-row form, for a sticky bar. */
+    condensed: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** The group's name for a screen reader. */
+    label: {
+      type:    String,
+      default: 'What needs you',
+    },
+  },
+
+  emits: ['go'],
+
+  data() {
+    return {
+      /** The condensed bar's grid, opened by a press on the bar. */
+      open:    false,
+      /** The box holding the group's one tab stop. */
+      focusAt: Math.max(0, this.current),
+    };
+  },
+
+  computed: {
+    boxes() {
+      return this.items.map((item, i) => ({
+        ...item,
+        look: stripState(item.state),
+        name: boxName(item, i, this.items.length, this.current),
+      }));
+    },
+
+    barName() {
+      return stripBarName(this.items, this.current, this.summary);
+    },
+
+    gridShown() {
+      return !this.condensed || this.open;
+    },
+  },
+
+  watch: {
+    current(now) {
+      this.focusAt = Math.max(0, now);
+    },
+
+    condensed() {
+      this.open = false;
+    },
+  },
+
+  methods: {
+    go(i, event) {
+      if (i < 0 || i >= this.items.length) {
+        return;
+      }
+      this.open = false;
+      this.$emit('go', i, event);
+    },
+
+    step(by, event) {
+      const at = this.current < 0 ? (by > 0 ? -1 : this.items.length) : this.current;
+
+      this.go(Math.max(0, Math.min(this.items.length - 1, at + by)), event);
+    },
+
+    onKey(event) {
+      const last = this.items.length - 1;
+      const to = {
+        ArrowLeft: this.focusAt - 1, ArrowRight: this.focusAt + 1, Home: 0, End: last,
+      }[event.key];
+
+      if (to === undefined) {
+        if (event.key === 'Escape' && this.open) {
+          this.open = false;
+          this.$nextTick(() => this.$refs.bar?.focus?.());
+        }
+
+        return;
+      }
+      event.preventDefault();
+      this.focusAt = Math.max(0, Math.min(last, to));
+      this.$nextTick(() => this.$refs.box?.[this.focusAt]?.focus?.());
+    },
+
+    toggle() {
+      this.open = !this.open;
+      if (this.open) {
+        this.$nextTick(() => this.$refs.box?.[Math.max(0, this.current)]?.focus?.());
+      }
+    },
+  },
+};
+</script>
+
+<template>
+  <div
+    class="ui-strip"
+    :class="{ 'ui-strip--condensed': condensed }"
+    data-testid="attention-strip"
+  >
+    <div
+      v-if="!condensed"
+      class="ui-strip__head"
+    >
+      <span
+        class="ui-strip__summary"
+        data-testid="attention-strip-summary"
+      >{{ summary }}</span>
+      <span class="ui-strip__arrows">
+        <UiIconButton
+          icon="icon-chevron-left"
+          tone="default"
+          aria-label="Previous item"
+          :disabled="!items.length || current === 0"
+          data-testid="attention-strip-prev"
+          @click="step(-1, $event)"
+        />
+        <UiIconButton
+          icon="icon-chevron-right"
+          tone="default"
+          aria-label="Next item"
+          :disabled="!items.length || current === items.length - 1"
+          data-testid="attention-strip-next"
+          @click="step(1, $event)"
+        />
+      </span>
+    </div>
+    <div
+      v-else
+      class="ui-strip__row"
+    >
+      <UiIconButton
+        icon="icon-chevron-left"
+        tone="default"
+        aria-label="Previous item"
+        :disabled="!items.length || current === 0"
+        data-testid="attention-strip-prev"
+        @click="step(-1, $event)"
+      />
+      <button
+        ref="bar"
+        type="button"
+        class="ui-strip__bar"
+        :aria-expanded="open ? 'true' : 'false'"
+        :aria-label="barName"
+        data-testid="attention-strip-bar"
+        @click="toggle"
+      >
+        <span
+          v-for="(b, i) in boxes"
+          :key="b.key ?? i"
+          class="ui-strip__seg"
+          :class="[`ui-strip__seg--${ b.look.tone }`, { 'ui-strip__seg--current': i === current }]"
+        />
+      </button>
+      <UiIconButton
+        icon="icon-chevron-right"
+        tone="default"
+        aria-label="Next item"
+        :disabled="!items.length || current === items.length - 1"
+        data-testid="attention-strip-next"
+        @click="step(1, $event)"
+      />
+    </div>
+    <div
+      v-if="gridShown && items.length"
+      class="ui-strip__grid"
+      role="group"
+      :aria-label="label"
+      @keydown="onKey"
+    >
+      <button
+        v-for="(b, i) in boxes"
+        :key="b.key ?? i"
+        ref="box"
+        type="button"
+        class="ui-strip__box"
+        :class="[`ui-strip__box--${ b.look.tone }`, { 'ui-strip__box--current': i === current, 'ui-strip__box--fresh': !!b.fresh, 'ui-strip__box--asking': !!b.asking }]"
+        :tabindex="i === focusAt ? 0 : -1"
+        :aria-current="i === current ? 'true' : null"
+        :aria-label="b.name"
+        :data-state="b.state"
+        data-testid="attention-strip-box"
+        @click="go(i, $event)"
+      >
+        <span
+          class="ui-strip__glyph"
+          aria-hidden="true"
+        >{{ b.look.glyph }}</span>
+        <span class="ui-strip__num">{{ b.label ?? (i + 1) }}</span>
+      </button>
+    </div>
+  </div>
+</template>
+
+<style lang="scss" scoped>
+.ui-strip {
+  --ui-strip-box: 32px;
+
+  display:        flex;
+  flex-direction: column;
+  gap:            var(--dev-space-2);
+  min-width:      0;
+  width:          100%;
+
+  &__head,
+  &__row {
+    display:     flex;
+    align-items: center;
+    gap:         var(--dev-space-2);
+    min-width:   0;
+  }
+
+  &__summary {
+    flex:        1 1 auto;
+    min-width:   0;
+    font-size:   var(--dev-font-sm);
+    line-height: var(--dev-font-sm-lh);
+    font-weight: 600;
+    color:       var(--body-text);
+  }
+
+  &__arrows {
+    display:     inline-flex;
+    flex:        0 0 auto;
+    gap:         var(--dev-space-1);
+  }
+
+  /*
+   * Every box in sight: as many columns as fit, never a sideways scroll, never a box cut at the edge. The padding is
+   * the current box's ring (2px, 1px out), which a clipping parent flush with the grid would otherwise cut.
+   */
+  &__grid {
+    display:               grid;
+    grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+    gap:                   6px;
+    min-width:             0;
+    padding:               3px;
+  }
+
+  &__box {
+    position:             relative;
+    display:              inline-flex;
+    align-items:          center;
+    justify-content:      center;
+    gap:                  3px;
+    min-width:            0;
+    height:               var(--ui-strip-box);
+    padding:              0 4px;
+    border:               1px solid var(--ui-strip-tone);
+    border-radius:        var(--dev-r-ctl);
+    background:           color-mix(in srgb, var(--ui-strip-tone) 14%, var(--body-bg));
+    color:                var(--body-text);
+    font:                 inherit;
+    font-size:            var(--dev-font-sm);
+    line-height:          1;
+    font-variant-numeric: tabular-nums;
+    cursor:               pointer;
+
+    &:hover { background: color-mix(in srgb, var(--ui-strip-tone) 26%, var(--body-bg)); }
+
+    &:focus-visible {
+      outline:        var(--dev-focus-ring);
+      outline-offset: var(--dev-focus-offset);
+    }
+
+    /* The one in view: a 2px ring outside the box, in the text color, so its own state's color still reads. */
+    &--current {
+      outline:        2px solid var(--body-text);
+      outline-offset: 1px;
+      font-weight:    600;
+    }
+
+    &--fresh::after,
+    &--asking::after {
+      content:       '';
+      position:      absolute;
+      top:           3px;
+      right:         3px;
+      width:         6px;
+      height:        6px;
+      border-radius: 50%;
+      background:    var(--status-info);
+    }
+
+    &--asking::after { background: var(--status-asking); }
+  }
+
+  &__glyph {
+    color:       var(--ui-strip-tone);
+    font-weight: 700;
+  }
+
+  &__box--attention,
+  &__seg--attention { --ui-strip-tone: var(--status-attention); }
+
+  &__box--done,
+  &__seg--done { --ui-strip-tone: var(--status-done); }
+
+  &__box--info,
+  &__seg--info { --ui-strip-tone: var(--status-info); }
+
+  &__box--idle,
+  &__seg--idle { --ui-strip-tone: var(--status-idle); }
+
+  /* The condensed bar: one segment per item, the current one taller, all of them in one press target filling the row. */
+  &__bar {
+    flex:          1 1 0;
+    display:       flex;
+    align-items:   center;
+    gap:           2px;
+    min-width:     64px;
+    height:        32px;
+    padding:       0 var(--dev-space-1);
+    border:        1px solid transparent;
+    border-radius: var(--dev-r-ctl);
+    background:    transparent;
+    cursor:        pointer;
+
+    &:hover { border-color: var(--dev-control-border); }
+
+    &:focus-visible {
+      outline:        var(--dev-focus-ring);
+      outline-offset: var(--dev-focus-offset);
+    }
+  }
+
+  &__seg {
+    flex:          1 1 0;
+    min-width:     2px;
+    height:        8px;
+    border-radius: 2px;
+    background:    var(--ui-strip-tone);
+
+    &--current {
+      height:     18px;
+      box-shadow: 0 0 0 1px var(--body-text);
+    }
+  }
+}
+
+@media (max-width: 760px) {
+  /* A thumb's targets: every box and arrow 44, seven boxes to a row at 390. */
+  .ui-strip {
+    --ui-strip-box: 44px;
+
+    & :deep(.ui-icon-btn) {
+      flex:   0 0 auto;
+      width:  44px;
+      height: 44px;
+    }
+
+    &__bar {
+      height: 44px;
+    }
+  }
+}
+</style>

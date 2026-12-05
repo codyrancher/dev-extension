@@ -6,7 +6,7 @@ import '../../design/code-tokens.css';
 
 export { SPACE, spaceVar } from '../../design/tokens';
 
-export const TONES = ['default', 'secondary', 'muted', 'accent', 'done', 'working', 'attention', 'asking', 'waiting', 'error'] as const;
+export const TONES = ['default', 'secondary', 'muted', 'accent', 'done', 'working', 'attention', 'asking', 'waiting', 'error', 'info'] as const;
 export type UiTone = typeof TONES[number];
 
 /** The categorical hues (design/tokens.css `--dev-hue-*`): kinds told apart in one list, never a status. */

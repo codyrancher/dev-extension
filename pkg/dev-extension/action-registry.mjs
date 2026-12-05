@@ -153,8 +153,8 @@ const ACTION_LIST = [
 
   // ── Built in: the pull request view ──
   builtin('go-replies', 'Go through replies', 'Goes to the next drafted reply to mark good.'),
-  builtin('send-replies', 'Send replies', 'Sends your drafted replies to GitHub.'),
-  builtin('send-rerequest', 'Send and re-request review', 'Sends your drafted replies and asks the reviewers to look again.'),
+  builtin('send-replies', 'Send replies', 'Sends your drafted replies to GitHub as comments, with no verdict.'),
+  builtin('send-rerequest', 'Send and re-request review', 'Sends your drafted replies as comments, with no verdict, and asks the reviewers to look again.'),
   builtin('rerequest-only', 'Re-request review only…', 'Asks the reviewers to look again, without sending your replies.'),
   builtin('conflicts-github', 'Resolve conflicts on GitHub', 'Opens the pull request\'s conflicts on GitHub in a new tab.'),
   builtin('read-feedback', 'Read the feedback', 'Goes to the first comment that needs you.'),
@@ -171,6 +171,7 @@ const ACTION_LIST = [
   builtin('post-request-changes', 'Post and ask for changes', 'Posts your findings as a review that asks for changes.'),
   builtin('post-approve', 'Post and approve', 'Posts your findings with an approval.'),
   builtin('post-comments-only', 'Post as comments only', 'Posts your findings as comments, with no verdict.'),
+  builtin('post-all-comments', 'Post findings and replies as comments only', 'Posts your findings and your drafted replies as comments, with no verdict.'),
   builtin('add-summary', 'Add a summary…', 'Opens a box for a summary to post with the findings.'),
   builtin('ship-without', 'Ship it without comments', 'Approves with nothing posted; the findings are kept and marked skipped.'),
 ];
@@ -253,9 +254,9 @@ const CONTEXT_LIST = [
   ...Object.keys(TASKS).map(nextContext),
 
   context('pr-view', 'pr', 'Pull request view', 'every pull request view', [...PR_VARS, 'workspace'], [
-    'go-replies', 'send-replies', 'mark-ready', 'conflicts-github', 'see-checks', 'read-feedback', 'rerequest', 'request-reviewers', 'merge', 'update-branch',
-    'show-agent', 'review-new-commits', 'look-new-commits', 'go-findings', 'post-findings', 'read-replies', 'full-review', 'finish-github',
-    'send-rerequest', 'rerequest-only', 'mark-all', 'post-request-changes', 'post-approve', 'post-comments-only', 'add-summary', 'ship-without', 'rerun-ci',
+    'go-replies', 'send-replies', 'send-rerequest', 'rerequest-only', 'mark-ready', 'conflicts-github', 'see-checks', 'read-feedback', 'rerequest', 'request-reviewers', 'merge',
+    'update-branch', 'show-agent', 'review-new-commits', 'look-new-commits', 'go-findings', 'post-findings', 'read-replies', 'full-review', 'finish-github',
+    'mark-all', 'post-request-changes', 'post-approve', 'post-comments-only', 'post-all-comments', 'add-summary', 'ship-without', 'rerun-ci',
     'address-feedback', 'fix-ci', 'stop-agent', 'open-github',
   ]),
   context('pr-checks', 'pr', 'Pull request view · Checks', 'every pull request\'s checks', [...PR_VARS, 'workspace'], ['fix-ci', 'rerun-ci']),
@@ -558,10 +559,12 @@ export function offeredNow(action, { vars = {}, facts = {} } = {}) {
 
 /**
  * The button for one place now: `{ context, face, items, empty }`. `offered` is what the place's own rules offer at
- * this moment, `[{ id, label?, host?, description? }]` by action id (`host` its own id for the press, `label` its own
- * words for it, `description` a second line it draws under them, what a verdict records on GitHub);
+ * this moment, `[{ id, label?, host?, description?, disabled? }]` by action id (`host` its own id for the press, `label`
+ * its own words for it, `description` a second line it draws under them, what a verdict records on GitHub, `disabled`
+ * a row shown but waiting, its description saying on what);
  * `face` the id its rule picks. Items are the button's actions offered now, in the person's order, each `{ id, label,
- * kind, own, host, isFace }`; `own` when the place's own press runs it. `empty` when nothing is on the button at all.
+ * kind, own, host, isFace, description?, disabled? }`; `own` when the place's own press runs it. `empty` when nothing is on
+ * the button at all.
  */
 export function actionButton(contextId, {
   vars = {}, facts = {}, offered = [], face = '', doc = null,
@@ -587,11 +590,11 @@ export function actionButton(contextId, {
 
     if (now) {
       items.push({
-        id, label: actionLabel(action, vars, own && typeof place.label === 'string' ? place.label : undefined), kind: action.kind, own, host: own ? place.host || base || id : '', isFace: false, ...(own && place.description ? { description: place.description } : {}),
+        id, label: actionLabel(action, vars, own && typeof place.label === 'string' ? place.label : undefined), kind: action.kind, own, host: own ? place.host || base || id : '', isFace: false, ...(own && place.description ? { description: place.description } : {}), ...(own && place.disabled ? { disabled: true } : {}),
       });
     }
   }
-  const faceItem = items.find((item) => item.id === face) || items[0] || null;
+  const faceItem = items.find((item) => item.id === face) || items.find((item) => !item.disabled) || null;
 
   if (faceItem) {
     faceItem.isFace = true;

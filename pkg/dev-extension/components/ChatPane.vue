@@ -55,6 +55,7 @@ import {
 } from '../ui';
 import { CONNECTION_CHAT_WARNING } from '../connections.mjs';
 import { SIGNIN_CHAT } from '../agent-signin.mjs';
+import { restartQuestion } from '../chat-restart.mjs';
 
 /**
  * How many earlier pages (a quarter of a megabyte each) one press of the "mine" buttons reads looking
@@ -273,8 +274,8 @@ export default {
     /**
      * What the conversation's state says that is neither a dialog nor a phase: a usage limit (and
      * when it carries on by itself), news the CLI sent as a Notification ("Usage limit reset —
-     * Claude is continuing your task"), an update waiting for a restart, an agy error or queue.
-     * A line above the composer, because it is about what happens next, not about what was said.
+     * Claude is continuing your task"), an agy error or queue, the context left. A line above the composer, because it
+     * is about what happens next, not about what was said. An update waiting for a restart is a line of its own.
      */
     /** What each message was refused for want of, by its key: what the agent said and what its tools answered. */
     credentialWaitsByKey() {
@@ -337,11 +338,18 @@ export default {
     },
     /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
     statusLeft() {
-      return !!((this.view === 'main' && this.anyWorking) || this.signedOut || this.pasting || this.restingShown || this.pane.gone);
+      return !!((this.view === 'main' && this.anyWorking) || this.signedOut || this.pasting || this.restingShown || this.goneShown);
     },
-    /** Resting, said once a read has landed: before it the transcript may be this browser's kept copy, and the state unread. */
+    /**
+     * Resting, said once a read has landed: before it the transcript may be this browser's kept copy, and the state unread.
+     * Not while a restart from the update line runs, whose rest is the first half of it: that line says "Restarting".
+     */
     restingShown() {
-      return !!(this.polledAt && this.state.phase === 'absent' && this.messages.length);
+      return !!(this.polledAt && this.state.phase === 'absent' && this.messages.length) && this.restart.step !== 'restarting';
+    },
+    /** "Not running", but not between a restart's stop and its start. */
+    goneShown() {
+      return !!this.pane.gone && this.restart.step !== 'restarting';
     },
     /** The subagent whose transcript is on show. */
     viewedRow() {
@@ -371,7 +379,8 @@ export default {
         return s.agyWarning;
       }
 
-      return s.update || s.context || '';
+      // Claude Code's update is a line of its own with its Restart (updateNotice), not a sentence here.
+      return s.context || '';
     },
 
     /** The menu is open while a name is still being typed and there is something to offer. */
@@ -394,6 +403,11 @@ export default {
 
     msgPad() {
       return this.look.density === 'compact' ? 3 : 4;
+    },
+
+    /** Under the update line, what makes a turn's gap with the 6 the status row has above its own contents. */
+    noticeBelow() {
+      return this.msgGap === 4 ? 2 : 0;
     },
   },
 
@@ -528,6 +542,30 @@ export default {
   },
 
   methods: {
+    /**
+     * The update line's one action (chat-restart.mjs). A restart now asks first only when it would drop something -
+     * a message not yet in the conversation, background work still running, words typed in the terminal - and a
+     * turn that started while the question was up makes it a restart for when that turn is done (restartNow).
+     */
+    async pressRestart(action) {
+      if (action === 'cancel') {
+        this.cancelRestart();
+
+        return;
+      }
+      if (action === 'whenDone') {
+        this.restartWhenDone();
+
+        return;
+      }
+      const question = restartQuestion(this.restartWouldDrop);
+
+      if (question && !(await this.askQuestion(question))) {
+        return;
+      }
+      await this.restartNow();
+    },
+
     /* ── Background work: the chip, its panel, a subagent's own transcript ───────────────────── */
 
     /**
@@ -1967,6 +2005,72 @@ export default {
     </Box>
 
     <!--
+      Claude Code's update (chat-restart.mjs): a notice in the soft status palette with its one action, where it was a
+      quiet sentence that read like a message (the person, 2026-12-05). At the transcript's inset and a turn's gap from
+      what is above and below it, with even room inside. The words and the action share a line when they fit; when
+      not, the words wrap beside the icon and the action keeps to the right under them (the person, on a phone).
+    -->
+    <Box
+      v-if="updateNotice"
+      gutter="transcript"
+      :pad="msgGap"
+      flush-bottom
+      compact
+    >
+      <Box
+        :pad="noticeBelow"
+        pad-inline="0"
+        flush-top
+      >
+        <Box
+          pad="4"
+          bordered
+          radius="ctl"
+          :edge-tone="updateNotice.tone"
+          role="status"
+          data-testid="chat-update-line"
+        >
+          <Row
+            gap="4"
+            row-gap="4"
+            align="center"
+            wrap
+          >
+            <Row
+              gap="2"
+              align="center"
+            >
+              <UiIcon
+                :name="updateNotice.icon"
+                :spin="updateNotice.spin"
+                :tone="updateNotice.tone"
+                size="md"
+              />
+              <UiText size="sm">
+                {{ updateNotice.text }}
+              </UiText>
+            </Row>
+            <Row
+              v-if="updateNotice.action"
+              fill
+              justify="end"
+            >
+              <UiButton
+                :variant="updateNotice.action === 'cancel' ? 'tertiary' : 'secondary'"
+                size="small"
+                reach
+                :data-testid="`chat-update-${ updateNotice.action }`"
+                @click="pressRestart(updateNotice.action)"
+              >
+                {{ updateNotice.label }}
+              </UiButton>
+            </Row>
+          </Row>
+        </Box>
+      </Box>
+    </Box>
+
+    <!--
       What the pane is asking: one renderer for every dialog, an inline chat's and this drawer's
       (components/chat/ChatQuestion.vue). What a choice presses is the conversation's business.
     -->
@@ -2087,7 +2191,7 @@ export default {
             </UiButton>
             <!-- What is left of the line: its words truncate here, with the whole of them in their title. -->
             <Box
-              v-if="signedOut || pasting || restingShown || pane.gone"
+              v-if="signedOut || pasting || restingShown || goneShown"
               fill
             >
               <Row
@@ -2384,55 +2488,6 @@ export default {
       >
         <Box position="relative">
           <!-- Floating menus anchored cleanly above the composer without shifting the chat log -->
-          <!--
-            The "+" menu: what the person uses, nothing else (2026-11-27, "if I've never used it please remove it").
-            Typed slash commands (/compact, /clear, /rewind, /usage, /status) still go to the agent from the box.
-          -->
-          <Box
-            v-if="menu === 'actions'"
-            anchor="above"
-            pad="2"
-            tone="surface"
-            bordered
-            radius="card"
-            scroll="y"
-            max-height="60vh"
-          >
-            <Stack gap="1">
-              <UiMenuItem
-                data-testid="chat-attach"
-                @click="$refs.filePick?.click(); menu = ''"
-              >
-                <UiText size="xs">
-                  Attach file…
-                </UiText>
-                <Spacer />
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  uploaded to the pod, path put in the message
-                </UiText>
-              </UiMenuItem>
-              <UiMenuItem
-                v-if="isClaude"
-                data-testid="chat-thinking"
-                :disabled="thinking === null || optionBusy === 'thinking'"
-                @click="toggleThinking"
-              >
-                <UiText size="xs">
-                  Thinking
-                </UiText>
-                <Spacer />
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  {{ thinking === null ? '…' : thinking ? 'on' : 'off' }}
-                </UiText>
-              </UiMenuItem>
-            </Stack>
-          </Box>
 
 
           <Box
@@ -2702,14 +2757,15 @@ export default {
                 gap="1"
                 align="center"
               >
+                <!-- "+" attaches at once (2026-12-05: no Thinking option; the model chip sets the effort). -->
                 <UiChip
                   size="xs"
                   subtle
                   square
-                  :selected="menu === 'actions'"
-                  title="Attach a file, thinking"
-                  data-testid="chat-actions"
-                  @click="toggleMenu('actions')"
+                  title="Attach a file"
+                  aria-label="Attach a file"
+                  data-testid="chat-attach"
+                  @click="$refs.filePick?.click()"
                 >
                   +
                 </UiChip>

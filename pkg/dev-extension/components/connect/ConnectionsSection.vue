@@ -22,7 +22,9 @@ import { watchSetupStatus, setupHealth, refreshSetupStatus } from '../../setup-s
 import { devFetch, DEV_API } from '../../api';
 import { BROWSER_SESSION_PATH, browserSessionPreview } from '../../browser-session.mjs';
 import { retryClusterInstall, sharedBrowserRow } from '../../install-state';
-import { installBrowserAccount } from '../../install-messages.mjs';
+import {
+  installBrowserAccount, installBrowserPhase, installBrowserArrived, installBrowserReading, INSTALL_BROWSER_ASK_EVERY_MS,
+} from '../../install-messages.mjs';
 import { previewBrowserRow } from '../../install-previews.mjs';
 import { vpnLogout } from '../../vpn';
 import { homeRepo } from '../../home/home-data';
@@ -81,6 +83,12 @@ export default {
       /** The clock the shared browser's "N min so far" counts on, while it is on its way. */
       now:          Date.now(),
       timer:        null,
+      /** The shared browser's github.com session as last read, when it was asked for, and whether a read is out. */
+      browserSignin:  null,
+      browserAskedAt: 0,
+      browserAsking:  false,
+      /** When this page saw setup's row say the browser is there (lap 5's R2): a session read before it is no answer. */
+      browserUpAt:    0,
     };
   },
 
@@ -90,7 +98,25 @@ export default {
      * failed, the GitHub browser session row says so in place of Sign in.
      */
     browserSetup() {
-      return installBrowserAccount(sharedBrowserRow(), this.now, { tail: '' });
+      return installBrowserAccount(sharedBrowserRow(), this.now, { tail: '', starting: this.browserStarting });
+    },
+
+    /** Where setup's row has the browser: `downloading`, `coming` or `there` (install-messages.mjs). */
+    browserPhase() {
+      return installBrowserPhase(sharedBrowserRow());
+    },
+
+    /** What the session read may say beside the row: coming, reading, starting, up or down. */
+    browserReading() {
+      return installBrowserReading(sharedBrowserRow(), { value: this.browserSignin, at: this.browserAskedAt }, { upAt: this.browserUpAt, now: this.now });
+    },
+
+    /**
+     * The row is Ready, and the session was read before it was or the browser has not answered since: the row says
+     * Starting rather than a Signed out read while the image downloaded (lap 5's R2). Only once the row has been read.
+     */
+    browserStarting() {
+      return !!this.states && ['reading', 'starting'].includes(this.browserReading);
     },
 
     groups() {
@@ -123,6 +149,20 @@ export default {
     },
   },
 
+  watch: {
+    /** The browser arriving (lap 5's R2): its session is read again now, and nothing read before it is drawn. */
+    browserPhase(next, prev) {
+      if (!installBrowserArrived(prev, next)) {
+        return;
+      }
+      this.now = Date.now();
+      if (next === 'there') {
+        this.browserUpAt = this.now;
+      }
+      this.readBrowserSession();
+    },
+  },
+
   mounted() {
     // The facts the rows take from the page (GitHub's login and verdict, the agent's sign-in) arrive after the first
     // read: read again whenever one of them changes.
@@ -145,6 +185,10 @@ export default {
       if (this.browserSetup.state) {
         this.now = Date.now();
       }
+      // While it starts, its session is read again every few seconds, so the row turns as soon as it answers.
+      if (this.browserStarting && this.now - this.browserAskedAt >= INSTALL_BROWSER_ASK_EVERY_MS) {
+        this.readBrowserSession();
+      }
     }, 1000);
   },
 
@@ -161,6 +205,7 @@ export default {
       this.ctx = connectContext();
       const github = (this.status?.steps || []).find((s) => s.id === 'github');
       const health = setupHealth();
+      const askedAt = Date.now();
       const [signin, vpn, ghAuth, ghSecret] = await Promise.all([
         // The one answer Tools' Browser card is drawn from too (browser-session.mjs, W5), and its preview.
         devFetch(`${ DEV_API }${ BROWSER_SESSION_PATH }`).catch(() => null).then((answer) => browserSessionPreview(window.location.search, answer)),
@@ -168,6 +213,9 @@ export default {
         devFetch('/v3/authconfigs/github').catch(() => null),
         devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null),
       ]);
+      // A session that could not be read is said as before (Signed out), not as a browser still starting.
+      this.browserSignin = signin || {};
+      this.browserAskedAt = askedAt;
       const rancherOauthClientId = ghAuth?.enabled && ghAuth?.clientId ? String(ghAuth.clientId) : '';
       let rancherOauthSecretHint = '';
 
@@ -206,6 +254,33 @@ export default {
         }
       } catch {
         this.problem = 'Could not read your connections. Try again.';
+      }
+    },
+
+    /**
+     * The shared browser's session alone, while it arrives: a change of who is signed in goes through load(), where
+     * the rows are built; the same answer only moves the row from Starting to it.
+     */
+    async readBrowserSession() {
+      if (this.browserAsking) {
+        return;
+      }
+      this.browserAsking = true;
+      const askedAt = Date.now();
+
+      try {
+        const signin = await devFetch(`${ DEV_API }${ BROWSER_SESSION_PATH }`).catch(() => null).then((answer) => browserSessionPreview(window.location.search, answer));
+        const was = this.browserSignin || {};
+
+        if (!!signin?.signedIn !== !!was.signedIn || String(signin?.login || '') !== String(was.login || '')) {
+          await this.load();
+        } else {
+          this.browserSignin = signin || {};
+          this.browserAskedAt = askedAt;
+        }
+      } finally {
+        this.browserAsking = false;
+        this.now = Date.now();
       }
     },
 

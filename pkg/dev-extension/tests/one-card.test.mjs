@@ -101,7 +101,7 @@ test('the titled panels are boxed Sections, not boxes of their own', () => {
     assert.doesNotMatch(source(file), gone, file);
   }
   // The tests that pin the static sites' list still find it: one Section per site.
-  assert.match(template('components/WorkspaceTools.vue'), /<Section\n\s*v-for="site in shareRows"/);
+  assert.match(template('components/WorkspaceTools.vue'), /<Section\n\s*v-for="site in sites"/);
 });
 
 test('an option card is a Card that is interactive and selected', () => {

@@ -20,8 +20,8 @@
     },
     "Box": {
       "source": "ui/layout/Box.vue",
-      "purpose": "Generic padded, bordered, surfaced, or scrollable container; `bordered=\"clear\"` a transparent 1px edge; `padInline` side padding apart from `pad`; `gutter=\"transcript\"` is a conversation's one inset, and with `scroll=\"y\"` it keeps its scrollbar's gutter and takes its width out of its right padding; `insetTop`/`insetBottom` pad by the gutter; `anchor=\"top-inset\"` floats at a conversation's top right on its inset; `scrollPadTop` (a length) is a scroller's `scroll-padding-top`, so scrollIntoView and focus stop clear of a sticky bar",
-      "props": ["as", "pad", "padInline", "flushTop", "flushBottom", "safeBottom", "gutter", "insetTop", "insetBottom", "clearance", "tone", "bordered", "radius", "fill", "scroll", "inset", "minWidth", "maxWidth", "maxHeight", "minHeight", "scrollPadTop", "sheet", "center", "viewport", "backdrop", "elevated", "anchor"],
+      "purpose": "Generic padded, bordered, surfaced, or scrollable container; `bordered=\"clear\"` a transparent 1px edge; `padInline` side padding apart from `pad`; `gutter=\"transcript\"` is a conversation's one inset, and with `scroll=\"y\"` it keeps its scrollbar's gutter and takes its width out of its right padding; `insetTop`/`insetBottom` pad by the gutter; `anchor=\"top-inset\"` floats at a conversation's top right on its inset; `scrollPadTop` (a length) is a scroller's `scroll-padding-top`, so scrollIntoView and focus stop clear of a sticky bar; `edgeTone` (attention, done, idle, info) draws a bordered box's edge in a --status-* color over a tint of it (a staged item: dashed with `borderStyle`); `rule=\"left\"` a 2px rule down its left edge (a reply under what it answers)",
+      "props": ["as", "pad", "padInline", "flushTop", "flushBottom", "safeBottom", "gutter", "insetTop", "insetBottom", "clearance", "tone", "bordered", "radius", "fill", "scroll", "inset", "minWidth", "maxWidth", "maxHeight", "minHeight", "scrollPadTop", "sheet", "center", "viewport", "backdrop", "elevated", "anchor", "edgeTone", "rule"],
       "replaces": ["div", "section", "article", "aside", "main", "nav", "form"]
     },
     "Spacer": {
@@ -32,8 +32,8 @@
     },
     "Divider": {
       "source": "ui/layout/Divider.vue",
-      "purpose": "Horizontal or vertical hairline rule; `tone=\"accent\"` marks a place (a conversation's New divider)",
-      "props": ["orientation", "space", "tone"],
+      "purpose": "Horizontal or vertical hairline rule; `tone=\"accent\"` marks a place (a conversation's New divider); `label` puts words on a horizontal rule between two lines, as a named separator (\"New since your review\")",
+      "props": ["orientation", "space", "tone", "label"],
       "replaces": ["hr"]
     },
     "Tiles": {
@@ -129,8 +129,8 @@
     },
     "UiButton": {
       "source": "ui/base/UiButton.vue",
-      "purpose": "Standard action button wrapping Rancher's RcButton; carries the result of what it started (busy, then done with an optional doneLabel). Heights from the tokens: xs 24, small 28, medium 32, large 44; `variant=\"danger\"` for a destructive action: the error color on the secondary's shape, never filled, an error tint on hover and press",
-      "props": ["variant", "size", "leftIcon", "rightIcon", "disabled", "minWidth", "busy", "done", "doneLabel", "flush"],
+      "purpose": "Standard action button wrapping Rancher's RcButton; carries the result of what it started (busy, then done with an optional doneLabel). Heights from the tokens: xs 24, small 28, medium 32, large 44; `variant=\"danger\"` for a destructive action: the error color on the secondary's shape, never filled, an error tint on hover and press; `reach`: a small face whose target reaches a finger's 44 on a phone (a button in a line of words)",
+      "props": ["variant", "size", "leftIcon", "rightIcon", "disabled", "minWidth", "busy", "done", "doneLabel", "flush", "reach"],
       "replaces": ["button"]
     },
     "UiIconButton": {
@@ -258,8 +258,8 @@
     },
     "UiTabs": {
       "source": "ui/base/UiTabs.vue",
-      "purpose": "Tab strip wrapping @shell/components/Tabbed",
-      "props": ["defaultTab", "responsiveTables"],
+      "purpose": "Tab strip wrapping @shell/components/Tabbed; on a phone (760 and under, ui/tab-mode.mjs) its strip is a sticky UiTabSwitcher instead, named by `label`, that selects Tabbed's own tabs",
+      "props": ["defaultTab", "responsiveTables", "label"],
       "replaces": ["Tabbed"]
     },
     "UiTab": {
@@ -268,9 +268,16 @@
       "props": ["name", "label", "weight"],
       "replaces": ["Tab"]
     },
+    "UiTabSwitcher": {
+      "source": "ui/base/UiTabSwitcher.vue",
+      "purpose": "A phone's tabs: one full-width 44px control naming the current section with its count in its tone, whose press opens a UiActionSheet listing every section (its count, its title under it, the current one marked); choosing one switches and brings the section's top in under the control. Drawn by UiTabBar and UiTabs at 760 and under, not alone",
+      "props": ["modelValue", "tabs", "label"],
+      "events": ["update:modelValue"],
+      "replaces": ["a tab strip that scrolls sideways on a phone", "accordion sections on a phone"]
+    },
     "UiTabBar": {
       "source": "ui/base/UiTabBar.vue",
-      "purpose": "Accessible tab strip with counts that only switches (v-model); the caller draws the panel, and nothing touches the URL; a tab's count may be words (\"1 failing\") and takes `countTone` (attention, error, done or accent); `size=\"sm\"` draws the tabs 32 tall (the desktop control scale), the default 36, both 44 on a phone",
+      "purpose": "Accessible tab strip with counts that only switches (v-model); the caller draws the panel, and nothing touches the URL; a tab's count may be words (\"1 failing\") and takes `countTone` (attention, error, done or accent); `size=\"sm\"` draws the tabs 32 tall (the desktop control scale), the default 36; on a phone (760 and under, ui/tab-mode.mjs) it is a UiTabSwitcher instead, the same v-model and tabs, its sheet titled `ariaLabel`",
       "props": ["modelValue", "tabs", "ariaLabel", "idPrefix", "size"],
       "events": ["update:modelValue"],
       "replaces": ["div[role=tablist]", "Tabbed inside a dialog"]
@@ -406,6 +413,12 @@
       "slots": ["badges", "default"],
       "replaces": ["button.feed-row"]
     },
+    "UiAttentionStrip": {
+      "source": "ui/base/UiAttentionStrip.vue",
+      "purpose": "The index of what needs the person in a list they scroll: one box per item, every box in sight, its state a glyph as well as a --status-* color (todo ○ to go, good ✓ marked good, new ● new comments, reply ↩ needs a reply, skipped –), the current one ringed 2px, `fresh` and `asking` a 6px dot at a box's corner; the grid (a summary line with ‹ › over boxes wrapping into rows, 44 on a phone, seven to a row at 390, never scrolled sideways) or `condensed` for a sticky bar (‹, one segment per item colored by state filling the row with the current one taller, ›; where the current one is, \"Item 10 of 20, thread, new comments\", is the bar's accessible name; pressing the bar opens the whole grid); one tab stop with the arrows inside; emits `go` with the index",
+      "props": ["items", "current", "summary", "condensed", "label"],
+      "replaces": ["nav.attention-boxes"]
+    },
     "UiMenuItem": {
       "source": "ui/base/UiMenuItem.vue",
       "purpose": "Compact, full-width, left-aligned menu or picker row (button or router-link) for floating popovers and command lists; `pulse` makes the whole control breathe (an accent tint and a 3px halo, no dot; a still tint with a 1px accent edge under reduced motion)",
@@ -436,8 +449,8 @@
     },
     "UiActionSheet": {
       "source": "ui/base/UiActionSheet.vue",
-      "purpose": "A bottom sheet of actions over a scrim (a card's caret on a phone): title, why, 48px rows (a row with children swaps them in place with Back; `{ id, divider: true }` draws a rule between groups, as a split button's menu does), Cancel",
-      "props": ["title", "description", "items"],
+      "purpose": "A bottom sheet of actions over a scrim (a card's caret on a phone): title, why, 48px rows (a row with children swaps them in place with Back; `{ id, divider: true }` draws a rule between groups, as a split button's menu does; a row's `count` is a badge in its `countTone`), Cancel; `current` marks one row (aria-current, a tick) and starts focus there; `list` makes the rows a list of places, each a list item, named by `rowsLabel`",
+      "props": ["title", "description", "items", "current", "list", "rowsLabel"],
       "replaces": ["div.action-sheet", "a menu opened as a sheet"]
     },
     "UiItemCard": {

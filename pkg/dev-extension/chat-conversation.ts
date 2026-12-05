@@ -45,8 +45,11 @@ import {
   sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS,
 } from './chat-state.mjs';
 import {
-  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen,
+  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer,
 } from './chat-dialog.mjs';
+import {
+  RESTART_NONE, inTurn, restartDrops, restartFailure, restartLook, updateLine,
+} from './chat-restart.mjs';
 import { agyState, agyDialog, agyDialogKeys } from './agy-state.mjs';
 import {
   modelInfo as describeModel, pickedChoice, settlePicked,
@@ -82,7 +85,7 @@ import {
 import { podStateText, PodStateUnavailable } from './pod-state';
 import {
   startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage,
-  conversationChatUrl, onConversations, conversationLaunch,
+  conversationChatUrl, onConversations, conversationLaunch, restConversation,
 } from './conversations';
 import { conversationCostIn, chatCost } from './conversation-cost.mjs';
 import { freeImageChar, expandImages, markImages } from './draft-images.mjs';
@@ -2806,6 +2809,123 @@ export function useConversation(source: () => ConversationSource) {
     setTimeout(() => poll(), 400);
   }
 
+  /* ── Restarting onto an installed update (chat-restart.mjs) ──────────────────────────────── */
+
+  /** The update the CLI last said it has, kept while a dialog covers the line (latchUpdate). */
+  const updateSeen = ref<'' | 'installed' | 'failed'>('');
+  /** A restart asked for here: queued for the end of the work, running, or failed, with when. */
+  const restart = ref<{ step: '' | 'queued' | 'restarting' | 'failed'; at: number; readyAt: number; error: string }>({ ...RESTART_NONE });
+  /** Since when nothing a queued restart waits on has been true, or 0 while something is. */
+  let restartQuietSince = 0;
+  let restartRecheck: ReturnType<typeof setTimeout> | null = null;
+
+  /** Rest and start are dev-api's, so only a claude pane in the agent pod restarts from here. */
+  const canRestart = computed(() => inAgentPod.value && cli.value === 'claude');
+  /** What restarting now would drop (restartDrops): unrecorded messages, running background work, a typed box. */
+  const restartWouldDrop = computed<string[]>(() => restartDrops({
+    queued:  (state.value.queue || []).length,
+    pending: pending.value.filter((p: any) => p && !p.failed).length,
+    tasks:   subagents.value.filter((r: any) => r && isLive(r)).length,
+    draft:   composerDraft(paneText.value),
+  }));
+  /** The line ChatPane draws: null for none (claude's line only; agy has no such line). */
+  const updateNotice = computed(() => (cli.value === 'claude' ? updateLine({
+    update: updateSeen.value, step: restart.value.step, error: restart.value.error, phase: state.value.phase, canRestart: canRestart.value,
+  }) : null));
+
+  /**
+   * Restart the CLI and come back to this conversation: rest it, start it, and wait for it to take a message. The
+   * pane's loop resumes the conversation it recorded, with the `claude` installed now. Never in the middle of a turn: a
+   * press that lands in one is a restart for when it is done. Asking first about what it would drop is the caller's.
+   */
+  async function restartNow(): Promise<void> {
+    if (!canRestart.value || restart.value.step === 'restarting') {
+      return;
+    }
+    if (inTurn(state.value.phase)) {
+      restart.value = { ...RESTART_NONE, step: 'queued' };
+
+      return;
+    }
+    const id = paneId.value;
+
+    restart.value = {
+      ...RESTART_NONE, step: 'restarting', at: Date.now(),
+    };
+    try {
+      await restConversation(id);
+      await startConversationPane(id);
+      await conversationReady(id);
+      if (paneId.value === id && restart.value.step === 'restarting') {
+        restart.value = { ...restart.value, readyAt: Date.now() };
+      }
+    } catch (e: any) {
+      if (paneId.value === id) {
+        restart.value = {
+          ...RESTART_NONE, step: 'failed', at: Date.now(), error: restartFailure(e?.message || String(e)),
+        };
+      }
+    }
+    setTimeout(() => poll(), 400);
+  }
+
+  /** Restart once the turn, its background work and anything queued are done (restartMayRun). */
+  function restartWhenDone(): void {
+    if (canRestart.value && restart.value.step !== 'restarting') {
+      restartQuietSince = 0;
+      restart.value = { ...RESTART_NONE, step: 'queued' };
+      restartTick();
+    }
+  }
+
+  function cancelRestart(): void {
+    if (restart.value.step === 'queued') {
+      restart.value = { ...RESTART_NONE };
+    }
+  }
+
+  /** On every read and tick: the update seen, the restart's step, and a queued restart run once the work is done (restartLook). */
+  function restartTick(): void {
+    if (restartRecheck) {
+      clearTimeout(restartRecheck);
+      restartRecheck = null;
+    }
+    const look = restartLook({ updateSeen: updateSeen.value, restart: restart.value, quietSince: restartQuietSince }, {
+      update:   state.value.update || '',
+      composer: paneHasComposer(paneText.value),
+      phase:    state.value.phase,
+      dialog:   !!pane.value.dialog,
+      drops:    restartWouldDrop.value,
+      readAt:   Date.parse(polledAt.value) || 0,
+      now:      Date.now(),
+    });
+
+    updateSeen.value = look.updateSeen as typeof updateSeen.value;
+    if (look.restart !== restart.value) {
+      restart.value = look.restart as typeof restart.value;
+    }
+    restartQuietSince = look.quietSince;
+    if (look.run) {
+      restartNow();
+    } else if (look.recheckIn) {
+      // Quiet, but not yet for long enough: look again then, whether or not a read lands meanwhile.
+      restartRecheck = setTimeout(restartTick, look.recheckIn);
+    }
+  }
+
+  watch([state, polledAt], restartTick);
+  // Another conversation: its own line and nothing asked for this one.
+  watch(paneId, () => {
+    updateSeen.value = '';
+    restart.value = { ...RESTART_NONE };
+    restartQuietSince = 0;
+  });
+  onBeforeUnmount(() => {
+    if (restartRecheck) {
+      clearTimeout(restartRecheck);
+    }
+  });
+
   /**
    * Read back what the terminal printed for a command that prints only there, and show it.
    *
@@ -3825,7 +3945,6 @@ export function useConversation(source: () => ConversationSource) {
     restoring = looking;
     readCommands();
     readOptions();
-    readThinking();
   }
 
   /** Keep what is held a moment from now, at most once every KEPT_SAVE_MS while the transcript grows. */
@@ -4140,6 +4259,12 @@ export function useConversation(source: () => ConversationSource) {
     login,
     escapePane,
     cancelResume,
+    updateNotice,
+    restart,
+    restartWouldDrop,
+    restartNow,
+    restartWhenDone,
+    cancelRestart,
     applyOption,
     openManager,
     readOptions,
