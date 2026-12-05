@@ -182,16 +182,14 @@ test('the Tools bar has one Static site share entry, which opens the list of eve
   const entries = tools.slice(tools.indexOf('    entries() {'), tools.indexOf('    opened() {'));
 
   assert.match(entries, /this\.sharesEntry,/, 'one entry for the shares');
-  assert.doesNotMatch(entries, /shareRows\.map/, 'not one per share');
+  assert.doesNotMatch(entries, /sites\.map/, 'not one per share');
   assert.match(tools, /label:\s+'Static site share'/);
-  // The list: both of this panel's sites, and every one an agent made, each with its own actions.
-  const panel = tools.slice(tools.indexOf('v-else-if="opened.shares"'), tools.indexOf('v-else-if="opened.self"'));
+  // The list: every share, whoever made it, in one loop; with none, the prompts (static-share-sheet.test.mjs).
+  const panel = tools.slice(tools.indexOf('v-if="opened.shares"'), tools.indexOf('v-else-if="opened.self"'));
 
-  assert.match(panel, /v-for="site in shareRows"/);
-  assert.match(panel, /v-for="a in agentMade"/);
-  for (const act of ['rebuild(site.kind)', 'unshare(site.kind)', 'picking = site.kind']) {
-    assert.ok(panel.includes(act), act);
-  }
+  assert.match(panel, /v-for="site in sites"/);
+  assert.ok(panel.includes('unshare(site.kind)'), 'a share the sheet built keeps its Release');
+  assert.match(panel, /v-for="prompt in SHARE_PROMPTS"/);
 });
 
 test('one discussion panel: a finding, a pull request\'s thread and a Jira conclusion are discussed in the same component', () => {

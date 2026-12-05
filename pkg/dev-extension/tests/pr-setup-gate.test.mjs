@@ -74,7 +74,8 @@ test('the rail holds a reply drafted to a review summary in a card of its own, d
 
   assert.match(rail, /if \(!held\.has\(Number\(r\.id\)\)\) \{\n\s+loose\.set\(Number\(r\.in_reply_to\)/);
   assert.match(rail, /reviewReply: true, label: "Drafted in answer to a review's summary"/);
-  assert.match(read('components/review/FindingsSection.vue'), /<ThreadCard[\s\S]{0,200}:bare="!!c\.reviewReply"/);
+  // A review's own words are a thread of the walk, not bare (2026-12-05); its drafts alone are.
+  assert.match(read('components/review/FindingsSection.vue'), /<ThreadCard[\s\S]{0,200}:bare="!!c\.reviewReply && !c\.review"/);
   // The tracker takes every card with drafts, a review summary's included (allCards); the feed, all but those.
   assert.match(read('components/WorkspacePr.vue'), /const allCards = computed<Json\[\]>\(\(\) => \(detail\.value \? railThreads\(detail\.value, 0, kinds\.value, true\) : \[\]\)\);/);
   assert.match(read('components/WorkspacePr.vue'), /const threadCards = computed<Json\[\]>\(\(\) => allCards\.value\.filter\(\(c: Json\) => !c\.reviewReply\)\);/);

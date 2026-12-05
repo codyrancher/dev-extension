@@ -1107,9 +1107,14 @@ export function connectionCertEmailOutcome(email = '') {
   };
 }
 
-/** A row of "Shared on this Rancher": the browser session, or the GitHub OAuth app and certificate email for provisioning. */
+/**
+ * A row of "Shared on this Rancher": the browser session, or the GitHub OAuth app and certificate email for provisioning.
+ * `setup` is the shared browser as setup's own row reads it (install-messages.mjs installBrowserAccount, with no tail):
+ * while it is downloading, starting or failed, the session row says that in Tools' words and offers no sign-in, since
+ * a username and password typed for a browser that is not there yet can only fail (lap 4's N1).
+ */
 export function connectionSharedRow(id, {
-  set = false, meta = {}, settings = {},
+  set = false, meta = {}, settings = {}, admin = false, setup = null,
 } = {}) {
   const def = CONNECTIONS[id];
 
@@ -1118,6 +1123,26 @@ export function connectionSharedRow(id, {
   }
   const use = connectionOf(id, { settings })?.why || def.why;
 
+  if (id === 'browser' && setup?.state) {
+    const failing = setup.state !== 'coming';
+
+    return {
+      id,
+      name:        def.name,
+      status:      setup.state,
+      statusText:  setup.words,
+      tone:        failing ? 'attention' : 'secondary',
+      line:        [],
+      note:        [setup.sentence, failing ? setup.message?.fix : '', 'Sign in to github.com once it is up.'].filter(Boolean).join(' '),
+      face:        failing && admin ? { id: 'retry-browser', label: 'Retry the shared browser' } : null,
+      caret:       [],
+      use,
+      sourceUrl:   def.revoke?.url || '',
+      sourceLabel: 'github.com',
+      canView:     false,
+      fields:      [],
+    };
+  }
   if (id === 'browser') {
     return {
       id,

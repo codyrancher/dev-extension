@@ -116,7 +116,7 @@ test('the chat: a failed read retries quietly through the rule, and what a press
   assert.match(body('  function onVisibility('), /trouble = chatTroubleNone\(\);/);
   // A send that failed is still said, in red.
   assert.match(chat, /error\.value = SAY_FAILURE|throw new Error\(SAY_FAILURE/);
-  assert.match(read('components/ChatPane.vue'), /<template\n\s*v-if="error \|\| stale \|\| mineNote"\n\s*#note\n\s*>/);
+  assert.match(read('components/ChatPane.vue'), /<template\n\s*v-if="error \|\| stale \|\| notice \|\| mineNote"\n\s*#note\n\s*>/);
 });
 
 /* ── What is kept of a record ────────────────────────────────────────────────────────────────── */

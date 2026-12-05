@@ -8,8 +8,16 @@
 //
 // It is a WAI-ARIA tablist: one tab is the tab stop, the arrow keys, Home and End move between them
 // and select as they go, and each tab can carry a count and a tone for what is waiting in it.
+//
+// On a phone (ui/tab-mode.mjs) it is one section switcher instead (UiTabSwitcher): the current tab with its
+// count, and a sheet listing every tab. The caller's v-model and panels are the same at every width.
+import UiTabSwitcher from './UiTabSwitcher.vue';
+import { onTabsModeChange, windowTabsMode } from '../tab-mode.mjs';
+
 export default {
   name: 'UiTabBar',
+
+  components: { UiTabSwitcher },
 
   props: {
     /** The selected tab's id. */
@@ -19,8 +27,9 @@ export default {
     },
 
     /**
-     * `{ id, label, short?, count?, countTone?, title? }` per tab. A count may be a number or words ("1 failing", "6 new").
-     * `countTone` (or the older `tone`) colors it: '' or 'default', 'attention', 'error', 'done' or 'accent'.
+     * `{ id, label, count?, countTone?, title? }` per tab. A count may be a number or words ("1 failing", "6 new").
+     * `countTone` (or the older `tone`) colors it: '' or 'default', 'attention', 'error', 'done' or 'accent'. The
+     * title is the tab's hover text, and the line under it in a phone's sheet.
      */
     tabs: {
       type:    Array,
@@ -41,7 +50,7 @@ export default {
 
     /**
      * `sm` draws the tabs 32 tall, on the desktop control scale (24, 28, 32) that a sheet's controls keep
-     * (decision-sources.md §3.8); the default stays 36. A phone's tabs are 44 either way.
+     * (decision-sources.md §3.8); the default stays 36. A phone's switcher is 44 either way.
      */
     size: {
       type:      String,
@@ -63,26 +72,54 @@ export default {
   emits: ['update:modelValue'],
 
   data() {
-    return { moreStart: false, moreEnd: false };
+    return { mode: windowTabsMode(), moreStart: false, moreEnd: false };
   },
 
   watch: {
     tabs() {
       this.$nextTick(() => this.measure());
     },
+
+    // The strip and a phone's switcher are different elements: watch the one drawn.
+    mode() {
+      this.$nextTick(() => this.observe());
+    },
   },
 
   mounted() {
-    this.measure();
+    this.stopMode = onTabsModeChange((mode) => {
+      this.mode = mode;
+    });
     this.resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.measure());
-    this.resized?.observe(this.$el);
+    this.observe();
   },
 
   beforeUnmount() {
+    this.stopMode?.();
     this.resized?.disconnect();
   },
 
+  computed: {
+    /** The strip's size, variant, and which of its ends fade because more tabs are past them. */
+    classes() {
+      return [
+        this.size ? `ui-tab-bar--${ this.size }` : '',
+        this.variant ? `ui-tab-bar--${ this.variant }` : '',
+        { 'ui-tab-bar--more-start': this.moreStart, 'ui-tab-bar--more-end': this.moreEnd },
+      ];
+    },
+  },
+
   methods: {
+    /** Watch the strip's size for its faded ends; a phone's switcher has none. */
+    observe() {
+      this.resized?.disconnect();
+      if (this.mode !== 'switcher' && this.$el instanceof Element) {
+        this.resized?.observe(this.$el);
+      }
+      this.measure();
+    },
+
     /**
      * Whether tabs are hidden past either end of a strip that scrolls (the design review's third round, 2026-12-01: on
      * a phone the strip ended mid-word at "Docu" and nothing said there were more): that end then fades out.
@@ -90,7 +127,7 @@ export default {
     measure() {
       const el = this.$el;
 
-      if (!el?.scrollWidth) {
+      if (this.mode === 'switcher' || !el?.scrollWidth) {
         return;
       }
       this.moreStart = el.scrollLeft > 1;
@@ -128,9 +165,17 @@ export default {
 </script>
 
 <template>
+  <UiTabSwitcher
+    v-if="mode === 'switcher'"
+    :model-value="modelValue"
+    :tabs="tabs"
+    :label="ariaLabel || 'Sections'"
+    @update:model-value="pick"
+  />
   <div
+    v-else
     class="ui-tab-bar"
-    :class="[size ? `ui-tab-bar--${ size }` : '', variant ? `ui-tab-bar--${ variant }` : '', { 'ui-tab-bar--more-start': moreStart, 'ui-tab-bar--more-end': moreEnd }]"
+    :class="classes"
     role="tablist"
     :aria-label="ariaLabel || undefined"
     @scroll.passive="measure"
@@ -151,12 +196,7 @@ export default {
       @click="pick(tab.id)"
       @keydown="onKey($event, i)"
     >
-      <!-- ── workspace design ── a tab's `short` label is a phone's, where the strip is one row that scrolls. -->
-      <span :class="tab.short ? 'ui-tab-bar__label--long' : ''">{{ tab.label }}</span>
-      <span
-        v-if="tab.short"
-        class="ui-tab-bar__label--short"
-      >{{ tab.short }}</span>
+      <span>{{ tab.label }}</span>
       <span
         v-if="tab.count !== undefined && tab.count !== null && tab.count !== ''"
         class="ui-tab-bar__count"
@@ -251,9 +291,7 @@ export default {
   &--accent    { --ui-tab-bar-tint: var(--dev-accent); }
 }
 
-.ui-tab-bar__label--short { display: none; }
-
-// `size="sm"`: 32 tall on a desktop (the media rule below makes every tab 44 on a phone).
+// `size="sm"`: 32 tall on a desktop. A phone draws the switcher (UiTabSwitcher) rather than this strip.
 .ui-tab-bar--sm .ui-tab-bar__tab { min-height: 32px; }
 
 // `variant="segmented"`: one sunk control, 32 tall, the selected tab raised on the page's ground.
@@ -278,19 +316,5 @@ export default {
     background: var(--body-bg);
     box-shadow: 0 0 0 1px var(--border);
   }
-}
-
-@media (max-width: 760px) {
-  // ── workspace design ── On a phone the strip is one row that scrolls inside itself, with the short
-  // labels ("Files", not "Files changed"), so tabs fit 390px and none wraps to a second row alone.
-  .ui-tab-bar { flex-wrap: nowrap; overflow-x: auto; gap: var(--dev-space-1); }
-
-  .ui-tab-bar__label--long { display: none; }
-  .ui-tab-bar__label--short { display: inline; }
-
-  // A tab is a finger's width tall on a phone.
-  .ui-tab-bar__tab { min-height: 44px; padding: 0 var(--dev-space-2); gap: var(--dev-space-1); }
-  .ui-tab-bar--sm .ui-tab-bar__tab { min-height: 44px; }
-  .ui-tab-bar--segmented .ui-tab-bar__tab { min-height: 44px; padding: 0 var(--dev-space-4); }
 }
 </style>

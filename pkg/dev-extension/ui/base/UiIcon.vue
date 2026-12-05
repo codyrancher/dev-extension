@@ -126,6 +126,7 @@ export default {
   &--tone-asking    { color: var(--status-asking); }
   &--tone-waiting   { color: var(--status-waiting); }
   &--tone-error     { color: var(--status-error); }
+  &--tone-info      { color: var(--status-info); }
 
   &--hue-violet { color: var(--dev-hue-violet); }
   &--hue-blue   { color: var(--dev-hue-blue); }

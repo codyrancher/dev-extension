@@ -47,7 +47,7 @@ Index URL:  https://raw.githubusercontent.com/codyrancher/dev-extension/charts
 ```
 
 3. Wait until the repository is **Active**, which takes a few seconds, then open **Extensions -> Available**, find **Workbench**, and click **Install** (on v2.15 and later it is in the card's three-dot menu).
-4. Click the **Reload** button at the top of the Extensions page (*Extensions changed - reload required*).
+4. Click the **Reload** button at the top of the Extensions page (*Extensions changed - reload required*). If **Workbench** is not in the side menu after the reload, wait a few seconds and reload the page again.
 5. Open **Workbench** in the side menu and click **Set up Workbench**.
 
 To add it as a Git repository instead, choose **Git Repository** for **Target** (on v2.10 to v2.13, *Git repository containing Helm chart or cluster template definitions*) and use these values:

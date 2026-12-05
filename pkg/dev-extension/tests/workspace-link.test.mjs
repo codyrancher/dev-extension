@@ -71,7 +71,7 @@ test('the rail reads the link once on arrival, over the kept view, and takes it 
   assert.match(rail, /takeLink\(\) \{\n\s+const given = this\.link \|\| null;\n\s+const link = linkOf\(given \|\| this\.\$route\?\.query\);/);
   assert.match(rail, /if \(given \|\| this\.embedded\) \{\n\s+return;\n\s+\}/);
   assert.match(rail, /if \(link\.modal\) \{\n\s+this\.modal = link\.modal;\n\s+this\.prFocus = link\.prFocus \|\| '';/);
-  assert.match(rail, /delete query\.open;\n\s+delete query\.focus;\n\s+this\.\$router\.replace\(\{ query, hash: this\.\$route\.hash \}\)/);
+  assert.match(rail, /delete query\.open;\n\s+delete query\.focus;\n\s+delete query\.tab;\n\s+this\.\$router\.replace\(\{ query, hash: this\.\$route\.hash \}\)/);
   // A section or a conversation opens once it has arrived, or settles when its wait is over.
   assert.match(rail, /if \(section\) \{\n\s+this\.openCameBack\(section\);\n\s+this\.landInSection\(section, want\.focus\);/, 'the sheet first, then the place in it');
   // The strip's own conversation: its tab switched to in place, never popped over the page (conversation-unread.md §3).
@@ -86,11 +86,13 @@ test('the pull request view takes a tab, a chip\'s filter or the first failing c
 
   assert.match(jump, /if \(key\.startsWith\('tab:'\)\) \{/);
   assert.match(jump, /if \(name === 'checks'\) \{\n\s+openFirstFailingCheck\(\);/);
-  // `filter:pending` and `filter:unresolved`, the old index's, are Needs you (pr-view.mjs filterName).
-  assert.match(jump, /const name = filterName\(key\.slice\('filter:'\.length\)\);/);
-  assert.match(jump, /tab\.value = 'conversation';\n\s+const first = filterEntries\(feed\.value, name, sinceReview\.value\)/);
-  // `your-review` lands on the tracker's head, the first of what is not sent yet.
-  assert.match(jump, /if \(key === 'your-review'\) \{[\s\S]{0,200}\[data-testid="findings-position"\]/);
+  // The Findings and Replies tabs are the Conversation tab's walk since 2026-12-05: a link to either lands on its first to go.
+  assert.match(jump, /if \(name === 'findings' \|\| name === 'replies'\) \{\n\s+whenRead\(\(\) => landFirst\(name === 'findings' \? 'finding' : 'reply'/);
+  assert.match(jump, /if \(tabName\(name\)\) \{\n\s+tab\.value = tabName\(name\)/);
+  // Every old view (`filter:needs-you`, `pending`, `since-review`, `outside`) lands on the walk's first thing that needs the person.
+  assert.match(jump, /if \(key\.startsWith\('filter:'\)\) \{\n\s+landNeedsYou\(\);/);
+  // `your-review` lands on the walk's boxes, said as their summary.
+  assert.match(jump, /if \(key === 'your-review'\) \{[\s\S]{0,300}\[data-walk-grid\][\s\S]{0,100}walkSaid\.value\.summary/);
   assert.match(prView, /function openFirstFailingCheck\(tries = 0\) \{/);
 });
 

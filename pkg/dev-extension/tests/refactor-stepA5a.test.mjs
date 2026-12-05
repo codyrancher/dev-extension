@@ -1261,11 +1261,11 @@ test('a terminal pasted into on an agent-pod pane sends the image through dev-ap
 
 // ── The live check's controls ───────────────────────────────────────────────────────────────
 
-test('the chat\'s send, stop, escape, thinking and attach controls carry stable test ids', () => {
+test('the chat\'s send, stop, escape and attach controls carry stable test ids', () => {
   const chat = read('components/ChatPane.vue');
 
   for (const [id, does] of [['chat-input', 'v-model="draft"'], ['chat-send', '@click="send"'], ['chat-stop', '@click="stop"'], ['chat-escape', '@click="escapePane"'],
-    ['chat-thinking', '@click="toggleThinking"'], ['chat-actions', "@click=\"toggleMenu('actions')\""], ['chat-attach', "@click=\"$refs.filePick?.click(); menu = ''\""],
+    ['chat-attach', '@click="$refs.filePick?.click()"'],
     ['chat-attach-input', '@change="attachPicked"'], ['chat-commands', '@click="openCommandMenu"']]) {
     const at = chat.indexOf(`data-testid="${ id }"`);
 
@@ -1275,10 +1275,8 @@ test('the chat\'s send, stop, escape, thinking and attach controls carry stable 
   const bar = read('components/chat/ChatComposer.vue');
 
   assert.ok(bar.includes('data-testid="chat-bar-input"') && bar.includes('data-testid="chat-bar-send"'));
-  // The "+" menu holds what the person uses, Attach file and Thinking, and nothing else (2026-11-27).
-  const menu = chat.slice(chat.indexOf('v-if="menu === \'actions\'"'), chat.indexOf('</Box>', chat.indexOf('v-if="menu === \'actions\'"')));
-
-  assert.equal((menu.match(/<UiMenuItem/g) || []).length, 2);
+  // "+" attaches at once: no menu and no Thinking option (2026-12-05).
+  assert.doesNotMatch(chat, /menu === 'actions'|chat-thinking|toggleThinking/);
   assert.doesNotMatch(chat, /chat-mention|openFiles|clearConversation|lookToggles|setLook|runCommand\('\/(compact|usage|status)'\)|openManager\('rewind'\)|Switch model/);
 });
 

@@ -153,7 +153,7 @@ export default {
     /** The caret: every action offered now (the face marked), the place's own rows, then Edit actions…. */
     menu() {
       const actions = (this.button?.items || []).map((item) => ({
-        id: `a:${ item.id }`, label: item.label, note: item.isFace ? 'face' : '', testid: `action-${ item.id }`, ...(item.description ? { description: item.description } : {}),
+        id: `a:${ item.id }`, label: item.label, note: item.isFace ? 'face' : '', testid: `action-${ item.id }`, ...(item.description ? { description: item.description } : {}), ...(item.disabled ? { disabled: true } : {}),
       }));
       const own = (this.extra || []).map((row) => ({ ...row, id: `x:${ row.id }` }));
       const rows = [...actions];
@@ -166,13 +166,13 @@ export default {
       return rows;
     },
 
-    /** The same rows for the phone's sheet: a sheet's row has no note, so the face says so in a second line. */
+    /** The same rows for the phone's sheet: a sheet's row has no note, so the face says so in its second line. */
     sheetItems() {
       const own = (this.sheetExtra.length ? this.sheetExtra : this.extra || []).map((row) => ({
         ...row, id: `x:${ row.id }`, ...(row.children ? { children: row.children.map((child) => ({ ...child, id: `x:${ child.id }` })) } : {}),
       }));
       const actions = this.menu.filter((row) => String(row.id).startsWith('a:')).map((row) => ({
-        id: row.id, label: row.label, ...(row.description || row.note ? { description: row.description || 'The button\'s face' } : {}),
+        id: row.id, label: row.label, ...(row.description || row.note ? { description: [row.note ? 'The button\'s face' : '', row.description].filter(Boolean).join(' · ') } : {}), ...(row.disabled ? { disabled: true } : {}),
       }));
 
       return [

@@ -33,11 +33,12 @@ import { ask as askConnect } from '../connect';
 import { browserSessionLine, browserSessionPreview, BROWSER_SESSION_PATH } from '../browser-session.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
 import SharedBrowserState from '../components/setup/SharedBrowserState.vue';
-import { installState } from '../install-state';
-import { installBrowserComing } from '../install-messages.mjs';
-import { previewBrowserRow } from '../install-previews.mjs';
+import { sharedBrowserRow } from '../install-state';
+import {
+  installBrowserComing, installBrowserPhase, installBrowserArrived, installBrowserReading, INSTALL_BROWSER_ASK_EVERY_MS,
+} from '../install-messages.mjs';
 import { BROWSER_CONTEXTS_PATH, browserContextClose, browserTabClose } from '../browser-contexts';
-import { watch as watchApi } from '../events';
+import { watch as watchApi, nudge } from '../events';
 import {
   VPN_PATH, vpnLogout, vpnPhaseWord
 } from '../vpn';
@@ -91,12 +92,19 @@ export default {
       vpn:          null,
       vpnLoginOpen: false,
       stopVpn:      null,
-      /** The shared browser's contexts, watched: dev-api's /browser/contexts. */
+      /** The shared browser's contexts, watched: dev-api's /browser/contexts, and when the answer arrived. */
       browserContexts:     null,
+      browserContextsAt:   0,
       stopBrowserContexts: null,
       /** Its github.com session, watched: dev-api's /github/signin, which Settings' row reads too (W5). */
       browserSession:      null,
+      browserSessionAt:    0,
       stopBrowserSession:  null,
+      /** When this page saw setup's row say the browser is there (lap 5's R2): nothing read before it is drawn. */
+      browserUpAt:         0,
+      /** The clock its reads are judged on, and the timer that moves it and reads again while it is starting. */
+      browserNow:          Date.now(),
+      browserTimer:        null,
       contextHeaders:      CONTEXT_HEADERS,
       running:  [],
       loading:  true,
@@ -126,16 +134,45 @@ export default {
   computed: {
     /** The browser card's line for its github.com session, and whether to offer Sign in (browser-session.mjs). */
     sessionLine() {
-      return browserSessionLine(this.browserSession);
+      return browserSessionLine(['up', 'down'].includes(this.sessionReading) ? this.browserSession : null);
+    },
+
+    /** Where setup's row has the browser: `downloading`, `coming` or `there` (install-messages.mjs). */
+    browserPhase() {
+      return installBrowserPhase(sharedBrowserRow());
+    },
+
+    /** What may be said from each read of the browser beside its row: coming, reading, starting, up or down. */
+    contextsReading() {
+      return installBrowserReading(sharedBrowserRow(), { value: this.browserContexts, at: this.browserContextsAt }, { upAt: this.browserUpAt, now: this.browserNow });
+    },
+
+    sessionReading() {
+      return installBrowserReading(sharedBrowserRow(), { value: this.browserSession, at: this.browserSessionAt }, { upAt: this.browserUpAt, now: this.browserNow });
+    },
+
+    /** Its row is Ready and it has not answered yet: said as starting, not as "not answering" beside Sign in (lap 5's R2). */
+    browserStarting() {
+      return this.contextsReading === 'starting' || this.sessionReading === 'starting';
     },
 
     /**
-     * The shared browser is still downloading, starting or failed (setup's own row): SharedBrowserState says so, and
-     * the card does not also say "not answering", or offer a sign-in, a browser to open or its contexts, before it is
-     * there (lap 3b's P4).
+     * The shared browser is still downloading, starting or failed (setup's own row), or not answering yet since it came
+     * up: SharedBrowserState says so, and the card does not also say "not answering", or offer a sign-in, a browser to
+     * open or its contexts, before it is there (lap 3b's P4).
      */
     browserComing() {
-      return installBrowserComing(previewBrowserRow(window.location.search) || installState.steps.find((s) => s.id === 'browser'));
+      return installBrowserComing(sharedBrowserRow()) || this.browserStarting;
+    },
+
+    /** The contexts read since the browser came up, or null: a read from before says nothing about it now. */
+    browserContextsShown() {
+      return ['up', 'down'].includes(this.contextsReading) ? this.browserContexts : null;
+    },
+
+    /** It has had its time to start and still does not answer: the one "not answering" the card says. */
+    browserDown() {
+      return this.contextsReading === 'down';
     },
 
     /**
@@ -223,6 +260,35 @@ export default {
     },
   },
 
+  watch: {
+    /**
+     * The browser arriving (lap 5's R2): its row stopped downloading, or says it is there. What was read of it before
+     * stays in the watch, and the hub sends a path again only when its answer changes, so both are read now, forced so
+     * that an answer the same as before still arrives, and stamped after this moment.
+     */
+    browserPhase(next, prev) {
+      if (!installBrowserArrived(prev, next)) {
+        return;
+      }
+      this.browserNow = Date.now();
+      if (next === 'there') {
+        this.browserUpAt = this.browserNow;
+      }
+      nudge(BROWSER_CONTEXTS_PATH, { force: true });
+      nudge(BROWSER_SESSION_PATH, { force: true });
+    },
+
+    /** While it starts, read it every few seconds, so the card turns as soon as it answers, or says it does not. */
+    browserStarting(on) {
+      clearInterval(this.browserTimer);
+      this.browserTimer = on ? setInterval(() => {
+        this.browserNow = Date.now();
+        nudge(BROWSER_CONTEXTS_PATH);
+        nudge(BROWSER_SESSION_PATH);
+      }, INSTALL_BROWSER_ASK_EVERY_MS) : null;
+    },
+  },
+
   mounted() {
     this.refresh();
     this.stopVpn = watchApi(VPN_PATH, (value) => {
@@ -230,14 +296,17 @@ export default {
     }, { every: 5000 });
     this.stopBrowserContexts = watchApi(BROWSER_CONTEXTS_PATH, (value) => {
       this.browserContexts = value || null;
+      this.browserContextsAt = this.browserNow = Date.now();
     }, { every: 15000 });
     this.stopBrowserSession = watchApi(BROWSER_SESSION_PATH, (value) => {
       this.browserSession = browserSessionPreview(window.location.search, value || null);
+      this.browserSessionAt = this.browserNow = Date.now();
     }, { every: 30000 });
   },
 
   beforeUnmount() {
     clearTimeout(this.masterTimer);
+    clearInterval(this.browserTimer);
     this.stopVpn?.();
     this.stopBrowserContexts?.();
     this.stopBrowserSession?.();
@@ -254,7 +323,7 @@ export default {
      * outside a workspace. The last tab there cannot be closed: it is the browser's window.
      */
     contextRows() {
-      const b = this.browserContexts;
+      const b = this.browserContextsShown;
 
       if (!b) {
         return [];
@@ -343,7 +412,13 @@ export default {
     /** Sign in: the same ask as Settings' row and every page's, which makes the session in the shared browser. */
     async signInBrowser() {
       if (await askConnect('browser')) {
-        this.browserSession = await devFetch(`${ DEV_API }${ BROWSER_SESSION_PATH }`).catch(() => this.browserSession);
+        const askedAt = Date.now();
+        const session = await devFetch(`${ DEV_API }${ BROWSER_SESSION_PATH }`).catch(() => null);
+
+        if (session) {
+          this.browserSession = session;
+          this.browserSessionAt = askedAt;
+        }
       }
     },
 
@@ -694,7 +769,7 @@ export default {
           gap="3"
         >
           <!-- P2's A3: a shared browser that did not start during setup is said here, with Retry. -->
-          <SharedBrowserState />
+          <SharedBrowserState :starting="browserStarting" />
           <!-- The session as Settings says it: dev-api's /github/signin, read and watched here too (W5). -->
           <UiText
             v-if="sessionLine.text && !browserComing"
@@ -738,7 +813,7 @@ export default {
             A workspace's context holds its own tabs and Rancher logins. One nothing has used for {{ Math.round((browserContexts && browserContexts.idleMs || 7200000) / 3600000) }} hours closes by itself, tabs and all.
           </UiText>
           <UiBanner
-            v-if="browserContexts && !browserContexts.reachable && !browserComing"
+            v-if="browserDown"
             color="warning"
           >
             {{ browserContexts.detail }}
@@ -747,7 +822,7 @@ export default {
             v-if="!browserComing"
             :headers="contextHeaders"
             :rows="contextRows()"
-            :empty="browserContexts ? 'No workspace is using the browser.' : 'Reading the browser…'"
+            :empty="browserContextsShown ? 'No workspace is using the browser.' : 'Reading the browser…'"
             data-testid="tools-browser-contexts"
           >
             <template #cell:workspace="{ row }">

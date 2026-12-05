@@ -171,3 +171,23 @@ export function previewBrowserRow(search, now = Date.now()) {
 
   return phase ? previewSetupRows(phase, now).find((r) => r.id === 'browser') : null;
 }
+
+/** How long `?browser-preview=arriving` downloads before the shared browser is there. */
+export const PREVIEW_ARRIVES_MS = 20_000;
+
+/**
+ * `?browser-preview=arriving` (lap 5's R2): the shared browser 22 minutes into its download until PREVIEW_ARRIVES_MS
+ * after `origin` (when the page first drew it), then Ready with its pod started at that moment, so a capture can watch
+ * Tools and Settings read it again as it arrives, against reads it answers itself. Null for any other preview.
+ */
+export function previewArrivingRow(search, now, origin) {
+  if (new URLSearchParams(String(search || '')).get('browser-preview') !== 'arriving') {
+    return null;
+  }
+  const at = origin + PREVIEW_ARRIVES_MS;
+  const row = previewSetupRows('ready-browser-long', origin).find((r) => r.id === 'browser');
+
+  return now < at ? row : {
+    ...row, status: 'ready', startedAt: 0, downloading: null, tookMs: at - row.firstStartedAt, runningSince: at,
+  };
+}

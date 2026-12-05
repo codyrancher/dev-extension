@@ -146,9 +146,10 @@
  * the route table and its OpenAPI entry (about 1,000; its two whole pieces are counted above): about 66,200 in all by
  * the strictest. Then Start doc's `doc` message where code already was: its branch in templatePrompt, its name among
  * the templates and in the OpenAPI entry, and the issue board left alone for it (about 800; docs-work.mjs is counted
- * above): about 67,000 in all by the strictest. Held a little above.
+ * above): about 67,000 in all by the strictest. Then the upstream's 0.3.885 and 0.3.886, merged in (2026-12-05):
+ * their own growth where code already was (about 900): about 67,900 in all by the strictest. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 68_000;
+export const AFTER_P5B_SCATTERED = 69_000;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since

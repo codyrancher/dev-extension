@@ -1,6 +1,9 @@
 <script>
 // Trusted HTML / rendered markdown container with shared prose, inline, monospace, or ghost-overlay styling.
+import { h, render } from 'vue';
 import UiButton from './UiButton.vue';
+import UiCopyButton from './UiCopyButton.vue';
+import { decorateCopyBlocks } from '../copy.mjs';
 
 /** The fade at a clamp's foot, in px: text under it is as good as hidden, so focus there opens it too. */
 const CLAMP_FADE = 24;
@@ -77,6 +80,16 @@ export default {
       type:    String,
       default: 'Show the whole description',
     },
+
+    /**
+     * A copy control in the corner of every code block ("Copy code": its code, without fences or language) and every
+     * quote ("Copy quote": without its `>` markers), from the source the markup carries in `data-copy` (chat.ts's
+     * renderMarkdown), else the text as drawn. On a desktop it shows while the block is hovered or focused.
+     */
+    copyable: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['update:open'],
@@ -125,13 +138,133 @@ export default {
     if (this.clamp) {
       this.observe();
     }
+    this.decorate();
+    this.checkMedia();
+  },
+
+  // After every render, not only a change of `html`: the clamp swaps the element the text is in.
+  updated() {
+    this.decorate();
+    this.checkMedia();
   },
 
   beforeUnmount() {
     this.unobserve();
+    this.copySlots?.forEach((slot) => render(null, slot));
+    this.copySlots = [];
   },
 
   methods: {
+    /**
+     * The corner copy controls (`copyable`). They are drawn into the markup `v-html` wrote, which Vue does not own, so
+     * they are mounted here with the app's own context and unmounted here: those whose block a new `html` replaced, or
+     * all of them once the text is no longer copyable.
+     */
+    decorate() {
+      const root = this.$refs.body;
+
+      this.copySlots = (this.copySlots || []).filter((slot) => {
+        if (this.copyable && root?.contains(slot)) {
+          return true;
+        }
+        render(null, slot);
+
+        return false;
+      });
+      if (!this.copyable || !root) {
+        return;
+      }
+      this.copySlots.push(...decorateCopyBlocks(root, (slot, block) => {
+        const control = h(UiCopyButton, {
+          text: block.text, label: block.label, selects: block.select, placement: 'corner', reveal: true,
+        });
+
+        control.appContext = this.$.appContext;
+        render(control, slot);
+      }));
+    },
+
+    /**
+     * A recording this browser cannot play goes straight to its way out, by the type its frame carries (workspace-rail.ts
+     * videoFrame): WebM on an iPhone, which would otherwise be an empty frame with a play mark that does nothing.
+     */
+    checkMedia() {
+      for (const frame of this.$refs.body?.querySelectorAll?.('.md-video[data-type]') || []) {
+        const video = frame.querySelector('video');
+
+        if (frame.dataset.type && video?.canPlayType && video.canPlayType(frame.dataset.type) === '') {
+          this.mediaWayOut(frame);
+        }
+      }
+    },
+
+    /** The frame's hidden link to the recording (on GitHub, for an attachment), shown in the frame's place. */
+    mediaWayOut(frame) {
+      const way = frame.querySelector(':scope > .md-video__fallback');
+
+      if (way) {
+        way.hidden = false;
+        frame.replaceWith(way);
+      }
+    },
+
+    /** A recording that fails to load, the still's or the player's (a 413, a 502, a type it cannot decode), the same. */
+    onMediaError(event) {
+      const frame = /^(VIDEO|SOURCE)$/.test(event.target?.tagName || '') ? event.target.closest('.md-video') : null;
+
+      if (frame) {
+        this.mediaWayOut(frame);
+      }
+    },
+
+    /**
+     * A press on a recording's still that nothing above took plays it here, in the browser's own player. The rail takes
+     * it (a VideoPlayer in the frame, and preventDefault), but a pull request opened over My Work has no rail, and there
+     * the still did nothing. Looked at once the press has been everywhere it goes.
+     */
+    onMediaPress(event) {
+      const frame = event.target?.closest?.('.md-video[data-video]');
+
+      if (!frame || frame.classList.contains('md-video--inline') || event.target.closest('[data-fill]')) {
+        return;
+      }
+      // Space would scroll the page, and nothing above plays on it.
+      const space = event.type === 'keydown' && event.key === ' ';
+
+      if (space) {
+        event.preventDefault();
+      }
+      setTimeout(() => {
+        if ((space || !event.defaultPrevented) && frame.isConnected && !frame.classList.contains('md-video--inline')) {
+          this.playHere(frame);
+        }
+      }, 0);
+    },
+
+    onMediaKey(event) {
+      if ((event.key === 'Enter' || event.key === ' ') && event.target?.matches?.('.md-video[data-video]')) {
+        this.onMediaPress(event);
+      }
+    },
+
+    /** The still made the player where it is: controls, inline on a phone, from the start and with sound. */
+    playHere(frame) {
+      const video = frame.querySelector(':scope > video');
+
+      if (!video) {
+        return;
+      }
+      frame.querySelector(':scope > .md-video__play')?.remove();
+      frame.classList.add('md-video--inline');
+      frame.removeAttribute('role');
+      frame.removeAttribute('tabindex');
+      frame.removeAttribute('title');
+      video.controls = true;
+      video.muted = false;
+      video.src = frame.dataset.video;
+      video.play().catch(() => { /* its own controls are there to press */ });
+    },
+
     /**
      * Measured now and on every change of the clipped box's size: an image loading under the clamp, or a narrower
      * window, can make text that fitted overflow and the reverse.
@@ -198,6 +331,9 @@ export default {
       :class="[classes, { 'ui-rich--clamped': clipped && overflows }]"
       :style="clipped ? { maxHeight: clamp } : undefined"
       @focusin="onFocusIn"
+      @click="onMediaPress"
+      @keydown="onMediaKey"
+      @error.capture="onMediaError"
       v-html="html"
     />
     <UiButton
@@ -216,9 +352,13 @@ export default {
   <component
     :is="inline ? 'span' : 'div'"
     v-else
+    ref="body"
     class="ui-rich"
     :class="classes"
     :style="maxHeight ? { maxHeight } : undefined"
+    @click="onMediaPress"
+    @keydown="onMediaKey"
+    @error.capture="onMediaError"
     v-html="html"
   />
 </template>
@@ -340,6 +480,24 @@ export default {
     border-left:  3px solid var(--border);
     color:        var(--muted);
   }
+  // `copyable`: the box around a block takes the block's margin, so its copy control sits on the block's own corner.
+  :deep(.ui-copy-block) {
+    position:  relative;
+    min-width: 0;
+    max-width: 100%;
+    margin:    var(--dev-space-2) 0;
+  }
+  :deep(.ui-copy-block[data-copy-block='quote']) { max-width: var(--dev-prose-max); }
+  &--transcript :deep(.ui-copy-block[data-copy-block='quote']) { max-width: none; }
+  :deep(.ui-copy-block > pre), :deep(.ui-copy-block > blockquote) { margin: 0; }
+  // A quote's lines wrap short of the control rather than under it, and a one-line block is as tall as the control
+  // (4px clear of the corner, 24 of glyph; on a phone 5 and 28), so it never reaches over the text below.
+  :deep(.ui-copy-block > blockquote) { padding-right: 32px; }
+  :deep(.ui-copy-block > pre), :deep(.ui-copy-block > blockquote) { box-sizing: border-box; min-height: 28px; }
+  @media (max-width: 760px) {
+    :deep(.ui-copy-block > pre), :deep(.ui-copy-block > blockquote) { min-height: 34px; }
+  }
+  :deep(.ui-copy-slot) { display: contents; }
   :deep(a) { color: var(--link); }
   :deep(.mc-chat__table-wrap) {
     max-width:  100%;
@@ -435,6 +593,36 @@ export default {
   :deep(.md-video__fill:hover),
   :deep(.md-video__fill:focus-visible) {
     background: var(--body-bg);
+  }
+  // An attachment this page cannot show (workspace-rail.ts mediaFallback): a way to it with its name, never an empty
+  // frame or a bare address. A finger's height on a phone.
+  :deep(.md-media-fallback) {
+    display:         inline-flex;
+    flex-wrap:       wrap;
+    align-items:     center;
+    gap:             2px var(--dev-space-2);
+    box-sizing:      border-box;
+    max-width:       100%;
+    min-height:      32px;
+    margin:          var(--dev-space-1) 0;
+    padding:         var(--dev-space-1) var(--dev-space-3);
+    border:          1px solid var(--border);
+    border-radius:   var(--dev-r-ctl);
+    background:      color-mix(in srgb, var(--body-text) 4%, transparent);
+    text-decoration: none;
+  }
+  :deep(.md-media-fallback__label) {
+    font-weight:     600;
+    text-decoration: underline;
+  }
+  :deep(.md-media-fallback__name) {
+    min-width:     0;
+    color:         var(--muted);
+    font-size:     12px;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 760px) {
+    :deep(.md-media-fallback) { min-height: 44px; }
   }
   :deep(th), :deep(td) { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
   :deep(th) { background: color-mix(in srgb, var(--body-text) 6%, transparent); font-weight: 600; }

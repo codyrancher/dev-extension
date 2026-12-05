@@ -70,7 +70,7 @@ export default {
     },
   },
 
-  emits: ['open', 'approval', 'notice', 'error'],
+  emits: ['open', 'approval', 'notice', 'error', 'prompt'],
 
   computed: {
     /**
@@ -134,6 +134,7 @@ export default {
       :repo="repo"
       @notice="$emit('notice', $event)"
       @error="$emit('error', $event)"
+      @prompt="$emit('prompt', $event)"
     />
     <UiLinkAction
       v-for="link in linked"

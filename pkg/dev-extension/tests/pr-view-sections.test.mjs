@@ -1,20 +1,20 @@
 /**
- * The pull request view's conversation by section (its second design, 2026-11-30): which section each entry is in
- * under each view, each section's own filters and their defaults, All and Clear, what a row says on its one line, and
- * what the Checks tab says, the checks having no row. The view draws these (workspace-pr-layout.test.mjs holds it to drawing them).
+ * The pull request view's feed rows: each row's kind, its icon and hue, what it says on its one line (Overview's
+ * activity draws them), and what the Checks tab says, the checks having no row. The Conversation tab's sections and
+ * their filters went on 2026-12-05 (its walk is review/walk.mjs, tested in pr-conversation-walk.test.mjs). Which tab
+ * each entry is in, the tabs' counts and where links land are pr-view-tabs.test.mjs's.
  *
  * `node --test pkg/dev-extension/tests/*.test.mjs`.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
-  FEED_KINDS, THREAD_PARTS, entryKind, kindOn, feedSections, sectionShown, setSectionKinds, feedRow, checksTabCount,
-} from '../components/pr/pr-view.mjs';
+import * as prView from '../components/pr/pr-view.mjs';
 
-const summary = {
-  key: 'summary', kind: 'summary', title: 'Summary', place: '+10 −2 · 3 files', words: 'Changes requested by you.', badges: [],
-};
+const {
+  FEED_KINDS, entryKind, feedRow, checksTabCount,
+} = prView;
+
 const entries = [
   {
     key: 't:1', kind: 'thread', thread: { id: 1 }, needsYou: true, mine: true, more: 1, who: 'you', lastWho: 'author', preview: 'The bar is blank when empty', lastPreview: 'Fixed', place: 'Bar.vue:84', age: '7d',
@@ -48,91 +48,18 @@ const entries = [
 
 test('every row has one kind, and every kind an icon and a hue of the palette', () => {
   assert.deepEqual(entries.map(entryKind), ['threads', 'threads', 'outdated', 'resolved', 'drafts', 'reviews', 'commits', 'commits', 'bots', 'activity']);
-  assert.equal(entryKind(summary), 'summary');
   assert.ok(!FEED_KINDS.some((k) => k.id === 'checks'), 'the checks are the Checks tab\'s, not a row kind');
-  for (const k of [...FEED_KINDS, ...THREAD_PARTS]) {
+  assert.ok(!FEED_KINDS.some((k) => k.id === 'summary'), 'the summary is over the tabs and on Overview, not a row');
+  for (const k of FEED_KINDS) {
     assert.ok(k.icon && k.label, k.id);
     assert.ok(['violet', 'blue', 'green', 'orange', 'red', 'teal', 'gray', 'mauve'].includes(k.hue), k.id);
   }
 });
 
-test('Needs you: Context (the summary, the pushes since the review, the reviews, the bots), then what needs the person', () => {
-  const sections = feedSections({ entries, view: 'needs-you', context: [summary] });
-
-  assert.deepEqual(sections.map((s) => s.id), ['context', 'needs']);
-  assert.deepEqual(sections[0].entries.map((e) => e.key), ['summary', 'r:9', 'c:1', 'b:1']);
-  assert.deepEqual(sections[1].entries.map((e) => e.key), ['t:1', 't:3', 't:5']);
-  assert.equal(sections[1].label, 'Needs you');
-});
-
-test('Waiting: Context, then what waits on others', () => {
-  const sections = feedSections({ entries, view: 'waiting', context: [summary] });
-
-  assert.deepEqual(sections.map((s) => s.id), ['context', 'waiting']);
-  assert.deepEqual(sections[1].entries.map((e) => e.key), ['t:2']);
-});
-
-test('Everything: Context (with the pushes since your review), Needs you, Waiting on others, Done and History, each entry in the first that takes it', () => {
-  const sections = feedSections({ entries, view: 'all', context: [summary] });
-
-  assert.deepEqual(sections.map((s) => s.id), ['context', 'needs', 'waiting', 'done', 'history']);
-  assert.deepEqual(sections[0].entries.map((e) => e.key), ['summary', 'c:1']);
-  assert.deepEqual(sections[3].entries.map((e) => e.key), ['t:4']);
-  assert.deepEqual(sections[4].entries.map((e) => e.key), ['r:9', 'c:0', 'b:1', 'w:1']);
-  const all = sections.flatMap((s) => s.entries.map((e) => e.key));
-
-  assert.equal(new Set(all).size, all.length, 'no entry twice');
-  assert.equal(all.length, entries.length + 1);
-});
-
-test('a review with no words of its own has no row', () => {
-  const silent = { key: 'r:10', kind: 'review', review: { label: 'requested changes', tone: 'error', body: '' }, who: 'you', preview: '', age: '3d' };
-  const keys = feedSections({ entries: [...entries, silent], view: 'all', context: [summary] }).flatMap((s) => s.entries.map((e) => e.key));
-
-  assert.ok(!keys.includes('r:10'));
-  assert.ok(keys.includes('r:9'), 'a review that says something keeps its row');
-});
-
-test('a section with nothing in it is not drawn', () => {
-  assert.deepEqual(feedSections({ entries: [], view: 'needs-you', context: [] }), []);
-  assert.deepEqual(feedSections({ entries: [], view: 'needs-you', context: [summary] }).map((s) => s.id), ['context']);
-});
-
-test('the filters: bots and activity off until asked for, and reviews in Context; the person\'s choice wins', () => {
-  assert.equal(kindOn({}, 'context', 'reviews'), false);
-  assert.equal(kindOn({}, 'history', 'reviews'), true);
-  assert.equal(kindOn({}, 'history', 'bots'), false);
-  assert.equal(kindOn({}, 'history', 'activity'), false);
-  assert.equal(kindOn({}, 'needs', 'threads'), true);
-  assert.equal(kindOn({}, 'needs', 'code'), true);
-  assert.equal(kindOn({ context: { reviews: true } }, 'context', 'reviews'), true);
-  assert.equal(kindOn({ needs: { threads: false } }, 'needs', 'threads'), false);
-  assert.equal(kindOn({ needs: { threads: false } }, 'waiting', 'threads'), true, 'each section its own');
-});
-
-test('a section as drawn: its chips with counts, its thread parts, the rows its filters keep, All and Clear', () => {
-  const [context, needs] = feedSections({ entries, view: 'needs-you', context: [summary] });
-  const ctx = sectionShown(context, {});
-
-  assert.deepEqual(ctx.kinds.map((k) => [k.id, k.count, k.on]), [['summary', null, true], ['commits', 2, true], ['reviews', 1, false], ['bots', 1, false]]);
-  assert.deepEqual(ctx.rows.map((e) => e.key), ['summary', 'c:1']);
-  assert.deepEqual(ctx.parts, [], 'no thread to open in Context');
-  assert.equal(ctx.allOn, false);
-  assert.equal(ctx.allOff, false);
-
-  const need = sectionShown(needs, { needs: { outdated: false } });
-
-  assert.deepEqual(need.kinds.map((k) => [k.id, k.on]), [['drafts', true], ['threads', true], ['outdated', false]]);
-  assert.deepEqual(need.parts.map((p) => [p.id, p.on]), [['code', true], ['earlier', true]]);
-  assert.deepEqual(need.rows.map((e) => e.key), ['t:1', 't:5']);
-  assert.deepEqual(need.keys, ['drafts', 'threads', 'outdated', 'code', 'earlier']);
-
-  const cleared = setSectionKinds({ needs: { outdated: false }, context: { bots: true } }, 'needs', need.keys, false);
-
-  assert.equal(sectionShown(needs, cleared).allOff, true);
-  assert.deepEqual(sectionShown(needs, cleared).rows, []);
-  assert.deepEqual(cleared.context, { bots: true }, 'another section\'s choices are kept');
-  assert.equal(sectionShown(needs, setSectionKinds(cleared, 'needs', need.keys, true)).allOn, true);
+test('the Conversation tab\'s sections and their filters are gone with the walk', () => {
+  for (const name of ['feedSections', 'sectionShown', 'setSectionKinds', 'kindOn', 'THREAD_PARTS', 'SECTION_NAMES', 'conversationCount']) {
+    assert.equal(prView[name], undefined, name);
+  }
 });
 
 test('a row\'s line: a thread\'s first words, its place, its state, the last reply and who wrote it, its age', () => {
@@ -150,7 +77,7 @@ test('a row\'s line: a thread\'s first words, its place, its state, the last rep
   assert.deepEqual(feedRow(entries[6]), {
     title: '@author pushed 2 commits', place: '', words: 'bbbbbbb Use palette colors', badges: [{ label: 'new', tone: 'accent' }], age: '6d',
   });
-  assert.equal(feedRow(summary).words, 'Changes requested by you.', 'a page-made row says its own');
+  assert.deepEqual(feedRow(entries[9]), { title: '@author requested a review from you', place: '', words: '', badges: [], age: '25d' }, 'an activity line on Overview');
 });
 
 test('the Checks tab says failing, else running, else passing; nothing before any check reports', () => {

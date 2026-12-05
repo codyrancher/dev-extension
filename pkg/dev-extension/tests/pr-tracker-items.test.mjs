@@ -14,7 +14,8 @@ const view = read('components/WorkspacePr.vue');
 test('ThreadCard: threadActions off leaves a draft\'s actions and takes the thread\'s Reply, Quote and Discuss away', () => {
   assert.match(card, /threadActions\?: boolean;/);
   assert.match(card, /collapsed: \(\) => \(\{\}\), threadActions: true,/, 'on by default: the feed and the rail keep them');
-  assert.match(card, /const replyable = computed\(\(\) => !c\.value\.local && !!props\.pr && !props\.bare && !gone\.value && props\.threadActions\);/);
+  // A review's summary drawn as a thread of the walk has no replies on GitHub (2026-12-05): its drafts quote it.
+  assert.match(card, /const replyable = computed\(\(\) => !c\.value\.local && !c\.value\.review && !!props\.pr && !props\.bare && !gone\.value && props\.threadActions\);/);
   // Reply and the thread's Discuss sit under `replyable`; Quote opens that reply box, so it goes with it.
   assert.match(card, /<template v-if="replyable">\n\s+<Row\n\s+v-if="!replyOpen"/);
   assert.match(card, /<CommentDiscussion\n\s+v-if="replyable && discussing\[threadKey\]"/);
@@ -23,16 +24,14 @@ test('ThreadCard: threadActions off leaves a draft\'s actions and takes the thre
   assert.match(card, /<Stack\n\s+v-if="t\.rd && editingMsg !== t\.id && !gone"\n\s+gap="3"\n\s+data-testid="dev-draft-actions"/);
 });
 
-test('FindingsSection passes threadActions and collapsed to its cards; the view\'s tracker turns thread actions off', () => {
+test('FindingsSection passes threadActions and collapsed to its cards; the view\'s walk keeps every thread\'s own actions', () => {
   assert.match(section, /threadActions: \{\n\s+type: {4}Boolean,\n\s+default: true,/);
   assert.match(section, /collapsed: \{\n\s+type: {4}Object,\n\s+default: \(\) => \(\{\}\),/);
   assert.match(section, /:collapsed="collapsed"\n\s+:thread-actions="threadActions"/);
   assert.match(section, /:session="talks\[c\.id\] \|\| ''"\n\s+:collapsed="!!collapsed\[c\.id\]"/, 'a finding\'s own discussion');
-  assert.equal((view.match(/:collapsed="trackerCollapsed"\n\s+:thread-actions="false"/g) || []).length, 2, 'both trackers, findings and replies');
-  // The feed's whole threads are drawn without either: their Reply and Discuss stay.
-  const feedCard = view.slice(view.indexOf('<!-- A thread or comment that needs the person: whole. -->'), view.indexOf('<!-- A review: who and the verdict'));
-
-  assert.doesNotMatch(feedCard, /thread-actions|collapsed/);
+  // The Conversation tab's walk draws each thread whole (2026-12-05): its Reply and Discuss stay beside the drafts in it.
+  assert.match(view, /:collapsed="trackerCollapsed"\n\s+:own="ownPr"/);
+  assert.doesNotMatch(view, /:thread-actions="false"/);
 });
 
 test('the view collapses what was only remembered open: a press, a link, a question or an unread answer draws it whole', () => {

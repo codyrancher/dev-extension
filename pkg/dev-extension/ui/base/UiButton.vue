@@ -97,6 +97,15 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * A `small` button in a line of words: on a phone its face stays 28 and its target is a finger's 44, reaching 8 past
+     * the face above and below, where a 44-tall face made its line tall. Keep 8 clear above and below it.
+     */
+    reach: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   computed: {
@@ -112,7 +121,7 @@ export default {
   <RcButton
     v-clean-tooltip="title || undefined"
     class="ui-button"
-    :class="[`ui-button--${ size }`, { 'ui-button--uniform': !!minWidth, 'ui-button--done': done && !spinning, 'ui-button--danger': variant === 'danger', 'ui-button--success': variant === 'success', 'ui-button--flush': flush, 'ui-button--muted': muted }]"
+    :class="[`ui-button--${ size }`, { 'ui-button--uniform': !!minWidth, 'ui-button--done': done && !spinning, 'ui-button--danger': variant === 'danger', 'ui-button--success': variant === 'success', 'ui-button--flush': flush, 'ui-button--muted': muted, 'ui-button--reach': reach }]"
     :style="minWidth ? { minWidth } : undefined"
     :variant="variant === 'danger' || variant === 'success' ? 'secondary' : variant"
     :size="size === 'xs' ? 'small' : size"
@@ -144,6 +153,23 @@ export default {
 </template>
 
 <style lang="scss" scoped>
+// A small face with a finger's target on a phone (`reach`): the 44 that design/mobile.css asks of every button is
+// its reach, drawn by nothing, and not its face. The selectors outrank that backstop's, which is !important too.
+@media (max-width: 760px) {
+  .dev-root .ui-button.ui-button--reach.ui-button--small,
+  .dev-modal .ui-button.ui-button--reach.ui-button--small {
+    min-height: var(--dev-control-sm, 28px) !important;
+    position:   relative;
+
+    // Placed from inside the 1px border, so 8 past the face is 9 from here.
+    &::after {
+      content:  '';
+      position: absolute;
+      inset:    calc((var(--dev-control-sm, 28px) - 44px) / 2 - 1px) min(-1px, calc((100% - 44px) / 2 - 1px));
+    }
+  }
+}
+
 // ── workspace design ── one height per size, from the tokens. RcButton sizes itself with
 // `button.btn-small:not(.btn-sm)`, so these carry the size class too to be read after it.
 .ui-button.ui-button--xs.btn-small,

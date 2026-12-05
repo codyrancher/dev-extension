@@ -21,7 +21,7 @@ import CredentialWait from './CredentialWait.vue';
 import { credentialWaitsOf } from '../../chat-transcript.mjs';
 import { launchRow, LAUNCH_TOOLS } from '../../subagents.mjs';
 import {
-  Box, Row, Stack, UiButton, UiCode, UiDisclosure, UiImage, UiRichText, UiText,
+  Box, Row, Spacer, Stack, UiButton, UiCode, UiCopyButton, UiDisclosure, UiImage, UiRichText, UiText,
 } from '../../ui';
 import type { ConversationTurn } from '../../chat-conversation';
 
@@ -98,6 +98,10 @@ const state = computed(() => {
   if (props.turn.failed) {
     return 'not recorded';
   }
+  // Nothing read so far records it, and no complete read has said it is missing: being checked, never "no record".
+  if (props.turn.unconfirmed) {
+    return 'not confirmed yet';
+  }
   if (props.turn.inQueue) {
     return 'in claude’s queue';
   }
@@ -110,6 +114,9 @@ const exact = computed(() => (props.turn.at ? fullTime(props.turn.at) : ''));
 
 /** A compact's summary is the conversation so far, folded: the first line until it is opened. */
 const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) => l.trim()) || '');
+
+/** The person's and the agent's own messages copy whole, as they were written (markdown, not the drawn HTML). */
+const copyable = computed(() => (props.turn.role === 'user' || props.turn.role === 'assistant') && !!(props.turn.text || '').trim());
 </script>
 
 <template>
@@ -145,6 +152,7 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
     :max-width="turn.role === 'user' ? '78%' : '100%'"
     compact
     :data-turn-role="turn.role"
+    data-copy-scope
   >
     <Stack gap="2">
       <Row
@@ -153,6 +161,11 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
         :justify="turn.role === 'user' ? 'end' : 'start'"
         wrap
       >
+        <!-- Copy at the end away from who said it: the left of your own message, the right of the agent's. -->
+        <template v-if="copyable && turn.role === 'user'">
+          <UiCopyButton :text="turn.text" label="Copy message" selects="[data-copy-body]" reveal data-testid="chat-copy-message" />
+          <Spacer />
+        </template>
         <UiText size="xs" weight="semibold" :tone="turn.tone === 'error' ? 'error' : turn.tone === 'warning' ? 'attention' : 'muted'">{{ who }}</UiText>
         <UiText
           v-if="stamp"
@@ -182,6 +195,10 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
         >
           remove
         </UiButton>
+        <template v-if="copyable && turn.role !== 'user'">
+          <Spacer />
+          <UiCopyButton :text="turn.text" label="Copy message" selects="[data-copy-body]" reveal data-testid="chat-copy-message" />
+        </template>
       </Row>
 
       <!-- The model's thinking, when the transcript carries it. -->
@@ -253,12 +270,14 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
         <template #summary>
           <UiText size="xs" tone="muted" truncate>{{ firstLine }}</UiText>
         </template>
-        <UiRichText :html="turn.html" />
+        <UiRichText :html="turn.html" copyable />
       </UiDisclosure>
       <UiRichText
         v-else-if="turn.html"
         :html="turn.html"
         :mono="turn.role === 'note'"
+        :copyable="turn.role === 'assistant'"
+        data-copy-body
       />
       <!-- What a note carries under its line: a background agent's report, a command's output. -->
       <UiDisclosure

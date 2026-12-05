@@ -9,74 +9,14 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
-    "version": "0.3.87614",
+    "version": "0.3.886",
+    "date": "2026-12-05",
+    "summary": "A pull request's conversation shows every thread in full with what needs you boxed, replies can go out as comments, and videos in comments play."
+  },
+  {
+    "version": "0.3.885",
     "date": "2026-12-04",
-    "summary": "A Releases page shows each Rancher release step by step; Start doc drafts the docs of a Harvester or Longhorn issue; in My Work the workspace badge opens its workspace and repo: matches exactly."
-  },
-  {
-    "version": "0.3.87613",
-    "date": "2026-12-04",
-    "summary": "Dev 0.3.880 to 0.3.884 merged in: installing from GitHub works on Rancher v2.16, Workbench signs you out when your Rancher session ends, notifications can be dismissed, and conversations open at once."
-  },
-  {
-    "version": "0.3.87612",
-    "date": "2026-12-03",
-    "summary": "Conversation tabs scroll sideways and keep the open conversation in view, and a guided tour can now play on a workspace page."
-  },
-  {
-    "version": "0.3.87611",
-    "date": "2026-12-03",
-    "summary": "The Workbench menu's button pulses too while What's new has a tour you have not played."
-  },
-  {
-    "version": "0.3.87610",
-    "date": "2026-12-03",
-    "summary": "What's new says New, and pulses in the Workbench menu, until you have played this version's tour."
-  },
-  {
-    "version": "0.3.87609",
-    "date": "2026-12-03",
-    "summary": "In How it works, a skill's words that were cut short now end at a whole word."
-  },
-  {
-    "version": "0.3.87608",
-    "date": "2026-12-03",
-    "summary": "What's new plays in every tab, and Current Live changes, in a Live tab only, makes and plays the tour of the Live build."
-  },
-  {
-    "version": "0.3.87607",
-    "date": "2026-12-03",
-    "summary": "Guided tours is now What's new: the tour of what this version changed, for everyone, and for an admin the tour of the Live build."
-  },
-  {
-    "version": "0.3.87606",
-    "date": "2026-12-03",
-    "summary": "Guided tours: the Workbench menu lists this Rancher's tours and plays them over the real page, and an admin can ask the Live workspace's agent for a tour of what Live changed."
-  },
-  {
-    "version": "0.3.87605",
-    "date": "2026-12-03",
-    "summary": "How it works, on My Work and in each fix or review workspace, shows step by step how a fix or a review is made, which skills it follows, and the proof each one leaves."
-  },
-  {
-    "version": "0.3.87604",
-    "date": "2026-12-03",
-    "summary": "Snooze a Workbench card for a reason until someone moves it: your reasons are kept like labels, snoozed cards wait in their own section, and a card that comes back says why."
-  },
-  {
-    "version": "0.3.87603",
-    "date": "2026-12-02",
-    "summary": "The Workbench has one filter with Repository and Milestone in it, and an Assistant that suggests what to work on and says what needs you; My Work keeps updating when GitHub is slow."
-  },
-  {
-    "version": "0.3.87602",
-    "date": "2026-12-01",
-    "summary": "Next up is now the Workbench: what blocks someone first, a column for where each item stands, saved views like GitHub project views, and issues linked only by Fixes or Related Issue."
-  },
-  {
-    "version": "0.3.87601",
-    "date": "2026-12-01",
-    "summary": "The same as 0.3.876, built from our own copy of Dev; nothing looks different."
+    "summary": "Messages, quotes and code in a conversation can be copied in one tap, and the chat no longer says a delivered message has no record."
   },
   {
     "version": "0.3.884",
@@ -157,6 +97,66 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.868",
     "date": "2026-11-29",
     "summary": "Setting Dev up, updating it and connecting your accounts are guided step by step, and Next up, reviews and chat windows are easier to work in."
+  },
+  {
+    "version": "0.3.866",
+    "date": "2026-11-28",
+    "summary": "My Work reads every pull request again, and never offers to start on a pull request you reviewed."
+  },
+  {
+    "version": "0.3.865",
+    "date": "2026-11-28",
+    "summary": "My Work no longer stops waiting for GitHub on a slow read."
+  },
+  {
+    "version": "0.3.864",
+    "date": "2026-11-27",
+    "summary": "Next up opens the workspace in a large window on what needs you, and the Pull request view is redesigned."
+  },
+  {
+    "version": "0.3.863",
+    "date": "2026-11-27",
+    "summary": "Next up, the notifications bell, a light theme and a redesigned workspace page."
+  },
+  {
+    "version": "0.3.862",
+    "date": "2026-11-26",
+    "summary": "The change and Pull request views are rebuilt, and the coding agent's own dialogs are answered for you."
+  },
+  {
+    "version": "0.3.861",
+    "date": "2026-11-26",
+    "summary": "Pages look the same on a phone as on a desktop, and Antigravity's helper agents are followed correctly."
+  },
+  {
+    "version": "0.3.860",
+    "date": "2026-11-24",
+    "summary": "Antigravity stays marked as working while its background tasks and helper agents run."
+  },
+  {
+    "version": "0.3.859",
+    "date": "2026-11-24",
+    "summary": "Workspaces are ordered by what needs you, and a draft pull request asks for reviewers, its checklist and its board status."
+  },
+  {
+    "version": "0.3.858",
+    "date": "2026-11-24",
+    "summary": "Antigravity's first-run questions are answered for you, so a new conversation starts at once."
+  },
+  {
+    "version": "0.3.857",
+    "date": "2026-11-23",
+    "summary": "Workspace tabs are tidier, a new tab puts the cursor in its message box, and colors are easier to read."
+  },
+  {
+    "version": "0.3.856",
+    "date": "2026-11-23",
+    "summary": "Toolbars group their tables, and cloud credentials for new Ranchers are chosen in a redesigned section."
+  },
+  {
+    "version": "0.3.855",
+    "date": "2026-11-22",
+    "summary": "Dev waits until its services are ready before it opens, and Settings links straight to each section."
   }
 ];
 

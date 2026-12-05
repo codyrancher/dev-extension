@@ -353,10 +353,13 @@ test('the face: the first matching row wins (§3.2), and the caret groups the re
   const a = { ...own, replies: { all: 4, good: 1, ready: false }, needsYou: 4 };
 
   assert.deepEqual(prFace(a), { id: 'go-replies', label: 'Go through 3 replies', variant: 'secondary', external: false });
-  assert.deepEqual(labels(prMenu(a)), ['See failing checks', 'Re-run failed checks', '┊', 'Address feedback with the agent', 'Fix checks with the agent', '┊', 'Open on GitHub']);
+  // The sends are offered while replies are to go, each waiting on the rest (tests/reply-comments.test.mjs).
+  assert.deepEqual(labels(prMenu(a)), ['Send 4 replies', 'Send and re-request review', 'Re-request review only…', 'See failing checks', 'Re-run failed checks', '┊', 'Address feedback with the agent', 'Fix checks with the agent', '┊', 'Open on GitHub']);
   const aGood = { ...a, replies: { all: 4, good: 4, ready: true } };
 
-  assert.deepEqual(prFace(aGood), { id: 'send-replies', label: 'Send 4 replies', variant: 'primary', external: false });
+  assert.deepEqual(prFace(aGood), {
+    id: 'send-replies', label: 'Send 4 replies', variant: 'primary', external: false, description: 'Comments on GitHub with 4 replies, without a verdict',
+  });
   assert.deepEqual(labels(prMenu(aGood)).slice(0, 4), ['Send and re-request review', 'Re-request review only…', 'See failing checks', 'Re-run failed checks']);
   assert.equal(prFace({ ...a, replies: { all: 1, good: 0 } }).label, 'Go through 1 reply');
   // B: nothing unsent, a dismissed review, nobody asked.

@@ -74,7 +74,9 @@ test('ChatPane\'s row: one unified working indicator for the conversation and it
   assert.doesNotMatch(pane.slice(pane.indexOf('statusLeft() {'), pane.indexOf('viewedRow() {')), /'waiting'/, 'a question no longer puts anything in the row');
   assert.match(pane, /workingWords\(\) \{\n\s*return workingLabel\(/);
   // What is left of the line takes the rest of the left and truncates, its whole words in the title; an error is a note under it.
-  assert.match(row, /<Box\n\s*v-if="signedOut \|\| pasting \|\| restingShown \|\| pane\.gone"\n\s*fill\n\s*>/);
+  assert.match(row, /<Box\n\s*v-if="signedOut \|\| pasting \|\| restingShown \|\| goneShown"\n\s*fill\n\s*>/);
+  // "Not running" is the pane gone, except between a restart's rest and its start (chat-restart.mjs).
+  assert.match(pane, /goneShown\(\) \{\n\s*return !!this\.pane\.gone && this\.restart\.step !== 'restarting';/);
   assert.match(row, /v-else-if="pasting"\n\s*size="sm"\n\s*tone="muted"\n\s*truncate\n\s*:title="pasting"/);
   assert.match(row, /truncate\n\s*:title="`\$\{ agentName \} is resting\. Sending a message wakes it\.`"\n\s*data-testid="chat-resting"/);
   assert.match(row, /v-if="signedOut"\n\s*size="sm"\n\s*tone="error"\n\s*data-testid="chat-signed-out"\n\s*>\n\s*\{\{ signinChat\.line \}\}/, 'signed out is said first, in plain words (C8)');

@@ -2347,6 +2347,7 @@ export default {
 
       delete query.open;
       delete query.focus;
+      delete query.tab;
       this.$router.replace({ query, hash: this.$route.hash }).catch(() => {});
     },
 
@@ -2883,7 +2884,7 @@ export default {
       return this.sendPrompt(id, actionPrompt(id, this.railVars, actionsDoc()));
     },
 
-    /** A prompt or a script of the person's pressed in the pull request view: into this workspace's conversation. */
+    /** A prompt or a script of the person's pressed in the pull request view, or a static site sheet's example prompt: into this workspace's conversation. */
     onPrPrompt(sent) {
       return this.sendPrompt('prompt', sent);
     },
@@ -4690,6 +4691,7 @@ export default {
           @approval="openApproval"
           @notice="notice = $event"
           @error="noteError"
+          @prompt="onPrPrompt"
         />
         </Box>
         <Box
@@ -4852,6 +4854,7 @@ export default {
         @approval="openApproval"
         @notice="notice = $event"
         @error="noteError"
+        @prompt="onPrPrompt"
       />
       <ApprovalDetails
         v-if="approvalOpen"

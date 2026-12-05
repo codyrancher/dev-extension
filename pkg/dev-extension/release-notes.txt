@@ -8,20 +8,8 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
-0.3.87614 2026-12-04 A Releases page shows each Rancher release step by step; Start doc drafts the docs of a Harvester or Longhorn issue; in My Work the workspace badge opens its workspace and repo: matches exactly.
-0.3.87613 2026-12-04 Dev 0.3.880 to 0.3.884 merged in: installing from GitHub works on Rancher v2.16, Workbench signs you out when your Rancher session ends, notifications can be dismissed, and conversations open at once.
-0.3.87612 2026-12-03 Conversation tabs scroll sideways and keep the open conversation in view, and a guided tour can now play on a workspace page.
-0.3.87611 2026-12-03 The Workbench menu's button pulses too while What's new has a tour you have not played.
-0.3.87610 2026-12-03 What's new says New, and pulses in the Workbench menu, until you have played this version's tour.
-0.3.87609 2026-12-03 In How it works, a skill's words that were cut short now end at a whole word.
-0.3.87608 2026-12-03 What's new plays in every tab, and Current Live changes, in a Live tab only, makes and plays the tour of the Live build.
-0.3.87607 2026-12-03 Guided tours is now What's new: the tour of what this version changed, for everyone, and for an admin the tour of the Live build.
-0.3.87606 2026-12-03 Guided tours: the Workbench menu lists this Rancher's tours and plays them over the real page, and an admin can ask the Live workspace's agent for a tour of what Live changed.
-0.3.87605 2026-12-03 How it works, on My Work and in each fix or review workspace, shows step by step how a fix or a review is made, which skills it follows, and the proof each one leaves.
-0.3.87604 2026-12-03 Snooze a Workbench card for a reason until someone moves it: your reasons are kept like labels, snoozed cards wait in their own section, and a card that comes back says why.
-0.3.87603 2026-12-02 The Workbench has one filter with Repository and Milestone in it, and an Assistant that suggests what to work on and says what needs you; My Work keeps updating when GitHub is slow.
-0.3.87602 2026-12-01 Next up is now the Workbench: what blocks someone first, a column for where each item stands, saved views like GitHub project views, and issues linked only by Fixes or Related Issue.
-0.3.87601 2026-12-01 The same as 0.3.876, built from our own copy of Dev; nothing looks different.
+0.3.886 2026-12-05 A pull request's conversation shows every thread in full with what needs you boxed, replies can go out as comments, and videos in comments play.
+0.3.885 2026-12-04 Messages, quotes and code in a conversation can be copied in one tap, and the chat no longer says a delivered message has no record.
 0.3.884 2026-12-03 A conversation opens at once from what this browser last read, and a brief network drop no longer shows an error in the chat.
 0.3.883 2026-12-03 Notifications can be dismissed again, an outage no longer reads as a refused token, and on a slow connection setup finishes by itself and says what it is downloading.
 0.3.882 2026-12-03 Workbench signs you out when your Rancher session ends, the chat asks for a credential only when one is really missing, and a review that finishes with nothing to post no longer stays on Agent review.

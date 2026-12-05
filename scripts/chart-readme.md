@@ -8,7 +8,7 @@ Fix issues and review pull requests in workspaces with coding agents, inside you
 __REPOSITORY_STEP__
 
 3. Wait until the repository is **Active**, which takes a few seconds, then open **Extensions -> Available**, find **Workbench** and click **Install** (on v2.15 and later it is in the card's three-dot menu).
-4. Click **Reload** at the top of the Extensions page, then open **Workbench** in the side menu and click **Set up Workbench**.
+4. Click **Reload** at the top of the Extensions page, then open **Workbench** in the side menu and click **Set up Workbench**. If **Workbench** is not in the side menu after the reload, wait a few seconds and reload the page again.
 
 ## Requirements
 

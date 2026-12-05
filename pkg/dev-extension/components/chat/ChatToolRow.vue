@@ -53,7 +53,7 @@ const CUT = 6000;
       <UiCode block wrap max-height="240px">{{ JSON.stringify(call.input, null, 2) }}</UiCode>
       <template v-if="call.result !== undefined">
         <UiText size="xs" weight="semibold" tone="muted">OUT</UiText>
-        <UiCode block wrap max-height="240px">{{ call.result.slice(0, CUT) }}{{ call.result.length > CUT ? '\n…' : '' }}</UiCode>
+        <UiCode block wrap max-height="240px" :copy="call.result" copy-label="Copy output">{{ call.result.slice(0, CUT) }}{{ call.result.length > CUT ? '\n…' : '' }}</UiCode>
       </template>
     </Stack>
   </UiDisclosure>

@@ -14,6 +14,9 @@
  *          &focus=first:draft | first:finding | first:needs-you | post   the first drafted reply, the first
  *                                 finding, the first thread waiting on the person, the face's Post
  *          &focus=check:<name>      that check's failure on the Checks tab
+ *          &tab=<tab>               a tab, when there is no `focus` (`findings` and `replies`, the tabs the
+ *                                 Conversation tab's walk took in on 2026-12-05, land on its first to go)
+ *   ?tab=findings | replies | conversation | overview | commits | checks | files   the same, `open=pr` implied
  *   ?open=review                  The change
  *   ?open=browser | share         the browser, a share
  *   ?open=reviewers               the pull request view on its reviewers strip (the Add reviewers dialog it
@@ -39,13 +42,20 @@ export const LINK_MODALS = ['pr', 'review', 'browser', 'share'];
 /** How long a link waits for what it names (a section, a conversation) to arrive before it settles. */
 export const LINK_WAIT_MS = 15000;
 
+/** The pull request view's tabs a `tab` query can name, the two it no longer has included (pr-view.mjs tabName). */
+const PR_VIEW_TABS = ['findings', 'replies', 'overview', 'conversation', 'commits', 'checks', 'files'];
+
 /** What an address asks to open, or null for nothing (every address from before these links). */
 export function linkOf(query) {
   const open = String(query?.open || '');
-  const focus = String(query?.focus || '').slice(0, 200);
+  const tab = PR_VIEW_TABS.includes(String(query?.tab || '')) ? String(query.tab) : '';
+  const focus = String(query?.focus || '').slice(0, 200) || (tab && (!open || open === 'pr') ? `tab:${ tab }` : '');
 
   if (LINK_MODALS.includes(open)) {
     return { modal: open, prFocus: open === 'pr' ? focus : '' };
+  }
+  if (!open && tab) {
+    return { modal: 'pr', prFocus: focus };
   }
   if (open === 'reviewers') {
     return { modal: 'pr', prFocus: 'reviewers' };
