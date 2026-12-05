@@ -154,14 +154,12 @@ test('dev-api: a workspace asks for its own context only, one ask at a time, its
   assert.ok(!uiAggDevApiAllowed('POST', '/browser/contexts/lte-pr-1'), 'making a context is a workspace\'s, not the page\'s');
 });
 
-test('the Tools page lists each workspace\'s context and tabs, and closes one or a tab; the default context keeps its last tab', () => {
+test('the Tools page lists no contexts or tabs (the person, 2026-12-05), and still reads them to know whether the browser answers', () => {
   const tools = read('pages/Tools.vue');
 
   assert.match(tools, /this\.stopBrowserContexts = watchApi\(BROWSER_CONTEXTS_PATH, \(value\) => \{/);
-  assert.match(tools, /data-testid="tools-browser-contexts"/);
-  assert.match(tools, /await browserContextClose\(row\.contextKey\);/, 'by its key: an agent\'s is workspace\/agent');
-  assert.match(tools, /await browserTabClose\(tab\.id\);/);
-  assert.match(tools, /v-if="!row\.keepOne \|\| row\.tabs\.length > 1"/);
+  assert.doesNotMatch(tools, /tools-browser-contexts|contextRows|browserContextClose|browserTabClose|No workspace is using the browser/);
+  assert.match(tools, /browserDown\(\) \{\n\s+return this\.contextsReading === 'down';/, 'its answer is the card\'s "not answering"');
   assert.doesNotMatch(read('tools.ts'), /in each other\\'s tabs/);
 });
 

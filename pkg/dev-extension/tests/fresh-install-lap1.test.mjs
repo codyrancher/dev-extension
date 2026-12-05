@@ -171,7 +171,8 @@ test('P3: no template tells a person to look in a sidebar, which Workbench no lo
 test('P3: Rancher (master) says which Ranchers it can go in front of and where one is made', () => {
   const tools = read('pages/Tools.vue');
 
-  assert.match(tools, /Not installed\. It runs in front of a Rancher that Apps Plus made, one with a public node, so its link opens from anywhere\./);
+  assert.match(tools, /It runs in front of a Rancher that Apps Plus made, one with a public node, so its link opens from anywhere\./);
+  assert.match(tools, /return \{ label: 'Not installed', tone: 'muted' \};/, 'said once, as its status');
   assert.match(tools, /None is up yet\. Make one in Apps Plus from its rancher-single App, then pick it here\./);
   assert.match(tools, /No other Rancher that Apps Plus made is up with a public node\./);
   // An EC2 Rancher has no cluster here, which is why the agent's "Create a Rancher" is not offered for it.

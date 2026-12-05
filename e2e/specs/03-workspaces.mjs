@@ -13,9 +13,9 @@ export async function run(ctx) {
   await page.waitForText('Workspaces');
   await ctx.snap('03-workspaces-list');
 
-  // Open the first workspace in the sidebar if one exists, and inspect its detail view.
+  // Open the first workspace on the page if one exists, and inspect its detail view.
   const firstWs = await page.eval(`(() => {
-    const link = document.querySelector('.dev-sidebar a[href*="/workspaces/"]');
+    const link = document.querySelector('a[data-testid^="dev-workspaces-row-"]');
     return link ? link.getAttribute('href') : '';
   })()`);
 

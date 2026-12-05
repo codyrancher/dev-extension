@@ -205,22 +205,3 @@ export async function controlRancherMaster(cluster: string, control: { paused: b
 export function masterCommitUrl(sha: string): string {
   return `https://github.com/rancher/dashboard/commit/${ sha }`;
 }
-
-/** How to talk to it, for the Tools page's "How to talk to it". */
-export const RANCHER_MASTER_OPENAPI = [
-  'openapi: 3.1.0',
-  'info:',
-  '  title: rancher-master',
-  '  version: "1"',
-  '  description: rancher/dashboard master in front of a Rancher, shared by every workspace. Served by dev-api.',
-  'paths:',
-  '  /rancher-master:',
-  '    get:',
-  '      summary: Where it is (url) and what it serves - status.current is the commit, status.head is master now, status.paused and status.pin say whether a person is holding it.',
-  '  /tools/{workspace}/rancher-master:',
-  '    get:',
-  '      summary: The same as a tool - `tools url rancher-master` inside a workspace. Shared and not leased; start and stop change nothing.',
-  '  <its url>/../.rancher-master.json:',
-  '    get:',
-  '      summary: The pod\'s own status, on its public address, CORS-open.',
-].join('\n');

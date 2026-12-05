@@ -203,7 +203,7 @@ test('conversation-unread.md: unread until clicked, a question until answered, m
   assert.match(rail, /if \(key && this\.placeOfFinding\(key\)\) \{\n\s+this\.goToAsk\(\{ id: named, comment: key \}\);\n\s+\} else \{\n\s+this\.landAway\(named, found\.title\);/);
   // The "New" divider over what is unread, in a discussion and in the strip.
   assert.match(discussion, /provide\('devTurnsNewSince', newSince\);/);
-  assert.match(rail, /provide\(\) \{\n\s+return \{ devTurnsNewSince: computed\(\(\) => this\.newSinceShown\) \};/);
+  assert.match(rail, /provide\(\) \{\n\s+return \{ devTurnsNewSince: computed\(\(\) => this\.newSinceShown\), \[CONVERSATION_HEAD\]: this\.tabHead \};/);
   const pane = read('components/ChatPane.vue');
 
   assert.match(pane, /v-if="m\.key === firstNewKey"[\s\S]{0,200}data-testid="chat-new-divider"/);

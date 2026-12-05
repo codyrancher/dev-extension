@@ -314,11 +314,13 @@ test('N11: without user:email the sheet says what is really lost, since the comm
 // ── N13: the empty Workspaces page ──────────────────────────────────────────────────────────────
 
 test('N13: the Workspaces page with none says what a workspace is and how one is made, with My Work linked', () => {
-  const sidebar = read('components/DevSidebar.vue');
+  // The page of its own since 2026-12-05 (WorkspacesPage.vue), not the nav's list drawn wide.
+  const page = read('pages/WorkspacesPage.vue');
 
-  assert.match(sidebar, /return this\.mode === 'page' && !this\.search\.trim\(\) \? FIRST_RUN_EMPTY\.workspaces : '';/);
-  assert.match(sidebar, /#empty\n\s+>\n\s+\{\{ pageEmpty \}\} Start one from <UiLink\n\s+:to="myWorkLink"/);
-  assert.match(sidebar, /return \{ name: MY_WORK_ROUTE, params: \{ product: DEV_PRODUCT, cluster: BLANK_CLUSTER \} \};/);
+  assert.match(page, /emptySentence\(\) \{\n\s+return FIRST_RUN_EMPTY\.workspaces;/);
+  assert.match(page, /title="No workspaces yet"\n\s+:description="emptySentence"/);
+  assert.match(page, /Start one from <UiLink\n\s+:to="myWorkLink"\n\s+data-testid="dev-workspaces-empty-my-work"/);
+  assert.match(page, /return \{ name: MY_WORK_ROUTE, params: \{ product: DEV_PRODUCT, cluster: BLANK_CLUSTER \} \};/);
   assert.match(read('components/DevList.vue'), /<slot name="empty">\n\s+\{\{ empty \}\}\n\s+<\/slot>/, 'the column keeps "None yet"');
   assert.match(FIRST_RUN_EMPTY.workspaces, /Workbench makes one when you start a fix or a review\./);
 });

@@ -147,7 +147,7 @@ test('ThreadCard: a drafted reply has a finding\'s actions, Discard behind ⋯ a
   assert.match(row, /:variant="t\.rd\.status === 'approved' \? 'success' : 'primary'"\n\s+left-icon="checkmark"\n\s+:aria-pressed="t\.rd\.status === 'approved' \? 'true' : 'false'"\n\s+data-testid="dev-draft-good"/);
   assert.match(row, /v-if="narrow"\n\s+size="large"\n\s+min-width="100%"/, 'the card\'s width at 44 on a phone');
   assert.match(row, /:size="narrow \? 'large' : 'small'"\n\s+variant="secondary"\n\s+:disabled="msgBusy === t\.id"\n\s+data-testid="dev-draft-edit"/);
-  assert.match(row, /:aria-expanded="discussing\[msgKey\(t\)\] \? 'true' : 'false'"\n\s+data-testid="dev-draft-discuss"/);
+  assert.match(row, /<DiscussButton\n\s+:size="narrow \? 'large' : 'small'"\n\s+:session="sessions\[msgKey\(t\)\] \|\| ''"\n\s+:open="!!discussing\[msgKey\(t\)\] && !!discussShown\[msgKey\(t\)\]"\n\s+data-testid="dev-draft-discuss"/);
   assert.match(row, /:items="\[\{ id: 'discard', label: 'Discard draft', icon: 'icon-delete', danger: true, testid: 'dev-draft-discard' \}\]"/);
   assert.match(row, /icon="icon-actions"\n\s+:size="narrow \? 'bar' : 'md'"\n\s+tone="default"\n\s+aria-label="More for this draft"/);
   assert.doesNotMatch(row, /variant="danger"/, 'no red Discard in sight');

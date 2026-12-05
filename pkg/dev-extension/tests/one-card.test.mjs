@@ -92,7 +92,6 @@ test('the titled panels are boxed Sections, not boxes of their own', () => {
     'components/automations/SourcesTab.vue':  /source__head|class="source\b/,
     'pages/AgentEdit.vue':                    /agent-edit__section|<h3>/,
     'components/WorkspaceShare.vue':          /workspace-share__card|workspace-share__head\b/,
-    'components/WorkspaceTools.vue':          /workspace-tools__site[" ]|workspace-tools__site-(head|name)/,
     'detail/appsplus.io.appinstance.vue':     /cluster-panel/,
   };
 
@@ -100,8 +99,10 @@ test('the titled panels are boxed Sections, not boxes of their own', () => {
     assert.match(template(file), /<Section[^>]*\bboxed\b/, file);
     assert.doesNotMatch(source(file), gone, file);
   }
-  // The tests that pin the static sites' list still find it: one Section per site.
-  assert.match(template('components/WorkspaceTools.vue'), /<Section\n\s*v-for="site in sites"/);
+  // The static sites were a boxed Section each until 2026-12-05; a share is now one row of a boxed list (its icon, its
+  // name and its link: static-share-sheet.test.mjs), and still no box of its own.
+  assert.match(template('components/WorkspaceTools.vue'), /<UiListRow\n\s*v-for="site in sites"/);
+  assert.doesNotMatch(source('components/WorkspaceTools.vue'), /workspace-tools__site[" ]|workspace-tools__site-(head|name)/);
 });
 
 test('an option card is a Card that is interactive and selected', () => {

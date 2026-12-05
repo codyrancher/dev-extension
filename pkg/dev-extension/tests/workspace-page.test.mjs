@@ -67,7 +67,7 @@ test('Create Workspace is a dialog over the page, opened from anywhere, not a pa
 test('each nav section\'s heading sits above its scrolling rows, not inside them, with a thin scrollbar', () => {
   const sidebar = source('components/DevSidebar.vue');
   const box = source('ui/layout/Box.vue');
-  const workspaces = sidebar.slice(sidebar.indexOf('<RancherPicker v-if="mode !== \'page\'" />'), sidebar.indexOf('<DevList'));
+  const workspaces = sidebar.slice(sidebar.indexOf('<RancherPicker />'), sidebar.indexOf('<DevList'));
 
   // The find box and the heading come before the scroller opens (only the desktop column, `column`, scrolls).
   assert.ok(workspaces.indexOf('placeholder="Find a workspace"') > 0);
@@ -79,4 +79,64 @@ test('each nav section\'s heading sits above its scrolling rows, not inside them
 
   assert.ok(ranchers.indexOf('label="Ranchers"') < ranchers.indexOf(":scroll=\"column ? 'y' : 'none'\""));
   assert.match(box, /&--scroll-y\s*\{[^}]*overflow-y:\s*auto;[^}]*scrollbar-width:\s*thin;/);
+});
+
+// ── The Workspaces page (2026-12-05): its own design, not the nav's list drawn wide ──────────────────────────────────
+
+test('the Workspaces page is an inventory of its own: grouped by what needs you, one row per workspace, the nav\'s page mode gone', () => {
+  const page = source('pages/WorkspacesPage.vue');
+  const sidebar = source('components/DevSidebar.vue');
+
+  assert.doesNotMatch(page, /<DevSidebar/, 'not the nav drawn on a page');
+  assert.doesNotMatch(sidebar, /'page'|pageEmpty|this\.chores/, 'the sidebar has no page mode left');
+  assert.doesNotMatch(source('components/DevList.vue'), /\bwide\b/, 'nor the list a wide one');
+  // Groups in the order of what needs the person, each a table of aligned rows that open on a press.
+  assert.match(page, /INVENTORY_GROUPS\n\s+\.map\(\(group\) => \(\{ \.\.\.group, rows: this\.shown\.filter\(\(row\) => row\.group === group\.id\)\.sort\(inventoryOrder\) \}\)\)/);
+  assert.match(page, /<UiRowTable\n\s+:columns="columns"\n\s+:head="i === 0 \? head : \[\]"\n\s+:rows="group\.rows"\n\s+:label="group\.label"\n\s+press\n\s+@press="open"/);
+  assert.match(page, /return this\.narrow \? \[\] : \['Workspace', 'Stage', 'State', 'Last moved', 'Chats', ''\];/);
+  // Stage and the nav's tones, read from the one store; an agent only when it is working or asking.
+  assert.match(page, /signal: {3}agent === 'working' \|\| agent === 'input' \?/);
+  assert.match(page, /const status = knownStatus\(name\);/);
+  // The search is the nav's; the role is a chip, not a heading.
+  assert.match(page, /workspaceHits\(row\.workspace, row\.status, this\.search\)/);
+  assert.match(page, /<UiChip\n\s+v-for="chip in roleChips"[\s\S]{0,80}toggle/);
+  assert.doesNotMatch(page, /<style|style="|class="/);
+});
+
+test('a row\'s actions are one split button, Open on its face, the old table\'s and the rail\'s in its caret, asked as there', () => {
+  const page = source('pages/WorkspacesPage.vue');
+
+  assert.match(page, /<UiSplitButton\n\s+v-else\n\s+variant="secondary"\n\s+small\n\s+:options="\[\{ id: 'open', label: 'Open' \}\]"/);
+  assert.match(page, /:menu="row\.actions"/);
+  assert.match(page, /more-sheet[\s\S]{0,700}@more="sheetFor = row\.name"/, 'a phone opens the caret as a sheet');
+  assert.match(page, /<UiActionSheet\n\s+v-if="sheetRow"/);
+  assert.match(page, /return this\.run\(row, \(\) => setWorkspaceRunning\(row\.name, id === 'start'\)\);/, 'stop and start as the old table did');
+  assert.match(page, /await this\.askQuestion\(\{ \.\.\.deleteQuestion\(row\.name\), work: \(\) => deleteWorkspace\(this\.\$store, row\.name\) \}\)/);
+  assert.match(page, /const question = working \? stopQuestion\(working, \{ agent: 'working' \}\) : null;/, 'stopping an agent mid-turn asks first, as its tab does');
+  assert.match(page, /await restConversation\(id\);/);
+  // The rail asks the delete the same question.
+  const rail = source('components/WorkspaceRail.vue');
+
+  assert.match(rail, /title: {8}`Delete the workspace \$\{ this\.workspace\.name \}\?`/);
+  assert.match(rail, /message: {6}"The PR and the conversations' transcripts stay\.",/);
+});
+
+test('every row starts at the same edge: a one-column table\'s cell is first before it is last, so nothing is pushed in', () => {
+  // 2026-12-05, the person on a phone: "This nesting for workspaces seems a little odd." The page's one column made its
+  // one cell `--last` too, whose end-alignment (meant for a last column's actions) pushed every row shorter than the
+  // width in by what it was short: 18 to 34px, measured, on fresh and unfresh rows alike.
+  const table = source('ui/base/UiRowTable.vue');
+  const css = table.slice(table.indexOf('<style'));
+  const narrow = css.slice(css.indexOf('@media (max-width: 760px)'));
+
+  assert.ok(css.indexOf('&--first { justify-content: flex-start; }') > css.indexOf('justify-content: flex-end;'), 'first wins over last, on every width');
+  assert.match(narrow, /&--last \{ margin-left: auto; \}\n\n\s+\/\/[^\n]*\n\s+&--first \{\n\s+flex-basis: {2}100%;\n\s+margin-left: 0;/, 'and a phone\'s wrapped row does not push it either');
+  // The row's content takes the cell's width, so a phone's Open sits at its end whatever the title's length.
+  const page = source('pages/WorkspacesPage.vue');
+
+  assert.match(page, /<Row\n\s+v-if="col === 0"\n\s+gap="3"\n\s+align="baseline"\n\s+fill\n\s+>/);
+  // Something new is still said: the Open pulses, and a screen reader hears it, from a box that takes no room.
+  assert.match(page, /<UiText\n\s+v-if="row\.fresh"\n\s+sr-only\n\s+>\n\s+Something new you have not seen\./);
+  assert.match(page, /:pulse="row\.fresh"/);
+  assert.match(source('ui/base/UiText.vue'), /&--sr-only \{\n\s+position: {4}absolute;\n\s+width: {7}1px;\n\s+height: {6}1px;/);
 });

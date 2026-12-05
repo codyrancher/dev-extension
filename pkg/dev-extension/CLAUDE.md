@@ -351,8 +351,17 @@ which publishes two branches, each one commit replaced by every promotion:
   repository on branch `charts` (the other route). Each chart carries a README (Rancher's DETAIL, from
   `scripts/chart-readme.md`), names the default skills repository, and its icon is `.../charts/icon.svg`.
 - **`plugin`, the bundles**: `extensions/dev-extension/<v>/` (files.txt and plugin/) and `<v>.tgz`, about 14 MB a version,
-  for exactly the versions the catalog lists. Rancher never clones it: each chart's `endpoint` and `compressedEndpoint`
-  are `https://raw.githubusercontent.com/<owner>/<name>/plugin/extensions/dev-extension/<v>` (and `.tgz`), fetched file by file.
+  for exactly the versions the catalog lists, and an empty `.nojekyll`. Rancher never clones it: GitHub Pages serves it
+  (set once in the repository's settings: from the `plugin` branch, root, legacy build), and each chart's `endpoint` and
+  `compressedEndpoint` are `https://<owner, lowercased>.github.io/<name>/extensions/dev-extension/<v>` (and `.tgz`), fetched
+  file by file. **Why Pages** (lap 5's R1, 2026-12-05): until Rancher has cached a UIPlugin it proxies the plugin's files
+  from the endpoint, and raw.githubusercontent.com serves `.js` as `text/plain` with `x-content-type-options: nosniff`,
+  which Chromium refuses to run, so a Reload pressed a few seconds after the install loaded no Workbench; Pages serves
+  it as `application/javascript`. The `.nojekyll` has Pages serve the files as they are: Jekyll drops `_`-prefixed files
+  and slows every deploy. The catalog stays on raw.githubusercontent.com, which Rancher reads server side. Charts promoted
+  before Pages name the branch's raw files (`https://raw.githubusercontent.com/<owner>/<name>/plugin/...`), which serve
+  the same tree, so they stay listed with their bundles and age out with the newest 20; a Rancher that installed one
+  fetches its files from there whenever its plugin cache is rebuilt.
 - **No tags.** Rancher v2.16 clones a Git repository with go-git under a two-minute limit for the whole clone, and go-git
   fetches every tag the repository advertises, with its history, whatever the branch and depth: with the 367 old
   `dev-extension-0.3.*` tags the clone was 2.8 GB and the repository stayed "Downloading" (2026-12-03). Never push a tag
@@ -361,22 +370,25 @@ which publishes two branches, each one commit replaced by every promotion:
 **Never copy this repository's `charts` to it**: those charts point at this cluster's in-cluster address, so the extension
 never loads elsewhere, and the site guard refuses them. Once `/live` says a release is `verified`, run
 `scripts/promote-release.mjs` with `--github <owner/name>` (`--branch` and `--plugin-branch`, default `charts` and
-`plugin`; or `--url` and `--plugin-url` for two https sites that are not GitHub), `--site` and `--plugin-site` (a clone of
-each branch, or a directory that does not exist yet), `--skills-repo <owner/name>` (written into the chart;
-`--no-skills-repo` to publish without one, which it otherwise refuses) and, when the catalog holds a layout the guard
-refuses (the first promotion of the split, whose `charts` still holds the bundles), `--fresh` (both trees from nothing).
+`plugin`; `--plugin-raw` for the endpoints on the `plugin` branch's raw files instead of Pages; or `--url` and
+`--plugin-url` for two https sites that are not GitHub), `--site` and `--plugin-site` (a clone of each branch, or a
+directory that does not exist yet), `--skills-repo <owner/name>` (written into the chart; `--no-skills-repo` to publish
+without one, which it otherwise refuses) and, when the catalog holds a layout the guard refuses (the first promotion of
+the split, whose `charts` still holds the bundles), `--fresh` (both trees from nothing).
 It refuses a version that is not verified here, and a GitHub repository that advertises any tag (`git ls-remote --tags`,
 anonymously). It reads the verified plugin from the in-cluster repository and lays it out with `release-site.sh` (with
 `PLUGIN_URL`, the bundles go to a tree of their own): the publish guard over the tree, the build and the new chart, then
 `publish-guard.mjs --site` over both trees as they will be served, which refuses any URL that is not https, a private,
 loopback or link-local address, a `*.svc`, `*.cluster.local`, `*.local` or `*.internal` name, an sslip.io or nip.io host,
-an icon outside the catalog, a plugin endpoint that is not its own version's on the plugin site, personal data or a
+an icon outside the catalog, a plugin endpoint that is not its own version's on the plugin site (Pages, or for a chart
+from before it the raw `plugin` branch, `--legacy-plugin-base`; the newest version on Pages), personal data or a
 credential; any file in the catalog but the index, the icon and the chart archives (a bundle above all), a catalog over
-2 MB, and a plugin tree that does not hold exactly the listed versions' bundles. The sites' own addresses are excused only
-as whole URLs in the chart and index. The newest 20 versions are kept on both, each tree one commit on its branch, left
-in `--site` and `--plugin-site` with the commit it replaces fetched in (`refs/published`), so the push sends only the new
-version; helm is `$HELM`, `helm`, or v3.16.3 fetched and checked against its sha256. It never touches this repository's
-`charts`, dev-release or the installed release. A bundle hit the built allowlist excuses by an exact count
+2 MB, and a plugin tree that does not hold exactly the listed versions' bundles and an empty `.nojekyll` (which a
+`*.github.io` plugin base must have). The sites' own addresses are excused only as whole URLs in the chart and index.
+The newest 20 versions are kept on both, each tree one commit on its branch, left in `--site` and `--plugin-site` with
+the commit it replaces fetched in (`refs/published`), so the push sends only the new version; helm is `$HELM`, `helm`,
+or v3.16.3 fetched and checked against its sha256. It never touches this repository's `charts`, dev-release or the
+installed release. A bundle hit the built allowlist excuses by an exact count
 (`scripts/publish-guard-allowlist.json`: the SUSE hosts, three in 0.3.876) is recounted when a release changes it. It is
 not dev-api's: dev-api has no room left under its size.
 
@@ -396,7 +408,9 @@ test -z "$(git ls-remote --tags "$GH")" && echo "no tags left"
 
 Then each promotion, from `lte-live`'s pod (its git credentials), with the version /live says is verified. The clones are
 anonymous; the first time, `plugin` does not exist yet, so the block lays out both trees `--fresh` and its lease says
-`plugin` must not exist:
+`plugin` must not exist. Pages takes a minute or more to deploy a `plugin` push, so between the two pushes
+`scripts/wait-plugin-served.mjs` asks Pages for the version's `files.txt` and `.umd.min.js` every ten seconds until both
+answer 200 with the script served as JavaScript, and gives up after ten minutes:
 
 ```bash
 cd /workspaces/lte-live/dashboard && /workspaces/lte-live/bin/dev-shell '
@@ -404,27 +418,31 @@ set -e
 V=<version>
 U=$(git remote get-url public); PUB=${U#https://github.com/}; PUB=${PUB%.git}; GH=https://github.com/$PUB.git
 RAW=https://raw.githubusercontent.com/$PUB
+PAGES=https://$(printf %s "${PUB%/*}" | tr "[:upper:]" "[:lower:]").github.io/${PUB#*/}
 W=$(mktemp -d); SITE=$W/charts; PSITE=$W/plugin
 git clone -q --branch charts --single-branch --depth 1 "$GH" "$SITE"
 OLD=$(git -C "$SITE" rev-parse HEAD)
 POLD=$(git ls-remote --heads "$GH" plugin | cut -f1)
 if [ -n "$POLD" ]; then git clone -q --branch plugin --single-branch --depth 1 "$GH" "$PSITE"; FRESH=; else FRESH=--fresh; fi
 node scripts/promote-release.mjs --version "$V" --site "$SITE" --plugin-site "$PSITE" --github "$PUB" --skills-repo "${PUB%/*}/ai-skills" $FRESH
-node scripts/publish-guard.mjs --site "$SITE" --base "$RAW/charts" --plugin-site "$PSITE" --plugin-base "$RAW/plugin" --allow-site "$RAW/charts" --allow-site "$RAW/plugin" --allow-value "${PUB%/*}/ai-skills"
+node scripts/publish-guard.mjs --site "$SITE" --base "$RAW/charts" --plugin-site "$PSITE" --plugin-base "$PAGES" --legacy-plugin-base "$RAW/plugin" --allow-site "$RAW/charts" --allow-site "$PAGES" --allow-site "$RAW/plugin" --allow-value "${PUB%/*}/ai-skills"
 grep -E "^ +(icon|version):|^ +- " "$SITE/index.yaml"
 tar -xzOf "$SITE/assets/dev-extension/dev-extension-$V.tgz" dev-extension/values.yaml | grep -E "ndpoint|default-skills"
 du -sb --exclude=.git "$SITE" "$PSITE"
 git -C "$PSITE" push --force-with-lease=plugin:"$POLD" "$GH" plugin:plugin
+node scripts/wait-plugin-served.mjs --base "$PAGES" --version "$V"
 git -C "$SITE" push --force-with-lease=charts:"$OLD" "$GH" charts:charts
 '
 ```
 
-The bundles go first, so the catalog never lists a version whose bundle is not served. Each push replaces a branch of
-one commit, so it is always a force-push; the lease is the sha the clone saw (empty: the branch must not exist yet), so
-a branch that moved since is refused rather than overwritten. If the `charts` push is refused, run the block again: the
-next promotion drops a bundle no chart lists. After the push, `curl -sfI "$RAW/plugin/extensions/dev-extension/$V.tgz"` and
-`curl -sf "$RAW/charts/index.yaml"` answer within a few minutes (GitHub's cache), and a Rancher that added the repository
-lists the version once it reads it again.
+The bundles go first, and the catalog only once Pages serves them, so the catalog never lists a version whose bundle is
+not served. If the wait gives up, `charts` is not pushed and nothing lists the new bundle: say so, check the repository's
+"pages build and deployment" run, and run the block again once Pages serves. A script served with any type but
+JavaScript stops the wait at once, since waiting does not change it. Each push replaces a branch of one commit, so it is
+always a force-push; the lease is the sha the clone saw (empty: the branch must not exist yet), so a branch that moved
+since is refused rather than overwritten. If the `charts` push is refused, run the block again: the next promotion drops
+a bundle no chart lists. After the push, `curl -sf "$RAW/charts/index.yaml"` lists the version within a few minutes
+(GitHub's cache), and a Rancher that added the repository lists it once it reads it again.
 
 **Ship** is the owner's, and only when the person asks for it: there is no Ship button. Follow the release checklist
 in order, and stop at the first step that fails: the shipper's secret store has `GIT_NAME`, `GIT_EMAIL` and
@@ -437,9 +455,9 @@ from a promotion, below, and it carries no tags), then `POST $CLAUDE_HARNESS_API
 that commit in Job `dev-release-<version>` in `lte-live`'s namespace, as its account: the tests, `build-pkg`,
 `scripts/release-site.sh`, and a push of `charts`, but only if the commit is on main. `/live`'s `release` follows
 it. Last, and by hand: once `/live` says the release is `verified`, promote it into the public repository's `charts`
-with the commands in "Promotion to the public site" above (promote, check, force-push `plugin` then `charts`, each with
-its lease; the first time, delete the public repository's tags before); a release that is not promoted stays on this
-cluster only, and nothing promotes by itself. Never push this repository's `charts`, or a tag, to the public repository. Commit only with a commit email in the checkout (`git config user.email`, which provisioning sets from GIT_EMAIL in
+with the commands in "Promotion to the public site" above (promote, check, force-push `plugin`, wait until Pages serves
+it, then force-push `charts`, each with its lease; the first time, delete the public repository's tags before); a
+release that is not promoted stays on this cluster only, and nothing promotes by itself. Never push this repository's `charts`, or a tag, to the public repository. Commit only with a commit email in the checkout (`git config user.email`, which provisioning sets from GIT_EMAIL in
 the owner's secret stores): with none, stop and tell the person rather than commit as nobody. Never run
 publish-local.sh or install-local.sh.
 

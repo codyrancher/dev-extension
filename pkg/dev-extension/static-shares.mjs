@@ -5,8 +5,10 @@
  * The sheet used to build two shares itself, the branch's dashboard and its Storybook, with a card and a "Build and
  * share" button each. The person had moved to the shares an agent makes with the my-rancher-share and
  * my-storybook-share skills (their words: "I don't think we need these specific ones"), so the cards went. A share
- * the sheet built before is still listed, beside the agent's, with the Release it always had. Pure, for
- * tests/static-share-sheet.test.mjs; WorkspaceTools draws it.
+ * the sheet built before is still listed, beside the agent's. Each row is its icon, its name and its link, and a
+ * status word only while it is not serving (the person, the same day: "I don't think we need the open button or the
+ * copy button since we have a link. We could also omit what created it."). Pure, for tests/static-share-sheet.test.mjs;
+ * WorkspaceTools draws it.
  */
 
 /** The sheet's copy (the sheet copy rule): one line on what it is, one on what it is for. */
@@ -41,50 +43,47 @@ const SITE_KINDS = [
   { kind: 'storybook', label: 'Storybook', icon: 'icon-folder' },
 ];
 
-const STATUS_TEXT = { building: 'building', serving: 'serving', failed: 'failed' };
-
-const STATUS_TONE = { serving: 'done', building: 'attention', failed: 'error' };
+/** The word a share that is not serving shows beside its name: its link alone would not say it is still building or has failed. */
+const NOT_SERVING = {
+  building: { text: 'building', tone: 'attention' },
+  failed:   { text: 'failed', tone: 'error' },
+};
 
 /**
  * Every share of the workspace, as the sheet lists them: the two the sheet used to build (`shares`, previews.ts's
  * previewState per kind), only where one exists, then each one an agent made (`agentMade`, previews.ts's agentShares).
- * `ranchers` names the Rancher a built dashboard talks to. Each row: `key`, `title`, `icon`, `status` and its `tone`,
- * `href` to open, `facts` (UiFacts rows, the link first as `Address`), `kind` for a share Release takes down ('' for
- * an agent's, which is managed where it was made) and `agent`.
+ * Each row: `key`, `testid`, `title`, `icon`, `href` (the link, '' while it has no public name), `status`, and
+ * `statusText`, `statusTone` and `statusTitle` for the word shown beside the name, all '' for a serving share. An
+ * agent's share has no state to read (its App carries none), so it shows no word, as a serving one does.
  */
-export function staticSites({ shares = {}, agentMade = [], ranchers = [] } = {}) {
+export function staticSites({ shares = {}, agentMade = [] } = {}) {
   const built = SITE_KINDS.filter(({ kind }) => shares[kind]?.exists).map(({ kind, label, icon }) => {
     const state = shares[kind];
     const status = state.state || 'building';
-    const href = state.host ? `https://${ state.host }` : (state.url || '');
-    const where = state.rancherUrl || '';
-    const whereName = (ranchers.find((r) => r.url === where) || {}).name || '';
-    const facts = [];
-
-    if (href) {
-      facts.push({ k: 'Address', v: href });
-    }
-    facts.push({ k: 'Talks to', v: whereName || where || 'nothing yet' });
-    if (status === 'failed' && state.detail) {
-      facts.push({ k: 'Why', v: state.detail });
-    }
+    const word = status === 'serving' ? null : (NOT_SERVING[status] || { text: status, tone: 'muted' });
 
     return {
-      key: `site:${ kind }`, testid: `static-site-${ kind }`, title: label, icon, status, statusText: STATUS_TEXT[status] || status, tone: STATUS_TONE[status] || 'muted', href, facts, kind, agent: false,
+      key:         `site:${ kind }`,
+      testid:      `static-site-${ kind }`,
+      title:       label,
+      icon,
+      href:        state.host ? `https://${ state.host }` : (state.url || ''),
+      status,
+      statusText:  word?.text || '',
+      statusTone:  word?.tone || '',
+      statusTitle: status === 'failed' ? (state.detail || '') : '',
     };
   });
   const theirs = agentMade.map((share) => ({
-    key:        `agent:${ share.name }`,
-    testid:     'static-site-agent',
-    title:      share.suffix || share.name,
-    icon:       'icon-globe',
-    status:     'agent',
-    statusText: 'made by the agent',
-    tone:       'muted',
-    href:       share.url || '',
-    facts:      [{ k: 'Address', v: share.url || '' }],
-    kind:       '',
-    agent:      true,
+    key:         `agent:${ share.name }`,
+    testid:      'static-site-agent',
+    title:       share.suffix || share.name,
+    icon:        'icon-globe',
+    href:        share.url || '',
+    status:      '',
+    statusText:  '',
+    statusTone:  '',
+    statusTitle: '',
   }));
 
   return [...built, ...theirs];

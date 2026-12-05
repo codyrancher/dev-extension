@@ -895,7 +895,9 @@ function faceOf(state) {
     };
   }
   if (findings?.all) {
-    return { id: 'post-findings', label: `Post ${ plural(findings.all, 'finding') }`, variant: 'primary', external: false };
+    // It names the verdict it posts with, which the caret then leaves out (the person, 2026-12-05: "There's no ask for
+    // changes open in the tab even when I marked comments as good").
+    return { id: 'post-findings', label: findingsAlone(faceVerdict(state), findings.all), variant: 'primary', external: false };
   }
   const reply = repliesFace();
 
@@ -918,6 +920,18 @@ export const POST_ROWS = [
   { verdict: 'shipWithComments', label: 'Post and approve' },
   { verdict: 'postComments', label: 'Post as comments only' },
 ];
+
+/**
+ * The verdict the face's post-findings uses: the stage's own (`state.verdict`), asking for changes when it names none,
+ * and comments only on the person's own pull request, where GitHub refuses the others.
+ */
+function faceVerdict(state) {
+  if (state.own) {
+    return 'postComments';
+  }
+
+  return POST_ROWS.some((r) => r.verdict === state.verdict) ? state.verdict : 'requestChanges';
+}
 
 /** A POST_ROWS verdict's words for the findings alone, counted: "Post 1 finding as comments only". */
 function findingsAlone(verdict, n) {
@@ -972,7 +986,7 @@ export function prMenu(state = {}) {
     }
     if (findings?.all && !toGo(findings)) {
       // The person's own pull request posts as comments only (GitHub refuses the rest), and its face never posts.
-      const used = state.own ? '' : POST_ROWS.some((r) => r.verdict === state.verdict) ? state.verdict : 'requestChanges';
+      const used = state.own ? '' : faceVerdict(state);
       const rows = state.own ? POST_ROWS.filter((r) => r.verdict === 'postComments') : POST_ROWS;
 
       // Beside drafted replies each row counts what it posts, so posting the findings alone reads as that.

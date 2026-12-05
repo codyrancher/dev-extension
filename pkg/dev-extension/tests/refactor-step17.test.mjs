@@ -875,7 +875,9 @@ test('the page reads each row\'s identity: the nav group, the search, My Work\'s
     assert.doesNotMatch(code, /pr-\(\\d|issue-\(\\d|sure-\\d|has\(`(lte-)?issue-|includes\(base\)/, file);
   }
   // Where each reader reads it.
-  assert.match(read('components/DevSidebar.vue'), /const is = identityOf\(workspace\);\n\n\s+return \[\n\s+is\.issue,\n\s+is\.pr,/);
+  // The search, the nav's and the Workspaces page's alike (workspace-inventory.mjs since 2026-12-05).
+  assert.match(read('workspace-inventory.mjs'), /const is = identityOf\(workspace\);\n\n\s+return \[\n\s+is\.issue,\n\s+is\.pr,/);
+  assert.match(read('components/DevSidebar.vue'), /return workspaceHits\(workspace, this\.statuses\[workspace\.name\], this\.search\);/);
   assert.match(read('workspace-rail.ts'), /export async function gatherEvidence\(workspace: string, status: WorkspaceStatus, stage: Stage, onUpdate\?: \(sections: EvidenceSection\[\], done: boolean\) => void, out\?: \{ failed: Failed \}, issue = 0\)/);
   assert.match(read('components/WorkspaceRail.vue'), /\}, out, this\.issue\);/);
   assert.match(read('pages/WorkspaceDetail.vue'), /identity\(\) \{\n\s+return this\.workspace \? identityOf\(this\.workspace\) : workspaceIdentity\(this\.wsName\);/);

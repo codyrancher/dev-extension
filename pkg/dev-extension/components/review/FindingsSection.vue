@@ -49,6 +49,8 @@ import { NarrowMixin } from '../../design/narrow';
 import ask from '../ask';
 import ThreadCard from '../pr/ThreadCard.vue';
 import CommentDiscussion from '../pr/CommentDiscussion.vue';
+import DiscussButton from '../DiscussButton.vue';
+import { discussPress } from '../../discussion-button.mjs';
 import {
   Box, Divider, Row, Spacer, Stack, StickyBar, UiActionSheet, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiFeedRow, UiIconButton,
   UiLinkAction, UiMenu, UiModalHead, UiPager, UiSplitButton, UiText, UiTextarea, UiToast,
@@ -70,7 +72,7 @@ export default {
 
   components: {
     Box, Divider, Row, Spacer, Stack, StickyBar, UiActionSheet, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiFeedRow, UiIconButton, UiLinkAction, UiMenu,
-    UiModalHead, UiPager, UiSplitButton, UiText, UiTextarea, UiToast, ThreadCard, CommentDiscussion,
+    UiModalHead, UiPager, UiSplitButton, UiText, UiTextarea, UiToast, ThreadCard, CommentDiscussion, DiscussButton,
   },
 
   mixins: [ask, NarrowMixin],
@@ -215,6 +217,8 @@ export default {
 
   data() {
     return {
+      /** Which findings' discussions are on screen (CommentDiscussion `shown`): its Discuss hides those, shows the rest. */
+      discussShown: {},
       editingId: 0,
       editDraft: '',
       busy:      0,
@@ -1036,6 +1040,36 @@ export default {
       this.$emit('discuss-finding', c.id, open);
     },
 
+    /**
+     * A finding's Discuss (DiscussButton): its discussion hidden when it is on screen, shown when it is there folded or
+     * with its phone dialog down, and opened otherwise, reattached to the conversation it had (`sessions`) when it had one.
+     */
+    pressDiscuss(c) {
+      const act = discussPress({ discussing: !!this.open[c.id], shown: !!this.discussShown[c.id] });
+
+      if (act === 'show') {
+        this.discussionHeld[c.id]?.show();
+      } else {
+        this.toggleDiscuss(c);
+      }
+    },
+
+    /** A finding's discussion, as it mounts and goes: what its Discuss shows. */
+    holdDiscussion(id, el) {
+      if (!this.discussionHeld) {
+        this.discussionHeld = {};
+      }
+      if (el) {
+        this.discussionHeld[id] = el;
+      } else {
+        delete this.discussionHeld[id];
+      }
+    },
+
+    discussionOnScreen(id, on) {
+      this.discussShown = { ...this.discussShown, [id]: on };
+    },
+
     onDiscuss(key, open) {
       this.$emit('discuss', key, open);
     },
@@ -1452,15 +1486,13 @@ export default {
                     >
                       Edit
                     </UiButton>
-                    <UiButton
+                    <DiscussButton
                       :size="narrow ? 'large' : 'small'"
-                      variant="secondary"
-                      :aria-expanded="open[c.id] ? 'true' : 'false'"
+                      :session="talks[c.id] || ''"
+                      :open="!!open[c.id] && !!discussShown[c.id]"
                       data-testid="finding-discuss"
-                      @click="toggleDiscuss(c)"
-                    >
-                      Discuss
-                    </UiButton>
+                      @click="pressDiscuss(c)"
+                    />
                     <!-- A phone: Delete in sight beside the others (the person, 2026-11-28); a desktop keeps it behind ⋯. -->
                     <UiButton
                       v-if="narrow"
@@ -1496,6 +1528,7 @@ export default {
                 </Box>
                 <CommentDiscussion
                   v-if="c.local && open[c.id]"
+                  :ref="(el) => holdDiscussion(c.id, el)"
                   :pr="prNumber"
                   :repo="repo"
                   :workspace="workspace"
@@ -1503,6 +1536,7 @@ export default {
                   :session="talks[c.id] || ''"
                   :collapsed="!!collapsed[c.id]"
                   @session="onSession(c.id, $event)"
+                  @shown="(on) => discussionOnScreen(c.id, on)"
                   @close="toggleDiscuss(c)"
                 />
               </template>

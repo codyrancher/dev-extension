@@ -22,15 +22,19 @@ test('D1, design 6: one status line, directly above the composer, says what is r
   assert.ok(pane.indexOf('ref="stripBox"') < pane.indexOf('data-testid="chat-status-row"'), 'the list just above the status row');
   assert.doesNotMatch(pane, /data-testid="chat-subagents-toggle"/, 'no chip: the count is said in one element');
   assert.doesNotMatch(pane, /is waiting on \$\{/, 'and no box saying it again');
-  // The view switch: back at the conversation's top right on hover or focus, for both views (the person,
-  // 2026-11-27: "I preferred having the terminal/chat toggle in the top right on hover"); a row of its own on touch.
+  // The view switch: in the header of the view the conversation is in (the person, 2026-12-05: "the terminal/chat
+  // toggle needs to go into the header"), which the pane claims (conversation-head.ts); it covered the first message
+  // and its Copy at the top right, and took a row of its own on a phone. A view with no header gets it above the
+  // transcript, never over it.
   assert.doesNotMatch(pane, /<slot name="views" \/>/, 'not in the status row');
   const term = source('components/PodTerminal.vue');
 
-  assert.match(term, /<Box\n\s*:anchor="coarse \? '' : 'top-inset'"\n\s*:hover-reveal="!coarse"/, 'over the chat and the terminal alike');
+  assert.match(term, /inject: \{ conversationHead: \{ from: CONVERSATION_HEAD, default: null \} \},/);
+  assert.match(term, /this\.conversationHead\?\.claim\(\{\n\s+uid: {5}this\.\$\.uid,\n\s+session: \(\) => this\.session,\n\s+view: {4}\(\) => this\.view,\n\s+setView: \(view\) => this\.setView\(view\),/);
+  assert.match(term, /<Box\n\s*v-if="!conversationHead"\n\s*pad="1"\n\s*gutter="transcript"\n\s*compact\n\s*>/, 'no header: above the transcript, not anchored over it');
+  assert.doesNotMatch(term, /top-inset|hover-reveal|coarse \?/, 'nothing floats over the first message');
   assert.doesNotMatch(term, /<template #views>/);
-  assert.equal((term.match(/v-for="v in VIEWS"/g) || []).length, 1, 'one switch');
-  assert.match(source('ui/layout/Box.vue'), /&--anchor-top-inset \{\n\s+position: absolute;\n\s+top: {6}var\(--dev-space-1\);\n\s+right: {4}var\(--dev-transcript-inset, 16px\);/, 'its right edge on the one inset');
+  assert.equal((term.match(/<UiSegmented\b/g) || []).length, 1, 'one switch');
   // The only thing over the transcript is the way back from a subagent's own.
   assert.match(pane, /<Box\n\s*v-if="view !== 'main'"\n\s*gutter="transcript"\n\s*pad="1"\n\s*compact\n\s*>\n\s*<Row\n\s*gap="2"\n\s*align="center"\n\s*data-testid="chat-subagent-bar"/);
 

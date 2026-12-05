@@ -5,14 +5,16 @@
 // anywhere else. Since 2026-12-03 the public site is two branches: `charts` holds the catalog alone (index.yaml, the
 // icon, the chart archives), so that Rancher v2.16's go-git clone, which has two minutes for the whole of it, stays
 // small; the bundles are on `plugin`, which Rancher fetches file by file; and the repository carries no tags, which
-// go-git would fetch with their history (2.8 GB with 367 of them).
+// go-git would fetch with their history (2.8 GB with 367 of them). Since lap 5's R1 (2026-12-05) GitHub Pages serves
+// `plugin`, with an empty .nojekyll, because raw.githubusercontent.com serves a script as text/plain behind nosniff.
 //
 // Checked here, in node:
 //   - the public URL rules of scripts/publish-guard.mjs, one by one, and the site's own addresses excused only as whole
 //     URLs in the chart;
 //   - the catalog and plugin rules of the site pass: no bundle and nothing else in the catalog, its budget, each
-//     chart's endpoints on the plugin site, and the plugin tree holding exactly the listed versions' bundles;
-//   - release-promote.mjs's GitHub bases, the tag refusal and the chart README it renders;
+//     chart's endpoints on the plugin site, and the plugin tree holding exactly the listed versions' bundles and an
+//     empty .nojekyll, which a Pages base must have;
+//   - release-promote.mjs's GitHub and Pages bases, the tag refusal and the chart README it renders;
 //   - scripts/release-site.sh run whole for a public site with a stand-in helm: the endpoints, icon, README and default
 //     skills repository in the chart, the bundles in a tree of their own, a clean site guard, a stray bundle dropped,
 //     an https site without a plugin site refused, and a site still holding a version laid out for the in-cluster
@@ -30,14 +32,17 @@ import {
   publishUrlHits, publishGuardUnsite, publishGuardSiteUrls, publishPrivateV4, publishGuard, PUBLISH_URL_RULES, PUBLISH_CATALOG_BUDGET,
 } from '../../../scripts/publish-guard.mjs';
 import {
-  releasePromoteGithubBase, releasePromoteReadme, releasePromoteTagsRefusal, RELEASE_PROMOTE_ADDRESS_STYLE, RELEASE_PROMOTE_BRANCH, RELEASE_PROMOTE_PLUGIN_BRANCH,
+  releasePromoteGithubBase, releasePromotePagesBase, releasePromoteReadme, releasePromoteTagsRefusal, RELEASE_PROMOTE_ADDRESS_STYLE, RELEASE_PROMOTE_BRANCH, RELEASE_PROMOTE_PLUGIN_BRANCH,
 } from '../release-promote.mjs';
 import { fakeBuild } from './livedev-p5b-site.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = path.join(PKG, '..', '..');
 const BASE = 'https://raw.githubusercontent.com/octo-org/dev-extension/charts';
-const PLUGIN_BASE = 'https://raw.githubusercontent.com/octo-org/dev-extension/plugin';
+/** The plugin site as promote-release.mjs derives it for octo-org/dev-extension: GitHub Pages. */
+const PLUGIN_BASE = 'https://octo-org.github.io/dev-extension';
+/** The `plugin` branch's raw files, the plugin site before lap 5 and with --plugin-raw. */
+const RAW_PLUGIN_BASE = 'https://raw.githubusercontent.com/octo-org/dev-extension/plugin';
 const rules = (text, opts) => publishUrlHits(text, opts).map((h) => h.rule);
 // A public address, put together at run time so this file never holds one whole (the tree's guard would flag it).
 const PUBLIC_V4 = ['93', '184', '216', '34'].join('.');
@@ -113,6 +118,48 @@ test('with a plugin base, the endpoints must be under it and the icon under the 
   assert.deepEqual(rules('  endpoint: http://10.43.200.80/extensions/dev-extension/1.0.0', both), ['not-https', 'private-address', 'outside-plugin']);
 });
 
+test('lap 5\'s R1: a plugin base on GitHub Pages passes the host rules, which still refuse everything they refused', () => {
+  const pages = { base: BASE, pluginBase: PLUGIN_BASE };
+
+  assert.deepEqual(rules(`  endpoint: ${ PLUGIN_BASE }/extensions/dev-extension/1.0.0`), [], 'a *.github.io host is a public one');
+  assert.deepEqual(rules(`  endpoint: ${ PLUGIN_BASE }/extensions/dev-extension/1.0.0`, pages), []);
+  assert.deepEqual(rules(`  compressedEndpoint: "${ PLUGIN_BASE }/extensions/dev-extension/1.0.0.tgz"`, pages), []);
+  assert.deepEqual(rules(`  endpoint: ${ RAW_PLUGIN_BASE }/extensions/dev-extension/1.0.0`, pages), ['outside-plugin'], 'the raw branch where Pages is expected');
+  assert.deepEqual(rules('  endpoint: https://other-org.github.io/dev-extension/extensions/dev-extension/1.0.0', pages), ['outside-plugin'], 'another owner\'s Pages');
+  assert.deepEqual(rules('  endpoint: https://octo-org.github.io/dev-extension-priv/extensions/dev-extension/1.0.0', pages), ['outside-plugin'], 'another repository\'s Pages');
+  for (const [line, want] of [
+    ['http://octo-org.github.io/dev-extension/x', ['not-https']],
+    ['https://octo-org.github.io.svc/x', ['internal-host']],
+    ['https://octo-org.github.io.internal/x', ['internal-host']],
+    ['https://octo-org.github.io.local/x', ['internal-host']],
+    ['https://octo-org.github.io.nip.io/x', ['instance-address']],
+    ['https://octo-org.github.io.sslip.io/x', ['instance-address']],
+  ]) {
+    assert.deepEqual(rules(line), want, line);
+  }
+  // Pages is excused as its whole base, never the host alone.
+  assert.deepEqual(publishGuardSiteUrls(PLUGIN_BASE), [PLUGIN_BASE]);
+  const blanked = publishGuardUnsite(`  endpoint: ${ PLUGIN_BASE }/extensions/dev-extension/1.0.0\nother: https://octo-org.github.io/elsewhere\n`, [BASE, PLUGIN_BASE]).split('\n');
+
+  assert.match(blanked[0], /^ {2}endpoint: #+\/extensions\/dev-extension\/1\.0\.0$/);
+  assert.equal(blanked[1], 'other: https://octo-org.github.io/elsewhere', 'another path on the same host is still scanned');
+});
+
+test('lap 5\'s R1: with a legacy plugin base, an endpoint may be under it or under the plugin base, and nothing else may', () => {
+  const both = { base: BASE, pluginBase: PLUGIN_BASE, legacyPluginBase: RAW_PLUGIN_BASE };
+
+  assert.deepEqual(rules(`  endpoint: ${ PLUGIN_BASE }/extensions/dev-extension/1.0.0`, both), []);
+  assert.deepEqual(rules(`  endpoint: ${ RAW_PLUGIN_BASE }/extensions/dev-extension/1.0.0`, both), []);
+  assert.deepEqual(rules(`  compressedEndpoint: ${ RAW_PLUGIN_BASE }/extensions/dev-extension/1.0.0.tgz`, both), []);
+  assert.deepEqual(rules('  endpoint: https://bundles.example.org/dev/extensions/dev-extension/1.0.0', both), ['outside-plugin'], 'a third base');
+  assert.deepEqual(rules(`  endpoint: ${ BASE }/extensions/dev-extension/1.0.0`, both), ['outside-plugin'], 'the catalog\'s branch');
+  assert.deepEqual(rules(`icon: ${ RAW_PLUGIN_BASE }/icon.svg`, both), ['outside-site'], 'the legacy base is the bundles\' only');
+  const guard = (...args) => spawnSync(process.execPath, [path.join(REPO, 'scripts', 'publish-guard.mjs'), ...args], { encoding: 'utf8' }).status;
+
+  assert.equal(guard('--legacy-plugin-base', RAW_PLUGIN_BASE), 2, 'only with --site');
+  assert.equal(guard('--site', '/nonexistent', '--base', BASE, '--plugin-site', '/nonexistent', '--plugin-base', PLUGIN_BASE, '--legacy-plugin-base', 'http://10.43.200.80'), 2, 'never an http one');
+});
+
 test('the site\'s own addresses are excused as whole URLs only: each raw base and the repository page, nothing else', () => {
   assert.deepEqual(publishGuardSiteUrls(BASE), [BASE, 'https://github.com/octo-org/dev-extension']);
   assert.deepEqual(publishGuardSiteUrls('https://charts.example.org/dev'), ['https://charts.example.org/dev']);
@@ -135,16 +182,17 @@ test('the site\'s own addresses are excused as whole URLs only: each raw base an
 
   assert.match(two[0], /^icon: #+\/icon\.svg$/);
   assert.match(two[1], /^ {2}endpoint: #+\/extensions\/dev-extension\/1\.0\.0$/);
-  assert.match(publishGuardUnsite(`  endpoint: ${ PLUGIN_BASE }/x`, BASE), /octo-org\/dev-extension\/plugin\/x$/, 'the plugin site only when it is given');
+  assert.match(publishGuardUnsite(`  endpoint: ${ PLUGIN_BASE }/x`, BASE), /octo-org\.github\.io\/dev-extension\/x$/, 'the plugin site only when it is given');
 });
 
 // ── The GitHub site and its README ──────────────────────────────────────────────────────────────────
 
-test('the public site is the repository\'s `charts` and `plugin` branches on raw.githubusercontent.com, and its README leads with the Helm index URL', () => {
+test('the public site is the repository\'s `charts` branch on raw.githubusercontent.com and `plugin` on Pages, and its README leads with the Helm index URL', () => {
   assert.equal(RELEASE_PROMOTE_BRANCH, 'charts');
   assert.equal(RELEASE_PROMOTE_PLUGIN_BRANCH, 'plugin');
   assert.equal(releasePromoteGithubBase('octo-org/dev-extension'), BASE);
-  assert.equal(releasePromoteGithubBase('octo-org/dev-extension', RELEASE_PROMOTE_PLUGIN_BRANCH), PLUGIN_BASE);
+  assert.equal(releasePromoteGithubBase('octo-org/dev-extension', RELEASE_PROMOTE_PLUGIN_BRANCH), RAW_PLUGIN_BASE);
+  assert.equal(releasePromotePagesBase('octo-org/dev-extension'), PLUGIN_BASE);
   for (const bad of ['', 'octo-org', 'https://github.com/octo-org/dev-extension', 'a/b/c', 'octo org/x']) {
     assert.equal(releasePromoteGithubBase(bad), '', bad);
   }
@@ -174,6 +222,16 @@ test('the public site is the repository\'s `charts` and `plugin` branches on raw
   assert.ok(other.includes(`\n\n**Index URL:**\n\n${ block('https://charts.example.org') }\n\n3. `));
   assert.doesNotMatch(other, /Git Repo|Git Branch/, 'a site that is not GitHub has no Git route');
   assert.doesNotMatch(template, /http:\/\/|\bDev\b/, 'https only, and the product is Workbench');
+});
+
+test('lap 5\'s R1: the plugin site is the repository\'s GitHub Pages site, its owner lowercased as Pages names the host', () => {
+  assert.equal(releasePromotePagesBase('Octo-Org/dev-extension'), PLUGIN_BASE);
+  assert.equal(releasePromotePagesBase('OCTO-ORG/dev-extension'), PLUGIN_BASE);
+  assert.equal(releasePromotePagesBase('octo-org/Dev-Extension'), 'https://octo-org.github.io/Dev-Extension', 'the path is the name as it is');
+  assert.equal(releasePromotePagesBase('Octo-Org/octo-org.github.io'), 'https://octo-org.github.io', 'a user site is served at the host\'s root');
+  for (const bad of ['', 'octo-org', 'https://github.com/octo-org/dev-extension', 'a/b/c', 'octo org/x', 'octo.org/x']) {
+    assert.equal(releasePromotePagesBase(bad), '', bad);
+  }
 });
 
 test('a promotion to GitHub is refused while the repository advertises any tag, or when its tags cannot be read', () => {
@@ -233,7 +291,7 @@ function siteRigFor(top) {
   for (const v of ['9.9.8', '9.9.9']) {
     fakeBuild(path.join(root, 'dist-pkg', `dev-extension-${ v }`), v);
   }
-  const run = (version, repoUrl, { pluginUrl = PLUGIN_BASE, keep = '20' } = {}) => spawnSync('bash', [path.join(scripts, 'release-site.sh'), path.join(top, 'work'), root, version], {
+  const run = (version, repoUrl, { pluginUrl = PLUGIN_BASE, keep = '20', legacy = '' } = {}) => spawnSync('bash', [path.join(scripts, 'release-site.sh'), path.join(top, 'work'), root, version], {
     cwd:      path.join(top, 'work'),
     encoding: 'utf8',
     env:      {
@@ -241,6 +299,7 @@ function siteRigFor(top) {
       PKG:                 'dev-extension',
       REPO_URL:            repoUrl,
       PLUGIN_URL:          pluginUrl,
+      LEGACY_PLUGIN_URL:   legacy,
       KEEP:                keep,
       HELM:                path.join(top, 'helm'),
       GUARD_TREE:          REPO,
@@ -290,11 +349,13 @@ test('release-site.sh lays a public site out as two trees: the catalog alone on 
     // The catalog is what Rancher reads or clones: its index, its icon and the chart archives, nothing else.
     assert.deepEqual(served(site), ['assets/dev-extension/dev-extension-9.9.9.tgz', 'icon.svg', 'index.yaml']);
     assert.deepEqual(served(plugin), [
+      '.nojekyll',
       'extensions/dev-extension/9.9.9.tgz',
       'extensions/dev-extension/9.9.9/files.txt',
       ...fs.readFileSync(path.join(plugin, 'extensions/dev-extension/9.9.9/files.txt'), 'utf8').split('\n').filter(Boolean).map((f) => `extensions/dev-extension/9.9.9/${ f }`),
     ].sort());
     assert.ok(!served(plugin).some((f) => /report\.html$/.test(f)));
+    assert.equal(fs.statSync(path.join(plugin, '.nojekyll')).size, 0, 'Pages serves the files as they are, without Jekyll');
     for (const [dir, branch] of [[site, 'charts'], [plugin, 'plugin']]) {
       assert.equal(gitIn(dir, 'rev-list', '--count', 'HEAD'), '1', `${ branch }: one commit, for the shipper to publish`);
       assert.equal(gitIn(dir, 'rev-parse', '--abbrev-ref', 'HEAD'), branch);
@@ -368,6 +429,146 @@ test('the site guard refuses a bundle or a stray file in the catalog, a catalog 
     assert.ok((await lines()).includes('plugin: extensions/dev-extension/9.9.9: the catalog lists it, and its bundle is incomplete'));
     fs.rmSync(ext(plugin, '9.9.9'), { recursive: true });
     assert.ok((await lines()).includes('plugin: extensions/dev-extension/9.9.9: the catalog lists it, and its bundle is not here'));
+  } finally {
+    fs.rmSync(top, { recursive: true, force: true });
+  }
+});
+
+test('lap 5\'s R1: the plugin tree holds one file beside the bundles, an empty .nojekyll that a Pages base must have, and a raw plugin base is refused where Pages is expected', { timeout: 180_000 }, async() => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'public-charts-'));
+
+  try {
+    const { run, site, plugin } = siteRigFor(top);
+    const first = run('9.9.9', BASE);
+
+    assert.equal(first.status, 0, first.stderr);
+    const lines = async(more) => (await guardBoth(site, plugin, more)).lines;
+    const nojekyll = path.join(plugin, '.nojekyll');
+
+    assert.deepEqual(await lines(), []);
+    fs.writeFileSync(nojekyll, 'x\n');
+    assert.deepEqual(await lines(), ['plugin: .nojekyll: not empty']);
+    fs.rmSync(nojekyll);
+    assert.deepEqual(await lines(), ['plugin: .nojekyll: missing, so GitHub Pages would run Jekyll over the bundles']);
+    fs.writeFileSync(nojekyll, '');
+    // Anything else beside the bundles, a .nojekyll anywhere but the root included, is still refused.
+    for (const extra of ['_config.yml', '.nojekyll.bak', 'index.html', 'extensions/.nojekyll', 'extensions/dev-extension/9.9.9/.nojekyll']) {
+      fs.writeFileSync(path.join(plugin, extra), '');
+      assert.deepEqual(await lines(), [`plugin: ${ extra }: a file outside the plugin bundles`], extra);
+      fs.rmSync(path.join(plugin, extra));
+    }
+    // The version laid out for the raw `plugin` branch, as before lap 5 (--plugin-raw): refused against the Pages base.
+    unGit(site, plugin);
+    const raw = run('9.9.9', BASE, { pluginUrl: RAW_PLUGIN_BASE });
+
+    assert.equal(raw.status, 0, raw.stderr);
+    assert.match(chartFile(site, '9.9.9', 'values.yaml'), /\n {2}endpoint: https:\/\/raw\.githubusercontent\.com\/octo-org\/dev-extension\/plugin\/extensions\/dev-extension\/9\.9\.9\n/);
+    const refused = await lines();
+
+    assert.ok(refused.includes('site: assets/dev-extension/dev-extension-9.9.9.tgz: its plugin endpoints are not dev-extension 9.9.9\'s on the plugin site'), refused.join('\n'));
+    assert.equal(refused.filter((l) => /^site: assets\/dev-extension\/dev-extension-9\.9\.9\.tgz:dev-extension\/values\.yaml:\d+: a plugin endpoint outside the plugin site$/.test(l)).length, 2, refused.join('\n'));
+    // Against its own base it passes, where a .nojekyll is allowed and not required.
+    const own = { pluginBase: RAW_PLUGIN_BASE, allowSite: [BASE, RAW_PLUGIN_BASE] };
+
+    assert.deepEqual(await lines(own), []);
+    fs.rmSync(nojekyll);
+    assert.deepEqual(await lines(own), []);
+  } finally {
+    fs.rmSync(top, { recursive: true, force: true });
+  }
+});
+
+/** A chart archive on the site rewritten in place: `edit` takes its values.yaml and gives the new one. */
+function rewriteValues(site, version, edit) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'public-charts-chart-'));
+  const archive = path.join(site, 'assets', 'dev-extension', `dev-extension-${ version }.tgz`);
+
+  try {
+    execFileSync('tar', ['-xzf', archive, '-C', scratch]);
+    const values = path.join(scratch, 'dev-extension', 'values.yaml');
+
+    fs.writeFileSync(values, edit(fs.readFileSync(values, 'utf8')));
+    execFileSync('tar', ['-czf', archive, '-C', scratch, 'dev-extension']);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+test('lap 5\'s R1, the move to Pages: a chart promoted before it, on the raw `plugin` branch with its bundle there, stays listed beside a new Pages chart and ages out; anything else is refused', { timeout: 300_000 }, async() => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'public-charts-'));
+
+  try {
+    const { run, site, plugin } = siteRigFor(top);
+    const esc = (u) => u.replace(/[./]/g, '\\$&');
+    const legacy = { legacyPluginBase: RAW_PLUGIN_BASE, allowSite: [BASE, PLUGIN_BASE, RAW_PLUGIN_BASE] };
+    const lines = async(more = legacy) => (await guardBoth(site, plugin, more)).lines;
+    const ext = (...p) => path.join(plugin, 'extensions', 'dev-extension', ...p);
+
+    // 9.9.8 as it was promoted before Pages: its endpoints on the raw `plugin` branch.
+    const old = run('9.9.8', BASE, { pluginUrl: RAW_PLUGIN_BASE });
+
+    assert.equal(old.status, 0, old.stderr);
+    unGit(site, plugin);
+    // Without the legacy base, release-site.sh's own site guard refuses the old chart and commits nothing.
+    const without = run('9.9.9', BASE);
+
+    assert.notEqual(without.status, 0);
+    assert.match(without.stderr, /site: assets\/dev-extension\/dev-extension-9\.9\.8\.tgz: its plugin endpoints are not dev-extension 9\.9\.8's on the plugin site/);
+    assert.ok(!fs.existsSync(path.join(site, '.git')));
+    // With it, 9.9.9 is laid out on Pages and 9.9.8 stays listed, its bundle kept: no --fresh.
+    const next = run('9.9.9', BASE, { legacy: RAW_PLUGIN_BASE });
+
+    assert.equal(next.status, 0, next.stderr);
+    assert.match(chartFile(site, '9.9.8', 'values.yaml'), new RegExp(`\\n {2}endpoint: ${ esc(RAW_PLUGIN_BASE) }/extensions/dev-extension/9\\.9\\.8\\n`));
+    assert.match(chartFile(site, '9.9.9', 'values.yaml'), new RegExp(`\\n {2}endpoint: ${ esc(PLUGIN_BASE) }/extensions/dev-extension/9\\.9\\.9\\n {2}compressedEndpoint: ${ esc(PLUGIN_BASE) }/extensions/dev-extension/9\\.9\\.9\\.tgz\\n`));
+    assert.deepEqual(served(site), ['assets/dev-extension/dev-extension-9.9.8.tgz', 'assets/dev-extension/dev-extension-9.9.9.tgz', 'icon.svg', 'index.yaml']);
+    assert.ok(fs.existsSync(ext('9.9.8', 'files.txt')) && fs.existsSync(ext('9.9.8.tgz')));
+    assert.deepEqual(await lines(), []);
+    // The same tree against the Pages base alone refuses the old chart, as before.
+    assert.ok((await lines({})).includes('site: assets/dev-extension/dev-extension-9.9.8.tgz: its plugin endpoints are not dev-extension 9.9.8\'s on the plugin site'));
+
+    // A raw chart whose bundle is not in the plugin tree.
+    const saved = path.join(top, 'saved');
+
+    fs.mkdirSync(saved);
+    fs.renameSync(ext('9.9.8'), path.join(saved, '9.9.8'));
+    fs.renameSync(ext('9.9.8.tgz'), path.join(saved, '9.9.8.tgz'));
+    assert.deepEqual(await lines(), ['plugin: extensions/dev-extension/9.9.8: the catalog lists it, and its bundle is not here']);
+    fs.renameSync(path.join(saved, '9.9.8'), ext('9.9.8'));
+    fs.renameSync(path.join(saved, '9.9.8.tgz'), ext('9.9.8.tgz'));
+    assert.deepEqual(await lines(), []);
+
+    // Endpoints that are not the chart's own version's under one base: a third base, another version, or split.
+    const original = chartFile(site, '9.9.8', 'values.yaml');
+    const notOwn = 'site: assets/dev-extension/dev-extension-9.9.8.tgz: its plugin endpoints are not dev-extension 9.9.8\'s on the plugin site';
+
+    rewriteValues(site, '9.9.8', (v) => v.split(RAW_PLUGIN_BASE).join('https://bundles.example.org/dev'));
+    const third = await lines();
+
+    assert.ok(third.includes(notOwn), third.join('\n'));
+    assert.equal(third.filter((l) => /^site: assets\/dev-extension\/dev-extension-9\.9\.8\.tgz:dev-extension\/values\.yaml:\d+: a plugin endpoint outside the plugin site$/.test(l)).length, 2, third.join('\n'));
+    rewriteValues(site, '9.9.8', () => original.replace(/9\.9\.8(\.tgz)?\n/g, '9.9.7$1\n'));
+    assert.deepEqual(await lines(), [notOwn], 'another version\'s path');
+    rewriteValues(site, '9.9.8', () => original.replace(`compressedEndpoint: ${ RAW_PLUGIN_BASE }`, `compressedEndpoint: ${ PLUGIN_BASE }`));
+    assert.deepEqual(await lines(), [notOwn], 'its two endpoints on two bases');
+    rewriteValues(site, '9.9.8', () => original);
+    assert.deepEqual(await lines(), []);
+
+    // A new chart never names the older address: the newest version must be on Pages.
+    unGit(site, plugin);
+    const rawNewest = run('9.9.9', BASE, { pluginUrl: RAW_PLUGIN_BASE, legacy: PLUGIN_BASE });
+
+    assert.equal(rawNewest.status, 0, rawNewest.stderr);
+    assert.deepEqual(await lines(), [`site: assets/dev-extension/dev-extension-9.9.9.tgz: the newest version names the plugin site's older address, not ${ PLUGIN_BASE }`]);
+
+    // Retention as before: once KEEP passes it, the old chart and its bundle go, and the legacy base is not needed.
+    unGit(site, plugin);
+    const aged = run('9.9.9', BASE, { legacy: RAW_PLUGIN_BASE, keep: '1' });
+
+    assert.equal(aged.status, 0, aged.stderr);
+    assert.deepEqual(served(site), ['assets/dev-extension/dev-extension-9.9.9.tgz', 'icon.svg', 'index.yaml']);
+    assert.ok(!fs.existsSync(ext('9.9.8')) && !fs.existsSync(ext('9.9.8.tgz')));
+    assert.deepEqual(await lines({}), []);
   } finally {
     fs.rmSync(top, { recursive: true, force: true });
   }
@@ -456,6 +657,7 @@ test('release-site.sh: the public checks sit in the https branches only, so the 
   assert.match(site, /case "\$REPO_URL" in\n {2}https:\/\/\*\) \[ -z "\$\{CHART_README:-\}" \] \|\| cp "\$CHART_README" "\$CHART\/README\.md" ;;\nesac\n/);
   assert.match(site, /--dist "\$ROOT\/dist-pkg\/\$PKG-\$V" --allow-site "\$REPO_URL" \\\n {6}--allow-site "\$PLUGIN_URL" --archive /);
   assert.match(site, /case "\$REPO_URL" in\n {2}https:\/\/\*\)\n {4}node "\$ROOT\/scripts\/publish-guard\.mjs" --site "\$SITE" --base "\$REPO_URL" --allow-site "\$REPO_URL" \\\n {6}--plugin-site "\$PLUGIN" --plugin-base "\$PLUGIN_URL" --allow-site "\$PLUGIN_URL" /);
+  assert.match(site, /--allow-value "\$DEFAULT_SKILLS_REPO"\} \\\n {6}\$\{LEGACY_PLUGIN_URL:\+--legacy-plugin-base "\$LEGACY_PLUGIN_URL" --allow-site "\$LEGACY_PLUGIN_URL"\} >&2 \\\n/);
   assert.ok(site.indexOf('--site "$SITE"') > site.indexOf('$HELM repo index'), 'the whole site is checked once its index is written');
   assert.ok(site.indexOf('--site "$SITE"') < site.indexOf('git -C "$SITE" init'), 'and before anything is committed');
   // An http site lays its bundles out beside its charts, as it always did: PLUGIN is SITE and PLUGIN_URL is emptied.
@@ -472,11 +674,14 @@ test('promote-release.mjs: two sites, --fresh replaces both, and the guard runs 
   const script = fs.readFileSync(path.join(REPO, 'scripts', 'promote-release.mjs'), 'utf8');
 
   assert.match(script, /const url = String\(\(github \? releasePromoteGithubBase\(github, branch\) : args\.url\) \|\| ''\)/);
-  assert.match(script, /const pluginUrl = String\(\(github \? releasePromoteGithubBase\(github, pluginBranch\) : args\['plugin-url'\]\) \|\| ''\)/);
+  assert.match(script, /const pluginUrl = String\(\(github \? \(args\['plugin-raw'\] \? releasePromoteGithubBase\(github, pluginBranch\) : releasePromotePagesBase\(github\)\) : args\['plugin-url'\]\) \|\| ''\)/);
   assert.match(script, /for \(const \[from, to\] of \[\[site, 'site'\], \[pluginSite, 'plugin'\]\]\) \{\n\s+if \(fs\.existsSync\(from\) && !args\.fresh\) \{/);
   assert.match(script, /for \(const f of \['pkg', 'node_modules'\]\) \{\n\s+fs\.symlinkSync\(path\.join\(ROOT, f\), path\.join\(root, f\)\);/);
   assert.match(script, /CHART_README: readme,/);
   assert.match(script, /PLUGIN_URL: pluginUrl,/);
+  // The charts promoted before Pages name the raw `plugin` branch; release-site.sh's site guard accepts them there.
+  assert.match(script, /const legacyPluginUrl = github && !args\['plugin-raw'\] \? releasePromoteGithubBase\(github, pluginBranch\) : '';/);
+  assert.match(script, /LEGACY_PLUGIN_URL: legacyPluginUrl,/);
   assert.match(script, /HELM: helm,/);
   assert.match(script, /amd64: 'f5355c79190951eed23c5432a3b920e071f4c00a64f75e077de0dd4cb7b294ea'/, 'helm v3.16.3, checked against its published sha256');
   const never = path.join(os.tmpdir(), 'never-written');
@@ -488,6 +693,8 @@ test('promote-release.mjs: two sites, --fresh replaces both, and the guard runs 
   assert.equal(promote('--site', `${ never }/a`, '--plugin-site', `${ never }/a`, '--github', 'octo-org/dev-extension'), 2, 'and is not the catalog\'s');
   assert.equal(promote('--site', `${ never }/a`, '--plugin-site', `${ never }/b`, '--url', 'https://x.example'), 2, 'a site that is not GitHub names where its bundles are');
   assert.equal(promote('--site', `${ never }/a`, '--plugin-site', `${ never }/b`, '--github', 'octo-org/dev-extension', '--branch', 'plugin'), 2, 'two branches, not one');
+  assert.equal(promote('--site', `${ never }/a`, '--plugin-site', `${ never }/b`, '--github', 'octo-org/dev-extension', '--branch', 'plugin', '--plugin-raw'), 2, 'and not one with --plugin-raw');
+  assert.equal(promote('--site', `${ never }/a`, '--plugin-site', `${ never }/b`, '--url', 'https://x.example', '--plugin-url', 'https://y.example', '--plugin-raw'), 2, '--plugin-raw is for a GitHub site');
   assert.ok(!fs.existsSync(never));
 });
 

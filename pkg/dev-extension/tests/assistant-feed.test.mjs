@@ -118,7 +118,8 @@ test('an ask of the Assistant\'s is never "The agent reported back" in the Workb
     { id: 'agent_assistant-9', state: 'idle', said: 'Plan: two picks', changedAt: '2026-12-02T14:59:00Z' },
     { id: 'agent-3', state: 'idle', said: 'Done', changedAt: '2026-12-02T14:59:00Z' },
   ];
-  const ids = agentItems(rows, {}).map((i) => i.conversation || i.key);
+  // At a fixed time: a report stops being news STOPPED_FOR_MS after it, so the wall clock made this fail from 12-05.
+  const ids = agentItems(rows, { now: Date.parse('2026-12-02T15:00:00Z') }).map((i) => i.conversation || i.key);
 
   assert.equal(ids.some((id) => String(id).includes('agent_assistant-9')), false);
   assert.equal(ids.some((id) => String(id).includes('agent-3')), true, 'another drawer conversation still reports back');

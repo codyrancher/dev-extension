@@ -70,7 +70,7 @@ const devRoutes: PluginRouteRecordRaw[] = [
       meta:      devMeta,
       children:  [
         {
-          // The sidebar's list as a page while the workspaces are out of the navigation (WorkspacesPage.vue).
+          // Every workspace, as a page of its own while the workspaces are out of the navigation (WorkspacesPage.vue).
           name: WORKSPACES_ROUTE, path: WORKSPACES_PAGE, component: WorkspacesPage, meta: devMeta
         },
         {

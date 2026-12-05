@@ -26,6 +26,7 @@ export { default as UiTab } from './UiTab.vue';
 export { default as UiTabBar } from './UiTabBar.vue';
 export { default as UiTabSwitcher } from './UiTabSwitcher.vue';
 export { default as UiChip } from './UiChip.vue';
+export { default as UiSegmented } from './UiSegmented.vue';
 export { default as UiRadioGroup } from './UiRadioGroup.vue';
 export { default as UiCombobox } from './UiCombobox.vue';
 export { default as UiImage } from './UiImage.vue';

@@ -1,0 +1,204 @@
+<script>
+// The one dialog an agent conversation opens in, from anywhere: a workspace's, the drawer's, a discussion of a finding
+// or a thread, the review agent's. On a phone (760 and under) it is every conversation's; on a desktop the ones that
+// open over the page (the conversation list's, a workspace's larger view) are drawn in it too.
+//
+// The person, 2026-12-05: "on mobile all conversations and discussions (any agent conversations) open in the same
+// modal component and the terminal/chat toggle needs to go into the header ... to give more space for chat". A phone
+// opened them as a sheet with ‹, a dialog with ×, a dock along the bottom, or a box inside the pull request, and the
+// Terminal/Chat switch took a row of its own under every header.
+//
+// What it is: UiModal at its largest and `fill` (the transcript alone scrolls, the composer rides above a phone's
+// keyboard), with one header: ×, what the conversation is (`title`, and `about` under it: what a discussion is
+// about), whatever the caller adds (`actions`), and the pane's Terminal/Chat switch at the right (the pane claims
+// this header, conversation-head.ts). And what it does for every caller alike:
+//
+// - One at a time. Opening a second, from anywhere, closes the first (`close` with 'replaced') and takes its place
+//   and its history entry, so a conversation is never stacked on a conversation and back never lands on one that
+//   was replaced. A caller that swaps its own conversation keeps the dialog and changes what is in it.
+// - Back closes it. Opening puts an entry in history, so the phone's back gesture, the × and Escape all go one way.
+// - The page under it does not move: the page's scroller is held while one is up.
+import { Box, Stack, UiModal, UiText } from '../ui';
+import ConversationViewSwitch from './ConversationViewSwitch.vue';
+import { CONVERSATION_HEAD, createConversationHead } from '../conversation-head';
+import { CONVERSATION_MODAL_HISTORY_KEY, conversationModalRegistry } from '../conversation-modal.mjs';
+import { historyEntryIs, historyEntryMark, historyEntryState } from '../history-entry.mjs';
+
+/** Which conversation dialog is up, page-wide: the drawer is an app of its own, the same module. */
+const registry = conversationModalRegistry();
+/** The dialogs on the page by token, so the one that takes another's place can tell it to close. */
+const mounted = new Map();
+let tokens = 0;
+
+/**
+ * Hold the page still under the dialog. The element that scrolls is not `body`: design/mobile.css pins the shell at a
+ * phone's width and makes `.dashboard-content > main` the page's one scroller. Both are set, as the workspace's phone
+ * sheet did before this was every conversation's.
+ */
+function holdPage(on) {
+  const main = document.querySelector('.dev-root .dashboard-content > main');
+
+  if (main) {
+    main.style.overflow = on ? 'hidden' : '';
+  }
+  document.body.style.overflow = on ? 'hidden' : '';
+}
+
+/**
+ * Whether history is on the dialog's own entry (or one pushed over it), by the mark it was pushed with: the key alone is
+ * also on the entries the page before a reload left, where a × that went back landed and did nothing.
+ */
+function ownEntry(mark = registry.mark) {
+  return historyEntryIs(history.state, CONVERSATION_MODAL_HISTORY_KEY, mark);
+}
+
+export default {
+  name: 'ConversationModal',
+
+  components: {
+    Box, ConversationViewSwitch, Stack, UiModal, UiText,
+  },
+
+  provide() {
+    return { [CONVERSATION_HEAD]: this.head };
+  },
+
+  props: {
+    /** What the conversation is: its name, or "Discussing: <file>:<line>". */
+    title: {
+      type:    String,
+      default: 'Conversation',
+    },
+
+    /** A quieter line under the title: the whole place a discussion is about, a workspace, a pull request. */
+    about: {
+      type:    String,
+      default: '',
+    },
+
+    testid: {
+      type:    String,
+      default: 'conversation-modal',
+    },
+  },
+
+  /** `close`, with why: 'back' (the back gesture, ×, Escape), or 'replaced' (another conversation took its place). */
+  emits: ['close'],
+
+  data() {
+    return {
+      head:  createConversationHead(),
+      token: ++tokens,
+    };
+  },
+
+  computed: {
+    label() {
+      return this.about ? `${ this.title }: ${ this.about }` : this.title;
+    },
+  },
+
+  mounted() {
+    const { replaced, push } = registry.open(this.token);
+
+    mounted.set(this.token, this);
+    if (replaced !== null) {
+      mounted.get(replaced)?.$emit('close', 'replaced');
+    }
+    if (push) {
+      try {
+        // Over the state under it (vue-router keeps its position there and reads it back), marked as this entry alone.
+        const mark = historyEntryMark('conversation');
+
+        history.pushState(historyEntryState(history.state, CONVERSATION_MODAL_HISTORY_KEY, mark), '');
+        registry.pushed(mark);
+      } catch {
+        // A browser that will not take the entry still gets a dialog that closes by × and Escape.
+      }
+    }
+    holdPage(true);
+    window.addEventListener('popstate', this.onPop);
+  },
+
+  beforeUnmount() {
+    window.removeEventListener('popstate', this.onPop);
+    mounted.delete(this.token);
+    // Its entry's mark, read before `closed` forgets it: whether history is still on that entry.
+    const mark = registry.mark;
+    const { pop } = registry.closed(this.token);
+
+    if (registry.shown === null) {
+      holdPage(false);
+    }
+    // Taken away by its caller (a route change, a phone turned wide) with its entry still there: the entry goes too.
+    if (pop && ownEntry(mark)) {
+      history.back();
+    }
+  },
+
+  methods: {
+    /** ×, Escape or the veil: back through its entry while it has one, so every way out is the same one. */
+    requestClose(why) {
+      if (registry.shown === this.token && registry.entry && ownEntry()) {
+        history.back();
+
+        return;
+      }
+      this.$emit('close', why || 'button');
+    },
+
+    onPop() {
+      if (ownEntry()) {
+        return;
+      }
+      if (registry.popped(this.token)) {
+        this.$emit('close', 'back');
+      }
+    },
+  },
+};
+</script>
+
+<template>
+  <UiModal
+    size="large"
+    fill
+    :padded="false"
+    head-controls
+    :title="label"
+    :testid="testid"
+    @close="requestClose"
+  >
+    <template #title>
+      <Box
+        min-width="0"
+        fill
+      >
+        <Stack gap="0">
+          <UiText
+            size="lg"
+            weight="bold"
+            truncate
+            data-testid="conversation-modal-title"
+          >
+            {{ title }}
+          </UiText>
+          <UiText
+            v-if="about"
+            size="xs"
+            tone="muted"
+            truncate
+            data-testid="conversation-modal-about"
+          >
+            {{ about }}
+          </UiText>
+        </Stack>
+      </Box>
+    </template>
+    <template #head>
+      <slot name="actions" />
+      <ConversationViewSwitch :head="head" />
+    </template>
+    <slot />
+  </UiModal>
+</template>

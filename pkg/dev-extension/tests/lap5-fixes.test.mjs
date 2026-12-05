@@ -144,12 +144,12 @@ test('R2: Tools reads both again as the browser arrives, forced, and draws only 
   // Starting is said by SharedBrowserState, and hides what it hides while the row is coming.
   assert.match(tools, /<SharedBrowserState :starting="browserStarting" \/>/);
   assert.match(tools, /return installBrowserComing\(sharedBrowserRow\(\)\) \|\| this\.browserStarting;/);
-  // The session line, the contexts and the one warning come only from a read since it came up.
+  // The session's status and the one warning come only from a read since it came up; the contexts are not drawn.
   assert.match(tools, /return browserSessionLine\(\['up', 'down'\]\.includes\(this\.sessionReading\) \? this\.browserSession : null\);/);
-  assert.match(tools, /const b = this\.browserContextsShown;/);
-  assert.match(tools, /:empty="browserContextsShown \? 'No workspace is using the browser\.' : 'Reading the browser…'"/);
-  assert.match(tools, /<UiBanner\n\s+v-if="browserDown"\n\s+color="warning"\n\s+>\n\s+\{\{ browserContexts\.detail \}\}/);
-  assert.doesNotMatch(tools, /!browserContexts\.reachable/);
+  assert.match(tools, /browserBadge\(\) \{\n\s+if \(sharedBrowserRow\(\)\?\.status === 'failed'\) \{\n\s+return \{ label: 'Failed', tone: 'attention' \};\n\s+\}\n\s+if \(this\.browserComing\) \{\n\s+return \{ label: 'Starting', tone: 'muted' \};\n\s+\}\n\s+if \(this\.browserDown\) \{\n\s+return \{ label: 'Not answering'/);
+  assert.match(tools, /<UiStatusLine\n\s+v-if="browserDown"\n\s+state="warn"\n\s+data-testid="tools-browser-down"\n\s+>\n\s+The shared browser is not answering: redeploy/);
+  assert.match(tools, /browserFace\(\) \{\n\s+if \(this\.browserComing \|\| this\.browserDown\) \{\n\s+return null;\n\s+\}/, 'no Sign in or Open browser beside a browser that does not answer');
+  assert.doesNotMatch(tools, /!browserContexts\.reachable|browserContextsShown/);
   // While it starts, read every few seconds, and stop once it answers or is down.
   assert.match(tools, /browserStarting\(on\) \{\n\s+clearInterval\(this\.browserTimer\);\n\s+this\.browserTimer = on \? setInterval\(\(\) => \{\n\s+this\.browserNow = Date\.now\(\);\n\s+nudge\(BROWSER_CONTEXTS_PATH\);\n\s+nudge\(BROWSER_SESSION_PATH\);\n\s+\}, INSTALL_BROWSER_ASK_EVERY_MS\) : null;/);
   assert.match(tools, /beforeUnmount\(\) \{\n\s+clearTimeout\(this\.masterTimer\);\n\s+clearInterval\(this\.browserTimer\);/);

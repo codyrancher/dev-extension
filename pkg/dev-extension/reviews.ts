@@ -33,7 +33,6 @@ import {
   rerunFailed, setIssueStatus, githubReadNow, githubLogin
 } from './github';
 import type { GithubBoardStatus } from './github';
-import { readGithubItem } from './github-store';
 import { ownPrPlaceOf } from './own-pr-workspace.mjs';
 import { DEV_API_IN_CLUSTER } from './config/constants';
 import {

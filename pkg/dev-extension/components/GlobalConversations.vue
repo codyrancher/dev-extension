@@ -10,8 +10,9 @@
 // at phone width (WorkspaceRail, the "Conversations" card): a list of full-width rows, one per
 // conversation, each a split button whose press opens it and whose caret renames, forks or ends
 // it, and a "New conversation" under them. The list is a dialog of the whole screen, and the
-// conversation opened from it is a second one over it, so back - the close button, Escape, or
-// the phone's own back gesture - goes back one layer at a time: conversation, list, page.
+// conversation opened from it is the conversation dialog over it (ConversationModal, the one every
+// conversation opens in), so back - the close button, Escape, or the phone's own back gesture - goes
+// back one layer at a time: conversation, list, page. The conversation's layer keeps its own entry.
 //
 // The conversations are the drawer's own (panelSessions), in the order the drawer last had them,
 // so the same three show up in the same order on both.
@@ -19,6 +20,7 @@ import {
   Box, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSpinner, UiSplitButton, UiText,
 } from '../ui';
 import PodTerminal from './PodTerminal';
+import ConversationModal from './ConversationModal.vue';
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
 import { focusConversation } from '../chat-focus';
@@ -31,6 +33,7 @@ import { ensureAgentCredential } from '../credential';
 import { requireSetup } from '../setup-status';
 import { arrange, readDrawerState } from '../drawer';
 import { readKept, writeKept } from '../page-memory.mjs';
+import { historyEntryIs, historyEntryMark, historyEntryState } from '../history-entry.mjs';
 
 /** How often the dots re-read what each conversation is doing; the drawer's own beat. */
 const STATES_POLL_MS = 12_000;
@@ -42,7 +45,7 @@ export default {
   name: 'GlobalConversations',
 
   components: {
-    Box, NewConversationModal, PodTerminal, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSpinner, UiSplitButton, UiText,
+    Box, ConversationModal, NewConversationModal, PodTerminal, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSpinner, UiSplitButton, UiText,
   },
 
   emits: ['close'],
@@ -64,8 +67,10 @@ export default {
       draft:      '',
       /** The conversation open over the list, by id, or '' for none. */
       chat:       '',
-      /** How many of this component's layers have an entry in history: 0, 1 or 2. */
+      /** Whether the list's layer has an entry in history: 0 or 1 (the conversation's is ConversationModal's). */
       entries:    0,
+      /** The mark the list's entry was pushed with (history-entry.mjs): the key alone is also on the entries a reload left. */
+      entryMark:  '',
       timer:      null,
     };
   },
@@ -115,37 +120,42 @@ export default {
 
     push() {
       try {
-        // Spread, because vue-router keeps its position in this object and reads it back.
-        history.pushState({ ...history.state, [HISTORY_KEY]: this.entries + 1 }, '');
+        // Over the state under it (vue-router keeps its position there and reads it back), marked as this entry alone.
+        const mark = historyEntryMark('conversations');
+
+        history.pushState(historyEntryState(history.state, HISTORY_KEY, mark), '');
+        this.entryMark = mark;
         this.entries += 1;
       } catch {
         // No entry: the layer still opens, and closes by its button and Escape alone.
       }
     },
 
+    /** A pop that went past the list's own entry closes the list; the conversation's entry going is ConversationModal's. */
     onPop() {
+      if (historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
+        return;
+      }
       if (this.entries) {
         this.entries -= 1;
       }
-      if (this.chat) {
-        this.chat = '';
-        writeKept('conversations-chat', '', 'session');
+      this.$emit('close');
+    },
+
+    /** Close the list: back through its history entry if it has one, directly if not. */
+    back() {
+      if (this.entries >= 1) {
+        history.back();
 
         return;
       }
       this.$emit('close');
     },
 
-    /** Close the top layer: back through its history entry if it has one, directly if not. */
-    back() {
-      const layers = this.chat ? 2 : 1;
-
-      if (this.entries >= layers) {
-        history.back();
-
-        return;
-      }
-      this.onPop();
+    /** The conversation's dialog went (back, ×, Escape, or another conversation took its place): the list is under it. */
+    closeChat() {
+      this.chat = '';
+      writeKept('conversations-chat', '', 'session');
     },
 
     // -----------------------------------------------------------------------
@@ -202,7 +212,6 @@ export default {
       this.renaming = '';
       this.chat = session.id;
       writeKept('conversations-chat', session.id, 'session');
-      this.push();
       // Opened - new, forked or picked from the list - is somewhere to type: the cursor goes in its box.
       focusConversation(session.id);
     },
@@ -439,17 +448,15 @@ export default {
     @start="(asked) => startNew(asked.cli, asked)"
     @close="choosing = false"
   />
-  <UiModal
+  <ConversationModal
     v-if="chatSession"
-    size="large"
-    fill
     :title="chatSession.title || 'Conversation'"
-    @close="back"
+    @close="closeChat"
   >
     <PodTerminal
       :key="chatSession.id"
       :session="chatSession.id"
       :mode="chatSession.cli || ''"
     />
-  </UiModal>
+  </ConversationModal>
 </template>

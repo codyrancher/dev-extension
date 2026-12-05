@@ -66,7 +66,7 @@ test('the cards: GitHub for a reply, an edit or a delete there, and for asking a
   assert.doesNotMatch(fnOf(card, 'async function markDraft('), /requireSetup/);
   assert.match(read('components/pr/Reviewers.vue'), /if \(!await requireSetup\(\['github'\], `Asking for a review on #\$\{ this\.pr \} is done on GitHub as you\.`\)\) \{\n\s+return;/);
   assert.match(read('components/ApprovalDetails.vue'), /if \(open && !this\.sessions\[key\] && !await requireSetup\(\['agent'\]/);
-  assert.match(read('components/WorkspaceRail.vue'), /async setDiscussing\(key, open\) \{\n(\s+\/\/[^\n]*\n)*\s+if \(open && !this\.discussSession\[key\] && !await requireSetup\(\['agent'\]/);
+  assert.match(read('components/WorkspaceRail.vue'), /async setDiscussing\(key, open\) \{\n[\s\S]{0,400}\n\s+if \(open && !this\.discussSession\[key\] && !await requireSetup\(\['agent'\]/);
 });
 
 test('the rail holds a reply drafted to a review summary in a card of its own, drawn bare, and the view keeps it under its review in the feed and in its tracker', () => {

@@ -1,0 +1,254 @@
+// The Workspaces page's rows: every workspace the person has, with what each needs, whether it holds memory on the
+// node, when it last moved and what it has cost (the person, 2026-12-05: "Workspaces could also be cleaned up since
+// it's a separate page. Different information is relevant since it's not in nav anymore.").
+//
+// What a workspace's stage is, and how loudly it asks for the person, stays where it is decided: dev-api's status
+// (workspace-status.ts) and stage-derive.mjs's `attentionRank`. This module only says how the page lays those out,
+// plus the two things the nav never needed: whether the workspace is running, resting or stopped, and when it last
+// moved. The search and which rows are workspaces at all are the nav's own rules, kept here so the nav and the page
+// share one copy (DevSidebar imports them).
+//
+// Pure, so `node --test` loads it: tests/workspace-inventory.test.mjs.
+import { identityOf } from './workspace-identity.mjs';
+import { attentionRank, ATTENTION_RANK } from './stage-derive.mjs';
+
+/** What a row says after its stage, the status line's own copy of the stage taken off the front so it is said once. */
+export function wordsAfterStage(words, stage) {
+  return stage && words.startsWith(stage) ? words.slice(stage.length).replace(/^ · /, '') : words;
+}
+
+/**
+ * Whether a registrar row is a workspace rather than a preview or anything else Apps Plus installs: an App this
+ * product calls a workspace app, one of the names it used to go by, or one whose App is hidden in Settings or gone
+ * altogether (still a workspace, and still yours). `apps` maps an App's id to the App.
+ */
+export function isWorkspaceRow(workspace, apps, legacyApps = []) {
+  const app = apps.get(workspace?.app);
+
+  return legacyApps.includes(workspace?.app) || !app || !!app.workspace;
+}
+
+/**
+ * Whether a workspace is one of the ones being looked for.
+ *
+ * What a person has to go on is what the row shows - the issue or PR title - and the number they came from GitHub
+ * with. So: a plain substring against the title and the pod's name, which covers both and covers a number typed
+ * inside a name like `lte-issue-19380`; and, for a bare number, the issue or PR that number names, which is not
+ * always in the name - a workspace called `issue-19380` has a PR and you may well be looking for it by PR.
+ *
+ * Deliberately not fuzzy: a match that accepts letters in any order is a match you cannot predict.
+ */
+export function workspaceHits(workspace, status, query) {
+  const q = String(query || '').trim().toLowerCase();
+
+  if (!q) {
+    return true;
+  }
+  const words = [workspace.name, workspace.title || '', status?.title || ''].join(' ').toLowerCase();
+
+  if (words.includes(q)) {
+    return true;
+  }
+
+  // `#1202` and `1202` are the same question.
+  const digits = q.replace(/^#/, '');
+
+  if (!/^\d+$/.test(digits)) {
+    return false;
+  }
+
+  // What the workspace is for, as its row says (step 17), not what its name spells.
+  const is = identityOf(workspace);
+
+  return [
+    is.issue,
+    is.pr,
+    status?.pr,
+    status?.issue,
+  ].filter(Boolean).map(String).some((n) => n.includes(digits));
+}
+
+/** The page's groups, in the order they are drawn: what needs the person, then agents at work, then others' turns. */
+export const INVENTORY_GROUPS = [
+  { id: 'needs', label: 'Needs you' },
+  { id: 'working', label: 'Agent working' },
+  { id: 'theirs', label: 'Waiting on others' },
+  { id: 'rest', label: 'Nothing waiting' },
+];
+
+/**
+ * Which group a workspace is drawn in. The nav's rank decides what needs the person (an agent asking, or a stage
+ * that is theirs to move on) and what is someone else's turn; an agent at work comes between the two, because work
+ * in flight is the next thing to look at once nothing is waiting on you. Done, and a workspace with no stages and
+ * nothing running, is the rest.
+ */
+export function inventoryGroup(status, agent = status?.agent) {
+  const rank = attentionRank(status ? { ...status, agent } : (agent ? { agent } : null));
+
+  if (rank === ATTENTION_RANK.asking || rank === ATTENTION_RANK.mine) {
+    return 'needs';
+  }
+  if (agent === 'working') {
+    return 'working';
+  }
+
+  return rank === ATTENTION_RANK.theirs ? 'theirs' : 'rest';
+}
+
+/** A conversation whose agent is in memory now: its pane is alive and it has not been rested. */
+function liveConversation(conversation) {
+  return !!conversation && !!conversation.alive && !conversation.resting && conversation.state !== 'gone';
+}
+
+/**
+ * Whether a workspace holds memory on the node, and which of its conversations do.
+ *
+ * - `stopped`: its pod is scaled down (the workspace's Stop, or dev-api's idle stop).
+ * - `running`: an agent of it is alive in the agent pod, or the workspace is one from before leasing, whose pod runs
+ *   its own dev server.
+ * - `resting`: up, with every conversation rested: the transcript is kept, nothing is in memory, and the next message
+ *   or open wakes it (seed/agent/rest-idle.mjs).
+ * - the pod's own word while it is not settled: `starting`, `creating`, `removing`, `error`.
+ *
+ * `conversations` is dev-api's `/conversations` list; '' while it has not been heard, which is not a guess.
+ */
+export function runStateOf(workspace, conversations) {
+  const state = workspace?.state || '';
+
+  if (state === 'stopped' || state === 'removing' || state === 'error' || state === 'creating') {
+    return { state, live: [] };
+  }
+  if (!Array.isArray(conversations)) {
+    return { state: state === 'starting' ? 'starting' : '', live: [] };
+  }
+  const live = conversations.filter((c) => c?.workspace === workspace.name && liveConversation(c));
+  const ids = live.map((c) => c.id);
+
+  if (state === 'starting') {
+    return { state, live: ids };
+  }
+  if (ids.length || !identityOf(workspace).leased) {
+    return { state: 'running', live: ids };
+  }
+
+  return { state: 'resting', live: ids };
+}
+
+/** What each run state is called, and what it means for the node, for the row and its tooltip. */
+export const RUN_STATES = {
+  running:  { label: 'Running', tone: 'default', what: 'Its agent is running, holding memory on the node' },
+  resting:  { label: 'Resting', tone: 'muted', what: 'Its agent is resting: the conversation is kept, and opening it or sending a message wakes it' },
+  stopped:  { label: 'Stopped', tone: 'muted', what: 'Its pod is stopped; opening the workspace starts it again' },
+  starting: { label: 'Starting', tone: 'muted', what: 'Its pod is starting' },
+  creating: { label: 'Creating', tone: 'muted', what: 'It is being made' },
+  removing: { label: 'Deleting', tone: 'error', what: 'It is being deleted' },
+  error:    { label: 'Error', tone: 'error', what: 'Its pod is failing; open it to see why' },
+};
+
+/** "Running" for a workspace from before leasing says what is running when no agent is. */
+export function runStateWhat(run, workspace) {
+  if (run.state === 'running' && !run.live.length && !identityOf(workspace).leased) {
+    return 'Its own dev server is running, holding memory on the node';
+  }
+
+  return RUN_STATES[run.state]?.what || '';
+}
+
+/**
+ * When a workspace last moved, in ms: the latest of its agent's last change, the last thing somebody else did on its
+ * pull request, the last thing you said there, and when it was made. 0 when nothing says.
+ */
+export function lastMovedAt(workspace, status, conversations) {
+  const times = [Date.parse(workspace?.createdAt || '') || 0, Number(status?.othersAt) || 0, Number(status?.spokeAt) || 0];
+
+  for (const c of Array.isArray(conversations) ? conversations : []) {
+    if (c?.workspace === workspace?.name) {
+      times.push(Date.parse(c.changedAt || c.at || '') || 0);
+    }
+  }
+
+  return Math.max(0, ...times);
+}
+
+/**
+ * The issue, pull request or ticket a workspace is about, as links: `owner/name#123` for a GitHub one, the key for a
+ * Jira one, read off the status's own links (which name the right repository). What it is about comes first - the
+ * PR a review judges, the issue a fix fixes - and a fix's PR follows it as `PR #456`.
+ */
+export function workRefs(links) {
+  const refs = [];
+
+  for (const link of Array.isArray(links) ? links : []) {
+    const gh = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)/.exec(String(link?.url || ''));
+
+    if (gh) {
+      refs.push({ kind: gh[2] === 'pull' ? 'pr' : 'issue', label: `${ gh[1] }#${ gh[3] }`, url: link.url });
+    } else if (link?.url && link?.label) {
+      refs.push({ kind: 'ticket', label: String(link.label), url: link.url });
+    }
+  }
+  const lead = refs.find((r) => r.kind === 'issue') || refs.find((r) => r.kind === 'ticket') || refs.find((r) => r.kind === 'pr');
+
+  if (!lead) {
+    return [];
+  }
+  const pr = lead.kind !== 'pr' ? refs.find((r) => r.kind === 'pr') : null;
+
+  return pr ? [lead, { ...pr, label: `PR #${ pr.label.split('#')[1] }` }] : [lead];
+}
+
+/**
+ * Inside a group: an agent asking before a stage that is yours, then what has something you have not seen, then what
+ * moved most recently, then by name, so rows do not shuffle between two reads.
+ */
+export function inventoryOrder(a, b) {
+  return a.rank - b.rank || Number(b.fresh) - Number(a.fresh) || b.movedAt - a.movedAt || a.name.localeCompare(b.name);
+}
+
+/**
+ * The caret's rows for a workspace in this run state: the actions the old Workspaces table, the workspace page and a
+ * conversation's tab already have, under the names they have there. Stopping the agent rests its conversations;
+ * stopping the workspace scales its pod down.
+ */
+export function inventoryActions(run) {
+  if (run.state === 'removing') {
+    return [];
+  }
+  const rows = [];
+
+  if (run.live.length) {
+    rows.push({ id: 'rest', label: 'Stop the agent', what: 'Stop its agent; the conversation is kept and can be resumed', description: 'The conversation is kept and wakes when you open it' });
+  }
+  if (run.state === 'stopped') {
+    rows.push({ id: 'start', label: 'Start the workspace', what: 'Start its pod again', description: 'Starts its pod again' });
+  } else {
+    rows.push({ id: 'stop', label: 'Stop the workspace', what: 'Scale its pod down; opening it starts it again', description: 'Scales its pod down; opening it starts it again' });
+  }
+  rows.push({ id: 'delete-divider', divider: true });
+  rows.push({ id: 'delete', label: 'Delete the workspace', danger: true, what: "The PR and the conversations' transcripts stay", description: "The PR and the conversations' transcripts stay" });
+
+  return rows;
+}
+
+/** The question a delete asks first: the workspace page's own (WorkspaceRail's `remove`). */
+export function deleteQuestion(name) {
+  return {
+    title:        `Delete the workspace ${ name }?`,
+    message:      "The PR and the conversations' transcripts stay.",
+    confirmLabel: 'Delete',
+    danger:       true,
+  };
+}
+
+/** The page's one line about the node: "3 running · 27 resting · 1 stopped", the states nobody is in left out. */
+export function runSummary(states) {
+  const counts = new Map();
+
+  for (const state of states) {
+    if (RUN_STATES[state]) {
+      counts.set(state, (counts.get(state) || 0) + 1);
+    }
+  }
+
+  return Object.keys(RUN_STATES).filter((state) => counts.get(state)).map((state) => `${ counts.get(state) } ${ RUN_STATES[state].label.toLowerCase() }`).join(' · ');
+}

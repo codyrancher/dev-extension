@@ -515,8 +515,8 @@ export function installBrowserReading(row, read, { upAt = 0, now }) {
   return since && now - since < INSTALL_BROWSER_ANSWER_MS ? 'starting' : 'down';
 }
 
-/** What Tools says after the shared browser's state: what it is needed for. */
-export const INSTALL_BROWSER_TAIL = 'Workbench works without it; it is only needed to attach recordings to GitHub.';
+/** What Tools says after the shared browser's state. What it is for is the card's own line, just above it. */
+export const INSTALL_BROWSER_TAIL = 'Workbench works without it.';
 
 /**
  * Tools' line for a shared browser still on its way (lap 3b's P4), from the same reading as setup's row: what it

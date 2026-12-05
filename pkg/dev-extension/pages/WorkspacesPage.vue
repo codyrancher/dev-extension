@@ -1,22 +1,768 @@
 <script>
-// The Workspaces page: what the sidebar listed, as a page of its own (the person, 2026-11-30: "remove the workspaces
-// from the navigation, let's create a separate page for that, it's a temporary change"). It is the sidebar's own list
-// in its `page` mode, so the search, the rows grouped by your part in them, delete, the Ranchers and their cards are
-// the ones the column drew. The chores the column ran on every page stay with the shell's copy.
+// The Workspaces page: every workspace the person has, as a page of its own (the person, 2026-11-30: "remove the
+// workspaces from the navigation, let's create a separate page for that"; 2026-12-05: "Different information is
+// relevant since it's not in nav anymore").
 //
-// The older table page (Workspaces.vue) is kept beside it, unrouted, for when this change is undone.
-import { Page } from '../ui';
-import DevSidebar from '../components/DevSidebar.vue';
+// It is the inventory, not a queue: My Work's Next up ranks what to do and its Workspaces widget says where you were.
+// Here each workspace is one row of the facts that matter across all of them: what it is about, its stage and the one
+// next thing, whether its agent is working or asking, whether it holds memory on the node (running, resting or
+// stopped), when it last moved and, quietly, what it has cost. What needs you is first; then agents at work; then
+// what waits on somebody else. The stage, the tones and the rank are the nav's own (workspace-status.ts,
+// stage-derive.mjs); the layout's rules are workspace-inventory.mjs.
+//
+// The older table page (Workspaces.vue) is kept beside it, unrouted.
+import {
+  Box, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiChip, UiDialog, UiDot, UiEmptyState, UiHeading, UiInput,
+  UiLink, UiRowTable, UiSkeleton, UiSplitButton, UiText,
+} from '../ui';
+import ask from '../components/ask';
+import { NarrowMixin } from '../design/narrow';
+import { everyWhileShown } from '../read-pacing.mjs';
+import {
+  listAllWorkspaces, takeRegistrar, registrarState, deleteWorkspace, setWorkspaceRunning,
+} from '../api';
+import { listApps } from '../apps';
+import { watch } from '../events';
+import { onConversations, restConversation } from '../conversations';
+import {
+  workspaceStatuses, knownStatus, statusLine, stageName, attentionTone, attentionReason, workspaceTitle, unread, loadSeen,
+  agentLabel, agentOf,
+} from '../workspace-status';
+import { workspaceCostIn } from '../conversation-cost.mjs';
+import { stopQuestion } from '../conversation-close.mjs';
+import { ROLES, roleOf } from '../workspace-roles.mjs';
+import { ago } from '../chat-state.mjs';
+import { FIRST_RUN_EMPTY } from '../first-run-copy.mjs';
+import {
+  INVENTORY_GROUPS, RUN_STATES, wordsAfterStage, isWorkspaceRow, workspaceHits, inventoryGroup, runStateOf, runStateWhat,
+  lastMovedAt, workRefs, inventoryOrder, inventoryActions, deleteQuestion, runSummary,
+} from '../workspace-inventory.mjs';
+import { attentionRank } from '../stage-derive.mjs';
+import {
+  LEGACY_WORKSPACE_APPS, DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, MY_WORK_ROUTE,
+} from '../config/constants';
+
+/** How often the list is read when there is no socket to hear it on, as the old table did. */
+const REFRESH_MS = 5000;
+
+/** How often "3m ago" is worked out again. */
+const CLOCK_MS = 60_000;
+
+/** A workspace's status tone as the soft palette's tone (UiDot and UiText): one color for its disc and its stage. */
+const TONE = {
+  green: 'done', asking: 'asking', attention: 'attention', waiting: 'waiting', working: 'working', muted: 'muted',
+};
+
+/**
+ * `?workspaces-preview=none` draws the page as a Rancher with no workspace has it, and `=loading` as it is before the
+ * list has come, for captures; neither changes anything.
+ */
+const PREVIEW = typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('workspaces-preview') || '');
 
 export default {
   name: 'DevWorkspacesPage',
 
-  components: { DevSidebar, Page },
+  components: {
+    Box, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiChip, UiDialog, UiDot, UiEmptyState, UiHeading, UiInput,
+    UiLink, UiRowTable, UiSkeleton, UiSplitButton, UiText,
+  },
+
+  mixins: [ask, NarrowMixin],
+
+  data() {
+    return {
+      workspaces:   registrarState.list?.workspaces || [],
+      listed:       !!registrarState.list,
+      apps:         [],
+      appsRead:     false,
+      /** dev-api's `/conversations` as last heard: which agents are alive, when each last moved, what each cost. */
+      heard:        null,
+      seenLoaded:   false,
+      search:       '',
+      /** `running`: only what holds memory now; `role`: one part you play ('' for every one). */
+      only:         { running: false, role: '' },
+      /** Workspace name -> the action in flight on it, so its button spins and cannot be pressed twice. */
+      busy:         {},
+      /** Names whose delete was asked for, drawn as deleting until the list drops them. */
+      deleting:     {},
+      error:        '',
+      /** The workspace whose actions are open as a phone's sheet, or ''. */
+      sheetFor:     '',
+      now:          Date.now(),
+    };
+  },
+
+  computed: {
+    loading() {
+      return PREVIEW === 'loading' || !this.listed || !this.appsRead;
+    },
+
+    /** Every workspace as a row, in no order yet. */
+    rows() {
+      if (PREVIEW === 'none') {
+        return [];
+      }
+      const apps = new Map(this.apps.map((app) => [app.id, app]));
+      const conversations = this.heard ? (this.heard.conversations || []) : null;
+
+      return this.workspaces
+        .filter((workspace) => isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
+        .map((workspace) => this.rowOf(workspace, conversations));
+    },
+
+    /** What is shown: the search and the chips applied. */
+    shown() {
+      return this.rows.filter((row) => workspaceHits(row.workspace, row.status, this.search) &&
+        (!this.only.running || row.run.state === 'running') &&
+        (!this.only.role || row.role === this.only.role));
+    },
+
+    /** The groups that have rows, each in its own order. */
+    groups() {
+      return INVENTORY_GROUPS
+        .map((group) => ({ ...group, rows: this.shown.filter((row) => row.group === group.id).sort(inventoryOrder) }))
+        .filter((group) => group.rows.length);
+    },
+
+    /** The line under the heading: how many there are and what they hold on the node. */
+    lede() {
+      if (this.loading || !this.rows.length) {
+        return '';
+      }
+      const count = `${ this.rows.length } workspace${ this.rows.length === 1 ? '' : 's' }`;
+      const held = runSummary(this.rows.map((row) => row.run.state));
+
+      return held ? `${ count } · ${ held }` : count;
+    },
+
+    runningCount() {
+      return this.rows.filter((row) => row.run.state === 'running').length;
+    },
+
+    /** A chip per part you play in at least one workspace, when there is more than one. */
+    roleChips() {
+      const chips = ROLES.map((role) => ({ ...role, count: this.rows.filter((row) => row.role === role.id).length })).filter((role) => role.count);
+
+      return chips.length > 1 ? chips : [];
+    },
+
+    columns() {
+      return this.narrow ? ['minmax(0, 1fr)'] : ['minmax(0, 5fr)', 'minmax(0, 4fr)', '96px', '104px', '80px', 'auto'];
+    },
+
+    head() {
+      return this.narrow ? [] : ['Workspace', 'Stage', 'State', 'Last moved', 'Chats', ''];
+    },
+
+    /** Placeholder rows while the list comes, the height of real ones. */
+    placeholders() {
+      return [1, 2, 3, 4, 5].map((n) => ({ key: `placeholder-${ n }` }));
+    },
+
+    /** What a workspace is and what makes one (onboarding N13), over the link to My Work, where one starts. */
+    emptySentence() {
+      return FIRST_RUN_EMPTY.workspaces;
+    },
+
+    myWorkLink() {
+      return { name: MY_WORK_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
+    },
+
+    sheetRow() {
+      return this.sheetFor ? this.rows.find((row) => row.name === this.sheetFor) || null : null;
+    },
+  },
+
+  mounted() {
+    this.stopHeard = onConversations((answer) => {
+      this.heard = answer;
+    });
+    loadSeen().then(() => {
+      this.seenLoaded = true;
+    });
+    // The list arrives on the event socket; with none, the same path is read every five seconds.
+    this.stopRegistrar = watch('/registrar', (doc) => this.takeList(doc), { every: REFRESH_MS });
+    this.read();
+    listApps(this.$store).then((apps) => {
+      this.apps = apps;
+    }).catch(() => {}).finally(() => {
+      this.appsRead = true;
+    });
+    this.stopClock = everyWhileShown(() => {
+      this.now = Date.now();
+    }, CLOCK_MS);
+  },
+
+  beforeUnmount() {
+    this.stopHeard?.();
+    this.stopRegistrar?.();
+    this.stopClock?.();
+  },
+
+  methods: {
+    /** A /registrar frame: the rows, and their statuses asked for behind them. */
+    takeList(doc) {
+      const rows = takeRegistrar(doc);
+
+      if (rows) {
+        this.take(rows);
+      }
+    },
+
+    take(rows) {
+      this.workspaces = rows;
+      this.listed = true;
+      workspaceStatuses(rows).catch(() => {});
+      // Gone from the list: a delete that finished.
+      this.deleting = Object.fromEntries(Object.entries(this.deleting).filter(([name]) => rows.some((w) => w.name === name)));
+    },
+
+    async read() {
+      try {
+        this.take(await listAllWorkspaces());
+      } catch { /* the watch says so on its next frame */ }
+    },
+
+    /** One workspace as a row: what it is about, what it needs, what it holds, when it moved, what it cost. */
+    rowOf(workspace, conversations) {
+      const name = workspace.name;
+      const status = knownStatus(name);
+      const agent = status?.agent || agentOf(name);
+      const title = workspaceTitle(workspace, workspace.title || status?.title || '');
+      const stage = status ? stageName(status) : '';
+      const run = this.deleting[name] ? { state: 'removing', live: [] } : runStateOf(workspace, conversations);
+      const movedAt = lastMovedAt(workspace, status, conversations);
+      const cost = this.heard ? workspaceCostIn(this.heard, name) : null;
+      // A workspace's lifecycle colors its disc where it is not up (stopped quiet, failing or going red); otherwise the
+      // disc and the stage share what the work wants of you (attentionTone).
+      const lifecycle = { stopped: 'muted', removing: 'error', error: 'error' }[run.state];
+      const tone = lifecycle || (status ? TONE[attentionTone({ ...status, agent })] || 'muted' : (agent === 'working' ? 'working' : 'muted'));
+
+      return {
+        key:      name,
+        name,
+        workspace,
+        status,
+        title,
+        stage,
+        next:     status ? wordsAfterStage(statusLine(status), stage) : '',
+        tone,
+        dotTitle: lifecycle ? RUN_STATES[run.state].what : (status ? attentionReason({ ...status, agent }) : ''),
+        // Only what is out of the ordinary: an agent at work or waiting on you. Idle is every other row.
+        signal:   agent === 'working' || agent === 'input' ? { words: agentLabel(agent), tone: agent === 'input' ? 'asking' : 'working' } : null,
+        fresh:    !!(this.seenLoaded && unread(name, status)),
+        refs:     workRefs(status?.links),
+        cluster:  workspace.cluster && workspace.cluster !== 'local' ? workspace.cluster : '',
+        role:     roleOf(workspace),
+        group:    inventoryGroup(status, agent),
+        rank:     attentionRank(status ? { ...status, agent } : { agent }),
+        run,
+        runLabel: RUN_STATES[run.state]?.label || '',
+        runTone:  RUN_STATES[run.state]?.tone || 'muted',
+        runWhat:  runStateWhat(run, workspace),
+        movedAt,
+        moved:    movedAt ? ago(new Date(Math.min(movedAt, this.now)).toISOString()) : '',
+        movedOn:  movedAt ? new Date(movedAt).toLocaleString() : '',
+        cost:     cost?.known ? `$${ cost.usd.toFixed(2) }` : '',
+        actions:  inventoryActions(run),
+        to:       { name: WORKSPACE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: name } },
+      };
+    },
+
+    /** The phone's quiet line: what it is about, whether it holds memory, when it moved. */
+    metaOf(row) {
+      return [row.refs[0]?.label, row.cluster, row.runLabel, row.moved].filter(Boolean).join(' · ');
+    },
+
+    open(row) {
+      this.$router.push(row.to);
+    },
+
+    toggleRole(id) {
+      this.only = { ...this.only, role: this.only.role === id ? '' : id };
+    },
+
+    clear() {
+      this.search = '';
+      this.only = { running: false, role: '' };
+    },
+
+    pick(row, id) {
+      this.sheetFor = '';
+      if (id === 'open') {
+        return this.open(row);
+      }
+      if (id === 'rest') {
+        return this.rest(row);
+      }
+      if (id === 'stop' || id === 'start') {
+        return this.run(row, () => setWorkspaceRunning(row.name, id === 'start'));
+      }
+      if (id === 'delete') {
+        return this.remove(row);
+      }
+    },
+
+    async run(row, action) {
+      this.error = '';
+      this.busy = { ...this.busy, [row.name]: true };
+      try {
+        await action();
+        await this.read();
+      } catch (e) {
+        this.error = `${ row.title }: ${ e?.message || e }`;
+      } finally {
+        this.busy = Object.fromEntries(Object.entries(this.busy).filter(([name]) => name !== row.name));
+      }
+    },
+
+    /**
+     * Stop the agent: every conversation of the workspace that is alive is rested, as a conversation tab's "Stop the
+     * agent" rests one, and asked about first, as there, while one of them is in the middle of a turn.
+     */
+    async rest(row) {
+      const live = (this.heard?.conversations || []).filter((c) => row.run.live.includes(c.id));
+      const working = live.find((c) => c.state === 'working');
+      const question = working ? stopQuestion(working, { agent: 'working' }) : null;
+
+      if (question && !await this.askQuestion(question)) {
+        return;
+      }
+      await this.run(row, async() => {
+        for (const id of row.run.live) {
+          await restConversation(id);
+        }
+      });
+    },
+
+    /** Delete, asked first as the workspace page asks, with the dialog up and spinning while it goes. */
+    async remove(row) {
+      this.error = '';
+      try {
+        const gone = await this.askQuestion({ ...deleteQuestion(row.name), work: () => deleteWorkspace(this.$store, row.name) });
+
+        if (gone) {
+          this.deleting = { ...this.deleting, [row.name]: true };
+          await this.read();
+        }
+      } catch (e) {
+        this.error = `Could not delete ${ row.name }: ${ e?.message || e }`;
+      }
+    },
+  },
 };
 </script>
 
 <template>
-  <Page title="Workspaces">
-    <DevSidebar mode="page" />
+  <Page
+    title="Workspaces"
+    :lede="lede"
+  >
+    <Stack gap="4">
+      <Row
+        gap="3"
+        align="center"
+        wrap
+      >
+        <Box
+          fill
+          min-width="240px"
+          max-width="480px"
+        >
+          <UiInput
+            v-model="search"
+            type="search"
+            icon="icon-search"
+            clearable
+            placeholder="Find a workspace"
+            aria-label="Find a workspace by title, issue or PR number"
+            data-testid="dev-workspaces-search"
+            @keydown.esc.prevent="search = ''"
+          />
+        </Box>
+        <Row
+          v-if="!loading && (runningCount || only.running || roleChips.length)"
+          gap="2"
+          align="center"
+          wrap
+          data-testid="dev-workspaces-filters"
+        >
+          <UiChip
+            v-if="runningCount || only.running"
+            toggle
+            :selected="only.running"
+            title="Only the workspaces whose agent or dev server is holding memory on the node"
+            data-testid="dev-workspaces-only-running"
+            @click="only = { ...only, running: !only.running }"
+          >
+            Running
+            <UiText
+              tone="muted"
+              tabular
+            >
+              {{ runningCount }}
+            </UiText>
+          </UiChip>
+          <UiChip
+            v-for="chip in roleChips"
+            :key="chip.id"
+            toggle
+            :selected="only.role === chip.id"
+            :data-testid="`dev-workspaces-only-${ chip.id }`"
+            @click="toggleRole(chip.id)"
+          >
+            {{ chip.label }}
+            <UiText
+              tone="muted"
+              tabular
+            >
+              {{ chip.count }}
+            </UiText>
+          </UiChip>
+        </Row>
+      </Row>
+
+      <UiBanner
+        v-if="error"
+        color="error"
+        closable
+        :label="error"
+        @close="error = ''"
+      />
+
+      <!-- Rows the shape of the real ones while the list comes, so nothing moves when it lands. -->
+      <UiRowTable
+        v-if="loading"
+        :columns="columns"
+        :head="head"
+        :rows="placeholders"
+        label="Workspaces, loading"
+        data-testid="dev-workspaces-loading"
+      >
+        <template #cell="{ col }">
+          <Stack
+            v-if="col === 0"
+            gap="1"
+            fill
+          >
+            <UiSkeleton width="70%" />
+            <UiSkeleton
+              size="meta"
+              width="40%"
+            />
+          </Stack>
+          <UiSkeleton
+            v-else-if="col === 1"
+            width="80%"
+          />
+          <UiSkeleton
+            v-else-if="col < 5"
+            size="meta"
+            width="56px"
+          />
+          <UiSkeleton
+            v-else
+            size="control"
+            width="88px"
+          />
+        </template>
+      </UiRowTable>
+
+      <UiEmptyState
+        v-else-if="!rows.length"
+        icon="icon-folder"
+        title="No workspaces yet"
+        :description="emptySentence"
+        data-testid="dev-workspaces-empty"
+      >
+        <template #actions>
+          <UiText>
+            Start one from <UiLink
+              :to="myWorkLink"
+              data-testid="dev-workspaces-empty-my-work"
+            >My Work</UiLink>.
+          </UiText>
+        </template>
+      </UiEmptyState>
+
+      <UiEmptyState
+        v-else-if="!groups.length"
+        icon="icon-search"
+        :title="search.trim() ? `No workspace matches “${ search.trim() }”` : 'No workspace matches these filters'"
+        data-testid="dev-workspaces-no-matches"
+      >
+        <template #actions>
+          <UiButton
+            variant="secondary"
+            size="small"
+            data-testid="dev-workspaces-clear"
+            @click="clear"
+          >
+            Show every workspace
+          </UiButton>
+        </template>
+      </UiEmptyState>
+
+      <Stack
+        v-else
+        gap="6"
+      >
+        <Stack
+          v-for="(group, i) in groups"
+          :key="group.id"
+          gap="2"
+          :data-testid="`dev-workspaces-group-${ group.id }`"
+        >
+          <Row
+            gap="2"
+            align="baseline"
+          >
+            <UiHeading
+              :level="2"
+              tone="muted"
+            >
+              {{ group.label }}
+            </UiHeading>
+            <UiText
+              size="sm"
+              tone="muted"
+              tabular
+            >
+              {{ group.rows.length }}
+            </UiText>
+          </Row>
+          <UiRowTable
+            :columns="columns"
+            :head="i === 0 ? head : []"
+            :rows="group.rows"
+            :label="group.label"
+            press
+            @press="open"
+          >
+            <template #cell="{ row, col }">
+              <!-- What it is about: the whole title, and the issue or PR it came from. The cell's whole width, so a phone's
+                   Open sits at the row's end whatever the title's length. -->
+              <Row
+                v-if="col === 0"
+                gap="3"
+                align="baseline"
+                fill
+              >
+                <UiDot
+                  size="md"
+                  :tone="row.tone"
+                  :pulse="row.run.state === 'removing' || row.signal?.tone === 'working'"
+                  :title="row.dotTitle"
+                />
+                <Stack
+                  gap="1"
+                  fill
+                >
+                  <UiLink
+                    :to="row.to"
+                    tone="default"
+                    :data-testid="`dev-workspaces-row-${ row.name }`"
+                  >
+                    <UiText
+                      size="lg"
+                      weight="medium"
+                    >
+                      {{ row.title }}
+                    </UiText>
+                  </UiLink>
+                  <UiText
+                    v-if="row.fresh"
+                    sr-only
+                  >
+                    Something new you have not seen.
+                  </UiText>
+                  <!-- A phone: the stage and the next thing, then one quiet line with the actions at its end. -->
+                  <template v-if="narrow">
+                    <Row
+                      v-if="row.stage || row.signal"
+                      gap="1"
+                      wrap
+                    >
+                      <UiText
+                        v-if="row.stage"
+                        size="sm"
+                        weight="medium"
+                        :tone="row.tone"
+                      >
+                        {{ row.stage }}
+                      </UiText>
+                      <UiText
+                        v-if="row.next"
+                        size="sm"
+                        tone="secondary"
+                      >
+                        · {{ row.next }}
+                      </UiText>
+                      <UiText
+                        v-if="row.signal"
+                        size="sm"
+                        :tone="row.signal.tone"
+                      >
+                        · {{ row.signal.words }}
+                      </UiText>
+                    </Row>
+                    <Row
+                      gap="2"
+                      align="center"
+                      justify="between"
+                    >
+                      <UiText
+                        size="xs"
+                        tone="muted"
+                      >
+                        {{ metaOf(row) }}
+                      </UiText>
+                      <UiSplitButton
+                        variant="secondary"
+                        small
+                        fit
+                        more-sheet
+                        :options="[{ id: 'open', label: 'Open' }]"
+                        value="open"
+                        :menu="row.actions"
+                        :label="`Open ${ row.title }`"
+                        :more-label="`More for ${ row.title }`"
+                        :busy="!!busy[row.name]"
+                        :pulse="row.fresh"
+                        :testid="`dev-workspaces-actions-${ row.name }`"
+                        @pick="(id) => pick(row, id)"
+                        @more="sheetFor = row.name"
+                      >
+                        Open
+                      </UiSplitButton>
+                    </Row>
+                  </template>
+                  <Row
+                    v-else-if="row.refs.length || row.cluster"
+                    gap="2"
+                    wrap
+                  >
+                    <UiText
+                      v-for="ref in row.refs"
+                      :key="ref.url"
+                      size="xs"
+                    >
+                      <UiLink
+                        :href="ref.url"
+                        external
+                        tone="muted"
+                      >
+                        {{ ref.label }}
+                      </UiLink>
+                    </UiText>
+                    <UiText
+                      v-if="row.cluster"
+                      size="xs"
+                      tone="muted"
+                    >
+                      {{ row.cluster }}
+                    </UiText>
+                  </Row>
+                </Stack>
+              </Row>
+
+              <!-- Its stage, in the color its disc is, and the one next thing; then only what is out of the ordinary. -->
+              <Stack
+                v-else-if="col === 1"
+                gap="1"
+              >
+                <Row
+                  v-if="row.stage"
+                  gap="1"
+                  wrap
+                >
+                  <UiText
+                    weight="medium"
+                    :tone="row.tone"
+                  >
+                    {{ row.stage }}
+                  </UiText>
+                  <UiText
+                    v-if="row.next"
+                    tone="secondary"
+                  >
+                    · {{ row.next }}
+                  </UiText>
+                </Row>
+                <UiText
+                  v-if="row.signal"
+                  size="sm"
+                  :tone="row.signal.tone"
+                >
+                  {{ row.signal.words }}
+                </UiText>
+              </Stack>
+
+              <UiText
+                v-else-if="col === 2"
+                :tone="row.runTone"
+                :title="row.runWhat"
+                :data-testid="`dev-workspaces-run-${ row.name }`"
+              >
+                {{ row.runLabel }}
+              </UiText>
+
+              <UiText
+                v-else-if="col === 3"
+                tone="muted"
+                tabular
+                nowrap
+                :title="row.movedOn ? `Last moved ${ row.movedOn }` : ''"
+              >
+                {{ row.moved }}
+              </UiText>
+
+              <UiText
+                v-else-if="col === 4"
+                size="sm"
+                tone="muted"
+                tabular
+                :title="row.cost ? 'What its conversations have cost' : ''"
+              >
+                {{ row.cost }}
+              </UiText>
+
+              <UiSplitButton
+                v-else
+                variant="secondary"
+                small
+                :options="[{ id: 'open', label: 'Open' }]"
+                value="open"
+                :menu="row.actions"
+                :label="`Open ${ row.title }`"
+                :more-label="`More for ${ row.title }`"
+                :busy="!!busy[row.name]"
+                :pulse="row.fresh"
+                :testid="`dev-workspaces-actions-${ row.name }`"
+                @pick="(id) => pick(row, id)"
+              >
+                Open
+              </UiSplitButton>
+            </template>
+          </UiRowTable>
+        </Stack>
+      </Stack>
+    </Stack>
+
+    <!-- A phone's caret: the same actions as a sheet from the bottom. -->
+    <UiActionSheet
+      v-if="sheetRow"
+      :title="sheetRow.title"
+      :items="sheetRow.actions"
+      @pick="(id) => pick(sheetRow, id)"
+      @close="sheetFor = ''"
+    />
+
+    <UiDialog
+      v-if="asking"
+      v-bind="asking.question"
+      @confirm="asking.answer(true, $event)"
+      @cancel="asking.answer(false)"
+    />
   </Page>
 </template>

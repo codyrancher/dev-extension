@@ -28,6 +28,7 @@ import CommentAttachments from './pr/CommentAttachments.vue';
 import ArtifactThumb from './pr/ArtifactThumb.vue';
 import { TRIAGE_MOVES, answeredBy } from '../jira-steps.mjs';
 import CommentDiscussion from './pr/CommentDiscussion.vue';
+import DiscussButton from './DiscussButton.vue';
 
 /** A blank form: nothing ticked, nothing to send. */
 function blank() {
@@ -47,7 +48,7 @@ export default {
   name: 'JiraTriage',
 
   components: {
-    AsyncButton, LabeledSelect, Box, Grid, Stack, Row, Section, Facts, CommentDiscussion, CommentAttachments, ArtifactThumb, UiBadge, UiBanner, UiButton, UiField, UiInput, UiLink, UiSpinner, UiText, UiTextarea,
+    AsyncButton, LabeledSelect, Box, Grid, Stack, Row, Section, Facts, CommentDiscussion, DiscussButton, CommentAttachments, ArtifactThumb, UiBadge, UiBanner, UiButton, UiField, UiInput, UiLink, UiSpinner, UiText, UiTextarea,
   },
 
   props: {
@@ -783,15 +784,13 @@ export default {
             >
               Edit
             </UiButton>
-            <UiButton
+            <DiscussButton
               v-if="workspace"
-              size="small"
-              variant="secondary"
+              :session="session"
+              :open="talking"
               data-testid="jira-conclusion-discuss"
               @click="toggleDiscuss"
-            >
-              {{ talking ? 'Discussing' : 'Discuss' }}
-            </UiButton>
+            />
           </Row>
           <template v-if="editing">
             <UiTextarea

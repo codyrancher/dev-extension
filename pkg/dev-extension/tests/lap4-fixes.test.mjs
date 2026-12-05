@@ -140,6 +140,4 @@ test('N3: on a phone a table cell\'s truncated line wraps whole, and a Stack in 
   assert.match(phone, /\.dev-table :deep\(tbody td \.ui-text--truncate\) \{\n\s+white-space:\s+normal;\n\s+overflow-wrap: anywhere;/);
   assert.match(phone, /\.dev-table :deep\(tbody td > \.stack\) \{ flex-wrap: nowrap; \}/);
   assert.match(phone, /\.dev-table :deep\(tbody td > \.stack button\) \{ flex: 0 0 auto; \}/);
-  // What it fixes: Tools' tabs are a Stack of Rows, each a truncated title and its Close.
-  assert.match(read('pages/Tools.vue'), /<template #cell:tabs="\{ row \}">[\s\S]*?<Stack\n\s+v-else\n\s+gap="1"\n\s+>\n\s+<Row[\s\S]*?<UiText\n\s+truncate/);
 });

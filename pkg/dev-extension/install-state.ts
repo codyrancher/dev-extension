@@ -13,6 +13,7 @@ import {
   INSTALL_TYPICAL_MS, INSTALL_DEGRADED_GRACE_MS, installPhaseNext, installStepStuck, installPersistentProblems,
 } from './install-phase.mjs';
 import { previewBrowserRow, previewArrivingRow } from './install-previews.mjs';
+import { SHARED_BROWSER_USE } from './browser-session.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -125,7 +126,7 @@ export const installState = reactive<{
     step('uiAgg', 'API that Rancher serves for Workbench', 'Carries your writes as you, and the page\'s streams', `/dashboard/c/local/explorer/apiregistration.k8s.io.apiservice/${ UI_AGG_APISERVICE }`, `apiservice/${ UI_AGG_APISERVICE }`),
     step('apps', 'Workspace types and templates', 'Provides workspace templates and installations', '/dashboard/c/local/explorer/apiextensions.k8s.io.customresourcedefinition/appinstances.appsplus.io', 'crd/appinstances.appsplus.io'),
     step('agent', 'Agent pod and its folders on the node', 'Runs conversations and terminal panes', '/dashboard/c/local/explorer/apps.deployment/dev-agents/agent', 'deployment/agent'),
-    step('browser', 'Shared browser', 'Attaches screenshots and recordings to GitHub comments', '/dashboard/c/local/explorer/apps.deployment/dev-system/github-browser', 'deployment/github-browser', true),
+    step('browser', 'Shared browser', `Agents drive it to ${ SHARED_BROWSER_USE }`, '/dashboard/c/local/explorer/apps.deployment/dev-system/github-browser', 'deployment/github-browser', true),
   ],
 });
 

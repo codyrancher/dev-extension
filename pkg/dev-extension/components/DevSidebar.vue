@@ -18,11 +18,10 @@ import {
   listApps, reconcileUnrendered, releaseTerminating, ensureDefaultApp, workspaceInstance, RANCHER_SHARE_APP
 } from '../apps';
 import { ROLES, roleOf } from '../workspace-roles.mjs';
-import { identityOf } from '../workspace-identity.mjs';
+import { isWorkspaceRow, workspaceHits } from '../workspace-inventory.mjs';
 import {
-  LEGACY_WORKSPACE_APPS, LABEL_CLUSTER, APP_INSTANCE, MY_WORK_ROUTE
+  LEGACY_WORKSPACE_APPS, LABEL_CLUSTER, APP_INSTANCE
 } from '../config/constants';
-import { FIRST_RUN_EMPTY } from '../first-run-copy.mjs';
 import { readPrefs } from '../prefs';
 import {
   listRanchers, setDefaultRancher, deleteRancherInstance, ensureRancherHosts, RANCHER_STEPS
@@ -76,11 +75,6 @@ const SWEEP_MS = 60_000;
 /** The node's IP out of `<name>.dev-extension.<ip>.sslip.io`, or ''. */
 function nodeIpOf(url) {
   return (url.match(/\.(\d+\.\d+\.\d+\.\d+)\.sslip\.io/) || [])[1] || '';
-}
-
-/** What a row says after its stage, the status line's own copy of the stage taken off the front so it is said once. */
-function wordsAfterStage(words, stage) {
-  return stage && words.startsWith(stage) ? words.slice(stage.length).replace(/^ · /, '') : words;
 }
 
 /** "4m", "1h 12m": how long a new Rancher has been on its way. */
@@ -181,9 +175,8 @@ export default {
     /**
      * Where it is drawn (2026-11-30: the workspaces left the desktop's navigation for a page of their own, for now).
      *
-     * - `nav`: the column it always was: Dev's pages, the workspaces, the Ranchers and the meters.
-     * - `page`: the Workspaces page: the search and the workspaces as full-width rows (the Ranchers are the footer's),
-     *   and none of the chores below, which the shell's own copy runs.
+     * - `nav`: the column it always was: Dev's pages, the workspaces, the Ranchers and the meters. The Workspaces page
+     *   (WorkspacesPage.vue) is a page of its own, not this column drawn wide.
      * - `quiet`: draws nothing but the Rancher picker, and does the chores: the shell keeps one mounted on a desktop,
      *   because the picker, a setup's Rancher token and the reconciles have to run on every page of the product.
      * - `drawer`: the phone's drawer: Dev's pages and the meters, and the chores.
@@ -193,7 +186,7 @@ export default {
     mode: {
       type:      String,
       default:   'nav',
-      validator: (v) => ['nav', 'page', 'quiet', 'drawer', 'footer'].includes(v),
+      validator: (v) => ['nav', 'quiet', 'drawer', 'footer'].includes(v),
     },
   },
 
@@ -233,18 +226,6 @@ export default {
 
   computed: {
     /**
-     * The Workspaces page with none yet says how to get one (2026-12-01b, N13): My Work's sentence, and My Work, where a
-     * fix or a review starts. The column keeps its "None yet".
-     */
-    pageEmpty() {
-      return this.mode === 'page' && !this.search.trim() ? FIRST_RUN_EMPTY.workspaces : '';
-    },
-
-    myWorkLink() {
-      return { name: MY_WORK_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
-    },
-
-    /**
      * Each workspace's status as the store holds it now (workspace-status.ts) - the same store the
      * workspace's own page reads, so the two never disagree and a change shows in both at once.
      */
@@ -267,14 +248,9 @@ export default {
       return this.mode === 'nav' && !this.narrow;
     },
 
-    /** Whether the workspaces and the Ranchers are drawn: the column, and the Workspaces page. */
+    /** Whether the workspaces and the Ranchers are drawn: the column. */
     lists() {
-      return this.mode === 'nav' || this.mode === 'page';
-    },
-
-    /** Whether this copy does the chores; the Workspaces page's leaves them to the shell's. */
-    chores() {
-      return this.mode !== 'page';
+      return this.mode === 'nav';
     },
 
     /**
@@ -299,11 +275,7 @@ export default {
       // Workspaces, not previews and not the other things Apps Plus installs: an App this
       // product calls a workspace app, one of the names it used to go by, or one whose App is
       // hidden in Settings or gone altogether (which is still a workspace, and still yours).
-      const mine = WORKSPACES_PREVIEW === 'none' ? [] : this.workspaces.filter((workspace) => {
-        const app = known.get(workspace.app);
-
-        return (LEGACY_WORKSPACE_APPS.includes(workspace.app) || !app || app.workspace) && this.hits(workspace);
-      });
+      const mine = WORKSPACES_PREVIEW === 'none' ? [] : this.workspaces.filter((workspace) => isWorkspaceRow(workspace, known, LEGACY_WORKSPACE_APPS) && this.hits(workspace));
       const groups = this.rolesIn(mine);
 
       // While something is typed, a heading with nothing under it is noise - it says a part you
@@ -395,11 +367,11 @@ export default {
      * one and hands it over (step 11: one token per wait, however many tabs) - which is all a page
      * does for a workspace's setup now.
      */
-    this.stopSetups = this.chores ? watchSetups((setups) => {
+    this.stopSetups = watchSetups((setups) => {
       for (const setup of setups.filter((s) => s.state === 'waiting' && s.needs === 'rancher-token')) {
         handRancherToken(setup.name).catch(() => {});
       }
-    }) : null;
+    });
     // Only while the tab is seen: a background tab's sweep is for no one (everyWhileShown).
     this.refreshTimer = everyWhileShown(() => this.refresh(), SWEEP_MS);
     // Where the column was scrolled to, back where it was.
@@ -447,16 +419,13 @@ export default {
         workspaceStatuses(workspaces).catch(() => {});
         this.clusters = clusters;
         this.ranchers = ranchers;
-        // Not from the Workspaces page's copy, which only reads: the shell's copy does these.
-        if (this.chores) {
-          // Every cluster that serves a share on a public name keeps a certificate controller, so
-          // a share made by anything at all is certified without being told to be. Once per
-          // cluster per page load; see certs.ts.
-          ensureCertControllers(ranchers.filter((r) => r.kind === 'instance' && r.phase === 'ready' && r.clusterId).map((r) => r.clusterId)).catch(() => {});
-          // And a Rancher that is up learns its own public name, which is the one thing its
-          // Ingress could not be given when it was made. See ranchers.ts.
-          ensureRancherHosts(this.$store, ranchers).catch(() => {});
-        }
+        // Every cluster that serves a share on a public name keeps a certificate controller, so
+        // a share made by anything at all is certified without being told to be. Once per
+        // cluster per page load; see certs.ts.
+        ensureCertControllers(ranchers.filter((r) => r.kind === 'instance' && r.phase === 'ready' && r.clusterId).map((r) => r.clusterId)).catch(() => {});
+        // And a Rancher that is up learns its own public name, which is the one thing its
+        // Ingress could not be given when it was made. See ranchers.ts.
+        ensureRancherHosts(this.$store, ranchers).catch(() => {});
         this.defaultRancher = prefs.defaultRancher || '';
         cache.ranchers = ranchers;
         cache.defaultRancher = this.defaultRancher;
@@ -467,9 +436,6 @@ export default {
         cache.apps = this.apps;
         // And kept for the next cold load, which is the whole point of writing it down.
         rememberCache();
-        if (!this.chores) {
-          return;
-        }
 
         // A Rancher whose Bundle is missing or rendered from an App that has moved on: the one kind of
         // Installation this browser still renders (step 11; dev-api renders every workspace, and
@@ -674,47 +640,9 @@ export default {
       return ROLES.map((role) => ({ ...role, rows: this.rowsFor(workspaces.filter((workspace) => roleOf(workspace) === role.id)) }));
     },
 
-    /**
-     * Whether a workspace is one of the ones being looked for.
-     *
-     * What a person has to go on is what the row shows - the issue or PR title - and the number
-     * they came from GitHub with. So: a plain substring against the title and the pod's name,
-     * which covers both and covers a number typed inside a name like `lte-issue-19380`; and,
-     * for a bare number, the issue or PR that number names, which is not always in the name -
-     * a workspace called `issue-19380` has a PR and you may well be looking for it by PR.
-     *
-     * Deliberately not fuzzy. A nav of a dozen rows does not need ranking, and a match that
-     * accepts letters in any order is a match you cannot predict.
-     */
+    /** Whether a workspace is one of the ones being looked for: the Workspaces page's search too (workspace-inventory.mjs). */
     hits(workspace) {
-      const q = this.search.trim().toLowerCase();
-
-      if (!q) {
-        return true;
-      }
-      const status = this.statuses[workspace.name];
-      const words = [workspace.name, workspace.title || '', status?.title || ''].join(' ').toLowerCase();
-
-      if (words.includes(q)) {
-        return true;
-      }
-
-      // `#1202` and `1202` are the same question.
-      const digits = q.replace(/^#/, '');
-
-      if (!/^\d+$/.test(digits)) {
-        return false;
-      }
-
-      // What the workspace is for, as its row says (step 17), not what its name spells.
-      const is = identityOf(workspace);
-
-      return [
-        is.issue,
-        is.pr,
-        status?.pr,
-        status?.issue,
-      ].filter(Boolean).map(String).some((n) => n.includes(digits));
+      return workspaceHits(workspace, this.statuses[workspace.name], this.search);
     },
 
     /**
@@ -757,13 +685,8 @@ export default {
           lines.push(`Chats $${ cost.usd.toFixed(2) }`);
         }
 
-        // The page's rows have the width for the whole title and for what the card says (DevList `wide`).
-        const full = [workspaceTitle(workspace, title), workspace.cluster && workspace.cluster !== 'local' ? workspace.cluster : ''].filter(Boolean).join(' · ');
-
         return {
           key:    workspace.name,
-          full,
-          words:  wordsAfterStage(lines.join(' · '), status ? stageName(status) : ''),
           // A workspace always ends up with a status line, so hold its space from the first
           // paint - the status arrives a moment after the row and must not shove the title down.
           reserveDetail: true,
@@ -889,16 +812,15 @@ export default {
   <RancherPicker v-if="mode === 'quiet'" />
   <Box
     v-else
-    :as="mode === 'page' || mode === 'footer' ? 'section' : 'nav'"
-    :aria-label="mode === 'page' ? 'Workspaces and Ranchers' : mode === 'footer' ? 'Ranchers' : undefined"
+    :as="mode === 'footer' ? 'section' : 'nav'"
+    :aria-label="mode === 'footer' ? 'Ranchers' : undefined"
     :fill="column"
     :compact="narrow"
     :scroll="column ? 'y' : 'none'"
   >
     <!-- The column scrolls as a whole when it is shorter than its fixed parts (a short window, or the drawer open
          under it) rather than letting the workspace section collapse under the Ranchers heading. -->
-    <!-- Registered by whichever copy the shell keeps; the Workspaces page's must not take it over and drop it. -->
-    <RancherPicker v-if="mode !== 'page'" />
+    <RancherPicker />
     <template v-if="(narrow && mode === 'nav') || mode === 'drawer'">
       <DevDestinations
         layout="list"
@@ -955,22 +877,11 @@ export default {
 
           <DevList
             headless
-            :wide="mode === 'page'"
             :groups="roleGroups"
             :current="currentWorkspace"
             deletable
             @delete="remove"
-          >
-            <template
-              v-if="pageEmpty"
-              #empty
-            >
-              {{ pageEmpty }} Start one from <UiLink
-                :to="myWorkLink"
-                data-testid="dev-workspaces-empty-my-work"
-              >My Work</UiLink>.
-            </template>
-          </DevList>
+          />
         </Box>
       </Stack>
     </Box>

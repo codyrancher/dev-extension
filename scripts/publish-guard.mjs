@@ -28,7 +28,7 @@
 //     login anywhere else is still a hit.
 //
 //   node scripts/publish-guard.mjs --site <catalog> --base <https site> --plugin-site <bundles> --plugin-base <https site>
-//                                  [--allow-site <url> ...] [--allow-value <o/n>]
+//                                  [--legacy-plugin-base <https site>] [--allow-site <url> ...] [--allow-value <o/n>]
 //
 // `--site` is the pass over what a public site will serve, whole (B1), which is two trees since 2026-12-03, so that a
 // clone of the catalog stays small (Rancher v2.16 clones a Git repository with go-git under a two-minute limit):
@@ -41,7 +41,14 @@
 //   - the plugin bundles (`--plugin-site`, served from `--plugin-base`), which Rancher fetches file by file and never
 //     clones: `extensions/<chart>/<v>/` and `<v>.tgz` of exactly the versions the catalog lists, each chart's endpoints
 //     naming its own, and each files.txt listing its plugin's files. Their contents are the built package's, which the
-//     `--dist` pass holds to the personal-data rules when the version is laid out.
+//     `--dist` pass holds to the personal-data rules when the version is laid out. The one other file is an empty
+//     `.nojekyll` at the root, which a plugin base on GitHub Pages (`*.github.io`) must have: without it Pages runs
+//     Jekyll over the bundles, which drops `_`-prefixed files.
+//   - `--legacy-plugin-base`, a second address the same plugin tree is served from, which charts promoted before it
+//     name (lap 5's R1: the `plugin` branch's raw files, before Pages served that branch). A chart may name either
+//     base, as long as both its endpoints are its own version's under one of them and its bundle is in the plugin
+//     tree, so a Rancher that installed one of those versions keeps loading it until it ages out of the newest 20;
+//     the newest version the catalog lists must be on `--plugin-base`, so a new chart never names the old address.
 // A site that still lists a version laid out for the in-cluster repository, or for one tree, fails it, which is the point.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -208,6 +215,12 @@ export const PUBLISH_CATALOG_BUDGET = 2 * 1024 * 1024;
 /** The files a catalog tree serves: its index, its icon and the chart archives. */
 const PUBLISH_CATALOG_FILE = /^(index\.yaml|icon\.svg|assets\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.tgz)$/;
 
+/** The one file a plugin tree holds beside the bundles: empty, so that GitHub Pages serves the files without Jekyll. */
+const PUBLISH_NOJEKYLL = '.nojekyll';
+
+/** A plugin base GitHub Pages serves, which needs the plugin tree's PUBLISH_NOJEKYLL. */
+const PUBLISH_PAGES_BASE = /^https:\/\/[A-Za-z0-9-]+\.github\.io(\/|$)/i;
+
 /** Whether an IPv4 address is one nobody outside a network can reach: private, loopback, link-local, CGNAT or 0/8. */
 export function publishPrivateV4(ip) {
   const o = String(ip).split('.').map(Number);
@@ -245,10 +258,10 @@ function publishHostRule(host) {
  * The public URL rules' hits in one text, as `{ line, rule }`, one per line and rule: every URL is https and names a
  * host anybody can reach, an address written without a scheme is not private either, and with `base` every chart line
  * that tells Rancher where to fetch from (`endpoint`, `compressedEndpoint`, `icon`) is under it, or with `pluginBase`
- * too, the icon under `base` and the two endpoints under `pluginBase`. A relative URL (the index's `assets/...`) is
- * under the address Rancher read the index from, so it passes.
+ * too, the icon under `base` and the two endpoints under `pluginBase` (or `legacyPluginBase`, the same tree's older
+ * address). A relative URL (the index's `assets/...`) is under the address Rancher read the index from, so it passes.
  */
-export function publishUrlHits(text, { base = '', pluginBase = '' } = {}) {
+export function publishUrlHits(text, { base = '', pluginBase = '', legacyPluginBase = '' } = {}) {
   const hits = [];
   const seen = new Set();
   const push = (line, rule) => {
@@ -286,10 +299,10 @@ export function publishUrlHits(text, { base = '', pluginBase = '' } = {}) {
     }
     const where = /^\s*-?\s*(endpoint|compressedEndpoint|icon):\s*["']?([^"'\s]*)/.exec(l);
     const plugin = pluginBase && where && where[1] !== 'icon';
-    const under = plugin ? pluginBase : base;
+    const under = (plugin ? [pluginBase, legacyPluginBase] : [base]).filter(Boolean).map((b) => `${ b.replace(/\/+$/, '') }/`);
 
     // A Helm template line (`{{ .Values.plugin.endpoint }}`) only repeats values.yaml, which is checked itself.
-    if (under && where && !where[2].startsWith('{{') && !where[2].startsWith(`${ under.replace(/\/+$/, '') }/`)) {
+    if (under.length && where && !where[2].startsWith('{{') && !under.some((b) => where[2].startsWith(b))) {
       push(line, plugin ? 'outside-plugin' : 'outside-site');
     }
   });
@@ -324,6 +337,14 @@ function publishServedFiles(dir) {
   return fs.existsSync(dir) ? publishGuardFiles(dir).filter((f) => !/^\.git(\/|$)/.test(f)) : [];
 }
 
+/** Two x.y.z versions in ascending order. */
+function publishVersionOrder(a, b) {
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+
+  return (pa[0] - pb[0]) || (pa[1] - pb[1]) || (pa[2] - pb[2]);
+}
+
 /** The chart a Chart.yaml and values.yaml describe: its name, version and the two plugin endpoints. */
 function publishChartOf(chartYaml = '', valuesYaml = '') {
   const field = (text, key) => (new RegExp(`^\\s*${ key }:\\s*["']?([^"'\\s]+)`, 'm').exec(text) || [])[1] || '';
@@ -340,7 +361,7 @@ function publishChartOf(chartYaml = '', valuesYaml = '') {
  * that name them. `{ lines }`, each `site: <file>:<line>: <rule>` or `plugin: <file>: <why>`, never the matched text.
  */
 export async function publishGuardSite(site, {
-  base = '', pluginBase = '', pluginSite = '', budget = PUBLISH_CATALOG_BUDGET, pkg = PKG, allowValue = '', allowSite = '',
+  base = '', pluginBase = '', legacyPluginBase = '', pluginSite = '', budget = PUBLISH_CATALOG_BUDGET, pkg = PKG, allowValue = '', allowSite = '',
 } = {}) {
   const { guard, mask } = await guardOf(pkg);
   const compiled = guard.compileIdentifiers(guard.loadDigests(path.join(pkg, 'tests', 'personal-data-digests.json')));
@@ -349,7 +370,7 @@ export async function publishGuardSite(site, {
     for (const h of guard.scanText(publishGuardUnsite(publishGuardUnline(text, allowValue), allowSite), { compiled, mask })) {
       lines.push(`site: ${ guard.formatHit({ ...h, file: name }) }`);
     }
-    for (const h of publishUrlHits(text, { base, pluginBase })) {
+    for (const h of publishUrlHits(text, { base, pluginBase, legacyPluginBase })) {
       lines.push(`site: ${ name }:${ h.line }: ${ PUBLISH_URL_RULES[h.rule] }`);
     }
   };
@@ -401,12 +422,18 @@ export async function publishGuardSite(site, {
     }
   }
   if (pluginBase) {
-    // Each chart loads its own version's bundle from the plugin site, the directory and its archive.
-    for (const c of charts) {
-      const want = `${ pluginBase.replace(/\/+$/, '') }/extensions/${ c.name }/${ c.version }`;
+    // Each chart loads its own version's bundle from the plugin site, the directory and its archive, both under one
+    // of the addresses the plugin tree is served from; the newest version under the current one.
+    const bases = [pluginBase, legacyPluginBase].filter(Boolean).map((b) => b.replace(/\/+$/, ''));
+    const newest = charts.map((c) => c.version).sort(publishVersionOrder).pop();
 
-      if (c.endpoint !== want || c.compressed !== `${ want }.tgz`) {
+    for (const c of charts) {
+      const own = bases.find((b) => c.endpoint === `${ b }/extensions/${ c.name }/${ c.version }` && c.compressed === `${ b }/extensions/${ c.name }/${ c.version }.tgz`);
+
+      if (!own) {
         lines.push(`site: assets/${ c.archive }: its plugin endpoints are not ${ c.name } ${ c.version }'s on the plugin site`);
+      } else if (own !== bases[0] && c.version === newest) {
+        lines.push(`site: assets/${ c.archive }: the newest version names the plugin site's older address, not ${ bases[0] }`);
       }
     }
   }
@@ -415,7 +442,18 @@ export async function publishGuardSite(site, {
     const listed = new Set(charts.map((c) => `${ c.name }/${ c.version }`));
     const found = new Map();
 
-    for (const file of publishServedFiles(pluginSite)) {
+    const files = publishServedFiles(pluginSite);
+
+    if (PUBLISH_PAGES_BASE.test(pluginBase) && !files.includes(PUBLISH_NOJEKYLL)) {
+      lines.push(`plugin: ${ PUBLISH_NOJEKYLL }: missing, so GitHub Pages would run Jekyll over the bundles`);
+    }
+    for (const file of files) {
+      if (file === PUBLISH_NOJEKYLL) {
+        if (fs.statSync(path.join(pluginSite, file)).size) {
+          lines.push(`plugin: ${ file }: not empty`);
+        }
+        continue;
+      }
       const m = /^extensions\/([A-Za-z0-9._-]+\/\d+\.\d+\.\d+)(?:(\.tgz)|\/(files\.txt)|\/(plugin\/.+))$/.exec(file);
 
       if (!m) {
@@ -464,7 +502,7 @@ export async function publishGuardScanArchive(archive, opts = {}) {
 /** The whole check: `{ lines, ok }`, each line naming where, file, line and rule. */
 export async function publishGuard({
   tree = '', dist = '', archives = [], pkg = PKG, allowlist = JSON.parse(fs.readFileSync(PUBLISH_ALLOWLIST_FILE, 'utf8')), vendor = publishGuardVendorHashes(), treeAllowlist = null, allowValue = '',
-  allowSite = '', site = '', base = '', pluginSite = '', pluginBase = '', budget = PUBLISH_CATALOG_BUDGET,
+  allowSite = '', site = '', base = '', pluginSite = '', pluginBase = '', legacyPluginBase = '', budget = PUBLISH_CATALOG_BUDGET,
 } = {}) {
   const { guard } = await guardOf(pkg);
   const lines = [];
@@ -506,7 +544,7 @@ export async function publishGuard({
   }
   if (site) {
     lines.push(...(await publishGuardSite(site, {
-      base, pluginBase, pluginSite, budget, pkg, allowValue, allowSite
+      base, pluginBase, legacyPluginBase, pluginSite, budget, pkg, allowValue, allowSite
     })).lines);
   }
 
@@ -537,6 +575,8 @@ async function main(argv) {
       opts.pluginSite = value;
     } else if (flag === '--plugin-base' && /^https:\/\//.test(String(value || ''))) {
       opts.pluginBase = value;
+    } else if (flag === '--legacy-plugin-base' && /^https:\/\//.test(String(value || ''))) {
+      opts.legacyPluginBase = value;
     } else {
       console.error(`publish-guard: unknown argument ${ flag }`);
 
@@ -545,12 +585,12 @@ async function main(argv) {
     i++;
   }
   if (!opts.tree && !opts.dist && !opts.archives.length && !opts.site) {
-    console.error('usage: publish-guard.mjs --tree <checkout> --dist <dir> --archive <tgz> [...] | --site <dir> --base <https site> --plugin-site <dir> --plugin-base <https site>');
+    console.error('usage: publish-guard.mjs --tree <checkout> --dist <dir> --archive <tgz> [...] | --site <dir> --base <https site> --plugin-site <dir> --plugin-base <https site> [--legacy-plugin-base <https site>]');
 
     return 2;
   }
-  if (opts.site && (!opts.base || !opts.pluginSite || !opts.pluginBase)) {
-    console.error('publish-guard: --site needs --base, the https address the catalog is served from, and --plugin-site and --plugin-base, the bundles\' tree and address');
+  if ((opts.site && (!opts.base || !opts.pluginSite || !opts.pluginBase)) || (opts.legacyPluginBase && !opts.site)) {
+    console.error('publish-guard: --site needs --base, the https address the catalog is served from, and --plugin-site and --plugin-base, the bundles\' tree and address; --legacy-plugin-base goes with them');
 
     return 2;
   }

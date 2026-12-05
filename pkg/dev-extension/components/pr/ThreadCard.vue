@@ -21,7 +21,7 @@
 // badge, whether it is still to go ("draft · to go", "finding · good"). A card whose drafted reply
 // answers a comment that is no longer on the pull request (`gone`) can only be discarded.
 import {
-  computed, nextTick, onBeforeUnmount, ref
+  computed, nextTick, onBeforeUnmount, reactive, ref
 } from 'vue';
 import {
   Box, Card, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiIcon, UiIconButton, UiLink, UiMenu, UiRichText, UiText, UiTextarea
@@ -32,6 +32,8 @@ import { fromRailRows } from '../code/rows';
 import { UiDialog as DevDialog } from '../../ui'; // ── workspace design ── from the library, not by file
 import { useAsk } from '../ask';
 import CommentDiscussion from './CommentDiscussion.vue';
+import DiscussButton from '../DiscussButton.vue';
+import { discussPress } from '../../discussion-button.mjs';
 import CommentAttachments from './CommentAttachments.vue';
 import { ago, contextRows } from '../../workspace-rail';
 import {
@@ -225,6 +227,32 @@ const threadComment = computed(() => {
 
 function setDiscussing(key: string, open: boolean) {
   emit('discuss', key, open);
+}
+
+/*
+ * The Discuss buttons (DiscussButton): a discussion on screen is hidden, one there but folded (or with its phone dialog
+ * down) is shown, and otherwise it is opened, on the conversation it had when it had one (`sessions`). Which are on
+ * screen is each discussion's to say (CommentDiscussion `shown`).
+ */
+const discussShown = reactive<Record<string, boolean>>({});
+const discussionHeld: Record<string, any> = {};
+
+function pressDiscuss(key: string) {
+  const act = discussPress({ discussing: !!props.discussing[key], shown: !!discussShown[key] });
+
+  if (act === 'show') {
+    discussionHeld[key]?.show();
+  } else {
+    setDiscussing(key, act === 'open');
+  }
+}
+
+function holdDiscussion(key: string, el: any) {
+  if (el) {
+    discussionHeld[key] = el;
+  } else {
+    delete discussionHeld[key];
+  }
 }
 
 // ── The code the thread is on ──
@@ -932,15 +960,13 @@ defineExpose({ quoteReply });
                     >
                       Edit
                     </UiButton>
-                    <UiButton
+                    <DiscussButton
                       :size="narrow ? 'large' : 'small'"
-                      variant="secondary"
-                      :aria-expanded="discussing[msgKey(t)] ? 'true' : 'false'"
+                      :session="sessions[msgKey(t)] || ''"
+                      :open="!!discussing[msgKey(t)] && !!discussShown[msgKey(t)]"
                       data-testid="dev-draft-discuss"
-                      @click="setDiscussing(msgKey(t), !discussing[msgKey(t)])"
-                    >
-                      Discuss
-                    </UiButton>
+                      @click="pressDiscuss(msgKey(t))"
+                    />
                     <UiMenu
                       :items="[{ id: 'discard', label: 'Discard draft', icon: 'icon-delete', danger: true, testid: 'dev-draft-discard' }]"
                       align="left"
@@ -998,13 +1024,12 @@ defineExpose({ quoteReply });
                   >
                     Edit
                   </UiButton>
-                  <UiButton
-                    size="small"
-                    variant="secondary"
-                    @click="setDiscussing(msgKey(t), !discussing[msgKey(t)])"
-                  >
-                    {{ discussing[msgKey(t)] ? 'Discussing' : 'Discuss' }}
-                  </UiButton>
+                  <DiscussButton
+                    :session="sessions[msgKey(t)] || ''"
+                    :open="!!discussing[msgKey(t)] && !!discussShown[msgKey(t)]"
+                    data-testid="dev-pending-discuss"
+                    @click="pressDiscuss(msgKey(t))"
+                  />
                   <UiButton
                     size="small"
                     variant="danger"
@@ -1016,6 +1041,7 @@ defineExpose({ quoteReply });
                 </Row>
                 <CommentDiscussion
                   v-if="(t.pending || t.rd) && discussing[msgKey(t)]"
+                  :ref="(el) => holdDiscussion(msgKey(t), el)"
                   :pr="pr"
                   :repo="repo"
                   :workspace="workspace"
@@ -1025,6 +1051,7 @@ defineExpose({ quoteReply });
                   :raise="raised ? !!raised[msgKey(t)] : null"
                   :collapsed="!!collapsed[msgKey(t)]"
                   @session="emit('session', msgKey(t), $event)"
+                  @shown="(on) => (discussShown[msgKey(t)] = on)"
                   @close="setDiscussing(msgKey(t), false)"
                 />
               </Stack>
@@ -1051,14 +1078,12 @@ defineExpose({ quoteReply });
           >
             {{ c.where === 'discussion' ? 'Comment' : 'Reply' }}
           </UiButton>
-          <UiButton
-            size="small"
-            variant="secondary"
+          <DiscussButton
+            :session="sessions[threadKey] || ''"
+            :open="!!discussing[threadKey] && !!discussShown[threadKey]"
             data-testid="dev-thread-discuss"
-            @click="setDiscussing(threadKey, !discussing[threadKey])"
-          >
-            {{ discussing[threadKey] ? 'Discussing' : 'Discuss' }}
-          </UiButton>
+            @click="pressDiscuss(threadKey)"
+          />
         </Row>
         <Stack
           v-else
@@ -1093,6 +1118,7 @@ defineExpose({ quoteReply });
       </template>
       <CommentDiscussion
         v-if="replyable && discussing[threadKey]"
+        :ref="(el) => holdDiscussion(threadKey, el)"
         :pr="pr"
         :repo="repo"
         :workspace="workspace"
@@ -1102,6 +1128,7 @@ defineExpose({ quoteReply });
         :raise="raised ? !!raised[threadKey] : null"
         :collapsed="!!collapsed[threadKey]"
         @session="emit('session', threadKey, $event)"
+        @shown="(on) => (discussShown[threadKey] = on)"
         @close="setDiscussing(threadKey, false)"
       />
 

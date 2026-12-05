@@ -154,6 +154,15 @@ export default {
     },
     // ── end of the sheet header ──
 
+    /**
+     * The head slot holds controls that keep their size (a conversation's Terminal/Chat switch, ConversationModal):
+     * the title gives way to them, rather than the controls being squeezed into a sideways scroll on a phone.
+     */
+    headControls: {
+      type:    Boolean,
+      default: false,
+    },
+
     // ── Next up's decision sheets (decision-sources.md §1) ──
     /**
      * A sheet's width, by what the decision reads: `sm` 560 (a yes or no with a few facts), `md` 720 (prose
@@ -461,7 +470,7 @@ export default {
         -->
         <div
           class="dev-modal__head"
-          :class="{ 'dev-modal__head--sheet': sheetHeader, 'dev-modal__head--menu': sheetHeader && menuAlways, 'dev-modal__head--owned': !!owners.title && flush, 'dev-modal__head--compact': !!owners.compact }"
+          :class="{ 'dev-modal__head--sheet': sheetHeader, 'dev-modal__head--menu': sheetHeader && menuAlways, 'dev-modal__head--owned': !!owners.title && flush, 'dev-modal__head--compact': !!owners.compact, 'dev-modal__head--controls': headControls }"
         >
           <RcButton
             v-if="sheetHeader"
@@ -835,6 +844,10 @@ export default {
 
   /* ── workspace design ── a toolbar dialog's close is its controls' height, 28 (after the 32 above). */
   &__head--compact &__close.btn-medium { width: var(--dev-control-sm); height: var(--dev-control-sm); }
+
+  /* `headControls`: the head slot's controls keep their width, and the title takes what is left (and truncates). */
+  &__head--controls &__title { flex: 1 1 0; }
+  &__head--controls &__extra { flex: 0 0 auto; overflow: visible; }
 
   &__body {
     flex:           1 1 auto;

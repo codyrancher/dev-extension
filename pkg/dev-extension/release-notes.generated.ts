@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.887",
+    "date": "2026-12-05",
+    "summary": "My Work becomes a board with an Assistant and tours, conversations open in one dialog on a phone, and the Workspaces and Tools pages are simpler."
+  },
+  {
     "version": "0.3.886",
     "date": "2026-12-05",
     "summary": "A pull request's conversation shows every thread in full with what needs you boxed, replies can go out as comments, and videos in comments play."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.856",
     "date": "2026-11-23",
     "summary": "Toolbars group their tables, and cloud credentials for new Ranchers are chosen in a redesigned section."
-  },
-  {
-    "version": "0.3.855",
-    "date": "2026-11-22",
-    "summary": "Dev waits until its services are ready before it opens, and Settings links straight to each section."
   }
 ];
 

@@ -188,7 +188,7 @@ test('the Tools bar has one Static site share entry, which opens the list of eve
   const panel = tools.slice(tools.indexOf('v-if="opened.shares"'), tools.indexOf('v-else-if="opened.self"'));
 
   assert.match(panel, /v-for="site in sites"/);
-  assert.ok(panel.includes('unshare(site.kind)'), 'a share the sheet built keeps its Release');
+  assert.ok(!panel.includes('unshare('), 'a row is its icon, its name and its link: no Release (static-share-sheet.test.mjs)');
   assert.match(panel, /v-for="prompt in SHARE_PROMPTS"/);
 });
 
@@ -198,7 +198,7 @@ test('one discussion panel: a finding, a pull request\'s thread and a Jira concl
 
   assert.match(jira, /<CommentDiscussion[\s\S]{0,200}:conclusion="\{ bug, recommendation \}"/, 'the conclusion uses the panel');
   assert.doesNotMatch(jira, /StudioTerminal|sayInConversation|placeholder="Say something into the discussion/, 'not a pane and an input line of its own');
-  assert.match(jira, /v-if="!editing"[\s\S]{0,400}Edit[\s\S]{0,400}Discussing' : 'Discuss'/, 'Edit and Discuss under the conclusion, as under a finding');
+  assert.match(jira, /v-if="!editing"[\s\S]{0,400}Edit[\s\S]{0,400}<DiscussButton/, 'Edit and Discuss under the conclusion, as under a finding');
   // A thread is drawn by ThreadCard, in the rail and in the pull request view alike.
   const card = source('components/pr/ThreadCard.vue');
 

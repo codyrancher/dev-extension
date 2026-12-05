@@ -12,6 +12,7 @@ import { extApiObjects, EXT_API_NAME } from './ext-api-install.mjs';
 import { UI_AGG_NAME, UI_AGG_TLS_SECRET } from './ui-aggregator-api/names.mjs';
 import { nodeFolders, NODE_WORKSPACES } from './node-folders.mjs';
 import { INSTALL_IMAGE_SIZES } from './install-messages.mjs';
+import { SHARED_BROWSER_USE } from './browser-session.mjs';
 
 export const INSTALL_NS = 'dev-system';
 export const INSTALL_AGENT_NS = 'dev-agents';
@@ -79,7 +80,7 @@ export function installCreates() {
     {
       id:      'browser',
       title:   'A shared browser',
-      text:    `Attaches screenshots and recordings to GitHub comments. A ${ INSTALL_IMAGE_SIZES['lscr.io/linuxserver/chromium'] } download.`,
+      text:    `Agents drive it to ${ SHARED_BROWSER_USE }. A ${ INSTALL_IMAGE_SIZES['lscr.io/linuxserver/chromium'] } download.`,
       objects: [obj('Deployment', 'github-browser', INSTALL_NS), obj('Service', 'github-browser', INSTALL_NS), obj('ConfigMap', 'github-browser-services', INSTALL_NS)],
     },
     {

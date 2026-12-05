@@ -18,6 +18,10 @@ import WorkspaceShare from './WorkspaceShare.vue';
 import { computed, createApp } from 'vue';
 // ── workspace design ── the library's own components from '../ui', never by file or from Rancher.
 import { UiModal as DevModal, UiDialog as DevDialog, UiSplitButton as SplitButton, UiBanner } from '../ui';
+import ConversationModal from './ConversationModal.vue';
+import ConversationViewSwitch from './ConversationViewSwitch.vue';
+import { CONVERSATION_HEAD, createConversationHead } from '../conversation-head';
+import { conversationModalDiscussionHeading } from '../conversation-modal.mjs';
 import ApprovalDetails from './ApprovalDetails.vue';
 import VideoPlayer from './VideoPlayer.vue';
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
@@ -96,6 +100,8 @@ import { taskDone } from '../task-done';
 import {
   conversationUnread, conversationReadAt, isAnchored, DISCUSSION_LOOKBACK_MS,
 } from '../conversation-unread.mjs';
+import { discussionSessionsKnown } from '../discussion-button.mjs';
+import { discussionsFound } from './pr/pr-view.mjs';
 import { readTabOrder, writeTabOrder, orderedBy } from '../tab-order.mjs';
 import { readCommentStyle } from '../comment-style';
 import {
@@ -172,7 +178,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, FindingsSection, DiscussionContext, WorkspaceSetupStage, TrustSheet,
+    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, ConversationModal, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, FindingsSection, DiscussionContext, WorkspaceSetupStage, TrustSheet,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -218,8 +224,12 @@ export default {
    * The conversation on show gets a "New" divider over what the person has not read (ChatPane), from their read
    * mark; a discussion's own CodeDiscussion provides its own, nearer.
    */
+  /*
+   * And the header the tab strip's conversation draws its Terminal/Chat switch in (conversation-head.ts): the strip's
+   * own row. A conversation in a dialog, a discussion and the review agent's panel each provide their own, nearer.
+   */
   provide() {
-    return { devTurnsNewSince: computed(() => this.newSinceShown) };
+    return { devTurnsNewSince: computed(() => this.newSinceShown), [CONVERSATION_HEAD]: this.tabHead };
   },
 
   data() {
@@ -257,7 +267,8 @@ export default {
       /** Whether the sheet open before a reload has been looked for (page-memory.mjs); once per workspace. */
       phoneRestored: false,
       /** Whether this page pushed a history entry for the sheet, so back closes it. */
-      sheetInHistory: false,
+      /** The header the tab strip's conversation claims for its Terminal/Chat switch (conversation-head.ts). */
+      tabHead:      createConversationHead(),
       /** The conversation being renamed in the phone card, and the text so far. */
       phoneRenaming:  '',
       phoneRenameDraft: '',
@@ -581,6 +592,34 @@ export default {
         .flatMap((section) => section.items)
         .filter((item) => item.kind === 'comments')
         .flatMap((item) => item.items);
+    },
+
+    /**
+     * The conversation every finding's and thread's discussion already is, closed ones too, by its key: found by title,
+     * a finding's only from a conversation born after it (discussion-button.mjs), under the ones this rail opened. What
+     * the Discuss buttons show, and what a press opens again rather than starting a second.
+     */
+    /**
+     * The window's header: a discussion's place ("Discussing: <file>:<line>", conversation-modal.mjs) when it is one and
+     * the place is known, else the conversation's name; the workspace under it.
+     */
+    poppedHeading() {
+      const anchor = this.windowAnchor && this.windowAnchor.id === this.currentConversation ? this.windowAnchor.anchor : null;
+      const name = (this.conversations.find((c) => c.id === this.currentConversation) || {}).title || 'Conversation';
+
+      if (anchor?.path) {
+        const { title } = conversationModalDiscussionHeading(`${ anchor.path }${ anchor.line ? `:${ anchor.line }` : '' }`);
+
+        return { title, about: `${ anchor.path } · ${ this.workspace.name }` };
+      }
+
+      return { title: name, about: this.workspace.name };
+    },
+
+    discussSessionsShown() {
+      const found = discussionsFound(this.conversations, { threads: this.shownComments.filter((c) => !c.local), local: this.shownComments.filter((c) => c.local) });
+
+      return { ...discussionSessionsKnown(found, this.convRows, this.shownComments.filter((c) => c.local)), ...this.discussSession };
     },
 
     /** The repository these workspaces are of. One, for now, as everywhere else here. */
@@ -1449,32 +1488,6 @@ export default {
       }
     },
 
-    /*
-     * The scroll lock belongs to the state, not to the button that changed it.
-     *
-     * It was set in the open handler and cleared in the close handler, which is correct until
-     * something closes the sheet without going through either: a back gesture, a route change,
-     * a workspace switch, a throw inside the transcript. Any of those left the page locked.
-     * Here there is one way for the lock to be on, and it is "the sheet is open".
-     */
-    phoneChat(open) {
-      /*
-       * Lock the element that actually scrolls, which is not `body`.
-       *
-       * design/mobile.css pins the shell at phone width and makes `.dashboard-content > main`
-       * the page's one scroller, so `document.body.style.overflow` was setting a property on a
-       * box that was never going to scroll anyway - a lock that locked nothing. Both are set:
-       * `main` because it is the scroller today, `body` because it is the one every other
-       * codebase means and costs nothing if the shell changes under us.
-       */
-      const main = document.querySelector('.dev-root .dashboard-content > main');
-
-      if (main) {
-        main.style.overflow = open ? 'hidden' : '';
-      }
-      document.body.style.overflow = open ? 'hidden' : '';
-    },
-
     /** Findings came or went: a discussion whose finding is gone is no longer open. */
     shownComments() {
       this.pruneDiscussions();
@@ -1553,8 +1566,6 @@ export default {
     readCommentStyle().then((style) => {
       this.commentStyle = style;
     });
-    // The phone's back gesture is the sheet's other way out; see openPhoneChat.
-    window.addEventListener('popstate', this.onSheetPop);
     // A discussion opened or shut on another device: the person's preferences are pushed to every tab.
     this.stopDiscussions = onDiscussions((all) => {
       if (this.status?.pr) {
@@ -1619,13 +1630,6 @@ export default {
     this.stopConvRows?.();
     this.stopVisitWait?.();
     this.stopDiscussions?.();
-    const main = document.querySelector('.dev-root .dashboard-content > main');
-
-    if (main) {
-      main.style.overflow = '';
-    }
-    document.body.style.overflow = '';
-    window.removeEventListener('popstate', this.onSheetPop);
     this.stopPopouts?.();
     this.stopPr?.();
     this.stopStatusPush?.();
@@ -1706,34 +1710,14 @@ export default {
       }
     },
 
+    /** On a phone, a conversation opens in the conversation dialog (ConversationModal), which keeps its history entry. */
     openPhoneChat(conversation) {
       this.phoneChat = conversation.id;
       writeKept(`phone-chat.${ this.workspace.name }`, conversation.id, 'session');
-      try {
-        // Spread, because vue-router keeps its position in this object and reads it back.
-        history.pushState({ ...history.state, devSheet: conversation.id }, '');
-        this.sheetInHistory = true;
-      } catch {
-        // A browser that will not take the entry still gets a working sheet; it just closes
-        // by the chevron alone.
-        this.sheetInHistory = false;
-      }
     },
 
+    /** Its dialog went: back, ×, Escape, or another conversation took its place. */
     closePhoneChat() {
-      if (this.sheetInHistory) {
-        // Back, so the entry goes with the sheet rather than piling up behind it. `popstate`
-        // does the closing, which keeps one path for every way out.
-        history.back();
-
-        return;
-      }
-      this.phoneChat = '';
-      writeKept(`phone-chat.${ this.workspace.name }`, '', 'session');
-    },
-
-    onSheetPop() {
-      this.sheetInHistory = false;
       this.phoneChat = '';
       writeKept(`phone-chat.${ this.workspace.name }`, '', 'session');
     },
@@ -2523,13 +2507,13 @@ export default {
         || [...document.querySelectorAll('[data-testid="code-discussion"]')].pop();
       const id = box?.getAttribute?.('data-conversation') || this.discussSession[key] || '';
       /*
-       * On a phone the discussion is a row that opens as a sheet over the page. An unread one comes up as it lands (the
-       * person, 2026-11-28: brought to the conversation, highlighted), with what it is about at the sheet's top; only a
-       * discussion put back without a landing stays the closed row.
+       * On a phone the discussion opens in the conversation dialog over the page, and draws nothing under its item until
+       * then (no row since 2026-12-05): a landing brings it up (the person, 2026-11-28: brought to the conversation,
+       * highlighted). On a desktop one put back folded is drawn whole for it.
        */
-      const raise = raised || (this.narrow && !!box && ['results', 'question'].includes(this.unread[id] || ''));
+      const raise = raised || (this.narrow && !!box);
 
-      if (raise && !raised) {
+      if ((raise && !raised) || (!tries && box && !this.narrow && box.getAttribute('data-shown') !== 'true')) {
         box.dispatchEvent(new CustomEvent('dev-discussion-open'));
       }
       const sheet = raise ? [...document.querySelectorAll('[data-testid="discussion-sheet"]')].filter((s) => !id || s.getAttribute('data-conversation') === id).pop() : null;
@@ -3040,6 +3024,10 @@ export default {
      * device and not the card's.
      */
     async setDiscussing(key, open) {
+      // The conversation it had, found by its title, rather than a second one.
+      if (open && !this.discussSession[key] && this.discussSessionsShown[key]) {
+        this.discussSession = { ...this.discussSession, [key]: this.discussSessionsShown[key] };
+      }
       // A new discussion is a conversation with the coding agent; one it had before is only opened again.
       if (open && !this.discussSession[key] && !await requireSetup(['agent'], 'Discussing a thread starts a conversation with your coding agent.')) {
         return;
@@ -3072,6 +3060,10 @@ export default {
     toggleDiscuss(c) {
       const open = !this.discussing[c.id];
 
+      // The conversation it had, found by its title, rather than a second one.
+      if (open && !this.discussSession[c.id] && this.discussSessionsShown[c.id]) {
+        this.discussSession = { ...this.discussSession, [c.id]: this.discussSessionsShown[c.id] };
+      }
       this.discussing = { ...this.discussing, [c.id]: open };
       if (open) {
         this.saveDiscussion(c.id, this.discussSession[c.id] || '');
@@ -4950,6 +4942,17 @@ export default {
                 </UiText>
               </SplitButton>
             </Box>
+            <!-- The open conversation's Terminal/Chat switch, at the strip's right (its pane claimed tabHead). -->
+            <Spacer />
+            <Box
+              v-if="shownConversation"
+              pad-inline="2"
+            >
+              <ConversationViewSwitch
+                :head="tabHead"
+                :session="shownConversation.id"
+              />
+            </Box>
           </template>
           <Tab
             v-for="(c, i) in railConversations"
@@ -5294,7 +5297,7 @@ export default {
               :comment-style="commentStyle"
               :page="pageOf(shownSection, item)"
               :discussing="discussing"
-              :sessions="discussSession"
+              :sessions="discussSessionsShown"
               :own="ownPr"
               :pinned="findingsSheet"
               @page="(p, ev) => goTo(shownSection, p, ev)"
@@ -5483,20 +5486,22 @@ export default {
       </DevModal>
     </template>
 
-    <DevModal
+    <ConversationModal
       v-if="popped"
-      size="large"
-      fill
-      :title="`${ workspace.name } · ${ (conversations.find((c) => c.id === currentConversation) || {}).title || 'conversation' }`"
+      :title="poppedHeading.title"
+      :about="poppedHeading.about"
       @close="popped = false"
     >
-      <!-- A discussion opened here, away from what it is about: that, at the top, and the conversation under it. -->
+      <!--
+        A discussion opened here, away from what it is about: that, at the top, and the conversation under it. Not on a
+        phone, where the header names the place and the conversation keeps the screen (the person, 2026-12-05).
+      -->
       <Stack
         gap="0"
         fill
       >
         <DiscussionContext
-          v-if="windowAnchor && windowAnchor.id === currentConversation"
+          v-if="!narrow && windowAnchor && windowAnchor.id === currentConversation"
           :key="windowAnchor.id"
           :anchor="windowAnchor.anchor"
           :since="windowAnchor.since"
@@ -5504,7 +5509,7 @@ export default {
           :loading="windowAnchor.loading"
           :kept="windowAnchor.kept"
         />
-        <Divider v-if="windowAnchor && windowAnchor.id === currentConversation" />
+        <Divider v-if="!narrow && windowAnchor && windowAnchor.id === currentConversation" />
         <Box
           fill
           :data-conversation="currentConversation || null"
@@ -5523,7 +5528,7 @@ export default {
           </template>
         </Box>
       </Stack>
-    </DevModal>
+    </ConversationModal>
 
     <DevDialog
       v-if="asking"
@@ -5535,19 +5540,16 @@ export default {
   </Box>
 
   <!--
-    A sheet of the whole screen, over the page and over the workspace modal: the dialog every other conversation
-    opens in (`fill`: the chat fills it, only the transcript scrolls, and the composer rides above the keyboard),
-    with a phone sheet's header, ‹ back and the conversation's name. It is taken to the body, so it is never a box
-    in the page's flow, where the rail above took all the height and the conversation opened 0px tall below the
-    screen (2026-11-26). `data-conversation` is what a link's landing finds it by (landOnConversation).
+    On a phone, the conversation dialog every conversation opens in (ConversationModal): the whole screen, over the
+    page and over the workspace modal, its header ×, the conversation's name and its Terminal/Chat switch. It is taken
+    to the body, so it is never a box in the page's flow, where the rail above took all the height and the conversation
+    opened 0px tall below the screen (2026-11-26). `data-conversation` is what a link's landing finds it by
+    (landOnConversation).
   -->
-  <DevModal
+  <ConversationModal
     v-if="narrow && phoneChat"
-    size="large"
-    fill
-    sheet-header
     :title="phoneChatName"
-    back-label="Close the conversation"
+    :about="workspace.name"
     @close="closePhoneChat"
   >
     <Box
@@ -5575,7 +5577,7 @@ export default {
         </template>
       </UiEmptyState>
     </Box>
-  </DevModal>
+  </ConversationModal>
   </Box>
 
   <NewConversationModal

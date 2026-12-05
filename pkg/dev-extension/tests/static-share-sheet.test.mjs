@@ -2,7 +2,9 @@
 // these specific ones. When we don't have any maybe we should just provide an example prompt for creating a rancher or
 // storybook share."): no fixed dashboard and Storybook cards with their Build and share buttons, one list of every
 // share the workspace has, and two prompts when it has none, each sent to the workspace's conversation on a press and
-// copyable.
+// copyable. Each row is its icon, its name and its link, with a status word only while it is not serving (the same
+// day: "I don't think we need the open button or the copy button since we have a link. We could also omit what
+// created it.").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -26,7 +28,7 @@ test('nothing shared: no rows, and the sheet offers the prompts only once the sh
   assert.deepEqual(staticSites({ shares: { dashboard: null, storybook: null } }), []);
 
   // The list, else the empty state with the prompts, else a line while the first read is out.
-  assert.match(sheet, /<Stack\n\s*v-if="sites\.length"/);
+  assert.match(sheet, /<UiList\n\s*v-if="sites\.length"/);
   assert.match(sheet, /<Stack\n\s*v-else-if="sharesRead"\n\s*gap="3"\n\s*data-testid="static-site-empty"/);
   assert.match(sheet, /v-else\n[^]*Reading…/);
   assert.match(sheet, /Nothing is shared yet/);
@@ -45,25 +47,22 @@ test('the fixed cards are gone: no Build and share, no Rancher picker, no "not s
   assert.match(source('components/WorkspacePreview.vue'), /rebuildPreview\(/);
 });
 
-test('one list: an agent\'s share is a row with its link and no Release', () => {
+test('one list: an agent\'s share is its icon, its name and its link, and says nothing of who made it', () => {
   const [row, ...rest] = staticSites({
     agentMade: [{
-      name: 'share-lte-pr-1-storybook', suffix: 'storybook', host: 'h.example', url: 'https://h.example', hostedOn: 'c-1',
+      name: 'share-lte-hybrid-vtol-hv2', suffix: 'hv2', host: 'h.example', url: 'https://h.example', hostedOn: 'c-1',
     }],
   });
 
   assert.equal(rest.length, 0);
-  assert.equal(row.title, 'storybook');
-  assert.equal(row.href, 'https://h.example');
-  assert.deepEqual(row.facts, [{ k: 'Address', v: 'https://h.example' }]);
-  assert.equal(row.kind, '', 'managed where it was made');
-  assert.equal(row.agent, true);
-  assert.equal(row.statusText, 'made by the agent');
+  assert.deepEqual(row, {
+    key: 'agent:share-lte-hybrid-vtol-hv2', testid: 'static-site-agent', title: 'hv2', icon: 'icon-globe', href: 'https://h.example', status: '', statusText: '', statusTone: '', statusTitle: '',
+  }, 'no status word, no Release, no maker');
   assert.equal(staticSites({ agentMade: [{ name: 'share-x-a', suffix: '', url: '' }] })[0].title, 'share-x-a', 'no suffix: its name');
+  assert.equal(staticSites({ agentMade: [{ name: 'share-x-a', suffix: 'a', url: '' }] })[0].href, '', 'no public name yet: no link');
 });
 
-test('one list: a share the sheet built before lists like any other, with its status, link and Release', () => {
-  const ranchers = [{ url: 'https://r.example', name: 'demo' }];
+test('one list: a share the sheet built before lists like any other, with a status word only while it is not serving', () => {
   const sites = staticSites({
     shares: {
       dashboard: {
@@ -74,29 +73,43 @@ test('one list: a share the sheet built before lists like any other, with its st
       },
     },
     agentMade: [{ name: 'share-w-rc', suffix: 'rc', url: 'https://rc.example' }],
-    ranchers,
   });
 
   assert.deepEqual(sites.map((s) => s.key), ['site:dashboard', 'site:storybook', 'agent:share-w-rc']);
   const [dashboard, storybook] = sites;
 
-  assert.equal(dashboard.title, 'Rancher dashboard');
-  assert.equal(dashboard.href, 'https://preview-w.dev-extension.1-2-3-4.sslip.io');
-  assert.equal(dashboard.tone, 'done');
-  assert.equal(dashboard.statusText, 'serving');
-  assert.equal(dashboard.kind, 'dashboard', 'Release takes it down');
-  assert.deepEqual(dashboard.facts, [
-    { k: 'Address', v: 'https://preview-w.dev-extension.1-2-3-4.sslip.io' }, { k: 'Talks to', v: 'demo' },
-  ]);
-  assert.equal(storybook.tone, 'error');
-  assert.deepEqual(storybook.facts, [
-    { k: 'Address', v: 'https://here/proxy/' }, { k: 'Talks to', v: 'nothing yet' }, { k: 'Why', v: 'Failed to prepare (Error)' },
-  ]);
+  assert.deepEqual(dashboard, {
+    key: 'site:dashboard', testid: 'static-site-dashboard', title: 'Rancher dashboard', icon: 'icon-longhorn', href: 'https://preview-w.dev-extension.1-2-3-4.sslip.io', status: 'serving', statusText: '', statusTone: '', statusTitle: '',
+  }, 'serving: the link says it all');
+  assert.equal(storybook.href, 'https://here/proxy/');
+  assert.equal(storybook.statusText, 'failed');
+  assert.equal(storybook.statusTone, 'error');
+  assert.equal(storybook.statusTitle, 'Failed to prepare (Error)', 'why, on hover');
+  const building = staticSites({ shares: { dashboard: { exists: true, state: 'building', host: '', url: '', detail: 'Waiting for a pod' } } })[0];
 
-  // Drawn in one loop: the link with a copy control, Open, and Release only where there is a kind to release.
-  assert.match(sheet, /<Section\n\s*v-for="site in sites"/);
-  assert.match(sheet, /<UiCopyButton\n\s*:text="row\.v"\n\s*label="Copy link"/);
-  assert.match(sheet, /<UiButton\n\s*v-if="site\.kind"[^]*@click="unshare\(site\.kind\)"/);
+  assert.deepEqual([building.statusText, building.statusTone, building.statusTitle], ['building', 'attention', '']);
+  assert.equal(staticSites({ shares: { dashboard: { exists: true, state: '', host: '', url: '' } } })[0].statusText, 'building', 'no state yet: building');
+  for (const site of sites) {
+    assert.ok(!('facts' in site) && !('kind' in site) && !('agent' in site), 'no Talks to, no Release, no maker');
+  }
+});
+
+test('the sheet draws a row as its icon, its name and its link, in one loop, and nothing more', () => {
+  assert.match(sheet, /<UiList\n\s*v-if="sites\.length"\n\s*boxed/);
+  assert.match(sheet, /<UiListRow\n\s*v-for="site in sites"\n\s*:key="site\.key"\n\s*:data-testid="site\.testid"/);
+  assert.match(sheet, /<template #lead>\n\s*<UiIcon :name="site\.icon" \/>/);
+  assert.match(sheet, /\{\{ site\.title \}\}/);
+  // The link is how a share opens: in a new tab (UiLink's external, which adds rel="noopener noreferrer"), a thumb's
+  // target on a phone.
+  assert.match(sheet, /<UiLink\n\s*v-if="site\.href"\n\s*:href="site\.href"\n\s*external\n\s*touch\n[^>]*>\n\s*\{\{ site\.href \}\}/);
+  assert.match(source('ui/base/UiLink.vue'), /:target="external \? '_blank' : undefined"\n\s*:rel="external \? 'noopener noreferrer' : undefined"/);
+  // A status word only where there is one to say, beside the name.
+  assert.match(sheet, /\{\{ site\.title \}\}\n\s*<\/UiText>\n\s*<UiBadge\n\s*v-if="site\.statusText"\n\s*:tone="site\.statusTone"\n\s*:title="site\.statusTitle"/);
+  // Gone: Open, the link's copy control, the Address label, who made it, the skill line, Release and Talks to.
+  const rows = sheet.slice(sheet.indexOf('<UiList'), sheet.indexOf('</UiList>'));
+
+  assert.doesNotMatch(rows, /<UiButton|<UiCopyButton|<UiFacts|Open\b|Address|made by|agent|skill|managed where|Release|unshare|Talks to/i);
+  assert.doesNotMatch(tools, /static-site-copy-link|shareBusy|unshare\(|removePreview|listRanchers/);
   assert.doesNotMatch(sheet, /v-for="a in agentMade"|v-for="site in shareRows"/);
 });
 
@@ -124,7 +137,7 @@ test('a press on a prompt hands the rail its { title, text } and closes the shee
   assert.match(sheet, /<UiCopyButton\n\s*:text="prompt\.text"\n\s*label="Copy prompt"/);
   assert.equal((tools.match(/sendPrompt\(/g) || []).length, 2, 'defined once and called from the press alone');
   assert.equal((tools.match(/\$emit\('prompt'/g) || []).length, 1);
-  const send = script.slice(script.indexOf('    sendPrompt(prompt) {'), script.indexOf('    async unshare(kind) {'));
+  const send = script.slice(script.indexOf('    sendPrompt(prompt) {'), script.indexOf('    leaseMinutes() {'));
 
   assert.match(send, /this\.\$emit\('prompt', sharePromptSent\(prompt\)\);\n\s*this\.closeEntry\(\);/);
   assert.match(script, /emits: \['notice', 'error', 'prompt'\]/);

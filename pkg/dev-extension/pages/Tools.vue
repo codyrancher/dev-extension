@@ -1,35 +1,27 @@
 <script>
 /**
- * The tools, as a product rather than as four buttons on a workspace.
+ * The tools agents work with, one card each: what an agent uses it for, and only what the person can act on - a
+ * status when it is down, signed out, failed or starting (or a count when it is capped), the one action they can
+ * take, and a line saying what to do when something has failed (the person, 2026-12-05).
  *
- * A workspace page answers "what has this work attached". This answers the questions that are
- * about the tools themselves: what they are, whether two pieces of work can share one, how many
- * are running and on whose work, when each lease runs out, and how to talk to one.
- *
- * It reads `allTools()`, which is the same dev-api call the workspace page and the agent's
- * `tools` command use - so what this shows and what an agent sees cannot drift apart.
- *
- * Editing a tool is editing its Apps Plus App, and this links there rather than growing a second
- * editor: the templates are the tool, and two places to change them is the one arrangement
- * guaranteed to disagree.
+ * It reads `allTools()`, which is the same dev-api call the workspace page and the agent's `tools` command use - so
+ * what this shows and what an agent sees cannot drift apart.
  */
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import {
-  Box, Page, Row, Section, Spacer, Stack, UiBadge, UiBanner, UiButton, UiCode, UiDot, UiFacts, UiIconButton, UiLink, UiSpinner, UiTable, UiText
+  Box, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText
 } from '../ui';
 import { inject } from 'vue';
 import {
   TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolHref
 } from '../tools';
 import { DEV_SOURCES, restSources } from '../ioc';
-import { TOOL_APPS } from '../config/constants';
-import { APP, PRODUCT_NAME, BLANK_CLUSTER } from '../config/types';
-import { toolDefinitions } from '../lte';
-import { toolLimit } from '../tool-limits.mjs';
+import { toolLimit, leaseLeft } from '../tool-limits.mjs';
 import { ago } from '../workspace-rail';
 import { listRanchers } from '../ranchers';
-import { globalBrowserUrl, devFetch, DEV_API } from '../api';
+import { devFetch, globalBrowserUrl, DEV_API } from '../api';
 import { ask as askConnect } from '../connect';
+import { CONNECTIONS } from '../connections.mjs';
 import { browserSessionLine, browserSessionPreview, BROWSER_SESSION_PATH } from '../browser-session.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
 import SharedBrowserState from '../components/setup/SharedBrowserState.vue';
@@ -37,41 +29,44 @@ import { sharedBrowserRow } from '../install-state';
 import {
   installBrowserComing, installBrowserPhase, installBrowserArrived, installBrowserReading, INSTALL_BROWSER_ASK_EVERY_MS,
 } from '../install-messages.mjs';
-import { BROWSER_CONTEXTS_PATH, browserContextClose, browserTabClose } from '../browser-contexts';
+import { BROWSER_CONTEXTS_PATH } from '../browser-contexts';
 import { watch as watchApi, nudge } from '../events';
 import {
   VPN_PATH, vpnLogout, vpnPhaseWord
 } from '../vpn';
 import {
-  readRancherMaster, installRancherMaster, removeRancherMaster, moveRancherMaster, controlRancherMaster, masterCommitUrl, RANCHER_MASTER_OPENAPI
+  readRancherMaster, installRancherMaster, removeRancherMaster, moveRancherMaster, controlRancherMaster, masterCommitUrl
 } from '../rancher-master';
 
-/** A tool's leases, one row per workspace holding one. The last column is the per-workspace tools' only. */
-/** The shared browser's contexts: a workspace's own, the tabs in it, and when it was last driven. */
-const CONTEXT_HEADERS = [
-  { name: 'workspace', label: 'Workspace', value: 'workspace' },
-  { name: 'tabs', label: 'Tabs', value: 'count' },
-  { name: 'used', label: 'Last used', value: 'used' },
-  {
-    name: 'actions', label: '', align: 'right', width: 90
-  },
-];
-
+/** A tool's running instances, one row per workspace holding one: who, when its lease ends, and Open and Stop. */
 const LEASE_HEADERS = [
   { name: 'workspace', label: 'Workspace', value: 'workspace' },
-  { name: 'where', label: 'Where', value: 'namespace' },
-  { name: 'lease', label: 'Lease', value: 'expires' },
-  { name: 'state', label: 'State', value: 'detail' },
+  { name: 'lease', label: 'Lease ends', value: 'expires' },
   {
     name: 'actions', label: '', align: 'right', width: 150
   },
 ];
 
+/**
+ * The command chip, only on the tools agents start with it. Counted over the agents' transcripts on 2026-12-05:
+ * `tools start` ran for the dev server 310 times, a Rancher 69, Storybook 25 and the e2e runner 20, and Firefox 5,
+ * so Firefox's chip is noise; the shared tools are never started.
+ */
+const START_COMMANDS = {
+  'dev-server': 'tools start dev-server',
+  rancher:      'tools start rancher',
+  storybook:    'tools start storybook',
+  e2e:          'tools start e2e',
+};
+
+/** The VPN phases that need the person, drawn as a warning: every other phase but connected is only on its way. */
+const VPN_NEEDS_YOU = ['need-login', 'failed', 'down'];
+
 export default {
   name: 'DevTools',
 
   components: {
-    Box, LabeledSelect, Page, Row, Section, Spacer, Stack, UiBadge, UiBanner, UiButton, UiCode, UiDot, UiFacts, UiIconButton, UiLink, UiSpinner, UiTable, UiText, VpnLogin, SharedBrowserState
+    Box, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText, VpnLogin, SharedBrowserState
   },
 
   /**
@@ -92,7 +87,12 @@ export default {
       vpn:          null,
       vpnLoginOpen: false,
       stopVpn:      null,
-      /** The shared browser's contexts, watched: dev-api's /browser/contexts, and when the answer arrived. */
+      /** What agents use the VPN for: Settings' words for it, so the two never differ. */
+      vpnWhat:      CONNECTIONS.vpn.why,
+      /**
+       * The shared browser's contexts, watched: dev-api's /browser/contexts, and when the answer arrived. They are not
+       * drawn (the person, 2026-12-05); the answer is how this page knows whether the browser answers at all.
+       */
       browserContexts:     null,
       browserContextsAt:   0,
       stopBrowserContexts: null,
@@ -105,12 +105,10 @@ export default {
       /** The clock its reads are judged on, and the timer that moves it and reads again while it is starting. */
       browserNow:          Date.now(),
       browserTimer:        null,
-      contextHeaders:      CONTEXT_HEADERS,
+      leaseHeaders:        LEASE_HEADERS,
       running:  [],
       loading:  true,
       error:    '',
-      /** Which tool's OpenAPI is open. */
-      spec:     '',
       busy:     '',
       /*
        * rancher-master, which is not a row per workspace like the rest: one Installation, read
@@ -128,11 +126,13 @@ export default {
       /** Choosing a different Rancher to put it in front of, and which. */
       moving:       false,
       moveTo:       '',
+      /** Choosing an earlier build to serve, from its action's menu. */
+      choosingBuild: false,
     };
   },
 
   computed: {
-    /** The browser card's line for its github.com session, and whether to offer Sign in (browser-session.mjs). */
+    /** The browser card's status for its github.com session, and whether to offer Sign in (browser-session.mjs). */
     sessionLine() {
       return browserSessionLine(['up', 'down'].includes(this.sessionReading) ? this.browserSession : null);
     },
@@ -158,16 +158,11 @@ export default {
 
     /**
      * The shared browser is still downloading, starting or failed (setup's own row), or not answering yet since it came
-     * up: SharedBrowserState says so, and the card does not also say "not answering", or offer a sign-in, a browser to
-     * open or its contexts, before it is there (lap 3b's P4).
+     * up: SharedBrowserState says so, and the card does not also say "not answering", or offer a sign-in, before it is
+     * there (lap 3b's P4).
      */
     browserComing() {
       return installBrowserComing(sharedBrowserRow()) || this.browserStarting;
-    },
-
-    /** The contexts read since the browser came up, or null: a read from before says nothing about it now. */
-    browserContextsShown() {
-      return ['up', 'down'].includes(this.contextsReading) ? this.browserContexts : null;
     },
 
     /** It has had its time to start and still does not answer: the one "not answering" the card says. */
@@ -176,8 +171,85 @@ export default {
     },
 
     /**
-     * Where it stands, in one phrase and a tone: the header's pill. Held and paused are the two
-     * a person did and has to undo, so they are the ones drawn as a warning.
+     * The browser card's one status (the person, 2026-12-05): failed or starting while setup's row says so, then not
+     * answering, then its GitHub session. Never "not answering" beside a browser still on its way (lap 5's R2).
+     */
+    browserBadge() {
+      if (sharedBrowserRow()?.status === 'failed') {
+        return { label: 'Failed', tone: 'attention' };
+      }
+      if (this.browserComing) {
+        return { label: 'Starting', tone: 'muted' };
+      }
+      if (this.browserDown) {
+        return { label: 'Not answering', tone: 'attention' };
+      }
+
+      return this.sessionLine.label ? { label: this.sessionLine.label, title: this.sessionLine.title, tone: this.sessionLine.state === 'signed-out' ? 'attention' : 'muted' } : null;
+    },
+
+    /**
+     * The browser card's one control (the person, 2026-12-05): signed out, the face is Sign in and Open browser waits
+     * behind the caret; otherwise the face is Open browser. None while it is starting, failed or not answering: there
+     * is nothing to open yet, and Retry is under its line.
+     */
+    browserFace() {
+      if (this.browserComing || this.browserDown) {
+        return null;
+      }
+
+      return this.sessionLine.state === 'signed-out' ? { id: 'sign-in', label: 'Sign in' } : { id: 'open', label: 'Open browser' };
+    },
+
+    browserMenu() {
+      return this.browserFace?.id === 'sign-in' ? [{ id: 'open', label: 'Open browser' }] : [];
+    },
+
+    /**
+     * The VPN card's one control (the person, 2026-12-05): Log out while it is connected, its only action then and one
+     * press as before; Log in in every other phase, which opens VpnLogin.
+     */
+    vpnFace() {
+      return this.vpn?.phase === 'connected' ? { id: 'logout', label: 'Log out' } : { id: 'login', label: 'Log in' };
+    },
+
+    /** Where the person sees why it does not answer: its Deployment in Rancher, from setup's row. */
+    browserDeployment() {
+      return sharedBrowserRow()?.href || '';
+    },
+
+    /** The VPN's status, only when it is not connected: `{ label, tone }`, or null. */
+    vpnBadge() {
+      const v = this.vpn;
+
+      if (!v || v.phase === 'connected') {
+        return null;
+      }
+
+      return { label: vpnPhaseWord(v.phase), tone: VPN_NEEDS_YOU.includes(v.phase) || (v.asks || []).length ? 'attention' : 'muted' };
+    },
+
+    /**
+     * One sentence when the VPN needs the person, saying what to do: a refused login says why, and a workspace waiting
+     * for it says who; '' otherwise, since the status and Log in say the rest.
+     */
+    vpnTrouble() {
+      const v = this.vpn;
+
+      if (!v || v.phase === 'connected') {
+        return '';
+      }
+      if (v.phase === 'failed') {
+        return v.note || 'The VPN refused the login: press Log in and try again.';
+      }
+      const asks = v.asks || [];
+
+      return asks.length ? `${ asks.map((a) => `${ a.who } asked for it ${ ago(a.at) }`).join('; ') }: press Log in.` : '';
+    },
+
+    /**
+     * Where it stands, in one phrase and a tone, only when that is news: following master is what it is for and says
+     * nothing. Held and paused are the two a person did and has to undo, so they are drawn as a warning.
      */
     masterState() {
       const m = this.master;
@@ -186,19 +258,55 @@ export default {
         return { label: '', tone: '' };
       }
       if (!m.installed) {
-        return { label: 'Not installed', tone: 'off' };
+        return { label: 'Not installed', tone: 'muted' };
       }
       if (!m.status) {
-        return { label: 'Starting', tone: 'off' };
+        return { label: 'Starting', tone: 'muted' };
       }
       if (m.status.pin) {
-        return { label: `Held on ${ m.status.pin }`, tone: 'held' };
+        return { label: `Held on ${ m.status.pin }`, tone: 'attention' };
       }
       if (m.status.paused) {
-        return { label: 'Updates paused', tone: 'held' };
+        return { label: 'Updates paused', tone: 'attention' };
       }
 
-      return { label: 'Following master', tone: 'ok' };
+      return { label: '', tone: '' };
+    },
+
+    /** A hold is everybody's: what agents compare against while it lasts, and how to end it. */
+    masterHeld() {
+      const st = this.master?.status;
+
+      if (st?.pin) {
+        return `Agents compare against ${ st.pin }, not master, until you press Follow master again.`;
+      }
+
+      return st?.paused ? 'Agents compare against this build, not the newest master, until you press Resume updates.' : '';
+    },
+
+    /** Its one action: putting a hold back to master when there is one, opening it otherwise. */
+    masterFace() {
+      const st = this.master?.status;
+
+      if (st?.pin || st?.paused) {
+        return { id: 'follow', label: st.pin ? 'Follow master again' : 'Resume updates' };
+      }
+
+      return this.master?.url ? { id: 'open', label: 'Open master' } : null;
+    },
+
+    /** The rest of what a person can do to it, behind the action's caret. */
+    masterMenu() {
+      const st = this.master?.status;
+
+      return [
+        this.masterFace?.id !== 'open' && this.master?.url ? { id: 'open', label: 'Open master' } : null,
+        st && !st.paused ? { id: 'pause', label: 'Pause updates' } : null,
+        (st?.builds || []).length > 1 ? { id: 'back', label: 'Serve an earlier build' } : null,
+        { id: 'move', label: 'Put it in front of another Rancher' },
+        { divider: true },
+        { id: 'remove', label: 'Remove' },
+      ].filter(Boolean);
     },
 
     /** The served build's own entry, for its message. */
@@ -232,8 +340,6 @@ export default {
      * exactly when somebody is looking for what they could start.
      */
     tools() {
-      const defs = Object.fromEntries(toolDefinitions().map((def) => [def.kind, def]));
-
       return TOOL_ORDER.map((kind) => {
         const meta = TOOLS[kind];
         const instances = this.running
@@ -246,11 +352,8 @@ export default {
           icon:        meta.icon,
           what:        meta.what,
           multitenant: meta.multitenant,
-          sharing:     meta.sharing || '',
-          app:         TOOL_APPS[kind] || '',
-          openapi:     defs[kind]?.openapi || (kind === 'rancher-master' ? RANCHER_MASTER_OPENAPI : ''),
+          command:     START_COMMANDS[kind] || '',
           instances,
-          headers:     meta.multitenant ? LEASE_HEADERS : LEASE_HEADERS.slice(0, -1),
           // The ceiling dev-api holds starts to, and how much of it is taken: a stop in progress
           // has already given its place back.
           limit:       toolLimit(kind),
@@ -313,61 +416,7 @@ export default {
   },
 
   methods: {
-    ago,
     toolHref,
-    vpnPhaseWord,
-
-    /**
-     * The browser's rows: each workspace's context, then any context nobody filed (a script's own, a sign-in
-     * being made), then the default context's tabs - the GitHub session's home, and whatever was opened
-     * outside a workspace. The last tab there cannot be closed: it is the browser's window.
-     */
-    contextRows() {
-      const b = this.browserContextsShown;
-
-      if (!b) {
-        return [];
-      }
-
-      return [
-        ...(b.contexts || []).map((c) => ({ ...c, key: `ws/${ c.key || c.workspace }`, contextKey: c.key || c.workspace, count: c.tabs.length })),
-        ...(b.others || []).filter((o) => o.tabs.length).map((o) => ({
-          key: `ctx/${ o.id }`, label: 'A script\'s own context', tabs: o.tabs, count: o.tabs.length,
-        })),
-        ...((b.shared || []).length ? [{
-          key: 'shared', label: 'Not in a workspace', tabs: b.shared, count: b.shared.length, keepOne: true,
-        }] : []),
-      ];
-    },
-
-    /** When a context closes by itself, as a time of day. */
-    closesAt(row) {
-      return row.closes ? `Closes by itself at ${ new Date(row.closes).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) } if nothing uses it` : '';
-    },
-
-    async closeContext(row) {
-      this.busy = `context/${ row.contextKey }`;
-      this.error = '';
-      try {
-        await browserContextClose(row.contextKey);
-      } catch (e) {
-        this.error = e?.message || String(e);
-      } finally {
-        this.busy = '';
-      }
-    },
-
-    async closeTab(tab) {
-      this.busy = `tab/${ tab.id }`;
-      this.error = '';
-      try {
-        await browserTabClose(tab.id);
-      } catch (e) {
-        this.error = e?.message || String(e);
-      } finally {
-        this.busy = '';
-      }
-    },
 
     /** Whether there is a VPN to speak of: anything of a profile saved, or something asking for one. */
     vpnKnown() {
@@ -379,34 +428,6 @@ export default {
       const none = ['VPN_REMOTE', 'VPN_USERNAME', 'VPN_PASSWORD'].every((k) => (v.missing || []).includes(k));
 
       return !(v.configured === false && none && !(v.asks || []).length);
-    },
-
-    /** One line on where the VPN stands: since when it is up, or who is waiting, or what it last said. */
-    vpnFacts() {
-      const v = this.vpn;
-
-      if (!v) {
-        return 'Reading where it stands…';
-      }
-      if (v.phase === 'connected') {
-        return `Up since ${ ago(v.since) }${ v.address ? `, at ${ v.address }` : '' }. Workspaces reach the lab through it.`;
-      }
-      if (v.asks?.length) {
-        return `Waiting for a login: ${ v.asks.map((a) => `${ a.who } asked ${ ago(a.at) }`).join('; ') }.`;
-      }
-      if (v.configured === false && v.missing?.length) {
-        return 'Not connected yet. Connect a VPN when something needs it.';
-      }
-
-      return v.note || '';
-    },
-
-    /**
-     * The shared Chromium, in a tab of its own: it holds a real GitHub session, and signing in is
-     * something a person does in a browser chrome they recognise.
-     */
-    openGithubBrowser() {
-      window.open(globalBrowserUrl(), '_blank', 'noopener');
     },
 
     /** Sign in: the same ask as Settings' row and every page's, which makes the session in the shared browser. */
@@ -422,6 +443,27 @@ export default {
       }
     },
 
+    vpnPick(id) {
+      if (id === 'logout') {
+        this.logoutVpn();
+      } else {
+        this.vpnLoginOpen = true;
+      }
+    },
+
+    browserPick(id) {
+      if (id === 'sign-in') {
+        this.signInBrowser();
+      } else {
+        this.openBrowser();
+      }
+    },
+
+    /** The shared Chromium in a tab of its own, as the card's Open the GitHub browser opened it before. */
+    openBrowser() {
+      window.open(globalBrowserUrl(), '_blank', 'noopener');
+    },
+
     async logoutVpn() {
       this.error = '';
       try {
@@ -431,14 +473,18 @@ export default {
       }
     },
 
-    /**
-     * The Apps Plus App behind a tool, where its templates are edited.
-     *
-     * A link to that page rather than an editor here: the templates *are* the tool, and two
-     * places to change them is the one arrangement guaranteed to disagree.
-     */
-    appHref(app) {
-      return `/dashboard/c/${ BLANK_CLUSTER }/${ PRODUCT_NAME }/${ APP }/${ app }`;
+    /** A running instance's state, only when it is not simply ready. */
+    instanceState(row) {
+      if (row.removing) {
+        return 'stopping';
+      }
+
+      return row.ready ? '' : (row.detail || 'starting');
+    },
+
+    /** When its lease ends, as `in 42 min`. */
+    leaseEnds(row) {
+      return row.expires ? leaseLeft(row.expires) : '';
     },
 
     async refresh() {
@@ -482,6 +528,25 @@ export default {
       this.pick = this.pick || this.ranchers[0]?.name || '';
     },
 
+    /** The master card's action and its caret's rows. */
+    masterPick(id) {
+      if (id === 'open') {
+        window.open(this.master.url, '_blank', 'noopener');
+      } else if (id === 'follow') {
+        this.followMaster();
+      } else if (id === 'pause') {
+        this.pauseMaster();
+      } else if (id === 'back') {
+        this.moving = false;
+        this.choosingBuild = true;
+      } else if (id === 'move') {
+        this.choosingBuild = false;
+        this.startMove();
+      } else if (id === 'remove') {
+        this.removeMaster();
+      }
+    },
+
     /** Open the backend picker, with the list read fresh: a Rancher made since the page loaded counts. */
     async startMove() {
       this.moving = true;
@@ -498,7 +563,7 @@ export default {
 
       return this.masterDo('move', async() => {
         await moveRancherMaster(this.$store, rancher, (step) => {
-          this.masterNote = `${ step }\u2026`;
+          this.masterNote = `${ step }…`;
         });
         this.moving = false;
       }, `Moved in front of ${ rancher.name }. Its first build is fetched as the pod starts, which takes a minute or two; the link has changed with it.`);
@@ -551,26 +616,16 @@ export default {
      * ready - unless updates were already paused, which stays as it was.
      */
     serveBuild() {
-      return this.masterDo('back', () => controlRancherMaster(this.master.cluster, { paused: !!this.master.status?.paused, pin: this.back }), `Serving ${ this.back } within 15 seconds.`);
+      return this.masterDo('back', async() => {
+        await controlRancherMaster(this.master.cluster, { paused: !!this.master.status?.paused, pin: this.back });
+        this.choosingBuild = false;
+      }, `Serving ${ this.back } within 15 seconds.`);
     },
 
     buildLabel(b) {
       const when = b.date ? ago(b.date) : (b.fetched ? `fetched ${ ago(b.fetched) }` : '');
 
       return `${ b.sha }${ b.message ? ` — ${ b.message.slice(0, 70) }` : '' }${ when ? ` (${ when })` : '' }`;
-    },
-
-    async renew(tool) {
-      this.busy = `${ tool.workspace }/${ tool.kind }`;
-
-      try {
-        await this.sources.renewTool(tool.workspace, tool.kind);
-        await this.refresh();
-      } catch (e) {
-        this.error = e.message || String(e);
-      } finally {
-        this.busy = '';
-      }
     },
 
     async stop(tool) {
@@ -592,7 +647,7 @@ export default {
 <template>
   <Page
     title="Tools"
-    lede="Shared services and on-demand tools available to workspaces."
+    lede="The tools your agents use to reproduce, verify and record their work."
   >
     <template #actions>
       <UiButton
@@ -634,55 +689,39 @@ export default {
       >
         <template #badges>
           <UiBadge
-            tone="muted"
-            title="One connection, and one login a day, for every workspace"
-          >
-            shared
-          </UiBadge>
-          <UiBadge
-            v-if="vpn"
-            :tone="vpn.phase === 'connected' ? 'done' : ((vpn.asks || []).length ? 'attention' : 'muted')"
+            v-if="vpnBadge"
+            :tone="vpnBadge.tone"
             data-testid="tools-vpn-state"
           >
-            <UiDot
-              :tone="vpn.phase === 'connected' ? 'done' : ((vpn.asks || []).length ? 'attention' : 'muted')"
-              size="sm"
-            />
-            {{ vpnPhaseWord(vpn.phase) }}
+            {{ vpnBadge.label }}
           </UiBadge>
         </template>
         <template #actions>
-          <UiButton
-            v-if="vpn && vpn.phase === 'connected'"
-            variant="link"
-            size="small"
-            @click="logoutVpn"
+          <UiSplitButton
+            variant="secondary"
+            small
+            :options="[vpnFace]"
+            :value="vpnFace.id"
+            :label="vpnFace.label"
+            testid="tools-vpn-action"
+            @pick="vpnPick"
           >
-            Log out
-          </UiButton>
-          <UiButton
-            v-else
-            variant="link"
-            size="small"
-            data-testid="tools-vpn-login"
-            @click="vpnLoginOpen = true"
-          >
-            Log in
-          </UiButton>
+            {{ vpnFace.label }}
+          </UiSplitButton>
         </template>
         <UiText
           as="p"
           tone="muted"
         >
-          Your VPN profile on the node's network: the routes its server pushes are every pod's, so workspaces, the browsers and dev servers reach the lab with nothing to set up. It ends a session after a day; something asking for it while it is down puts a login prompt on every page. From a workspace: <UiCode>tools vpn</UiCode>.
+          {{ vpnWhat }}
         </UiText>
-        <UiText
-          as="p"
-          tone="muted"
+        <UiStatusLine
+          v-if="vpnTrouble"
+          state="warn"
           data-testid="tools-vpn-facts"
         >
-          {{ vpnFacts() }}
-        </UiText>
+          {{ vpnTrouble }}
+        </UiStatusLine>
       </Section>
       <VpnLogin
         v-if="vpnLoginOpen"
@@ -691,9 +730,8 @@ export default {
       />
 
       <!--
-        Name, then what is unusual about it, then the two ways to read further on the right. Per
-        workspace is what every tool but two is, so only "shared" is said; what sharing costs is
-        its tooltip, and for rancher-master the held note below says it when it is true.
+        Name, a status only when it is news, the one action on the right, then what agents use it
+        for. Nothing about how it works inside (the person, 2026-12-05).
       -->
       <Section
         v-for="tool in tools"
@@ -704,13 +742,6 @@ export default {
       >
         <template #badges>
           <UiBadge
-            v-if="!tool.multitenant"
-            tone="muted"
-            :title="tool.sharing"
-          >
-            shared
-          </UiBadge>
-          <UiBadge
             v-if="tool.limit"
             :tone="tool.inUse >= tool.limit ? 'attention' : 'muted'"
             :title="`At most ${ tool.limit } workspaces can hold one at a time. Another start is refused until one is stopped or its lease ends.`"
@@ -719,209 +750,96 @@ export default {
             {{ tool.inUse }} of {{ tool.limit }} in use
           </UiBadge>
           <UiBadge
-            v-if="tool.kind === 'rancher-master' && masterState.label"
-            :tone="masterState.tone === 'ok' ? 'done' : masterState.tone === 'held' ? 'attention' : 'muted'"
+            v-if="tool.kind === 'browser' && browserBadge"
+            :tone="browserBadge.tone"
+            :title="browserBadge.title || ''"
+            data-testid="tools-browser-state"
           >
-            <UiDot
-              :tone="masterState.tone === 'ok' ? 'done' : masterState.tone === 'held' ? 'attention' : 'muted'"
-              size="sm"
-            />
+            {{ browserBadge.label }}
+          </UiBadge>
+          <UiBadge
+            v-if="tool.kind === 'rancher-master' && masterState.label"
+            :tone="masterState.tone"
+          >
             {{ masterState.label }}
           </UiBadge>
         </template>
         <template #actions>
-          <UiButton
-            v-if="tool.openapi"
-            variant="link"
-            size="small"
-            @click="spec = spec === tool.kind ? '' : tool.kind"
+          <UiSplitButton
+            v-if="tool.kind === 'browser' && browserFace"
+            variant="secondary"
+            small
+            :options="[browserFace]"
+            :value="browserFace.id"
+            :menu="browserMenu"
+            :label="browserFace.label"
+            more-label="More for the browser"
+            testid="tools-browser-action"
+            @pick="browserPick"
           >
-            {{ spec === tool.kind ? 'Hide the API' : 'API' }}
-          </UiButton>
-          <UiLink
-            v-if="tool.app"
-            :href="appHref(tool.app)"
-            :title="`Edit ${ tool.app } - the templates are the tool`"
+            {{ browserFace.label }}
+          </UiSplitButton>
+          <UiSplitButton
+            v-if="tool.kind === 'rancher-master' && master && master.installed && masterFace"
+            variant="secondary"
+            small
+            :options="[masterFace]"
+            :value="masterFace.id"
+            :menu="masterMenu"
+            :label="masterFace.label"
+            more-label="More for Rancher (master)"
+            :busy="busy.startsWith('master/')"
+            testid="tools-master-action"
+            @pick="masterPick"
           >
-            <UiText
-              size="sm"
-              mono
-            >
-              {{ tool.app }}
-            </UiText>
-          </UiLink>
+            {{ masterFace.label }}
+          </UiSplitButton>
         </template>
 
         <UiText
           as="p"
           tone="muted"
         >
-          {{ tool.what }}
+          {{ tool.what }} <UiCode v-if="tool.command">
+            {{ tool.command }}
+          </UiCode>
         </UiText>
 
-        <!--
-          The one thing a person does to the shared browser. It holds the github.com session evidence
-          is uploaded through, so a review that will not submit because GitHub's uploader never
-          appeared is where this is needed. On Settings until 0.3.710; a tool's card is where it is.
-        -->
+        <!-- The shared browser: P2's A3 says a browser that did not start during setup here, with Retry. -->
         <Stack
-          v-if="tool.kind === 'browser'"
-          gap="3"
+          v-if="tool.kind === 'browser' && (browserComing || browserDown || sessionLine.text)"
+          gap="2"
         >
-          <!-- P2's A3: a shared browser that did not start during setup is said here, with Retry. -->
           <SharedBrowserState :starting="browserStarting" />
-          <!-- The session as Settings says it: dev-api's /github/signin, read and watched here too (W5). -->
-          <UiText
-            v-if="sessionLine.text && !browserComing"
-            as="p"
-            tone="muted"
-            data-testid="tools-github-session"
+          <UiStatusLine
+            v-if="browserDown"
+            state="warn"
+            data-testid="tools-browser-down"
+          >
+            The shared browser is not answering: redeploy <UiLink
+              v-if="browserDeployment"
+              :href="browserDeployment"
+            >
+              github-browser
+            </UiLink><template v-else>
+              github-browser
+            </template> in Rancher.
+          </UiStatusLine>
+          <UiStatusLine
+            v-else-if="!browserComing && sessionLine.text"
+            state="warn"
           >
             {{ sessionLine.text }}
-          </UiText>
-          <Row
-            v-if="!browserComing"
-            gap="2"
-          >
-            <UiButton
-              v-if="sessionLine.state === 'signed-out'"
-              variant="primary"
-              size="small"
-              data-testid="tools-github-sign-in"
-              @click="signInBrowser"
-            >
-              Sign in
-            </UiButton>
-            <UiButton
-              variant="secondary"
-              size="small"
-              data-testid="tools-open-github-browser"
-              @click="openGithubBrowser"
-            >
-              Open the GitHub browser
-            </UiButton>
-          </Row>
-          <!--
-            A context per workspace (2026-11-19): every workspace drives its own, so its tabs are its own and
-            closing the context closes them all. Idle ones close by themselves; these are the hands-on way.
-          -->
-          <UiText
-            v-if="!browserComing"
-            as="p"
-            tone="muted"
-          >
-            A workspace's context holds its own tabs and Rancher logins. One nothing has used for {{ Math.round((browserContexts && browserContexts.idleMs || 7200000) / 3600000) }} hours closes by itself, tabs and all.
-          </UiText>
-          <UiBanner
-            v-if="browserDown"
-            color="warning"
-          >
-            {{ browserContexts.detail }}
-          </UiBanner>
-          <UiTable
-            v-if="!browserComing"
-            :headers="contextHeaders"
-            :rows="contextRows()"
-            :empty="browserContextsShown ? 'No workspace is using the browser.' : 'Reading the browser…'"
-            data-testid="tools-browser-contexts"
-          >
-            <template #cell:workspace="{ row }">
-              <UiText
-                v-if="row.workspace"
-                weight="semibold"
-              >
-                {{ row.workspace }}<UiText
-                  v-if="row.agent"
-                  tone="muted"
-                  weight="normal"
-                >
-                  &nbsp;&middot;&nbsp;{{ row.agent }}
-                </UiText>
-              </UiText>
-              <UiText
-                v-else
-                tone="muted"
-              >
-                {{ row.label }}
-              </UiText>
-            </template>
-            <template #cell:tabs="{ row }">
-              <UiText
-                v-if="!row.tabs.length"
-                tone="muted"
-              >
-                none open
-              </UiText>
-              <Stack
-                v-else
-                gap="1"
-              >
-                <Row
-                  v-for="tab in row.tabs"
-                  :key="tab.id"
-                  gap="2"
-                  align="center"
-                >
-                  <UiText
-                    truncate
-                    :title="tab.url"
-                  >
-                    {{ tab.title || tab.url || 'a blank tab' }}
-                  </UiText>
-                  <UiIconButton
-                    v-if="!row.keepOne || row.tabs.length > 1"
-                    icon="icon-close"
-                    size="sm"
-                    :aria-label="`Close ${ tab.title || 'the tab' }`"
-                    :disabled="busy === `tab/${ tab.id }`"
-                    @click="closeTab(tab)"
-                  />
-                </Row>
-              </Stack>
-            </template>
-            <template #cell:used="{ row }">
-              <UiText
-                v-if="row.used"
-                :title="closesAt(row)"
-              >
-                {{ ago(row.used) }}
-              </UiText>
-              <UiText
-                v-else
-                tone="muted"
-              >
-                &mdash;
-              </UiText>
-            </template>
-            <template #cell:actions="{ row }">
-              <UiButton
-                v-if="row.workspace"
-                variant="link"
-                size="small"
-                :disabled="busy === `context/${ row.contextKey }`"
-                @click="closeContext(row)"
-              >
-                Close
-              </UiButton>
-            </template>
-          </UiTable>
+          </UiStatusLine>
         </Stack>
-
-        <!-- The OpenAPI, as written on the App. See toolMeta in lte.ts. -->
-        <UiCode
-          v-if="spec === tool.kind"
-          block
-        >
-          {{ tool.openapi }}
-        </UiCode>
 
         <!--
           rancher-master: one for everybody, so not a table of workspaces. What it serves, and the
-          three things a person does to it - hold it, move it back, let it follow master again.
+          things a person does to it behind its action: hold it, move it back, let it follow master again.
         -->
         <Stack
           v-if="tool.kind === 'rancher-master'"
-          gap="4"
+          gap="3"
         >
           <UiBanner
             v-if="masterError"
@@ -931,33 +849,22 @@ export default {
           </UiBanner>
 
           <template v-if="master && master.installed">
-            <!--
-              Three facts, a label each: where to open it, what it serves, and what it is in front
-              of. master's own head is only news when it is ahead of what is served, so it is a
-              clause on Serving rather than a row of its own.
-            -->
-            <UiFacts
-              boxed
-              :rows="[{ k: 'Link' }, { k: 'Serving' }, { k: 'Backend' }]"
+            <UiText
+              v-if="!master.status && master.detail"
+              as="p"
+              size="sm"
+              tone="muted"
             >
-              <template #value:Link>
-                <UiLink
-                  :href="master.url"
-                  external
-                >
-                  {{ master.url }}
-                </UiLink>
-              </template>
-
+              {{ master.detail }}
+            </UiText>
+            <!-- What it serves; master's own head is only news when it is ahead of that. -->
+            <UiFacts
+              v-if="master.status"
+              :rows="[{ k: 'Serving' }]"
+            >
               <template #value:Serving>
                 <UiText
-                  v-if="!master.status"
-                  tone="muted"
-                >
-                  {{ master.detail }}
-                </UiText>
-                <UiText
-                  v-else-if="!master.status.current"
+                  v-if="!master.status.current"
                   tone="muted"
                 >
                   nothing yet: the first build is being fetched
@@ -999,176 +906,111 @@ export default {
                   </UiText>
                 </Row>
               </template>
-
-              <template #value:Backend>
-                <Row
-                  v-if="!moving"
-                  gap="2"
-                  wrap
-                  align="center"
-                >
-                  <UiLink
-                    v-if="master.rancherUrl"
-                    :href="master.rancherUrl"
-                    external
-                  >
-                    {{ master.rancher }}
-                  </UiLink>
-                  <UiText v-else>
-                    {{ master.rancher }}
-                  </UiText>
-                  <UiButton
-                    variant="link"
-                    size="small"
-                    :disabled="!!busy"
-                    @click="startMove"
-                  >
-                    Change
-                  </UiButton>
-                </Row>
-                <Stack
-                  v-else
-                  gap="2"
-                >
-                  <Row
-                    gap="2"
-                    wrap
-                    align="center"
-                  >
-                    <template v-if="moveChoices.length">
-                      <LabeledSelect
-                        v-model:value="moveTo"
-                        label="The Rancher to put master in front of instead"
-                        :options="moveChoices.map((r) => r.name)"
-                        :clearable="false"
-                        :disabled="!!busy"
-                      />
-                      <UiButton
-                        size="small"
-                        variant="primary"
-                        :disabled="!!busy || !moveTo"
-                        @click="moveMaster"
-                      >
-                        <UiSpinner
-                          v-if="busy === 'master/move'"
-                          size="sm"
-                        />
-                        Move it there
-                      </UiButton>
-                    </template>
-                    <UiText
-                      v-else
-                      tone="muted"
-                    >
-                      No other Rancher that Apps Plus made is up with a public node.
-                    </UiText>
-                    <UiButton
-                      variant="link"
-                      size="small"
-                      :disabled="!!busy"
-                      @click="moving = false"
-                    >
-                      Cancel
-                    </UiButton>
-                  </Row>
-                  <UiText
-                    v-if="moveChoices.length"
-                    size="sm"
-                    tone="muted"
-                  >
-                    It is reinstalled on that Rancher's cluster, so the link changes, kept builds stay behind and it goes back to following master.
-                  </UiText>
-                </Stack>
-              </template>
             </UiFacts>
 
-            <UiText
+            <UiStatusLine
               v-if="master.status && master.status.error"
-              as="p"
-              tone="error"
+              state="error"
             >
               {{ master.status.error }}
-            </UiText>
+            </UiStatusLine>
 
-            <!--
-              The one thing the old banner was for, said when it is true: a hold is everybody's.
-            -->
-            <UiBanner
-              v-if="master.status && (master.status.paused || master.status.pin)"
-              color="warning"
-              label="Held for every workspace. Put it back to following master when you are done."
-            />
+            <UiStatusLine
+              v-if="masterHeld"
+              state="warn"
+            >
+              {{ masterHeld }}
+            </UiStatusLine>
 
+            <!-- Serve an earlier build, from the action's menu: one kept build is the one served, so there is something to go back to. -->
             <Row
-              v-if="master.status"
+              v-if="choosingBuild && master.status && (master.status.builds || []).length > 1"
               gap="2"
               wrap
               align="center"
             >
+              <LabeledSelect
+                v-model:value="back"
+                label="An earlier build to serve"
+                :options="(master.status.builds || []).map((b) => ({ value: b.sha, label: `${ buildLabel(b) }${ b.sha === master.status.current ? ' · serving' : '' }` }))"
+                option-label="label"
+                option-key="value"
+                :reduce="(entry) => entry.value"
+                :clearable="false"
+                :disabled="!!busy"
+              />
               <UiButton
-                v-if="master.status.paused || master.status.pin"
                 size="small"
                 variant="secondary"
-                :disabled="!!busy"
-                @click="followMaster"
+                :disabled="!!busy || !back || back === master.status.current"
+                @click="serveBuild"
               >
-                {{ master.status.pin ? 'Follow master again' : 'Resume updates' }}
+                Serve this build
               </UiButton>
               <UiButton
-                v-if="!master.status.paused"
-                size="small"
                 variant="secondary"
+                size="small"
                 :disabled="!!busy"
-                @click="pauseMaster"
+                @click="choosingBuild = false"
               >
-                Pause updates
+                Cancel
               </UiButton>
+            </Row>
 
-              <!-- Only once there is something to go back to: one kept build is the one served. -->
+            <!-- Put it in front of another Rancher, from the action's menu. -->
+            <Stack
+              v-if="moving"
+              gap="2"
+            >
               <Row
-                v-if="(master.status.builds || []).length > 1"
                 gap="2"
                 wrap
                 align="center"
               >
-                <LabeledSelect
-                  v-model:value="back"
-                  label="An earlier build to serve"
-                  :options="(master.status.builds || []).map((b) => ({ value: b.sha, label: `${ buildLabel(b) }${ b.sha === master.status.current ? ' · serving' : '' }` }))"
-                  option-label="label"
-                  option-key="value"
-                  :reduce="(entry) => entry.value"
-                  :clearable="false"
-                  :disabled="!!busy"
-                />
-                <UiButton
-                  size="small"
-                  variant="secondary"
-                  :disabled="!!busy || !back || back === master.status.current"
-                  @click="serveBuild"
+                <template v-if="moveChoices.length">
+                  <LabeledSelect
+                    v-model:value="moveTo"
+                    label="The Rancher to put master in front of instead"
+                    :options="moveChoices.map((r) => r.name)"
+                    :clearable="false"
+                    :disabled="!!busy"
+                  />
+                  <UiButton
+                    size="small"
+                    variant="secondary"
+                    :disabled="!!busy || !moveTo"
+                    @click="moveMaster"
+                  >
+                    <UiSpinner
+                      v-if="busy === 'master/move'"
+                      size="sm"
+                    />
+                    Move it there
+                  </UiButton>
+                </template>
+                <UiText
+                  v-else
+                  tone="muted"
                 >
-                  Serve this build
+                  No other Rancher that Apps Plus made is up with a public node.
+                </UiText>
+                <UiButton
+                  variant="secondary"
+                  size="small"
+                  :disabled="!!busy"
+                  @click="moving = false"
+                >
+                  Cancel
                 </UiButton>
               </Row>
-
               <UiText
+                v-if="moveChoices.length"
                 size="sm"
                 tone="muted"
               >
-                Checked {{ master.status.checked ? ago(master.status.checked) : '' }} &middot; {{ (master.status.builds || []).length }} {{ (master.status.builds || []).length === 1 ? 'build' : 'builds' }} kept
+                It is reinstalled on that Rancher's cluster, so the link changes, kept builds stay behind and it goes back to following master.
               </UiText>
-
-              <Spacer />
-
-              <UiButton
-                variant="link"
-                size="small"
-                :disabled="!!busy"
-                @click="removeMaster"
-              >
-                Remove
-              </UiButton>
-            </Row>
+            </Stack>
           </template>
 
           <template v-else-if="master">
@@ -1177,7 +1019,7 @@ export default {
               size="sm"
               tone="muted"
             >
-              Not installed. It runs in front of a Rancher that Apps Plus made, one with a public node, so its link opens from anywhere.
+              It runs in front of a Rancher that Apps Plus made, one with a public node, so its link opens from anywhere.
             </UiText>
             <Row
               v-if="ranchers.length"
@@ -1193,7 +1035,7 @@ export default {
               />
               <UiButton
                 size="small"
-                variant="primary"
+                variant="secondary"
                 :disabled="!!busy || !pick"
                 @click="installMaster"
               >
@@ -1220,50 +1062,42 @@ export default {
           </UiText>
         </Stack>
 
-        <!-- The shared Chromium is always up and has no rows to show; saying "none running" of it is wrong. -->
-        <UiText
-          v-else-if="!tool.instances.length && tool.multitenant"
-          as="p"
-          size="sm"
-          tone="muted"
-        >
-          None running &middot; <UiCode>tools start {{ tool.kind }}</UiCode>
-        </UiText>
-
+        <!-- Who holds one now, when its lease ends, and the person's two ways in: open it, or stop it to free its place. -->
         <UiTable
-          v-else-if="tool.instances.length"
-          :headers="tool.headers"
+          v-if="tool.multitenant && tool.instances.length"
+          :headers="leaseHeaders"
           :rows="tool.instances"
         >
           <template #cell:workspace="{ row }">
-            <UiText weight="semibold">
-              {{ row.workspace }}
-            </UiText>
-          </template>
-          <template #cell:where="{ row }">
             <Row
               gap="2"
               align="center"
               wrap
             >
+              <UiText weight="semibold">
+                {{ row.workspace }}
+              </UiText>
+              <UiText
+                v-if="instanceState(row)"
+                tone="muted"
+              >
+                {{ instanceState(row) }}
+              </UiText>
               <UiLink
                 v-if="toolHref(row)"
                 :href="toolHref(row)"
                 external
               >
-                open
+                Open
               </UiLink>
-              <UiCode v-if="row.namespace">
-                {{ row.namespace }}
-              </UiCode>
             </Row>
           </template>
           <template #cell:lease="{ row }">
             <UiText
-              v-if="row.expires"
+              v-if="leaseEnds(row)"
               :title="row.expires"
             >
-              {{ ago(row.expires) }}
+              {{ leaseEnds(row) }}
             </UiText>
             <UiText
               v-else
@@ -1272,82 +1106,36 @@ export default {
               &mdash;
             </UiText>
           </template>
-          <template #cell:state="{ row }">
-            <UiText v-if="row.removing">
-              removing
-            </UiText>
-            <UiText v-else-if="row.ready">
-              ready
-            </UiText>
-            <UiText v-else>
-              {{ row.detail || 'starting' }}
-            </UiText>
-          </template>
-          <!--
-            A shared tool has no lease of its own and nothing to stop: a shared instance gets no
-            buttons, and a tool that is only ever shared gets no column (see `headers`).
-          -->
           <template #cell:actions="{ row }">
-            <Row
+            <UiButton
               v-if="!row.shared"
-              gap="2"
-              justify="end"
+              variant="secondary"
+              size="small"
+              :disabled="busy === row.workspace + '/' + row.kind"
+              @click="stop(row)"
             >
-              <UiButton
-                variant="link"
-                size="small"
-                :disabled="busy === row.workspace + '/' + row.kind"
-                @click="renew(row)"
-              >
-                Renew
-              </UiButton>
-              <UiButton
-                variant="link"
-                size="small"
-                :disabled="busy === row.workspace + '/' + row.kind"
-                @click="stop(row)"
-              >
-                Stop
-              </UiButton>
-            </Row>
+              Stop
+            </UiButton>
           </template>
         </UiTable>
       </Section>
 
       <!--
-        The workspace, which is what the tools above attach to rather than one of them.
-        Listed here because it is now as disposable as they are - an agent can take one and give
-        it back - and because somebody reading this page to find out what can be asked for should
-        not have to know that one of the answers lives somewhere else.
+        The workspace, which is what the tools above attach to rather than one of them. Listed so
+        that somebody reading this page to find out what agents work with does not have to know
+        that one of the answers lives somewhere else.
       -->
       <Section
         boxed
         :title="WORKSPACE_TOOL.label"
         icon="icon-folder"
       >
-        <template #actions>
-          <UiButton
-            variant="link"
-            size="small"
-            @click="spec = spec === 'workspace' ? '' : 'workspace'"
-          >
-            {{ spec === 'workspace' ? 'Hide the API' : 'API' }}
-          </UiButton>
-        </template>
-
         <UiText
           as="p"
           tone="muted"
         >
           {{ WORKSPACE_TOOL.what }}
         </UiText>
-
-        <UiCode
-          v-if="spec === 'workspace'"
-          block
-        >
-          {{ WORKSPACE_TOOL.openapi }}
-        </UiCode>
       </Section>
     </Stack>
   </Page>

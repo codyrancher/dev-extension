@@ -401,7 +401,17 @@ test('the face: the first matching row wins (§3.2), and the caret groups the re
   assert.deepEqual(labels(prMenu(c)), ['Mark all 9 good', 'Ship it without comments', '┊', 'Show the agent', 'Stop the agent', '┊', 'Open on GitHub']);
   const cGood = { ...c, findings: { all: 9, good: 9, ready: true } };
 
-  assert.deepEqual(prFace(cGood), { id: 'post-findings', label: 'Post 9 findings', variant: 'primary', external: false });
+  assert.deepEqual(prFace(cGood), { id: 'post-findings', label: 'Post 9 findings and ask for changes', variant: 'primary', external: false });
+  // The face names its verdict, the caret holds the other two, so every verdict is in view (2026-12-05).
+  assert.equal(prFace({ ...cGood, verdict: 'shipWithComments' }).label, 'Post 9 findings and approve');
+  assert.equal(prFace({ ...cGood, verdict: 'postComments' }).label, 'Post 9 findings as comments only');
+  for (const verdict of ['', 'requestChanges', 'shipWithComments', 'postComments']) {
+    const all = [prFace({ ...cGood, verdict }).label, ...labels(prMenu({ ...cGood, verdict }))].join(' | ');
+
+    assert.match(all, /ask for changes/, `verdict ${ verdict || '(none)' }: asking for changes is offered`);
+    assert.match(all, /approve/, `verdict ${ verdict || '(none)' }: approving is offered`);
+    assert.match(all, /comments only/, `verdict ${ verdict || '(none)' }: comments only is offered`);
+  }
   assert.deepEqual(labels(prMenu(cGood)).slice(0, 3), ['Post and approve', 'Post as comments only', 'Ship it without comments']);
   assert.deepEqual(labels(prMenu({ ...cGood, verdict: 'postComments' })).slice(0, 2), ['Post and ask for changes', 'Post and approve']);
   assert.ok(labels(prMenu({ ...c, prLevelFinding: false })).includes('Add a summary…'));

@@ -45,7 +45,7 @@ test('the findings footer\'s caret: the same row with the same words, after a di
   assert.match(section, /:items="decideSheetRows"/);
   // Both hosts say whose pull request it is.
   assert.match(read('components/WorkspacePr.vue'), /:collapsed="trackerCollapsed"\n\s+:own="ownPr"\n\s+@walk="onWalk"/);
-  assert.match(read('components/WorkspaceRail.vue'), /:sessions="discussSession"\n\s+:own="ownPr"/);
+  assert.match(read('components/WorkspaceRail.vue'), /:sessions="discussSessionsShown"\n\s+:own="ownPr"/);
   assert.match(read('components/WorkspaceRail.vue'), /return !me \|\| !author \|\| me === author;/, 'the rail: own until both are known');
 });
 

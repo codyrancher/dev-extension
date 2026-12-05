@@ -129,8 +129,8 @@
     },
     "UiButton": {
       "source": "ui/base/UiButton.vue",
-      "purpose": "Standard action button wrapping Rancher's RcButton; carries the result of what it started (busy, then done with an optional doneLabel). Heights from the tokens: xs 24, small 28, medium 32, large 44; `variant=\"danger\"` for a destructive action: the error color on the secondary's shape, never filled, an error tint on hover and press; `reach`: a small face whose target reaches a finger's 44 on a phone (a button in a line of words); `muted` draws a link in the muted color (a Dismiss beside real actions)",
-      "props": ["variant", "size", "leftIcon", "rightIcon", "disabled", "minWidth", "busy", "done", "doneLabel", "flush", "reach", "muted"],
+      "purpose": "Standard action button wrapping Rancher's RcButton; carries the result of what it started (busy, then done with an optional doneLabel). Heights from the tokens: xs 24, small 28, medium 32, large 44; `variant=\"danger\"` for a destructive action: the error color on the secondary's shape, never filled, an error tint on hover and press; `reach`: a small face whose target reaches a finger's 44 on a phone (a button in a line of words); `muted` draws a link in the muted color (a Dismiss beside real actions); `status` (working, attention, error) puts the state of what it opens on its face in the soft status colors, a turning spinner for working; `pulse` breathes until hovered, focused or opened (something unseen behind it)",
+      "props": ["variant", "size", "leftIcon", "rightIcon", "disabled", "minWidth", "busy", "done", "doneLabel", "flush", "reach", "muted", "status", "pulse"],
       "replaces": ["button"]
     },
     "UiIconButton": {
@@ -284,9 +284,15 @@
     },
     "UiChip": {
       "source": "ui/base/UiChip.vue",
-      "purpose": "Selectable chip, icon button, or color swatch; `hue` tints it from a categorical hue token (`--dev-hue-*`), as `color` does from a chosen color",
-      "props": ["selected", "tone", "size", "disabled", "title", "color", "hue", "subtle", "swatch", "iconOnly"],
+      "purpose": "Selectable chip, icon button, or color swatch; `hue` tints it from a categorical hue token (`--dev-hue-*`), as `color` does from a chosen color; `toggle` is a filter that is on or off, its `selected` said as `aria-pressed`",
+      "props": ["selected", "tone", "size", "disabled", "title", "color", "hue", "subtle", "swatch", "iconOnly", "toggle"],
       "replaces": ["button.chip", "button.pill"]
+    },
+    "UiSegmented": {
+      "source": "ui/base/UiSegmented.vue",
+      "purpose": "A compact switch between two or three views of one thing (a conversation's Terminal and Chat): joined segments, the one on show pressed (`aria-pressed`), 24 tall like a chip on a desktop; at 760 and under each segment is a 44px square target and draws its option's `short` words",
+      "props": ["modelValue", "options", "label", "testid"],
+      "replaces": ["two chips side by side as a view switch"]
     },
     "UiRadioGroup": {
       "source": "ui/base/UiRadioGroup.vue",
@@ -583,8 +589,9 @@
     },
     "UiRowTable": {
       "source": "ui/base/UiRowTable.vue",
-      "purpose": "A quiet table of aligned rows with a hairline between them (a panel's milestones or steps): one CSS track per `columns` entry, `rows` with a `key`, the `cell` slot per cell, optional `head`, a `selected` row key drawn as chosen (a tint and an accent edge); below 760px each row wraps, its first cell on a line of its own",
-      "props": ["columns", "rows", "head", "label", "selected"],
+      "purpose": "A quiet table of aligned rows with a hairline between them (a panel's milestones or steps): one CSS track per `columns` entry, `rows` with a `key`, the `cell` slot per cell, optional `head`, a `selected` row key drawn as chosen (a tint and an accent edge); `press` makes it a list of places, each row tinted under a pointer and emitting `press` with itself when pressed anywhere but on a control of its own (its link stays the keyboard's way in); below 760px each row wraps, its first cell on a line of its own",
+      "props": ["columns", "rows", "head", "label", "selected", "press"],
+      "events": ["press"],
       "slots": ["cell"],
       "replaces": ["table (a simple aligned list)"]
     },

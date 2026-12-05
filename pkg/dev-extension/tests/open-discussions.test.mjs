@@ -53,7 +53,7 @@ test('the rail and the PR panel both keep them there, and follow another device\
   assert.match(panel, /stopShared\(\);/);
 });
 
-test('on a phone a discussion is a modal: up when Discuss was pressed, a row when it opened by itself', () => {
+test('on a phone a discussion is the conversation dialog: up when Discuss was pressed, folded when it opened by itself', () => {
   // The comment's discussion decides whether it was pressed for; the sheet is the one discussion panel's (CodeDiscussion).
   const cd = read('components/pr/CommentDiscussion.vue');
   const panel = read('components/code/CodeDiscussion.vue');
@@ -63,6 +63,7 @@ test('on a phone a discussion is a modal: up when Discuss was pressed, a row whe
   assert.match(cd, /pressed: this\.raise === null \? Date\.now\(\) - lastPress < 1500 : this\.raise/);
   assert.match(cd, /:sheet-on-mount="pressed && !collapsed"/);
   assert.match(panel, /if \(narrow\.value && props\.sheetOnMount\) \{\n\s+nextTick\(openSheet\);/);
-  assert.match(panel, /<UiModal\n\s+v-if="narrow && sheet"/);
-  assert.match(panel, /history\.pushState\(\{ \.\.\.\(history\.state \|\| \{\}\), devDiscussionSheet: true \}, ''\);/);
+  assert.match(panel, /<ConversationModal\n\s+v-if="narrow && sheet"/);
+  // Its history entry is the conversation dialog's (ConversationModal), as every conversation's is.
+  assert.doesNotMatch(panel, /history\.pushState/);
 });

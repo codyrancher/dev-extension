@@ -23,7 +23,7 @@
 // recording (`shot`), and a ticked box in the description or "Ready for review" (`body-click`, `ready`). So are the
 // skills it runs for a press here (`action`).
 import {
-  computed, onBeforeUnmount, onMounted, reactive, ref, watch, nextTick
+  computed, onBeforeUnmount, onMounted, provide, reactive, ref, watch, nextTick
 } from 'vue';
 import { useStore } from 'vuex';
 import { watchPopouts } from '../md-popout.mjs';
@@ -39,6 +39,9 @@ import {
 import { isNarrow as viewportIsNarrow, onNarrowChange } from '../design/narrow';
 import { UiCodeLines, UiPath } from '../ui/code';
 import StudioTerminal from './StudioTerminal.vue';
+import ConversationModal from './ConversationModal.vue';
+import ConversationViewSwitch from './ConversationViewSwitch.vue';
+import { CONVERSATION_HEAD, createConversationHead } from '../conversation-head';
 import { UiDialog as DevDialog } from '../ui'; // ── workspace design ── from the library
 import ActionButton from './actions/ActionButton.vue';
 import {
@@ -81,6 +84,7 @@ import { requireSetup } from '../setup-status';
 import { readKept, writeKept } from '../page-memory.mjs';
 import { LINK_WAIT_MS } from '../workspace-link.mjs';
 import { conversationUnread } from '../conversation-unread.mjs';
+import { discussionSessionsKnown } from '../discussion-button.mjs';
 import { onReadMarks } from '../conversation-reads';
 import {
   repliesTally, itemTally, shipWithoutQuestion, shippedLine, postFindings, uploadsIn, uploadBlocker
@@ -1134,13 +1138,34 @@ async function cancelRun() {
 // True while there's a live conversation worth toggling back into.
 const reviewLive = computed(() => !!reviewSession.value && !['cancelled', 'failed'].includes(run.value?.state || ''));
 
+/**
+ * On a phone, the review agent is in the conversation dialog every conversation opens in (ConversationModal) rather than
+ * a box inside this dialog: "Show the agent" puts it up, and back takes it down. Not kept: a reload does not put it up.
+ */
+const reviewSheet = ref(false);
+
+/** The review agent's panel's header, where its pane's Terminal/Chat switch goes (conversation-head.ts). */
+const reviewHead = createConversationHead();
+
+provide(CONVERSATION_HEAD, reviewHead);
+
+/** "Show the agent": the dialog on a phone, the panel otherwise. */
+function showReview(on: boolean) {
+  if (sheetNarrow.value) {
+    reviewSheet.value = on;
+
+    return;
+  }
+  showReviewPanel.value = on;
+  persistUiState();
+}
+
 async function startReview() {
   if (startingReview.value) {
     return;
   }
   if (reviewLive.value) {
-    showReviewPanel.value = !showReviewPanel.value;
-    persistUiState();
+    showReview(!(sheetNarrow.value ? reviewSheet.value : showReviewPanel.value));
 
     return;
   }
@@ -1155,8 +1180,7 @@ async function startReview() {
 
     reviewSession.value = started.conversation.id;
     await readRun();
-    showReviewPanel.value = true;
-    persistUiState();
+    showReview(true);
   } catch (e: Json) {
     // Closing the "which Rancher?" picker is a quiet abort, not a failure - no toast for it.
     if (e?.name !== 'RancherPickCancelled') {
@@ -2132,13 +2156,31 @@ const githubPendingSaid = computed(() => `${ pendingOnGithub.value } comment${ p
 
 /** The discussions open in the tracker, by the keys FindingsSection and ThreadCard keep them under. */
 const sectionDiscussing = computed(() => ({ ...threadDiscussing, ...Object.fromEntries([...openDiscussions].map((id) => [id, true])) }));
-const sectionSessions = computed(() => ({ ...threadSessions, ...Object.fromEntries(discussionSessions) }));
+
+/**
+ * The conversation every item's discussion already is, closed ones too, by its key: found by title, a finding's only from
+ * a conversation born after it (discussion-button.mjs). What the Discuss buttons show ("Discussion", "Working", ...),
+ * and what a press opens again rather than starting a second.
+ */
+const knownSessions = computed<Record<string, string>>(() => {
+  const rows = Object.fromEntries(((heardDoc.value?.conversations || []) as Json[]).map((r) => [String(r?.id), r]));
+
+  return discussionSessionsKnown(discussionsFound(conversations.value, { threads: threadCards.value, local: localComments.value }), rows, localComments.value);
+});
+const sectionSessions = computed(() => ({ ...knownSessions.value, ...threadSessions, ...Object.fromEntries(discussionSessions) }));
+const threadSessionsShown = computed(() => ({ ...knownSessions.value, ...threadSessions }));
 
 /** A finding's Discuss in the tracker: its discussion opened or closed, as the person's on every device. */
 function onFindingDiscuss(id: number) {
   const c = localComments.value.find((x) => x.id === Number(id));
 
   if (c) {
+    // The conversation it had, found by its title, rather than a second one.
+    const known = knownSessions.value[String(c.id)];
+
+    if (!openDiscussions.has(c.id) && !discussionSessions.get(c.id) && known) {
+      rememberDiscussion(c.id, known);
+    }
     raised[String(c.id)] = true;
     discuss(c);
   }
@@ -2309,7 +2351,7 @@ const viewState = computed(() => ({
   everReviewed:           reviewerRows.value.some((r: Json) => r.state !== 'REQUESTED'),
   runActive:              runActive.value,
   runIdle:                runIdle.value,
-  runShown:               showReviewPanel.value,
+  runShown:               sheetNarrow.value ? reviewSheet.value : showReviewPanel.value,
   runExists:              runActive.value || runIdle.value || reviewLive.value,
   findingAfterNewCommits: findingAfterNewCommits.value,
   githubPending:          pendingOnGithub.value,
@@ -3530,7 +3572,7 @@ function commitUrl(sha: string): string {
               </UiText>
             </Row>
             <Box
-              v-if="showReviewPanel && reviewSession"
+              v-if="showReviewPanel && reviewSession && !sheetNarrow"
               pad="2"
               tone="raised"
               bordered
@@ -3553,6 +3595,11 @@ function commitUrl(sha: string): string {
                     {{ runLabel || `PR #${ number }` }} · conversation {{ reviewSession }} in {{ workspace.name }}
                   </UiText>
                   <Spacer />
+                  <!-- Its pane's Terminal/Chat switch, in this header rather than over the transcript. -->
+                  <ConversationViewSwitch
+                    :head="reviewHead"
+                    :session="reviewSession"
+                  />
                   <UiButton
                     variant="tertiary"
                     size="xs"
@@ -3577,6 +3624,20 @@ function commitUrl(sha: string): string {
                 </Box>
               </Stack>
             </Box>
+            <!-- A phone: the review agent in the conversation dialog every conversation opens in. -->
+            <ConversationModal
+              v-if="sheetNarrow && reviewSheet && reviewSession"
+              title="Review agent"
+              :about="runLabel || `PR #${ number }`"
+              @close="reviewSheet = false"
+            >
+              <StudioTerminal
+                :key="reviewSession"
+                :session="reviewSession"
+                :command="paneCommand(workspace.name, reviewSession)"
+                @state="reviewTermState = $event"
+              />
+            </ConversationModal>
 
             <UiBanner
               v-if="error"
@@ -4580,7 +4641,7 @@ function commitUrl(sha: string): string {
                                   :workspace="workspace.name"
                                   :comment-style="commentStyle"
                                   :discussing="threadDiscussing"
-                                  :sessions="threadSessions"
+                                  :sessions="threadSessionsShown"
                                   :raised="raised"
                                   :state="states[t.id] || null"
                                   @discuss="pressDiscuss"
@@ -4714,7 +4775,7 @@ function commitUrl(sha: string): string {
                                       :workspace="workspace.name"
                                       :comment-style="commentStyle"
                                       :discussing="threadDiscussing"
-                                      :sessions="threadSessions"
+                                      :sessions="threadSessionsShown"
                                       :raised="raised"
                                       :state="states[t.id] || null"
                                       :code="false"

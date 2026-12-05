@@ -49,10 +49,10 @@ export function releasePromoteTagsRefusal({ repo = '', tags = [] } = {}) {
 }
 
 /**
- * The public site's base URL when it is a GitHub repository's branch, or '' for anything that is not `owner/name` and a
- * branch name: the branch's raw files on raw.githubusercontent.com, which Rancher fetches anonymously over https. Every
- * URL in the chart is under it (the plugin's endpoints and the icon), and the 2026-12-01 install test loaded a plugin
- * from exactly this form.
+ * The catalog's base URL when it is a GitHub repository's branch, or '' for anything that is not `owner/name` and a
+ * branch name: the branch's raw files on raw.githubusercontent.com, which Rancher reads anonymously over https as a
+ * Helm index (server side, so the content type does not matter). The chart's icon is under it. With
+ * promote-release.mjs's `--plugin-raw` the plugin's endpoints are too, as they were before releasePromotePagesBase.
  */
 export function releasePromoteGithubBase(repo = '', branch = RELEASE_PROMOTE_BRANCH) {
   if (!RELEASE_PROMOTE_REPO.test(String(repo)) || !/^[A-Za-z0-9._-]+$/.test(String(branch))) {
@@ -60,6 +60,25 @@ export function releasePromoteGithubBase(repo = '', branch = RELEASE_PROMOTE_BRA
   }
 
   return `https://raw.githubusercontent.com/${ repo }/${ branch }`;
+}
+
+/**
+ * Where GitHub Pages serves a repository's site, the plugin bundles' base (lap 5's R1): `https://<owner>.github.io/<name>`,
+ * the owner lowercased as Pages names its host (a repository named `<owner>.github.io` is served at the host's root), or ''
+ * for anything that is not `owner/name`. Until Rancher has cached a UIPlugin it proxies the plugin's files from the
+ * chart's endpoint, and raw.githubusercontent.com answers a `.js` as text/plain with `x-content-type-options: nosniff`,
+ * which Chromium refuses to run: a Reload pressed a few seconds after the install, over a slow link, loaded no
+ * Workbench. Pages answers it as application/javascript. Pages builds the site from the `plugin` branch's root (set once
+ * in the repository's settings), so the branch is not part of the address.
+ */
+export function releasePromotePagesBase(repo = '') {
+  if (!RELEASE_PROMOTE_REPO.test(String(repo))) {
+    return '';
+  }
+  const [owner, name] = String(repo).split('/');
+  const host = `${ owner.toLowerCase() }.github.io`;
+
+  return name.toLowerCase() === host ? `https://${ host }` : `https://${ host }/${ name }`;
 }
 
 /**

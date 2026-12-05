@@ -7,26 +7,28 @@
 export const BROWSER_SESSION_PATH = '/github/signin';
 
 /**
- * Tools' line for the session: `{ state, text }`, state `unread` (nothing said yet), `signed-in` or `signed-out`.
+ * What agents do with the shared browser. Tools' card, setup's row, the setup consent card and Settings' sign-in row all
+ * say it, so it is written once (the person, 2026-12-05: descriptions say how agents use a tool).
+ */
+export const SHARED_BROWSER_USE = 'record repros and upload evidence to GitHub';
+
+/**
+ * Tools' words for the session: `{ state, label, title, text }`. `state` is `unread` (nothing said yet), `signed-in` or
+ * `signed-out`; `label` is the card's status, short enough to share a phone's row with the card's button, and `title`
+ * its hover text, the account; `text` is said only when the person has something to do.
  * `session` is GET /github/signin's answer, or null before it came.
  */
 export function browserSessionLine(session) {
   if (!session || typeof session !== 'object') {
-    return { state: 'unread', text: '' };
+    return { state: 'unread', label: '', title: '', text: '' };
   }
   if (session.signedIn) {
     const who = String(session.login || '').replace(/^@/, '');
 
-    return {
-      state: 'signed-in',
-      text:  `Signed in to GitHub${ who ? ` as @${ who }` : '' }: evidence attached to a review, a screenshot or a recording, is uploaded through its session. Open it here only for a sign-in that needs a security key.`,
-    };
+    return { state: 'signed-in', label: 'Signed in', title: who ? `Signed in to GitHub as @${ who }` : '', text: '' };
   }
 
-  return {
-    state: 'signed-out',
-    text:  'Signed out of GitHub: evidence attached to a review, a screenshot or a recording, cannot be uploaded through it until it is signed in again.',
-  };
+  return { state: 'signed-out', label: 'Signed out of GitHub', title: '', text: 'Sign in so agents can upload evidence to GitHub.' };
 }
 
 /**

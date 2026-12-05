@@ -14,38 +14,47 @@
  * - With `opener` and nothing said yet it waits: a box takes the first message, and the
  *   conversation starts when it is sent, so asking "a new question" makes nothing until there is
  *   a question.
- * - On a phone the conversation is a sheet with the whole screen rather than a box 320px tall:
- *   the box becomes a row that opens it, and the phone's back gesture takes it down again. It
- *   comes up by itself when the discussion was opened by a press (`sheetOnMount`), not when it
- *   was put back after a reload.
+ * - On a phone the conversation opens in the conversation dialog every conversation opens in
+ *   (ConversationModal): the whole screen, "Discussing: <file>:<line>" and the Terminal/Chat switch in
+ *   its header, the phone's back gesture to take it down. It comes up by itself when the discussion was
+ *   opened by a press (`sheetOnMount`), not when it was put back after a reload. Closing it closes the
+ *   discussion (`close`), as the item's Discuss does on a desktop; the conversation keeps running.
  *
- * - With `collapsed` it starts as that row on every width: the header with Open, nothing started or focused, the
- *   conversation drawn once the person opens it (a discussion put back with the view, with nothing new in it). The
- *   prop going false while it is a row (an answer arrived unread) draws it whole, without taking the cursor.
+ * - With `collapsed` it starts folded on every width: nothing drawn, started or focused until it is shown (a
+ *   discussion put back with the view, with nothing new in it). The prop going false while it is folded (an answer
+ *   arrived unread) draws it whole on a desktop, without taking the cursor.
+ *
+ * - Folded, or on a phone with its dialog down, it draws nothing: the item's own Discuss (DiscussButton) shows it
+ *   (`show`, exposed), and hears whether it is on screen from `shown`. It drew a row of its own there ("Discussion
+ *   <file> Open ×"), which the person asked to go (2026-12-05): the Discuss button toggles the discussion instead.
  *
  * - On a desktop, without `fill`, it is one fixed height (`--dev-discussion-height`), whatever the
  *   conversation's length: only the transcript scrolls, the composer stays in view at its foot, and
  *   nothing under the discussion moves as replies arrive (2026-11-27: "findings discussion chats are
  *   growing indefinitely"). Taller makes it most of the screen while it is open.
  *
- * `session` is emitted once there is a conversation, with the title it was given; `close` from ×,
- * which leaves the conversation running.
+ * `session` is emitted once there is a conversation, with the title it was given; `close` from × (or the phone's
+ * dialog going), which leaves the conversation running; `shown` whenever it comes on screen or goes from it.
  *
  * `anchor` is what the discussion is about, kept with it when it starts (discussion-anchor.ts): the comment and the
- * code around it, so a link to the discussion can show them after they change or go. On a phone the sheet covers that
- * place, so the sheet draws it at its top (DiscussionContext).
+ * code around it, so a link to the discussion can show them after they change or go. A phone's dialog does not draw
+ * them: its header names the place ("Discussing: <file>:<line>"), and the transcript and the composer keep the screen
+ * (the person, 2026-12-05: "The discuss modal doesn't need to show the relevant code in the modal on mobile").
  *
- * A landing raises it with a `dev-discussion-open` event on its box (WorkspaceRail landOnDiscussion): on a phone its
- * sheet comes up without taking the cursor, so the landing can light its first unread turn.
+ * A landing raises it with a `dev-discussion-open` event on its box (WorkspaceRail landOnDiscussion): it is drawn (on a
+ * phone, its dialog comes up) without taking the cursor, so the landing can light its first unread turn.
  */
 import {
   computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch,
 } from 'vue';
 import {
-  Box, Divider, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiModal, UiSpinner, UiText, UiTextarea,
+  Box, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiSpinner, UiText, UiTextarea,
 } from '../../ui';
-import DiscussionContext from './DiscussionContext.vue';
 import StudioTerminal from '../StudioTerminal.vue';
+import ConversationModal from '../ConversationModal.vue';
+import ConversationViewSwitch from '../ConversationViewSwitch.vue';
+import { CONVERSATION_HEAD, createConversationHead } from '../../conversation-head';
+import { conversationModalDiscussionHeading } from '../../conversation-modal.mjs';
 import { focusConversation } from '../../chat-focus';
 import { paneCommand, listConversations, onConversations } from '../../conversations';
 import { onReadMarks, markConversationRead } from '../../conversation-reads';
@@ -54,8 +63,7 @@ import { startDiscussion } from '../../reviews';
 import { isNarrow, onNarrowChange } from '../../design/narrow';
 import type { ConversationOrigin } from '../../agent';
 import { requireSetup } from '../../setup-status';
-import { keepAnchor, keptAnchor, lookAnchor } from '../../discussion-anchor';
-import { anchorShown, anchorSnapshot } from '../../discussion-anchor.mjs';
+import { keepAnchor } from '../../discussion-anchor';
 
 const props = withDefaults(defineProps<{
   /** The workspace whose conversations this joins. */
@@ -95,19 +103,26 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (e: 'session', id: string, title: string): void;
   (e: 'close'): void;
+  (e: 'shown', on: boolean): void;
 }>();
 
 const current = ref(props.session || '');
 const starting = ref(false);
 const error = ref('');
 const draft = ref('');
-/** Phone-width, where the discussion is a sheet over the page rather than a box. */
+/** Phone-width, where the discussion is the conversation dialog over the page rather than a box. */
 const narrow = ref(isNarrow());
-/** On a phone, whether the sheet is up; with it down the discussion is a row that opens it. */
+/** On a phone, whether its dialog is up; with it down the discussion draws nothing, and its Discuss shows it. */
 const sheet = ref(false);
-/** Whether the sheet put an entry in history, so the phone's back gesture takes it down. */
-let sheetInHistory = false;
 let stopNarrow: () => void = () => {};
+
+/** The desktop box's header, where its pane's Terminal/Chat switch goes (conversation-head.ts); the dialog has its own. */
+const head = createConversationHead();
+
+provide(CONVERSATION_HEAD, head);
+
+/** What the dialog's header says: "Discussing: <file>:<line>", and the whole place under it. */
+const heading = computed(() => conversationModalDiscussionHeading(props.where));
 
 /*
  * What the person has read (conversation-unread.md). Its agent's answer since their read mark is "New" (ChatPane's
@@ -131,15 +146,19 @@ function readIt() {
   }
 }
 
-/** Drawn as its one row (`collapsed`) until it is opened: decided as it mounts, and never collapsed again under the person. */
+/** Folded (`collapsed`) until it is shown: decided as it mounts, and never folded again under the person. */
 const asRow = ref(props.collapsed);
+/** The box is drawn: a desktop's, unfolded. */
+const drawn = computed(() => !narrow.value && !asRow.value);
+/** On screen: the box on a desktop, the dialog on a phone. */
+const shown = computed(() => (narrow.value ? sheet.value : !asRow.value));
 
 /** Taller pressed: the box is most of the screen rather than the cap, for as long as it is open. */
 const tall = ref(false);
 /** The header, which Taller brings to the top of whatever scrolls around the discussion. */
 const header = ref<any>(null);
 /** The cap applies on a desktop to a discussion that is not given a height (the change view's dock gives one). */
-const capped = computed(() => !props.fill && !narrow.value && !asRow.value);
+const capped = computed(() => !props.fill && drawn.value);
 const height = computed(() => (capped.value ? (tall.value ? 'var(--dev-discussion-height-tall)' : 'var(--dev-discussion-height)') : ''));
 
 /** Taller scrolls the whole discussion into view; Shorter leaves the scroll where it is. */
@@ -202,16 +221,20 @@ function wake(pressed: boolean) {
   }
 }
 
-/** The row's Open: the sheet on a phone, the whole discussion on a desktop. */
-function openRow() {
+/** Its Discuss, pressed while it is there but not on screen: the dialog on a phone, the whole box on a desktop. */
+function show(pressed = true) {
   if (narrow.value) {
-    openSheet();
+    sheet.value = true;
   }
   if (asRow.value) {
     asRow.value = false;
-    wake(true);
+    wake(pressed);
+  } else if (pressed && current.value) {
+    focusConversation(current.value);
   }
 }
+
+defineExpose({ show });
 
 watch(() => props.collapsed, (now) => {
   if (!now && asRow.value) {
@@ -220,77 +243,30 @@ watch(() => props.collapsed, (now) => {
   }
 });
 
-/** A landing's raise: on a phone, the sheet up and the conversation drawn, the cursor left to the landing. */
+/** A landing's raise: the conversation drawn (on a phone, its dialog up), the cursor left to the landing. */
 function raise() {
-  if (!narrow.value) {
-    return;
-  }
-  openSheet();
-  if (asRow.value) {
-    asRow.value = false;
-    wake(false);
+  show(false);
+}
+
+function openSheet() {
+  if (narrow.value) {
+    sheet.value = true;
   }
 }
 
 /**
- * What the sheet says it is about, at its top: the snapshot kept when the discussion started, else the pull request's
- * anchor now, else what the caller drew; with what happened to it since. Reads only, once per sheet.
+ * Its dialog went (×, Escape, the back gesture, or another conversation took its place): the discussion closes, as a
+ * press on its Discuss closes it on a desktop. The conversation keeps running, and the item's Discuss opens it again.
  */
-const sheetAnchor = ref<any>(null);
-
-async function readSheetAnchor() {
-  const given: any = anchorSnapshot(props.anchor || null);
-  const comment = given && ['finding', 'draft', 'reply', 'thread'].includes(given.kind);
-  const want = comment
-    ? { kind: given.kind, id: Number(given.commentId) }
-    : given?.kind === 'lines' ? {
-      kind: 'lines', path: given.path, line: given.line, startLine: given.startLine || null, side: given.side,
-    } : null;
-  const [kept, lookup] = await Promise.all([
-    current.value ? keptAnchor(current.value).catch(() => null) : null,
-    want && given?.pr ? lookAnchor(given.repo, given.pr, want, 4000).catch(() => null) : null,
-  ]);
-  const shown = anchorShown(kept, lookup, want);
-  const anchor = shown.anchor || given;
-
-  sheetAnchor.value = anchor ? { anchor, since: shown.since, kept: !!kept } : null;
-}
-
-watch(sheet, (up) => {
-  if (up) {
-    readSheetAnchor();
-  }
-});
-
-function openSheet() {
-  if (!narrow.value || sheet.value) {
-    return;
-  }
-  sheet.value = true;
-  try {
-    history.pushState({ ...(history.state || {}), devDiscussionSheet: true }, '');
-    sheetInHistory = true;
-  } catch { /* a browser that will not take the entry still gets a sheet with a close button */ }
-}
-
 function closeSheet() {
   if (!sheet.value) {
     return;
   }
   sheet.value = false;
-  if (sheetInHistory) {
-    sheetInHistory = false;
-    history.back();
-  }
+  emit('close');
 }
 
-/** The phone's back gesture, while the sheet is up: down it comes, and the page stays where it was. */
-function onSheetPop() {
-  if (sheet.value && sheetInHistory) {
-    sheetInHistory = false;
-    sheet.value = false;
-  }
-}
+watch(shown, (on) => emit('shown', on));
 
 onMounted(() => {
   stopRows = onConversations((answer) => {
@@ -310,53 +286,54 @@ onMounted(() => {
   }
   stopNarrow = onNarrowChange((now) => {
     narrow.value = now;
+    // Wide again: the box takes the dialog's place, and the discussion stays open.
     if (!now) {
-      closeSheet();
+      sheet.value = false;
     }
   });
-  window.addEventListener('popstate', onSheetPop);
   (root.value?.$el || root.value)?.addEventListener?.('dev-discussion-open', raise);
   if (narrow.value && props.sheetOnMount) {
     nextTick(openSheet);
   }
+  emit('shown', shown.value);
 });
 
 onBeforeUnmount(() => {
   stopRows();
   stopMarks();
   stopNarrow();
-  window.removeEventListener('popstate', onSheetPop);
   (root.value?.$el || root.value)?.removeEventListener?.('dev-discussion-open', raise);
-  // Closed (×) while it was up: the entry it pushed goes with it, or back would land on nothing.
-  if (sheetInHistory) {
-    sheetInHistory = false;
-    history.back();
-  }
+  emit('shown', false);
 });
 </script>
 
 <template>
-  <!-- A flex column of fixed height (or the dock's): the header and banner fixed, the conversation the rest. -->
+  <!--
+    A flex column of fixed height (or the dock's): the header and banner fixed, the conversation the rest. Folded, or
+    on a phone, it draws nothing, and is only the place a landing finds the discussion by.
+  -->
   <Box
     ref="root"
-    bordered
-    radius="ctl"
-    tone="surface"
-    :fill="!narrow && !asRow"
+    :bordered="drawn"
+    :radius="drawn ? 'ctl' : 'none'"
+    :tone="drawn ? 'surface' : 'transparent'"
+    :fill="drawn"
     :data-conversation="current || null"
     :data-unread="unread || null"
     @pointerdown.capture="readIt"
     @input.capture="readIt"
     :min-height="height"
     :max-height="height"
-    clip
+    :clip="drawn"
     data-testid="code-discussion"
     :data-tall="capped && tall ? 'true' : null"
     :data-collapsed="asRow ? 'true' : null"
+    :data-shown="shown ? 'true' : null"
   >
     <Stack
+      v-if="drawn"
       gap="0"
-      :fill="!narrow && !asRow"
+      fill
     >
       <Box
         ref="header"
@@ -387,16 +364,11 @@ onBeforeUnmount(() => {
           <Spacer />
           <!-- What a caller adds beside the close: a Jira conclusion's Re-read, for one. -->
           <slot name="actions" />
-          <!-- Secondary: the item's own Mark good beside it stays the one filled button. -->
-          <UiButton
-            v-if="narrow ? !sheet : asRow"
-            variant="secondary"
-            size="small"
-            data-testid="discussion-sheet-open"
-            @click="openRow"
-          >
-            Open
-          </UiButton>
+          <!-- Its pane's Terminal/Chat switch, in this header rather than over the transcript (conversation-head.ts). -->
+          <ConversationViewSwitch
+            :head="head"
+            :session="current"
+          />
           <UiButton
             v-if="capped"
             variant="link"
@@ -414,7 +386,7 @@ onBeforeUnmount(() => {
           />
         </Row>
       </Box>
-      <template v-if="!narrow && !asRow">
+      <template v-if="drawn">
         <UiBanner
           v-if="error"
           color="error"
@@ -483,50 +455,23 @@ onBeforeUnmount(() => {
     </Stack>
   </Box>
 
-  <UiModal
+  <!-- A phone: the conversation dialog every conversation opens in, its header "Discussing: <file>:<line>". -->
+  <ConversationModal
     v-if="narrow && sheet"
-    size="large"
-    :padded="false"
-    fill
-    :title="`Discussion: ${ where }`"
+    :title="heading.title"
+    :about="heading.about"
     @close="closeSheet"
   >
-    <template #title>
-      <Row
-        gap="2"
-        align="center"
-      >
-        <UiText weight="semibold">
-          Discussion
-        </UiText>
-        <UiText
-          mono
-          size="xs"
-          tone="accent"
-          truncate
-        >
-          {{ where }}
-        </UiText>
-      </Row>
-    </template>
-    <template #head>
+    <template #actions>
       <slot name="actions" />
     </template>
-    <!-- What it is about over the conversation, which keeps the rest of the height and alone scrolls its history. -->
+    <!-- The conversation alone, under a header that names its place: no code over it on a phone. -->
     <Stack
       gap="0"
       fill
       data-testid="discussion-sheet"
       :data-conversation="current || null"
     >
-      <template v-if="sheetAnchor">
-        <DiscussionContext
-          :anchor="sheetAnchor.anchor"
-          :since="sheetAnchor.since"
-          :kept="sheetAnchor.kept"
-        />
-        <Divider />
-      </template>
       <UiBanner
         v-if="error"
         color="error"
@@ -591,5 +536,5 @@ onBeforeUnmount(() => {
         />
       </Box>
     </Stack>
-  </UiModal>
+  </ConversationModal>
 </template>

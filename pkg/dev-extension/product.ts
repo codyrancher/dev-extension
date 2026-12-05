@@ -3,12 +3,16 @@ import { installDevResources, probeDevApiHealth } from './api';
 import { installState, markNeedsAdmin } from './install-state';
 import { whenAdminKnown, whenInstallAllowed } from './install-gate';
 import { BLANK_CLUSTER, DEV_PRODUCT, HOME_ROUTE } from './config/constants';
+import { startLoginLanding } from './login-landing';
 
 // `store` is the raw Vuex store the extension manager hands to every product init, and
 // $plugin.DSL takes it as `any`. There is no narrower type to reach for.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function init($plugin: IPlugin, store: any) {
+  // Here rather than in main.ts: the store's router, before the shell's first navigation, which on a cold
+  // `/dashboard/` is the after-login dispatcher itself (login-landing.ts).
+  startLoginLanding(store);
   devProduct($plugin, store);
 }
 

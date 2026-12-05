@@ -9,6 +9,7 @@
 import {
   GITHUB_SCOPES, githubScopeHas, githubScopeList, githubTokenNewUrl, githubScopesWithout,
 } from './github-scopes.mjs';
+import { SHARED_BROWSER_USE } from './browser-session.mjs';
 
 /**
  * Each ask says two things (the person, 2026-11-30): `what` the credential is, in one plain line, and `why`, one or
@@ -312,7 +313,7 @@ export const CONNECTIONS = {
     provider: 'VPN',
     title:    'Connect a VPN',
     what:     'The profile and login for your VPN.',
-    why:      'It gives your workspaces and the shared browser access to the shared Harvester instances in the lab, to develop or review against.',
+    why:      'Agents reach the shared Harvester instances in the lab through it, to develop or review against.',
     create:   'Choose the .ovpn file your VPN gave you.',
     steps:    [
       { id: 'profile', fields: [{ key: 'VPN_PROFILE', label: 'Profile file', kind: 'file' }] },
@@ -379,7 +380,7 @@ export const CONNECTIONS = {
     host:     'github.com',
     title:    'Sign in to the GitHub browser session',
     what:     'A github.com sign-in for the shared browser.',
-    why:      'It gives your agents a browser signed in to GitHub, for what only works in a browser, such as uploading recordings to reviews and pull requests on their own.',
+    why:      `Agents drive the shared browser to ${ SHARED_BROWSER_USE }, and uploading needs this sign-in.`,
     steps:    [
       { id: 'login', fields: [{ key: 'GITHUB_USERNAME', label: 'Username', kind: 'text' }, { key: 'GITHUB_PASSWORD', label: 'Password', kind: 'password' }] },
       { id: 'otp', fields: [{ key: 'GITHUB_OTP', label: 'Two-factor code', kind: 'code' }] },
@@ -523,7 +524,7 @@ export function connectionCreateUrl(id, base = '') {
 export const CONNECTION_VPN_CODE = {
   title: 'Enter your VPN code',
   what:  'The one-time code for your VPN, which ends its session every day.',
-  why:   'It reconnects your workspaces and the shared browser to the shared Harvester instances in the lab, to develop or review against.',
+  why:   'It reconnects agents to the shared Harvester instances in the lab, to develop or review against.',
 };
 
 /**

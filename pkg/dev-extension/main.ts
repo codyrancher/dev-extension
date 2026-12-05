@@ -37,6 +37,7 @@ import { installScrollbars } from './scrollbars';
 import { whenLoggedIn } from './dashboard-app';
 import { startLiveFeed } from './live-feed';
 import { startSessionGuard, stopSessionGuard } from './session-guard';
+import { stopLoginLanding } from './login-landing';
 import { startDevSettings } from './settings-source';
 import { CHANNEL } from './channel';
 import { hideLivePillEarly, tipLivePill } from './live-pill';
@@ -111,6 +112,11 @@ export default function(plugin: IPlugin): void {
   // stopped when the shell unloads the extension, which its logout does first.
   startSessionGuard();
   plugin.addUninstallHook(stopSessionGuard);
+
+  // A phone that logs in comes back to the Workbench page it was on, or Workbench's landing, rather than whichever
+  // Rancher page the account last visited anywhere (login-landing.mjs). Started by the product's init, which has the
+  // shell's router before its first navigation (product.ts); taken off with the extension.
+  plugin.addUninstallHook(stopLoginLanding);
 
   // The cluster's settings (dev-system/dev-settings): which repository is Dev's own, where Jira is. After
   // sign-in, like the live feed; every key is unset until then, which each feature already treats as off.

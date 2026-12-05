@@ -3,7 +3,7 @@
 // as the Ship checklist's last step (pkg/dev-extension/CLAUDE.md, "Ship"):
 //
 //   node scripts/promote-release.mjs --version <v> --site <dir> --plugin-site <dir> --github <owner/name> --skills-repo <owner/name>
-//        [--branch charts] [--plugin-branch plugin] [--fresh] [--from <in-cluster repository>] [--live <dev-api>]
+//        [--branch charts] [--plugin-branch plugin] [--plugin-raw] [--fresh] [--from <in-cluster repository>] [--live <dev-api>]
 //        [--dist <dist-pkg/dev-extension-<v>>] [--staging]
 //   node scripts/promote-release.mjs --version <v> --site <dir> --plugin-site <dir> --url <https://catalog>
 //        --plugin-url <https://bundles> --skills-repo <owner/name> [...]
@@ -14,11 +14,16 @@
 // Git repository with go-git under a two-minute limit for the whole clone, and go-git fetches every tag the repository
 // advertises with it, so with --github a repository that advertises any tag is refused (releasePromoteTagsRefusal).
 //
-//   --github owner/name   the public repository (B1, B2, 2026-12-01): the catalog is its `charts` branch (--branch) and
-//            the bundles its `plugin` branch (--plugin-branch), and every URL in the chart is a raw file of one of them on
-//            raw.githubusercontent.com, which Rancher fetches anonymously over https: the icon on `charts`, the plugin's
-//            endpoint and compressedEndpoint on `plugin`. The chart's README (Rancher's DETAIL section) names the
-//            catalog's raw address as the Helm index URL to add, and the repository and branch as the Git route.
+//   --github owner/name   the public repository (B1, B2, 2026-12-01): the catalog is its `charts` branch (--branch), read
+//            as raw files on raw.githubusercontent.com, and the bundles its `plugin` branch (--plugin-branch), served by
+//            GitHub Pages at https://<owner>.github.io/<name> (releasePromotePagesBase, lap 5's R1), which answers a `.js`
+//            as JavaScript where raw.githubusercontent.com answers text/plain. The icon is on `charts`, the plugin's
+//            endpoint and compressedEndpoint on Pages. The chart's README (Rancher's DETAIL section) names the catalog's
+//            raw address as the Helm index URL to add, and the repository and branch as the Git route. The charts
+//            promoted before Pages name the `plugin` branch's raw files, which serve the same tree: the site guard
+//            accepts them there (its legacy plugin base), so a Rancher that installed one keeps loading it until it
+//            ages out of the newest 20.
+//   --plugin-raw  with --github, the endpoints on the `plugin` branch's raw files instead of Pages, as before lap 5
 //   --url, --plugin-url   any other two https sites instead, the catalog added to Rancher as a Helm index URL
 //   --site, --plugin-site  each tree's files as they are now (a checkout of its branch, a copy, or nothing yet): the
 //            version is laid out over them with scripts/release-site.sh (the publish guard over this tree, the plugin
@@ -45,7 +50,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
-  releasePromoteRefusal, releasePromoteSkillsRefusal, releasePromoteTagsRefusal, releasePromoteGithubBase, releasePromoteReadme, RELEASE_PROMOTE_KEEP,
+  releasePromoteRefusal, releasePromoteSkillsRefusal, releasePromoteTagsRefusal, releasePromoteGithubBase, releasePromotePagesBase, releasePromoteReadme, RELEASE_PROMOTE_KEEP,
   RELEASE_PROMOTE_BRANCH, RELEASE_PROMOTE_PLUGIN_BRANCH,
 } from '../pkg/dev-extension/release-promote.mjs';
 import { releaseNotesTsvLine } from '../pkg/dev-extension/release-notes.mjs';
@@ -60,7 +65,8 @@ const branch = String(args.branch === true ? '' : (args.branch || RELEASE_PROMOT
 const url = String((github ? releasePromoteGithubBase(github, branch) : args.url) || '').replace(/\/+$/, '');
 const pluginSite = path.resolve(String(args['plugin-site'] || ''));
 const pluginBranch = String(args['plugin-branch'] === true ? '' : (args['plugin-branch'] || RELEASE_PROMOTE_PLUGIN_BRANCH));
-const pluginUrl = String((github ? releasePromoteGithubBase(github, pluginBranch) : args['plugin-url']) || '').replace(/\/+$/, '');
+const pluginUrl = String((github ? (args['plugin-raw'] ? releasePromoteGithubBase(github, pluginBranch) : releasePromotePagesBase(github)) : args['plugin-url']) || '').replace(/\/+$/, '');
+const legacyPluginUrl = github && !args['plugin-raw'] ? releasePromoteGithubBase(github, pluginBranch) : '';
 const from = String(args.from || 'http://dev-extension-repo.dev-system.svc').replace(/\/+$/, '');
 const live = String(args.live || process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080');
 const said = (state, why) => {
@@ -109,9 +115,9 @@ async function helmIn(work) {
   return path.join(work, 'helm', `linux-${ arch }`, 'helm');
 }
 
-if (!args.site || !args['plugin-site'] || site === pluginSite || !/^https:\/\//.test(url) || !/^https:\/\//.test(pluginUrl) || url === pluginUrl ||
-  (args.github && (args.url || args['plugin-url']))) {
-  console.error('usage: promote-release.mjs --version <v> --site <dir> --plugin-site <dir> (--github <owner/name> [--branch charts] [--plugin-branch plugin] | --url <https://catalog> --plugin-url <https://bundles>) --skills-repo <owner/name> [--fresh] [--from <repo>] [--dist <dir>] [--live <dev-api>] [--staging]');
+if (!args.site || !args['plugin-site'] || site === pluginSite || !/^https:\/\//.test(url) || !/^https:\/\//.test(pluginUrl) || url === pluginUrl || (github && branch === pluginBranch) ||
+  (args.github && (args.url || args['plugin-url'])) || (args['plugin-raw'] && !github)) {
+  console.error('usage: promote-release.mjs --version <v> --site <dir> --plugin-site <dir> (--github <owner/name> [--branch charts] [--plugin-branch plugin] [--plugin-raw] | --url <https://catalog> --plugin-url <https://bundles>) --skills-repo <owner/name> [--fresh] [--from <repo>] [--dist <dir>] [--live <dev-api>] [--staging]');
   process.exit(2);
 }
 /** The tags a GitHub repository advertises, read anonymously as Rancher would, or null when they could not be read. */
@@ -202,6 +208,7 @@ try {
       DEFAULT_SKILLS_REPO: skills,
       CHART_README: readme,
       PLUGIN_URL: pluginUrl,
+      LEGACY_PLUGIN_URL: legacyPluginUrl,
     },
   });
   const listed = (yaml.load(fs.readFileSync(path.join(work, 'site', 'index.yaml'), 'utf8'))?.entries?.['dev-extension'] || []).map((e) => e.version);

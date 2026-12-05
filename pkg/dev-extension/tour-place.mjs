@@ -52,6 +52,8 @@ export function covers(at, size, boxes) {
  * `{ top, left, width? }` for a card of `size` (`{ width, height }`, measured at its preferred width) in a `view`
  * (`{ width, height }`) with these spotlights. `width` is set only when the card must narrow to fit beside them.
  * `place: 'below'` puts it under them when it fits there. With no spotlight it is in the middle.
+ *
+ * @param {{ view: { width: number, height: number }, size: { width: number, height: number }, boxes?: { x: number, y: number, width: number, height: number }[], place?: string }} at
  */
 export function placeCard({ view, size, boxes = [], place = '' }) {
   const clamp = (v, max) => Math.max(TOUR_MARGIN, Math.min(v, max - TOUR_MARGIN));

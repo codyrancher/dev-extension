@@ -6,8 +6,9 @@
 //
 // What is here is only what a comment's discussion is: what it is called, what the header says it is
 // about, and what the agent is told before the person says anything (the comment, the file and line,
-// the routes it may use, given quietly). The pane, the reattaching, and the phone's full-screen sheet
-// with its back gesture are CodeDiscussion's.
+// the routes it may use, given quietly). The pane, the reattaching, and the phone's conversation dialog
+// with its back gesture are CodeDiscussion's. The item's own Discuss (DiscussButton) shows it when it is
+// folded or its dialog is down (`show`) and hears whether it is on screen (`shown`).
 //
 // The title is load-bearing. It is the only part of a discussion that survives a reload, and the rail
 // and the pull request view find which comment a conversation is about by reading it back:
@@ -23,7 +24,8 @@ import { rowsOfRail } from '../../discussion-anchor.mjs';
 /*
  * When the person last pressed anything. A discussion that mounts right after a press was asked for -
  * Discuss - and on a phone it opens full screen at once; one that mounts on its own (open again after a
- * reload, or opened on another device and pushed here) waits as a row until it is opened.
+ * reload, or opened on another device and pushed here) waits, drawn on a desktop and folded on a phone,
+ * until its Discuss shows it.
  */
 let lastPress = 0;
 
@@ -38,7 +40,7 @@ export default {
 
   components: { Box, CodeDiscussion },
 
-  emits: ['close', 'session'],
+  emits: ['close', 'session', 'shown'],
 
   props: {
     /** The pull request; 0 for a Jira conclusion, which is about a bug. */
@@ -103,8 +105,8 @@ export default {
       default: null,
     },
     /**
-     * Start as its one row (the header, with Open), the conversation drawn once the person opens it: a discussion put
-     * back with the view, with nothing new in it. Going false while it is a row draws it whole.
+     * Start folded, the conversation drawn once the person shows it with its Discuss: a discussion put back with the
+     * view, with nothing new in it. Going false while it is folded draws it whole.
      */
     collapsed: {
       type:    Boolean,
@@ -118,6 +120,15 @@ export default {
   },
 
   computed: {
+    /**
+     * Look for the conversation already called this before starting one: a Jira bug's (one per bug), and a GitHub
+     * thread's or reply's, whose ids are GitHub's and never reused, so a second Discuss never starts a second one. Not a
+     * finding's: dev-api hands a deleted finding's id to the next one filed.
+     */
+    reuse() {
+      return !!this.conclusion || (!this.lines && ['thread', 'github'].includes(this.lives));
+    },
+
     bug() {
       return String(this.conclusion?.bug || '').toUpperCase();
     },
@@ -223,6 +234,13 @@ export default {
       return { path: at.path || '', line: at.line || 0, label: `pr-${ this.pr }-comment` };
     },
   },
+
+  methods: {
+    /** The item's Discuss, pressed while the discussion is there but not on screen. */
+    show() {
+      this.$refs.discussion?.show(true);
+    },
+  },
 };
 </script>
 
@@ -236,6 +254,7 @@ export default {
     :data-discussion-key="anchorKey ? anchorKey.key : null"
   >
     <CodeDiscussion
+      ref="discussion"
       :workspace="workspace"
       :title="title"
       :where="where"
@@ -243,12 +262,13 @@ export default {
       :from="from"
       :initial-message="initialMessage"
       :session="session"
-      :reuse="!!conclusion"
+      :reuse="reuse"
       :sheet-on-mount="pressed && !collapsed"
       :collapsed="collapsed"
       :anchor="anchor"
       @session="(id) => $emit('session', id)"
       @close="$emit('close')"
+      @shown="(on) => $emit('shown', on)"
     >
       <template #actions>
         <slot name="actions" />

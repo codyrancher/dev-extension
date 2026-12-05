@@ -475,6 +475,9 @@ export async function playTour(raw: any, index = 0, from = ''): Promise<void> {
   }
   const { tour } = readTour(raw);
 
+  if (!tour) {
+    throw new Error('The tour could not be read.');
+  }
   stopTour();
   notePlayed(tour.id);
   mount();

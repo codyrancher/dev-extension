@@ -41,6 +41,9 @@ import { isAdminUser } from '@shell/store/type-map';
 // else, so carrying it on every page changes the look of none of them.
 import '../design/studio';
 import PodTerminal from './PodTerminal';
+import ConversationModal from './ConversationModal.vue';
+import ConversationViewSwitch from './ConversationViewSwitch.vue';
+import { CONVERSATION_HEAD, createConversationHead } from '../conversation-head';
 import { UiSplitButton as SplitButton } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
@@ -164,7 +167,12 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed,
+    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, ConversationModal, ConversationViewSwitch,
+  },
+
+  /** The tab strip is the header its conversation's Terminal/Chat switch goes in (conversation-head.ts). */
+  provide() {
+    return { [CONVERSATION_HEAD]: this.tabHead };
   },
 
   data() {
@@ -189,6 +197,15 @@ export default {
       cliHealth:  null,
       signinCopy: SIGNIN_DRAWER,
       active:   '',
+      /** The header the tab strip's conversation claims for its Terminal/Chat switch (conversation-head.ts). */
+      tabHead:  createConversationHead(),
+      /**
+       * On a phone, the conversation open in the conversation dialog (ConversationModal), which every conversation opens
+       * in there: a tab of this drawer, a new one, one a page asked for. The drawer under it stays on the Assistant.
+       */
+      phoneChat:      '',
+      /** The drawer was opened for that conversation alone (overlay.ts openAgentPanel): it goes again with the dialog. */
+      phoneChatAlone: false,
       /** The interval re-reading the conversations' states while the panel is open, or null. */
       statesTimer: null,
       // Whether the tab remembered from the last visit has been restored yet. Until it has, it
@@ -319,6 +336,11 @@ export default {
     /** The Assistant's feed as drawn (assistant.ts, assistant-feed.mjs): its sections and the messages shown. */
     feedView() {
       return assistantView();
+    },
+
+    /** The conversation in the phone's dialog, as its tab has it. */
+    phoneChatSession() {
+      return this.phoneChat ? this.byId(this.phoneChat) : null;
     },
 
     /** The Assistant's tab on top of an open panel. */
@@ -473,6 +495,14 @@ export default {
 
       this.open = open;
       drawerLive.open = open;
+      // A phone opens the drawer on the Assistant: a conversation comes up in its dialog only when one is asked for.
+      if (open && !wasOpen && this.narrow) {
+        this.active = ASSISTANT_TAB;
+      }
+      if (!open) {
+        this.phoneChat = '';
+        this.phoneChatAlone = false;
+      }
       this.remember();
 
       if (open) {
@@ -686,6 +716,14 @@ export default {
         this.restoredTab = true;
       }
 
+      // A phone: the drawer stays on the Assistant, rather than putting a remembered conversation's dialog up by itself.
+      if (this.narrow) {
+        if (!this.phoneChat) {
+          this.select(ASSISTANT_TAB);
+        }
+
+        return;
+      }
       this.select(wanted || this.sessions[0].id);
     },
 
@@ -767,8 +805,42 @@ export default {
       if (!this.seen.includes(id)) {
         this.seen = [...this.seen, id];
       }
+      // A phone: in the conversation dialog, over the drawer.
+      if (this.narrow) {
+        this.phoneChat = id;
+      }
 
       this.remember();
+    },
+
+    /**
+     * A conversation a page asked for (overlay.ts openAgentPanel, startAgentConversationWith): `wasOpen` whether the
+     * drawer was open before, so on a phone the drawer goes again with the dialog when it was opened for this alone.
+     */
+    openAsked(id, { wasOpen = true, focus = false } = {}) {
+      if (this.narrow) {
+        this.phoneChatAlone = !wasOpen;
+      }
+      if (focus) {
+        this.show(id);
+      } else {
+        this.select(id);
+      }
+    },
+
+    /** The phone's conversation dialog went (back, ×, Escape, or another conversation took its place). */
+    closePhoneChat() {
+      const alone = this.phoneChatAlone;
+
+      this.phoneChat = '';
+      this.phoneChatAlone = false;
+      if (alone) {
+        this.setOpen(false);
+
+        return;
+      }
+      this.select(ASSISTANT_TAB);
+      this.$nextTick(() => this.$refs.tabs?.select?.(ASSISTANT_TAB));
     },
 
     /** Start another conversation. The pod picks the name; see startAgentSession for why. */
@@ -1254,6 +1326,11 @@ export default {
           >
             Reading the pod
           </UiText>
+          <!-- The open conversation's Terminal/Chat switch (its pane claimed tabHead); none on the Assistant's tab. -->
+          <ConversationViewSwitch
+            :head="tabHead"
+            :session="active"
+          />
 
           <SMenu
             :items="menuItems"
@@ -1417,12 +1494,44 @@ export default {
           />
         </Box>
         <PodTerminal
-          v-if="seen.includes(session.id)"
+          v-if="seen.includes(session.id) && !narrow"
           :session="session.id"
           :mode="session.cli || ''"
         />
       </Tab>
     </ConversationTabbed>
+    <!-- A phone: the conversation in the conversation dialog every conversation opens in, over the drawer. -->
+    <ConversationModal
+      v-if="narrow && phoneChatSession"
+      :title="phoneChatSession.title || 'Conversation'"
+      @close="closePhoneChat"
+    >
+      <Box
+        v-if="error || tokenEnded"
+        gutter
+        pad="1"
+        compact
+      >
+        <UiNoticeRow
+          v-if="tokenEnded"
+          as="div"
+          tone="muted"
+          message="Reopen this panel to continue."
+        />
+        <UiBanner
+          v-if="error"
+          color="error"
+          :label="error"
+          closable
+          @close="error = ''"
+        />
+      </Box>
+      <PodTerminal
+        :key="phoneChatSession.id"
+        :session="phoneChatSession.id"
+        :mode="phoneChatSession.cli || ''"
+      />
+    </ConversationModal>
     <UiNoticeRow
       v-if="tokenEnded && !orderedSessions.length"
       as="div"

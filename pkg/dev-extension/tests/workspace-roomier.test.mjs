@@ -60,8 +60,9 @@ test('an embedded discussion is one fixed height, only its transcript scrolls, a
 
   assert.match(tokens, /--dev-discussion-height: clamp\(360px, 60vh, 640px\);/);
   assert.match(tokens, /--dev-discussion-height-tall: max\(var\(--dev-discussion-height\), calc\(100dvh - 160px\)\);/);
-  assert.match(discussion, /const capped = computed\(\(\) => !props\.fill && !narrow\.value && !asRow\.value\);/, 'a desktop discussion the host gives no height, drawn whole rather than as its row');
-  assert.match(discussion, /:min-height="height"\n\s+:max-height="height"\n\s+clip/, 'exactly that tall, not a maximum it grows into');
+  assert.match(discussion, /const drawn = computed\(\(\) => !narrow\.value && !asRow\.value\);/);
+  assert.match(discussion, /const capped = computed\(\(\) => !props\.fill && drawn\.value\);/, 'a desktop discussion the host gives no height, drawn whole rather than folded');
+  assert.match(discussion, /:min-height="height"\n\s+:max-height="height"\n\s+:clip="drawn"/, 'exactly that tall, not a maximum it grows into');
   assert.match(discussion, /v-if="capped"\n\s+variant="link"\n\s+size="small"\n\s+data-testid="discussion-taller"/);
   assert.match(discussion, /\{\{ tall \? 'Shorter ▴' : 'Taller ▾' \}\}/);
   assert.match(discussion, /scrollIntoView\?\.\(\{ block: 'start' \}\)/, 'the whole discussion on screen after Taller');

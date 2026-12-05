@@ -45,7 +45,8 @@ test('the nav\'s Workspaces and Ranchers headings have no +, and open the prompt
 test('"prompting an agent" makes a panel conversation with the prompt as its draft, then shows it', () => {
   const overlay = source('overlay.ts');
   const fn = overlay.slice(overlay.indexOf('export async function startAgentConversationWith('), overlay.indexOf('export function registerAgentOverlay('));
-  const order = ["startAgentSession('panel', from)", 'writeDraft(id, prompt)', 'instance.setOpen?.(true)', 'instance.refresh?.()', 'instance.show?.(id)'].map((s) => fn.indexOf(s));
+  // `openAsked` shows it with the cursor in its box (the panel's `show`); on a phone, in the conversation dialog.
+  const order = ["startAgentSession('panel', from)", 'writeDraft(id, prompt)', 'instance.setOpen?.(true)', 'instance.refresh?.()', 'instance.openAsked?.(id, { wasOpen, focus: true })'].map((s) => fn.indexOf(s));
 
   assert.ok(order.every((at) => at > 0), 'every step is there');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'the draft is written before the chat is drawn, and shown after the panel has heard of it');
@@ -150,12 +151,12 @@ test('the workspace page has no info banner: an action\'s result is on its butto
   assert.match(source('ui/base/UiText.vue'), /&--sr-only \{[\s\S]*?clip:\s+rect\(0 0 0 0\);/);
 });
 
-test('a workspace conversation on a phone is a full-screen sheet over the page and its header', () => {
+test('a workspace conversation on a phone is the conversation dialog over the page and its header', () => {
   const rail = source('components/WorkspaceRail.vue');
   const box = source('ui/layout/Box.vue');
 
-  // The dialog every conversation opens in (UiModal `fill`), with a phone sheet's ‹ back, taken to the body.
-  assert.match(rail, /<DevModal\n\s*v-if="narrow && phoneChat"\n\s*size="large"\n\s*fill\n\s*sheet-header\n\s*:title="phoneChatName"\n\s*back-label="Close the conversation"\n\s*@close="closePhoneChat"/);
+  // The dialog every conversation opens in (ConversationModal: UiModal `fill`, × and the Terminal/Chat switch in its header), taken to the body.
+  assert.match(rail, /<ConversationModal\n\s*v-if="narrow && phoneChat"\n\s*:title="phoneChatName"\n\s*:about="workspace\.name"\n\s*@close="closePhoneChat"/);
   assert.match(rail, /<Box\n\s*fill\n\s*:data-conversation="phoneChat"\n\s*>/, 'a link lands in it (landOnConversation)');
   assert.match(box, /&--sheet \{\n\s*position:\s+fixed;\n\s*inset:\s+0;\n\s*z-index:\s+200;/, 'above the shell header (100), under the drawer and modals');
 });

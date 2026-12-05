@@ -15,13 +15,12 @@ import {
 } from '../tools';
 import { DEFAULT_LEASE_MINUTES } from '../config/constants';
 import {
-  Box, Card, Row, Section, Stack, UiBadge, UiButton, UiCopyButton, UiFacts, UiLink, UiLinkAction, UiModal, UiText,
+  Box, Card, Row, Stack, UiBadge, UiButton, UiCopyButton, UiFacts, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiModal, UiText,
 } from '../ui';
-import { previewState, removePreview, agentShares } from '../previews';
+import { previewState, agentShares } from '../previews';
 import {
   STATIC_SHARE_COPY, SHARE_PROMPTS, sharePromptSent, staticSites,
 } from '../static-shares.mjs';
-import { listRanchers } from '../ranchers';
 import { devServerState, stopDevServer, startDevServer } from '../workspace-tools';
 import { watch } from '../events';
 import { isAdminUser } from '@shell/store/type-map';
@@ -35,7 +34,7 @@ export default {
   name: 'WorkspaceTools',
 
   components: {
-    Box, Card, Row, Section, Stack, UiBadge, UiButton, UiCopyButton, UiFacts, UiLink, UiLinkAction, UiModal, UiText,
+    Box, Card, Row, Stack, UiBadge, UiButton, UiCopyButton, UiFacts, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiModal, UiText,
   },
 
   props: {
@@ -102,13 +101,10 @@ export default {
        * from before the sheet stopped building them (static-shares.mjs).
        */
       shares:   { dashboard: null, storybook: null },
-      /** The Ranchers of the sidebar, to name the one a built dashboard talks to. */
-      ranchers: [],
       /** Shares an agent made with the rancher-share App; see agentShares. */
       agentMade: [],
       /** Whether the shares have been read once, so an empty list is not offered prompts before it is known to be empty. */
       sharesRead: false,
-      shareBusy: '',
       SHARE_PROMPTS,
       /**
        * Which entry is open for managing, as `share:dashboard` or `tool:storybook`; '' for none.
@@ -135,7 +131,7 @@ export default {
      */
     /** Every share this workspace has, one row each, whoever made it (static-shares.mjs). */
     sites() {
-      return staticSites({ shares: this.shares, agentMade: this.agentMade, ranchers: this.ranchers });
+      return staticSites({ shares: this.shares, agentMade: this.agentMade });
     },
 
     /**
@@ -368,11 +364,6 @@ export default {
       }
       // The other kind of share, which this panel used to be blind to.
       this.agentMade = await agentShares(this.$store, this.workspace).catch(() => []);
-      // Only to name the Rancher a built dashboard talks to, so only once there is one.
-      if (!this.ranchers.length && Object.values(this.shares).some((state) => state?.exists)) {
-        this.ranchers = (await listRanchers(this.$store).catch(() => []))
-          .filter((r) => r.url && (r.kind === 'host' || r.phase === 'ready'));
-      }
       this.sharesRead = true;
     },
 
@@ -401,21 +392,6 @@ export default {
     /** The lease a tool is attached for, said in the Renew button rather than left to be guessed. */
     leaseMinutes() {
       return DEFAULT_LEASE_MINUTES;
-    },
-
-    async unshare(kind) {
-      this.shareBusy = kind;
-      try {
-        await removePreview(this.$store, this.workspace, kind);
-        this.shares = { ...this.shares, [kind]: null };
-        this.$emit('notice', `The ${ kind === 'storybook' ? 'Storybook' : 'dashboard' } site is taken down.`);
-        // The list stays open: it holds the other sites, or the prompts that make one.
-        await this.readShares();
-      } catch (e) {
-        this.$emit('error', e);
-      } finally {
-        this.shareBusy = '';
-      }
     },
 
     async read() {
@@ -553,7 +529,6 @@ export default {
     :title="sharesEntry.what"
     :badge="sharesEntry.badge"
     :badge-tone="sharesEntry.building ? 'working' : 'default'"
-    :busy="!!shareBusy"
     data-testid="dev-for-review-share"
     @click="openEntry(sharesEntry)"
   >
@@ -571,10 +546,9 @@ export default {
     @close="closeEntry"
   >
     <!--
-      Every static site this workspace shares, one row each, whoever made it: what it is, whether it is up, its
-      link, and Open. One the sheet built before (static-shares.mjs) keeps its Release; an agent's is managed where it
-      was made. With none, two prompts that ask the agent for one, each sent to this workspace's conversation on a
-      press, or copied.
+      Every static site this workspace shares, one row each, whoever made it: its icon, its name and its link, which
+      is how it opens, and a status word only while it is not serving. With none, two prompts that ask the agent for
+      one, each sent to this workspace's conversation on a press, or copied.
     -->
     <Stack
       v-if="opened.shares"
@@ -593,95 +567,61 @@ export default {
           {{ opened.why }}
         </UiText>
       </Stack>
-      <Stack
+      <UiList
         v-if="sites.length"
-        gap="4"
+        boxed
+        label="Shared sites"
       >
-        <Section
+        <UiListRow
           v-for="site in sites"
           :key="site.key"
-          boxed
-          level="4"
-          :icon="site.icon"
-          :title="site.title"
           :data-testid="site.testid"
         >
-          <template #actions>
-            <UiBadge
-              :tone="site.tone"
-              size="xs"
-            >
-              {{ site.statusText }}
-            </UiBadge>
+          <template #lead>
+            <UiIcon :name="site.icon" />
           </template>
-          <Stack gap="3">
-            <UiFacts :rows="site.facts">
-              <template #[`value:Address`]="{ row }">
-                <Row
-                  v-if="row.v"
-                  gap="1"
-                  align="center"
-                >
-                  <UiLink
-                    :href="row.v"
-                    external
-                  >
-                    {{ row.v }}
-                  </UiLink>
-                  <UiCopyButton
-                    :text="row.v"
-                    label="Copy link"
-                    data-testid="static-site-copy-link"
-                  />
-                </Row>
-                <UiText
-                  v-else
-                  tone="muted"
-                >
-                  no public name yet
+          <template #title>
+            <Stack
+              gap="1"
+              align="start"
+            >
+              <Row
+                gap="2"
+                wrap
+              >
+                <UiText weight="semibold">
+                  {{ site.title }}
                 </UiText>
-              </template>
-            </UiFacts>
-            <UiText
-              v-if="site.agent"
-              as="p"
-              size="sm"
-              tone="muted"
-            >
-              Built with the rancher-share skill and managed where it was made: ask the agent to
-              rebuild it or take it down.
-            </UiText>
-            <Row
-              v-if="site.href || site.kind"
-              gap="2"
-              wrap
-            >
+                <UiBadge
+                  v-if="site.statusText"
+                  :tone="site.statusTone"
+                  :title="site.statusTitle"
+                  size="xs"
+                  data-testid="static-site-status"
+                >
+                  {{ site.statusText }}
+                </UiBadge>
+              </Row>
               <UiLink
                 v-if="site.href"
                 :href="site.href"
                 external
+                touch
+                data-testid="static-site-link"
               >
-                <UiButton
-                  variant="primary"
-                  size="small"
-                >
-                  Open
-                </UiButton>
+                {{ site.href }}
               </UiLink>
-              <UiButton
-                v-if="site.kind"
-                variant="secondary"
-                size="small"
-                :disabled="!!shareBusy"
-                title="Take this site down."
-                @click="unshare(site.kind)"
+              <UiText
+                v-else
+                size="sm"
+                tone="muted"
               >
-                {{ shareBusy === site.kind ? 'Working…' : 'Release' }}
-              </UiButton>
-            </Row>
-          </Stack>
-        </Section>
-      </Stack>
+                no public name yet
+              </UiText>
+            </Stack>
+          </template>
+        </UiListRow>
+      </UiList>
       <Stack
         v-else-if="sharesRead"
         gap="3"

@@ -1,11 +1,58 @@
 /*
- * Rancher's login page at phone width.
+ * Rancher's pages a phone sees outside Workbench's own frame: the loading circle every page load
+ * starts on, the signed-out pages around the login form, and the login page itself.
  *
- * The page is the shell's, not ours: two half-width columns, the form and a landscape picture,
- * at every width. On a 390px phone that is a 195px form beside a picture of a hill, with the
- * sign-in button running off into the picture. Its styles are scoped, so a global sheet is the
- * only way an extension can change it, and this sheet is only there because the extension is
- * served to people who have not signed in yet (`rancher.noAuth` in package.json).
+ * They are the shell's, not ours. Their styles are scoped or inline, so a global sheet is the
+ * only way an extension can change them, and this sheet reaches them only because the extension
+ * is served to people who have not signed in yet (`rancher.noAuth` in package.json).
+ */
+
+/*
+ * The loading circle (the shell's `index.html`): a box `position: absolute` and `100vh` tall. On
+ * a phone with its address bar showing, `vh` is the height with the bar hidden, so the box was
+ * 56px taller than the screen on Chrome for Android: the page scrolled under a finger, the bar
+ * slid away, and the circle sat below the middle. Fixed, it adds nothing to the page's height,
+ * and `dvh` is the visible height (`vh` where it is not understood). On a desktop the two are
+ * the same, so this holds at every width, a phone on its side and a tablet included.
+ *
+ * Only from the moment Workbench's bundle has started until the shell mounts and replaces the
+ * circle: everything before that, the shell's scripts and every extension downloading, is drawn
+ * by index.html alone, which no extension can reach. `#app` outranks the inline sheet that
+ * index.html puts after this one.
+ */
+#app > .initial-load-spinner-container {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/*
+ * The layout every signed-out page is drawn in (login, logout, setup, and GitHub's "Logging In…"
+ * on the way back): a `main` 100vh tall around a `.dashboard-root` that is absolute and 100vh
+ * too, so on a phone the login page scrolled by the address bar's height as the circle did.
+ * Workbench's own frame is a `.dashboard-root` under a `main` as well, with `.dev-root`, and
+ * keeps its own height (ui/layout/AppShell.vue). Two rules, so a browser without `:has()`,
+ * which drops the whole rule it appears in, still fits the inner box.
+ */
+main.main-layout > .dashboard-root:not(.dev-root) {
+  height: 100vh;
+  height: 100dvh;
+}
+
+main.main-layout:has(> .dashboard-root:not(.dev-root)) {
+  height: 100vh;
+  height: 100dvh;
+}
+
+/*
+ * The login page at phone width.
+ *
+ * Two half-width columns, the form and a landscape picture, at every width. On a 390px phone
+ * that is a 195px form beside a picture of a hill, with the sign-in button running off into the
+ * picture.
  *
  * The markup has been the same from 2.10 to 2.15: `.login > .row.gutless`, the form in the
  * first `.col.span-6`, the picture in the second. Everything below is under `.main-layout.login`

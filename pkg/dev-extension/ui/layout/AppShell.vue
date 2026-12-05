@@ -184,7 +184,11 @@ export default {
 
 <style lang="scss" scoped>
 .ui-shell {
+  // The visible height. On a phone `100vh` is the height with the address bar hidden, and this box is absolute
+  // (Rancher's `.dashboard-root`), so the page scrolled by the bar's height wherever mobile.css's phone-width cap does
+  // not reach: a phone on its side. `vh` stays for a browser without `dvh`; on a desktop the two are the same.
   height:     100vh;
+  height:     100dvh;
   min-height: 0;
   overflow:   hidden;
 

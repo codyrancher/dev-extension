@@ -211,12 +211,14 @@ function onKeyDown(event: KeyboardEvent): void {
  */
 export async function openAgentPanel(session = ''): Promise<void> {
   const instance = panelInstance();
+  // On a phone the conversation opens in its dialog over the drawer, and a drawer opened for it alone goes with it.
+  const wasOpen = !!instance.open;
 
   instance.setOpen?.(true);
   await instance.refresh?.().catch?.(() => {});
 
   if (session) {
-    instance.select?.(session);
+    instance.openAsked?.(session, { wasOpen });
   }
 }
 
@@ -241,6 +243,7 @@ export function toggleAgentPanel(): void {
  */
 export async function startAgentConversationWith(prompt: string, from = ''): Promise<string> {
   const instance = panelInstance();
+  const wasOpen = !!instance.open;
 
   if (!instance.open) {
     instance.setOpen?.(true, { restored: false });
@@ -250,7 +253,7 @@ export async function startAgentConversationWith(prompt: string, from = ''): Pro
   writeDraft(id, prompt);
   instance.setOpen?.(true);
   await instance.refresh?.().catch?.(() => {});
-  instance.show?.(id);
+  instance.openAsked?.(id, { wasOpen, focus: true });
 
   return id;
 }

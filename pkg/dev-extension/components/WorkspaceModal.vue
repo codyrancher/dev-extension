@@ -126,9 +126,10 @@ export default {
   },
 
   mounted() {
-    // One history entry, the same URL: Back (a phone's back gesture) closes this and stays on the page.
+    // One history entry, the same URL: Back (a phone's back gesture) closes this and stays on the page. Its layer is 0
+    // whatever the entry under it says: a reload with a dialog up stays on that dialog's entry, `workspaceLayer: 1`.
     try {
-      window.history.pushState({ ...(window.history.state || {}), workspaceModal: this.token }, '');
+      window.history.pushState({ ...(window.history.state || {}), workspaceModal: this.token, workspaceLayer: 0 }, '');
     } catch (e) {
       // A browser that will not take the entry still has × and Escape.
     }

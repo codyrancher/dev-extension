@@ -45,7 +45,8 @@ test('every opener shows the conversation on its tab and asks for the cursor', (
   // The agent panel's strip takes its default tab only when none is active: `show` tells it.
   assert.match(panel, /show\(id\) \{\n\s+this\.select\(id\);\n\s+this\.\$nextTick\(\(\) => this\.\$refs\.tabs\?\.select\?\.\(id\)\);\n\s+focusConversation\(id\);/);
   assert.match(panel, /const id = await startAgentSession\('panel', '', \{ \.\.\.launch, cli: typeof cli === 'string' \? cli : '' \}\);/, 'and Settings\' defaults for the CLI it was made with');
-  assert.match(drawer, /writeKept\('conversations-chat', session\.id, 'session'\);\n\s+this\.push\(\);\n(\s+\/\/[^\n]*\n)+\s+focusConversation\(session\.id\);/);
+  // The conversation dialog (ConversationModal) keeps its own history entry: the list does not push one for it.
+  assert.match(drawer, /writeKept\('conversations-chat', session\.id, 'session'\);\n(\s+\/\/[^\n]*\n)+\s+focusConversation\(session\.id\);/);
   // CommentDiscussion is CodeDiscussion with a comment's title and context (2026-11-26): the reattach is there.
   assert.match(discussion, /<CodeDiscussion[\s\S]{0,200}:session="session"/);
   assert.match(read('components/code/CodeDiscussion.vue'), /if \(current\.value\) \{\n\s+if \(pressed\) \{\n\s+focusConversation\(current\.value\);/, 'a discussion opened again');

@@ -7,6 +7,7 @@
 
 import { devApi } from './reviews';
 import { DEFAULT_LEASE_MINUTES, TOOL_KINDS, ToolKind } from './config/constants';
+import { SHARED_BROWSER_USE } from './browser-session.mjs';
 
 export type { ToolKind };
 
@@ -53,61 +54,58 @@ export interface Tool {
 }
 
 /**
- * What each tool is, in the words the page and the agent's rule both use - and whether two
- * pieces of work can hold one at the same time.
+ * What each tool is for, in one line on how agents use it (the person, 2026-12-05): the Tools page and a workspace's
+ * tools sheet both say `what`, so it is written here only - and whether two pieces of work can hold one at the same time.
  *
  * `multitenant` is the fact a lease has to act on, and the reason it is here rather than only on
- * the Apps: three of these four are an App whose instance is per workspace
- * (`dev-<workspace>-<kind>`), and the fourth is not an App at all. The browser is one Chromium
- * that every workspace drives, so two agents using it at once are in each other's tabs. That is
- * the case the flag exists for; without it, "all tools are per workspace" is true of the ones
- * that happen to be Apps and false of the product.
+ * the Apps: most of these are an App whose instance is per workspace (`dev-<workspace>-<kind>`),
+ * and the shared ones are not leased at all. The browser is one Chromium that every workspace
+ * drives, so two agents using it at once are in each other's way. That is the case the flag
+ * exists for; without it, "all tools are per workspace" is true of the ones that happen to be
+ * Apps and false of the product.
  */
-export const TOOLS: Record<ToolKind, { label: string; icon: string; what: string; multitenant: boolean; sharing?: string }> = {
+export const TOOLS: Record<ToolKind, { label: string; icon: string; what: string; multitenant: boolean }> = {
   'dev-server': {
     label:       'Dev server',
     icon:        'icon-play',
-    what:        'The dashboard served from this checkout. About 2 GB while it runs.',
+    what:        'Agents run the branch\'s dashboard here to reproduce and verify a fix.',
     multitenant: true,
   },
   storybook: {
     label:       'Storybook',
     icon:        'icon-document',
-    what:        'The component gallery built from this checkout.',
+    what:        'Agents serve the branch\'s component stories here to check a UI change.',
     multitenant: true,
   },
   rancher: {
     label:       'Rancher',
     icon:        'icon-cluster',
-    what:        'A Rancher of its own on an embedded k3s. Ready in a couple of minutes.',
+    what:        'Agents start a clean Rancher of their own here, for e2e tests or a fix that needs one.',
     multitenant: true,
   },
   firefox: {
     label:       'Firefox',
     icon:        'icon-compass',
-    what:        'A Firefox of its own, with a desktop to watch and WebDriver BiDi to drive.',
+    what:        'Agents reproduce a bug here that only happens outside Chromium.',
     multitenant: true,
-    sharing:     'Yours while the lease lasts, and only yours: Firefox accepts one WebDriver BiDi session at a time, so there is no taking a context of your own the way the shared Chromium allows. End your session when you are done - a client that disconnects without ending it holds the browser until the pod restarts.',
   },
   e2e: {
     label:       'E2E runner',
     icon:        'icon-checkmark',
-    what:        'Cypress\'s browsers and a display, on this checkout: e2e tests run here through e2e-shell. Serves nothing.',
+    what:        'Agents run the branch\'s Cypress e2e tests here.',
     multitenant: true,
   },
   'rancher-master': {
     label:       'Rancher (master)',
     icon:        'icon-github',
-    what:        'rancher/dashboard master as its CI builds it on every push, in front of a Rancher.',
+    what:        'An always-current dashboard master in front of a shared Rancher: agents compare a change against it instead of spending time and resources building master.',
     multitenant: false,
-    sharing:     'One for everybody, and not leased: nothing to attach or release. Holding it on an earlier build, or pausing updates, holds it for every workspace - so say so, and put it back to following master when you are done.',
   },
   browser: {
     label:       'Browser',
     icon:        'icon-globe',
-    what:        'The Chromium every workspace drives, each workspace in a context of its own with your GitHub session copied in. Always there.',
+    what:        `Agents drive it to ${ SHARED_BROWSER_USE }.`,
     multitenant: false,
-    sharing:     'One Chromium for every workspace, and a context each (dev-api\'s /browser/contexts): a workspace\'s tabs, cookies and Rancher logins are its own, the browser scripts open theirs there (cdp.mjs\'s workspaceContext), and a context nothing has used for two hours closes with its tabs.',
   },
 };
 
@@ -220,7 +218,7 @@ export function toolState(tool: Tool): string {
  *
  * `POST /workspaces` existed already; `DELETE /workspaces/<name>` is new, and without it a
  * workspace an agent made for one job stayed until a person deleted it from a page. Both halves
- * are in the API's own OpenAPI now, for the reason that spec exists: an agent given a URL and a
+ * are in dev-api's own OpenAPI, for the reason that spec exists: an agent given a URL and a
  * sentence invents the rest.
  *
  * Existing workspaces are untouched by any of this - item 3.1. Nothing above changes how one is
@@ -231,29 +229,12 @@ export interface WorkspaceAsTool {
   what: string;
   /** Every workspace is its own; two pieces of work never share one. */
   multitenant: true;
-  openapi: string;
 }
 
 export const WORKSPACE_TOOL: WorkspaceAsTool = {
-  label: 'Workspace',
-  what:  'A checkout with its dependencies and command-line tools. Everything above attaches to one.',
+  label:       'Workspace',
+  what:        'Agents work in one per issue or pull request, and the tools above attach to it.',
   multitenant: true,
-  openapi: [
-    'openapi: 3.1.0',
-    'info:',
-    '  title: Workspaces',
-    '  version: "1"',
-    '  description: Take a workspace, and give it back. Served by dev-api.',
-    'paths:',
-    '  /workspaces:',
-    '    get:',
-    '      summary: Every workspace, with its namespace, App and cluster.',
-    '    post:',
-    '      summary: Make one. Defaults to the leased App; the answer says the name it ended up with.',
-    '  /workspaces/{name}:',
-    '    delete:',
-    '      summary: Remove one. Releases its tools; the tree and its artifacts stay on the disk until a person deletes the workspace from the page.',
-  ].join('\n'),
 };
 
 /** Make a workspace. The leased App unless something says otherwise. */

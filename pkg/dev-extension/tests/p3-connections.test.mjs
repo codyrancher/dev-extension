@@ -49,10 +49,10 @@ test('every ask says its title, what it is, what it is for, field label and succ
     jira:   ['Connect Jira', 'A personal access token for Jira on jira.example.com.', 'During interrupt duty your agents read and update the bugs in your team\'s Jira queue with it, to triage, reproduce and fix them. My Work\'s Jira list uses it too.', ['Paste the token'], 'Connected as mona.'],
     confluence: ['Connect Confluence', 'A personal access token for Confluence on wiki.example.com.', 'Your agents read the interrupt duty notes and the lab page for reaching Harvester and the shared lab instances with it. It also lets them search Confluence for you.', ['Paste the token'], 'Connected as mona.'],
     figma:  ['Connect Figma', 'A personal access token for your Figma account.', 'Your agents view the designs UX provides in the Figma frames linked from issues and pull requests, build to them, and check a change against them in review.', ['Paste the token (starts with figd_)'], 'Connected as mona.'],
-    browser: ['Sign in to the GitHub browser session', 'A github.com sign-in for the shared browser.', 'It gives your agents a browser signed in to GitHub, for what only works in a browser, such as uploading recordings to reviews and pull requests on their own.', ['Username', 'Password', 'Two-factor code'], 'Signed in to github.com as @mona.'],
+    browser: ['Sign in to the GitHub browser session', 'A github.com sign-in for the shared browser.', 'Agents drive the shared browser to record repros and upload evidence to GitHub, and uploading needs this sign-in.', ['Username', 'Password', 'Two-factor code'], 'Signed in to github.com as @mona.'],
     registry: ['Sign in to the SUSE registry', 'Your login for the SUSE registry.', 'It is used to provision Rancher Prime instances and to get access to Prime apps.', ['Username', 'Password'], 'Signed in to registry.rancher.com as mona.'],
     aws:    ['Connect AWS', 'An access key for your AWS account.', 'It is used to provision clusters and Rancher instances to develop and verify against.', ['Access key ID', 'Secret access key', 'Network'], ''],
-    vpn:    ['Connect a VPN', 'The profile and login for your VPN.', 'It gives your workspaces and the shared browser access to the shared Harvester instances in the lab, to develop or review against.', ['Profile file', 'Username', 'Password'], 'Connected to vpn.example.com as mona.'],
+    vpn:    ['Connect a VPN', 'The profile and login for your VPN.', 'Agents reach the shared Harvester instances in the lab through it, to develop or review against.', ['Profile file', 'Username', 'Password'], 'Connected to vpn.example.com as mona.'],
   };
 
   for (const [id, [title, what, why, labels, success]] of Object.entries(want)) {
@@ -74,7 +74,7 @@ test('every ask says its title, what it is, what it is for, field label and succ
   assert.equal(CONNECTIONS.github.what, 'A personal access token for your GitHub account.');
   assert.equal(CONNECTIONS.github.why, 'My Work lists your pull requests and issues with it, and your agents push fixes and post reviews as you.');
   assert.deepEqual(CONNECTION_VPN_CODE, {
-    title: 'Enter your VPN code', what: 'The one-time code for your VPN, which ends its session every day.', why: 'It reconnects your workspaces and the shared browser to the shared Harvester instances in the lab, to develop or review against.',
+    title: 'Enter your VPN code', what: 'The one-time code for your VPN, which ends its session every day.', why: 'It reconnects agents to the shared Harvester instances in the lab, to develop or review against.',
   });
   for (const [id, def] of Object.entries(CONNECTIONS)) {
     assert.ok(def.what && /\.$/.test(def.what), `${ id }: one plain line on what it is`);

@@ -249,17 +249,38 @@ test('B3: no skills repository is said on My Work\'s setup card with the sheet t
 
 test('W5: Tools\' Browser card and Settings read the session from one answer, and Tools offers Sign in when it is signed out', () => {
   assert.equal(BROWSER_SESSION_PATH, '/github/signin');
-  assert.deepEqual(browserSessionLine(null), { state: 'unread', text: '' }, 'nothing said before it is read');
-  assert.equal(browserSessionLine({ signedIn: false }).state, 'signed-out');
-  assert.match(browserSessionLine({ signedIn: false }).text, /^Signed out of GitHub/);
-  assert.match(browserSessionLine({ signedIn: true, login: 'octocat' }).text, /^Signed in to GitHub as @octocat:/);
+  assert.deepEqual(browserSessionLine(null), { state: 'unread', label: '', title: '', text: '' }, 'nothing said before it is read');
+  assert.deepEqual(browserSessionLine({ signedIn: false }), { state: 'signed-out', label: 'Signed out of GitHub', title: '', text: 'Sign in so agents can upload evidence to GitHub.' });
+  assert.deepEqual(browserSessionLine({ signedIn: true, login: 'octocat' }), { state: 'signed-in', label: 'Signed in', title: 'Signed in to GitHub as @octocat', text: '' }, 'nothing to do, so no line; the account on hover, so the badge and Open browser share a phone\'s row');
   const tools = read('pages/Tools.vue');
 
   assert.doesNotMatch(tools, /Signed in to GitHub as you/, 'never said without asking');
   assert.match(tools, /watchApi\(BROWSER_SESSION_PATH, \(value\) => \{\n\s+this\.browserSession = browserSessionPreview\(window\.location\.search, value \|\| null\);/);
-  assert.match(tools, /v-if="sessionLine\.state === 'signed-out'"[\s\S]{0,200}@click="signInBrowser"/);
+  assert.match(tools, /return this\.sessionLine\.state === 'signed-out' \? \{ id: 'sign-in', label: 'Sign in' \} : \{ id: 'open', label: 'Open browser' \};/, 'Sign in is the face when signed out');
+  assert.match(tools, /browserMenu\(\) \{\n\s+return this\.browserFace\?\.id === 'sign-in' \? \[\{ id: 'open', label: 'Open browser' \}\] : \[\];/, 'and Open browser is behind its caret');
+  assert.match(tools, /if \(id === 'sign-in'\) \{\n\s+this\.signInBrowser\(\);\n\s+\} else \{\n\s+this\.openBrowser\(\);/);
+  assert.match(tools, /openBrowser\(\) \{\n\s+window\.open\(globalBrowserUrl\(\), '_blank', 'noopener'\);/, 'the shared Chromium in a tab of its own, as before (the person, 2026-12-05)');
+  assert.match(tools, /<UiSplitButton\n\s+v-if="tool\.kind === 'browser' && browserFace"/);
   assert.match(tools, /if \(await askConnect\('browser'\)\) \{/);
   assert.match(read('components/connect/ConnectionsSection.vue'), /devFetch\(`\$\{ DEV_API \}\$\{ BROWSER_SESSION_PATH \}`\)/);
+});
+
+test('Tools\' VPN card has the browser\'s kind of control: one split button, Log out while connected, Log in otherwise (the person, 2026-12-05)', () => {
+  const tools = read('pages/Tools.vue');
+
+  assert.match(tools, /vpnFace\(\) \{\n\s+return this\.vpn\?\.phase === 'connected' \? \{ id: 'logout', label: 'Log out' \} : \{ id: 'login', label: 'Log in' \};/);
+  assert.match(tools, /<UiSplitButton\n\s+variant="secondary"\n\s+small\n\s+:options="\[vpnFace\]"/);
+  assert.match(tools, /vpnPick\(id\) \{\n\s+if \(id === 'logout'\) \{\n\s+this\.logoutVpn\(\);\n\s+\} else \{\n\s+this\.vpnLoginOpen = true;/, 'the login it opens is VpnLogin, as before');
+  assert.doesNotMatch(tools, /variant="link"\n\s+size="small"\n\s+(data-testid="tools-vpn-login"\n\s+)?@click="(logoutVpn|vpnLoginOpen = true)"/, 'not a text link');
+});
+
+test('every button on a Tools card has one look, the outline, in every state (the person, 2026-12-05)', () => {
+  const tools = read('pages/Tools.vue');
+  const cards = tools.slice(tools.indexOf('data-testid="tools-vpn"'));
+
+  assert.doesNotMatch(tools, /:variant=|variant="primary"/, 'never filled, whatever the state: the status and the line carry the urgency');
+  assert.doesNotMatch(cards, /variant="link"/, 'and no text links among them (the page\'s own Refresh is above the cards)');
+  assert.match(read('components/setup/SharedBrowserState.vue'), /<UiButton\n\s+variant="secondary"\n\s+size="small"[\s\S]{0,120}data-testid="tools-retry-shared-browser"/, 'Retry too');
 });
 
 // ── W3: the notes backup ─────────────────────────────────────────────────────────────────────
