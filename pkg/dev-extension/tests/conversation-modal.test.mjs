@@ -247,13 +247,14 @@ test('a second press on an item with a discussion opens that one again, never a 
   // A finding's id is dev-api's and reused: a conversation from before the finding was filed is a deleted one's.
   assert.deepEqual(discussionSessionsKnown(found, rows, local), { 14: 'mine', gh90: 't90' });
   assert.deepEqual(discussionSessionsKnown(found, new Map(Object.entries(rows)), local), { 14: 'mine', gh90: 't90' });
-  // The hosts open the one found, and a thread's discussion looks for its conversation before starting one.
+  // The view opens the one found (the one host since the findings sheet went, 2026-12-06), and a thread's discussion
+  // looks for its conversation before starting one.
   const pr = read('components/WorkspacePr.vue');
   const rail = read('components/WorkspaceRail.vue');
 
   assert.match(pr, /if \(!openDiscussions\.has\(c\.id\) && !discussionSessions\.get\(c\.id\) && known\) \{\n\s+rememberDiscussion\(c\.id, known\);/);
   assert.match(pr, /const sectionSessions = computed\(\(\) => \(\{ \.\.\.knownSessions\.value, \.\.\.threadSessions, \.\.\.Object\.fromEntries\(discussionSessions\) \}\)\);/);
-  assert.match(rail, /if \(open && !this\.discussSession\[c\.id\] && this\.discussSessionsShown\[c\.id\]\) \{/);
+  assert.doesNotMatch(rail, /discussSession|discussionSessionsKnown/, 'the rail keeps no discussions of its own');
   assert.match(read('components/pr/CommentDiscussion.vue'), /return !!this\.conclusion \|\| \(!this\.lines && \['thread', 'github'\]\.includes\(this\.lives\)\);/);
 });
 

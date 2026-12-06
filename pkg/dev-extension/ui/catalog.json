@@ -166,8 +166,8 @@
     },
     "UiLoading": {
       "source": "ui/base/UiLoading.vue",
-      "purpose": "Full-area loading indicator wrapping @shell/components/Loading",
-      "props": ["label"],
+      "purpose": "Loading state for an area whose shape is not known yet: full-area (wrapping @shell/components/Loading), or inline at a reserved min-height",
+      "props": ["label", "inline", "minHeight"],
       "replaces": ["Loading"]
     },
     "UiBanner": {
@@ -362,8 +362,8 @@
     },
     "UiModal": {
       "source": "components/DevModal.vue",
-      "purpose": "Modal dialog with header, body, and footer slots; `width` (sm 560, md 720, lg 900) is a decision sheet's size, as tall as its content up to min(860px, 100vh - 72px); `head` carries header actions before ×, `subtitle` a quieter word after the title, and a view inside can hold the header with UiModalHead",
-      "props": ["title", "size", "width", "subtitle", "sheetHeader", "menu"],
+      "purpose": "Modal dialog with header, body, and footer slots; `width` (sm 560, md 720, lg 900) is a decision sheet's size, as tall as its content up to min(860px, 100vh - 72px); `head` carries header actions before ×, `subtitle` a quieter word after the title, and a view inside can hold the header with UiModalHead; `instant` is in place from its first frame with no enter animation (a dialog an address opened), as is any dialog opened over another on a phone",
+      "props": ["title", "size", "width", "subtitle", "sheetHeader", "menu", "instant"],
       "replaces": ["dialog"]
     },
     "UiDialog": {

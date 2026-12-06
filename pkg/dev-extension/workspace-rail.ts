@@ -13,9 +13,7 @@ import {
 } from './reviews';
 import type { LocalAttachment } from './reviews';
 import { FINDINGS_SECTIONS, repliesTally, itemTally } from './review-findings';
-import {
-  draftsBeyondThreads, feedEntries, isOutside, sinceReviewOf
-} from './components/pr/pr-view.mjs';
+import { draftsBeyondThreads } from './components/pr/pr-view.mjs';
 import { issueBody } from './github';
 import { readInWorkspace } from './workspace-tools';
 import { sharedRead } from './read-pacing.mjs';
@@ -87,11 +85,8 @@ export type EvidenceItem =
   | { kind: 'kv'; rows: { k: string; v: string; tone?: string }[] }
   /** The workspace's artifacts directory: every top-level directory in it, and the loose files. */
   | { kind: 'artifacts'; groups: ArtifactGroup[]; total: number; truncated: boolean; lead: string[] }
-  /**
-   * `skipped`: findings set aside by "Ship it without comments", drawn folded under the rest, never paged through.
-   * `links`: a findings section's Your threads and Comments (findingsLinks).
-   */
-  | { kind: 'comments'; items: Comment[]; paged?: boolean; skipped?: Comment[]; links?: FindingsLinks }
+  /** `skipped`: findings set aside by "Ship it without comments", drawn folded under the rest, never to go. */
+  | { kind: 'comments'; items: Comment[]; skipped?: Comment[] }
   | { kind: 'commits'; pr: number; items: { sha: string; message: string; who: string; at: string }[]; since?: string }
   /**
    * What was SAID since your review, beside what was pushed: one row per thread somebody else
@@ -1054,13 +1049,13 @@ export function reviewerSuggestions(detail: Json, peers: Json[] = []): { who: st
 }
 
 /**
- * The review's unsent findings as one paged comments item: every local comment of the pull request's
- * detail `d` that is not submitted yet, in file order and then by line, each drawn with its hunk.
+ * The review's unsent findings as one comments item: every local comment of the pull request's detail `d` that is
+ * not submitted yet, in file order and then by line, each drawn with its hunk.
  *
- * The rail's Findings sheet and the pull request view's tracker both draw these, so they are built in
- * one place. The findings skipped by "Ship it without comments" are `skipped`, apart from the ones paged through,
- * so every page number, marker and "to go" counts only the findings still in play. `pr` is the number the attachments are placed by, `repo` renders the references, and
- * `kinds` is attachment URL to content type.
+ * The pull request view's Conversation tab draws these, and the rail counts them, so they are built in one place. The
+ * findings skipped by "Ship it without comments" are `skipped`, apart from the rest, so every box and "to go" counts
+ * only the findings still in play. `pr` is the number the attachments are placed by, `repo` renders the references,
+ * and `kinds` is attachment URL to content type.
  */
 export function findingsItem(d: Json, { pr, repo = DEFAULT_REPO, kinds = {} }: { pr: number; repo?: string; kinds?: Record<string, string> }): Extract<EvidenceItem, { kind: 'comments' }> {
   const files: Json[] = d?.files || [];
@@ -1086,7 +1081,6 @@ export function findingsItem(d: Json, { pr, repo = DEFAULT_REPO, kinds = {} }: {
 
   return {
     kind:    'comments',
-    paged:   true,
     items:   cards.filter((c) => c.status !== 'skipped'),
     skipped: cards.filter((c) => c.status === 'skipped'),
   };
@@ -1108,68 +1102,10 @@ export function yourThreads(d: Json, submittedAt = 0, kinds: Record<string, stri
 }
 
 /**
- * The moment of the person's last review: their last submission here, or on GitHub itself (only theirs; without a
- * viewer, anyone's but the author's and bots'), the same rule the column and the stage use.
- */
-export function reviewMoment(d: Json): number {
-  const viewer = d?.viewer || '';
-  const submitted = (d?.localComments || []).filter((c: Json) => c.submitted_at);
-  const ghReviews: Json[] = (d?.reviews || []).filter((r: Json) => r.submittedAt && (viewer ? r.author === viewer : r.author && r.author !== d?.meta?.author && !isBot(r.author)));
-
-  return Math.max(0, ...submitted.map((c: Json) => Date.parse(c.submitted_at) || 0), ...ghReviews.map((r: Json) => Date.parse(r.submittedAt) || 0));
-}
-
-/**
- * The Your threads section's counts (rail-titles.mjs threadsTitle), from its threads: `fresh` replied since the
- * review, `answered` earlier by the author, `waiting` on the author; the three add up to `all`.
- */
-export function yourThreadsCounts(mine: Comment[]): { all: number; fresh: number; answered: number; waiting: number } {
-  const marked = mine.map((c) => ({ fresh: !!c.fresh, answered: !!c.lastByAuthor }));
-
-  return {
-    all:      marked.length,
-    fresh:    marked.filter((c) => c.fresh).length,
-    answered: marked.filter((c) => c.answered && !c.fresh).length,
-    waiting:  marked.filter((c) => !c.answered && !c.fresh).length,
-  };
-}
-
-/** A findings section's two links: Your threads (null with none) and comments outside them (null before a review). */
-export interface FindingsLinks {
-  threads: { all: number; fresh: number; answered: number; waiting: number } | null;
-  outside: number | null;
-}
-
-/**
- * What a findings section links to beside the findings (the person, 2026-11-28): the threads they are in, with what
- * came back in them, and whether anyone said anything since their review outside those threads. The outside count is
- * the pull request view's own (pr-view.mjs `isOutside` over its feed's entries), so the link and the filter agree.
- */
-export function findingsLinks(d: Json, kinds: Record<string, string> = {}): FindingsLinks {
-  if (!d) {
-    return { threads: null, outside: null };
-  }
-  const mine = yourThreads(d, reviewMoment(d), kinds);
-  const viewer = String(d.viewer || '');
-  const own = !!viewer && String(d.meta?.author || '').toLowerCase() === viewer.toLowerCase();
-  const since = own ? null : sinceReviewOf({ reviews: d.reviews || [], commits: d.commits || [], viewer });
-  const cards = threads(d, 0, kinds, true).filter((c) => !c.reviewReply);
-  // pr-view.mjs is plain JavaScript, whose defaults (`items = []`, `since = null`) are all TypeScript reads of its types.
-  const entries: Json[] = since && viewer ? feedEntries({
-    items: cards.map((thread) => ({ kind: 'thread', thread })), viewer, own, since,
-  } as Json) : [];
-
-  return {
-    threads: mine.length ? yourThreadsCounts(mine) : null,
-    outside: since && viewer ? entries.filter(isOutside).length : null,
-  };
-}
-
-/**
- * A findings section's title, counted the way its sheet's count line counts (review-findings.ts `findingsTally`,
- * over the items FindingsSection draws): `Findings (8 to go through)`, "to go" being the findings not marked good,
- * or `Findings (all 9 marked good)` once none is; `Findings so far (9)` while the agent is still filing them. It
- * counted every unsent finding, so one review's title, count line and link said 9, 8 and 9.
+ * A findings section's title, counted the way the pull request view's Conversation tab counts them (review-findings.ts
+ * `findingsTally`): `Findings (8 to go through)`, "to go" being the findings not marked good, or `Findings (all 9
+ * marked good)` once none is; `Findings so far (9)` while the agent is still filing them. It counted every unsent
+ * finding, so one review's title, count line and link said 9, 8 and 9.
  */
 export function findingsTitle(id: string, tally: { all: number; good: number; skipped?: number } | null): string {
   if (id === 'findings-so-far') {
@@ -1182,13 +1118,13 @@ export function findingsTitle(id: string, tally: { all: number; good: number; sk
     return `Findings (all ${ tally.all } marked good)`;
   }
 
-  return `Findings (${ tally ? tally.all - tally.good : 0 } to go through)`;
+  return `Findings (${ tally ? tally.all - tally.good : 0 } to review)`;
 }
 
 /**
- * A section's title as it reads now. FindingsSection marks a finding good in place, a moment before the pushed
- * pull request composes the column again, so a findings section's title is counted again from its items here
- * and its header and link never trail its count line. Every other section keeps the title it was composed with.
+ * A section's title as it reads now. A finding is marked good in place, a moment before the pushed pull request
+ * composes the column again, so a findings section's title is counted again from its items here and its link never
+ * trails the Conversation tab's count. Every other section keeps the title it was composed with.
  */
 export function sectionTitle(section: EvidenceSection | null): string {
   if (!section) {
@@ -1238,9 +1174,10 @@ export function prToGo(d: Json, { reviews = null, findings = true, comments = 0 
 }
 
 /**
- * The sections the pull request view shows itself - its Conversation, Commits and Findings tabs - which the
- * workspace's links leave out once there is a pull request to open (the person, 2026-12-01: "All the ones that
- * are covered in the pr can be removed from the workspace"). They stay in the evidence, for a link into one.
+ * The sections the pull request view shows itself - its Conversation and Commits tabs - which the workspace's links
+ * leave out once there is a pull request to open (the person, 2026-12-01: "All the ones that are covered in the pr can
+ * be removed from the workspace"). They stay in the evidence, as what the Actions row counts and a link names; the
+ * findings and the threads open the Conversation tab, never a sheet of their own (2026-12-06).
  */
 export const PR_VIEW_SECTIONS = ['your-threads', 'since-push', 'round-commits', 'earlier-rounds', 'since-review', ...FINDINGS_SECTIONS];
 
@@ -1517,7 +1454,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
         const fresh = all.filter((c) => (Date.parse(c.at) || 0) > pushedAt(d));
         const older = all.filter((c) => !fresh.includes(c));
 
-        sections.push({ id: 'since-push', title: 'Since your last push', items: fresh.length ? [{ kind: 'comments', items: fresh, paged: true }] : [{ kind: 'empty', text: 'Nothing new since the last push.' }] });
+        sections.push({ id: 'since-push', title: 'Since your last push', items: fresh.length ? [{ kind: 'comments', items: fresh }] : [{ kind: 'empty', text: 'Nothing new since the last push.' }] });
         // And the commits of this round, so the change the feedback is about can be read as one.
         const roundCommits = (d.commits || []).filter((c: Json) => (Date.parse(c.date || '') || 0) > Math.min(...all.map((x) => Date.parse(x.thread[0]?.at || '') || Date.now()))).map((c: Json) => ({
           sha: String(c.sha || ''), message: c.message, who: c.author, at: c.date,
@@ -1527,7 +1464,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
           sections.push({ id: 'round-commits', title: 'Your commits this round', items: [{ kind: 'commits', pr: status.pr, items: roundCommits, since: 'the first comment of this round' }] });
         }
         if (older.length) {
-          sections.push({ id: 'earlier-rounds', title: 'Earlier rounds', items: [{ kind: 'comments', items: older, paged: true }] });
+          sections.push({ id: 'earlier-rounds', title: 'Earlier rounds', items: [{ kind: 'comments', items: older }] });
         }
       }
       prSection();
@@ -1577,7 +1514,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       if (pending.length) {
         const item = findings();
 
-        sections.push({ id: 'findings-so-far', title: findingsTitle('findings-so-far', itemTally(item)), items: [{ ...item, links: findingsLinks(d, kinds) }] });
+        sections.push({ id: 'findings-so-far', title: findingsTitle('findings-so-far', itemTally(item)), items: [item] });
       }
       reportSection(status.agent === 'working' ? 'Where the agent is' : 'Agent\'s report');
       artifactsSection('review');
@@ -1588,7 +1525,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       // Titled from the tally of the very items the sheet draws, so its header, its count line and its link agree.
       const item = pending.length ? findings() : null;
 
-      sections.push({ id: 'findings', title: findingsTitle('findings', itemTally(item)), items: item ? [{ ...item, links: findingsLinks(d, kinds) }] : [{ kind: 'empty', text: submitted.length ? 'All submitted.' : 'None yet.' }] });
+      sections.push({ id: 'findings', title: findingsTitle('findings', itemTally(item)), items: item ? [item] : [{ kind: 'empty', text: submitted.length ? 'All submitted.' : 'None yet.' }] });
       // The report under the findings: it is the agent saying what it looked at and why it
       // filed what it filed, which is half of judging any of them.
       reportSection(status.reviewed && (Date.parse(report?.at || '') || 0) > submittedAt ? 'What the agent found in the developer\'s changes' : 'Agent\'s report');
@@ -1606,7 +1543,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
 
         sections.push({ id: 'since-review', title: sinceTitle(since.length, said), items: [...(since.length ? [{ kind: 'commits' as const, pr: status.pr, items: since, since: 'you last spoke' }] : [{ kind: 'empty' as const, text: 'No new commits since you last spoke on it.' }]), ...(said ? [said] : [])] });
         if (mine.length) {
-          sections.push({ id: 'your-threads', ...threadsTitle(mine.filter((c) => c.answered && !c.fresh).length, mine.filter((c) => !c.answered && !c.fresh).length, mine.filter((c) => c.fresh).length), items: [{ kind: 'comments', items: mine, paged: true }] });
+          sections.push({ id: 'your-threads', ...threadsTitle(mine.filter((c) => c.answered && !c.fresh).length, mine.filter((c) => !c.answered && !c.fresh).length, mine.filter((c) => c.fresh).length), items: [{ kind: 'comments', items: mine }] });
         }
       }
       artifactsSection('review');
@@ -1653,7 +1590,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
         const said = saidSince(d, spoke, mine);
 
         sections.push({ id: 'since-review', title: sinceTitle(newCommits.length, said), items: [...(newCommits.length ? [{ kind: 'commits' as const, pr: status.pr, items: newCommits, since: 'you last spoke' }] : []), ...(!newCommits.length ? [{ kind: 'empty' as const, text: 'No new commits since you last spoke on it.' }] : []), ...(said ? [said] : [])] });
-        sections.push({ id: 'your-threads', ...threadsTitle(mine.filter((c) => c.answered && !c.fresh).length, mine.filter((c) => !c.answered && !c.fresh).length, mine.filter((c) => c.fresh).length), items: mine.length ? [{ kind: 'comments', items: mine, paged: true }] : [{ kind: 'empty', text: 'You have no threads on this PR.' }] });
+        sections.push({ id: 'your-threads', ...threadsTitle(mine.filter((c) => c.answered && !c.fresh).length, mine.filter((c) => !c.answered && !c.fresh).length, mine.filter((c) => c.fresh).length), items: mine.length ? [{ kind: 'comments', items: mine }] : [{ kind: 'empty', text: 'You have no threads on this PR.' }] });
       }
       if (report) {
         reportSection((Date.parse(report.at) || 0) > submittedAt ? 'What the agent found in the new commits' : 'Agent\'s review report (before the developer responded)');
@@ -1667,7 +1604,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       if (pending.some((c) => c.status === 'skipped')) {
         const item = findings();
 
-        sections.push({ id: 'findings', title: findingsTitle('findings', itemTally(item)), items: [{ ...item, links: findingsLinks(d, kinds) }] });
+        sections.push({ id: 'findings', title: findingsTitle('findings', itemTally(item)), items: [item] });
       }
       artifactsSection('review');
       prSection();
@@ -1707,11 +1644,6 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
   }
 
   return sections;
-}
-
-/** GitHub's `#123` references as links into `repo`, in rendered markdown (outside tags and code). */
-export function linkRefs(html: string, repo = DEFAULT_REPO): string {
-  return html.split(/(<[^>]+>)/).map((part, i) => (i % 2 ? part : part.replace(/(^|[\s(])#(\d{2,7})\b/g, `$1<a href="https://github.com/${ repo }/issues/$2" target="_blank" rel="noopener noreferrer">#$2</a>`))).join('');
 }
 
 // One source, two uses: `ASSET_SOURCE` builds a fresh regex each time it is needed. A shared
@@ -1878,7 +1810,7 @@ const isAttachment = (url: string) => new RegExp(`^${ ASSET_SOURCE }$`).test(url
  * bare address used to be left.
  */
 export function renderBody(text: string, kinds: Record<string, string> = {}, evidence?: { pr: number; attachments: LocalAttachment[] }, repo = DEFAULT_REPO): string {
-  let html = linkRefs(renderMd(text || ''), repo);
+  let html = renderMd(text || '', repo);
 
   if (evidence && evidence.pr) {
     html = placeAttached(html, evidence.pr, evidence.attachments || []);

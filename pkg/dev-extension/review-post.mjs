@@ -15,9 +15,6 @@ export function postEffect(id, n) {
   }[id] || '';
 }
 
-/** Why the person's own pull request is posted as comments only: GitHub refuses the other two there. */
-export const OWN_PR_REASON = 'This is your own pull request. GitHub does not let you approve it or ask for changes on it, so these post as comments.';
-
 /** The face's effect line: what it records, on which pull request. */
 export function postEffectLine(id, n, pr = 0) {
   const effect = postEffect(id, n);
@@ -46,8 +43,9 @@ export function bothEffect(findings, replies) {
 }
 
 /**
- * The question before the drafted replies go, `how` a REPLY_SENDS id (review-findings.ts): what appears on GitHub,
- * that it carries no verdict, and that it cannot be taken back. 'rerequest' sends nothing and says so.
+ * The question before the drafted replies go, `how` one of the face's sends ('send', 'sendRerequest' or
+ * 'rerequest'): what appears on GitHub, that it carries no verdict, and that it cannot be taken back. 'rerequest'
+ * sends nothing and says so.
  */
 export function replySendQuestion(how, n, pr) {
   if (how === 'rerequest') {

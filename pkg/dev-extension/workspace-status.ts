@@ -273,7 +273,7 @@ export function displayTone(status: Pick<WorkspaceStatus, 'tone' | 'agent'>): To
  *     how a list of amber dots stops meaning anything.
  *   - nothing is running: the stage's own tone, EXCEPT that a stage nothing is moving is not
  *     quiet. `muted` is what a stage with no agent and no GitHub fact behind it comes out as -
- *     "not started", "no PR yet", "nothing left to go through" - and every one of those is a
+ *     "not started", "no PR yet", "nothing left to review" - and every one of those is a
  *     workspace that has stopped and wants a person. Waiting on a reviewer or on the developer
  *     stays its own waiting colour, because that is somebody else's turn, and merged stays
  *     green.

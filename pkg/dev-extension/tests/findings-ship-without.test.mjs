@@ -1,5 +1,6 @@
-// "Ship it without comments", a phone's Delete in sight, and the findings' links to Your threads and the comments
-// outside them (the person, 2026-11-28). The pure rules run here; the components are held to them by their source.
+// "Ship it without comments" and a phone's Delete in sight (the person, 2026-11-28), in the pull request view's
+// Conversation tab since the findings sheet went (2026-12-06), which took its links to Your threads and the comments
+// outside them with it. The pure rules run here; the components are held to them by their source.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -34,26 +35,21 @@ test('the caret offers "Ship it without comments" at any time on someone else\'s
   assert.ok(!prMenu(toGo).some((r) => r.id === 'approve-without'), 'one row, not two ways to approve');
 });
 
-test('the findings footer\'s caret: the same row with the same words, after a divider, unless the pull request is the person\'s', () => {
+test('the view\'s caret: the same row with what it records, unless the pull request is the person\'s', () => {
   assert.match(section, /import \{ SHIP_WITHOUT, ageShort \} from '\.\.\/pr\/pr-view\.mjs';/);
-  assert.match(section, /const ship = this\.ownPr \? \[\] : \[\{ id: 'ship-divider', divider: true \}, \{ \.\.\.SHIP_WITHOUT, description: postEffect\('ship', t\.all\) \}\];/);
-  assert.match(section, /what: `Mark the other \$\{ left \} good first`, description: postEffect\(v\.id, t\.all\),\n\s+\}\)\), \.\.\.ship\];/, 'while findings are still to go');
-  assert.match(section, /label: `Post \$\{ t\.all \} finding\$\{ t\.all === 1 \? '' : 's' \} · \$\{ verdictWords\(v\.id\) \}`, description: postEffect\(v\.id, t\.all\),\n\s+\}\)\), \.\.\.ship\];/, 'once every one is marked good');
-  assert.match(section, /if \(id === SHIP_WITHOUT\.id\) \{\n\s+this\.shipWithout\(\);/, 'its press, from the menu or the phone\'s sheet');
-  // The phone's sheet keeps the divider and the row.
-  assert.match(section, /decideSheetRows\(\) \{\n\s+return this\.decideMenu\.map\(\(row\) => \(row\.divider \? \{ id: row\.id, divider: true \}/);
-  assert.match(section, /:items="decideSheetRows"/);
-  // Both hosts say whose pull request it is.
+  assert.match(read('components/pr/pr-view.mjs'), /if \(!state\.own && !\(findings && !findings\.all && findings\.skipped\)\) \{\n\s+first\.push\(\{ \.\.\.SHIP_WITHOUT, description: postEffect\('ship', findings\?\.all \|\| 0\) \}\);/);
+  assert.equal(prMenu({ ...theirs, findings: { all: 3, good: 1, ready: false, skipped: 0 } }).find((r) => r.id === SHIP_WITHOUT.id).description, 'Approves on GitHub. Your 3 findings are not posted');
+  assert.match(section, /if \(id === SHIP_WITHOUT\.id\) \{\n\s+this\.shipWithout\(\);/, 'its press, through the walk\'s ref');
+  // The view says whose pull request it is; the rail hosts no findings section to say it to any more.
   assert.match(read('components/WorkspacePr.vue'), /:collapsed="trackerCollapsed"\n\s+:own="ownPr"\n\s+@walk="onWalk"/);
-  assert.match(read('components/WorkspaceRail.vue'), /:sessions="discussSessionsShown"\n\s+:own="ownPr"/);
-  assert.match(read('components/WorkspaceRail.vue'), /return !me \|\| !author \|\| me === author;/, 'the rail: own until both are known');
+  assert.doesNotMatch(read('components/WorkspaceRail.vue'), /ownPr|discussSessionsShown/);
 });
 
 test('one implementation: an approval with nothing posted, then every finding in play marked skipped, one write each', () => {
   const ship = section.slice(section.indexOf('async shipWithout() {'), section.indexOf('async setSkipped('));
   const shared = /const \{ notice \} = await shipWithoutComments\((this\.prNumber|pr), this\.repo, live, \{\n\s+approve: approveWithNothing,/;
 
-  assert.match(ship, /if \(this\.own \|\| this\.shipping \|\| this\.posting \|\| !this\.prNumber \|\| !\(this\.isFindings \|\| this\.walk\)\) \{/, 'the findings section, or the Conversation tab\'s walk');
+  assert.match(ship, /if \(this\.own \|\| this\.shipping \|\| this\.posting \|\| !this\.prNumber \|\| !this\.walk\) \{/, 'the Conversation tab\'s walk');
   assert.match(ship, /if \(!await this\.askQuestion\(shipWithoutQuestion\(this\.prNumber, live\.length\)\)\) \{\n\s+return;/, 'asks first');
   assert.match(ship, shared, 'the one implementation (review-findings.ts shipWithoutComments)');
   assert.match(ship, /mark: {4}\(c\) => this\.change\(c, \(\) => updateComment\(this\.prNumber, c\.id, \{ status: 'skipped' \}, this\.repo\)\)/);
@@ -82,10 +78,10 @@ test('the skipped findings: a folded "Skipped (N)" row, each restorable, with Un
   assert.match(section, /<UiDisclosure\n\s+v-if="skippedItems\.length"\n\s+v-model:open="skippedOpen"\n\s+row\n\s+data-testid="findings-skipped"\n\s+>\n\s+<template #summary>\n\s+Skipped \(\{\{ skippedItems\.length \}\}\)/);
   assert.match(section, /data-testid="finding-restore"\n\s+@click="restore\(\[row\.c\]\)"/);
   assert.match(section, /data-testid="findings-restore-all"\n\s+@click="restore\(skippedItems\)"/);
-  assert.match(section, /async restore\(list\) \{\n\s+const done = await this\.setSkipped\(list, 'pending'\);\n\n\s+if \(done\) \{\n\s+this\.undo = \{ restored: list\.slice\(0, done\), at: this\.at \};/, 'back to pending, one write each, then Undo');
+  assert.match(section, /async restore\(list\) \{\n\s+const done = await this\.setSkipped\(list, 'pending'\);\n\n\s+if \(done\) \{\n\s+this\.undo = \{ restored: list\.slice\(0, done\) \};/, 'back to pending, one write each, then Undo');
   assert.match(section, /if \(was\.restored\) \{\n\s+this\.setSkipped\(was\.restored, 'skipped'\);/, 'Undo skips them again');
   assert.match(section, /return `Restored \$\{ u\.restored\.length \}`;/);
-  // Once every finding is skipped: what was done, and no footer to decide with.
+  // Once every finding is skipped: what was done, and the view's face has nothing to post.
   assert.match(section, /data-testid="findings-shipped"/);
   assert.match(section, /return t && !t\.all && t\.skipped \? shippedLine\(t\.skipped\) : '';/);
 });
@@ -126,36 +122,20 @@ test('"Not in your threads": others\' words since the review, outside the person
   assert.match(read('components/WorkspacePr.vue'), /if \(key\.startsWith\('filter:'\)\) \{\n\s+landNeedsYou\(\);/);
 });
 
-test('the links line: links at the end of the findings, the counts in their names, pressed through the host', () => {
-  // The workspace's own links (WorkspaceLinks): UiLinkAction in a wrapping Row, the count a small badge.
-  // The workspace's sheet: one pinned footer block, the links on its left (a phone's row above) and the decision on
-  // its right, claimed while there are links even with nothing left to decide. A host's: the section's last row.
-  assert.match(section, /linksInFoot\(\) \{\n\s+return !this\.host && this\.linkRows\.length > 0;/);
-  assert.match(section, /<UiModalHead :footer="footerShown \|\| linksInFoot">/);
-  assert.match(section, /data-testid="findings-foot"\n\s+>\n[\s\S]{0,200}<Box\n\s+v-if="linksInFoot"\n\s+:fill="!narrow"\n\s+:min-width="narrow \? '100%' : ''"\n\s+>\n\s+<Row\n\s+gap="4"[\s\S]{0,400}<UiLinkAction\n\s+v-for="row in linkRows"[\s\S]{0,600}<\/Row>\n\s+<\/Box>\n[\s\S]{0,500}?data-testid="findings-effect"[\s\S]{0,200}?<UiSplitButton\n\s+v-if="footerShown && replies && replies\.ready"/, 'then the effect line (onboarding P4, R27), then the decision');
-  assert.match(section, /<UiSplitButton\n\s+v-else-if="footerShown"\n\s+ref="decide"/);
-  assert.match(section, /<template v-if="linkRows\.length && !linksInFoot">\n\s+<Divider \/>\n\s+<Box :pad-inline="heading \? 4 : null">\n\s+<Row\n\s+gap="4"\n\s+row-gap="0"\n\s+align="center"\n\s+wrap/);
-  assert.match(section, /import \{ findingsLinkRows \} from '\.\.\/\.\.\/rail-links\.mjs';/, 'the workspace links\' own words and pills');
-  assert.match(section, /<UiLinkAction\n\s+v-for="row in linkRows"\n\s+:key="row\.id"\n\s+:badge="row\.badge"\n\s+:badge-tone="row\.tone"\n\s+:title="row\.name"\n\s+:aria-label="row\.name"/);
-  assert.match(read('components/WorkspaceLinks.vue'), /<UiLinkAction\n\s+v-for="link in links"/, 'the same primitive the workspace\'s links are');
-  assert.match(section, /@click="\$emit\('link', row\.target\)"/);
-  // At the end of the content, after the finding and the skipped row, never between the position row and the finding.
-  assert.ok(section.indexOf('data-testid="findings-links"') > section.indexOf('</ThreadCard>'), 'after the finding');
-  assert.ok(section.indexOf('data-testid="findings-links"') > section.indexOf('</UiDisclosure>'), 'after the skipped row');
-  assert.ok(section.indexOf('data-testid="findings-links"') < section.indexOf('<UiModalHead'), 'not in the pinned footer');
-  // The rail lands on its own section; the pull request view goes to its feed, or hands a section to its workspace.
+test('no links line and no sheet: the walk draws every thread, so the findings link to nothing of their own', () => {
   const rail = read('components/WorkspaceRail.vue');
   const pr = read('components/WorkspacePr.vue');
 
-  assert.match(rail, /@link="followFindingsLink"/);
-  assert.match(rail, /this\.linkWant = \{ section: target\.section, focus: target\.focus \|\| '' \};/);
-  assert.match(rail, /const section = \/\^section:\(\[a-z0-9-\]\{1,60\}\)/, 'and from the pull request view inside it');
-  // The pull request view's walk has every thread in it, so it draws no links to them (2026-12-05).
+  assert.doesNotMatch(section, /findingsLinkRows|linkRows|linksInFoot|data-testid="findings-links"|data-testid="findings-foot"|\$emit\('link'/);
+  assert.doesNotMatch(read('rail-links.mjs'), /findingsLinkRows/);
+  assert.doesNotMatch(read('workspace-rail.ts'), /findingsLinks|FindingsLinks/);
+  assert.doesNotMatch(rail, /followFindingsLink|:pinned=|findingsSheet/);
   assert.doesNotMatch(pr, /:links=|@link=/);
-  // The first thread with a reply since the review is a place a link can name.
+  // The rail's dialog still takes a section of its own, scrolled as a whole (its other sections: artifacts, the change).
+  assert.match(rail, /<DevModal\n\s+v-if="shownSection"\n\s+size="large"\n\s+:padded="true"\n/);
+  // The first thread with a reply since the review is still a place a link can name: the first that needs the person.
   assert.deepEqual(sectionFocus('first-new'), { kind: 'first-new', id: '' });
   assert.equal(sectionFallback('your-threads', 'first-new'), 'first:needs-you');
-  assert.match(rail, /\} else if \(want\.kind === 'first-new'\) \{\n\s+index = items\.findIndex\(\(c\) => c\.fresh\);/);
 });
 
 test('a destructive button is drawn in the error color, never filled, over the secondary\'s own colors', () => {
@@ -167,23 +147,6 @@ test('a destructive button is drawn in the error color, never filled, over the s
   assert.match(button, /\.ui-button\.ui-button--danger\.variant-secondary:focus-visible \{\n\s+outline: {8}var\(--dev-focus-ring\);/);
   assert.match(button, /:variant="variant === 'danger' \|\| variant === 'success' \? 'secondary' : variant"/, 'the secondary\'s shape, not filled');
   assert.match(read('ui/catalog.json'), /`variant=\\"danger\\"` for a destructive action: the error color on the secondary's shape, never filled/);
-});
-
-test('the Findings sheet: the pager pinned at the top, the links and the decision at the bottom, only the finding scrolls', () => {
-  const rail = read('components/WorkspaceRail.vue');
-
-  assert.match(rail, /<DevModal\n\s+v-if="shownSection"\n\s+size="large"\n\s+:padded="true"\n\s+:fill="findingsSheet"/, 'a sheet that never scrolls itself');
-  assert.match(rail, /<Stack\n\s+gap="3"\n\s+:fill="findingsSheet"\n\s+>/);
-  assert.match(rail, /return !!s && FINDINGS_SECTIONS\.includes\(s\.id\) && \(s\.items \|\| \[\]\)\.some\(\(i\) => i\.kind === 'comments'\);/);
-  assert.match(rail, /:pinned="findingsSheet"/);
-  assert.match(section, /<Stack\n\s+gap="3"\n\s+:fill="pinned"\n\s+data-testid="findings-section"/);
-  assert.match(section, /<Box\n\s+:scroll="pinned \? 'y' : 'none'"\n\s+:fill="pinned"\n\s+data-testid="findings-scroller"\n\s+>/, 'the one scroller, which a landing scrolls');
-  const scroller = section.indexOf('data-testid="findings-scroller"');
-
-  assert.ok(section.indexOf('data-testid="findings-position"') < scroller, 'the pager above it');
-  assert.ok(section.indexOf('<ThreadCard') > scroller && section.indexOf('<UiDisclosure') > scroller, 'the finding and the skipped row in it');
-  assert.ok(section.indexOf('data-testid="findings-links"') > section.indexOf('</UiDisclosure>\n        </Stack>\n      </Box>'), 'the links below it');
-  assert.ok(section.lastIndexOf('data-testid="findings-links"') > section.indexOf('<UiModalHead'), 'and in the sheet, in its pinned footer');
 });
 
 test('the rail\'s Actions-row Ship it and Approve run the same: asked first by the count, findings kept and skipped', () => {

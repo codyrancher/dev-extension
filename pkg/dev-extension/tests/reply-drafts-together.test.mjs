@@ -45,22 +45,27 @@ test('the panel: Mark good on each draft, no Send it, the count and Send the rep
 
   assert.doesNotMatch(rail, /Send it'/, 'nothing sends a reply on its own');
   assert.doesNotMatch(read('reviews.ts'), /export async function sendReplyDraft\(/);
-  // Each draft's buttons are the thread card's (ThreadCard), which the rail and the pull request view share.
+  // Each draft's buttons are the thread card's (ThreadCard), which the pull request view's walk draws.
   const card = read('components/pr/ThreadCard.vue');
 
   assert.match(card, /data-testid="dev-draft-good"[\s\S]*?@click="markDraft\(t\)"/);
   assert.match(card, /\{\{ t\.rd\.status === 'approved' \? 'Marked good' : 'Mark good' \}\}/);
-  // The findings section counts them and sends them, in the sheet's footer: "Mark N more to send", then "Send N replies".
+  // The walk counts them and the view's face sends them (the findings sheet's footer went, 2026-12-06): "Review N
+  // replies", then "Send N replies"; the caret's "Send and re-request review".
   const findings = read('review-findings.ts');
   const section = read('components/review/FindingsSection.vue');
+  const view = read('components/pr/pr-view.mjs');
+  const pr = read('components/WorkspacePr.vue');
 
   assert.match(findings, /const good = drafts\.filter\(\(d\) => d\.status === 'approved'\)\.length;\n\n\s+return \{ all: drafts\.length, good, ready: good === drafts\.length \};/);
-  // The footer's pick asks first (send), as every post does; sendReplies is what a yes runs.
-  assert.match(section, /v-if="footerShown && replies && replies\.ready"[\s\S]*?testid="dev-replies-send"[\s\S]*?@pick="send"/);
-  assert.match(section, /`Send \$\{ t\.all \} repl\$\{ t\.all === 1 \? 'y' : 'ies' \}` : `Mark \$\{ t\.all - t\.good \} more to send`/);
+  assert.match(view, /return \{ id: 'go-replies', label: goThroughWords\(findings, replies\), variant: 'secondary', external: false \};/);
+  assert.match(view, /id: 'send-replies', label: `Send \$\{ plural\(replies\.all, 'reply', 'replies'\) \}`, variant: 'primary'/);
+  assert.match(view, /\{ id: 'send-rerequest', label: 'Send and re-request review', \.\.\.\(wait \|\| \{ description: replyEffect\(replies\.all, true\) \}\) \}/);
+  // The face's press asks first (the walk's send), as every post does; sendReplies is what a yes runs.
+  assert.match(pr, /case 'send-replies':\n\s+withWalk\(\(walk\) => walk\.send\('send'\)\);/);
+  assert.match(pr, /case 'send-rerequest':\n\s+withWalk\(\(walk\) => walk\.send\('sendRerequest'\)\);/);
   assert.match(section, /sendReplyDrafts\(this\.prNumber, this\.repo, how === 'send' \? \{\} : \{ rerequest: how === 'rerequest' \? 'only' : true \}\)/);
-  assert.match(findings, /\{ id: 'sendRerequest', label: 'Send and re-request review', icon: 'icon-github' \}/);
-  // A thread still to go until every reply in it is marked good: the findings' own markers.
+  // A thread still to go until every reply in it is marked good: the walk's own boxes.
   assert.match(findings, /if \(c\.drafts\?\.length\) \{\n\s+return c\.drafts\.every\(\(d\) => d\.status === 'approved'\) \? 'good' : 'todo';/);
   assert.match(read('workspace-rail.ts'), /status: r\.status === 'approved' \? 'approved' as const : 'pending' as const,/);
 });

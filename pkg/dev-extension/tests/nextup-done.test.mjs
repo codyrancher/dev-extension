@@ -254,7 +254,7 @@ test('a report ages from the agent\'s last turn, never changedAt; viewing it cle
 
 // ── Shipped without comments (2026-11-28): skipped findings are neither pending nor to post ──
 
-test('skipped findings are not counted: "Go through 9 findings" never follows "Ship it without comments", and an all-skipped review has no card', async() => {
+test('skipped findings are not counted: "Review 9 findings" never follows "Ship it without comments", and an all-skipped review has no card', async() => {
   const { findingsCounts, workspaceItems: items } = await import('../next-up.mjs');
   const comments = [
     { id: 1, status: 'skipped' }, { id: 2, status: 'skipped' }, { id: 3, status: 'approved' }, { id: 4 }, { id: 5, status: 'skipped', submitted_at: '2026-11-28T00:00:00Z' },

@@ -328,8 +328,8 @@ function firstStepsInFlight(row, kind, flight, found, { now, seen, findings = nu
     const words = n === 0 ? 'Your agent found nothing to raise' : (n === null ? 'The findings are ready for you' : `${ n } finding${ n === 1 ? ' is' : 's are' } ready for you`);
 
     return {
-      // Next up's own words for the same press ("Go through 4 findings"), so the two never disagree.
-      ...base, state: 'ready', words, face: { id: 'ready', label: n === 0 ? 'Finish the review' : (n ? `Go through ${ n } finding${ n === 1 ? '' : 's' }` : 'Go through the findings'), pulse: !seen.review },
+      // Next up's own words for the same press ("Review 4 findings"), so the two never disagree.
+      ...base, state: 'ready', words, face: { id: 'ready', label: n === 0 ? 'Finish the review' : (n ? `Review ${ n } finding${ n === 1 ? '' : 's' }` : 'Review the findings'), pulse: !seen.review },
     };
   }
 

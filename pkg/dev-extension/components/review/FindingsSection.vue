@@ -1,49 +1,34 @@
 <script>
 /**
- * The workspace's findings section: a review's findings (or a run of threads with replies drafted in them), gone
- * through one at a time, and the one decision they end in. The workspace page's sheets draw it (WorkspaceRail), in
- * the page and in the workspace modal My Work opens, so there is one findings component (the person, 2026-11-27: "My
- * work shouldn't create its own findings component, we should just be using the findings from the workspace").
+ * The pull request view's Conversation tab, as one walk through what needs the person (2026-12-05): every thread that
+ * needs them drawn whole in the order it was said, the review's findings and the replies drafted for the threads inside
+ * it, the threads that need nothing folded after them, and a box for each thing to go in a strip at the top. The
+ * workspace's findings sheet drew this section too, a finding at a time with the decision in its footer, until it went
+ * (the person, 2026-12-06: "We shouldn't need the findings modal any longer"): the view is its one host.
  *
- * Where you are goes at the top, the decision at the bottom (findings-header.md):
- * - a position row that stays at the top of the sheet's scroller: ‹, a marker per finding (a picker past seven, or
- *   on a phone), ›, then how many are marked good and how many are to go;
  * - each finding with its own Mark good, Edit, Discuss and Delete (behind ⋯ on a desktop, a button of its own on a
- *   phone; it asks first); Mark good shows the next one to go, with Undo;
- * - at the end of the content, above the footer, links to the person's threads on the pull request and to what was
- *   said outside them (`links`, workspace-rail.ts findingsLinks), each pressed through the host (`link`);
- * - in the host sheet's pinned footer (UiModalHead): "Post as" and the verdict, then "Mark N more to post" or
- *   "Post N findings", which asks before it sends anything. Its caret also has "Ship it without comments" (never on
- *   the person's own pull request): an approval with nothing posted, the findings kept as skipped, in a folded
- *   "Skipped (N)" row that restores them. Drafted replies end in "Send N replies" the same way.
+ *   phone; it asks first); Mark good goes on to the next one to go, with Undo;
+ * - the findings "Ship it without comments" set aside, in a folded "Skipped (N)" row that restores them.
  *
- * The host passes the section and its `comments` item (the rail's evidence) and keeps the page and the open
- * discussions with the rest of its page (`page`, `discussing`, `sessions`, and their events): deep links and the
- * person's other devices move them.
- *
- * A host with a decision of its own (the pull request view's header, `decision="host"`) gets no footer: it calls
- * `next()`, `decide(verdict)`, `send(how)`, `markAll()` and `shipWithout()` through a ref, reads `tally` (also emitted as it changes),
- * and J, K and N act only while focus is inside this section. With `heading` the position row leads with it ("4
- * drafted replies · 1 marked good · 3 to go"), and on a phone is two rows that stick together.
+ * The decision is the host's, its header's face: it calls `next()`, `step(by)`, `toGo()`, `goBox(i)`, `land(key)`,
+ * `decide(verdict)`, `send(how)`, `markAll()` and `shipWithout()` through a ref, and reads `tally` (also emitted as it
+ * changes) and `walk` (where the walk is). The host keeps the open discussions with the rest of its view
+ * (`discussing`, `sessions`, and their events): deep links and the person's other devices move them.
  */
 import {
   updateComment, deleteComment, amendPrComment, sendReplyDrafts, markReplyDraft, approveWithNothing, DEFAULT_REPO,
 } from '../../reviews';
 import { readCommentStyle } from '../../comment-style';
 import {
-  FINDING_VERDICTS, REPLY_SENDS, FINDINGS_SECTIONS, findingsTally, repliesTally, markersOf, markState, nextToGo, uploadsIn, uploadBlocker, postFindings,
+  FINDING_VERDICTS, findingsTally, repliesTally, markState, uploadsIn, uploadBlocker, postFindings,
   isSkipped, shipWithoutQuestion, shipWithoutComments, shippedLine,
 } from '../../review-findings';
-import { findingsLinkRows } from '../../rail-links.mjs';
 import { SHIP_WITHOUT, ageShort } from '../pr/pr-view.mjs';
 import {
   walkBoxes, walkCounts, nextToGoBox, stepBox, spyIndex, walkTarget, quietLine, threadKey,
 } from './walk.mjs';
 import { attend } from '../../design/attention';
-import {
-  postEffect, postEffectLine, replySendQuestion, OWN_PR_REASON,
-} from '../../review-post.mjs';
-import { swipeDirection, isSwipeExcluded } from '../../design/swipe-page.mjs';
+import { postEffectLine, replySendQuestion } from '../../review-post.mjs';
 import { taskDone } from '../../task-done';
 import { NarrowMixin } from '../../design/narrow';
 import ask from '../ask';
@@ -52,27 +37,21 @@ import CommentDiscussion from '../pr/CommentDiscussion.vue';
 import DiscussButton from '../DiscussButton.vue';
 import { discussPress } from '../../discussion-button.mjs';
 import {
-  Box, Divider, Row, Spacer, Stack, StickyBar, UiActionSheet, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiFeedRow, UiIconButton,
-  UiLinkAction, UiMenu, UiModalHead, UiPager, UiSplitButton, UiText, UiTextarea, UiToast,
+  Box, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiFeedRow, UiIconButton, UiMenu, UiText, UiTextarea, UiToast,
 } from '../../ui';
 
 /**
- * `?post-preview=marked|own` draws the footer as if every finding were marked good (and, `own`, on the person's own
- * pull request), from this page's own findings and writing nothing: a capture's way to see each way to post.
+ * `?post-preview=marked|own` counts every finding as marked good (and, `own`, on the person's own pull request), so the
+ * host's face offers each way to post from this page's own findings, and writes nothing: a capture's way to see them.
  */
 const POST_PREVIEW = typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('post-preview') || '');
-
-/** A verdict in the words a post's label uses: "Ask for changes", "Ship it with comments", "Comments". */
-function verdictWords(id) {
-  return id === 'postComments' ? 'Comments' : (FINDING_VERDICTS.find((v) => v.id === id)?.label || '');
-}
 
 export default {
   name: 'FindingsSection',
 
   components: {
-    Box, Divider, Row, Spacer, Stack, StickyBar, UiActionSheet, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiFeedRow, UiIconButton, UiLinkAction, UiMenu,
-    UiModalHead, UiPager, UiSplitButton, UiText, UiTextarea, UiToast, ThreadCard, CommentDiscussion, DiscussButton,
+    Box, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiFeedRow, UiIconButton, UiMenu, UiText, UiTextarea, UiToast,
+    ThreadCard, CommentDiscussion, DiscussButton,
   },
 
   mixins: [ask, NarrowMixin],
@@ -91,7 +70,7 @@ export default {
       type:    String,
       default: DEFAULT_REPO,
     },
-    /** The section (`{ id, title }`) and its `comments` item, as the rail composed them. */
+    /** The section (`{ id, title }`) and its `comments` item, as the host composed them. */
     section: {
       type:     Object,
       required: true,
@@ -100,18 +79,13 @@ export default {
       type:     Object,
       required: true,
     },
-    /** The verdict preselected: the stage's own (the rail's Actions row), else asking for changes. */
+    /** The verdict preselected: the stage's own (the workspace's Actions row), else asking for changes. */
     verdict: {
       type:    String,
       default: '',
     },
     commentStyle: {
       type:    Object,
-      default: null,
-    },
-    /** The item on show, 0-based, as the host keeps it; null for where a section opens (the first with something new). */
-    page: {
-      type:    Number,
       default: null,
     },
     /** The open discussions and their conversations, as the host keeps them. */
@@ -139,25 +113,6 @@ export default {
       type:    Boolean,
       default: true,
     },
-    /** Leads the position row ("4 drafted replies"), which is then drawn even for one item; '' for none. */
-    heading: {
-      type:    String,
-      default: '',
-    },
-    /**
-     * Where the decision is made: 'footer', the host sheet's pinned footer (the workspace's Findings sheet), or
-     * 'host', the host's own control, which calls this section's methods through a ref.
-     */
-    decision: {
-      type:      String,
-      default:   'footer',
-      validator: (v) => ['footer', 'host'].includes(v),
-    },
-    /** Bound onto the position row, for the host's hooks (`{ 'data-pr-tracker': 'replies' }`). */
-    positionAttrs: {
-      type:    Object,
-      default: () => ({}),
-    },
     /** Draw each item's code (ThreadCard `code`); off on a phone, where the excerpt pushed the reply below the fold. */
     code: {
       type:    Boolean,
@@ -168,21 +123,6 @@ export default {
       type:    Boolean,
       default: false,
     },
-    /** Your threads and the comments outside them (workspace-rail.ts FindingsLinks); else the item's own `links`. */
-    links: {
-      type:    Object,
-      default: null,
-    },
-    /**
-     * The host's sheet does not scroll (DevModal `fill`, the workspace's Findings sheet): the position row stays at the
-     * top, the finding and its discussion scroll in a box of their own, and the links stay at the bottom (the person,
-     * 2026-11-28: "Just the comments and code should be scrollable"). Off, the section is as tall as what it holds and
-     * its host scrolls it (the pull request view's tracker), the position row sticking and the links at its end.
-     */
-    pinned: {
-      type:    Boolean,
-      default: false,
-    },
     /**
      * The conversation's walk (the pull request view's Conversation tab, 2026-12-05: "Findings should really just be
      * what we see instead of conversations"): no pager, every thread that needs the person drawn whole in the order it
@@ -190,7 +130,6 @@ export default {
      * need nothing folded after them (`item.quiet`), and the skipped findings (`item.skipped`). One box per thing that
      * needs the person (walk.mjs walkBoxes) in a strip at the top; the box of what is in view is current as the list
      * scrolls, and `walk` is emitted as it moves (`{ at, grid }`, the grid in view or not) for the host's sticky bar.
-     * The decision is the host's (`decision="host"`).
      */
     walk: {
       type:    Boolean,
@@ -210,10 +149,9 @@ export default {
 
   /**
    * `posted` is `(notice, task)`: `task` the task-done kind the host tells Next up, 'findings-posted' or, for "Ship it
-   * without comments", 'review-submitted'. `link` is `{ section?, focus?, pr }`: a section of the workspace (a host
-   * without one goes to `pr`, a focus of the pull request view).
+   * without comments", 'review-submitted'.
    */
-  emits: ['page', 'discuss', 'discuss-finding', 'session', 'changed', 'refresh', 'posted', 'notice', 'error', 'shot', 'tally', 'link', 'walk', 'in-diff'],
+  emits: ['discuss', 'discuss-finding', 'session', 'changed', 'refresh', 'posted', 'notice', 'error', 'shot', 'tally', 'walk', 'in-diff'],
 
   data() {
     return {
@@ -224,8 +162,6 @@ export default {
       busy:      0,
       posting:   '',
       sending:   '',
-      /** A phone's caret: the ways to post as an action sheet. */
-      decideSheet: false,
       /** "Ship it without comments" running: the approval, then each finding marked skipped. */
       shipping:    false,
       skippedOpen: false,
@@ -253,16 +189,8 @@ export default {
       return this.it?.items || [];
     },
 
-    isFindings() {
-      return FINDINGS_SECTIONS.includes(this.sec?.id);
-    },
-
     prNumber() {
       return this.pr;
-    },
-
-    paged() {
-      return !!this.it?.paged && this.items.length > 1;
     },
 
     /**
@@ -274,26 +202,9 @@ export default {
       return this.items.map((c) => (c.gone ? { ...c, drafts: (c.drafts || []).map((d) => ({ ...d, status: 'pending' })) } : c));
     },
 
-    /** Which item is on show: the host's, else the first with something new, or (findings) the first to go. */
-    at() {
-      const chosen = this.page;
-      const start = chosen ?? Math.max(0, this.isFindings ? nextToGo(this.counted, -1) : this.items.findIndex((c) => c.fresh || (c.drafts && c.drafts.length)));
-
-      return Math.min(Math.max(0, start), Math.max(0, this.items.length - 1));
-    },
-
-    shown() {
-      return this.paged ? [this.items[this.at]] : this.items;
-    },
-
-    /** Each box: its state, and the agent asking the person something in its discussion (`asking` on the item). */
-    markers() {
-      return markersOf(this.counted).map((m, i) => ({ ...m, asking: !!this.items[i]?.asking }));
-    },
-
     /** The findings "Ship it without comments" set aside: drawn in their own folded row, never paged through. */
     skippedItems() {
-      return this.isFindings || this.walk ? (this.it?.skipped || []).filter(isSkipped) : [];
+      return this.walk ? (this.it?.skipped || []).filter(isSkipped) : [];
     },
 
     /** One line each in the Skipped row: where, and the finding's first words. */
@@ -302,7 +213,7 @@ export default {
     },
 
     findings() {
-      const t = this.isFindings || this.walk ? findingsTally([...this.counted, ...this.skippedItems]) : null;
+      const t = this.walk ? findingsTally([...this.counted, ...this.skippedItems]) : null;
 
       return t && ['marked', 'own'].includes(POST_PREVIEW) ? { ...t, good: t.all, ready: t.all > 0 } : t;
     },
@@ -319,31 +230,8 @@ export default {
       return t && !t.all && t.skipped ? shippedLine(t.skipped) : '';
     },
 
-    /** The footer, while there is something to decide: not once every finding is skipped. */
-    footerShown() {
-      return !!this.tally && !(this.findings && !this.findings.all);
-    },
-
-    /**
-     * The links in the sheet's pinned footer, one block with the decision (the person, 2026-11-28: "a cohesive part of
-     * the footer, full width"): on its left with the split button on its right, or a phone's row above its button.
-     * A host with a decision of its own keeps them at the section's end.
-     */
-    linksInFoot() {
-      return !this.host && this.linkRows.length > 0;
-    },
-
-    /** Your threads and Comments (findingsLinkRows); hidden on a phone when hosted in the PR view, where its tab bar is pinned above. */
-    linkRows() {
-      if (this.host && this.narrow) {
-        return [];
-      }
-
-      return this.isFindings ? findingsLinkRows(this.links || this.it?.links || null) : [];
-    },
-
     replies() {
-      return this.isFindings && !this.walk ? null : repliesTally(this.counted);
+      return repliesTally(this.counted);
     },
 
     /* ── The walk (`walk`) ── */
@@ -406,18 +294,6 @@ export default {
       return `${ this.walkAt }/${ this.gridShown }`;
     },
 
-    /**
-     * The position row: always under a heading, else the pager with more than one. No "n marked good · n to go"
-     * beside it (the person, 2026-12-01): the boxes already say which are done.
-     */
-    positioned() {
-      return !!this.heading || this.paged;
-    },
-
-    host() {
-      return this.decision === 'host';
-    },
-
     open() {
       return this.discussing;
     },
@@ -426,73 +302,13 @@ export default {
       return this.sessions;
     },
 
-    /** The stage's own verdict (the rail's Actions row), else asking for changes; comments on the person's own PR. */
+    /** The stage's own verdict (the workspace's Actions row), else asking for changes; comments on the person's own PR. */
     verdictNow() {
       if (this.ownPr) {
         return 'postComments';
       }
 
       return FINDING_VERDICTS.some((v) => v.id === this.verdict) ? this.verdict : FINDING_VERDICTS[0].id;
-    },
-
-    /** The ways to post offered: all three, or on the person's own pull request only comments (R27). */
-    verdicts() {
-      return this.ownPr ? FINDING_VERDICTS.filter((v) => v.id === 'postComments') : FINDING_VERDICTS;
-    },
-
-    /** What the face records on GitHub, before it is pressed: the footer's effect line (R27). */
-    effectLine() {
-      const t = this.findings;
-
-      if (!t?.ready || this.replies?.ready) {
-        return this.ownPr && t?.all ? OWN_PR_REASON : '';
-      }
-      const effect = postEffectLine(this.verdictNow, t.all, this.prNumber);
-
-      return this.ownPr ? `${ OWN_PR_REASON } ${ effect }` : effect;
-    },
-
-    /** The footer's face: on to the next one to go, or post them all with the stage's verdict. */
-    decideFace() {
-      const t = this.findings;
-
-      if (t?.ready) {
-        return { id: `post:${ this.verdictNow }`, label: `Post ${ t.all } finding${ t.all === 1 ? '' : 's' } · ${ verdictWords(this.verdictNow) }` };
-      }
-
-      return { id: 'next', label: this.decisionLabel };
-    },
-
-    /**
-     * Its caret: the three ways to post, each waiting on the rest while any is to go; then the other two. Then "Ship it
-     * without comments" at any time, unless the pull request is the person's own.
-     */
-    decideMenu() {
-      const t = this.findings;
-
-      if (!t || !t.all) {
-        return [];
-      }
-      const ship = this.ownPr ? [] : [{ id: 'ship-divider', divider: true }, { ...SHIP_WITHOUT, description: postEffect('ship', t.all) }];
-
-      if (!t.ready) {
-        const left = t.all - t.good;
-
-        return [...this.verdicts.map((v) => ({
-          id: `post:${ v.id }`, label: `Post as ${ v.id === 'postComments' ? 'comments' : v.label }`, disabled: true, what: `Mark the other ${ left } good first`, description: postEffect(v.id, t.all),
-        })), ...ship];
-      }
-
-      return [...this.verdicts.filter((v) => v.id !== this.verdictNow).map((v) => ({
-        id: `post:${ v.id }`, label: `Post ${ t.all } finding${ t.all === 1 ? '' : 's' } · ${ verdictWords(v.id) }`, description: postEffect(v.id, t.all),
-      })), ...ship];
-    },
-
-    /** The phone's sheet of the caret's rows: a waiting row says what it waits on, a divider stays one. */
-    decideSheetRows() {
-      return this.decideMenu.map((row) => (row.divider ? { id: row.id, divider: true } : {
-        id: row.id, label: row.disabled ? `${ row.label } (${ row.what })` : row.label, disabled: row.disabled, description: row.description,
-      }));
     },
 
     /** "Marked good", "Marked 3 good" or "Restored 2", over Undo. */
@@ -504,24 +320,6 @@ export default {
       }
 
       return u?.list && u.list.length > 1 ? `Marked ${ u.list.length } good` : 'Marked good';
-    },
-
-    replySends() {
-      return REPLY_SENDS;
-    },
-
-    /** "Post 2 findings", or "Mark 1 more to post"; replies: "Send 2 replies", or "Mark 1 more to send". */
-    decisionLabel() {
-      const t = this.tally;
-
-      if (!t) {
-        return '';
-      }
-      if (this.findings) {
-        return t.ready ? `Post ${ t.all } finding${ t.all === 1 ? '' : 's' }` : `Mark ${ t.all - t.good } more to post`;
-      }
-
-      return t.ready ? `Send ${ t.all } repl${ t.all === 1 ? 'y' : 'ies' }` : `Mark ${ t.all - t.good } more to send`;
     },
 
     styleNow() {
@@ -555,11 +353,6 @@ export default {
   },
 
   mounted() {
-    // A host's section listens on itself (onOwnKeys): two sections in one view must not both take J.
-    if (!this.host) {
-      this.onKeys = (event) => this.keys(event);
-      document.addEventListener('keydown', this.onKeys);
-    }
     if (!this.commentStyle) {
       readCommentStyle().then((s) => {
         this.style = s;
@@ -571,9 +364,6 @@ export default {
   },
 
   beforeUnmount() {
-    if (this.onKeys) {
-      document.removeEventListener('keydown', this.onKeys);
-    }
     this.spyBox?.removeEventListener('scroll', this.onSpy);
     this.spyResize?.disconnect();
     clearTimeout(this.landingTimer);
@@ -587,102 +377,11 @@ export default {
 
     /* ── Where you are ───────────────────────────────────────────────────────────────── */
 
-    go(index, event) {
-      const to = Math.min(Math.max(0, index), Math.max(0, this.items.length - 1));
+    /** The next box still to go after the current one, going round; false with none. */
+    toNextToGo() {
+      const box = nextToGoBox(this.boxes, this.walkAt);
 
-      this.$emit('page', to, event);
-    },
-
-    /** The next one to go, going round; with none, the footer's Post. */
-    toNextToGo(focus = true) {
-      if (this.walk) {
-        const box = nextToGoBox(this.boxes, this.walkAt);
-
-        return box >= 0 ? this.goBox(box) : false;
-      }
-      const next = nextToGo(this.counted, this.at);
-
-      if (next < 0) {
-        this.$nextTick(() => this.$refs.decide?.$el?.focus?.());
-
-        return;
-      }
-      this.go(next);
-      if (focus) {
-        this.$nextTick(() => setTimeout(() => this.focusMark(), 30));
-      }
-    },
-
-    /**
-     * The shown item's Mark good, scrolled into view by the focus: a finding's, else the first drafted reply in it
-     * still to go, else a gone draft's Discard.
-     */
-    focusMark() {
-      const card = (this.walk ? this.walkEl(this.boxes[this.walkAt]) : null) || this.$el?.querySelector?.('[data-pr-tracker-item]') || this.$el;
-      const el = card?.querySelector?.('[data-testid="finding-mark-good"]') ||
-        card?.querySelector?.('[data-testid="dev-draft-good"][aria-pressed="false"]') ||
-        card?.querySelector?.('[data-testid="dev-draft-discard"]');
-
-      el?.focus?.({ preventScroll: false });
-    },
-
-    /** A host's section: J, K and N while focus is inside it, and nowhere else. */
-    onOwnKeys(event) {
-      if (this.host) {
-        this.keys(event, true);
-      }
-    },
-
-    /** J and K, the next and previous; N, the next to go. Not while typing, and only in this section's sheet. */
-    keys(event, own = false) {
-      if (!this.paged || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) {
-        return;
-      }
-      const t = event.target;
-
-      if (t?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) {
-        return;
-      }
-      const sheet = this.$el?.closest?.('[role="dialog"]');
-
-      if (!own && (!sheet || !(sheet.contains(t) || t === document.body))) {
-        return;
-      }
-      const key = String(event.key || '').toLowerCase();
-
-      if (key === 'j') {
-        this.go(this.at + 1);
-      } else if (key === 'k') {
-        this.go(this.at - 1);
-      } else if (key === 'n') {
-        this.toNextToGo();
-      } else {
-        return;
-      }
-      event.preventDefault();
-    },
-
-    onTouchStart(event) {
-      if (!event.touches || event.touches.length !== 1 || isSwipeExcluded(event.target, event.currentTarget)) {
-        this.swipe = null;
-
-        return;
-      }
-      this.swipe = { x: event.touches[0].clientX, y: event.touches[0].clientY };
-    },
-
-    onTouchEnd(event) {
-      const s = this.swipe;
-
-      this.swipe = null;
-      if (!s || !this.paged || !event.changedTouches?.length) {
-        return;
-      }
-      const dir = swipeDirection(event.changedTouches[0].clientX - s.x, event.changedTouches[0].clientY - s.y);
-
-      if (dir) {
-        this.go(this.at + dir, event);
-      }
+      return box >= 0 ? this.goBox(box) : false;
     },
 
     /* ── The walk: the strip, the scroll-spy, landing on a box ──────────────────────────── */
@@ -814,7 +513,7 @@ export default {
       return this.goBox(stepBox(this.boxes.length, this.walkAt, by));
     },
 
-    /** The host's "Go through": the box in view when it is still to go, else the next one that is; false with none. */
+    /** The host's "Review": the box in view when it is still to go, else the next one that is; false with none. */
     toGo() {
       const box = this.boxes[this.walkAt]?.state === 'todo' ? this.walkAt : nextToGoBox(this.boxes, this.walkAt);
 
@@ -899,10 +598,8 @@ export default {
         return;
       }
       if (next === 'approved') {
-        this.undo = { c, at: this.at };
-        if (this.paged || this.walk) {
-          this.toNextToGo();
-        }
+        this.undo = { c };
+        this.toNextToGo();
       }
     },
 
@@ -912,9 +609,6 @@ export default {
       this.undo = null;
       if (!was) {
         return;
-      }
-      if (!this.walk) {
-        this.go(was.at);
       }
       if (was.restored) {
         this.setSkipped(was.restored, 'skipped');
@@ -949,7 +643,7 @@ export default {
         marked.push(c);
       }
       if (marked.length) {
-        this.undo = { list: marked, at: this.at };
+        this.undo = { list: marked };
       }
 
       return marked.length;
@@ -967,22 +661,15 @@ export default {
     },
 
     /**
-     * A drafted reply marked good in its card (ThreadCard's `marked`): Undo, as for a finding, and on to the next one
-     * to go once nothing in the card is; a card with another draft to go focuses that one's Mark good.
+     * A drafted reply marked good in its card (ThreadCard's `marked`): Undo, as for a finding, and on to the next box
+     * still to go, each drafted reply being a box of its own.
      */
     onDraftMarked(c, draft) {
       if (draft?.status !== 'approved') {
         return;
       }
-      this.undo = { draft, at: this.at };
-      // In the walk each drafted reply has a box of its own: on to the next one still to go.
-      if (markState(c) === 'good' || this.walk) {
-        if (this.paged || this.walk) {
-          this.toNextToGo();
-        }
-      } else {
-        this.$nextTick(() => this.focusMark());
-      }
+      this.undo = { draft };
+      this.toNextToGo();
     },
 
     /** A drafted reply's Undo: to go again, put back if dev-api refuses. */
@@ -1080,14 +767,14 @@ export default {
 
     /* ── The decision ────────────────────────────────────────────────────────────────── */
 
-    /** The host's "Go through": the next one to go after the one shown, going round, its Mark good focused; false with none. */
+    /** The host's N: the next one to go after the current box, going round, its Mark good focused; false with none. */
     next() {
       return this.toNextToGo() !== false;
     },
 
     /**
-     * The footer's press: on to the next one to go, or (`post:<verdict>`) post them all, after asking. A host calls
-     * it with the verdict's id alone (`decide('requestChanges')`).
+     * The host's post (`decide('requestChanges')`, or `post:<verdict>`): on to the next one to go while any is, else
+     * post them all, after asking.
      */
     decide(id = '') {
       const post = /^post:(.+)$/.exec(String(id || ''));
@@ -1110,7 +797,7 @@ export default {
     },
 
     /**
-     * The host's Send: the drafted replies as one review of yours (`how` a REPLY_SENDS id: 'send', 'sendRerequest',
+     * The host's Send: the drafted replies as one review of yours (`how` 'send', 'sendRerequest',
      * or 'rerequest' for the asking alone), after asking, since nothing sent can be taken back. While any reply is
      * still to go, on to it instead.
      */
@@ -1180,7 +867,7 @@ export default {
      * (through its ref) both run this. Nothing on the person's own pull request, whose approval GitHub refuses.
      */
     async shipWithout() {
-      if (this.own || this.shipping || this.posting || !this.prNumber || !(this.isFindings || this.walk)) {
+      if (this.own || this.shipping || this.posting || !this.prNumber || !this.walk) {
         return;
       }
       const live = this.items.filter((c) => c.local && !c.answered && !isSkipped(c));
@@ -1225,11 +912,11 @@ export default {
       const done = await this.setSkipped(list, 'pending');
 
       if (done) {
-        this.undo = { restored: list.slice(0, done), at: this.at };
+        this.undo = { restored: list.slice(0, done) };
       }
     },
 
-    /** Every drafted reply as one review of yours, and or a review asked for again (`how`, a REPLY_SENDS id). */
+    /** Every drafted reply as one review of yours, and or a review asked for again (`how`: 'send', 'sendRerequest' or 'rerequest'). */
     async sendReplies(how = 'send') {
       if (this.sending || !this.prNumber) {
         return;
@@ -1263,10 +950,8 @@ export default {
 <template>
   <Stack
     gap="3"
-    :fill="pinned"
     data-testid="findings-section"
     :data-section="sec ? sec.id : null"
-    @keydown="onOwnKeys"
   >
     <template v-if="it">
       <!--
@@ -1283,59 +968,6 @@ export default {
         data-walk-grid
         @go="(i) => goBox(i)"
       />
-      <!--
-        Where you are: at the top of the sheet's scroller while a long finding or its discussion scrolls. Under a
-        heading: the heading first, then 20, then the boxes, on a raised box's ground and padded 10 a
-        side; on a phone the heading's line, then the boxes on a row of their own, stuck together.
-      -->
-      <StickyBar
-        v-if="positioned && !(host && narrow && !paged && !shippedSaid)"
-        controls
-        :tone="heading ? 'raised' : ''"
-        data-testid="findings-position"
-        v-bind="positionAttrs"
-      >
-        <!-- The row's whole width, and no wider: many boxes wrap (a desktop) or scroll inside it (a phone). -->
-        <Box
-          fill
-          :pad-inline="heading ? 4 : null"
-        >
-          <Row
-            :gap="heading && !narrow ? 5 : 4"
-            align="center"
-            :wrap="!!heading && narrow"
-            row-gap="0"
-          >
-            <Box
-              v-if="heading"
-              :min-width="narrow ? '100%' : ''"
-            >
-              <Row
-                gap="2"
-                align="baseline"
-                data-testid="findings-heading"
-              >
-                <UiText
-                  size="md"
-                  weight="semibold"
-                  nowrap
-                >
-                  {{ heading }}
-                </UiText>
-              </Row>
-            </Box>
-            <UiPager
-              v-if="paged"
-              :page="at + 1"
-              :total="items.length"
-              :items="markers"
-              :noun="isFindings ? 'finding' : 'thread'"
-              @page="(p, ev) => go(p - 1, ev)"
-            />
-          </Row>
-        </Box>
-      </StickyBar>
-
       <!-- Every finding skipped: approved on GitHub without them, which is what the section says now. -->
       <UiText
         v-if="shippedSaid"
@@ -1345,18 +977,14 @@ export default {
         {{ shippedSaid }}
       </UiText>
 
-      <!--
-        The finding, its discussion and the skipped row: in a sheet that does not scroll (`pinned`), the one scroller,
-        which a landing or a highlight scrolls (design/attention.ts scrollerOf); else as tall as they are.
-      -->
+      <!-- The threads, their findings and discussions, and the skipped row: as tall as they are, scrolled by the host. -->
       <Box
-        :scroll="pinned ? 'y' : 'none'"
-        :fill="pinned"
+        scroll="none"
         data-testid="findings-scroller"
       >
         <Stack gap="3">
           <template
-            v-for="(c, j) in shown"
+            v-for="(c, j) in items"
             :key="c.id || j"
           >
             <!-- The walk's staged review: the findings go out together as one review of yours, at the end of the conversation. -->
@@ -1396,7 +1024,6 @@ export default {
               :in-diff="walk && !c.local && !!c.path"
               :selected="walk && walkThread === keyOf(c)"
               :data-ask="`finding-${ c.id }`"
-              :data-pr-tracker-item="!walk && (paged || j === at) ? '' : null"
               :data-walk-thread="walk ? keyOf(c) : null"
               @discuss="onDiscuss"
               @session="onSession"
@@ -1405,8 +1032,6 @@ export default {
               @changed="refresh"
               @shot="$emit('shot', $event)"
               @in-diff="$emit('in-diff', c)"
-              @touchstart.passive="onTouchStart"
-              @touchend.passive="onTouchEnd"
             >
               <template #local>
                 <Stack
@@ -1671,144 +1296,9 @@ export default {
         </Stack>
       </Box>
 
-      <!--
-        Your threads, with what came back in them, and what was said outside them since the person's review, drawn as
-        the workspace's own links are (UiLinkAction, a pill after each, its title the name and tooltip). In the
-        workspace's sheet they are in its pinned footer with the decision (linksInFoot); a host with a decision of its
-        own (the pull request view's tracker) has them as the section's last row, under a divider, inside its box.
-      -->
-      <template v-if="linkRows.length && !linksInFoot">
-        <Divider />
-        <Box :pad-inline="heading ? 4 : null">
-          <Row
-            gap="4"
-            row-gap="0"
-            align="center"
-            wrap
-            role="group"
-            aria-label="On this pull request"
-            data-testid="findings-links"
-          >
-            <UiLinkAction
-              v-for="row in linkRows"
-              :key="row.id"
-              :badge="row.badge"
-              :badge-tone="row.tone"
-              :title="row.name"
-              :aria-label="row.name"
-              :data-testid="`findings-link-${ row.id }`"
-              @click="$emit('link', row.target)"
-            >
-              {{ row.label }}
-            </UiLinkAction>
-          </Row>
-        </Box>
-      </template>
     </template>
 
-    <!--
-      The decision, in the host sheet's pinned footer, as one split button at its right (the person, 2026-11-27):
-      while findings are to go, "Mark N more to post" goes to the next, its caret the three ways to post, each
-      waiting on the rest; once none are, "Post N findings · <verdict>" with the stage's verdict, the other two in its
-      caret. Every post asks first. Drafted replies end in "Send N replies" the same way.
-    -->
-    <!-- A host with a decision of its own (decision="host") draws it; this section claims no footer then. -->
-    <template v-if="!host">
-      <UiModalHead :footer="footerShown || linksInFoot">
-        <template #footer>
-          <Row
-            gap="4"
-            row-gap="3"
-            align="center"
-            justify="end"
-            fill
-            wrap
-            data-testid="findings-foot"
-          >
-            <!-- The links on the footer's left and the decision on its right; on a phone, their row above it. -->
-            <Box
-              v-if="linksInFoot"
-              :fill="!narrow"
-              :min-width="narrow ? '100%' : ''"
-            >
-              <Row
-                gap="4"
-                row-gap="0"
-                align="center"
-                wrap
-                role="group"
-                aria-label="On this pull request"
-                data-testid="findings-links"
-              >
-                <UiLinkAction
-                  v-for="row in linkRows"
-                  :key="row.id"
-                  :badge="row.badge"
-                  :badge-tone="row.tone"
-                  :title="row.name"
-                  :aria-label="row.name"
-                  :data-testid="`findings-link-${ row.id }`"
-                  @click="$emit('link', row.target)"
-                >
-                  {{ row.label }}
-                </UiLinkAction>
-              </Row>
-            </Box>
-            <!-- What the face records on GitHub, before it is pressed (R27); on the person's own PR, why only comments. -->
-            <UiText
-              v-if="footerShown && effectLine"
-              size="sm"
-              tone="muted"
-              data-testid="findings-effect"
-            >
-              {{ effectLine }}
-            </UiText>
-            <UiSplitButton
-              v-if="footerShown && replies && replies.ready"
-              ref="decide"
-              :options="replySends"
-              value="send"
-              :label="decisionLabel"
-              :busy="!!sending"
-              :block="narrow"
-              variant="primary"
-              testid="dev-replies-send"
-              @pick="send"
-            >
-              {{ sending ? 'Sending…' : decisionLabel }}
-            </UiSplitButton>
-            <UiSplitButton
-              v-else-if="footerShown"
-              ref="decide"
-              :options="[decideFace]"
-              :value="decideFace.id"
-              :menu="decideMenu"
-              :label="decideFace.label"
-              :busy="!!posting || shipping"
-              :block="narrow"
-              :more-sheet="narrow"
-              :more-label="`Ways to post the ${ findings ? findings.all : '' } findings`"
-              :variant="tally && tally.ready ? 'primary' : 'secondary'"
-              testid="findings-decide"
-              @pick="decide"
-              @more="decideSheet = true"
-            >
-              {{ posting ? 'Posting…' : shipping ? 'Approving…' : decideFace.label }}
-            </UiSplitButton>
-          </Row>
-        </template>
-      </UiModalHead>
-    </template>
-
-    <UiActionSheet
-      v-if="decideSheet && decideMenu.length"
-      :title="decideFace.label"
-      :description="tally && tally.ready ? 'One review on GitHub. There\'s no unposting.' : `Mark the other ${ tally ? tally.all - tally.good : 0 } good first.`"
-      :items="decideSheetRows"
-      @pick="(id) => { decideSheet = false; decide(id); }"
-      @close="decideSheet = false"
-    />
-
+    <!-- Over the host's footer (offset="bar"), not on it: the footer holds the decision. -->
     <!-- Over the sheet's footer, not on it: the footer holds the decision. -->
     <UiToast
       v-if="undo"

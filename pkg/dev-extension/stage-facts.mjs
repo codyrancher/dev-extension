@@ -38,7 +38,7 @@ export function stageFacts({
     asked:      requestedNow(rows).length,
     again:      rerequestEligible(rows, author).length,
     feedback:   feedback ? feedback.threads + feedback.changes.length + feedback.remarks : (s.stage === 'feedback' ? 1 : 0),
-    findings:   Math.max(Number(findings) || 0, s.kind === 'review' && s.stage === 'findings' && label !== 'nothing left to go through' ? 1 : 0),
+    findings:   Math.max(Number(findings) || 0, s.kind === 'review' && s.stage === 'findings' && label !== 'nothing left to review' ? 1 : 0),
     own:        !!viewer && !!author && viewer.toLowerCase() === author.toLowerCase(),
     reviewed:   !!s.reviewed,
     newCommits: (detail?.commits || []).filter((c) => (Date.parse(c.date || '') || 0) > spoke).length,

@@ -9,8 +9,9 @@
  */
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import {
-  Box, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText
+  Box, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText
 } from '../ui';
+import { readKept, writeKept } from '../page-memory.mjs';
 import { inject } from 'vue';
 import {
   TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolHref
@@ -62,11 +63,20 @@ const START_COMMANDS = {
 /** The VPN phases that need the person, drawn as a warning: every other phase but connected is only on its way. */
 const VPN_NEEDS_YOU = ['need-login', 'failed', 'down'];
 
+/**
+ * How long the page waits for its first reads (what is running, the VPN, rancher-master) before it draws without them.
+ * Drawn sooner, the VPN's section arrived over the others and a spinner's line went from under the header (2026-12-06).
+ */
+const SETTLE_WAIT_MS = 4000;
+
+/** Whether the last visit had a VPN section (page-memory.mjs): its place is held while the page reads. */
+const VPN_KEPT = 'tools.vpn';
+
 export default {
   name: 'DevTools',
 
   components: {
-    Box, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText, VpnLogin, SharedBrowserState
+    Box, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText, VpnLogin, SharedBrowserState
   },
 
   /**
@@ -109,6 +119,13 @@ export default {
       running:  [],
       loading:  true,
       error:    '',
+      /** The first reads have answered (or failed): what is running, the VPN, rancher-master. Until all three, skeletons. */
+      toolsRead:  false,
+      vpnHeard:   false,
+      masterRead: false,
+      waited:     false,
+      /** The VPN had a section on the last visit: its skeleton is drawn first while the page reads. */
+      vpnWas:     readKept(VPN_KEPT) === '1',
       busy:     '',
       /*
        * rancher-master, which is not a row per workspace like the rest: one Installation, read
@@ -132,6 +149,11 @@ export default {
   },
 
   computed: {
+    /** The page's first reads are in: draw its sections, once, with the VPN where it goes. */
+    settled() {
+      return (this.toolsRead && this.vpnHeard && this.masterRead) || this.waited;
+    },
+
     /** The browser card's status for its github.com session, and whether to offer Sign in (browser-session.mjs). */
     sessionLine() {
       return browserSessionLine(['up', 'down'].includes(this.sessionReading) ? this.browserSession : null);
@@ -396,7 +418,12 @@ export default {
     this.refresh();
     this.stopVpn = watchApi(VPN_PATH, (value) => {
       this.vpn = value || null;
+      this.vpnHeard = true;
+      writeKept(VPN_KEPT, this.vpnKnown() ? '1' : '');
     }, { every: 5000 });
+    this.settleTimer = setTimeout(() => {
+      this.waited = true;
+    }, SETTLE_WAIT_MS);
     this.stopBrowserContexts = watchApi(BROWSER_CONTEXTS_PATH, (value) => {
       this.browserContexts = value || null;
       this.browserContextsAt = this.browserNow = Date.now();
@@ -410,6 +437,7 @@ export default {
   beforeUnmount() {
     clearTimeout(this.masterTimer);
     clearInterval(this.browserTimer);
+    clearTimeout(this.settleTimer);
     this.stopVpn?.();
     this.stopBrowserContexts?.();
     this.stopBrowserSession?.();
@@ -498,6 +526,7 @@ export default {
         this.error = e.message || String(e);
       } finally {
         this.loading = false;
+        this.toolsRead = true;
       }
     },
 
@@ -518,6 +547,8 @@ export default {
         }
       } catch (e) {
         this.masterError = e.message || String(e);
+      } finally {
+        this.masterRead = true;
       }
     },
 
@@ -667,19 +698,51 @@ export default {
       {{ error }}
     </UiBanner>
 
-    <Box
-      v-if="loading && !running.length"
-      pad="5"
+    <!--
+      While the first reads come: each section's frame, title and words where they will be, the VPN's first when the
+      last visit had one, so the page is drawn once rather than a spinner's line and then a VPN arriving over the rest.
+    -->
+    <Stack
+      v-if="!settled"
+      gap="4"
+      aria-busy="true"
+      data-testid="tools-loading"
     >
-      <UiSpinner label="Reading what is running…" />
-    </Box>
+      <Section
+        v-if="vpnWas"
+        boxed
+        title="VPN"
+        icon="icon-lock"
+      >
+        <UiSkeleton width="70%" />
+      </Section>
+      <Section
+        v-for="tool in tools"
+        :key="tool.kind"
+        boxed
+        :title="tool.label"
+        :icon="tool.icon"
+      >
+        <UiText
+          as="p"
+          tone="muted"
+        >
+          {{ tool.what }} <UiCode v-if="tool.command">
+            {{ tool.command }}
+          </UiCode>
+        </UiText>
+      </Section>
+    </Stack>
 
     <!--
       The shared VPN into a lab. Not one of the leased tools: one connection for everybody,
       logged into by the person once a day, and asked for by a workspace with `tools vpn`.
     -->
     <!-- Not drawn before a VPN profile exists (onboarding P3, 3.9): a person who never connected one never reads the word. -->
-    <Stack gap="4">
+    <Stack
+      v-else
+      gap="4"
+    >
       <Section
         v-if="vpnKnown()"
         boxed

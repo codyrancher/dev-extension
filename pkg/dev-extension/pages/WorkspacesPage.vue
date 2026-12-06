@@ -26,7 +26,7 @@ import { watch } from '../events';
 import { onConversations, restConversation } from '../conversations';
 import {
   workspaceStatuses, knownStatus, statusLine, stageName, attentionTone, attentionReason, workspaceTitle, unread, loadSeen,
-  agentLabel, agentOf,
+  agentLabel, agentOf, statusDoc,
 } from '../workspace-status';
 import { workspaceCostIn } from '../conversation-cost.mjs';
 import { stopQuestion } from '../conversation-close.mjs';
@@ -59,6 +59,12 @@ const TONE = {
  */
 const PREVIEW = typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('workspaces-preview') || '');
 
+/**
+ * How long the list waits for the workspaces' statuses and the agents' states, which decide each row's group, before it
+ * is drawn without them: drawn sooner, the rows moved between groups as they landed (the person, 2026-12-06).
+ */
+const SETTLE_WAIT_MS = 4000;
+
 export default {
   name: 'DevWorkspacesPage',
 
@@ -89,12 +95,20 @@ export default {
       /** The workspace whose actions are open as a phone's sheet, or ''. */
       sheetFor:     '',
       now:          Date.now(),
+      /** SETTLE_WAIT_MS has passed: draw the rows with what there is. */
+      waited:       false,
     };
   },
 
   computed: {
+    /**
+     * Until the list, the apps, and what groups each row (dev-api's statuses and the agents' states) are in, the page
+     * draws its skeleton: its rows, its lede and its chips are then drawn once, in their groups.
+     */
     loading() {
-      return PREVIEW === 'loading' || !this.listed || !this.appsRead;
+      const grouped = (!!statusDoc.at || statusDoc.failed) && !!this.heard;
+
+      return PREVIEW === 'loading' || !this.listed || !this.appsRead || (!grouped && !this.waited && this.workspaces.length > 0);
     },
 
     /** Every workspace as a row, in no order yet. */
@@ -191,9 +205,13 @@ export default {
     this.stopClock = everyWhileShown(() => {
       this.now = Date.now();
     }, CLOCK_MS);
+    this.settleTimer = setTimeout(() => {
+      this.waited = true;
+    }, SETTLE_WAIT_MS);
   },
 
   beforeUnmount() {
+    clearTimeout(this.settleTimer);
     this.stopHeard?.();
     this.stopRegistrar?.();
     this.stopClock?.();
@@ -358,6 +376,13 @@ export default {
     title="Workspaces"
     :lede="lede"
   >
+    <!-- Its line held while the list comes, so the page under it does not move down when the count lands. -->
+    <template
+      v-if="loading"
+      #lede
+    >
+      <UiSkeleton width="16em" />
+    </template>
     <Stack gap="4">
       <Row
         gap="3"
@@ -380,8 +405,14 @@ export default {
             @keydown.esc.prevent="search = ''"
           />
         </Box>
+        <!-- The chips' place while the list comes: on a phone they are a line of their own under the search. -->
+        <UiSkeleton
+          v-if="loading"
+          size="control"
+          width="16em"
+        />
         <Row
-          v-if="!loading && (runningCount || only.running || roleChips.length)"
+          v-else-if="runningCount || only.running || roleChips.length"
           gap="2"
           align="center"
           wrap

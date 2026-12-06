@@ -211,7 +211,7 @@ test('the rail\'s facts read feedback, reviewers and findings as the stage does'
   const findings = { kind: 'review', stage: 'findings', pr: 5, label: 'read the agent\'s findings' };
 
   assert.equal(stageFacts({ status: findings }).findings, 1);
-  assert.equal(stageFacts({ status: { ...findings, label: 'nothing left to go through' } }).findings, 0);
+  assert.equal(stageFacts({ status: { ...findings, label: 'nothing left to review' } }).findings, 0);
   assert.equal(stageFacts({ status: findings, findings: 4 }).findings, 4);
   // A pass under way.
   assert.equal(stageFacts({ status: { ...findings, stage: 'agent', agent: 'working' } }).running, true);

@@ -199,49 +199,50 @@ test('one discussion panel: a finding, a pull request\'s thread and a Jira concl
   assert.match(jira, /<CommentDiscussion[\s\S]{0,200}:conclusion="\{ bug, recommendation \}"/, 'the conclusion uses the panel');
   assert.doesNotMatch(jira, /StudioTerminal|sayInConversation|placeholder="Say something into the discussion/, 'not a pane and an input line of its own');
   assert.match(jira, /v-if="!editing"[\s\S]{0,400}Edit[\s\S]{0,400}<DiscussButton/, 'Edit and Discuss under the conclusion, as under a finding');
-  // A thread is drawn by ThreadCard, in the rail and in the pull request view alike.
+  // A thread is drawn by ThreadCard, in the pull request view's Conversation tab (the rail's sheet went, 2026-12-06).
   const card = source('components/pr/ThreadCard.vue');
 
   assert.match(card, /lives="thread"/, 'a thread on GitHub is discussed in the panel too');
   assert.match(card, /data-testid="dev-thread-discuss"/);
   assert.match(source('components/review/FindingsSection.vue'), /<ThreadCard[\s\S]{0,800}@discuss="onDiscuss"/, 'the findings section draws the cards');
-  assert.match(rail, /<FindingsSection[\s\S]{0,1200}@discuss="setDiscussing"/, 'and the rail keeps which are open');
+  assert.match(source('components/WorkspacePr.vue'), /<FindingsSection[\s\S]{0,1600}@discuss="pressDiscuss"/, 'and the view keeps which are open');
   assert.match(source('workspace-link.mjs'), /\/\^Discuss \(comment\|reply\|draft\|thread\) #/, 'and is found again after a reload');
   assert.match(rail, /const comment = discussionKey\(c\.title\);/);
 });
 
-test('findings are posted together, from the sheet\'s footer, once every one is marked good (findings-header.md §2)', () => {
+test('findings are posted together, from the pull request view\'s face, once every one is marked good (findings-header.md §2)', () => {
   const findings = source('review-findings.ts');
   const section = source('components/review/FindingsSection.vue');
+  const view = source('components/pr/pr-view.mjs');
 
   assert.match(findings, /export const FINDINGS_SECTIONS = \['findings', 'findings-so-far'\];/, 'both findings sections');
   assert.match(findings, /all: live\.length, good, ready: live\.length > 0 && good === live\.length, skipped: findings\.length - live\.length,/, 'a skipped finding is out of play');
-  // Until then the footer's one button goes to the next one to go; then it posts, after asking.
+  // Until then the face goes through them; then it posts (pr-view.mjs prFace), and the walk asks first.
+  assert.match(view, /if \(toGo\(findings\) \|\| \(findings\?\.all && toGo\(replies\)\)\) \{\n\s+return \{\n\s+id: toGo\(findings\) \? 'go-findings' : 'go-replies', label: goThroughWords\(findings, replies\)/);
+  assert.match(view, /return \{ id: 'post-findings', label: findingsAlone\(faceVerdict\(state\), findings\.all\), variant: 'primary', external: false \};/);
   assert.match(section, /decide\(id = ''\) \{\n\s+const post = \/\^post:\(\.\+\)\$\/\.exec\(String\(id \|\| ''\)\);\n\n\s+if \(id === SHIP_WITHOUT\.id\) \{\n\s+this\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+if \(!this\.tally\?\.ready\) \{\n\s+this\.toNextToGo\(\);/);
-  assert.match(section, /`Post \$\{ t\.all \} finding\$\{ t\.all === 1 \? '' : 's' \}` : `Mark \$\{ t\.all - t\.good \} more to post`/);
   assert.match(section, /title: {8}`Post \$\{ n \} finding\$\{ n === 1 \? '' : 's' \} to #\$\{ this\.prNumber \}\?`/);
   // Onboarding P4 (R27, signoff 4): the message is the effect line, what GitHub will record.
   assert.match(section, /message: {6}`\$\{ postEffectLine\(verdict, n, this\.prNumber\) \} There's no unposting\.`/);
   assert.match(section, /this\.\$emit\('posted', await postFindings\(this\.prNumber, this\.repo, event\), 'findings-posted'\);/, 'one review with every finding on it');
-  // In the host sheet's pinned footer, never under the pager.
-  assert.match(section, /<UiModalHead :footer="footerShown \|\| linksInFoot">\n\s+<template #footer>/);
-  assert.match(section, /footerShown\(\) \{\n\s+return !!this\.tally && !\(this\.findings && !this\.findings\.all\);/, 'no footer once every finding is skipped');
+  // The section draws no footer of its own: the view's face is the decision.
+  assert.doesNotMatch(section, /<UiModalHead|footerShown/);
   // The rail's Actions row posts through the same call.
   assert.match(source('components/WorkspaceRail.vue'), /this\.notice = await postFindings\(this\.status\.pr, this\.repo, event, note\);/);
 });
 
-test('a review\'s findings go out from one split button: "Mark N more to post", then "Post N findings · <verdict>", the other verdicts in its caret', () => {
+test('a review\'s findings go out from the view\'s one split button: "Review N findings", then "Post N findings and <verdict>", the other verdicts in its caret', () => {
   const rail = source('components/WorkspaceRail.vue');
   const section = source('components/review/FindingsSection.vue');
+  const view = source('components/pr/pr-view.mjs');
   const findings = source('review-findings.ts');
   const verdicts = findings.slice(findings.indexOf('export const FINDING_VERDICTS = ['), findings.indexOf('];', findings.indexOf('export const FINDING_VERDICTS = [')));
 
   // The person, 2026-11-27: "The action should be a split button". No radios.
-  assert.doesNotMatch(section, /UiRadioGroup|dev-findings-verdict/);
-  assert.match(section, /<UiSplitButton\n\s+v-else-if="footerShown"\n\s+ref="decide"\n\s+:options="\[decideFace\]"\n\s+:value="decideFace\.id"\n\s+:menu="decideMenu"/);
-  assert.match(section, /return \{ id: `post:\$\{ this\.verdictNow \}`, label: `Post \$\{ t\.all \} finding\$\{ t\.all === 1 \? '' : 's' \} · \$\{ verdictWords\(this\.verdictNow\) \}` \};/, 'the stage\'s verdict on its face');
-  assert.match(section, /label: `Post as \$\{ v\.id === 'postComments' \? 'comments' : v\.label \}`, disabled: true, what: `Mark the other \$\{ left \} good first`, description: postEffect\(v\.id, t\.all\),/, 'waiting on the rest, and saying why');
-  assert.match(section, /return \[\.\.\.this\.verdicts\.filter\(\(v\) => v\.id !== this\.verdictNow\)/, 'the caret never repeats the face');
+  assert.doesNotMatch(section, /UiRadioGroup|dev-findings-verdict|UiSplitButton/);
+  assert.match(view, /return \{ requestChanges: `Post \$\{ what \} and ask for changes`, shipWithComments: `Post \$\{ what \} and approve`, postComments: `Post \$\{ what \} as comments only` \}\[verdict\];/, 'the stage\'s verdict on its face');
+  assert.match(view, /first\.push\(\.\.\.rows\.filter\(\(r\) => r\.verdict !== used\)/, 'the caret never repeats the face');
+  assert.match(view, /description: postEffect\(r\.verdict, findings\.all\),/, 'each saying what it records');
   assert.match(section, /:variant="c\.status === 'approved' \? 'success' : 'primary'"/, 'Mark good turns green once marked');
   assert.match(verdicts, /id: 'requestChanges', label: 'Ask for changes', event: 'REQUEST_CHANGES'/);
   assert.match(verdicts, /id: 'shipWithComments', label: 'Ship it with comments', event: 'APPROVE'/);

@@ -959,7 +959,7 @@ test('the probe: window.__devCalls.prFrames() says, per pull request held, its f
   // A review's findings are the `findings` stage's section, counted in its title (what the check reads) by the
   // tally its count line uses: "to go" is the findings not marked good (tests/workspace-rail-shared.test.mjs).
   assert.match(read('workspace-rail.ts'), /sections\.push\(\{ id: 'findings', title: findingsTitle\('findings', itemTally\(item\)\)/);
-  assert.match(read('workspace-rail.ts'), /return `Findings \(\$\{ tally \? tally\.all - tally\.good : 0 \} to go through\)`;/);
+  assert.match(read('workspace-rail.ts'), /return `Findings \(\$\{ tally \? tally\.all - tally\.good : 0 \} to review\)`;/);
   assert.match(read('workspace-rail.ts'), /export const REVIEW_STEPS: RailStep\[\] = \['agent', 'findings', 'submitted', 'response', 'approved', 'merged'\]/);
 });
 
@@ -977,9 +977,9 @@ test('the page as Chrome runs it: the hub\'s frames through events.ts, github-st
   assert.deepEqual(out.errors, [], 'no "Illegal invocation", or anything else');
   assert.deepEqual(out.steps, [
     { step: 'socket', up: true, sockets: 1 },
-    { step: 'column at load', findings: 'Findings (0 to go through)', heard: [['item', 0]] },
+    { step: 'column at load', findings: 'Findings (0 to review)', heard: [['item', 0]] },
     {
-      step: 'after the push', heard: [['item', 0], ['review', 1]], recomposed: 'Findings (1 to go through)', column: 'Findings (1 to go through)',
+      step: 'after the push', heard: [['item', 0], ['review', 1]], recomposed: 'Findings (1 to review)', column: 'Findings (1 to review)',
     },
   ]);
   assert.deepEqual(out.reads, [], 'no HTTP read of the item, the document or the composite: the frames are enough');

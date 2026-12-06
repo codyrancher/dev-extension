@@ -139,6 +139,7 @@ export default {
     <Stack
       v-if="!status || !status.checked"
       gap="2"
+      aria-busy="true"
     >
       <UiSkeleton width="40%" />
       <UiSkeleton

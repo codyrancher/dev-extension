@@ -15,6 +15,7 @@ import { RcButton } from '@components/RcButton';
 import { markRaw } from 'vue';
 import { depthOf, openLayer, pressBegan } from './layers';
 import { modalStack } from './modal-stack';
+import { isNarrow } from '../design/narrow';
 import { visibleInsets } from '../viewport-insets.mjs';
 import SMenu from './ui/SMenu.vue';
 
@@ -181,6 +182,16 @@ export default {
       type:    String,
       default: '',
     },
+
+    /**
+     * In place from its first frame, with no enter animation: a dialog an address opened (a deep link, a reload) is
+     * where the page is, not something that arrives over it, and its fade showed the page behind it for a moment
+     * (the person, 2026-12-06). Also a dialog opened over a phone's full-screen sheet, which covers it whole anyway.
+     */
+    instant: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   /**
@@ -202,6 +213,8 @@ export default {
       entered: false,
       /** `fill`: the visible viewport's insets from the window's top and bottom, in px (followViewport). */
       viewport: null,
+      /** Opened over another dialog on a phone, whose sheet already covers the screen: in place at once (`instant`). */
+      overSheet: false,
     };
   },
 
@@ -293,6 +306,8 @@ export default {
     this.closeLayer = openLayer(this.layer);
     // Its place in the pile, for the z-index: see `layerStyle`.
     this.depth = depthOf(this.layer);
+    // Another dialog is already open (counted before this one is): on a phone its sheet is the whole screen.
+    this.overSheet = modalStack.dialogs > 0 && isNarrow();
     modalStack.dialogs += 1;
     if (this.size === 'page') {
       modalStack.pages += 1;
@@ -445,7 +460,7 @@ export default {
   <Teleport to="body">
     <div
       class="dev-modal"
-      :class="{ [`dev-modal--${ size }`]: true, 'dev-modal--in-page': size === 'large' && inPage, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered, 'dev-modal--fill': fill }"
+      :class="{ [`dev-modal--${ size }`]: true, 'dev-modal--in-page': size === 'large' && inPage, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered, 'dev-modal--fill': fill, 'dev-modal--instant': instant || overSheet }"
       :style="[layerStyle, viewportStyle]"
       :data-testid="testid || null"
       @pointerdown="onVeilPress"
@@ -1082,6 +1097,10 @@ export default {
     }
   }
 }
+
+// An address's dialog (`instant`): no enter animation on any screen, so neither it nor its veil lets the page through.
+.dev-modal.dev-modal--instant,
+.dev-modal.dev-modal--instant .dev-modal__panel { animation: none; }
 
 @keyframes dev-modal-veil { from { opacity: 0; } }
 @keyframes dev-modal-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }

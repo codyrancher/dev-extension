@@ -147,13 +147,13 @@ test('a count that sizes the work is in the button label, not on the card', asyn
   const { nextUpRowActions } = await import('../next-up.mjs');
   const item = (task, data) => ({ task, key: task, data, cls: 'work' });
 
-  assert.equal(nextUpRowActions(item('review-findings', { pending: 2 })).primary.label, 'Go through 2 findings');
-  assert.equal(nextUpRowActions(item('review-findings', { pending: 1 })).primary.label, 'Go through 1 finding');
+  assert.equal(nextUpRowActions(item('review-findings', { pending: 2 })).primary.label, 'Review 2 findings');
+  assert.equal(nextUpRowActions(item('review-findings', { pending: 1 })).primary.label, 'Review 1 finding');
   // Replies: those still to go, as the PR view counts them, then Send once every one is marked good (the
   // coordinator, 2026-11-27, over nextup-workspace-modal.md §2.2's count of all of them).
-  assert.equal(nextUpRowActions(item('reply-drafts', { drafts: [{ status: 'approved' }, {}, {}] })).primary.label, 'Go through 2 replies');
+  assert.equal(nextUpRowActions(item('reply-drafts', { drafts: [{ status: 'approved' }, {}, {}] })).primary.label, 'Review 2 replies');
   assert.equal(nextUpRowActions(item('reply-drafts', { drafts: [{ status: 'approved' }, { status: 'approved' }] })).primary.label, 'Send 2 replies…');
-  assert.equal(nextUpRowActions(item('reply-drafts', { drafts: [{ status: 'pending' }] })).primary.label, 'Go through 1 reply');
+  assert.equal(nextUpRowActions(item('reply-drafts', { drafts: [{ status: 'pending' }] })).primary.label, 'Review 1 reply');
 });
 
 test('Next up: full-width cards, one split button each, and nothing resolved inside a card', () => {

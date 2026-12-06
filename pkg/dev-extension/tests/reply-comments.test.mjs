@@ -115,17 +115,17 @@ test('the face: findings and drafted replies gone through together, one walk, un
   assert.equal(face().id, 'post-findings');
   // Still to go: through them together, as many as the boxes say, and secondary while a Mark good is on screen.
   assert.deepEqual(face({ findings: { all: 2, good: 0, ready: false }, replies: { all: 2, good: 1 } }), {
-    id: 'go-findings', label: 'Go through 2 findings and 1 reply', variant: 'secondary', external: false,
+    id: 'go-findings', label: 'Review 2 findings and 1 reply', variant: 'secondary', external: false,
   });
-  assert.equal(face({ findings: { all: 2, good: 0, ready: false } }).label, 'Go through 2 findings');
+  assert.equal(face({ findings: { all: 2, good: 0, ready: false } }).label, 'Review 2 findings');
   assert.deepEqual(face({ replies: { all: 2, good: 0 } }), {
-    id: 'go-replies', label: 'Go through 2 replies', variant: 'secondary', external: false,
+    id: 'go-replies', label: 'Review 2 replies', variant: 'secondary', external: false,
   }, 'the findings marked and a reply still to go: nothing posts yet');
   // Replies alone: sent once they are marked, else gone through.
   assert.deepEqual(face({ findings: null }), {
     id: 'send-replies', label: 'Send 1 reply', variant: 'primary', external: false, description: 'Comments on GitHub with 1 reply, without a verdict',
   });
-  assert.equal(face({ findings: null, replies: { all: 3, good: 1 } }).label, 'Go through 2 replies');
+  assert.equal(face({ findings: null, replies: { all: 3, good: 1 } }).label, 'Review 2 replies');
   // The agent's run and the new commits come first, as they did; a face that writes waits on the items to go.
   assert.equal(face({ runActive: true }).id, 'show-agent');
   const reReview = { myReview: { state: 'COMMENTED', at: '2026-12-01T00:00:00Z' }, since: { shas: ['a'] }, findingAfterNewCommits: false };
@@ -203,9 +203,6 @@ test('the view runs the joint post itself: the upload check and one question fir
   assert.match(fn, /post: \(event: 'COMMENT'\) => postFindings\(number\.value, repo\.value, event\),/);
   assert.match(fn, /send: \(opts: Json\) => sendReplyDrafts\(number\.value, repo\.value, opts\),/);
   assert.match(pr, /if \(walkRef\.value\?\.posting \|\| postingBoth\.value\) \{\n\s+return 'Posting…';/);
-  // The workspace sheet's reply footer asks first too, as the findings' always did.
-  const section = read('components/review/FindingsSection.vue');
-
-  assert.match(section, /testid="dev-replies-send"\n\s+@pick="send"/);
-  assert.match(section, /\} else \{\n\s+this\.send\('send'\);\n\s+\}/);
+  // The face's Send asks first too, as the findings' post always did (FindingsSection `send`, through the walk's ref).
+  assert.match(pr, /withWalk\(\(walk\) => walk\.send\('send'\)\);/);
 });

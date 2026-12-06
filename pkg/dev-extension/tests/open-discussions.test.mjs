@@ -35,20 +35,18 @@ test('the store: one pull request\'s by comment, the old browser list moved over
   assert.doesNotMatch(read('recent.ts'), /export function (openDiscussions|rememberDiscussion|forgetDiscussion)/, 'not a browser\'s any more');
 });
 
-test('the rail and the PR panel both keep them there, and follow another device\'s opens and closes', () => {
+test('the PR panel keeps them there, and follows another device\'s opens and closes; the rail keeps none since the findings sheet went', () => {
   const rail = read('components/WorkspaceRail.vue');
 
-  assert.match(rail, /from '\.\.\/open-discussions';/);
-  assert.match(rail, /this\.stopDiscussions = onDiscussions\(\(all\) => \{\n\s+if \(this\.status\?\.pr\) \{\n\s+this\.applyDiscussions\(discussionsOf\(all, this\.repo, this\.status\.pr\)\);/);
-  assert.match(rail, /const shut = Object\.keys\(this\.discussionsHeard\)\.filter\(\(id\) => !open\[id\] && !this\.discussSaving\[id\]\);/, 'only one heard open, and not being saved, is shut by its absence');
-  // A save that fails (a dev-api without the field, a lost write) keeps it open here: it is no longer heard.
-  assert.match(rail, /if \(!kept\) \{\n\s+const \{ \[key\]: lost, \.\.\.heard \} = this\.discussionsHeard;\n\n\s+this\.discussionsHeard = heard;/);
-  assert.match(read('open-discussions.ts'), /\.then\(\(\) => true, \(\) => false\);/);
-  assert.doesNotMatch(rail, /rememberOpenDiscussion\(this\.status\?\.pr/, 'every call names the repository');
-
+  assert.doesNotMatch(rail, /from '\.\.\/open-discussions';|onDiscussions|applyDiscussions|discussionsHeard|discussSaving/);
   const panel = read('components/WorkspacePr.vue');
 
   assert.match(panel, /mergeShared\(await sharedDiscussions\(repo\.value, number\.value\)\.catch\(\(\) => \(\{\}\)\)\);/);
+  assert.match(panel, /const stopShared = onDiscussions\(\(all\) => \{\n\s+if \(begun && number\.value\) \{\n\s+mergeShared\(discussionsOf\(all, repo\.value, number\.value\)\);/);
+  assert.match(panel, /const shut = Object\.keys\(sharedHeard\)\.filter\(\(id\) => !open\[id\] && !sharedSaving\.has\(id\)\);/, 'only one heard open, and not being saved, is shut by its absence');
+  // A save that fails (a dev-api without the field, a lost write) keeps it open here: it is no longer heard.
+  assert.match(panel, /if \(!kept\) \{\n\s+delete sharedHeard\[String\(id\)\];/);
+  assert.match(read('open-discussions.ts'), /\.then\(\(\) => true, \(\) => false\);/);
   assert.match(panel, /unshareDiscussion\(repo\.value, number\.value, id\);/);
   assert.match(panel, /stopShared\(\);/);
 });

@@ -340,7 +340,7 @@ test('defect 6: an empty findings pass and an all-good one both read "Finish the
   assert.equal(nextUpRowActions(empty).primary.label, 'Finish the review');
   assert.equal(ready.task, 'review-post');
   assert.equal(nextUpRowActions(ready).primary.label, 'Finish the review');
-  assert.deepEqual(nextUpRowActions(ready).primary.link, { open: 'section:findings', focus: 'post' });
+  assert.deepEqual(nextUpRowActions(ready).primary.link, { open: 'pr', focus: 'post' }, 'the pull request view\'s face, on its Conversation tab');
 });
 
 test('defect 7: a green draft without a workspace offers Mark ready…, in its PR view', () => {
@@ -433,8 +433,9 @@ test('a start is one press behind the gate: each rule-2 face is a start in row-a
 test('the link table (nextup-workspace-modal.md §3.2): where each face lands in its workspace', () => {
   const at = (task, extra = {}) => workspaceLinkOf(item(task, { workspace: 'lte-pr-3', ...extra }));
 
-  assert.deepEqual(at('review-findings'), { open: 'section:findings', focus: 'first-to-go' });
-  assert.deepEqual(at('review-post'), { open: 'section:findings', focus: 'post' });
+  // The findings are the pull request view's Conversation tab since their sheet went (2026-12-06).
+  assert.deepEqual(at('review-findings'), { open: 'pr', focus: 'first:finding' });
+  assert.deepEqual(at('review-post'), { open: 'pr', focus: 'post' });
   assert.deepEqual(at('review-response'), { open: 'section:since-review' });
   assert.deepEqual(workspaceLinkOf(item('review-response', { number: 3, repo: 'rancher/dashboard' })), { open: 'pr', focus: 'commits:since-review' }, 'no workspace: the PR view\'s Commits tab on what came since your review');
   // Replies on the person's own PR: the pull request view's first unsent draft, at every stage, with or without a
@@ -472,12 +473,12 @@ test('a findings face never reads without its count: until the count is read it 
 
   assert.equal(unread.data.counting, true);
   assert.equal(nextUpRowActions(unread).primary.label, '');
-  assert.equal(nextUpRowActions(read).primary.label, 'Go through 1 finding');
+  assert.equal(nextUpRowActions(read).primary.label, 'Review 1 finding');
   const widget = fs.readFileSync(path.join(here, '..', 'components', 'home', 'widgets', 'NextUpWidget.vue'), 'utf8');
 
   assert.match(widget, /<UiSkeleton\n\s+v-if="face && !face\.label"\n\s+width="120px"\n\s+data-testid="next-up-face-counting"/);
   for (const data of [{}, { pending: 0 }, { counting: true }]) {
-    assert.notEqual(nextUpRowActions({ task: 'review-findings', workspace: 'lte-pr-9', data }).primary.label, 'Go through findings', JSON.stringify(data));
+    assert.notEqual(nextUpRowActions({ task: 'review-findings', workspace: 'lte-pr-9', data }).primary.label, 'Review findings', JSON.stringify(data));
   }
   // The read that counts them goes first, and one that failed is tried again on the next pass.
   const data = fs.readFileSync(path.join(here, '..', 'home', 'next-up-data.ts'), 'utf8');
@@ -489,9 +490,9 @@ test('a findings face never reads without its count: until the count is read it 
 test('the faces read §2.2\'s words, and a label naming a write the press does not make ends in "…"', () => {
   const face = (task, extra = {}) => nextUpRowActions(item(task, { workspace: 'lte-pr-3', conversation: 'c', ...extra })).primary.label;
 
-  assert.equal(face('review-findings', { data: { pending: 9 } }), 'Go through 9 findings');
+  assert.equal(face('review-findings', { data: { pending: 9 } }), 'Review 9 findings');
   assert.equal(face('review-response'), 'See the new commits');
-  assert.equal(face('reply-drafts', { data: { drafts: [{ id: 1 }, { id: 2 }, { id: 3 }] } }), 'Go through 3 replies');
+  assert.equal(face('reply-drafts', { data: { drafts: [{ id: 1 }, { id: 2 }, { id: 3 }] } }), 'Review 3 replies');
   assert.equal(face('conflicts'), 'See the conflicts');
   for (const [task, label] of [['behind', 'Update branch…'], ['merge', 'Merge…'], ['draft-green', 'Mark ready…'], ['rerequest', 'Re-request review…'], ['needs-reviewers', 'Request reviewers…']]) {
     assert.equal(face(task), label, task);

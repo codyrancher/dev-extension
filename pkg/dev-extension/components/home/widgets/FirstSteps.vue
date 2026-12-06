@@ -23,7 +23,7 @@ const IssueListWidget = defineAsyncComponent(() => import('./IssueListWidget.vue
 const LINKS = {
   reply:  { open: 'conversation', focus: 'newest' },
   'ready-fix':    { open: 'review' },
-  'ready-review': { open: 'section:findings', focus: 'first-to-go' },
+  'ready-review': { open: 'pr', focus: 'first:finding' },
 };
 
 export default {

@@ -463,6 +463,54 @@ export default {
   :deep(h6) { font-size: var(--dev-font-md); line-height: var(--dev-font-md-lh); color: inherit; text-transform: none; }
   :deep(:is(h1, h2, h3, h4, h5, h6):first-child) { margin-top: 0; }
   :deep(ul), :deep(ol) { margin: var(--dev-space-1) 0 var(--dev-space-2); padding-left: 22px; }
+  // ── A GitHub document (components/pr/md-html.mjs finishMd: a description, a comment, an issue) ── Its blocks a step
+  // apart and its headings a size apart, as GitHub spaces them: 4px paragraphs ran a pull request template's sections
+  // into one block, and its `### Summary` at 14px over 13px text read as one more line. The chat keeps its own map.
+  :deep(.md-doc :is(p, ul, ol, dl, pre, table, blockquote, details)) { margin: 0 0 var(--dev-space-4); }
+  :deep(.md-doc li > :is(ul, ol)) { margin: 0; }
+  :deep(.md-doc li + li) { margin-top: var(--dev-space-1); }
+  :deep(.md-doc :is(h1, h2, h3, h4, h5, h6)) { margin: var(--dev-space-5) 0 var(--dev-space-3); }
+  :deep(.md-doc h1) { font-size: var(--dev-font-3xl); line-height: var(--dev-font-3xl-lh); padding-bottom: var(--dev-space-2); border-bottom: 1px solid var(--border); }
+  :deep(.md-doc h2) { font-size: var(--dev-font-2xl); line-height: var(--dev-font-2xl-lh); }
+  :deep(.md-doc h3) { font-size: var(--dev-font-xl); line-height: var(--dev-font-xl-lh); }
+  :deep(.md-doc h4) { font-size: var(--dev-font-base); line-height: var(--dev-font-base-lh); }
+  :deep(.md-doc :is(h5, h6)) { font-size: var(--dev-font-md); line-height: var(--dev-font-md-lh); }
+  :deep(.md-doc h6) { color: var(--muted); }
+  :deep(.md-doc hr) { margin: var(--dev-space-5) 0; border: 0; border-top: 1px solid var(--border); }
+  :deep(.md-doc > :first-child) { margin-top: 0; }
+  :deep(.md-doc > :last-child), :deep(.md-doc :is(li, blockquote, details, td, th, dd) > :last-child) { margin-bottom: 0; }
+  // A task list's box takes its bullet's place, as on GitHub, where both were drawn. A description's boxes can be
+  // pressed (pr-body.mjs numberTaskBoxes takes their `disabled` off).
+  :deep(li.task-list-item) { list-style: none; }
+  :deep(li.task-list-item > input[type='checkbox']),
+  :deep(li.task-list-item > p:first-child > input[type='checkbox']:first-child) {
+    margin:         0 var(--dev-space-2) 0 -20px;
+    vertical-align: middle;
+  }
+  :deep(li.task-list-item input[type='checkbox']:not([disabled])) { cursor: pointer; }
+  // A folded section (`<details>`) is closed until its summary is pressed, as on GitHub; a finger's reach on a phone.
+  :deep(details > summary) { display: list-item; cursor: pointer; }
+  :deep(details[open] > summary) { margin-bottom: var(--dev-space-2); }
+  @media (max-width: 760px) {
+    :deep(details > summary) { padding: var(--dev-space-3) 0; }
+  }
+  // GitHub's alerts (`> [!WARNING]`): a quote in the text's own color, its edge and its title in the kind's.
+  :deep(.md-alert) { --md-alert: var(--status-info); color: inherit; border-left-color: var(--md-alert); }
+  :deep(.md-alert--tip) { --md-alert: var(--status-done); }
+  :deep(.md-alert--important) { --md-alert: var(--status-waiting, var(--status-info)); }
+  :deep(.md-alert--warning) { --md-alert: var(--status-input); }
+  :deep(.md-alert--caution) { --md-alert: var(--status-error); }
+  :deep(.md-alert__title) { color: var(--md-alert); font-weight: 600; }
+  :deep(.md-mention) { font-weight: 600; }
+  :deep(kbd) {
+    display:             inline-block;
+    padding:             0 4px;
+    border:              1px solid var(--border);
+    border-bottom-width: 2px;
+    border-radius:       var(--dev-r-xs);
+    font-size:           11px;
+    line-height:         16px;
+  }
   // A conversation's text: the turn's width, its own leading, and paragraphs and lists further apart.
   &--transcript {
     &.ui-rich--size-sm { line-height: var(--dev-transcript-lh-sm); }
@@ -499,6 +547,9 @@ export default {
   }
   :deep(.ui-copy-slot) { display: contents; }
   :deep(a) { color: var(--link); }
+  // A GitHub document's link whose address was not safe to keep (md-html.mjs) is its text. Only there: the chat's own
+  // links (chat-links.mjs `mc-chat__path`) have no address either, and are pressed.
+  :deep(.md-doc a:not([href])) { color: inherit; }
   :deep(.mc-chat__table-wrap) {
     max-width:  100%;
     overflow-x: auto;
@@ -512,11 +563,13 @@ export default {
     margin:          0 0 var(--dev-space-2);
     font-size:       12px;
   }
+  // In the line, as GitHub draws a picture: a badge stays in its sentence, and two `<img width="49%">` sit side by side.
   :deep(img) {
-    display:       block;
-    max-width:     100%;
-    height:        auto;
-    border-radius: var(--dev-r-ctl);
+    display:        inline-block;
+    vertical-align: middle;
+    max-width:      100%;
+    height:         auto;
+    border-radius:  var(--dev-r-ctl);
   }
   :deep(:not(a) > img) { cursor: zoom-in; }
   :deep(video) {
@@ -624,9 +677,13 @@ export default {
   @media (max-width: 760px) {
     :deep(.md-media-fallback) { min-height: 44px; }
   }
-  :deep(th), :deep(td) { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
+  // A cell wraps between words and never inside one, so a table too wide for the box scrolls in its own box (above)
+  // rather than squeezing a column to a letter a line.
+  :deep(th), :deep(td) { border: 1px solid var(--border); padding: 4px 8px; text-align: left; overflow-wrap: normal; word-break: normal; }
   :deep(th) { background: color-mix(in srgb, var(--body-text) 6%, transparent); font-weight: 600; }
   :deep(pre) {
+    box-sizing:    border-box;
+    max-width:     100%;
     margin:        var(--dev-space-2) 0;
     padding:       var(--dev-space-2) var(--dev-space-3);
     border:        1px solid var(--border);
@@ -635,18 +692,22 @@ export default {
     overflow-x:    auto;
     font-size:     12px;
   }
+  // Code in a line is part of the line wherever it is (a table cell, a heading, a summary). Rancher's own `code` is a
+  // bordered inline-block with 5px of padding: it boxed every cell's code, and a long path could not wrap on a phone.
   :deep(code) {
-    font-family: var(--mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
-    font-size:   12px;
-  }
-  :deep(p code), :deep(li code) {
-    background:    color-mix(in srgb, var(--body-text) 8%, transparent);
+    display:       inline;
     padding:       0 4px;
+    border:        0;
     border-radius: var(--dev-r-xs);
+    background:    color-mix(in srgb, var(--body-text) 8%, transparent);
+    font-family:   var(--mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size:     12px;
   }
+  // A block's code is the block's: no box of its own inside the pre's.
   :deep(pre code) {
-    background: none;
-    padding:    0;
+    padding:       0;
+    border-radius: 0;
+    background:    none;
   }
   :deep(.mc-chat__path) {
     color:           var(--link);

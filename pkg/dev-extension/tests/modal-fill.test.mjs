@@ -30,7 +30,7 @@ test('UiModal `fill`: the body is a clipped flex column, never a scroller, and a
   const modal = source('components/DevModal.vue');
 
   assert.match(modal, /fill: \{\n\s+type: {4}Boolean,\n\s+default: false,\n\s+\},/, 'off by default: every other dialog is as it was');
-  assert.match(modal, /'dev-modal--fill': fill \}"/);
+  assert.match(modal, /'dev-modal--fill': fill,/);
   // Every dialog's body: a flex column that scrolls what does not fit.
   assert.match(modal, /&__body \{\n\s+flex: {11}1 1 auto;\n\s+min-height: {5}0;\n\s+display: {8}flex;\n\s+flex-direction: column;\n\s+overflow: {7}auto;/);
   // A filling one clips instead: `clip`, so a focus or a landing inside cannot scroll it the way it can a hidden box.

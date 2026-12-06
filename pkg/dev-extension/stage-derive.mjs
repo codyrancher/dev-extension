@@ -149,7 +149,7 @@ export function reviewWork(d, agent) {
     // A review is a loop, not a line, and the step that says what you have to do is this one.
     if (pending.length) {
       return {
-        label: 'go through the new findings', tone: 'attention', stage: 'findings', reviewed: true, round: rounds + 1,
+        label: 'review the new findings', tone: 'attention', stage: 'findings', reviewed: true, round: rounds + 1,
       };
     }
 
@@ -206,7 +206,7 @@ export function reviewWork(d, agent) {
   // from the run record with an empty list, which a degraded read can also produce. It still carries
   // a soft 'agent' stage forward to findings (higher rank), but must not knock back a stored Approved.
   if (d.run?.state === 'complete') {
-    return { label: 'nothing left to go through', tone: 'muted', stage: 'findings', soft: true };
+    return { label: 'nothing left to review', tone: 'muted', stage: 'findings', soft: true };
   }
   if (agent === 'input') {
     return { label: '', tone: 'attention', stage: 'agent', soft: true };
@@ -406,7 +406,7 @@ export const ATTENTION_RANK = {
  *               feedback to answer, a draft to mark ready, a developer who responded.
  *   3. theirs - somebody else's turn: a reviewer, the developer, the reporter.
  *   4. moving - an agent is working, or the stage says nothing either way: not started, no PR
- *               yet, nothing left to go through, or not read yet.
+ *               yet, nothing left to review, or not read yet.
  *   5. done   - approved, merged, closed, or a bug past triage.
  *
  * A question is first whatever the stage says, because it blocks everything behind it; done is

@@ -30,9 +30,8 @@ import { focusConversation } from '../chat-focus';
 import { readPrefs, onPrefs, patchPrefs } from '../prefs';
 import ask from './ask';
 import Facts from './ui/Facts.vue';
-import FindingsSection from './review/FindingsSection.vue';
 import {
-  FINDING_VERDICTS, FINDINGS_SECTIONS, findingsTally, markState, nextToGo, postFindings, uploadBlocker, shipWithoutQuestion, shipWithoutComments,
+  FINDING_VERDICTS, postFindings, uploadBlocker, shipWithoutQuestion, shipWithoutComments,
 } from '../review-findings';
 import CommentDiscussion from './pr/CommentDiscussion.vue';
 import CommentAttachments from './pr/CommentAttachments.vue';
@@ -84,12 +83,9 @@ import { pageVisit } from '../visit-gate.mjs'; // ── workspace design ──
 import WorkspaceLinks from './WorkspaceLinks.vue'; // ── workspace design ── the review links, one look
 import { watchPopouts } from '../md-popout.mjs';
 import { identityOf } from '../workspace-identity.mjs';
-import {
-  openDiscussions, discussionsOf, onDiscussions, rememberDiscussion as rememberOpenDiscussion, forgetDiscussion
-} from '../open-discussions';
 import { readKept, writeKept } from '../page-memory.mjs';
 import {
-  linkOf, linkedConversation, sectionFocus, sectionFallback, discussionKey, LINK_WAIT_MS, SECTION_FALLBACK_SAID,
+  linkOf, linkedConversation, sectionFallback, conversationFocus, discussionKey, LINK_WAIT_MS, SECTION_FALLBACK_SAID, CONVERSATION_SECTIONS,
 } from '../workspace-link.mjs';
 import { attend, announce, attended, clearAttention } from '../design/attention';
 import DiscussionContext from './code/DiscussionContext.vue';
@@ -100,10 +96,7 @@ import { taskDone } from '../task-done';
 import {
   conversationUnread, conversationReadAt, isAnchored, DISCUSSION_LOOKBACK_MS,
 } from '../conversation-unread.mjs';
-import { discussionSessionsKnown } from '../discussion-button.mjs';
-import { discussionsFound } from './pr/pr-view.mjs';
 import { readTabOrder, writeTabOrder, orderedBy } from '../tab-order.mjs';
-import { readCommentStyle } from '../comment-style';
 import {
   startIssueFix, startPrReview, startJiraTriage, approveWithNothing, listComments, updateComment, amendPrComment, mergePr, rerunPrCi, ciVerdict,
   approvalsOf, reviewScope, holdPr, amendPrBody, DEFAULT_REPO
@@ -178,7 +171,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, ConversationModal, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, FindingsSection, DiscussionContext, WorkspaceSetupStage, TrustSheet,
+    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, ConversationModal, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TrustSheet,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -245,18 +238,12 @@ export default {
       readSince: 0,
       /** What this pull request's approvals said, once read (approvalsOf): `{ key, notes }`, or null. */
       approvalNotes: null,
-      /** The comment-style profile (comment-style.mjs), for the notes under unsent findings and replies. */
-      commentStyle:  null,
       /** The red checks as dev-api reads them, for the CI chip: `{ key: repo#pr@sha, verdict }`, read once per head. */
       ciRead:        null,
       /** The approvals' modal, opened from "Approved by ...": its loading and error while open, null while shut. */
       approvalOpen:  null,
       /** The approvals' dialog was open before a reload: opened again once the pull request is known. */
       approvalAgain: false,
-      /** The discussions last heard to be open on this pull request, by comment (applyDiscussions). */
-      discussionsHeard: {},
-      /** The discussions this tab is saving as open, by comment (saveDiscussion). */
-      discussSaving: {},
       /**
        * Which conversation the phone is showing full screen, or '' for none.
        *
@@ -344,6 +331,8 @@ export default {
       timers:      [],
       /** The view open over the page: review, pr, browser or share. */
       modal:       '',
+      /** The view was opened by the address or kept from before a reload, not by a press: in place at once (DevModal `instant`). */
+      modalInstant: false,
       /** How loudly to say what went wrong: an API that is restarting is not a failure. */
       errorTone:   'error',
       /** The second look after a change to the PR; cleared when the page goes. */
@@ -383,20 +372,12 @@ export default {
       forking:     '',
       /** Approving, for the spinner. */
       approveBusy: '',
-      /** Which thread each paged section is showing, by that section's title. */
-      pages:       {},
       /** Rows opened to look closer: commits (their patch, read once) and comments (their chain and code). */
       openCommits: {},
       /** A commit's files, read once when it is opened. */
       commitFiles: {},
       /** Every commit of a "since" list as one diff, when asked for. */
       combined: {},
-      /**
-       * Which findings and threads have a discussion open with the agent, and the conversation each one is
-       * attached to (the findings section draws them; this page keeps them with the person's preferences).
-       */
-      discussing: {},
-      discussSession: {},
       /** This workspace's conversations, and the one shown - the newest unless another is picked. */
       conversations: [],
       currentConversation: '',
@@ -586,7 +567,7 @@ export default {
         .filter((c) => c.local).length;
     },
 
-    /** Every finding currently drawn, for the discussion prune below. */
+    /** Every finding and thread in the column: what a post checks for evidence still to upload (evidenceToUpload). */
     shownComments() {
       return this.evidence
         .flatMap((section) => section.items)
@@ -594,11 +575,6 @@ export default {
         .flatMap((item) => item.items);
     },
 
-    /**
-     * The conversation every finding's and thread's discussion already is, closed ones too, by its key: found by title,
-     * a finding's only from a conversation born after it (discussion-button.mjs), under the ones this rail opened. What
-     * the Discuss buttons show, and what a press opens again rather than starting a second.
-     */
     /**
      * The window's header: a discussion's place ("Discussing: <file>:<line>", conversation-modal.mjs) when it is one and
      * the place is known, else the conversation's name; the workspace under it.
@@ -614,12 +590,6 @@ export default {
       }
 
       return { title: name, about: this.workspace.name };
-    },
-
-    discussSessionsShown() {
-      const found = discussionsFound(this.conversations, { threads: this.shownComments.filter((c) => !c.local), local: this.shownComments.filter((c) => c.local) });
-
-      return { ...discussionSessionsKnown(found, this.convRows, this.shownComments.filter((c) => c.local)), ...this.discussSession };
     },
 
     /** The repository these workspaces are of. One, for now, as everywhere else here. */
@@ -776,17 +746,6 @@ export default {
       return stageFacts({
         status: this.status, detail: this.prDetail, viewer: this.ghLogin, findings: this.findingCount, repo: this.repo,
       });
-    },
-
-    /**
-     * Whether the pull request is the person's own, for the findings' "Ship it without comments", which GitHub refuses
-     * there: own until both the login and the author are known, so the row never shows on one's own by a race.
-     */
-    ownPr() {
-      const me = String(this.ghLogin || '').toLowerCase();
-      const author = String(this.prMeta?.author || '').toLowerCase();
-
-      return !me || !author || me === author;
     },
 
     /**
@@ -1138,13 +1097,6 @@ export default {
       return this.evidence.find((s) => s.id === this.opened) || null;
     },
 
-    /** The open section is a findings section with its findings: a sheet whose finding alone scrolls. */
-    findingsSheet() {
-      const s = this.shownSection;
-
-      return !!s && FINDINGS_SECTIONS.includes(s.id) && (s.items || []).some((i) => i.kind === 'comments');
-    },
-
     /** The open section's header, counted as its link and its count line are (sectionTitle). */
     shownTitle() {
       return sectionTitle(this.shownSection);
@@ -1198,9 +1150,7 @@ export default {
        * actually about the workspace, and closing one from the strip ends a thread somebody is
        * reading further down the page.
        *
-       * Matched on the title because that is what survives a reload: `discussSession` is this
-       * component's memory of the discussions IT opened, and a second tab, or this one after a
-       * refresh, knows nothing about them.
+       * Matched on the title because that is what survives a reload and what every tab knows.
        */
       // In the order the strip was dragged into; one it has not met goes at the end, where new tabs appear. One
       // closed from its tab is listed under the strip instead (closedConversations), until it is opened again.
@@ -1259,7 +1209,7 @@ export default {
      *
      * `comment` is the finding a discussion belongs to, taken from its title: `Discuss comment
      * #<id>` is what CommentDiscussion names one, and the title is the only part that survives
-     * a reload (discussSession is this component's memory of the ones IT opened).
+     * a reload.
      */
     asks() {
       return this.conversations
@@ -1386,6 +1336,9 @@ export default {
       if (this.workspace?.name) {
         writeKept(`modal.${ this.workspace.name }`, name || '', 'session');
       }
+      if (!name) {
+        this.modalInstant = false;
+      }
       // The pull request view's place goes with it: one it has not yet gone to is not for another view.
       if (name !== 'pr') {
         this.prFocus = '';
@@ -1488,11 +1441,6 @@ export default {
       }
     },
 
-    /** Findings came or went: a discussion whose finding is gone is no longer open. */
-    shownComments() {
-      this.pruneDiscussions();
-    },
-
     evidence() {
       this.$nextTick(() => this.watchMedia());
     },
@@ -1555,6 +1503,7 @@ export default {
     this.prFocus = this.modal === 'pr' ? readKept(`pr-focus.${ this.workspace?.name || '' }`, 'session') : '';
     // An address that names a view opens it over the kept one (workspace-link.mjs).
     this.takeLink();
+    this.modalInstant = !!this.modal;
     if (readKept(`approval-open.${ this.workspace?.name || '' }`, 'session')) {
       // Now if the status already says which pull request, else once it does: openApproval reads that one.
       if (this.status?.pr) {
@@ -1563,15 +1512,6 @@ export default {
         this.approvalAgain = true;
       }
     }
-    readCommentStyle().then((style) => {
-      this.commentStyle = style;
-    });
-    // A discussion opened or shut on another device: the person's preferences are pushed to every tab.
-    this.stopDiscussions = onDiscussions((all) => {
-      if (this.status?.pr) {
-        this.applyDiscussions(discussionsOf(all, this.repo, this.status.pr));
-      }
-    });
     // Which CLI this person holds conversations with, for the split button's plain press. The
     // same preference the drawer reads, so the + means the same thing in both places.
     readPrefs().then((prefs) => {
@@ -1629,7 +1569,6 @@ export default {
     this.stopReadMarks?.();
     this.stopConvRows?.();
     this.stopVisitWait?.();
-    this.stopDiscussions?.();
     this.stopPopouts?.();
     this.stopPr?.();
     this.stopStatusPush?.();
@@ -1739,17 +1678,11 @@ export default {
       this.provisional = provisionalStatus(this.workspace.name);
       this.loading = false;
       this.columnRead = false;
-      // Before the first read, so a discussion that was open is open again as the column
-      // draws rather than a beat later; the PR number is already known from the cached status.
-      this.restoreDiscussions();
       this.refreshEvidence();
       // ── workspace design ── prepare (and what a read deferred) once a person is here, never for a capture.
       this.stopVisitWait?.();
       this.stopVisitWait = pageVisit().onVisit(() => this.onVisited());
       await this.refreshStatus();
-      // And again once the status is fresh: a column opened on a workspace whose PR was not
-      // yet known had nothing to key the discussions by the first time.
-      this.restoreDiscussions();
       await this.refreshEvidence();
       this.columnRead = true;
       this.readDevServer();
@@ -2360,9 +2293,8 @@ export default {
 
       if (want.section) {
         const section = this.evidence.find((e) => e.id === want.section);
-        // A place inside it waits for its findings or threads, which a first, partial read may not have yet.
-        // Without one, the column's read has finished, so what it says (its count) is said once and right.
-        const ready = section && ((section.items || []).some((i) => i.kind === 'comments') || (!want.focus && !this.reading));
+        // Once the column's read has finished, so what it says (its count) is said once and right.
+        const ready = section && !this.reading;
         // Not at this stage: the column has read it on a fresh status and the section is not there. A
         // column that could not read the pull request does not know yet, so that one waits out the clock.
         const absent = !section && ((this.columnRead && !this.reading && !this.evidence.some((e) => e.id === 'pr-unread')) || late);
@@ -2382,7 +2314,7 @@ export default {
           this.linkWant = null;
           if (section) {
             this.openCameBack(section);
-            this.landInSection(section, want.focus);
+            announce(sectionTitle(section));
           }
         }
 
@@ -2420,70 +2352,6 @@ export default {
       }
     },
 
-    /**
-     * Where in a section a link goes (workspace-link.mjs sectionFocus): the item it names, or the first to go
-     * when that is not there (said so), then that item lands (design/attention.ts).
-     */
-    async landInSection(section, focus) {
-      const want = sectionFocus(focus);
-      const item = (section.items || []).find((i) => i.kind === 'comments');
-
-      if (!want || !item) {
-        announce(sectionTitle(section));
-
-        return;
-      }
-      const items = item.items || [];
-      const findings = FINDINGS_SECTIONS.includes(section.id);
-      const noun = findings ? 'Finding' : 'Thread';
-      let index = -1;
-      let missed = '';
-
-      if (want.kind === 'first-to-go' || want.kind === 'first-unsent') {
-        index = nextToGo(items, -1);
-      } else if (want.kind === 'first-unresolved') {
-        index = items.findIndex((c) => !c.answered && !c.resolved);
-      } else if (want.kind === 'first-new') {
-        index = items.findIndex((c) => c.fresh);
-      } else if (want.kind === 'finding' || want.kind === 'discussion') {
-        index = this.placeOfFinding(want.id)?.section?.id === section.id ? this.placeOfFinding(want.id).index : -1;
-        missed = index < 0 ? `Couldn't find that ${ noun.toLowerCase() }; showing the first to go` : '';
-      } else if (want.kind === 'post') {
-        index = this.pageOf(section, item);
-      }
-      if (index < 0) {
-        index = Math.max(0, nextToGo(items, -1));
-      }
-      this.goTo(section, index);
-      const c = items[index];
-
-      if (!c) {
-        return;
-      }
-      const key = want.kind === 'discussion' && !missed ? want.id : '';
-
-      if (key && !this.discussing[key]) {
-        this.discussing = { ...this.discussing, [key]: true };
-        this.saveDiscussion(key, this.discussSession[key] || '');
-      }
-      await this.$nextTick();
-      const said = `${ noun } ${ index + 1 } of ${ items.length }: ${ c.where || '' }${ !findings && markState(c) === 'todo' ? ', reply drafted' : '' }`;
-
-      if (want.kind === 'post') {
-        const tally = findingsTally(items);
-
-        this.landInDialog('[data-testid="findings-decide"]', tally?.ready ? `All ${ tally.all } marked good. Post the review.` : `${ tally ? tally.all - tally.good : 0 } to go before posting.`);
-
-        return;
-      }
-      if (key) {
-        this.landOnDiscussion(key, index);
-
-        return;
-      }
-      this.landInDialog(`[data-ask="finding-${ c.id }"]`, missed ? `${ missed }. ${ said }` : said);
-    },
-
     /** Land on what a selector names once it is drawn (a sheet draws a moment after it opens), in any layer. */
     landInDialog(selector, label, tries = 0) {
       const el = document.querySelector(selector);
@@ -2495,62 +2363,6 @@ export default {
       }
       if (tries < 30) {
         setTimeout(() => this.landInDialog(selector, label, tries + 1), 150);
-      }
-    },
-
-    /**
-     * A finding's or a thread's discussion, open and switched to: its first reply the person has not seen,
-     * under the "New" divider at the top of its scroller, else the discussion itself.
-     */
-    landOnDiscussion(key, index, tries = 0, raised = false) {
-      const box = document.querySelector(`[data-ask="finding-${ key }"] [data-testid="code-discussion"], [data-discussion-key="${ key }"] [data-testid="code-discussion"]`)
-        || [...document.querySelectorAll('[data-testid="code-discussion"]')].pop();
-      const id = box?.getAttribute?.('data-conversation') || this.discussSession[key] || '';
-      /*
-       * On a phone the discussion opens in the conversation dialog over the page, and draws nothing under its item until
-       * then (no row since 2026-12-05): a landing brings it up (the person, 2026-11-28: brought to the conversation,
-       * highlighted). On a desktop one put back folded is drawn whole for it.
-       */
-      const raise = raised || (this.narrow && !!box);
-
-      if ((raise && !raised) || (!tries && box && !this.narrow && box.getAttribute('data-shown') !== 'true')) {
-        box.dispatchEvent(new CustomEvent('dev-discussion-open'));
-      }
-      const sheet = raise ? [...document.querySelectorAll('[data-testid="discussion-sheet"]')].filter((s) => !id || s.getAttribute('data-conversation') === id).pop() : null;
-      const scope = raise ? sheet || (tries >= 20 ? box : null) : box;
-      const fresh = scope?.querySelector?.('[data-turn-new="first"]');
-      let pane = fresh?.parentElement || null;
-
-      while (pane && pane !== scope && !/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) {
-        pane = pane.parentElement;
-      }
-      // Its transcript scrolling yet: landed before it overflows, the hold would go to the sheet around it, and the
-      // transcript would pin itself to its end under the landing.
-      const settled = !!fresh && (!pane || pane === scope || pane.scrollHeight > pane.clientHeight + 1 || tries >= 10);
-
-      if (settled || (scope && tries >= 20)) {
-        const kind = this.unread[id] || '';
-        const title = (this.conversations.find((c) => c.id === id) || {}).title || `the discussion of ${ /^\d+$/.test(key) ? `finding ${ index + 1 }` : 'the thread' }`;
-
-        attend(fresh || scope, {
-          label:  kind === 'question' ? `The agent is asking you a question in ${ title }` : kind === 'results' ? `Unread reply from the agent in ${ title }` : title,
-          block:  fresh ? 'start' : 'center',
-          // The "New" divider in view above the first unread turn.
-          reveal: fresh ? scope.querySelector('[data-testid="chat-new-divider"]') : null,
-          // And above both, what the discussion is about: its card's code and comment (the sheet draws it at its top).
-          anchor: raise ? null : this.anchorOfDiscussion(box),
-          hold:   kind === 'question' ? 'answer' : kind === 'results' ? 'read' : 'time',
-          // A press or Enter on it reads it: one write (the discussion's own press is the same write, deduplicated).
-          onRead: () => this.readShown(id),
-        });
-
-        return;
-      }
-      if (tries < 75) {
-        setTimeout(() => this.landOnDiscussion(key, index, tries + 1, raise), 200);
-      } else {
-        // Never silent: what it landed for is said even when the discussion did not draw in time.
-        announce(`The discussion of ${ /^\d+$/.test(key) ? `finding ${ index + 1 }` : 'the thread' }`);
       }
     },
 
@@ -2600,32 +2412,6 @@ export default {
         // A press or Enter on it reads it, like a click on the conversation: one write (deduplicated), then cleared.
         onRead: () => this.readShown(id),
       });
-    },
-
-    /**
-     * What a discussion drawn under its finding or thread is about, for its landing (design/attention.ts `anchor`): the
-     * card, its code, and each box between the card and the discussion, outermost first.
-     */
-    anchorOfDiscussion(box) {
-      const card = box?.closest?.('[data-ask^="finding-"], article') || null;
-      const host = box?.closest?.('[data-discussion]') || box;
-
-      if (!card || !host) {
-        return null;
-      }
-      const around = [];
-
-      for (let at = host.parentElement; at && at !== card.parentElement; at = at.parentElement) {
-        around.unshift(at);
-      }
-      const code = card.querySelector('.ui-cl');
-
-      // Its code, when the code is above the discussion: the comment's lines, with the comment under them.
-      if (code && (code.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING)) {
-        around.push(code);
-      }
-
-      return around;
     },
 
     /**
@@ -2740,29 +2526,14 @@ export default {
 
         return;
       }
-      this.opened = section.id;
-      // Its pager's numbers, centered on the page it opens at, once the dialog has drawn them.
-      this.$nextTick(() => setTimeout(() => this.centerPages(), 60));
-    },
+      // The findings and the threads have no sheet (the person, 2026-12-06: "We shouldn't need the findings modal any
+      // longer"): the pull request view's Conversation tab holds them, at the first still to go.
+      if (CONVERSATION_SECTIONS.includes(section?.id) && this.status?.pr) {
+        this.showPullRequest(conversationFocus(section.id, ''));
 
-    /**
-     * Scroll each pager's strip of numbers so the page being read sits in its middle. The browser holds
-     * the strip at either end, so the first and last pages sit at the edge rather than the middle. By the
-     * strip's own scroll, not scrollIntoView, which would move every scroller around it too. Looked
-     * for in the document because the findings are in a dialog, which is not inside this component.
-     */
-    centerPages() {
-      for (const strip of document.querySelectorAll('.workspace-rail__page-nums')) {
-        const on = strip.querySelector('.workspace-rail__page-num--on');
-
-        if (!on || strip.scrollWidth <= strip.clientWidth) {
-          continue;
-        }
-        const s = strip.getBoundingClientRect();
-        const b = on.getBoundingClientRect();
-
-        strip.scrollLeft += (b.left + b.width / 2) - (s.left + s.width / 2);
+        return;
       }
+      this.opened = section.id;
     },
 
     openTab(name) {
@@ -3006,163 +2777,6 @@ export default {
       }
     },
 
-    /*
-     * A finding of yours, acted on where it is read. These are the PR panel's own actions on a
-     * pending comment - mark it good, edit the wording, talk it over with the agent, drop it -
-     * because going through the findings is the whole of this stage, and sending someone to
-     * another page to do it is the thing the rail exists to stop.
-     */
-
-    /** A discussion key that cannot collide with a finding's: GitHub's ids are not dev-api's. */
-    msgKey(t) {
-      return t.rd ? t.id : `gh${ t.id }`;
-    },
-
-    /**
-     * A discussion under a thread or one of its messages opened or shut, from its card (ThreadCard):
-     * the card says which, and the column keeps it, because what is open is the person's on every
-     * device and not the card's.
-     */
-    async setDiscussing(key, open) {
-      // The conversation it had, found by its title, rather than a second one.
-      if (open && !this.discussSession[key] && this.discussSessionsShown[key]) {
-        this.discussSession = { ...this.discussSession, [key]: this.discussSessionsShown[key] };
-      }
-      // A new discussion is a conversation with the coding agent; one it had before is only opened again.
-      if (open && !this.discussSession[key] && !await requireSetup(['agent'], 'Discussing a thread starts a conversation with your coding agent.')) {
-        return;
-      }
-      this.discussing = { ...this.discussing, [key]: open };
-      if (open) {
-        this.saveDiscussion(key, this.discussSession[key] || '');
-      } else {
-        forgetDiscussion(this.repo, this.status?.pr || 0, key);
-      }
-    },
-
-    /** The conversation a thread's or a message's discussion turned out to be, kept while it is open. */
-    rememberKeyDiscussion(key, session) {
-      this.discussSession = { ...this.discussSession, [key]: session };
-      if (this.discussing[key]) {
-        this.saveDiscussion(key, session);
-      }
-    },
-
-    /**
-     * Talk one finding over with the agent, in a conversation of its own under the card.
-     *
-     * Opening is remembered and closing is the only thing that forgets. A discussion used to
-     * live as long as this component did, so a refresh - or any navigation that remounted the
-     * column - shut every one of them: the conversation itself survived in the agent pod, but
-     * you had to know that, find the finding again and press Discuss a second time to get back
-     * to something you were in the middle of. See recent.ts.
-     */
-    toggleDiscuss(c) {
-      const open = !this.discussing[c.id];
-
-      // The conversation it had, found by its title, rather than a second one.
-      if (open && !this.discussSession[c.id] && this.discussSessionsShown[c.id]) {
-        this.discussSession = { ...this.discussSession, [c.id]: this.discussSessionsShown[c.id] };
-      }
-      this.discussing = { ...this.discussing, [c.id]: open };
-      if (open) {
-        this.saveDiscussion(c.id, this.discussSession[c.id] || '');
-      } else {
-        forgetDiscussion(this.repo, this.status?.pr || 0, c.id);
-      }
-    },
-
-    /**
-     * Forget a remembered discussion whose finding is no longer here.
-     *
-     * The API hands a deleted comment's id to the next one filed, so a record left behind
-     * would one day reopen under a different finding - the same trap WorkspacePr guards with
-     * `discussionMade`. Only run once findings have actually been read: an empty list during
-     * the first second of a load is not evidence that anything was deleted.
-     */
-    pruneDiscussions() {
-      const pr = this.status?.pr || 0;
-      const open = Object.keys(this.discussing).filter((id) => this.discussing[id]);
-
-      if (!pr || !open.length || !this.shownComments.length) {
-        return;
-      }
-      /*
-       * Cards AND the pending replies inside them.
-       *
-       * A discussion on a draft reply is keyed by the message, which is in no card's `id`, so a
-       * set built from cards alone called every one of them deleted and shut it a second after
-       * it opened.
-       */
-      const here = new Set(this.shownComments.flatMap((c) => [
-        String(c.id),
-        ...(c.thread || []).filter((t) => t.pending).map((t) => this.msgKey(t)),
-        ...(c.drafts || []).map((r) => `rd${ r.id }`),
-      ]));
-      const gone = open.filter((id) => !here.has(String(id)));
-
-      if (!gone.length) {
-        return;
-      }
-      this.discussing = { ...this.discussing, ...Object.fromEntries(gone.map((id) => [id, false])) };
-      gone.forEach((id) => forgetDiscussion(this.repo, pr, id));
-    },
-
-    /**
-     * Keep a discussion this tab opened (or the conversation it turned out to be) in the person's
-     * preferences. While the save is out it is never shut for being missing from a push; if it fails it
-     * stays open here and is forgotten as heard, so the save's own undo cannot close it either.
-     */
-    saveDiscussion(key, session) {
-      this.discussSaving = { ...this.discussSaving, [key]: true };
-      rememberOpenDiscussion(this.repo, this.status?.pr || 0, key, session).then((kept) => {
-        const { [key]: done, ...saving } = this.discussSaving;
-
-        this.discussSaving = saving;
-        if (!kept) {
-          const { [key]: lost, ...heard } = this.discussionsHeard;
-
-          this.discussionsHeard = heard;
-        }
-      });
-    },
-
-    /** The discussions this person has open on this pull request, on any device, reopened as they are. */
-    async restoreDiscussions() {
-      const pr = this.status?.pr || 0;
-
-      if (!pr) {
-        return;
-      }
-      this.applyDiscussions(await openDiscussions(this.repo, pr).catch(() => ({})));
-    },
-
-    /**
-     * What the person has open on this pull request, opened here as it is there and shut here once it
-     * is shut there: another device's Discuss or close arrives as a push of their preferences. Only a
-     * discussion this column had heard was open is shut by its absence, so one opened here a moment
-     * ago and not yet in a push is left alone.
-     */
-    applyDiscussions(open) {
-      const ids = Object.keys(open || {});
-      // Not one this tab is still saving: its save may be on its way, or failing, and either way it is open here.
-      const shut = Object.keys(this.discussionsHeard).filter((id) => !open[id] && !this.discussSaving[id]);
-
-      this.discussionsHeard = { ...open };
-      if (!ids.length && !shut.length) {
-        return;
-      }
-      this.discussing = {
-        ...this.discussing,
-        ...Object.fromEntries(shut.map((id) => [id, false])),
-        ...Object.fromEntries(ids.map((id) => [id, true])),
-      };
-      this.discussSession = {
-        ...this.discussSession,
-        ...Object.fromEntries(ids.filter((id) => open[id].session).map((id) => [id, open[id].session])),
-      };
-    },
-
     /** Everything pushed since a moment, as one diff: the commits of that section together. */
     async showCombined(item) {
       const key = item.items.map((c) => c.sha).join(',');
@@ -3206,23 +2820,6 @@ export default {
       }
     },
 
-    /**
-     * Which thread a paged section is on. Until somebody turns a page, the first one with
-     * something new in it - a reply since your review, or an answer an agent drafted - because
-     * that is what the section was opened to read, and page 1 of 14 in file order was rarely it.
-     */
-    pageOf(section, item) {
-      const chosen = this.pages[section.id] ?? this.pages[section.title];
-      const start = chosen ?? Math.max(0, (item.items || []).findIndex((c) => c.fresh || (c.drafts && c.drafts.length)));
-
-      return Math.min(start, Math.max(0, item.items.length - 1));
-    },
-
-    /**
-     * Open the thread a "Since you last spoke" row is about, wherever this stage lists it: your
-     * threads first, then the whole conversation, then any other section that has it. A row with
-     * no thread - a comment on the conversation, a verdict - opens the conversation.
-     */
     /** The pull request view, opened on one thread or comment of it (`focus`, an index key) or at the top. */
     // Not `openPr`: that name is the "Put it up for review" action below (stage-actions.ts run: 'openPr'),
     // and a second method of the same name replaced it, so this button sent the agent that prompt.
@@ -3243,84 +2840,20 @@ export default {
      * (Restart CI only runs the jobs again), so `fix-ci` does nothing here.
      */
     onPrAction(id) {
-      // A link out of the view's findings to a section of the column ('section:your-threads@first-new'): the view
-      // closes onto it, or, at a stage without that section, lands where the view holds the same things.
-      const section = /^section:([a-z0-9-]{1,60})(?:@([a-z0-9:-]{1,80}))?$/.exec(String(id || ''));
-
-      if (section) {
-        if (this.evidence.some((e) => e.id === section[1])) {
-          this.modal = '';
-          this.followFindingsLink({ section: section[1], focus: section[2] || '' });
-        } else {
-          this.prFocus = sectionFallback(section[1], section[2] || '');
-        }
-
-        return undefined;
-      }
       const run = { 'review-new-commits': 'reviewAgain', 'address-feedback': 'answerFeedback' }[id];
 
       return run ? this.run({ run }) : undefined;
     },
 
-    openThreadById(thread) {
-      const order = ['your-threads'];
-      const sections = [...this.evidence].sort((a, b) => {
-        const rank = (s) => (order.includes(s.id) ? order.indexOf(s.id) : order.length);
-
-        return rank(a) - rank(b);
-      });
-
-      for (const section of sections) {
-        for (const item of section.items || []) {
-          const index = thread && item.kind === 'comments' ? (item.items || []).findIndex((c) => Number(c.id) === Number(thread) || (c.thread || []).some((t) => Number(t.id) === Number(thread))) : -1;
-
-          if (index >= 0) {
-            this.opened = section.id;
-            this.goTo(section, index);
-
-            return;
-          }
-        }
-      }
-      // Everywhere else, the pull request view, on that thread: `thread` is its first comment's id,
-      // which is the view's index key for it.
-      if (this.evidence.some((s) => s.id === 'pull-request')) {
-        this.showPullRequest(thread ? `t:${ thread }` : '');
-      }
-    },
-
-    /*
-     * By id: several titles carry a count, and a count that changes would lose the page.
-     *
-     * From the pager itself (`event`), the new thread is brought up to start under it. The pager
-     * stays pinned at the top of the scroll now (see `__pager`), so a turn made from deep in one long
-     * thread opened the next that far down; only when the list's top is above the view, so a turn
-     * made from the top of the list moves nothing. The scroller's own offset rather than
-     * scrollIntoView, which also moves every scrollable ancestor.
+    /**
+     * The thread a "Since you last spoke" row is about, in the pull request view's Conversation tab, where every thread
+     * is drawn whole (the threads' sheets went with the findings', 2026-12-06): `thread` is its first comment's id,
+     * which is the view's key for it.
      */
-    goTo(section, index, event) {
-      this.pages = { ...this.pages, [section.id || section.title]: index };
-      this.$nextTick(() => this.centerPages());
-      const list = event?.currentTarget?.closest?.('.workspace-rail__comments');
-
-      if (!list) {
-        return;
+    openThreadById(thread) {
+      if (this.evidence.some((s) => s.id === 'pull-request')) {
+        this.showPullRequest(thread ? `t:${ thread }` : 'tab:conversation');
       }
-      this.$nextTick(() => {
-        let box = list.parentElement;
-
-        while (box && !(/(auto|scroll)/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight)) {
-          box = box.parentElement;
-        }
-        if (!box) {
-          return;
-        }
-        const above = list.getBoundingClientRect().top - box.getBoundingClientRect().top - (parseFloat(getComputedStyle(box).paddingTop) || 0);
-
-        if (above < 0) {
-          box.scrollTop += above;
-        }
-      });
     },
 
     async toggleCommit(c, item) {
@@ -3367,32 +2900,17 @@ export default {
      *
      * Three places, because a conversation can be in any of them:
      *
-     *   - a finding's discussion, which is drawn under that finding and may be closed, and on a
-     *     column that is paged may not even be the finding on show.
+     *   - a finding's or a thread's discussion, which is drawn under it in the pull request view's
+     *     Conversation tab (since 2026-12-06; it was the findings sheet), open and switched to there.
      *   - the strip, where it is a tab that might be a screen below the fold.
      *   - the larger view, when that is already up: the person asked for the big window, so the
      *     window is what switches rather than something behind it.
      */
     async goToAsk(ask) {
       if (ask.comment) {
-        const place = this.placeOfFinding(ask.comment);
-
-        if (place) {
-          // Its sheet first, then the place inside it, its discussion open and switched to.
-          if (this.opened !== place.section.id) {
-            this.openCameBack(place.section);
-          }
-          this.goTo(place.section, place.index);
-          // The conversation it is, so the discussion reattaches to it rather than starting another.
-          if (ask.id && !this.discussSession[ask.comment]) {
-            this.discussSession = { ...this.discussSession, [ask.comment]: ask.id };
-          }
-          if (!this.discussing[ask.comment]) {
-            this.discussing = { ...this.discussing, [ask.comment]: true };
-            this.saveDiscussion(ask.comment, this.discussSession[ask.comment] || '');
-          }
-          await this.$nextTick();
-          this.landOnDiscussion(ask.comment, place.index);
+        // Its finding or thread is on this pull request: the view finds the discussion's conversation by its title.
+        if (this.status?.pr && this.placeOfFinding(ask.comment)) {
+          this.showPullRequest(`discussion:${ ask.comment }`);
 
           return;
         }
@@ -3498,12 +3016,14 @@ export default {
         .reduce((total, c) => total + (c.attachments || []).filter((a) => !/\.(txt|log|md|json|ya?ml)$/i.test(String(a.path || a.name || ''))).length, 0);
     },
 
-    /** Where a finding is drawn: its section, and its page in that section's pager. */
+    /**
+     * Where a finding or thread is in the column, `{ section, item, index }`, or null: whether this pull request still
+     * has what a discussion is about, for the pull request view to land on it.
+     */
     placeOfFinding(id) {
       const want = String(id);
       // A `gh<id>` key is a draft reply, which is a message inside a card rather than a card:
-      // the place to go is the card holding it, so the pager turns to the thread the person's
-      // question is actually about instead of finding nothing and staying where it is.
+      // the place to go is the card holding it, the thread the person's question is actually about.
       const reply = /^gh(\d+)$/.exec(want);
       // An `rd<id>` key is a reply an agent drafted into a thread: the card holding the draft, as for a `gh` reply.
       const draft = /^rd(\d+)$/.exec(want);
@@ -4266,30 +3786,6 @@ export default {
       await this.settle();
     },
 
-    /**
-     * The findings section posted them (with its own confirmation), or approved without them ('review-submitted'):
-     * say so, tell Next up, and read the stage again.
-     */
-    async findingsPosted(notice, task = 'findings-posted') {
-      this.notice = notice;
-      this.taskFinished(task);
-      await this.settle();
-    },
-
-    /**
-     * A findings section's Your threads or Comments link: the section it names, as a deep link lands (the pull
-     * request view's own place when this stage has no such section), or the pull request view at a focus.
-     */
-    followFindingsLink(target) {
-      if (target?.section) {
-        this.linkWant = { section: target.section, focus: target.focus || '' };
-        this.linkUntil = 0;
-        this.followLink();
-      } else if (target?.pr) {
-        this.showPullRequest(target.pr);
-      }
-    },
-
     /** Try a stopped or waiting setup again now, from the step it is on. */
     async retrySetupNow() {
       this.retryingSetup = true;
@@ -4318,8 +3814,8 @@ export default {
     /**
      * The Actions row's Ship it and Approve: "Ship it without comments", the findings' own (review-findings.ts
      * shipWithoutComments). It asks first, naming the pull request and the findings that stay unposted (read fresh,
-     * whether or not their sheet is open); then approves on GitHub with nothing posted, and marks each finding skipped,
-     * kept to restore from the Findings sheet. It used to delete them (approvePr).
+     * whether or not the pull request view is open); then approves on GitHub with nothing posted, and marks each finding
+     * skipped, kept to restore from the Conversation tab's Skipped row. It used to delete them (approvePr).
      */
     async openApprove() {
       const pr = this.status?.pr;
@@ -5023,21 +4519,17 @@ export default {
       </Box>
 
       <!--
-        A findings section's sheet does not scroll (`fill`): its pager stays at the top, its links and decision at the
-        bottom, and only the finding scrolls between them (FindingsSection `pinned`).
+        One of the column's sections over the page: never the findings or the threads, which are the pull request
+        view's Conversation tab (openCameBack).
       -->
       <DevModal
         v-if="shownSection"
         size="large"
         :padded="true"
-        :fill="findingsSheet"
         :title="shownTitle"
         @close="opened = ''"
       >
-        <Stack
-          gap="3"
-          :fill="findingsSheet"
-        >
+        <Stack gap="3">
           <Row
             v-if="combinedItem(shownSection)"
             justify="end"
@@ -5285,33 +4777,6 @@ export default {
               :lead="item.lead"
               @open="shot = $event"
             />
-            <!-- The workspace's findings section (components/review/FindingsSection.vue), on the page and in the workspace modal. -->
-            <FindingsSection
-              v-else-if="item.kind === 'comments'"
-              :workspace="workspace.name"
-              :pr="(status && status.pr) || 0"
-              :repo="repo"
-              :section="shownSection"
-              :item="item"
-              :verdict="findingVerdict"
-              :comment-style="commentStyle"
-              :page="pageOf(shownSection, item)"
-              :discussing="discussing"
-              :sessions="discussSessionsShown"
-              :own="ownPr"
-              :pinned="findingsSheet"
-              @page="(p, ev) => goTo(shownSection, p, ev)"
-              @discuss="setDiscussing"
-              @discuss-finding="(id) => toggleDiscuss({ id })"
-              @session="rememberKeyDiscussion"
-              @changed="refreshStatus(false)"
-              @refresh="refreshEvidence(true)"
-              @posted="findingsPosted"
-              @link="followFindingsLink"
-              @notice="notice = $event"
-              @error="error = $event"
-              @shot="openShot"
-            />
             <Row
               v-else-if="item.kind === 'links'"
               gap="3"
@@ -5407,6 +4872,7 @@ export default {
         size="large"
         :title="modalTitle()"
         :sheet-header="modal === 'pr'"
+        :instant="modalInstant"
         back-label="Back to the workspace"
         @close="modal = ''; loadConversations()"
       >

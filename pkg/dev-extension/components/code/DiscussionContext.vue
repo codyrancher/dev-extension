@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * What a discussion is about, at the top of the conversation when the page no longer draws it (discussion-anchor.mjs):
- * the code, drawn as the findings sheet draws a finding's (CodeView), the comment it answers, and the comment itself
+ * the code, drawn as the Conversation tab draws a finding's (CodeView), the comment it answers, and the comment itself
  * as it was when the discussion started, with what happened to it since ("posted since", "resolved since", "deleted
  * since"). For lines, the code; for a file, its path and first lines; for the whole change, its title.
  *
@@ -66,7 +66,7 @@ const rows = computed<CodeRow[]>(() => {
   }));
 });
 
-/** A comment's text as the findings sheet renders it; the agent's evidence markers named rather than drawn, to keep it short. */
+/** A comment's text as the Conversation tab renders it; the agent's evidence markers named rather than drawn, to keep it short. */
 function rendered(text: string): string {
   const named = String(text || '').replace(/\[\[attach:([^\]]+)\]\]/g, (_, name) => `_Attached: ${ String(name).trim() }_`);
 

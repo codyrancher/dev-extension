@@ -172,7 +172,7 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
       // stopped" offered Full review twice and never "Review this PR".
       if (s.agent === 'none' || ((s.agent === 'idle' || s.agent === 'finished') && s.label === 'not started')) {
         return {
-          headline: 'No review has run yet', detail: 'Starts a review conversation over the PR; its findings land on the left as it goes.', primary: { label: 'Start the review', run: 'startReview' }, tools: [],
+          headline: 'No review has run yet', detail: 'Starts a review conversation over the PR; its findings land in the pull request\'s Conversation tab as it goes.', primary: { label: 'Start the review', run: 'startReview' }, tools: [],
         };
       }
 
@@ -201,13 +201,13 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
     case 'findings':
       // A pass ends one of three ways, and all three are here: send the findings back as
       // changes to make, approve with them attached, or approve and let them go. Each
-      // marked-good finding rides along; the cards on the left are where they are read.
+      // marked-good finding rides along; the pull request's Conversation tab is where they are read.
       //
       // A pass after a review of yours is another round of the same step, so it says so
       // and offers the agent another look at what the developer did.
       // Every finding went, so the two buttons that carry findings back to GitHub have
       // nothing to carry. The pass is still yours: ship it, or send the agent round again.
-      if (s.label === 'nothing left to go through') {
+      if (s.label === 'nothing left to review') {
         return {
           // Zero findings is an outcome, not an empty page (onboarding P4, R28): found none, or every one set aside.
           headline: 'Nothing to post from your agent\'s pass',
@@ -221,7 +221,7 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
 
       return {
         headline: s.reviewed ? 'A new pass over what the agent found in the developer\'s changes' : 'The findings are ready for you',
-        detail:   s.reviewed ? 'The findings are on the left, under them what the agent looked at, then the commits and threads of this round.' : 'These are your agent\'s draft comments. Nothing is posted until you post the review. Keep, edit or delete each one.',
+        detail:   s.reviewed ? 'The findings are in the pull request\'s Conversation tab, among the threads of this round; the agent\'s report says what it looked at.' : 'These are your agent\'s draft comments. Nothing is posted until you post the review. Keep, edit or delete each one.',
         primary:  { label: 'Ask for changes', run: 'requestChanges' },
         tools:    [
           { label: 'Ship it with comments', run: 'shipWithComments' },

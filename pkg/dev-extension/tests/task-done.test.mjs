@@ -49,9 +49,10 @@ test('findings posted, replies sent, a review submitted, merged, marked ready, r
   const pr = read('components/WorkspacePr.vue');
   const section = read('components/review/FindingsSection.vue');
 
-  // The rail's own (the Actions row's) posting, and the findings section's, which the rail hears as `posted`.
+  // The rail's own (the Actions row's) posting, and the walk's, which the pull request view hears as `posted` (the
+  // rail draws no findings section since their sheet went, 2026-12-06).
   assert.match(rail, /this\.notice = await postFindings\(this\.status\.pr, this\.repo, event, note\);\n\s+this\.taskFinished\('findings-posted'\);/);
-  assert.match(rail, /async findingsPosted\(notice, task = 'findings-posted'\) \{\n\s+this\.notice = notice;\n\s+this\.taskFinished\(task\);/);
+  assert.doesNotMatch(rail, /findingsPosted|@posted=/);
   assert.match(section, /this\.\$emit\('posted', await postFindings\(this\.prNumber, this\.repo, event\), 'findings-posted'\);/, 'only after the post resolved');
   assert.match(section, /if \(done\.sent\) \{\n\s+taskDone\(\{ task: 'replies-sent'/);
   assert.match(section, /if \(done\.rerequested\?\.length\) \{\n\s+taskDone\(\{ task: 'reviewers-requested'/);
@@ -67,7 +68,7 @@ test('findings posted, replies sent, a review submitted, merged, marked ready, r
   // The pull request view: an approval, the findings posted and the checks re-run, each after its write; the replies
   // are sent by its tracker's FindingsSection, which says so itself (above).
   assert.match(pr, /const r = await approveWithNothing\(number\.value, repo\.value\);\n\n\s+finished\('review-submitted'\);/);
-  // "Ship it without comments" from the findings: the section says which task it finished, and both hosts pass it on.
+  // "Ship it without comments" from the findings: the section says which task it finished, and the view passes it on.
   assert.match(read('components/review/FindingsSection.vue'), /this\.\$emit\('posted', notice, 'review-submitted'\);/);
   assert.match(pr, /function findingsPosted\(notice: string, task: 'findings-posted' \| 'review-submitted' = 'findings-posted'\) \{\n\s+toast\(notice\);\n\s+finished\(task\);/);
   assert.match(pr, /@posted="findingsPosted"/);

@@ -454,7 +454,7 @@ const REVIEW = {
     }),
 
     stage('review', 'findings', 'Your pass', 2, REVIEW_STAGES, 'The findings wait for you, each with its evidence.'),
-    yours('review-pass', 'findings', 'You go through the findings', 'Watch each one\'s evidence, then mark it good, edit it, discuss it or delete it. Nothing is posted until every finding left is marked good, and then only with the verdict you choose.'),
+    yours('review-pass', 'findings', 'You review the findings', 'Watch each one\'s evidence, then mark it good, edit it, discuss it or delete it. Nothing is posted until every finding left is marked good, and then only with the verdict you choose.'),
 
     stage('review', 'submitted', 'Submitted', 3, REVIEW_STAGES, 'Your review is on GitHub. It is the author\'s turn.'),
 

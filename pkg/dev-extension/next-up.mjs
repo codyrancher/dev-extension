@@ -41,7 +41,7 @@ export const TASKS = {
   'discussion-done':   { label: 'A discussion finished', primary: { id: 'open-source', label: 'Read the discussion', opens: true } },
   'discussion-question': { label: 'An agent in a discussion asks you', primary: { id: 'open-source', label: 'Answer the agent\'s question', opens: true } },
   'review-post':       { label: 'Every finding is marked good', primary: { id: 'open-source', label: 'Post the review', opens: true } },
-  'review-findings':   { label: 'Findings waiting for your pass', primary: { id: 'open-source', label: 'Go through findings', opens: true } },
+  'review-findings':   { label: 'Findings waiting for your pass', primary: { id: 'open-source', label: 'Review findings', opens: true } },
   'review-response':   { label: 'New commits since your review', primary: { id: 'review-again', label: 'See the new commits', starts: true } },
   'review-look-again': { label: 'Asked to look again', primary: { id: 'open-source', label: 'Look again', opens: true } },
   'review-asked':      { label: 'Review requested', primary: { id: 'review', label: 'Start the review', starts: true } },
@@ -105,10 +105,12 @@ export function workspaceLinkOf(item, started = null) {
     return discussion.link || { open: 'conversation', focus: String(discussion.conversation || '') };
   }
   switch (item?.task) {
+  // The findings are the pull request view's Conversation tab since 2026-12-06 (their sheet is gone): the first still to
+  // go, and the face's Post once every one is marked good.
   case 'review-findings':
-    return { open: 'section:findings', focus: 'first-to-go' };
+    return { open: 'pr', focus: 'first:finding' };
   case 'review-post':
-    return { open: 'section:findings', focus: 'post' };
+    return { open: 'pr', focus: 'post' };
   case 'review-response':
     // With no workspace, the pull request's own view filtered to what came since the person's review.
     return item.workspace ? { open: 'section:since-review' } : { open: 'pr', focus: 'commits:since-review' };
@@ -1535,7 +1537,7 @@ function faceLabel(item, rule) {
     }
 
     // No count yet: no words (the card draws its face as a placeholder until the count is read).
-    return Number(item.data?.pending) > 0 ? `Go through ${ plural(Number(item.data.pending), 'finding', 'findings') }` : '';
+    return Number(item.data?.pending) > 0 ? `Review ${ plural(Number(item.data.pending), 'finding', 'findings') }` : '';
   case 'review-post':
     return 'Finish the review';
   case 'review-response':
@@ -1549,10 +1551,10 @@ function faceLabel(item, rule) {
   case 'reply-drafts':
     // The pull request view's count: its drafts not marked good ("3 to go"), then Send once every one is.
     if (!drafts.length) {
-      return 'Go through replies';
+      return 'Review replies';
     }
 
-    return draftsToGo(drafts) ? `Go through ${ plural(draftsToGo(drafts), 'reply', 'replies') }` : `Send ${ plural(drafts.length, 'reply', 'replies') }…`;
+    return draftsToGo(drafts) ? `Review ${ plural(draftsToGo(drafts), 'reply', 'replies') }` : `Send ${ plural(drafts.length, 'reply', 'replies') }…`;
   case 'changes-requested':
   case 'fix-feedback':
     return rule === 'start' ? 'Address feedback' : 'Read the feedback';
@@ -1696,10 +1698,15 @@ const FACE_PR_AT = {
 /** Where a workspace opens, by the face's link (`open`), likewise. */
 const FACE_WORKSPACE_AT = {
   conversation:           'at the conversation',
-  'section:findings':     'at the findings',
   'section:since-review': 'at the new commits',
   pr:                     'at the pull request',
   review:                 'at the change',
+};
+
+/** Where a workspace opens when its face's link is the pull request view at its findings (`focus`), likewise. */
+const FACE_WORKSPACE_PR_AT = {
+  'first:finding': 'at the first finding to go',
+  post:            'at the post button',
 };
 
 /**
@@ -1724,7 +1731,7 @@ export function faceDoes(item, primary = nextUpRowActions(item).primary) {
   case 'pr':
     return `opens the pull request${ at(FACE_PR_AT, primary.link?.focus) }`;
   case 'workspace':
-    return `opens its workspace${ at(FACE_WORKSPACE_AT, primary.link?.open) }`;
+    return `opens its workspace${ primary.link?.open === 'pr' && FACE_WORKSPACE_PR_AT[primary.link.focus] ? ` ${ FACE_WORKSPACE_PR_AT[primary.link.focus] }` : at(FACE_WORKSPACE_AT, primary.link?.open) }`;
   case 'drawer':
     return 'opens its conversation in the agent drawer';
   case 'place':

@@ -176,7 +176,7 @@ test('the view lands links through linkHome: a push or a commit on Commits, an u
   assert.match(pr, /function openSummary\(\) \{\n\s+tab\.value = 'overview';/);
   assert.match(pr, /return prTabs\(\{/);
   assert.match(pr, /if \(tabName\(name\)\) \{/);
-  assert.match(pr, /if \(tabName\(s\.tab\)\) \{\n\s+tab\.value = tabName\(s\.tab\)/, 'a kept Findings or Replies tab opens Conversation');
+  assert.match(pr, /if \(tabName\(s\.tab\) && !focusTab\(props\.focus\)\) \{\n\s+tab\.value = tabName\(s\.tab\)/, 'a kept Findings or Replies tab opens Conversation, unless a link names a place on another');
 });
 
 test('the switcher\'s mode by width: a phone (760 and under) draws it, anything wider the strip', () => {

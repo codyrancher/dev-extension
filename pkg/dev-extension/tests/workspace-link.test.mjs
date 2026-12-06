@@ -1,11 +1,12 @@
 // Links into a workspace page's dialogs (workspace-link.mjs), and where My Work's buttons point with them:
-// each kind of Next up item lands in the dialog its work is in (the findings, the threads to answer, the
-// failing check, the conversation that asked), read by the rail on arrival and taken off the address.
+// each kind of Next up item lands in the dialog its work is in (the findings and the threads to answer in the pull
+// request view's Conversation tab, the failing check, the conversation that asked), read by the rail on arrival and
+// taken off the address.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  linkOf, linkQuery, linkedConversation, sectionFallback, LINK_MODALS, SECTION_FALLBACK_SAID,
+  linkOf, linkQuery, linkedConversation, sectionFallback, conversationFocus, LINK_MODALS, SECTION_FALLBACK_SAID, CONVERSATION_SECTIONS,
 } from '../workspace-link.mjs';
 import {
   rowActions, viewOf,
@@ -19,10 +20,13 @@ test('an address names a view, a section or a conversation; anything else opens 
   assert.deepEqual(linkOf({ open: 'pr', focus: 't:123' }), { modal: 'pr', prFocus: 't:123' });
   assert.deepEqual(linkOf({ open: 'pr' }), { modal: 'pr', prFocus: '' });
   assert.deepEqual(linkOf({ open: 'review', focus: 'ignored' }), { modal: 'review', prFocus: '' });
-  assert.deepEqual(linkOf({ open: 'section:findings' }), { section: 'findings', focus: '' });
-  assert.deepEqual(linkOf({ open: 'section:findings', focus: 'first-to-go' }), { section: 'findings', focus: 'first-to-go' });
-  assert.deepEqual(linkOf({ open: 'section:findings', focus: 'discussion:gh12' }), { section: 'findings', focus: 'discussion:gh12' });
-  assert.deepEqual(linkOf({ open: 'section:findings', focus: 'nonsense' }), { section: 'findings', focus: '' }, 'a place it does not know is the section itself');
+  // The findings and the threads have no sheet since 2026-12-06: a link sent before then lands in the Conversation tab.
+  assert.deepEqual(linkOf({ open: 'section:findings' }), { modal: 'pr', prFocus: 'first:finding' });
+  assert.deepEqual(linkOf({ open: 'section:findings', focus: 'first-to-go' }), { modal: 'pr', prFocus: 'first:finding' });
+  assert.deepEqual(linkOf({ open: 'section:findings', focus: 'discussion:gh12' }), { modal: 'pr', prFocus: 'discussion:gh12' });
+  assert.deepEqual(linkOf({ open: 'section:findings', focus: 'nonsense' }), { modal: 'pr', prFocus: 'first:finding' }, 'a place it does not know is the first to go');
+  assert.deepEqual(linkOf({ open: 'section:artifacts' }), { section: 'artifacts', focus: '' }, 'any other section is still the rail\'s');
+  assert.deepEqual(linkOf({ open: 'section:since-review', focus: 'first-to-go' }), { section: 'since-review', focus: 'first-to-go' }, 'the commits since the review are not the Conversation tab\'s');
   assert.deepEqual(linkOf({ open: 'reviewers' }), { modal: 'pr', prFocus: 'reviewers' }, 'the pull request view on its reviewers strip (pr-modal design §4.4)');
   assert.deepEqual(linkOf({ open: 'reviewers', focus: 'ignored' }), { modal: 'pr', prFocus: 'reviewers' });
   assert.deepEqual(linkOf({ open: 'conversation', focus: 'asking' }), { conversation: 'asking' });
@@ -51,7 +55,7 @@ test('the conversation a link means: the one asking, the last that stopped, one 
 });
 
 test('My Work\'s list rows land in their dialog too: findings, the review, the failing checks', () => {
-  assert.deepEqual(viewOf(rowActions('review', { number: 1 }, { workspace: 'pr-1', findings: true }).primary), { open: 'section:findings' });
+  assert.deepEqual(viewOf(rowActions('review', { number: 1 }, { workspace: 'pr-1', findings: true }).primary), { open: 'pr', focus: 'first:finding' });
   assert.deepEqual(viewOf(rowActions('review', { number: 1 }, { workspace: 'pr-1' }).primary), { open: 'pr' });
   const red = rowActions('mine', { number: 2, checks: { failing: 1, pending: 0, total: 3 }, runs: [] }, { workspace: 'issue-9' });
 
@@ -73,7 +77,7 @@ test('the rail reads the link once on arrival, over the kept view, and takes it 
   assert.match(rail, /if \(link\.modal\) \{\n\s+this\.modal = link\.modal;\n\s+this\.prFocus = link\.prFocus \|\| '';/);
   assert.match(rail, /delete query\.open;\n\s+delete query\.focus;\n\s+delete query\.tab;\n\s+this\.\$router\.replace\(\{ query, hash: this\.\$route\.hash \}\)/);
   // A section or a conversation opens once it has arrived, or settles when its wait is over.
-  assert.match(rail, /if \(section\) \{\n\s+this\.openCameBack\(section\);\n\s+this\.landInSection\(section, want\.focus\);/, 'the sheet first, then the place in it');
+  assert.match(rail, /if \(section\) \{\n\s+this\.openCameBack\(section\);\n\s+announce\(sectionTitle\(section\)\);/, 'the section, said by its title');
   // The strip's own conversation: its tab switched to in place, never popped over the page (conversation-unread.md §3).
   assert.match(rail, /this\.showConversation\(id\);\n\s+if \(this\.narrow\) \{\n\s+this\.phoneChat = id;\n\s+\}\n\s+this\.\$nextTick\(\(\) => setTimeout\(\(\) => this\.landOnConversation\(id\), 300\)\);/);
   // The wait counts from the column's first read, so a workspace still starting does not drop the link.
@@ -110,10 +114,11 @@ test('nextup-workspace-modal.md §3: a section\'s focus, a discussion\'s convers
   assert.equal(discussionKey('Discuss reply #55'), 'gh55');
   assert.equal(discussionKey('Discuss draft #3'), 'rd3');
   assert.equal(discussionKey('Review #19799'), '');
-  // A discussion's conversation goes to its finding, with the discussion open, rather than to the strip.
+  // A discussion's conversation goes to its finding, with the discussion open, rather than to the strip: in the pull
+  // request view's Conversation tab, which has every finding and thread since their sheets went (2026-12-06).
   assert.match(rail, /if \(found && !this\.railConversations\.some\(\(c\) => c\.id === named\)\) \{/);
   assert.match(rail, /const key = discussionKey\(found\.title\);/);
-  assert.match(rail, /if \(this\.opened !== place\.section\.id\) \{\n\s+this\.openCameBack\(place\.section\);/, 'its sheet opened first');
+  assert.match(rail, /if \(this\.status\?\.pr && this\.placeOfFinding\(ask\.comment\)\) \{\n\s+this\.showPullRequest\(`discussion:\$\{ ask\.comment \}`\);/, 'the view, on its discussion');
   // `open=reviewers` is the pull request view's reviewers strip, opened like any view by name; the dialog is gone.
   assert.doesNotMatch(rail, /want\.reviewers|dev-add-reviewer-modal|reviewerModal/);
   // The PR view's places (pr-modal design §10.2), each a real element: the face for a merge or a draft, else the
@@ -141,7 +146,7 @@ test('nextup-workspace-modal.md §3: a section\'s focus, a discussion\'s convers
   const detail = read('pages/WorkspaceDetail.vue');
 
   assert.match(detail, /wsName\(\) \{\n\s+return this\.name \|\| this\.\$route\.params\.workspace;/);
-  assert.match(detail, /:link="link"\n\s+:embedded="embedded"/);
+  assert.match(detail, /:link="linkDismissed \? null : link"\n\s+:embedded="embedded"/);
 });
 
 test('conversation-unread.md: unread until clicked, a question until answered, marks by conversation, on a visit only', async() => {
@@ -223,22 +228,27 @@ test('a landing wins over the transcript pinning itself to the bottom, and a tal
   assert.match(pane, /@click="scrollToEnd\(true, true\)"/, 'the person\'s own ⇩ bottom still goes');
 });
 
-test('findings stage: a link to a finding\'s discussion opens the Findings sheet on that finding, its discussion open, its first unread turn landed', () => {
-  // The link: `?open=section:findings&focus=discussion:<id>` (next-up.mjs workspaceLinkOf for a finding's discussion).
-  assert.match(rail, /if \(section\) \{\n\s+this\.openCameBack\(section\);\n\s+this\.landInSection\(section, want\.focus\);/, 'the sheet first');
-  const land = rail.slice(rail.indexOf('    async landInSection('), rail.indexOf('    landInDialog('));
+test('findings stage: a link to a finding\'s discussion opens the pull request view\'s Conversation tab on that finding, its discussion open, its first unread turn landed', () => {
+  // The links: `?open=section:findings&focus=discussion:<id>` sent before the sheet went, and Next up's discussion
+  // cards' `?open=conversation&focus=<id>`, which the rail sends on to the view (goToAsk, above).
+  assert.deepEqual(linkOf({ open: 'section:findings', focus: 'discussion:12' }), { modal: 'pr', prFocus: 'discussion:12' });
+  assert.deepEqual(linkOf({ open: 'section:your-threads', focus: 'discussion:gh55' }), { modal: 'pr', prFocus: 'discussion:gh55' });
+  // The view opens the finding's discussion, lands its box in the walk, then switches to the discussion itself.
+  const land = prView.slice(prView.indexOf('function landDiscussion('), prView.indexOf('function readTurn('));
 
-  assert.match(land, /index = this\.placeOfFinding\(want\.id\)\?\.section\?\.id === section\.id \? this\.placeOfFinding\(want\.id\)\.index : -1;/, 'the pager on that finding');
-  assert.match(land, /this\.goTo\(section, index\);/);
-  assert.match(land, /if \(key && !this\.discussing\[key\]\) \{\n\s+this\.discussing = \{ \.\.\.this\.discussing, \[key\]: true \};/, 'its discussion open');
-  assert.match(land, /if \(key\) \{\n\s+this\.landOnDiscussion\(key, index\);/);
-  const disc = rail.slice(rail.indexOf('    landOnDiscussion('), rail.indexOf('    landOnConversation('));
-
-  assert.match(disc, /\[data-ask="finding-\$\{ key \}"\] \[data-testid="code-discussion"\]/, 'the discussion under that finding');
-  assert.match(disc, /const fresh = scope\?\.querySelector\?\.\('\[data-turn-new="first"\]'\);/, 'switched to its first unread turn');
-  assert.match(disc, /kind === 'results' \? `Unread reply from the agent in \$\{ title \}`/, 'announced');
-  assert.match(disc, /reveal: fresh \? scope\.querySelector\('\[data-testid="chat-new-divider"\]'\) : null,/, 'the divider in view');
-  assert.match(disc, /hold: {3}kind === 'question' \? 'answer' : kind === 'results' \? 'read' : 'time',/, 'held until read');
+  assert.match(land, /if \(c && !openDiscussions\.has\(c\.id\)\) \{\n\s+discuss\(c\);/, 'its discussion open');
+  assert.match(land, /landWalk\(spot, said\);\n\s+landTurn\(key\);/, 'its box, then its discussion');
+  assert.match(land, /\[data-discussion-key="\$\{ CSS\.escape\(key\) \}"\] \[data-testid="code-discussion"\], \[data-ask="finding-\$\{ CSS\.escape\(key\) \}"\] \[data-testid="code-discussion"\]/, 'the discussion under that finding or thread');
+  assert.match(land, /const fresh = scope\?\.querySelector\?\.\('\[data-turn-new="first"\]'\)/, 'switched to its first unread turn');
+  assert.match(land, /kind === 'results' \? `Unread reply from the agent in \$\{ title \}`/, 'announced');
+  assert.match(land, /reveal: fresh \? scope\.querySelector\('\[data-testid="chat-new-divider"\]'\)/, 'the divider in view');
+  assert.match(land, /anchor: raise \? null : discussionAround\(box\),/, 'what it is about above it');
+  assert.match(land, /hold: {3}kind === 'question' \? 'answer' : kind === 'results' \? 'read' : 'time',/, 'held until read');
+  assert.match(land, /const raise = raised \|\| sheetNarrow\.value;/, 'on a phone, its dialog');
+  assert.match(land, /box\.dispatchEvent\(new CustomEvent\('dev-discussion-open'\)\);/);
+  assert.match(prView, /markConversationRead\(id, String\(row\.changedAt \|\| ''\), \{ workspace: props\.workspace\?\.name \|\| '', repo: repo\.value, number: number\.value \}\);/, 'read by a press, one write');
+  // The rail lands nothing in a sheet of its own any more.
+  assert.doesNotMatch(rail, /landInSection|landOnDiscussion|anchorOfDiscussion|<FindingsSection/);
   // The finding's card is where the discussion is drawn, and carries the key the landing looks for.
   const section = read('components/review/FindingsSection.vue');
 
@@ -257,12 +267,13 @@ test('"See the new commits" with no workspace: the Commits tab, the first commit
 });
 
 test('pr-modal design §10.1: a section this stage does not have lands in the pull request view, mapped', () => {
-  // Replies and threads: the view's first draft, the first thread waiting on the person, the discussion.
+  // Replies and threads: the view's first draft, the first thread waiting on the person, the discussion. With no place
+  // named, the first that needs the person: the Conversation tab, never the view's own landing on Overview.
   for (const section of ['since-push', 'earlier-rounds', 'your-threads', 'reviewers']) {
     assert.equal(sectionFallback(section, 'first-unsent'), 'first:draft', section);
     assert.equal(sectionFallback(section, 'first-unresolved'), 'first:needs-you', section);
     assert.equal(sectionFallback(section, 'discussion:rd7'), 'discussion:rd7', section);
-    assert.equal(sectionFallback(section, ''), '', `${ section }: the view's own landing`);
+    assert.equal(sectionFallback(section, ''), 'first:needs-you', `${ section }: the Conversation tab`);
   }
   // What came since the review: the Commits tab's first new commit, whatever the focus.
   assert.equal(sectionFallback('since-review', ''), 'commits:since-review');
@@ -273,16 +284,16 @@ test('pr-modal design §10.1: a section this stage does not have lands in the pu
     assert.equal(sectionFallback(section, 'post'), 'post', section);
     assert.equal(sectionFallback(section, 'finding:12'), 'l:12', section);
     assert.equal(sectionFallback(section, 'discussion:12'), 'discussion:12', section);
-    assert.equal(sectionFallback(section, 'first-unsent'), '', `${ section }: a thread's place is not a finding's`);
+    assert.equal(sectionFallback(section, 'first-unsent'), 'first:finding', `${ section }: a thread's place is not a finding's, so the first to go`);
   }
-  assert.equal(sectionFallback('since-push', 'finding:12'), '', 'a finding\'s place in a thread section');
+  assert.equal(sectionFallback('since-push', 'finding:12'), 'first:needs-you', 'a finding\'s place in a thread section');
   assert.equal(sectionFallback('artifacts', 'first-to-go'), '', 'any other section: the view\'s own landing');
-  assert.equal(sectionFallback('findings', 'nonsense'), '', 'a place it does not know');
+  assert.equal(sectionFallback('findings', 'nonsense'), 'first:finding', 'a place it does not know');
   assert.equal(SECTION_FALLBACK_SAID, 'That section isn\'t at this stage; showing it in the pull request.');
 
   // The rail falls back as soon as the column has read its stage on a fresh status and the section is not in it;
   // the clock is only for a section that is there while its items have not arrived.
-  const follow = rail.slice(rail.indexOf('    followLink() {'), rail.indexOf('    async landInSection('));
+  const follow = rail.slice(rail.indexOf('    followLink() {'), rail.indexOf('    landInDialog('));
 
   assert.match(follow, /const absent = !section && \(\(this\.columnRead && !this\.reading && !this\.evidence\.some\(\(e\) => e\.id === 'pr-unread'\)\) \|\| late\);/);
   assert.match(follow, /if \(absent && this\.status\?\.pr\) \{\n(\s+\/\/[^\n]*\n)*\s+this\.linkWant = null;\n\s+this\.modal = 'pr';\n\s+this\.prFocus = sectionFallback\(want\.section, want\.focus\);/);
@@ -320,4 +331,96 @@ test('a fallback and the landing right after it are said together, each once', (
   assert.match(fn, /Date\.now\(\) - lastSaid\.at < SAID_TOGETHER_MS && !lastSaid\.text\.endsWith\(text\) && !text\.startsWith\(lastSaid\.text\)/);
   assert.match(fn, /const said = recent \? `\$\{ recent\.text \} \$\{ text \}` : text;/);
   assert.match(fn, /recent\.region\.textContent = '';/, 'the first region is emptied so nothing is said twice');
+});
+
+// ── The findings sheet is gone (the person, 2026-12-06: "We shouldn't need the findings modal any longer") ──
+
+/** The pull request view's focus keys that land in its Conversation tab (WorkspacePr jumpToKey; pinned below). */
+const IN_CONVERSATION = /^(first:finding|first:draft|first:needs-you|post|send|l:[\w-]+|discussion:[\w-]+|t:[\w-]+|tab:conversation)$/;
+
+test('every findings link My Work sends resolves to the pull request view on its Conversation tab, at the same place', async() => {
+  const { workspaceLinkOf, nextUpRowActions } = await import('../next-up.mjs');
+  const opened = (view) => {
+    const to = linkOf(view);
+
+    assert.equal(to?.modal, 'pr', JSON.stringify(view));
+    assert.match(to.prFocus, IN_CONVERSATION, JSON.stringify(view));
+
+    return to.prFocus;
+  };
+  const card = (task, data = {}) => ({ task, workspace: 'lte-pr-3', number: 3, repo: 'rancher/dashboard', data });
+
+  // Next up: the findings still to go, the face's Post once every one is marked good, and the card's own button.
+  assert.equal(opened(workspaceLinkOf(card('review-findings'))), 'first:finding');
+  assert.equal(opened(workspaceLinkOf(card('review-post'))), 'post');
+  assert.equal(opened(workspaceLinkOf(card('reply-drafts', { drafts: [{ id: 1, status: 'pending' }] }))), 'first:draft');
+  for (const task of ['review-findings', 'review-post']) {
+    assert.deepEqual(nextUpRowActions(card(task)).primary.link, workspaceLinkOf(card(task)), `${ task }: the card's press`);
+  }
+  // My Work's pull request rows ("Review the findings") and First steps' "Read your first review".
+  assert.equal(opened(viewOf(rowActions('review', { number: 1 }, { workspace: 'pr-1', findings: true }).primary)), 'first:finding');
+  assert.match(read('components/home/widgets/FirstSteps.vue'), /'ready-review': \{ open: 'pr', focus: 'first:finding' \}/);
+  // Links sent before the sheet went: each place it named, in the Conversation tab.
+  assert.equal(opened({ open: 'section:findings' }), 'first:finding');
+  assert.equal(opened({ open: 'section:findings', focus: 'first-to-go' }), 'first:finding');
+  assert.equal(opened({ open: 'section:findings', focus: 'finding:12' }), 'l:12');
+  assert.equal(opened({ open: 'section:findings', focus: 'post' }), 'post');
+  assert.equal(opened({ open: 'section:findings', focus: 'discussion:12' }), 'discussion:12');
+  assert.equal(opened({ open: 'section:findings-so-far', focus: 'first-to-go' }), 'first:finding');
+  // The threads and replies: your threads, since the last push, earlier rounds, the reviewers' threads.
+  for (const section of ['your-threads', 'since-push', 'earlier-rounds', 'reviewers']) {
+    assert.equal(opened({ open: `section:${ section }` }), 'first:needs-you', section);
+    assert.equal(opened({ open: `section:${ section }`, focus: 'first-unsent' }), 'first:draft', section);
+    assert.equal(opened({ open: `section:${ section }`, focus: 'first-unresolved' }), 'first:needs-you', section);
+    assert.equal(opened({ open: `section:${ section }`, focus: 'discussion:gh55' }), 'discussion:gh55', section);
+  }
+  // What came since the review stays the Commits tab's, and any other section the rail's own.
+  assert.deepEqual(linkOf({ open: 'section:since-review' }), { section: 'since-review', focus: '' });
+  assert.equal(conversationFocus('since-review', ''), '');
+  assert.equal(conversationFocus('artifacts', 'first-to-go'), '');
+  assert.deepEqual(CONVERSATION_SECTIONS, ['findings', 'findings-so-far', 'since-push', 'earlier-rounds', 'your-threads', 'reviewers']);
+});
+
+test('each of those keys lands in the Conversation tab: the walk, the face\'s Post and Send, a discussion', () => {
+  const jump = prView.slice(prView.indexOf('function jumpToKey('), prView.indexOf('// ── end of the deep links ──'));
+
+  // The walk is the Conversation tab's: whatever lands on one of its boxes switches to it first.
+  assert.match(prView, /function withWalk\(then: \(walk: Json\) => void, tries = 0\) \{\n\s+tab\.value = 'conversation';/);
+  assert.match(prView, /function landFirst\(kind[\s\S]{0,600}landBox\(at\);/);
+  assert.match(prView, /function landBox\(index: number, said = ''\) \{\n\s+withWalk\(/);
+  assert.match(prView, /function landWalk\(key: string, said = '', tries = 0\) \{\n\s+const want = walkKeyOf\(key\);\n\n\s+withWalk\(/);
+  assert.match(prView, /function landNeedsYou\(said = ''\) \{[\s\S]{0,400}tab\.value = 'conversation';/);
+  assert.match(jump, /if \(key === 'first:finding'\) \{\n\s+landFirst\('finding'/);
+  assert.match(jump, /if \(key === 'first:draft'\) \{\n\s+landFirst\('reply'/);
+  assert.match(jump, /if \(key\.startsWith\('discussion:'\)\) \{\n\s+landDiscussion\(/);
+  // The face is over every tab; a link to its Post or Send is to the findings and replies, so the tab switches too.
+  assert.match(jump, /if \(key === 'post' \|\| key === 'verdict'\) \{\n\s+whenRead\(\(\) => \{\n\s+tab\.value = 'conversation';/);
+  assert.match(jump, /if \(key === 'send'\) \{\n\s+whenRead\(\(\) => \{\n\s+tab\.value = 'conversation';/);
+  // A finding, a drafted reply or a thread (`l:`, `t:`) is the walk's.
+  assert.match(prView, /if \(\/\^\(l\|rd\|t\|r\):\|\^review-\/\.test\(key\)/);
+});
+
+test('nothing opens a findings sheet: the rail draws none, and every way in from the workspace opens the pull request view', () => {
+  // The rail's dialog draws no findings or threads; FindingsSection is the Conversation tab's walk alone.
+  assert.doesNotMatch(rail, /FindingsSection|findingsSheet|landInSection|followFindingsLink|discussSession|setDiscussing|restoreDiscussions/);
+  assert.doesNotMatch(read('components/WorkspaceModal.vue'), /FindingsSection/);
+  assert.equal((prView.match(/<FindingsSection\b/g) || []).length, 1);
+  assert.match(prView, /<FindingsSection\n\s+v-if="walkItem"\n\s+ref="walkRef"\n\s+walk\n/);
+  const section = read('components/review/FindingsSection.vue');
+
+  assert.doesNotMatch(section, /decision: \{|pinned: \{|heading: \{|UiPager|UiModalHead|UiActionSheet|findingsLinkRows|onOwnKeys|swipeDirection/, 'no footer, pager, links or keys of a sheet');
+  // A findings or a threads section pressed (a review link, the Actions row, a link that waited for the column).
+  const back = rail.slice(rail.indexOf('    openCameBack(section) {'), rail.indexOf('    openTab(name) {'));
+
+  assert.match(back, /if \(CONVERSATION_SECTIONS\.includes\(section\?\.id\) && this\.status\?\.pr\) \{\n\s+this\.showPullRequest\(conversationFocus\(section\.id, ''\)\);\n\s+return;/);
+  // A "Since you last spoke" row's thread.
+  assert.match(rail, /openThreadById\(thread\) \{\n\s+if \(this\.evidence\.some\(\(s\) => s\.id === 'pull-request'\)\) \{\n\s+this\.showPullRequest\(thread \? `t:\$\{ thread \}` : 'tab:conversation'\);/);
+  // A question or an unread answer in a finding's or a thread's discussion (the header's asks, Next up's discussion cards).
+  assert.match(rail, /async goToAsk\(ask\) \{\n\s+if \(ask\.comment\) \{\n(\s+\/\/[^\n]*\n)*\s+if \(this\.status\?\.pr && this\.placeOfFinding\(ask\.comment\)\) \{\n\s+this\.showPullRequest\(`discussion:\$\{ ask\.comment \}`\);/);
+  // The rail's own Post, Ship it and Approve still run from its Actions row, and the findings stage's copy names the tab.
+  assert.match(rail, /async submitFindings\(/);
+  assert.match(rail, /async openApprove\(\) \{/);
+  assert.match(read('stage-actions.ts'), /The findings are in the pull request\\'s Conversation tab/);
+  // The workspace's links leave the findings and threads out once there is a pull request: its link counts them.
+  assert.match(read('workspace-rail.ts'), /export const PR_VIEW_SECTIONS = \[/);
 });

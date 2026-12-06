@@ -1,6 +1,6 @@
 // The pieces the pull request view's tracker and people line are built from (pr-modal design §4.3, §5.2 to §5.6,
-// §11.1): the library's new props, FindingsSection's heading and host mode, ThreadCard's drafted-reply actions and
-// gone drafts, and Reviewers.vue's strip with its re-request.
+// §11.1): the library's new props, FindingsSection as the view's walk, ThreadCard's drafted-reply actions and gone
+// drafts, and Reviewers.vue's strip with its re-request.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -74,32 +74,19 @@ test('UiTabBar: a count takes countTone (or tone), accent among them, and may be
   assert.match(bar, /v-if="tab\.count !== undefined && tab\.count !== null && tab\.count !== ''"/, 'a count of 0 or words still shows');
 });
 
-test('FindingsSection: a heading leads the position row, drawn even for one item, on the raised ground and padded 10', () => {
-  assert.match(section, /heading: \{\n\s+type: {4}String,\n\s+default: '',/);
-  // The count line rather than the tally: with every finding skipped there is no count, and no row for it.
-  assert.match(section, /positioned\(\) \{\n\s+return !!this\.heading \|\| this\.paged;/);
-  assert.match(section, /<StickyBar\n\s+v-if="positioned[^\n]*"\n\s+controls\n\s+:tone="heading \? 'raised' : ''"\n\s+data-testid="findings-position"\n\s+v-bind="positionAttrs"/);
-  assert.match(section, /:pad-inline="heading \? 4 : null"/);
-  // Heading, then 20 (gap 5) to the boxes; on a phone the heading's line takes a row of its own.
-  assert.match(section, /:gap="heading && !narrow \? 5 : 4"/);
-  assert.match(section, /:min-width="narrow \? '100%' : ''"/);
-  const head = section.slice(section.indexOf('data-testid="findings-heading"'), section.indexOf('<UiPager'));
-
-  assert.match(head, /size="md"\n\s+weight="semibold"/, '13/18 semibold');
-  // No "n marked good · n to go" anywhere by the pager (the person, 2026-12-01): its boxes say which are done.
+test('FindingsSection is the view\'s walk alone: no heading, pager, footer, links or keys of a sheet (the sheet went, 2026-12-06)', () => {
+  for (const prop of ['heading', 'decision', 'positionAttrs', 'pinned', 'page', 'links']) {
+    assert.doesNotMatch(section, new RegExp(`\\n {4}${ prop }: \\{`), `no ${ prop } prop`);
+  }
+  assert.doesNotMatch(section, /<StickyBar|<UiPager|<UiModalHead|<UiActionSheet|<UiSplitButton|data-testid="findings-position"|data-testid="findings-links"/);
+  assert.doesNotMatch(section, /addEventListener\('keydown'|onOwnKeys|onTouchStart|swipeDirection|markersOf|nextToGo\(|isFindings|footerShown|decideFace/);
+  // No "n marked good · n to go" anywhere (the person, 2026-12-01): the walk's boxes say which are done.
   assert.doesNotMatch(section, /findings-count|countLine/);
 });
 
-test('FindingsSection: decision="host" draws no footer, listens only on itself, and exposes its decisions', () => {
-  assert.match(section, /decision: \{\n\s+type: {6}String,\n\s+default: {3}'footer',\n\s+validator: \(v\) => \['footer', 'host'\]\.includes\(v\),/);
-  assert.match(section, /<template v-if="!host">\n\s+<UiModalHead :footer="footerShown \|\| linksInFoot">/);
-  assert.match(section, /if \(!this\.host\) \{\n\s+this\.onKeys = \(event\) => this\.keys\(event\);\n\s+document\.addEventListener\('keydown', this\.onKeys\);/);
-  assert.match(section, /@keydown="onOwnKeys"/);
-  assert.match(section, /onOwnKeys\(event\) \{\n\s+if \(this\.host\) \{\n\s+this\.keys\(event, true\);/);
-  assert.match(section, /if \(!own && \(!sheet \|\| !\(sheet\.contains\(t\) \|\| t === document\.body\)\)\) \{/);
-  // The four the header calls through a ref, by these names.
+test('FindingsSection: the decisions its host calls through a ref, and the counts it emits', () => {
+  // The host's face, J, K and N, and "Go through".
   assert.match(section, /next\(\) \{\n\s+return this\.toNextToGo\(\) !== false;/);
-  // The walk's own, for the pull request view's Conversation tab (2026-12-05): its boxes, J and K, and "Go through".
   assert.match(section, /goBox\(i, said = ''\) \{/);
   assert.match(section, /step\(by = 1\) \{\n\s+return this\.goBox\(stepBox\(this\.boxes\.length, this\.walkAt, by\)\);/);
   assert.match(section, /toGo\(\) \{\n\s+const box = this\.boxes\[this\.walkAt\]\?\.state === 'todo' \? this\.walkAt : nextToGoBox\(this\.boxes, this\.walkAt\);/);
@@ -111,24 +98,21 @@ test('FindingsSection: decision="host" draws no footer, listens only on itself, 
   assert.match(section, /if \(!await this\.askQuestion\(question\)\) \{\n\s+return;\n\s+\}\n\s+await this\.sendReplies\(how\);/);
   assert.match(section, /async markAll\(\) \{/);
   assert.match(section, /c\.status = 'approved';\n\s+if \(await this\.change\(c, \(\) => updateComment\(this\.prNumber, c\.id, \{ status: 'approved' \}, this\.repo\)\) === false\) \{/, 'one write each, the press\'s path');
-  assert.match(section, /this\.undo = \{ list: marked, at: this\.at \};/);
+  assert.match(section, /this\.undo = \{ list: marked \};/);
   assert.match(section, /`Marked \$\{ u\.list\.length \} good`/);
-  // The counts, emitted as they change, for a host that draws its own face.
+  // The counts, emitted as they change, for the host's face.
   assert.match(section, /tallyKey: \{\n\s+immediate: true,\n\s+handler\(\) \{\n\s+this\.\$emit\('tally', this\.tally\);/);
   assert.match(section, /emits: \[[^\]]*'tally'[^\]]*\]/);
 });
 
-test('FindingsSection: the host\'s hooks, the code switch, asking markers and gone drafts that count as to go', () => {
-  assert.match(section, /positionAttrs: \{\n\s+type: {4}Object,\n\s+default: \(\) => \(\{\}\),/);
+test('FindingsSection: the code switch, gone drafts that count as to go, and a drafted reply marked good moves on', () => {
   assert.match(section, /:code="code"/);
-  assert.match(section, /:data-pr-tracker-item="!walk && \(paged \|\| j === at\) \? '' : null"/);
-  assert.match(section, /return markersOf\(this\.counted\)\.map\(\(m, i\) => \(\{ \.\.\.m, asking: !!this\.items\[i\]\?\.asking \}\)\);/);
   assert.match(section, /return this\.items\.map\(\(c\) => \(c\.gone \? \{ \.\.\.c, drafts: \(c\.drafts \|\| \[\]\)\.map\(\(d\) => \(\{ \.\.\.d, status: 'pending' \}\)\) \} : c\)\);/);
-  assert.match(section, /return this\.isFindings && !this\.walk \? null : repliesTally\(this\.counted\);/, 'the walk has both');
-  // A drafted reply marked good in its card moves on as a finding does, with Undo.
+  assert.match(section, /replies\(\) \{\n\s+return repliesTally\(this\.counted\);/, 'the walk has both');
+  // A drafted reply marked good in its card moves on as a finding does, with Undo: each is a box of its own.
   assert.match(section, /@marked="\(draft\) => onDraftMarked\(c, draft\)"/);
-  assert.match(section, /this\.undo = \{ draft, at: this\.at \};\n(\s+\/\/[^\n]*\n)*\s+if \(markState\(c\) === 'good' \|\| this\.walk\) \{\n\s+if \(this\.paged \|\| this\.walk\) \{\n\s+this\.toNextToGo\(\);/, 'in the walk each draft is a box of its own');
-  assert.match(section, /card\?\.querySelector\?\.\('\[data-testid="dev-draft-good"\]\[aria-pressed="false"\]'\) \|\|\n\s+card\?\.querySelector\?\.\('\[data-testid="dev-draft-discard"\]'\)/);
+  assert.match(section, /this\.undo = \{ draft \};\n\s+this\.toNextToGo\(\);/);
+  assert.match(section, /const focus = el\.querySelector\('\[data-testid="finding-mark-good"\]'\) \|\| el\.querySelector\('\[data-testid="dev-draft-good"\]'\) \|\|\n\s+el\.querySelector\('\[data-testid="dev-draft-discard"\]'\)/, 'the box\'s Mark good focused, a gone draft\'s Discard');
 });
 
 test('the gone-draft rule counts the way the tracker says: to go, so nothing is ready to send', () => {

@@ -43,7 +43,7 @@ test('the layout is read from its ConfigMap through Steve, followed every few se
   assert.match(source, /const PATH = `\$\{ clusterBase\('local'\) \}\/v1\/configmaps\/\$\{ MY_WORK_LAYOUT\.namespace \}\/\$\{ MY_WORK_LAYOUT\.name \}`;/);
   assert.match(source, /export const LAYOUT_READ_MS = 4000;/);
   assert.match(source, /return everyWhileShown\(\(\) => \{\n\s+readLayout\(\);\n\s+\}, LAYOUT_READ_MS\);/);
-  assert.match(source, /if \(status === 404 \|\| status === 403\) \{\n\s+return '';/, 'no ConfigMap, or none this person may read, is the default');
+  assert.match(source, /if \(status === 404 \|\| status === 403\) \{\n\s+return \{ status \};/, 'no ConfigMap, or none this person may read, is the default');
   assert.match(source, /return \{ doc: jsyaml\.load\(text, \{ schema: jsyaml\.CORE_SCHEMA \}\), error: '' \};/, 'no tag turns into code');
   assert.match(source, /is not valid YAML\$\{ where \}/);
   assert.match(page, /this\.stopLayout = watchLayout\(\);/);
@@ -69,7 +69,7 @@ test('nothing on the page edits the layout: no edit mode, no prefs writes, no dr
 test('Customize is one card at the end of the column, naming widgets on the page, opening the agent with it unsent (onboarding P4, R14)', () => {
   assert.ok(!exists('components/home/LayoutPrompts.vue'), 'the copy rows are gone');
   assert.doesNotMatch(page, /HoverCard|customizeOpen|@mouseenter="showCustomize"/, 'no hover card and no phone dialog');
-  assert.match(page, /<Card\n\s+v-if="layoutSource\.read && widgets\.length"\n\s+data-testid="my-work-customize-card"/);
+  assert.match(page, /<Card\n\s+v-if="drawable && widgets\.length"\n\s+data-testid="my-work-customize-card"/);
   assert.match(page, /:options="\[\{ id: 'face', label: customize\.face \}\]"\n\s+:menu="customizeCaret"/);
   assert.match(page, /if \(!await requireSetup\(\['agent'\], 'An agent changes My Work\\'s layout for you\.'\)\) \{\n\s+return;\n\s+\}/);
   assert.match(page, /await startAgentConversationWith\(prompt, 'my-work-layout'\);/);
@@ -77,9 +77,9 @@ test('Customize is one card at the end of the column, naming widgets on the page
 });
 
 test('the widgets wait for the first read of the layout, so the page never draws the default first and an anchor finds the layout\'s own ids', () => {
-  assert.match(page, /<Stack\n\s+v-if="!layoutSource\.read"[\s\S]{0,120}data-testid="my-work-layout-reading"/);
-  assert.match(page, /'layoutSource\.read'\(read\) \{\n\s+if \(read\) \{\n\s+this\.\$nextTick\(\(\) => this\.focusHash\(\)\);/);
-  assert.match(page, /if \(layoutSource\.read\) \{\n\s+this\.focusHash\(\);/, 'on mount only when a read is already in hand');
+  assert.match(page, /<UiLoading\n\s+v-if="!drawable"[\s\S]{0,120}data-testid="my-work-layout-reading"/);
+  assert.match(page, /drawable\(now\) \{\n\s+if \(now\) \{\n\s+this\.\$nextTick\(\(\) => this\.focusHash\(\)\);/);
+  assert.match(page, /if \(this\.drawable\) \{\n\s+this\.focusHash\(\);/, 'on mount only when the layout is already known');
   assert.match(page, /v-else-if="!widgets\.length"[\s\S]{0,80}title="This layout has no widgets"/);
   // A connected person never sees "Connect GitHub" while their token is still being checked.
   assert.match(store, /if \(home\.setup && !home\.setup\.checked && !home\.setup\.untracked\) \{\n\s+return 'unknown';/);

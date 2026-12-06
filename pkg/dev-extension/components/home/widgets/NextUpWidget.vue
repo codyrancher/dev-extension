@@ -19,6 +19,7 @@ import {
 import ActionButton from '../../actions/ActionButton.vue';
 import NextUpFilterBar from '../NextUpFilterBar.vue';
 import QueueSyncLine from '../QueueSyncLine.vue';
+import NextUpSkeleton from '../NextUpSkeleton.vue';
 import {
   actionButton, actionOf, actionPrompt, placeActionId, SHIPPED_ACTIONS,
 } from '../../../action-registry.mjs';
@@ -104,7 +105,8 @@ import { identityFromName } from '../../../workspace-identity.mjs';
 import { docsWorkspaceOf, docsWorkSkillFor } from '../../../docs-work.mjs';
 
 // Loaded on the first press that opens a workspace: nothing of the workspace page is fetched while nobody asks.
-const WorkspaceModal = defineAsyncComponent(() => import('../../WorkspaceModal.vue'));
+const loadWorkspaceModal = () => import('../../WorkspaceModal.vue');
+const WorkspaceModal = defineAsyncComponent(loadWorkspaceModal);
 
 /** How long an outcome row stays before the space it keeps collapses, and how long the collapse takes (resolve-in-card.md §2). */
 const OUTCOME_MS = 6000;
@@ -191,7 +193,7 @@ export default {
   components: {
     Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiQuote, UiSkeleton, ActionButton, UiSplitButton,
     UiText, WorkspaceModal,
-    NextUpFilterBar, QueueSyncLine, WorkbenchViews, WorkbenchFilterField, SnoozeReasonsModal, SnoozedSection,
+    NextUpFilterBar, NextUpSkeleton, QueueSyncLine, WorkbenchViews, WorkbenchFilterField, SnoozeReasonsModal, SnoozedSection,
   },
 
   props: {
@@ -886,6 +888,20 @@ export default {
   },
 
   watch: {
+    /**
+     * Once the list is drawn, the code a card's press opens (the workspace modal and the page in it) is fetched, so a
+     * press opens the modal at once rather than after a download (the person, 2026-12-06).
+     */
+    loading: {
+      immediate: true,
+      handler(now) {
+        if (!now) {
+          loadWorkspaceModal();
+          workspaceEmbeds();
+        }
+      },
+    },
+
     /** The saved view in use, by name, for the Assistant's "This view · Fleet". */
     assistantViewName: {
       handler(name) {
@@ -2560,40 +2576,15 @@ export default {
           </UiText>
 
           <!--
-            Loading: three decision cards in the tier's own shape (nextup-cards-v3.md §2.5), a title bar, a prep bar and
-            the action's bar, so nothing moves when the list lands.
+            Loading: the filter bar's lines and three decision cards in the tier's own shape (NextUpSkeleton), the same
+            picture the frame drew before this widget's code had loaded, so nothing moves when the list lands.
           -->
           <!-- The first read after Connect GitHub, with its seconds so far (2026-12-01b, N7). -->
           <QueueSyncLine v-if="syncing" />
-          <UiList
+          <NextUpSkeleton
             v-if="loading || (syncing && !flat.length)"
-            grid
-            :max-cols="1"
-            label="Workbench, loading"
-          >
-            <UiItemCard
-              v-for="n in 3"
-              :key="n"
-              layout="decision"
-              tone="muted"
-              data-testid="next-up-skeleton"
-            >
-              <template #title>
-                <UiSkeleton width="60%" />
-              </template>
-              <template #excerpt>
-                <UiSkeleton width="40%" />
-              </template>
-              <template #footer>
-                <UiDecisionStack>
-                  <UiSkeleton
-                    size="control"
-                    width="100%"
-                  />
-                </UiDecisionStack>
-              </template>
-            </UiItemCard>
-          </UiList>
+            :filters="loading && !syncing"
+          />
 
             <!-- GitHub could not be read: said over what was there (the designer's §10), agents still listed. -->
             <UiItemCard
@@ -3273,7 +3264,7 @@ export default {
                         @extra="pick(item, $event)"
                       >
                         <template #default="{ face }">
-                          <!-- A count not read yet is a placeholder, never a label without it ("Go through findings"). -->
+                          <!-- A count not read yet is a placeholder, never a label without it ("Review findings"). -->
                           <UiSkeleton
                             v-if="face && !face.label"
                             width="120px"

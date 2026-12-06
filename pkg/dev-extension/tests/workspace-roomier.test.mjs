@@ -77,14 +77,15 @@ test('a dialog keeps the latest claimant per slot, so a findings footer leaves a
   assert.doesNotMatch(modal, /headOwner/);
 });
 
-test('one findings section, the workspace\'s, with its decision in the sheet\'s footer', () => {
+test('one findings section, the pull request view\'s walk: the rail draws none since the sheet went (2026-12-06)', () => {
   const section = read('components/review/FindingsSection.vue');
   const rail = read('components/WorkspaceRail.vue');
-  assert.match(rail, /<FindingsSection\n\s+v-else-if="item\.kind === 'comments'"/);
-  assert.doesNotMatch(read('components/WorkspacePr.vue'), /findingsLayout|layout === 'findings'/, 'no second findings component');
+  const pr = read('components/WorkspacePr.vue');
+
+  assert.doesNotMatch(rail, /FindingsSection/, 'the rail draws no findings sheet');
+  assert.doesNotMatch(pr, /findingsLayout|layout === 'findings'/, 'no second findings component');
   assert.doesNotMatch(rail, /<ThreadCard|<Pager|postAllFindings|findingsToPost/, 'the rail draws no second copy');
-  // Where you are at the top, sticky; one finding's actions with Delete behind ⋯ and asking first.
-  assert.match(section, /<StickyBar\n\s+v-if="positioned[^\n]*"\n\s+controls/);
+  // One finding's actions with Delete behind ⋯ and asking first.
   assert.match(section, /:items="\[\{ id: 'delete', label: 'Delete finding', icon: 'icon-delete', danger: true, testid: 'finding-delete' \}\]"/);
   assert.match(section, /title: {8}'Delete this finding\?',\n\s+message: {6}'It hasn\\'t been posted, and deleting it can\\'t be undone\.',/);
   assert.match(section, /\{\{ c\.status === 'approved' \? 'Marked good' : 'Mark good' \}\}/);
@@ -95,14 +96,12 @@ test('one findings section, the workspace\'s, with its decision in the sheet\'s 
   assert.match(section, /<UiButton\n\s+v-if="narrow"\n\s+size="large"\n\s+variant="danger"\n\s+:disabled="busy === c\.id"\n\s+data-testid="finding-delete"\n\s+@click="deleteFinding\(c\)"\n\s+>\n\s+Delete\n\s+<\/UiButton>\n\s+<UiMenu\n\s+v-else/);
   assert.equal((section.match(/variant="danger"/g) || []).length, 1, 'nothing else destructive in sight');
   // Mark good goes on to the next one to go, with Undo.
-  assert.match(section, /this\.undo = \{ c, at: this\.at \};\n\s+if \(this\.paged \|\| this\.walk\) \{\n\s+this\.toNextToGo\(\);/);
+  assert.match(section, /this\.undo = \{ c \};\n\s+this\.toNextToGo\(\);/);
   assert.match(section, /return u\?\.list && u\.list\.length > 1 \? `Marked \$\{ u\.list\.length \} good` : 'Marked good';/);
   assert.match(section, /\{\{ undoSaid \}\}\n\s+<\/UiText>\n\s+<UiButton\n\s+variant="link"\n\s+size="xs"\n\s+data-testid="finding-undo"/);
-  // J, K and N, never while typing.
-  assert.match(section, /if \(t\?\.closest\?\.\('input, textarea, select, \[contenteditable="true"\], \[contenteditable=""\]'\)\) \{\n\s+return;/);
-  assert.match(section, /if \(key === 'j'\) \{\n\s+this\.go\(this\.at \+ 1\);\n\s+\} else if \(key === 'k'\) \{\n\s+this\.go\(this\.at - 1\);\n\s+\} else if \(key === 'n'\) \{\n\s+this\.toNextToGo\(\);/);
-  // A phone: one full-width button, and Post is an action sheet of the verdicts that is its own confirmation.
-  assert.match(section, /v-if="decideSheet && decideMenu\.length"[\s\S]{0,200}One review on GitHub\. There\\'s no unposting\./, 'a phone\'s caret is an action sheet');
+  // J, K and N are the view's, in its Conversation tab, never while typing.
+  assert.match(pr, /if \(event\.defaultPrevented \|\| event\.altKey \|\| event\.ctrlKey \|\| event\.metaKey \|\| !el \|\| el\.isContentEditable \|\| \/\^\(INPUT\|TEXTAREA\|SELECT\)\$\/\.test\(el\.tagName\)\) \{/);
+  assert.match(pr, /if \(event\.key === 'n'\) \{\n\s+walkRef\.value\.next\(\);\n\s+\} else \{\n\s+walkRef\.value\.step\(event\.key === 'j' \? 1 : -1\);/);
 });
 
 test('the stage\'s actions are one split button at the right end of the row, the links on the left', () => {

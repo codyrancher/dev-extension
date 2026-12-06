@@ -11,11 +11,10 @@ test('swipeDirection distinguishes horizontal page swipes from vertical scrolls 
   assert.equal(swipeDirection(5, -120), 0, 'vertical scroll is ignored');
 });
 
-test('one pager, UiPager in ui/base: DevTable\'s range form and the findings section\'s markers', () => {
+test('one pager, UiPager in ui/base: DevTable\'s range form and its markers form', () => {
   const read = (file) => fs.readFileSync(new URL(`../${ file }`, import.meta.url), 'utf8');
   const table = read('components/ui/DevTable.vue');
   const pager = read('ui/base/UiPager.vue');
-  const section = read('components/review/FindingsSection.vue');
 
   assert.ok(!fs.existsSync(new URL('../components/ui/Pager.vue', import.meta.url)), 'moved into the library');
   assert.match(read('ui/base/index.ts'), /export \{ default as UiPager \} from '\.\/UiPager\.vue';/);
@@ -23,8 +22,9 @@ test('one pager, UiPager in ui/base: DevTable\'s range form and the findings sec
   assert.match(table, /attachPageSwipe/);
   // A table keeps its look: First, Previous, the range, Next, Last.
   assert.match(pager, /data-testid="pagination-first"[\s\S]*data-testid="pagination-prev"[\s\S]*ui-pager__label[\s\S]*data-testid="pagination-next"[\s\S]*data-testid="pagination-last"/);
-  // Findings: icon buttons named for the noun and a numbered box per item at every count (the person, 2026-11-27:
+  // Markers: icon buttons named for the noun and a numbered box per item at every count (the person, 2026-11-27:
   // "go back to the boxes"), wrapping on a desktop and scrolling inside their row on a phone, the current one in view.
+  // The findings sheet paged with them until it went (2026-12-06); the walk's boxes are UiAttentionStrip's.
   assert.match(pager, /<UiIconButton\n\s+icon="icon-chevron-left"\n\s+tone="default"\n\s+:aria-label="`Previous \$\{ noun \}`"/);
   assert.doesNotMatch(pager, /picker|UiMenu|UiActionSheet|\bmax:/, 'no picker form');
   assert.match(pager, /&__markers \{\n\s+display: {5}flex;\n\s+flex-wrap: {3}wrap;/);
@@ -37,28 +37,24 @@ test('one pager, UiPager in ui/base: DevTable\'s range form and the findings sec
   assert.match(pager, /&--on \{\n\s+box-shadow: {2}inset 0 0 0 2px var\(--dev-accent\);/);
   assert.match(pager, /&--good \{\n\s+border-color: var\(--status-done\);/);
   assert.doesNotMatch(pager, /--warning|pr-warning/);
-  assert.match(section, /<UiPager\n\s+v-if="paged"[\s\S]{0,200}:items="markers"\n\s+:noun="isFindings \? 'finding' : 'thread'"/);
 });
 
-test('a marker\'s name says its place, whether it still needs you, and which is current', async() => {
-  const { markersOf, markState, nextToGo, countLine } = await import('../review-findings.ts').catch(() => ({}));
+test('a finding\'s mark says whether it still needs you, and the count line counts them', async() => {
+  const { markState, countLine } = await import('../review-findings.ts').catch(() => ({}));
 
   // review-findings.ts is TypeScript; its rules are mirrored by name here where node cannot load it.
-  if (!markersOf) {
+  if (!markState) {
     const src = fs.readFileSync(new URL('../review-findings.ts', import.meta.url), 'utf8');
 
     assert.match(src, /return c\.answered \|\| c\.status === 'skipped' \? '' : c\.status === 'approved' \? 'good' : 'todo';/);
     assert.match(src, /return `All \$\{ tally\.all \} marked good\$\{ skipped \}`;/);
     assert.match(src, /return `\$\{ tally\.good \} \$\{ short \? 'good' : 'marked good' \} · \$\{ tally\.all - tally\.good \} to go\$\{ skipped \}`;/);
-    assert.match(src, /const i = \(from \+ step\) % items\.length;/, 'N goes round');
 
     return;
   }
-  const items = [{ local: true, status: 'approved' }, { local: true, status: 'pending' }];
-
-  assert.deepEqual(markersOf(items).map((m) => m.state), ['good', 'todo']);
+  assert.equal(markState({ local: true, status: 'approved' }), 'good');
+  assert.equal(markState({ local: true, status: 'pending' }), 'todo');
   assert.equal(markState({ local: true, answered: true }), '');
-  assert.equal(nextToGo(items, 1), 1);
   assert.equal(countLine({ all: 2, good: 1 }), '1 marked good · 1 to go');
 });
 

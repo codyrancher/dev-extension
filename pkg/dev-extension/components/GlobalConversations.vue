@@ -17,7 +17,7 @@
 // The conversations are the drawer's own (panelSessions), in the order the drawer last had them,
 // so the same three show up in the same order on both.
 import {
-  Box, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSpinner, UiSplitButton, UiText,
+  Box, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiText,
 } from '../ui';
 import PodTerminal from './PodTerminal';
 import ConversationModal from './ConversationModal.vue';
@@ -45,7 +45,7 @@ export default {
   name: 'GlobalConversations',
 
   components: {
-    Box, ConversationModal, NewConversationModal, PodTerminal, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSpinner, UiSplitButton, UiText,
+    Box, ConversationModal, NewConversationModal, PodTerminal, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiText,
   },
 
   emits: ['close'],
@@ -54,6 +54,8 @@ export default {
     return {
       sessions:   [],
       loading:    true,
+      /** How many rows the list had last time (page-memory.mjs): the rows held while it is read, so New conversation stays put. */
+      lastCount:  Math.min(8, Number(readKept('conversations-count')) || 3),
       error:      '',
       /** Which CLI the plain press of "New conversation" uses; '' reads as claude. */
       defaultCli: '',
@@ -172,6 +174,7 @@ export default {
           this.error = `The agent has no Rancher identity: ${ e?.message || e }`;
         });
         this.sessions = arrange(await panelSessions(), readDrawerState().order || []);
+        writeKept('conversations-count', String(this.sessions.length));
         // The conversation open over the list before this tab was reloaded, opened again while it lasts.
         const kept = readKept('conversations-chat', 'session');
 
@@ -355,11 +358,20 @@ export default {
         >
           {{ error }}
         </UiText>
-        <UiSpinner
+        <!-- The rows' places while the agent pod is read, as many as last time, so the list lands where they stood. -->
+        <Stack
           v-if="loading && !sessions.length"
-          size="sm"
-          label="Reading the agent pod"
-        />
+          gap="3"
+          aria-busy="true"
+          data-testid="conversations-loading"
+        >
+          <UiSkeleton
+            v-for="n in lastCount"
+            :key="n"
+            size="control"
+            width="100%"
+          />
+        </Stack>
         <UiText
           v-else-if="!sessions.length"
           as="p"

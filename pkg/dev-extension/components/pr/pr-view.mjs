@@ -8,7 +8,7 @@
 import { isBot } from '../../stage-derive.mjs';
 import { actionApplies, ciStateOf } from '../../action-applies.mjs';
 import { docsWorkCodeRepoOf } from '../../docs-work.mjs';
-import { replyEffect, bothEffect } from '../../review-post.mjs';
+import { replyEffect, bothEffect, postEffect } from '../../review-post.mjs';
 
 /** The pull request's state as GitHub labels it: a draft is open, but it is the draft that matters. */
 export function prState(meta = {}) {
@@ -806,7 +806,7 @@ export function prFace(state = {}) {
 }
 
 /**
- * "Go through 3 findings and 2 replies": what the Conversation tab's boxes still have to go, findings and drafted
+ * "Review 3 findings and 2 replies": what the Conversation tab's boxes still have to go, findings and drafted
  * replies together, since they are gone through in one walk (2026-12-05).
  */
 function goThroughWords(findings, replies) {
@@ -815,7 +815,7 @@ function goThroughWords(findings, replies) {
     toGo(replies) ? plural(toGo(replies), 'reply', 'replies') : '',
   ].filter(Boolean);
 
-  return `Go through ${ parts.join(' and ') }`;
+  return `Review ${ parts.join(' and ') }`;
 }
 
 function faceOf(state) {
@@ -989,8 +989,11 @@ export function prMenu(state = {}) {
       const used = state.own ? '' : faceVerdict(state);
       const rows = state.own ? POST_ROWS.filter((r) => r.verdict === 'postComments') : POST_ROWS;
 
-      // Beside drafted replies each row counts what it posts, so posting the findings alone reads as that.
-      first.push(...rows.filter((r) => r.verdict !== used).map((r) => ({ id: `post:${ r.verdict }`, label: replies?.all ? findingsAlone(r.verdict, findings.all) : r.label })));
+      // Beside drafted replies each row counts what it posts, so posting the findings alone reads as that; its second
+      // line says what GitHub records (R27), as the findings sheet's caret did until it went (2026-12-06).
+      first.push(...rows.filter((r) => r.verdict !== used).map((r) => ({
+        id: `post:${ r.verdict }`, label: replies?.all ? findingsAlone(r.verdict, findings.all) : r.label, description: postEffect(r.verdict, findings.all),
+      })));
       if (replies?.all && !toGo(replies)) {
         first.push({
           id: 'post-all-comments', label: `Post ${ plural(findings.all, 'finding') } and ${ plural(replies.all, 'reply', 'replies') } as comments only`, description: bothEffect(findings.all, replies.all),
@@ -1003,7 +1006,7 @@ export function prMenu(state = {}) {
     // Never on the person's own pull request (GitHub refuses it), and not once every finding is skipped: that is
     // this row already pressed.
     if (!state.own && !(findings && !findings.all && findings.skipped)) {
-      first.push({ ...SHIP_WITHOUT });
+      first.push({ ...SHIP_WITHOUT, description: postEffect('ship', findings?.all || 0) });
     }
     if (state.own && can('rerequest') && !replies && not('rerequest')) {
       first.push({ id: 'rerequest', label: 'Re-request review…' });
@@ -1395,6 +1398,34 @@ export function tabName(name = '') {
   const n = String(name || '');
 
   return ['findings', 'replies'].includes(n) ? 'conversation' : PR_TABS.includes(n) ? n : '';
+}
+
+/**
+ * The tab a link's place (`?focus=`, WorkspacePr's jumpToKey) is on, known before anything of the pull request is read,
+ * so the view's first frame is that tab and never another first (the person, 2026-12-06: "less popping, especially when
+ * linking to modals"). '' when only what is read can say: an activity entry, the face, the code since a review.
+ */
+export function focusTab(focus = '') {
+  const key = String(focus || '');
+
+  if (key.startsWith('tab:')) {
+    return tabName(key.slice('tab:'.length));
+  }
+  if (key.startsWith('check:')) {
+    return 'checks';
+  }
+  if (key === 'commits:since-review' || key.startsWith('c:')) {
+    return 'commits';
+  }
+  if (['reviewers', 'approvals', 'description', 'summary', 'checklist'].includes(key)) {
+    return 'overview';
+  }
+  // The walk's: a finding, a drafted reply, a thread, a review, a discussion, and every "first thing that needs you".
+  if (/^(filter|first|discussion):/.test(key) || ['post', 'verdict', 'send', 'your-review'].includes(key) || /^(l|rd|t|r):|^review-/.test(key) || (/^u:/.test(key) && !/^u:e:/.test(key))) {
+    return 'conversation';
+  }
+
+  return '';
 }
 
 /**

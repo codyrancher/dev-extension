@@ -11,7 +11,7 @@
 import { NarrowMixin } from '../design/narrow';
 import {
   Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiText, UiDialog, UiSplitButton,
-  UiSkeleton, UiEmptyState,
+  UiLoading, UiEmptyState,
 } from '../ui';
 import HomeFrame from '../components/home/HomeFrame.vue';
 import TrustSheet from '../components/trust/TrustSheet.vue';
@@ -28,6 +28,10 @@ import { requireSetup } from '../home/setup-gate';
 import { WIDGETS } from '../home/widgets';
 import { startAgentConversationWith } from '../overlay';
 import { ago } from '../chat-state.mjs';
+import { readKept, writeKept } from '../page-memory.mjs';
+import {
+  FACTS_KEPT, FACTS_WAIT_MS, factsFromKept, keptFacts, factsToDraw,
+} from '../my-work-cache.mjs';
 
 
 /** How long an old tab's link keeps its widget in view while the widgets above it fill in. */
@@ -45,7 +49,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiText, UiDialog, UiSplitButton, UiSkeleton, UiEmptyState, HomeFrame, TrustSheet,
+    Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiText, UiDialog, UiSplitButton, UiLoading, UiEmptyState, HomeFrame, TrustSheet,
   },
 
   data() {
@@ -63,6 +67,10 @@ export default {
       emptyPrompt:  EMPTY_PROMPT,
       cardError:    '',
       customize:    FIRST_RUN_CUSTOMIZE,
+      /** Which widgets the layout drew on this browser's last visit hung on these (my-work-cache.mjs). */
+      keptFacts:    factsFromKept(readKept(FACTS_KEPT)),
+      /** Setup's first read has been waited for long enough (FACTS_WAIT_MS): draw with what is known. */
+      factsWaited:  false,
     };
   },
 
@@ -91,9 +99,41 @@ export default {
       return firstStepsShown();
     },
 
+    /** Whether the facts below are read yet: setup's sources (checked, or not followed) and the person's prefs. */
+    factsKnown() {
+      return !!home.setup && (!!home.setup.checked || !!home.setup.untracked) && home.prefs !== null;
+    },
+
+    /** What decides which of the layout's widgets are drawn, as read now. */
+    liveFacts() {
+      const github = serviceState('github');
+
+      return {
+        setupReady: this.setupReady && !this.firstSteps, jiraConnected: this.jiraConnected, github: github !== 'todo' && github !== 'failed',
+      };
+    },
+
+    /**
+     * The facts the widgets are drawn with (my-work-cache.mjs factsToDraw): as read, once they are; until then as they
+     * were on this browser's last visit, so Get set up or SURE bugs does not appear a second after the page; with
+     * nothing kept, none, and the page waits for them (at most FACTS_WAIT_MS) rather than draw a list that changes.
+     */
+    facts() {
+      return factsToDraw({
+        live: this.liveFacts, liveKnown: this.factsKnown, kept: this.keptFacts, waited: this.factsWaited,
+      });
+    },
+
+    /** The layout is known (read, or kept from the last visit) and so is what decides its widgets: draw them. */
+    drawable() {
+      return layoutSource.known && !!this.facts;
+    },
+
     layout() {
+      const facts = this.facts || this.liveFacts;
+
       return layoutOf(layoutSource.doc, {
-        setupReady: this.setupReady && !this.firstSteps, setupJustDone: this.setupWasOpen && this.setupReady, jiraConnected: this.jiraConnected,
+        setupReady: facts.setupReady, setupJustDone: this.setupWasOpen && this.setupReady, jiraConnected: facts.jiraConnected,
       });
     },
 
@@ -108,8 +148,7 @@ export default {
 
     widgets() {
       // Dependabot is not drawn before GitHub is connected (onboarding P3, the design's 2.2): it has nothing to say.
-      const github = serviceState('github');
-      const connected = github !== 'todo' && github !== 'failed';
+      const connected = (this.facts || this.liveFacts).github;
 
       return this.layout.widgets.filter((w) => !this.dismissed[w.id] && (connected || w.type !== 'dependabot'));
     },
@@ -220,11 +259,26 @@ export default {
       this.focusHash();
     },
 
-    // The widgets are drawn once the layout has been read (found, none, or not readable), so an old
+    // The widgets are drawn once the layout is known (kept, found, or none) and so is what decides them, so an old
     // tab's address or one of the layout's own ids is looked for in the layout that will stay.
-    'layoutSource.read'(read) {
-      if (read) {
+    drawable(now) {
+      if (now) {
         this.$nextTick(() => this.focusHash());
+      }
+    },
+
+    // Kept for the next visit once read: the widgets it draws then are these.
+    liveFacts: {
+      handler(now) {
+        if (this.factsKnown) {
+          writeKept(FACTS_KEPT, keptFacts(now));
+        }
+      },
+      deep: true,
+    },
+    factsKnown(known) {
+      if (known) {
+        writeKept(FACTS_KEPT, keptFacts(this.liveFacts));
       }
     },
 
@@ -236,12 +290,16 @@ export default {
 
   mounted() {
     this.stopLayout = watchLayout();
-    if (layoutSource.read) {
+    this.factsTimer = setTimeout(() => {
+      this.factsWaited = true;
+    }, FACTS_WAIT_MS);
+    if (this.drawable) {
       this.focusHash();
     }
   },
 
   beforeUnmount() {
+    clearTimeout(this.factsTimer);
     this.releaseSources?.();
     this.stopLayout?.();
     this.stopHold?.();
@@ -447,19 +505,18 @@ export default {
         {{ queueNote }}
       </UiText>
 
-      <Stack
-        v-if="!layoutSource.read"
-        gap="4"
-        aria-busy="true"
+      <!--
+        Nothing drawn that is about to be replaced (the person, 2026-12-06): until the layout and what decides its
+        widgets are known - kept from this browser's last visit, or read - a neutral loader holds the page, never the
+        built-in default, which is drawn only when the cluster says there is no layout of its own.
+      -->
+      <UiLoading
+        v-if="!drawable"
+        inline
+        min-height="60vh"
+        label="Reading My Work…"
         data-testid="my-work-layout-reading"
-      >
-        <UiSkeleton
-          v-for="n in 3"
-          :key="n"
-          size="control"
-          width="100%"
-        />
-      </Stack>
+      />
       <UiEmptyState
         v-else-if="!widgets.length"
         icon="icon-list-flat"
@@ -498,7 +555,7 @@ export default {
 
       <!-- Customize (onboarding P4, R14): what can change, how, and that the layout is everyone's. -->
       <Card
-        v-if="layoutSource.read && widgets.length"
+        v-if="drawable && widgets.length"
         data-testid="my-work-customize-card"
       >
         <Row

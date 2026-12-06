@@ -26,11 +26,11 @@ test('one component: the Conversation tab\'s walk is FindingsSection, and LocalC
   // One section for the findings and the drafted replies together (the walk, 2026-12-05), deciding through the header.
   assert.equal((template.match(/<FindingsSection\b/g) || []).length, 1, 'one section, not one per kind');
   assert.match(template, /<FindingsSection\n\s+v-if="walkItem"\n\s+ref="walkRef"\n\s+walk\n/);
-  assert.match(template, /ref="walkRef"[\s\S]{0,700}decision="host"/);
+  assert.doesNotMatch(template, /decision="host"/, 'the walk has only one host since the findings sheet went (2026-12-06)');
   assert.match(template, /:section="\{ id: 'pr-conversation', title: 'Conversation' \}"/);
   assert.match(template, /v-if="detail && tab === 'conversation'"\n\s+id="pr-view-conversation"\n\s+role="tabpanel"[\s\S]{0,1600}<FindingsSection/);
   assert.doesNotMatch(template, /data-pr-tracker-box|tab === 'findings'|tab === 'replies'/, 'no tracker over the tabs, no Findings or Replies tab');
-  // Findings come from the rail's own builder, so both hosts draw the same objects.
+  // Findings come from the rail's own builder, so the view draws what the rail counts.
   assert.match(pr, /findingsItem\(\{ \.\.\.detail\.value, localComments: localComments\.value \}, \{ pr: number\.value, repo: repo\.value, kinds: kinds\.value \}\)/);
 });
 
@@ -68,7 +68,8 @@ test('one scroller, the bands in order, the tab bar in a StickyBar, Files as tal
   assert.ok(at('data-testid="pr-status"') < at('<StickyBar'), 'the summary\'s sentence, then the tabs');
   assert.ok(at('<StickyBar') < at('layout="strip"'), 'the tabs, then the reviewers in Overview');
   assert.ok(at('<StickyBar') < at('id="pr-view-conversation"'), 'the tabs, then the conversation');
-  assert.match(template, /<StickyBar\n\s+v-if="detail"\n\s+controls\n\s+>[\s\S]{0,200}<Row[\s\S]{0,200}<UiTabBar[\s\S]{0,100}size="sm"/);
+  // Drawn while the pull request is read too (PrViewLoading under it), so the tabs are where they will be from the first frame.
+  assert.match(template, /<StickyBar\n\s+v-if="detail \|\| !error"\n\s+controls\n\s+>[\s\S]{0,200}<Row[\s\S]{0,200}<UiTabBar[\s\S]{0,100}size="sm"/);
   // On a phone the row is the bar's width, so the section switcher UiTabBar draws there is (the person, 2026-12-04).
   assert.match(template, /<Row\n\s+gap="2"\n\s+align="center"\n\s+:fill="sheetNarrow"\n\s+>\n\s+<UiTabBar/);
   assert.match(template, /:min-height="`\$\{ filesHeight \}px`"\n\s+:max-height="`\$\{ filesHeight \}px`"/);
@@ -96,7 +97,11 @@ test('the conversation: one walk with no sections or filters, the ⓘ popover be
   assert.doesNotMatch(pr, /feedSections|sectionShown|setSectionKinds|chipCounts|filterEntries/);
   assert.match(template, /icon="icon-info"\n\s+size="md"\n\s+aria-label="Keyboard shortcuts"/);
   assert.doesNotMatch(template, /J and K go to/);
-  assert.match(template, /:clamp="descWhole \? '' : '160px'"\n\s+clamp-label="Show the whole description"/);
+  // The description is drawn whole, always (the person, 2026-12-06: "show the full summary without clicking on an
+  // expand link"): no clamp, no link, and no state for one.
+  assert.match(template, /<UiRichText\n\s+:html="description\.html"\n\s+@click="emit\('body-click', \$event, description\)"/);
+  assert.doesNotMatch(template, /:clamp=|clamp-label=|Show the whole description/);
+  assert.doesNotMatch(pr, /descOpen|descWhole/);
   // Once the grid has scrolled away the boxes go on in the tab bar's StickyBar, condensed to one row.
   assert.match(template, /v-if="tab === 'conversation' && walkBoxList\.length && !walkGrid"[\s\S]{0,200}<UiAttentionStrip\n\s+condensed\n\s+:items="walkBoxList"\n\s+:current="walkAt"/);
   // The bar fills the rest of the row (the person, 2026-12-05: "just have the pagination fill the row").

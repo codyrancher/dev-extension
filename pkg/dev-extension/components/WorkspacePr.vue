@@ -78,14 +78,16 @@ import { githubStore } from '../github-store';
 import { numberTaskBoxes } from '../pr-body.mjs';
 import { readCommentStyle } from '../comment-style';
 import { takeConversationFocus } from '../chat-focus';
-import { attend, announce } from '../design/attention';
+import {
+  attend, announce, attended, clearAttention,
+} from '../design/attention';
 import { taskDone } from '../task-done';
 import { requireSetup } from '../setup-status';
 import { readKept, writeKept } from '../page-memory.mjs';
 import { LINK_WAIT_MS } from '../workspace-link.mjs';
 import { conversationUnread } from '../conversation-unread.mjs';
 import { discussionSessionsKnown } from '../discussion-button.mjs';
-import { onReadMarks } from '../conversation-reads';
+import { onReadMarks, markConversationRead } from '../conversation-reads';
 import {
   repliesTally, itemTally, shipWithoutQuestion, shippedLine, postFindings, uploadsIn, uploadBlocker
 } from '../review-findings';
@@ -99,8 +101,9 @@ import {
 import {
   prState, reviewerStates, checkRows, threadStates, timeline, discussionsFound, draftsBeyondThreads, sinceReviewOf,
   prStatusLine, prFace, prMenu, viewFacts, feedEntries, rerequestEligible, collapsedDiscussions,
-  feedRow, entryKind, FEED_KINDS, entryTab, linkHome, prTabs, tabName
+  feedRow, entryKind, FEED_KINDS, entryTab, linkHome, prTabs, tabName, focusTab
 } from './pr/pr-view.mjs';
+import PrViewLoading from './pr/PrViewLoading.vue';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -209,8 +212,18 @@ let stopPr: (() => void) | null = null;
 /** Set before the hub is touched, so the awaited half of `onMounted` cannot subscribe after this is gone. */
 let unmounted = false;
 
-/** The tab on show, and the views' extra reads: each review's words, every check, each thread's state. */
-const tab = ref<'overview' | 'conversation' | 'commits' | 'checks' | 'files'>('conversation');
+/**
+ * The tab on show, and the views' extra reads: each review's words, every check, each thread's state. A link that names
+ * a place opens on that place's tab from the first frame (pr-view.mjs focusTab), never on another first.
+ */
+const tab = ref<'overview' | 'conversation' | 'commits' | 'checks' | 'files'>((focusTab(props.focus) || 'conversation') as 'conversation');
+/**
+ * Whether the tab is settled: named by the link, kept from the last visit, picked, or decided once the pull request is
+ * read (a first look opens on Overview). Until it is, the tab bar the view loads under marks none, rather than mark one
+ * it will move off.
+ */
+const tabDecided = ref(!!focusTab(props.focus));
+const shownTab = computed(() => (tabDecided.value || detail.value ? tab.value : ''));
 const ghReviews = ref<Json[] | null>(null);
 const runs = ref<Json[] | null>(null);
 const threadList = ref<Json[]>([]);
@@ -399,6 +412,7 @@ async function begin() {
     // A first look with nothing of the person's yet opens on the description, which is Overview's (§7.3).
     tab.value = 'overview';
   }
+  tabDecided.value = true;
   readCommentStyle().then((style: Json) => {
     commentStyle.value = style;
   }).catch(() => {});
@@ -1426,7 +1440,8 @@ async function rerunFailed() {
 }
 
 // ── Narrow screens: the file tree is opened from a button rather than sitting above the diff ──
-const isNarrow = ref(false);
+// Decided before the first frame (design/narrow.ts), so a phone never draws the wide view first.
+const isNarrow = ref(viewportIsNarrow());
 let narrowMq: MediaQueryList | null = null;
 const onNarrow = (e: MediaQueryListEvent | MediaQueryList) => {
   isNarrow.value = e.matches;
@@ -1679,10 +1694,12 @@ function restoreUiState() {
     if (s.showReviewPanel) {
       showReviewPanel.value = true;
     }
-    // The Findings and Replies tabs kept before 2026-12-05 are the Conversation tab's now (pr-view.mjs tabName).
-    if (tabName(s.tab)) {
+    // The Findings and Replies tabs kept before 2026-12-05 are the Conversation tab's now (pr-view.mjs tabName). A
+    // link's place is on a tab of its own, which the kept one does not override.
+    if (tabName(s.tab) && !focusTab(props.focus)) {
       tab.value = tabName(s.tab) as typeof tab.value;
       tabRestored = true;
+      tabDecided.value = true;
     }
     for (const [key, session] of s.threads || []) {
       threadDiscussing[key] = true;
@@ -2280,8 +2297,6 @@ const currentKey = ref('');
 /** The keyboard's ⓘ popover. */
 const keysOpen = ref(false);
 const keysButton = ref<Json>(null);
-/** The description opened whole by a link (`description`, `checklist`). */
-const descOpen = ref(false);
 /** The person's latest review of it, if they have one: what "since your review" and "You asked for changes" are about. */
 const myReview = computed(() => {
   const me = viewerLogin().toLowerCase();
@@ -2292,9 +2307,8 @@ const myReview = computed(() => {
 
   return mine ? { state: String(mine.state).toUpperCase(), at: mine.submittedAt } : null;
 });
-/** A first review with nothing filed and no run: the one time the description is drawn whole and landed on (§7.3). */
+/** A first review with nothing filed and no run: the one time the view opens on the description (§7.3). */
 const firstReview = computed(() => !ownPr.value && !localComments.value.length && !run.value && !myReview.value);
-const descWhole = computed(() => descOpen.value || firstReview.value);
 
 function setRow(key: string, open: boolean) {
   openRows[key] = open;
@@ -2516,7 +2530,7 @@ function withWalk(then: (walk: Json) => void, tries = 0) {
   }, tries ? 300 : 30));
 }
 
-/** "Go through N": the Conversation tab, landed on the box in view if it is still to go, else the next one, its Mark good focused. */
+/** "Review N": the Conversation tab, landed on the box in view if it is still to go, else the next one, its Mark good focused. */
 function goThrough() {
   withWalk((walk) => walk.toGo());
 }
@@ -2894,10 +2908,9 @@ function landReviewers() {
   });
 }
 
-/** The description, whole, landed (`description`, `summary`, `checklist`). */
+/** The description, landed (`description`, `summary`, `checklist`). */
 function landDescription() {
   whenRead(() => {
-    descOpen.value = true;
     openSummary();
     landEl(() => elOf(rootEl.value)?.querySelector?.('[aria-label="Description"]') as HTMLElement | null, String(description.value?.text || '').trim() ? 'Description' : 'Description is empty');
   });
@@ -2931,10 +2944,105 @@ function landDiscussion(key: string) {
 
     if (spot) {
       landWalk(spot, said);
+      landTurn(key);
     } else {
       landNeedsYou('Couldn\'t find that comment; showing the first that needs you.');
     }
   });
+}
+
+/**
+ * A discussion a link named, switched to once the walk has landed its item (the workspace's findings sheet did this
+ * until it went, 2026-12-06): its first turn the person has not read under the "New" divider, its card's code and
+ * comment kept in view above it, else the discussion itself; on a phone its dialog brought up, since nothing is drawn
+ * under the item there. Held until read (a press or Enter on it reads it) or, a question, until answered.
+ */
+function landTurn(key: string, tries = 0, raised = false) {
+  if (unmounted) {
+    return;
+  }
+  const root = elOf(rootEl.value);
+  const box = root?.querySelector?.(`[data-discussion-key="${ CSS.escape(key) }"] [data-testid="code-discussion"], [data-ask="finding-${ CSS.escape(key) }"] [data-testid="code-discussion"]`) as HTMLElement | null;
+
+  if (!box) {
+    if (tries < 40) {
+      setTimeout(() => landTurn(key, tries + 1, raised), 200);
+    }
+
+    return;
+  }
+  const raise = raised || sheetNarrow.value;
+
+  if ((raise && !raised) || (!raise && !tries && box.getAttribute('data-shown') !== 'true')) {
+    box.dispatchEvent(new CustomEvent('dev-discussion-open'));
+  }
+  const id = box.getAttribute('data-conversation') || '';
+  const sheet = raise ? [...document.querySelectorAll('[data-testid="discussion-sheet"]')].filter((el) => !id || el.getAttribute('data-conversation') === id).pop() as HTMLElement | undefined : null;
+  const scope = raise ? sheet || (tries >= 20 ? box : null) : box;
+  const fresh = scope?.querySelector?.('[data-turn-new="first"]') as HTMLElement | null;
+  let pane = fresh?.parentElement || null;
+
+  while (pane && pane !== scope && !/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) {
+    pane = pane.parentElement;
+  }
+  // Its transcript scrolling yet: landed before it overflows, it would pin itself to its end under the landing.
+  const settled = !!fresh && (!pane || pane === scope || pane.scrollHeight > pane.clientHeight + 1 || tries >= 10);
+
+  if (scope && (settled || tries >= 20)) {
+    const row = ((heardDoc.value?.conversations || []) as Json[]).find((r) => String(r?.id) === id);
+    const kind = row ? conversationUnread(row, readMarks.value.discussions, readMarks.value.since) : '';
+    const title = conversations.value.find((c: Json) => c.id === id)?.title || 'the discussion';
+
+    attend(fresh || scope, {
+      label:  kind === 'question' ? `The agent is asking you a question in ${ title }` : kind === 'results' ? `Unread reply from the agent in ${ title }` : title,
+      block:  fresh ? 'start' : 'center',
+      reveal: fresh ? scope.querySelector('[data-testid="chat-new-divider"]') as HTMLElement | null : null,
+      anchor: raise ? null : discussionAround(box),
+      hold:   kind === 'question' ? 'answer' : kind === 'results' ? 'read' : 'time',
+      onRead: () => readTurn(id, row),
+    });
+
+    return;
+  }
+  if (tries < 75) {
+    setTimeout(() => landTurn(key, tries + 1, raise), 200);
+  }
+}
+
+/** A press or a keystroke in a discussion a link landed on reads it: one write, only while it holds an unread answer. */
+function readTurn(id: string, row: Json) {
+  if (!id || !row || conversationUnread(row, readMarks.value.discussions, readMarks.value.since) !== 'results') {
+    return;
+  }
+  markConversationRead(id, String(row.changedAt || ''), { workspace: props.workspace?.name || '', repo: repo.value, number: number.value });
+  if (attended()?.closest?.('[data-conversation]')?.getAttribute('data-conversation') === id) {
+    clearAttention();
+  }
+}
+
+/**
+ * What a discussion drawn under its finding or thread is about, for its landing (design/attention.ts `anchor`): each
+ * box from its card down to the discussion, outermost first, and the card's code when that is above the discussion.
+ */
+function discussionAround(box: HTMLElement): HTMLElement[] | null {
+  const card = box.closest('[data-ask^="finding-"], [data-walk-thread], article');
+  const host = box.closest('[data-discussion]') || box;
+
+  if (!card) {
+    return null;
+  }
+  const around: HTMLElement[] = [];
+
+  for (let at = host.parentElement; at && at !== card.parentElement; at = at.parentElement) {
+    around.unshift(at);
+  }
+  const code = card.querySelector('.ui-cl') as HTMLElement | null;
+
+  if (code && (code.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+    around.push(code);
+  }
+
+  return around;
 }
 
 /**
@@ -3049,8 +3157,10 @@ function jumpToKey(key: string) {
 
     return;
   }
+  // The face is over every tab; its findings and drafted replies are the Conversation tab's, so that is the tab it lands on.
   if (key === 'post' || key === 'verdict') {
     whenRead(() => {
+      tab.value = 'conversation';
       if (face.value.id === 'post-findings') {
         landEl(() => faceEl()?.parentElement || null, `All ${ findingsCount.value?.all || 0 } marked good. Post the review.`, () => faceEl());
       } else {
@@ -3062,6 +3172,7 @@ function jumpToKey(key: string) {
   }
   if (key === 'send') {
     whenRead(() => {
+      tab.value = 'conversation';
       if (face.value.id === 'send-replies') {
         landEl(() => faceEl()?.parentElement || null, `All ${ repliesCount.value?.all || 0 } marked good. Send the replies.`, () => faceEl());
       } else {
@@ -3326,7 +3437,10 @@ watch(tabs, (list) => {
   }
 });
 
-watch(tab, () => persistUiState());
+watch(tab, () => {
+  tabDecided.value = true;
+  persistUiState();
+});
 watch([currentKey, detailsOpen], () => persistUiState());
 
 // ── The body: one scroller, the Files panel as tall as it under the pinned tab bar (§2.1) ──
@@ -3428,16 +3542,13 @@ function commitUrl(sha: string): string {
       >
         {{ resolveMessage }}
       </UiText>
-      <Row
+      <PrViewLoading
         v-else-if="resolving"
-        gap="2"
-        align="center"
-      >
-        <UiSpinner size="sm" />
-        <UiText tone="muted">
-          Looking up the pull request…
-        </UiText>
-      </Row>
+        part="all"
+        :tabs="tabs"
+        :tab="shownTab"
+        @update:tab="tab = $event"
+      />
       <template v-else>
         <!--
           The dialog's own header (UiModalHead): "#19955 <title>" and its one state badge, then one split button
@@ -3644,16 +3755,11 @@ function commitUrl(sha: string): string {
               color="error"
               :label="error"
             />
-            <Row
-              v-else-if="loading && !detail"
-              gap="2"
-              align="center"
-            >
-              <UiSpinner size="sm" />
-              <UiText tone="muted">
-                Loading PR #{{ number }}…
-              </UiText>
-            </Row>
+            <!-- Read: the status line, the tabs and the first cards where they will be (PrViewLoading). -->
+            <PrViewLoading
+              v-else-if="!detail"
+              part="status"
+            />
 
             <!--
               The page's one line of summary, over the tabs (the person, 2026-12-04: the Conversation tab holds only what
@@ -3699,7 +3805,7 @@ function commitUrl(sha: string): string {
 
             <!-- The tabs (§6): attention counts only, the totals in each tab's title; the bar sticks at the top. A phone's is one section switcher (UiTabBar). -->
             <StickyBar
-              v-if="detail"
+              v-if="detail || !error"
               controls
             >
               <!-- On a phone the row is the bar's whole width, so the section switcher in it is (the person, 2026-12-04). -->
@@ -3709,11 +3815,12 @@ function commitUrl(sha: string): string {
                 :fill="sheetNarrow"
               >
                 <UiTabBar
-                  v-model="tab"
+                  :model-value="shownTab"
                   :tabs="tabs"
                   size="sm"
                   aria-label="Views of the pull request"
                   id-prefix="pr-view"
+                  @update:model-value="tab = $event"
                 />
                 <Spacer v-if="!sheetNarrow" />
                 <UiIconButton
@@ -3747,6 +3854,10 @@ function commitUrl(sha: string): string {
                 />
               </Box>
             </StickyBar>
+            <PrViewLoading
+              v-if="!detail && !error"
+              part="body"
+            />
 
             <!--
               ── Conversation (the walk, 2026-12-05): what was said, as one walk through what needs the person. The
@@ -3815,7 +3926,6 @@ function commitUrl(sha: string): string {
                 :sessions="sectionSessions"
                 :states="states"
                 :raised="raised"
-                decision="host"
                 :collapsed="trackerCollapsed"
                 :own="ownPr"
                 @walk="onWalk"
@@ -3946,10 +4056,7 @@ function commitUrl(sha: string): string {
                     </UiLink>
                   </Row>
                   <UiRichText
-                    :key="descWhole ? 'whole' : 'clamped'"
                     :html="description.html"
-                    :clamp="descWhole ? '' : '160px'"
-                    clamp-label="Show the whole description"
                     @click="emit('body-click', $event, description)"
                     @keydown.enter="emit('shot', $event)"
                   />

@@ -12,10 +12,14 @@
 // addressed by the hash. Each of those is on the rail now, so the tabs went with the last
 // workspaces that used them.
 import {
-  Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiText
+  Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiModal, UiText
 } from '../ui';
 import WorkspacePreview from '../components/WorkspacePreview.vue';
 import WorkspaceRail from '../components/WorkspaceRail.vue';
+import PrViewLoading from '../components/pr/PrViewLoading.vue';
+import { linkOf } from '../workspace-link.mjs';
+import { readKept, writeKept } from '../page-memory.mjs';
+import { prTabs, focusTab } from '../components/pr/pr-view.mjs';
 import { workspaceInstance } from '../apps';
 import { devServerState } from '../workspace-tools';
 import {
@@ -39,7 +43,7 @@ export default {
   name: 'DevWorkspaceDetail',
 
   components: {
-    Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiText, WorkspacePreview, WorkspaceRail
+    Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiModal, UiText, WorkspacePreview, WorkspaceRail, PrViewLoading,
   },
 
   props: {
@@ -99,6 +103,8 @@ export default {
       startPollUntil: 0,
       /** The page has gone: nothing it started may go on asking. */
       gone:         false,
+      /** The pull request view the address opened was closed while this page was still reading: not opened again. */
+      linkDismissed: false,
     };
   },
 
@@ -106,6 +112,29 @@ export default {
     /** Which workspace: the host's (`name`), else the page's address. */
     wsName() {
       return this.name || this.$route.params.workspace;
+    },
+
+    /**
+     * The pull request view an address opens over this workspace (workspace-link.mjs), or the one open before a reload,
+     * as `{ focus }`; null for none. While the page reads, that view is drawn at once, loading, where it will be (the
+     * person, 2026-12-06), rather than the page's loader, then the workspace, then the view arriving over it.
+     */
+    linkedPr() {
+      if (this.linkDismissed) {
+        return null;
+      }
+      const link = linkOf(this.link || this.$route?.query);
+
+      if (link) {
+        return link.modal === 'pr' ? { focus: link.prFocus || '' } : null;
+      }
+
+      return readKept(`modal.${ this.wsName }`, 'session') === 'pr' ? { focus: readKept(`pr-focus.${ this.wsName }`, 'session') } : null;
+    },
+
+    /** The pull request view's tabs before anything of it is read: their names, no counts. */
+    linkedTabs() {
+      return prTabs();
     },
 
     /**
@@ -275,6 +304,22 @@ export default {
   },
 
   methods: {
+    /** The view the address opened, closed before the page had read the workspace: forgotten, so the rail does not open it. */
+    closeLinkedPr() {
+      this.linkDismissed = true;
+      writeKept(`modal.${ this.wsName }`, '', 'session');
+      if (!this.link && !this.embedded) {
+        const query = { ...this.$route.query };
+
+        delete query.open;
+        delete query.focus;
+        delete query.tab;
+        this.$router.replace({ query, hash: this.$route.hash }).catch(() => {});
+      }
+    },
+
+    focusTab,
+
     /**
      * Point BASE at this workspace's own cluster before anything reads the workspace.
      *
@@ -512,7 +557,23 @@ export default {
 </script>
 
 <template>
-  <UiLoading v-if="$fetchState.pending" />
+  <!-- An address's pull request view: its dialog at once, at its final size and on its tab, loading (PrViewLoading). -->
+  <UiModal
+    v-if="$fetchState.pending && linkedPr"
+    size="large"
+    title="Pull request"
+    sheet-header
+    instant
+    back-label="Back to the workspace"
+    @close="closeLinkedPr"
+  >
+    <PrViewLoading
+      part="all"
+      :tabs="linkedTabs"
+      :tab="focusTab(linkedPr.focus)"
+    />
+  </UiModal>
+  <UiLoading v-else-if="$fetchState.pending" />
   <Box
     v-else-if="!workspace"
     pad="5"
@@ -666,7 +727,7 @@ export default {
       :workspace="workspace"
       :pr="prNumber"
       :issue="issueNumber"
-      :link="link"
+      :link="linkDismissed ? null : link"
       :embedded="embedded"
     />
 

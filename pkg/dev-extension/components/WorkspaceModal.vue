@@ -6,16 +6,20 @@
 // workspace page's PR view, WorkspacePr, on that PR instead.
 //
 // The URL never changes: the modal keeps one history entry at the same address, and one more for each dialog opened
-// inside it (a workspace's Findings, its pull request), whoever opened that, so Back closes one layer at a time, as
+// inside it (its pull request, a conversation), whoever opened that, so Back closes one layer at a time, as
 // Escape does (components/layers.ts); a layer closed by Escape or × takes its entry away again, so none are left. A
 // route change (Open the full page, a link inside that navigates) closes it.
-import { defineAsyncComponent } from 'vue';
+import { defineAsyncComponent, h } from 'vue';
 import { UiButton, UiModal, UiText } from '../ui';
 import { workspaceRoute } from '../home/run-action';
 import { modalStack } from './modal-stack';
+import PrViewLoading from './pr/PrViewLoading.vue';
+import { prTabs, focusTab } from './pr/pr-view.mjs';
 
 const WorkspaceDetail = defineAsyncComponent(() => import('../pages/WorkspaceDetail.vue'));
-const WorkspacePr = defineAsyncComponent(() => import('./WorkspacePr.vue'));
+/** Until its code is here, the pull request view's own loading picture, on the tab the link names (PrViewLoading). */
+const PrStandIn = (props, { attrs }) => h(PrViewLoading, { part: 'all', tabs: prTabs(), tab: focusTab(attrs.focus) });
+const WorkspacePr = defineAsyncComponent({ loader: () => import('./WorkspacePr.vue'), loadingComponent: PrStandIn, delay: 0 });
 
 export default {
   name: 'WorkspaceModal',

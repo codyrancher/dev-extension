@@ -136,7 +136,7 @@ const ACTION_LIST = [
 
   // ── Built in: My Work's rows ──
   builtin('open-workspace', 'Open workspace', 'Opens the workspace.'),
-  builtin('go-findings', 'Go through findings', 'Opens the workspace at the agent\'s findings.'),
+  builtin('go-findings', 'Review findings', 'Opens the pull request at the agent\'s first finding still to go.'),
   builtin('open-review', 'Open review', 'Opens the workspace at its pull request.'),
   builtin('see-checks', 'See the failing checks', 'Opens the pull request at its failing checks.'),
   builtin('start-workspace', 'Start a workspace without an agent', 'Makes a workspace for it, with no agent started.'),
@@ -157,7 +157,7 @@ const ACTION_LIST = [
   builtin('open-issue', 'Open the issue', 'Opens the issue on GitHub in a new tab.'),
 
   // ── Built in: the pull request view ──
-  builtin('go-replies', 'Go through replies', 'Goes to the next drafted reply to mark good.'),
+  builtin('go-replies', 'Review replies', 'Goes to the next drafted reply to mark good.'),
   builtin('send-replies', 'Send replies', 'Sends your drafted replies to GitHub as comments, with no verdict.'),
   builtin('send-rerequest', 'Send and re-request review', 'Sends your drafted replies as comments, with no verdict, and asks the reviewers to look again.'),
   builtin('rerequest-only', 'Re-request review only…', 'Asks the reviewers to look again, without sending your replies.'),
@@ -172,7 +172,7 @@ const ACTION_LIST = [
   builtin('stop-agent', 'Stop the agent', 'Stops the review agent; what it filed stays.'),
   builtin('look-new-commits', 'See the new commits', 'Goes to the commits since your review.'),
   builtin('post-findings', 'Post findings', 'Posts your findings with the verdict you chose.'),
-  builtin('mark-all', 'Mark all good', 'Marks every finding still to go through as good.'),
+  builtin('mark-all', 'Mark all good', 'Marks every finding still to review as good.'),
   builtin('post-request-changes', 'Post and ask for changes', 'Posts your findings as a review that asks for changes.'),
   builtin('post-approve', 'Post and approve', 'Posts your findings with an approval.'),
   builtin('post-comments-only', 'Post as comments only', 'Posts your findings as comments, with no verdict.'),
