@@ -100,6 +100,12 @@ export const RELEASE_RUNNER_RESOURCES = {
 export const RELEASE_RUNNER_YARN_CACHE = '/var/lib/rancher/dev-workspaces/.shared/yarn';
 /** How long the build waits for a busy node before it goes anyway, at the lowest priority. */
 export const RELEASE_RUNNER_GATE_SECONDS = 600;
+
+/**
+ * The file a cached node_modules gets last, once the whole copy is in (.shared/yarn/.release-cache/<yarn.lock>/): a
+ * folder without it is a copy that stopped partway and is made again, never read.
+ */
+export const RELEASE_CACHE_DONE = '.release-cache-complete';
 /** The Job's whole life, the gate's ten minutes included; the measured run takes about five. */
 export const RELEASE_RUNNER_DEADLINE_SECONDS = 45 * 60;
 /** How long a finished Job and its pod's log are kept for somebody to read; the runner keeps the log's end itself. */
@@ -379,11 +385,18 @@ export const RELEASE_RUNNER_BUILD = [
   '[ -n "$FAST_JOB" ] && RUN="nice -n 10"',
   'say "install: yarn install --frozen-lockfile, from the shared cache"',
   'CACHE_NM="/yarn-cache/.release-cache/$(sha1sum yarn.lock 2>/dev/null | cut -c1-12)/node_modules"',
-  'if [ -n "$FAST_JOB" ] && [ -d "$CACHE_NM" ]; then',
-  '  node -e \'const fs=require("fs"),s=process.argv[1];fs.mkdirSync("node_modules",{recursive:true});for(const n of fs.readdirSync(s))fs.symlinkSync(s+"/"+n,"node_modules/"+n)\' "$CACHE_NM" > "$L/install.log" 2>&1 && echo "Done in 0.02s (cached node_modules)." >> "$L/install.log" || { rm -rf node_modules; $RUN yarn install --frozen-lockfile --non-interactive --network-timeout 600000 > "$L/install.log" 2>&1 || { tail -n 40 "$L/install.log"; fail "yarn install --frozen-lockfile failed"; }; }',
+  // Only a copy marked whole is used (RELEASE_CACHE_DONE): 0.3.891's first build found the skeleton a copy across
+  // filesystems had left, 1182 folders and no files, and 18 tests could not load a package.
+  'if [ -n "$FAST_JOB" ] && [ -f "$CACHE_NM/' + RELEASE_CACHE_DONE + '" ]; then',
+  '  node -e \'const fs=require("fs"),s=process.argv[1];fs.mkdirSync("node_modules",{recursive:true});for(const n of fs.readdirSync(s))if(n!=="' + RELEASE_CACHE_DONE + '")fs.symlinkSync(s+"/"+n,"node_modules/"+n)\' "$CACHE_NM" > "$L/install.log" 2>&1 && echo "Done in 0.02s (cached node_modules)." >> "$L/install.log" || { rm -rf node_modules; $RUN yarn install --frozen-lockfile --non-interactive --network-timeout 600000 > "$L/install.log" 2>&1 || { tail -n 40 "$L/install.log"; fail "yarn install --frozen-lockfile failed"; }; }',
   'else',
   '  $RUN yarn install --frozen-lockfile --non-interactive --network-timeout 600000 > "$L/install.log" 2>&1 || { tail -n 40 "$L/install.log"; fail "yarn install --frozen-lockfile failed"; }',
-  '  [ -n "$FAST_JOB" ] && [ ! -d "$CACHE_NM" ] && mkdir -p "$(dirname "$CACHE_NM")" && cp -al node_modules "$CACHE_NM" 2>/dev/null || true',
+  // The Job's tree (an emptyDir) and the cache (a hostPath) can be on different filesystems, where every hard link
+  // fails: a copy then. Made beside the cache, marked whole, and renamed into place, so nothing reads half of one.
+  '  if [ -n "$FAST_JOB" ] && [ ! -f "$CACHE_NM/' + RELEASE_CACHE_DONE + '" ]; then',
+  '    T="$CACHE_NM.part-$$"; rm -rf "$T"; mkdir -p "$(dirname "$CACHE_NM")"',
+  '    { cp -al node_modules "$T" 2>/dev/null || { rm -rf "$T"; cp -a node_modules "$T"; }; } && touch "$T/' + RELEASE_CACHE_DONE + '" && rm -rf "$CACHE_NM" && mv "$T" "$CACHE_NM" || rm -rf "$T"',
+  '  fi',
   'fi',
   'tail -n 1 "$L/install.log"',
   'say "tests: node --test pkg/$PKG/tests/*.test.mjs"',

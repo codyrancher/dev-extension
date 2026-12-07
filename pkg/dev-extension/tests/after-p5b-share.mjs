@@ -151,10 +151,11 @@
  * above): about 67,000 in all by the strictest. Then the upstream's 0.3.885 and 0.3.886, merged in (2026-12-05):
  * their own growth where code already was (about 900): about 67,900 in all by the strictest. Then lap 6's T1
  * (2026-12-06) where code already was: GET /system/agent-tools, its OpenAPI entry, the start's 503 in its own, and the
- * three pane starts answering by paneStartStatus (about 1,450): about 69,350 in all by the strictest. Held a little
- * above.
+ * three pane starts answering by paneStartStatus (about 1,450): about 69,350 in all by the strictest. Then the release
+ * Job's node_modules cache made whole before it is read (2026-12-07, the runner's install lines: a copy where hard links
+ * fail, a marker, a rename; about 340), which the allowance's last 190 did not cover. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 70_500;
+export const AFTER_P5B_SCATTERED = 70_700;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
