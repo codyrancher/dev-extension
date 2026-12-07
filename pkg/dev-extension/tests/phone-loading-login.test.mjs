@@ -9,8 +9,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import {
-  LOGIN_LANDING_BACK_KEY, LOGIN_LANDING_DISPATCHER, landingPathOf, loginLanding, pageToRemember, workbenchPath,
+  LOGIN_LANDING_BACK_KEY, LOGIN_LANDING_DISPATCHER, LOGIN_LANDING_RANCHER_HOME, installLoginLanding, landingPathOf, loginLanding,
+  pageToRemember, workbenchPath,
 } from '../login-landing.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -197,29 +199,68 @@ test('nothing changes on a wider screen, or for a Rancher page the person goes t
   assert.equal(loginLanding(), null);
 });
 
-test('the page hooks: keep each Workbench page, redirect only from the dispatcher, write nothing but this tab\'s note', () => {
-  const ts = code('login-landing.ts');
+test('every way a phone comes in lands on Workbench; a Rancher page named in the address or asked for stays Rancher\'s', () => {
+  const back = '/dev/c/_/strata';
+  const LANDING = { landing: true };
+  // [what, the navigation, the answer]: the cases of 2026-12-06, in the order a phone meets them.
+  const cases = [
+    ['a new tab, a home-screen icon or a reload of / and /dashboard/: the dispatcher picks', { first: true, toName: 'index', toPath: '/' }, null],
+    ['...and the Rancher page it picks becomes Workbench\'s landing', { fromName: 'index', toName: 'c-cluster-explorer', toPath: '/c/local/explorer' }, LANDING],
+    ['...or the tab\'s own page, before Rancher loads anything', { first: true, toName: 'index', toPath: '/', back }, { path: back }],
+    ['...and a Workbench page it picks (last visited) is kept', { fromName: 'index', toName: 'dev-c-cluster-tools', toPath: '/dev/c/_/tools' }, null],
+    ['a new tab, a home-screen icon or a reload of /dashboard/home', { first: true, toName: 'home', toPath: '/home' }, LANDING],
+    ['...or the tab\'s own page', { first: true, toName: 'home', toPath: '/home', back }, { path: back }],
+    ['a form login', { fromName: 'auth-login', toName: 'index', toPath: '/' }, null],
+    ['...after the session guard\'s timed-out logout', { fromName: 'auth-login', toName: 'index', toPath: '/', back }, { path: back }],
+    ['GitHub\'s way back through /verify-auth', { fromName: 'auth-verify', toName: 'index', toPath: '/' }, null],
+    ['a first login\'s new password', { fromName: 'auth-setup', toName: 'index', toPath: '/' }, null],
+    ['/dashboard/ opened signed out, then the form: the dispatcher asked for is no page', { fromName: 'auth-login', toName: 'index', toPath: '/', asked: '/', askedName: 'index' }, null],
+    ['...and Rancher\'s Home it sends on to (its own loop guard) is not either', { fromName: 'index', toName: 'home', toPath: '/home', asked: '/', askedName: 'index' }, LANDING],
+    ['/dashboard/home opened signed out, then the form', { fromName: 'index', toName: 'home', toPath: '/home', asked: '/home', askedName: 'home' }, LANDING],
+    ['a sign-in page that opens Rancher\'s Home', { fromName: 'auth-login', toName: 'home', toPath: '/home' }, LANDING],
+    ['a Workbench page opened signed out', { fromName: 'auth-login', toName: 'index', toPath: '/', asked: back, askedName: 'dev-c-cluster-strata' }, { path: back }],
+    ['a Rancher page opened signed out stays Rancher\'s', { fromName: 'auth-login', toName: 'index', toPath: '/', asked: '/c/local/explorer', askedName: 'c-cluster-explorer', back }, null],
+    ['...through the dispatcher too', { fromName: 'index', toName: 'c-cluster-explorer', toPath: '/c/local/explorer', asked: '/c/local/explorer', askedName: 'c-cluster-explorer', back }, null],
+    ['a Rancher page named in the address, or reloaded, stays Rancher\'s', { first: true, toName: 'c-cluster-explorer', toPath: '/c/local/explorer', back }, null],
+    ['Rancher\'s Home pressed in an open tab stays Rancher\'s', { fromName: 'c-cluster-explorer', toName: 'home', toPath: '/home', back }, null],
+    ['Back to Rancher from Workbench stays Rancher\'s', { fromName: 'dev-c-cluster-my-work', toName: 'c-cluster-explorer', toPath: '/c/local/explorer' }, null],
+    ['the login page with a session still valid is Rancher\'s sign-in, not a page', { first: true, toName: 'auth-login', toPath: '/auth/login' }, null],
+    ['a Workbench page opened cold', { first: true, toName: 'dev-c-cluster-my-work', toPath: '/dev/c/_/my-work' }, null],
+  ];
 
-  // A guard with a third parameter is a `next` guard, and returning an answer from it would hang the navigation.
-  assert.match(ts, /router\.beforeEach\(\(to: Json, from: Json\) => \{/);
-  assert.match(ts, /router\.afterEach\(\(to: Json, _from: Json, failure: Json\) => \{\n\s+if \(!failure\) \{\n\s+remember\(to\);/);
-  assert.match(ts, /function remember\(page: Json\): void \{\n\s+if \(pageToRemember\(page\?\.path, \{ product: DEV_PRODUCT, home: HOME_PAGE \}\)\) \{\n\s+try \{\n\s+tabStore\(\)\?\.setItem\(LOGIN_LANDING_BACK_KEY, /);
+  for (const [what, nav, answer] of cases) {
+    assert.deepEqual(loginLanding({ ...PHONE, ...nav }), answer, what);
+    assert.equal(loginLanding({ ...PHONE, ...nav, narrow: false }), null, `${ what }: a desktop, or a phone asking for desktop sites, changes nothing`);
+  }
+  assert.equal(LOGIN_LANDING_RANCHER_HOME, 'home');
+});
+
+test('the page hooks: the rules\' install, with this tab\'s note and the 760px query, and nothing written', () => {
+  const ts = code('login-landing.ts');
+  const mjs = code('login-landing.mjs');
+
+  // Two parameters and an answer: a guard with a third parameter is a `next` guard, which this one would hang.
+  assert.match(mjs, /const offGuard = router\.beforeResolve\(\(to, from\) => \{/);
+  assert.doesNotMatch(mjs, /router\.beforeEach\(/, 'a beforeEach added inside the first navigation misses it');
+  assert.match(mjs, /const offAfter = router\.afterEach\(\(to, _from, failure\) => \{\n\s+if \(!failure\) \{\n\s+keepPage\(to\);/);
   // The page a tab was opened on is kept too: it arrived before the hooks did when the bundle came late.
-  assert.match(ts, /remember\(router\.currentRoute\?\.value\);/);
+  assert.match(mjs, /keepPage\(router\.currentRoute\?\.value\);/);
+  assert.match(mjs, /first: {5}!from\?\.matched\?\.length,/, 'the router\'s start matches no route');
+  assert.equal((mjs.match(/replace: true/g) || []).length, 2, 'Back never returns to the entry, which would send it on again');
+  assert.doesNotMatch(mjs, /window|document|sessionStorage/, 'the rules and the install are plain functions');
   // The shell's store carries its router from before any extension loads; the mounted app came too late.
   assert.match(ts, /const router = store\?\.\$router;/);
+  assert.match(ts, /typeof router\.beforeResolve !== 'function'/);
   assert.doesNotMatch(ts, /whenDashboardStore|setInterval/);
   assert.match(ts, /return window\.sessionStorage;/, 'this tab only: a new tab starts on Workbench\'s landing');
-  assert.match(ts, /narrow: {3}isNarrow\(\),/, 'the same 760px query every phone rule uses');
-  assert.match(ts, /asked: {4}knownPath\(router, store\?\.state\?\.prefs\?\.authRedirect\),/);
-  assert.equal((ts.match(/replace: true/g) || []).length, 2, 'Back never returns to the dispatcher, which would send it on again');
-  assert.match(ts, /name: HOME_ROUTE, params: \{ product: DEV_PRODUCT, cluster: BLANK_CLUSTER \}/);
+  assert.match(ts, /narrow: {2}isNarrow,/, 'the same 760px query every phone rule uses');
+  assert.match(ts, /asked: {3}\(\) => store\?\.state\?\.prefs\?\.authRedirect,/);
+  assert.match(ts, /landing: \{ name: HOME_ROUTE, params: \{ product: DEV_PRODUCT, cluster: BLANK_CLUSTER \} \},/);
   for (const write of [/prefs\/set/, /\bfetch\b/, /dispatch\(/, /localStorage/, /userpreferences/]) {
-    assert.doesNotMatch(ts, write, `${ write }: the account's landing page and every other preference stay as the person set them`);
+    assert.doesNotMatch(ts + mjs, write, `${ write }: the account's landing page and every other preference stay as the person set them`);
   }
-  assert.doesNotMatch(code('login-landing.mjs'), /window|document|sessionStorage/, 'the rules are plain functions');
-  // Started by the product's init, which the login page runs too and which comes before the shell's first navigation:
-  // a cold `/dashboard/` is the dispatcher itself. Taken off with the extension.
+  // Started by the product's init, which the shell runs inside its own guard of the tab's first navigation, on the
+  // login page too. Taken off with the extension.
   const product = code('product.ts');
   const main = code('main.ts');
 
@@ -232,6 +273,199 @@ test('the page hooks: keep each Workbench page, redirect only from the dispatche
 
   assert.match(constants, /export const DEV_PRODUCT = 'dev';/);
   assert.match(constants, /export const HOME_PAGE = 'home';/);
+});
+
+// ── The hooks on the real router, installed the way the shell installs them ──────────────────────────────────────
+
+const repoRequire = createRequire(path.join(REPO, 'package.json'));
+
+function vueRouter() {
+  try {
+    return repoRequire('vue-router');
+  } catch (e) {
+    return null;
+  }
+}
+
+const LANDING_ROUTE = { name: 'dev-c-cluster-home', params: { product: 'dev', cluster: '_' } };
+
+/**
+ * One page load of the shell, as far as the hooks' timing goes (shell 3.0.11 and Rancher 2.15.1's
+ * initialize/app-extended.js and config/router/navigation-guards): its guards are on the router before any extension
+ * loads; the `products` guard runs each product's init once, inside the first navigation, after a microtask
+ * (extension-manager-impl's `await p`); then the first navigation; and Rancher's index page replaces itself with the
+ * account's landing page (prefs/afterLoginRoute: the page asked for before signing in, else last visited) as it mounts.
+ */
+async function shellLoad(VR, {
+  start, narrow = true, signedIn = true, back = '', lastVisited = { name: 'c-cluster-explorer', params: { cluster: 'local' } }, probes = null,
+}) {
+  const C = { render: () => null };
+  const router = VR.createRouter({
+    history: VR.createMemoryHistory(),
+    routes:  [
+      { path: '/', name: 'index', component: C },
+      { path: '/home', name: 'home', component: C },
+      { path: '/c/:cluster/explorer', name: 'c-cluster-explorer', component: C },
+      { path: '/auth/login', name: 'auth-login', component: C },
+      { path: '/auth/verify', name: 'auth-verify', component: C },
+      { path: '/:product/c/:cluster/home', name: 'dev-c-cluster-home', component: C },
+      { path: '/:product/c/:cluster/strata', name: 'dev-c-cluster-strata', component: C },
+    ],
+  });
+  const tab = { kept: back, session: signedIn, authRedirect: null, dispatched: null, seen: [] };
+  let products = false;
+
+  // authentication: a page that needs a session, without one, goes to the login page, remembered as asked for.
+  router.beforeEach((to) => {
+    if (tab.session || String(to.name).startsWith('auth')) {
+      return true;
+    }
+    tab.authRedirect = to;
+
+    return to.name === 'index' ? '/auth/login' : '/auth/login?timed-out';
+  });
+  // products: every product's init, once, inside the first navigation.
+  router.beforeEach(async() => {
+    if (!products) {
+      products = true;
+      await Promise.resolve();
+      probes?.(router, tab);
+      installLoginLanding(router, {
+        narrow:  () => narrow,
+        asked:   () => tab.authRedirect,
+        back:    () => tab.kept,
+        keep:    (page) => {
+          tab.kept = page;
+        },
+        landing: LANDING_ROUTE,
+        product: 'dev',
+        home:    'home',
+      });
+    }
+
+    return true;
+  });
+  router.afterEach((to, _from, failure) => {
+    if (failure) {
+      return;
+    }
+    tab.seen.push(to.fullPath);
+    if (to.name === 'index') {
+      const pick = tab.authRedirect || lastVisited;
+
+      tab.dispatched = Promise.resolve().then(() => router.replace(router.resolve(pick).fullPath === '/' ? { name: 'home' } : pick));
+    }
+  });
+
+  const settle = async() => {
+    while (tab.dispatched) {
+      const waiting = tab.dispatched;
+
+      tab.dispatched = null;
+      await waiting;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    return router.currentRoute.value.fullPath;
+  };
+
+  await router.replace(start);
+
+  return {
+    router, tab, settle,
+    // Rancher's local login form: the session, then the dispatcher.
+    async form() {
+      tab.session = true;
+      await router.push({ name: 'index' });
+
+      return settle();
+    },
+  };
+}
+
+test('installed from the product\'s init, the redirect sees the tab\'s first navigation: a beforeEach would not', async(t) => {
+  const VR = vueRouter();
+
+  if (!VR) {
+    t.skip('no node_modules here');
+
+    return;
+  }
+  // Two probes added at the same moment as the hooks, just before them.
+  const saw = { beforeEach: [], beforeResolve: [] };
+  const load = await shellLoad(VR, {
+    start:  '/home',
+    probes: (router) => {
+      router.beforeEach((to) => {
+        saw.beforeEach.push(to.fullPath);
+      });
+      router.beforeResolve((to) => {
+        saw.beforeResolve.push(to.fullPath);
+      });
+    },
+  });
+
+  assert.equal(await load.settle(), '/dev/c/_/home');
+  assert.deepEqual(saw.beforeEach, ['/dev/c/_/home'], 'vue-router had taken the first navigation\'s beforeEach list before the init ran');
+  assert.deepEqual(saw.beforeResolve, ['/home', '/dev/c/_/home'], 'and reads the beforeResolve list only after every beforeEach has passed');
+});
+
+test('on the real router, each way in lands where the rules say', async(t) => {
+  const VR = vueRouter();
+
+  if (!VR) {
+    t.skip('no node_modules here');
+
+    return;
+  }
+  const strata = '/dev/c/_/strata';
+  const land = async(options, then = null) => {
+    const load = await shellLoad(VR, options);
+
+    await load.settle();
+
+    return then ? then(load) : load.router.currentRoute.value.fullPath;
+  };
+
+  // A new tab, a home-screen icon, a reload, with a session.
+  assert.equal(await land({ start: '/' }), '/dev/c/_/home', '/ and /dashboard/: the dispatcher\'s Rancher page becomes the landing');
+  assert.equal(await land({ start: '/', back: strata }), strata);
+  assert.equal(await land({ start: '/', lastVisited: { name: 'dev-c-cluster-strata', params: { product: 'dev', cluster: '_' } } }), strata, 'a Workbench page last visited is kept');
+  assert.equal(await land({ start: '/home' }), '/dev/c/_/home', '/dashboard/home');
+  assert.equal(await land({ start: '/home', back: strata }), strata);
+  assert.equal(await land({ start: '/c/local/explorer', back: strata }), '/c/local/explorer', 'a Rancher page named in the address');
+  assert.equal(await land({ start: '/', back: strata }, async(load) => {
+    assert.ok(!load.tab.seen.includes('/'), 'the tab\'s own page wins before Rancher\'s dispatcher runs');
+
+    return load.router.currentRoute.value.fullPath;
+  }), strata);
+
+  // Signed out: the login page, then the form.
+  assert.equal(await land({ start: '/', signedIn: false }, (load) => load.form()), '/dev/c/_/home');
+  assert.equal(await land({ start: '/home', signedIn: false }, (load) => load.form()), '/dev/c/_/home', 'Rancher\'s Home asked for is no page');
+  assert.equal(await land({ start: '/c/local/explorer', signedIn: false }, (load) => load.form()), '/c/local/explorer', 'a Rancher page asked for');
+  assert.equal(await land({ start: strata, signedIn: false }, (load) => load.form()), strata, 'a Workbench page asked for');
+  // GitHub's way back and the timed-out logout are full loads: nothing is asked for, the tab keeps its own page.
+  assert.equal(await land({ start: '/auth/verify?code=c', signedIn: false }, async(load) => {
+    load.tab.session = true;
+    await load.router.replace('/');
+
+    return load.settle();
+  }), '/dev/c/_/home');
+  assert.equal(await land({ start: '/auth/login?timed-out', signedIn: false, back: strata }, (load) => load.form()), strata);
+
+  // Once the tab is open, Rancher's pages are the person's.
+  assert.equal(await land({ start: strata }, async(load) => {
+    await load.router.push('/c/local/explorer');
+    await load.router.push('/home');
+
+    return load.router.currentRoute.value.fullPath;
+  }), '/home');
+
+  // A desktop changes nothing.
+  assert.equal(await land({ start: '/', narrow: false }), '/c/local/explorer');
+  assert.equal(await land({ start: '/home', narrow: false }), '/home');
+  assert.equal(await land({ start: '/home', narrow: false, signedIn: false }, (load) => load.form()), '/home');
 });
 
 test('the shell\'s login paths all pass through its `index` dispatcher, which picks the account\'s landing page', (t) => {

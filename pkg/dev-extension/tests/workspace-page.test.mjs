@@ -46,7 +46,7 @@ test('the setup banner, with Retry now, is on the rail - so on every workspace',
 
   assert.match(rail, /data-testid="dev-setup-banner"/);
   // Onboarding P4 (design 4.3): the setup stage, whose Retry is the same retry.
-  assert.match(rail, /<WorkspaceSetupStage\n\s+v-if="setupBanner"[\s\S]*?@retry="retrySetupNow"/);
+  assert.match(rail, /<WorkspaceSetupStage\n\s+v-if="setupBanner && !prOnly"[\s\S]*?@retry="retrySetupNow"/);
   assert.match(rail, /this\.setup = await retrySetup\(this\.workspace\.name\) \|\| this\.setup;/);
 });
 

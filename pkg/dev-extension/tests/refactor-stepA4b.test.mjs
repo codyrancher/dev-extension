@@ -410,7 +410,7 @@ test('a fork with nothing to copy is a 409 that says so; one elsewhere or onto i
 
 /** What A4a's lifecycle uses, and what A4b adds. */
 const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'stageContext', 'queueFirstMessage',
-  'unqueueMessage', 'markOrigin', 'heldConversations', 'endHeldConversation', 'paneWrite', 'wsStartPane',
+  'unqueueMessage', 'markOrigin', 'heldConversations', 'endHeldConversation', 'paneWrite', 'paneStartStatus', 'wsStartPane',
   'conversationsRing', 'conversationsListFresh', 'conversationCli', 'conversationPaneStart', 'conversationPrepare', 'conversationCreate', 'conversationRename', 'conversationEnd',
   'conversationQueue', 'conversationUnqueue', 'conversationContext', 'conversationStart', 'conversationFork', 'conversationScreen'];
 
@@ -1217,7 +1217,7 @@ test('new routes, not a new version, and nothing the agent pod\'s template hashe
     assert.equal(files[name], read(file), `the seed carries this ${ name }`);
   }
   assert.match(service, /await Promise\.all\(\[seedImport\('pane-fork\.mjs'[^)]*\), seedImport\('conversation-id\.mjs'\)\]\)/, 'loaded when wanted, through the mount, not at the top');
-  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
+  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'tmux\.conf'\]/);
   assert.doesNotMatch(read('agent.ts'), /containerPort/);
 });
 

@@ -28,7 +28,7 @@ import VpnLogin from '../components/VpnLogin.vue';
 import SharedBrowserState from '../components/setup/SharedBrowserState.vue';
 import { sharedBrowserRow } from '../install-state';
 import {
-  installBrowserComing, installBrowserPhase, installBrowserArrived, installBrowserReading, INSTALL_BROWSER_ASK_EVERY_MS,
+  installBrowserComing, installBrowserPhase, installBrowserArrived, installBrowserReading, INSTALL_BROWSER_ASK_EVERY_MS, INSTALL_BROWSER_ROW_WAIT_MS,
 } from '../install-messages.mjs';
 import { BROWSER_CONTEXTS_PATH } from '../browser-contexts';
 import { watch as watchApi, nudge } from '../events';
@@ -115,6 +115,9 @@ export default {
       /** The clock its reads are judged on, and the timer that moves it and reads again while it is starting. */
       browserNow:          Date.now(),
       browserTimer:        null,
+      /** When this page opened: until setup's row is read, or a minute from this, a browser that does not answer is not yet a fault (lap 6's T2). */
+      browserOpenedAt:     Date.now(),
+      browserCheckTimer:   null,
       leaseHeaders:        LEASE_HEADERS,
       running:  [],
       loading:  true,
@@ -166,11 +169,11 @@ export default {
 
     /** What may be said from each read of the browser beside its row: coming, reading, starting, up or down. */
     contextsReading() {
-      return installBrowserReading(sharedBrowserRow(), { value: this.browserContexts, at: this.browserContextsAt }, { upAt: this.browserUpAt, now: this.browserNow });
+      return installBrowserReading(sharedBrowserRow(), { value: this.browserContexts, at: this.browserContextsAt }, { upAt: this.browserUpAt, openedAt: this.browserOpenedAt, now: this.browserNow });
     },
 
     sessionReading() {
-      return installBrowserReading(sharedBrowserRow(), { value: this.browserSession, at: this.browserSessionAt }, { upAt: this.browserUpAt, now: this.browserNow });
+      return installBrowserReading(sharedBrowserRow(), { value: this.browserSession, at: this.browserSessionAt }, { upAt: this.browserUpAt, openedAt: this.browserOpenedAt, now: this.browserNow });
     },
 
     /** Its row is Ready and it has not answered yet: said as starting, not as "not answering" beside Sign in (lap 5's R2). */
@@ -185,6 +188,22 @@ export default {
      */
     browserComing() {
       return installBrowserComing(sharedBrowserRow()) || this.browserStarting;
+    },
+
+    /**
+     * Nothing can be said of it yet (lap 6's T2): it was read not answering before setup's row was read, so it may be
+     * downloading, or it has not been read since the page opened. The card says Checking and offers nothing, rather than
+     * "not answering: redeploy" or an Open browser that may not work. A minute at most, then the reads speak.
+     */
+    browserChecking() {
+      if (this.browserComing) {
+        return false;
+      }
+      if (this.contextsReading === 'checking' || this.sessionReading === 'checking') {
+        return true;
+      }
+
+      return this.contextsReading === 'reading' && this.browserNow - this.browserOpenedAt < INSTALL_BROWSER_ROW_WAIT_MS;
     },
 
     /** It has had its time to start and still does not answer: the one "not answering" the card says. */
@@ -206,6 +225,9 @@ export default {
       if (this.browserDown) {
         return { label: 'Not answering', tone: 'attention' };
       }
+      if (this.browserChecking) {
+        return { label: 'Checking', tone: 'muted' };
+      }
 
       return this.sessionLine.label ? { label: this.sessionLine.label, title: this.sessionLine.title, tone: this.sessionLine.state === 'signed-out' ? 'attention' : 'muted' } : null;
     },
@@ -217,6 +239,9 @@ export default {
      */
     browserFace() {
       if (this.browserComing || this.browserDown) {
+        return null;
+      }
+      if (this.browserChecking) {
         return null;
       }
 
@@ -412,6 +437,22 @@ export default {
         nudge(BROWSER_SESSION_PATH);
       }, INSTALL_BROWSER_ASK_EVERY_MS) : null;
     },
+
+    /**
+     * While it is being checked, the same: read again, and move the clock its minute is measured on. From the start, since
+     * a page opens checking, and a read that says the same again changes nothing that would move the clock.
+     */
+    browserChecking: {
+      immediate: true,
+      handler(on) {
+        clearInterval(this.browserCheckTimer);
+        this.browserCheckTimer = on ? setInterval(() => {
+          this.browserNow = Date.now();
+          nudge(BROWSER_CONTEXTS_PATH);
+          nudge(BROWSER_SESSION_PATH);
+        }, INSTALL_BROWSER_ASK_EVERY_MS) : null;
+      },
+    },
   },
 
   mounted() {
@@ -437,6 +478,7 @@ export default {
   beforeUnmount() {
     clearTimeout(this.masterTimer);
     clearInterval(this.browserTimer);
+    clearInterval(this.browserCheckTimer);
     clearTimeout(this.settleTimer);
     this.stopVpn?.();
     this.stopBrowserContexts?.();

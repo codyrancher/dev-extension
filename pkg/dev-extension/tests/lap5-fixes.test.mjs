@@ -139,8 +139,8 @@ test('R2: Tools reads both again as the browser arrives, forced, and draws only 
   assert.match(tools, /this\.browserContexts = value \|\| null;\n\s+this\.browserContextsAt = this\.browserNow = Date\.now\(\);/);
   assert.match(tools, /this\.browserSession = browserSessionPreview\(window\.location\.search, value \|\| null\);\n\s+this\.browserSessionAt = this\.browserNow = Date\.now\(\);/);
   // Judged against the row, the arrival and the clock.
-  assert.match(tools, /return installBrowserReading\(sharedBrowserRow\(\), \{ value: this\.browserContexts, at: this\.browserContextsAt \}, \{ upAt: this\.browserUpAt, now: this\.browserNow \}\);/);
-  assert.match(tools, /return installBrowserReading\(sharedBrowserRow\(\), \{ value: this\.browserSession, at: this\.browserSessionAt \}, \{ upAt: this\.browserUpAt, now: this\.browserNow \}\);/);
+  assert.match(tools, /return installBrowserReading\(sharedBrowserRow\(\), \{ value: this\.browserContexts, at: this\.browserContextsAt \}, \{ upAt: this\.browserUpAt, openedAt: this\.browserOpenedAt, now: this\.browserNow \}\);/);
+  assert.match(tools, /return installBrowserReading\(sharedBrowserRow\(\), \{ value: this\.browserSession, at: this\.browserSessionAt \}, \{ upAt: this\.browserUpAt, openedAt: this\.browserOpenedAt, now: this\.browserNow \}\);/);
   // Starting is said by SharedBrowserState, and hides what it hides while the row is coming.
   assert.match(tools, /<SharedBrowserState :starting="browserStarting" \/>/);
   assert.match(tools, /return installBrowserComing\(sharedBrowserRow\(\)\) \|\| this\.browserStarting;/);
@@ -160,8 +160,8 @@ test('R2: Settings (and setup, which draws the same section) reads the session a
   const section = read('components/connect/ConnectionsSection.vue');
 
   assert.match(section, /browserPhase\(next, prev\) \{\n\s+if \(!installBrowserArrived\(prev, next\)\) \{\n\s+return;\n\s+\}\n\s+this\.now = Date\.now\(\);\n\s+if \(next === 'there'\) \{\n\s+this\.browserUpAt = this\.now;\n\s+\}\n\s+this\.readBrowserSession\(\);/);
-  assert.match(section, /return installBrowserReading\(sharedBrowserRow\(\), \{ value: this\.browserSignin, at: this\.browserAskedAt \}, \{ upAt: this\.browserUpAt, now: this\.now \}\);/);
-  assert.match(section, /return !!this\.states && \['reading', 'starting'\]\.includes\(this\.browserReading\);/);
+  assert.match(section, /return installBrowserReading\(sharedBrowserRow\(\), \{ value: this\.browserSignin, at: this\.browserAskedAt \}, \{ upAt: this\.browserUpAt, openedAt: this\.openedAt, now: this\.now \}\);/);
+  assert.match(section, /return !!this\.states && \['reading', 'starting', 'checking'\]\.includes\(this\.browserReading\);/);
   // load() stamps the read with when it was asked for, and a failed read is said as before, not as starting.
   assert.match(section, /const askedAt = Date\.now\(\);\n\s+const \[signin, vpn, ghAuth, ghSecret\] = await Promise\.all\(\[/);
   assert.match(section, /this\.browserSignin = signin \|\| \{\};\n\s+this\.browserAskedAt = askedAt;/);

@@ -19,6 +19,9 @@
 // while a release rolls its Deployments. No row that holds the gate says more than the header's "about 35 s" give or
 // take five seconds (a cold reader read 60 s, 90 s and 3 min beside "usually about 35 s" and did not know which to
 // trust); the APIService is retried every 5 s now, so it follows its pod.
+// The templates row (`apps`) waits on its CRDs being established while the other rows' images pull: lap 6 of the
+// fresh-install test (2026-12-05, a link throttled to 8 Mbit/s) had it Ready by itself at 51 s, called slow at 33 s, and
+// Retry setup offered for a row that needed nothing (T4). A minute, so slow is two.
 export const INSTALL_TYPICAL_MS = {
   cluster: 5_000,
   rbac:    5_000,
@@ -26,7 +29,7 @@ export const INSTALL_TYPICAL_MS = {
   devApi:  35_000,
   uiAgg:   40_000,
   agent:   35_000,
-  apps:    15_000,
+  apps:    60_000,
   browser: 90_000,
 };
 

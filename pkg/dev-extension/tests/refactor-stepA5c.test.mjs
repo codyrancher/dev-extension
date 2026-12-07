@@ -1235,7 +1235,7 @@ test('rollout: new paths, not a new version; the seed carries what the push need
   for (const [name, file] of [['state-api.mjs', 'seed/agent/state-api.mjs'], ['chat-socket.mjs', 'chat-socket.mjs'], ['chat-frames.mjs', 'chat-frames.mjs'], ['chat-read.mjs', 'chat-read.mjs']]) {
     assert.equal(files[name], read(file), `the seed carries this ${ name }`);
   }
-  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
+  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'tmux\.conf'\]/);
   assert.doesNotMatch(read('agent.ts'), /containerPort/);
   for (const hashed of ['seed/agent/boot.sh', 'seed/terminal-tools.sh', 'seed/tmux.conf']) {
     assert.doesNotMatch(read(hashed), /conversations\/chat|chat-socket/, hashed);

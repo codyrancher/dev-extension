@@ -1425,8 +1425,10 @@ test('new routes, not a new version: VERSION and both readers stay 3, and the po
   for (const route of ['/conversations/one', '/conversations/pane', '/conversations/held', '/project-sessions/now']) {
     assert.ok(service.includes(`['${ route }', async`), `agents-api reads ${ route }`);
   }
-  // Only boot.sh, terminal-tools.sh and tmux.conf roll the pod; nothing this step changed is among them.
-  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
+  // Only boot.sh and tmux.conf roll the pod; nothing this step changed is among them. terminal-tools.sh
+  // is run again by shell.sh on every pane start, so a running pod takes a new one without rolling.
+  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'tmux\.conf'\]/);
+  assert.match(read('seed/shell.sh'), /\/bin\/sh \/seed\/terminal-tools\.sh/, 'every pane start runs terminal-tools.sh');
   const generated = read('seed.generated.ts');
   const files = Function(`return ${ generated.slice(generated.indexOf('{'), generated.lastIndexOf('}') + 1) }`)();
 

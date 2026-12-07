@@ -89,6 +89,8 @@ export default {
       browserAsking:  false,
       /** When this page saw setup's row say the browser is there (lap 5's R2): a session read before it is no answer. */
       browserUpAt:    0,
+      /** When this page opened: a session read that does not answer before setup's row is read is not yet a fault (lap 6's T2). */
+      openedAt:       Date.now(),
     };
   },
 
@@ -108,15 +110,16 @@ export default {
 
     /** What the session read may say beside the row: coming, reading, starting, up or down. */
     browserReading() {
-      return installBrowserReading(sharedBrowserRow(), { value: this.browserSignin, at: this.browserAskedAt }, { upAt: this.browserUpAt, now: this.now });
+      return installBrowserReading(sharedBrowserRow(), { value: this.browserSignin, at: this.browserAskedAt }, { upAt: this.browserUpAt, openedAt: this.openedAt, now: this.now });
     },
 
     /**
      * The row is Ready, and the session was read before it was or the browser has not answered since: the row says
-     * Starting rather than a Signed out read while the image downloaded (lap 5's R2). Only once the row has been read.
+     * Starting rather than a Signed out read while the image downloaded (lap 5's R2). The same while setup's row is
+     * still unread on a fresh load and the browser does not answer (lap 6's T2). Only once the row has been read.
      */
     browserStarting() {
-      return !!this.states && ['reading', 'starting'].includes(this.browserReading);
+      return !!this.states && ['reading', 'starting', 'checking'].includes(this.browserReading);
     },
 
     groups() {

@@ -25,7 +25,7 @@ import {
 } from '../../install-checks.mjs';
 import { installCreates, installObjectLine, installCreatesText } from '../../install-objects.mjs';
 import {
-  installRowIsSlow, installRowRetrying, installHeading, installCounter, installDuration, installBrowserLine,
+  installRowIsSlow, installRowRetrying, installRetryMain, installHeading, installCounter, installDuration, installBrowserLine,
 } from '../../install-messages.mjs';
 import { previewSetupRows, previewRemovalRows } from '../../install-previews.mjs';
 import { removalEnd, removalStays } from '../../install-removal.mjs';
@@ -312,6 +312,11 @@ export default {
       const rows = this.rows.filter((r) => !r.optional);
 
       return rows.find((r) => r.status === 'failed') || rows.find((r) => installRowIsSlow(r, this.now)) || rows.find((r) => installRowRetrying(r));
+    },
+
+    /** Retry setup is the main button for a failure, or a row still going after a few minutes; until then, beside it (lap 6's T4). */
+    retryMain() {
+      return installRetryMain(this.trouble, this.now);
     },
 
     progressMenu() {
@@ -883,7 +888,7 @@ export default {
         v-if="trouble && install.admin !== false"
         :face="{ id: 'retry', label: 'Retry setup' }"
         :menu="progressMenu"
-        variant="primary"
+        :variant="retryMain ? 'primary' : 'secondary'"
         :busy="install.retrying"
         :done="copied === 'details'"
         done-label="Copied"

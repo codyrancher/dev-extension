@@ -698,7 +698,7 @@ test('the install step makes the Service, and nothing the pod template hashes ch
   assert.match(body, /type:\s+'ClusterIP'/);
   assert.match(body, /namespace:\s+AGENT_NS,\s+name:\s+AGENTS_API_SERVICE/);
   // The pod template: still hashed from the three boot files alone, and no port declared on it.
-  assert.match(agent, /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
+  assert.match(agent, /const boot = \['boot\.sh', 'tmux\.conf'\]/);
   const spec = agent.slice(agent.indexOf('function deploymentSpec('), agent.indexOf('export function sharedSteps('));
 
   assert.doesNotMatch(spec, /containerPort|ports:/);

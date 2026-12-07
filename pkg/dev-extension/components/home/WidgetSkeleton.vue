@@ -24,7 +24,10 @@ export default {
 </script>
 
 <template>
-  <NextUpSkeleton v-if="widget && widget.type === 'next-up'" />
+  <NextUpSkeleton
+    v-if="widget && widget.type === 'next-up'"
+    :rows="widget.config && widget.config.rows"
+  />
   <Stack
     v-else-if="widget && widget.type === 'setup'"
     gap="2"

@@ -594,7 +594,7 @@ test('every pane route is behind the token, and an unknown path is still the 404
 // ── dev-api: the page's routes and its own pane calls, through that agents-api ─────────────
 
 /** What dev-api's pane calls are made of, as they ship. */
-const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'paneWrite', 'typeIntoPane', 'wsStartPane', 'conversationPaneStart', 'conversationType', 'conversationKeys',
+const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'paneWrite', 'paneStartStatus', 'typeIntoPane', 'wsStartPane', 'conversationPaneStart', 'conversationType', 'conversationKeys',
   'conversationRead', 'conversationThinking', 'conversationImage', 'readBytes', 'conversationCli', 'conversationStart'];
 
 /** The A5a block of the route table, as it ships, and the page's start beside it. */
@@ -1297,7 +1297,7 @@ test('new routes, not a new version, the seed carries pane-send.mjs, and nothing
   }
   assert.match(service, /function seedModule\(name\) \{\s+return seedImport\(name, /, 'loaded when wanted, through the mount, not at the top');
   assert.doesNotMatch(service, /^import .*pane-send/m);
-  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
+  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'tmux\.conf'\]/);
   assert.doesNotMatch(read('agent.ts'), /containerPort/);
   // The terminal itself moved in A5b (refactor-stepA5b.test.mjs), and the chat's poll is A5c's.
   assert.doesNotMatch(read('agent.ts'), /agentShellUrl|execUrl/);

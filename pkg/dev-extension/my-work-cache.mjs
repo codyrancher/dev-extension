@@ -140,3 +140,16 @@ export function keptHeights(heights) {
 export function reserveFor(heights, screen, id) {
   return Number(heights?.[screen]?.[id]) || 0;
 }
+
+/** The most cards a list's skeleton draws: ten are past a phone's fold and a laptop's, and more would only be more to draw. */
+export const SKELETON_ROWS_MAX = 10;
+
+/**
+ * How many cards a widget's skeleton draws on a first visit, when no height of it is kept: its layout's `rows` (3, 5, 10
+ * or 25; 5 when the layout says none), at most SKELETON_ROWS_MAX. A later visit holds the kept height instead (reserveFor).
+ */
+export function skeletonRows(rows) {
+  const n = Math.round(Number(rows));
+
+  return Number.isFinite(n) && n > 0 ? Math.min(n, SKELETON_ROWS_MAX) : 5;
+}

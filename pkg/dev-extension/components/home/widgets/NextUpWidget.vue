@@ -2423,6 +2423,11 @@ export default {
             />
           </template>
         </NextUpFilterBar>
+        <!-- Loading: the filter bar's lines where the bar will be, so the list under them does not move when it lands. -->
+        <NextUpSkeleton
+          v-else-if="loading && !syncing"
+          part="filters"
+        />
         <!--
           While a filter is in use: how much of the work it keeps, the view it is and whether it was changed (Save,
           Revert), or Save as a view for a filter of the person's own; and what in it is not read.
@@ -2576,14 +2581,16 @@ export default {
           </UiText>
 
           <!--
-            Loading: the filter bar's lines and three decision cards in the tier's own shape (NextUpSkeleton), the same
-            picture the frame drew before this widget's code had loaded, so nothing moves when the list lands.
+            Loading: the layout's `rows` decision cards in the card's own shape (NextUpSkeleton), under the filter bar's
+            lines drawn above, the same picture the frame drew before this widget's code had loaded, so nothing moves
+            when the list lands.
           -->
           <!-- The first read after Connect GitHub, with its seconds so far (2026-12-01b, N7). -->
           <QueueSyncLine v-if="syncing" />
           <NextUpSkeleton
             v-if="loading || (syncing && !flat.length)"
-            :filters="loading && !syncing"
+            part="list"
+            :rows="config.rows"
           />
 
             <!-- GitHub could not be read: said over what was there (the designer's §10), agents still listed. -->

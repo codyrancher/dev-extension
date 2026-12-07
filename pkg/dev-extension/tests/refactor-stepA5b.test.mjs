@@ -978,7 +978,7 @@ test('rollout: new paths, not a new version; the seed carries the relay and the 
   }
   // The relay runs from the seed as python3 with nothing of the environment's: no site, no PYTHON* settings.
   assert.match(service, /spawn\('python3', \['-I', '-S', PTY_RELAY, String\(cols\), String\(rows\), '--', '\/bin\/sh', `\$\{ SEED \}\/shell\.sh`, id, \.\.\.places\]/);
-  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
+  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'tmux\.conf'\]/);
   assert.doesNotMatch(read('agent.ts'), /containerPort/);
   for (const hashed of ['seed/agent/boot.sh', 'seed/terminal-tools.sh', 'seed/tmux.conf']) {
     assert.doesNotMatch(read(hashed), /pty-relay|conversations\/terminal/, hashed);

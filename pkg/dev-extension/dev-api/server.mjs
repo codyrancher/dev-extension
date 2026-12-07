@@ -3844,6 +3844,21 @@ const OPENAPI = {
         responses: { 200: { description: '`{ at, release, services, github, cli, attention }`' } },
       },
     },
+    '/system/agent-tools': {
+      get: {
+        operationId: 'readAgentTools',
+        summary:     'Whether the agent pod can run Claude Code yet, and how far its install has got.',
+        description: [
+          'agents-api\'s `/tools`, read in the agent pod: `ready` when a `claude` a pane can run is there (in the panes\'',
+          'home or on the PATH), `installing` while the pod\'s one install holds its lock, `step` (apt, claude, npm, agy,',
+          'kubectl, done or failed; \'\' when none has run), `bytes` of `total` for Claude Code\'s download so far (the',
+          'compressed one when `compressed`; -1 bytes when there is none), `since` and `stepSince` in epoch ms, and',
+          '`error`, the last failure. A first boot over a slow link takes minutes; a pane started meanwhile is a 503 that',
+          'says it is still being installed. 503 when agents-api cannot be read.',
+        ].join('\n'),
+        responses: { 200: { description: '`{ at, ok, ready, installing, step, since, stepSince, bytes, total, compressed, claudeVersion, attempt, error }`' } },
+      },
+    },
     '/assistant/messages': {
       post: {
         operationId: 'assistantPostPicks',
@@ -4048,7 +4063,7 @@ const OPENAPI = {
         operationId: 'startConversationPane',
         summary:     'Start its pane detached, so its agent runs (and reads what is queued) with nobody attached.',
         description: '`{ cli }` (`claude` or `agy`) for a conversation that has never run; otherwise its pane\'s own record says. A workspace\'s pane runs in the workspace\'s checkout with its commands tunnelled into the workspace\'s pod.',
-        responses:   { 200: { description: '`{ id, started: true }`' }, 400: { description: 'Not a CLI.' }, 502: { description: 'The pane did not start.' } },
+        responses:   { 200: { description: '`{ id, started: true }`' }, 400: { description: 'Not a CLI.' }, 502: { description: 'The pane did not start.' }, 503: { description: 'The agent pod is still installing the pane\'s tools (GET /system/agent-tools says how far): start it again when that is done.' } },
       },
     },
     '/conversations/{id}/rest': {
@@ -10511,6 +10526,13 @@ const routes = [
   ['GET', /^\/$/, async() => ({ api: 'ok', release: releaseCopyState.release })],
   // What is running and what needs a person's attention, for every page's status chip (system-health.mjs).
   ['GET', /^\/system\/health$/, async() => systemHealth.get()],
+  // How the agent pod's install of Claude Code is going (agents-api's /tools, seed/agent/agent-tools.mjs): what the
+  // sign-in shows while it waits out a first boot's install rather than failing its pane's start (lap 6's T1).
+  ['GET', /^\/system\/agent-tools$/, async() => {
+    const { version, ...tools } = (await agentsApi('/tools')) || {};
+
+    return { at: new Date().toISOString(), ...tools };
+  }],
   // -- Conversations -------------------------------------------------------------------------
   //
   // What every claude in the agent pod is doing, and how many times each has stopped
@@ -16995,6 +17017,15 @@ function paneWrite(route, payload, opts, patient) {
 const PANE_START_WAIT_MS = 60_000;
 
 /**
+ * The status a pane that did not start is answered with: 503 when agents-api said the pod is still installing the
+ * pane's tools (shell.sh's start gave up waiting on the one install, which carries on: lap 6's T1), for the page to wait
+ * out and start again; else 502.
+ */
+function paneStartStatus(e) {
+  return e?.upstream === 503 && /still being installed/.test(String(e?.message || '')) ? 503 : 502;
+}
+
+/**
  * A conversation's pane, started detached in the workspace's checkout with its commands tunnelled
  * into the workspace's pod: claude reads what is queued. agents-api's `/conversations/start`, which
  * runs `shell.sh` with the arguments this exec'd it with; the places are derived from the id there,
@@ -17280,7 +17311,7 @@ async function conversationCreate(body) {
   if (ask.start) {
     await conversationPaneStart(id, launch.cli).catch((e) => {
       conversationsRing(id);
-      throw failure(502, `${ id } was made, but its pane did not start: ${ e.message || e }`);
+      throw failure(paneStartStatus(e), `${ id } was made, but its pane did not start: ${ e.message || e }`);
     });
   }
   conversationsRing(id);
@@ -17370,7 +17401,7 @@ async function conversationStart(id, body) {
   const cli = conversationCli(body);
 
   await conversationPaneStart(id, cli).catch((e) => {
-    throw failure(502, `${ id }'s pane did not start: ${ e.message || e }`);
+    throw failure(paneStartStatus(e), `${ id }'s pane did not start: ${ e.message || e }`);
   });
   conversationsRing(id);
 
@@ -17409,7 +17440,7 @@ async function conversationFork(id, body) {
   // for shell.sh to read it off, and the drawer has no tunnel argument to leave it after.
   await conversationPaneStart(made.id, cli === 'agy' ? 'agy' : workspace ? '' : 'claude').catch((e) => {
     conversationsRing(made.id);
-    throw failure(502, `${ made.id } has ${ id }'s history, but its pane did not start: ${ e.message || e }`);
+    throw failure(paneStartStatus(e), `${ made.id } has ${ id }'s history, but its pane did not start: ${ e.message || e }`);
   });
   conversationsRing(made.id);
   await conversationsListFresh(made.id);

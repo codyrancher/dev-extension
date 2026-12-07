@@ -18,7 +18,9 @@ import { prTabs, focusTab } from './pr/pr-view.mjs';
 
 const WorkspaceDetail = defineAsyncComponent(() => import('../pages/WorkspaceDetail.vue'));
 /** Until its code is here, the pull request view's own loading picture, on the tab the link names (PrViewLoading). */
-const PrStandIn = (props, { attrs }) => h(PrViewLoading, { part: 'all', tabs: prTabs(), tab: focusTab(attrs.focus) });
+const PrStandIn = (props, { attrs }) => h(PrViewLoading, {
+  part: 'all', tabs: prTabs(), tab: focusTab(attrs.focus), number: Number(attrs.pr) || 0, inset: true,
+});
 const WorkspacePr = defineAsyncComponent({ loader: () => import('./WorkspacePr.vue'), loadingComponent: PrStandIn, delay: 0 });
 
 export default {

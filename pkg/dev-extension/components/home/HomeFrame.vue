@@ -25,6 +25,9 @@ const GITHUB_WIDGETS = ['next-up', 'pr-list', 'issue-list', 'dependabot'];
 /** How long a body's size is left to settle before it is kept as the widget's height. */
 const MEASURE_MS = 800;
 
+/** The longest a body is held at its kept height: something left busy in it (a spinning button) never clips it for good. */
+const RESERVE_MAX_MS = 20_000;
+
 /** The widgets' heights as this browser last measured them (my-work-cache.mjs): read once a page load, kept as they settle. */
 let heights = null;
 
@@ -60,7 +63,8 @@ export default {
     return {
       /**
        * The body's last height on this screen while what is in it loads (its code, then its first read): the space it
-       * will fill, held so the widgets under it do not jump down when it lands. 0 for none kept, or once it has landed.
+       * will fill, held (no more and no less) so the widgets under it do not move when it lands. 0 for none kept, or
+       * once it has landed.
        */
       reserve: this.open ? reserveFor(heightsNow(), isNarrow() ? 'narrow' : 'wide', this.widget.id) : 0,
     };
@@ -179,6 +183,9 @@ export default {
         return;
       }
       let timer = null;
+      const held = this.reserve ? setTimeout(() => {
+        this.reserve = 0;
+      }, RESERVE_MAX_MS) : null;
       const busy = () => !el.firstElementChild || !!el.querySelector('[aria-busy="true"]');
       const keep = () => {
         clearTimeout(timer);
@@ -206,6 +213,7 @@ export default {
       sizes?.observe(el);
       this.stopBody = () => {
         clearTimeout(timer);
+        clearTimeout(held);
         changes.disconnect();
         sizes?.disconnect();
         this.followed = null;
@@ -290,9 +298,15 @@ export default {
           {{ firstSteps.count }}
         </UiText>
       </template>
+      <!--
+        While it loads, exactly its last height: the widgets under it neither drop when it lands nor rise while its
+        skeleton is shorter or taller than what it stands for. Let go the moment nothing in it is busy.
+      -->
       <Box
         ref="body"
         :min-height="reserve ? `${ reserve }px` : undefined"
+        :max-height="reserve ? `${ reserve }px` : undefined"
+        :clip="!!reserve"
       >
         <component
           :is="entry.component"

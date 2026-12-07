@@ -12,7 +12,7 @@ export default {
       default: '100%',
     },
 
-    /** `text` is a line of body text; `control` is a button's height. */
+    /** `text` is a line of body text; `control` is a button's height (44 on a phone, as a phone's buttons are). */
     size: {
       type:      String,
       default:   'text',
@@ -42,6 +42,11 @@ export default {
   &--text { height: 14px; }
   &--meta { height: 10px; }
   &--control { height: 32px; }
+}
+
+/* A phone's controls are 44 tall (the touch rule, design/mobile.css), so the bar standing in for one is too. */
+@media (max-width: 760px) {
+  .ui-skeleton--control { height: 44px; }
 }
 
 @keyframes ui-skeleton-pulse {

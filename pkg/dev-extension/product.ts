@@ -10,8 +10,8 @@ import { startLoginLanding } from './login-landing';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function init($plugin: IPlugin, store: any) {
-  // Here rather than in main.ts: the store's router, before the shell's first navigation, which on a cold
-  // `/dashboard/` is the after-login dispatcher itself (login-landing.ts).
+  // Here rather than in main.ts, which has no store: the shell runs this inside its own guard of the tab's first
+  // navigation, early enough for the landing's beforeResolve to see that navigation too (login-landing.mjs).
   startLoginLanding(store);
   devProduct($plugin, store);
 }

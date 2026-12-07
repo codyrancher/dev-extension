@@ -33,7 +33,7 @@ import {
 import type { DiffRow } from './pr/diff';
 import {
   Box, Row, Spacer, SplitLayout, Stack, StickyBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiIcon, UiIconButton, UiLink, UiModal, UiPopover,
-  UiRichText, UiSpinner, UiTabBar, UiText, UiTextarea, UiToast, UiFacts, UiDot, UiModalHead, UiDisclosure, UiFeedRow, Divider, UiAttentionStrip
+  UiRichText, UiSkeleton, UiSpinner, UiTabBar, UiText, UiTextarea, UiToast, UiFacts, UiDot, UiModalHead, UiDisclosure, UiFeedRow, Divider, UiAttentionStrip
 } from '../ui';
 // Aliased: this file already has an `isNarrow` ref (the Files tab's media query), which shadowed the import.
 import { isNarrow as viewportIsNarrow, onNarrowChange } from '../design/narrow';
@@ -3547,6 +3547,7 @@ function commitUrl(sha: string): string {
         part="all"
         :tabs="tabs"
         :tab="shownTab"
+        :number="number || pr || 0"
         @update:tab="tab = $event"
       />
       <template v-else>
@@ -3634,6 +3635,12 @@ function commitUrl(sha: string): string {
                 {{ faceBusy || (shown ? shown.label : 'Edit actions…') }}
               </template>
             </ActionButton>
+            <!-- Its room while the pull request is read, so the header is its final height and the tabs do not drop. -->
+            <UiSkeleton
+              v-else-if="!detail && !sheetNarrow && !error"
+              size="control"
+              width="200px"
+            />
           </template>
           <template #footer>
             <ActionButton

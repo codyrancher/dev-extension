@@ -105,6 +105,8 @@ export default {
       gone:         false,
       /** The pull request view the address opened was closed while this page was still reading: not opened again. */
       linkDismissed: false,
+      /** The pull request view a host opened on its own has closed, and the rest of the workspace is drawn (`prFirst`). */
+      restShown:     false,
     };
   },
 
@@ -130,6 +132,14 @@ export default {
       }
 
       return readKept(`modal.${ this.wsName }`, 'session') === 'pr' ? { focus: readKept(`pr-focus.${ this.wsName }`, 'session') } : null;
+    },
+
+    /**
+     * A host's link straight onto the pull request view (a card's press on My Work): the rail draws that view alone, and
+     * nothing of the page behind it is drawn or read, until it is closed (WorkspaceRail `prFirst`).
+     */
+    prFirst() {
+      return this.embedded && !this.linkDismissed && !this.restShown && linkOf(this.link)?.modal === 'pr';
     },
 
     /** The pull request view's tabs before anything of it is read: their names, no counts. */
@@ -195,7 +205,8 @@ export default {
      * setup's own steps say what is happening.
      */
     serverComing() {
-      return !!this.workspace && !!this.pod && !this.stopped && !(this.workspace.ready > 0) && !this.devPaused && !setupActive(workspaceSetups.byName[this.wsName]);
+      // Not behind a pull request view a host opened on its own (prFirst): the page under it is not drawn yet.
+      return !this.prFirst && !!this.workspace && !!this.pod && !this.stopped && !(this.workspace.ready > 0) && !this.devPaused && !setupActive(workspaceSetups.byName[this.wsName]);
     },
 
     /** What to say about a workspace that is not ready yet. */
@@ -571,6 +582,8 @@ export default {
       part="all"
       :tabs="linkedTabs"
       :tab="focusTab(linkedPr.focus)"
+      :number="prNumber"
+      inset
     />
   </UiModal>
   <UiLoading v-else-if="$fetchState.pending" />
@@ -729,6 +742,8 @@ export default {
       :issue="issueNumber"
       :link="linkDismissed ? null : link"
       :embedded="embedded"
+      :pr-first="prFirst"
+      @rest="restShown = true"
     />
 
     <!-- A preview: the build, its state and its link. -->

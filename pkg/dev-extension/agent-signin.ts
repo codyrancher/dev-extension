@@ -14,7 +14,7 @@
 // works, and its menu's Get a new link starts over. While it is open the sheet looks that the sign-in is still waiting.
 import { reactive } from 'vue';
 import {
-  SIGNIN_TITLE, SIGNIN_STEPS, SIGNIN_PREVIEW_URL, SIGNIN_COPY, SIGNIN_ALIVE_MS, SIGNIN_OLD_MS,
+  SIGNIN_TITLE, SIGNIN_STEPS, SIGNIN_PREVIEW_URL, SIGNIN_PREVIEW_TOOLS, SIGNIN_COPY, SIGNIN_ALIVE_MS, SIGNIN_OLD_MS,
   signinNeeded, signinStart, signinSubmit, signinResume, signinAlive, signinKeptOf, signinKeepable,
 } from './agent-signin.mjs';
 import { devFetch, DEV_API } from './api';
@@ -32,10 +32,11 @@ export interface SigninAttach {
 
 /**
  * What the sheet draws. `step` is one of SIGNIN_STEPS; `at` is when its page was made (0 for a chat's own); `note` is a
- * sentence about the page (a new one replacing a kept one); `preview` is set only by `?signin-preview=`.
+ * sentence about the page (a new one replacing a kept one); `tools` is the agent pod's install while the sheet waits for
+ * it (`installing`: dev-api's /system/agent-tools, null until read); `preview` is set only by `?signin-preview=`.
  */
-export const signinAsk = reactive<{ open: boolean; seq: number; step: string; url: string; at: number; note: string; error: string; preview: string; busy: boolean }>({
-  open: false, seq: 0, step: '', url: '', at: 0, note: '', error: '', preview: '', busy: false,
+export const signinAsk = reactive<{ open: boolean; seq: number; step: string; url: string; at: number; note: string; error: string; preview: string; busy: boolean; tools: Json }>({
+  open: false, seq: 0, step: '', url: '', at: 0, note: '', error: '', preview: '', busy: false, tools: null,
 });
 
 /** The conversation a sign-in started by this tab runs in, kept so one a reload interrupted is ended next time. */
@@ -62,15 +63,19 @@ async function pageIo(): Promise<Json> {
 
   return {
     health: () => devFetch(`${ DEV_API }/system/health`, { timeoutMs: 15_000 }),
+    // Made, then started on its own: a start the agent pod refuses while it installs Claude Code is tried again once the
+    // install is done (signinStart), on the conversation already made.
     create: async() => {
       const made = await c.createConversation({
-        title: SIGNIN_TITLE, cli: 'claude', by: 'api', start: true,
+        title: SIGNIN_TITLE, cli: 'claude', by: 'api', start: false,
       });
 
       writeKept(LEFT_KEY, made.id);
 
       return made;
     },
+    start:  (id: string) => c.startConversationPane(id, { cli: 'claude' }),
+    tools:  () => devFetch(`${ DEV_API }/system/agent-tools`, { timeoutMs: 15_000 }),
     ready:  (id: string) => c.conversationReady(id),
     screen: async(id: string) => (await c.readConversationPlace(id, 'screen')).text,
     type:   (id: string, text: string) => c.typeIntoConversation(id, text),
@@ -162,8 +167,24 @@ async function begin(fresh = false): Promise<void> {
   signinAsk.note = '';
   signinAsk.error = '';
   signinAsk.busy = true;
+  signinAsk.tools = null;
   try {
-    const io = await pageIo();
+    const io = {
+      ...(await pageIo()),
+      // The agent pod still installing Claude Code: the sheet says how far it has got until the pane starts.
+      installing: (tools: Json) => {
+        if (mine === run) {
+          signinAsk.step = 'installing';
+          signinAsk.tools = tools || signinAsk.tools;
+        }
+      },
+      installed: () => {
+        if (mine === run && signinAsk.step === 'installing') {
+          signinAsk.step = 'starting';
+        }
+      },
+      gone: () => mine !== run,
+    };
     const kept = signinKeptOf(readKept(KEPT_KEY));
     let replaced = false;
 
@@ -385,4 +406,5 @@ if (SIGNIN_STEPS.includes(SIGNIN_PREVIEW)) {
   // `?signin-preview=url&signin-age=old` draws a page made long enough ago for the sheet to say it may have stopped working.
   signinAsk.at = signinAsk.url ? Date.now() - (new URLSearchParams(window.location.search).get('signin-age') === 'old' ? SIGNIN_OLD_MS + 60_000 : 2 * 60_000) : 0;
   signinAsk.error = SIGNIN_PREVIEW === 'failed' ? 'Claude Code did not show its sign-in page.' : '';
+  signinAsk.tools = SIGNIN_PREVIEW === 'installing' ? { ...SIGNIN_PREVIEW_TOOLS } : null;
 }

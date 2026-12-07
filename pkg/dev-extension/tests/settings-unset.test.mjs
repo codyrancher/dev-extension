@@ -213,7 +213,7 @@ test('the agent session\'s guides are templates: a person\'s values where theirs
   }
   // The files the agent pod's template hashes are as they were (tests/refactor-stepB4a.test.mjs pins the same).
   assert.equal(sha('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
-  assert.equal(sha('seed/terminal-tools.sh'), 'd7e12f1e6f9922fe5679d25cf8acb43db9d63ace8363e40350d6df8755d56ae1');
+  assert.equal(sha('seed/terminal-tools.sh'), 'b2007d0cc42266e1ba4ac74882149186bae9199e9ef280ab119aeac5e2fc9fe8');
   assert.equal(sha('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');
   // A pane renders it after the credential is written, and without node takes the markers out.
   assert.match(read('seed/shell.sh'), /node \/seed\/session-render\.mjs \/seed\/session-claude\.md > "\$WORKDIR\/CLAUDE\.md\.new"/);

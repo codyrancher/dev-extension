@@ -47,6 +47,13 @@ export const SIGNIN_KEEP_MS = 60 * 60_000;
 export const SIGNIN_OLD_MS = 15 * 60_000;
 /** How often an open sheet looks that its sign-in is still waiting for a code. */
 export const SIGNIN_ALIVE_MS = 30_000;
+/** How often the sign-in reads the agent pod's install while it waits for Claude Code to be there (lap 6, T1). */
+export const SIGNIN_TOOLS_LOOK_MS = 3_000;
+/**
+ * How long the sign-in waits for that install before it says to try again later. A fresh pod's install over the 8 Mbit/s
+ * link lap 6 ran on is a few minutes with the compressed download; the install carries on by itself past this.
+ */
+export const SIGNIN_INSTALL_MS = 45 * 60_000;
 
 /** The sheet's words: one line on what it is and one on what it is for (connections.mjs's, shared with Settings). */
 export const SIGNIN_COPY = {
@@ -57,6 +64,8 @@ export const SIGNIN_COPY = {
   approve:  'Approve, and copy the code it shows. A Claude subscription or a Console account works.',
   field:    'Paste the code',
   starting: 'Starting Claude Code\'s sign-in…',
+  installing: 'Installing Claude Code in the agent pod. A new agent pod does this once, and the sign-in carries on by itself when it is done.',
+  installSlow: 'Claude Code is still being installed in the agent pod. Try again in a few minutes: the install carries on by itself.',
   checking: 'Checking the code with Claude…',
   done:     'Signed in to Claude Code.',
   already:  'Claude Code is already signed in.',
@@ -79,7 +88,12 @@ export const SIGNIN_DRAWER = { line: 'Sign in to Claude Code to talk to your age
 export const SIGNIN_CHAT = { line: 'Claude Code isn\'t signed in', action: 'Sign in' };
 
 /** The steps the sheet draws, in the order a sign-in meets them; `?signin-preview=<step>` draws any of them. */
-export const SIGNIN_STEPS = ['starting', 'url', 'checking', 'done', 'already', 'refused', 'failed', 'expired'];
+export const SIGNIN_STEPS = ['starting', 'installing', 'url', 'checking', 'done', 'already', 'refused', 'failed', 'expired'];
+
+/** An install part way through Claude Code's download, for `?signin-preview=installing`. */
+export const SIGNIN_PREVIEW_TOOLS = {
+  ready: false, installing: true, step: 'claude', bytes: 52_000_000, total: 150_951_829, compressed: true, attempt: 1, error: '',
+};
 
 /** A sign-in page for the previews, which open nothing and start nothing. */
 export const SIGNIN_PREVIEW_URL = 'https://claude.ai/oauth/authorize?code=true&client_id=preview&state=preview';
@@ -191,6 +205,52 @@ export function signinPreviewHealth(health, search = '') {
   return { ...(health || {}), cli: { ...(health?.cli || {}), claude: { ...(health?.cli?.claude || {}), state: 'signed-out', detail: 'Claude is signed out.' } } };
 }
 
+/**
+ * Whether a pane's start was refused because the agent pod is still installing its tools (dev-api's 503, from the start
+ * terminal-tools.sh gives up waiting on: lap 6, T1). By its words, which are all the page's conversation calls keep.
+ */
+export function signinInstalling(e) {
+  return /still being installed/i.test(String(e?.message || e || ''));
+}
+
+/** How far Claude Code's download has got, 0 to 1, or null when there is no download with a known size to say it by. */
+export function signinInstallShare(tools) {
+  const bytes = Number(tools?.bytes);
+  const total = Number(tools?.total);
+
+  if (!['claude', 'npm'].includes(tools?.step) || !(bytes > 0) || !(total > 0)) {
+    return null;
+  }
+
+  return Math.min(1, bytes / total);
+}
+
+/** What the agent pod's install is doing, in a sentence for the sheet (agents-api's /tools as dev-api's /system/agent-tools). */
+export function signinInstallLine(tools) {
+  const mb = (n) => Math.round(Number(n) / 1_000_000);
+  const share = signinInstallShare(tools);
+
+  switch (tools?.step) {
+  case 'claude':
+    if (share !== null) {
+      return `${ Number(tools.attempt) > 1 ? 'Downloading Claude Code again' : 'Downloading Claude Code' }: ${ mb(tools.bytes) } of ${ mb(tools.total) } MB.`;
+    }
+
+    return 'Starting Claude Code\'s download.';
+  case 'npm':
+    return 'Installing Claude Code from npm, since its download did not finish.';
+  case 'apt':
+  case 'start':
+    return 'Installing what the agent pod needs before Claude Code.';
+  case 'agy':
+  case 'kubectl':
+  case 'done':
+    return 'Claude Code is installed. Finishing the agent pod\'s other tools.';
+  default:
+    return 'Starting the install.';
+  }
+}
+
 /** The bottom of a screen, where claude's footer is: the last few lines with anything on them. */
 function bottomOf(screen, lines = 8) {
   return String(screen || '').replace(/\r/g, '').split('\n').filter((l) => l.trim()).slice(-lines).join('\n');
@@ -274,13 +334,81 @@ async function lookFor(io, id, ms, want) {
   return null;
 }
 
+/** Given up on: the sheet was closed or started over while the sign-in waited. */
+function stopIfGone(io) {
+  if (io.gone?.()) {
+    throw new Error('The sign-in was closed.');
+  }
+}
+
+/**
+ * Wait while the agent pod installs Claude Code and the panes' tools, saying how far it has got (`io.installing`), until
+ * nothing is installing or `until`. `after` a start refused as still installing, an install that has now failed is the
+ * answer; before one, the start begins the install again, so there is nothing to wait for. A read that fails says
+ * nothing, and the start is what finds out.
+ */
+async function toolsWait(io, until, { after = false } = {}) {
+  for (;;) {
+    stopIfGone(io);
+    const tools = io.tools ? await io.tools().catch(() => null) : null;
+
+    if (!tools?.installing) {
+      if (after && tools && !tools.ready && tools.step === 'failed') {
+        throw new Error(`Claude Code could not be installed in the agent pod${ tools.error ? `: ${ tools.error }` : '.' }`);
+      }
+      if (after && !tools) {
+        // Nothing to read progress from: the start's own wait (30 s in shell.sh) paces the next try, with this beside it.
+        await pause(io, SIGNIN_TOOLS_LOOK_MS);
+      }
+
+      return;
+    }
+    io.installing?.(tools);
+    if (clock(io) >= until) {
+      throw new Error(SIGNIN_COPY.installSlow);
+    }
+    await pause(io, SIGNIN_TOOLS_LOOK_MS);
+  }
+}
+
+/**
+ * Start the sign-in's pane, waiting out an install that is still running: on a fresh agent pod over a slow link that is
+ * minutes, and a start used to fail at 50 s and, tried again, begin another download over the first (lap 6, T1).
+ */
+async function paneStarted(io, id, until) {
+  if (!io.start) {
+    // An io whose create() started the pane, as every caller's did before.
+    return;
+  }
+  for (;;) {
+    stopIfGone(io);
+    try {
+      await io.start(id);
+      io.installed?.();
+
+      return;
+    } catch (e) {
+      if (!signinInstalling(e)) {
+        throw e;
+      }
+      io.installing?.(null);
+      if (clock(io) >= until) {
+        throw new Error(SIGNIN_COPY.installSlow);
+      }
+      await toolsWait(io, until, { after: true });
+    }
+  }
+}
+
 /**
  * Start a sign-in, up to the sign-in page: `{ step: 'url', id, url }`, or `{ step: 'already' }` when Claude Code
  * turned out to be signed in (its conversation already ended). Throws with a sentence when it cannot start.
  *
- * `io`: `health()` (GET /system/health), `create()` (a new conversation, started: `{ id }`), `ready(id)` (its prompt
- * is drawn), `screen(id)` (its text), `type(id, text)` (typed and entered: the pane-send word), `keys(id, keys)`,
- * `end(id)`, and `sleep`/`now` for tests.
+ * `io`: `health()` (GET /system/health), `create()` (a new conversation: `{ id }`), `start(id)` (its pane, which a 503
+ * refuses while the agent pod installs Claude Code; without it, create() started it), `tools()` (GET
+ * /system/agent-tools), `installing(tools|null)` and `installed()` (the sheet's progress), `gone()` (the sheet gave up),
+ * `ready(id)` (its prompt is drawn), `screen(id)` (its text), `type(id, text)` (typed and entered: the pane-send word),
+ * `keys(id, keys)`, `end(id)`, and `sleep`/`now` for tests.
  */
 export async function signinStart(io) {
   // The guard, before anything is made: a CLI dev-api has seen signed in is never asked to sign in again.
@@ -289,6 +417,10 @@ export async function signinStart(io) {
   if (health?.cli?.claude?.state === 'signed-in') {
     return { step: 'already' };
   }
+  const until = clock(io) + SIGNIN_INSTALL_MS;
+
+  // An install already running is waited out before anything is made, so closing the sheet meanwhile leaves nothing.
+  await toolsWait(io, until);
   const made = await io.create();
   const id = String(made?.id || '');
 
@@ -296,6 +428,7 @@ export async function signinStart(io) {
     throw new Error('The agent pod did not make a conversation for the sign-in.');
   }
   try {
+    await paneStarted(io, id, until);
     await io.ready(id).catch(() => false);
     // What the CLI itself says. Only a claude that says it is not logged in is told /login.
     const first = await lookFor(io, id, SIGNIN_SAY_MS, (s) => (['signed-out', 'method', 'url', 'done'].includes(s.step) ? s : null));

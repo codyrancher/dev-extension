@@ -141,10 +141,12 @@ export function agentSourceVersion(): string {
  * ConfigMap volume it is mounted from updates in place, so a changed script reaches the next
  * pane without a restart. Rolling the pod for those ended every conversation in it on every
  * publish. This goes on the pod template instead, so only a change to the boot itself rolls it.
+ * terminal-tools.sh is not part of it: boot.sh starts it, but shell.sh runs it again on every
+ * pane start, so a running pod takes a new one at its next pane (2026-12-07, lap 6's install fix).
  */
 export function agentBootVersion(): string {
   const files = agentSourceFiles();
-  const boot = ['boot.sh', 'terminal-tools.sh', 'tmux.conf'].filter((key) => key in files);
+  const boot = ['boot.sh', 'tmux.conf'].filter((key) => key in files);
 
   return contentVersion(boot.flatMap((key) => [key, files[key]]));
 }

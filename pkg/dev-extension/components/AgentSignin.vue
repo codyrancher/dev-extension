@@ -10,12 +10,17 @@
  *
  * The page's link says when it was made, and the button's menu always offers Get a new link, whether or not a code
  * is typed (2026-12-01b, N4: the ▾ was disabled with Sign in, so a stale page had no way out but closing).
+ *
+ * On a new agent pod Claude Code may still be installing: the sheet says so and how far the download has got, and
+ * the sign-in carries on by itself when it is done (lap 6 of the fresh-install test, T1).
  */
 import {
-  Row, Stack, UiField, UiIcon, UiLink, UiModal, UiResultLine, UiSecretInput, UiSpinner, UiSplitButton, UiText,
+  Row, Stack, UiField, UiIcon, UiLink, UiModal, UiProgressBar, UiResultLine, UiSecretInput, UiSpinner, UiSplitButton, UiText,
 } from '../ui';
 import { NarrowMixin } from '../design/narrow';
-import { SIGNIN_COPY, signinLinkAge } from '../agent-signin.mjs';
+import {
+  SIGNIN_COPY, signinLinkAge, signinInstallLine, signinInstallShare,
+} from '../agent-signin.mjs';
 import {
   signinAsk, sendAgentSigninCode, restartAgentSignin, closeAgentSignin,
 } from '../agent-signin';
@@ -24,7 +29,7 @@ export default {
   name: 'AgentSignin',
 
   components: {
-    Row, Stack, UiField, UiIcon, UiLink, UiModal, UiResultLine, UiSecretInput, UiSpinner, UiSplitButton, UiText,
+    Row, Stack, UiField, UiIcon, UiLink, UiModal, UiProgressBar, UiResultLine, UiSecretInput, UiSpinner, UiSplitButton, UiText,
   },
 
   mixins: [NarrowMixin],
@@ -55,6 +60,16 @@ export default {
       return this.step === 'url' ? signinLinkAge(this.ask.at, this.now) : '';
     },
 
+    /** The agent pod's install while the sheet waits for it: what it is doing, and how far the download has got. */
+    install() {
+      if (this.step !== 'installing') {
+        return null;
+      }
+      const share = signinInstallShare(this.ask.tools);
+
+      return { line: signinInstallLine(this.ask.tools), percent: share === null ? null : Math.round(share * 100) };
+    },
+
     host() {
       try {
         return new URL(this.ask.url).host;
@@ -66,6 +81,7 @@ export default {
     result() {
       switch (this.step) {
       case 'starting': return { tone: 'secondary', busy: true, text: this.copy.starting };
+      case 'installing': return { tone: 'secondary', busy: true, text: this.copy.installing };
       case 'checking': return { tone: 'secondary', busy: true, text: this.copy.checking };
       case 'done': return { tone: 'done', busy: false, text: this.copy.done };
       case 'already': return { tone: 'done', busy: false, text: this.copy.already };
@@ -219,6 +235,24 @@ export default {
             @enter="send"
           />
         </UiField>
+      </Stack>
+      <Stack
+        v-else-if="install"
+        gap="2"
+        data-testid="agent-signin-install"
+      >
+        <UiText
+          as="p"
+          size="md"
+          tone="secondary"
+        >
+          {{ install.line }}
+        </UiText>
+        <UiProgressBar
+          v-if="install.percent !== null"
+          :value="install.percent"
+          :value-text="`${ install.percent }%`"
+        />
       </Stack>
       <Row
         v-else-if="step === 'starting'"

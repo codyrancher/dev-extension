@@ -128,7 +128,14 @@ if [ "$(id -u)" = 0 ]; then
   done
 fi
 
-HOME_DIR="$HOME_DIR" TRUST_DIRS="$WORKDIR" /bin/sh /seed/terminal-tools.sh
+# A pane started detached (`start`, agents-api's POST /conversations/start) is answered within 50 s, and a first boot's
+# install over a slow link takes minutes: that start waits for it 30 s at most, then exits 75 (still installing), which
+# agents-api answers as such and the sign-in waits out showing the install's progress (lap 6's T1). A tab waits it out.
+TOOLS_WAIT=0
+if [ "${4:-}" = start ]; then
+  TOOLS_WAIT=30
+fi
+HOME_DIR="$HOME_DIR" TRUST_DIRS="$WORKDIR" TOOLS_WAIT="$TOOLS_WAIT" /bin/sh /seed/terminal-tools.sh
 
 # A session directory has to exist before tmux is told to start in it, and it has
 # to belong to the node user, since everything in the pane is that user and

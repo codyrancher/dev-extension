@@ -1601,6 +1601,17 @@ const ROUTES = [
     version: VERSION, ok: true, loaded: SEED_LOADED, mounted: seedNow(), stale: seedHeader().startsWith('stale '),
   })],
   ['/sessions', async() => body(await settled('list', ['/bin/sh', `${ SEED }/sessions.sh`, 'list']))],
+  // Whether a pane could run Claude Code now, and how far the pod's install of it has got (agent-tools.mjs): what the
+  // sign-in shows while it waits for a first boot's install (lap 6's T1).
+  ['/tools', async() => {
+    const lib = await seedModule('agent-tools.mjs');
+
+    if (!lib) {
+      return { version: VERSION, ok: false, error: 'This pod cannot say how its tools are: agent-tools.mjs is not in its seed.' };
+    }
+
+    return { version: VERSION, ok: true, error: '', ...lib.readAgentTools({ home: PANE_HOME, path: process.env.PATH || '' }) };
+  }],
   ['/chat', async(url) => {
     const chatReadScript = await chatReader();
 
@@ -2038,6 +2049,12 @@ async function runMapped(argv, { label, timeoutMs = WRITE_TIMEOUT_MS, input } = 
   }
   if (run.code === 0) {
     return { status: 200, out: run.out };
+  }
+
+  // 75, a pane's tools still being installed (terminal-tools.sh, given a time limit): a 503 to wait out, not a failure,
+  // and its line is the last one, after whatever the script said on the way.
+  if (run.code === 75) {
+    return { status: 503, error: run.err.trim().split('\n').pop().slice(0, 300) || `${ label }: the pane's tools are still being installed` };
   }
 
   return {

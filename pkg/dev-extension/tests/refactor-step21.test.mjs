@@ -589,14 +589,14 @@ test('the agent pod\'s 15-minute artifact loop does nothing: keep-artifacts.sh i
   assert.equal(ran.status, 0);
   assert.equal(ran.stdout, '');
   assert.equal(fs.existsSync(path.join(root, '.artifacts')), false, 'nothing kept, nothing made');
-  // boot.sh still runs it on its loop; boot.sh, terminal-tools.sh and tmux.conf are byte for byte as they
-  // were, so the agent pod does not roll (agent.ts, agentBootVersion).
+  // boot.sh still runs it on its loop; boot.sh and tmux.conf are byte for byte as they were, so the agent
+  // pod does not roll (agent.ts, agentBootVersion).
   const boot = read('seed/agent/boot.sh');
   const file = (name) => sha(fs.readFileSync(path.join(PKG, name)));
 
   assert.match(boot, /\/bin\/sh \/seed\/keep-artifacts\.sh \/workspaces 2>&1 \|\| true\n\s+sleep 900/);
   assert.equal(file('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
-  assert.equal(file('seed/terminal-tools.sh'), 'd7e12f1e6f9922fe5679d25cf8acb43db9d63ace8363e40350d6df8755d56ae1');
+  assert.equal(file('seed/terminal-tools.sh'), 'b2007d0cc42266e1ba4ac74882149186bae9199e9ef280ab119aeac5e2fc9fe8');
   assert.equal(file('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');
   // The seed the page ships carries the no-op.
   assert.match(read('seed.generated.ts'), /"keep-artifacts\.sh": "#!\/bin\/sh\\n# Retired in step 21[^"]*\\nexit 0\\n"/);

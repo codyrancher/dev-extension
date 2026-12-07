@@ -211,7 +211,18 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /**
+     * The host opened it straight onto its pull request view (a card's press on My Work): nothing else of the workspace
+     * is drawn or read behind that view (`prOnly`) until it is closed and the person is back on the workspace.
+     */
+    prFirst: {
+      type:    Boolean,
+      default: false,
+    },
   },
+
+  /** `rest`: the pull request view opened on its own has closed, and the rest of the workspace is drawn. */
+  emits: ['rest'],
 
   /*
    * The conversation on show gets a "New" divider over what the person has not read (ChatPane), from their read
@@ -333,6 +344,11 @@ export default {
       modal:       '',
       /** The view was opened by the address or kept from before a reload, not by a press: in place at once (DevModal `instant`). */
       modalInstant: false,
+      /**
+       * Only the pull request view, which the host opened (`prFirst`): the title, the stepper, the conversations and the
+       * column are neither drawn nor read until it closes (`startRest`), since nobody can see them behind it.
+       */
+      prOnly:      this.prFirst,
       /** How loudly to say what went wrong: an API that is restarting is not a failure. */
       errorTone:   'error',
       /** The second look after a change to the PR; cleared when the page goes. */
@@ -1339,6 +1355,12 @@ export default {
       if (!name) {
         this.modalInstant = false;
       }
+      // Back from a pull request view opened on its own: the rest of the workspace now, drawn and read.
+      if (!name && this.prOnly) {
+        this.prOnly = false;
+        this.startRest();
+        this.$emit('rest');
+      }
       // The pull request view's place goes with it: one it has not yet gone to is not for another view.
       if (name !== 'pr') {
         this.prFocus = '';
@@ -1504,6 +1526,8 @@ export default {
     // An address that names a view opens it over the kept one (workspace-link.mjs).
     this.takeLink();
     this.modalInstant = !!this.modal;
+    // A link that did not open the pull request view leaves nothing to wait for.
+    this.prOnly = this.prOnly && this.modal === 'pr';
     if (readKept(`approval-open.${ this.workspace?.name || '' }`, 'session')) {
       // Now if the status already says which pull request, else once it does: openApproval reads that one.
       if (this.status?.pr) {
@@ -1523,15 +1547,10 @@ export default {
       this.closedMarks = prefs?.closedConversations || {};
     });
     this.load();
-    this.loadConversations();
-    this.refreshLive();
     this.timers = [
       // The agents every fifteen seconds; GitHub every five minutes and after an action - not
       // on every tick, which overlapped itself on a big PR.
       everyWhileShown(() => this.refreshStatus(false), STATUS_MS),
-      // Which panes are up, on the same beat as the status: the panel under the action bar
-      // appears and goes on its own as agents start and stop.
-      everyWhileShown(() => this.refreshLive(), STATUS_MS),
     ];
     /*
      * GitHub arrives rather than being asked for. dev-api's store holds this workspace's pull
@@ -1540,28 +1559,9 @@ export default {
      * this used to run is gone, and a review posted elsewhere shows here within seconds.
      */
     this.stopStatusPush = watch('/workspaces/status', () => setTimeout(() => this.refreshStatus(false), 0), { every: STATUS_MS });
-    // dev-api's setup of this workspace: a conversation it is still starting is not started here,
-    // and one it has just started shows up in the strip.
-    this.stopSetup = watchSetup(this.workspace.name, (setup) => {
-      const started = (setup?.conversations || []).filter((c) => c.startedAt).length;
-      const before = (this.setup?.conversations || []).filter((c) => c.startedAt).length;
-
-      this.setup = setup;
-      if (started !== before) {
-        this.loadConversations().catch(() => {});
-      }
-    });
-    this.$watch(() => [this.status?.pr || 0, this.repo], () => {
-      this.watchGithub();
-      this.holdPrFrames();
-    }, { immediate: true });
-    // The column carries the one read on this page that is still an exec on a beat, the branch, so
-    // it rests while nobody can see it and catches up once on their return.
-    this.stopEvidenceBeat = everyWhileShown(() => this.refreshEvidence(), EVIDENCE_MS);
-    // A way out of a comment, for the parts of one that do not fit: a table or a fenced block
-    // wider than the column gets a button that opens it over the page. One watcher over the
-    // page, so the evidence modal's comments are covered as they are drawn. See md-popout.mjs.
-    this.stopPopouts = watchPopouts(this.$el);
+    if (!this.prOnly) {
+      this.startRest();
+    }
   },
 
   beforeUnmount() {
@@ -1595,6 +1595,48 @@ export default {
   },
 
   methods: {
+    /**
+     * Everything but the status, which the pull request view reads its stage's verdict and actions from: the
+     * conversations and their panes, dev-api's setup of the workspace, the column and its beat. At mount, or once a
+     * pull request view opened on its own (`prOnly`) has closed.
+     */
+    startRest() {
+      if (this.restStarted) {
+        return;
+      }
+      this.restStarted = true;
+      if (this.statusRead) {
+        this.readColumn();
+      }
+      this.loadConversations();
+      this.refreshLive();
+      // Which panes are up, on the same beat as the status: the panel under the action bar
+      // appears and goes on its own as agents start and stop.
+      this.timers.push(everyWhileShown(() => this.refreshLive(), STATUS_MS));
+      // dev-api's setup of this workspace: a conversation it is still starting is not started here,
+      // and one it has just started shows up in the strip.
+      this.stopSetup = watchSetup(this.workspace.name, (setup) => {
+        const started = (setup?.conversations || []).filter((c) => c.startedAt).length;
+        const before = (this.setup?.conversations || []).filter((c) => c.startedAt).length;
+
+        this.setup = setup;
+        if (started !== before) {
+          this.loadConversations().catch(() => {});
+        }
+      });
+      this.$watch(() => [this.status?.pr || 0, this.repo], () => {
+        this.watchGithub();
+        this.holdPrFrames();
+      }, { immediate: true });
+      // The column carries the one read on this page that is still an exec on a beat, the branch, so
+      // it rests while nobody can see it and catches up once on their return.
+      this.stopEvidenceBeat = everyWhileShown(() => this.refreshEvidence(), EVIDENCE_MS);
+      // A way out of a comment, for the parts of one that do not fit: a table or a fenced block
+      // wider than the column gets a button that opens it over the page. One watcher over the
+      // page, so the evidence modal's comments are covered as they are drawn. See md-popout.mjs.
+      this.stopPopouts = watchPopouts(this.$el);
+    },
+
     /*
      * Opening the sheet puts an entry in history, so the phone's own back gesture closes it.
      *
@@ -1678,11 +1720,23 @@ export default {
       this.provisional = provisionalStatus(this.workspace.name);
       this.loading = false;
       this.columnRead = false;
-      this.refreshEvidence();
+      this.statusRead = false;
+      if (!this.prOnly) {
+        this.refreshEvidence();
+      }
       // ── workspace design ── prepare (and what a read deferred) once a person is here, never for a capture.
       this.stopVisitWait?.();
       this.stopVisitWait = pageVisit().onVisit(() => this.onVisited());
       await this.refreshStatus();
+      this.statusRead = true;
+      // Behind a pull request view opened on its own, the column waits for it to close (startRest).
+      if (!this.prOnly) {
+        await this.readColumn();
+      }
+    },
+
+    /** The column's read after the status's, and the dev server's state: the page's, not the pull request view's. */
+    async readColumn() {
       await this.refreshEvidence();
       this.columnRead = true;
       this.readDevServer();
@@ -3958,7 +4012,7 @@ export default {
     </UiText>
     <!-- Setup (onboarding P4, design 4.3): its steps, the current one, a measured estimate, and that it can be closed. -->
     <WorkspaceSetupStage
-      v-if="setupBanner"
+      v-if="setupBanner && !prOnly"
       :setup="setup"
       :repo="repo"
       :kind="status && status.kind === 'review' ? 'review' : 'fix'"
@@ -3977,7 +4031,8 @@ export default {
       </UiText>
     </Row>
 
-    <template v-if="status">
+    <!-- Behind a pull request view the host opened on its own, nothing: the page is drawn once that view closes (prOnly). -->
+    <template v-if="status && !prOnly">
       <!-- The title alone: the stepper, the actions row's PR link and the sidebar already say what the workspace is. -->
       <Row
         gap="3"
@@ -4517,7 +4572,10 @@ export default {
           </template>
         </UiEmptyState>
       </Box>
+    </template>
 
+    <!-- The page's dialogs, the pull request view's among them, drawn with or without the page under them. -->
+    <template v-if="status">
       <!--
         One of the column's sections over the page: never the findings or the threads, which are the pull request
         view's Conversation tab (openCameBack).

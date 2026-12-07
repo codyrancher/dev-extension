@@ -57,7 +57,7 @@ import { isNarrow, onNarrowChange } from '../design/narrow';
 import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── theme ── the live note on "Dev Live"
 import LiveMenu from '../components/LiveMenu.vue';
 import WhatsNewSheet from '../components/tour/WhatsNewSheet.vue';
-import { unplayedWhatsNew, workbenchMenuLabel } from '../whats-new.mjs';
+import { unplayedWhatsNew, whatsNewShown, workbenchMenuLabel } from '../whats-new.mjs';
 import { playedTours } from '../tour-play';
 import { releaseNotice } from '../release-notice';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
@@ -235,9 +235,14 @@ export default {
       return workbenchMenuLabel({ liveTab: this.liveTab, liveWhy: this.pulse ? this.liveDiff.why : '', whatsNew: this.whatsNewPulse });
     },
 
+    /** The installed version has a tour that plays in this tab (whats-new.mjs): What's new is in the menu only then (lap 6's T3). */
+    whatsNewShown() {
+      return whatsNewShown(this.tours, { installed: releaseNotice.installed || OUR_VERSION, channel: CHANNEL });
+    },
+
     /** The installed version has a tour this browser has not played (whats-new.mjs): What's new pulses until it is. */
     whatsNewPulse() {
-      return !!unplayedWhatsNew(this.tours, { installed: releaseNotice.installed || OUR_VERSION, played: this.playedTours.ids });
+      return this.whatsNewShown && !!unplayedWhatsNew(this.tours, { installed: releaseNotice.installed || OUR_VERSION, played: this.playedTours.ids });
     },
 
     /** What's new's accessible name while it pulses, which says why; otherwise its own words. */
@@ -631,6 +636,7 @@ export default {
                   Workbench
                 </UiMenuItem>
                 <UiMenuItem
+                  v-if="whatsNewShown"
                   data-testid="dev-menu-tours"
                   :pulse="whatsNewPulse"
                   :aria-label="whatsNewLabel"

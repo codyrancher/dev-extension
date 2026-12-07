@@ -421,6 +421,21 @@ export function installRowIsSlow(row, now) {
   }, now);
 }
 
+/**
+ * How long a slow row, or one whose download was cut off, runs before Retry setup is the page's main button (lap 6's
+ * T4). Until then it is offered beside the rows rather than urged: a row slow on a busy link usually finishes by itself.
+ */
+export const INSTALL_RETRY_MAIN_MS = 3 * 60_000;
+
+/** Whether Retry setup is the main button for the row it is offered for: a failure, or a row running INSTALL_RETRY_MAIN_MS. */
+export function installRetryMain(row, now) {
+  if (!row) {
+    return false;
+  }
+
+  return row.status === 'failed' || (row.startedAt > 0 && now - row.startedAt >= INSTALL_RETRY_MAIN_MS);
+}
+
 /** A download cut off partway whose next try has not begun: the one download Retry can hurry. */
 export function installRowRetrying(row) {
   return row?.status === 'running' && !!row.downloading?.interrupted && !row.downloading.pulling;
@@ -455,6 +470,13 @@ export function installBrowserComing(row) {
  * 30 to 60 s after that, while the desktop and a new profile were made.
  */
 export const INSTALL_BROWSER_ANSWER_MS = 2 * 60_000;
+/**
+ * How long after a page opens a read the shared browser does not answer says nothing while setup's row is still unread
+ * (`pending`). A fresh load sets the row some seconds in, once setup's pass reaches it (16 to 18 s in lap 6, T2), and
+ * until then a browser still downloading read as one that should be redeployed. A tab that never runs setup (a live
+ * one, or not an admin's) keeps the row unread, so this is bounded.
+ */
+export const INSTALL_BROWSER_ROW_WAIT_MS = 60_000;
 
 /** How often a page reads the shared browser again while it is starting. */
 export const INSTALL_BROWSER_ASK_EVERY_MS = 5_000;
@@ -493,14 +515,16 @@ export function installBrowserArrived(prev, next) {
  * and every read until Chromium answered said the same.
  *   `coming`   the row is downloading, starting or failed: its words say so, and nothing of the read;
  *   `reading`  nothing read since this page saw the row arrive (`upAt`), or nothing read at all: say nothing yet;
+ *   `checking` read, not answering, and setup's row not read yet (`pending`, or none) within INSTALL_BROWSER_ROW_WAIT_MS
+ *              of `openedAt`: it may be downloading, so nothing is said of it until the row says (lap 6's T2);
  *   `starting` read since, not answering, within INSTALL_BROWSER_ANSWER_MS of its pod starting (`runningSince`, or
  *              `upAt` for a row without one);
  *   `up`       it answered;
  *   `down`     it did not answer, and has had its time: the read's words are a fault.
  * `read` is `{ value, at }`, the answer and when it was asked for or arrived; `upAt` is 0 when the page never saw the
- * row arrive.
+ * row arrive; `openedAt` is when the page opened, 0 for no wait.
  */
-export function installBrowserReading(row, read, { upAt = 0, now }) {
+export function installBrowserReading(row, read, { upAt = 0, openedAt = 0, now }) {
   if (installBrowserComing(row)) {
     return 'coming';
   }
@@ -512,7 +536,11 @@ export function installBrowserReading(row, read, { upAt = 0, now }) {
   }
   const since = row?.runningSince || upAt;
 
-  return since && now - since < INSTALL_BROWSER_ANSWER_MS ? 'starting' : 'down';
+  if (since && now - since < INSTALL_BROWSER_ANSWER_MS) {
+    return 'starting';
+  }
+
+  return (!row || row.status === 'pending') && openedAt && now - openedAt < INSTALL_BROWSER_ROW_WAIT_MS ? 'checking' : 'down';
 }
 
 /** What Tools says after the shared browser's state. What it is for is the card's own line, just above it. */

@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.889",
+    "date": "2026-12-07",
+    "summary": "A phone opens on Workbench after logging in, pages hold their shape while loading, and a new install's first fix waits for Claude Code to download instead of failing."
+  },
+  {
     "version": "0.3.888",
     "date": "2026-12-06",
     "summary": "Findings links open the pull request's Conversation tab, its description shows in full and renders like GitHub, and pages load without jumping."
@@ -152,13 +157,8 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.858",
     "date": "2026-11-24",
     "summary": "Antigravity's first-run questions are answered for you, so a new conversation starts at once."
-  },
-  {
-    "version": "0.3.857",
-    "date": "2026-11-23",
-    "summary": "Workspace tabs are tidier, a new tab puts the cursor in its message box, and colors are easier to read."
   }
 ];
 
 /** What this bundle's agent pod boots, as the chart's `dev.rancher.io/agent-boot` annotation says it. */
-export const RELEASE_AGENT_BOOT = "784e4c497b803d4d";
+export const RELEASE_AGENT_BOOT = "9c38f64ad4a411a1";

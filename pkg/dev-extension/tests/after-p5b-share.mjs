@@ -62,6 +62,8 @@
 //     review round 1). Its rules are the page's, so they are not here.
 //   - Start doc's `doc` message (2026-12-04): which docs repository holds which project's docs and the words a docs
 //     conversation opens with (docs-work.mjs, `DOCS_WORK_REPOS` to the end of `docsWorkspaceOf`).
+//   - a pane start the agent pod refuses while it still installs Claude Code, answered 503 (lap 6 of the fresh-install
+//     test, T1, 2026-12-06): server.mjs's `paneStartStatus`.
 //
 // The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
@@ -147,9 +149,12 @@
  * the strictest. Then Start doc's `doc` message where code already was: its branch in templatePrompt, its name among
  * the templates and in the OpenAPI entry, and the issue board left alone for it (about 800; docs-work.mjs is counted
  * above): about 67,000 in all by the strictest. Then the upstream's 0.3.885 and 0.3.886, merged in (2026-12-05):
- * their own growth where code already was (about 900): about 67,900 in all by the strictest. Held a little above.
+ * their own growth where code already was (about 900): about 67,900 in all by the strictest. Then lap 6's T1
+ * (2026-12-06) where code already was: GET /system/agent-tools, its OpenAPI entry, the start's 503 in its own, and the
+ * three pane starts answering by paneStartStatus (about 1,450): about 69,350 in all by the strictest. Held a little
+ * above.
  */
-export const AFTER_P5B_SCATTERED = 69_000;
+export const AFTER_P5B_SCATTERED = 70_500;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -244,7 +249,8 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const releasesHeld = ', 'async function releasesImages(')
     + afterP5bPiece(src, 'function stagingHeads(', 'function stagingHeads(')
     + afterP5bPiece(src, 'async function imageCreated(', 'async function imageCreated(')
-    + afterP5bPiece(src, 'const DOCS_WORK_REPOS = ', 'function docsWorkspaceOf(');
+    + afterP5bPiece(src, 'const DOCS_WORK_REPOS = ', 'function docsWorkspaceOf(')
+    + afterP5bPiece(src, 'function paneStartStatus(', 'function paneStartStatus(');
 }
 
 
