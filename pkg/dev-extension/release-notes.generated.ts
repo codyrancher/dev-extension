@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.890",
+    "date": "2026-12-07",
+    "summary": "An update rolls the agent pod after the services, a rollback reruns its page's installers, and a failed rollback clears itself once its checks pass."
+  },
+  {
     "version": "0.3.889",
     "date": "2026-12-07",
     "summary": "A phone opens on Workbench after logging in, pages hold their shape while loading, and a new install's first fix waits for Claude Code to download instead of failing."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.859",
     "date": "2026-11-24",
     "summary": "Workspaces are ordered by what needs you, and a draft pull request asks for reviewers, its checklist and its board status."
-  },
-  {
-    "version": "0.3.858",
-    "date": "2026-11-24",
-    "summary": "Antigravity's first-run questions are answered for you, so a new conversation starts at once."
   }
 ];
 

@@ -166,7 +166,7 @@ import {
   releaseRunnerView, releaseRunnerNote, releaseRunnerRepoUrlOf,
 } from './release-runner.mjs';
 import {
-  RELEASE_VERIFY_SETTLING, RELEASE_VERIFY_CHECK_MS, RELEASE_VERIFY_AGGREGATOR, RELEASE_VERIFY_RESTORE_MS,
+  RELEASE_VERIFY_SETTLING, RELEASE_VERIFY_CHECK_MS, RELEASE_VERIFY_AGGREGATOR, RELEASE_VERIFY_RESTORE_MS, releaseVerifyRechecks,
   releaseVerifyTarget, releaseVerifyNext, releaseVerifyRestore, releaseVerifyShipRefusal, releaseVerifyOwnerRefusal, RELEASE_VERIFY_OWNER_KEYS,
 } from './release-verify.mjs';
 import { releaseInstallOf } from '../release-install.mjs';
@@ -8239,7 +8239,7 @@ async function releaseVerifyLook() {
   const state = releaseRunnerLoad();
   const release = state.release;
 
-  if (!release || !RELEASE_VERIFY_SETTLING.includes(release.state)) {
+  if (!release || !(RELEASE_VERIFY_SETTLING.includes(release.state) || releaseVerifyRechecks(release))) {
     return;
   }
   const configMap = await releaseVerifyRead();

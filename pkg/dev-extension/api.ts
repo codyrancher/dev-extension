@@ -19,6 +19,7 @@ import { reactive } from 'vue';
 import { CHANNEL } from './channel';
 import {
   setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry, installState, resolveClusterChecked,
+  resolveServicesInstalled,
   markInstallWriting, verifyInstallNow,
 } from './install-state';
 import { WORKSPACE_API_FILES } from './workspace-api';
@@ -1804,6 +1805,7 @@ export async function installDevResources(store: Store): Promise<void> {
   }
   if (!(await runClusterCheck())) {
     resolveClusterChecked(false);
+    resolveServicesInstalled();
     await verifyInstallNow();
 
     return;
@@ -1858,6 +1860,8 @@ export async function installDevResources(store: Store): Promise<void> {
       setInstallStep('devApi', 'failed', msg);
     },
   );
+  // The agent pod may roll now (install-state.ts, whenServicesInstalled).
+  resolveServicesInstalled();
 
   // Its own row now (P2's R10): a failure is said, not swallowed. It never holds the gate.
   setInstallStep('browser', 'running');

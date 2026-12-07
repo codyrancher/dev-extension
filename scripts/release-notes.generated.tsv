@@ -1,1 +1,1 @@
-0.3.889	9c38f64ad4a411a1	A phone opens on Workbench after logging in, pages hold their shape while loading, and a new install's first fix waits for Claude Code to download instead of failing.
+0.3.890	9c38f64ad4a411a1	An update rolls the agent pod after the services, a rollback reruns its page's installers, and a failed rollback clears itself once its checks pass.

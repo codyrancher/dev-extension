@@ -30,7 +30,7 @@ import {
   RELEASE_INSTALL_REPO, RELEASE_INSTALL_CHART, RELEASE_INSTALL_NAMESPACE, RELEASE_INSTALL_ATTEMPTS, RELEASE_INSTALL_REFRESH_WAIT_MS,
   RELEASE_INSTALL_POLL_MS, RELEASE_INSTALL_POLLS, RELEASE_INSTALL_PAUSE_MS, RELEASE_INSTALL_BEAT_MS, RELEASE_INSTALL_STALE_MS,
   releaseInstallCompare, releaseInstallUpgradeBody, releaseInstallOf, releaseInstallWanted, releaseInstallDecide, releaseInstallClaim,
-  releaseInstallData, releaseInstallLoadDue, releaseInstallNews,
+  releaseInstallData, releaseInstallLoadDue, releaseInstallNews, releaseInstallRerunDue,
 } from './release-install.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -459,6 +459,9 @@ export function releaseCarryOn(release: Json): void {
   releaseHandOff(release);
 }
 
+/** The installs this page ran its installers again for (sayLoaded), once each. */
+const rerunsMade = new Set<string>();
+
 /** The first page of the release just installed: say so, once, so the runner's checks have their ten minutes from here. */
 async function sayLoaded(release: Json): Promise<void> {
   const key = `${ release.state } ${ release.version } ${ release.rollback?.to || '' }`;
@@ -476,6 +479,21 @@ async function sayLoaded(release: Json): Promise<void> {
     loadsSaid.add(key);
 
     return;
+  }
+  // This page was open before the release was installed (the tab that installed a rollback to the release it already
+  // runs): its installers ran then, under the pin it read then, so it runs them again before the checks' ten minutes
+  // start. Without it the rollback to 0.3.888 left 0.3.889's external-services-api and seed in place until another page
+  // loaded, after the checks had given up (2026-12-07). The agent pod last, as on a load (main.ts).
+  const rerun = `${ record.version } ${ record.purpose } ${ record.at }`;
+
+  if (!rerunsMade.has(rerun) && releaseInstallRerunDue(record, performance.timeOrigin)) {
+    rerunsMade.add(rerun);
+    loadsSaid.add(key);
+    step('rerun', `${ OUR_VERSION } was installed after this page loaded: its installers run again`);
+    await import('./install-rerun').then(({ rerunInstallers }) => rerunInstallers(), () => undefined);
+    loadsSaid.delete(key);
+
+    return sayLoaded(release);
   }
   if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, { ...record, loadedAt: new Date().toISOString(), loadedBy: RELEASE_INSTALL_TAB }))) {
     loadsSaid.add(key);

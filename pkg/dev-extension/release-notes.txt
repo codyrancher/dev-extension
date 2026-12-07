@@ -8,6 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.890 2026-12-07 An update rolls the agent pod after the services, a rollback reruns its page's installers, and a failed rollback clears itself once its checks pass.
 0.3.889 2026-12-07 A phone opens on Workbench after logging in, pages hold their shape while loading, and a new install's first fix waits for Claude Code to download instead of failing.
 0.3.888 2026-12-06 Findings links open the pull request's Conversation tab, its description shows in full and renders like GitHub, and pages load without jumping.
 0.3.887 2026-12-05 My Work becomes a board with an Assistant and tours, conversations open in one dialog on a phone, and the Workspaces and Tools pages are simpler.

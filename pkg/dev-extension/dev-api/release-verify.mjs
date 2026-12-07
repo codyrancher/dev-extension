@@ -30,6 +30,12 @@ export const RELEASE_VERIFY_LOOK_MS = 5_000;
 export const RELEASE_VERIFY_CHECK_MS = 15_000;
 /** The runner's words for a release between `ready` and settled: Ship and the next release wait for these to end. */
 export const RELEASE_VERIFY_SETTLING = ['ready', 'installing', 'verifying', 'rolling-back'];
+/**
+ * How often a rollback that failed its checks is checked again: it settles as rolled back once they pass, so a service
+ * that came right after the ten minutes (a page of the pinned release loaded late) stops being reported as broken.
+ * The 0.3.889 rollback said external-services-api was not healthy for an hour after it was (2026-12-07).
+ */
+export const RELEASE_VERIFY_RECHECK_MS = 60_000;
 /** The checks, in the order they are drawn. */
 export const RELEASE_VERIFY_CHECKS = ['labels', 'dev-api', 'aggregator', 'seed'];
 /**
@@ -43,9 +49,14 @@ export const RELEASE_VERIFY_RESTORE_MS = 60_000;
 
 const RELEASE_VERIFY_LATER = (a, b) => RELEASE_COPY_VERSION.test(String(a || '')) && releaseCopyCompare(a, b) > 0;
 
-/** What the runner checks the release against now: the release itself, or during a rollback the release pinned. */
+/** Whether a settled release is still looked at: a rollback that was installed and failed its checks (RELEASE_VERIFY_RECHECK_MS). */
+export function releaseVerifyRechecks(release) {
+  return release?.state === 'rollback-failed' && !!release?.rollback?.to && release?.install?.purpose === 'rollback' && release?.install?.state === 'installed';
+}
+
+/** What the runner checks the release against now: the release itself, or during (or after a failed) rollback the release pinned. */
 export function releaseVerifyTarget(release) {
-  return release?.state === 'rolling-back' && release?.rollback?.to
+  return (release?.state === 'rolling-back' || releaseVerifyRechecks(release)) && release?.rollback?.to
     ? { version: String(release.rollback.to), purpose: 'rollback' }
     : { version: String(release?.version || ''), purpose: 'release' };
 }
@@ -199,9 +210,11 @@ export function releaseVerifyNext({
   const reason = `${ target.version } failed its checks within ${ RELEASE_VERIFY_MS / 60_000 } minutes: ${ (verdict?.checks || []).filter((c) => !c.ok).map((c) => `${ c.name } (${ c.said })`).join('; ') || 'they could not be read' }`;
 
   if (target.purpose === 'rollback') {
+    const again = r.state === 'rollback-failed';
+
     return out({
-      ...base, state: 'rollback-failed', why: `The rollback did not take. ${ reason }. Install it from the workstation: scripts/install-local.sh ${ target.version }.`, finishedAt: at,
-    }, { said: `the rollback to ${ target.version } did not take` });
+      ...base, state: 'rollback-failed', why: `The rollback did not take. ${ reason }. Install it from the workstation: scripts/install-local.sh ${ target.version }.`, finishedAt: again ? String(r.finishedAt || at) : at,
+    }, { said: again ? '' : `the rollback to ${ target.version } did not take`, again: RELEASE_VERIFY_RECHECK_MS });
   }
   const to = releaseVerifyRollbackTo({
     version: target.version, good, from: ours.from, versions,

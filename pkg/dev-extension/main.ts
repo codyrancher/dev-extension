@@ -25,7 +25,9 @@ import { openBuilder, toggleBuilder, restoreBuilder } from './builder/overlay';
 import { initPageMarks } from './builder/page-marks';
 import { ADD_TO_APP_ACTION, PRODUCT_NAME as APPS_PLUS_PRODUCT } from './config/types';
 import { ensureAgent } from './agent';
-import { setInstallStep, verifyInstallNow, whenClusterChecked } from './install-state';
+import {
+  setInstallStep, verifyInstallNow, whenClusterChecked, whenServicesInstalled, setupRunning,
+} from './install-state';
 import { whenInstallAllowed } from './install-gate';
 import { startInstallNotice } from './install-notice';
 import './install-remove';
@@ -42,6 +44,9 @@ import { startDevSettings } from './settings-source';
 import { CHANNEL } from './channel';
 import { hideLivePillEarly, tipLivePill } from './live-pill';
 import { resumeTour } from './tour-play';
+
+/** The longest an update keeps the agent pod waiting for the services installer before rolling it anyway. */
+const AGENT_AFTER_SERVICES_MS = 3 * 60_000;
 
 // Init the package
 export default function(plugin: IPlugin): void {
@@ -78,6 +83,11 @@ export default function(plugin: IPlugin): void {
     // Not before the Cluster check says the cluster admits the agent pod (P2's R11).
     if (!(await whenClusterChecked())) {
       return;
+    }
+    // An update rolls the agent pod last, after the services (install-state.ts, whenServicesInstalled); a setup makes it
+    // at once, since its pod is the slowest row and there is nothing yet for it to take down.
+    if (!setupRunning()) {
+      await whenServicesInstalled(AGENT_AFTER_SERVICES_MS);
     }
     setInstallStep('agent', 'running');
     ensureAgent().then(

@@ -350,6 +350,14 @@ export function syncPhase() {
   }
 }
 
+/**
+ * The installers once more on this load, without Retry setup's extras (no back-off kick, no early agent): a tab that
+ * just installed the release it already runs, whose own installers ran before that release was there (release-install.ts).
+ */
+export async function rerunInstall(): Promise<void> {
+  await retryHandler?.();
+}
+
 export async function retryClusterInstall(): Promise<void> {
   if (!retryHandler || installState.retrying) {
     return;
@@ -383,4 +391,30 @@ export function resolveClusterChecked(ok: boolean): void {
 
 export function whenClusterChecked(): Promise<boolean> {
   return clusterChecked;
+}
+
+/**
+ * Whether this page's services installer (api.ts, ensureWorkspaceApi: external-services-api, dev-api, ui-aggregator-api)
+ * has finished, either way. Outside a setup the agent's installer (main.ts) waits for it: a release that changes the
+ * agent pod's template rolls that pod, and a page driven from inside it goes with it. Rolled first, it took such a page
+ * down after external-services-api and before dev-api, and 0.3.889 failed its checks half installed (2026-12-07).
+ */
+let servicesInstalledResolve: (() => void) | null = null;
+const servicesInstalled: Promise<void> = new Promise((resolve) => {
+  servicesInstalledResolve = resolve;
+});
+
+export function resolveServicesInstalled(): void {
+  servicesInstalledResolve?.();
+  servicesInstalledResolve = null;
+}
+
+/** That, or `ms` gone by, whichever is first: a services install that hangs never keeps the agent from being made. */
+export function whenServicesInstalled(ms: number): Promise<void> {
+  return Promise.race([servicesInstalled, new Promise<void>((resolve) => setTimeout(resolve, ms))]);
+}
+
+/** Whether a setup is running on this cluster: then the agent pod is made at once, since it is the slowest row. */
+export function setupRunning(): boolean {
+  return !!installState.setupStartedAt && !installState.setupDoneAt;
 }

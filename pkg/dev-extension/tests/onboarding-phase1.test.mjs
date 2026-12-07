@@ -467,7 +467,8 @@ test('admin is asked once management has loaded, never assumed; only an admin\'s
   assert.match(gate, /\} catch \{\n\s+admin = false;/);
   assert.match(product, /whenInstallAllowed\(\(\) => \{\n\s+installDevResources\(store\)/);
   // P2's R11: the agent waits for the Cluster check (the dry run of its pod) before it is created.
-  assert.match(read('main.ts'), /whenInstallAllowed\(async\(\) => \{\n[\s\S]*?if \(!\(await whenClusterChecked\(\)\)\) \{\n\s+return;\n\s+\}\n\s+setInstallStep\('agent', 'running'\);\n\s+ensureAgent\(\)/);
+  // Outside a setup it waits for the services first, so an update rolls the agent pod last (release-agent-last.test.mjs).
+  assert.match(read('main.ts'), /whenInstallAllowed\(async\(\) => \{\n[\s\S]*?if \(!\(await whenClusterChecked\(\)\)\) \{\n\s+return;\n\s+\}\n[\s\S]*?if \(!setupRunning\(\)\) \{\n\s+await whenServicesInstalled\(AGENT_AFTER_SERVICES_MS\);\n\s+\}\n\s+setInstallStep\('agent', 'running'\);\n\s+ensureAgent\(\)/);
   assert.doesNotMatch(read('main.ts'), /whenLoggedIn\(\(\) => \{\n\s+setInstallStep\('agent'/);
   assert.match(gate, /return Number\(e\?\.status\) !== 404;/, 'only a missing dev-api Deployment asks for consent');
   // P2: the consent card's items come from install-objects.mjs, which the installers' own builders feed.
