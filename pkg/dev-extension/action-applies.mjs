@@ -152,6 +152,23 @@ export function mostLikely(buttons = []) {
  * When its own press does not apply, the likeliest of the tools left takes its place; with none left there is no press
  * at all, rather than one that does nothing.
  */
+/**
+ * A stage's action with Delete the workspace last in its menu, once: every stage offers it (the person, 2026-12-07:
+ * "Workspaces always need a delete action"). Added after applicableAction, so it is never promoted to the face.
+ */
+export function withDelete(action) {
+  if (!action) {
+    return action;
+  }
+  const tools = action.tools || [];
+
+  if (action.primary?.run === 'remove' || tools.some((b) => b.run === 'remove')) {
+    return action;
+  }
+
+  return { ...action, tools: [...tools, { label: 'Delete the workspace', run: 'remove' }] };
+}
+
 export function applicableAction(action, facts = {}) {
   if (!action) {
     return action;

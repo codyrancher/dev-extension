@@ -102,7 +102,11 @@ export function whenInstallAllowed(then: () => void): void {
       } catch {
         // A read that fails is doubt, and doubt keeps the behavior from before: install only where Dev was set up.
         // Not before the names are known, though: a cluster set up with the neutral ones must never be given the first.
-        return installNames.known && setUpBefore();
+        const before = installNames.known && await setUpBefore();
+
+        installState.setUp = before;
+
+        return before;
       }
       const found = setupSituation(facts);
 
@@ -113,6 +117,8 @@ export function whenInstallAllowed(then: () => void): void {
         return false;
       }
       if (found.kind === 'set-up') {
+        installState.setUp = true;
+
         return true;
       }
       if (found.kind === 'following') {

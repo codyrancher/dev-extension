@@ -101,6 +101,12 @@ export const installState = reactive<{
   following: boolean;
   /** What an earlier Dev left here (install-checks.mjs's installLeftover): `none`, `services`, `newer`, `terminating`, `folders`. */
   leftover: { kind: string; line: Json | null };
+  /**
+   * The gate found Workbench set up here before this load (install-gate.ts): a dev-api that has not answered yet is
+   * the link's or the moment's, not setup's, and never holds the page (the person, 2026-12-07, on a phone in London
+   * with the cluster in Phoenix: "I now sometimes see this page when I reload").
+   */
+  setUp: boolean;
 }>({
   phase:           'idle',
   devApiReachable: false,
@@ -117,6 +123,7 @@ export const installState = reactive<{
   interrupted:     false,
   following:       false,
   leftover:        { kind: 'none', line: null },
+  setUp:           false,
   // The rows of P2's design 1.4, in order: each thing on the consent card has one (install-objects.mjs maps them).
   steps:           [
     step('cluster', 'Cluster check', 'Creates the two namespaces, then asks the cluster whether it admits the agent pod', '/dashboard/c/local/explorer/namespace/dev-system', 'namespace/dev-system'),
@@ -274,7 +281,7 @@ export function markAdmin(admin: boolean) {
  * answering shows the bootstrap card.
  */
 export function markInstallStarted() {
-  if (!installState.devApiReachable && installState.phase !== 'needs-consent') {
+  if (!installState.devApiReachable && installState.phase !== 'needs-consent' && !installState.setUp) {
     installState.phase = 'bootstrapping';
   }
   syncPhase();
@@ -326,6 +333,7 @@ export function syncPhase() {
     problems:     installState.problems,
     writing:      Object.keys(installState.writing).length > 0,
     failingSince: installState.failingSince,
+    setUp:        installState.setUp,
   }, now);
 
   installState.phase = next.phase as InstallPhase;

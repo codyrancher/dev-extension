@@ -430,7 +430,11 @@ export default {
       // when an administrator fixes the services, which takes longer than that.
       const waitingOnAdmin = this.install.phase === 'needs-admin';
 
-      if ((this.blockingSetup && (!waitingOnAdmin || ticks % 6 === 0)) || this.install.phase === 'upgrading' || this.install.phase === 'degraded') {
+      // And while a set-up cluster's dev-api has not answered this load (a slow link): the page draws from what it has,
+      // and finds the service again within seconds of it answering.
+      const unanswered = this.install.setUp && this.install.checked && !this.install.devApiReachable;
+
+      if ((this.blockingSetup && (!waitingOnAdmin || ticks % 6 === 0)) || unanswered || this.install.phase === 'upgrading' || this.install.phase === 'degraded') {
         probeDevApiHealth();
       }
     }, 5000);

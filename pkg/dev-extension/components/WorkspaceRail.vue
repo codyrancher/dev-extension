@@ -56,7 +56,7 @@ import { stageAction, sayInWorkspace } from '../stage-actions';
 import { docsWorkIssueOf, docsWorkPressPrompt } from '../docs-work.mjs';
 import WorkspaceSetupStage from './WorkspaceSetupStage.vue';
 import { postEffect } from '../review-post.mjs';
-import { applicableAction, actionApplies } from '../action-applies.mjs';
+import { applicableAction, actionApplies, withDelete } from '../action-applies.mjs';
 import { stageFacts } from '../stage-facts.mjs';
 import { setTask } from '../pr-body.mjs';
 import { isProjectConversationId } from '../conversation-id.mjs';
@@ -1300,7 +1300,7 @@ export default {
           };
         }
 
-        return {
+        return withDelete({
           headline: waiting
             ? 'A triage step has something for you'
             : `${ this.bug }: ${ s.stageLabel || 'an unknown state' }`,
@@ -1321,13 +1321,12 @@ export default {
           tools: [
             { label: 'Triage it', run: 'openTriage' },
             ...moves,
-            ...(this.bugPosition === 'bug-done' ? [{ label: 'Delete the workspace', run: 'remove' }] : []),
           ],
-        };
+        });
       }
 
       // Only what makes sense now (the person, 2026-11-29): no Restart CI over a passing CI, no Merge before it can merge.
-      return applicableAction(stageAction(s, stage, this.issue, docsWorkIssueOf(this.workspace), this.actionFacts.docsPr), this.actionFacts);
+      return withDelete(applicableAction(stageAction(s, stage, this.issue, docsWorkIssueOf(this.workspace), this.actionFacts.docsPr), this.actionFacts));
     },
   },
 

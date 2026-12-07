@@ -574,7 +574,7 @@ test('Grading 2: a new installation gets the neutral API group and node folders 
   assert.equal(groupOf({ UI_AGG_GROUP: '' }), `v1alpha1.${ UI_AGG_GROUP_FIRST }`);
   // The page chooses before it reads anything or installs anything, and never installs with the names unknown.
   assert.match(read('install-setup.ts'), /export async function readSetupFacts\(\): Promise<Json> \{\n[^\n]*\n\s+if \(!\(await whenInstallNamesKnown\(\)\)\) \{/);
-  assert.match(read('install-gate.ts'), /return installNames\.known && setUpBefore\(\);/);
+  assert.match(read('install-gate.ts'), /const before = installNames\.known && await setUpBefore\(\);/);
   assert.match(read('install-names.ts'), /return Number\(e\?\.status\) === 404 \? false : null;/);
 });
 

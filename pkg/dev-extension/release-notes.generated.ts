@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.891",
+    "date": "2026-12-07",
+    "summary": "Every workspace's stage menu offers Delete the workspace, a phone's menu shows the 5 hr meters at its foot, and a slow link no longer shows the setup page on reload."
+  },
+  {
     "version": "0.3.890",
     "date": "2026-12-07",
     "summary": "An update rolls the agent pod after the services, a rollback reruns its page's installers, and a failed rollback clears itself once its checks pass."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.860",
     "date": "2026-11-24",
     "summary": "Antigravity stays marked as working while its background tasks and helper agents run."
-  },
-  {
-    "version": "0.3.859",
-    "date": "2026-11-24",
-    "summary": "Workspaces are ordered by what needs you, and a draft pull request asks for reviewers, its checklist and its board status."
   }
 ];
 

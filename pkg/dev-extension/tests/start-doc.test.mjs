@@ -19,7 +19,7 @@ import {
 import {
   actionButton, actionPrompt, placeActionId, defaultSelection, fillTemplate, editedTemplate, LEGACY_PROMPT_KEYS, railActionId, railContextId, ACTION_CONTEXTS,
 } from '../action-registry.mjs';
-import { actionApplies, applicableAction } from '../action-applies.mjs';
+import { actionApplies, applicableAction, withDelete } from '../action-applies.mjs';
 import { ACTIONS, needsOf, rowActions } from '../row-actions.mjs';
 import {
   SKILLS_GATE_NEEDS, SKILLS_GATE_ALL, skillsGateRefusal, skillsGateNeed,
@@ -650,7 +650,7 @@ test('the Feedback stage says the agent drafts the replies wherever the button s
 
   assert.ok(start >= 0 && end > start, 'WorkspaceRail.vue has its action computed');
   const methods = built({
-    stageAction, applicableAction, docsWorkIssueOf,
+    stageAction, applicableAction, withDelete, docsWorkIssueOf,
   }, `const methods = { ${ vue.slice(start, end + 6) } };`, 'methods');
   const stageOf = (name, repo) => {
     // A red CI, so Re-run failed checks applies.
@@ -674,7 +674,7 @@ test('the Feedback stage says the agent drafts the replies wherever the button s
 
     assert.match(feedback.detail, DOCS, name);
     assert.equal(feedback.headline, 'Reviewers left comments after your last push');
-    assert.deepEqual(feedback.tools.map((t) => t.run), ['rerunCi'], 'Re-run failed checks stays');
+    assert.deepEqual(feedback.tools.map((t) => t.run), ['rerunCi', 'remove'], 'Re-run failed checks stays, and Delete the workspace is last');
     assert.match(docsWorkPressPrompt('address-feedback', { repo, pr: 1200 }), /in mode C .* draft the replies for me to send/, 'the button sends mode C there');
   }
   assert.equal(stageOf('lte-issue-12', 'rancher/dashboard').detail, CODE, 'a fix is as it was');

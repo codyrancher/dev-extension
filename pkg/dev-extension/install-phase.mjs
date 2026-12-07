@@ -72,7 +72,7 @@ export function installFailing(steps, problems, now) {
 
 /**
  * The next phase, and since when the install has been failing (0 when it is not), from `state`:
- * `{ phase, reachable, checked, steps, problems, writing, failingSince }` at time `now`.
+ * `{ phase, reachable, checked, steps, problems, writing, failingSince, setUp }` at time `now`.
  */
 export function installPhaseNext(state, now) {
   const s = state || {};
@@ -88,6 +88,11 @@ export function installPhaseNext(state, now) {
   if (!s.reachable) {
     if (INSTALL_WAITING.includes(s.phase)) {
       return { phase: s.phase, failingSince: 0 };
+    }
+    // Set up before this load (`setUp`): an unanswered check is a slow link or a moment's restart, and the page draws
+    // from what it has. A row that fails says so in the bell (inbox-items.mjs), with Open setup.
+    if (s.setUp) {
+      return { phase: s.phase === 'bootstrapping' ? 'idle' : s.phase, failingSince: 0 };
     }
     const bootstrapping = s.phase === 'bootstrapping' || (s.checked && (running || failing));
 

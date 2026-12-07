@@ -3,8 +3,9 @@
 //
 // They were the foot of the sidebar, and moved here when the sidebar left the desktop (the person, 2026-11-30: the
 // workspaces became a page of their own and these needed "a new place ... perhaps in the headers"). One component so
-// the footer and the phone's drawer draw the same numbers from the same reads: `layout="footer"` is one row of four
-// meters along the foot of the page, `layout="stack"` the sidebar's column of four.
+// the footer and the phone's drawer draw the same numbers from the same reads: `layout="footer"` is one row of groups
+// along the foot of the page, `layout="stack"` the same groups one under another (each plan's five-hour session over
+// its week, the node's memory over its disk).
 //
 // Both reads are on dev-api's hub (events.ts `watch`), so a second copy of this costs nothing extra: one read in dev-api
 // shared by every tab, pushed only when a number moved. Each is seeded from localStorage so the bars never pop in.
@@ -178,28 +179,6 @@ export default {
 
       return [plan('claude', 'Claude', this.usage?.claude, weekTitle('CLD')), plan('agy', 'Antigravity', this.usage?.agy, weekTitle('AGY')), node].filter(Boolean);
     },
-
-    /** Every meter in one shape, the plans first: what both layouts draw. */
-    meters() {
-      return [
-        ...this.usageBars.map((bar) => ({
-          label:     bar.label,
-          percent:   Math.min(100, bar.percent),
-          value:     bar.value,
-          title:     bar.title,
-          ariaLabel: `${ bar.label } weekly usage`,
-          ariaText:  bar.title,
-        })),
-        ...this.bars.map((bar) => ({
-          label:     bar.label,
-          percent:   bar.percent,
-          value:     this.bytes(bar.used),
-          title:     `${ bar.label }: ${ this.bytes(bar.used) } of ${ this.bytes(bar.total) } used (${ bar.percent }%)`,
-          ariaLabel: `${ bar.label } used`,
-          ariaText:  `${ this.bytes(bar.used) } of ${ this.bytes(bar.total) }, ${ bar.percent }%`,
-        })),
-      ].map((meter) => ({ ...meter, tone: meter.percent > 80 ? 'error' : 'accent' }));
-    },
   },
 
   mounted() {
@@ -314,23 +293,59 @@ export default {
       </Box>
     </Row>
   </Row>
+  <!--
+    The phone's drawer (and a desktop column): the same groups as the footer, one under another at the drawer's width,
+    so a phone sees each plan's five-hour session too (the person, 2026-12-07: "Mobile needs the 5 hr").
+  -->
   <Stack
-    v-else-if="meters.length"
-    gap="2"
+    v-else-if="groups.length"
+    gap="3"
     data-testid="dev-usage-meters"
   >
-    <UiProgressBar
-      v-for="meter in meters"
-      :key="meter.label"
-      compact
-      :label="meter.label"
-      :value-text="meter.value"
-      :value="meter.percent"
-      :max="100"
-      :tone="meter.tone"
-      :title="meter.title"
-      :aria-label="meter.ariaLabel"
-      :aria-valuetext="meter.ariaText"
-    />
+    <Row
+      v-for="group in groups"
+      :key="group.id"
+      gap="3"
+      align="center"
+      :data-meter-group="group.id"
+    >
+      <!-- One width for every mark, so the three groups' bars start in one column. -->
+      <Box
+        role="img"
+        :aria-label="group.name"
+        min-width="16px"
+        :shrink="false"
+      >
+        <CliMark
+          v-if="group.mark"
+          :mark="group.mark"
+          :size="16"
+          untitled
+        />
+        <UiIcon
+          v-else
+          name="icon-cluster"
+          size="sm"
+          tone="muted"
+        />
+      </Box>
+      <Box fill>
+        <Stack gap="1">
+          <UiProgressBar
+            v-for="row in group.rows"
+            :key="row.label"
+            compact
+            :label="row.label"
+            :value-text="row.value"
+            :value="row.percent"
+            :max="100"
+            :title="row.title"
+            :tone="row.tone"
+            :aria-label="`${ group.name } ${ row.label }`"
+            :aria-valuetext="row.title"
+          />
+        </Stack>
+      </Box>
+    </Row>
   </Stack>
 </template>

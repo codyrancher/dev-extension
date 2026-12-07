@@ -199,22 +199,26 @@ const context = (id, host, name, scope, vars, offers, extra = {}) => ({
   id, host, name, scope, vars, offers, ...extra,
 });
 
-/** A workspace's stage row: what stage-actions.ts and the rail offer at each stage, its primary first. */
+/**
+ * A workspace's stage row: what stage-actions.ts and the rail offer at each stage, its primary first. Delete the
+ * workspace is last at every stage, so it is always in the menu and never the face until the work is done (the person,
+ * 2026-12-07: "Workspaces always need a delete action").
+ */
 const RAIL_OFFERS = {
   fix: {
-    assess:   ['fix-issue', 'reply'],
-    code:     ['create-pr', 'reply'],
-    draft:    ['mark-ready', 'add-reviewer', 'rerun-ci'],
-    review:   ['rerun-ci'],
-    feedback: ['address-feedback', 'rerun-ci'],
-    approved: ['merge', 'rerun-ci'],
+    assess:   ['fix-issue', 'reply', 'delete-workspace'],
+    code:     ['create-pr', 'reply', 'delete-workspace'],
+    draft:    ['mark-ready', 'add-reviewer', 'rerun-ci', 'delete-workspace'],
+    review:   ['rerun-ci', 'delete-workspace'],
+    feedback: ['address-feedback', 'rerun-ci', 'delete-workspace'],
+    approved: ['merge', 'rerun-ci', 'delete-workspace'],
     merged:   ['delete-workspace'],
   },
   review: {
-    agent:     ['full-review'],
-    findings:  ['request-changes', 'ship-with-comments', 'approve', 'post-comments', 'review-new-commits', 'full-review'],
-    submitted: ['approve', 'review-new-commits'],
-    response:  ['review-new-commits', 'approve'],
+    agent:     ['full-review', 'delete-workspace'],
+    findings:  ['request-changes', 'ship-with-comments', 'approve', 'post-comments', 'review-new-commits', 'full-review', 'delete-workspace'],
+    submitted: ['approve', 'review-new-commits', 'delete-workspace'],
+    response:  ['review-new-commits', 'approve', 'delete-workspace'],
     approved:  ['delete-workspace'],
     merged:    ['delete-workspace'],
   },

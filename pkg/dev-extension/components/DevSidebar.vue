@@ -48,7 +48,7 @@ import { onConversations } from '../conversations';
 import { workspaceCostIn } from '../conversation-cost.mjs';
 import { startAgentConversationWith } from '../overlay';
 import {
-  Box, Divider, Row, Stack, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
+  Box, Divider, Row, Spacer, Stack, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
 } from '../ui';
 import { note } from '../dev-log.mjs';
 import { watch } from '../events';
@@ -166,7 +166,7 @@ export default {
   name: 'DevSidebar',
 
   components: {
-    Box, Divider, DevList, DevDestinations, UsageMeters, Stack, Row, DevDialog, RancherPicker, NavRow, NavHead, HoverCard, RancherAccess, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
+    Box, Divider, DevList, DevDestinations, UsageMeters, Spacer, Stack, Row, DevDialog, RancherPicker, NavRow, NavHead, HoverCard, RancherAccess, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
   },
 
   mixins: [hoverCard, NarrowMixin],
@@ -814,9 +814,9 @@ export default {
     v-else
     :as="mode === 'footer' ? 'section' : 'nav'"
     :aria-label="mode === 'footer' ? 'Ranchers' : undefined"
-    :fill="column"
-    :compact="narrow"
-    :scroll="column ? 'y' : 'none'"
+    :fill="column || mode === 'drawer'"
+    :compact="narrow && mode !== 'drawer'"
+    :scroll="column || mode === 'drawer' ? 'y' : 'none'"
   >
     <!-- The column scrolls as a whole when it is shorter than its fixed parts (a short window, or the drawer open
          under it) rather than letting the workspace section collapse under the Ranchers heading. -->
@@ -827,7 +827,8 @@ export default {
         :workspaces="mode === 'drawer'"
         @conversations="$emit('conversations')"
       />
-      <Divider />
+      <!-- The drawer's pages need no line under them: its meters, at its foot, draw their own above them. -->
+      <Divider v-if="mode !== 'drawer'" />
     </template>
     <!-- Never shorter than its search, its heading and about two rows of the list. -->
     <Box
@@ -1176,6 +1177,8 @@ export default {
     </Box>
 
     <template v-if="mode === 'nav' || mode === 'drawer'">
+      <!-- A phone's drawer keeps the meters at its foot, however few pages are above them (the person, 2026-12-07). -->
+      <Spacer v-if="mode === 'drawer'" />
       <Divider />
       <Box
         gutter
