@@ -9,4 +9,15 @@
 // - extApi: external-services-api's shipped server (part of AFTER_P5B_EXT_SCATTERED).
 //
 // Say beside a number what it is made of, as after-p5b-share.mjs does.
-export default { devApi: 0, aggregator: 0, extApi: 0 };
+//
+// Measured (builder A, wave 2, 2026-12-08) as the shipped source with builder A's files against the same tree with
+// them as HEAD (1be4a36203) had them, so the other builders' edits to modules dev-api shares are not counted here.
+// Whole modules are stripped as the bundler ships them; server.mjs's growth (23,575 in all) is split between the steps
+// by the size of each one's pieces without comments.
+//
+// - devApi 13,500 (13,471 measured): dev-api/tree-links.mjs 7,576 (the shared directories, the links from an owner's
+//   template and back, the roll gate); in server.mjs 5,865: the two node-modules routes and their spec, the links run
+//   as the trees' user, whether an image is on a node (pre-pulled by a Job when not, or when the node cannot be read), the gate's idle and dev-shell
+//   checks, `.shared` made at start, and `rolls` on the health check; system-health.mjs 30 (`rolls`).
+// - aggregator 0, extApi 0.
+export default { devApi: 13_500, aggregator: 0, extApi: 0 };

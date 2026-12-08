@@ -97,8 +97,12 @@ test('a workspace is one pod in dev-<ws> whose Installation exists for that name
 
   assert.equal(ws.class, 'workspace');
   assert.equal(ws.workspace, 'lte-a');
-  assert.deepEqual(ws.names, ['local---u-bob']);
-  assert.equal(ws.admin, false, 'u-bob is not an administrator');
+  assert.equal(ws.owner, 'local---u-bob');
+  // Not a person (rev1, Edit 5): a pod acts as nobody, and as its owner only where the guard's workspace mode allows.
+  assert.equal(ws.proof, null);
+  assert.deepEqual(ws.names, []);
+  assert.equal(ws.admin, false);
+  assert.deepEqual(ws.asOwner, { names: ['local---u-bob'], admin: false }, 'u-bob is not an administrator');
   for (const [ip, why] of [['10.0.1.2', /no Installation/], ['10.0.1.3', /not a workspace/], ['10.0.1.4', /not a workspace/], ['10.0.1.5', /not a workspace/], ['10.0.1.6', /is for dev-elsewhere/], ['10.0.1.7', /not a workspace/]]) {
     const caller = await c.of({ ip });
 
@@ -113,12 +117,13 @@ test('a workspace with no owner, or an owner naming no Rancher user, is an admin
   const instances = { mine: installation('mine', ''), legacy: installation('legacy', 'an-old-spelling'), adm: installation('adm', 'local---u-admin') };
   const { c } = classifier({ at, instances });
 
-  assert.equal((await c.of({ ip: '10.0.2.1' })).admin, true, 'nobody\'s');
-  assert.equal((await c.of({ ip: '10.0.2.2' })).admin, true, 'an owner label no user derives to');
-  assert.equal((await c.of({ ip: '10.0.2.3' })).admin, true, 'an administrator\'s');
+  assert.equal((await c.of({ ip: '10.0.2.1' })).asOwner.admin, true, 'nobody\'s');
+  assert.equal((await c.of({ ip: '10.0.2.2' })).asOwner.admin, true, 'an owner label no user derives to');
+  assert.equal((await c.of({ ip: '10.0.2.3' })).asOwner.admin, true, 'an administrator\'s');
+  assert.equal((await c.of({ ip: '10.0.2.3' })).admin, false, 'the pod itself is nobody');
   const blind = classifier({ at, instances, userList: new Error('forbidden') }).c;
 
-  assert.equal((await blind.of({ ip: '10.0.2.2' })).admin, null);
+  assert.equal((await blind.of({ ip: '10.0.2.2' })).asOwner.admin, null);
   assert.equal(await blind.ownerUser('local---u-bob'), null);
   assert.equal(await blind.ownerUser(''), '');
 });

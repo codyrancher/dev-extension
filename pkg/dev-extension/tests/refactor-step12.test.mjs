@@ -1143,6 +1143,11 @@ const WRITES = [
   ['POST /live/hold/10', true],
   // Live dev, Phase 5b: an experiment's Ship pushed main; the holder's release runner takes it.
   ['POST /live/shipped', true],
+  // Multi-user phase 1: a migration's plan, apply and restore (P1.2) write its record and run on one process; the
+  // proof key's rotation and a ticket (P1.6a), and a tree's node_modules (P1.9a), are made by the holder like any write.
+  ['POST /system/migrations/rancher-tokens/plan', true], ['POST /system/migrations/rancher-tokens/apply', true],
+  ['POST /system/migrations/rancher-tokens/restore', true], ['POST /system/proof-key/rotate', true], ['POST /workspaces/w-1/proofs', true],
+  ['POST /workspaces/w-1/node-modules', true], ['POST /workspaces/w-1/node-modules/template', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

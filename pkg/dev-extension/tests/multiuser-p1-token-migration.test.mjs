@@ -23,7 +23,7 @@ import {
   migrateP1TokensVerifyScript, migrateP1TokensGithubVerifyScript,
 } from '../dev-api/migrate-p1-tokens.mjs';
 import { personNamespaceTokenRead } from '../dev-api/person-namespace.mjs';
-import { rancherEnvLine, rancherKubeconfig, RANCHER_HELPER_NAME } from '../workspace-provision.mjs';
+import { RANCHER_ENV_NOTE, rancherKubeconfig, RANCHER_HELPER_NAME } from '../workspace-provision.mjs';
 import {
   credentialHelperSource, CREDENTIAL_HELPER_LABEL, CREDENTIAL_HELPER_VALUE, CREDENTIAL_HELPER_NAME,
 } from '../workspace-credential.mjs';
@@ -32,6 +32,8 @@ const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const EXT = { namespace: 'dev-system', name: 'external-services-api' };
 const SERVICE = 'http://external-services-api.dev-system.svc:8080';
 const INSTANCES = '/apis/appsplus.io/v1alpha1/appinstances';
+/** A tree's bin/dev-shell once the ai-skills-priv change is in it: it asks dev-api's /proofs for a ticket. */
+const DEV_SHELL_MINTS = '#!/bin/sh\nT=$(curl -fsS -m 5 -X POST "$API/workspaces/x/proofs")\nexec kubectl exec -- /bin/bash -lc "$1"\n';
 
 const T = {
   aliceNew: 'token-anew:aaaa1111', aliceOld: 'token-aold:aaaa0000', bob: 'token-bob:bbbb2222', gh: 'token-gh:gggg3333', gone: 'token-gone:xxxx4444', unowned: 'token-unowned:yyyy5555', nobody: 'token-nobody:zzzz6666',
@@ -157,15 +159,24 @@ function bash(script, env) {
 
 /**
  * A workspace pod, faked: `/workspaces/<name>` is the tree on the temporary disk, the script runs as the pane's user would
- * (its home, its bin, its .env sourced), and the Rancher helper and kubectl are stand-ins: external-services-api either
- * answers the kept token (`proof: 'passes'`, the design to come) or refuses it as it does today (`proof: 'refused'`).
+ * (its home, its bin, its .env sourced), and the Rancher helper, kubectl and /seed/dev-proof are stand-ins. The helper
+ * answers the kept token only in a script dev-api ran under the setup's proof (`{ proof: true }`) and when the service
+ * takes it (`proof: 'passes'`); otherwise it is refused as a command with no proof is. `broker: false` is a pod from
+ * before /seed/dev-proof.
  */
-function fakePod(t, { root, api, proof = 'refused', running = () => true }) {
+function fakePod(t, {
+  root, api, proof = 'refused', running = () => true, broker = true,
+}) {
   const stubs = scratch(t, 'stubs');
   const calls = [];
+  const seedBroker = path.join(stubs, 'dev-proof');
 
-  async function inPod(workspace, script, { asNode } = {}) {
-    calls.push({ workspace, asNode, script });
+  fs.writeFileSync(seedBroker, '#!/bin/sh\n[ "$1" = --self-test ] && echo DEV-PROOF-OK\n', { mode: 0o755 });
+
+  async function inPod(workspace, script, { asNode, proof: proven = false } = {}) {
+    calls.push({
+      workspace, asNode, script, proof: proven,
+    });
     if (!running(workspace)) {
       throw new Error(`no pod runs for ${ workspace }`);
     }
@@ -174,9 +185,9 @@ function fakePod(t, { root, api, proof = 'refused', running = () => true }) {
     const helper = path.join(stubs, `helper-${ workspace }`);
     const kubectl = path.join(stubs, 'bin', 'kubectl');
 
-    fs.writeFileSync(helper, proof === 'passes'
-      ? `#!/bin/sh\ncase "$1" in\nrancher-env) echo 'export RANCHER_TOKEN=${ kept }';;\nrancher-exec) echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"${ kept }"}}';;\nesac\n`
-      : '#!/bin/sh\necho "rancher-credential-dev: external-services-api answered 403: no proof" >&2\nexit 1\n', { mode: 0o755 });
+    fs.writeFileSync(helper, proof === 'passes' && proven
+      ? `#!/bin/sh\ncase "$1" in\ntoken) echo '${ kept }';;\nrancher-exec) echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"${ kept }"}}';;\nesac\n`
+      : `#!/bin/sh\necho "rancher-credential-dev: ${ proven ? 'external-services-api answered 403: refused' : 'this command carries no proof; run it through dev-shell.' }" >&2\nexit 1\n`, { mode: 0o755 });
     fs.mkdirSync(path.dirname(kubectl), { recursive: true });
     fs.writeFileSync(kubectl, [
       '#!/bin/bash',
@@ -191,7 +202,8 @@ function fakePod(t, { root, api, proof = 'refused', running = () => true }) {
       `WS=${ tree }`,
       `export HOME=$WS/.home; export PATH=${ path.dirname(kubectl) }:$WS/bin:$WS/.home/.local/bin:$PATH`,
       `set -a; [ -f $WS/.env ] && . <(sed 's|/workspaces/${ workspace }/bin/${ RANCHER_HELPER_NAME }|${ helper }|g' $WS/.env); set +a`,
-      script,
+      // The self-test is asked of the stand-in broker; nothing else that names /seed/dev-proof (the helper's header) changes.
+      script.includes('/seed/dev-proof --self-test') ? script.replaceAll('/seed/dev-proof', broker ? seedBroker : path.join(stubs, 'no-such-broker')) : script.replaceAll(`$WS/bin/${ RANCHER_HELPER_NAME } token`, `${ helper } token`),
     ].join('\n'), { PATH: process.env.PATH });
   }
 
@@ -220,6 +232,7 @@ async function rancherDisk(t, { works = [T.aliceOld, T.bob, T.gh] } = {}) {
   const tree = (name, token, at = now) => {
     write(path.join(root, name, '.env'), `HARNESS_PROJECT=${ name }\nRANCHER_URL=${ rancher }\nRANCHER_TOKEN=${ token }\nBROWSER_CDP=http://cdp\n`, { at });
     write(path.join(root, name, '.kube', 'config'), rancherKubeconfig({ server: `${ rancher }/k8s/clusters/local`, token }));
+    write(path.join(root, name, 'bin', 'dev-shell'), DEV_SHELL_MINTS, { mode: 0o755 });
   };
 
   tree('lte-alice', T.aliceNew, now - 1_000);
@@ -229,7 +242,7 @@ async function rancherDisk(t, { works = [T.aliceOld, T.bob, T.gh] } = {}) {
   tree('lte-gone', T.gone);
   tree('lte-unowned', T.unowned);
   tree('lte-nobody', T.nobody);
-  write(path.join(root, 'lte-new', '.env'), `RANCHER_URL=${ rancher }\n${ rancherEnvLine('/workspaces/lte-new') }\n`);
+  write(path.join(root, 'lte-new', '.env'), `RANCHER_URL=${ rancher }\n${ RANCHER_ENV_NOTE }\n`);
   write(path.join(root, 'lte-new', '.kube', 'config'), rancherKubeconfig({ server: `${ rancher }/k8s/clusters/local`, exec: `/workspaces/lte-new/bin/${ RANCHER_HELPER_NAME }` }));
   write(path.join(root, '.shared', 'x', '.env'), `RANCHER_TOKEN=${ T.gone }\n`);
 
@@ -321,7 +334,7 @@ test('rancher-tokens plan: reads and writes nothing, names each tree by uid and 
   assert.deepEqual(tree.files, { env: path.join(disk.root, 'lte-bob', '.env'), kube: path.join(disk.root, 'lte-bob', '.kube', 'config') });
   assert.deepEqual(tree.hashes, { env: sha(T.bob), kube: sha(T.bob) });
   assert.equal(tree.server, `${ disk.rancher }/k8s/clusters/local`);
-  assert.match(tree.will, /evaluates rancher-credential-dev instead of holding RANCHER_TOKEN/);
+  assert.match(tree.will, /loses its RANCHER_TOKEN line for a note, and .* runs rancher-credential-dev instead of holding a token/);
 });
 
 test('rancher-tokens apply: the newest token that works is kept; each tree asks the helper; again is already; restore puts it back', async(t) => {
@@ -352,7 +365,7 @@ test('rancher-tokens apply: the newest token that works is kept; each tree asks 
   assert.ok(pod.calls.every((c) => c.asNode === true), 'every script as the pane\'s user');
   const env = fs.readFileSync(path.join(disk.root, 'lte-alice', '.env'), 'utf8');
 
-  assert.equal(env, envBefore.replace(`RANCHER_TOKEN=${ T.aliceNew }`, rancherEnvLine('/workspaces/lte-alice')), 'only the token\'s line changed, in its place');
+  assert.equal(env, envBefore.replace(`RANCHER_TOKEN=${ T.aliceNew }`, RANCHER_ENV_NOTE), 'only the token\'s line changed, in its place');
   assert.equal(fs.readFileSync(path.join(disk.root, 'lte-alice', '.kube', 'config'), 'utf8'), rancherKubeconfig({ server: `${ disk.rancher }/k8s/clusters/local`, exec: `/workspaces/lte-alice/bin/${ RANCHER_HELPER_NAME }` }));
   for (const file of ['.env', '.kube/config']) {
     assert.equal(fs.statSync(path.join(disk.root, 'lte-alice', file)).mode & 0o777, 0o600, file);
@@ -363,6 +376,9 @@ test('rancher-tokens apply: the newest token that works is kept; each tree asks 
     assert.ok(!Object.keys(snapshot(path.join(disk.root, 'lte-alice'))).some((file) => fs.readFileSync(path.join(disk.root, 'lte-alice', file), 'utf8').includes(token)), 'no file of the tree holds a token');
   }
   assert.equal(pod.calls.at(-1).script, migrateP1TokensVerifyScript(), 'checked last');
+  assert.equal(pod.calls.at(-1).proof, true, 'checked under the setup\'s proof, as a command the helper answers');
+  assert.deepEqual(pod.calls.filter((c) => c.proof).length, 1, 'and only the check: the rewrite needs no token');
+  assert.match(pod.calls[0].script, /\/seed\/dev-proof --self-test/, 'the pod\'s broker was asked first');
 
   pod.calls.length = 0;
   assert.deepEqual(await MIGRATE_P1_TOKENS_RANCHER.apply(item('tree:lte-alice'), deps), { id: 'tree:lte-alice', state: 'already' });
@@ -379,7 +395,7 @@ test('rancher-tokens apply: the newest token that works is kept; each tree asks 
   assert.ok(disk.api.objects.has('/api/v1/namespaces/dev-u-user-alice1/secrets/workspace-token'));
 });
 
-test('until the proof exists: the rewritten tree fails its check and is put back with the kept token at once', async(t) => {
+test('a check that fails (the service refuses the proof): the rewritten tree is put back with the kept token at once', async(t) => {
   const disk = await rancherDisk(t);
   const pod = fakePod(t, { root: disk.root, api: disk.api, proof: 'refused' });
   const deps = { ...disk.deps, inPod: pod.inPod };
@@ -449,6 +465,9 @@ function githubDisk(t) {
   execFileSync('git', ['init', '-q', path.join(tree, 'dashboard')], { env: { PATH: process.env.PATH, HOME: tree } });
   execFileSync('git', ['-C', path.join(tree, 'dashboard'), 'config', 'credential.helper', 'store'], { env: { PATH: process.env.PATH, HOME: tree } });
   write(path.join(root, 'issue-18062', '.env'), `GH_TOKEN=${ GH_TOKEN }\n`);
+  for (const name of [legacy, 'issue-18062']) {
+    write(path.join(root, name, 'bin', 'dev-shell'), DEV_SHELL_MINTS, { mode: 0o755 });
+  }
 
   const api = fakeApiserver({
     [`${ INSTANCES }/${ legacy }`]:      instance(legacy, 'local---user-alice1'),
@@ -483,14 +502,22 @@ function githubDisk(t) {
   };
 }
 
-/** The pod for the GitHub check: git, gh and the helper are answered as `works` says; everything else runs for real. */
-function githubPod(t, disk, works = ['FILL-OK', 'GIT-OK', 'GH-OK']) {
+/**
+ * The pod for the GitHub check: git, gh and the helper are answered as `works` says, and only under the setup's proof;
+ * /seed/dev-proof answers its self-test unless `broker` is false; everything else runs for real.
+ */
+function githubPod(t, disk, works = ['FILL-OK', 'GIT-OK', 'GH-OK'], { broker = true } = {}) {
   const calls = [];
 
-  async function inPod(workspace, script, { asNode } = {}) {
-    calls.push({ workspace, asNode, script });
+  async function inPod(workspace, script, { asNode, proof = false } = {}) {
+    calls.push({
+      workspace, asNode, script, proof,
+    });
+    if (script.includes('/seed/dev-proof --self-test')) {
+      return broker ? 'DEV-PROOF-OK\n' : '';
+    }
     if (script === migrateP1TokensGithubVerifyScript()) {
-      return works.join('\n');
+      return proof ? works.join('\n') : 'FILL-FAILED';
     }
 
     return bash([`WS=${ path.join(disk.root, workspace) }`, 'export HOME=$WS/.home', script].join('\n'), { PATH: process.env.PATH });
@@ -542,6 +569,7 @@ test('github-tokens apply: labelled and prepared, checked through the helper alo
   assert.equal(disk.api.objects.get(`${ INSTANCES }/${ disk.legacy }`).metadata.labels[CREDENTIAL_HELPER_LABEL], CREDENTIAL_HELPER_VALUE);
   assert.deepEqual(disk.prepared, [`${ disk.legacy }:helper`]);
   assert.ok(pod.calls.every((c) => c.asNode === true));
+  assert.deepEqual(pod.calls.filter((c) => c.proof).map((c) => c.script), [migrateP1TokensGithubVerifyScript()], 'checked under the setup\'s proof, as every command will be');
   assert.equal(fs.readFileSync(path.join(disk.tree, '.env'), 'utf8'), `HARNESS_PROJECT=${ disk.legacy }\nRANCHER_URL=https://r.example\n`);
   assert.equal(fs.readFileSync(path.join(disk.tree, '.home/.config/gh/hosts.yml'), 'utf8'), 'github.com:\n    user: alice\n    git_protocol: https\n');
   assert.equal(fs.readFileSync(path.join(disk.tree, '.git-credentials'), 'utf8'), '', 'emptied, not deleted');
@@ -582,4 +610,60 @@ test('github-tokens: a check that fails puts it back with the old copies untouch
   assert.ok(!(CREDENTIAL_HELPER_LABEL in disk.api.objects.get(`${ INSTANCES }/${ disk.legacy }`).metadata.labels));
   assert.ok(!fs.existsSync(path.join(disk.tree, 'bin', CREDENTIAL_HELPER_NAME)));
   assert.equal(disk.prepared.at(-1), `${ disk.legacy }:token`);
+});
+
+// ── The precondition: a tree is moved only once its commands can carry the proof ─────────────────
+
+test('neither migration moves a tree whose dev-shell mints no ticket, or whose pod has no broker: it waits, untouched', async(t) => {
+  const disk = await rancherDisk(t);
+
+  write(path.join(disk.root, 'lte-bob', 'bin', 'dev-shell'), '#!/bin/sh\nexec kubectl exec -- /bin/bash -lc "$1"\n', { mode: 0o755 });
+  const report = await MIGRATE_P1_TOKENS_RANCHER.plan(disk.deps);
+  const waiting = report.notes.left.find((l) => l.workspace === 'lte-bob');
+
+  assert.match(waiting.why, /waits for the dev-shell change/);
+  assert.ok(!report.items.some((i) => i.id === 'tree:lte-bob'), 'not an item: nothing will be done to it');
+  assert.ok(report.items.some((i) => i.id === 'secret:local---user-bob22'), 'its person\'s token is still kept: that needs no proof');
+
+  // A pod from before /seed/dev-proof: the tree waits, and nothing in it is rewritten.
+  const old = fakePod(t, {
+    root: disk.root, api: disk.api, proof: 'passes', broker: false,
+  });
+  const deps = { ...disk.deps, inPod: old.inPod };
+  const item = (id) => report.items.find((i) => i.id === id);
+
+  assert.equal((await MIGRATE_P1_TOKENS_RANCHER.apply(item('secret:local---user-alice1'), deps)).state, 'applied');
+  const before = snapshot(path.join(disk.root, 'lte-alice'));
+  const result = await MIGRATE_P1_TOKENS_RANCHER.apply(item('tree:lte-alice'), deps);
+
+  assert.equal(result.state, 'skipped');
+  assert.match(result.why, /waits for \/seed\/dev-proof in its pod/);
+  assert.deepEqual(snapshot(path.join(disk.root, 'lte-alice')), before);
+  assert.equal(old.calls.length, 1, 'only the self-test was run');
+
+  // A dev-shell put back to an older one after the plan: checked again at apply.
+  write(path.join(disk.root, 'lte-alice', 'bin', 'dev-shell'), '#!/bin/sh\n', { mode: 0o755 });
+  const fresh = fakePod(t, { root: disk.root, api: disk.api, proof: 'passes' });
+
+  assert.match((await MIGRATE_P1_TOKENS_RANCHER.apply(item('tree:lte-alice'), { ...disk.deps, inPod: fresh.inPod })).why, /waits for the dev-shell change/);
+  assert.deepEqual(fresh.calls, [], 'the pod is not even asked');
+
+  // github-tokens, the same.
+  const gh = githubDisk(t);
+
+  write(path.join(gh.tree, 'bin', 'dev-shell'), '#!/bin/sh\n', { mode: 0o755 });
+  const ghReport = await MIGRATE_P1_TOKENS_GITHUB.plan(gh.deps);
+
+  assert.match(ghReport.notes.left.find((l) => l.workspace === gh.legacy).why, /waits for the dev-shell change/);
+  write(path.join(gh.tree, 'bin', 'dev-shell'), DEV_SHELL_MINTS, { mode: 0o755 });
+  const legacy = (await MIGRATE_P1_TOKENS_GITHUB.plan(gh.deps)).items.find((i) => i.workspace === gh.legacy);
+  const noBroker = githubPod(t, gh, undefined, { broker: false });
+  const ghBefore = snapshot(gh.tree);
+  const skipped = await MIGRATE_P1_TOKENS_GITHUB.apply(legacy, { ...gh.deps, inPod: noBroker.inPod });
+
+  assert.equal(skipped.state, 'skipped');
+  assert.match(skipped.why, /waits for \/seed\/dev-proof/);
+  assert.ok(!(CREDENTIAL_HELPER_LABEL in gh.api.objects.get(`${ INSTANCES }/${ gh.legacy }`).metadata.labels), 'not labelled');
+  assert.deepEqual(gh.prepared, [], 'not prepared');
+  assert.deepEqual(snapshot(gh.tree), ghBefore);
 });

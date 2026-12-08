@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 
 import {
-  routeGuardFor, routeGuardRule, routeGuardParse, routeGuardAdminPasses, routeGuardMode, ROUTE_GUARD_LAST, ROUTE_GUARD_KEYS_MAX,
+  routeGuardFor, routeGuardRule, routeGuardParse, routeGuardAdminPasses, routeGuardMode, routeGuardWorkspaceMode, routeGuardOpenApi, ROUTE_GUARD_LAST, ROUTE_GUARD_KEYS_MAX,
+  ROUTE_GUARD_PROOF_HEADER,
 } from '../dev-api/route-guard.mjs';
 import { objectOwnerFor, objectOwnerWorkspace } from '../dev-api/object-owner.mjs';
 import { systemHealthCallers, systemHealthOf } from '../dev-api/system-health.mjs';
@@ -22,6 +23,7 @@ const tables = [[
   ['GET', /^\/strata\/notes$/, null, 'p'],
   ['PUT', /^\/actions$/, null, 'a'],
   ['POST', /^\/live\/shipped$/, null, 'w'],
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/node-modules$/, null, 'w:ws1'],
   ['POST', /^\/internal$/, null, 's'],
 ]];
 const instances = {
@@ -41,8 +43,10 @@ const admin = {
 const agent = {
   class: 'agent', names: ['local---u-admin'], admin: true, namespace: 'dev-agents',
 };
+// A workspace's pod is nobody; `asOwner` is what it acts as where the workspace mode lets it go without a proof.
 const wsB = {
-  class: 'workspace', names: ['local---u-bob'], admin: false, namespace: 'dev-lte-b', workspace: 'lte-b',
+  class: 'workspace', names: [], admin: false, namespace: 'dev-lte-b', workspace: 'lte-b', owner: 'local---u-bob', proof: null,
+  asOwner: { names: ['local---u-bob'], admin: false },
 };
 const service = {
   class: 'service', names: [], admin: true, namespace: '',
@@ -52,17 +56,18 @@ const stranger = {
 };
 
 /** A guard over the tables above, classifying each request by its `caller` property. */
-function guard({ mode = 'report', clock } = {}) {
+function guard({ mode = 'report', workspace = '', clock } = {}) {
   const logged = [];
   const g = routeGuardFor({
-    classify:  (req) => req.caller,
-    objectOf:  objectOwnerFor({ instance: async(name) => instances[name] || null }),
-    ownerUser: async(owner) => (owner in ownerUsers ? ownerUsers[owner] : ''),
-    tables:    () => tables,
-    setting:   () => mode,
-    shape:     (p) => p.replace(/\/lte-[a-z]+/g, '/{name}'),
-    now:       clock ? () => clock.t : undefined,
-    log:       (line) => logged.push(line),
+    classify:         (req) => req.caller,
+    objectOf:         objectOwnerFor({ instance: async(name) => instances[name] || null }),
+    ownerUser:        async(owner) => (owner in ownerUsers ? ownerUsers[owner] : ''),
+    tables:           () => tables,
+    setting:          () => mode,
+    workspaceSetting: () => workspace,
+    shape:            (p) => p.replace(/\/lte-[a-z]+/g, '/{name}'),
+    now:              clock ? () => clock.t : undefined,
+    log:              (line) => logged.push(line),
   });
 
   return { g, logged };
@@ -197,7 +202,7 @@ test('the counters /system/calls shows: by class, route and where from; the last
   await g.check({ caller: stranger }, 'GET', '/');
   const report = g.report();
 
-  assert.deepEqual(Object.keys(report).sort(), ['enforced', 'failed', 'last', 'mode', 'seen', 'wouldRefuse']);
+  assert.deepEqual(Object.keys(report).sort(), ['enforced', 'failed', 'last', 'mode', 'seen', 'workspaceCompat', 'wouldRefuse']);
   assert.deepEqual(report.seen, { person: 3, unproven: 1, workspace: 1 }, 'the health check is not classified');
   assert.deepEqual(report.wouldRefuse['person GET /strata/notes person'], {
     n: 2, status: 403, why: 'not an administrator', first: '2026-12-08T12:00:00.000Z', last: '2026-12-08T12:00:00.000Z',
@@ -221,6 +226,102 @@ test('the counters /system/calls shows: by class, route and where from; the last
   assert.equal(full.last.length, ROUTE_GUARD_LAST);
   assert.equal(Object.keys(full.wouldRefuse).length, ROUTE_GUARD_KEYS_MAX + 1);
   assert.ok(full.wouldRefuse.other.n >= 5);
+});
+
+test('a workspace is not a person: compat acts as its owner and counts it, report counts it as a refusal too, enforce refuses it', async() => {
+  const clock = { t: Date.UTC(2026, 11, 8, 12) };
+  // compat, the phase 1 default (an unset setting): as its owner, so nothing it did before changes, and counted.
+  const compat = guard({ mode: 'enforce', clock }).g;
+
+  assert.equal(await compat.check({ caller: wsB }, 'POST', '/tools/lte-b/rancher'), null);
+  assert.equal(await compat.check({ caller: wsB }, 'POST', '/tools/lte-b/rancher'), null);
+  assert.equal(await compat.check({ caller: { ...wsB, workspace: 'lte-c' } }, 'POST', '/tools/lte-b/rancher'), null, 'the same owner\'s other workspace');
+  assert.equal((await compat.check({ caller: wsB }, 'POST', '/tools/lte-a/rancher'))?.status, 403, 'its owner\'s rights, no more');
+  assert.deepEqual(compat.report().workspaceCompat, {
+    mode:  'compat',
+    count: 3,
+    calls: {
+      'POST /tools/{name}/rancher lte-b': { n: 2, first: '2026-12-08T12:00:00.000Z', last: '2026-12-08T12:00:00.000Z' },
+      'POST /tools/{name}/rancher lte-c': { n: 1, first: '2026-12-08T12:00:00.000Z', last: '2026-12-08T12:00:00.000Z' },
+    },
+  });
+  assert.equal(Object.keys(compat.report().wouldRefuse).length, 1, 'only the call its owner could not make either');
+  // A pod's own routes are not person routes: never counted as compat.
+  assert.equal(await compat.check({ caller: wsB }, 'POST', '/live/shipped'), null);
+  assert.equal(compat.report().workspaceCompat.count, 3);
+
+  // report: served as before, and listed with every other would-be refusal so the count reads the same.
+  const report = guard({ mode: 'enforce', workspace: 'report' }).g;
+
+  assert.equal(await report.check({ caller: wsB }, 'POST', '/tools/lte-b/rancher'), null);
+  assert.equal(report.report().workspaceCompat.count, 1);
+  assert.equal(report.report().wouldRefuse['workspace POST /tools/{name}/rancher dev-lte-b'].why, 'no proof');
+
+  // enforce: nobody, on its own workspace too, with the same words whatever the route names.
+  const asked = [];
+  const strict = routeGuardFor({
+    classify:         (req) => req.caller,
+    objectOf:         async(kind, name) => { asked.push(name);
+
+      return { exists: true, owner: 'local---u-bob' }; },
+    ownerUser:        async() => 'u-bob',
+    tables:           () => tables,
+    setting:          () => 'enforce',
+    workspaceSetting: () => 'enforce',
+  });
+  const refusal = { status: 403, body: { error: 'A workspace\'s command acts for nobody without a proof: run it through dev-shell.' } };
+
+  assert.deepEqual(await strict.check({ caller: wsB }, 'POST', '/tools/lte-b/rancher'), refusal);
+  assert.deepEqual(await strict.check({ caller: wsB }, 'GET', '/workspaces/lte-zz/setup'), refusal);
+  assert.deepEqual(await strict.check({ caller: wsB }, 'GET', '/strata/notes'), refusal);
+  assert.deepEqual(asked, [], 'no owner is looked up for a caller that is nobody');
+  assert.equal(strict.report().workspaceCompat.count, 0);
+  // Its pod's own routes still pass, and a person is untouched by the workspace mode.
+  assert.equal(await strict.check({ caller: wsB }, 'POST', '/live/shipped'), null);
+  assert.equal(await strict.check({ caller: wsB }, 'POST', '/workspaces/lte-b/node-modules'), null);
+  assert.equal(await strict.check({ caller: { ...alice, names: ['local---u-bob'], username: 'u-bob' } }, 'GET', '/workspaces/lte-b/setup'), null);
+  // In report mode the workspace mode decides what is counted, never what is answered.
+  const counting = guard({ mode: 'report', workspace: 'enforce' }).g;
+
+  assert.equal(await counting.check({ caller: wsB }, 'POST', '/tools/lte-b/rancher'), null);
+  assert.equal(counting.report().wouldRefuse['workspace POST /tools/{name}/rancher dev-lte-b'].why, 'no proof');
+  assert.equal(routeGuardWorkspaceMode(''), 'compat');
+  assert.equal(routeGuardWorkspaceMode('ENFORCE'), 'compat', 'only the exact word');
+  assert.equal(routeGuardWorkspaceMode(' report '), 'report');
+});
+
+test('a route for one workspace\'s pod passes that pod alone', async() => {
+  const { g } = guard({ mode: 'enforce' });
+  const call = (caller, name = 'lte-b') => g.check({ caller }, 'POST', `/workspaces/${ name }/node-modules`);
+
+  assert.equal(await call(wsB), null);
+  assert.equal((await call(wsB, 'lte-a'))?.status, 403);
+  assert.deepEqual((await call(agent))?.body, { error: 'Only this workspace\'s own pod calls this.' });
+  assert.equal((await call(admin))?.status, 403);
+  assert.equal((await call(stranger))?.status, 401);
+  assert.deepEqual(routeGuardParse('w:ws1'), { kind: 'w', object: 'ws', group: 1 });
+  assert.equal(routeGuardParse('w:conv1'), null, 'a pod route names a workspace or nothing');
+  assert.deepEqual(routeGuardParse('p:tool2'), { kind: 'p', object: 'tool', group: 2 });
+});
+
+test('the spec carries each operation\'s class as the guard finds it, and the proof header is reserved', () => {
+  const spec = {
+    openapi: '3.1.0',
+    paths:   {
+      '/workspaces/{name}/setup': { parameters: [{ name: 'name' }], get: { summary: 'x' }, post: { summary: 'y' } },
+      '/live/shipped':            { post: { summary: 'z' } },
+      '/':                        { get: {} },
+    },
+  };
+  const classed = routeGuardOpenApi(spec, tables);
+
+  assert.equal(classed.paths['/workspaces/{name}/setup'].get['x-dev-class'], 'p:ws1');
+  assert.equal(classed.paths['/workspaces/{name}/setup'].post['x-dev-class'], 'p', 'no route serves it: `p`, as the guard takes it');
+  assert.deepEqual(classed.paths['/workspaces/{name}/setup'].parameters, [{ name: 'name' }], 'not an operation');
+  assert.equal(classed.paths['/live/shipped'].post['x-dev-class'], 'w');
+  assert.equal(classed.paths['/'].get['x-dev-class'], 'h');
+  assert.equal(spec.paths['/live/shipped'].post['x-dev-class'], undefined, 'the spec itself is left as it was');
+  assert.equal(ROUTE_GUARD_PROOF_HEADER, 'x-dev-proof');
 });
 
 test('a caller is classified once per request however many checks ask', async() => {

@@ -58,7 +58,7 @@ function pageFiles() {
 
 // ── The page builds no URL on dev-api's service proxy outside the roads ──────────────────────────
 
-test('no page module builds a dev-api URL outside devFetch\'s two roads and the byte helper; the one left is handed to its owner', () => {
+test('no page module builds a dev-api URL outside devFetch\'s two roads and the byte helper', () => {
   const outside = [];
 
   for (const file of pageFiles()) {
@@ -76,6 +76,8 @@ test('no page module builds a dev-api URL outside devFetch\'s two roads and the 
     'events.ts:const url = `${ DEV_API }/events/stream${ paths ? `?${ paths }` : \'\' }`;',
     'pod-state.ts:const PASS = `${ DEV_API }/agents-api`;',
     'prefs.ts:const DEV_API_PREFS = `${ DEV_API }/prefs/`;',
+    // Not a URL anything loads: the form a picture drawn before the switch has, turned back into Strata's path.
+    'strata/api.ts:const kept = [devApiUrl(\'/strata/images/\'), `${ DEV_API }/strata/images/`].reduce((text, drawn) => text.split(drawn).join(IMAGE_PATH), html);',
   ]);
   // The event stream's URL is the byte helper's but for the one open after one through the aggregator failed.
   assert.match(fnOf(read('events.ts'), 'function endpoint('), /return streamAround \? url : devApiLoadUrl\(url\);/);
@@ -83,9 +85,10 @@ test('no page module builds a dev-api URL outside devFetch\'s two roads and the 
   const prefs = read('prefs.ts').split('\n').filter((line) => /DEV_API_PREFS/.test(line) && !/^const DEV_API_PREFS =/.test(line));
 
   assert.ok(prefs.length && prefs.every((line) => /devFetch\(`\$\{ DEV_API_PREFS \}/.test(line)), prefs.join('\n'));
-  // pod-state.ts is not this step's file: it reads agents-api by dev-api's service proxy with its own fetch, to read
-  // a header devFetch does not hand back. The change is in handoffs/p1-3.md (its fetch through devApiLoadUrl).
-  assert.match(read('pod-state.ts'), /await fetch\(`\$\{ PASS \}\$\{ path \}`/);
+  // pod-state.ts reads agents-api with its own fetch, for two headers devFetch does not hand back: through the byte
+  // helper, so through the aggregator once this page's reads found it.
+  assert.match(read('pod-state.ts'), /await fetch\(devApiLoadUrl\(`\$\{ PASS \}\$\{ path \}`\), \{/);
+  assert.doesNotMatch(read('pod-state.ts'), /await fetch\(`\$\{ PASS \}\$\{ path \}`/);
   // No page module opens an EventSource but events.ts, and that one on endpoint()'s URL.
   const sources = pageFiles().filter((file) => /new EventSource\(/.test(read(file)));
 
@@ -109,6 +112,32 @@ test('the byte URLs: reviews.ts\' devApiUrl is the one helper for gh-asset, arti
   assert.match(fnOf(api, 'export async function devFetch('), /ready: {9}devApiReadsReady,/);
   assert.match(fnOf(api, 'function devApiReadsReady('), /whenInstallNamesKnown\(\)\.catch\(\(\) => false\);\n\n\s+return uiAggGroupReady\(\);/);
   assert.match(fnOf(read('previews.ts'), 'export function shareTarballUrl('), /devApiLoadUrl\(`\$\{ DEV_API \}\/share\//);
+});
+
+test('Strata\'s storedHtml turns back a picture drawn by either road, so a note saved after the switch keeps Strata\'s own path', async() => {
+  const strata = read('strata/api.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p13-strata-'));
+  const aggregated = (p) => devapis('strata', p.replace(/^\/strata/, ''));
+
+  fs.writeFileSync(path.join(dir, 'stored.ts'), [
+    `const DEV_API = '${ DEV_API }';`,
+    'const IMAGE_PATH = \'/api/images/\';',
+    'let STRATA_STORE = \'\';',
+    'export const useStore = (s: string) => { STRATA_STORE = s; };',
+    // devApiUrl once this page's reads found the aggregator.
+    `const devApiUrl = (p: string) => '/k8s/clusters/local/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }/namespaces/dev-system/devapis/strata/proxy' + p.replace(/^\\/strata/, '');`,
+    fnOf(strata, 'export function storedHtml('),
+  ].join('\n'));
+  const { storedHtml, useStore } = await import(pathToFileURL(path.join(dir, 'stored.ts')).href);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+  const before = `<img src="${ DEV_API }/strata/images/a.png">`;
+  const after = `<img src="${ aggregated('/strata/images/b.png') }">`;
+
+  assert.equal(storedHtml(`<p>x</p>${ before }${ after }`), '<p>x</p><img src="/api/images/a.png"><img src="/api/images/b.png">');
+  useStore('test');
+  assert.equal(storedHtml(`<img src="${ DEV_API }/strata/images/c.png?store=test">`), '<img src="/api/images/c.png">');
+  assert.equal(storedHtml('<img src="https://example.com/x.png">'), '<img src="https://example.com/x.png">');
 });
 
 // ── uiAggDevApiReadOr ───────────────────────────────────────────────────────────────────────────

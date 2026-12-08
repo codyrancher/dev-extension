@@ -7,7 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ROUTE_GUARD_CLASS, routeGuardFind, routeGuardParse } from '../dev-api/route-guard.mjs';
+import {
+  ROUTE_GUARD_CLASS, routeGuardFind, routeGuardParse, routeGuardOpenApi,
+} from '../dev-api/route-guard.mjs';
 import { devApiSource } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -76,7 +78,7 @@ test('every route carries a class, and every class is one the guard can read', (
   }
   // As many classes as entries: none was missed by the reading above.
   const marked = server.slice(server.indexOf('\nconst routes = [\n'), server.indexOf('\n];\n', server.indexOf('\nconst routes = [\n')))
-    .match(/, '(?:h|a|w|s|p(?::[a-z]+\d)?)'\],$/gm).length;
+    .match(/, '(?:h|a|s|[pw](?::[a-z]+\d)?)'\],$/gm).length;
 
   assert.equal(marked, routes.length);
 });
@@ -120,9 +122,10 @@ test('a route that names an object says which, and the guard finds the name wher
     assert.equal(found?.cls, cls, `${ method } ${ pathname }`);
     assert.deepEqual(names.map((_, i) => found.match[parsed.group + i]), names, `${ method } ${ pathname }`);
   }
-  // Every route whose path starts with a workspace's, a conversation's, a tool's or a person's name names an object.
+  // Every route whose path starts with a workspace's, a conversation's, a tool's or a person's name names an object;
+  // a workspace's may instead be its own pod's alone (`w:ws1`).
   const naming = [
-    [/^\^\\\/workspaces\\\/\(\[a-z0-9\]/, 'p:ws1'],
+    [/^\^\\\/workspaces\\\/\(\[a-z0-9\]/, /^[pw]:ws1$/],
     [/^\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(/, 'p:tool1'],
     [/^\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\$$/, 'p:ws1'],
     [/^\^\\\/browser\\\/contexts\\\/\(/, 'p:ws1'],
@@ -133,7 +136,7 @@ test('a route that names an object says which, and the guard finds the name wher
   for (const e of [...routes, ...handlerRoutes]) {
     for (const [source, cls] of naming) {
       if (source.test(e.source)) {
-        assert.equal(e.cls, cls, `${ e.method } ${ e.source }`);
+        assert.ok(cls instanceof RegExp ? cls.test(e.cls) : e.cls === cls, `${ e.method } ${ e.source }: ${ e.cls }`);
       }
     }
   }
@@ -187,4 +190,36 @@ test('the shipped server carries the classes and the guard on every road in', ()
   has('const asked = routeGuard.topic(client.req, path);');
   has('    guard: routeGuard.report()\n  };');
   has('callers: routeGuard.recent()');
+});
+
+test('the served spec carries every operation\'s class, and each documented operation is a route the guard finds', () => {
+  const at = server.indexOf('\nconst OPENAPI = {');
+  const block = server.slice(at, server.indexOf('\n};\n', at));
+  // The spec's skeleton as written: a path at four spaces, its operations at six.
+  const paths = {};
+  let current = null;
+
+  for (const line of block.split('\n')) {
+    const p = /^ {4}'(\/[^']*)': \{/.exec(line);
+    const op = /^ {6}(get|post|put|patch|delete): \{/.exec(line);
+
+    if (p) {
+      current = paths[p[1]] = {};
+    } else if (op && current) {
+      current[op[1]] = {};
+    }
+  }
+  const classed = routeGuardOpenApi({ paths }, tables);
+  const ops = Object.entries(classed.paths).flatMap(([template, item]) => Object.entries(item).map(([method, op]) => ({ template, method, cls: op['x-dev-class'] })));
+
+  assert.ok(ops.length > 50, `${ ops.length } documented operations`);
+  // What the live check asks of the served spec (S3): no operation without its class.
+  assert.deepEqual(ops.filter((o) => !ROUTE_GUARD_CLASS.test(String(o.cls))), []);
+  // And the class is the route's, not the default for a path no route serves.
+  const unserved = ops.filter((o) => !classOf(o.method.toUpperCase(), o.template.replace(/\{([A-Za-z]+)\}/g, (_, n) => ({
+    num: '42', eventId: 'gh-0123456789ab', runId: 'rabcdefghij12', id: 'agent-1', checkId: '7', commentId: '7', kind: 'dev-server', key: 'SURE-1', attachmentId: '7', pageId: '7', minutes: '10',
+  }[n] || 'thing'))));
+
+  assert.deepEqual(unserved.map((o) => `${ o.method } ${ o.template }`), []);
+  assert.match(server, /\['GET', \/\^\\\/openapi\.json\$\/, async\(\) => \(openApiClassed \|\|= routeGuardOpenApi\(OPENAPI, \[handlerRoutes, routes\]\)\), 'p'\],/);
 });

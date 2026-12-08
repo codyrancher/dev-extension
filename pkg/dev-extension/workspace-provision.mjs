@@ -180,8 +180,13 @@ export function toolsScript(missing, { helper = false } = {}) {
   return steps.join('\n');
 }
 
-/** The Rancher helper's token, in a script: empty when it has none to give. */
-const RANCHER_HELPER_ASK = `$(${ RANCHER_HELPER } rancher-env 2>/dev/null | sed -n 's/^export RANCHER_TOKEN=//p')`;
+/**
+ * The Rancher helper's token, in a script: empty when it has none to give, which is always outside a command
+ * the proof broker runs (/seed/dev-proof; dev-api runs its setup steps under one).
+ */
+const RANCHER_HELPER_ASK = `$(${ RANCHER_HELPER } token 2>/dev/null)`;
+/** A Rancher's `/v3/users?me=true` status for the token in $T, with the token on curl's stdin rather than in its arguments. */
+const RANCHER_ASK_ME = (host) => `$(printf 'Authorization: Bearer %s\\n' "$T" | curl -sk --max-time 10 -H @- -o /dev/null -w "%{http_code}" "${ host }/v3/users?me=true")`;
 
 /**
  * The Rancher token already in the workspace's .env, printed if it still answers on any host it
@@ -200,7 +205,9 @@ export function rancherTokenScript(browser = '', { helper = false } = {}) {
     '  [ -n "$C" ] || continue',
     // `--max-time`: three candidates times an untimed connect to a Rancher that has gone is past
     // the exec's budget, and the failure it produces has no reason in it.
-    '  if [ "$(curl -sk --max-time 10 -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $T" "$C/v3/users?me=true")" = 200 ]; then echo "$T"; exit 0; fi',
+    helper
+      ? `  if [ "${ RANCHER_ASK_ME('$C') }" = 200 ]; then echo "$T"; exit 0; fi`
+      : '  if [ "$(curl -sk --max-time 10 -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $T" "$C/v3/users?me=true")" = 200 ]; then echo "$T"; exit 0; fi',
     'done',
   ].join('\n');
 }
@@ -221,7 +228,7 @@ export function firstWorkingTokenScript(tokens, hosts, { helper = false } = {}) 
     ...(helper ? [`HT=${ RANCHER_HELPER_ASK }`] : []),
     `for H in "$API" ${ candidates.map((h) => `'${ h }'`).join(' ') }; do`,
     '  [ -n "$H" ] || continue',
-    ...(helper ? ['  T="$HT"; [ -n "$T" ] && [ "$(curl -sk --max-time 10 -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $T" "$H/v3/users?me=true")" = 200 ] && { echo "$T $H"; exit 0; }'] : []),
+    ...(helper ? [`  T="$HT"; [ -n "$T" ] && [ "${ RANCHER_ASK_ME('$H') }" = 200 ] && { echo "$T $H"; exit 0; }`] : []),
     ...tokens.filter((t) => /^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/.test(t)).map((t) => `  T='${ t }'; [ "$(curl -sk --max-time 10 -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $T" "$H/v3/users?me=true")" = 200 ] && { echo "$T $H"; exit 0; }`),
     'done',
     'true',
@@ -229,14 +236,11 @@ export function firstWorkingTokenScript(tokens, hosts, { helper = false } = {}) 
 }
 
 /**
- * The line .env carries in place of `RANCHER_TOKEN=` (multi-user P1.6): the Rancher helper's
- * `export RANCHER_TOKEN=...`, evaluated each time .env is sourced (dev-shell sources it with `set -a`),
- * so skills still see $RANCHER_TOKEN and the file holds none. `tree` is the workspace's tree as the pod
- * sees it; a failed ask leaves RANCHER_TOKEN unset rather than stopping the command.
+ * What .env says in place of `RANCHER_TOKEN=` (multi-user P1.6a): where the token is. Not the token, nor a line that
+ * fetches it: .env is sourced with `set -a` before every command, so anything it set would be in the environment of
+ * every process the command starts (spec 2.7.12). A heredoc writes it, so it has no `$` and no backquote.
  */
-export function rancherEnvLine(tree) {
-  return `eval "$(${ tree }/bin/${ RANCHER_HELPER_NAME } rancher-env 2>/dev/null)"`;
-}
+export const RANCHER_ENV_NOTE = '# No Rancher token here: kubectl asks bin/rancher-credential-dev for it, and in a command dev-shell runs, rancher-credential-dev token prints it.';
 
 /**
  * A workspace's kubeconfig for the Rancher at `server` (its `/k8s/clusters/local`): with `exec` (multi-user
@@ -268,10 +272,12 @@ export function rancherKubeconfig({ server, token = '', exec = '' }) {
  * script is what it was before B3, to the byte, which is what a workspace made before B3 keeps
  * getting until the step that contracts it.
  *
- * `rancherHelper` (multi-user P1.6): no Rancher token is written either. .env evaluates the Rancher
- * helper (rancherEnvLine) and .kube/config runs it (rancherKubeconfig), whether or not `rancher` was
- * found; `rancher` is still used to find the Rancher it answers on. The helper must be laid out first
- * (workspace-credential.mjs, credentialScript). Without it the Rancher half is what it was, to the byte.
+ * `rancherHelper` (multi-user P1.6a): no Rancher token is written either. .env says where it is
+ * (RANCHER_ENV_NOTE) and .kube/config runs the Rancher helper (rancherKubeconfig), whether or not
+ * `rancher` was found; the token is still used to find the Rancher it answers on, sent to curl on its
+ * stdin. Given none, the script asks the helper for it, so pass `rancher: ''` and run the script under
+ * the setup's proof (workspace-credential.mjs, credentialProofScript); the helper must be laid out first
+ * (credentialScript). Without `rancherHelper` the Rancher half is what it was, to the byte.
  */
 export function environmentScript({
   workspace, rancher = '', github = '', login = '', browser = '', browserCdp, githubCdp, devApi, helper = false, rancherHelper = false,
@@ -287,12 +293,15 @@ export function environmentScript({
     'set -e',
     'U="${API:-$RANCHER_URL}"',
     `BR='${ browser }'`,
-    `T='${ rancher }'`,
+    // With the Rancher helper and no token given, the helper's, so the token is in no argv (run it under the proof).
+    rancherHelper && !rancher ? `T=${ RANCHER_HELPER_ASK }` : `T='${ rancher }'`,
     `PREV=$(grep '^RANCHER_URL=' ${ ENV_FILE } 2>/dev/null | cut -d= -f2-)`,
     'PICK=""',
     'for C in "$U" "$PREV" "$BR"; do',
     '  [ -n "$C" ] || continue',
-    '  if [ -n "$T" ] && [ "$(curl -sk --max-time 10 -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $T" "$C/v3/users?me=true")" = 200 ]; then PICK="$C"; break; fi',
+    rancherHelper
+      ? `  if [ -n "$T" ] && [ "${ RANCHER_ASK_ME('$C') }" = 200 ]; then PICK="$C"; break; fi`
+      : '  if [ -n "$T" ] && [ "$(curl -sk --max-time 10 -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $T" "$C/v3/users?me=true")" = 200 ]; then PICK="$C"; break; fi',
     'done',
     'if [ -n "$PICK" ]; then U="$PICK"; fi',
     'H=$(echo "$U" | sed -e "s|^https\\?://||" -e "s|/.*$||")',
@@ -303,8 +312,7 @@ export function environmentScript({
     'API=$U',
     'RANCHER_URL=$U',
     'RANCHER_HOST_NAME=$H',
-    // The heredoc expands `$WS` and would run `$(`, so the helper's call is escaped to be written as it is.
-    rancherHelper ? rancherEnvLine('$WS').replace('"$(', '"\\$(') : `RANCHER_TOKEN=${ rancher }`,
+    rancherHelper ? RANCHER_ENV_NOTE : `RANCHER_TOKEN=${ rancher }`,
     `HARNESS_API=${ devApi }`,
     `CLAUDE_HARNESS_API=${ devApi }`,
     `HARNESS_PROJECT=${ workspace }`,

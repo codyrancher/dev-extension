@@ -1,0 +1,477 @@
+#!/usr/bin/env python3
+# dev-proof: runs one workspace command under its person's proof, and answers that command's credential
+# helpers (multi-user phase 1, P1.6a; the dev extension's seed/dev-proof and workspace-proof.mjs). Shipped
+# read-only in every workspace pod's /seed, so nothing in the pod can change it; an edit here does not last.
+#
+#   dev-proof run -- <command> [args...]   run the command under the ticket in DEV_TICKET
+#   dev-proof helper git|rancher <action>  git-credential-dev's or rancher-credential-dev's work, in a command with a proof
+#   dev-proof gh <gh> [args...]            gh, with the token from the command's broker in its environment
+#   dev-proof --self-test                  print DEV-PROOF-OK when this pod can run it
+#
+# dev-shell, the page and dev-api's setup step each get a ticket from dev-api for one command: good once,
+# for ten seconds, for this workspace and its person. This program, started with it in DEV_TICKET:
+#   1. makes itself non-dumpable, so no other process of the same user can read its memory, environment or
+#      descriptors, and a subreaper, so whatever its command leaves behind stays its descendant;
+#   2. trades the ticket at external-services-api for a session, which it keeps in its memory and nowhere else;
+#   3. runs the command without DEV_TICKET, with DEV_PROOF naming an abstract socket (a name, not a secret);
+#   4. answers a helper on that socket only when the helper descends from it (SO_PEERCRED), asking
+#      external-services-api for the token with the pod's account and the session;
+#   5. passes signals on, and exits with the command's status.
+# A ticket that cannot be traded still runs the command, without DEV_PROOF, so it is given no token.
+#
+# A helper writes `<route>\n<body>` and closes its side; it reads `<status>\n<body>`. Routes: rancher, gh,
+# whoami, and git (its body is git's credential request). Nothing here prints a ticket, a session or a token.
+#
+# The helpers' own side is here too (`helper`, `gh`): their files hand a command with DEV_PROOF to it before reading
+# anything, because the token, and the pipe it goes out on, may only be held by a non-dumpable process, and neither
+# node nor sh can make itself one. `gh` then becomes gh, which keeps the token in its environment.
+import ctypes
+
+_LIBC = ctypes.CDLL(None, use_errno=True)
+PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER = 3, 4, 36, 37
+
+
+def prctl(option, value=0):
+    result = _LIBC.prctl(ctypes.c_int(option), ctypes.c_ulong(value), ctypes.c_ulong(0), ctypes.c_ulong(0), ctypes.c_ulong(0))
+    if result < 0:
+        raise OSError(ctypes.get_errno(), 'prctl %d failed' % option)
+    return result
+
+
+# First, before anything else runs: from here /proc/<this pid>/environ, mem and fd are root's alone.
+_DUMPABLE_ERROR = None
+try:
+    prctl(PR_SET_DUMPABLE, 0)
+except OSError as e:
+    _DUMPABLE_ERROR = e
+
+import base64  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import secrets  # noqa: E402
+import signal  # noqa: E402
+import socket  # noqa: E402
+import ssl  # noqa: E402
+import struct  # noqa: E402
+import sys  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
+
+TICKET = os.environ.pop('DEV_TICKET', '')
+# The addresses are the cluster's; the tests point them at fakes.
+SERVICE = os.environ.get('DEV_PROOF_SERVICE') or 'http://external-services-api.dev-system.svc:8080'
+SA_DIR = os.environ.get('DEV_PROOF_SA') or '/var/run/secrets/kubernetes.io/serviceaccount'
+APISERVER = os.environ.get('DEV_PROOF_APISERVER') or ''
+ROUTES = {
+    'rancher': ('GET', '/credentials/rancher'),
+    'gh': ('GET', '/credentials/gh'),
+    'whoami': ('GET', '/credentials/whoami'),
+    'git': ('POST', '/credentials/git'),
+}
+FORWARDED = [signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGUSR1, signal.SIGUSR2, signal.SIGWINCH, signal.SIGCONT]
+SHAPE = re.compile(r'^t1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$')
+
+
+def say(line):
+    sys.stderr.write('dev-proof: %s\n' % line)
+    sys.stderr.flush()
+
+
+def http_call(url, method='GET', headers=None, body=b'', context=None):
+    """(status, body bytes); status 0 when nothing answered. Never raises."""
+    request = urllib.request.Request(url, data=body if method != 'GET' else None, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(request, timeout=20, context=context) as response:
+            return response.status, response.read(1 << 20)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(1 << 20)
+    except Exception as e:  # noqa: BLE001 - every failure is "nothing answered", said by the caller
+        return 0, json.dumps({'error': str(e)[:200]}).encode()
+
+
+class Account:
+    """The pod's ServiceAccount, and a token minted from it for external-services-api's audience, held eight minutes."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.token = ''
+        self.at = 0.0
+
+    def audience_token(self, fresh=False):
+        with self.lock:
+            if self.token and not fresh and time.time() - self.at < 480:
+                return self.token
+            self.token, self.at = self._mint(), time.time()
+            return self.token
+
+    def _mint(self):
+        try:
+            with open(os.path.join(SA_DIR, 'token')) as f:
+                own = f.read().strip()
+        except OSError:
+            raise RuntimeError('this pod has no ServiceAccount token, so it cannot say which workspace it is')
+        namespace, account = '', ''
+        try:
+            payload = own.split('.')[1]
+            claims = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4))).get('kubernetes.io', {})
+            namespace = str(claims.get('namespace') or '')
+            account = str((claims.get('serviceaccount') or {}).get('name') or '')
+        except Exception:  # noqa: BLE001 - the files below say the same for an older token
+            pass
+        if not namespace:
+            try:
+                with open(os.path.join(SA_DIR, 'namespace')) as f:
+                    namespace = f.read().strip()
+            except OSError:
+                pass
+        account = account or 'dev-workspace'
+        host = os.environ.get('KUBERNETES_SERVICE_HOST') or 'kubernetes.default.svc'
+        base = APISERVER or 'https://%s:%s' % ('[%s]' % host if ':' in host else host, os.environ.get('KUBERNETES_SERVICE_PORT') or '443')
+        context = None
+        if base.startswith('https:'):
+            ca = os.path.join(SA_DIR, 'ca.crt')
+            context = ssl.create_default_context(cafile=ca if os.path.exists(ca) else None)
+        body = json.dumps({'apiVersion': 'authentication.k8s.io/v1', 'kind': 'TokenRequest', 'spec': {'audiences': ['external-services-api'], 'expirationSeconds': 600}}).encode()
+        url = '%s/api/v1/namespaces/%s/serviceaccounts/%s/token' % (base, namespace, account)
+        # A binding the authorizer has not seen yet, or an apiserver restarting: asked again twice, a second and two apart.
+        for tries in (1, 2, 3):
+            status, text = http_call(url, 'POST', {'Authorization': 'Bearer ' + own, 'Content-Type': 'application/json'}, body, context)
+            if 200 <= status < 300:
+                try:
+                    return json.loads(text)['status']['token']
+                except Exception:  # noqa: BLE001
+                    status = 0
+            if status in (0, 403, 429, 500, 502, 503, 504) and tries < 3:
+                time.sleep(tries)
+                continue
+            raise RuntimeError('the apiserver would not mint a token for %s/%s (%s)' % (namespace, account, status or 'no answer'))
+
+
+ACCOUNT = Account()
+
+
+def ask(method, path, headers=None, body=b'', patience=3):
+    """external-services-api, with the pod's account: a restart's window is waited out twice. (status, body)."""
+    status, text = 0, b''
+    for tries in range(1, patience + 1):
+        try:
+            token = ACCOUNT.audience_token(fresh=status == 401)
+        except RuntimeError as e:
+            return 0, json.dumps({'error': str(e)}).encode()
+        status, text = http_call(SERVICE + path, method, dict(headers or {}, Authorization='Bearer ' + token), body)
+        if status in (0, 401, 502, 503) and tries < patience:
+            time.sleep(0 if status == 401 else tries)
+            continue
+        return status, text
+    return status, text
+
+
+def redeem(ticket):
+    """The session for this command, or '' with the reason said. Ten seconds is all a ticket has, so one retry."""
+    if not SHAPE.match(ticket):
+        say('DEV_TICKET is not a ticket; the command runs without credentials.')
+        return ''
+    status, text = ask('POST', '/credentials/proofs/redeem', {'Content-Type': 'text/plain'}, ticket.encode(), patience=2)
+    session = text.decode('utf-8', 'replace').strip() if status == 200 else ''
+    if session.startswith('s1.'):
+        return session
+    why = ''
+    try:
+        why = str(json.loads(text).get('error') or '')
+    except Exception:  # noqa: BLE001
+        pass
+    say('the ticket was not taken (%s%s); the command runs without credentials.' % (status or 'no answer', ': ' + why[:200] if why else ''))
+    return ''
+
+
+def parent_of(pid):
+    with open('/proc/%d/stat' % pid) as f:
+        stat = f.read()
+    # The command name is in parentheses and may hold anything; the fields after its last ')' do not.
+    return int(stat.rsplit(')', 1)[1].split()[1])
+
+
+def descends(pid):
+    """Whether `pid` is this process's descendant: its parents, followed up, reach this process."""
+    me, steps = os.getpid(), 0
+    while pid > 1 and steps < 256:
+        if pid == me:
+            return True
+        try:
+            pid = parent_of(pid)
+        except (OSError, ValueError, IndexError):
+            return False
+        steps += 1
+    return False
+
+
+def serve_one(conn, session):
+    with conn:
+        conn.settimeout(60)
+        try:
+            # Who is asking is the kernel's word, taken when it connected; the request is read before the answer either
+            # way, so a refusal arrives as an answer rather than a reset connection.
+            pid, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
+            chunks, size = [], 0
+            while size <= 65536:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                size += len(chunk)
+                chunks.append(chunk)
+            if uid != os.getuid() or not descends(pid):
+                conn.sendall(b'403\n{"error":"This proof answers the command it was made for, and that command\'s own processes only."}')
+                return
+            if size > 65536:
+                conn.sendall(b'413\n{"error":"A helper\'s request is a few lines."}')
+                return
+            route, _, body = b''.join(chunks).partition(b'\n')
+            method, path = ROUTES.get(route.decode('ascii', 'replace'), (None, None))
+            if not method:
+                conn.sendall(b'400\n{"error":"Ask for rancher, gh, whoami or git."}')
+                return
+            headers = {'x-dev-proof': session}
+            if method == 'POST':
+                headers['Content-Type'] = 'text/plain'
+            status, text = ask(method, path, headers, body if method == 'POST' else b'')
+            conn.sendall(('%d\n' % status).encode() + text)
+        except OSError:
+            pass
+
+
+def serve(listener, session):
+    while True:
+        try:
+            conn, _ = listener.accept()
+        except OSError:
+            return
+        threading.Thread(target=serve_one, args=(conn, session), daemon=True).start()
+
+
+def run(argv):
+    if not argv:
+        say('run what? dev-proof run -- <command> [args...]')
+        return 2
+    try:
+        prctl(PR_SET_CHILD_SUBREAPER, 1)
+    except OSError as e:
+        say('this kernel would not make it a subreaper (%s); helpers of processes the command leaves behind are refused.' % e.strerror)
+    if _DUMPABLE_ERROR is not None:
+        say('it could not make itself non-dumpable (%s), so it holds no proof; the command runs without credentials.' % _DUMPABLE_ERROR.strerror)
+    session = redeem(TICKET) if TICKET and _DUMPABLE_ERROR is None else ''
+    env = dict(os.environ)
+    env.pop('DEV_PROOF', None)
+    listener = None
+    if session:
+        name = 'dev-proof-%d-%s' % (os.getpid(), secrets.token_hex(8))
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind('\0' + name)
+        listener.listen(64)
+        env['DEV_PROOF'] = '@' + name
+
+    child = {'pid': 0}
+
+    def forward(signum, _frame):
+        if child['pid']:
+            try:
+                os.kill(child['pid'], signum)
+            except ProcessLookupError:
+                pass
+
+    for signum in FORWARDED:
+        signal.signal(signum, forward)
+    pid = os.fork()
+    if pid == 0:
+        try:
+            for signum in FORWARDED:
+                signal.signal(signum, signal.SIG_DFL)
+            os.execvpe(argv[0], argv, env)
+        except OSError as e:
+            os.write(2, ('dev-proof: %s: %s\n' % (argv[0], e.strerror)).encode())
+        os._exit(127)
+    child['pid'] = pid
+    if listener is not None:
+        threading.Thread(target=serve, args=(listener, session), daemon=True).start()
+    session = None
+    # A subreaper is the parent of whatever its command leaves behind: each is reaped, and the command's own
+    # status is the one this exits with.
+    while True:
+        try:
+            done, status = os.waitpid(-1, 0)
+        except ChildProcessError:
+            return 0
+        if done == pid:
+            code = os.waitstatus_to_exitcode(status)
+            return 128 - code if code < 0 else code
+
+
+def self_test():
+    problems = []
+    if _DUMPABLE_ERROR is not None or prctl(PR_GET_DUMPABLE) != 0:
+        problems.append('not non-dumpable')
+    try:
+        prctl(PR_SET_CHILD_SUBREAPER, 1)
+        flag = ctypes.c_int(0)
+        if _LIBC.prctl(PR_GET_CHILD_SUBREAPER, ctypes.byref(flag), 0, 0, 0) != 0 or flag.value != 1:
+            problems.append('not a subreaper')
+    except OSError:
+        problems.append('not a subreaper')
+    try:
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        probe.bind('\0dev-proof-self-test-%d-%s' % (os.getpid(), secrets.token_hex(4)))
+        probe.close()
+        left, right = socket.socketpair()
+        pid = struct.unpack('3i', left.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))[0]
+        left.close()
+        right.close()
+        if pid != os.getpid():
+            problems.append('SO_PEERCRED says another process')
+    except OSError as e:
+        problems.append('no abstract socket or SO_PEERCRED (%s)' % e.strerror)
+    if sys.version_info < (3, 9):
+        problems.append('python %d.%d is older than 3.9' % sys.version_info[:2])
+    print('DEV-PROOF-FAILED %s' % '; '.join(problems) if problems else 'DEV-PROOF-OK')
+    return 1 if problems else 0
+
+
+def from_broker(route, body=b''):
+    """(status, body) from the broker DEV_PROOF names, for a helper; status None and the reason when it did not answer."""
+    name = os.environ.get('DEV_PROOF', '')
+    if not re.fullmatch(r'@[A-Za-z0-9._-]{1,100}', name):
+        return None, "DEV_PROOF does not name a proof broker's socket."
+    if _DUMPABLE_ERROR is not None:
+        return None, 'it could not make itself non-dumpable (%s), so it asks for nothing.' % _DUMPABLE_ERROR.strerror
+    chunks = []
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(60)
+            conn.connect('\0' + name[1:])
+            conn.sendall(route.encode() + b'\n' + body)
+            conn.shutdown(socket.SHUT_WR)
+            while True:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+    except OSError as e:
+        return None, "this command's proof broker (%s) did not answer: %s. Run the command again through dev-shell." % (name, e.strerror or e)
+    head, newline, text = b''.join(chunks).partition(b'\n')
+    return (int(head) if newline and head.isdigit() else 0), text
+
+
+def emit(data):
+    out = sys.stdout.buffer
+    out.write(data)
+    out.flush()
+
+
+def helper(kind, action):
+    """credentialHelperMain's answer for a command with a proof (workspace-credential.mjs): the same actions and words."""
+    rancher = kind == 'rancher'
+    name = 'rancher-credential-dev' if rancher else 'git-credential-dev'
+
+    def tell(line):
+        sys.stderr.write('%s: %s\n' % (name, line))
+        sys.stderr.flush()
+
+    if not rancher and action in ('store', 'erase'):
+        sys.stdin.buffer.read()
+        return 0
+    if rancher and action not in ('rancher-exec', 'token'):
+        tell('rancher-exec (an ExecCredential) or token (the token alone) is what this answers.')
+        return 2
+    if not rancher and action not in ('get', 'token', 'whoami'):
+        return 0
+    route = 'rancher' if rancher else {'get': 'git', 'token': 'gh', 'whoami': 'whoami'}[action]
+    body = b''
+    if action == 'get':
+        fields = {}
+        for line in sys.stdin.buffer.read().decode('utf-8', 'replace').split('\n'):
+            clean = line[:-1] if line.endswith('\r') else line
+            if not clean:
+                break
+            key, equals, value = clean.partition('=')
+            if key and equals and key not in fields:
+                fields[key] = value
+        # GitHub over https is the only thing the service answers; anything else is left to git's next helper.
+        if fields.get('protocol') != 'https' or fields.get('host', '').lower() != 'github.com':
+            return 0
+        body = b'protocol=https\nhost=github.com\n'
+    status, text = from_broker(route, body)
+    if status is None:
+        tell(text)
+        return 1
+    if status == 200 and not rancher:
+        emit(text)
+        return 0
+    if status == 200:
+        token = text.decode('utf-8', 'replace').strip()
+        if not re.fullmatch(r'[A-Za-z0-9_-]+:[A-Za-z0-9]+', token):
+            tell('external-services-api answered something that is not a Rancher token.')
+            return 1
+        credential = {'apiVersion': 'client.authentication.k8s.io/v1', 'kind': 'ExecCredential', 'status': {'token': token}}
+        emit(((token if action == 'token' else json.dumps(credential, separators=(',', ':'))) + '\n').encode())
+        return 0
+    tell(refusal(status, text))
+    return 1
+
+
+def refusal(status, text):
+    """What external-services-api's answer other than 200 says, in the words the node helper uses."""
+    why = ''
+    try:
+        why = str(json.loads(text).get('error') or '')
+    except Exception:  # noqa: BLE001 - not the service's JSON
+        pass
+    return 'external-services-api %s: %s' % ('answered %d' % status if status else 'could not be reached', why or 'it gave no reason.')
+
+
+def gh(argv):
+    """Becomes gh (argv[0], the wrapper's choice) with the token in its environment, or without it, having said why."""
+    if not argv:
+        say('gh what? dev-proof gh <gh> [args...]')
+        return 2
+    env = dict(os.environ)
+    status, text = from_broker('gh')
+    token = text.decode('utf-8', 'replace').strip() if status == 200 else ''
+    if token:
+        env['GH_TOKEN'] = token
+    else:
+        say('gh runs without a GitHub token: %s' % (text if status is None else refusal(status, text)))
+    # python ignores these for itself, and an ignored signal stays ignored across exec.
+    for signum in (signal.SIGPIPE, signal.SIGXFSZ):
+        signal.signal(signum, signal.SIG_DFL)
+    try:
+        os.execve(argv[0], argv, env)
+    except OSError as e:
+        say('%s: %s' % (argv[0], e.strerror))
+    return 127
+
+
+def main(args):
+    if args[:1] == ['--self-test']:
+        return self_test()
+    if args[:1] == ['run']:
+        rest = args[1:]
+        return run(rest[1:] if rest[:1] == ['--'] else rest)
+    if args[:1] == ['helper'] and len(args) >= 2 and args[1] in ('git', 'rancher'):
+        return helper(args[1], args[2] if len(args) > 2 else '')
+    if args[:1] == ['gh']:
+        return gh(args[1:])
+    say('dev-proof run -- <command> [args...], dev-proof helper git|rancher <action>, dev-proof gh <gh> [args...], or dev-proof --self-test')
+    return 2
+
+
+if __name__ == '__main__':
+    try:
+        code = main(sys.argv[1:])
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except BrokenPipeError:
+        # Whoever asked stopped reading: the answer is not said anywhere else.
+        code = 1
+    # Not sys.exit: that waits for the helpers' threads, and the command is over.
+    os._exit(code)

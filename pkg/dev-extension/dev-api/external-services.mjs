@@ -26,7 +26,7 @@ export const EXT_SERVICES_URL = 'http://external-services-api.dev-system.svc:808
  * The service this dev-api was built beside, as its `x-external-services-api` header says it: the
  * same number as EXT_HTTP_VERSION in ext-api/ext-http.mjs, and a test keeps it so.
  */
-export const EXT_SERVICES_VERSION = 6;
+export const EXT_SERVICES_VERSION = 7;
 /**
  * The oldest service that serves each outside source: GitHub since step B1 (1), Jira and Confluence
  * since B2 (2), the workspaces' credentials since B3 (3), of which dev-api only reads the counts, and

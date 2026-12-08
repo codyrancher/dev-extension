@@ -1248,10 +1248,10 @@ test('external-services-api\'s spec and its routes agree', () => {
   const table = extHttpRoutes({}, {}, {});
   // Served by the handler itself rather than the table: they are not JSON, or need no token. Two
   // are step B2's, a Jira attachment's bytes each way; then step B3's, a workspace's own credential
-  // routes, which only its account reaches (tests/refactor-stepB3.test.mjs), and multi-user P1.6's
-  // Rancher route beside them (tests/multiuser-p1-workspace-token.test.mjs).
+  // routes, which only its account reaches (tests/refactor-stepB3.test.mjs), and multi-user P1.6a's
+  // Rancher route and proof redeem beside them (tests/multiuser-p1-workspace-token.test.mjs).
   const imperative = [['GET', '/'], ['GET', '/openapi.json'], ['GET', '/github/stream'], ['GET', '/github/raw'], ['GET', '/jira/attachments/{id}'], ['POST', '/jira/issues/{key}/attachments'],
-    ['POST', '/credentials/git'], ['GET', '/credentials/gh'], ['GET', '/credentials/whoami'], ['GET', '/credentials/rancher']];
+    ['POST', '/credentials/git'], ['GET', '/credentials/gh'], ['GET', '/credentials/whoami'], ['GET', '/credentials/rancher'], ['POST', '/credentials/proofs/redeem']];
   const documented = Object.entries(EXT_OPENAPI.paths).flatMap(([p, ops]) => Object.keys(ops).map((verb) => [verb.toUpperCase(), p]));
 
   for (const [verb, spec] of documented) {

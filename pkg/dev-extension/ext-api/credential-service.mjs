@@ -16,10 +16,12 @@
 //
 // Multi-user P1.6 adds the Rancher token the same way (`/credentials/rancher`): a person's one workspace
 // token, kept in their private namespace (`dev-u-<id>/workspace-token`, ../person-id.mjs), never in a
-// tree. Unlike git's, it is given only to a command that carries a proof that its person started it
-// (spec 2.1 and S21): the workspace's account alone is not enough, since anybody with a shell in the
-// pod has that account. The proof is not designed yet, so the check that stands in for it refuses
-// every request (credRancherProofPending) and no Rancher token leaves this service.
+// tree. It is given only to a command that carries a proof that its person started it (spec 2.1 and
+// S21), because anybody with a shell in the pod has the workspace's account. The proof is a session
+// (../workspace-proof.mjs): dev-shell, the page or dev-api's setup step gets a ticket from dev-api,
+// the pod's /seed/dev-proof trades it here (`/credentials/proofs/redeem`) for a session, and sends
+// the session with every credential request it makes for its command. git, gh and whoami ask for the
+// same proof (P1.6b): `report` answers without one and counts it, `enforce` refuses.
 //
 // These are the only routes that answer with a token, so they are kept apart from the rest:
 // ext-http.mjs serves them to a workspace's account and to nothing else, writes them as plain text
@@ -30,20 +32,33 @@
 // stores. Inlined into server.mjs, so its top-level names start with `cred`/`CRED_`.
 import { failure } from './github-service.mjs';
 import { PERSON_ID_TOKEN_SHAPE } from '../person-id.mjs';
+import {
+  proofRedeem, proofReplayGuard, proofSessionCheck, PROOF_HEADER,
+} from '../workspace-proof.mjs';
 
 /** The paths, which ext-http.mjs routes a workspace's account to and nothing else. */
 export const CRED_GIT_PATH = '/credentials/git';
 export const CRED_GH_PATH = '/credentials/gh';
 export const CRED_WHOAMI_PATH = '/credentials/whoami';
 export const CRED_RANCHER_PATH = '/credentials/rancher';
+/** Where /seed/dev-proof trades its command's ticket for a session (multi-user P1.6a). */
+export const CRED_REDEEM_PATH = '/credentials/proofs/redeem';
+/** A ticket is a few hundred bytes; anything longer is not one. */
+export const CRED_TICKET_MAX = 4096;
+/** Whether git, gh and whoami ask for the proof (P1.6b): `report` answers and counts, `enforce` refuses. */
+export const CRED_GITHUB_PROOF_MODES = ['report', 'enforce'];
 /** The only host this service has a credential for. Anything else git asks about gets an empty answer. */
 export const CRED_HOST = 'github.com';
 /** What GitHub takes as the user name with a token when the token's own login is not known. */
 export const CRED_ANY_USER = 'x-access-token';
 /** git's request is a few short lines; anything longer is not one. */
 export const CRED_INPUT_MAX = 64 * 1024;
-/** How long a workspace's owner, read off its Installation, is believed: an owner never changes. */
+/** How long a workspace's owner, read off its Installation, is believed when nothing rests on it changing. */
 const CRED_PLACED_MS = 60_000;
+/** And when a proof must name the owner now: a workspace handed to somebody else stops answering the old proofs. */
+const CRED_OWNER_CHECK_MS = 5_000;
+/** Workspaces whose proofless asks are counted apart, for /system/credentials. */
+const CRED_NO_PROOF_MAX = 200;
 /** Placements held at once: one per workspace, and there are tens. */
 const CRED_PLACED_MAX = 512;
 /** The label the owner is written under (LABEL_OWNER in config/constants.ts). */
@@ -79,14 +94,9 @@ export function credIsGithub(fields) {
   return fields.protocol === 'https' && String(fields.host || '').toLowerCase() === CRED_HOST;
 }
 
-/**
- * PENDING THE PROOF DESIGN (multi-user P1.6): the check a Rancher token request must pass besides its
- * workspace's account, which is to be a proof that the command asking was started by its person's own
- * agent, page terminal or Workbench's setup step. Until that proof exists this refuses everything, so
- * the account alone is never enough. Replace it, do not loosen it.
- */
-export function credRancherProofPending() {
-  throw failure(403, 'A Rancher token is given only to a command that proves its person started it, and that proof does not exist yet, so none is given.');
+/** Whether an Installation runs on this cluster: no target, or only `local`. A downstream one keeps git's old answer (decision 11). */
+function credLocal(found) {
+  return (found?.spec?.targets || []).every((target) => !target?.clusterName || target.clusterName === 'local');
 }
 
 /**
@@ -95,19 +105,24 @@ export function credRancherProofPending() {
  * @param {(owner: string) => Promise<string>} deps.token the GitHub token a call made for `owner` is made with ('' when none)
  * @param {(owner: string) => Promise<string>} deps.viewer that token's login, '' when GitHub would not say
  * @param {(owner: string) => Promise<string>} [deps.rancherToken] the Rancher token kept for `owner` ('' when none)
- * @param {(asked: {workspace: string, owner: string, headers: object}) => Promise<void>} [deps.proof] throws unless
- *   the request proves its command's person; credRancherProofPending, which refuses everything, until there is one
+ * @param {() => ({current: Buffer, previous: Buffer|null}|null)} [deps.proofKeys] the proof key as mounted
+ *   (workspace-proof.mjs, proofKeyParse); with none, no proof holds and no Rancher token is given
+ * @param {object} [deps.crypto] node:crypto, for the proofs
+ * @param {() => string} [deps.githubProof] CRED_GITHUB_PROOF_MODES: whether git, gh and whoami refuse a request with no proof
  * @param {() => number} [deps.now]
  */
 export function credentialService({
-  installation, token, viewer, rancherToken = async() => '', proof = credRancherProofPending, now = () => Date.now(),
+  installation, token, viewer, rancherToken = async() => '', proofKeys = () => null, crypto = null, githubProof = () => 'report', now = () => Date.now(),
 }) {
   const placed = new Map();
+  const guard = proofReplayGuard({ now });
   const counts = {
-    git: 0, gh: 0, whoami: 0, rancher: 0, elsewhere: 0, refused: 0,
+    git: 0, gh: 0, whoami: 0, rancher: 0, elsewhere: 0, refused: 0, redeemed: 0, proofReused: 0, noProof: 0, proofRefused: 0,
   };
+  const noProofBy = new Map();
   let lastAnswer = null;
   let lastRefusal = null;
+  let lastReuse = null;
 
   function refuse(e, workspace, route) {
     counts.refused++;
@@ -124,10 +139,10 @@ export function credentialService({
    * let this service read is a 503, which the helper asks again after. Held a minute when it worked;
    * a refusal is not held, so a workspace whose Installation has just been made is answered at once.
    */
-  async function place(workspace) {
+  async function place(workspace, { within = CRED_PLACED_MS } = {}) {
     const held = placed.get(workspace);
 
-    if (held && now() - held.at < CRED_PLACED_MS) {
+    if (held && now() - held.at < within) {
       return held.where;
     }
     let found;
@@ -149,7 +164,7 @@ export function credentialService({
       throw failure(403, `The Installation called ${ workspace } is for the namespace ${ namespace }, not dev-${ workspace }.`);
     }
     const label = String(found.metadata?.labels?.[CRED_OWNER_LABEL] || '').trim();
-    const where = { workspace, owner: CRED_OWNER_RE.test(label) ? label : '' };
+    const where = { workspace, owner: CRED_OWNER_RE.test(label) ? label : '', local: credLocal(found) };
 
     if (placed.size >= CRED_PLACED_MAX) {
       placed.delete(placed.keys().next().value);
@@ -182,6 +197,45 @@ export function credentialService({
     return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(name) ? name : CRED_ANY_USER;
   }
 
+  /**
+   * The proof a route asks of its request (multi-user P1.6a and b), checked against the workspace's owner now. A
+   * request with none, or with one that does not hold, is counted; it is refused when `required`.
+   */
+  function proven(where, headers, route, required) {
+    if (!headers?.[PROOF_HEADER]) {
+      counts.noProof++;
+      const key = `${ where.workspace } ${ route }`;
+
+      if (noProofBy.has(key) || noProofBy.size < CRED_NO_PROOF_MAX) {
+        noProofBy.set(key, (noProofBy.get(key) || 0) + 1);
+      }
+    }
+    try {
+      return proofSessionCheck({
+        crypto, keys: proofKeys(), headers, workspace: where.workspace, owner: where.owner, guard, now: now(),
+      });
+    } catch (e) {
+      if (!e?.noProof) {
+        counts.proofRefused++;
+      }
+      if (required) {
+        throw e;
+      }
+
+      return null;
+    }
+  }
+
+  /** Whether git, gh and whoami refuse a request with no proof: in `enforce`, for a workspace on this cluster. */
+  function githubRequired(where) {
+    return githubProof() === 'enforce' && where.local;
+  }
+
+  /** Where a proof is asked, the owner is read again if it was read more than a few seconds ago. */
+  function placeFor(workspace, headers, required) {
+    return place(workspace, required || headers?.[PROOF_HEADER] ? { within: CRED_OWNER_CHECK_MS } : {});
+  }
+
   function answered(route, where) {
     counts[route]++;
     lastAnswer = {
@@ -193,7 +247,7 @@ export function credentialService({
    * POST /credentials/git: git's request in, git's answer out. A host other than github.com is
    * answered with nothing, which is git's "not mine": it tries its next helper, or asks.
    */
-  async function git(workspace, input) {
+  async function git(workspace, input, { headers = {} } = {}) {
     const fields = credParse(input);
 
     try {
@@ -202,7 +256,9 @@ export function credentialService({
 
         return '';
       }
-      const where = await place(workspace);
+      const where = await placeFor(workspace, headers, githubProof() === 'enforce');
+
+      proven(where, headers, 'git', githubRequired(where));
       const password = await tokenFor(where);
       const username = await login(where);
 
@@ -215,9 +271,11 @@ export function credentialService({
   }
 
   /** GET /credentials/gh: the token and a newline, as `gh auth token` prints it, for gh's GH_TOKEN. */
-  async function gh(workspace) {
+  async function gh(workspace, { headers = {} } = {}) {
     try {
-      const where = await place(workspace);
+      const where = await placeFor(workspace, headers, githubProof() === 'enforce');
+
+      proven(where, headers, 'gh', githubRequired(where));
       const value = await tokenFor(where);
 
       answered('gh', where);
@@ -230,14 +288,15 @@ export function credentialService({
 
   /**
    * GET /credentials/rancher: the Rancher token kept for the workspace's owner and a newline, for the
-   * helper's kubectl credential and RANCHER_TOKEN. Only the owner's: a workspace with no owner gets none,
-   * and nothing else is borrowed. The proof is asked before anything is read.
+   * helper's kubectl credential and `rancher-credential-dev token`. Only the owner's: a workspace with
+   * no owner gets none, and nothing else is borrowed. The proof is required, and checked before anything
+   * is read.
    */
   async function rancher(workspace, { headers = {} } = {}) {
     try {
-      const where = await place(workspace);
+      const where = await placeFor(workspace, headers, true);
 
-      await proof({ workspace: where.workspace, owner: where.owner, headers });
+      proven(where, headers, 'rancher', true);
       if (!where.owner) {
         throw failure(404, `${ workspace } has no owner recorded, so it is given nobody's Rancher token.`);
       }
@@ -258,18 +317,48 @@ export function credentialService({
   }
 
   /** GET /credentials/whoami: who this service takes the caller for, and whose GitHub login it would be given. No token. */
-  async function whoami(workspace) {
+  async function whoami(workspace, { headers = {} } = {}) {
     try {
-      const where = await place(workspace);
+      const where = await placeFor(workspace, headers, githubProof() === 'enforce');
+      const claims = proven(where, headers, 'whoami', githubRequired(where));
       const value = String(await token(where.owner) || '');
 
       answered('whoami', where);
 
       return {
-        workspace: where.workspace, owner: where.owner, login: value ? await login(where) : '', hasToken: !!value,
+        workspace: where.workspace, owner: where.owner, login: value ? await login(where) : '', hasToken: !!value, ...(claims ? { proof: claims.o } : {}),
       };
     } catch (e) {
       throw refuse(e, workspace, 'whoami');
+    }
+  }
+
+  /**
+   * POST /credentials/proofs/redeem: a ticket from dev-api in, its session out and a newline, for /seed/dev-proof
+   * alone to hold. The workspace is the one the caller's account places to, and its owner is read now. A ticket used
+   * twice is refused, and the session from its first use revoked; both are counted, and /system/health says so.
+   */
+  async function redeem(workspace, input) {
+    try {
+      const where = await place(workspace, { within: 0 });
+      let made;
+
+      try {
+        made = proofRedeem({
+          crypto, keys: proofKeys(), ticket: String(input || '').trim(), workspace: where.workspace, owner: where.owner, guard, now: now(),
+        });
+      } catch (e) {
+        if (e?.reused) {
+          counts.proofReused++;
+          lastReuse = { workspace: where.workspace, owner: where.owner, at: new Date(now()).toISOString() };
+        }
+        throw e;
+      }
+      counts.redeemed++;
+
+      return `${ made.session }\n`;
+    } catch (e) {
+      throw refuse(e, workspace, 'redeem');
     }
   }
 
@@ -279,11 +368,19 @@ export function credentialService({
       answered: {
         git: counts.git, gh: counts.gh, whoami: counts.whoami, rancher: counts.rancher,
       },
-      elsewhere: counts.elsewhere, refused: counts.refused, placed: placed.size, lastAnswer, lastRefusal,
+      elsewhere:   counts.elsewhere,
+      refused:     counts.refused,
+      placed:      placed.size,
+      lastAnswer,
+      lastRefusal,
+      githubProof: githubProof(),
+      proofs:      {
+        redeemed: counts.redeemed, reused: counts.proofReused, noProof: counts.noProof, refused: counts.proofRefused, noProofBy: Object.fromEntries(noProofBy), lastReuse, ...guard.report(),
+      },
     };
   }
 
   return {
-    place, git, gh, whoami, rancher, report,
+    place, git, gh, whoami, rancher, redeem, report,
   };
 }

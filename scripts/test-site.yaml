@@ -11,8 +11,14 @@
 #   (dev-api/release-runner.mjs, RELEASE_RUNNER_IMAGES and the `build` step's resources).
 # - `helm` lays the version out with scripts/release-site.sh, in the runner's pinned alpine/helm.
 # - `web` serves the laid-out site, the same nginx chart-repo.yaml serves the real one with.
+# - `importer` puts the workspace image `test-site.sh --image` built (P1.12a) into the node's own containerd, so a
+#   workspace pod here runs it without the image going to any registry: in production the release runner pushes it
+#   (decision 8), and nothing on the test Rancher does. It is root with the containerd socket and nothing else of the
+#   node: `ctr images import` streams the tarball over containerd's API, so it needs no privilege beyond the socket's
+#   root ownership. Its image is the k3s release the node runs, since Rancher's embedded k3s leaves no ctr on the
+#   node's disk to borrow.
 #
-# All three share one hostPath, so node_modules, the yarn cache and the site outlive a restart of the pod, and the
+# All four share one hostPath, so node_modules, the yarn cache and the site outlive a restart of the pod, and the
 # next build starts warm.
 #
 # A fixed ClusterIP, beside chart-repo.yaml's 10.43.200.80, because Rancher runs as one Docker container with k3s
@@ -110,11 +116,25 @@ spec:
             limits: { memory: 64Mi }
           volumeMounts:
             - { name: w, mountPath: /w }
+        - name: importer
+          image: rancher/k3s:v1.36.2-k3s1@sha256:6a47cea22c4b834d4ba72c89d291696b79ebe406251f90b446e4dff03513dd87
+          command: ["/bin/sh", "-c", "while :; do sleep 3600; done"]
+          securityContext: { runAsUser: 0, allowPrivilegeEscalation: false }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          volumeMounts:
+            - { name: w, mountPath: /w, readOnly: true }
+            - { name: containerd, mountPath: /run/k3s/containerd }
       volumes:
         - name: w
           hostPath:
             path: /var/lib/rancher/wb-test-site
             type: DirectoryOrCreate
+        - name: containerd
+          hostPath:
+            path: /run/k3s/containerd
+            type: Directory
 ---
 apiVersion: catalog.cattle.io/v1
 kind: ClusterRepo

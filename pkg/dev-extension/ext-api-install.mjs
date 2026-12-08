@@ -6,6 +6,8 @@
 // (api.ts, ensureSourceConfigMap), which is where the lessons about writing one live - the version
 // label, the key-by-key comparison, never rolling onto a source whose write failed.
 
+import { PROOF_KEY_MOUNT, PROOF_KEY_SECRET } from './workspace-proof.mjs';
+
 export const EXT_API_NAME = 'external-services-api';
 /**
  * The ClusterRole (and its binding) that lets the service read a workspace's Installation, which is
@@ -18,6 +20,8 @@ export const EXT_API_INSTALLATIONS = 'external-services-api-installations';
 export const EXT_API_PORT = 8080;
 /** Where the GitHub store's items are kept in the pod: the hostPath dev-api kept them on before B1. */
 export const EXT_API_STORE_MOUNT = '/github-store';
+/** Whether git and gh refuse a workspace command with no proof (multi-user P1.6b): `report` in this release. */
+export const EXT_API_GITHUB_PROOF = 'report';
 
 /**
  * @param {{ namespace: string, workspacesHostPath: string }} options
@@ -46,11 +50,13 @@ export function extApiObjects({ namespace, workspacesHostPath }) {
     },
     // Step B3: `get` on an Installation by name, which is what says whose a workspace is. Not `list`:
     // a request names its workspace (its account's namespace), and nothing here needs the others.
+    // Multi-user P1.6a: Rancher's users, listed only to find the private namespace of an owner who is not
+    // a local principal (../person-id.mjs); the token itself is read by a Role in that namespace alone.
     installationsRole: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
       kind:       'ClusterRole',
       metadata:   { name: EXT_API_INSTALLATIONS, labels },
-      rules:      [{ apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }],
+      rules:      [{ apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }, { apiGroups: ['management.cattle.io'], resources: ['users'], verbs: ['list'] }],
     },
     installationsBinding: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
@@ -100,16 +106,24 @@ export function extApiObjects({ namespace, workspacesHostPath }) {
                 // The apiserver's own CA, so node verifies it rather than being told not to.
                 { name: 'NODE_EXTRA_CA_CERTS', value: '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt' },
                 { name: 'GITHUB_STORE_DIR', value: `${ EXT_API_STORE_MOUNT }/items` },
+                // Whether git and gh refuse a workspace command with no proof (multi-user P1.6b): `report` answers and
+                // counts it on /system/credentials, `enforce` refuses. Back to report by hand:
+                // kubectl -n dev-system set env deploy/external-services-api DEV_CRED_GITHUB_PROOF=report
+                { name: 'DEV_CRED_GITHUB_PROOF', value: EXT_API_GITHUB_PROOF },
               ],
               volumeMounts: [
                 { name: 'seed', mountPath: '/seed', readOnly: true },
                 { name: 'github-store', mountPath: EXT_API_STORE_MOUNT },
+                { name: 'proof-key', mountPath: PROOF_KEY_MOUNT, readOnly: true },
               ],
               readinessProbe: { httpGet: { path: '/', port: EXT_API_PORT }, periodSeconds: 5 },
             }],
             volumes: [
               { name: 'seed', configMap: { name } },
               { name: 'github-store', hostPath: { path: `${ workspacesHostPath }/.github-store`, type: 'DirectoryOrCreate' } },
+              // The command proof's key (multi-user P1.6a), which dev-api makes at its start. Optional, so this pod
+              // starts before it exists, and refuses every proof until the kubelet fills the mount (within a minute).
+              { name: 'proof-key', secret: { secretName: PROOF_KEY_SECRET, optional: true, defaultMode: 0o400 } },
             ],
           },
         },

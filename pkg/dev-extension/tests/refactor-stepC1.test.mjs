@@ -907,8 +907,9 @@ test('agents-api, external-services-api\'s version and the agent pod\'s hashed f
   const file = (name) => crypto.createHash('sha256').update(fs.readFileSync(path.join(here, '..', name))).digest('hex');
 
   assert.match(read('seed/agent/state-api.mjs'), /^const VERSION = 3;$/m);
-  // 6 since onboarding P3's credential check, its one new route (tests/refactor-stepB4c.test.mjs holds it there).
-  assert.match(read('ext-api/ext-http.mjs'), /EXT_HTTP_VERSION = 6\b/);
+  // 6 since onboarding P3's credential check, its one new route; 7 since multi-user P1.6a's redeem route
+  // (tests/refactor-stepB4c.test.mjs holds it there).
+  assert.match(read('ext-api/ext-http.mjs'), /EXT_HTTP_VERSION = 7\b/);
   assert.equal(file('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
   assert.equal(file('seed/terminal-tools.sh'), 'b2007d0cc42266e1ba4ac74882149186bae9199e9ef280ab119aeac5e2fc9fe8');
   assert.equal(file('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');

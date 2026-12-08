@@ -212,11 +212,16 @@ export function shellQuote(value: string): string {
  * belongs to uid 1000 - claude refuses to run as root. A file written here as root is one the
  * pane cannot edit a minute later. `home` is the pane's, which is not the same directory in
  * every pod this is used on.
+ *
+ * Since multi-user P1.12a it drops to 1000 only when the exec is root: a workspace pod that runs as
+ * 1000 (P1.12b) has no right to setpriv, and is already the pane's user. An `id` that cannot answer
+ * counts as root, so nothing runs as root that did not before. The script is spelled once: an exec is
+ * URL arguments, and IMAGE_CHUNK's writes are long.
  */
 export function asPodUser(script: string, home = '/workspace/.home'): string[] {
   const withHome = `export HOME=${ shellQuote(home) }; ${ script }`;
 
-  return ['/bin/sh', '-c', `setpriv --reuid=1000 --regid=1000 --init-groups /bin/sh -c ${ shellQuote(withHome) }`];
+  return ['/bin/sh', '-c', `[ "$(id -u 2>/dev/null || echo 0)" != 0 ] || set -- setpriv --reuid=1000 --regid=1000 --init-groups; exec "$@" /bin/sh -c ${ shellQuote(withHome) }`];
 }
 
 /** Where to run a read or a write, when it is not the agent pod. */

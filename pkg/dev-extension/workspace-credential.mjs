@@ -17,12 +17,11 @@
 // Installation (CREDENTIAL_HELPER_LABEL). A workspace without the label is provisioned as it was
 // before B3, token and all (workspace-provision.mjs), until a later step contracts it.
 //
-// Multi-user P1.6 gives the same program two more actions, for the person's Rancher token, and lays it
-// out in every tree as `bin/rancher-credential-dev` (RANCHER_HELPER_NAME): .env evaluates
-// `rancher-env` and .kube/config runs `rancher-exec` as kubectl's credential, so no tree holds the
-// token. external-services-api refuses those requests until the proof a command must carry is
-// designed (ext-api/credential-service.mjs, credRancherProofPending); until then the two actions
-// answer nothing and a tree still on its old .env keeps working.
+// Multi-user P1.6a lays the same program out in every tree as `bin/rancher-credential-dev`
+// (RANCHER_HELPER_NAME), for the person's Rancher token: .kube/config runs `rancher-exec` as kubectl's
+// credential, and a command asks `token`, so no tree holds the token. Both helpers ask the proof
+// broker of the command they run in (/seed/dev-proof, which holds the command's proof), and the
+// Rancher one asks nothing else, so a shell in the pod that dev-shell did not start gets no token.
 //
 // A module of its own, beside workspace-provision.mjs rather than in it, because the page bundles
 // that one (workspace-tools.ts imports it) and the helper is a Node program whose `import('node:fs')`
@@ -32,6 +31,7 @@
 import {
   BIN, SHARED_TOOLS, GH_VERSION, RANCHER_HELPER_NAME, workspaceTree,
 } from './workspace-provision.mjs';
+import { PROOF_BROKER, PROOF_TICKET_ENV, PROOF_SOCKET_ENV } from './workspace-proof.mjs';
 
 /** On a workspace's Installation, written when dev-api makes it: its git and gh get the token on demand. */
 export const CREDENTIAL_HELPER_LABEL = 'dev.rancher.io/git-credentials';
@@ -64,7 +64,8 @@ export function credentialHelperWanted({ labels, hasHelper = false, hasEnv = fal
 /**
  * The helper itself. A function so that it is code here - read, linted, and run by the tests - and
  * text in a workspace: credentialHelperSource writes `(<this function>)(service, apiserver, sa)` into
- * `bin/git-credential-dev`. So it is self-contained, using nothing from this module, and it imports
+ * `bin/git-credential-dev`, and `(...)(service, apiserver, sa, 'rancher')` into
+ * `bin/rancher-credential-dev`. So it is self-contained, using nothing from this module, and it imports
  * with `import()`, which works whether node runs the file as CommonJS or as a module (an extensionless
  * file can be either, depending on the nearest package.json). dev-api is what writes it, running this
  * module untranspiled; a page's transpiled copy of it would not run on its own and is never written.
@@ -73,20 +74,29 @@ export function credentialHelperWanted({ labels, hasHelper = false, hasEnv = fal
  *   git-credential-dev token             the token and a newline, as `gh auth token` prints it
  *   git-credential-dev whoami            who the service takes this workspace for, and no token
  *   rancher-credential-dev rancher-exec  the person's Rancher token as kubectl's ExecCredential
- *   rancher-credential-dev rancher-env   the same as `export RANCHER_TOKEN=...`, for .env
+ *   rancher-credential-dev token         the person's Rancher token and a newline, for `$(...)`
  *
- * Resolves to the exit code. Nothing GitHub's is written anywhere, and nothing of it outlives the
- * process: git's `store` and `erase` are read and ignored, and every connection is closed when its
- * answer is in (`agent: false`), so a kept-alive socket does not hold git up for seconds. The Rancher
- * token is held for ten minutes in /dev/shm, the pod's own memory, mode 0600 and this user's alone,
- * because .env asks for it on every command and kubectl on every call; never on the shared disk.
+ * A command that dev-shell, the page or dev-api's setup step started runs under /seed/dev-proof, which
+ * holds the command's proof and names its socket in DEV_PROOF (multi-user P1.6a, ../workspace-proof.mjs).
+ * Such a command never reaches this function: the file's second line hands it to the broker's own
+ * `helper` client, a python process that makes itself non-dumpable before it asks, because the token,
+ * and the pipe it leaves on, may be held by no process another of the same user can read, and node
+ * cannot make itself one. So this is what answers a command with no proof: the Rancher helper says so
+ * and gives nothing, and git's asks the service itself as it did before P1.6, on the pod's account
+ * alone - what a new workspace's first clone needs, before anything has prepared it - and the service
+ * answers that while it counts it (`report`), until the release that refuses it (P1.6b).
+ *
+ * Resolves to the exit code. Nothing is written anywhere and nothing outlives the process: git's
+ * `store` and `erase` are read and ignored, and every connection is closed when its answer is in
+ * (`agent: false`), so a kept-alive socket does not hold git up for seconds.
  */
-export async function credentialHelperMain(service, apiserver, saDir, shm = '/dev/shm') {
+export async function credentialHelperMain(service, apiserver, saDir, kind = 'git') {
   const fs = await import('node:fs');
   const http = await import('node:http');
   const https = await import('node:https');
   const action = process.argv[2] || '';
-  const say = (line) => process.stderr.write(`${ action.startsWith('rancher-') ? 'rancher-credential-dev' : 'git-credential-dev' }: ${ line }\n`);
+  const rancher = kind === 'rancher';
+  const say = (line) => process.stderr.write(`${ rancher ? 'rancher-credential-dev' : 'git-credential-dev' }: ${ line }\n`);
   const stdin = () => new Promise((resolve) => {
     const chunks = [];
 
@@ -96,45 +106,21 @@ export async function credentialHelperMain(service, apiserver, saDir, shm = '/de
   });
 
   // Nothing is kept, so there is nothing to keep or forget.
-  if (action === 'store' || action === 'erase') {
+  if (!rancher && (action === 'store' || action === 'erase')) {
     await stdin();
 
     return 0;
   }
-  const rancher = action === 'rancher-exec' || action === 'rancher-env';
+  if (rancher && !['rancher-exec', 'token'].includes(action)) {
+    say('rancher-exec (an ExecCredential) or token (the token alone) is what this answers.');
 
+    return 2;
+  }
   // git's protocol: an action a helper does not know is ignored.
-  if (!['get', 'token', 'whoami'].includes(action) && !rancher) {
+  if (!rancher && !['get', 'token', 'whoami'].includes(action)) {
     return 0;
   }
-  // .env runs `rancher-env` before every command, so it asks once and does not wait out a service that
-  // is down: the command goes on without RANCHER_TOKEN. Everything else asks three times.
-  const patience = action === 'rancher-env' ? 1 : 3;
-  const shape = /^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/;
-  const uid = process.getuid ? process.getuid() : 0;
-  const cache = `${ shm }/.rancher-credential-${ uid }`;
-  const give = (token, at) => {
-    process.stdout.write(action === 'rancher-env'
-      ? `export RANCHER_TOKEN=${ token }\n`
-      : `${ JSON.stringify({ apiVersion: 'client.authentication.k8s.io/v1', kind: 'ExecCredential', status: { token, expirationTimestamp: new Date(at + 600_000).toISOString() } }) }\n`);
-
-    return 0;
-  };
-
-  // The held token: only a plain file of this user's that nobody else can read, under ten minutes old.
-  if (rancher) {
-    try {
-      const held = fs.lstatSync(cache);
-      const age = Date.now() - held.mtimeMs;
-      const token = held.isFile() && held.uid === uid && !(held.mode & 0o077) && age >= 0 && age < 600_000
-        ? fs.readFileSync(cache, { encoding: 'utf8', flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW }).trim()
-        : '';
-
-      if (shape.test(token)) {
-        return give(token, held.mtimeMs);
-      }
-    } catch { /* nothing held */ }
-  }
+  const route = rancher ? 'rancher' : { get: 'git', token: 'gh', whoami: 'whoami' }[action];
   let body = '';
 
   if (action === 'get') {
@@ -153,11 +139,60 @@ export async function credentialHelperMain(service, apiserver, saDir, shm = '/de
       }
     }
     // GitHub over https is the only thing the service answers. Anything else is left to git's next
-    // helper, and no token is minted for it.
+    // helper, and nothing is asked for it.
     if (fields.protocol !== 'https' || String(fields.host || '').toLowerCase() !== 'github.com') {
       return 0;
     }
     body = 'protocol=https\nhost=github.com\n';
+  }
+
+  /**
+   * What to do with the service's answer: git's and gh's as they came; the Rancher token checked, and shaped as
+   * asked. The release Job carries this function's text and names no cluster tool, so neither do its words here.
+   */
+  function answer(status, version, text) {
+    if (status === 200 && !rancher) {
+      process.stdout.write(text);
+
+      return 0;
+    }
+    if (status === 200) {
+      const token = text.trim();
+
+      if (!/^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/.test(token)) {
+        say('external-services-api answered something that is not a Rancher token.');
+
+        return 1;
+      }
+      process.stdout.write(action === 'token'
+        ? `${ token }\n`
+        : `${ JSON.stringify({ apiVersion: 'client.authentication.k8s.io/v1', kind: 'ExecCredential', status: { token } }) }\n`);
+
+      return 0;
+    }
+    let why = '';
+
+    try {
+      why = String(JSON.parse(text).error || '');
+    } catch { /* not the service's JSON */ }
+    if (status === 404 && version && version < 3) {
+      why = `it speaks version ${ version }, and credentials are answered from version 3: the release that adds them has not reached it yet.`;
+    }
+    say(`external-services-api ${ status ? `answered ${ status }` : 'could not be reached' }: ${ why || 'it gave no reason.' }`);
+
+    return 1;
+  }
+
+  // A command with a proof is answered by the file run as itself, whose second line hands it to the broker.
+  if (process.env.DEV_PROOF) {
+    say('a command with a proof is answered by this file run as itself, not by node.');
+
+    return 1;
+  }
+  if (rancher) {
+    say('this command carries no proof; run it through dev-shell.');
+
+    return 1;
   }
 
   function call(url, { method = 'GET', headers = {}, payload = '', ca } = {}) {
@@ -226,109 +261,82 @@ export async function credentialHelperMain(service, apiserver, saDir, shm = '/de
   // exists), and an authorizer that has not seen the binding yet answers 403 until it has; an apiserver
   // restarting answers nothing for as long.
   for (let tries = 1; ; tries++) {
-    let answer;
+    let asked;
 
     try {
-      answer = await call(`${ base }/api/v1/namespaces/${ encodeURIComponent(namespace) }/serviceaccounts/${ encodeURIComponent(account) }/token`, {
+      asked = await call(`${ base }/api/v1/namespaces/${ encodeURIComponent(namespace) }/serviceaccounts/${ encodeURIComponent(account) }/token`, {
         method:  'POST',
         headers: { authorization: `Bearer ${ own }`, 'content-type': 'application/json' },
         payload: JSON.stringify({ apiVersion: 'authentication.k8s.io/v1', kind: 'TokenRequest', spec: { audiences: ['external-services-api'], expirationSeconds: 600 } }),
         ca,
       });
     } catch (e) {
-      answer = { status: 0, text: '', error: e.message };
+      asked = { status: 0, text: '', error: e.message };
     }
     try {
-      minted = answer.status < 300 && answer.status > 0 ? String(JSON.parse(answer.text)?.status?.token || '') : '';
+      minted = asked.status < 300 && asked.status > 0 ? String(JSON.parse(asked.text)?.status?.token || '') : '';
     } catch { /* said below */ }
     if (minted) {
       break;
     }
-    if ([0, 403, 429, 500, 502, 503, 504].includes(answer.status) && tries < patience) {
+    if ([0, 403, 429, 500, 502, 503, 504].includes(asked.status) && tries < 3) {
       await new Promise((resolve) => setTimeout(resolve, tries * 1000));
       continue;
     }
-    say(answer.status ? `the apiserver would not mint a token for ${ namespace }/${ account } (${ answer.status }).` : `the apiserver could not be asked for a token: ${ answer.error }`);
+    say(asked.status ? `the apiserver would not mint a token for ${ namespace }/${ account } (${ asked.status }).` : `the apiserver could not be asked for a token: ${ asked.error }`);
 
     return 1;
   }
 
-  const [method, path] = rancher ? ['GET', '/credentials/rancher'] : { get: ['POST', '/credentials/git'], token: ['GET', '/credentials/gh'], whoami: ['GET', '/credentials/whoami'] }[action];
+  const [method, path] = { git: ['POST', '/credentials/git'], gh: ['GET', '/credentials/gh'], whoami: ['GET', '/credentials/whoami'] }[route];
 
   for (let tries = 1; ; tries++) {
-    let answer;
+    let asked;
 
     try {
-      answer = await call(`${ service }${ path }`, { method, headers: { authorization: `Bearer ${ minted }`, ...(body ? { 'content-type': 'text/plain' } : {}) }, payload: body });
+      asked = await call(`${ service }${ path }`, { method, headers: { authorization: `Bearer ${ minted }`, ...(body ? { 'content-type': 'text/plain' } : {}) }, payload: body });
     } catch (e) {
-      answer = {
-        status: 0, version: 0, text: '', error: e.message,
+      asked = {
+        status: 0, version: 0, text: JSON.stringify({ error: e.message }),
       };
-    }
-    if (answer.status === 200 && !rancher) {
-      process.stdout.write(answer.text);
-
-      return 0;
-    }
-    if (answer.status === 200) {
-      const token = answer.text.trim();
-
-      if (!shape.test(token)) {
-        say('external-services-api answered something that is not a Rancher token.');
-
-        return 1;
-      }
-      const temp = `${ cache }.${ process.pid }`;
-
-      try {
-        fs.writeFileSync(temp, token, { mode: 0o600, flag: 'wx' });
-        fs.renameSync(temp, cache);
-      } catch {
-        // Not held: asked again next time.
-        try {
-          fs.rmSync(temp, { force: true });
-        } catch { /* gone */ }
-      }
-
-      return give(token, Date.now());
     }
     // A rollout's window - the service restarting, or not yet allowed to read the Installation -
     // is seconds long, so it is waited out twice before it is reported.
-    if ([0, 502, 503].includes(answer.status) && tries < patience) {
+    if ([0, 502, 503].includes(asked.status) && tries < 3) {
       await new Promise((resolve) => setTimeout(resolve, tries * 1000));
       continue;
     }
-    let why = answer.error || '';
 
-    try {
-      why = why || String(JSON.parse(answer.text).error || '');
-    } catch { /* not the service's JSON */ }
-    if (answer.status === 404 && answer.version && answer.version < 3) {
-      why = `it speaks version ${ answer.version }, and credentials are answered from version 3: the release that adds them has not reached it yet.`;
-    }
-    say(`external-services-api ${ answer.status ? `answered ${ answer.status }` : 'could not be reached' }: ${ why || 'it gave no reason.' }`);
-
-    return 1;
+    return answer(asked.status, asked.version, asked.text);
   }
 }
 
+/** A word for sh, quoted: credentialHelperSource and ghWrapperSource write the broker's path into a command line. */
+function credentialQuote(word) {
+  return `'${ String(word).replace(/'/g, `'\\''`) }'`;
+}
+
 /**
- * `bin/git-credential-dev`, as text: credentialHelperMain with where to ask baked in. `apiserver` is
- * empty in a workspace, which means the pod's own (KUBERNETES_SERVICE_HOST); the tests point it, the
- * service and `sa` at fakes, and `shm`, where the Rancher token is held, at a directory of their own.
- * `rancher` writes the same program as the Rancher helper (multi-user P1.6), whose header says so.
+ * The helper as a file's text: a node script whose first two lines are also sh, and the header that
+ * says what wrote it. sh reads the second line: a command that carries a proof (DEV_PROOF) goes to
+ * `broker`'s helper client, and any other to node, which reads the rest. `service` is
+ * external-services-api's address as the pod reaches it; the tests point `apiserver` (empty: the pod's
+ * own, from its environment), `sa` and `broker` at fakes, and the service at a fake. `rancher` writes
+ * the same program as the Rancher helper (multi-user P1.6), which asks the command's proof broker and
+ * nothing else.
  */
 export function credentialHelperSource({
-  service, apiserver = '', sa = CREDENTIAL_SA_DIR, rancher = false, shm = '/dev/shm',
+  service, apiserver = '', sa = CREDENTIAL_SA_DIR, rancher = false, broker = PROOF_BROKER,
 }) {
   const head = rancher ? [
-    `// ${ RANCHER_HELPER_NAME }: the Rancher token of this workspace's person, asked of external-services-api`,
-    '// for kubectl (.kube/config runs it) and for RANCHER_TOKEN (.env evaluates it). Written by workspace',
-    '// provisioning (the dev extension\'s workspace-credential.mjs, credentialHelperMain), which writes it',
-    '// again on every run, so an edit here does not last. The token is held ten minutes in /dev/shm only.',
+    `// ${ RANCHER_HELPER_NAME }: the Rancher token of this workspace's person, for a command that carries its`,
+    '// proof (/seed/dev-proof, which dev-shell runs it under): asked of the command\'s proof broker for kubectl',
+    '// (.kube/config runs it) and for `$(rancher-credential-dev token)`. Written by workspace provisioning (the',
+    '// dev extension\'s workspace-credential.mjs, credentialHelperMain), which writes it again on every run, so',
+    '// an edit here does not last. Nothing it is given is written anywhere.',
     '//',
     `//   ${ RANCHER_HELPER_NAME } rancher-exec   the token as kubectl's ExecCredential`,
-    `//   ${ RANCHER_HELPER_NAME } rancher-env    the token as export RANCHER_TOKEN=...`,
+    `//   ${ RANCHER_HELPER_NAME } token          the token and a newline`,
   ] : [
     '// git-credential-dev: this workspace\'s GitHub credentials, asked of external-services-api each',
     '// time git or gh needs them. Written by workspace provisioning (the dev extension\'s',
@@ -341,34 +349,72 @@ export function credentialHelperSource({
   ];
 
   return [
-    '#!/usr/bin/env node',
+    '#!/bin/sh',
+    `":" //; [ -z "$${ PROOF_SOCKET_ENV }" ] || exec python3 -I -S ${ credentialQuote(broker) } helper ${ rancher ? 'rancher' : 'git' } "$@"; exec node "$0" "$@"`,
     ...head,
-    `(${ String(credentialHelperMain) })(${ [service, apiserver, sa, ...(shm === '/dev/shm' ? [] : [shm])].map((arg) => JSON.stringify(arg)).join(', ') })`,
+    '//',
+    `// A command that carries a proof is answered by ${ broker }, non-dumpable, so no other process of this`,
+    '// user can read the token from it, from its memory or from the pipe it writes to; any other by node.',
+    `;(${ String(credentialHelperMain) })(${ [service, apiserver, sa, ...(rancher ? ['rancher'] : [])].map((arg) => JSON.stringify(arg)).join(', ') })`,
     `  .then((code) => { process.exitCode = code; }, (e) => { process.stderr.write(\`${ rancher ? RANCHER_HELPER_NAME : 'git-credential-dev' }: \${ e?.message || e }\\n\`); process.exitCode = 1; });`,
     '',
   ].join('\n');
 }
 
+/** A ticket's shape (workspace-proof.mjs): the only thing credentialProofScript writes into a script, so it needs no quoting. */
+const CREDENTIAL_TICKET_SHAPE = /^t1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+/**
+ * `script` run under the proof `ticket` carries (multi-user P1.6a): what dev-api's setup steps that need the person's
+ * token are wrapped in, with a ticket of origin `setup` minted just before (it is good for ten seconds). The script's
+ * file starts again under /seed/dev-proof, which trades the ticket and answers the helpers the script runs, and
+ * DEV_PROOF_TRIED keeps a ticket that was not taken from starting it a second time. A pod with no broker (an older
+ * pod, or no python3) runs the script as it is, and its helpers answer nothing for Rancher. No ticket of the right
+ * shape: the script, unchanged.
+ */
+export function credentialProofScript(script, ticket) {
+  if (!CREDENTIAL_TICKET_SHAPE.test(String(ticket || ''))) {
+    return script;
+  }
+
+  return [
+    `if [ -z "$DEV_PROOF_TRIED" ] && [ -x ${ PROOF_BROKER } ] && command -v python3 >/dev/null 2>&1; then`,
+    `  exec /usr/bin/env DEV_PROOF_TRIED=1 ${ PROOF_TICKET_ENV }=${ ticket } ${ PROOF_BROKER } run -- /bin/bash "$0"`,
+    'fi',
+    'unset DEV_PROOF_TRIED',
+    script,
+  ].join('\n');
+}
+
 /**
  * `bin/gh`, as text: gh with the workspace's token in its environment for the one command it runs.
- * `gh` is the real binary - the node's shared copy of GH_VERSION - with the system's as fallbacks for
- * a pod whose shared copy is not there yet; never `gh` on the PATH, which is this wrapper.
+ * `gh` is the real binary - the node's shared copy of GH_VERSION - and `also` the system's, for a pod
+ * whose shared copy is not there yet; never `gh` on the PATH, which is this wrapper. An execute-only
+ * one of them (the workspace image's, root's and 0711) comes first: the kernel makes its process
+ * non-dumpable, so no other process of the same user can read the token in its environment. In a
+ * command that carries a proof, `broker` asks for the token and becomes gh, so neither this shell nor
+ * anything else that another process could read holds it on the way.
  */
-export function ghWrapperSource({ gh = `${ SHARED_TOOLS }/gh-${ GH_VERSION }` } = {}) {
+export function ghWrapperSource({ gh = `${ SHARED_TOOLS }/gh-${ GH_VERSION }`, also = ['/usr/bin/gh', '/usr/local/bin/gh'], broker = PROOF_BROKER } = {}) {
   return [
     '#!/bin/sh',
     '# gh, given this workspace\'s GitHub token for the one command it runs. Written by workspace',
     '# provisioning (the dev extension\'s workspace-credential.mjs), which writes it again on every run.',
     '#',
-    '# The token is asked of external-services-api through git-credential-dev beside this file, and put',
-    '# in this gh\'s environment only: not in a file, and not in the shell that ran it. A token the caller',
-    '# set already (GH_TOKEN, GITHUB_TOKEN) is left to gh, and so is a GitHub other than github.com.',
-    'GH=',
-    `for C in '${ gh }' /usr/bin/gh /usr/local/bin/gh; do`,
-    '  if [ -x "$C" ]; then GH=$C; break; fi',
+    `# In a command that carries a proof (DEV_PROOF), ${ broker } asks the command's broker for the token`,
+    '# and becomes gh, holding it in no process another of this user can read; in any other, it is asked',
+    '# of git-credential-dev beside this file. Either way it is in this gh\'s environment only: not in a',
+    '# file. An execute-only gh is preferred, being unreadable from outside too. A token the caller set',
+    '# already (GH_TOKEN, GITHUB_TOKEN) is left to gh, and so is a GitHub other than github.com.',
+    'GH= ANY=',
+    `for C in '${ gh }'${ also.map((c) => ` ${ c }`).join('') }; do`,
+    '  if [ -x "$C" ] && [ ! -r "$C" ]; then GH=$C; break; fi',
+    '  if [ -x "$C" ] && [ -z "$ANY" ]; then ANY=$C; fi',
     'done',
+    'GH=${GH:-$ANY}',
     `[ -n "$GH" ] || { echo "gh: not installed in this workspace yet (provisioning puts it at ${ gh })" >&2; exit 127; }`,
     'if [ -z "$GH_TOKEN$GITHUB_TOKEN" ] && { [ -z "$GH_HOST" ] || [ "$GH_HOST" = github.com ]; }; then',
+    `  [ -z "$${ PROOF_SOCKET_ENV }" ] || exec python3 -I -S ${ credentialQuote(broker) } gh "$GH" "$@"`,
     '  GH_TOKEN=$("$(dirname "$(readlink -f "$0")")/git-credential-dev" token) || GH_TOKEN=',
     '  if [ -n "$GH_TOKEN" ]; then export GH_TOKEN; else unset GH_TOKEN; fi',
     'fi',
@@ -392,8 +438,8 @@ export function ghWrapperSource({ gh = `${ SHARED_TOOLS }/gh-${ GH_VERSION }` } 
  * first clears any helper an earlier configuration named: after a fill git asks every helper to
  * `store` what it got, and a `store` helper would put the token on disk.
  *
- * The Rancher helper (multi-user P1.6) is laid out first and in every tree, the same way, before the
- * environment that evaluates it is written. `github: false` lays out that alone, for a tree that still
+ * The Rancher helper (multi-user P1.6a) is laid out first and in every tree, the same way, before the
+ * .kube/config that runs it is written. `github: false` lays out that alone, for a tree that still
  * gets GitHub's token in its environment (credentialHelperWanted false): its git and gh are left as
  * they are.
  */

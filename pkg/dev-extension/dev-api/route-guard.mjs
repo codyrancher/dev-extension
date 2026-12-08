@@ -3,7 +3,7 @@
 //
 // Every route carries a class (S3): the fourth element of each entry in server.mjs's `routes`, and of each entry
 // in its small table for the routes the handler serves itself. The grammar is `h | p | a | w | s`, and a `p` that
-// names an object says which and where: `p:<kind><capture group>`.
+// names an object says which and where: `p:<kind><capture group>`; a `w` that names a workspace is `w:ws<group>`.
 //   - `h`: the health check (GET /), which the readiness probe calls with no identity at all.
 //   - `p:<kind>N`: a route that names an object (object-owner.mjs's kinds), captured at group N; a tool takes groups
 //     N and N+1, a media route N (`set/` or nothing) and N+1. It passes for the object's owner, and for an
@@ -13,16 +13,27 @@
 //   - `p`: a person's data that has no owner yet in phase 1 (notes, automations, the Assistant, My Work, reviews)
 //     and the lists phase 2 filters per person (S19): an administrator's, for now.
 //   - `a`: what changes the whole cluster (system, settings, the rollout, a release, the VPN): administrators.
-//   - `w`: what only a workspace's or the agent's pod calls (the seed, the conversation doorbell, a Ship).
+//   - `w`: what only a workspace's or the agent's pod calls (the seed, the conversation doorbell, a Ship);
+//     `w:wsN` only the pod of the workspace captured at group N (its node_modules).
 //   - `s`: what only another dev-api process calls.
 // A path no route serves is taken as `p`, so a caller that is refused everything learns nothing from a 404.
 //
-// The mode is `report` until the cluster says `enforce` (DEV_API_CALLER_PROOF, then the dev-settings key
-// devApiCallerProof). In report mode nothing is refused and nothing waits: the decision is made beside the request
+// The mode is what the cluster says (DEV_API_CALLER_PROOF, then the dev-settings key devApiCallerProof). Unset, it
+// is `enforce` where ui-aggregator-api serves this cluster's pages and `report` elsewhere (P1.4; a downstream
+// cluster's dev-api only reports until phase 5), once ROUTE_GUARD_ENFORCE_BY_DEFAULT says so; until the release
+// that ships P1.4 it does not, and unset is `report` everywhere. Past that, `report` where the aggregator is, is the
+// way back in for a person the guard shut out, and the health check says so for as long as it lasts. In report mode nothing is refused and nothing waits: the decision is made beside the request
 // and only counted, by class, route and where the caller stands, for /system/calls and the health check, so the
 // count can be read for a release before anything is refused. An unproven caller's refusal is a 401 that never
 // carries `callerRefused`: the aggregator reads that marker as a refusal of its own token and would answer 503,
 // sending the page back to the service proxy.
+//
+// A workspace's pod is not a person (designs/multi-user/phase1-plan-rev1.md, Edit 5). On a person's route it acts
+// as the person a proof in `x-dev-proof` names (P1.6c, still to come), and without one as the setting
+// DEV_API_WORKSPACE_PROOF (then devApiWorkspaceProof) says: `compat`, the phase 1 default, as the Installation's
+// owner, each such call counted in `workspaceCompat`; `report`, the same and counted as a would-be refusal too, so
+// the count before enforcing reads like every other; `enforce`, as nobody. The proof's header is reserved: nothing
+// here counts or keeps it, and dev-api never passes it to agents-api or the aggregator.
 //
 // The one rule that differs from phase to phase is routeGuardAdminPasses; phase 2 replaces it there.
 //
@@ -30,10 +41,18 @@
 // `ROUTE_GUARD_`. The caller, the object's owner and the Rancher user an owner names are handed in.
 import { OBJECT_OWNER_KINDS } from './object-owner.mjs';
 
-/** A route's class: `h`, `a`, `w`, `s`, `p`, or `p:<kind><group>`. */
-export const ROUTE_GUARD_CLASS = /^(?:h|a|w|s|p(?::(ws|conv|tool|prefs|share|media)([1-9]))?)$/;
-/** The modes; anything else is report. */
+/** A route's class: `h`, `a`, `s`, `w`, `w:ws<group>`, `p`, or `p:<kind><group>`. */
+export const ROUTE_GUARD_CLASS = /^(?:h|a|s|w(?::ws[1-9])?|p(?::(?:ws|conv|tool|prefs|share|media)[1-9])?)$/;
+/** The modes. */
 export const ROUTE_GUARD_MODES = ['report', 'enforce'];
+/** Whether an unset mode enforces where the aggregator is (P1.4). Off until R2 ships it (phase1-plan-rev1.md, Edit 3). */
+export const ROUTE_GUARD_ENFORCE_BY_DEFAULT = false;
+/** How long whether the aggregator is here is believed. */
+export const ROUTE_GUARD_LOCAL_MS = 60_000;
+/** What a workspace's pod is on a person's route without a proof; anything else is compat. */
+export const ROUTE_GUARD_WORKSPACE_MODES = ['compat', 'report', 'enforce'];
+/** The header a workspace command's proof travels in (P1.6c). Reserved: never logged, counted or passed on. */
+export const ROUTE_GUARD_PROOF_HEADER = 'x-dev-proof';
 /** How many refusals /system/calls lists one by one, newest last. */
 export const ROUTE_GUARD_LAST = 20;
 /** How many kinds of refusal are counted apart; the rest are counted together, so a scanner cannot grow this. */
@@ -44,14 +63,24 @@ export const ROUTE_GUARD_DAY_MS = 24 * ROUTE_GUARD_HOUR_MS;
 
 /** A class as `{ kind, object, group }`, or null when it is not one. */
 export function routeGuardParse(cls) {
-  const m = ROUTE_GUARD_CLASS.exec(String(cls ?? ''));
+  const text = String(cls ?? '');
+  const m = /^.:([a-z]+)(\d)$/.exec(text);
 
-  return m ? { kind: String(cls)[0], object: m[1] || '', group: Number(m[2]) || 0 } : null;
+  return ROUTE_GUARD_CLASS.test(text) ? { kind: text[0], object: m?.[1] || '', group: Number(m?.[2]) || 0 } : null;
 }
 
-/** The mode a setting asks for. */
-export function routeGuardMode(value) {
-  return String(value || '').trim() === 'enforce' ? 'enforce' : 'report';
+/** The mode a setting asks for; unset, enforce only by default and only where the aggregator is (`local`). */
+export function routeGuardMode(value, { local = false, byDefault = ROUTE_GUARD_ENFORCE_BY_DEFAULT } = {}) {
+  const mode = String(value || '').trim();
+
+  return ROUTE_GUARD_MODES.includes(mode) ? mode : byDefault && local === true ? 'enforce' : 'report';
+}
+
+/** The workspace mode a setting asks for. */
+export function routeGuardWorkspaceMode(value) {
+  const mode = String(value || '').trim();
+
+  return ROUTE_GUARD_WORKSPACE_MODES.includes(mode) ? mode : 'compat';
 }
 
 /**
@@ -71,6 +100,26 @@ export function routeGuardFind(tables, method, pathname) {
   }
 
   return null;
+}
+
+/** A documented path's placeholders as the routes' patterns take them; any other is `thing` (tests/openapi.test.mjs). */
+const ROUTE_GUARD_SAMPLES = {
+  num: '42', eventId: 'gh-0123456789ab', runId: 'rabcdefghij12', id: 'agent-1', checkId: '7', commentId: '7', kind: 'dev-server', key: 'SURE-1', attachmentId: '7', pageId: '7', minutes: '10',
+};
+
+/**
+ * The spec with each operation's route class on it as `x-dev-class` (S3), found the way the guard finds it, so the
+ * spec cannot say one class while the guard decides by another. An operation no route serves is `p`, as the guard
+ * takes it.
+ */
+export function routeGuardOpenApi(spec, tables) {
+  const paths = Object.fromEntries(Object.entries(spec?.paths || {}).map(([template, item]) => {
+    const pathname = template.replace(/\{([A-Za-z]+)\}/g, (_, name) => ROUTE_GUARD_SAMPLES[name] || 'thing');
+
+    return [template, Object.fromEntries(Object.entries(item || {}).map(([method, op]) => [method, op && typeof op === 'object' && !Array.isArray(op) ? { ...op, 'x-dev-class': routeGuardFind(tables, method.toUpperCase(), pathname)?.cls || 'p' } : op]))];
+  }));
+
+  return { ...spec, paths };
 }
 
 /**
@@ -107,8 +156,14 @@ export function routeGuardRule(caller, parsed, object = null) {
   if (kind === 's') {
     return refuse(403, { error: 'Only dev-api itself calls this.' }, 'not dev-api');
   }
+  if (kind === 'w' && parsed.object) {
+    return caller.class === 'workspace' && !!caller.workspace && caller.workspace === object?.workspace ? pass('its pod') : refuse(403, { error: 'Only this workspace\'s own pod calls this.' }, 'not its pod');
+  }
   if (kind === 'w') {
     return caller.class === 'agent' || caller.class === 'workspace' ? pass('pod') : refuse(403, { error: 'Only a workspace\'s pod or the agent pod calls this.' }, 'not a pod');
+  }
+  if (caller.class === 'workspace' && !caller.proof && caller.acting !== 'owner') {
+    return refuse(403, { error: 'A workspace\'s command acts for nobody without a proof: run it through dev-shell.' }, 'no proof');
   }
   if (parsed?.object) {
     if (object?.owner && (caller.names || []).includes(object.owner)) {
@@ -130,23 +185,44 @@ export function routeGuardRule(caller, parsed, object = null) {
 
 /**
  * The guard. Handed in: `classify(req)` (caller-class.mjs's caller of a request), `objectOf(kind, a, b)`
- * (object-owner.mjs), `ownerUser(owner)`, `tables()` (the route tables), `setting()` (the mode's setting) and
- * `shape(pathname)` (a path with its ids taken out, as /system/calls counts it).
+ * (object-owner.mjs), `ownerUser(owner)`, `tables()` (the route tables), `setting()` (the mode's setting),
+ * `workspaceSetting()` (the workspace mode's), `local()` (whether ui-aggregator-api is served on this cluster,
+ * asked only when an unset mode may enforce) and `shape(pathname)` (a path with its ids taken out, as /system/calls
+ * counts it).
  *
  *   - `check(req, method, pathname)`: decides and counts; answers the refusal to send only in enforce mode, else null.
  *     It never throws, and in report mode the request need not wait for it.
  *   - `topic(req, path)`: the same for a hub subscription, as a GET by the subscriber.
  */
 export function routeGuardFor({
-  classify, objectOf, ownerUser, tables, setting = () => '', shape = (p) => p, now = () => Date.now(), log = () => {},
+  classify, objectOf, ownerUser, tables, setting = () => '', workspaceSetting = () => '', local = async() => false, byDefault = ROUTE_GUARD_ENFORCE_BY_DEFAULT,
+  shape = (p) => p, now = () => Date.now(), log = () => {},
 }) {
   const seen = {};
   const counted = new Map();
+  const compat = new Map();
   const last = [];
   let enforced = 0;
   let failed = 0;
+  let compatCount = 0;
 
-  const mode = () => routeGuardMode(setting());
+  let here = { at: -Infinity, value: false, asking: false };
+
+  /** Whether the aggregator is here, as last heard: asked again in the background once it is old, never waited on. */
+  function hereNow() {
+    if (!here.asking && now() - here.at >= ROUTE_GUARD_LOCAL_MS) {
+      here = { ...here, asking: true };
+      Promise.resolve().then(local).then((value) => {
+        here = { at: now(), value: value === true, asking: false };
+      }, () => {
+        here = { ...here, at: now(), asking: false };
+      });
+    }
+
+    return here.value;
+  }
+  const mode = () => routeGuardMode(setting(), { local: byDefault && hereNow(), byDefault });
+  const workspaceMode = () => routeGuardWorkspaceMode(workspaceSetting());
 
   /** The caller of a request, classified once however many checks ask. */
   function callerFor(req) {
@@ -159,22 +235,41 @@ export function routeGuardFor({
     return req.routeGuardCaller;
   }
 
+  /** The decision, and the workspace mode it was made under when a workspace with no proof acted as its owner. */
   async function decide(caller, found) {
     const parsed = routeGuardParse(found?.cls) || routeGuardParse('p');
+    const personal = !['h', 'w', 's'].includes(parsed.kind);
+    const asOwner = caller.class === 'workspace' && !caller.proof && personal && workspaceMode() !== 'enforce' ? workspaceMode() : '';
+    const acting = asOwner ? { ...caller, ...caller.asOwner, acting: 'owner' } : caller;
     let object = null;
 
-    if (parsed.object && caller.class !== 'service' && caller.class !== 'unproven') {
+    if (parsed.kind === 'w' && parsed.object) {
+      object = { workspace: found.match[parsed.group] };
+    } else if (parsed.object && acting.class !== 'service' && acting.class !== 'unproven' && (acting.class !== 'workspace' || acting.proof || asOwner)) {
       object = await objectOf(parsed.object, found.match[parsed.group], found.match[parsed.group + 1]);
-      if (object.owner && !(caller.names || []).includes(object.owner) && caller.admin === true) {
+      if (object.owner && !(acting.names || []).includes(object.owner) && acting.admin === true) {
         object = { ...object, ownerUser: await ownerUser(object.owner) };
       }
     }
 
-    return routeGuardRule(caller, parsed, object);
+    return { decision: routeGuardRule(acting, parsed, object), asOwner };
+  }
+
+  /** A workspace's call that passed as its owner for want of a proof, by route and workspace. */
+  function noteCompat(caller, route) {
+    let key = `${ route } ${ caller.workspace || '' }`;
+
+    if (!compat.has(key) && compat.size >= ROUTE_GUARD_KEYS_MAX) {
+      key = 'other';
+    }
+    const at = new Date(now()).toISOString();
+    const row = compat.get(key) || { n: 0, first: at };
+
+    compatCount += 1;
+    compat.set(key, { ...row, n: row.n + 1, last: at });
   }
 
   function note(caller, decision, route) {
-    seen[caller.class] = (seen[caller.class] || 0) + 1;
     if (decision.pass) {
       return;
     }
@@ -214,9 +309,16 @@ export function routeGuardFor({
         return null;
       }
       const caller = await callerFor(req);
-      const decision = await decide(caller, found);
+      const { decision, asOwner } = await decide(caller, found);
 
+      seen[caller.class] = (seen[caller.class] || 0) + 1;
       note(caller, decision, route);
+      if (asOwner && decision.pass) {
+        noteCompat(caller, route);
+        if (asOwner === 'report') {
+          note(caller, { pass: false, status: 403, why: 'no proof' }, route);
+        }
+      }
       if (decision.pass || mode() !== 'enforce') {
         return null;
       }
@@ -256,18 +358,27 @@ export function routeGuardFor({
       }
     }
 
-    return { mode: mode(), count, lastAt };
+    const current = mode();
+
+    // Report where the aggregator is, once that is not the default: somebody turned the guard off. Say so.
+    return {
+      mode: current, count, lastAt, ...(byDefault && current === 'report' && hereNow() ? { warn: true } : {}),
+    };
   }
 
-  /** What /system/calls says: the mode, every caller seen by class, each kind of refusal counted, and the last few. */
+  /**
+   * What /system/calls says: the mode, every caller seen by class, each kind of refusal counted, the last few, and
+   * the workspace calls that passed as their owner without a proof.
+   */
   function report() {
     return {
-      mode:        mode(),
-      seen:        { ...seen },
-      wouldRefuse: Object.fromEntries([...counted].map(([key, { hours, ...row }]) => [key, row])),
-      last:        [...last],
+      mode:            mode(),
+      seen:            { ...seen },
+      wouldRefuse:     Object.fromEntries([...counted].map(([key, { hours, ...row }]) => [key, row])),
+      last:            [...last],
       enforced,
       failed,
+      workspaceCompat: { mode: workspaceMode(), count: compatCount, calls: Object.fromEntries(compat) },
     };
   }
 

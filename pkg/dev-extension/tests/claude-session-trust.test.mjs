@@ -30,8 +30,10 @@ esac
 `, { mode: 0o755 });
   // The real loop sleeps 2s a turn; a sleep that does not makes this a test, not a wait.
   fs.writeFileSync(path.join(dir, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  // The environment is this alone, and stdin is not a socket: a bash with no SHLVL whose stdin is one (node's pipes are)
+  // takes itself for sshd's and reads ~/.bashrc, whose PATH then hides the fakes.
   const r = spawnSync('bash', ['-c', `${ FN }\nanswer_trust`], {
-    env: { ...process.env, PATH: `${ dir }:${ process.env.PATH }`, TMUX_PANE: '%7' }, encoding: 'utf8', timeout: 20_000,
+    env: { PATH: `${ dir }:${ process.env.PATH }`, HOME: dir, TMUX_PANE: '%7' }, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 20_000,
   });
 
   return { status: r.status, keys: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [] };

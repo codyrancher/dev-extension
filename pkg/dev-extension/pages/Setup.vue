@@ -62,7 +62,7 @@ export default {
       }
     },
 
-    /** Which stores hold a token and which is named, read as the administrator from the cluster. */
+    /** Which stores hold a token and which is named: dev-api's answer, or the stores' names alone (secret-owner.ts). */
     async readOwners() {
       this.owners = await readSecretOwnerState().catch(() => null);
     },

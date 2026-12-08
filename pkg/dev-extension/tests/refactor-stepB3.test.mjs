@@ -45,7 +45,7 @@ import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { identityOf } from '../workspace-identity.mjs';
 import { EXT_SERVICES_URL, EXT_SERVICES_VERSION, EXT_SERVICES_SINCE } from '../dev-api/external-services.mjs';
 import {
-  environmentScript, checkoutScript, toolsCheckScript, toolsScript, toolsMissing, nodeScript, rootScript, GH_VERSION, JQ_VERSION, SHARED_TOOLS,
+  environmentScript, checkoutScript, toolsCheckScript, toolsScript, toolsMissing, nodeScript, rootScript, GH_VERSION, JQ_VERSION, SHARED_TOOLS, RANCHER_ENV_NOTE,
 } from '../workspace-provision.mjs';
 import {
   credentialScript, credentialHelperSource, ghWrapperSource, credentialHelperWanted, CREDENTIAL_HELPER_LABEL, CREDENTIAL_HELPER_VALUE, CREDENTIAL_HELPER_NAME,
@@ -345,7 +345,7 @@ test('over HTTP: refused callers - a workspace off its routes, dev-api on them, 
 
     // A workspace's account reaches its credentials and nothing else.
     for (const [target, init] of [['/github/items', {}], ['/github/viewer', {}], ['/system/credentials', {}], ['/system/auth', {}], ['/jira/rest', { method: 'POST', body: '{}' }], [CRED_GIT_PATH, {}], [CRED_GH_PATH, { method: 'POST' }]]) {
-      await refused(await ask('ws-alice', target, init), 403, /answered on \/credentials\/git, \/credentials\/gh, \/credentials\/rancher and \/credentials\/whoami, and nowhere else/);
+      await refused(await ask('ws-alice', target, init), 403, /answered on \/credentials\/git, \/credentials\/gh, \/credentials\/rancher, \/credentials\/whoami and \/credentials\/proofs\/redeem, and nowhere else/);
     }
     // dev-api, which may call everything else, is given no workspace's credentials.
     await refused(await ask('dev', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK }), 403, /given to a workspace's own account, and to no other caller/);
@@ -464,15 +464,16 @@ test('the owner is the Installation\'s, held a minute; a refusal is not held; gi
     now:    () => clock.now,
   });
 
-  assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol' });
+  // `local`: on this cluster, which multi-user P1.6b's proof is asked of (a downstream workspace is exempt).
+  assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol', local: true });
   clock.now = 59_000;
-  assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol' });
+  assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol', local: true });
   assert.equal(reads.length, 1);
   clock.now = 61_000;
   installations = {};
   await assert.rejects(svc.place('lte-x'), (e) => e.status === 403, 'read again after a minute, and gone');
   installations = { 'lte-x': { metadata: { labels: { 'dev.rancher.io/owner': 'carol' } } } };
-  assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol' }, 'the refusal was not held; no namespace said is not a mismatch');
+  assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol', local: true }, 'the refusal was not held; no namespace said is not a mismatch');
   assert.equal(reads.length, 3);
 
   // The token is asked for as the owner, and with no login known git is given GitHub's any-user name.
@@ -532,6 +533,11 @@ test('a new workspace\'s scripts write no token: no GH_TOKEN, no hosts.yml, no .
   const note = env.split('\n').find((l) => l.startsWith('# No GitHub token here'));
 
   assert.doesNotMatch(note, /[`$\\]/);
+  // Multi-user P1.6a's Rancher note stands in the same heredoc, and must run nothing either.
+  const rancherNote = environmentScript({ ...ENV_ARGS, helper: true, rancherHelper: true }).split('\n').find((l) => l.startsWith('# No Rancher token here'));
+
+  assert.equal(rancherNote, RANCHER_ENV_NOTE);
+  assert.doesNotMatch(rancherNote, /[`$\\]/);
   for (const line of ['RANCHER_TOKEN=token-abcde:xyz', 'KUBECONFIG=$WS/.kube/config', 'CLAUDE_BROWSER_CDP=http://localhost:9222', 'echo ENV-OK']) {
     assert.ok(env.includes(line), line);
   }
@@ -724,7 +730,8 @@ test('dev-api prepares a new workspace with the helper and reads no GH_TOKEN for
 
   await fresh.prepare();
   assert.equal(fresh.calls.githubToken, 0, 'GH_TOKEN not read for a workspace with the helper');
-  assert.deepEqual(fresh.calls.credential, [{ service: EXT_SERVICES_URL }]);
+  // Multi-user P1.6a: the Rancher helper in every tree, and GitHub's where the workspace has it.
+  assert.deepEqual(fresh.calls.credential, [{ service: EXT_SERVICES_URL, github: true }]);
   assert.equal(EXT_SERVICES_URL, 'http://external-services-api.dev-system.svc:8080');
   assert.deepEqual(fresh.asked.find((a) => a.script === 'CREDENTIAL'), { script: 'CREDENTIAL', asNode: true }, 'laid out as the pane\'s user, not root');
   const order = ['TOOLS', 'CREDENTIAL', 'ENV', 'CHECKOUT'].map((s) => fresh.asked.findIndex((a) => a.script === s));
@@ -742,9 +749,14 @@ test('dev-api prepares a new workspace with the helper and reads no GH_TOKEN for
 
   await old.prepare();
   assert.equal(old.calls.githubToken, 1, 'TRANSITIONAL: GH_TOKEN still read for an existing workspace');
-  assert.deepEqual(old.calls.credential, []);
-  assert.ok(!old.asked.some((a) => a.script === 'CREDENTIAL'));
-  assert.ok(!('helper' in old.calls.env[0]), 'the environment is asked for exactly as before');
+  // Multi-user P1.6a: the Rancher helper alone, and the environment with no Rancher token in it.
+  assert.deepEqual(old.calls.credential, [{ service: EXT_SERVICES_URL, github: false }]);
+  assert.ok(old.asked.some((a) => a.script === 'CREDENTIAL'));
+  assert.ok(!('helper' in old.calls.env[0]), 'GitHub\'s half of the environment is asked for exactly as before');
+  for (const env of [fresh.calls.env[0], old.calls.env[0]]) {
+    assert.equal(env.rancher, '');
+    assert.equal(env.rancherHelper, true);
+  }
   assert.ok(old.calls.env[0].github === TOKENS.alice);
   assert.ok(old.calls.checkout[0].github === TOKENS.alice);
   assert.deepEqual(old.calls.viewer, [{ patient: true }]);
@@ -1105,7 +1117,8 @@ test('the helper and the wrapper are what provisioning writes: self-contained, e
 
   const source = credentialHelperSource({ service: EXT_SERVICES_URL });
 
-  assert.match(source, /^#!\/usr\/bin\/env node\n/);
+  // sh reads its first two lines (multi-user P1.6: a command with a proof goes to the broker's python client), node the rest.
+  assert.match(source, /^#!\/bin\/sh\n":" \/\/; [^\n]*; exec node "\$0" "\$@"\n/);
   assert.match(source, /\("http:\/\/external-services-api\.dev-system\.svc:8080", "", "\/var\/run\/secrets\/kubernetes\.io\/serviceaccount"\)/);
   assert.doesNotMatch(source, /\brequire\(|^import /m, 'runs as CommonJS or as a module');
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'b3-src-')), 'git-credential-dev.mjs');
@@ -1133,8 +1146,11 @@ test('the install: a ClusterRole of its own to read an Installation, bound to th
   const o = extApiObjects({ namespace: 'dev-system', workspacesHostPath: '/var/lib/rancher/dev-workspaces' });
 
   assert.equal(EXT_API_INSTALLATIONS, 'external-services-api-installations');
-  assert.deepEqual(o.installationsRole.rules, [{ apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }], 'get by name, no list');
-  assert.deepEqual(Object.keys(o.installationsRole.rules[0]), [...Object.keys(o.installationsRole.rules[0])].sort(), 'in the order the apiserver hands back');
+  // Multi-user P1.6a lists Rancher's users beside it, to place an owner who is not a local principal.
+  assert.deepEqual(o.installationsRole.rules, [{ apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }, { apiGroups: ['management.cattle.io'], resources: ['users'], verbs: ['list'] }], 'get by name, no list');
+  for (const rule of o.installationsRole.rules) {
+    assert.deepEqual(Object.keys(rule), [...Object.keys(rule)].sort(), 'in the order the apiserver hands back');
+  }
   assert.equal(o.installationsRole.metadata.name, EXT_API_INSTALLATIONS);
   assert.deepEqual(o.installationsRole.metadata.labels, { app: EXT_API_NAME });
   assert.deepEqual(o.installationsBinding.roleRef, { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: EXT_API_INSTALLATIONS });

@@ -16,7 +16,7 @@
 //   - jira-service.mjs        Jira's token, one REST call, an attachment's bytes either way;
 //   - confluence-service.mjs  Confluence's token, its search, its pages, its REST API, read-only;
 //   - credential-service.mjs  a workspace's GitHub credentials, for its git and gh, as its owner, and
-//                             (multi-user P1.6, refused until its proof exists) its owner's Rancher token;
+//                             (multi-user P1.6a, for a command that carries its proof) its owner's Rancher token;
 //   - caller-auth.mjs         who may call (a TokenReview of the caller's ServiceAccount token);
 //   - ext-http.mjs            the routes, and the guard that no answer carries a token;
 //   - ext-openapi.mjs         the routes as an OpenAPI document.
@@ -31,7 +31,8 @@ import { confluenceService } from './confluence-service.mjs';
 import {
   devSettings, devSettingsFrom, devSettingsUse, devSettingsReader,
 } from '../dev-settings.mjs';
-import { credentialService } from './credential-service.mjs';
+import { credentialService, CRED_GITHUB_PROOF_MODES } from './credential-service.mjs';
+import { proofKeyParse, PROOF_KEY_MOUNT } from '../workspace-proof.mjs';
 import {
   personIdOf, personIdNamespace, PERSON_ID_TOKEN_SECRET,
 } from '../person-id.mjs';
@@ -224,9 +225,8 @@ async function personOf(owner) {
 
 /*
  * Multi-user P1.6: the owner's Rancher token from their private namespace, by name, which a Role there
- * lets this account `get` and nothing else (dev-api/person-namespace.mjs). No `proof` is passed, so the
- * pending one refuses every request (credential-service.mjs, credRancherProofPending): this read is not
- * reached until the proof design lands.
+ * lets this account `get` and nothing else (dev-api/person-namespace.mjs). Read only for a request whose
+ * proof holds (credential-service.mjs).
  */
 async function rancherTokenOf(owner) {
   const namespace = personIdNamespace(await personOf(owner));
@@ -239,11 +239,39 @@ async function rancherTokenOf(owner) {
   return secret?.data?.token ? Buffer.from(secret.data.token, 'base64').toString('utf8').trim() : '';
 }
 
+/*
+ * The proof key (multi-user P1.6a): dev-system/dev-proof-key, which dev-api makes and this pod mounts read-only,
+ * optional, so a pod started before it exists comes up and refuses every proof until the kubelet fills the mount.
+ * Read again every 30 s, which is how a rotation arrives.
+ */
+let extProofKeys = null;
+
+function extProofKeysRead() {
+  const read = (name) => {
+    try {
+      return fs.readFileSync(path.join(PROOF_KEY_MOUNT, name));
+    } catch {
+      return null;
+    }
+  };
+
+  extProofKeys = proofKeyParse({ current: read('current'), previous: read('previous') });
+}
+
+extProofKeysRead();
+setInterval(extProofKeysRead, 30_000).unref?.();
+
+/** Whether git, gh and whoami refuse a command with no proof (P1.6b): `report` until the release that enforces it. */
+const GITHUB_PROOF = CRED_GITHUB_PROOF_MODES.includes(process.env.DEV_CRED_GITHUB_PROOF) ? process.env.DEV_CRED_GITHUB_PROOF : 'report';
+
 const credentials = credentialService({
   installation: (name) => k8s(`/apis/appsplus.io/v1alpha1/appinstances/${ encodeURIComponent(name) }`).catch((e) => (e.status === 404 ? null : Promise.reject(e))),
   token:        (owner) => service.token(owner),
   viewer:       (owner) => asking.run({ owner }, () => service.viewer()),
   rancherToken: rancherTokenOf,
+  proofKeys:    () => extProofKeys,
+  crypto,
+  githubProof:  () => GITHUB_PROOF,
 });
 
 /**

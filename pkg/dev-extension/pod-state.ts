@@ -30,7 +30,7 @@
  * current" after a blip, rather than how long it pays an exec instead.
  */
 
-import { DEV_API } from './api';
+import { DEV_API, devApiLoadUrl } from './api';
 import { uiAggStreamUrl, uiAggStreamAnswer } from './ui-aggregator-stream.mjs';
 import { notePageStream } from './page-calls';
 import { noteRancherAnswer } from './session-guard';
@@ -266,7 +266,9 @@ async function ask(path: string): Promise<{ status: number; version: number; ans
   const timer = setTimeout(() => stop.abort(), READ_TIMEOUT_MS);
 
   try {
-    const resp = await fetch(`${ PASS }${ path }`, {
+    // Through ui-aggregator-api once this page's reads found it (P1.3), so dev-api knows who asks; its own fetch,
+    // not devFetch, for the two headers read below, which the aggregator passes back.
+    const resp = await fetch(devApiLoadUrl(`${ PASS }${ path }`), {
       headers: { accept: 'application/json' },
       signal:  stop.signal,
     });

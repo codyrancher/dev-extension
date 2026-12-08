@@ -7,6 +7,8 @@
 #   scripts/test-site.sh <kubeconfig> https://<test rancher> setup            apply test-site.yaml there
 #   scripts/test-site.sh <kubeconfig> https://<test rancher> <N> [options]    build and install 0.3.(10000+N)
 #   scripts/test-site.sh <kubeconfig> https://<test rancher> <N> --dev-api    only put this tree's dev-api in, as 0.3.(10000+N)
+#   scripts/test-site.sh <kubeconfig> https://<test rancher> --image          build the workspace image (P1.12a) there and
+#                   import it into the test node's containerd under workspace-image.mjs's local name; nothing is pushed
 #
 #   --ref <rev>     ship the committed <rev> (git archive) rather than the working tree; the generator checks and the
 #                   tests are skipped, since they read the working tree
@@ -91,6 +93,58 @@ TARGET_UID=$(kc get namespace kube-system -o jsonpath='{.metadata.uid}')
 holder=$(kc get svc -A -o jsonpath="{range .items[?(@.spec.clusterIP==\"$SITE_IP\")]}{.metadata.namespace}/{.metadata.name} {end}")
 case "$holder" in ""|"$NS/test-site ") ;; *) refuse "$SITE_IP is already $holder" ;; esac
 
+if [ "$WHAT" = --image ]; then
+  # Built in a fresh pod of the image's own base every time: workspace-image.sh changes the container it runs in, and
+  # refuses one it ran in before. The tarball lands on the site's hostPath, and `importer` imports it.
+  kc -n "$NS" get deploy test-site >/dev/null 2>&1 || refuse "no test site on $URL yet: run '$0 $K $URL setup' first"
+  kc -n "$NS" get deploy test-site -o jsonpath='{.spec.template.spec.containers[*].name}' | grep -qw importer \
+    || refuse "the test site has no importer container yet: run '$0 $K $URL setup' again"
+  read -r BASE LOCAL_REF < <(node --input-type=module -e '
+    const m = await import(process.argv[1]);
+    console.log(m.WORKSPACE_IMAGE_BASE, m.workspaceImageLocalRef(await m.workspaceImageHash()));
+  ' "$ROOT/pkg/$PKG/workspace-image.mjs")
+  say "shipping workspace-image.sh and workspace-image.mjs"
+  tar -C "$ROOT" -cf - scripts/workspace-image.sh "pkg/$PKG/workspace-image.mjs" \
+    | kc -n "$NS" exec -i deploy/test-site -c builder -- sh -c 'rm -rf /w/image/src && mkdir -p /w/image/src && tar -C /w/image/src -xf -'
+  pod=image-build-$(date +%s)
+  say "building $LOCAL_REF in pod $NS/$pod, from $BASE"
+  kc apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata: { name: $pod, namespace: $NS, labels: { app: test-site-image } }
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  containers:
+    - name: build
+      image: $BASE
+      command: ["sh", "-c", "/w/image/src/scripts/workspace-image.sh --tarball /w/image/workspace-image.tar.new && mv /w/image/workspace-image.tar.new /w/image/workspace-image.tar"]
+      securityContext: { runAsUser: 0 }
+      resources:
+        requests: { cpu: "1", memory: 1Gi }
+        limits: { cpu: "3", memory: 4Gi }
+      volumeMounts: [{ name: w, mountPath: /w }]
+  volumes:
+    - name: w
+      hostPath: { path: /var/lib/rancher/wb-test-site, type: Directory }
+EOF
+  phase=""
+  for _ in $(seq 1 180); do
+    phase=$(kc -n "$NS" get pod "$pod" -o jsonpath='{.status.phase}')
+    case "$phase" in Succeeded|Failed) break ;; esac
+    sleep 5
+  done
+  kc -n "$NS" logs "$pod" 2>&1 | tail -n 8 >&2 || true
+  kc -n "$NS" delete pod "$pod" --wait=false >/dev/null
+  [ "$phase" = Succeeded ] || refuse "the image build ended '$phase'"
+  say "importing it into the node's containerd"
+  CTR="ctr --address /run/k3s/containerd/containerd.sock -n k8s.io"
+  kc -n "$NS" exec deploy/test-site -c importer -- sh -c "$CTR images import --platform linux/amd64 /w/image/workspace-image.tar >/dev/null && $CTR images ls -q" \
+    | grep -qxF "$LOCAL_REF" || refuse "the node's containerd does not list $LOCAL_REF after the import"
+  say "the test node has $LOCAL_REF ($(( $(date +%s) - START )) s); nothing was pushed"
+  exit 0
+fi
 if [ "$WHAT" = setup ]; then
   kc apply -f "$ROOT/scripts/test-site.yaml"
   kc -n "$NS" rollout status deploy/test-site --timeout=600s

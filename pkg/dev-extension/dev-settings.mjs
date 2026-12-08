@@ -52,6 +52,9 @@ export const DEV_SETTINGS_KEYS = {
   devApiCallerProof: {
     env: 'DEV_API_CALLER_PROOF', about: 'report or enforce: whether dev-api refuses a caller its route does not allow, or serves it and counts it on /system/calls. Unset: report',
   },
+  devApiWorkspaceProof: {
+    env: 'DEV_API_WORKSPACE_PROOF', about: 'compat, report or enforce: whether a workspace command without a proof acts as the workspace\'s owner on a person\'s route (compat, counted; report, counted as a refusal too) or as nobody. Unset: compat',
+  },
 };
 
 const DEV_SETTINGS_REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
@@ -143,21 +146,22 @@ function devSettingsTriageOwner(value, label) {
 /**
  * The settings from the ConfigMap's data and an env, each key checked and anything that does not
  * fit its shape taken as unset: `{ extensionRepo, skillsRepo, jiraBase, confluenceBase, jiraQueue,
- * releasePlanning, jiraTriageOwner, instanceAdminOrgs, labPage, suseLab, devApiCallerProof }`.
+ * releasePlanning, jiraTriageOwner, instanceAdminOrgs, labPage, suseLab, devApiCallerProof, devApiWorkspaceProof }`.
  */
 export function devSettingsFrom(data = {}, env = {}) {
   return {
-    extensionRepo:     devSettingsRepo(devSettingsText(data, env, 'extensionRepo')),
-    skillsRepo:        devSettingsRepo(devSettingsText(data, env, 'skillsRepo')),
-    jiraBase:          devSettingsBase(devSettingsText(data, env, 'jiraBase')) || DEV_SETTINGS_FIXED.jiraBase,
-    confluenceBase:    devSettingsBase(devSettingsText(data, env, 'confluenceBase')) || DEV_SETTINGS_FIXED.confluenceBase,
-    jiraQueue:         devSettingsQueue(devSettingsText(data, env, 'jiraQueue')),
-    releasePlanning:   devSettingsReleasePlanning(devSettingsText(data, env, 'releasePlanning')),
-    jiraTriageOwner:   devSettingsTriageOwner(devSettingsText(data, env, 'jiraTriageOwner'), env?.DEV_JIRA_TRIAGE_OWNER_LABEL),
-    instanceAdminOrgs: [...new Set(devSettingsText(data, env, 'instanceAdminOrgs').split(/[\s,]+/).filter((id) => /^\d{1,12}$/.test(id)))],
-    labPage:           /^\d{1,20}$/.test(devSettingsText(data, env, 'labPage')) ? devSettingsText(data, env, 'labPage') : '',
-    suseLab:           ['on', 'off'].includes(devSettingsText(data, env, 'suseLab')) ? devSettingsText(data, env, 'suseLab') : '',
-    devApiCallerProof: ['report', 'enforce'].includes(devSettingsText(data, env, 'devApiCallerProof')) ? devSettingsText(data, env, 'devApiCallerProof') : '',
+    extensionRepo:        devSettingsRepo(devSettingsText(data, env, 'extensionRepo')),
+    skillsRepo:           devSettingsRepo(devSettingsText(data, env, 'skillsRepo')),
+    jiraBase:             devSettingsBase(devSettingsText(data, env, 'jiraBase')) || DEV_SETTINGS_FIXED.jiraBase,
+    confluenceBase:       devSettingsBase(devSettingsText(data, env, 'confluenceBase')) || DEV_SETTINGS_FIXED.confluenceBase,
+    jiraQueue:            devSettingsQueue(devSettingsText(data, env, 'jiraQueue')),
+    releasePlanning:      devSettingsReleasePlanning(devSettingsText(data, env, 'releasePlanning')),
+    jiraTriageOwner:      devSettingsTriageOwner(devSettingsText(data, env, 'jiraTriageOwner'), env?.DEV_JIRA_TRIAGE_OWNER_LABEL),
+    instanceAdminOrgs:    [...new Set(devSettingsText(data, env, 'instanceAdminOrgs').split(/[\s,]+/).filter((id) => /^\d{1,12}$/.test(id)))],
+    labPage:              /^\d{1,20}$/.test(devSettingsText(data, env, 'labPage')) ? devSettingsText(data, env, 'labPage') : '',
+    suseLab:              ['on', 'off'].includes(devSettingsText(data, env, 'suseLab')) ? devSettingsText(data, env, 'suseLab') : '',
+    devApiCallerProof:    ['report', 'enforce'].includes(devSettingsText(data, env, 'devApiCallerProof')) ? devSettingsText(data, env, 'devApiCallerProof') : '',
+    devApiWorkspaceProof: ['compat', 'report', 'enforce'].includes(devSettingsText(data, env, 'devApiWorkspaceProof')) ? devSettingsText(data, env, 'devApiWorkspaceProof') : '',
   };
 }
 

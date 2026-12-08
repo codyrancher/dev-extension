@@ -5,7 +5,7 @@
  * reached through the apiserver's proxy on the dashboard's own session, so there is no token to
  * carry and no 401 to retry.
  */
-import { devFetch, clusterBase } from '../api';
+import { devFetch, clusterBase, DEV_API } from '../api';
 import { devApiUrl } from '../reviews';
 import { strataBackupWarning } from './backup-view.mjs';
 
@@ -231,7 +231,9 @@ export function imageSrc(src: string): string {
  * into Strata's own path, so the stored note does not depend on where dev-api is reached.
  */
 export function storedHtml(html: string): string {
-  const kept = html.split(devApiUrl('/strata/images/')).join(IMAGE_PATH);
+  // Both forms a picture may have been drawn with: devApiUrl's moves from the service proxy's to ui-aggregator-api's
+  // once this page's reads find the aggregator (P1.3), and one drawn before that may be saved after it.
+  const kept = [devApiUrl('/strata/images/'), `${ DEV_API }/strata/images/`].reduce((text, drawn) => text.split(drawn).join(IMAGE_PATH), html);
 
   return STRATA_STORE ? kept.replace(new RegExp(`(${ IMAGE_PATH }[^"?]+)\\?store=${ STRATA_STORE }`, 'g'), '$1') : kept;
 }

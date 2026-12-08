@@ -413,6 +413,9 @@ function preparing(checkouts, { token = 'token-x:abc', context = null, handed = 
     wsRancherToken:       async() => ({ token, host: '', handed }),
     // A workspace made before step B3, provisioned as it always was (refactor-stepB3.test.mjs has the other kind).
     wsCredentialHelper:   () => false,
+    // Multi-user P1.6a: the Rancher helper is laid out in every tree.
+    credentialScript:     () => 'CREDENTIAL',
+    EXT_SERVICES_URL:     'http://external-services-api',
     wsSetup:              { tokens: new Map(), prepared: new Map(), tokenFailed: new Map() },
     workspaceGithubToken: async() => 'gh-token',
     githubViewer:         async() => 'someone',
@@ -442,7 +445,7 @@ function preparing(checkouts, { token = 'token-x:abc', context = null, handed = 
         return 'ENV-OK';
       }
 
-      return { BASE: 'BASE-OK' }[script] || '';
+      return { BASE: 'BASE-OK', CREDENTIAL: 'CREDENTIAL-OK' }[script] || '';
     },
   };
   const prepare = built(stubs, slice('wsPrepare'), 'wsPrepare');

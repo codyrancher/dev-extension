@@ -1653,6 +1653,12 @@ export async function workspaceService(name: string): Promise<DevService | null>
 export const DEV_SYSTEM_NAMESPACE = 'dev-system';
 
 /**
+ * The Accept that has the apiserver answer a list with each object's metadata alone (names, labels), never its data.
+ * For a page that needs to know which Secrets exist and not what is in them (multi-user P1.13, spec S22).
+ */
+export const K8S_METADATA_ONLY = 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1';
+
+/**
  * dev-api on a cluster, by the apiserver's service proxy. Every cluster a workspace is on runs one, and
  * a workspace's own files are served by its cluster's (workspaceMediaBase).
  */
@@ -3858,33 +3864,39 @@ export interface CloudCredential {
   propagate: boolean;
 }
 
-/** The driver a credential is for, read from its data key (`amazonec2credentialConfig-…`). */
-function credentialDriver(secret: Json): string {
-  const key = Object.keys(secret?.data || {}).find((k) => k.includes('credentialConfig-')) || '';
-  const raw = key.split('credentialConfig-')[0];
+/** The driver a credential is for, from the config Rancher lists it with (`amazonec2credentialConfig`). */
+function credentialDriver(credential: Json): string {
+  const key = Object.keys(credential || {}).find((k) => k.endsWith('credentialConfig')) || '';
+  const raw = key.slice(0, -'credentialConfig'.length) || String(credential?.annotations?.['provisioning.cattle.io/driver'] || '');
 
   return ({ amazonec2: 'aws' } as Record<string, string>)[raw] || raw || 'unknown';
 }
 
-/** cc-* Secrets in the managing Rancher's cattle-global-data, always from the local cluster. */
-async function cloudCredentialSecrets(): Promise<Json[]> {
-  const list = await devFetch(`${ clusterBase('local') }/v1/secrets/${ CLOUD_CRED_NS }`).catch(() => null);
+/**
+ * The managing Rancher's cloud credentials this person may see, always from the local cluster: Rancher's
+ * own list (`/v3/cloudcredentials`), which answers each one's name, driver and annotations and never a
+ * secret field. Until multi-user P1.13 (spec S22) this listed every Secret in cattle-global-data through
+ * Steve, data and all: other people's credentials, and the cluster's own secrets beside them.
+ */
+async function cloudCredentials(): Promise<CloudCredential[]> {
+  const list = await devFetch('/v3/cloudcredentials?limit=-1').catch(() => null);
 
-  return ((list?.data || []) as Json[]).filter((secret) => (secret?.metadata?.name || '').startsWith('cc-'));
+  // A Norman id is `<namespace>:<Secret name>`. Only cattle-global-data's: the propagate mark and the manifest address
+  // the Secret there, by name.
+  return ((list?.data || []) as Json[])
+    .map((credential) => ({ credential, at: String(credential?.id || '').split(':') }))
+    .filter(({ at: [namespace, name] }) => namespace === CLOUD_CRED_NS && !!name)
+    .map(({ credential, at: [, id] }) => ({
+      id,
+      name:      String(credential.name || id),
+      driver:    credentialDriver(credential),
+      propagate: credential.annotations?.[PROPAGATE_ANNOTATION] === 'true',
+    }));
 }
 
-/** Every cloud credential the managing Rancher has, with whether it propagates to new instances. */
+/** Every cloud credential the managing Rancher has for this person, with whether it propagates to new instances. */
 export async function listCloudCredentials(): Promise<CloudCredential[]> {
-  const secrets = await cloudCredentialSecrets();
-
-  return secrets
-    .map((secret) => ({
-      id:        secret.metadata.name,
-      name:      secret.metadata?.annotations?.['field.cattle.io/name'] || secret.metadata.name,
-      driver:    credentialDriver(secret),
-      propagate: secret.metadata?.annotations?.[PROPAGATE_ANNOTATION] === 'true',
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  return (await cloudCredentials()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
@@ -3939,9 +3951,7 @@ async function setCloudCredentialPropagateViaSteve(id: string, on: boolean): Pro
  * bookkeeping annotations are dropped; the credential's name and driver-config data are kept.
  */
 export async function cloudCredentialsManifest(): Promise<string> {
-  const chosen = (await cloudCredentialSecrets())
-    .filter((secret) => secret.metadata?.annotations?.[PROPAGATE_ANNOTATION] === 'true')
-    .map((secret) => secret.metadata.name);
+  const chosen = (await cloudCredentials()).filter((credential) => credential.propagate).map((credential) => credential.id);
 
   const docs: string[] = [];
 

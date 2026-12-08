@@ -102,7 +102,11 @@ export function systemHealthApiService(status) {
   };
 }
 
-/** The guard's last day from its count (`{ mode, count, lastAt }`): `clear`, `would-refuse` or `refused`; null when not read. */
+/**
+ * The guard's last day from its count (`{ mode, count, lastAt, warn }`): `clear`, `would-refuse` or `refused`; null
+ * when not read. `warn` is report mode where enforcing is the default (P1.4): the way back in after a lock-out, and
+ * a hole while it lasts, so it asks for attention and says how it is undone.
+ */
 export function systemHealthCallers(recent) {
   if (!recent) {
     return null;
@@ -111,7 +115,33 @@ export function systemHealthCallers(recent) {
   const mode = recent.mode === 'enforce' ? 'enforce' : 'report';
 
   return {
-    mode, count, lastAt: String(recent.lastAt || ''), state: !count ? 'clear' : mode === 'enforce' ? 'refused' : 'would-refuse',
+    mode,
+    count,
+    lastAt: String(recent.lastAt || ''),
+    state:  !count ? 'clear' : mode === 'enforce' ? 'refused' : 'would-refuse',
+    ...(recent.warn ? { warn: 'dev-api serves callers it cannot prove: DEV_API_CALLER_PROOF or devApiCallerProof says report. Remove it to enforce again.' } : {}),
+  };
+}
+
+/**
+ * The command proof's tickets from external-services-api's count (multi-user P1.6a): how many were presented a second
+ * time, and the last. A second use is a copy somebody holds; ext-api refused it and revoked the session made from the
+ * first, and the key's rotation ends every session signed before it. Null when the count was not read.
+ */
+export function systemHealthProofs(credentials) {
+  const proofs = credentials?.proofs;
+
+  if (!proofs || typeof proofs !== 'object') {
+    return null;
+  }
+  const reused = Number(proofs.reused) || 0;
+  const last = proofs.lastReuse && typeof proofs.lastReuse === 'object' ? { workspace: String(proofs.lastReuse.workspace || ''), at: String(proofs.lastReuse.at || '') } : null;
+
+  return {
+    redeemed:  Number(proofs.redeemed) || 0,
+    reused,
+    lastReuse: last,
+    ...(reused ? { warn: `A command's ticket was used twice${ last?.workspace ? `, last in ${ last.workspace } at ${ last.at }` : '' }: somebody holds a copy. external-services-api refused it and ended that session; rotate the proof key (POST /system/proof-key/rotate) to end every other.` } : {}),
   };
 }
 
@@ -141,9 +171,13 @@ export function systemHealthOf(input) {
   });
   const github = i.stores === undefined ? null : systemHealthStores(i.stores, 'GH_TOKEN', i.owner);
   const cli = systemHealthCli(i.usage);
+  const callers = systemHealthCallers(i.callers);
+  const proofs = systemHealthProofs(i.credentials);
   const attention = services.filter((s) => s.state === 'down' || s.state === 'missing').length +
     (github && (github.conflict || github.ownerMissing) ? 1 : 0) +
-    (cli.claude.state === 'signed-out' ? 1 : 0);
+    (cli.claude.state === 'signed-out' ? 1 : 0) +
+    (callers?.warn ? 1 : 0) +
+    (proofs?.warn ? 1 : 0);
 
   return {
     at:      String(i.at || ''),
@@ -151,7 +185,11 @@ export function systemHealthOf(input) {
     services,
     github,
     cli,
-    callers: systemHealthCallers(i.callers),
+    callers,
+    proofs,
+    // The workspaces whose pods wait to restart onto a new template (tree-links.mjs's gate): for being busy, for
+    // dev-shell's update, or for their image.
+    rolls:   i.rolls && typeof i.rolls === 'object' ? i.rolls : {},
     attention,
   };
 }

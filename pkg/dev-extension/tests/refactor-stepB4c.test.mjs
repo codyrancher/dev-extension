@@ -762,9 +762,10 @@ test('the poll is woken by the feeds that woke it before B4c, not by the ones th
 
 test('the version: 5 for the shadow\'s read of the store, and only for that', async() => {
   // Onboarding P3 moved the service to 6 for a credential checked before it is saved (`connections`), and only for that.
-  assert.equal(EXT_HTTP_VERSION, 6);
+  // Multi-user P1.6a moved it to 7 for the command proof's redeem route, which only a workspace's broker calls.
+  assert.equal(EXT_HTTP_VERSION, 7);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  assert.equal(EXT_OPENAPI.info.version, '6');
+  assert.equal(EXT_OPENAPI.info.version, '7');
   assert.deepEqual(EXT_SERVICES_SINCE, {
     github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: 5, connections: 6,
   });

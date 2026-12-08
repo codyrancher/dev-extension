@@ -20,4 +20,9 @@
 //   on the health check; system-health.mjs's `callers`; dev-settings.mjs's `devApiCallerProof`.
 // - aggregator 0: P1.1 does not touch it.
 // - extApi 372: dev-settings.mjs's `devApiCallerProof` (its key, its words and its reader), which ext-api bundles.
-export default { devApi: 25_000, aggregator: 0, extApi: 372 };
+//
+// Edit 5's amendment (wave 2, 2026-12-08), measured the same way: devApi 4,591 (route-guard.mjs 3,343 for the
+// workspace's modes, `w:ws<n>`, the proof header and the classes in the spec; caller-class.mjs 91 for `asOwner`;
+// dev-settings.mjs 463 for `devApiWorkspaceProof`; server.mjs 694 for its setting, the spec's words and the classed
+// spec held once), held at 4,600; extApi 463, dev-settings.mjs's new key, which ext-api bundles.
+export default { devApi: 29_600, aggregator: 0, extApi: 835 };

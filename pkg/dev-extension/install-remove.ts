@@ -7,7 +7,9 @@
  * Page code that Chrome runs: browser functions are called bare.
  */
 import { reactive } from 'vue';
-import { devFetch, clusterBase, DEV_SYSTEM_NAMESPACE } from './api';
+import {
+  devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, K8S_METADATA_ONLY,
+} from './api';
 import { AGENT_NS } from './pod';
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { installCreates, INSTALL_APPS, installFolders } from './install-objects.mjs';
@@ -34,9 +36,9 @@ export const removalState = reactive<{
   active: false, done: false, startedAt: 0, finishedAt: 0, retrying: false, rows: [], choices: {}, facts: {}, stays: [],
 });
 
-async function get(path: string): Promise<Json> {
+async function get(path: string, accept?: string): Promise<Json> {
   try {
-    return await devFetch(`${ LOCAL }${ path }`, { timeoutMs: 10_000 });
+    return await devFetch(`${ LOCAL }${ path }`, { timeoutMs: 10_000, ...(accept ? { headers: { Accept: accept } } : {}) });
   } catch (e: Json) {
     if (Number(e?.status) === 404) {
       return null;
@@ -55,7 +57,7 @@ async function del(path: string): Promise<void> {
   }
 }
 
-const list = async(path: string): Promise<Json[]> => (await get(path).catch(() => null))?.items || [];
+const list = async(path: string, accept?: string): Promise<Json[]> => (await get(path, accept).catch(() => null))?.items || [];
 
 /** Dev's Rancher instances in a cloud: AppInstances of the rancher apps (only those Dev made, R26 via A5's sign-off). */
 function cloudRanchersOf(instances: Json[]): Json[] {
@@ -73,7 +75,8 @@ export async function readRemovalFacts(): Promise<Json> {
   const [instances, apps, secrets, tokens, repo, devDeployments, agentDeployments, configMaps, clusterRoles, clusterBindings, apiService, types] = await Promise.all([
     list('/apis/appsplus.io/v1alpha1/appinstances'),
     list('/apis/appsplus.io/v1alpha1/apps'),
-    list(`/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/secrets`),
+    // The stores are only counted, by name: their metadata, never their data (multi-user P1.13).
+    list(`/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/secrets`, K8S_METADATA_ONLY),
     devFetch('/v3/tokens?limit=-1', { timeoutMs: 10_000 }).then((r: Json) => r?.data || []).catch(() => []),
     findChartRepo().catch(() => ''),
     list(`/apis/apps/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/deployments`),

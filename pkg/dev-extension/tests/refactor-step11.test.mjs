@@ -736,7 +736,10 @@ test('the claim route: of five tabs asking at once exactly one is told to mint, 
   const winner = answers.find((a) => a.claimed);
 
   assert.equal(winner.retryInMs, SETUP_TOKEN_CLAIM_MS);
-  assert.deepEqual(await claim(['', 'lte-none'], null, { by: 'tab-zzzzzz' }, {}), { name: 'lte-none', claimed: false, retryInMs: 0, why: 'there is no setup' });
+  // Multi-user P1.6a: the answer names whose workspace it is, so the page mints that person's token.
+  assert.deepEqual(await claim(['', 'lte-none'], null, { by: 'tab-zzzzzz' }, {}), {
+    name: 'lte-none', claimed: false, retryInMs: 0, why: 'there is no setup', owner: 'local---user-aaaaa',
+  });
   await assert.rejects(claim(['', 'lte-tok'], null, {}, {}), (e) => e.status === 400);
   // Somebody else's tab never mints for this workspace: it loses the claim, and nothing is kept.
   it.caller = 'local---user-bbbbb';

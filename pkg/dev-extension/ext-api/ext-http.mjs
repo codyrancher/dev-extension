@@ -24,7 +24,7 @@
 import { GH_RAW_MAX_BYTES, failure } from './github-service.mjs';
 import { JIRA_ATTACHMENT_MAX_BYTES } from './jira-service.mjs';
 import {
-  CRED_GIT_PATH, CRED_GH_PATH, CRED_WHOAMI_PATH, CRED_RANCHER_PATH, CRED_INPUT_MAX,
+  CRED_GIT_PATH, CRED_GH_PATH, CRED_WHOAMI_PATH, CRED_RANCHER_PATH, CRED_REDEEM_PATH, CRED_INPUT_MAX, CRED_TICKET_MAX,
 } from './credential-service.mjs';
 
 /**
@@ -39,7 +39,7 @@ import {
  * plainly that Jira is not here yet rather than handed a 404 that reads like Jira's own; a
  * workspace's helper reads the same header when it is refused, to say the service is older than it.
  */
-export const EXT_HTTP_VERSION = 6;
+export const EXT_HTTP_VERSION = 7;
 
 /** A person's name as a store's suffix, or a store's whole name: a DNS label, a little longer. */
 const EXT_HTTP_OWNER = /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/;
@@ -299,21 +299,26 @@ export function extHttpHandler({
    * refusal is JSON through `send` like any other, and says only what was wrong.
    */
   async function credential(req, res, url, workspace) {
+    // Multi-user P1.6: each route is handed the request's headers, for the proof its command carries.
+    const asked = { headers: req.headers };
+
     if (req.method === 'POST' && url.pathname === CRED_GIT_PATH) {
-      return extHttpSecret(res, head, await credentials.git(workspace, (await extHttpBytes(req, CRED_INPUT_MAX)).toString('utf8')));
+      return extHttpSecret(res, head, await credentials.git(workspace, (await extHttpBytes(req, CRED_INPUT_MAX)).toString('utf8'), asked));
     }
     if (req.method === 'GET' && url.pathname === CRED_GH_PATH) {
-      return extHttpSecret(res, head, await credentials.gh(workspace));
+      return extHttpSecret(res, head, await credentials.gh(workspace, asked));
     }
     if (req.method === 'GET' && url.pathname === CRED_WHOAMI_PATH) {
-      return send(res, 200, await credentials.whoami(workspace));
+      return send(res, 200, await credentials.whoami(workspace, asked));
     }
-    // Multi-user P1.6: the request's headers go along for the proof its command must carry.
     if (req.method === 'GET' && url.pathname === CRED_RANCHER_PATH) {
-      return extHttpSecret(res, head, await credentials.rancher(workspace, { headers: req.headers }));
+      return extHttpSecret(res, head, await credentials.rancher(workspace, asked));
+    }
+    if (req.method === 'POST' && url.pathname === CRED_REDEEM_PATH) {
+      return extHttpSecret(res, head, await credentials.redeem(workspace, (await extHttpBytes(req, CRED_TICKET_MAX)).toString('utf8')));
     }
 
-    return send(res, 403, { error: `A workspace's account is answered on ${ CRED_GIT_PATH }, ${ CRED_GH_PATH }, ${ CRED_RANCHER_PATH } and ${ CRED_WHOAMI_PATH }, and nowhere else.` }, { [EXT_HTTP_REFUSED]: '1' });
+    return send(res, 403, { error: `A workspace's account is answered on ${ CRED_GIT_PATH }, ${ CRED_GH_PATH }, ${ CRED_RANCHER_PATH }, ${ CRED_WHOAMI_PATH } and ${ CRED_REDEEM_PATH }, and nowhere else.` }, { [EXT_HTTP_REFUSED]: '1' });
   }
 
   return async function handle(req, res) {

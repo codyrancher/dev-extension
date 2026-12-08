@@ -23,4 +23,20 @@
 // - extApi 3,839: ext-api/credential-service.mjs 1,340 (the /credentials/rancher answer and the proof stub that
 //   refuses it), ext-api/server.mjs 870 (the owner's id and the one Secret read by name), ext-api/ext-openapi.mjs 508,
 //   ext-api/ext-http.mjs 215 (the route), person-id.mjs 906.
-export default { devApi: 33_478, aggregator: 0, extApi: 3_839 };
+//
+// Wave 2 (builder C, 2026-12-08): P1.6a's and P1.6b's modules, measured the same way against the wave 1 commit
+// (1be4a36203). server.mjs's wiring of them is builder A's, in p1-6a.mjs.
+// - devApi +10,856 (44,334 in all):
+//   - workspace-proof.mjs 8,209, new: in the bundle through workspace-credential.mjs's import, and A's;
+//   - workspace-credential.mjs +834 (the helpers ask the command's broker; the /dev/shm hold and rancher-env gone;
+//     credentialProofScript), workspace-provision.mjs +310 (no token line, the token to curl on stdin, `token`);
+//   - dev-api/migrate-p1-tokens.mjs +1,503 (the dev-shell and broker precondition, the check under the proof).
+// - extApi +13,016 (16,855 in all), ext-api.generated.ts's server against the wave 1 commit's: workspace-proof.mjs
+//   about 8,200; credential-service.mjs about 3,000, of which about 2,400 is P1.6b's (the mode, the proofless asks
+//   counted by workspace and route, the downstream exemption, whoami's `proof`); ext-openapi.mjs 639, server.mjs 594
+//   (the mounted key read every 30 s, the mode), ext-http.mjs 276 (the redeem route).
+//
+// S20 follow-up (builder C, 2026-12-08): workspace-credential.mjs +100 (devApi 44,434): the helpers' second line, which
+// hands a command with a proof to the broker's python client, in place of node's own broker client; the gh wrapper's
+// execute-only preference and its hand-off to the broker. seed/dev-proof is in none of the three services.
+export default { devApi: 44_434, aggregator: 0, extApi: 16_855 };

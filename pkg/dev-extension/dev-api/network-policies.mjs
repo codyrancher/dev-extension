@@ -1,0 +1,222 @@
+// Multi-user P1.10's NetworkPolicies (S11), as pure builders: what each policy is, given who owns what. dev-api's
+// reconcile loop (builder A, wave 3) lists the workspaces and tool namespaces, asks networkPoliciesWanted() for the
+// policies, writes the ones that differ, and after each write probes its target the way the person reaches it,
+// deleting the policy again when the probe answered before and not after (networkPoliciesVerdict). Ingress only: what
+// S11 closes is one person's pods reaching another's browser, tools and agent, not anyone's way out.
+//
+// Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `networkPolicies` or
+// `NETWORK_POLICIES_`.
+
+/** The label every policy here carries, with the rule it is. dev-api lists and deletes only what it labeled. */
+export const NETWORK_POLICIES_LABEL = 'dev.rancher.io/network-policy';
+
+/** Where the shared pieces run, and the labels their pods carry (api.ts and agent.ts make them). */
+export const NETWORK_POLICIES_DEV_SYSTEM = 'dev-system';
+export const NETWORK_POLICIES_AGENT_NS = 'dev-agents';
+export const NETWORK_POLICIES_PODS = { devApi: 'dev-api', agent: 'agent', browser: 'github-browser' };
+
+/** agents-api on the agent pod, and the shared browser's two ports: CDP, and the desktop a person watches. */
+export const NETWORK_POLICIES_PORTS = { agentsApi: 8111, browserCdp: 9222, browserDesktop: 3000 };
+
+/** The rules, by name: each is one policy, or one per tool namespace. */
+export const NETWORK_POLICIES_RULES = ['agents-api', 'github-browser', 'tool'];
+
+const NETWORK_POLICIES_NAME_KEY = 'kubernetes.io/metadata.name';
+
+function networkPoliciesPods(namespace, app) {
+  return {
+    namespaceSelector: { matchLabels: { [NETWORK_POLICIES_NAME_KEY]: namespace } },
+    podSelector:       { matchLabels: { app } },
+  };
+}
+
+/** dev-api's pods, which reach everything: they serve every person's requests and probe each policy. */
+export function networkPoliciesDevApi() {
+  return networkPoliciesPods(NETWORK_POLICIES_DEV_SYSTEM, NETWORK_POLICIES_PODS.devApi);
+}
+
+/** The agent pod, the standing owner's in phase 1 (decision 2). */
+export function networkPoliciesAgent() {
+  return networkPoliciesPods(NETWORK_POLICIES_AGENT_NS, NETWORK_POLICIES_PODS.agent);
+}
+
+/** The shared browser, which opens tools' pages. */
+export function networkPoliciesBrowser() {
+  return networkPoliciesPods(NETWORK_POLICIES_DEV_SYSTEM, NETWORK_POLICIES_PODS.browser);
+}
+
+/**
+ * Namespaces by name, or null when there are none: an `In` with no values is refused by the apiserver, and a peer
+ * that matches nothing should be left out rather than written.
+ */
+export function networkPoliciesNamespaces(names) {
+  const values = [...new Set((names || []).map((n) => String(n || '')).filter(Boolean))].sort();
+
+  return values.length ? { namespaceSelector: { matchExpressions: [{ key: NETWORK_POLICIES_NAME_KEY, operator: 'In', values }] } } : null;
+}
+
+/**
+ * The apiserver's source addresses as ipBlock peers. The person opens tool pages, the live build and the browser's
+ * desktop through Rancher's service proxy, which connects from the apiserver's own address, not from a pod; without
+ * these the person's own pages would stop. An address becomes a host prefix; a CIDR is kept; anything else is dropped.
+ */
+export function networkPoliciesSources(addresses) {
+  const out = [];
+
+  for (const raw of addresses || []) {
+    const text = String(raw || '').trim();
+    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(\/(\d{1,2}))?$/.exec(text);
+
+    if (v4 && v4.slice(1, 5).every((p) => Number(p) <= 255) && (!v4[6] || Number(v4[6]) <= 32)) {
+      out.push(v4[5] ? text : `${ text }/32`);
+    } else if (/^[0-9a-f:]+(\/\d{1,3})?$/i.test(text) && text.includes(':')) {
+      out.push(text.includes('/') ? text : `${ text }/128`);
+    }
+  }
+
+  return [...new Set(out)].sort().map((cidr) => ({ ipBlock: { cidr } }));
+}
+
+function networkPoliciesObject(namespace, name, rule, podSelector, ingress) {
+  return {
+    apiVersion: 'networking.k8s.io/v1',
+    kind:       'NetworkPolicy',
+    metadata:   { namespace, name, labels: { [NETWORK_POLICIES_LABEL]: rule, 'app.kubernetes.io/managed-by': 'dev-api' } },
+    spec:       { podSelector, policyTypes: ['Ingress'], ingress },
+  };
+}
+
+const networkPoliciesTcp = (...ports) => ports.map((port) => ({ protocol: 'TCP', port }));
+
+/**
+ * agents-api answers dev-api alone: every page and workspace reaches a conversation through dev-api. The shared
+ * browser, the same owner's in phase 1, still reaches the agent pod's other ports, because a review opens a dev server
+ * the agent runs there (https://<agent pod ip>:8005) in that browser; it is kept off 8111 like everyone else.
+ */
+export function networkPoliciesAgentsApi() {
+  const agentsApi = NETWORK_POLICIES_PORTS.agentsApi;
+
+  return networkPoliciesObject(NETWORK_POLICIES_AGENT_NS, 'dev-agents-api', 'agents-api', { matchLabels: { app: NETWORK_POLICIES_PODS.agent } }, [
+    { from: [networkPoliciesDevApi()], ports: networkPoliciesTcp(agentsApi) },
+    { from: [networkPoliciesBrowser()], ports: [{ protocol: 'TCP', port: 1, endPort: agentsApi - 1 }, { protocol: 'TCP', port: agentsApi + 1, endPort: 65535 }] },
+  ]);
+}
+
+/**
+ * The shared browser: CDP and the desktop from the agent pod, dev-api and the browser owner's own workspace
+ * namespaces, and the desktop alone from the apiserver, which is how the page shows it (decision 4's exception, until
+ * phase 4's relay). Nobody else's pod reaches either port.
+ */
+export function networkPoliciesGithubBrowser({ ownerNamespaces = [], apiserverSources = [] } = {}) {
+  const owners = networkPoliciesNamespaces(ownerNamespaces);
+  const sources = networkPoliciesSources(apiserverSources);
+  const ingress = [{
+    from:  [networkPoliciesAgent(), networkPoliciesDevApi(), ...(owners ? [owners] : [])],
+    ports: networkPoliciesTcp(NETWORK_POLICIES_PORTS.browserCdp, NETWORK_POLICIES_PORTS.browserDesktop),
+  }];
+
+  if (sources.length) {
+    ingress.push({ from: sources, ports: networkPoliciesTcp(NETWORK_POLICIES_PORTS.browserDesktop) });
+  }
+
+  return networkPoliciesObject(NETWORK_POLICIES_DEV_SYSTEM, 'dev-github-browser', 'github-browser', { matchLabels: { app: NETWORK_POLICIES_PODS.browser } }, ingress);
+}
+
+/**
+ * A tool's namespace (`dev-<ws>-<kind>`): every port, from its owner's workspace namespaces, the agent pod, dev-api,
+ * the shared browser, the apiserver, and the tool's own other pods (a tool may be more than one pod, as Rancher's is).
+ */
+export function networkPoliciesTool({ namespace, ownerNamespaces = [], apiserverSources = [] }) {
+  const owners = networkPoliciesNamespaces(ownerNamespaces);
+
+  return networkPoliciesObject(String(namespace), 'dev-tool', 'tool', {}, [{
+    from: [
+      { podSelector: {} },
+      ...(owners ? [owners] : []),
+      networkPoliciesAgent(),
+      networkPoliciesDevApi(),
+      networkPoliciesBrowser(),
+      ...networkPoliciesSources(apiserverSources),
+    ],
+  }]);
+}
+
+/**
+ * Every policy dev-api should hold.
+ *
+ * - `workspaces`: `{ name, namespace, owner }`, the AppInstances on this cluster (owner '' when unowned).
+ * - `tools`: `{ namespace, workspace }`, the tool namespaces.
+ * - `browserOwner`: whose the shared browser is (the standing owner in phase 1).
+ * - `apiserverSources`: the apiserver's source addresses.
+ *
+ * A person's workspace namespaces are those of every workspace they own, so a workspace reaches its owner's other
+ * workspaces' tools, as it does today, and no one else's. A tool whose workspace is gone is reached by nothing but the
+ * shared pieces and the apiserver until housekeeping removes it.
+ */
+export function networkPoliciesWanted({ workspaces = [], tools = [], browserOwner = '', apiserverSources = [] } = {}) {
+  const byOwner = new Map();
+  const ownerOf = new Map();
+
+  for (const w of workspaces) {
+    const owner = String(w?.owner || '');
+
+    ownerOf.set(String(w?.name || ''), owner);
+    byOwner.set(owner, [...(byOwner.get(owner) || []), String(w?.namespace || '')]);
+  }
+  const wanted = [
+    networkPoliciesAgentsApi(),
+    networkPoliciesGithubBrowser({ ownerNamespaces: byOwner.get(String(browserOwner || '')) || [], apiserverSources }),
+  ];
+
+  for (const t of [...tools].sort((a, b) => String(a?.namespace).localeCompare(String(b?.namespace)))) {
+    const owner = ownerOf.get(String(t?.workspace || ''));
+
+    wanted.push(networkPoliciesTool({ namespace: t.namespace, ownerNamespaces: owner === undefined ? [] : byOwner.get(owner) || [], apiserverSources }));
+  }
+
+  return wanted;
+}
+
+/** Whether a policy on the cluster differs from the wanted one in anything this module decides. */
+export function networkPoliciesDiffer(have, want) {
+  const pick = (p) => JSON.stringify({ labels: p?.metadata?.labels?.[NETWORK_POLICIES_LABEL] || '', spec: p?.spec || null });
+
+  return pick(have) !== pick(want);
+}
+
+/**
+ * How to check a policy did not cut the person off, the way they reach its target: through the apiserver's service
+ * proxy for the browser's desktop and a tool (a tool's Service and port are the caller's to name), and from dev-api
+ * itself for agents-api, which only dev-api may reach.
+ */
+export function networkPoliciesProbe(policy, { service = '', port = 0, path = '/' } = {}) {
+  const rule = policy?.metadata?.labels?.[NETWORK_POLICIES_LABEL];
+
+  if (rule === 'agents-api') {
+    return { via: 'direct', namespace: NETWORK_POLICIES_AGENT_NS, service: 'agents-api', port: NETWORK_POLICIES_PORTS.agentsApi, path: '/' };
+  }
+  if (rule === 'github-browser') {
+    return { via: 'proxy', namespace: NETWORK_POLICIES_DEV_SYSTEM, service: NETWORK_POLICIES_PODS.browser, port: NETWORK_POLICIES_PORTS.browserDesktop, path: '/' };
+  }
+  if (rule === 'tool' && service && port) {
+    return { via: 'proxy', namespace: policy.metadata.namespace, service: String(service), port: Number(port), path };
+  }
+
+  return null;
+}
+
+/**
+ * Keep a policy, or delete it again. A probe result is `{ reached }`: any HTTP answer is reached, a refused or timed
+ * out connection is not. Only a target that answered before the policy and not after is taken as the policy's doing;
+ * one that did not answer before was already down, and deleting the policy would not bring it back.
+ */
+export function networkPoliciesVerdict({ before, after }) {
+  if (before?.reached && !after?.reached) {
+    return { keep: false, why: `its target answered before the policy and not after (${ after?.error || 'no answer' }), so it was deleted again` };
+  }
+  if (!before?.reached) {
+    return { keep: true, why: 'its target did not answer before the policy either' };
+  }
+
+  return { keep: true, why: '' };
+}

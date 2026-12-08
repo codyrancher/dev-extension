@@ -2,9 +2,10 @@
 //
 // - `rancher-tokens`: every tree's `.env` held its owner's Rancher token as RANCHER_TOKEN, and its `.kube/config` the
 //   same as `token:`. Each person's newest token that still answers is kept in their private namespace
-//   (person-namespace.mjs), and each tree is rewritten to ask the Rancher helper for it (workspace-provision.mjs,
-//   rancherEnvLine and rancherKubeconfig), then checked in its own pod. The other tokens are listed, never revoked:
-//   the person removes them when they choose (M5).
+//   (person-namespace.mjs), and each tree is rewritten to hold none: .env loses its RANCHER_TOKEN line for a note
+//   (workspace-provision.mjs, RANCHER_ENV_NOTE) and .kube/config runs the Rancher helper (rancherKubeconfig). Then
+//   it is checked in its own pod, under the setup's proof. The other tokens are listed, never revoked: the person
+//   removes them when they choose (M5).
 // - `github-tokens`: the six workspaces made before step B3 still hold a GitHub token in `.env`, gh's `hosts.yml` and
 //   `.git-credentials`. Each is labelled for the credential helper, prepared so the helper is laid out, checked through
 //   the helper alone, and only then are the old copies emptied.
@@ -15,16 +16,16 @@
 // answers `already`; `restore` puts one item back. The runner (migrate-p1.mjs, P1.2) stores the report, pins it by its
 // hash and calls these one item at a time, in the report's order.
 //
-// UNTIL THE PROOF EXISTS: external-services-api refuses every Rancher token request (ext-api/credential-service.mjs,
-// credRancherProofPending), so a tree rewritten by `rancher-tokens` fails its check and is put back at once. Do not
-// apply it before the proof lands.
+// A tree is moved only once a command there can carry the proof (plan rev1, P1.6a): its `bin/dev-shell` mints tickets
+// (it asks dev-api's `/proofs`), and its pod's /seed/dev-proof passes `--self-test`. Before that, a tree with no token
+// would leave its person's commands with none; it is listed as waiting for the dev-shell change and left alone.
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `migrateP1Tokens` or
 // `MIGRATE_P1_TOKENS_`. Everything outside is handed in (`deps`, below), so the tests run it against a temporary disk.
 import { personIdOf, personIdNamespace, PERSON_ID_TOKEN_SHAPE } from '../person-id.mjs';
 import { personNamespaceTokenRead, personNamespaceTokenWrite } from './person-namespace.mjs';
 import {
-  rancherEnvLine, rancherKubeconfig, workspaceTree, RANCHER_HELPER_NAME,
+  rancherKubeconfig, workspaceTree, RANCHER_HELPER_NAME, RANCHER_ENV_NOTE,
 } from '../workspace-provision.mjs';
 import {
   credentialScript, CREDENTIAL_HELPER_LABEL, CREDENTIAL_HELPER_VALUE, CREDENTIAL_HELPER_NAME,
@@ -44,8 +45,9 @@ import { renderAppTemplates } from '../render-core.mjs';
  * @property {(text: string) => string} hash sha256, hex
  * @property {(asked: {token: string, rancher: string, workspace: string}) => Promise<boolean>} works whether a Rancher
  *   token answers on that Rancher (`/v3/users?me=true`)
- * @property {(workspace: string, script: string, opts: {asNode: boolean}) => Promise<string>} inPod a script in the
- *   workspace's pod, its output; throws when no pod runs
+ * @property {(workspace: string, script: string, opts: {asNode: boolean, proof?: boolean}) => Promise<string>} inPod a
+ *   script in the workspace's pod, its output; throws when no pod runs. `proof`: run under /seed/dev-proof with a setup
+ *   ticket, as wsPrepare runs its token steps, so the helpers answer
  * @property {(workspace: string) => Promise<void>} prepare the workspace's preparation, forced (wsPrepare)
  * @property {{namespace: string, name: string}} reader external-services-api's ServiceAccount
  * @property {string} service external-services-api's address, for the helper
@@ -56,6 +58,10 @@ import { renderAppTemplates } from '../render-core.mjs';
 export const MIGRATE_P1_TOKENS_LEGACY = ['issue-18062', 'lte-e2e-experiment', 'lte-issue-19512', 'lte-issue-7468', 'lte-pr-19601', 'lte-pr-19726'];
 
 const MIGRATE_P1_TOKENS_OWNER = 'dev.rancher.io/owner';
+/** What a tree's dev-shell says when it mints tickets: the route it asks dev-api for one on. */
+const MIGRATE_P1_TOKENS_MINTS = '/proofs';
+/** Why a tree is left alone until its dev-shell and pod can carry a proof. */
+const MIGRATE_P1_TOKENS_WAITS = 'waits for the dev-shell change: its bin/dev-shell mints no ticket yet, so its commands could carry no proof';
 const MIGRATE_P1_TOKENS_GH_LINE = /^(?:export )?(?:GH_TOKEN|GITHUB_TOKEN)=.+$/m;
 
 /** A file in a tree, never through a link (a tree is whatever last ran in it), or null. */
@@ -85,8 +91,29 @@ function migrateP1TokensFound(deps, workspace) {
     rancher: /^RANCHER_URL=(\S+)$/m.exec(env?.text || '')?.[1] || '',
     kube:    PERSON_ID_TOKEN_SHAPE.test(kubeToken) ? kubeToken : '',
     server:  /^\s+server:\s*(\S+)\s*$/m.exec(kube?.text || '')?.[1] || '',
-    asks:    (env?.text || '').includes(`${ RANCHER_HELPER_NAME } rancher-env`) && new RegExp(`^\\s+command:\\s*\\S*${ RANCHER_HELPER_NAME }\\s*$`, 'm').test(kube?.text || ''),
+    asks:    new RegExp(`^\\s+command:\\s*\\S*${ RANCHER_HELPER_NAME }\\s*$`, 'm').test(kube?.text || ''),
   };
+}
+
+/** Whether a tree's dev-shell mints a ticket for its commands (read off the disk; the pod's half is checked at apply). */
+function migrateP1TokensMints(deps, workspace) {
+  return (migrateP1TokensRead(deps, workspace, 'bin/dev-shell')?.text || '').includes(MIGRATE_P1_TOKENS_MINTS);
+}
+
+/** Both halves of the precondition at apply: the tree's dev-shell, and /seed/dev-proof in its pod. '' when both hold. */
+async function migrateP1TokensReady(deps, workspace) {
+  if (!migrateP1TokensMints(deps, workspace)) {
+    return MIGRATE_P1_TOKENS_WAITS;
+  }
+  let said;
+
+  try {
+    said = String(await deps.inPod(workspace, '[ -x /seed/dev-proof ] && /seed/dev-proof --self-test 2>&1', { asNode: true }));
+  } catch (e) {
+    return `its pod could not run the change (${ String(e?.message || e).slice(0, 160) }): start the workspace and apply again`;
+  }
+
+  return said.includes('DEV-PROOF-OK') ? '' : `waits for /seed/dev-proof in its pod (${ said.trim().slice(-120) || 'it is not there' })`;
 }
 
 /** The workspaces' trees on the disk: directories, not links, not the disk's own dot-folders. */
@@ -110,9 +137,10 @@ function migrateP1TokensResult(item, state, why = '', more = {}) {
 }
 
 /**
- * A script, as the pane's user, that replaces .env's Rancher line - RANCHER_TOKEN, or a helper line already there -
- * with `line` (appended when there is none), keeping every other line, and writes .kube/config whole. Each file goes
- * to a new name and is moved over the old one, so a link planted at either is replaced rather than written through.
+ * A script, as the pane's user, that replaces .env's Rancher line - RANCHER_TOKEN, or the note that stands in its
+ * place (RANCHER_ENV_NOTE) - with `line` (appended when there is none), keeping every other line, and writes
+ * .kube/config whole. Each file goes to a new name and is moved over the old one, so a link planted at either is
+ * replaced rather than written through.
  */
 function migrateP1TokensRewrite(line, kubeconfig, marker) {
   return [
@@ -121,7 +149,7 @@ function migrateP1TokensRewrite(line, kubeconfig, marker) {
     'E=$WS/.env',
     'if [ -f "$E" ] && [ ! -L "$E" ]; then',
     '  T=$(mktemp $WS/.env.XXXXXX)',
-    `  awk -v L='${ line }' '/^RANCHER_TOKEN=/ || index($0, "${ RANCHER_HELPER_NAME } rancher-env") { if (!d) print L; d = 1; next } { print } END { if (!d) print L }' "$E" > "$T"`,
+    `  awk -v L='${ line }' '/^RANCHER_TOKEN=/ || index($0, "${ RANCHER_ENV_NOTE.slice(0, 24) }") == 1 { if (!d) print L; d = 1; next } { print } END { if (!d) print L }' "$E" > "$T"`,
     '  chmod 600 "$T" && mv -f "$T" "$E"',
     'fi',
     'mkdir -p $WS/.kube',
@@ -134,16 +162,18 @@ function migrateP1TokensRewrite(line, kubeconfig, marker) {
 }
 
 /**
- * The check, as the pane's user, whose .env the wrapper has just sourced: RANCHER_TOKEN came from the helper and
- * answers, and kubectl, where the pod has it, authenticates through .kube/config.
+ * The check, as the pane's user under the setup's proof, whose .env the wrapper has just sourced: .env holds no
+ * token, the Rancher helper gives the person's and it answers, and kubectl, where the pod has it, authenticates
+ * through .kube/config.
  */
 export function migrateP1TokensVerifyScript() {
   return [
     'OK=1',
     'grep -q \'^RANCHER_TOKEN=\' $WS/.env && OK=',
-    '[ -n "$RANCHER_TOKEN" ] || OK=',
+    `T=$($WS/bin/${ RANCHER_HELPER_NAME } token 2>/dev/null)`,
+    '[ -n "$T" ] || OK=',
     // The header from stdin, so the token is in no process's arguments.
-    '[ -n "$OK" ] && [ "$(printf \'Authorization: Bearer %s\\n\' "$RANCHER_TOKEN" | curl -sk --max-time 10 -H @- -o /dev/null -w \'%{http_code}\' "$RANCHER_URL/v3/users?me=true")" = 200 ] || OK=',
+    '[ -n "$OK" ] && [ "$(printf \'Authorization: Bearer %s\\n\' "$T" | curl -sk --max-time 10 -H @- -o /dev/null -w \'%{http_code}\' "$RANCHER_URL/v3/users?me=true")" = 200 ] || OK=',
     'if [ -n "$OK" ] && command -v kubectl >/dev/null 2>&1; then',
     '  KUBECONFIG=$WS/.kube/config kubectl auth whoami >/dev/null 2>&1 || KUBECONFIG=$WS/.kube/config kubectl get --raw /version >/dev/null 2>&1 || OK=',
     'fi',
@@ -199,6 +229,11 @@ async function migrateP1TokensRancherPlan(deps) {
       workspace, name: migrateP1TokensName(token), hash: deps.hash(token), rancher, at: found.envAt,
     });
     owners.set(owner, group);
+    // Its token is still a candidate for its person's Secret, which needs no proof; the tree itself waits.
+    if (!migrateP1TokensMints(deps, workspace)) {
+      left.push({ workspace, why: MIGRATE_P1_TOKENS_WAITS });
+      continue;
+    }
     trees.push({
       id:     `tree:${ workspace }`,
       kind:   'tree',
@@ -209,7 +244,7 @@ async function migrateP1TokensRancherPlan(deps) {
       files,
       hashes: { env: found.env ? deps.hash(found.env) : '', kube: found.kube ? deps.hash(found.kube) : '' },
       server: found.server || (rancher ? `${ rancher }/k8s/clusters/local` : ''),
-      will:   `${ files.env } evaluates ${ RANCHER_HELPER_NAME } instead of holding RANCHER_TOKEN, and ${ files.kube } runs it instead of holding a token; then kubectl is checked in the pod, and on failure ${ owner }'s kept token is written back.`,
+      will:   `${ files.env } loses its RANCHER_TOKEN line for a note, and ${ files.kube } runs ${ RANCHER_HELPER_NAME } instead of holding a token; then the helper and kubectl are checked in the pod under the setup's proof, and on failure ${ owner }'s kept token is written back.`,
     });
   }
   const secrets = [...owners.values()].map((group) => ({
@@ -293,10 +328,15 @@ async function migrateP1TokensTreeApply(item, deps) {
   if (!await personNamespaceTokenRead({ k8s: deps.k8s, userId: item.userId })) {
     return migrateP1TokensResult(item, 'failed', `${ item.owner }'s Secret holds no token yet: its secret item goes first`);
   }
+  const waits = await migrateP1TokensReady(deps, item.workspace);
+
+  if (waits) {
+    return migrateP1TokensResult(item, 'skipped', waits);
+  }
   const tree = workspaceTree(item.workspace);
   const script = [
     credentialScript({ service: deps.service, github: false }),
-    migrateP1TokensRewrite(rancherEnvLine(tree), rancherKubeconfig({ server: item.server, exec: `${ tree }/bin/${ RANCHER_HELPER_NAME }` }), 'REWRITE-OK'),
+    migrateP1TokensRewrite(RANCHER_ENV_NOTE, rancherKubeconfig({ server: item.server, exec: `${ tree }/bin/${ RANCHER_HELPER_NAME }` }), 'REWRITE-OK'),
   ].join('\n');
   let out;
 
@@ -305,7 +345,7 @@ async function migrateP1TokensTreeApply(item, deps) {
   } catch (e) {
     return migrateP1TokensResult(item, 'skipped', `its pod could not run the change (${ String(e?.message || e).slice(0, 160) }): start the workspace and apply again`);
   }
-  const checked = out.includes('REWRITE-OK') ? String(await deps.inPod(item.workspace, migrateP1TokensVerifyScript(), { asNode: true }).catch((e) => String(e?.message || e))) : out;
+  const checked = out.includes('REWRITE-OK') ? String(await deps.inPod(item.workspace, migrateP1TokensVerifyScript(), { asNode: true, proof: true }).catch((e) => String(e?.message || e))) : out;
 
   if (checked.includes('VERIFY-OK')) {
     return migrateP1TokensResult(item, 'applied');
@@ -356,8 +396,8 @@ async function migrateP1TokensGithubPlan(deps) {
   for (const workspace of MIGRATE_P1_TOKENS_LEGACY) {
     const instance = instances.get(workspace);
 
-    if (!instance) {
-      left.push({ workspace, why: 'it has no Installation' });
+    if (!instance || !migrateP1TokensMints(deps, workspace)) {
+      left.push({ workspace, why: instance ? MIGRATE_P1_TOKENS_WAITS : 'it has no Installation' });
       continue;
     }
     const labels = instance.metadata?.labels || {};
@@ -461,6 +501,11 @@ async function migrateP1TokensGithubApply(item, deps) {
   if (labelled && migrateP1TokensGithubClean(migrateP1TokensGithubFound(deps, item.workspace))) {
     return migrateP1TokensResult(item, 'already');
   }
+  const waits = await migrateP1TokensReady(deps, item.workspace);
+
+  if (waits) {
+    return migrateP1TokensResult(item, 'skipped', waits);
+  }
   try {
     if (!labelled) {
       await migrateP1TokensLabel(deps, item.workspace, CREDENTIAL_HELPER_VALUE);
@@ -471,7 +516,7 @@ async function migrateP1TokensGithubApply(item, deps) {
 
     return migrateP1TokensResult(item, 'failed', `preparing it with the helper failed (${ String(e?.message || e).slice(0, 160) }); ${ back.state === 'restored' ? 'it was put back' : back.why }`);
   }
-  const checked = String(await deps.inPod(item.workspace, migrateP1TokensGithubVerifyScript(), { asNode: true }).catch((e) => String(e?.message || e)));
+  const checked = String(await deps.inPod(item.workspace, migrateP1TokensGithubVerifyScript(), { asNode: true, proof: true }).catch((e) => String(e?.message || e)));
   const missing = ['FILL-OK', 'GIT-OK', 'GH-OK'].filter((marker) => !checked.includes(marker));
 
   if (missing.length) {

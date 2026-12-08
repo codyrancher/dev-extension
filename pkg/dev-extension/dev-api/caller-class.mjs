@@ -13,8 +13,10 @@
 //     the person record names each person's agent pod in phase 2), and it is an administrator.
 //   - workspace: the address belongs to exactly one pod in `dev-<ws>`, not on the host's network, and the
 //     Installation `<ws>` exists for exactly that namespace (the rule ext-api's credential service places a
-//     workspace by). It acts as the Installation's owner, and is an administrator when that owner's Rancher user
-//     is; an owner that is empty or names no Rancher user counts as nobody's, which is an administrator's.
+//     workspace by). It is not a person: anyone with a shell in the pod is this caller, so it acts as nobody, and a
+//     person's route lets it act for somebody only on a proof (P1.6c), or as the guard's workspace mode allows.
+//     What it would act as then is `asOwner`: the Installation's owner, an administrator when that owner's Rancher
+//     user is; an owner that is empty or names no Rancher user counts as nobody's, which is an administrator's.
 //     A tool's namespace and a preview's are not workspaces, whatever their names look like.
 //   - service: this process's own pod, or another dev-api process. A write another process passed on is
 //     placed again by the address it first came from, since that is the caller the write belongs to.
@@ -255,17 +257,22 @@ export function callerClassFor({
     };
   }
 
-  /** The owner names a workspace acts as, and whether its owner is an administrator. */
+  /** A workspace's pod: nobody, with the owner it may act as where the guard allows it without a proof. */
   async function workspaceCaller(placement) {
     const owner = placement.owner || '';
     const user = owner ? await ownerUser(owner) : '';
 
     return {
       ...placement,
-      names: owner ? [owner] : [],
-      // Nobody's workspace, or one whose owner label names nobody (written under an older derivation), is an
-      // administrator's: that is the spec's "an unowned record counts as an administrator's".
-      admin: user === null ? null : user === '' ? true : await adminOf({ user, groups: ['system:authenticated', 'system:cattle:authenticated'] }),
+      proof: null,
+      names: [],
+      admin: false,
+      asOwner: {
+        names: owner ? [owner] : [],
+        // Nobody's workspace, or one whose owner label names nobody (written under an older derivation), is an
+        // administrator's: that is the spec's "an unowned record counts as an administrator's".
+        admin: user === null ? null : user === '' ? true : await adminOf({ user, groups: ['system:authenticated', 'system:cattle:authenticated'] }),
+      },
     };
   }
 

@@ -69,7 +69,13 @@ import {
 } from '../workspace-provision.mjs';
 import {
   credentialScript, credentialHelperWanted, CREDENTIAL_HELPER_LABEL, CREDENTIAL_HELPER_VALUE, CREDENTIAL_HELPER_NAME, credentialEarlyWanted, credentialLayEarly, credentialHelperSource,
+  credentialProofScript,
 } from '../workspace-credential.mjs';
+import {
+  proofMint, proofKeyParse, proofKeyMake, proofKeyRotate, PROOF_KEY_SECRET,
+} from '../workspace-proof.mjs';
+import { personIdOf, PERSON_ID_TOKEN_SHAPE } from '../person-id.mjs';
+import { personNamespaceTokenRead, personNamespaceTokenWrite } from './person-namespace.mjs';
 import {
   reviewPrompt, reviewAgainPrompt, fixPrompt, ANSWER_FEEDBACK_TEMPLATE, expandTemplate
 } from '../review-prompt.mjs';
@@ -131,7 +137,12 @@ import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWriteName } from './caller-writes.mjs';
 import { callerClassFor } from './caller-class.mjs';
 import { objectOwnerFor } from './object-owner.mjs';
-import { routeGuardFor } from './route-guard.mjs';
+import { routeGuardFor, routeGuardOpenApi } from './route-guard.mjs';
+import { migrateP1For, migrateP1Counts, MIGRATE_P1_CONFIGMAP } from './migrate-p1.mjs';
+import { MIGRATE_P1_PREVIEWS } from './migrate-p1-previews.mjs';
+import { MIGRATE_P1_TOKENS } from './migrate-p1-tokens.mjs';
+import { secretOwnerStateOf } from './secret-owner-state.mjs';
+import { treeLinksFor, treeLinksGateFor, treeLinksShared } from './tree-links.mjs';
 import { prefsWritesFor } from './prefs-writes.mjs';
 import {
   reviewDocsFor, reviewDocKeyed, reviewDocAlias, reviewDocTopic,
@@ -3272,7 +3283,7 @@ const OPENAPI = {
   info:    {
     title:       'Dev extension API',
     version:     '1',
-    description: 'Workspaces and the harness my-work routes. Served by the dev-api Deployment in dev-system. Writes are made by the process holding its lease and carry `servedBy`; for the seconds that changes hands (a release) a write may be answered 503 with `Retry-After` and `retryInMs`, and nothing was written: send it again.',
+    description: 'Workspaces and the harness my-work routes. Served by the dev-api Deployment in dev-system. Writes are made by the process holding its lease and carry `servedBy`; for the seconds that changes hands (a release) a write may be answered 503 with `Retry-After` and `retryInMs`, and nothing was written: send it again. Each operation\'s `x-dev-class` says who may call it (h anyone, p a person, a an administrator, w a workspace\'s or the agent\'s pod, s dev-api; `:<kind><n>` names the object). The header `x-dev-proof` is reserved for a workspace command\'s proof.',
   },
   paths: {
     /*
@@ -3510,6 +3521,29 @@ const OPENAPI = {
         responses:   { 200: { description: '{name, forMs}.' } },
       },
     },
+    '/workspaces/{name}/proofs': {
+      post: {
+        operationId: 'mintProof',
+        summary:     'A ticket for one command in this workspace: `{"origin": "dev-shell"|"page", "conversation"?}`.',
+        description: 'Good once, for ten seconds, in the name of the workspace\'s owner. `dev-shell` is minted for the agent pod and `page` for a person; never for the workspace\'s own pod. /seed/dev-proof trades it at external-services-api before the command starts. 503 while no proof key is here: the command runs without one.',
+        responses:   { 200: { description: '`{ ticket, expires }`.' }, 400: { description: 'No origin, or `setup`, which dev-api mints itself.' }, 403: { description: 'Not this caller\'s to mint.' } },
+      },
+    },
+    '/workspaces/{name}/node-modules': {
+      post: {
+        operationId: 'linkNodeModules',
+        summary:     'node_modules for the tree, linked from its owner\'s template of `?hash=` (the first twelve hex of yarn.lock\'s sha1).',
+        description: 'Only the workspace\'s own pod asks. `linked`, `copied` (a link failed), `none` (no template), `exists` (the tree has node_modules) or `refused`.',
+        responses:   { 200: { description: '`{ state, why? }`.' } },
+      },
+    },
+    '/workspaces/{name}/node-modules/template': {
+      post: {
+        operationId: 'keepNodeModulesTemplate',
+        summary:     'The owner\'s template of `?hash=`, linked from the tree\'s own install, when there is none.',
+        responses:   { 200: { description: '`{ state: made|exists|none|refused|failed, why? }`.' } },
+      },
+    },
     '/workspaces/{name}/prepare': {
       post: {
         operationId: 'prepareWorkspace',
@@ -3711,6 +3745,67 @@ const OPENAPI = {
         responses:   { 200: { description: 'The prompts.' } },
       },
     },
+    '/system/migrations': {
+      get: {
+        operationId: 'listMigrations',
+        summary:     'Multi-user phase 1\'s migrations: each one\'s step, whether this release has it, its newest plan and its items\' states.',
+        description: 'Administrators. A migration this release does not have yet is listed with its step and `ready: false`. The reports are kept in the ConfigMap `configMap`.',
+        responses:   { 200: { description: '`{ migrations: [{ name, step, title, ready, running, planned }], configMap }`.' } },
+      },
+    },
+    '/system/migrations/{name}': {
+      get: {
+        operationId: 'readMigration',
+        summary:     'One migration with its newest plan whole: every item, and each item\'s result.',
+        responses:   { 200: { description: 'The state, and `report`: `{ hash, at, report: { items, counts, notes }, results }`.' }, 404: { description: 'No such migration.' } },
+      },
+    },
+    '/system/migrations/{name}/plan': {
+      post: {
+        operationId: 'planMigration',
+        summary:     'Read what the migration would change, write nothing but the report, and answer it with its hash.',
+        description: 'Each object by uid and each file by path, what it will become, and the counts. Planning again with nothing changed answers the same hash and writes nothing.',
+        responses:   { 200: { description: '`{ name, hash, at, report }`.' }, 409: { description: 'This release does not have it, or it is running.' } },
+      },
+    },
+    '/system/migrations/{name}/apply': {
+      post: {
+        operationId: 'applyMigration',
+        summary:     'Apply the newest plan, named by its hash: `{"hash": "<hash>"}`.',
+        description: 'Starts at once and answers what it started; GET /system/migrations/{name} shows each item as it lands. Items already applied are skipped, so applying again does nothing.',
+        responses:   { 200: { description: '`{ name, hash, started, skipped }`.' }, 409: { description: 'No plan, a hash that is not the newest plan\'s, or it is running.' } },
+      },
+    },
+    '/system/migrations/{name}/restore': {
+      post: {
+        operationId: 'restoreMigration',
+        summary:     'Put items back: `{"ids": ["<item id>", ...]}`. Only an item this runner applied is put back.',
+        responses:   { 200: { description: '`{ name, started, left }`.' }, 400: { description: 'No ids.' }, 409: { description: 'Nothing here applied any of them.' } },
+      },
+    },
+    '/system/counts': {
+      get: {
+        operationId: 'readSystemCounts',
+        summary:     'How many of each kind of thing there is, to compare before and after a migration (spec M8).',
+        description: 'Workspaces, conversation folders and rows, notes, labels, line labels, automations and their runs, Assistant messages, review documents, each secret store\'s key names and a hash of each value, and each preference document\'s fields. `hash` is the whole snapshot\'s; `unread` lists the kinds that could not be read.',
+        responses:   { 200: { description: '`{ counts, unread, hash }`.' } },
+      },
+    },
+    '/system/proof-key/rotate': {
+      post: {
+        operationId: 'rotateProofKey',
+        summary:     'A new key for the command proof; the current one becomes the previous, so what was just signed still holds.',
+        description: 'For an incident (a ticket used twice). external-services-api reads the key again within 30 s of the kubelet updating its mount, which takes up to about a minute; until then a ticket signed with the new key is refused, and commands run without credentials and say so.',
+        responses:   { 200: { description: '`{ rotated: true, at }`. Never a key.' } },
+      },
+    },
+    '/system/secret-owner': {
+      get: {
+        operationId: 'readSecretOwner',
+        summary:     'Which secret stores hold a GitHub token, by name, and which one DEV_SECRET_OWNER names.',
+        responses:   { 200: { description: '`{ holders, owner }`. No value is ever in it.' } },
+      },
+    },
     '/system/calls': {
       get: {
         operationId: 'readSystemCalls',
@@ -3739,6 +3834,8 @@ const OPENAPI = {
           '`guard` (multi-user phase 1) is the route guard: its `mode` (`report` or `enforce`), every caller `seen` by',
           'class, `wouldRefuse` keyed `<class> <route> <from>` with `n`, `status`, `why`, `first` and `last`, the',
           '`last` twenty one by one, and how many were `enforced` and how many it `failed` to decide.',
+          '`workspaceCompat` counts the calls a workspace\'s pod made on a person\'s route without a proof, which',
+          'passed as its owner: its `mode` (`compat`, `report` or `enforce`), the `count`, and the `calls` by route and workspace.',
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'The rates.' } },
@@ -3833,10 +3930,13 @@ const OPENAPI = {
           'missing or unknown (could not be read). `github`: how many secret stores hold GH_TOKEN (`holding`),',
           'whether DEV_SECRET_OWNER names one (`named`), and `conflict` when two hold it and nobody is named, which',
           'makes every such call 409; never a store\'s name. `cli`: whether the shared Claude login is',
-          'signed in and Antigravity installed, from the last /system/usage read. `attention` counts what a',
-          'person should act on. Never a value from a store. Read at most every 15 seconds for everyone.',
+          'signed in and Antigravity installed, from the last /system/usage read. `callers`: the route guard\'s',
+          'refusals, and `warn` while report mode is set where enforcing is the default. `proofs`: command tickets',
+          'redeemed and `reused`, with `warn` once one was used twice. `rolls`: the workspaces waiting to restart',
+          'onto a new pod template, and why. `attention` counts what a person should act on. Never a value from a',
+          'store. Read at most every 15 seconds for everyone.',
         ].join('\n'),
-        responses: { 200: { description: '`{ at, release, services, github, cli, attention }`' } },
+        responses: { 200: { description: '`{ at, release, services, github, cli, callers, proofs, rolls, attention }`' } },
       },
     },
     '/system/agent-tools': {
@@ -5499,6 +5599,9 @@ const OPENAPI = {
     },
   },
 };
+
+/** The spec as served: each operation with its route class (S3, route-guard.mjs), worked out on the first ask. */
+let openApiClassed = null;
 
 /** The edited prompt templates, by the action's key: what a button sends before the variables go in. */
 async function promptOverrides() {
@@ -10551,9 +10654,217 @@ const routeGuard = routeGuardFor({
   ownerUser: (owner) => callerClass.ownerUser(owner),
   tables:    () => [handlerRoutes, routes],
   setting:   () => devSettings().devApiCallerProof,
+  // A workspace's pod on a person's route without a proof (rev1, Edit 5): its owner, counted, until P1.6c.
+  workspaceSetting: () => devSettings().devApiWorkspaceProof,
+  // Whether the aggregator serves this cluster's pages, where an unset mode enforces once P1.4 ships: a 503 is an
+  // APIService that is there and down, which is no reason to stop guarding.
+  local:     async() => !!UI_AGG_HEALTH_GROUP && k8s(`/apis/${ UI_AGG_HEALTH_GROUP }`).then(() => true, (e) => Number(e?.status) === 503),
   shape:     shapeOf,
   log:       (line) => console.error(`[dev-api] guard: ${ line }`),
 });
+
+/*
+ * Multi-user phase 1's migrations (migrate-p1.mjs, P1.2): each planned, read, applied by its plan's hash and put
+ * back item by item, with the reports and results in dev-system/dev-migrations. Each migration's own module is
+ * handed what it reads and writes here; a step that brings one adds its line below.
+ */
+const WS_PERSON_READER = { namespace: NAMESPACE, name: 'external-services-api' };
+const migrateP1TokenDeps = () => ({
+  root:      WORKSPACES_ROOT,
+  fs,
+  path,
+  k8s,
+  instances: () => k8s(INSTANCES),
+  apps:      () => k8s(APPS),
+  users:     () => k8s('/apis/management.cattle.io/v3/users'),
+  hash:      (text) => crypto.createHash('sha256').update(text).digest('hex'),
+  inPod:     async(workspace, script, { asNode, proof = false } = {}) => inWorkspacePod(await wsPodReady(workspace, () => {}, 0, { wake: false }), workspace, script, asNode, { proof }),
+  works:     async({ token, rancher, workspace }) => {
+    const target = await wsPodReady(workspace, () => {}, 0, { wake: false }).catch(() => null);
+    const said = target ? String(await inWorkspacePod(target, workspace, firstWorkingTokenScript([token], [rancher])).catch(() => '')) : '';
+
+    return said.trim().split('\n').pop().startsWith(`${ token } `);
+  },
+  prepare: async(workspace) => {
+    await workspacePrepare(workspace, true);
+  },
+  reader:  WS_PERSON_READER,
+  service: EXT_SERVICES_URL,
+});
+const migrations = migrateP1For({
+  migrations: [
+    { ...MIGRATE_P1_PREVIEWS, deps: () => ({ k8s, instances: () => k8s(INSTANCES), groupVersion: UI_AGG_HEALTH_GROUP }) },
+    ...MIGRATE_P1_TOKENS.map((m) => ({ ...m, deps: migrateP1TokenDeps })),
+  ],
+  read: async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ MIGRATE_P1_CONFIGMAP }`).catch((e) => {
+    if (e?.status === 404) {
+      return null;
+    }
+    throw e;
+  }))?.data || {},
+  write: (name, value) => writeDoc(MIGRATE_P1_CONFIGMAP, name, value, { 'dev.rancher.io/kind': 'migrations' }),
+  hash:  (text) => crypto.createHash('sha256').update(text).digest('hex'),
+  log:   (line) => console.error(`[dev-api] migrations: ${ line }`),
+});
+
+/*
+ * node_modules by hard links from the owner's template, done here rather than in the pod (tree-links.mjs, P1.9a),
+ * since dev-api mounts every tree and the template and a pod will soon mount only its own tree; and the gate a
+ * workspace pod rolls through when its template changes (render-bundles.mjs calls it).
+ */
+function treeLinksRun(argv, { uid } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'ignore', 'pipe'], ...(process.getuid?.() === 0 && uid ? { uid, gid: uid } : {}) });
+    let stderr = '';
+
+    child.stderr.on('data', (d) => {
+      stderr = `${ stderr }${ d }`.slice(-2000);
+    });
+    child.on('error', (e) => resolve({ code: 1, stderr: String(e?.message || e) }));
+    child.on('close', (code) => resolve({ code: code ?? 1, stderr }));
+  });
+}
+
+const treeLinks = treeLinksFor({
+  fs,
+  path,
+  root:     WORKSPACES_ROOT,
+  run:      treeLinksRun,
+  owner:    async(workspace) => String((await installationNamed(workspace))?.metadata?.labels?.['dev.rancher.io/owner'] || ''),
+  standing: async() => String(await agentStandingOwner() || '').replace(/^dev-secrets-/, ''),
+});
+
+/** Whether an image is on the node a workspace's pod runs on; when it is not, a Job there pulls it, once. */
+async function treeLinksImageReady(workspace, image) {
+  const pod = ((await k8s(`/api/v1/namespaces/dev-${ workspace }/pods?labelSelector=${ encodeURIComponent(`${ LABEL_WORKSPACE }=${ workspace }`) }`)).items || [])[0];
+  const node = String(pod?.spec?.nodeName || '');
+
+  if (!node) {
+    return true;
+  }
+  // A node dev-api may not read is asked of the pre-pull Job instead, which answers the same question by pulling.
+  const names = ((await k8s(`/api/v1/nodes/${ node }`).catch(() => null))?.status?.images || []).flatMap((i) => i.names || []);
+
+  if (names.includes(image) || names.some((n) => image.includes('@') && n.endsWith(`@${ image.split('@')[1] }`))) {
+    return true;
+  }
+  const name = `dev-prepull-${ crypto.createHash('sha1').update(`${ node } ${ image }`).digest('hex').slice(0, 10) }`;
+  const jobs = `/apis/batch/v1/namespaces/${ NAMESPACE }/jobs`;
+  const job = await k8s(`${ jobs }/${ name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+  if (job?.status?.succeeded) {
+    await k8s(`${ jobs }/${ name }?propagationPolicy=Background`, { method: 'DELETE' }).catch(() => {});
+
+    return true;
+  }
+  if (!job) {
+    await k8s(jobs, {
+      method: 'POST',
+      body:   JSON.stringify({
+        apiVersion: 'batch/v1',
+        kind:       'Job',
+        metadata:   { name, namespace: NAMESPACE, labels: { 'dev.rancher.io/kind': 'prepull' } },
+        spec:       {
+          backoffLimit:            2,
+          ttlSecondsAfterFinished: 3600,
+          template:                {
+            spec: {
+              nodeName:                     node,
+              restartPolicy:                'Never',
+              automountServiceAccountToken: false,
+              securityContext:              { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: 'RuntimeDefault' } },
+              containers:                   [{
+                name: 'pull', image, command: ['true'], securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } },
+              }],
+            },
+          },
+        },
+      }),
+    });
+  }
+
+  return false;
+}
+
+const treeLinksGate = treeLinksGateFor({
+  idle: async(workspace) => {
+    const working = Object.values((await conversationDoc())?.items || {}).filter((row) => row?.workspace === workspace && row.alive && !row.resting);
+
+    if (working.length) {
+      return { idle: false, why: `${ working.length } conversation${ working.length === 1 ? '' : 's' } open on it` };
+    }
+    const target = await wsPodReady(workspace, () => {}, 0, { wake: false }).catch(() => null);
+    // Every command exec-ed into the pod is a child of nothing there; PID 1 and this probe are two of them.
+    const said = target ? String(await podExec(target.namespace, target.pod, 'workspace', ['/bin/sh', '-c', 'n=0; for s in /proc/[0-9]*/status; do grep -q "^PPid:[[:space:]]*0$" "$s" 2>/dev/null && n=$((n+1)); done; echo $((n-2))'])) : '0';
+    const busy = Number(said.trim().split('\n').pop()) || 0;
+
+    return busy > 0 ? { idle: false, why: `${ busy } command${ busy === 1 ? '' : 's' } running in its pod` } : { idle: true };
+  },
+  devShell: (workspace) => {
+    try {
+      return fs.readFileSync(path.join(WORKSPACES_ROOT, workspace, 'bin', 'dev-shell'), { encoding: 'utf8', flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW });
+    } catch (e) {
+      return e?.code === 'ENOENT' ? null : '';
+    }
+  },
+  relayout:   (workspace) => workspacePrepare(workspace, true),
+  imageReady: treeLinksImageReady,
+});
+
+/** A runner's answer as a route's: the body, or its refusal thrown with its status. */
+function migrationAnswered({ status, body }) {
+  if (status >= 400) {
+    throw Object.assign(new Error(body?.error || `migration refused (${ status })`), { status });
+  }
+
+  return body;
+}
+
+/**
+ * The M8 snapshot (P1.2, GET /system/counts): each kind read fresh, never from a cache that a count taken after a
+ * migration would be compared against, and nothing made that is not there (the notes database is counted only if
+ * it exists). A kind that could not be read is null, and listed in `unread`.
+ */
+async function systemCounts() {
+  const maybe = (load) => Promise.resolve().then(load).catch(() => null);
+  const dirs = (dir) => fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+  const strata = await maybe(async() => {
+    if (!fs.existsSync(path.join(STRATA_DIR, STRATA_STORES['']))) {
+      return { notes: [], labels: [], lineLabels: [] };
+    }
+    const db = await strataDb();
+    const all = (table) => Number(db.prepare(`SELECT COUNT(*) AS n FROM ${ table }`).get().n);
+
+    return { notes: all('notes'), labels: all('labels'), lineLabels: all('line_labels') };
+  });
+  const [workspaces, rows, automations, stores, prefs] = await Promise.all([
+    maybe(async() => (await k8s(`${ INSTANCES }?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`)).items || []),
+    maybe(async() => Object.keys((await conversationDoc(true))?.items || {})),
+    maybe(() => automationDefs(true)),
+    maybe(async() => (await secretStores.get(true)).items || []),
+    maybe(async() => {
+      const names = ((await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps`, { headers: { accept: 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1' } })).items || [])
+        .map((c) => String(c.metadata?.name || '')).filter((n) => n.startsWith('dev-prefs-'));
+
+      return Promise.all(names.map(async(name) => ({ name, fields: (await prefsWrites.read(name.slice('dev-prefs-'.length)))?.prefs || {} })));
+    }),
+  ]);
+
+  return migrateP1Counts({
+    workspaces,
+    conversationFolders: await maybe(() => dirs(path.join(AGENT_ROOT, '.home', '.claude', 'projects'))),
+    conversationRows:    rows,
+    notes:               strata?.notes ?? null,
+    labels:              strata?.labels ?? null,
+    lineLabels:          strata?.lineLabels ?? null,
+    automations,
+    automationRuns:      await maybe(() => autoRunNames().flatMap((name) => autoRuns(name))),
+    assistantMessages:   await maybe(() => assistantDoc(readStoreDoc(assistantFile())).messages),
+    reviewDocuments:     await maybe(() => dirs(reviewStore()).filter((name) => /^(?:[\w.-]+__[\w.-]+-)?pr-\d+$/.test(name) && fs.existsSync(path.join(reviewStore(), name, 'review')))),
+    stores:              stores && stores.map((st) => ({ name: String(st.metadata?.name || ''), data: st.data || {} })),
+    prefs,
+  }, (text) => crypto.createHash('sha256').update(text).digest('hex'));
+}
 
 /*
  * Step 13: a person's preferences written by key (PATCH /prefs/<owner>, prefs-writes.mjs), each write
@@ -10630,6 +10941,32 @@ const routes = [
   }, 'a'],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus(), 'a'],
+  // Multi-user phase 1 (P1.2): the migrations, each planned, applied by its plan's hash and put back by item, and the
+  // M8 counts to compare before and after one.
+  ['GET', /^\/system\/migrations$/, async() => ({ migrations: await migrations.list(), configMap: `${ NAMESPACE }/${ MIGRATE_P1_CONFIGMAP }` }), 'a'],
+  ['GET', /^\/system\/migrations\/([a-z0-9-]{1,60})$/, async(m) => migrationAnswered(await migrations.get(m[1])), 'a'],
+  ['POST', /^\/system\/migrations\/([a-z0-9-]{1,60})\/plan$/, async(m) => migrationAnswered(await migrations.plan(m[1])), 'a'],
+  ['POST', /^\/system\/migrations\/([a-z0-9-]{1,60})\/apply$/, async(m, url, body) => migrationAnswered(await migrations.apply(m[1], body || {})), 'a'],
+  ['POST', /^\/system\/migrations\/([a-z0-9-]{1,60})\/restore$/, async(m, url, body) => migrationAnswered(await migrations.restore(m[1], body || {})), 'a'],
+  ['GET', /^\/system\/counts$/, async() => systemCounts(), 'a'],
+  /*
+   * A new proof key (P1.6a): the current one becomes the previous, so a ticket or session signed a moment ago still
+   * holds. ext-api reads its mount every 30 s, and the kubelet updates the mount within about a minute; until both
+   * have, a ticket signed with the new key is refused at redeem, and commands run without credentials and say so.
+   */
+  ['POST', /^\/system\/proof-key\/rotate$/, async() => {
+    const secret = await k8s(WS_PROOF_KEY_PATH);
+    const written = await k8s(WS_PROOF_KEY_PATH, {
+      method: 'PUT', body: JSON.stringify({ ...secret, data: proofKeyRotate(crypto, secret.data || {}) }),
+    });
+
+    wsProofKeys = proofKeyParse(written?.data || {}) || wsProofKeys;
+
+    return { rotated: true, at: new Date().toISOString() };
+  }, 'a'],
+  // Which stores hold a GitHub token, by name, and which answers the calls nobody can place (P1.13, S22): the page
+  // asked Steve for every Secret in dev-system to find out.
+  ['GET', /^\/system\/secret-owner$/, async() => secretOwnerStateOf((await secretStores.get()).items || [], process.env.DEV_SECRET_OWNER || ''), 'a'],
   // Live dev Phase 5a: this release, and the copies of each release's source kept for a rollback.
   ['GET', /^\/system\/releases$/, async() => releaseCopyAnswer(), 'a'],
   ['GET', /^\/system\/external-services-api$/, async(m, url) => externalServicesStatus(url), 'a'],
@@ -10910,7 +11247,7 @@ const routes = [
       stores,
     };
   }, 'p'],
-  ['GET', /^\/openapi.json$/, async() => OPENAPI, 'p'],
+  ['GET', /^\/openapi.json$/, async() => (openApiClassed ||= routeGuardOpenApi(OPENAPI, [handlerRoutes, routes])), 'p'],
   ['GET', /^\/skills\/([a-z0-9-]+)$/, async(m) => readSkill(m[1]), 'p'],
   ['PUT', /^\/skills\/([a-z0-9-]+)$/, async(m, url, body) => {
     const saved = await saveSkill(m[1], body);
@@ -11179,6 +11516,19 @@ const routes = [
     const rancher = String(body?.rancher || '').replace(/\/+$/, '');
 
     wsSetup.tokens.set(m[1], { token, at: Date.now(), rancher: /^https?:\/\/[^'\s]+$/.test(rancher) ? rancher : '' });
+    // Kept in the person's own namespace (multi-user P1.6a), where the Rancher helper fetches it under a proof: only
+    // for the owner the aggregator vouched for, since where a call came from proves nobody.
+    const owner = String(owned?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+
+    if (owner && req.devCaller && owner === await secretOwnerOf(req).catch(() => '')) {
+      const userId = await wsPersonId(owner);
+
+      if (userId) {
+        await personNamespaceTokenWrite({
+          k8s, userId, owner, token, rancher: /^https?:\/\/[^'\s]+$/.test(rancher) ? rancher : '', reader: WS_PERSON_READER,
+        }).catch((e) => console.log(`[dev-api] keeping ${ owner }'s workspace token failed: ${ e?.status || '' } ${ String(e?.message || e).slice(0, 160) }`));
+      }
+    }
     wsSetupLoad();
     const record = wsSetup.records.get(m[1]);
 
@@ -11222,7 +11572,8 @@ const routes = [
       wsSetupSave(record);
     }
 
-    return { name: m[1], ...answer };
+    // The owner, so the page describes the token it mints as that person's workspace token (P1.6a).
+    return { name: m[1], ...answer, owner: String(claimed?.metadata?.labels?.['dev.rancher.io/owner'] || '') };
   }, 'p:ws1'],
   // A page is showing this workspace (step 11): it is not stopped for idleness while one says so (idle-stop.mjs).
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/presence$/, async(m) => {
@@ -11232,6 +11583,40 @@ const routes = [
   }, 'p:ws1'],
   // Prepare a workspace for a page that is opening it; cheap when it already is. `?force=1` redoes it.
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/prepare$/, async(m, url) => workspacePrepare(m[1], url.searchParams.get('force') === '1'), 'p:ws1'],
+  // node_modules linked from the owner's template of the lockfile's hash, and the template made from a tree's own
+  // install (tree-links.mjs, P1.9a): asked by that workspace's pod alone, which will not see the template itself.
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/node-modules$/, async(m, url) => treeLinks.install(m[1], url.searchParams.get('hash')), 'w:ws1'],
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/node-modules\/template$/, async(m, url) => treeLinks.template(m[1], url.searchParams.get('hash')), 'w:ws1'],
+  /*
+   * A ticket for one command in this workspace (multi-user P1.6a, rev1 section 2a): `{"origin": "dev-shell"|"page",
+   * "conversation"?}`, answered `{ ticket, expires }`, good once for ten seconds. Minted for dev-shell in the agent
+   * pod or for the page as a person, in the name of the workspace's owner as it is now; never for the workspace's
+   * own pod, whose bare shell is what the proof is there to tell apart. Never logged: it is a credential while it lasts.
+   */
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/proofs$/, async(m, url, body, req) => {
+    const origin = String(body?.origin || '');
+    const caller = await routeGuard.caller(req);
+    const wants = { 'dev-shell': 'agent', page: 'person' }[origin];
+
+    if (!wants) {
+      throw failure(400, 'Send {"origin": "dev-shell" or "page"}: dev-api mints the setup tickets itself.');
+    }
+    if (caller.class !== wants) {
+      throw failure(403, `A ${ origin } ticket is minted for ${ wants === 'agent' ? 'dev-shell in the agent pod' : 'a person\'s page' }, not for this caller.`);
+    }
+    const owner = String((await k8s(`${ INSTANCES }/${ m[1] }`).catch(() => null))?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+
+    if (!(owner ? (caller.names || []).includes(owner) : caller.admin === true)) {
+      throw failure(403, 'no such workspace here, or not yours');
+    }
+    if (!wsProofKeys) {
+      throw failure(503, 'No proof key is here yet; the command runs without one. Ask again in a minute.');
+    }
+
+    return proofMint({
+      crypto, keys: wsProofKeys, workspace: m[1], person: owner, origin, conversation: String(body?.conversation || ''),
+    });
+  }, 'p:ws1'],
   // Start or stop one: `{"running": true|false}`.
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/running$/, async(m, url, body) => workspaceRunning(m[1], body?.running !== false), 'p:ws1'],
   // Which nav group it is in: `{"role": "review"}`.
@@ -16789,7 +17174,7 @@ function stopResourceWatches() {
 // over (POST /workspaces/{name}/rancher-token).
 
 const WS_TERMINAL_MAP = 'dev-terminal';
-const WS_TERMINAL_FILES = ['shell.sh', 'terminal-tools.sh', 'claude-session.sh', 'claude-credentials.mjs', 'claude-defaults.mjs', 'tmux.conf', 'session-claude.md'];
+const WS_TERMINAL_FILES = ['shell.sh', 'terminal-tools.sh', 'claude-session.sh', 'claude-credentials.mjs', 'claude-defaults.mjs', 'tmux.conf', 'session-claude.md', 'dev-proof'];
 /** How long a pod is given to come up, clone and install, in one attempt. */
 const WS_POD_WAIT_MS = 20 * 60_000;
 const WS_EXEC_MS = 180_000;
@@ -18333,13 +18718,67 @@ async function wsPodReady(name, say, waitMs = WS_POD_WAIT_MS, { wanted = () => t
     : `Its pod did not start within ${ Math.round(waitMs / 60_000) } minutes.`);
 }
 
-/** One preparation script in the workspace's pod, as root or as the pane's user. */
-function inWorkspacePod(target, workspace, script, asNode = false) {
+/**
+ * The key dev-api signs the command proof's tickets with (workspace-proof.mjs; multi-user P1.6a, rev1 section 2a):
+ * the Secret dev-system/dev-proof-key, made here when it is missing and read again every minute, so a rotation made
+ * by another replica reaches this one. ext-api mounts the same Secret to check them. Never logged.
+ */
+let wsProofKeys = null;
+const WS_PROOF_KEY_PATH = `/api/v1/namespaces/${ NAMESPACE }/secrets/${ PROOF_KEY_SECRET }`;
+
+async function proofKeyEnsure() {
+  let secret = await k8s(WS_PROOF_KEY_PATH).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+  if (!secret) {
+    secret = await k8s(`/api/v1/namespaces/${ NAMESPACE }/secrets`, {
+      method: 'POST',
+      body:   JSON.stringify({
+        apiVersion: 'v1',
+        kind:       'Secret',
+        type:       'Opaque',
+        metadata:   { name: PROOF_KEY_SECRET, namespace: NAMESPACE, labels: { 'app.kubernetes.io/part-of': 'dev-extension' } },
+        data:       { current: proofKeyMake(crypto) },
+      }),
+    }).catch((e) => (e?.status === 409 ? k8s(WS_PROOF_KEY_PATH) : Promise.reject(e)));
+  }
+  wsProofKeys = proofKeyParse(secret?.data || {}) || wsProofKeys;
+
+  return wsProofKeys;
+}
+
+/** A setup ticket for `workspace`'s owner now, minted at the last moment: it is good for ten seconds. '' without a key. */
+async function wsSetupTicket(workspace) {
+  if (!wsProofKeys) {
+    return '';
+  }
+  const owner = String((await k8s(`${ INSTANCES }/${ workspace }`).catch(() => null))?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+
+  try {
+    return proofMint({
+      crypto, keys: wsProofKeys, workspace, person: owner, origin: 'setup',
+    }).ticket;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * One preparation script in the workspace's pod, as root or as the pane's user. With `proof`, it runs under the
+ * proof broker with a setup ticket (credentialProofScript), so the Rancher and GitHub helpers answer it; the ticket
+ * is minted right before the exec, and the wrapped script is never logged.
+ */
+async function inWorkspacePod(target, workspace, script, asNode = false, { proof = false } = {}) {
   const file = `/tmp/.dev-${ Date.now().toString(36) }${ crypto.randomBytes(3).toString('hex') }.sh`;
   const tree = workspaceTree(workspace);
-  const encoded = Buffer.from(asNode ? nodeScript(tree, script) : rootScript(tree, script), 'utf8').toString('base64');
+  const body = proof ? credentialProofScript(script, await wsSetupTicket(workspace)) : script;
+  const encoded = Buffer.from(asNode ? nodeScript(tree, body) : rootScript(tree, body), 'utf8').toString('base64');
 
   return podExec(target.namespace, target.pod, 'workspace', asNode ? nodeCommand(encoded, file) : rootCommand(encoded, file), WS_EXEC_MS);
+}
+
+/** The Rancher user an owner name stands for (person-id.mjs), '' for none. */
+async function wsPersonId(owner) {
+  return personIdOf(owner) || personIdOf(owner, await k8s('/apis/management.cattle.io/v3/users').catch(() => null)) || '';
 }
 
 /**
@@ -18349,7 +18788,21 @@ function inWorkspacePod(target, workspace, script, asNode = false) {
  * `handed` says a dashboard's token was among them, so one that does not work is said, not waited on.
  */
 async function wsRancherToken(target, workspace, host) {
-  const own = String(await inWorkspacePod(target, workspace, rancherTokenScript(host))).trim();
+  // The person's own kept token first (multi-user P1.6a): the helper fetches it from ext-api under the setup proof, so
+  // it is in no exec's arguments; dev-api reads only where it was minted, as one more Rancher to try it on.
+  const owner = String((await k8s(`${ INSTANCES }/${ workspace }`).catch(() => null))?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+  const userId = owner ? await wsPersonId(owner) : '';
+  const kept = userId ? await personNamespaceTokenRead({ k8s, userId }).catch(() => null) : null;
+
+  if (kept) {
+    const said = String(await inWorkspacePod(target, workspace, firstWorkingTokenScript([], [host, kept.rancher], { helper: true }), false, { proof: true })).trim().split('\n').pop() || '';
+    const [token = '', answered = ''] = said.split(' ');
+
+    if (PERSON_ID_TOKEN_SHAPE.test(token)) {
+      return { token, host: answered, handed: false };
+    }
+  }
+  const own = String(await inWorkspacePod(target, workspace, rancherTokenScript(host, { helper: true }), false, { proof: true })).trim();
 
   if (own) {
     return { token: own, host: '', handed: false };
@@ -18375,10 +18828,19 @@ async function wsRancherToken(target, workspace, host) {
   if (!tokens.length) {
     return { token: '', host: '', handed: !!handed };
   }
-  const said = String(await inWorkspacePod(target, workspace, firstWorkingTokenScript(tokens, [host, handed?.rancher || '']))).trim().split('\n').pop() || '';
+  const said = String(await inWorkspacePod(target, workspace, firstWorkingTokenScript(tokens, [host, handed?.rancher || ''], { helper: true }), false, { proof: true })).trim().split('\n').pop() || '';
   const [token = '', answered = ''] = said.split(' ');
+  const works = /^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/.test(token) ? token : '';
 
-  return { token: /^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/.test(token) ? token : '', host: answered, handed: !!handed };
+  // No tree holds a token any more, so one that works is kept for its person, where the helper finds it next time,
+  // in place of a kept one that no longer answers.
+  if (works && userId && works !== kept?.token) {
+    await personNamespaceTokenWrite({
+      k8s, userId, owner, token: works, rancher: answered || handed?.rancher || '', reader: WS_PERSON_READER,
+    }).catch((e) => console.log(`[dev-api] keeping ${ owner }'s workspace token failed: ${ e?.status || '' } ${ String(e?.message || e).slice(0, 160) }`));
+  }
+
+  return { token: works, host: answered, handed: !!handed };
 }
 
 /**
@@ -18410,8 +18872,8 @@ function wsCredentialHelper(workspace, instance) {
  * scripts, unchanged, until the step that contracts it.
  */
 async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } = {}, say = () => {}, { checkout = true, seed = true, strict = true } = {}) {
-  const step = async(what, script, marker, asNode = false) => {
-    const out = String(await inWorkspacePod(target, workspace, script, asNode));
+  const step = async(what, script, marker, asNode = false, opts = {}) => {
+    const out = String(await inWorkspacePod(target, workspace, script, asNode, opts));
 
     if (!out.includes(marker)) {
       throw new Error(`${ what } failed: ${ out.trim().slice(-200) || 'no answer from the pod' }`);
@@ -18442,10 +18904,10 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
     say('installing gh and jq');
     await step('Installing gh and jq', helper ? toolsScript(missing, { helper }) : toolsScript(missing), 'TOOLS-OK', true);
   }
-  if (helper) {
-    say('laying out the credential helper');
-    await step('Laying out the credential helper', credentialScript({ service: EXT_SERVICES_URL }), 'CREDENTIAL-OK', true);
-  }
+  // The Rancher helper always (multi-user P1.6a): no tree holds a Rancher token, so kubectl asks it, under the proof
+  // a dev-shell command carries. GitHub's helper as before, only where the workspace has it.
+  say('laying out the credential helper');
+  await step('Laying out the credential helper', credentialScript({ service: EXT_SERVICES_URL, github: !!helper }), 'CREDENTIAL-OK', true);
   const found = await wsRancherToken(target, workspace, host);
   const rancher = found.token;
 
@@ -18478,7 +18940,9 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
   say('writing its environment');
   await step('Writing the environment', environmentScript({
     workspace,
-    rancher,
+    // No token in it (spec 2.7.12): the script asks the helper, under this step's proof, only to check one answers.
+    rancher:       '',
+    rancherHelper: true,
     github,
     login,
     ...(helper ? { helper } : {}),
@@ -18488,7 +18952,7 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
     browserCdp: identity.leased ? `${ await cdpBase() }` : 'http://localhost:9222',
     githubCdp:  GITHUB_BROWSER_CDP,
     devApi:     DEV_API_FOR_PODS,
-  }), 'ENV-OK');
+  }), 'ENV-OK', false, { proof: true });
   if (!checkout) {
     return;
   }
@@ -18515,7 +18979,7 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
   });
 
   say('setting up the checkout');
-  let out = String(await inWorkspacePod(target, workspace, script, true));
+  let out = String(await inWorkspacePod(target, workspace, script, true, { proof: true }));
 
   // Not strict - a page opening the workspace - a clone or a pull request still landing is left for
   // next time, and the workspace is not remembered as prepared, so next time does it.
@@ -19429,6 +19893,9 @@ function wsTokenHolders(name, token) {
 const tokenRevoke = tokenRevokeFor({
   held:    wsTokensHeld,
   holders: wsTokenHolders,
+  // A token a person keeps in their own namespace (P1.6a) is theirs, never a removed workspace's to revoke.
+  kept:    async(token) => ((await k8s(`/api/v1/secrets?labelSelector=${ encodeURIComponent('dev.rancher.io/kind=workspace-token') }`)).items || [])
+    .some((st) => Buffer.from(st.data?.token || '', 'base64').toString('utf8').trim() === token),
   // Gone only when the copy can say so (null, not undefined) and no tree of it is left.
   gone:    (workspace) => kube.get('instances', workspace) === null && !fs.existsSync(path.join(WORKSPACES_ROOT, workspace)),
   fetch:   (...args) => fetch(...args),
@@ -20443,13 +20910,15 @@ const UI_AGG_HEALTH_GROUP = process.env.DEV_UI_AGG_GROUP_VERSION || '';
  */
 async function readSystemHealth() {
   const maybe = (promise) => promise.catch(() => undefined);
-  const [deployments, pods, apiServiceStatus, agentDeployment, agentPods, stores] = await Promise.all([
+  const [deployments, pods, apiServiceStatus, agentDeployment, agentPods, stores, credentials] = await Promise.all([
     maybe(k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments`).then((l) => (l.items || []).filter((d) => SYSTEM_HEALTH_DEPLOYMENTS.some((s) => s.id === d.metadata?.name)))),
     maybe(k8s(`/api/v1/namespaces/${ NAMESPACE }/pods`).then((l) => l.items || [])),
     UI_AGG_HEALTH_GROUP ? k8s(`/apis/${ UI_AGG_HEALTH_GROUP }`).then(() => 200, (e) => Number(e?.status) || 0) : Promise.resolve(undefined),
     k8s(`/apis/apps/v1/namespaces/${ AGENT_NAMESPACE }/deployments/${ AGENT_APP }`).catch((e) => (e?.status === 404 ? null : undefined)),
     maybe(k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/pods?labelSelector=app%3D${ AGENT_APP }`).then((l) => l.items || [])),
     maybe(secretStores.get().then((l) => l.items || [])),
+    // A command proof used twice (P1.6a), from external-services-api's count.
+    maybe(extServices.call('/system/credentials', { owner: '', what: 'credentials' })),
   ]);
 
   return systemHealthOf({
@@ -20464,6 +20933,8 @@ async function readSystemHealth() {
     owner:   process.env.DEV_SECRET_OWNER || '',
     usage:   planUsage.value,
     callers: routeGuard.recent(),
+    rolls:   treeLinksGate.report(),
+    credentials,
   });
 }
 
@@ -20619,6 +21090,20 @@ function scheduleHousekeeping(delay) {
 
 server.listen(PORT, () => {
   console.log(`[dev-api] listening on :${ PORT }`);
+
+  // The command proof's key (P1.6a), made if missing, and read again each minute for a rotation another replica made.
+  const proofKey = () => proofKeyEnsure().catch((e) => console.error(`[dev-api] the proof key could not be read: ${ e?.status || '' } ${ String(e?.message || '').slice(0, 120) }`));
+
+  proofKey();
+  setInterval(proofKey, 60_000);
+
+  // The caches and templates every tree shares, made and given to the trees' user here rather than by each
+  // workspace pod as root (tree-links.mjs, P1.9a).
+  const shared = treeLinksShared({ fs, path, root: WORKSPACES_ROOT });
+
+  for (const { dir, why } of shared.failed) {
+    console.error(`[dev-api] ${ dir } could not be made for the trees: ${ why }`);
+  }
 
   // The cluster's settings (dev-system/dev-settings), read now and kept current, so a loop below that needs one
   // (the live build's extensionRepo, the skills' skillsRepo) finds it set or knows it is not.

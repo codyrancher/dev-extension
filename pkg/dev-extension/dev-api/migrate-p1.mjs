@@ -1,0 +1,310 @@
+// Multi-user phase 1's migrations, run one way (designs/multi-user/phase1-plan.md, P1.2; spec.md M1 to M8).
+//
+// Each migration is a module of its own (migrate-p1-previews.mjs, migrate-p1-tokens.mjs, and the steps after them)
+// with the same three calls: `plan(deps)` reads and writes nothing and answers `{ items, counts, notes }`, naming
+// each object by uid and each file by path and what it will become; `apply(item, deps)` and `restore(item, deps)`
+// act on one item of a plan and answer `{ id, state, why? }`. This runner is what every one of them shares:
+//
+//   - plan: the report is kept in the ConfigMap dev-system/dev-migrations, under the migration's name, with the
+//     sha256 of its canonical JSON (M1). Planning again with nothing changed is the same hash and writes nothing.
+//   - apply: only the items of the newest kept report, and only when the request names that report's hash, so
+//     what is applied is exactly the list someone read (M2). In the report's order, one item at a time, each
+//     result kept as it lands. An item already applied, or found already done, is skipped, so a second apply
+//     calls nothing and writes nothing (M6).
+//   - restore: an item this runner applied is put back by the migration's own restore (M7); one it did not change
+//     is left alone.
+//   - counts: the M8 kinds, so the same snapshot before and after a migration is the check that nothing was lost.
+//
+// A run (apply, restore) can take minutes, since some items are checked in a workspace's pod, so it is started and
+// answered at once; GET /system/migrations shows each item's state as it lands.
+//
+// The registry names every phase 1 migration from the start, with the step that brings it, so a later step adds its
+// module without editing anyone's line here: until then it is listed as waiting.
+//
+// Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `migrateP1` or `MIGRATE_P1_`.
+// The ConfigMap and the migrations' own dependencies are handed in.
+
+/** Every phase 1 migration, in the order they are applied, and the step it comes with. */
+export const MIGRATE_P1_REGISTRY = [
+  { name: 'preview-sources', step: 'P1.3' },
+  { name: 'rancher-tokens', step: 'P1.6a' },
+  { name: 'github-tokens', step: 'P1.6b' },
+  { name: 'appinstance-values', step: 'P1.7' },
+  { name: 'grants', step: 'P1.8' },
+];
+/** The ConfigMap the reports and results are kept in, in dev-system. */
+export const MIGRATE_P1_CONFIGMAP = 'dev-migrations';
+/** Reports kept per migration, newest first: a restore finds the report its item was applied from. */
+export const MIGRATE_P1_KEEP = 3;
+/** A migration's kept text past this is cut to its newest report: a ConfigMap holds 1 MiB in all. */
+export const MIGRATE_P1_MAX_TEXT = 300_000;
+/** The states an item can be left in by apply that mean it needs nothing more. */
+const MIGRATE_P1_DONE = ['applied', 'already'];
+
+/** JSON with every object's keys sorted, so the same value always hashes the same. */
+export function migrateP1Canonical(value) {
+  if (Array.isArray(value)) {
+    return `[${ value.map(migrateP1Canonical).join(',') }]`;
+  }
+  if (value && typeof value === 'object') {
+    return `{${ Object.keys(value).filter((k) => value[k] !== undefined).sort().map((k) => `${ JSON.stringify(k) }:${ migrateP1Canonical(value[k]) }`).join(',') }}`;
+  }
+
+  return JSON.stringify(value ?? null);
+}
+
+/**
+ * The M8 snapshot: how many of each kind there are (each source a list or a count), and for a secret store its key names and each value's hash, for
+ * a preference document its field names. Sorted, and hashed whole, so two snapshots compare by one string. Each
+ * source is what server.mjs read; a source that could not be read is null and says so rather than counting zero.
+ */
+export function migrateP1Counts(sources, hash) {
+  const n = (list) => (Array.isArray(list) ? list.length : Number.isInteger(list) ? list : null);
+  const sorted = (list) => [...list].sort();
+  const stores = Array.isArray(sources.stores) ? Object.fromEntries(sources.stores.map((s) => [s.name, Object.fromEntries(sorted(Object.keys(s.data || {})).map((k) => [k, hash(String(s.data[k])).slice(0, 16)]))]).sort(([a], [b]) => a.localeCompare(b))) : null;
+  const prefs = Array.isArray(sources.prefs) ? Object.fromEntries(sources.prefs.map((p) => [p.name, sorted(Object.keys(p.fields || {}))]).sort(([a], [b]) => a.localeCompare(b))) : null;
+  const counts = {
+    workspaces:          n(sources.workspaces),
+    conversationFolders: n(sources.conversationFolders),
+    conversationRows:    n(sources.conversationRows),
+    notes:               n(sources.notes),
+    labels:              n(sources.labels),
+    lineLabels:          n(sources.lineLabels),
+    automations:         n(sources.automations),
+    automationRuns:      n(sources.automationRuns),
+    assistantMessages:   n(sources.assistantMessages),
+    reviewDocuments:     n(sources.reviewDocuments),
+    secretStores:        stores,
+    preferences:         prefs,
+  };
+  const unread = Object.keys(counts).filter((k) => counts[k] === null);
+
+  return { counts, unread, hash: hash(migrateP1Canonical(counts)) };
+}
+
+/**
+ * The runner. Handed in: `migrations` (each `{ name, title, plan, apply, restore, deps }`, `deps()` building that
+ * migration's dependencies when it runs), `read()` (the ConfigMap's data, each key's JSON text, {} when there is
+ * none; it throws when the ConfigMap cannot be read, so a failed read is never taken for an empty history),
+ * `write(name, value)` (one key, as JSON, the ConfigMap made when missing), `hash(text)` (sha256, hex) and `now()`.
+ * Each call answers `{ status, body }`; a refusal's body is `{ error }`.
+ */
+export function migrateP1For({
+  migrations = [], read, write, hash, now = () => Date.now(), log = () => {},
+}) {
+  const byName = new Map(migrations.map((m) => [m.name, m]));
+  const running = new Map();
+  const runs = new Set();
+
+  async function kept(name) {
+    const text = (await read())?.[name];
+
+    try {
+      const entry = text ? JSON.parse(text) : null;
+
+      return Array.isArray(entry?.reports) ? entry : { reports: [] };
+    } catch {
+      return { reports: [] };
+    }
+  }
+
+  async function keep(name, entry) {
+    const reports = entry.reports.slice(0, MIGRATE_P1_KEEP);
+
+    await write(name, { reports: JSON.stringify({ reports }).length > MIGRATE_P1_MAX_TEXT ? reports.slice(0, 1) : reports });
+  }
+
+  function answer(status, body) {
+    return { status, body };
+  }
+
+  /** What there is to say of one migration: its step, its newest plan, its items' states, and whether it runs. */
+  async function state(name, step) {
+    const m = byName.get(name);
+    const newest = (await kept(name)).reports[0] || null;
+    const results = Object.values(newest?.results || {}).reduce((sum, r) => ({ ...sum, [r.state]: (sum[r.state] || 0) + 1 }), {});
+
+    return {
+      name,
+      step,
+      title:   m?.title || '',
+      ready:   !!m,
+      running: running.get(name) || null,
+      planned: newest ? {
+        hash: newest.hash, at: newest.at, counts: newest.report?.counts || {}, items: (newest.report?.items || []).length, results,
+      } : null,
+    };
+  }
+
+  async function list() {
+    const named = new Set(MIGRATE_P1_REGISTRY.map((r) => r.name));
+    const extra = migrations.filter((m) => !named.has(m.name)).map((m) => ({ name: m.name, step: '' }));
+
+    return Promise.all([...MIGRATE_P1_REGISTRY, ...extra].map((r) => state(r.name, r.step)));
+  }
+
+  /** The newest plan with its items' states, for one migration. */
+  async function get(name) {
+    if (!byName.has(name) && !MIGRATE_P1_REGISTRY.some((r) => r.name === name)) {
+      return answer(404, { error: `No migration is called ${ name }.` });
+    }
+
+    return answer(200, { ...(await state(name, MIGRATE_P1_REGISTRY.find((r) => r.name === name)?.step || '')), report: (await kept(name)).reports[0] || null });
+  }
+
+  function usable(name) {
+    const m = byName.get(name);
+
+    if (!m) {
+      const step = MIGRATE_P1_REGISTRY.find((r) => r.name === name)?.step;
+
+      return answer(step ? 409 : 404, { error: step ? `${ name } comes with ${ step }, which this release does not have.` : `No migration is called ${ name }.` });
+    }
+    if (running.has(name)) {
+      return answer(409, { error: `${ name } is running; wait for it, then ask again.`, running: running.get(name) });
+    }
+
+    return null;
+  }
+
+  async function plan(name) {
+    const refused = usable(name);
+
+    if (refused) {
+      return refused;
+    }
+    const m = byName.get(name);
+    const report = await m.plan(await m.deps());
+    const digest = hash(migrateP1Canonical(report));
+    const entry = await kept(name);
+
+    if (entry.reports[0]?.hash === digest) {
+      return answer(200, { name, hash: digest, at: entry.reports[0].at, report, unchanged: true });
+    }
+    const at = new Date(now()).toISOString();
+
+    entry.reports.unshift({
+      hash: digest, at, report, results: {},
+    });
+    await keep(name, entry);
+
+    return answer(200, {
+      name, hash: digest, at, report,
+    });
+  }
+
+  /** Runs `step(item)` over items one at a time, keeping each result in the newest report as it lands. */
+  function run(name, kind, items, step) {
+    const progress = {
+      kind, started: new Date(now()).toISOString(), total: items.length, done: 0,
+    };
+
+    running.set(name, progress);
+    const done = (async() => {
+      try {
+        for (const { item, report } of items) {
+          let result;
+
+          try {
+            result = await step(item);
+          } catch (e) {
+            result = { id: item.id, state: 'failed', why: String(e?.message || e).slice(0, 200) };
+          }
+          const entry = await kept(name);
+          const into = entry.reports.find((r) => r.hash === report) || entry.reports[0];
+
+          if (into) {
+            into.results = { ...(into.results || {}), [item.id]: { ...result, id: item.id, at: new Date(now()).toISOString() } };
+            await keep(name, entry);
+          }
+          progress.done += 1;
+        }
+      } catch (e) {
+        log(`${ name }: ${ kind } stopped: ${ e?.message || e }`);
+      } finally {
+        running.delete(name);
+      }
+    })();
+
+    runs.add(done);
+    done.finally(() => runs.delete(done));
+
+    return done;
+  }
+
+  async function apply(name, { hash: asked } = {}) {
+    const refused = usable(name);
+
+    if (refused) {
+      return refused;
+    }
+    const newest = (await kept(name)).reports[0];
+
+    if (!newest) {
+      return answer(409, { error: `${ name } has no plan yet: plan it, read the report, then apply it by its hash.` });
+    }
+    if (!asked || String(asked) !== newest.hash) {
+      return answer(409, { error: `Apply names the plan it applies: the newest plan of ${ name } is ${ newest.hash }.`, hash: newest.hash });
+    }
+    const m = byName.get(name);
+    const items = (newest.report?.items || []).filter((item) => !MIGRATE_P1_DONE.includes(newest.results?.[item.id]?.state));
+
+    if (!items.length) {
+      return answer(200, {
+        name, hash: newest.hash, started: 0, skipped: (newest.report?.items || []).length,
+      });
+    }
+    const deps = await m.deps();
+
+    run(name, 'apply', items.map((item) => ({ item, report: newest.hash })), (item) => m.apply(item, deps));
+
+    return answer(202, {
+      name, hash: newest.hash, started: items.length, skipped: (newest.report?.items || []).length - items.length,
+    });
+  }
+
+  async function restore(name, { ids } = {}) {
+    const refused = usable(name);
+
+    if (refused) {
+      return refused;
+    }
+    if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== 'string')) {
+      return answer(400, { error: 'Restore names the items to put back: {"ids": ["<id>", ...]}.' });
+    }
+    const { reports } = await kept(name);
+    const items = [];
+    const left = [];
+
+    for (const id of new Set(ids)) {
+      // The newest report this runner applied the item from: that report's item says what to put back.
+      const report = reports.find((r) => r.results?.[id]?.state === 'applied' && (r.report?.items || []).some((i) => i.id === id));
+
+      if (report) {
+        items.push({ item: report.report.items.find((i) => i.id === id), report: report.hash });
+      } else {
+        left.push({ id, why: 'nothing here applied it' });
+      }
+    }
+    if (!items.length) {
+      return answer(409, { error: `Nothing here applied ${ left.map((l) => l.id).join(', ') } in ${ name }, so there is nothing to put back.`, left });
+    }
+    const m = byName.get(name);
+    const deps = await m.deps();
+
+    run(name, 'restore', items, (item) => m.restore(item, deps));
+
+    return answer(202, { name, started: items.length, left });
+  }
+
+  /** Settles once nothing is running: for tests, and for a release that waits for a run before it stops. */
+  async function idle() {
+    while (runs.size) {
+      await Promise.all([...runs]);
+    }
+  }
+
+  return {
+    list, get, plan, apply, restore, idle,
+  };
+}
