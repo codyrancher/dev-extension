@@ -258,7 +258,7 @@ test('the document: each service\'s state, unknown when it could not be read, th
 test('the route is served, read for everyone at most every 15 s, watched on the hub, and never a value from a store', () => {
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /\['GET', \/\^\\\/system\\\/health\$\/, async\(\) => systemHealth\.get\(\)\],/);
+  assert.match(server, /\['GET', \/\^\\\/system\\\/health\$\/, async\(\) => systemHealth\.get\(\), 'p'\],/);
   assert.match(server, /\[\/\^\\\/system\\\/health\$\/, 30_000\],/);
   assert.match(server, /'\/system\/health': \{/);
   assert.match(server, /const systemHealth = heldFor\(SYSTEM_HEALTH_HOLD_MS, readSystemHealth\);/);

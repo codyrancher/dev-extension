@@ -59,6 +59,7 @@ import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs'
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
+import { MU_P1 } from './multiuser-p1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -592,7 +593,7 @@ test('a body over the limit is a 413 and is not sent on; a get is counted as a r
 
 const objects = uiAggregatorObjects({ namespace: NS });
 
-test('the RBAC bodies: the process may impersonate users, groups, uids and exactly the extras it forwards; workspaces/scale is aggregated into admin and edit and bound to no one', () => {
+test('the RBAC bodies: the process may impersonate users, groups, uids and exactly the extras it forwards; workspaces/scale is bound to no one (aggregated into admin and edit until P1.5)', () => {
   assert.deepEqual(objects.clusterRole.rules, [
     {
       apiGroups: ['apiregistration.k8s.io'], resources: ['apiservices'], resourceNames: [`${ UI_AGG_VERSION }.${ UI_AGG_GROUP }`], verbs: ['get', 'patch'],
@@ -611,9 +612,8 @@ test('the RBAC bodies: the process may impersonate users, groups, uids and exact
   assert.deepEqual(objects.scalersRole, {
     apiVersion: 'rbac.authorization.k8s.io/v1',
     kind:       'ClusterRole',
-    metadata:   {
-      name: UI_AGG_SCALERS, labels: { app: UI_AGG_NAME, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
-    },
+    // Aggregated into admin and edit until P1.5 (multiuser-p1-no-aggregation.test.mjs).
+    metadata:   { name: UI_AGG_SCALERS, labels: { app: UI_AGG_NAME } },
     rules: [{ apiGroups: [UI_AGG_GROUP], resources: ['workspaces/scale'], verbs: ['get', 'patch', 'update'] }],
   });
   assert.ok(!all.some((o) => o.roleRef?.name === UI_AGG_SCALERS), 'bound to no one of its own');
@@ -767,7 +767,7 @@ test('the size budget holds, and dev-api and external-services-api carry none of
 
   // 70 KB since C4a, 80 KB since C4b (tests/ui-aggregator-api-size.test.mjs says why).
   // 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why).
-  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 92_000, 'ui-aggregator-api');
+  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length - MU_P1.aggregator < 92_000, 'ui-aggregator-api');
   assert.ok(JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length < 350_000, 'external-services-api');
   assert.ok(devApiAsSent() < 900_000, 'dev-api');
   // As B4c left it, but for C3's caller gate, C4a's callers' writes and C4b's automation writes, which

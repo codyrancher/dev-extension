@@ -34,13 +34,16 @@
  * dev-api's service proxy only for an open that learned the aggregator is absent: a socket cannot say
  * why its handshake was refused, so one through the aggregator that closes without opening is followed
  * by one GET of its path (ui-aggregator-stream.mjs), and only a 404 or a 503 nobody marked sends that
- * open the other way. The event stream, the transport for a chain that carries no socket at all, stays
- * on the service proxy: it is reached only when no socket opened on either road.
+ * open the other way. The event stream, the transport for a chain that carries no socket at all, is
+ * reached only when no socket opened on either road. Since P1.3 it opens through the aggregator's
+ * devapis/events/proxy/stream once this page's reads have found the aggregator there (devApiLoadUrl), so
+ * dev-api knows who subscribes; an EventSource cannot say why it failed, so one through the aggregator
+ * that fails before it opens sends the next open by the service proxy.
  */
 import { countPageCall, notePageStream } from './page-calls';
 import { shapeOf } from './call-counter.mjs';
 import {
-  DEV_API, devFetch, readRegistrarDoc, readWorkspaceStatusDoc,
+  DEV_API, devApiLoadUrl, devFetch, readRegistrarDoc, readWorkspaceStatusDoc,
 } from './api';
 import { backoffMs, wasStable, subscription } from './events-retry.mjs';
 import { uiAggStreamUrl, uiAggStreamProbe } from './ui-aggregator-stream.mjs';
@@ -109,6 +112,8 @@ let road: 'ui-aggregator-api' | 'dev-api' = 'ui-aggregator-api';
 let roadWhy = '';
 /** Asking why a socket through the aggregator did not open: nothing else is opened meanwhile. */
 let probing = false;
+/** The next event stream opens by dev-api's service proxy: the one before it, through the aggregator, failed before it opened. */
+let streamAround = false;
 
 /** Whether the page is in front of someone. A hidden tab polls nothing; the socket stays. */
 function visible(): boolean {
@@ -373,8 +378,9 @@ function notOpened(why: { absent: boolean, status: number, why: string }) {
 function endpoint(): string {
   if (transport === 'sse') {
     const paths = [...watches.keys()].map((path) => `sub=${ encodeURIComponent(path) }`).join('&');
+    const url = `${ DEV_API }/events/stream${ paths ? `?${ paths }` : '' }`;
 
-    return `${ DEV_API }/events/stream${ paths ? `?${ paths }` : '' }`;
+    return streamAround ? url : devApiLoadUrl(url);
   }
 
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
@@ -429,8 +435,12 @@ function closed() {
  * means closing this and opening another, which `sendSubscription` does.
  */
 function connectStream() {
+  const url = endpoint();
+  const on = url.startsWith(DEV_API) ? 'dev-api' : 'ui-aggregator-api';
+  let open = false;
+
   try {
-    stream = new EventSource(endpoint());
+    stream = new EventSource(url);
   } catch {
     stream = null;
     scheduleReconnect();
@@ -438,7 +448,14 @@ function connectStream() {
     return;
   }
   sent = subscription(watches.keys(), '').sent;
-  stream.onopen = opened;
+  stream.onopen = () => {
+    open = true;
+    streamAround = false;
+    notePageStream({
+      stream: 'hub', path: on, status: 200, why: '', at: new Date().toISOString(),
+    });
+    opened();
+  };
   stream.onmessage = (event: MessageEvent) => {
     heardAt = Date.now();
     if (typeof event.data === 'string') {
@@ -456,6 +473,7 @@ function connectStream() {
     } catch {
       // Already closed.
     }
+    streamAround = !open && on === 'ui-aggregator-api';
     closed();
   };
 }

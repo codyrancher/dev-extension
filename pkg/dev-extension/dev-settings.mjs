@@ -49,6 +49,9 @@ export const DEV_SETTINGS_KEYS = {
   suseLab: {
     env: 'DEV_SUSE_LAB', about: 'on or off: Show SUSE lab connections. Unset: on when one is connected',
   },
+  devApiCallerProof: {
+    env: 'DEV_API_CALLER_PROOF', about: 'report or enforce: whether dev-api refuses a caller its route does not allow, or serves it and counts it on /system/calls. Unset: report',
+  },
 };
 
 const DEV_SETTINGS_REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
@@ -140,7 +143,7 @@ function devSettingsTriageOwner(value, label) {
 /**
  * The settings from the ConfigMap's data and an env, each key checked and anything that does not
  * fit its shape taken as unset: `{ extensionRepo, skillsRepo, jiraBase, confluenceBase, jiraQueue,
- * releasePlanning, jiraTriageOwner, instanceAdminOrgs, labPage, suseLab }`.
+ * releasePlanning, jiraTriageOwner, instanceAdminOrgs, labPage, suseLab, devApiCallerProof }`.
  */
 export function devSettingsFrom(data = {}, env = {}) {
   return {
@@ -154,6 +157,7 @@ export function devSettingsFrom(data = {}, env = {}) {
     instanceAdminOrgs: [...new Set(devSettingsText(data, env, 'instanceAdminOrgs').split(/[\s,]+/).filter((id) => /^\d{1,12}$/.test(id)))],
     labPage:           /^\d{1,20}$/.test(devSettingsText(data, env, 'labPage')) ? devSettingsText(data, env, 'labPage') : '',
     suseLab:           ['on', 'off'].includes(devSettingsText(data, env, 'suseLab')) ? devSettingsText(data, env, 'suseLab') : '',
+    devApiCallerProof: ['report', 'enforce'].includes(devSettingsText(data, env, 'devApiCallerProof')) ? devSettingsText(data, env, 'devApiCallerProof') : '',
   };
 }
 

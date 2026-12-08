@@ -105,7 +105,7 @@ const unpackedSha = (keys) => sha(zlib.gunzipSync(Buffer.from(keys['server.mjs.g
 test('GET / answers { api: "ok", release } from the release read at start; its spec says so; the readiness probe still reads only its status', () => {
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /\['GET', \/\^\\\/\$\/, async\(\) => \(\{ api: 'ok', release: releaseCopyState\.release \}\)\],/);
+  assert.match(server, /\['GET', \/\^\\\/\$\/, async\(\) => \(\{ api: 'ok', release: releaseCopyState\.release \}\), 'h'\],/);
   // The spec's entry says the field, and that it is '' rather than a guess.
   const spec = server.slice(server.indexOf('    \'/\': {'), server.indexOf('    \'/whoami\': {'));
 
@@ -393,7 +393,7 @@ test('GET /system/releases lists the copies newest first, each key\'s size and s
   // The route, its spec, and what the answer carries (never the keys themselves).
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /\['GET', \/\^\\\/system\\\/releases\$\/, async\(\) => releaseCopyAnswer\(\)\],/);
+  assert.match(server, /\['GET', \/\^\\\/system\\\/releases\$\/, async\(\) => releaseCopyAnswer\(\), 'a'\],/);
   assert.match(server, /    '\/system\/releases': \{\n      get: \{\n        operationId: 'readReleases',/);
   const answer = server.slice(server.indexOf('function releaseCopyAnswer()'), server.indexOf('\n}\n', server.indexOf('function releaseCopyAnswer()')));
 
@@ -763,7 +763,8 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5a\'s piece
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
   // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
   // About 438,400 since the Releases page's route (2026-12-04): its line moved to 445,000.
-  assert.ok(devApiAsSent() < 445_000, `about 332,600, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04) (${ devApiAsSent() })`);
+  // About 452,700 since multi-user's route guard (phase 1's P1.1, 2026-12-08): its line moved to 460,000.
+  assert.ok(devApiAsSent() < 460_000, `about 332,600, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04) (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5aShare(devSource);
 

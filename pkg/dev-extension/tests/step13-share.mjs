@@ -54,7 +54,7 @@ export function step13Share(src) {
 
   return piece('const PREFS_PATCH_FIELDS = ', end('function prefsWritesFor(')) +
     piece('const prefsWrites = prefsWritesFor({', after('const prefsWrites = prefsWritesFor({', '});\n')) +
-    piece(route, after(route, 'prefsWrites.read(m[1]) ], ')) +
+    piece(route, after(route, "prefsWrites.read(m[1]), 'p:prefs1' ], ")) +
     piece(floor, after(floor, ' ], ')) +
     // To the end of the prefs entry: the `},` that closes it and the next entry's indent.
     piece('patch: {', after("'/prefs/{owner}': {", '\n    },\n    '), spec);

@@ -30,7 +30,7 @@ export function b4cShare(src) {
 
     return to - at;
   };
-  const route = "[ 'GET', /^\\/automations\\/events\\/shadow$/, async (m, url) => shadowAnswer(url) ], ";
+  const route = "[ 'GET', /^\\/automations\\/events\\/shadow$/, async (m, url) => shadowAnswer(url), 'p' ], ";
 
   if (!src.includes(route)) {
     throw new Error('step B4c\'s route is not where it was');

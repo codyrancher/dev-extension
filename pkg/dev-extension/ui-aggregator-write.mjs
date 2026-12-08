@@ -21,9 +21,22 @@
 // aggregator is not there to ask. A 404 or a 503 the apiserver answered for the object itself is marked
 // so by the aggregator (`answeredBy: 'apiserver'`): the object is gone, or the apiserver could not make
 // the change, and the same write through Steve would meet the same answer, so it is shown.
+//
+// Since P1.3 the page's reads of dev-api go the same way (`uiAggDevApiReadOr`, which devFetch calls for
+// any GET on dev-api's service proxy): to the aggregator's devapis/proxy, which passes them to dev-api
+// with the person, so that dev-api can tell who reads what before it refuses anyone it cannot (P1.4).
+// "Not there" for a read is three answers nobody marked: a 404 (no aggregator here), a 405 (an aggregator
+// released before P1.3, which refuses a GET there), and a 503 (it is not available, or dev-api could not
+// be reached from it). A 404 or a 405 before the aggregator has served a read holds for the rest of the
+// page's life (`uiAggReadRoad`): every later read goes by the service proxy without asking again. A 503
+// sends only that read the other way, since it is something down for a moment, and a page held on the old
+// road would lose its reads once dev-api refuses callers it cannot name there. So the road is chosen once
+// per page, and never changes after: `unknown`, then `aggregator` or `absent`. A browser that loads a URL by
+// itself (a picture, a video, a link, the hub's event stream, a preview's tarball) cannot fall back, so
+// those take the aggregator's road only once a read has found it there (`uiAggDevApiLoadUrl`).
 
 import {
-  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_NAMESPACE, UI_AGG_DEVAPIS, UI_AGG_PROXY, UI_AGG_ANSWERED_BY,
+  UI_AGG_GROUP, UI_AGG_GROUP_FIRST, UI_AGG_GROUP_NEUTRAL, UI_AGG_VERSION, UI_AGG_NAMESPACE, UI_AGG_DEVAPIS, UI_AGG_PROXY, UI_AGG_ANSWERED_BY,
 } from './ui-aggregator-api/names.mjs';
 import { shapeOf } from './call-counter.mjs';
 
@@ -115,6 +128,25 @@ export function uiAggDevApiUrl(url) {
   };
 }
 
+/** dev-api's service proxy on the local cluster, the base a page's read falls back to. */
+const UI_AGG_DEV_API_BASE = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
+
+/** The aggregator's devapis/proxy on the local cluster, under either group a cluster may serve it as. */
+const UI_AGG_DEVAPIS_AT = new RegExp(`^/k8s/clusters/local/apis/(?:${ [UI_AGG_GROUP_FIRST, UI_AGG_GROUP_NEUTRAL].map((g) => g.replace(/\./g, '\\.')).join('|') })/${ UI_AGG_VERSION }/namespaces/${ UI_AGG_NAMESPACE }/${ UI_AGG_DEVAPIS }/([a-z0-9][a-z0-9-]*)/${ UI_AGG_PROXY }(/[^?#]*)?(\\?[^#]*)?$`);
+
+/**
+ * A URL in the aggregator's devapis form as the same route on dev-api's service proxy, and any other URL
+ * as it is: the inverse of `uiAggDevApiUrl`, so a page may hand devFetch either and its road is chosen there.
+ *
+ * @param {string} url
+ * @returns {string}
+ */
+export function uiAggDevApiPlainUrl(url) {
+  const match = UI_AGG_DEVAPIS_AT.exec(String(url || ''));
+
+  return match ? `${ UI_AGG_DEV_API_BASE }/${ match[1] }${ match[2] || '' }${ match[3] || '' }` : url;
+}
+
 /**
  * Make one write to dev-api: through ui-aggregator-api, and by dev-api's service proxy only when it
  * never reached dev-api. Answers dev-api's answer, and throws what the path that answered threw. Each
@@ -134,6 +166,112 @@ export async function uiAggDevApiWriteOr({
   return (await uiAggTry({
     action: `${ method } ${ shapeOf(route) }`, name: route, viaAggregator, viaFallback, note, now, absent: uiAggDevApiAbsent,
   })).answer;
+}
+
+/** The statuses that mean the aggregator's road for reads is not there, when nobody marked them (P1.3). */
+export const UI_AGG_READ_ABSENT = [404, 405, 503];
+
+/**
+ * Which road this page's reads of dev-api take: `unknown` until the aggregator has answered one, then
+ * `aggregator`, or `absent` when the first it answered was a 404 or a 405 nobody marked. Either holds for
+ * the page's life. `why` says what made it absent.
+ */
+export const uiAggReadRoad = { state: 'unknown', why: '' };
+
+/** Whether a failed read through devapis/proxy never reached dev-api: one of the three, and not marked as dev-api's. */
+export function uiAggDevApiReadAbsent(error) {
+  return UI_AGG_READ_ABSENT.includes(Number(error?.status)) && !error?.[UI_AGG_ANSWERED_BY];
+}
+
+/**
+ * Make one read of dev-api: through ui-aggregator-api, and by dev-api's service proxy when the aggregator
+ * is not there for reads (see the top of this file), or when `ready()` answers false (the page does not
+ * know yet which group its cluster serves the aggregator as). Answers what the road that served it
+ * answered, and throws what it threw: dev-api's own failure (marked) and the person's 403 are shown, never
+ * sent again by the other road. Each read is noted as `{ resource: 'GET <route's shape>', path, status,
+ * why, at }`, which `window.__devCalls.reads()` lists.
+ *
+ * @param {{
+ *   route: string,
+ *   ready?: () => Promise<boolean>,
+ *   viaAggregator: () => Promise<any>, viaFallback: () => Promise<any>,
+ *   note?: (read: { resource: string, path: 'ui-aggregator-api' | 'dev-api', status: number, why: string, at: string }) => void,
+ *   now?: () => number,
+ * }} options
+ * @returns {Promise<any>}
+ */
+export async function uiAggDevApiReadOr({
+  route, ready = async() => true, viaAggregator, viaFallback, note = () => {}, now = () => Date.now(),
+}) {
+  const resource = `GET ${ shapeOf(route) }`;
+  const at = () => new Date(now()).toISOString();
+  const fallback = async(why) => {
+    try {
+      const answer = await viaFallback();
+
+      note({
+        resource, path: 'dev-api', status: 200, why, at: at(),
+      });
+
+      return answer;
+    } catch (e) {
+      note({
+        resource, path: 'dev-api', status: Number(e?.status) || 0, why: `${ why }; then dev-api: ${ String(e?.message || e) }`, at: at(),
+      });
+      throw e;
+    }
+  };
+
+  if (uiAggReadRoad.state === 'absent') {
+    return fallback(uiAggReadRoad.why);
+  }
+  if (!(await ready())) {
+    return fallback('which group ui-aggregator-api is served as is not known yet');
+  }
+  try {
+    const answer = await viaAggregator();
+
+    uiAggReadRoad.state = 'aggregator';
+    note({
+      resource, path: 'ui-aggregator-api', status: 200, why: '', at: at(),
+    });
+
+    return answer;
+  } catch (e) {
+    const status = Number(e?.status) || 0;
+
+    if (!uiAggDevApiReadAbsent(e)) {
+      // dev-api's own answer says the road is there; the apiserver's 403 or a network error says nothing of it.
+      if (e?.[UI_AGG_ANSWERED_BY] === 'dev-api') {
+        uiAggReadRoad.state = 'aggregator';
+      }
+      note({
+        resource, path: 'ui-aggregator-api', status, why: String(e?.message || e), at: at(),
+      });
+      throw e;
+    }
+    const why = `ui-aggregator-api answered ${ status }: ${ String(e?.message || e) }`;
+
+    // Only before the aggregator has served a read: after that a 404 is one being installed again, not one that is not there.
+    if (status !== 503 && uiAggReadRoad.state === 'unknown') {
+      Object.assign(uiAggReadRoad, { state: 'absent', why });
+    }
+
+    return fallback(why);
+  }
+}
+
+/**
+ * A URL on dev-api's local service proxy as a browser loads it by itself (an <img>, a <video>, a link, an
+ * EventSource, a preview's fetch): the aggregator's devapis form once this page's reads have found the
+ * aggregator there, and otherwise the URL as given, since nothing can fall back for those. Any other URL,
+ * another cluster's dev-api among them, is answered as it is.
+ *
+ * @param {string} url
+ * @returns {string}
+ */
+export function uiAggDevApiLoadUrl(url) {
+  return (uiAggReadRoad.state === 'aggregator' && uiAggDevApiUrl(url)?.url) || url;
 }
 
 /**

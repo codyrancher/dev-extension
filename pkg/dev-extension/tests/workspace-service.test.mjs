@@ -789,7 +789,7 @@ test('a stopped conversation sent something is resumed with it, not without it',
 
 test('the routes are there, and the setups are pushed and swept', () => {
   for (const route of [
-    "['POST', /^\\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req, { wait: Number(url.searchParams.get('wait')) || 0 })]",
+    "['POST', /^\\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req, { wait: Number(url.searchParams.get('wait')) || 0 }), 'p']",
     "['GET', /^\\/workspaces\\/setup$/",
     "['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/setup\\/retry$/",
     "['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/rancher-token$/",
@@ -997,7 +997,7 @@ test('every GitHub write a page makes goes through dev-api, which puts it on the
   assert.match(github.slice(github.indexOf('export async function rerunFailed(')), /^[\s\S]{0,400}writeGithub\('POST'/);
   assert.match(github.slice(github.indexOf('export async function markReadyForReview(')), /^[\s\S]{0,300}markReady\(repo, number\)/);
   assert.doesNotMatch(gh + rest, /method: 'POST'|method: 'PUT'|method: 'PATCH'|method: 'DELETE'/);
-  assert.match(source, /\['POST', \/\^\\\/github\\\/write\$\/, async\(m, url, body\) => ghWrite\(body\)\]/);
+  assert.match(source, /\['POST', \/\^\\\/github\\\/write\$\/, async\(m, url, body\) => ghWrite\(body\), 'p'\]/);
   // Since step B1 dev-api passes the write to external-services-api, which owns the store and puts
   // the write on it there.
   assert.match(slice('ghWrite'), /githubCall\('\/github\/write', \{ method: 'POST', body/);

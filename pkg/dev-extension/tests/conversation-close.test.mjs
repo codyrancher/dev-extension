@@ -73,7 +73,7 @@ test('the rail: Stop the agent in a running tab\'s menu, Close rests and is kept
 test('the rest route, end to end in the page\'s terms: dev-api, its spec, the aggregator, and the person\'s preference', () => {
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /\['POST', \/\^\\\/conversations\\\/\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\|p-\[a-z0-9-\]\+\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\)\\\/rest\$\/, async\(m\) => conversationRest\(m\[1\]\)\],/);
+  assert.match(server, /\['POST', \/\^\\\/conversations\\\/\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\|p-\[a-z0-9-\]\+\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\)\\\/rest\$\/, async\(m\) => conversationRest\(m\[1\]\), 'p:conv1'\],/);
   assert.match(server, /'\/conversations\/\{id\}\/rest': \{/);
   assert.match(server, /await agentsApiWrite\('\/conversations\/rest', \{ id \}\);/);
   assert.ok(uiAggDevApiAllowed('POST', '/conversations/p-lte-issue-19512-1/rest'), 'the aggregator forwards it');

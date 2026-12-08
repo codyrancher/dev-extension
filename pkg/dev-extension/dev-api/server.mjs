@@ -129,6 +129,9 @@ import {
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWriteName } from './caller-writes.mjs';
+import { callerClassFor } from './caller-class.mjs';
+import { objectOwnerFor } from './object-owner.mjs';
+import { routeGuardFor } from './route-guard.mjs';
 import { prefsWritesFor } from './prefs-writes.mjs';
 import {
   reviewDocsFor, reviewDocKeyed, reviewDocAlias, reviewDocTopic,
@@ -634,13 +637,17 @@ const inboundCalls = callCounter();
  * Empty for anything that is not a pod of a workspace - the browser's calls arrive from the
  * apiserver's own proxy - and empty for a workspace made before the label existed, both of
  * which leave the caller to the rules that were there before.
+ *
+ * Since multi-user phase 1 (P1.1) the pods at an address are looked up once for this and for the
+ * route guard's class of the caller (`callerClass.place`, caller-class.mjs), and held by the address and
+ * the pod's uid for 15 s: a pod's IP outlives one request and is reused when the pod is replaced, and a
+ * placement held a minute let a new pod at an old address answer as the old one.
  */
-const callerByIp = new Map();
 
 /**
  * The workspace Installation a request came from, as the two things read off it: its owner, and
  * the repository it works in (`spec.values.repo`, empty for the default). Both empty for a caller
- * that is not a workspace's pod.
+ * that is not a workspace's pod. The guard's class of the same caller is routeGuard.caller's.
  */
 async function callerOf(req) {
   const nobody = {
@@ -664,35 +671,20 @@ async function callerOf(req) {
     return nobody;
   }
 
-  const held = callerByIp.get(ip);
+  const placed = await callerClass.place(ip).catch(() => null);
+  const workspace = /^dev-(.+)$/.exec(placed?.namespace || '')?.[1] || '';
 
-  // A pod's IP outlives one request and is reused when the pod is replaced, so this is a short
-  // memo rather than a cache: long enough that a page of calls costs one lookup.
-  if (held && Date.now() - held.at < 60_000) {
-    return held.caller;
+  if (!workspace) {
+    return nobody;
   }
+  const instance = placed.instance;
 
-  const caller = await (async() => {
-    const pods = await k8s(`/api/v1/pods?fieldSelector=status.podIP%3D${ encodeURIComponent(ip) }&limit=2`).catch(() => null);
-    const namespace = pods?.items?.[0]?.metadata?.namespace || '';
-    const workspace = /^dev-(.+)$/.exec(namespace)?.[1] || '';
-
-    if (!workspace) {
-      return nobody;
-    }
-    const instance = await k8s(`${ INSTANCES }/${ encodeURIComponent(workspace) }`).catch(() => null);
-
-    return {
-      owner:      String(instance?.metadata?.labels?.['dev.rancher.io/owner'] || ''),
-      repo:       String(instance?.spec?.values?.repo || '').trim(),
-      workspace,
-      rancherUrl: String(instance?.spec?.values?.rancherUrl || '').trim(),
-    };
-  })().catch(() => nobody);
-
-  callerByIp.set(ip, { at: Date.now(), caller });
-
-  return caller;
+  return {
+    owner:      String(instance?.metadata?.labels?.['dev.rancher.io/owner'] || ''),
+    repo:       String(instance?.spec?.values?.repo || '').trim(),
+    workspace,
+    rancherUrl: String(instance?.spec?.values?.rancherUrl || '').trim(),
+  };
 }
 
 async function ownerOfCaller(req) {
@@ -3744,6 +3736,9 @@ const OPENAPI = {
           '`renewFailures`, `conflicts` (409s), `released`, `lastError` and `lastLoss`. `forwarded` is the writes',
           'this process passed to the holder, by route and the holder\'s status; `unreachable`, the ones answered',
           '503 because no holder could be reached, by route; `refused`, by route and why (`hop`: passed on already).',
+          '`guard` (multi-user phase 1) is the route guard: its `mode` (`report` or `enforce`), every caller `seen` by',
+          'class, `wouldRefuse` keyed `<class> <route> <from>` with `n`, `status`, `why`, `first` and `last`, the',
+          '`last` twenty one by one, and how many were `enforced` and how many it `failed` to decide.',
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'The rates.' } },
@@ -10496,6 +10491,70 @@ async function syncAutomationsFromRepo() {
   }
 }
 
+/** An Installation by name: the informer's copy when it can say, else the apiserver; null when there is none. */
+async function installationNamed(name) {
+  const held = kube.get('instances', name);
+
+  return held !== undefined ? held : k8s(`${ INSTANCES }/${ encodeURIComponent(name) }`).catch(() => null);
+}
+
+/**
+ * Whom the agent pod acts as in phase 1: DEV_SECRET_OWNER, or the one secret store when there is one, the same
+ * answer secretFromList gives a call nobody can place. Phase 2 names each person's agent pod and this goes (I5).
+ */
+async function agentStandingOwner() {
+  if (process.env.DEV_SECRET_OWNER) {
+    return process.env.DEV_SECRET_OWNER;
+  }
+  const stores = (await secretStores.get().catch(() => null))?.items || [];
+
+  return stores.length === 1 ? String(stores[0].metadata?.name || '') : '';
+}
+
+/*
+ * Who each caller is, whose each named object is, and what each route lets each caller do (multi-user phase 1,
+ * P1.1: caller-class.mjs, object-owner.mjs, route-guard.mjs). Decided before every route, every socket and every
+ * hub subscription, and counted on /system/calls as `guard`; refused only once DEV_API_CALLER_PROOF or the
+ * devApiCallerProof setting says `enforce`. dev-api's ClusterRole lets it create SubjectAccessReviews and read
+ * Rancher's users; until a page has written that, every administrator check is unknown, and counted as such.
+ *
+ * Every route in `routes` carries its class last (route-guard.mjs has the grammar): `h` the health check, `p` a
+ * person's (with `:<kind><group>` when it names an object), `a` an administrator's, `w` a workspace's or the agent's
+ * pod's, `s` another dev-api's. tests/multiuser-p1-route-classes.test.mjs fails for a route without one.
+ */
+const callerClass = callerClassFor({
+  pods: async(ip) => (await k8s(`/api/v1/pods?fieldSelector=${ encodeURIComponent(`status.podIP=${ ip },status.phase!=Succeeded,status.phase!=Failed`) }&limit=5`)).items || [],
+  instance: installationNamed,
+  tool:     (namespace) => !!kube.get('toolNamespaces', namespace),
+  // Only a pod the informer watches can be seen to go; any other is held for its 15 s.
+  gone:     (placed) => {
+    const held = placed.watched ? kube.get('wsPods', `${ placed.namespace }/${ placed.pod }`) : undefined;
+
+    return held === undefined ? undefined : !held || held.metadata?.uid !== placed.uid;
+  },
+  peer:     holderPeerAt,
+  users:    async() => (await k8s('/apis/management.cattle.io/v3/users')).items || [],
+  review:   async(spec) => (await k8s('/apis/authorization.k8s.io/v1/subjectaccessreviews', {
+    method: 'POST', body: JSON.stringify({ apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec }),
+  })).status,
+  standingOwner:  agentStandingOwner,
+  agentNamespace: AGENT_NAMESPACE,
+  agentApp:       AGENT_APP,
+  previewApp:     PREVIEW_APP,
+});
+
+const routeGuard = routeGuardFor({
+  classify: (req) => callerClass.of({
+    person: req.devCaller || null, ip: req.socket?.remoteAddress, hop: req.headers?.[WRITE_FORWARD_HOP], from: req.headers?.[WRITE_FORWARD_FROM],
+  }),
+  objectOf:  objectOwnerFor({ instance: installationNamed }),
+  ownerUser: (owner) => callerClass.ownerUser(owner),
+  tables:    () => [handlerRoutes, routes],
+  setting:   () => devSettings().devApiCallerProof,
+  shape:     shapeOf,
+  log:       (line) => console.error(`[dev-api] guard: ${ line }`),
+});
+
 /*
  * Step 13: a person's preferences written by key (PATCH /prefs/<owner>, prefs-writes.mjs), each write
  * told to the hub so the person's other tabs have it without asking, and who wrote them recorded
@@ -10523,16 +10582,16 @@ const routes = [
    * off its own mount at start), so a release can be checked by asking it: '' when that cannot be
    * vouched for. The probe reads the status only, so the field costs it nothing.
    */
-  ['GET', /^\/$/, async() => ({ api: 'ok', release: releaseCopyState.release })],
+  ['GET', /^\/$/, async() => ({ api: 'ok', release: releaseCopyState.release }), 'h'],
   // What is running and what needs a person's attention, for every page's status chip (system-health.mjs).
-  ['GET', /^\/system\/health$/, async() => systemHealth.get()],
+  ['GET', /^\/system\/health$/, async() => systemHealth.get(), 'p'],
   // How the agent pod's install of Claude Code is going (agents-api's /tools, seed/agent/agent-tools.mjs): what the
   // sign-in shows while it waits out a first boot's install rather than failing its pane's start (lap 6's T1).
   ['GET', /^\/system\/agent-tools$/, async() => {
     const { version, ...tools } = (await agentsApi('/tools')) || {};
 
     return { at: new Date().toISOString(), ...tools };
-  }],
+  }, 'p'],
   // -- Conversations -------------------------------------------------------------------------
   //
   // What every claude in the agent pod is doing, and how many times each has stopped
@@ -10567,13 +10626,13 @@ const routes = [
   ['GET', /^\/system\/calls$/, async(m, url) => {
     const minutes = Number(url.searchParams.get('minutes')) || 5;
 
-    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport() };
-  }],
+    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report() };
+  }, 'a'],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
-  ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus()],
+  ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus(), 'a'],
   // Live dev Phase 5a: this release, and the copies of each release's source kept for a rollback.
-  ['GET', /^\/system\/releases$/, async() => releaseCopyAnswer()],
-  ['GET', /^\/system\/external-services-api$/, async(m, url) => externalServicesStatus(url)],
+  ['GET', /^\/system\/releases$/, async() => releaseCopyAnswer(), 'a'],
+  ['GET', /^\/system\/external-services-api$/, async(m, url) => externalServicesStatus(url), 'a'],
   ['GET', /^\/system\/stats$/, async() => {
     let memTotal = 0;
     let memUsed = 0;
@@ -10602,7 +10661,7 @@ const routes = [
     return {
       memTotal, memUsed, diskTotal, diskUsed, ok: !!(memTotal || diskTotal),
     };
-  }],
+  }, 'p'],
   /*
    * How much of the plan's weekly allowance is gone: the bar above the machine's two.
    *
@@ -10637,7 +10696,7 @@ const routes = [
     }
 
     return planUsage.value || { claude: null, agy: null, at: '', ok: false };
-  }],
+  }, 'p'],
   /*
    * The conversations as agents-api computes them, passed through with its version: the list the
    * document below is folded from, with the orphans the document leaves out.
@@ -10646,10 +10705,10 @@ const routes = [
     const workspace = url.searchParams.get('workspace') || '';
 
     return agentsApi(workspace ? `/conversations?workspace=${ encodeURIComponent(workspace) }` : '/conversations');
-  }],
-  ['GET', /^\/conversations$/, async(m, url) => conversationsAnswer(url)],
+  }, 'p'],
+  ['GET', /^\/conversations$/, async(m, url) => conversationsAnswer(url), 'p'],
   // The Assistant's feed (assistant-messages.mjs): what dev-api said to the person, and the agents asking them now.
-  ['GET', /^\/assistant$/, async() => assistantAnswer(readStoreDoc(assistantFile()), Object.values((await conversationDoc()).items || {}))],
+  ['GET', /^\/assistant$/, async() => assistantAnswer(readStoreDoc(assistantFile()), Object.values((await conversationDoc()).items || {})), 'p'],
   // An ask's picks, posted by its agent from the agent pod (step 2b): checked, kept as one Idea per ask, pushed.
   ['POST', /^\/assistant\/messages$/, async(m, url, body) => {
     const { message, error } = suggestionMessage(body || {}, url.searchParams.get('conversation') || '');
@@ -10660,7 +10719,7 @@ const routes = [
     assistantChange((doc) => upsertMessage(doc, message));
 
     return { ok: true, key: message.key, picks: message.picks.length };
-  }],
+  }, 'p'],
   ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => {
     const held = (await conversationDoc()).items?.[m[1]];
 
@@ -10669,14 +10728,14 @@ const routes = [
     }
 
     return { conversation: held, ...freshness() };
-  }],
+  }, 'p:conv1'],
   // The sequence, read off the hook's own log rather than from a log of our own. The id pattern
   // is spelled out rather than `[^/]+` because this one interpolates into a path.
   ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/events$/, async(m, url) => {
     const held = agentsHeld.conversations.get(m[1]);
 
     return { id: m[1], ...hookEvents(m[1], Number(url.searchParams.get('limit') || 50), held?.stamped ? held.born : '') };
-  }],
+  }, 'p:conv1'],
   // Look now: a list agents-api reads after this ask, not one it made a moment before. Two callers:
   // the hook's doorbell, rung right after it wrote the state file of a turn that started or stopped, and a
   // page that has just set an agent working - without it the card it put aside comes back at the
@@ -10686,7 +10745,7 @@ const routes = [
     await listingTick({ fresh: true });
 
     return conversationsAnswer(new URL('http://dev-api/conversations'));
-  }],
+  }, 'p'],
   // The hook's doorbell: the same look, answered before it is done. The hook runs inside claude's
   // turn - on UserPromptSubmit claude waits for it before the turn starts - and a refresh answers
   // only after agents-api's fresh read, about two seconds, so a hook asking that held every prompt
@@ -10700,7 +10759,7 @@ const routes = [
       .catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
 
     return { rung: true };
-  }],
+  }, 'w'],
   /*
    * A conversation's lifecycle, as the page asks for it (refactor step A4b): make one, rename it,
    * end it, queue a message for it or take one back out, give it context, start its pane, fork it,
@@ -10710,25 +10769,25 @@ const routes = [
    * than at the next read. The id pattern is spelled out, as for /events, because it reaches a
    * path in the agent pod.
    */
-  ['POST', /^\/conversations$/, async(m, url, body) => conversationCreate(body)],
-  ['PATCH', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m, url, body) => conversationRename(m[1], body)],
-  ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => conversationEnd(m[1])],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationQueue(m[1], body)],
-  ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationUnqueue(m[1], body)],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/context$/, async(m, url, body) => conversationContext(m[1], body)],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/start$/, async(m, url, body) => conversationStart(m[1], body)],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/rest$/, async(m) => conversationRest(m[1])],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/fork$/, async(m, url, body) => conversationFork(m[1], body)],
-  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/screen$/, async(m, url) => conversationScreen(m[1], url.searchParams.get('lines'))],
+  ['POST', /^\/conversations$/, async(m, url, body) => conversationCreate(body), 'p'],
+  ['PATCH', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m, url, body) => conversationRename(m[1], body), 'p:conv1'],
+  ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => conversationEnd(m[1]), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationQueue(m[1], body), 'p:conv1'],
+  ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationUnqueue(m[1], body), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/context$/, async(m, url, body) => conversationContext(m[1], body), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/start$/, async(m, url, body) => conversationStart(m[1], body), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/rest$/, async(m) => conversationRest(m[1]), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/fork$/, async(m, url, body) => conversationFork(m[1], body), 'p:conv1'],
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/screen$/, async(m, url) => conversationScreen(m[1], url.searchParams.get('lines')), 'p:conv1'],
   /*
    * A conversation's pane, as the page uses it (refactor step A5a): typed into, its keys pressed,
    * the chat's reads in its place and the thinking setting, each one call through agents-api where
    * the page exec'd. An image is the imperative route in the handler below, since its body is bytes.
    */
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/type$/, async(m, url, body) => conversationType(m[1], body)],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/keys$/, async(m, url, body) => conversationKeys(m[1], body)],
-  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/read$/, async(m, url) => conversationRead(m[1], url)],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/thinking$/, async(m, url, body) => conversationThinking(m[1], body)],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/type$/, async(m, url, body) => conversationType(m[1], body), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/keys$/, async(m, url, body) => conversationKeys(m[1], body), 'p:conv1'],
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/read$/, async(m, url) => conversationRead(m[1], url), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/thinking$/, async(m, url, body) => conversationThinking(m[1], body), 'p:conv1'],
   /*
    * A conversation's terminal is a WebSocket (serveTerminal, step A5b), served from the upgrade. A
    * plain GET of it is one whose Upgrade was dropped on the way, and says so where a browser's
@@ -10736,19 +10795,19 @@ const routes = [
    */
   ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/[A-Za-z0-9_-]+)?$/, async() => {
     throw failure(426, 'A conversation\'s terminal is a WebSocket: open it with an Upgrade. If one was sent, something between the page and dev-api dropped it.');
-  }],
+  }, 'p:conv1'],
   // Its chat's push is one too (serveChat, step A5c); `/agents-api/chat` is the same read, asked for.
   ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/[A-Za-z0-9_-]+)?$/, async() => {
     throw failure(426, 'A conversation\'s chat is pushed on a WebSocket: open it with an Upgrade, or read it with GET /agents-api/chat.');
-  }],
-  ['GET', /^\/templates$/, async() => ({ templates: await apps() })],
+  }, 'p:conv1'],
+  ['GET', /^\/templates$/, async() => ({ templates: await apps() }), 'p'],
   // What a workspace is laid out from: the extension's own files, with the skills, rules and
   // CLAUDE.md from the skills repository over them. Served because an exec command is URL
   // arguments and this is most of a megabyte.
-  ['GET', /^\/agent-seed$/, async() => agentSeed()],
-  ['GET', /^\/agent-seed\/version$/, async() => ({ version: await seedVersion() })],
+  ['GET', /^\/agent-seed$/, async() => agentSeed(), 'w'],
+  ['GET', /^\/agent-seed\/version$/, async() => ({ version: await seedVersion() }), 'w'],
   // Where the rollout of the last seed that moved is: pushed as each workspace is prepared.
-  ['GET', /^\/agent-seed\/rollout$/, async() => seedRolloutAnswer()],
+  ['GET', /^\/agent-seed\/rollout$/, async() => seedRolloutAnswer(), 'p'],
   // Which repository and where it came from (Settings → Skills); `?check=1` reads it again now.
   ['GET', /^\/skills$/, async(m, url) => {
     if (url?.searchParams?.get('check')) {
@@ -10760,8 +10819,8 @@ const routes = [
     return {
       skills: await listSkills(), version: await seedVersion(), ...devSettingsSkills(devSettings(), aiSkillsDefaultRepo), default: aiSkillsDefaultRepo, failure: aiSkillsFailure,
     };
-  }],
-  ['GET', /^\/actions$/, async() => ({ actions: await actionsDocRead() })],
+  }, 'p'],
+  ['GET', /^\/actions$/, async() => ({ actions: await actionsDocRead() }), 'p'],
   ['PUT', /^\/actions$/, async(m, url, body) => {
     const doc = body?.actions;
 
@@ -10774,8 +10833,8 @@ const routes = [
     await actionsDocWrite(doc);
 
     return { ok: true };
-  }],
-  ['GET', /^\/prompts$/, async() => ({ prompts: await promptOverrides() })],
+  }, 'a'],
+  ['GET', /^\/prompts$/, async() => ({ prompts: await promptOverrides() }), 'p'],
   // A key is a skill's name or an action's method name, and the methods are camelCase
   // (`reviewAgain`), so a lowercase-only pattern answered every action's save with a 404.
   ['PUT', /^\/prompts\/([A-Za-z0-9-]+)$/, async(m, url, body) => {
@@ -10787,12 +10846,12 @@ const routes = [
     await writeConfigValue(`prompt__${ m[1] }`, template);
 
     return { ok: true };
-  }],
+  }, 'a'],
   ['DELETE', /^\/prompts\/([A-Za-z0-9-]+)$/, async(m) => {
     await writeConfigValue(`prompt__${ m[1] }`, null).catch(() => {});
 
     return { ok: true };
-  }],
+  }, 'a'],
   /*
    * Who is calling, as far as this service can tell.
    *
@@ -10850,16 +10909,16 @@ const routes = [
       owner:         (process.env.DEV_SECRET_OWNER || '').trim(),
       stores,
     };
-  }],
-  ['GET', /^\/openapi.json$/, async() => OPENAPI],
-  ['GET', /^\/skills\/([a-z0-9-]+)$/, async(m) => readSkill(m[1])],
+  }, 'p'],
+  ['GET', /^\/openapi.json$/, async() => OPENAPI, 'p'],
+  ['GET', /^\/skills\/([a-z0-9-]+)$/, async(m) => readSkill(m[1]), 'p'],
   ['PUT', /^\/skills\/([a-z0-9-]+)$/, async(m, url, body) => {
     const saved = await saveSkill(m[1], body);
 
     kickSeedRollout();
 
     return saved;
-  }],
+  }, 'a'],
   ['POST', /^\/skills\/([a-z0-9-]+)\/reset$/, async(m, url, body) => {
     if (!SKILL_NAME.test(m[1])) {
       throw failure(400, 'Not a skill name.');
@@ -10873,7 +10932,7 @@ const routes = [
     kickSeedRollout();
 
     return { ok: true, version: await seedVersion() };
-  }],
+  }, 'a'],
   // One piece of a comment's evidence, on GitHub's CDN and ready to embed. The review panel asks
   // for this as it submits, so a screenshot or a recording lands in the comment itself rather
   // than as a sentence naming a path nobody reading the PR can reach.
@@ -10891,7 +10950,7 @@ const routes = [
     return {
       href, cached, name: path.basename(file), kind: attachmentKind(file),
     };
-  }],
+  }, 'p'],
   // Ask for a run of an automation from inside the cluster - the "On an API call" trigger
   // (agent-defs.ts). The run starts here and now, as every automation's does; `note` rides along
   // into its record. The path is the old one, kept for the scripts that already call it.
@@ -10899,16 +10958,16 @@ const routes = [
     const answer = await requestAutoRun(m[1], { note: body?.note }, 'api');
 
     return { queued: true, run: answer.run };
-  }],
-  ['GET', /^\/agents\/([a-z0-9-]+)\/runs$/, async(m) => ({ runs: autoRuns(m[1]) })],
+  }, 'p'],
+  ['GET', /^\/agents\/([a-z0-9-]+)\/runs$/, async(m) => ({ runs: autoRuns(m[1]) }), 'p'],
   /*
    * The Automations page: the events log and the runs (see the Automations section below).
    *
    * Fixed paths first, so that no automation's name can be read as one of them; the editor
    * refuses those names anyway.
    */
-  ['GET', /^\/automations\/events$/, async(m, url) => automationEventsAnswer(url)],
-  ['GET', /^\/automations\/events\/shadow$/, async(m, url) => shadowAnswer(url)],
+  ['GET', /^\/automations\/events$/, async(m, url) => automationEventsAnswer(url), 'p'],
+  ['GET', /^\/automations\/events\/shadow$/, async(m, url) => shadowAnswer(url), 'p'],
   ['GET', /^\/automations\/events\/([a-z]{2}-[0-9a-f]{12})$/, async(m) => {
     autoFresh();
     const event = auto.events.find((e) => e.id === m[1]);
@@ -10918,7 +10977,7 @@ const routes = [
     }
 
     return { event: { ...event, muted: autoMuted(event) } };
-  }],
+  }, 'p'],
   // Read GitHub now rather than at the end of the three minutes. Recorded by whichever process
   // holds the lease, so the answer may be "asked"; the log shows the result.
   ['POST', /^\/automations\/events\/poll$/, async() => {
@@ -10931,7 +10990,7 @@ const routes = [
     auto.pollNext = 0;
 
     return { polled: false };
-  }],
+  }, 'p'],
   ['PUT', /^\/automations\/mutes$/, async(m, url, body) => {
     const list = Array.isArray(body?.workspaces) ? body.workspaces : [];
     const mutes = [...new Set(list.filter((w) => typeof w === 'string' && /^[a-z0-9][a-z0-9-]{0,120}$/.test(w)))].sort();
@@ -10944,29 +11003,29 @@ const routes = [
     }
 
     return { mutes };
-  }],
-  ['GET', /^\/vpn$/, async() => vpnStatus()],
-  ['POST', /^\/vpn\/request$/, async(m, url, body, req) => vpnRequest(req, body || {}, url.searchParams.get('wait'))],
-  ['POST', /^\/vpn\/login$/, async(m, url, body, req) => vpnLogin(req, body || {})],
+  }, 'p'],
+  ['GET', /^\/vpn$/, async() => vpnStatus(), 'p'],
+  ['POST', /^\/vpn\/request$/, async(m, url, body, req) => vpnRequest(req, body || {}, url.searchParams.get('wait')), 'a'],
+  ['POST', /^\/vpn\/login$/, async(m, url, body, req) => vpnLogin(req, body || {}), 'a'],
   ['POST', /^\/vpn\/logout$/, async() => {
     try {
       return await vpnControl('POST', '/logout');
     } finally {
       vpnChanged();
     }
-  }],
+  }, 'a'],
   ['POST', /^\/vpn\/dismiss$/, async() => {
     const doc = await vpnDoc();
 
     await vpnWriteDoc({ ...doc, dismissedAt: new Date().toISOString() });
 
     return { dismissed: true };
-  }],
+  }, 'a'],
   ['GET', /^\/automations\/team$/, async() => {
     autoFresh();
 
     return { team: auto.state.team || [] };
-  }],
+  }, 'p'],
   ['PUT', /^\/automations\/team$/, async(m, url, body) => {
     const list = Array.isArray(body?.team) ? body.team : [];
     const team = [...new Set(list.map((w) => String(w || '').trim().replace(/^@/, '')).filter((w) => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(w)))].sort((a, b) => a.localeCompare(b));
@@ -10979,37 +11038,37 @@ const routes = [
     }
 
     return { team };
-  }],
-  ['GET', /^\/automations\/status$/, async() => automationStatusAnswer()],
+  }, 'p'],
+  ['GET', /^\/automations\/status$/, async() => automationStatusAnswer(), 'p'],
   // The definitions dev-api runs, from the informer's copy and pushed when one is saved or removed:
   // what the Automations page listed through Steve every 15 s.
-  ['GET', /^\/automations\/defs$/, async() => ({ defs: await automationDefs() })],
+  ['GET', /^\/automations\/defs$/, async() => ({ defs: await automationDefs() }), 'p'],
   // Every workspace's status - stage, what it needs, title, links, the agent - as dev-api derives
   // it (the Workspace statuses section). The dashboard reads this instead of GitHub.
   ['GET', /^\/workspaces\/status$/, async() => {
     freshWorkspaceStatuses();
 
     return workspaceStatusDoc();
-  }],
-  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/status\/refresh$/, async(m) => refreshWorkspaceStatus(m[1])],
-  ['GET', /^\/automations\/runs\/(r[0-9a-z]{10,24})$/, async(m) => automationRunAnswer(m[1])],
-  ['POST', /^\/automations\/runs\/(r[0-9a-z]{10,24})\/stop$/, async(m) => stopAutoRun(m[1])],
+  }, 'p'],
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/status\/refresh$/, async(m) => refreshWorkspaceStatus(m[1]), 'p:ws1'],
+  ['GET', /^\/automations\/runs\/(r[0-9a-z]{10,24})$/, async(m) => automationRunAnswer(m[1]), 'p'],
+  ['POST', /^\/automations\/runs\/(r[0-9a-z]{10,24})\/stop$/, async(m) => stopAutoRun(m[1]), 'p'],
   ['GET', /^\/automations\/([a-z0-9-]+)\/runs$/, async(m) => {
     const runs = autoRuns(m[1]);
 
     // Runs from before the history moved to the disk were kept in a ConfigMap beside the definition.
     return { runs: runs.length ? runs.slice().reverse() : ((await readDoc(`dev-agent-runs-${ m[1] }`, 'runs.json').catch(() => null)) || []).slice().reverse() };
-  }],
-  ['POST', /^\/automations\/([a-z0-9-]+)\/run$/, async(m, url, body) => requestAutoRun(m[1], body || {})],
+  }, 'p'],
+  ['POST', /^\/automations\/([a-z0-9-]+)\/run$/, async(m, url, body) => requestAutoRun(m[1], body || {}), 'p'],
   ['DELETE', /^\/automations\/([a-z0-9-]+)\/runs$/, async(m) => {
     dropAutoRuns(m[1]);
 
     return { ok: true };
-  }],
+  }, 'p'],
   // An automation's definition, written by dev-api since C4b (automation-writes.mjs). After the
   // routes above, so /automations/mutes and /automations/team stay theirs.
-  ['PUT', /^\/automations\/([a-z0-9-]+)$/, async(m, url, body, req) => automationWrites.save(m[1], body, req)],
-  ['DELETE', /^\/automations\/([a-z0-9-]+)$/, async(m) => automationWrites.remove(m[1])],
+  ['PUT', /^\/automations\/([a-z0-9-]+)$/, async(m, url, body, req) => automationWrites.save(m[1], body, req), 'p'],
+  ['DELETE', /^\/automations\/([a-z0-9-]+)$/, async(m) => automationWrites.remove(m[1]), 'p'],
   /*
    * The workspace projection this process writes, served rather than read from its ConfigMap.
    *
@@ -11018,18 +11077,18 @@ const routes = [
    * on the event socket instead of fetched on a timer. Same document, same shape, no projection
    * of its own to drift.
    */
-  ['GET', /^\/registrar$/, async() => registrarAnswer()],
+  ['GET', /^\/registrar$/, async() => registrarAnswer(), 'p'],
   // The workspaces on another cluster, for the agent pod's registrar-state.sh, which reported them by
   // LISTing every Installation itself every 15 s. A 503 while the informer cannot vouch for its copy:
   // the script then lists them itself, as before.
-  ['GET', /^\/registrar\/downstream$/, async() => registrarDownstream()],
+  ['GET', /^\/registrar\/downstream$/, async() => registrarDownstream(), 'p'],
   // What a page reads before it considers doing this work itself. See housekeeping.mjs.
   ['GET', /^\/housekeeping$/, async() => ({
     housekeeping: !noInstallations.has(HOUSEKEEPER) && sweepsAreWorking(lastHousekeeping) && await canWriteWorkspaces(),
     everyMs:      SWEEP_EVERY_MS,
     last:         lastHousekeeping,
     keeps:        wsKeeps,
-  })],
+  }), 'a'],
   ['GET', /^\/workspaces$/, async() => {
     // The informer's Installations that carry the label, as the LIST with that selector answered.
     const held = kube.list('instances')?.filter((i) => i.metadata?.labels?.[LABEL_WORKSPACE]);
@@ -11051,9 +11110,9 @@ const routes = [
         owner:     String(instance.metadata.labels['dev.rancher.io/owner'] || ''),
       })),
     };
-  }],
+  }, 'p'],
   // Step 17: the workspaces that are one piece of work, by their identity labels (workspacesForAnswer).
-  ['GET', /^\/workspaces\/for$/, async(m, url) => workspacesForAnswer(url)],
+  ['GET', /^\/workspaces\/for$/, async(m, url) => workspacesForAnswer(url), 'p'],
   /*
    * The one way a workspace is made, has work started in it, or is removed - for the pages, the
    * automations and an agent alike. See "Workspaces: the one service" below, and setupRequest in
@@ -11063,24 +11122,24 @@ const routes = [
    * Answers once the Installation exists and the conversation is registered with its message
    * queued; the setup that carries the rest is `GET /workspaces/{name}/setup`, pushed as it moves.
    */
-  ['POST', /^\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req, { wait: Number(url.searchParams.get('wait')) || 0 })],
+  ['POST', /^\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req, { wait: Number(url.searchParams.get('wait')) || 0 }), 'p'],
   // Step 13: a person's preferences by key, the page's one write of them, recorded with who wrote them;
   // and the document as it stands, which is what a page watching /prefs/<owner> on the hub is sent
   // (prefs-writes.mjs). C4a's whole-field PUT, kept one release for tabs on an older one, went in step 21.
-  ['PATCH', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m, url, body, req) => prefsWrites.patch(m[1], body, req)],
-  ['GET', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m) => prefsWrites.read(m[1])],
+  ['PATCH', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m, url, body, req) => prefsWrites.patch(m[1], body, req), 'p:prefs1'],
+  ['GET', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m) => prefsWrites.read(m[1]), 'p:prefs1'],
   // A stage held by hand, or let go: the one write of a manual stage since step 9 (stage-writes.mjs).
-  ['PUT', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/stage$/, async(m, url, body, req) => stageChoose(m[1], body, req)],
+  ['PUT', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/stage$/, async(m, url, body, req) => stageChoose(m[1], body, req), 'p:ws1'],
   ['GET', /^\/workspaces\/setup$/, async() => {
     wsSetupLoad();
 
     return { setups: [...wsSetup.records.values()].map(setupSummary).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))) };
-  }],
+  }, 'p'],
   ['GET', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/setup$/, async(m) => {
     wsSetupLoad();
 
     return { name: m[1], setup: setupSummary(wsSetup.records.get(m[1])) };
-  }],
+  }, 'p:ws1'],
   // Try a stopped or waiting setup again now, from the step it is on.
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/setup\/retry$/, async(m) => {
     wsSetupLoad();
@@ -11096,7 +11155,7 @@ const routes = [
     }
 
     return { name: m[1], setup: setupSummary(record) };
-  }],
+  }, 'p:ws1'],
   /*
    * A Rancher token a dashboard minted for a setup waiting on one (`needs: 'rancher-token'`). Kept in
    * memory for the setup's next attempt, written only into the workspace's own .env, never logged.
@@ -11130,7 +11189,7 @@ const routes = [
     }
 
     return { name: m[1], taken: true, setup: setupSummary(record) };
-  }],
+  }, 'p:ws1'],
   /*
    * Claim the mint of the Rancher token a setup is waiting on (step 11): `{"by": "<the tab>"}`. Every
    * open tab hears the wait, and only the one holding the claim mints, so a wait costs one token
@@ -11164,26 +11223,26 @@ const routes = [
     }
 
     return { name: m[1], ...answer };
-  }],
+  }, 'p:ws1'],
   // A page is showing this workspace (step 11): it is not stopped for idleness while one says so (idle-stop.mjs).
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/presence$/, async(m) => {
     wsIdle.viewed.set(m[1], Date.now());
 
     return { name: m[1], forMs: IDLE_VIEW_MS };
-  }],
+  }, 'p:ws1'],
   // Prepare a workspace for a page that is opening it; cheap when it already is. `?force=1` redoes it.
-  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/prepare$/, async(m, url) => workspacePrepare(m[1], url.searchParams.get('force') === '1')],
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/prepare$/, async(m, url) => workspacePrepare(m[1], url.searchParams.get('force') === '1'), 'p:ws1'],
   // Start or stop one: `{"running": true|false}`.
-  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/running$/, async(m, url, body) => workspaceRunning(m[1], body?.running !== false)],
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/running$/, async(m, url, body) => workspaceRunning(m[1], body?.running !== false), 'p:ws1'],
   // Which nav group it is in: `{"role": "review"}`.
-  ['PUT', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/role$/, async(m, url, body) => workspaceRole(m[1], String(body?.role || ''))],
+  ['PUT', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/role$/, async(m, url, body) => workspaceRole(m[1], String(body?.role || '')), 'p:ws1'],
   /*
    * Remove a workspace: its conversations, tools, Installation, shares, bindings and Rancher token, and
    * with `?tree=1` its tree on the node (its artifacts kept under .artifacts first). Without `tree`, the
    * tree stays, listed as a workspace with nothing running, until somebody deletes it from the page -
    * what an agent giving back a workspace it borrowed wants.
    */
-  ['DELETE', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})$/, async(m, url) => workspaceDelete(m[1], { tree: url.searchParams.get('tree') === '1' })],
+  ['DELETE', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})$/, async(m, url) => workspaceDelete(m[1], { tree: url.searchParams.get('tree') === '1' }), 'p:ws1'],
 
   // -- Tools ---------------------------------------------------------------------------------
   //
@@ -11205,11 +11264,11 @@ const routes = [
     // The shared browser belongs to every workspace at once, so it is not listed here: there is
     // nothing per-workspace about it to report. `GET /tools/<workspace>` includes it.
     return { tools, limits: TOOL_LIMITS };
-  }],
-  ['GET', /^\/tools\/([a-z0-9-]+)$/, async(m) => ({ workspace: m[1], tools: await toolsOf(m[1]) })],
+  }, 'p'],
+  ['GET', /^\/tools\/([a-z0-9-]+)$/, async(m) => ({ workspace: m[1], tools: await toolsOf(m[1]) }), 'p:ws1'],
   // Fresh, and kept for the /tools reads: the Tools page changes pause and pin on the master's own
   // cluster, out of dev-api's sight, and reads this back to see them take effect.
-  ['GET', /^\/rancher-master$/, async() => rancherMasterHeld.get(true)],
+  ['GET', /^\/rancher-master$/, async() => rancherMasterHeld.get(true), 'p'],
   ['PUT', /^\/rancher-master$/, async(m, url, body) => {
     const host = String(body?.host || '');
 
@@ -11223,15 +11282,15 @@ const routes = [
     toolsMoved();
 
     return rancherMaster();
-  }],
+  }, 'a'],
   ['DELETE', /^\/rancher-master$/, async() => {
     await writeDoc(RANCHER_MASTER_DOC, 'state', null);
     rancherMasterHeld.forget();
     toolsMoved();
 
     return { installed: false };
-  }],
-  ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m) => toolState(m[1], m[2])],
+  }, 'a'],
+  ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m) => toolState(m[1], m[2]), 'p:tool1'],
   // The live build is always on (liveAlwaysTick keeps it): no route starts or stops it.
   ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m, url, body, req) => {
     if (m[2] === LIVE_SLOT_KIND) {
@@ -11239,35 +11298,35 @@ const routes = [
     }
 
     return startTool(m[1], m[2], body, req);
-  }],
-  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/renew$/, async(m, url, body) => renewTool(m[1], m[2], body?.minutes)],
-  ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/logs$/, async(m, url) => toolLogs(m[1], m[2], url.searchParams.get('tail'))],
+  }, 'p:tool1'],
+  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/renew$/, async(m, url, body) => renewTool(m[1], m[2], body?.minutes), 'p:tool1'],
+  ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/logs$/, async(m, url) => toolLogs(m[1], m[2], url.searchParams.get('tail')), 'p:tool1'],
   ['DELETE', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m) => {
     if (m[2] === LIVE_SLOT_KIND) {
       throw failure(409, LIVE_SLOT_ALWAYS_ON);
     }
 
     return stopTool(m[1], m[2]);
-  }],
+  }, 'p:tool1'],
   // The live slot (live dev, Phase 1): who holds it, the tool, and its build; and a hold on the build served now.
-  ['GET', /^\/live$/, async() => liveSlotAnswer()],
-  ['POST', /^\/live\/hold\/(\d{1,3})$/, async(m, url, body, req) => liveSlotHold(Number(m[1]), req)],
+  ['GET', /^\/live$/, async() => liveSlotAnswer(), 'p'],
+  ['POST', /^\/live\/hold\/(\d{1,3})$/, async(m, url, body, req) => liveSlotHold(Number(m[1]), req), 'a'],
   // Live dev Phase 5b: an experiment's Ship pushed main; the release runner builds and publishes it.
-  ['POST', /^\/live\/shipped$/, async(m, url, body, req) => releaseRunnerShipped(body, req)],
+  ['POST', /^\/live\/shipped$/, async(m, url, body, req) => releaseRunnerShipped(body, req), 'w'],
 
   // The harness's /my-work API, as far as its skills need it.
-  ['GET', /^\/rancher\/versions$/, (m, url) => rancherVersions(url)],
-  ['GET', /^\/rancher\/image$/, (m, url) => rancherImageCheck(url)],
+  ['GET', /^\/rancher\/versions$/, (m, url) => rancherVersions(url), 'p'],
+  ['GET', /^\/rancher\/image$/, (m, url) => rancherImageCheck(url), 'p'],
   // Confluence, passed on whole to external-services-api since step B2: the query as it came, so the
   // search's words, space, type, limit and CQL are read there, where the answer is made.
-  ['GET', /^\/confluence\/search$/, (m, url) => confluenceCall(`/confluence/search${ url.search }`)],
-  ['GET', /^\/confluence\/pages\/(\d+)$/, (m) => confluenceCall(`/confluence/pages/${ m[1] }`)],
+  ['GET', /^\/confluence\/search$/, (m, url) => confluenceCall(`/confluence/search${ url.search }`), 'p'],
+  ['GET', /^\/confluence\/pages\/(\d+)$/, (m) => confluenceCall(`/confluence/pages/${ m[1] }`), 'p'],
   /*
    * A pull request and its review, by number. Every route under /my-work/pr/{n} is served at
    * /my-work/pr/{owner}/{name}/{n} too (step 14: prKeyedUrl), which names the repository; the
    * number-only form is the alias the skills still call, resolved and logged by prRepoOf.
    */
-  ['GET', /^\/my-work\/pr\/(\d+)$/, async(m, url) => prContext(await prRepoOf(url, m[1]), Number(m[1]), url.searchParams)],
+  ['GET', /^\/my-work\/pr\/(\d+)$/, async(m, url) => prContext(await prRepoOf(url, m[1]), Number(m[1]), url.searchParams), 'p'],
   /*
    * The GitHub store, which is external-services-api's since step B1 (ext-api/github-service.mjs):
    * the issues and pull requests the workspaces are about, and any a page has asked for lately,
@@ -11275,11 +11334,11 @@ const routes = [
    * of it. Passed through as the service answers; both are watchable here, and pushed as its change
    * stream says they move (followGithub).
    */
-  ['GET', /^\/github\/items$/, async() => githubCall('/github/items')],
-  ['GET', /^\/github\/items\/([\w.-]+)\/([\w.-]+)\/(\d+)$/, async(m) => githubCall(`/github/items/${ m[1] }/${ m[2] }/${ m[3] }`)],
-  ['GET', /^\/github\/status$/, async() => githubCall('/github/status')],
+  ['GET', /^\/github\/items$/, async() => githubCall('/github/items'), 'p'],
+  ['GET', /^\/github\/items\/([\w.-]+)\/([\w.-]+)\/(\d+)$/, async(m) => githubCall(`/github/items/${ m[1] }/${ m[2] }/${ m[3] }`), 'p'],
+  ['GET', /^\/github\/status$/, async() => githubCall('/github/status'), 'p'],
   // A page's change to GitHub, made by external-services-api and put on the store before any read.
-  ['POST', /^\/github\/write$/, async(m, url, body) => ghWrite(body)],
+  ['POST', /^\/github\/write$/, async(m, url, body) => ghWrite(body), 'p'],
   // A page that has just changed something on GitHub says so, and is answered once it is read.
   ['POST', /^\/github\/refresh$/, async(m, url, body) => {
     const refs = (Array.isArray(body?.items) ? body.items : [])
@@ -11292,12 +11351,12 @@ const routes = [
     }
 
     return githubCall('/github/refresh', { method: 'POST', body: { items: refs } });
-  }],
+  }, 'p'],
   // Whether evidence can be uploaded at all, before a review is submitted rather than after.
-  ['GET', /^\/github\/session$/, () => githubBrowserSession()],
+  ['GET', /^\/github\/session$/, () => githubBrowserSession(), 'p'],
   // Integrations something found unset, for the person's page to prompt (credential-asks.mjs). An agent asks for one
   // itself with { service, reason }; the person is its workspace's owner, as the store a call is answered from is.
-  ['GET', /^\/secrets\/asks$/, async() => credentialAskList(credentialAsks, Date.now())],
+  ['GET', /^\/secrets\/asks$/, async() => credentialAskList(credentialAsks, Date.now()), 'p'],
   ['POST', /^\/secrets\/asks$/, async(m, url, body, req) => {
     const asked = credentialAskNote({
       service: body?.service, owner: await ownerOfCaller(req).catch(() => ''), reason: body?.reason, from: body?.from,
@@ -11308,27 +11367,27 @@ const routes = [
     }
 
     return { asked: true, note: 'The person is asked on their Workbench page; their token is used from the next call.' };
-  }],
-  ['GET', /^\/github\/signin$/, async() => githubSigninStatus()],
-  ['POST', /^\/github\/signin\/request$/, async(m, url, body, req) => githubSigninRequest(req, body || {}, url.searchParams.get('wait'))],
+  }, 'p'],
+  ['GET', /^\/github\/signin$/, async() => githubSigninStatus(), 'p'],
+  ['POST', /^\/github\/signin\/request$/, async(m, url, body, req) => githubSigninRequest(req, body || {}, url.searchParams.get('wait')), 'a'],
   ['POST', /^\/github\/signin\/dismiss$/, async() => {
     await githubSigninWrite([]);
 
     return { dismissed: true };
-  }],
-  ['POST', /^\/github\/signin\/login$/, async(m, url, body) => githubLogin.start(body || {})],
-  ['POST', /^\/github\/signin\/otp$/, async(m, url, body) => githubLogin.otp(body || {})],
-  ['POST', /^\/github\/signin\/cancel$/, async() => githubLogin.cancel()],
-  ['POST', /^\/github\/signin\/signout$/, async() => githubBrowserSignOut()],
+  }, 'a'],
+  ['POST', /^\/github\/signin\/login$/, async(m, url, body) => githubLogin.start(body || {}), 'a'],
+  ['POST', /^\/github\/signin\/otp$/, async(m, url, body) => githubLogin.otp(body || {}), 'a'],
+  ['POST', /^\/github\/signin\/cancel$/, async() => githubLogin.cancel(), 'a'],
+  ['POST', /^\/github\/signin\/signout$/, async() => githubBrowserSignOut(), 'a'],
   // A credential checked with its provider before the page saves it (onboarding P3, P-5): external-services-api
   // asks the provider from the cluster, and the answer is what it meant, never the value or the provider's words.
   ['POST', /^\/connections\/check$/, async(m, url, body) => extServices.call('/connections/check', {
     what: 'connections', method: 'POST', body: { id: String(body?.id || ''), value: String(body?.value || ''), base: String(body?.base || ''), username: String(body?.username || '') }, owner: '', timeoutMs: 20_000,
-  })],
-  ['GET', /^\/browser\/contexts$/, async() => browserContextsList()],
-  ['POST', /^\/browser\/contexts\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/, async(m, url, body, req) => browserContextFor(req, m[1], m[2] || '')],
-  ['DELETE', /^\/browser\/contexts\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/, async(m) => browserContextClose(m[2] ? `${ m[1] }/${ m[2] }` : m[1])],
-  ['DELETE', /^\/browser\/tabs\/([A-Za-z0-9]+)$/, async(m) => browserTabClose(m[1])],
+  }), 'p'],
+  ['GET', /^\/browser\/contexts$/, async() => browserContextsList(), 'p'],
+  ['POST', /^\/browser\/contexts\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/, async(m, url, body, req) => browserContextFor(req, m[1], m[2] || ''), 'p:ws1'],
+  ['DELETE', /^\/browser\/contexts\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/, async(m) => browserContextClose(m[2] ? `${ m[1] }/${ m[2] }` : m[1]), 'p:ws1'],
+  ['DELETE', /^\/browser\/tabs\/([A-Za-z0-9]+)$/, async(m) => browserTabClose(m[1]), 'p'],
   /*
    * The GitHub reads a page made itself, with the person's token, until step B4b: whose token it is,
    * the pickers (a repository's collaborators, a search of GitHub's users, a repository's releases),
@@ -11336,33 +11395,33 @@ const routes = [
    * external-services-api, as the caller; the pickers held ten minutes and the issues one
    * (myWorkReads), the live reads not at all. The page needs no GitHub token for any of them.
    */
-  ['GET', /^\/github\/viewer$/, async() => ({ login: await githubViewer() })],
-  ['GET', /^\/github\/read$/, async(m, url) => githubReadFor(url)],
+  ['GET', /^\/github\/viewer$/, async() => ({ login: await githubViewer() }), 'p'],
+  ['GET', /^\/github\/read$/, async(m, url) => githubReadFor(url), 'p'],
   ['GET', /^\/github\/collaborators$/, async(m, url) => {
     const repo = myWorkRepoParam(url);
 
     return { repo, collaborators: await myWorkSide.collaborators(repo) };
-  }],
+  }, 'p'],
   ['GET', /^\/github\/users$/, async(m, url) => {
     const q = String(url.searchParams.get('q') || '').trim().replace(/^@/, '');
     const limit = Math.min(Math.max(Math.floor(Number(url.searchParams.get('limit')) || 8), 1), 30);
 
     // Two characters at least, and only what a login can hold: anything else finds nobody worth offering.
     return { q, users: q.length >= 2 && /^[A-Za-z0-9-]+$/.test(q) ? await myWorkSide.users(q, limit) : [] };
-  }],
+  }, 'p'],
   ['GET', /^\/github\/releases$/, async(m, url) => {
     const repo = myWorkRepoParam(url);
     const limit = Math.min(Math.max(Math.floor(Number(url.searchParams.get('limit')) || 30), 1), 100);
 
     return { repo, releases: await myWorkSide.releases(repo, limit) };
-  }],
-  ['GET', /^\/github\/issues$/, async(m, url) => githubIssuesFor(url)],
-  ['GET', /^\/github\/project-view$/, async(m, url) => githubProjectView(String(url.searchParams.get('url') || ''))],
+  }, 'p'],
+  ['GET', /^\/github\/issues$/, async(m, url) => githubIssuesFor(url), 'p'],
+  ['GET', /^\/github\/project-view$/, async(m, url) => githubProjectView(String(url.searchParams.get('url') || '')), 'p'],
   // My Work's queues, served here since step B4b: GitHub's from the events poll, Jira's held a minute.
-  ['GET', /^\/my-work\/queue$/, async() => myWorkQueueAnswer()],
-  ['POST', /^\/my-work\/queue\/refresh$/, async() => myWorkQueueRefresh()],
-  ['GET', /^\/my-work\/jira\/queue$/, async(m, url) => myWorkJiraQueue(url.searchParams.get('fresh') === '1')],
-  ['GET', /^\/my-work\/pr\/(\d+)\/comments$/, async(m, url) => (await localComments(await prRepoOf(url, m[1]), Number(m[1]))).map(decorate)],
+  ['GET', /^\/my-work\/queue$/, async() => myWorkQueueAnswer(), 'p'],
+  ['POST', /^\/my-work\/queue\/refresh$/, async() => myWorkQueueRefresh(), 'p'],
+  ['GET', /^\/my-work\/jira\/queue$/, async(m, url) => myWorkJiraQueue(url.searchParams.get('fresh') === '1'), 'p'],
+  ['GET', /^\/my-work\/pr\/(\d+)\/comments$/, async(m, url) => (await localComments(await prRepoOf(url, m[1]), Number(m[1]))).map(decorate), 'p'],
   ['POST', /^\/my-work\/pr\/(\d+)\/comments$/, async(m, url, body) => {
     const num = Number(m[1]);
     const repo = await prRepoOf(url, num);
@@ -11397,7 +11456,7 @@ const routes = [
 
       return decorate(created);
     });
-  }],
+  }, 'p'],
   ['PUT', /^\/my-work\/pr\/(\d+)\/comments\/(\d+)$/, async(m, url, body, req) => {
     const num = Number(m[1]);
     const repo = await prRepoOf(url, num);
@@ -11443,7 +11502,7 @@ const routes = [
 
       return decorate(existing);
     });
-  }],
+  }, 'p'],
   ['DELETE', /^\/my-work\/pr\/(\d+)\/comments\/(\d+)$/, async(m, url) => {
     const num = Number(m[1]);
     const repo = await prRepoOf(url, num);
@@ -11451,8 +11510,8 @@ const routes = [
     await reviewDocs.turn(repo, num, async() => saveComments(repo, num, (await localComments(repo, num)).filter((c) => c.id !== Number(m[2]))));
 
     return { ok: true };
-  }],
-  ['GET', /^\/my-work\/pr\/(\d+)\/threads$/, async(m, url) => ({ threads: await prThreads(Number(m[1]), await prRepoOf(url, m[1])) })],
+  }, 'p'],
+  ['GET', /^\/my-work\/pr\/(\d+)\/threads$/, async(m, url) => ({ threads: await prThreads(Number(m[1]), await prRepoOf(url, m[1])) }), 'p'],
   ['POST', /^\/my-work\/pr\/(\d+)\/reply-draft$/, async(m, url, body) => {
     const num = Number(m[1]);
     const repo = await prRepoOf(url, num);
@@ -11489,15 +11548,15 @@ const routes = [
 
       return { ok: true, ...created, note: 'Drafted. It shows under that thread in the workspace panel, where the person sends, edits or discards it. Nothing has been posted.' };
     });
-  }],
-  ['GET', /^\/my-work\/pr\/(\d+)\/reply-drafts$/, async(m, url) => replyDrafts(await prRepoOf(url, m[1]), Number(m[1]))],
+  }, 'p'],
+  ['GET', /^\/my-work\/pr\/(\d+)\/reply-drafts$/, async(m, url) => replyDrafts(await prRepoOf(url, m[1]), Number(m[1])), 'p'],
   // Whether another review has anything new to read (review-scope.mjs): what the review buttons ask first.
   ['GET', /^\/my-work\/pr\/(\d+)\/review-scope$/, async(m, url) => {
     const num = Number(m[1]);
     const detail = await prDetail(await prRepoOf(url, num), num);
 
     return reviewScopeOf(detail, detail.run, detail.viewer);
-  }],
+  }, 'p'],
   ['PUT', /^\/my-work\/pr\/(\d+)\/reply-drafts\/(\d+)$/, async(m, url, body, req) => {
     const num = Number(m[1]);
     const repo = await prRepoOf(url, num);
@@ -11527,12 +11586,12 @@ const routes = [
 
       return draft;
     });
-  }],
+  }, 'p'],
   ['POST', /^\/my-work\/pr\/(\d+)\/reply-drafts\/send$/, async(m, url, body) => {
     const num = Number(m[1]);
 
     return replyDraftsSend(await prRepoOf(url, num), num, body || {});
-  }],
+  }, 'p'],
   ['DELETE', /^\/my-work\/pr\/(\d+)\/reply-drafts\/(\d+)$/, async(m, url) => {
     const num = Number(m[1]);
     const repo = await prRepoOf(url, num);
@@ -11540,7 +11599,7 @@ const routes = [
     await reviewDocs.turn(repo, num, async() => saveReplyDrafts(repo, num, (await replyDrafts(repo, num)).filter((d) => d.id !== Number(m[2]))));
 
     return { ok: true };
-  }],
+  }, 'p'],
   // A file as it is at a ref - the PR head - for expanding the context between hunks.
   ['GET', /^\/my-work\/pr\/(\d+)\/file$/, async(m, url) => {
     const filePath = url.searchParams.get('path') || '';
@@ -11555,7 +11614,7 @@ const routes = [
     });
 
     return { content: await response.text() };
-  }],
+  }, 'p'],
   // The files a subset of the PR's commits changed. A contiguous run is one compare; anything
   // else is each commit's own patch, labelled, since line numbers differ per commit.
   ['GET', /^\/my-work\/pr\/(\d+)\/commits-diff$/, async(m, url) => {
@@ -11607,7 +11666,7 @@ const routes = [
     });
 
     return { combined: false, files: [...byFile.values()].sort((a, b) => a.path.localeCompare(b.path)) };
-  }],
+  }, 'p'],
   // -- Jira triage -----------------------------------------------------------------------------
   //
   // The four `my-jira-bug-*` skills call these by the harness's own names. See the triage
@@ -11651,7 +11710,7 @@ const routes = [
         id: a.id, filename: a.filename, mimeType: a.mimeType || '', size: a.size || 0, created: a.created || '', author: a.author?.displayName || a.author?.name || '', url: `/jira-attachment/${ a.id }/${ encodeURIComponent(a.filename) }`,
       })),
     };
-  }],
+  }, 'p'],
   /*
    * What this ticket's fields may be set to, so a choice offered is a choice Jira will take
    * rather than a free-text box that fails on submit. Jira knows all of it: editmeta carries the
@@ -11681,7 +11740,7 @@ const routes = [
       assignees:       (users || []).map((u) => ({ name: u.name, label: u.displayName || u.name })),
       defaults:        { assignee: jiraTriageOwner().login, assigneeLabel: jiraTriageOwner().label, team: jiraTeam() },
     };
-  }],
+  }, 'p'],
   /*
    * Filed by the triage agent when it is done. One pending recommendation per bug: a re-run
    * supersedes the previous proposal rather than stacking behind it.
@@ -11731,7 +11790,7 @@ const routes = [
     writeStoreDoc(jiraFile(key, 'recommendation.json'), recommendation);
 
     return { ok: true, recommendation: jiraRecommendationOut(recommendation, key) };
-  }],
+  }, 'p'],
   /*
    * The pending proposal, what the ticket says today, and the moves this bug's workflow allows -
    * so a panel can show each proposed edit as a before and after, drop the ones already true,
@@ -11784,7 +11843,7 @@ const routes = [
       // back, so a panel uses this to leave the assignee alone on the way to To Prioritize.
       owner: { name: jiraTriageOwner().login, label: jiraTriageOwner().label },
     };
-  }],
+  }, 'p'],
   /*
    * Attach a GitHub issue to the recommendation that is already pending rather than filing a new
    * one. Filing supersedes, which would throw away the comment and the attachments somebody is
@@ -11811,7 +11870,7 @@ const routes = [
     writeStoreDoc(jiraFile(key, 'recommendation.json'), rec);
 
     return { ok: true, recommendation: jiraRecommendationOut(rec, key) };
-  }],
+  }, 'p'],
   /*
    * Correct what the agent concluded, in place.
    *
@@ -11844,7 +11903,7 @@ const routes = [
     writeStoreDoc(jiraFile(key, 'recommendation.json'), rec);
 
     return { recommendation: jiraRecommendationOut(rec, key) };
-  }],
+  }, 'p'],
   ['POST', /^\/my-work\/jira\/([A-Za-z]+-\d+)\/recommendation\/dismiss$/, async(m) => {
     const key = jiraKey(m[1]);
     const rec = pendingJiraRecommendation(key);
@@ -11856,7 +11915,7 @@ const routes = [
     writeStoreDoc(jiraFile(key, 'recommendation.json'), rec);
 
     return { ok: true };
-  }],
+  }, 'p'],
   /*
    * The one path that writes to the customer's ticket.
    *
@@ -11939,7 +11998,7 @@ const routes = [
     return {
       ok: true, status: toStatus, details: applied, attached,
     };
-  }],
+  }, 'p'],
   /*
    * Attach one file from the bug's workspace to the ticket. One at a time on purpose: each is a
    * deliberate decision about what a customer sees, and a reproduction video of their own
@@ -11949,7 +12008,7 @@ const routes = [
     const key = jiraKey(m[1]);
 
     return { ok: true, filename: await attachJiraFile(key, body?.workspace, body?.path) };
-  }],
+  }, 'p'],
   /*
    * The phase of a triage agent, for the conversation that is running it: the same states, the
    * same reporting route and the same cancel as a PR review's run.
@@ -11962,7 +12021,7 @@ const routes = [
     }
 
     return { run: readStoreDoc(jiraFile(key, `run-${ m[2] }.json`)) };
-  }],
+  }, 'p'],
   ['POST', /^\/my-work\/jira\/([A-Za-z]+-\d+)\/run\/([a-z]+)$/, async(m, url, body) => {
     const key = jiraKey(m[1]);
     const action = m[2];
@@ -11989,7 +12048,7 @@ const routes = [
     writeStoreDoc(jiraFile(key, `run-${ action }.json`), run);
 
     return { run };
-  }],
+  }, 'p'],
   /*
    * What was actually done to Jira, newest first. "What did I change during interrupt duty" is
    * the thing that has to be reported at the end of a rotation, and Jira's own history is
@@ -11999,7 +12058,7 @@ const routes = [
     const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 30, 1), 365);
 
     return { days, changes: jiraChanges(days).slice().reverse() };
-  }],
+  }, 'p'],
   /*
    * Start a fresh rotation. This clears only what was recorded here - nothing in Jira is undone,
    * and the report is worth taking first if it is wanted.
@@ -12011,14 +12070,14 @@ const routes = [
     writeStoreDoc(file, { changes: [] });
 
     return { ok: true, cleared };
-  }],
+  }, 'p'],
   ['GET', /^\/my-work\/pr\/(\d+)\/review-run$/, async(m, url) => {
     const run = await readReview(await prRepoOf(url, m[1]), Number(m[1]), 'run.json');
 
     rememberReviewWorkspace(m[1], run);
 
     return { run };
-  }],
+  }, 'p'],
   ['POST', /^\/my-work\/pr\/(\d+)\/review-run$/, async(m, url, body, req) => {
     const num = Number(m[1]);
     const repo = await prRepoOf(url, num);
@@ -12048,14 +12107,14 @@ const routes = [
 
       return { run };
     });
-  }],
+  }, 'p'],
   /*
    * The review document whole, and its submission (step 14): see reviewDocAnswer and reviewSubmit.
    * Named by the repository as the page names it - the handler serves every keyed path by its
    * number-only route (prKeyedUrl), and the hub reads a page's topic as it was asked for - and by the
    * number alone as the alias.
    */
-  ['GET', /^\/my-work\/pr\/(?:(?!\d+\/)[\w.-]+\/[\w.-]+\/)?(\d+)\/review$/, async(m, url) => reviewDocAnswer(await prRepoOf(url, m[1]), Number(m[1]))],
+  ['GET', /^\/my-work\/pr\/(?:(?!\d+\/)[\w.-]+\/[\w.-]+\/)?(\d+)\/review$/, async(m, url) => reviewDocAnswer(await prRepoOf(url, m[1]), Number(m[1])), 'p'],
   ['POST', /^\/my-work\/pr\/(?:(?!\d+\/)[\w.-]+\/[\w.-]+\/)?(\d+)\/review\/submit$/, async(m, url, body, req) => {
     const num = Number(m[1]);
     const repo = await prRepoOf(url, num);
@@ -12070,7 +12129,7 @@ const routes = [
       // One publish for the whole submission, whatever came of it: the stamps, or the pending record.
       reviewPublish(repo, num);
     }
-  }],
+  }, 'p'],
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/address-feedback$/, async(m, url, body) => {
     const number = Number(body?.pr || url.searchParams.get('pr') || 0);
 
@@ -12079,44 +12138,44 @@ const routes = [
     }
 
     return addressFeedbackOnce(m[1], await repoOf(url), number);
-  }],
+  }, 'p:ws1'],
   ['POST', /^\/my-work\/pr\/(\d+)\/review$/, async(m, url, body) => {
     try {
       return await reviewOnce(Number(m[1]), await prRepoOf(url, m[1]), String(body?.title || url.searchParams.get('title') || '').slice(0, 300), url.searchParams.get('start') !== '0');
     } catch (e) {
       throw failure(e.status || 500, e.message || String(e));
     }
-  }],
+  }, 'p'],
   ['POST', /^\/my-work\/pr\/(\d+)\/review-again$/, async(m, url) => {
     try {
       return await reviewAgainOnce(Number(m[1]), await prRepoOf(url, m[1]), url.searchParams.get('head') || '', url.searchParams.get('start') !== '0');
     } catch (e) {
       throw failure(e.status || 500, e.message || String(e));
     }
-  }],
-  ['GET', /^\/my-work\/pr\/(\d+)\/ci$/, async(m, url) => ciFailures(await prRepoOf(url, m[1]), Number(m[1]))],
-  ['GET', /^\/my-work\/pr\/(\d+)\/ci\/verdict$/, async(m, url) => ciVerdict(await prRepoOf(url, m[1]), Number(m[1]))],
-  ['POST', /^\/my-work\/pr\/(\d+)\/ci\/rerun$/, async(m, url, body) => ciRerun(await prRepoOf(url, m[1]), Number(m[1]), body || {})],
-  ['GET', /^\/ci\/flakes$/, async() => ({ flakes: await ciFlakes() })],
-  ['GET', /^\/comment-style$/, async() => commentStyle()],
-  ['GET', /^\/lab$/, async(m, url) => labStatus(url.searchParams)],
-  ['GET', /^\/releases$/, async(m, url) => releasesGet(url)],
-  ['PUT', /^\/comment-style$/, async(m, url, body) => commentStyleSave(body || {})],
-  ['GET', /^\/agent-defaults$/, async() => agentDefaults()],
-  ['PUT', /^\/agent-defaults$/, async(m, url, body) => agentDefaultsSave(body || {})],
-  ['GET', /^\/agent-defaults\/choices$/, async() => agentChoices()],
-  ['GET', /^\/tours$/, async() => tours()],
-  ['GET', /^\/tours\/([a-z0-9][a-z0-9-]{0,63})$/, async(m) => tourRead(m[1])],
-  ['PUT', /^\/tours\/([a-z0-9][a-z0-9-]{0,63})$/, async(m, url, body) => tourSave(m[1], body)],
-  ['POST', /^\/comment-style\/check$/, async(m, url, body) => ({ problems: commentStyleProblems(String(body?.body || ''), await commentStyle(), { review: !!body?.review }) })],
-  ['POST', /^\/ci\/flakes$/, async(m, url, body) => ciFlakeAdd(body || {})],
-  ['DELETE', /^\/ci\/flakes\/([a-z0-9-]+)$/, async(m) => ({ flakes: await ciFlakesWrite((await ciFlakes()).filter((f) => f.id !== m[1])) })],
-  ['POST', /^\/ci\/flakes\/([a-z0-9-]+)\/seen$/, async(m, url, body) => ciFlakeSeen(m[1], body || {})],
-  ['GET', /^\/my-work\/pr\/(\d+)\/ci\/(\d+)$/, async(m, url) => ciFailureDetail(await prRepoOf(url, m[1]), Number(m[1]), Number(m[2]))],
-  ['GET', /^\/my-work\/pr\/(\d+)\/ci\/(\d+)\/log$/, async(m, url) => ciFailureLog(await prRepoOf(url, m[1]), Number(m[1]), Number(m[2]))],
-  ['GET', /^\/my-work\/dependabot$/, async(m, url) => fetchDependabot(await repoOf(url))],
-  ['GET', /^\/my-work\/dependabot\/pr\/(\d+)\/review-context$/, async(m, url) => dependabotReviewContext(await repoOf(url), Number(m[1]))],
-  ['GET', /^\/my-work\/dependabot\/reviews$/, () => ({ reviews: readStoreDoc(dependabotFile()) || {} })],
+  }, 'p'],
+  ['GET', /^\/my-work\/pr\/(\d+)\/ci$/, async(m, url) => ciFailures(await prRepoOf(url, m[1]), Number(m[1])), 'p'],
+  ['GET', /^\/my-work\/pr\/(\d+)\/ci\/verdict$/, async(m, url) => ciVerdict(await prRepoOf(url, m[1]), Number(m[1])), 'p'],
+  ['POST', /^\/my-work\/pr\/(\d+)\/ci\/rerun$/, async(m, url, body) => ciRerun(await prRepoOf(url, m[1]), Number(m[1]), body || {}), 'p'],
+  ['GET', /^\/ci\/flakes$/, async() => ({ flakes: await ciFlakes() }), 'p'],
+  ['GET', /^\/comment-style$/, async() => commentStyle(), 'p'],
+  ['GET', /^\/lab$/, async(m, url) => labStatus(url.searchParams), 'p'],
+  ['GET', /^\/releases$/, async(m, url) => releasesGet(url), 'p'],
+  ['PUT', /^\/comment-style$/, async(m, url, body) => commentStyleSave(body || {}), 'a'],
+  ['GET', /^\/agent-defaults$/, async() => agentDefaults(), 'p'],
+  ['PUT', /^\/agent-defaults$/, async(m, url, body) => agentDefaultsSave(body || {}), 'a'],
+  ['GET', /^\/agent-defaults\/choices$/, async() => agentChoices(), 'p'],
+  ['GET', /^\/tours$/, async() => tours(), 'p'],
+  ['GET', /^\/tours\/([a-z0-9][a-z0-9-]{0,63})$/, async(m) => tourRead(m[1]), 'p'],
+  ['PUT', /^\/tours\/([a-z0-9][a-z0-9-]{0,63})$/, async(m, url, body) => tourSave(m[1], body), 'a'],
+  ['POST', /^\/comment-style\/check$/, async(m, url, body) => ({ problems: commentStyleProblems(String(body?.body || ''), await commentStyle(), { review: !!body?.review }) }), 'p'],
+  ['POST', /^\/ci\/flakes$/, async(m, url, body) => ciFlakeAdd(body || {}), 'p'],
+  ['DELETE', /^\/ci\/flakes\/([a-z0-9-]+)$/, async(m) => ({ flakes: await ciFlakesWrite((await ciFlakes()).filter((f) => f.id !== m[1])) }), 'p'],
+  ['POST', /^\/ci\/flakes\/([a-z0-9-]+)\/seen$/, async(m, url, body) => ciFlakeSeen(m[1], body || {}), 'p'],
+  ['GET', /^\/my-work\/pr\/(\d+)\/ci\/(\d+)$/, async(m, url) => ciFailureDetail(await prRepoOf(url, m[1]), Number(m[1]), Number(m[2])), 'p'],
+  ['GET', /^\/my-work\/pr\/(\d+)\/ci\/(\d+)\/log$/, async(m, url) => ciFailureLog(await prRepoOf(url, m[1]), Number(m[1]), Number(m[2])), 'p'],
+  ['GET', /^\/my-work\/dependabot$/, async(m, url) => fetchDependabot(await repoOf(url)), 'p'],
+  ['GET', /^\/my-work\/dependabot\/pr\/(\d+)\/review-context$/, async(m, url) => dependabotReviewContext(await repoOf(url), Number(m[1])), 'p'],
+  ['GET', /^\/my-work\/dependabot\/reviews$/, () => ({ reviews: readStoreDoc(dependabotFile()) || {} }), 'p'],
   ['PUT', /^\/my-work\/dependabot\/reviews\/(\d+)$/, async(m, url, body) => {
     const all = readStoreDoc(dependabotFile()) || {};
 
@@ -12124,7 +12183,7 @@ const routes = [
     writeStoreDoc(dependabotFile(), all);
 
     return { review: all[m[1]] };
-  }],
+  }, 'p'],
   ['DELETE', /^\/my-work\/dependabot\/reviews\/(\d+)$/, async(m) => {
     const all = readStoreDoc(dependabotFile()) || {};
 
@@ -12132,30 +12191,30 @@ const routes = [
     writeStoreDoc(dependabotFile(), all);
 
     return { ok: true };
-  }],
+  }, 'p'],
 
   // Strata: the same paths and answers as Strata's own server, under /strata.
-  ['GET', /^\/strata\/notes$/, withStrata((db, m, url) => strataWithMarkdown(url, strataNotes(db)))],
-  ['POST', /^\/strata\/notes$/, withStrata((db, m, url, body) => strataCreateNote(db, strataFromMarkdown(body)))],
-  ['GET', /^\/strata\/notes\/([\w-]+)$/, withStrata((db, m, url) => strataWithMarkdown(url, strataNote(db, m[1])))],
-  ['PUT', /^\/strata\/notes\/([\w-]+)$/, withStrata((db, m, url, body) => strataUpdateNote(db, m[1], strataFromMarkdown(body)))],
-  ['PUT', /^\/strata\/notes\/([\w-]+)\/table-row$/, withStrata((db, m, url, body) => strataPutTableRow(db, m[1], body))],
-  ['GET', /^\/strata\/notes\/([\w-]+)\/lines$/, withStrata((db, m) => strataLinesOf(db, m[1]))],
-  ['DELETE', /^\/strata\/notes\/([\w-]+)$/, withStrata((db, m) => strataDeleteNote(db, m[1]))],
-  ['POST', /^\/strata\/notes\/([\w-]+)\/restore$/, withStrata((db, m) => strataRestoreNote(db, m[1]))],
-  ['POST', /^\/strata\/notes\/([\w-]+)\/labels$/, withStrata((db, m, url, body) => strataAddNoteLabel(db, m[1], body.label_id))],
-  ['DELETE', /^\/strata\/notes\/([\w-]+)\/labels\/([\w-]+)$/, withStrata((db, m) => strataRemoveNoteLabel(db, m[1], m[2]))],
-  ['GET', /^\/strata\/notes\/([\w-]+)\/line-labels$/, withStrata((db, m) => strataLineLabels(db, m[1]))],
-  ['POST', /^\/strata\/notes\/([\w-]+)\/line-labels$/, withStrata((db, m, url, body) => strataAddLineLabel(db, m[1], body))],
-  ['POST', /^\/strata\/notes\/([\w-]+)\/images$/, withStrata((db, m, url, body) => strataAddImage(db, m[1], body))],
-  ['GET', /^\/strata\/labels$/, withStrata((db) => strataLabels(db))],
-  ['POST', /^\/strata\/labels$/, withStrata((db, m, url, body) => strataCreateLabel(db, body))],
-  ['PUT', /^\/strata\/labels\/([\w-]+)$/, withStrata((db, m, url, body) => strataUpdateLabel(db, m[1], body))],
-  ['DELETE', /^\/strata\/labels\/([\w-]+)$/, withStrata((db, m) => strataDeleteLabel(db, m[1]))],
-  ['GET', /^\/strata\/labels\/([\w-]+)\/line-labels$/, withStrata((db, m) => strataLabelLines(db, m[1]))],
-  ['DELETE', /^\/strata\/line-labels\/([\w-]+)$/, withStrata((db, m) => strataRemoveLineLabel(db, m[1]))],
-  ['DELETE', /^\/strata\/images\/([\w-]+)$/, withStrata((db, m) => strataDeleteImage(db, m[1]))],
-  ['GET', /^\/strata\/backup$/, (m, url) => strataBackupAnswer(url)],
+  ['GET', /^\/strata\/notes$/, withStrata((db, m, url) => strataWithMarkdown(url, strataNotes(db))), 'p'],
+  ['POST', /^\/strata\/notes$/, withStrata((db, m, url, body) => strataCreateNote(db, strataFromMarkdown(body))), 'p'],
+  ['GET', /^\/strata\/notes\/([\w-]+)$/, withStrata((db, m, url) => strataWithMarkdown(url, strataNote(db, m[1]))), 'p'],
+  ['PUT', /^\/strata\/notes\/([\w-]+)$/, withStrata((db, m, url, body) => strataUpdateNote(db, m[1], strataFromMarkdown(body))), 'p'],
+  ['PUT', /^\/strata\/notes\/([\w-]+)\/table-row$/, withStrata((db, m, url, body) => strataPutTableRow(db, m[1], body)), 'p'],
+  ['GET', /^\/strata\/notes\/([\w-]+)\/lines$/, withStrata((db, m) => strataLinesOf(db, m[1])), 'p'],
+  ['DELETE', /^\/strata\/notes\/([\w-]+)$/, withStrata((db, m) => strataDeleteNote(db, m[1])), 'p'],
+  ['POST', /^\/strata\/notes\/([\w-]+)\/restore$/, withStrata((db, m) => strataRestoreNote(db, m[1])), 'p'],
+  ['POST', /^\/strata\/notes\/([\w-]+)\/labels$/, withStrata((db, m, url, body) => strataAddNoteLabel(db, m[1], body.label_id)), 'p'],
+  ['DELETE', /^\/strata\/notes\/([\w-]+)\/labels\/([\w-]+)$/, withStrata((db, m) => strataRemoveNoteLabel(db, m[1], m[2])), 'p'],
+  ['GET', /^\/strata\/notes\/([\w-]+)\/line-labels$/, withStrata((db, m) => strataLineLabels(db, m[1])), 'p'],
+  ['POST', /^\/strata\/notes\/([\w-]+)\/line-labels$/, withStrata((db, m, url, body) => strataAddLineLabel(db, m[1], body)), 'p'],
+  ['POST', /^\/strata\/notes\/([\w-]+)\/images$/, withStrata((db, m, url, body) => strataAddImage(db, m[1], body)), 'p'],
+  ['GET', /^\/strata\/labels$/, withStrata((db) => strataLabels(db)), 'p'],
+  ['POST', /^\/strata\/labels$/, withStrata((db, m, url, body) => strataCreateLabel(db, body)), 'p'],
+  ['PUT', /^\/strata\/labels\/([\w-]+)$/, withStrata((db, m, url, body) => strataUpdateLabel(db, m[1], body)), 'p'],
+  ['DELETE', /^\/strata\/labels\/([\w-]+)$/, withStrata((db, m) => strataDeleteLabel(db, m[1])), 'p'],
+  ['GET', /^\/strata\/labels\/([\w-]+)\/line-labels$/, withStrata((db, m) => strataLabelLines(db, m[1])), 'p'],
+  ['DELETE', /^\/strata\/line-labels\/([\w-]+)$/, withStrata((db, m) => strataRemoveLineLabel(db, m[1])), 'p'],
+  ['DELETE', /^\/strata\/images\/([\w-]+)$/, withStrata((db, m) => strataDeleteImage(db, m[1])), 'p'],
+  ['GET', /^\/strata\/backup$/, (m, url) => strataBackupAnswer(url), 'p'],
   ['POST', /^\/strata\/backup$/, async(m, url, body) => {
     if (body?.local === true) {
       strataBackupLocal();
@@ -12164,8 +12223,31 @@ const routes = [
     }
 
     return strataBackupAnswer();
-  }],
-  ['GET', /^\/strata\/search$/, withStrata((db, m, url) => strataWithMarkdown(url, strataSearch(db, url.searchParams.get('q') || '', url.searchParams.get('labels') || '')))],
+  }, 'p'],
+  ['GET', /^\/strata\/search$/, withStrata((db, m, url) => strataWithMarkdown(url, strataSearch(db, url.searchParams.get('q') || '', url.searchParams.get('labels') || ''))), 'p'],
+];
+
+/*
+ * The routes the handler serves itself before the table, and the sockets, with their classes: the guard looks a
+ * path up here first, then in `routes`, as the handler takes them. Objects rather than `routes`' tuples, since they
+ * are not dispatched from here and nothing that reads the route table should take them for routes. Each pattern is the handler's own, letter for
+ * letter (tests/multiuser-p1-route-classes.test.mjs). The handler's few tests that are not a pattern - `/jira/`,
+ * `/confluence/rest/`, `/my-work/gh-asset` and a review's artifact - name no object and are `p` as any path no
+ * route serves is.
+ */
+const handlerRoutes = [
+  { method: 'GET', pattern: /^\/events\/stream\/?$/, cls: 'p' },
+  { method: 'GET', pattern: /^\/agents-api\/([a-z-]+)$/, cls: 'p' },
+  { method: 'GET', pattern: /^\/share\/([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)\.tar\.gz$/, cls: 'p:share1' },
+  { method: 'GET', pattern: /^\/workspace\/(set\/)?([a-z0-9][a-z0-9-]*)\/media$/, cls: 'p:media1' },
+  { method: 'GET', pattern: /^\/strata\/images\/([\w-]+)(\/thumbnail)?$/, cls: 'p' },
+  { method: 'GET', pattern: /^\/jira-attachment\/(\d+)(?:\/.*)?$/, cls: 'p' },
+  { method: 'GET', pattern: /^\/workspace\/(set\/)?([a-z0-9][a-z0-9-]*)\/media\/file$/, cls: 'p:media1' },
+  { method: 'POST', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/image$/, cls: 'p:conv1' },
+  // The sockets (server.on('upgrade')): an upgrade is a GET.
+  { method: 'GET', pattern: /^\/events\/?$/, cls: 'p' },
+  { method: 'GET', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/([A-Za-z0-9_-]+))?$/, cls: 'p:conv1' },
+  { method: 'GET', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/([A-Za-z0-9_-]+))?$/, cls: 'p:conv1' },
 ];
 
 // ── Workspace teardown reconciler ────────────────────────────────────────────
@@ -13436,6 +13518,28 @@ function hubPublish(test) {
   }
 }
 
+/**
+ * A page's subscription to `path`, checked first as a GET by the subscriber (route-guard.mjs, multi-user phase 1):
+ * counted beside the join in report mode; in enforce mode the join waits for the answer, and a refusal is said for
+ * that path alone. Held as asked meanwhile, so a subscription the page has dropped is not joined after it.
+ */
+function joinGuarded(client, path) {
+  const asked = routeGuard.topic(client.req, path);
+
+  if (!routeGuard.enforcing()) {
+    return join(client, path);
+  }
+  const key = `${ client.owner }\u0000${ path }`;
+
+  client.asking = client.asking || new Set();
+  client.asking.add(key);
+  asked.then((refused) => {
+    if (client.alive && client.asking.delete(key)) {
+      return refused ? client.send(JSON.stringify({ t: path, e: refused.body.error })) : join(client, path);
+    }
+  });
+}
+
 /** Start watching `path` for `client`, joining the loop if one is already running. */
 function join(client, path) {
   const every = watchableEvery(new URL(path, 'http://dev-api').pathname);
@@ -13587,7 +13691,7 @@ function serveEventStream(req, res, url) {
     client.send(JSON.stringify({ hello: 1, every: PING_MS }));
     for (const path of url.searchParams.getAll('sub').slice(0, MAX_TOPICS)) {
       if (path.startsWith('/')) {
-        join(client, path);
+        joinGuarded(client, path);
       }
     }
   }).catch(shut);
@@ -13749,9 +13853,14 @@ async function serveEvents(req, socket, head) {
           leave(client, key);
         }
       }
+      for (const key of [...(client.asking || [])]) {
+        if (!wanted.has(key)) {
+          client.asking.delete(key);
+        }
+      }
       for (const key of wanted) {
         if (!client.topics.has(key)) {
-          join(client, key.split('\u0000')[1]);
+          joinGuarded(client, key.split('\u0000')[1]);
         }
       }
     }
@@ -19864,6 +19973,17 @@ const server = http.createServer(async(req, res) => {
   // A pull request named by its repository (step 14): served by its number-only route, below.
   prKeyedUrl(url);
 
+  // Whether this caller may use this route (route-guard.mjs, multi-user phase 1): decided beside the request and
+  // counted on /system/calls; only in enforce mode does the request wait for the answer, and stop at a refusal.
+  const guarded = routeGuard.check(req, req.method, url.pathname);
+  const refused = routeGuard.enforcing() ? await guarded : null;
+
+  if (refused) {
+    inboundCalls.count(`guarded:${ shape }`);
+
+    return send(res, refused.status, refused.body);
+  }
+
   // The event stream: a response that never ends, so it cannot go through `send`.
   const eventStream = /^\/events\/stream\/?$/.exec(url.pathname);
 
@@ -20215,6 +20335,27 @@ async function upgradeCaller(req, socket, url) {
   return true;
 }
 
+/**
+ * The route guard on a socket (route-guard.mjs, multi-user phase 1): `/events` and a conversation's terminal and chat
+ * are checked as the GETs they are, after the gate above has put the person on the request. Counted only, in report
+ * mode; in enforce mode a refusal is answered as the HTTP routes answer it, and nothing is opened.
+ */
+async function upgradeGuarded(req, socket, url) {
+  const guarded = routeGuard.check(req, 'GET', url.pathname);
+  const refused = routeGuard.enforcing() ? await guarded : null;
+
+  if (refused) {
+    const text = JSON.stringify(refused.body);
+
+    inboundCalls.count(`guarded:GET ${ shapeOf(url.pathname.replace(/\/(terminal|chat)\/[^/]+$/, '/$1')) }`);
+    socket.end(`HTTP/1.1 ${ refused.status } Refused\r\ncontent-type: application/json\r\ncontent-length: ${ Buffer.byteLength(text) }\r\nconnection: close\r\n\r\n${ text }`);
+
+    return false;
+  }
+
+  return true;
+}
+
 server.on('upgrade', async(req, socket, head) => {
   const url = new URL(req.url, 'http://dev-api');
 
@@ -20228,6 +20369,9 @@ server.on('upgrade', async(req, socket, head) => {
   const wantsTerminal = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/([A-Za-z0-9_-]+))?$/.exec(url.pathname);
   const wantsChat = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/([A-Za-z0-9_-]+))?$/.exec(url.pathname);
 
+  if (!(await upgradeGuarded(req, socket, url))) {
+    return;
+  }
   if (wantsEvents) {
     serveEvents(req, socket, head).catch(() => socket.destroy());
   } else if (wantsTerminal) {
@@ -20319,6 +20463,7 @@ async function readSystemHealth() {
     stores,
     owner:   process.env.DEV_SECRET_OWNER || '',
     usage:   planUsage.value,
+    callers: routeGuard.recent(),
   });
 }
 

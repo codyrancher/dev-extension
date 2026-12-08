@@ -42,7 +42,7 @@ test('the profile: switches off what the person turned off, limits kept in range
 test('dev-api keeps it and checks a body; the panel notes unsent findings and replies', () => {
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /\['POST', \/\^\\\/comment-style\\\/check\$\/, async\(m, url, body\) => \(\{ problems: commentStyleProblems\(String\(body\?\.body \|\| ''\), await commentStyle\(\), \{ review: !!body\?\.review \}\) \}\)\],/);
+  assert.match(server, /\['POST', \/\^\\\/comment-style\\\/check\$\/, async\(m, url, body\) => \(\{ problems: commentStyleProblems\(String\(body\?\.body \|\| ''\), await commentStyle\(\), \{ review: !!body\?\.review \}\) \}\), 'p'\],/);
   assert.ok(uiAggDevApiAllowed('PUT', '/comment-style'));
   assert.doesNotMatch(read('pages/Settings.vue'), /data-testid="settings-comment-style"/);
   // The thread card, which the rail and the pull request view both draw, notes them; the rail hands it the profile.

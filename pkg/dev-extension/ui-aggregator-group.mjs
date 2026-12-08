@@ -11,6 +11,33 @@ export const UI_AGG_GROUPS = [UI_AGG_GROUP_NEUTRAL, UI_AGG_GROUP_FIRST];
 
 const watchers = [];
 
+/** Whether install-names.ts has chosen this page's group, and who is waiting for it. */
+let chosen = false;
+let choosing = null;
+const onChosen = [];
+
+/**
+ * True once this page's group is chosen, waiting up to `waitMs` for it; false after that, and then at once
+ * on every later call until it is chosen. A read through the aggregator waits for this (P1.3): one sent to
+ * the first group's path on a cluster that serves the neutral one is a 404, which would hold the page on
+ * dev-api's service proxy for the rest of its life.
+ */
+export function uiAggGroupReady(waitMs = 3_000) {
+  if (chosen) {
+    return Promise.resolve(true);
+  }
+  choosing ||= new Promise((resolve) => {
+    const timer = setTimeout(resolve, waitMs);
+
+    onChosen.push(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+
+  return choosing.then(() => chosen);
+}
+
 /** Run `watch` now and each time the group changes: for a path a module spells once. */
 export function uiAggOnGroup(watch) {
   watchers.push(watch);
@@ -22,6 +49,8 @@ export function uiAggChooseGroup(group) {
   if (!UI_AGG_GROUPS.includes(group)) {
     throw new Error(`${ group } is not one of ${ UI_AGG_GROUPS.join(', ') }`);
   }
+  chosen = true;
+  onChosen.splice(0).forEach((resolve) => resolve());
   if (group === UI_AGG_GROUP) {
     return;
   }

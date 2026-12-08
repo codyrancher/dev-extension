@@ -15,10 +15,15 @@
 // Narrow on purpose:
 //   - only in dev-system, where dev-api is, so a RoleBinding there grants exactly what one granting
 //     `services/proxy` on dev-api did;
-//   - only writes: a GET is 405 (the page's reads move one area at a time, as C3's did);
 //   - only the routes the page writes (UI_AGG_DEV_API_WRITES); anything else is a 404, which the page
 //     takes as "not here" and sends by dev-api's service proxy, so a route this release does not know
 //     yet still works during a roll, and no route this list leaves out is reachable through here;
+//   - since P1.3, a GET is any of dev-api's reads, passed through as it arrives (streams.mjs,
+//     uiAggStreamGet) rather than through `write`, which holds a whole answer: a picture, a video's
+//     range, a tarball or an event stream. It has no list, because a read changes nothing and dev-api's
+//     own gate decides who may read what, as it does for its service proxy; the apiserver has already
+//     checked `get` on `devapis/proxy`. Before P1.3 a GET was a 405, which the page reads as this
+//     release not being here yet;
 //   - the caller is the front proxy's, sent in dev-api.mjs's header, never anything the request says.
 //
 // What comes back is dev-api's answer (dev-api.mjs, `write`): its own, or a Status that says it never
@@ -88,29 +93,35 @@ export function uiAggDevApiTarget(pathname) {
 }
 
 /**
- * Answer one request for dev-api: `{ status, body }` or dev-api's `{ status, type, text }`. `search` is
- * the URL's query as it came (with its `?`), `from` the request, `devApi` dev-api.mjs's client.
+ * Whether a request for dev-api goes on to it: null when it does, else the `{ status, body }` to answer
+ * with before dev-api is asked. None of these is a 404 or a 503 but for what is not here, since the page
+ * reads those two as an absent aggregator and sends the request by dev-api's service proxy.
  */
-export function uiAggDevApiWrite({
-  method, target, search = '', type, from, identity, devApi,
-}) {
+export function uiAggDevApiRefusal({ method, target, devApi }) {
   const { namespace, path } = target;
   const plural = `${ UI_AGG_DEVAPIS }.${ UI_AGG_GROUP }`;
 
   if (namespace !== UI_AGG_NAMESPACE) {
     return { status: 404, body: uiAggStatus(404, 'NotFound', `${ plural } are in ${ UI_AGG_NAMESPACE }, beside dev-api, not in ${ namespace }`) };
   }
-  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-    return { status: 405, body: uiAggStatus(405, 'MethodNotAllowed', `${ method } is not supported on ${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }: it forwards the page's writes to dev-api`) };
+  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    return { status: 405, body: uiAggStatus(405, 'MethodNotAllowed', `${ method } is not supported on ${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }: it passes the page's reads and writes to dev-api`) };
   }
-  if (!uiAggDevApiAllowed(method, path)) {
+  if (method !== 'GET' && !uiAggDevApiAllowed(method, path)) {
     return { status: 404, body: uiAggStatus(404, 'NotFound', `${ method } ${ path } is not a write ui-aggregator-api forwards to dev-api`) };
   }
-  if (!devApi) {
-    return { status: 503, body: uiAggStatus(503, 'ServiceUnavailable', `${ plural } writes to dev-api, and this process has no client for it`) };
-  }
 
-  return devApi.write(identity, {
-    method, path: `${ path }${ search }`, type, from,
+  return devApi ? null : { status: 503, body: uiAggStatus(503, 'ServiceUnavailable', `${ plural } passes to dev-api, and this process has no client for it`) };
+}
+
+/**
+ * Answer one write for dev-api: `{ status, body }` or dev-api's `{ status, type, text }`. `search` is
+ * the URL's query as it came (with its `?`), `from` the request, `devApi` dev-api.mjs's client.
+ */
+export function uiAggDevApiWrite({
+  method, target, search = '', type, from, identity, devApi,
+}) {
+  return uiAggDevApiRefusal({ method, target, devApi }) || devApi.write(identity, {
+    method, path: `${ target.path }${ search }`, type, from,
   });
 }

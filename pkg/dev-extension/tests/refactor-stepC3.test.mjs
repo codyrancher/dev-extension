@@ -66,6 +66,7 @@ import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs'
 import {
   afterP5bShare, AFTER_P5B_SCATTERED, afterP5bExtShare, AFTER_P5B_EXT_SCATTERED,
 } from './after-p5b-share.mjs';
+import { MU_P1 } from './multiuser-p1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -963,7 +964,7 @@ test('the page\'s wiring: both reads through Rancher\'s proxy to the group, dev-
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
 
-test('the RBAC: the process may mint its own token; reading is aggregated into view, edit and admin and bound to no one; dev-api may review tokens', () => {
+test('the RBAC: the process may mint its own token; reading is bound to no one (aggregated into view, edit and admin until P1.5); dev-api may review tokens', () => {
   const objects = uiAggregatorObjects({ namespace: NS });
 
   assert.deepEqual(objects.role.rules[2], {
@@ -973,12 +974,8 @@ test('the RBAC: the process may mint its own token; reading is aggregated into v
   assert.deepEqual(objects.readersRole, {
     apiVersion: 'rbac.authorization.k8s.io/v1',
     kind:       'ClusterRole',
-    metadata:   {
-      name:   UI_AGG_READERS,
-      labels: {
-        app: UI_AGG_NAME, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true', 'rbac.authorization.k8s.io/aggregate-to-view': 'true',
-      },
-    },
+    // Aggregated into view, edit and admin until P1.5 (multiuser-p1-no-aggregation.test.mjs).
+    metadata:   { name: UI_AGG_READERS, labels: { app: UI_AGG_NAME } },
     rules: [{ apiGroups: [UI_AGG_GROUP], resources: ['workspaces', 'workspacestatuses'], verbs: ['get', 'list'] }],
   });
   const all = Object.values(objects).filter((o) => o && o.kind);
@@ -1014,7 +1011,7 @@ test('dev-api asks the gate before any route, records the believed caller on the
   assert.match(server, /review: async\(token, audience\) => \(await k8s\('\/apis\/authentication\.k8s\.io\/v1\/tokenreviews', \{[\s\S]*?spec: \{ token, audiences: \[audience\] \}/);
   // Step 10 added the informer's counters after the gate's.
   // Step 10 added the informer's line, step 11 the renders, step 12 the lease and the writes passed on.
-  assert.match(server, /return \{ \.\.\.outboundCalls\.report\(minutes\), inbound: inboundCalls\.report\(minutes\), callers: callerIdentity\.report\(\)(, informer: kube\.report\(\))?(, renders: renderReport\(\))?(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))?(, identity: identityBackfillReport\(\))? \};/);
+  assert.match(server, /return \{ \.\.\.outboundCalls\.report\(minutes\), inbound: inboundCalls\.report\(minutes\), callers: callerIdentity\.report\(\)(, informer: kube\.report\(\))?(, renders: renderReport\(\))?(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))?(, identity: identityBackfillReport\(\))?(, guard: routeGuard\.report\(\))? \};/);
   // The shipped bundle carries the gate, and still none of the aggregator's code.
   const shipped = devApiSource();
 
@@ -1063,7 +1060,7 @@ test('the size budgets hold: ui-aggregator-api under its budget as the PUT carri
   const share = c3Share(devSource);
 
   // 70 KB since C4a, 80 KB since C4b, 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why).
-  assert.ok(agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg - MU_P1.aggregator < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(ext < 350_000, `external-services-api is ${ ext }`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   assert.ok(share > 3_000 && share < 7_000, `C3's pieces of dev-api: ${ share } bytes`);

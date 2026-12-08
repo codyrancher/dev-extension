@@ -312,7 +312,10 @@ test('over HTTP: each workspace is answered with its owner\'s token, by git\'s p
     // The counts dev-api can read, which say who asked and never what was given.
     const report = await (await ask('dev', '/system/credentials')).json();
 
-    assert.deepEqual(report.answered, { git: 5, gh: 1, whoami: 1 });
+    // Multi-user P1.6 counts the Rancher route beside them; it answers nothing until its proof exists.
+    assert.deepEqual(report.answered, {
+      git: 5, gh: 1, whoami: 1, rancher: 0,
+    });
     assert.equal(report.elsewhere, 3);
     assert.deepEqual({ ...report.lastAnswer, at: '' }, {
       workspace: 'lte-alice', owner: 'alice', route: 'whoami', at: '',
@@ -342,7 +345,7 @@ test('over HTTP: refused callers - a workspace off its routes, dev-api on them, 
 
     // A workspace's account reaches its credentials and nothing else.
     for (const [target, init] of [['/github/items', {}], ['/github/viewer', {}], ['/system/credentials', {}], ['/system/auth', {}], ['/jira/rest', { method: 'POST', body: '{}' }], [CRED_GIT_PATH, {}], [CRED_GH_PATH, { method: 'POST' }]]) {
-      await refused(await ask('ws-alice', target, init), 403, /answered on \/credentials\/git, \/credentials\/gh and \/credentials\/whoami, and nowhere else/);
+      await refused(await ask('ws-alice', target, init), 403, /answered on \/credentials\/git, \/credentials\/gh, \/credentials\/rancher and \/credentials\/whoami, and nowhere else/);
     }
     // dev-api, which may call everything else, is given no workspace's credentials.
     await refused(await ask('dev', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK }), 403, /given to a workspace's own account, and to no other caller/);
@@ -367,7 +370,9 @@ test('over HTTP: refused callers - a workspace off its routes, dev-api on them, 
 
     assert.equal(report.refused, 5);
     assert.equal(report.lastRefusal.workspace, 'lte-unreadable');
-    assert.deepEqual(report.answered, { git: 0, gh: 0, whoami: 0 });
+    assert.deepEqual(report.answered, {
+      git: 0, gh: 0, whoami: 0, rancher: 0,
+    });
     seen.push(JSON.stringify(report), JSON.stringify(at.auth.report()));
   } finally {
     await at.close();

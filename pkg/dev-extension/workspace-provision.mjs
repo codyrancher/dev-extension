@@ -15,6 +15,11 @@
  * (workspace-credential.mjs, which dev-api alone imports). A workspace made before B3 is provisioned
  * exactly as it was until a later step contracts it. Pure: tests/checkout-repo.test.mjs and
  * tests/refactor-stepB3.test.mjs.
+ *
+ * Multi-user P1.6 does the same for the Rancher token (`rancherHelper`): .env evaluates the Rancher
+ * helper's answer instead of holding the token, and .kube/config runs it as kubectl's credential, so
+ * nothing in a tree is a token (spec S6). The person's one token is kept in their private namespace
+ * and handed out by external-services-api (workspace-credential.mjs, ext-api/credential-service.mjs).
  */
 
 export const GH_VERSION = '2.76.1';
@@ -26,6 +31,13 @@ export const BIN = '$WS/bin';
 /** One copy of a downloaded tool for the whole node; each workspace's bin links to it. */
 export const SHARED_TOOLS = '/workspaces/.shared/tools';
 export const ENV_FILE = '$WS/.env';
+/**
+ * The Rancher credential helper in a workspace's `bin/` (multi-user P1.6): workspace-credential.mjs's
+ * program under a name of its own, laid out in every tree, so its presence says nothing about how the
+ * tree gets GitHub's token (credentialHelperWanted reads `bin/git-credential-dev` for that).
+ */
+export const RANCHER_HELPER_NAME = 'rancher-credential-dev';
+export const RANCHER_HELPER = `${ BIN }/${ RANCHER_HELPER_NAME }`;
 export const SEED_MARKER = '$WS/.dev-seed';
 export const READY_STAMP = '$WS/.dev-ready';
 
@@ -168,13 +180,18 @@ export function toolsScript(missing, { helper = false } = {}) {
   return steps.join('\n');
 }
 
+/** The Rancher helper's token, in a script: empty when it has none to give. */
+const RANCHER_HELPER_ASK = `$(${ RANCHER_HELPER } rancher-env 2>/dev/null | sed -n 's/^export RANCHER_TOKEN=//p')`;
+
 /**
  * The Rancher token already in the workspace's .env, printed if it still answers on any host it
- * might be for - its target, the one .env records, or `browser` - and nothing otherwise.
+ * might be for - its target, the one .env records, or `browser` - and nothing otherwise. With
+ * `helper` (multi-user P1.6), a tree whose .env holds no token asks the Rancher helper for it.
  */
-export function rancherTokenScript(browser = '') {
+export function rancherTokenScript(browser = '', { helper = false } = {}) {
   return [
     `T=$(grep '^RANCHER_TOKEN=' ${ ENV_FILE } 2>/dev/null | cut -d= -f2-)`,
+    ...(helper ? [`[ -n "$T" ] || T=${ RANCHER_HELPER_ASK }`] : []),
     'U="${API:-$RANCHER_URL}"',
     `BR='${ browser }'`,
     `PREV=$(grep '^RANCHER_URL=' ${ ENV_FILE } 2>/dev/null | cut -d= -f2-)`,
@@ -194,17 +211,47 @@ export function rancherTokenScript(browser = '') {
  * person's own that already works, from another of their workspaces, or one a dashboard minted and
  * handed over. Tried against the pod's own `$API` - the Rancher its App points it at, which is what
  * the environment files a token under first - and then each of `hosts`. Prints the token and the
- * Rancher it answered on, on one line.
+ * Rancher it answered on, on one line. With `helper` (multi-user P1.6) the Rancher helper's token is
+ * tried first.
  */
-export function firstWorkingTokenScript(tokens, hosts) {
+export function firstWorkingTokenScript(tokens, hosts, { helper = false } = {}) {
   const candidates = [...new Set((Array.isArray(hosts) ? hosts : [hosts]).filter((h) => /^https?:\/\/[^'\s]+$/.test(h || '')).map((h) => h.replace(/\/+$/, '')))];
 
   return [
+    ...(helper ? [`HT=${ RANCHER_HELPER_ASK }`] : []),
     `for H in "$API" ${ candidates.map((h) => `'${ h }'`).join(' ') }; do`,
     '  [ -n "$H" ] || continue',
+    ...(helper ? ['  T="$HT"; [ -n "$T" ] && [ "$(curl -sk --max-time 10 -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $T" "$H/v3/users?me=true")" = 200 ] && { echo "$T $H"; exit 0; }'] : []),
     ...tokens.filter((t) => /^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/.test(t)).map((t) => `  T='${ t }'; [ "$(curl -sk --max-time 10 -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $T" "$H/v3/users?me=true")" = 200 ] && { echo "$T $H"; exit 0; }`),
     'done',
     'true',
+  ].join('\n');
+}
+
+/**
+ * The line .env carries in place of `RANCHER_TOKEN=` (multi-user P1.6): the Rancher helper's
+ * `export RANCHER_TOKEN=...`, evaluated each time .env is sourced (dev-shell sources it with `set -a`),
+ * so skills still see $RANCHER_TOKEN and the file holds none. `tree` is the workspace's tree as the pod
+ * sees it; a failed ask leaves RANCHER_TOKEN unset rather than stopping the command.
+ */
+export function rancherEnvLine(tree) {
+  return `eval "$(${ tree }/bin/${ RANCHER_HELPER_NAME } rancher-env 2>/dev/null)"`;
+}
+
+/**
+ * A workspace's kubeconfig for the Rancher at `server` (its `/k8s/clusters/local`): with `exec` (multi-user
+ * P1.6), kubectl runs the Rancher helper at that path for its credential and the file holds no token; with
+ * `token`, the token written in, as before. One for both, so a migration's restore writes what a setup wrote.
+ */
+export function rancherKubeconfig({ server, token = '', exec = '' }) {
+  const user = exec
+    ? ['    exec:', '      apiVersion: client.authentication.k8s.io/v1', `      command: ${ exec }`, '      args:', '      - rancher-exec', '      interactiveMode: Never']
+    : [`    token: ${ token }`];
+
+  return [
+    'apiVersion: v1', 'kind: Config', 'clusters:', '- name: local', '  cluster:', `    server: ${ server }`, '    insecure-skip-tls-verify: true',
+    'users:', '- name: local', '  user:', ...user,
+    'contexts:', '- name: local', '  context:', '    cluster: local', '    user: local', 'current-context: local', '',
   ].join('\n');
 }
 
@@ -220,9 +267,14 @@ export function firstWorkingTokenScript(tokens, hosts) {
  * hosts.yml, no .git-credentials - and one already in .env is not carried over. Without it the
  * script is what it was before B3, to the byte, which is what a workspace made before B3 keeps
  * getting until the step that contracts it.
+ *
+ * `rancherHelper` (multi-user P1.6): no Rancher token is written either. .env evaluates the Rancher
+ * helper (rancherEnvLine) and .kube/config runs it (rancherKubeconfig), whether or not `rancher` was
+ * found; `rancher` is still used to find the Rancher it answers on. The helper must be laid out first
+ * (workspace-credential.mjs, credentialScript). Without it the Rancher half is what it was, to the byte.
  */
 export function environmentScript({
-  workspace, rancher = '', github = '', login = '', browser = '', browserCdp, githubCdp, devApi, helper = false,
+  workspace, rancher = '', github = '', login = '', browser = '', browserCdp, githubCdp, devApi, helper = false, rancherHelper = false,
 }) {
   // The heredoc below is unquoted, so `$VAR` in it is expanded and a backquote would run a command:
   // the note is plain words for that reason (a backquoted `gh auth token` would write the token in).
@@ -251,7 +303,8 @@ export function environmentScript({
     'API=$U',
     'RANCHER_URL=$U',
     'RANCHER_HOST_NAME=$H',
-    `RANCHER_TOKEN=${ rancher }`,
+    // The heredoc expands `$WS` and would run `$(`, so the helper's call is escaped to be written as it is.
+    rancherHelper ? rancherEnvLine('$WS').replace('"$(', '"\\$(') : `RANCHER_TOKEN=${ rancher }`,
     `HARNESS_API=${ devApi }`,
     `CLAUDE_HARNESS_API=${ devApi }`,
     `HARNESS_PROJECT=${ workspace }`,
@@ -281,7 +334,9 @@ github.com:
 EOF
 chown -R node:node $WS/.home/.config/gh && chmod 600 $WS/.home/.config/gh/hosts.yml
 echo "https://${ login }:${ github }@github.com" > $WS/.git-credentials && chown node:node $WS/.git-credentials && chmod 600 $WS/.git-credentials` : 'true',
-    rancher ? `cat > $WS/.kube/config <<EOF
+    rancherHelper ? `cat > $WS/.kube/config <<EOF
+${ rancherKubeconfig({ server: '$U/k8s/clusters/local', exec: RANCHER_HELPER }) }EOF
+chown -R node:node $WS/.kube && chmod 600 $WS/.kube/config` : rancher ? `cat > $WS/.kube/config <<EOF
 apiVersion: v1
 kind: Config
 clusters:

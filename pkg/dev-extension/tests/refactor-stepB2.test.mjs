@@ -95,7 +95,13 @@ function routeEntry(head) {
     return line.slice(0, -1);
   }
 
-  return server.slice(start, server.indexOf('\n  }],\n', start) + '\n  }]'.length);
+  // Since multi-user P1.1 an entry ends with its class: `}, 'p'],`.
+  const end = /\n {2}\}(?:, '[^'\n]+')?\]/g;
+
+  end.lastIndex = start;
+  const closed = end.exec(server);
+
+  return server.slice(start, closed.index + closed[0].length);
 }
 
 function built(stubs, code, name) {
@@ -895,8 +901,9 @@ test('the page: a queue already drawn stays drawn when the service is not answer
 
   assert.ok(refresh.includes('jiraQueue('), 'the widget\'s read is found');
 
-  // Since C4a the error also says whether ui-aggregator-api's 404 or 503 was dev-api's own answer.
-  assert.match(api, /throw Object\.assign\(new Error\(data\.message \|\| data\.error \|\| `HTTP \$\{ resp\.status \}`\), \{ status: resp\.status, /);
+  // Since C4a the error also says whether ui-aggregator-api's 404 or 503 was dev-api's own answer; since P1.3 a
+  // 401 that dev-api could not prove the caller of says to reload instead of dev-api's words.
+  assert.match(api, /const message = resp\.status === 401 && data\?\.unproven \? UNPROVEN_MESSAGE : data\.message \|\| data\.error \|\| `HTTP \$\{ resp\.status \}`;\n\n\s+throw Object\.assign\(new Error\(message\), \{ status: resp\.status, /);
   // Since step B4b the queue is assembled by jira-queue.mjs, in dev-api and (for a dev-api older than
   // its route) in the page: a refusal of myself (4xx) is "no token", anything else is thrown.
   assert.match(read('jira-queue.mjs'), /if \(e\?\.unavailable \|\| !\(Number\(e\?\.status\) >= 400 && Number\(e\?\.status\) < 500\)\) \{\n\s+throw e;\n\s+\}\n\n\s+return null;/);

@@ -1,0 +1,124 @@
+# A chart site on a TEST Rancher, so a branch's build can be installed there the way a release is, without
+# publishing anything: nothing is pushed to GitHub, nothing is built on the owner's node, and no webpack runs in a
+# workspace pod (multi-user phase 1's P1.0, designs/multi-user/phase1-plan.md section 5).
+#
+# Apply it to the test Rancher's local cluster only, and only through scripts/test-site.sh, which refuses the owner's
+# own Rancher before it applies anything:
+#
+#   scripts/test-site.sh <test kubeconfig> https://<test rancher> setup
+#
+# - `builder` builds the tree test-site.sh streams in, in the release runner's pinned node image with its figures
+#   (dev-api/release-runner.mjs, RELEASE_RUNNER_IMAGES and the `build` step's resources).
+# - `helm` lays the version out with scripts/release-site.sh, in the runner's pinned alpine/helm.
+# - `web` serves the laid-out site, the same nginx chart-repo.yaml serves the real one with.
+#
+# All three share one hostPath, so node_modules, the yarn cache and the site outlive a restart of the pod, and the
+# next build starts warm.
+#
+# A fixed ClusterIP, beside chart-repo.yaml's 10.43.200.80, because Rancher runs as one Docker container with k3s
+# inside it: its process reaches a cluster IP but cannot resolve cluster DNS names, and the ClusterRepo, the chart's
+# icon and the UIPlugin's endpoint all name the site by address. test-site.sh checks that the cluster's service range
+# is k3s's default one and that the address is free before it applies this.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wb-test-site
+  labels:
+    app: test-site
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-site
+  namespace: wb-test-site
+  labels:
+    app: test-site
+spec:
+  clusterIP: 10.43.200.81
+  selector:
+    app: test-site
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: test-site
+  namespace: wb-test-site
+  labels:
+    app: test-site
+spec:
+  replicas: 1
+  # One pod at a time on the one hostPath: two builders writing /w/src at once would mix two trees.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: test-site
+  template:
+    metadata:
+      labels:
+        app: test-site
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: builder
+          image: node:24.21.0-bookworm@sha256:64af3819f9275802414d7cdc38c27e9d82bd564dec4d4da87d008255d36c63b4
+          command: ["sleep", "infinity"]
+          workingDir: /w
+          resources:
+            requests: { cpu: "1", memory: 2Gi }
+            limits: { cpu: "3", memory: 10Gi }
+          volumeMounts:
+            - { name: w, mountPath: /w }
+        - name: helm
+          image: alpine/helm:3.16.3@sha256:ed9dfc49d43d034df3f9880eb777caf0183e5156508672478b80412c63f3db4f
+          command: ["sleep", "infinity"]
+          workingDir: /w
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          volumeMounts:
+            - { name: w, mountPath: /w }
+        - name: web
+          image: nginx:1.27.5-alpine
+          # Serve /w/work/site rather than a subPath mount of it, so the site is the folder as it is now whatever
+          # release-site.sh did to it. release-site.sh leaves the site's .git beside what it serves; nobody needs it
+          # over http.
+          command: ["sh", "-c"]
+          args:
+            - |
+              mkdir -p /w/work/site
+              cat > /etc/nginx/conf.d/default.conf <<'EOF'
+              server {
+                listen 80;
+                root /w/work/site;
+                location ~ /\.git { deny all; }
+              }
+              EOF
+              exec nginx -g 'daemon off;'
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            tcpSocket: { port: 80 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - { name: w, mountPath: /w }
+      volumes:
+        - name: w
+          hostPath:
+            path: /var/lib/rancher/wb-test-site
+            type: DirectoryOrCreate
+---
+apiVersion: catalog.cattle.io/v1
+kind: ClusterRepo
+metadata:
+  name: wb-test
+spec:
+  url: http://10.43.200.81

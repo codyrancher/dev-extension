@@ -50,6 +50,7 @@ import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs'
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
+import { MU_P1 } from './multiuser-p1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -616,7 +617,7 @@ test('the wiring: Installation and App events and the lease ask for the check; t
   // Renders are on /system/calls, counted since the start so one can be counted exactly.
   // Step 12 put the lease's and the forwarded writes' counters after it.
   // Step 14 put the number-only review routes' callers after those, and step 17 its backfill's record.
-  assert.match(server, /informer: kube\.report\(\), renders: renderReport\(\)(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))?(, identity: identityBackfillReport\(\))? \};/);
+  assert.match(server, /informer: kube\.report\(\), renders: renderReport\(\)(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))?(, identity: identityBackfillReport\(\))?(, guard: routeGuard\.report\(\))? \};/);
 });
 
 // ── The token claim ─────────────────────────────────────────────────────────────────────────────
@@ -687,9 +688,9 @@ test('the claim belongs to the wait: the token arriving, a retry, a step finishi
 /** server.mjs's claim route and presence route, built from the source over stand-ins. */
 function routes() {
   const claimAt = server.indexOf("rancher-token\\/claim$/, async(m, url, body, req) => {");
-  const claimEnd = server.indexOf('\n  }],\n  // A page is showing this workspace', claimAt);
+  const claimEnd = server.indexOf("\n  }, 'p:ws1'],\n  // A page is showing this workspace", claimAt);
   const presenceAt = server.indexOf('presence$/, async(m) => {');
-  const presenceEnd = server.indexOf('\n  }],\n  // Prepare a workspace', presenceAt);
+  const presenceEnd = server.indexOf("\n  }, 'p:ws1'],\n  // Prepare a workspace", presenceAt);
 
   assert.ok(claimAt > 0 && claimEnd > claimAt && presenceAt > 0 && presenceEnd > presenceAt, 'the routes are where they were');
   const it = {
@@ -1164,7 +1165,7 @@ test('the size budgets hold: dev-api as sent, grown by step 11\'s pieces; the ag
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
-  assert.ok(agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg - MU_P1.aggregator < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   // Step 14's keyed review paths and submit are measured out (STEP14_AGGREGATOR).
   assert.ok(agg - STEP14_AGGREGATOR - AFTER_P5B_AGGREGATOR - 91_340 <= 40, `step 11 adds ${ agg - STEP14_AGGREGATOR - AFTER_P5B_AGGREGATOR - 91_340 } bytes to the aggregator: two alternatives in one allowlist entry`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);

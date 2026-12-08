@@ -14,6 +14,13 @@
 // a workspace is answered with its owner's token and no one else's, and nothing in the request can
 // say otherwise: the namespace is the apiserver's word, the owner the Installation's.
 //
+// Multi-user P1.6 adds the Rancher token the same way (`/credentials/rancher`): a person's one workspace
+// token, kept in their private namespace (`dev-u-<id>/workspace-token`, ../person-id.mjs), never in a
+// tree. Unlike git's, it is given only to a command that carries a proof that its person started it
+// (spec 2.1 and S21): the workspace's account alone is not enough, since anybody with a shell in the
+// pod has that account. The proof is not designed yet, so the check that stands in for it refuses
+// every request (credRancherProofPending) and no Rancher token leaves this service.
+//
 // These are the only routes that answer with a token, so they are kept apart from the rest:
 // ext-http.mjs serves them to a workspace's account and to nothing else, writes them as plain text
 // outside the guard every JSON answer goes through, and never logs them. What is counted here says
@@ -22,11 +29,13 @@
 // A factory, like the services beside it, so the tests run it against a fake Installation and fake
 // stores. Inlined into server.mjs, so its top-level names start with `cred`/`CRED_`.
 import { failure } from './github-service.mjs';
+import { PERSON_ID_TOKEN_SHAPE } from '../person-id.mjs';
 
 /** The paths, which ext-http.mjs routes a workspace's account to and nothing else. */
 export const CRED_GIT_PATH = '/credentials/git';
 export const CRED_GH_PATH = '/credentials/gh';
 export const CRED_WHOAMI_PATH = '/credentials/whoami';
+export const CRED_RANCHER_PATH = '/credentials/rancher';
 /** The only host this service has a credential for. Anything else git asks about gets an empty answer. */
 export const CRED_HOST = 'github.com';
 /** What GitHub takes as the user name with a token when the token's own login is not known. */
@@ -71,18 +80,31 @@ export function credIsGithub(fields) {
 }
 
 /**
+ * PENDING THE PROOF DESIGN (multi-user P1.6): the check a Rancher token request must pass besides its
+ * workspace's account, which is to be a proof that the command asking was started by its person's own
+ * agent, page terminal or Workbench's setup step. Until that proof exists this refuses everything, so
+ * the account alone is never enough. Replace it, do not loosen it.
+ */
+export function credRancherProofPending() {
+  throw failure(403, 'A Rancher token is given only to a command that proves its person started it, and that proof does not exist yet, so none is given.');
+}
+
+/**
  * @param {object} deps
  * @param {(workspace: string) => Promise<object|null>} deps.installation the workspace's Installation, null when there is none
  * @param {(owner: string) => Promise<string>} deps.token the GitHub token a call made for `owner` is made with ('' when none)
  * @param {(owner: string) => Promise<string>} deps.viewer that token's login, '' when GitHub would not say
+ * @param {(owner: string) => Promise<string>} [deps.rancherToken] the Rancher token kept for `owner` ('' when none)
+ * @param {(asked: {workspace: string, owner: string, headers: object}) => Promise<void>} [deps.proof] throws unless
+ *   the request proves its command's person; credRancherProofPending, which refuses everything, until there is one
  * @param {() => number} [deps.now]
  */
 export function credentialService({
-  installation, token, viewer, now = () => Date.now(),
+  installation, token, viewer, rancherToken = async() => '', proof = credRancherProofPending, now = () => Date.now(),
 }) {
   const placed = new Map();
   const counts = {
-    git: 0, gh: 0, whoami: 0, elsewhere: 0, refused: 0,
+    git: 0, gh: 0, whoami: 0, rancher: 0, elsewhere: 0, refused: 0,
   };
   let lastAnswer = null;
   let lastRefusal = null;
@@ -206,6 +228,35 @@ export function credentialService({
     }
   }
 
+  /**
+   * GET /credentials/rancher: the Rancher token kept for the workspace's owner and a newline, for the
+   * helper's kubectl credential and RANCHER_TOKEN. Only the owner's: a workspace with no owner gets none,
+   * and nothing else is borrowed. The proof is asked before anything is read.
+   */
+  async function rancher(workspace, { headers = {} } = {}) {
+    try {
+      const where = await place(workspace);
+
+      await proof({ workspace: where.workspace, owner: where.owner, headers });
+      if (!where.owner) {
+        throw failure(404, `${ workspace } has no owner recorded, so it is given nobody's Rancher token.`);
+      }
+      const value = String(await rancherToken(where.owner) || '').trim();
+
+      if (!value) {
+        throw failure(404, `No Rancher token is kept for ${ where.owner } yet: one is kept when they next open a workspace from their own page.`);
+      }
+      if (!PERSON_ID_TOKEN_SHAPE.test(value)) {
+        throw failure(500, 'The kept Rancher token is not one Rancher minted, so it is not passed on.');
+      }
+      answered('rancher', where);
+
+      return `${ value }\n`;
+    } catch (e) {
+      throw refuse(e, workspace, 'rancher');
+    }
+  }
+
   /** GET /credentials/whoami: who this service takes the caller for, and whose GitHub login it would be given. No token. */
   async function whoami(workspace) {
     try {
@@ -225,11 +276,14 @@ export function credentialService({
   /** What GET /system/credentials says: how many were answered and refused, and the last of each. Never a token. */
   function report() {
     return {
-      answered: { git: counts.git, gh: counts.gh, whoami: counts.whoami }, elsewhere: counts.elsewhere, refused: counts.refused, placed: placed.size, lastAnswer, lastRefusal,
+      answered: {
+        git: counts.git, gh: counts.gh, whoami: counts.whoami, rancher: counts.rancher,
+      },
+      elsewhere: counts.elsewhere, refused: counts.refused, placed: placed.size, lastAnswer, lastRefusal,
     };
   }
 
   return {
-    place, git, gh, whoami, report,
+    place, git, gh, whoami, rancher, report,
   };
 }

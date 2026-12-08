@@ -60,6 +60,7 @@ import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs'
 import {
   afterP5bShare, AFTER_P5B_SCATTERED, afterP5bExtShare, AFTER_P5B_EXT_SCATTERED,
 } from './after-p5b-share.mjs';
+import { MU_P1 } from './multiuser-p1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -1044,7 +1045,7 @@ test('dev-api\'s wiring: the two routes after mutes and team, their spec, the mo
 
   assert.ok(routes.indexOf("['PUT', /^\\/automations\\/mutes$/") < routes.indexOf("['PUT', /^\\/automations\\/([a-z0-9-]+)$/"));
   assert.ok(routes.indexOf("['PUT', /^\\/automations\\/team$/") < routes.indexOf("['PUT', /^\\/automations\\/([a-z0-9-]+)$/"));
-  assert.match(server, /\['PUT', \/\^\\\/automations\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => automationWrites\.save\(m\[1\], body, req\)\],\n\s+\['DELETE', \/\^\\\/automations\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m\) => automationWrites\.remove\(m\[1\]\)\],/);
+  assert.match(server, /\['PUT', \/\^\\\/automations\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => automationWrites\.save\(m\[1\], body, req\), 'p'\],\n\s+\['DELETE', \/\^\\\/automations\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m\) => automationWrites\.remove\(m\[1\]\), 'p'\],/);
   assert.match(server, /const automationWrites = automationWritesFor\(\{\n\s+k8s,\n\s+namespace:\s+NAMESPACE,\n\s+failure,\n\s+callerName: callerWriteName,\n\s+dropRuns:\s+dropAutoRuns,\n\s+forget:\s+\(\) => \{\n\s+auto\.defs\.at = 0;/);
   assert.match(server, /\['DELETE', \/\^\\\/automations\\\/\(\[a-z0-9-\]\+\)\\\/runs\$\/, async\(m\) => \{\n\s+dropAutoRuns\(m\[1\]\);/);
   assert.match(server, /'\/automations\/\{name\}': \{\n\s+parameters: \[\{[\s\S]*?put: \{\n\s+operationId: 'saveAutomation',[\s\S]*?delete: \{\n\s+operationId: 'deleteAutomation',/);
@@ -1077,16 +1078,14 @@ test('the owner rule: a principal named as the page has always named its store, 
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
 
-test('the RBAC: the five writes, each its one verb, aggregated into edit and admin and bound to no one; the process gains no right', () => {
+test('the RBAC: the five writes, each its one verb, bound to no one (aggregated into edit and admin until P1.5); the process gains no right', () => {
   const objects = uiAggregatorObjects({ namespace: NS });
 
   assert.deepEqual(objects.kubeWritersRole, {
     apiVersion: 'rbac.authorization.k8s.io/v1',
     kind:       'ClusterRole',
-    metadata:   {
-      name:   UI_AGG_KUBE_WRITERS,
-      labels: { app: UI_AGG_NAME, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
-    },
+    // Aggregated into edit and admin until P1.5 (multiuser-p1-no-aggregation.test.mjs).
+    metadata:   { name: UI_AGG_KUBE_WRITERS, labels: { app: UI_AGG_NAME } },
     rules: [
       { apiGroups: [UI_AGG_GROUP], resources: ['secretstores', 'cloudcredentials/propagate'], verbs: ['patch'] },
       { apiGroups: [UI_AGG_GROUP], resources: ['agentcredentials'], verbs: ['update'] },
@@ -1095,7 +1094,6 @@ test('the RBAC: the five writes, each its one verb, aggregated into edit and adm
     ],
   });
   assert.equal(UI_AGG_KUBE_WRITERS, 'ui-aggregator-api-kube-writers');
-  assert.ok(!objects.kubeWritersRole.metadata.labels['rbac.authorization.k8s.io/aggregate-to-view'], 'view writes nothing');
   // Each resource in discovery is granted exactly the verbs it serves.
   const served = Object.fromEntries(uiAggResourceList().resources.slice(6, 12).filter((r) => r.verbs.length).map((r) => [r.name, r.verbs]));
   const granted = {};
@@ -1145,7 +1143,7 @@ test('the process makes C4b\'s calls through one function, entered only with a v
   assert.equal((shipped.match(/process\.getBuiltinModule\(/g) || []).length, 4);
   assert.doesNotMatch(read('ui-aggregator-api/kube-writes.mjs'), /Impersonate-|getBuiltinModule/);
   // ui-aggregator-api: 80 KB since C4b and 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why); C4a left it at 63,363.
-  assert.ok(agg < 92_000 && agg > 70_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg - MU_P1.aggregator < 92_000 && agg > 70_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   // dev-api: under its PUT budget, and grown by C4b's pieces alone (tests/c4b-share.mjs).
   const devSource = devApiSource();
   const share = c4bShare(devSource);

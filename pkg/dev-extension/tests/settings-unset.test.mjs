@@ -26,11 +26,14 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(path.join(PKG, file))).digest('hex');
 
 test('the settings: one reader, the env\'s DEV_* names win, and a value that is not the key\'s shape is unset', () => {
-  assert.deepEqual(Object.keys(DEV_SETTINGS_KEYS), ['extensionRepo', 'skillsRepo', 'jiraBase', 'confluenceBase', 'jiraQueue', 'releasePlanning', 'jiraTriageOwner', 'instanceAdminOrgs', 'labPage', 'suseLab']);
+  assert.deepEqual(Object.keys(DEV_SETTINGS_KEYS), ['extensionRepo', 'skillsRepo', 'jiraBase', 'confluenceBase', 'jiraQueue', 'releasePlanning', 'jiraTriageOwner', 'instanceAdminOrgs', 'labPage', 'suseLab', 'devApiCallerProof']);
   // Jira and Confluence are the two keys with a value when unset: their servers are fixed, not configured (2026-11-30).
   assert.deepEqual(devSettingsFrom(), {
-    extensionRepo: '', skillsRepo: '', jiraBase: DEV_SETTINGS_FIXED.jiraBase, confluenceBase: DEV_SETTINGS_FIXED.confluenceBase, jiraQueue: null, releasePlanning: null, jiraTriageOwner: null, instanceAdminOrgs: [], labPage: '', suseLab: '',
+    extensionRepo: '', skillsRepo: '', jiraBase: DEV_SETTINGS_FIXED.jiraBase, confluenceBase: DEV_SETTINGS_FIXED.confluenceBase, jiraQueue: null, releasePlanning: null, jiraTriageOwner: null, instanceAdminOrgs: [], labPage: '', suseLab: '', devApiCallerProof: '',
   });
+  // Whether dev-api refuses what a caller's route does not allow (multi-user phase 1): report or enforce, else unset.
+  assert.equal(devSettingsFrom({ devApiCallerProof: 'enforce' }).devApiCallerProof, 'enforce');
+  assert.equal(devSettingsFrom({ devApiCallerProof: 'on' }).devApiCallerProof, '', 'only report or enforce');
   // Settings' "Show SUSE lab connections" (the fresh-install test, C7): on, off, or unset (derived from what is connected).
   assert.equal(devSettingsFrom({ suseLab: 'on' }).suseLab, 'on');
   assert.equal(devSettingsFrom({ suseLab: 'yes' }).suseLab, '', 'only on or off');

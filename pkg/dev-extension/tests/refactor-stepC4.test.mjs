@@ -42,7 +42,7 @@ import { uiAggResourceList, uiAggAnswer } from '../ui-aggregator-api/documents.m
 import { uiAggregator } from '../ui-aggregator-api/aggregator.mjs';
 import { uiAggDevApiClient, UI_AGG_CALLER_REFUSED } from '../ui-aggregator-api/dev-api.mjs';
 import {
-  UI_AGG_DEV_API_WRITES, uiAggDevApiAllowed, uiAggDevApiTarget, uiAggDevApiWrite,
+  UI_AGG_DEV_API_WRITES, uiAggDevApiAllowed, uiAggDevApiTarget, uiAggDevApiWrite, uiAggDevApiRefusal,
 } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { uiAggregatorObjects } from '../ui-aggregator-install.mjs';
 import { uiAggDevApiUrl, uiAggDevApiWriteOr, uiAggDevApiAbsent } from '../ui-aggregator-write.mjs';
@@ -75,6 +75,7 @@ import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs'
 import {
   afterP5bShare, AFTER_P5B_SCATTERED, afterP5bExtShare, AFTER_P5B_EXT_SCATTERED,
 } from './after-p5b-share.mjs';
+import { MU_P1 } from './multiuser-p1-share.mjs';
 import {
   pageFiles, ENCLOSING, NOT_A_NAME, pageWriteSites, EXCEPTIONS, SITES,
 } from './page-write-sites.mjs';
@@ -440,7 +441,7 @@ test('discovery: devapis is a parent with its kind and no verbs, devapis/proxy i
     name: 'devapis', singularName: 'devapi', namespaced: true, kind: 'DevAPI', verbs: [],
   });
   assert.deepEqual(byName['devapis/proxy'], {
-    name: 'devapis/proxy', singularName: '', namespaced: true, kind: 'DevAPIProxyOptions', verbs: ['create', 'delete', 'patch', 'update'],
+    name: 'devapis/proxy', singularName: '', namespaced: true, kind: 'DevAPIProxyOptions', verbs: ['create', 'delete', 'get', 'patch', 'update'],
   });
   // Nothing a sweeping controller could list, watch or delete as a collection.
   for (const r of uiAggResourceList().resources) {
@@ -463,10 +464,11 @@ test('discovery: devapis is a parent with its kind and no verbs, devapis/proxy i
 
     assert.equal(availability.status, 200);
     assert.deepEqual(availability.body, uiAggResourceList());
-    // A read through the proxy is not a write: 405, and dev-api is not asked.
-    const get = await ask(state.port, ca, { at: `${ DEVAPIS }/workspaces/proxy/status`, method: 'GET' });
+    // Since P1.3 a read through the proxy is passed to dev-api (multiuser-p1-aggregator-get.test.mjs);
+    // one outside dev-system is answered here, and dev-api is not asked.
+    const get = await ask(state.port, ca, { at: `${ BASE }/namespaces/dev-x/devapis/workspaces/proxy/status`, method: 'GET' });
 
-    assert.equal(get.status, 405);
+    assert.equal(get.status, 404);
     const ready = await new Promise((resolve) => https.get({
       host: '127.0.0.1', port: state.port, path: '/readyz', ca, servername: SVC_NAME, agent: false,
     }, (res) => resolve(res.statusCode)));
@@ -517,7 +519,7 @@ test('the allowlist: every write the page makes to dev-api is in it, every entry
   }
 });
 
-test('the path: devapis/<area>/proxy/<rest> in dev-system is dev-api\'s /<area>/<rest>; another namespace, a read, a route not listed or no client is answered before dev-api is asked', async() => {
+test('the path: devapis/<area>/proxy/<rest> in dev-system is dev-api\'s /<area>/<rest>; another namespace, a method it does not pass, a write not listed or no client is answered before dev-api is asked', async() => {
   assert.deepEqual(uiAggDevApiTarget(`${ DEVAPIS }/workspaces/proxy/lte-c4/running`), { namespace: NS, path: '/workspaces/lte-c4/running' });
   assert.deepEqual(uiAggDevApiTarget(`${ DEVAPIS }/rancher-master/proxy`), { namespace: NS, path: '/rancher-master' });
   assert.deepEqual(uiAggDevApiTarget(`${ BASE }/namespaces/dev-x/devapis/conversations/proxy`), { namespace: 'dev-x', path: '/conversations' });
@@ -530,7 +532,9 @@ test('the path: devapis/<area>/proxy/<rest> in dev-system is dev-api\'s /<area>/
   });
 
   assert.equal((await answer('POST', `${ BASE }/namespaces/dev-x/devapis/workspaces/proxy/lte-c4/running`)).status, 404);
-  assert.equal((await answer('GET', `${ DEVAPIS }/workspaces/proxy/lte-c4/running`)).status, 405);
+  // Since P1.3 a GET is not refused here: it is a read, which the aggregator passes through instead.
+  assert.equal((await answer('HEAD', `${ DEVAPIS }/workspaces/proxy/lte-c4/running`)).status, 405);
+  assert.equal(uiAggDevApiRefusal({ method: 'GET', target: uiAggDevApiTarget(`${ DEVAPIS }/system/proxy/calls`), devApi: never }), null);
   const unlisted = await answer('POST', `${ DEVAPIS }/system/proxy/calls`);
 
   assert.equal(unlisted.status, 404);
@@ -905,22 +909,26 @@ async function devFetchRig() {
   const decl = (name) => new RegExp(`^const ${ name } = [^\\n]+;$`, 'm').exec(api)[0];
 
   fs.writeFileSync(path.join(dir, 'devfetch.ts'), [
-    `import { uiAggDevApiUrl, uiAggDevApiWriteOr } from ${ JSON.stringify(pathToFileURL(path.join(pkg, 'ui-aggregator-write.mjs')).href) };`,
-    `import { UI_AGG_ANSWERED_BY } from ${ JSON.stringify(pathToFileURL(path.join(pkg, 'ui-aggregator-api', 'names.mjs')).href) };`,
+    `import { uiAggDevApiUrl, uiAggDevApiWriteOr, uiAggDevApiReadOr, uiAggDevApiPlainUrl } from ${ JSON.stringify(pathToFileURL(path.join(pkg, 'ui-aggregator-write.mjs')).href) };`,
+    `import { UI_AGG_ANSWERED_BY, UI_AGG_ANSWERED_HEADER } from ${ JSON.stringify(pathToFileURL(path.join(pkg, 'ui-aggregator-api', 'names.mjs')).href) };`,
     'type Json = any;',
     decl('COMING_BACK'), 'const RETRY_PAUSE_MS = [0];', decl('PROXIED_API'),
+    /^export const UNPROVEN_MESSAGE = [^\n]+;$/m.exec(api)[0],
     'const csrfHeader = () => ({ \'X-Api-Csrf\': \'csrf\' });',
     'const notePageWrite = (write) => globalThis.devFetchRig.notes.push(write);',
+    'const notePageRead = (read) => globalThis.devFetchRig.reads.push(read);',
+    'const devApiReadsReady = async() => true;',
     'const noteRancherAnswer = (answer) => globalThis.devFetchRig.guard.push(answer);',
     'const fetch = (url, init) => globalThis.devFetchRig.fetch(url, init);',
     fnSlice(api, 'export async function devFetch(') + '\n}\n',
   ].join('\n'));
   const it = {
-    notes: [], calls: [], guard: [], answer: () => [200, {}],
+    notes: [], reads: [], calls: [], guard: [], answer: () => [200, {}],
   };
 
   globalThis.devFetchRig = {
     notes: it.notes,
+    reads: it.reads,
     guard: it.guard,
     fetch: async(url, init) => {
       it.calls.push({ url, method: init.method || 'GET', body: init.body, headers: init.headers });
@@ -985,9 +993,10 @@ test('devFetch sends each of the page\'s writes to dev-api through the aggregato
   reset(() => [403, { kind: 'Status', message: `devapis.${ UI_AGG_GROUP } "workspaces" is forbidden` }]);
   await assert.rejects(devFetch(`${ SERVICE_PROXY }/workspaces/lte-c4/running`, { method: 'POST', body: '{}' }), (e) => e.status === 403 && /forbidden/.test(e.message));
   assert.equal(it.calls.length, 1);
-  // Not forwarded: a read of dev-api, a write to Steve or Norman, the aggregator's own scale, another cluster's dev-api.
+  // Not forwarded: a write to Steve or Norman, the aggregator's own scale, another cluster's dev-api. A read of
+  // dev-api is, since P1.3 (multiuser-p1-page-reads.test.mjs).
   for (const [url, method] of [
-    [`${ SERVICE_PROXY }/registrar`, 'GET'], ['/k8s/clusters/local/v1/configmaps', 'POST'], ['/v3/tokens', 'POST'],
+    ['/k8s/clusters/local/v1/configmaps', 'POST'], ['/v3/tokens', 'POST'], ['/k8s/clusters/local/v1/configmaps', 'GET'],
     [`/k8s/clusters/local${ BASE }/namespaces/dev-lte-c4/workspaces/lte-c4/scale`, 'PATCH'], ['/k8s/clusters/c-m-abc/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/workspaces', 'POST'],
   ]) {
     reset(() => [200, {}]);
@@ -1006,8 +1015,10 @@ test('the page\'s wiring: devFetch forwards, the error says whose a failure was,
   const api = read('api.ts');
   const devFetch = fnSlice(api, 'export async function devFetch(');
 
-  assert.match(devFetch, /const forward = write && !direct \? uiAggDevApiUrl\(path\) : null;\n\n\s+if \(forward\) \{\n\s+return uiAggDevApiWriteOr\(\{\n\s+method: {8}String\(rest\.method\)\.toUpperCase\(\),\n\s+route: {9}forward\.route,\n\s+viaAggregator: \(\) => devFetch\(forward\.url, \{ \.\.\.init, direct: true \}\),\n\s+viaFallback: {3}\(\) => devFetch\(path, \{ \.\.\.init, direct: true \}\),\n\s+note: {10}notePageWrite,/);
-  assert.match(devFetch, /\{ status: resp\.status, \.\.\.\(data\?\.\[UI_AGG_ANSWERED_BY\] \? \{ \[UI_AGG_ANSWERED_BY\]: data\[UI_AGG_ANSWERED_BY\] \} : \{\}\) \}\);/);
+  assert.match(devFetch, /const plain = direct \? path : uiAggDevApiPlainUrl\(path\);\n\s+const forward = direct \? null : uiAggDevApiUrl\(plain\);\n\n\s+if \(forward && write\) \{\n\s+return uiAggDevApiWriteOr\(\{\n\s+method: {8}String\(rest\.method\)\.toUpperCase\(\),\n\s+route: {9}forward\.route,\n\s+viaAggregator: \(\) => devFetch\(forward\.url, \{ \.\.\.init, direct: true \}\),\n\s+viaFallback: {3}\(\) => devFetch\(plain, \{ \.\.\.init, direct: true \}\),\n\s+note: {10}notePageWrite,/);
+  // Since P1.3 the mark is the aggregator's header as well as dev-api's body.
+  assert.match(devFetch, /const answeredBy = data\?\.\[UI_AGG_ANSWERED_BY\] \|\| resp\.headers\.get\(UI_AGG_ANSWERED_HEADER\);/);
+  assert.match(devFetch, /\{ status: resp\.status, \.\.\.\(answeredBy \? \{ \[UI_AGG_ANSWERED_BY\]: answeredBy \} : \{\}\) \}\);/);
   // Since step 13 the preferences are one PATCH by key through devFetch, and nothing writes them through
   // Steve: a whole field merged from a tab's copy is the lost update step 13 removed.
   const prefs = fnSlice(read('prefs.ts'), 'export async function patchPrefs(');
@@ -1128,20 +1139,17 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
 
-test('the RBAC: writing through devapis/proxy is aggregated into edit and admin, as services/proxy is, and bound to no one; the process gains no right', () => {
+test('the RBAC: writing through devapis/proxy is bound to no one (aggregated into edit and admin until P1.5); the process gains no right', () => {
   const objects = uiAggregatorObjects({ namespace: NS });
 
   assert.deepEqual(objects.writersRole, {
     apiVersion: 'rbac.authorization.k8s.io/v1',
     kind:       'ClusterRole',
-    metadata:   {
-      name:   UI_AGG_WRITERS,
-      labels: { app: UI_AGG_NAME, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
-    },
-    rules: [{ apiGroups: [UI_AGG_GROUP], resources: ['devapis/proxy'], verbs: ['create', 'update', 'patch', 'delete'] }],
+    // Aggregated into edit and admin until P1.5 (multiuser-p1-no-aggregation.test.mjs).
+    metadata:   { name: UI_AGG_WRITERS, labels: { app: UI_AGG_NAME } },
+    rules: [{ apiGroups: [UI_AGG_GROUP], resources: ['devapis/proxy'], verbs: ['get', 'create', 'update', 'patch', 'delete'] }],
   });
   assert.equal(UI_AGG_WRITERS, 'ui-aggregator-api-devapis-writers');
-  assert.ok(!objects.writersRole.metadata.labels['rbac.authorization.k8s.io/aggregate-to-view'], 'view writes nothing');
   const all = Object.values(objects).filter((o) => o && o.kind);
 
   assert.ok(!all.some((o) => o.roleRef?.name === UI_AGG_WRITERS), 'bound to no one of its own');
@@ -1164,14 +1172,14 @@ test('the process writes to dev-api from the forwarding route alone, and the siz
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
   assert.equal((shipped.match(/devApi\.write\(/g) || []).length, 1, 'one call, in uiAggDevApiWrite');
-  assert.match(fnSlice(shipped, 'function uiAggDevApiWrite('), /return devApi\.write\(identity, \{/);
+  assert.match(fnSlice(shipped, 'function uiAggDevApiWrite('), /\}\) \|\| devApi\.write\(identity, \{/);
   assert.match(read('ui-aggregator-api/aggregator.mjs'), /const write = identity\.user \? uiAggDevApiTarget\(url\.pathname\) : null;/);
   for (const name of ['function uiAggDevApiWrite(', 'function uiAggDevApiTarget(', 'function uiAggDevApiAllowed(', 'async function write(', 'async function forwardRoute(']) {
     assert.ok(shipped.includes(name), name);
   }
   // ui-aggregator-api: 70 KB since C4a, 80 KB since C4b and 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says
   // why); C3 left it at 53,216.
-  assert.ok(agg < 92_000 && agg > 60_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg - MU_P1.aggregator < 92_000 && agg > 60_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   // dev-api: under its PUT budget, and grown by C4a's pieces alone (tests/c4-share.mjs).
   const devSource = devApiSource();
   const share = c4Share(devSource);

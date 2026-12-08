@@ -62,7 +62,7 @@ test('where to knock, and the route that does', () => {
   assert.equal(labPageId(), '');
   const server = fs.readFileSync(path.join(PKG, 'dev-api/server.mjs'), 'utf8');
 
-  assert.match(server, /\['GET', \/\^\\\/lab\$\/, async\(m, url\) => labStatus\(url\.searchParams\)\],/);
+  assert.match(server, /\['GET', \/\^\\\/lab\$\/, async\(m, url\) => labStatus\(url\.searchParams\), 'p'\],/);
   assert.match(server, /socket\.setTimeout\(ms, \(\) => done\(false\)\);/);
 });
 

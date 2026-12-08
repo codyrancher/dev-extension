@@ -90,8 +90,8 @@ The size budgets, as the page's PUT carries each source through Rancher's proxy,
 over 1 MiB and leaves the service on its old source:
 - **dev-api: 900,000 bytes as sent** (its loader, its gzipped server and the agent seed; about 358,600
   today), and 3,000,000 for the unpacked server (`dev-api-size.test.mjs`);
-- **ui-aggregator-api: 92,000** (91,420 today, so a change there must take out about what it adds;
-  `ui-aggregator-api-size.test.mjs`);
+- **ui-aggregator-api: 96,000** since multi-user's phase 1 (91,968 before it; `ui-aggregator-api-size.test.mjs`
+  argues the raise). A phase 1 step records what it adds in `tests/mu-p1-sizes/<its step>.mjs`, never in a pin;
 - external-services-api: 350,000 (about 149,000 today; `ext-api-size.test.mjs`).
 
 Two tests catch most surprises: `openapi.test.mjs` (a dev-api route is in the spec, and the reverse)

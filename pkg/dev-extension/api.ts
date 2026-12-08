@@ -26,11 +26,12 @@ import { WORKSPACE_API_FILES } from './workspace-api';
 import { EXT_API_SERVER } from './ext-api.generated';
 import { extApiObjects, EXT_API_NAME, EXT_API_INSTALLATIONS } from './ext-api-install.mjs';
 import {
-  uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER,
+  uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER, UI_AGG_AGGREGATE_LABEL,
 } from './ui-aggregator-install.mjs';
 import {
   UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS, UI_AGG_READERS, UI_AGG_WRITERS, UI_AGG_ANSWERED_BY,
   UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_CLOUD_NAMESPACE, UI_AGG_STREAMERS, UI_AGG_GROUP_VERSION,
+  UI_AGG_ANSWERED_HEADER,
 } from './ui-aggregator-api/names.mjs';
 import { NODE_AGENT, NODE_BROWSER } from './node-folders.mjs';
 import { UI_AGG_SERVER } from './ui-aggregator-api.generated';
@@ -38,8 +39,11 @@ import {
   uiAggReadOr, uiAggRegistrarOf, uiAggStatusesOf, UI_AGG_WORKSPACES_PATH, UI_AGG_STATUSES_PATH,
 } from './ui-aggregator-read.mjs';
 import {
-  uiAggDevApiUrl, uiAggDevApiWriteOr, uiAggKubePath, uiAggKubeWriteOr,
+  uiAggDevApiUrl, uiAggDevApiWriteOr, uiAggDevApiReadOr, uiAggDevApiPlainUrl, uiAggDevApiLoadUrl, uiAggKubePath, uiAggKubeWriteOr,
 } from './ui-aggregator-write.mjs';
+import { uiAggGroupReady } from './ui-aggregator-group.mjs';
+// A cycle (install-names.ts reads through devFetch), used only inside a function, after both have loaded.
+import { whenInstallNamesKnown } from './install-names';
 import { uiAggOwnerName } from './ui-aggregator-api/owner-name.mjs';
 import { notePageRead, notePageWrite, setReleasePinProbe } from './page-calls';
 import { AGENT_SEED } from './agent-seed.generated';
@@ -491,6 +495,29 @@ const RETRY_PAUSE_MS = [300];
 /** The in-cluster API, which is the only thing here that is replaced underneath a page. */
 const PROXIED_API = '/services/http:dev-api:8080/proxy';
 
+/** What a 401 that dev-api could not prove the caller of means to the person (P1.3): a tab from before the aggregator carried them. */
+export const UNPROVEN_MESSAGE = 'This tab predates Workbench\'s update; reload the page.';
+
+/**
+ * A URL on the local dev-api that a browser loads by itself (an <img>, a <video>, a link, an EventSource,
+ * a preview's tarball): the aggregator's form once this page's reads have found the aggregator, else the
+ * service proxy's (ui-aggregator-write.mjs). The one place those are spelled, since nothing falls back for them.
+ */
+export function devApiLoadUrl(url: string): string {
+  return uiAggDevApiLoadUrl(url);
+}
+
+/**
+ * Whether this page knows which group its cluster serves ui-aggregator-api as, before a read goes there (P1.3).
+ * Asks the cluster if nobody has yet: the install gate asks only on an administrator's page, and a person's reads
+ * need the answer as much. Waits a few seconds at most, once; until it is known, reads go by the service proxy.
+ */
+function devApiReadsReady(): Promise<boolean> {
+  whenInstallNamesKnown().catch(() => false);
+
+  return uiAggGroupReady();
+}
+
 export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: number; direct?: boolean }): Promise<Json> {
   const { timeoutMs, direct, ...rest } = init || {};
   const write = !!rest.method && rest.method !== 'GET';
@@ -498,18 +525,30 @@ export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: 
    * Since step C4a a write to dev-api goes through ui-aggregator-api, which tells dev-api who the person
    * is: the same route, query and body, to the aggregator's devapis/proxy through Rancher's proxy, and
    * by dev-api's service proxy only when the write never reached dev-api (ui-aggregator-write.mjs).
-   * Here, so every write to dev-api - a dozen modules make them - goes this way without each having to
-   * remember to; `direct` is each road's own request.
+   * Since P1.3 a read does too, and falls back when the aggregator is not there for reads (an aggregator
+   * released before P1.3 answers 405). Here, so every request to dev-api - a dozen modules make them -
+   * goes this way without each having to remember to; `direct` is each road's own request. A URL already
+   * in the aggregator's form (devApiLoadUrl's) is taken back to the service proxy's, so its road is chosen here.
    */
-  const forward = write && !direct ? uiAggDevApiUrl(path) : null;
+  const plain = direct ? path : uiAggDevApiPlainUrl(path);
+  const forward = direct ? null : uiAggDevApiUrl(plain);
 
-  if (forward) {
+  if (forward && write) {
     return uiAggDevApiWriteOr({
       method:        String(rest.method).toUpperCase(),
       route:         forward.route,
       viaAggregator: () => devFetch(forward.url, { ...init, direct: true }),
-      viaFallback:   () => devFetch(path, { ...init, direct: true }),
+      viaFallback:   () => devFetch(plain, { ...init, direct: true }),
       note:          notePageWrite,
+    });
+  }
+  if (forward) {
+    return uiAggDevApiReadOr({
+      route:         forward.route,
+      ready:         devApiReadsReady,
+      viaAggregator: () => devFetch(forward.url, { ...init, direct: true }),
+      viaFallback:   () => devFetch(plain, { ...init, direct: true }),
+      note:          notePageRead,
     });
   }
   // A caller that says how long it is willing to wait gets to stop waiting. Without this every
@@ -578,7 +617,11 @@ export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: 
     // The status rides along, so a caller can tell a service that is not answering (a 5xx: dev-api,
     // or external-services-api behind it) from one that said no (Jira refusing a token is a 4xx); and,
     // since C4a, whether a failure through ui-aggregator-api was dev-api's own answer.
-    throw Object.assign(new Error(data.message || data.error || `HTTP ${ resp.status }`), { status: resp.status, ...(data?.[UI_AGG_ANSWERED_BY] ? { [UI_AGG_ANSWERED_BY]: data[UI_AGG_ANSWERED_BY] } : {}) });
+    // Since P1.3 the aggregator marks a passed-through answer of dev-api's in a header rather than its body.
+    const answeredBy = data?.[UI_AGG_ANSWERED_BY] || resp.headers.get(UI_AGG_ANSWERED_HEADER);
+    const message = resp.status === 401 && data?.unproven ? UNPROVEN_MESSAGE : data.message || data.error || `HTTP ${ resp.status }`;
+
+    throw Object.assign(new Error(message), { status: resp.status, ...(answeredBy ? { [UI_AGG_ANSWERED_BY]: answeredBy } : {}) });
   }
 
   return data;
@@ -2976,6 +3019,12 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       // Since step C3, whose token comes beside an `x-dev-caller` header: a TokenReview, so the person
       // is believed only from ui-aggregator-api's account (dev-api/caller-identity.mjs).
       { apiGroups: ['authentication.k8s.io'], resources: ['tokenreviews'], verbs: ['create'] },
+      // The route guard's administrator check (multi-user P1.1, dev-api/caller-class.mjs): whether a person, or a
+      // workspace's owner, may do `*` on `*`.
+      { apiGroups: ['authorization.k8s.io'], resources: ['subjectaccessreviews'], verbs: ['create'] },
+      // Which Rancher user a workspace's owner label names (caller-class.mjs, callerClassOwnerUser), so a label that
+      // names nobody counts as unowned rather than refusing the person their own workspace.
+      { apiGroups: ['management.cattle.io'], resources: ['users'], verbs: ['get', 'list'] },
       // delete + patch: the teardown reconciler removes a `dev-<name>` namespace whose
       // Installation is gone, and strips a workspace label stranded on a shared namespace. `watch`
       // for the workspace and tool namespaces (step 10).
@@ -3201,8 +3250,11 @@ async function ensureVersioned(type: string, namespace: string | null, name: str
         return;
       }
       const merged = uiAggMerge(owned, live, body);
+      // The live labels, but for the ones that aggregate a role into the stock roles (P1.5: the body carries none, and
+      // a PUT that kept the live ones would never take them off), then the body's own, then the stamp.
+      const kept = Object.fromEntries(Object.entries(live.metadata?.labels || {}).filter(([key]) => !UI_AGG_AGGREGATE_LABEL.test(key)));
 
-      await devFetch(path, { method: 'PUT', body: JSON.stringify({ ...merged, metadata: { ...live.metadata, labels: stampedLabels(live.metadata?.labels) } }) });
+      await devFetch(path, { method: 'PUT', body: JSON.stringify({ ...merged, metadata: { ...live.metadata, labels: stampedLabels({ ...kept, ...(body.metadata?.labels || {}) }) } }) });
     }
     noteInstall(`${ type }/${ name }`, null);
   } catch (e: any) {
@@ -3610,7 +3662,8 @@ function workspaceMediaBase(name: string): string {
   const kept = /^set:(.+)$/.exec(name);
   const path = kept ? `set/${ encodeURIComponent(kept[1]) }` : encodeURIComponent(name);
 
-  return `${ devApiOn(currentCluster) }/workspace/${ path }/media`;
+  // Each file's URL is a src the browser loads by itself; another cluster's dev-api has no aggregator in front of it here.
+  return devApiLoadUrl(`${ devApiOn(currentCluster) }/workspace/${ path }/media`);
 }
 
 export function workspaceMediaListUrl(name: string): string {

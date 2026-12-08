@@ -15,7 +15,10 @@
 //     untraced GitHub call 409, the My Work queue included (F38). Counts, never the stores' names, which
 //     are people's ids: an administrator reads those from the cluster themselves (secret-owner.ts);
 //   - `cli`: whether the shared Claude login is signed in, and whether Antigravity is installed and
-//     answering, from the plan-usage read the sidebar's bar already makes (`/system/usage`).
+//     answering, from the plan-usage read the sidebar's bar already makes (`/system/usage`);
+//   - `callers`: whom dev-api's route guard refused, or would have in report mode, over the last day
+//     (route-guard.mjs; multi-user phase 1). Not counted in `attention`: in report mode nothing is refused, and
+//     the count is what an administrator reads before switching the guard to enforce, not news for every page.
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs: every top-level name starts with `systemHealth`
 // or `SYSTEM_HEALTH_`, and nothing is imported but local modules.
@@ -99,6 +102,19 @@ export function systemHealthApiService(status) {
   };
 }
 
+/** The guard's last day from its count (`{ mode, count, lastAt }`): `clear`, `would-refuse` or `refused`; null when not read. */
+export function systemHealthCallers(recent) {
+  if (!recent) {
+    return null;
+  }
+  const count = Number(recent.count) || 0;
+  const mode = recent.mode === 'enforce' ? 'enforce' : 'report';
+
+  return {
+    mode, count, lastAt: String(recent.lastAt || ''), state: !count ? 'clear' : mode === 'enforce' ? 'refused' : 'would-refuse',
+  };
+}
+
 /**
  * The whole document from what was read. Each input may be null when it could not be read, which is
  * `unknown` rather than `down`: a failed read is not evidence.
@@ -135,6 +151,7 @@ export function systemHealthOf(input) {
     services,
     github,
     cli,
+    callers: systemHealthCallers(i.callers),
     attention,
   };
 }

@@ -34,7 +34,9 @@
 //     page's writes to dev-api), bound to no one: it is aggregated into `edit` and `admin`, which already
 //     grant those verbs on `services/proxy`, so whoever could write through dev-api's service proxy in
 //     dev-system may write through this, and nobody new. No new right for the process: it forwards with
-//     the token it mints for dev-api since C3, and impersonates no one for these;
+//     the token it mints for dev-api since C3, and impersonates no one for these. Since P1.3 also `get`
+//     there, for the page's reads, which `edit` and `admin` grant on `services/proxy` too, so again
+//     nobody new;
 //   - since C4b, a ClusterRole granting each of the five writes made as the caller its one verb (patch
 //     on secretstores and cloudcredentials/propagate, update on agentcredentials, create on
 //     ranchercredentials, delete on installations), bound to no one: aggregated into `edit` and `admin`,
@@ -50,6 +52,12 @@
 //     and nobody new. Not into `view`: a terminal types into an agent's pane, and the apiserver can only
 //     ever check a socket's `get`. No new right for the process: it opens them with the token it mints
 //     for dev-api since C3;
+//   - since P1.5 none of the five roles above is aggregated into `admin`, `edit` or `view` any more
+//     (spec S13: no Workbench rule in a stock role). Each is bound to no one, so only cluster-admin
+//     reaches them until phase 5 binds them in Workbench's own role; a role made before keeps its
+//     `aggregate-to-*` labels until the page rewrites it (UI_AGG_OWNED.rules reads them as a change, and
+//     api.ts' ensureVersioned drops them), and Kubernetes then takes its rules out of the stock roles.
+//     The "aggregated into" above is how each was reached until then;
 //   - the Deployment: one replica, rolled with a surge so a serving pod is always there, Ready only
 //     while it serves TLS with a certificate the APIService trusts (its `/readyz`);
 //   - the Service in front of it;
@@ -147,39 +155,25 @@ export function uiAggregatorObjects({ namespace }) {
     scalersRole: {
       apiVersion: `${ rbac }/v1`,
       kind:       'ClusterRole',
-      metadata:   {
-        name:   UI_AGG_SCALERS,
-        labels: { ...labels, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
-      },
+      metadata:   { name: UI_AGG_SCALERS, labels },
       rules: [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_WORKSPACES }/${ UI_AGG_SCALE }`], verbs: ['get', 'patch', 'update'] }],
     },
     readersRole: {
       apiVersion: `${ rbac }/v1`,
       kind:       'ClusterRole',
-      metadata:   {
-        name:   UI_AGG_READERS,
-        labels: {
-          ...labels, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true', 'rbac.authorization.k8s.io/aggregate-to-view': 'true',
-        },
-      },
+      metadata:   { name: UI_AGG_READERS, labels },
       rules: [{ apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_WORKSPACES, UI_AGG_STATUSES], verbs: ['get', 'list'] }],
     },
     writersRole: {
       apiVersion: `${ rbac }/v1`,
       kind:       'ClusterRole',
-      metadata:   {
-        name:   UI_AGG_WRITERS,
-        labels: { ...labels, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
-      },
-      rules: [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }`], verbs: ['create', 'update', 'patch', 'delete'] }],
+      metadata:   { name: UI_AGG_WRITERS, labels },
+      rules: [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }`], verbs: ['get', 'create', 'update', 'patch', 'delete'] }],
     },
     kubeWritersRole: {
       apiVersion: `${ rbac }/v1`,
       kind:       'ClusterRole',
-      metadata:   {
-        name:   UI_AGG_KUBE_WRITERS,
-        labels: { ...labels, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
-      },
+      metadata:   { name: UI_AGG_KUBE_WRITERS, labels },
       rules: [
         { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_SECRET_STORES, `${ UI_AGG_CLOUD_CREDENTIALS }/${ UI_AGG_PROPAGATE }`], verbs: ['patch'] },
         { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_AGENT_CREDENTIALS], verbs: ['update'] },
@@ -190,10 +184,7 @@ export function uiAggregatorObjects({ namespace }) {
     streamsRole: {
       apiVersion: `${ rbac }/v1`,
       kind:       'ClusterRole',
-      metadata:   {
-        name:   UI_AGG_STREAMERS,
-        labels: { ...labels, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
-      },
+      metadata:   { name: UI_AGG_STREAMERS, labels },
       rules: [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_STREAMS }/${ UI_AGG_PROXY }`], verbs: ['get'] }],
     },
     deployment: {
@@ -269,6 +260,9 @@ function uiAggCanonical(value) {
   return value;
 }
 
+/** The labels that put a ClusterRole's rules into Kubernetes' stock roles, which no Workbench role carries since P1.5. */
+export const UI_AGG_AGGREGATE_LABEL = /^rbac\.authorization\.k8s\.io\/aggregate-to-/;
+
 /**
  * The fields of each object the page keeps current, as a projection of an object: compared between
  * what is live and what this release wants, so a field the apiserver defaults (a port's protocol, a
@@ -276,7 +270,11 @@ function uiAggCanonical(value) {
  * reads as a change.
  */
 export const UI_AGG_OWNED = {
-  rules:      (o) => uiAggCanonical((o?.rules || []).map((r) => ({ ...r, resourceNames: r.resourceNames || [] }))),
+  // With the role's aggregation labels (P1.5): a role from before that still carries one reads as changed, and is rewritten without it.
+  rules:      (o) => uiAggCanonical({
+    rules:     (o?.rules || []).map((r) => ({ ...r, resourceNames: r.resourceNames || [] })),
+    aggregate: Object.keys(o?.metadata?.labels || {}).filter((key) => UI_AGG_AGGREGATE_LABEL.test(key)).sort(),
+  }),
   service:    (o) => uiAggCanonical({
     type: o?.spec?.type || 'ClusterIP', selector: o?.spec?.selector || {}, ports: (o?.spec?.ports || []).map((p) => ({ name: p.name, port: p.port, targetPort: p.targetPort })),
   }),

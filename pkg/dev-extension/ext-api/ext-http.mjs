@@ -24,7 +24,7 @@
 import { GH_RAW_MAX_BYTES, failure } from './github-service.mjs';
 import { JIRA_ATTACHMENT_MAX_BYTES } from './jira-service.mjs';
 import {
-  CRED_GIT_PATH, CRED_GH_PATH, CRED_WHOAMI_PATH, CRED_INPUT_MAX,
+  CRED_GIT_PATH, CRED_GH_PATH, CRED_WHOAMI_PATH, CRED_RANCHER_PATH, CRED_INPUT_MAX,
 } from './credential-service.mjs';
 
 /**
@@ -308,8 +308,12 @@ export function extHttpHandler({
     if (req.method === 'GET' && url.pathname === CRED_WHOAMI_PATH) {
       return send(res, 200, await credentials.whoami(workspace));
     }
+    // Multi-user P1.6: the request's headers go along for the proof its command must carry.
+    if (req.method === 'GET' && url.pathname === CRED_RANCHER_PATH) {
+      return extHttpSecret(res, head, await credentials.rancher(workspace, { headers: req.headers }));
+    }
 
-    return send(res, 403, { error: `A workspace's account is answered on ${ CRED_GIT_PATH }, ${ CRED_GH_PATH } and ${ CRED_WHOAMI_PATH }, and nowhere else.` }, { [EXT_HTTP_REFUSED]: '1' });
+    return send(res, 403, { error: `A workspace's account is answered on ${ CRED_GIT_PATH }, ${ CRED_GH_PATH }, ${ CRED_RANCHER_PATH } and ${ CRED_WHOAMI_PATH }, and nowhere else.` }, { [EXT_HTTP_REFUSED]: '1' });
   }
 
   return async function handle(req, res) {

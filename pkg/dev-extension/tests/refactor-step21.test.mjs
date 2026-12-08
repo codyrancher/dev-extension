@@ -26,13 +26,13 @@ import {
   sweepHousekeeping, captureArtifacts, removeInside, capturedTag, artifactTag, TREE_AGE_FLOOR_MS,
 } from '../dev-api/housekeeping.mjs';
 import {
-  tokenRevokeFor, tokenRevokeEnv, tokenRevokeName, tokenRevokeWhyKept, TOKEN_REVOKE_PREFIX,
+  tokenRevokeFor, tokenRevokeEnv, tokenRevokeName, tokenRevokeWhyKept, TOKEN_REVOKE_PREFIX, TOKEN_REVOKE_PERSON_PREFIX,
 } from '../dev-api/token-revoke.mjs';
 import {
   identityOf, identityBackfillLabels, identityFromName,
 } from '../workspace-identity.mjs';
 import { UI_AGG_STREAM_DEV_API } from '../ui-aggregator-stream.mjs';
-import { uiAggDevApiUrl } from '../ui-aggregator-write.mjs';
+import { uiAggDevApiUrl, uiAggDevApiPlainUrl } from '../ui-aggregator-write.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step21Share, STEP21_SCATTERED, STEP17_DEV_API } from './step21-share.mjs';
 import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
@@ -538,6 +538,8 @@ test('the pieces: a .env read, a token\'s name, and which description goes with 
   assert.deepEqual(tokenRevokeEnv('API=x\nRANCHER_URL=https://r.example\nRANCHER_TOKEN=token-ab12c:abcdef0123\n'), { token: 'token-ab12c:abcdef0123', rancher: 'https://r.example' });
   assert.equal(tokenRevokeEnv('RANCHER_TOKEN=\n'), null);
   assert.equal(tokenRevokeEnv('RANCHER_TOKEN=$(rm -rf /)\n'), null, 'only a token\'s shape');
+  // Multi-user P1.6: a tree that asks the helper holds no token, and there is nothing in it to delete.
+  assert.equal(tokenRevokeEnv('RANCHER_URL=https://r.example\neval "$(/workspaces/x/bin/rancher-credential-dev rancher-env 2>/dev/null)"\n'), null);
   assert.equal(tokenRevokeName('token-ab12c:abcdef0123'), 'token-ab12c');
   assert.equal(tokenRevokeName('nope'), '');
   const gone = (w) => w === 'lte-old';
@@ -547,9 +549,13 @@ test('the pieces: a .env read, a token\'s name, and which description goes with 
   assert.equal(tokenRevokeWhyKept('dev workspace lte-y', 'lte-x', gone), 'it was minted for lte-y, which is still there');
   assert.equal(tokenRevokeWhyKept('Extension Studio agent terminal', 'lte-x', gone), 'it was not minted for a workspace');
   assert.equal(tokenRevokeWhyKept('', 'lte-x', gone), 'it was not minted for a workspace');
-  // The page mints with exactly the description this reads.
-  assert.match(read('workspace-service.ts'), /description: `dev workspace \$\{ name \}`, ttl: 0/);
+  // Multi-user P1.6: a person's one token, minted as `dev workspaces <owner>`, goes with no workspace.
+  assert.equal(tokenRevokeWhyKept('dev workspaces local---user-abc12', 'lte-x', gone), 'it is its person\'s workspace token, kept for all their workspaces');
+  assert.equal(tokenRevokeWhyKept('dev workspaces lte-x', 'lte-x', gone), 'it is its person\'s workspace token, kept for all their workspaces');
+  // The page mints with exactly the descriptions this reads: the person's when the claim names them, else the old one.
+  assert.match(read('workspace-service.ts'), /description: owner \? `dev workspaces \$\{ owner \}` : `dev workspace \$\{ name \}`, ttl: 0/);
   assert.equal(TOKEN_REVOKE_PREFIX, 'dev workspace ');
+  assert.equal(TOKEN_REVOKE_PERSON_PREFIX, 'dev workspaces ');
   // dev-api asks for one token by its name and never lists them: no `/v3/tokens` without an id in its code.
   const code = (text) => text.split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n');
   const revoker = code(read('dev-api/token-revoke.mjs'));
@@ -840,6 +846,8 @@ test('one DEV_API: api.ts exports it, every page module reaches dev-api by it, a
   // The pure .mjs road modules, which node runs without the page, carry the same path.
   assert.equal(UI_AGG_STREAM_DEV_API, DEV_API);
   assert.deepEqual(uiAggDevApiUrl(`${ DEV_API }/prefs/me`)?.route, '/prefs/me');
+  // Since P1.3 devFetch takes either form back to this one, so a URL from the byte helper still has its road chosen there.
+  assert.equal(uiAggDevApiPlainUrl(uiAggDevApiUrl(`${ DEV_API }/share/ws/dashboard.tar.gz?base=%2F`).url), `${ DEV_API }/share/ws/dashboard.tar.gz?base=%2F`);
   // Nobody else builds it: no other `const DEV_API =`, and dev-api's service path in code only in api.ts
   // and the two road modules (comments that name it are not code).
   const page = codeFiles().filter((f) => !/^(dev-api|ext-api|ui-aggregator-api|seed|agent-seed|scripts)\//.test(f));
@@ -854,8 +862,16 @@ test('one DEV_API: api.ts exports it, every page module reaches dev-api by it, a
     assert.match(read(file), /\$\{ DEV_API \}/, file);
   }
   assert.doesNotMatch(read('conversations.ts'), /STUDIO_CLUSTER/);
-  // A workspace's media stays with its own cluster's dev-api, which has its tree.
-  assert.match(fnOf(api, 'function workspaceMediaBase('), /return `\$\{ devApiOn\(currentCluster\) \}\/workspace\/\$\{ path \}\/media`;/);
+  // A workspace's media stays with its own cluster's dev-api, which has its tree; since P1.3 the local one's
+  // through the byte helper, which leaves another cluster's as it is.
+  assert.match(fnOf(api, 'function workspaceMediaBase('), /return devApiLoadUrl\(`\$\{ devApiOn\(currentCluster\) \}\/workspace\/\$\{ path \}\/media`\);/);
+  // The byte URLs a browser loads by itself are spelled by one helper (P1.3): reviews.ts' devApiUrl, and the share tarball.
+  const reviews = read('reviews.ts');
+
+  assert.match(fnOf(reviews, 'export function devApiUrl('), /return devApiLoadUrl\(`\$\{ DEV_API \}\$\{ path\.startsWith\('\/'\) \? path : `\/\$\{ path \}` \}`\);/);
+  assert.match(fnOf(reviews, 'export function ghAssetUrl('), /return devApiUrl\(`\/my-work\/gh-asset\?url=/);
+  assert.match(fnOf(reviews, 'export function artifactUrl('), /return devApiUrl\(`\/my-work\/pr\/\$\{ num \}\/artifact\?path=/);
+  assert.match(fnOf(read('previews.ts'), 'export function shareTarballUrl('), /\$\{ devApiLoadUrl\(`\$\{ DEV_API \}\/share\/\$\{ workspace \}\/\$\{ kind \}\.tar\.gz\$\{ query \}`\) \}/);
 });
 
 // ── Sizes ───────────────────────────────────────────────────────────────────────────────────────
@@ -870,7 +886,8 @@ test('the sizes: dev-api as sent under its budget and grown by step 21\'s pieces
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
   // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
   // About 438,400 since the Releases page's route (2026-12-04): its line moved to 445,000.
-  assert.ok(devApiAsSent() < 445_000, 'about 318,000 as step 17 left it, about 332,600 since live dev\'s Phase 5a, about 348,400 since its Phase 5b, about 358,600 since its Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04)');
+  // About 452,700 since multi-user's route guard (phase 1's P1.1, 2026-12-08): its line moved to 460,000.
+  assert.ok(devApiAsSent() < 460_000, 'about 318,000 as step 17 left it, about 332,600 since live dev\'s Phase 5a, about 348,400 since its Phase 5b, about 358,600 since its Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04)');
   const devSource = devApiSource();
   const share = step21Share(devSource);
 

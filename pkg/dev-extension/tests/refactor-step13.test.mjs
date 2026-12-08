@@ -43,6 +43,7 @@ import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs'
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
+import { MU_P1 } from './multiuser-p1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -529,8 +530,8 @@ test('server.mjs: the instance and its publish, the PATCH and GET routes (C4a\'s
   assert.match(server, /const prefsWrites = prefsWritesFor\(\{\n\s+k8s, namespace: NAMESPACE, failure, publish: \(owner\) => hubPublish\(\(p\) => p === `\/prefs\/\$\{ owner \}`\),\n\}\);/);
   // C4a's whole-field PUT stayed one release for tabs from before this step, and went in step 21.
   assert.ok(!server.includes("['PUT', /^\\/prefs\\/("), 'C4a\'s PUT is gone');
-  assert.match(server, /\['PATCH', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => prefsWrites\.patch\(m\[1\], body, req\)\],/);
-  assert.match(server, /\['GET', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m\) => prefsWrites\.read\(m\[1\]\)\],/);
+  assert.match(server, /\['PATCH', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => prefsWrites\.patch\(m\[1\], body, req\), 'p:prefs1'\],/);
+  assert.match(server, /\['GET', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m\) => prefsWrites\.read\(m\[1\]\), 'p:prefs1'\],/);
   assert.match(server, /\[\/\^\\\/prefs\\\/\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\$\/, 300_000\],/);
   const spec = server.slice(server.indexOf("'/prefs/{owner}': {"), server.indexOf('\n    },\n    ', server.indexOf("'/prefs/{owner}': {")));
 
@@ -868,7 +869,7 @@ test('the size budgets hold: dev-api as sent, grown by step 13\'s pieces; the ag
 
   // `PUT /prefs/:o` became `PATCH /prefs/:o`: the one entry changed, nothing added (92,000 is its budget).
   // Step 14's keyed review paths and submit are measured out (STEP14_AGGREGATOR).
-  assert.ok(agg - STEP14_AGGREGATOR - AFTER_P5B_AGGREGATOR - 91_358 <= 2 && agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg - STEP14_AGGREGATOR - AFTER_P5B_AGGREGATOR - 91_358 <= 2 && agg - MU_P1.aggregator < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
   const share = step13Share(devSource);

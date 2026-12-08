@@ -23,7 +23,7 @@
 set -e
 
 SEED=${SEED:-/seed}
-[ "$SEED" = /seed ] && [ -f /workspaces/lte-live/.live/backend/seed/state-api.mjs ] && grep -q '"state": *"ok"' /workspaces/lte-live/.live/backend/seed/status.json 2>/dev/null && ! grep -q '"channel": *"stable"' /workspaces/lte-live/.live/backend/mode.json 2>/dev/null && SEED=/workspaces/lte-live/.live/backend/seed || true
+[ -n "${STATE_API_LIVE_SEED:-}" ] && [ "$SEED" = /seed ] && [ -f /workspaces/lte-live/.live/backend/seed/state-api.mjs ] && grep -q '"state": *"ok"' /workspaces/lte-live/.live/backend/seed/status.json 2>/dev/null && ! grep -q '"channel": *"stable"' /workspaces/lte-live/.live/backend/mode.json 2>/dev/null && SEED=/workspaces/lte-live/.live/backend/seed || true
 RUN=${STATE_API_RUN:-/tmp/.state-api}
 LOG="$RUN/log"
 LOCK="$RUN/lock"

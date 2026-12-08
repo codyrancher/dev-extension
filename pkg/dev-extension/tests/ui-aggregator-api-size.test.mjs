@@ -28,6 +28,17 @@
 // /status and JSON's escaping (1.1 KB). Nothing is decoded or re-encoded, so there is no WebSocket code
 // here at all; what costs is saying no before dev-api is asked, and saying which no it was, since the page
 // falls back on two of them and must not on the rest. 0.7 KB is left: the next step argues its own.
+//
+// 96 KB since multi-user's phase 1 (designs/multi-user/phase1-plan.md, decision 6), which found the process
+// at 91,968 bytes, 32 under the budget. Phase 1 makes dev-api refuse a caller it cannot prove, and the page
+// can only be proven when its reads come through here as the person, the way its writes and streams already
+// do: so a dev-api GET stops being answered 405 and is passed through by the streams' own GET, with the
+// request headers a byte read needs and the answer's headers sent back (P1.3, about 0.8 KB). The later steps'
+// new page writes (the migrations' plan, apply and restore from Settings among them) each cost an allowlist
+// entry here, which step C4's test insists on. Nothing could come out to pay for them: what this process
+// holds is the allowlist, which is data, and the checks that say no before dev-api is asked. Each step
+// records what it adds in tests/mu-p1-sizes/, and the older steps' tests measure that out as they do for
+// everything after Phase 5b, so this file is the one budget. About 3 KB is left once P1.3 lands.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -41,7 +52,7 @@ const generated = fs.readFileSync(path.join(here, '..', 'ui-aggregator-api.gener
 const source = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
 /** What ui-aggregator-api may ship as, as the PUT carries it. */
-const UI_AGG_BUDGET = 92_000;
+const UI_AGG_BUDGET = 96_000;
 
 test('the shipped ui-aggregator-api, as the PUT carries it, is under its budget', () => {
   const asSent = JSON.stringify({ 'server.mjs': source, version: '0.0.0' }).length;

@@ -69,7 +69,7 @@ export function uiAggGroupDocument() {
  * and with it namespace deletion, never depends on dev-api.
  *
  * Since C4a, `devapis` and its `proxy` subresource (dev-api-writes.mjs), listed as the apiserver lists
- * `services/proxy` (create, delete, patch, update; not get, since only writes are forwarded). The
+ * `services/proxy` (create, delete, patch, update; and since P1.3 get, when reads are passed too). The
  * parent has its kind and no verbs, as `workspaces` had in C2, for the same reason: listed so the
  * subresource has a parent, and asking nothing of the sweeping controllers. The subresource asks
  * nothing of them either, even read as a resource: the garbage collector and quota need `list` and
@@ -111,7 +111,7 @@ export function uiAggResourceList() {
         name: UI_AGG_DEVAPIS, singularName: 'devapi', namespaced: true, kind: UI_AGG_DEVAPI_KIND, verbs: [],
       },
       {
-        name: `${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }`, singularName: '', namespaced: true, kind: `${ UI_AGG_DEVAPI_KIND }ProxyOptions`, verbs: ['create', 'delete', 'patch', 'update'],
+        name: `${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }`, singularName: '', namespaced: true, kind: `${ UI_AGG_DEVAPI_KIND }ProxyOptions`, verbs: ['create', 'delete', 'get', 'patch', 'update'],
       },
       {
         name: UI_AGG_SECRET_STORES, singularName: 'secretstore', namespaced: true, kind: 'SecretStore', verbs: ['patch'],

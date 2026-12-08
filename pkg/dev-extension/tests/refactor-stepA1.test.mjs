@@ -709,7 +709,7 @@ test('dev-api exposes it, documents it, and only the lease holder supervises', (
   const spec = server.slice(server.indexOf('const OPENAPI = {'), server.indexOf('\n};', server.indexOf('const OPENAPI = {')));
 
   assert.match(server, /\['GET', \/\^\\\/agents\\\/conversations\$\/, async\(m, url\) => \{/);
-  assert.match(server, /\['GET', \/\^\\\/system\\\/agents-api\$\/, async\(\) => agentsApiStatus\(\)\]/);
+  assert.match(server, /\['GET', \/\^\\\/system\\\/agents-api\$\/, async\(\) => agentsApiStatus\(\), 'a'\]/);
   assert.match(spec, /'\/agents\/conversations': \{/);
   assert.match(spec, /'\/system\/agents-api': \{/);
   assert.match(server, /holder: \(\) => auto\.holder,/);

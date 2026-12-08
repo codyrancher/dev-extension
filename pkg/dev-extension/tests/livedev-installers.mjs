@@ -45,7 +45,7 @@ export function installersOf({ api, ensure, apps }) {
   const ensureTs = stripTypeScriptTypes(ensure).replace(/^import [^;]*? from '\.\/[^']+';\n/gms, '');
 
   return [
-    `import { uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER } from '${ url('ui-aggregator-install.mjs') }';`,
+    `import { uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER, UI_AGG_AGGREGATE_LABEL } from '${ url('ui-aggregator-install.mjs') }';`,
     `import { UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS, UI_AGG_READERS, UI_AGG_WRITERS, UI_AGG_KUBE_WRITERS, UI_AGG_STREAMERS } from '${ url('ui-aggregator-api/names.mjs') }';`,
     `import { RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME, releasePinOf, releasePinUnread, releasePinStops, releasePinLine, releasePinHere } from '${ url('release-pin.mjs') }';`,
     'const T = globalThis.__p5a;',

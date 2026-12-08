@@ -19,7 +19,7 @@
 // the local store is the in-cluster API's ConfigMaps rather than the harness's sqlite.
 
 import {
-  devFetch, DEV_API, listAllWorkspaces
+  devFetch, DEV_API, devApiLoadUrl, listAllWorkspaces
 } from './api';
 import {
   listConversations, endConversation, conversationHandle, Attachment, ProjectConversation
@@ -78,7 +78,7 @@ export const devApi = api;
 
 /** A GitHub comment attachment, through the API with the token: what an <img> or <video> can load. */
 export function ghAssetUrl(url: string): string {
-  return `${ DEV_API }/my-work/gh-asset?url=${ encodeURIComponent(url) }`;
+  return devApiUrl(`/my-work/gh-asset?url=${ encodeURIComponent(url) }`);
 }
 
 const assetKinds = new Map<string, Promise<string>>();
@@ -271,7 +271,7 @@ export async function commitsDiff(num: number, shas: string[], repo = DEFAULT_RE
 
 /** Where one attached piece of evidence can be looked at: a file in the agent's workspace, through the API. */
 export function artifactUrl(num: number, path: string): string {
-  return `${ DEV_API }/my-work/pr/${ num }/artifact?path=${ encodeURIComponent(path) }`;
+  return devApiUrl(`/my-work/pr/${ num }/artifact?path=${ encodeURIComponent(path) }`);
 }
 
 /**
@@ -282,9 +282,13 @@ export function artifactUrl(num: number, path: string): string {
  * the apiserver's service proxy, which is what `DEV_API` is. Every link the column makes to a
  * Jira attachment or a reproduction's evidence goes through here, so the one place that knows
  * the difference is this one.
+ *
+ * Since P1.3 it is the page's byte helper: gh-asset, artifact, Jira attachment and Strata image URLs
+ * are all built here, in ui-aggregator-api's form once this page's reads have found it (devApiLoadUrl),
+ * so dev-api knows who loads them. devFetch takes either form.
  */
 export function devApiUrl(path: string): string {
-  return `${ DEV_API }${ path.startsWith('/') ? path : `/${ path }` }`;
+  return devApiLoadUrl(`${ DEV_API }${ path.startsWith('/') ? path : `/${ path }` }`);
 }
 
 /** Comments as the API keeps them, with everything a reader needs about their evidence. */

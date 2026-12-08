@@ -47,5 +47,5 @@ export function c4bShare(src) {
   return piece('const AUTOMATION_WRITE_BY = ', end('function automationWritesFor(')) +
     piece("'/automations/{name}': {", before("'/automations/{name}': {", "'/automations/{name}/runs': {")) +
     piece('function dropAutoRuns(name) {', after('const automationWrites = automationWritesFor({', '});\n')) +
-    piece(saveRoute, after(saveRoute, 'automationWrites.remove(m[1]) ], '));
+    piece(saveRoute, after(saveRoute, "automationWrites.remove(m[1]), 'p' ], "));
 }

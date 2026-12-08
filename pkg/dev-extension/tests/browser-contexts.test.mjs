@@ -143,7 +143,7 @@ test('names and ids are checked before they reach the browser', () => {
 test('dev-api: a workspace asks for its own context only, one ask at a time, its GitHub session kept current; idle ones swept', () => {
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /\['POST', \/\^\\\/browser\\\/contexts\\\/\(\[a-z0-9-\]\+\)\(\?:\\\/\(\[a-z0-9-\]\+\)\)\?\$\/, async\(m, url, body, req\) => browserContextFor\(req, m\[1\], m\[2\] \|\| ''\)\],/);
+  assert.match(server, /\['POST', \/\^\\\/browser\\\/contexts\\\/\(\[a-z0-9-\]\+\)\(\?:\\\/\(\[a-z0-9-\]\+\)\)\?\$\/, async\(m, url, body, req\) => browserContextFor\(req, m\[1\], m\[2\] \|\| ''\), 'p:ws1'\],/);
   assert.match(server, /if \(caller\.workspace && caller\.workspace !== workspace\) \{\n\s+throw Object\.assign\(new Error\(`A workspace uses its own browser context/);
   assert.match(server, /const ask = before\.catch\(\(\) => \{\}\)\.then\(\(\) => browserContextEnsure\(key, agent \? workspace : ''\)\);/);
   assert.match(server, /if \(githubSessionValue\(cookies\) === want\) \{\n\s+return false;/, 'the session is copied only when it is not already the same one');

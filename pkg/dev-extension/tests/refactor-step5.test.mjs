@@ -375,7 +375,7 @@ test('the wiring: start, renew, stop and the reaper publish the workspace\'s /to
 test('rancher-master is held for 30 s for the /tools reads, and forgotten when the Tools page moves it', () => {
   assert.match(server, /const rancherMasterHeld = heldFor\(RANCHER_MASTER_HOLD_MS, \(\) => rancherMasterNow\(\)\);/);
   assert.match(fnOf('function rancherMaster('), /return rancherMasterHeld\.get\(\);/);
-  assert.match(server, /\['GET', \/\^\\\/rancher-master\$\/, async\(\) => rancherMasterHeld\.get\(true\)\],/,
+  assert.match(server, /\['GET', \/\^\\\/rancher-master\$\/, async\(\) => rancherMasterHeld\.get\(true\), 'p'\],/,
     'but the Tools page reads it fresh: pause and pin change on the master\'s own cluster, out of dev-api\'s sight');
   for (const verb of ['PUT', 'DELETE']) {
     const at = server.indexOf(`['${ verb }', /^\\/rancher-master$/`);

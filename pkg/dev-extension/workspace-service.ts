@@ -245,9 +245,13 @@ export async function handRancherToken(name: string): Promise<boolean> {
     return false;
   }
   tokenAskAt.set(name, Date.now() + HANDED_KEEP_MS);
+  // One token per person since multi-user P1.6, kept by dev-api for all their workspaces and never deleted
+  // with one (dev-api/token-revoke.mjs): the claim names whose it is. A dev-api from before names nobody,
+  // and then the token is the workspace's own, as it was.
+  const owner = typeof claim?.owner === 'string' && /^[a-z0-9][a-z0-9.-]{0,250}$/.test(claim.owner) ? claim.owner : '';
   const minted = await devFetch('/v3/tokens', {
     method: 'POST',
-    body:   JSON.stringify({ type: 'token', description: `dev workspace ${ name }`, ttl: 0 }),
+    body:   JSON.stringify({ type: 'token', description: owner ? `dev workspaces ${ owner }` : `dev workspace ${ name }`, ttl: 0 }),
   }).catch(() => null);
 
   if (!minted?.token) {

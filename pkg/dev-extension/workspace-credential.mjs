@@ -17,13 +17,20 @@
 // Installation (CREDENTIAL_HELPER_LABEL). A workspace without the label is provisioned as it was
 // before B3, token and all (workspace-provision.mjs), until a later step contracts it.
 //
+// Multi-user P1.6 gives the same program two more actions, for the person's Rancher token, and lays it
+// out in every tree as `bin/rancher-credential-dev` (RANCHER_HELPER_NAME): .env evaluates
+// `rancher-env` and .kube/config runs `rancher-exec` as kubectl's credential, so no tree holds the
+// token. external-services-api refuses those requests until the proof a command must carry is
+// designed (ext-api/credential-service.mjs, credRancherProofPending); until then the two actions
+// answer nothing and a tree still on its old .env keeps working.
+//
 // A module of its own, beside workspace-provision.mjs rather than in it, because the page bundles
 // that one (workspace-tools.ts imports it) and the helper is a Node program whose `import('node:fs')`
 // webpack cannot resolve. dev-api is the only thing that provisions a workspace and the only importer
 // of this; scripts/gen-dev-api.mjs inlines it, so its top-level names start with `credential` or
 // `CREDENTIAL_`, or say what they are (ghWrapperSource).
 import {
-  BIN, SHARED_TOOLS, GH_VERSION, workspaceTree,
+  BIN, SHARED_TOOLS, GH_VERSION, RANCHER_HELPER_NAME, workspaceTree,
 } from './workspace-provision.mjs';
 
 /** On a workspace's Installation, written when dev-api makes it: its git and gh get the token on demand. */
@@ -65,17 +72,21 @@ export function credentialHelperWanted({ labels, hasHelper = false, hasEnv = fal
  *   git-credential-dev get|store|erase   git's credential-helper protocol, on stdin and stdout
  *   git-credential-dev token             the token and a newline, as `gh auth token` prints it
  *   git-credential-dev whoami            who the service takes this workspace for, and no token
+ *   rancher-credential-dev rancher-exec  the person's Rancher token as kubectl's ExecCredential
+ *   rancher-credential-dev rancher-env   the same as `export RANCHER_TOKEN=...`, for .env
  *
- * Resolves to the exit code. Nothing it is given is written anywhere, and nothing outlives the
+ * Resolves to the exit code. Nothing GitHub's is written anywhere, and nothing of it outlives the
  * process: git's `store` and `erase` are read and ignored, and every connection is closed when its
- * answer is in (`agent: false`), so a kept-alive socket does not hold git up for seconds.
+ * answer is in (`agent: false`), so a kept-alive socket does not hold git up for seconds. The Rancher
+ * token is held for ten minutes in /dev/shm, the pod's own memory, mode 0600 and this user's alone,
+ * because .env asks for it on every command and kubectl on every call; never on the shared disk.
  */
-export async function credentialHelperMain(service, apiserver, saDir) {
+export async function credentialHelperMain(service, apiserver, saDir, shm = '/dev/shm') {
   const fs = await import('node:fs');
   const http = await import('node:http');
   const https = await import('node:https');
   const action = process.argv[2] || '';
-  const say = (line) => process.stderr.write(`git-credential-dev: ${ line }\n`);
+  const say = (line) => process.stderr.write(`${ action.startsWith('rancher-') ? 'rancher-credential-dev' : 'git-credential-dev' }: ${ line }\n`);
   const stdin = () => new Promise((resolve) => {
     const chunks = [];
 
@@ -90,9 +101,39 @@ export async function credentialHelperMain(service, apiserver, saDir) {
 
     return 0;
   }
+  const rancher = action === 'rancher-exec' || action === 'rancher-env';
+
   // git's protocol: an action a helper does not know is ignored.
-  if (!['get', 'token', 'whoami'].includes(action)) {
+  if (!['get', 'token', 'whoami'].includes(action) && !rancher) {
     return 0;
+  }
+  // .env runs `rancher-env` before every command, so it asks once and does not wait out a service that
+  // is down: the command goes on without RANCHER_TOKEN. Everything else asks three times.
+  const patience = action === 'rancher-env' ? 1 : 3;
+  const shape = /^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/;
+  const uid = process.getuid ? process.getuid() : 0;
+  const cache = `${ shm }/.rancher-credential-${ uid }`;
+  const give = (token, at) => {
+    process.stdout.write(action === 'rancher-env'
+      ? `export RANCHER_TOKEN=${ token }\n`
+      : `${ JSON.stringify({ apiVersion: 'client.authentication.k8s.io/v1', kind: 'ExecCredential', status: { token, expirationTimestamp: new Date(at + 600_000).toISOString() } }) }\n`);
+
+    return 0;
+  };
+
+  // The held token: only a plain file of this user's that nobody else can read, under ten minutes old.
+  if (rancher) {
+    try {
+      const held = fs.lstatSync(cache);
+      const age = Date.now() - held.mtimeMs;
+      const token = held.isFile() && held.uid === uid && !(held.mode & 0o077) && age >= 0 && age < 600_000
+        ? fs.readFileSync(cache, { encoding: 'utf8', flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW }).trim()
+        : '';
+
+      if (shape.test(token)) {
+        return give(token, held.mtimeMs);
+      }
+    } catch { /* nothing held */ }
   }
   let body = '';
 
@@ -203,7 +244,7 @@ export async function credentialHelperMain(service, apiserver, saDir) {
     if (minted) {
       break;
     }
-    if ([0, 403, 429, 500, 502, 503, 504].includes(answer.status) && tries < 3) {
+    if ([0, 403, 429, 500, 502, 503, 504].includes(answer.status) && tries < patience) {
       await new Promise((resolve) => setTimeout(resolve, tries * 1000));
       continue;
     }
@@ -212,7 +253,7 @@ export async function credentialHelperMain(service, apiserver, saDir) {
     return 1;
   }
 
-  const [method, path] = { get: ['POST', '/credentials/git'], token: ['GET', '/credentials/gh'], whoami: ['GET', '/credentials/whoami'] }[action];
+  const [method, path] = rancher ? ['GET', '/credentials/rancher'] : { get: ['POST', '/credentials/git'], token: ['GET', '/credentials/gh'], whoami: ['GET', '/credentials/whoami'] }[action];
 
   for (let tries = 1; ; tries++) {
     let answer;
@@ -224,14 +265,36 @@ export async function credentialHelperMain(service, apiserver, saDir) {
         status: 0, version: 0, text: '', error: e.message,
       };
     }
-    if (answer.status === 200) {
+    if (answer.status === 200 && !rancher) {
       process.stdout.write(answer.text);
 
       return 0;
     }
+    if (answer.status === 200) {
+      const token = answer.text.trim();
+
+      if (!shape.test(token)) {
+        say('external-services-api answered something that is not a Rancher token.');
+
+        return 1;
+      }
+      const temp = `${ cache }.${ process.pid }`;
+
+      try {
+        fs.writeFileSync(temp, token, { mode: 0o600, flag: 'wx' });
+        fs.renameSync(temp, cache);
+      } catch {
+        // Not held: asked again next time.
+        try {
+          fs.rmSync(temp, { force: true });
+        } catch { /* gone */ }
+      }
+
+      return give(token, Date.now());
+    }
     // A rollout's window - the service restarting, or not yet allowed to read the Installation -
     // is seconds long, so it is waited out twice before it is reported.
-    if ([0, 502, 503].includes(answer.status) && tries < 3) {
+    if ([0, 502, 503].includes(answer.status) && tries < patience) {
       await new Promise((resolve) => setTimeout(resolve, tries * 1000));
       continue;
     }
@@ -252,11 +315,21 @@ export async function credentialHelperMain(service, apiserver, saDir) {
 /**
  * `bin/git-credential-dev`, as text: credentialHelperMain with where to ask baked in. `apiserver` is
  * empty in a workspace, which means the pod's own (KUBERNETES_SERVICE_HOST); the tests point it, the
- * service and `sa` at fakes.
+ * service and `sa` at fakes, and `shm`, where the Rancher token is held, at a directory of their own.
+ * `rancher` writes the same program as the Rancher helper (multi-user P1.6), whose header says so.
  */
-export function credentialHelperSource({ service, apiserver = '', sa = CREDENTIAL_SA_DIR }) {
-  return [
-    '#!/usr/bin/env node',
+export function credentialHelperSource({
+  service, apiserver = '', sa = CREDENTIAL_SA_DIR, rancher = false, shm = '/dev/shm',
+}) {
+  const head = rancher ? [
+    `// ${ RANCHER_HELPER_NAME }: the Rancher token of this workspace's person, asked of external-services-api`,
+    '// for kubectl (.kube/config runs it) and for RANCHER_TOKEN (.env evaluates it). Written by workspace',
+    '// provisioning (the dev extension\'s workspace-credential.mjs, credentialHelperMain), which writes it',
+    '// again on every run, so an edit here does not last. The token is held ten minutes in /dev/shm only.',
+    '//',
+    `//   ${ RANCHER_HELPER_NAME } rancher-exec   the token as kubectl's ExecCredential`,
+    `//   ${ RANCHER_HELPER_NAME } rancher-env    the token as export RANCHER_TOKEN=...`,
+  ] : [
     '// git-credential-dev: this workspace\'s GitHub credentials, asked of external-services-api each',
     '// time git or gh needs them. Written by workspace provisioning (the dev extension\'s',
     '// workspace-credential.mjs, credentialHelperMain), which writes it again on every run, so an edit',
@@ -265,8 +338,13 @@ export function credentialHelperSource({ service, apiserver = '', sa = CREDENTIA
     '//   git-credential-dev get|store|erase   git\'s credential-helper protocol (git runs it)',
     '//   git-credential-dev token             the token and a newline, as `gh auth token` prints it',
     '//   git-credential-dev whoami            who the service takes this workspace for; no token',
-    `(${ String(credentialHelperMain) })(${ JSON.stringify(service) }, ${ JSON.stringify(apiserver) }, ${ JSON.stringify(sa) })`,
-    '  .then((code) => { process.exitCode = code; }, (e) => { process.stderr.write(`git-credential-dev: ${ e?.message || e }\\n`); process.exitCode = 1; });',
+  ];
+
+  return [
+    '#!/usr/bin/env node',
+    ...head,
+    `(${ String(credentialHelperMain) })(${ [service, apiserver, sa, ...(shm === '/dev/shm' ? [] : [shm])].map((arg) => JSON.stringify(arg)).join(', ') })`,
+    `  .then((code) => { process.exitCode = code; }, (e) => { process.stderr.write(\`${ rancher ? RANCHER_HELPER_NAME : 'git-credential-dev' }: \${ e?.message || e }\\n\`); process.exitCode = 1; });`,
     '',
   ].join('\n');
 }
@@ -313,14 +391,35 @@ export function ghWrapperSource({ gh = `${ SHARED_TOOLS }/gh-${ GH_VERSION }` } 
  * HOME every command here runs with), so any checkout under the workspace has it. The empty value
  * first clears any helper an earlier configuration named: after a fill git asks every helper to
  * `store` what it got, and a `store` helper would put the token on disk.
+ *
+ * The Rancher helper (multi-user P1.6) is laid out first and in every tree, the same way, before the
+ * environment that evaluates it is written. `github: false` lays out that alone, for a tree that still
+ * gets GitHub's token in its environment (credentialHelperWanted false): its git and gh are left as
+ * they are.
  */
-export function credentialScript({ service, gh = `${ SHARED_TOOLS }/gh-${ GH_VERSION }`, apiserver = '', sa = CREDENTIAL_SA_DIR }) {
+export function credentialScript({
+  service, gh = `${ SHARED_TOOLS }/gh-${ GH_VERSION }`, apiserver = '', sa = CREDENTIAL_SA_DIR, github = true,
+}) {
   const helper = `${ BIN }/${ CREDENTIAL_HELPER_NAME }`;
+  const rancher = [
+    `T=$(mktemp ${ BIN }/.${ RANCHER_HELPER_NAME }.XXXXXX)`,
+    `cat > "$T" <<'DEV_RANCHER_HELPER_EOF'`,
+    credentialHelperSource({
+      service, apiserver, sa, rancher: true,
+    }),
+    'DEV_RANCHER_HELPER_EOF',
+    `chmod 755 "$T" && mv -f "$T" ${ BIN }/${ RANCHER_HELPER_NAME }`,
+  ];
+
+  if (!github) {
+    return ['set -e', 'umask 022', `mkdir -p ${ BIN }`, ...rancher, 'echo CREDENTIAL-OK'].join('\n');
+  }
 
   return [
     'set -e',
     'umask 022',
     `mkdir -p ${ BIN } $WS/.home/.local/bin`,
+    ...rancher,
     `T=$(mktemp ${ BIN }/.${ CREDENTIAL_HELPER_NAME }.XXXXXX)`,
     `cat > "$T" <<'DEV_CREDENTIAL_HELPER_EOF'`,
     credentialHelperSource({ service, apiserver, sa }),

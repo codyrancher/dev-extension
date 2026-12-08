@@ -63,8 +63,8 @@ export function step10Share(src) {
     piece('const kube = informerFor({', end('function kubeList(')) +
     piece('function registrarDownstream(', end('async function downstreamState(')) +
     piece('const registrarSoon = informerSoon(', end('function watchKubernetes(')) +
-    piece(defsRoute, after(defsRoute, '}) ], ')) +
-    piece(downstreamRoute, after(downstreamRoute, 'registrarDownstream() ], ')) +
+    piece(defsRoute, after(defsRoute, "}), 'p' ], ")) +
+    piece(downstreamRoute, after(downstreamRoute, "registrarDownstream(), 'p' ], ")) +
     piece("'/registrar/downstream': {", before("'/registrar/downstream': {", "'/workspaces': {")) +
     piece("'/automations/defs': {", before("'/automations/defs': {", "'/automations/status': {")) +
     piece(topic, after(topic, ' ], '));

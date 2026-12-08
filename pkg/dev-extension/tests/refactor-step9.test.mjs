@@ -44,6 +44,7 @@ import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs'
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
+import { MU_P1 } from './multiuser-p1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -435,7 +436,7 @@ test('the writer and the events are wired where the tick and the route write', (
   assert.match(fnOf(server, 'async function stageWritten('), /if \(!auto\.holder \|\| !auto\.state\) \{\s+return;\s+\}\s+const events = stageEvents\(auto\.state\.stages, merged, new Date\(\)\.toISOString\(\)\);/);
   assert.match(server, /const stageWrite = stageWriterFor\(\{ k8s, namespace: NAMESPACE, map: STAGES_MAP \}\);/);
   assert.match(server, /const stageChoose = stageWriteRouteFor\(\{\n\s+inputs: stageChoiceInputs,\n\s+write: {2}\(records\) => writeDerivedStages\(records\),\n\s+tick: {3}statusTickNow,/);
-  assert.match(server, /\['PUT', \/\^\\\/workspaces\\\/\(\[a-z0-9\]\[a-z0-9-\]\{0,120\}\)\\\/stage\$\/, async\(m, url, body, req\) => stageChoose\(m\[1\], body, req\)\],/);
+  assert.match(server, /\['PUT', \/\^\\\/workspaces\\\/\(\[a-z0-9\]\[a-z0-9-\]\{0,120\}\)\\\/stage\$\/, async\(m, url, body, req\) => stageChoose\(m\[1\], body, req\), 'p:ws1'\],/);
   assert.match(server, /'\/workspaces\/\{name\}\/stage': \{\n\s+put: \{\n\s+operationId: 'holdWorkspaceStage',/);
   // The tick hands its write `seen`, the store as it read it; the store's watch stayed one release and
   // went in step 10, leaving the tick's read once a minute, which takeStages guards the same way.
@@ -711,7 +712,7 @@ test('the size budgets hold: the aggregator as the PUT carries it, dev-api as se
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
-  assert.ok(agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg - MU_P1.aggregator < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
   const share = step9Share(devSource);

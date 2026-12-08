@@ -26,6 +26,7 @@ import {
   WRITE_FORWARD_HOP, WRITE_FORWARD_FROM, WRITE_FORWARD_POD, WRITE_FORWARD_VIA, WRITE_FORWARD_BUSY, WRITE_FORWARD_RETRY_MS, WRITE_FORWARD_DRAIN_MS,
 } from '../dev-api/write-forward.mjs';
 import { callerIdentityGate, CALLER_ID_FROM } from '../dev-api/caller-identity.mjs';
+import { callerClassFor } from '../dev-api/caller-class.mjs';
 import {
   newSetup, setupFailed, setupTokenClaim, SETUP_CLAIMANT,
 } from '../dev-api/workspace-setup.mjs';
@@ -634,8 +635,13 @@ test('callerOf: a passed-on write\'s first address is believed from a dev-api po
 
     return instances[name];
   };
+  // Since multi-user phase 1 callerOf places an address through the route guard's classifier, over the same cluster.
+  const callerClass = callerClassFor({
+    pods:     async(at) => (await k8s(`/api/v1/pods?fieldSelector=${ encodeURIComponent(`status.podIP=${ at }`) }`)).items || [],
+    instance: (name) => k8s(`/apis/appsplus.io/v1alpha1/appinstances/${ encodeURIComponent(name) }`).catch(() => null),
+  });
   const s = built(`${ fnOf(server, 'async function callerOf(req) {') }\n${ fnOf(server, 'async function holderPeerAt(ip) {') }`, {
-    k8s, INSTANCES: '/apis/appsplus.io/v1alpha1/appinstances', callerByIp: new Map(), holderPeers: new Map(), NAMESPACE: 'dev-system', WRITE_FORWARD_HOP, WRITE_FORWARD_FROM,
+    k8s, INSTANCES: '/apis/appsplus.io/v1alpha1/appinstances', callerClass, holderPeers: new Map(), NAMESPACE: 'dev-system', WRITE_FORWARD_HOP, WRITE_FORWARD_FROM,
   }, ['callerOf']);
   const req = (from, headers = {}) => ({ socket: { remoteAddress: `::ffff:${ from }` }, headers });
 
@@ -679,7 +685,7 @@ function serverPieces({ keeper, counter, pod, port }) {
 /** server.mjs's token-claim route over one process's memory and the shared disk. */
 function claimRoute({ disk, records, counts }) {
   const claimAt = server.indexOf("rancher-token\\/claim$/, async(m, url, body, req) => {");
-  const claimEnd = server.indexOf('\n  }],\n  // A page is showing this workspace', claimAt);
+  const claimEnd = server.indexOf("\n  }, 'p:ws1'],\n  // A page is showing this workspace", claimAt);
 
   assert.ok(claimAt > 0 && claimEnd > claimAt, 'the claim route is where it was');
   const deps = {

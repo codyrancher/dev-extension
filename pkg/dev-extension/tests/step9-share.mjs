@@ -67,7 +67,7 @@ export function step9Share(src) {
     piece('const stageWrite = stageWriterFor({', after('const stageWrite = stageWriterFor({', '});\n')) +
     piece('async function stageWritten(', end('async function stageWritten(')) +
     piece('async function statusTickNow(', after('const stageChoose = stageWriteRouteFor({', '});\n')) +
-    piece(route, after(route, 'stageChoose(m[1], body, req) ], ')) +
+    piece(route, after(route, "stageChoose(m[1], body, req), 'p:ws1' ], ")) +
     // Up to what follows it: the store's merge route's spec until step 10 took it out, the next path's since.
     piece("'/workspaces/{name}/stage': {", before("'/workspaces/{name}/stage': {", "'/workspaces/{name}': {"));
 }

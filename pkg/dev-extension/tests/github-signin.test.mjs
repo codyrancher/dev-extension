@@ -24,8 +24,8 @@ test('dev-api keeps who asked, one ask per asker, and forgets them once the brow
 });
 
 test('the routes: the state, an agent\'s ask that can wait, and the page\'s not now', () => {
-  assert.match(server, /\['GET', \/\^\\\/github\\\/signin\$\/, async\(\) => githubSigninStatus\(\)\],/);
-  assert.match(server, /\['POST', \/\^\\\/github\\\/signin\\\/request\$\/, async\(m, url, body, req\) => githubSigninRequest\(req, body \|\| \{\}, url\.searchParams\.get\('wait'\)\)\],/);
+  assert.match(server, /\['GET', \/\^\\\/github\\\/signin\$\/, async\(\) => githubSigninStatus\(\), 'p'\],/);
+  assert.match(server, /\['POST', \/\^\\\/github\\\/signin\\\/request\$\/, async\(m, url, body, req\) => githubSigninRequest\(req, body \|\| \{\}, url\.searchParams\.get\('wait'\)\), 'a'\],/);
   assert.match(server, /\['POST', \/\^\\\/github\\\/signin\\\/dismiss\$\/, async\(\) => \{/);
   assert.ok(uiAggDevApiAllowed('POST', '/github/signin/dismiss'), 'the page\'s not now is a write the aggregator forwards');
   assert.ok(!uiAggDevApiAllowed('POST', '/github/signin/request'), 'asking is an agent\'s, not the page\'s');

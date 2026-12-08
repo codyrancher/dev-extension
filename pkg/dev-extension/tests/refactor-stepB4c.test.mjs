@@ -781,7 +781,7 @@ test('the version: 5 for the shadow\'s read of the store, and only for that', as
 // ── dev-api's route, its spec, who-wants-what ────────────────────────────────────────────────
 
 test('GET /automations/events/shadow is served before the event-id route and documented', () => {
-  const at = server.indexOf("['GET', /^\\/automations\\/events\\/shadow$/, async(m, url) => shadowAnswer(url)],");
+  const at = server.indexOf("['GET', /^\\/automations\\/events\\/shadow$/, async(m, url) => shadowAnswer(url), 'p'],");
   const byId = server.indexOf("['GET', /^\\/automations\\/events\\/([a-z]{2}-[0-9a-f]{12})$/");
 
   assert.ok(at > 0 && at < byId);

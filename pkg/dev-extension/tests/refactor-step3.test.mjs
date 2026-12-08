@@ -81,7 +81,7 @@ test('checkedAt moving is not news, so the hub does not push a list that only go
 });
 
 test('dev-api serves /registrar from memory and pushes it on change; the read is only a floor', () => {
-  assert.match(server, /\['GET', \/\^\\\/registrar\$\/, async\(\) => registrarAnswer\(\)\],/);
+  assert.match(server, /\['GET', \/\^\\\/registrar\$\/, async\(\) => registrarAnswer\(\), 'p'\],/);
   assert.match(server, /\[\/\^\\\/registrar\$\/, 60_000\],/);
   assert.match(server, /await keepRegistrar\(workspaces\);\n\}/);
   assert.doesNotMatch(server, /writeDoc\(REGISTRAR, 'workspaces\.json', \{ at: new Date\(\)\.toISOString\(\), workspaces \}/, 'no unconditional rewrite');

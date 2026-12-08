@@ -1195,15 +1195,15 @@ test('the pages: a queue that cannot be had is a reason over what was drawn, nev
 
 test('an old page against this dev-api: every route and topic it uses is where it was', () => {
   for (const route of [
-    "['GET', /^\\/github\\/items$/, async() => githubCall('/github/items')],",
+    "['GET', /^\\/github\\/items$/, async() => githubCall('/github/items'), 'p'],",
     "['GET', /^\\/github\\/items\\/([\\w.-]+)\\/([\\w.-]+)\\/(\\d+)$/,",
-    "['GET', /^\\/github\\/status$/, async() => githubCall('/github/status')],",
-    "['POST', /^\\/github\\/write$/, async(m, url, body) => ghWrite(body)],",
+    "['GET', /^\\/github\\/status$/, async() => githubCall('/github/status'), 'p'],",
+    "['POST', /^\\/github\\/write$/, async(m, url, body) => ghWrite(body), 'p'],",
     "['POST', /^\\/github\\/refresh$/,",
     // Since step 14 the composite's repository is prRepoOf's (an older page sends ?repo=, which it reads first).
     // Since 2026-11-20 it is prContext: with no `fields` or `since` it answers what prDetail did, and its `rev`.
-    "['GET', /^\\/my-work\\/pr\\/(\\d+)$/, async(m, url) => prContext(await prRepoOf(url, m[1]), Number(m[1]), url.searchParams)],",
-    "['GET', /^\\/rancher\\/versions$/, (m, url) => rancherVersions(url)],",
+    "['GET', /^\\/my-work\\/pr\\/(\\d+)$/, async(m, url) => prContext(await prRepoOf(url, m[1]), Number(m[1]), url.searchParams), 'p'],",
+    "['GET', /^\\/rancher\\/versions$/, (m, url) => rancherVersions(url), 'p'],",
     "['GET', /^\\/my-work\\/jira\\/changes$/,",
   ]) {
     assert.ok(server.includes(route), route);

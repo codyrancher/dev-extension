@@ -930,7 +930,7 @@ test('the conversation listing is lease-gated, and the holder reads its document
 // ── /automations/defs, /registrar/downstream ─────────────────────────────────────────────────────
 
 test('/automations/defs is a route and a topic, and `defs` is no automation\'s name; the page watches it instead of a 15 s list', () => {
-  assert.match(server, /\['GET', \/\^\\\/automations\\\/defs\$\/, async\(\) => \(\{ defs: await automationDefs\(\) \}\)\],/);
+  assert.match(server, /\['GET', \/\^\\\/automations\\\/defs\$\/, async\(\) => \(\{ defs: await automationDefs\(\) \}\), 'p'\],/);
   assert.match(server, /\[\/\^\\\/automations\\\/defs\$\/, 60_000\],/);
   assert.match(server, /'\/automations\/defs': \{\n\s+get: \{\n\s+operationId: 'automationDefinitions',/);
   assert.match(fnOf(server, 'function watchKubernetes() {'), /kube\.add\('agentDefs', \{[^\n]*onChange: \(\) => hubPublish\(\(p\) => p === '\/automations\/defs'\) \}\);/);

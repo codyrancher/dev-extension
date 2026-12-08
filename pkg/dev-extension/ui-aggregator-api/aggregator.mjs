@@ -36,7 +36,11 @@
 //     WebSocket's upgrade, which arrives as the listener's `upgrade` event and is vouched for by the
 //     same front proxy check as a request, and an event stream, a GET whose answer runs on. Logged with
 //     who, and counted in `/status`'s `streams`; as the reads and writes, a dev-api that does not answer
-//     fails those streams alone, and readiness never asks it.
+//     fails those streams alone, and readiness never asks it;
+//   - since P1.3, passes the page's reads of dev-api through (a GET on devapis/proxy) with the caller,
+//     as the event stream is passed (streams.mjs), so a page's every read reaches dev-api as the person.
+//     Counted by status in `/status`'s `devApi.reads` beside C3's, and not logged one by one: a page
+//     reads every few seconds.
 //
 // node:https is taken with process.getBuiltinModule for the reason x509.mjs gives.
 
@@ -51,7 +55,7 @@ import { uiAggAnswer, uiAggStatus } from './documents.mjs';
 import { uiAggCallerClient } from './impersonate.mjs';
 import { uiAggScaleTarget, uiAggScale, UI_AGG_BODY_LIMIT } from './workspace-scale.mjs';
 import { uiAggReadTarget, uiAggRead } from './workspace-reads.mjs';
-import { uiAggDevApiTarget, uiAggDevApiWrite } from './dev-api-writes.mjs';
+import { uiAggDevApiTarget, uiAggDevApiWrite, uiAggDevApiRefusal } from './dev-api-writes.mjs';
 import { uiAggKubeTarget, uiAggKubeWrite, UI_AGG_KUBE_BODY_LIMIT } from './kube-writes.mjs';
 import {
   uiAggStreamTarget, uiAggStreamShown, uiAggStreamUpgrade, uiAggStreamGet, uiAggSocketAnswer,
@@ -154,7 +158,8 @@ export function uiAggregator({
     impersonated: {
       writes: 0, reads: 0, byStatus: {}, refused: {}, lastWrite: null,
     },
-    // The reads answered from dev-api (C3), by status: a 503 here is dev-api not answering.
+    // The reads answered from dev-api (C3), and since P1.3 those passed through, by status: a 503 here
+    // is dev-api not answering.
     devApiReads:  {},
     // Every request to devapis/proxy (C4a), forwarded to dev-api or refused before it: counts by status
     // and the last one's what and answer; who is in the log.
@@ -498,9 +503,21 @@ export function uiAggregator({
 
       return;
     }
-    // The page's writes for dev-api, entered the same way.
+    // The page's writes for dev-api, entered the same way, and since P1.3 its reads, passed through.
     const write = identity.user ? uiAggDevApiTarget(url.pathname) : null;
 
+    if (write && req.method === 'GET') {
+      uiAggStreamGet({
+        req, res, target: write, search: url.search, identity, devApi, refusal: uiAggDevApiRefusal({ method: 'GET', target: write, devApi }),
+      }).then((code) => {
+        state.devApiReads[code] = (state.devApiReads[code] || 0) + 1;
+      }, (e) => {
+        log(`a read of ${ write.path } failed: ${ e?.message || e }`);
+        res.destroy();
+      });
+
+      return;
+    }
     if (write) {
       forwardRoute(req, res, url, write, identity);
 

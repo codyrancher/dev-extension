@@ -199,7 +199,7 @@ test('no table with those headings, or no key among the cells: nothing written',
 });
 
 test('dev-api serves the row as PUT /strata/notes/{id}/table-row, writing the note only when it changed', () => {
-  assert.match(server, /\['PUT', \/\^\\\/strata\\\/notes\\\/\(\[\\w-\]\+\)\\\/table-row\$\/, withStrata\(\(db, m, url, body\) => strataPutTableRow\(db, m\[1\], body\)\)\],/);
+  assert.match(server, /\['PUT', \/\^\\\/strata\\\/notes\\\/\(\[\\w-\]\+\)\\\/table-row\$\/, withStrata\(\(db, m, url, body\) => strataPutTableRow\(db, m\[1\], body\)\), 'p'\],/);
   const put = server.slice(server.indexOf('function strataPutTableRow('), server.indexOf('/** A note\'s lines as a label sees them'));
 
   assert.match(put, /return \{ row: out\.row, changed, note: changed \? strataUpdateNote\(db, id, \{ content: out\.html \}\) : note \};/);

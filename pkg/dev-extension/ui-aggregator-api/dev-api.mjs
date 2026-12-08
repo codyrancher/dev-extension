@@ -35,7 +35,8 @@
 // waiting for an answer after five minutes and a workspace's prepare may take ten.
 //
 // Since C5 the client also opens dev-api's streams (`open`), for the page's sockets and event streams
-// (streams.mjs): the same token and caller, on a WebSocket's upgrade or a GET whose answer runs on. A
+// (streams.mjs): the same token and caller, on a WebSocket's upgrade or a GET whose answer runs on, and
+// since P1.3 on every read the page makes through devapis/proxy, which streams.mjs passes on the same way. A
 // stream that never reached dev-api is a 503, as a write's is; dev-api's own refusal is marked as its
 // own. node:http again, because it hands over the upgraded socket as it is, which is what lets the
 // bytes be piped without being read.
@@ -272,7 +273,8 @@ export function uiAggDevApiClient({
    * else a plain GET whose answer runs on (an event stream). Never rejects; resolves one of:
    *   - `{ status: 101, response, socket, head }`: dev-api took the upgrade, and `socket` is the pipe's
    *     other end, `head` what dev-api sent after its answer;
-   *   - `{ status, response }`: an event stream's 2xx, whose body runs on;
+   *   - `{ status, response }`: an event stream's 2xx, whose body runs on, or since P1.3 any read's 2xx
+   *     or 304 (a 304 is the browser's copy still good, which it must see as it came);
    *   - `{ status, body }`: no stream. dev-api's gate not taking the caller, no token, or no connection
    *     within the read's timeout is a 503 (nothing ran); any other answer is dev-api's own, marked
    *     UI_AGG_ANSWERED_BY so the page shows it rather than reading it as an absent aggregator.
@@ -330,7 +332,7 @@ export function uiAggDevApiClient({
         status: 101, response, socket, head,
       }));
       request.on('response', (response) => {
-        if (response.statusCode >= 200 && response.statusCode < 300) {
+        if ((response.statusCode >= 200 && response.statusCode < 300) || response.statusCode === 304) {
           return settle({ status: response.statusCode, response });
         }
         const chunks = [];

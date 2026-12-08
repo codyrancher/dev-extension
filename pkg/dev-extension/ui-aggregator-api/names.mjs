@@ -106,7 +106,8 @@ export const UI_AGG_READERS = 'ui-aggregator-api-workspace-readers';
  * `conversations`, `my-work`, ...), so a role can grant one area's writes by name; the subresource is
  * called `proxy` because the apiserver treats a `proxy` subresource as long-running, so a write that
  * takes minutes (a workspace's prepare, its delete) is not cut off at the apiserver's 60 s, exactly as
- * dev-api's service proxy is not.
+ * dev-api's service proxy is not. Since P1.3 a GET there is any of dev-api's reads, passed through, so the
+ * page's reads reach dev-api with the person too.
  */
 export const UI_AGG_DEVAPIS = 'devapis';
 export const UI_AGG_DEVAPI_KIND = 'DevAPI';
@@ -115,7 +116,8 @@ export const UI_AGG_PROXY = 'proxy';
 /**
  * The ClusterRole granting the writes, aggregated into Kubernetes' `edit` and `admin`, which already
  * grant `services/proxy`: whoever could reach dev-api's service proxy in dev-system may ask this API to
- * forward the same writes, and no one else.
+ * forward the same writes, and no one else. Since P1.3 it grants the reads (`get`) as well, for the same
+ * reason; it keeps its name, since a renamed ClusterRole is a new one and the old one would linger.
  */
 export const UI_AGG_WRITERS = 'ui-aggregator-api-devapis-writers';
 
@@ -182,3 +184,10 @@ export const UI_AGG_FORWARDED_EXTRAS = ['principalid', 'requesthost', 'requestto
  * a 404 there is the object being gone, not the aggregator being absent, so the page shows it.
  */
 export const UI_AGG_ANSWERED_BY = 'answeredBy';
+
+/**
+ * The header on a read's failure that dev-api itself answered (P1.3), as UI_AGG_ANSWERED_BY marks the
+ * body: a read passed through is the page's to tell apart before it parses anything, and a 404 or a 503
+ * without it is this API not being here, which the page reads by dev-api's service proxy instead.
+ */
+export const UI_AGG_ANSWERED_HEADER = 'x-ui-agg-answered-by';

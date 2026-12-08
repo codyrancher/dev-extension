@@ -15,7 +15,8 @@
 //   - github-service.mjs      the token, the client, the store, CI, Dependabot, the change stream;
 //   - jira-service.mjs        Jira's token, one REST call, an attachment's bytes either way;
 //   - confluence-service.mjs  Confluence's token, its search, its pages, its REST API, read-only;
-//   - credential-service.mjs  a workspace's GitHub credentials, for its git and gh, as its owner;
+//   - credential-service.mjs  a workspace's GitHub credentials, for its git and gh, as its owner, and
+//                             (multi-user P1.6, refused until its proof exists) its owner's Rancher token;
 //   - caller-auth.mjs         who may call (a TokenReview of the caller's ServiceAccount token);
 //   - ext-http.mjs            the routes, and the guard that no answer carries a token;
 //   - ext-openapi.mjs         the routes as an OpenAPI document.
@@ -31,6 +32,9 @@ import {
   devSettings, devSettingsFrom, devSettingsUse, devSettingsReader,
 } from '../dev-settings.mjs';
 import { credentialService } from './credential-service.mjs';
+import {
+  personIdOf, personIdNamespace, PERSON_ID_TOKEN_SECRET,
+} from '../person-id.mjs';
 import { connectionCheckService } from './connection-check.mjs';
 import { callerAuth, CALLER_AUTH_ALLOWED } from './caller-auth.mjs';
 import { extHttpHandler } from './ext-http.mjs';
@@ -199,10 +203,47 @@ const confluence = confluenceService({
  * is the GitHub service's, for that owner, from the same cache - so the same rule picks it and the
  * same guard keeps it out of every other answer.
  */
+/*
+ * Rancher's users, read only for an owner that is not a local principal (whose id is in its name), and
+ * held a minute. A refusal leaves such an owner unplaced: no token, said as none kept.
+ */
+let usersHeld = { at: 0, value: null };
+
+async function personOf(owner) {
+  const local = personIdOf(owner);
+
+  if (local || !owner) {
+    return local;
+  }
+  if (!usersHeld.value || Date.now() - usersHeld.at > 60_000) {
+    usersHeld = { at: Date.now(), value: await k8s('/apis/management.cattle.io/v3/users').catch(() => ({ items: [] })) };
+  }
+
+  return personIdOf(owner, usersHeld.value);
+}
+
+/*
+ * Multi-user P1.6: the owner's Rancher token from their private namespace, by name, which a Role there
+ * lets this account `get` and nothing else (dev-api/person-namespace.mjs). No `proof` is passed, so the
+ * pending one refuses every request (credential-service.mjs, credRancherProofPending): this read is not
+ * reached until the proof design lands.
+ */
+async function rancherTokenOf(owner) {
+  const namespace = personIdNamespace(await personOf(owner));
+
+  if (!namespace) {
+    return '';
+  }
+  const secret = await k8s(`/api/v1/namespaces/${ namespace }/secrets/${ PERSON_ID_TOKEN_SECRET }`).catch((e) => ([403, 404].includes(e.status) ? null : Promise.reject(e)));
+
+  return secret?.data?.token ? Buffer.from(secret.data.token, 'base64').toString('utf8').trim() : '';
+}
+
 const credentials = credentialService({
   installation: (name) => k8s(`/apis/appsplus.io/v1alpha1/appinstances/${ encodeURIComponent(name) }`).catch((e) => (e.status === 404 ? null : Promise.reject(e))),
   token:        (owner) => service.token(owner),
   viewer:       (owner) => asking.run({ owner }, () => service.viewer()),
+  rancherToken: rancherTokenOf,
 });
 
 /**

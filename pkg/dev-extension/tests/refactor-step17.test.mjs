@@ -728,7 +728,7 @@ test('the backfill moves no render, no status and no Bundle: the fingerprint, re
   assert.match(fnOf(server, 'async function k8s(path, init = {}) {'), /'content-type': init\.method === 'PATCH' \? 'application\/merge-patch\+json' : 'application\/json',/);
   // On the holder, on its own clock, first a little after the lease; its record on /system/calls.
   assert.match(server.slice(server.indexOf('server.listen(PORT')), /setTimeout\(identityBackfillClock, 15_000\);/);
-  assert.match(server, /reviewAliases: reviewAliasReport\(\), identity: identityBackfillReport\(\) \};/);
+  assert.match(server, /reviewAliases: reviewAliasReport\(\), identity: identityBackfillReport\(\)(, guard: routeGuard\.report\(\))? \};/);
   assert.match(fnOf(server, 'function identityBackfillClock() {'), /if \(!identityBackfillState\.done\) \{\n\s+setTimeout\(identityBackfillClock, IDENTITY_BACKFILL_EVERY_MS\);/);
 });
 
@@ -794,7 +794,7 @@ test('GET /workspaces/for: the workspaces that are the work, by their labels, ne
     assert.throws(() => ask(bad), (e) => e.status === 400, bad);
   }
   // The route, before any route that could take `for` for a workspace's name, and its spec.
-  const route = server.indexOf("['GET', /^\\/workspaces\\/for$/, async(m, url) => workspacesForAnswer(url)],");
+  const route = server.indexOf("['GET', /^\\/workspaces\\/for$/, async(m, url) => workspacesForAnswer(url), 'p'],");
 
   assert.ok(route > 0 && route < server.indexOf("['POST', /^\\/workspaces$/,"));
   const spec = server.slice(server.indexOf("'/workspaces/for': {"), server.indexOf("'/workspaces/setup': {"));

@@ -7,7 +7,7 @@
 // preview was built for.
 
 import {
-  devFetch, clusterBase, nodeAddress, workspaceNamespace, deleteWorkspace, missingCluster, DEV_API,
+  devFetch, clusterBase, nodeAddress, workspaceNamespace, deleteWorkspace, missingCluster, DEV_API, devApiLoadUrl,
 } from './api';
 import { LABEL_CLUSTER } from './config/constants';
 
@@ -155,6 +155,10 @@ async function mintShareToken(workspace: string): Promise<string> {
  * Where a preview on another cluster fetches the workspace's build: dev-api, through this
  * Rancher. Its own address rather than the page's origin - a pod on another cluster fetches
  * this later, and the origin might be a share, or the apiserver's proxy path.
+ *
+ * Since P1.3 through ui-aggregator-api's devapis/share/proxy, where the token minted above reaches
+ * dev-api as the person; by the service proxy only on a cluster whose aggregator does not serve reads
+ * yet, since the pod has nothing to fall back to (dev-api/migrate-p1-previews.mjs moves those later).
  */
 export function shareTarballUrl(workspace: string, kind: ShareKind, base: string, routedFor = ''): string {
   // `?base=` is which build it wants, and dev-api refuses to answer with one routed for
@@ -164,7 +168,7 @@ export function shareTarballUrl(workspace: string, kind: ShareKind, base: string
   // endpoint for the whole of it.
   const query = routedFor ? `?base=${ encodeURIComponent(routedFor) }` : '';
 
-  return `${ base.replace(/\/$/, '') }${ DEV_API }/share/${ workspace }/${ kind }.tar.gz${ query }`;
+  return `${ base.replace(/\/$/, '') }${ devApiLoadUrl(`${ DEV_API }/share/${ workspace }/${ kind }.tar.gz${ query }`) }`;
 }
 
 export type ShareKind = 'dashboard' | 'storybook';

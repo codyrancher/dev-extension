@@ -70,6 +70,7 @@ import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs'
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
+import { MU_P1 } from './multiuser-p1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -928,7 +929,7 @@ async function hubModule(name) {
   const real = (file) => pathToFileURL(path.join(PKG, file)).href;
 
   fs.writeFileSync(path.join(dir, 'page-calls.mjs'), 'export function countPageCall() {}\nexport function notePageStream(note) { globalThis.c5Hub.notes.push(note); }\n');
-  fs.writeFileSync(path.join(dir, 'api.mjs'), 'export const clusterBase = (c) => `/k8s/clusters/${ c }`;\nexport const DEV_API = \'/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy\';\nexport async function devFetch() { return {}; }\nexport const readRegistrarDoc = async() => ({});\nexport const readWorkspaceStatusDoc = async() => ({});\n');
+  fs.writeFileSync(path.join(dir, 'api.mjs'), 'export const clusterBase = (c) => `/k8s/clusters/${ c }`;\nexport const DEV_API = \'/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy\';\nexport const devApiLoadUrl = (url) => url;\nexport async function devFetch() { return {}; }\nexport const readRegistrarDoc = async() => ({});\nexport const readWorkspaceStatusDoc = async() => ({});\n');
   fs.writeFileSync(path.join(dir, 'dev-log.mjs'), 'export function note(line) { globalThis.c5Hub.log.push(line); }\n');
   fs.writeFileSync(path.join(dir, 'events.ts'), read('events.ts')
     .replace("from './page-calls';", "from './page-calls.mjs';")
@@ -1320,20 +1321,17 @@ test('the URL shapes the live checks pick sockets by: a terminal\'s has /termina
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
 
-test('the RBAC: get on streams/proxy, aggregated into edit and admin as services/proxy is, bound to no one; the process gains no right', () => {
+test('the RBAC: get on streams/proxy, bound to no one (aggregated into edit and admin until P1.5); the process gains no right', () => {
   const objects = uiAggregatorObjects({ namespace: NS });
 
   assert.deepEqual(objects.streamsRole, {
     apiVersion: 'rbac.authorization.k8s.io/v1',
     kind:       'ClusterRole',
-    metadata:   {
-      name:   'ui-aggregator-api-streams',
-      labels: { app: UI_AGG_NAME, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
-    },
+    // Aggregated into edit and admin until P1.5 (multiuser-p1-no-aggregation.test.mjs).
+    metadata:   { name: 'ui-aggregator-api-streams', labels: { app: UI_AGG_NAME } },
     rules: [{ apiGroups: [UI_AGG_GROUP], resources: ['streams/proxy'], verbs: ['get'] }],
   });
   assert.equal(UI_AGG_STREAMERS, 'ui-aggregator-api-streams');
-  assert.ok(!objects.streamsRole.metadata.labels['rbac.authorization.k8s.io/aggregate-to-view'], 'not view: a terminal types into an agent\'s pane');
   // Granted exactly what discovery serves.
   const served = uiAggResourceList().resources.find((r) => r.name === 'streams/proxy');
 
@@ -1364,7 +1362,7 @@ test('the process opens dev-api\'s streams from the stream routes alone, through
   // ui-aggregator-api: 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why).
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
-  assert.ok(agg < 92_000 && agg > 80_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg - MU_P1.aggregator < 92_000 && agg > 80_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   // dev-api: C5's pieces, and nothing else grew.
   const devSource = devApiSource();
   const share = c5Share(devSource);

@@ -31,12 +31,15 @@ export function b4bShare(src) {
 
     return to - at;
   };
-  const routes = src.indexOf("=== '1') ]", src.indexOf('/^\\/my-work\\/jira\\/queue$/')) + "=== '1') ]".length;
+  // Since multi-user P1.1 each route ends with its class: that step's bytes (mu-p1-sizes/p1-1.mjs), not B4b's.
+  const routes = src.indexOf("=== '1'), 'p' ]", src.indexOf('/^\\/my-work\\/jira\\/queue$/')) + "=== '1'), 'p' ]".length;
+  const routesAt = src.indexOf("[ 'GET', /^\\/github\\/viewer$/");
+  const classes = (src.slice(routesAt, routes).match(/, '(?:h|p|a|w|s)(?::[a-z]+\d)?' \]/g) || []).reduce((n, c) => n + c.length - 2, 0);
 
   return piece('const MY_WORK_QUEUE_SHAPE = 1;', end('function myWorkReadPath(')) +
     piece('function jiraQueueDashboard(', end('async function jiraQueueRead(')) +
     piece('const myWorkSide = myWorkReads(', end('async function githubIssuesFor(')) +
     piece("'/github/viewer': {", src.indexOf("'/my-work/pr/{num}': {")) +
     piece("'/my-work/jira/queue': {", src.indexOf("'/my-work/jira/changes': {")) +
-    piece("[ 'GET', /^\\/github\\/viewer$/", routes);
+    piece("[ 'GET', /^\\/github\\/viewer$/", routes) - classes;
 }
