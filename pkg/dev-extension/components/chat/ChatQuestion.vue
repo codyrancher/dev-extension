@@ -61,6 +61,21 @@ watch(() => `${ props.dialog.id || '' }:${ props.dialog.prompt }`, () => {
 });
 
 const chips = computed(() => props.dialog.options.filter((o) => !(o.input && o.action)));
+/**
+ * A question's answers, and any choices that come with what they mean, are rows of their own: a chip
+ * with its description beside it ran off a phone's screen, and a question's own words are a sentence
+ * to read, not a terminal's text.
+ */
+const listed = computed(() => props.dialog.kind !== 'review' && (props.dialog.type === 'question' || chips.value.some((o) => o.description)));
+
+/** What leads a row: its box in a multi-select, else its number. */
+function mark(option: DialogOption): string {
+  if (props.dialog.kind === 'review' || !/^\d+$/.test(option.key)) {
+    return '';
+  }
+
+  return props.dialog.press === 'toggle' ? (option.selected ? '☑' : '☐') : option.key;
+}
 const fields = computed(() => props.dialog.options.filter((o) => o.input && o.action));
 const previews = computed(() => props.dialog.options.filter((o) => o.preview));
 
@@ -81,7 +96,9 @@ const detail = computed(() => props.dialog.detail || null);
 const hint = computed(() => {
   switch (props.dialog.reply) {
   case 'feedback': return 'Or type below what should change and send it.';
-  case 'clarify': return `Or type below to talk it over: ${ props.agent } is told you want to discuss the question, and gets your message.`;
+  case 'clarify': return props.dialog.press === 'toggle'
+    ? `Tick every answer that applies, then ${ props.dialog.next || 'Submit' }. Or type below to talk it over instead: the question closes and ${ props.agent } gets your message.`
+    : `Or type below to talk it over instead: the question closes and ${ props.agent } gets your message.`;
   case 'other': return 'Or type below: what you send is your answer.';
   case 'dismiss': return 'Sending a message dismisses this first.';
   default: return props.dialog.kind === 'login' || props.dialog.kind === 'code' ? '' : 'A message typed below waits until this is answered: Enter in the terminal would answer it.';
@@ -275,6 +292,14 @@ async function signIn(): Promise<void> {
     >
       {{ dialog.prompt }}
     </UiText>
+    <UiText
+      v-else-if="dialog.prompt && dialog.type === 'question'"
+      as="p"
+      size="sm"
+      data-testid="chat-dialog-prompt"
+    >
+      {{ dialog.prompt }}
+    </UiText>
     <UiCode
       v-else-if="dialog.prompt"
       block
@@ -316,8 +341,67 @@ async function signIn(): Promise<void> {
       </Stack>
     </Stack>
 
+    <Stack
+      v-if="listed && chips.length"
+      gap="2"
+      role="group"
+      :aria-label="dialog.press === 'toggle' ? 'Answers: tick any that apply' : 'Answers'"
+    >
+      <Card
+        v-for="option in chips"
+        :key="option.key"
+        as="button"
+        type="button"
+        row
+        interactive
+        tone="raised"
+        pad="2"
+        gap="2"
+        :selected="!!option.selected"
+        :aria-pressed="dialog.press === 'toggle' ? String(!!option.selected) : undefined"
+        data-testid="chat-dialog-option"
+        @click="emit('choose', option)"
+      >
+        <UiText
+          v-if="mark(option)"
+          size="sm"
+          tone="muted"
+          mono
+        >
+          {{ mark(option) }}
+        </UiText>
+        <Stack gap="1">
+          <UiText
+            size="sm"
+            weight="semibold"
+          >
+            {{ option.label }}
+          </UiText>
+          <UiText
+            v-if="option.description"
+            size="xs"
+            tone="muted"
+          >
+            {{ option.description }}
+          </UiText>
+        </Stack>
+      </Card>
+    </Stack>
     <Row
-      v-if="chips.length || dialog.next"
+      v-if="listed && dialog.next"
+      justify="end"
+    >
+      <UiButton
+        variant="primary"
+        size="small"
+        data-testid="chat-dialog-next"
+        @click="emit('next')"
+      >
+        {{ dialog.next }}
+      </UiButton>
+    </Row>
+    <Row
+      v-if="!listed && (chips.length || dialog.next)"
       gap="2"
       wrap
     >
@@ -360,7 +444,7 @@ async function signIn(): Promise<void> {
       </UiChip>
     </Row>
     <UiText
-      v-else-if="dialog.kind === 'options' && !fields.length"
+      v-else-if="!chips.length && !dialog.next && dialog.kind === 'options' && !fields.length"
       as="p"
       size="xs"
       tone="muted"

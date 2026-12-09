@@ -1745,14 +1745,20 @@ const VIDEO_EXT: Record<string, string> = {
  * `playInline`): it plays where it is, so a finding's before and after can play at once. Fill
  * screen opens every recording in the same body side by side, filling the window. `#t=2`, because
  * the first frames of a recording of a page are usually the page before it has painted.
+ *
+ * A GitHub attachment has a second address, `data-alt`: GitHub's own. dev-api's copy is tried first, because it also
+ * reads a private repository's attachment and a reply's that is not posted yet; GitHub's own plays in any browser when
+ * the repository is public (a redirect to a signed file, no sign-in), so a recording that fails to load through
+ * Rancher's proxy, as both of rancher/dashboard#20052's did on a phone, is tried there before it becomes a link.
  */
 export function videoFrame(src: string, name: string, caption: string, github = '', type = ''): string {
   const ext = (/\.(\w+)$/.exec(name)?.[1] || '').toLowerCase();
   const playable = VIDEO_EXT[type] ? type : Object.keys(VIDEO_EXT).find((t) => VIDEO_EXT[t] === ext) || '';
+  const alt = github && github !== src ? ` data-alt="${ attrText(github) }"` : '';
 
   // `data-type` and the hidden way out are for UiRichText, which puts the way out in the frame's place when this
-  // browser cannot play the type (WebM on an iPhone) or the recording fails to load: never an empty frame.
-  return `<span class="md-video" role="button" tabindex="0" data-video="${ attrText(src) }" data-name="${ attrText(name) }" data-caption="${ attrText(caption) }" data-type="${ playable }" title="Play the recording"><video src="${ attrText(src) }#t=2" preload="metadata" muted playsinline></video><span class="md-video__play" aria-hidden="true"></span><button type="button" class="md-video__fill" data-fill title="Fill the screen with the recordings in this comment, side by side">&#x2922; Fill screen</button><span class="md-video__fallback" hidden>${ mediaFallback(github || src, github ? 'Open the video on GitHub' : 'Open the recording', name) }</span></span>`;
+  // browser cannot play the type (WebM on an iPhone) or the recording fails to load from every address it has.
+  return `<span class="md-video" role="button" tabindex="0" data-video="${ attrText(src) }" data-name="${ attrText(name) }" data-caption="${ attrText(caption) }" data-type="${ playable }"${ alt } title="Play the recording"><video src="${ attrText(src) }#t=2" preload="metadata" muted playsinline></video><span class="md-video__play" aria-hidden="true"></span><button type="button" class="md-video__fill" data-fill title="Fill the screen with the recordings in this comment, side by side">&#x2922; Fill screen</button><span class="md-video__fallback" hidden>${ mediaFallback(github || src, github ? 'Open the video on GitHub' : 'Open the recording', name) }</span></span>`;
 }
 
 /** Text for an attribute value: escapeHtml leaves quotes alone, and a name or a caption can hold one. */

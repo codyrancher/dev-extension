@@ -682,6 +682,64 @@ export function pendingQuestion(entries) {
   return null;
 }
 
+/**
+ * The question claude has up, from its PermissionRequest hook rather than the transcript.
+ *
+ * Since 2.1.339 the transcript gets an AskUserQuestion or ExitPlanMode call only together with its
+ * answer, so while the dialog waits nothing is pending there, and the card was drawn off the screen:
+ * the question wrapped to the pane's width and, of several, no way to tell which one is up. The hook
+ * carries the call whole (chat-hook.mjs keeps it on the Notification that says the dialog is up), so
+ * it is the record, for as long as the call has no result in the transcript and the screen shows its
+ * dialog. A subagent's call is not what the conversation waits on.
+ *
+ * @param {object|null} hook     the hook's state file
+ * @param {object[]} entries     the transcript
+ * @param {string} paneText
+ * @param {number} [now]
+ */
+export function hookQuestion(hook, entries, paneText, now = Date.now()) {
+  const asked = hook?.permission;
+  const up = hook?.event === 'PermissionRequest' || (hook?.event === 'Notification' && hook?.notification === 'permission_prompt');
+
+  if (!up || !asked || !QUESTION_TOOLS.has(asked.tool) || asked.agent) {
+    return null;
+  }
+  const questions = asked.tool === 'AskUserQuestion' && Array.isArray(asked.input?.questions) ? asked.input.questions : [];
+  const plan = asked.tool === 'ExitPlanMode' ? String(asked.input?.plan || '') : '';
+  // 2.1.340 sends no tool_use_id with a question's PermissionRequest, so the call is known by what it
+  // asks: answered once the transcript holds the same call with a result.
+  const said = (input) => (asked.tool === 'ExitPlanMode' ? String(input?.plan || '') : String(input?.questions?.[0]?.question || ''));
+  const key = said(asked.input);
+  const results = new Set();
+
+  for (const entry of entries || []) {
+    if (entry?.type === 'user') {
+      blocksOf(entry).filter((b) => b.type === 'tool_result').forEach((b) => results.add(b.tool_use_id));
+    }
+  }
+  for (const entry of entries || []) {
+    if (entry?.type === 'assistant' && blocksOf(entry).some((b) => b.type === 'tool_use' && b.name === asked.tool && results.has(b.id) && (b.id === asked.toolUseId || said(b.input) === key))) {
+      return null;
+    }
+  }
+  if (asked.toolUseId && results.has(asked.toolUseId)) {
+    return null;
+  }
+  const shown = asked.tool === 'ExitPlanMode' ? screenDialog(paneText, now)?.type === 'plan' : !!askOnPane(paneText, now);
+
+  if (!shown || !key) {
+    return null;
+  }
+
+  return {
+    id:   String(asked.toolUseId || `asked:${ key.replace(/\s+/g, ' ').slice(0, 80) }`),
+    tool: asked.tool,
+    at:   hook.at || '',
+    questions,
+    plan,
+  };
+}
+
 // The question tool's dialog read off the pane (questionStep, paneAsk and the keys it takes) lives
 // in chat-dialog.mjs now, with every other dialog of the CLI's; these names are kept here for the
 // callers and tests that have always imported them from this file.
@@ -891,7 +949,7 @@ export function deriveState(input) {
     return state;
   }
 
-  state.question = pendingQuestion(entries);
+  state.question = pendingQuestion(entries) || hookQuestion(hook, entries, paneText, now);
   if (state.question) {
     state.phase = 'question';
     state.since = state.question.at;

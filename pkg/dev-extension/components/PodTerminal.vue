@@ -40,12 +40,13 @@ import {
   execUrl, writeImageToPod, imagePathFor, kubectlPrefix, fitImage, IMAGE_MAX, AGENT_NS, AGENT_CONTAINER,
 } from '../pod';
 import { agentPod, sessionCommand } from '../agent';
-import { writeConversationImage, conversationTerminalUrl } from '../conversations';
+import {
+  writeConversationImage, conversationTerminalUrl, conversationLaunch, heardConversations
+} from '../conversations';
 import { isConversationId } from '../conversation-id.mjs';
 import { terminalRetry } from '../terminal-socket.mjs';
 import { uiAggStreamProbe } from '../ui-aggregator-stream.mjs';
 import { notePageStream } from '../page-calls';
-import { readPrefs } from '../prefs';
 // ── theme (2026-11-27): the terminal's colors follow Rancher's light and dark, live ──
 import { pageTerminalTheme, watchTerminalTheme, TERMINAL_MIN_CONTRAST } from '../terminal-theme.mjs';
 import ChatPane from './ChatPane.vue';
@@ -220,8 +221,8 @@ export default {
     /**
      * What the pane runs: the assistant, or a plain login shell.
      *
-     * Empty means "whatever this person holds conversations with", which is the preference
-     * (prefs.cli) and claude when they have not said. A caller that means a particular one -
+     * Empty means "the CLI this conversation was made with" (its launch), and claude when nothing
+     * recorded one. A caller that means a particular one -
      * the Terminal tab, which means a shell - says so and is not overridden.
      */
     mode: {
@@ -351,10 +352,10 @@ export default {
     /**
      * What this pane actually runs.
      *
-     * The prop when a caller meant a particular thing, the person's preference otherwise, and
+     * The prop when a caller meant a particular thing, the conversation's own launch otherwise, and
      * claude when neither says - which is every pane that existed before there was a choice.
      */
-    /** The CLI: the host's mode, else what the pane's own command names (shell.sh's fourth argument), else the preference. */
+    /** The CLI: the host's mode, else what the pane's own command names (shell.sh's fourth argument), else its launch. */
     runs() {
       const argv = this.command || [];
       const at = argv.indexOf('/seed/shell.sh');
@@ -380,10 +381,15 @@ export default {
       view:    () => this.view,
       setView: (view) => this.setView(view),
     });
-    // Which CLI to open with, before anything is exec'd. A read that fails leaves it claude,
-    // which is what it has always been.
-    if (!this.mode) {
-      this.prefCli = await readPrefs().then((p) => (p.cli === 'agy' ? 'agy' : '')).catch(() => '');
+    // Which CLI to open with, before anything is exec'd: the one this conversation was made with, never
+    // Settings' default, which overrode the new-conversation menu's Claude Code with Antigravity
+    // (2026-12-09). Claude when nothing recorded one: shell.sh then takes the pane's own record or launch,
+    // where an explicit `agy` would force it.
+    if (!this.mode && this.session) {
+      const heard = await heardConversations().catch(() => null);
+      const record = (heard?.conversations || []).find((c) => c?.id === this.session);
+
+      this.prefCli = conversationLaunch(this.session, record)?.cli === 'agy' ? 'agy' : '';
     }
 
     // A handle for looking at what this pane believes: which images it has read, which it gave

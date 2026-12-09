@@ -38,6 +38,13 @@
 # Nothing here touches a worktree. Uncommitted changes, the index and stashes are untouched by
 # every command above; `refs/stash` is one of the refs step 1 copies into the mirror.
 #
+# STEP 1 RUNS ON EVERY RUN, for every attached checkout, not only on the first. A new workspace
+# is born attached (apps.ts and lte.ts write the alternate when they make its checkout), so the
+# first-attach path never ran for it, and its branches were never copied here. Upstream deleting
+# a branch such a checkout was made from, plus one cleanup of the mirror, then took objects it
+# still borrowed (2026-12-08: lte-live and lte-jira lost 192 and 673). And the mirror's own
+# cleanup stays off (keep_everything): it never prunes, whatever else runs git in it.
+#
 # Run from boot.sh: once at start, then daily to keep the mirror current.
 set -u
 
@@ -70,11 +77,25 @@ prepare() {
   [ -f "$GITCONFIG" ] || printf '[safe]\n\tdirectory = *\n' > "$GITCONFIG"
 }
 
+# The mirror never deletes an object: checkouts borrow from it, and an object one of them still
+# needs is not always reachable from a ref here. Set on every run, so a mirror built before this
+# (or a config somebody reset) is held too. A fetch's automatic gc is off, and a gc run by hand
+# keeps every unreachable object rather than pruning the ones two weeks old.
+keep_everything() {
+  git -C "$MIRROR" config gc.auto 0
+  git -C "$MIRROR" config gc.autoPackLimit 0
+  git -C "$MIRROR" config gc.pruneExpire never
+  git -C "$MIRROR" config gc.worktreePruneExpire never
+  git -C "$MIRROR" config maintenance.auto false
+}
+
 ensure_mirror() {
   # A mirror's HEAD names a branch it has. A directory where it does not is a workspace pod's mount point (lte.ts
   # mounts the store's objects, and the kubelet makes what is missing) or an in-place build that did not finish, and
   # either is built into below rather than mistaken for a mirror.
   if git --git-dir="$MIRROR" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    # Before the fetch, which runs an automatic gc of its own when that is on.
+    keep_everything
     # --prune would delete a remote-tracking ref that upstream deleted; the workspace namespaces
     # are not touched by it, which is why they are where they are.
     git -C "$MIRROR" fetch --quiet --prune origin '+refs/heads/*:refs/heads/*' 2>&1 | tail -2
@@ -127,13 +148,27 @@ detach() {
   rm -f "$1/.git/objects/info/alternates"
 }
 
+# 1. A checkout's refs into the mirror, so every object it depends on is reachable from a ref the
+# mirror holds. Not pruned: a branch the checkout deleted keeps its objects here, which costs a
+# little disk and never a checkout.
+protect() {
+  git -C "$MIRROR" fetch --quiet --no-tags "$1" "+refs/*:refs/workspaces/$2/*"
+}
+
 attach() {
   work=$1
   name=$(basename "$(dirname "$work")")
 
   [ -d "$work/.git" ] || return 0
   if attached "$work"; then
-    say "$name: already attached"
+    # Born attached, or attached on an earlier run: its branches moved since, so copied again.
+    # One that cannot be copied (a checkout already missing objects) keeps its alternate: taking
+    # it off would lose what it still reads from here.
+    if protect "$work" "$name" 2>/dev/null; then
+      say "$name: already attached, its branches kept"
+    else
+      say "$name: already attached, but its branches could not be copied into the mirror (is it whole?)"
+    fi
 
     return 0
   fi
@@ -141,7 +176,7 @@ attach() {
   before=$(du -sm "$work/.git" 2>/dev/null | cut -f1)
 
   # 1. Its refs into the mirror, so the mirror can never gc an object it depends on.
-  if ! git -C "$MIRROR" fetch --quiet --no-tags "$work" "+refs/*:refs/workspaces/$name/*"; then
+  if ! protect "$work" "$name"; then
     say "$name: could not copy its refs into the mirror; leaving it alone"
 
     return 1
@@ -185,6 +220,7 @@ attach() {
 
 prepare
 ensure_mirror || { say 'the mirror is not there and could not be built; nothing attached'; exit 1; }
+keep_everything
 
 # The checkouts run as the node user and read their objects out of here; the mirror is built by
 # root. Owned by node so a workspace is never reading somebody else's repository.
@@ -208,5 +244,8 @@ else
     attach "$work"
   done
 fi
+
+# What the copies above wrote, as root, the checkouts read as node.
+chown -R node:node "$MIRROR" 2>/dev/null || true
 
 say "store: $(du -sh "$STORE/git" 2>/dev/null | cut -f1) of history, serving $(grep -ls "$MIRROR/objects" /workspaces/*/dashboard/.git/objects/info/alternates 2>/dev/null | wc -l) attached checkouts"

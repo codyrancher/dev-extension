@@ -1,0 +1,32 @@
+  checkouts still borrowed, and this sentence is
+  long on purpose so that it wraps on a narrow
+  screen. Which of these should I do?" Options:
+  label "Fix and ship" description "On main: make
+  the store protect every attached workspace on
+  each daily run, and keep cleanup off"; label
+  "Repair" description "Restore the missing files
+  from the working copy"; label "Refetch"
+  description "Download the history again". After I
+  answer, reply with my answer in one line and
+  stop.
+
+────────────────────────────────────────────────────
+  Ask · Git store
+
+  │ The shared store lost objects two checkouts
+  │ still borrowed, and this sentence is long on
+  │ purpose so that it wraps on a narrow screen.
+  │ Which of these should I do?
+    1. [✔] Fix and ship
+           On main: make the store protect every
+           attached workspace on each daily run,
+           and keep cleanup off
+    2. [ ] Repair
+           Restore the missing files from the
+           working copy
+    3. [✔] Refetch
+           Download the history again
+    4. [ ] Type something else
+  ❯    Submit
+
+  Enter to confirm · Esc to cancel

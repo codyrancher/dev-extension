@@ -1,0 +1,20 @@
+  AskUserQuestion once with two questions. Question
+  1: multiSelect true, header Git
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────
+  Ask  Git ✔   Style ✔   Submit
+
+  Git:    Commit
+  Style:  Detailed
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ←/→ to switch · Enter to select · Esc to cancel
