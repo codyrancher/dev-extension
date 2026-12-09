@@ -166,15 +166,16 @@ function aState() {
 
 async function main() {
   const [handlerRoutes, routes] = tables();
-  let spec = await call('mu-d', 'GET', '/openapi.json');
+  // The aggregator's `openapi` area is dev-api's /openapi.json (a dot is no resource name). A build before it has none,
+  // and the service proxy it falls back to is refused at enforce (401): then the agent pod reads it, as itself.
+  let spec = await call('mu-d', 'GET', '/openapi');
 
-  // The aggregator serves no `openapi.json` area (a dot is no resource name), so D's read goes by the service proxy,
-  // which an enforcing guard refuses (401). The agent pod reads it as itself, which the guard places by its address.
+  console.log(`GET /openapi.json as mu-d, through ${ spec.road === 'aggregator' ? 'devapis/openapi/proxy' : 'the service proxy' }: ${ spec.status }`);
   if (spec.status !== 200) {
     const viaAgent = spawnSync('bash', ['-c', `. "${ root }/scripts/test-site-env.sh" "$MU_K" "$MU_TR" >/dev/null && mu -n dev-agents exec deploy/agent -- sh -c 'curl -s -m 20 -w "\\n%{http_code}" http://dev-api.dev-system.svc:8080/openapi.json'`], { encoding: 'utf8', env: process.env, maxBuffer: 64 << 20 }).stdout || '';
     const at = viaAgent.lastIndexOf('\n');
 
-    console.log(`GET /openapi.json as mu-d answered ${ spec.status }; read from the agent pod instead: ${ viaAgent.slice(at + 1).trim() }`);
+    console.log(`read from the agent pod instead: ${ viaAgent.slice(at + 1).trim() }`);
     spec = { status: Number(viaAgent.slice(at + 1).trim()), text: viaAgent.slice(0, at) };
   }
   if (spec.status !== 200) {

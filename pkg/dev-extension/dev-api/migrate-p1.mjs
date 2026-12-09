@@ -2,8 +2,10 @@
 //
 // Each migration is a module of its own (migrate-p1-previews.mjs, migrate-p1-tokens.mjs, and the steps after them)
 // with the same three calls: `plan(deps)` reads and writes nothing and answers `{ items, counts, notes }`, naming
-// each object by uid and each file by path and what it will become; `apply(item, deps)` and `restore(item, deps)`
-// act on one item of a plan and answer `{ id, state, why? }`. This runner is what every one of them shares:
+// each object by uid and each file by path and what it will become; `apply(item, deps)` and `restore(item, deps,
+// applied)` act on one item of a plan and answer `{ id, state, why? }`, `applied` being the result apply kept, for a
+// restore that needs what only apply could know (where tree-relink kept a copy). This runner is what every one of them
+// shares:
 //
 //   - plan: the report is kept in the ConfigMap dev-system/dev-migrations, under the migration's name, with the
 //     sha256 of its canonical JSON (M1). Planning again with nothing changed is the same hash and writes nothing.
@@ -203,11 +205,12 @@ export function migrateP1For({
     running.set(name, progress);
     const done = (async() => {
       try {
-        for (const { item, report } of items) {
+        for (const one of items) {
+          const { item, report } = one;
           let result;
 
           try {
-            result = await step(item);
+            result = await step(item, one);
           } catch (e) {
             result = { id: item.id, state: 'failed', why: String(e?.message || e).slice(0, 200) };
           }
@@ -282,7 +285,7 @@ export function migrateP1For({
       const report = reports.find((r) => r.results?.[id]?.state === 'applied' && (r.report?.items || []).some((i) => i.id === id));
 
       if (report) {
-        items.push({ item: report.report.items.find((i) => i.id === id), report: report.hash });
+        items.push({ item: report.report.items.find((i) => i.id === id), report: report.hash, applied: report.results[id] });
       } else {
         left.push({ id, why: 'nothing here applied it' });
       }
@@ -293,7 +296,7 @@ export function migrateP1For({
     const m = byName.get(name);
     const deps = await m.deps();
 
-    run(name, 'restore', items, (item) => m.restore(item, deps));
+    run(name, 'restore', items, (item, { applied }) => m.restore(item, deps, applied));
 
     return answer(202, { name, started: items.length, left });
   }

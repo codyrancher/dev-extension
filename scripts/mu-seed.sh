@@ -127,11 +127,15 @@ s7_probe() {
 find /trees -xdev -type f -links +1 -exec stat -c '%i %u %a %n' {} + 2>/dev/null | awk -v a="$A_TREE" '
   { split($4, p, "/"); t = p[3]; k = $1
     if (index(" " trees[k] " ", " " t " ") == 0) trees[k] = trees[k] " " t
-    if (t == a) { inA[k] = 1; m = $3; if (($2 == 1000 && substr(m, length(m) - 2, 1) ~ /[2367]/) || substr(m, length(m), 1) ~ /[2367]/) wr[k] = 1 } }
+    if (t == a) { inA[k] = 1; at[k] = $4; m = $3; if (($2 == 1000 && substr(m, length(m) - 2, 1) ~ /[2367]/) || substr(m, length(m), 1) ~ /[2367]/) wr[k] = 1 } }
   END { shared = 0; w = 0
     for (k in inA) { n = split(trees[k], x, " "); if (n > 1) { shared++; if (k in wr) w++; for (i = 1; i <= n; i++) if (x[i] != a) with[x[i]]++ } }
     printf "inodes in %s shared with another tree: %d (%d writable by uid 1000)\n", a, shared, w
-    for (t in with) printf "  shared with %s: %d\n", t, with[t] }'
+    for (t in with) printf "  shared with %s: %d\n", t, with[t]
+    # The few that another tree holds besides the cache, by path: what a relink of node_modules leaves behind.
+    e = 0
+    for (k in inA) { n = split(trees[k], x, " "); o = ""; for (i = 1; i <= n; i++) if (x[i] != a && x[i] != ".shared") o = o " " x[i]
+      if (o != "" && e < 5) { e++; printf "  e.g. %s (%s), also in%s\n", at[k], (k in wr) ? "writable by uid 1000" : "not writable by uid 1000", o } } }'
 S7
 )
   node_pod s7 0 true "A_TREE=$WS; $script"

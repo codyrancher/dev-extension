@@ -10956,11 +10956,12 @@ const migrations = migrateP1For({
     // P1.7: the renderer reads the values Secret an Installation names (wsRenderBundle, renderCheck), so a moved
     // Installation renders from its Secret and not from the App's defaults.
     { ...MIGRATE_P1_VALUES, deps: () => ({ k8s, hash: (text) => crypto.createHash('sha256').update(text).digest('hex') }) },
-    // P1.9a's relink (S7): a tree's node_modules linked into another person's becomes its own, while nothing works in it.
+    // P1.9a's relink (S7): a tree's or template's node_modules linked into another person's becomes its own, a tree's
+    // while nothing works in it. Whose each is comes from its place, so it is not handed the standing person.
     {
       ...TREE_LINKS_RELINK,
       deps: () => ({
-        fs, path, root: WORKSPACES_ROOT, run: treeLinksRun, owner: treeLinksOwner, standing: treeLinksStanding, idle: treeLinksIdle, hash: (text) => crypto.createHash('sha256').update(text).digest('hex'),
+        fs, path, root: WORKSPACES_ROOT, run: treeLinksRun, owner: treeLinksOwner, idle: treeLinksIdle, hash: (text) => crypto.createHash('sha256').update(text).digest('hex'),
       }),
     },
   ],
@@ -10993,7 +10994,7 @@ function treeLinksRun(argv, { uid } = {}) {
   });
 }
 
-/** A tree's owner, its Installation's label ('' for none), and the standing person's: the links' and the relink's. */
+/** A tree's owner, its Installation's label ('' for none), and the standing person's: the links' (the relink's, the owner only). */
 async function treeLinksOwner(workspace) {
   return String((await installationNamed(workspace))?.metadata?.labels?.['dev.rancher.io/owner'] || '');
 }

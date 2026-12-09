@@ -29,4 +29,11 @@
 // 1fff686202): tree-links.mjs 7,907 (the scan for files linked from outside a tree, plan, apply with its copy, check and
 // swap, restore); migrate-p1.mjs 44 for its registry line; server.mjs about 450 for its entry and the owner, standing
 // and idle checks it shares with the links and the roll gate.
-export default { devApi: 22_650, aggregator: 0, extApi: 0 };
+//
+// Wave 4, second pass (builder A, 2026-12-09, from D's p1-verify-d2): the relink plans by whose each node_modules is
+// rather than by the standing person, counts only inodes another person's node_modules holds, covers the per-owner
+// templates, and names each kept copy by the time of its apply: devApi 5,050 (5,031 measured against aaffedb884):
+// tree-links.mjs 4,964 (the survey of trees and templates, whose each is, the asynchronous scan, the kept copy's name
+// and restore's way back to a template, template() copying a tree linked from outside); migrate-p1.mjs 102 (restore is
+// handed the result apply kept); server.mjs -35 (the standing person no longer handed to the relink).
+export default { devApi: 27_700, aggregator: 0, extApi: 0 };

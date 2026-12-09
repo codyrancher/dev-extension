@@ -96,17 +96,6 @@ export function treeLinksFor({
     linked: 0, copied: 0, templates: 0, refused: 0, failed: 0,
   };
 
-  /** Whether anything is at a path, a dangling link included. */
-  function there(at) {
-    try {
-      fs.lstatSync(at);
-
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   /** A directory of the tree's own, never through a link: its real path, or why not. */
   function own(workspace, ...parts) {
     const real = (at) => {
@@ -121,8 +110,8 @@ export function treeLinksFor({
     return /^[a-z0-9][a-z0-9-]*$/.test(workspace) && real(at) === at && fs.lstatSync(at).isDirectory() ? { at } : { why: `${ parts.join('/') || 'the tree' } is not the tree's own directory` };
   }
 
-  async function copy(from, to) {
-    const linked = await run(['cp', '-al', from, to], { uid });
+  async function copy(from, to, link = true) {
+    const linked = link ? await run(['cp', '-al', from, to], { uid }) : { code: 1, stderr: '' };
 
     if (linked.code === 0) {
       return 'linked';
@@ -168,7 +157,7 @@ export function treeLinksFor({
     const from = path.join(kept, hash, 'node_modules');
     const to = path.join(tree.at, 'node_modules');
 
-    if (there(to)) {
+    if (treeLinksThere(fs, to)) {
       return { state: 'exists' };
     }
     if (!fs.existsSync(from)) {
@@ -196,7 +185,7 @@ export function treeLinksFor({
     }
     const tree = own(workspace, 'dashboard', 'node_modules');
 
-    if (!tree.at && !there(path.join(root, workspace, 'dashboard', 'node_modules'))) {
+    if (!tree.at && !treeLinksThere(fs, path.join(root, workspace, 'dashboard', 'node_modules'))) {
       return { state: 'none' };
     }
     if (!tree.at) {
@@ -218,7 +207,10 @@ export function treeLinksFor({
     }
     await run(['mkdir', '-p', dir], { uid });
     try {
-      await copy(tree.at, path.join(dir, 'node_modules'));
+      // A tree holding files linked from outside it (somebody else's template or tree, before tree-relink) is copied:
+      // a template linked from it would hand those files on to every tree its owner makes next. Any outside link
+      // counts, an owner's own too, since telling whose they are means scanning every tree; a copy costs only space.
+      await copy(tree.at, path.join(dir, 'node_modules'), !treeLinksOutside(await treeLinksScan(fs, path, tree.at)).length);
       counts.templates += 1;
 
       return { state: 'made' };
@@ -292,63 +284,79 @@ export function treeLinksGateFor({
   return { check, report };
 }
 
-// -- The relink (S7): a tree's node_modules linked into somebody else's, made its own ------------------------------
+// -- The relink (S7): a person's node_modules that holds somebody else's files, made their own ------------------------
 //
-// Before P1.9a every tree linked its node_modules out of `.shared/template`, and dedupe-trees.mjs linked identical
-// files across every tree, so a tree of one person shares inodes with the standing person's template and trees: a
-// write through either is a write to both. P1.9a's per-owner templates apply only to links made from now on; this
-// migration makes an existing tree's node_modules its own. A tree of the standing person's, or of nobody's, links into
-// what is its own (M3) and is left alone.
+// Before P1.9a every tree linked its node_modules out of `.shared/template`, dedupe-trees.mjs linked identical files
+// across every tree, and a template of an owner's own could be linked from a tree that held both: so one person's tree
+// shares inodes with another's, and with the template their next trees are linked from. A write through either is a
+// write to both. P1.9a's per-owner templates apply only to links made from now on; this migration makes the existing
+// trees and per-owner templates each their owner's own.
 //
-// Found by the link count alone: a file whose inode the tree holds fewer times than it has links is linked from
-// outside the tree. Apply copies node_modules (`cp -a`, new inodes; links inside it stay links to each other), checks
-// the copy, and swaps it in. The old directory is kept, moved whole, under `.shared/relink/<workspace>/`, where it
-// still shares its inodes with the template and so costs no space, and restore swaps it back. The report names a tree,
-// its counts and hashes, never an owner (TREE_LINKS_RELINK; the runner's contract is migrate-p1.mjs's).
+// Whose a node_modules is comes from where it is, never from who the standing person is (who that is depends on whose
+// store came first): a tree is its Installation owner's, and `.shared/people/<owner>/template/*` is that owner's.
+// `.shared/template/*` and an unowned tree are nobody's by place, so each is taken as the one person's whose
+// node_modules share inodes with it, and as nobody's when there are more. A tree or template is listed when it holds an
+// inode that a node_modules whose is anybody else's holds as well. Links among one person's own (dedupe makes those on
+// purpose) do not count, and neither do links into the kept copies below, which no pod mounts.
+//
+// Apply copies node_modules (`cp -a`, new inodes; links inside it stay links to each other), checks the copy, and
+// swaps it in. The old directory is kept, moved whole, under `.shared/relink/<id>/`, named by the plan's fingerprint
+// and the time of the apply so that no apply takes a name another has had, and the apply's result records it; restore
+// swaps it back. The report names a tree or template, its counts and hashes, never an owner (TREE_LINKS_RELINK; the
+// runner's contract is migrate-p1.mjs's).
 
 /** Where an old node_modules is kept for restore, under the workspaces root. */
 const TREE_LINKS_RELINK_KEPT = ['.shared', 'relink'];
+/** A kept copy as an item or a result records it: under `.shared/relink`, by a tree's or a template's id. */
+const TREE_LINKS_RELINK_KEPT_AT = /^\.shared\/relink\/(?:[a-z0-9][a-z0-9-]*|\.template-[0-9a-f]{16}-[0-9a-f]{12})\/[0-9a-f]{16}(?:-[0-9]+)*$/;
 /** A workspace's name as a tree's directory. */
 const TREE_LINKS_WORKSPACE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+/** One survey per apply run: the runner hands every item of a run the same deps, and scanning every tree per item is slow. */
+const TREE_LINKS_RELINK_SURVEYS = new WeakMap();
 
-/** Every file under `dir` (no link followed): how many entries, and of the regular files with more than one link, `ino -> [nlink, seen]`. */
-function treeLinksScan(fs, path, dir) {
+/**
+ * Every file under `dir`, no link followed: how many entries, and of the regular files with more than one link,
+ * `dev:ino -> [nlink, seen]`. Asynchronous, so a scan of a hundred thousand files does not hold up dev-api's requests.
+ */
+async function treeLinksScan(fs, path, dir) {
   const inodes = new Map();
   let entries = 0;
-  const walk = (at) => {
-    for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
-      const full = path.join(at, entry.name);
+  const walk = async(at) => {
+    const list = await fs.promises.readdir(at, { withFileTypes: true });
+    const files = [];
 
-      entries += 1;
+    entries += list.length;
+    for (const entry of list) {
       if (entry.isDirectory()) {
-        walk(full);
+        await walk(path.join(at, entry.name));
       } else if (entry.isFile()) {
-        const st = fs.lstatSync(full, { bigint: true });
+        files.push(path.join(at, entry.name));
+      }
+    }
+    for (const st of await Promise.all(files.map((file) => fs.promises.lstat(file, { bigint: true })))) {
+      if (st.nlink > 1n) {
+        const key = `${ st.dev }:${ st.ino }`;
+        const held = inodes.get(key);
 
-        if (st.nlink > 1n) {
-          const key = `${ st.dev }:${ st.ino }`;
-          const held = inodes.get(key);
-
-          inodes.set(key, held ? [held[0], held[1] + 1] : [Number(st.nlink), 1]);
-        }
+        inodes.set(key, held ? [held[0], held[1] + 1] : [Number(st.nlink), 1]);
       }
     }
   };
 
-  walk(dir);
-  const outside = [...inodes].filter(([, [nlink, seen]]) => seen < nlink).map(([key]) => key).sort();
+  await walk(dir);
 
-  return { entries, outside };
+  return { entries, inodes };
 }
 
-/** A tree's node_modules, its own directory and never through a link, or ''. */
-function treeLinksModules(fs, path, root, workspace) {
-  if (!TREE_LINKS_WORKSPACE.test(String(workspace || ''))) {
-    return '';
-  }
+/** The inodes of a scan linked from anywhere outside what it scanned. */
+function treeLinksOutside(scan) {
+  return [...scan.inodes].filter(([, [nlink, seen]]) => seen < nlink).map(([key]) => key);
+}
+
+/** A directory under the root that is its own and never reached through a link, or ''. */
+function treeLinksOwnDir(fs, path, root, ...parts) {
   try {
-    const top = fs.realpathSync(root);
-    const at = path.join(top, workspace, 'dashboard', 'node_modules');
+    const at = path.join(fs.realpathSync(root), ...parts);
 
     return fs.realpathSync(at) === at && fs.lstatSync(at).isDirectory() ? at : '';
   } catch {
@@ -356,63 +364,154 @@ function treeLinksModules(fs, path, root, workspace) {
   }
 }
 
-/** A plan's item for a tree, or null when it has nothing linked from outside or is the standing person's. */
-async function treeLinksRelinkItem(workspace, standing, deps) {
-  const owner = String(await deps.owner(workspace) || '');
+/** Whether anything is at a path, a dangling link included. */
+function treeLinksThere(fs, at) {
+  try {
+    fs.lstatSync(at);
 
-  if (!owner || owner === standing) {
-    return null;
+    return true;
+  } catch {
+    return false;
   }
-  const modules = treeLinksModules(deps.fs, deps.path, deps.root, workspace);
+}
 
-  if (!modules) {
-    return null;
+/** The names in a directory that match, sorted; none when it is not there. */
+async function treeLinksNames(fs, dir, pattern) {
+  try {
+    return (await fs.promises.readdir(dir)).filter((name) => pattern.test(name)).sort();
+  } catch {
+    return [];
   }
-  const { entries, outside } = treeLinksScan(deps.fs, deps.path, modules);
+}
 
-  if (!outside.length) {
-    return null;
+/**
+ * Every node_modules a person's links can reach, and whose it is by place ('' for nobody's): `{ id, kind, owner, at,
+ * workspace | template }`. The id names it in the report and under `.shared/relink`, an owner only by hash.
+ */
+async function treeLinksPlaces(deps) {
+  const { fs, path } = deps;
+  const top = fs.realpathSync(deps.root);
+  const people = path.join(top, '.shared', 'people');
+  const places = [];
+
+  for (const workspace of await treeLinksNames(fs, top, TREE_LINKS_WORKSPACE)) {
+    const at = treeLinksOwnDir(fs, path, top, workspace, 'dashboard', 'node_modules');
+
+    if (at) {
+      places.push({
+        id: workspace, kind: 'tree', workspace, owner: String(await deps.owner(workspace) || ''), at,
+      });
+    }
   }
-  const fingerprint = deps.hash(outside.join('\n')).slice(0, 16);
+  for (const owner of await treeLinksNames(fs, people, TREE_LINKS_OWNER)) {
+    for (const template of await treeLinksNames(fs, path.join(people, owner, 'template'), TREE_LINKS_HASH)) {
+      const at = treeLinksOwnDir(fs, path, top, '.shared', 'people', owner, 'template', template, 'node_modules');
 
-  return {
-    id:     workspace,
-    workspace,
-    owner:  deps.hash(owner).slice(0, 16),
-    entries,
-    shared: outside.length,
-    fingerprint,
-    kept:   deps.path.join(...TREE_LINKS_RELINK_KEPT, workspace, fingerprint),
-    what:   `${ outside.length } files of ${ workspace }'s node_modules are linked from outside its tree: they are copied, so the tree holds its own; the old directory is kept for restore.`,
-  };
+      if (at) {
+        places.push({
+          id: `.template-${ deps.hash(owner).slice(0, 16) }-${ template }`, kind: 'template', template, owner, at,
+        });
+      }
+    }
+  }
+  for (const template of await treeLinksNames(fs, path.join(top, '.shared', 'template'), TREE_LINKS_HASH)) {
+    const at = treeLinksOwnDir(fs, path, top, '.shared', 'template', template, 'node_modules');
+
+    if (at) {
+      places.push({
+        id: `.template-${ template }`, kind: 'standing', template, owner: '', at,
+      });
+    }
+  }
+
+  return places;
+}
+
+/**
+ * For each inode the places that hold it, and whose each place is: its owner's, or the one person's it shares with.
+ * Whose stays as the survey first found it: a tree copied earlier in an apply run leaves a person's template as the
+ * only one sharing the standing template, and judging that template again would keep it linked there for the next
+ * tree to share.
+ */
+function treeLinksHolders(survey) {
+  const holders = new Map();
+
+  for (const place of survey.places) {
+    for (const key of place.scan.inodes.keys()) {
+      (holders.get(key) || holders.set(key, []).get(key)).push(place);
+    }
+  }
+  for (const place of survey.places) {
+    const people = new Set();
+
+    if (!place.owner && place.whose === undefined) {
+      for (const key of place.scan.inodes.keys()) {
+        holders.get(key).forEach((other) => other.owner && people.add(other.owner));
+      }
+    }
+    place.whose = place.owner || (place.whose ?? (people.size === 1 ? [...people][0] : ''));
+  }
+  survey.holders = holders;
+
+  return survey;
+}
+
+/** Every place, scanned. */
+async function treeLinksSurvey(deps) {
+  const places = await treeLinksPlaces(deps);
+
+  for (const place of places) {
+    place.scan = await treeLinksScan(deps.fs, deps.path, place.at);
+  }
+
+  return treeLinksHolders({ places });
+}
+
+/** The inodes a place holds that a place whose is somebody else's holds as well, sorted. */
+function treeLinksForeign(place, survey) {
+  return [...place.scan.inodes.keys()].filter((key) => survey.holders.get(key).some((other) => other.whose !== place.whose)).sort();
 }
 
 async function treeLinksRelinkPlan(deps) {
-  const top = deps.fs.realpathSync(deps.root);
-  const standing = String(await deps.standing() || '');
+  const survey = await treeLinksSurvey(deps);
   const items = [];
 
-  // Without it every owned tree would look like somebody else's, the standing person's included.
-  if (!standing) {
-    throw new Error('the standing person is not known, so whose trees link into their own cannot be told');
-  }
-  for (const workspace of deps.fs.readdirSync(top).filter((name) => TREE_LINKS_WORKSPACE.test(name)).sort()) {
-    const item = await treeLinksRelinkItem(workspace, standing, deps);
+  // Nobody's places are not listed: copying one would leave the people linked to it sharing with each other.
+  for (const place of survey.places.filter((p) => p.owner)) {
+    const foreign = treeLinksForeign(place, survey);
 
-    if (item) {
-      items.push(item);
+    if (foreign.length) {
+      const name = place.kind === 'tree' ? `${ place.workspace }'s node_modules` : `template ${ place.template } of owner ${ deps.hash(place.owner).slice(0, 16) }`;
+
+      items.push({
+        id:          place.id,
+        kind:        place.kind,
+        ...(place.kind === 'tree' ? { workspace: place.workspace } : { template: place.template }),
+        owner:       deps.hash(place.owner).slice(0, 16),
+        entries:     place.scan.entries,
+        shared:      foreign.length,
+        fingerprint: deps.hash(foreign.join('\n')).slice(0, 16),
+        what:        `${ foreign.length } files of ${ name } are linked into another person's node_modules: they are copied, so it holds its own; the old directory is kept for restore.`,
+      });
     }
   }
 
   return {
     items,
-    counts: { trees: items.length, shared: items.reduce((n, item) => n + item.shared, 0) },
-    notes:  { owners: 'Each owner is the first 16 hex of its sha256. The standing person\'s trees and unowned ones link into their own and are not listed.' },
+    counts: {
+      trees: items.filter((i) => i.kind === 'tree').length, templates: items.filter((i) => i.kind === 'template').length, shared: items.reduce((n, item) => n + item.shared, 0),
+    },
+    notes: {
+      owners: 'Each owner is the first 16 hex of its sha256.',
+      whose:  'A tree is its Installation owner\'s and .shared/people/<owner>/template/* is that owner\'s. .shared/template/* and an unowned tree are the one person\'s whose node_modules share inodes with them, and nobody\'s when there are more: they are not listed. Links among one person\'s own node_modules are not counted.',
+    },
   };
 }
 
-function treeLinksRelinkResult(item, state, why = '') {
-  return { id: item.id, state, ...(why ? { why } : {}) };
+function treeLinksRelinkResult(item, state, why = '', more = {}) {
+  return {
+    id: item.id, state, ...(why ? { why } : {}), ...more,
+  };
 }
 
 async function treeLinksRelinkApply(item, deps) {
@@ -420,33 +519,36 @@ async function treeLinksRelinkApply(item, deps) {
   const uid = deps.uid ?? TREE_LINKS_UID;
 
   try {
-    const modules = treeLinksModules(fs, path, deps.root, item.workspace);
-
-    if (!modules) {
-      return treeLinksRelinkResult(item, 'skipped', 'its node_modules is not the tree\'s own directory');
+    if (!TREE_LINKS_RELINK_SURVEYS.has(deps)) {
+      TREE_LINKS_RELINK_SURVEYS.set(deps, treeLinksSurvey(deps));
     }
-    const owner = String(await deps.owner(item.workspace) || '');
+    const survey = await TREE_LINKS_RELINK_SURVEYS.get(deps);
+    const top = fs.realpathSync(deps.root);
+    const place = survey.places.find((p) => p.id === item.id && p.kind === (item.kind || 'tree'));
 
-    if (deps.hash(owner).slice(0, 16) !== item.owner) {
+    if (!place || !treeLinksOwnDir(fs, path, top, path.relative(top, place.at))) {
+      return treeLinksRelinkResult(item, 'skipped', 'its node_modules is not there as its own directory');
+    }
+    if (place.kind === 'tree') {
+      place.owner = String(await deps.owner(place.workspace) || '');
+    }
+    if (deps.hash(place.owner).slice(0, 16) !== item.owner) {
       return treeLinksRelinkResult(item, 'skipped', 'its owner changed since the plan');
     }
-    const now = treeLinksScan(fs, path, modules);
-
-    if (!now.outside.length) {
+    // This one as it is now; the others as the run found them, and as it left the ones it already copied.
+    place.scan = await treeLinksScan(fs, path, place.at);
+    treeLinksHolders(survey);
+    if (!treeLinksForeign(place, survey).length) {
       return treeLinksRelinkResult(item, 'already');
     }
-    if (deps.idle) {
-      const quiet = await Promise.resolve(deps.idle(item.workspace)).catch((e) => ({ idle: false, why: `could not tell: ${ e?.message || e }` }));
+    if (place.kind === 'tree' && deps.idle) {
+      const quiet = await Promise.resolve(deps.idle(place.workspace)).catch((e) => ({ idle: false, why: `could not tell: ${ e?.message || e }` }));
 
       if (!quiet?.idle) {
         return treeLinksRelinkResult(item, 'skipped', `it is not idle: ${ quiet?.why || 'something is working in it' }`);
       }
     }
-    const kept = path.join(fs.realpathSync(deps.root), item.kept);
-
-    if (fs.existsSync(kept)) {
-      return treeLinksRelinkResult(item, 'skipped', 'a node_modules kept from this plan is already there');
-    }
+    const modules = place.at;
     const copy = path.join(path.dirname(modules), '.node_modules.relink');
 
     await run(['rm', '-rf', copy], { uid });
@@ -457,50 +559,87 @@ async function treeLinksRelinkApply(item, deps) {
 
       return treeLinksRelinkResult(item, 'failed', `the copy failed: ${ String(copied.stderr || '').trim().slice(-200) }`);
     }
-    const made = treeLinksScan(fs, path, copy);
+    const made = await treeLinksScan(fs, path, copy);
+    const outside = treeLinksOutside(made).length;
 
-    if (made.entries !== now.entries || made.outside.length) {
+    if (made.entries !== place.scan.entries || outside) {
       await run(['rm', '-rf', copy], { uid });
 
-      return treeLinksRelinkResult(item, 'failed', `the copy holds ${ made.entries } entries of ${ now.entries } and ${ made.outside.length } still linked from outside; nothing was swapped`);
+      return treeLinksRelinkResult(item, 'failed', `the copy holds ${ made.entries } entries of ${ place.scan.entries } and ${ outside } still linked from outside; nothing was swapped`);
     }
-    await run(['mkdir', '-p', path.dirname(kept)], { uid });
-    if ((await run(['mv', modules, kept], { uid })).code !== 0) {
+    // Named by the time as well as the fingerprint: a later plan can have the same fingerprint (a tree linked back to
+    // the inodes a kept copy holds), and a name a restore has emptied is still one an applied result recorded.
+    const name = `${ item.fingerprint }-${ new Date(deps.now?.() ?? Date.now()).toISOString().replace(/[^0-9]/g, '') }`;
+    let kept = path.join(...TREE_LINKS_RELINK_KEPT, item.id, name);
+
+    for (let n = 2; treeLinksThere(fs, path.join(top, kept)); n += 1) {
+      kept = path.join(...TREE_LINKS_RELINK_KEPT, item.id, `${ name }-${ n }`);
+    }
+    await run(['mkdir', '-p', path.dirname(path.join(top, kept))], { uid });
+    if ((await run(['mv', modules, path.join(top, kept)], { uid })).code !== 0) {
       await run(['rm', '-rf', copy], { uid });
 
       return treeLinksRelinkResult(item, 'failed', 'the old node_modules could not be moved aside; nothing was swapped');
     }
     if ((await run(['mv', copy, modules], { uid })).code !== 0) {
-      await run(['mv', kept, modules], { uid });
+      await run(['mv', path.join(top, kept), modules], { uid });
 
       return treeLinksRelinkResult(item, 'failed', 'the copy could not be moved in; the old node_modules is back');
     }
-    const after = treeLinksScan(fs, path, modules);
+    place.scan = await treeLinksScan(fs, path, modules);
+    treeLinksHolders(survey);
+    const left = treeLinksForeign(place, survey).length;
 
-    return after.outside.length ? treeLinksRelinkResult(item, 'failed', `${ after.outside.length } files are still linked from outside`) : treeLinksRelinkResult(item, 'applied');
+    return left ? treeLinksRelinkResult(item, 'failed', `${ left } files are still linked into another person's`, { kept }) : treeLinksRelinkResult(item, 'applied', '', { kept });
   } catch (e) {
     return treeLinksRelinkResult(item, 'failed', String(e?.message || e).slice(0, 200));
   }
 }
 
-async function treeLinksRelinkRestore(item, deps) {
+/** Where an item's node_modules belongs, whether or not it is there: a tree's, or the template of the owner it hashes. */
+async function treeLinksRelinkTarget(item, deps) {
+  const { fs, path } = deps;
+  const top = fs.realpathSync(deps.root);
+
+  if ((item.kind || 'tree') === 'tree') {
+    return TREE_LINKS_WORKSPACE.test(String(item.workspace || '')) && treeLinksOwnDir(fs, path, top, item.workspace, 'dashboard') ? path.join(top, item.workspace, 'dashboard', 'node_modules') : '';
+  }
+  const people = path.join(top, '.shared', 'people');
+  const owner = (await treeLinksNames(fs, people, TREE_LINKS_OWNER)).find((name) => deps.hash(name).slice(0, 16) === item.owner);
+  const dir = owner && TREE_LINKS_HASH.test(String(item.template || '')) && treeLinksOwnDir(fs, path, top, '.shared', 'people', owner, 'template', item.template);
+
+  return dir ? path.join(dir, 'node_modules') : '';
+}
+
+async function treeLinksRelinkRestore(item, deps, applied) {
   const { fs, path, run } = deps;
   const uid = deps.uid ?? TREE_LINKS_UID;
 
   try {
-    const kept = path.join(fs.realpathSync(deps.root), item.kept);
+    // A report from before the apply named its kept copy carries it in the item.
+    const at = String(applied?.kept || item.kept || '');
+    const top = fs.realpathSync(deps.root);
+    const kept = TREE_LINKS_RELINK_KEPT_AT.test(at) && treeLinksOwnDir(fs, path, top, at);
 
-    if (!fs.existsSync(kept)) {
+    if (!kept) {
       return treeLinksRelinkResult(item, 'nothing', 'its old node_modules was not kept');
     }
-    const modules = treeLinksModules(fs, path, deps.root, item.workspace);
+    const target = await treeLinksRelinkTarget(item, deps);
+
+    if (!target) {
+      return treeLinksRelinkResult(item, 'failed', 'where its node_modules belongs is gone');
+    }
+    const modules = treeLinksOwnDir(fs, path, top, path.relative(top, target));
+
+    // A link in its place is never moved onto: the kept copy would land wherever it points.
+    if (!modules && treeLinksThere(fs, target)) {
+      return treeLinksRelinkResult(item, 'failed', 'its node_modules is not its own directory');
+    }
     const aside = modules && path.join(path.dirname(modules), '.node_modules.restored');
 
     if (modules && (await run(['mv', modules, aside], { uid })).code !== 0) {
       return treeLinksRelinkResult(item, 'failed', 'its node_modules could not be moved aside');
     }
-    const target = modules || path.join(fs.realpathSync(deps.root), item.workspace, 'dashboard', 'node_modules');
-
     if ((await run(['mv', kept, target], { uid })).code !== 0) {
       if (aside) {
         await run(['mv', aside, modules], { uid });
@@ -518,10 +657,10 @@ async function treeLinksRelinkRestore(item, deps) {
   }
 }
 
-/** `tree-relink` (S7): no tree's node_modules is linked into another person's. */
+/** `tree-relink` (S7): no tree's or template's node_modules is linked into another person's. */
 export const TREE_LINKS_RELINK = {
   name:    'tree-relink',
-  title:   'Trees stop sharing node_modules files with other people\'s',
+  title:   'Trees and templates stop sharing node_modules files with other people\'s',
   plan:    treeLinksRelinkPlan,
   apply:   treeLinksRelinkApply,
   restore: treeLinksRelinkRestore,
