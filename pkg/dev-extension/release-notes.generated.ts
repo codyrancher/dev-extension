@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.892",
+    "date": "2026-12-09",
+    "summary": "Workspaces no longer lose parts of their git history when the shared copy of the repository is tidied up."
+  },
+  {
     "version": "0.3.891",
     "date": "2026-12-07",
     "summary": "Every workspace's stage menu offers Delete the workspace, a phone's menu shows the 5 hr meters at its foot, and a slow link no longer shows the setup page on reload."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.861",
     "date": "2026-11-26",
     "summary": "Pages look the same on a phone as on a desktop, and Antigravity's helper agents are followed correctly."
-  },
-  {
-    "version": "0.3.860",
-    "date": "2026-11-24",
-    "summary": "Antigravity stays marked as working while its background tasks and helper agents run."
   }
 ];
 

@@ -1,1 +1,1 @@
-0.3.891	9c38f64ad4a411a1	Every workspace's stage menu offers Delete the workspace, a phone's menu shows the 5 hr meters at its foot, and a slow link no longer shows the setup page on reload.
+0.3.892	9c38f64ad4a411a1	Workspaces no longer lose parts of their git history when the shared copy of the repository is tidied up.
