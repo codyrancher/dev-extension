@@ -997,7 +997,9 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
   const silent = Object.entries(SITES).filter(([, where]) => where.includes('install') || where.includes('reconciler')).map(([key]) => key);
 
   assert.deepEqual(silent.sort(), [
-    'api.ts:ensure', 'api.ts:ensureGithubBrowser', 'api.ts:ensureRules', 'api.ts:ensureSourceConfigMap', 'api.ts:ensureVersioned',
+    'api.ts:ensure', 'api.ts:ensureGithubBrowser', 'api.ts:ensureRules', 'api.ts:ensureSourceConfigMap',
+    // Multi-user P1's verification: external-services-api's pod template kept this release's.
+    'api.ts:ensureTemplate', 'api.ts:ensureVersioned',
     'api.ts:reconcileApiMounts', 'api.ts:rollDeployment', 'apps-plus.ts:ensureAppsPlusCrds', 'apps.ts:ensureDefaultApp', 'apps.ts:stampRendered',
     'certs.ts:ensureCertController', 'certs.ts:ensureOn', 'ensure.ts:replaceIfStale',
     // P2: the Cluster check and setup's marker on dev-system.

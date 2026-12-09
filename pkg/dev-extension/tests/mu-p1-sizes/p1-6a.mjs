@@ -24,4 +24,9 @@
 //   workspace-provision.mjs, token-revoke.mjs, migrate-p1-tokens.mjs, person-namespace.mjs, person-id.mjs) are
 //   builder C's, in p1-6.mjs.
 // - aggregator 0. extApi 0 here: ext-api's half is builder C's.
-export default { devApi: 8_700, aggregator: 0, extApi: 0 };
+//
+// Wave 4 (builder A, 2026-12-09, from D's verification): devApi 350 (about 335 measured against 1fff686202): a
+// dev-terminal map lacking a file of WS_TERMINAL_FILES (dev-proof, for a workspace made before it) is repaired like a
+// missing one, so a running pod gets /seed/dev-proof without a restart: workspace-setup.mjs 85, server.mjs about 250
+// for the files passed and the log naming what was lacking.
+export default { devApi: 9_050, aggregator: 0, extApi: 0 };

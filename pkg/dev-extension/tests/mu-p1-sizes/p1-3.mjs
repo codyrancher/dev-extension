@@ -17,4 +17,9 @@
 // 115 for the dev-api mark on a failure, less 169 for the defaults, the version header no longer written by hand
 // and a shorter message); dev-api-writes.mjs's checks split out of the write so a read shares them, a GET no
 // longer a 405 (205); UI_AGG_ANSWERED_HEADER (58); the client's 304 (31); and `get` in discovery (7).
-export default { devApi: 0, aggregator: 1206, extApi: 0 };
+//
+// Wave 4, from builder D's verification (handoffs/p1-verify-d.md), 208 bytes more: at enforce dev-api's service proxy
+// answers 401, so the aggregator is the only road. dev-api-writes.mjs's allowlist gains a migration's plan, apply
+// and restore, a conversation's queue taken back, a browser context made, and address-feedback (137); and
+// `devapis/openapi/proxy` read as dev-api's /openapi.json (71).
+export default { devApi: 0, aggregator: 1414, extApi: 0 };

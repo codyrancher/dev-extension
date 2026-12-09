@@ -24,4 +24,9 @@
 // Wave 3 (2026-12-09), the gate in the renderer: devApi 700 (about 665 measured): wsRenderBundle reads every
 // namespace's Bundle and asks renderRollGate for each one that would change before it writes any. The gate's hook in
 // render-bundles.mjs is builder C's, in p1-7.mjs.
-export default { devApi: 14_200, aggregator: 0, extApi: 0 };
+//
+// Wave 4 (builder A, 2026-12-09): S7's relink, the `tree-relink` migration: devApi 8,450 (about 8,400 measured against
+// 1fff686202): tree-links.mjs 7,907 (the scan for files linked from outside a tree, plan, apply with its copy, check and
+// swap, restore); migrate-p1.mjs 44 for its registry line; server.mjs about 450 for its entry and the owner, standing
+// and idle checks it shares with the links and the roll gate.
+export default { devApi: 22_650, aggregator: 0, extApi: 0 };

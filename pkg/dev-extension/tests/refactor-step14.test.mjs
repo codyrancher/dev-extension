@@ -1031,8 +1031,9 @@ test('the aggregator forwards a review\'s keyed writes and its submit, and still
   // One since (2026-11-19): the GitHub sign-in prompt's "not now", beside the VPN's (widened the same day to its
   // sign-in, code and cancel). And one more: closing a workspace's browser context, or one tab, from Tools.
   // Onboarding P3 added one entry (a credential checked from the cluster, `POST /connections/check`), and the
-  // Focus page's removal took one out (`PUT /focus`).
-  assert.equal(UI_AGG_DEV_API_WRITES.length, 38, 'no entry added by step 14: two widened');
+  // Focus page's removal took one out (`PUT /focus`). Multi-user P1's verification added three (a conversation's queue
+  // taken back, a migration's actions, a browser context made) and widened one (address-feedback).
+  assert.equal(UI_AGG_DEV_API_WRITES.length, 41, 'no entry added by step 14: two widened');
 });
 
 test('the sizes: dev-api as sent under its budget and grown by step 14\'s pieces; the aggregator by its one part and one alternative', () => {

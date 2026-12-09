@@ -419,6 +419,16 @@ const PAGE_DEV_API_WRITES = [
   ['PUT', '/strata/labels/l_1'], ['DELETE', '/strata/labels/l_1'], ['DELETE', '/strata/line-labels/ll_1'], ['DELETE', '/strata/images/i_1'], ['POST', '/strata/backup'],
 ];
 
+/**
+ * The writes a person sends dev-api from outside the page, which the allowlist also forwards since multi-user P1's
+ * verification (handoffs/p1-verify-d.md): at enforce dev-api's service proxy refuses them (tests/multiuser-p1-aggregator-writes.test.mjs).
+ */
+const OUTSIDE_DEV_API_WRITES = [
+  ['POST', '/system/migrations/grants/plan'], ['POST', '/system/migrations/grants/apply'], ['POST', '/system/migrations/grants/restore'],
+  ['DELETE', '/conversations/agent-3/queue'], ['POST', '/browser/contexts/lte-pr-1'], ['POST', '/browser/contexts/lte-pr-1/reviewer-2'],
+  ['POST', '/workspaces/lte-c4/address-feedback'],
+];
+
 /** dev-api's routes, as server.mjs declares them: the table, and the imperative routes before it (as tests/openapi.test.mjs reads them). */
 function devApiRoutes() {
   const server = read('dev-api/server.mjs');
@@ -485,15 +495,16 @@ test('the allowlist: every write the page makes to dev-api is in it, every entry
   for (const [method, route] of PAGE_DEV_API_WRITES) {
     assert.ok(uiAggDevApiAllowed(method, route), `${ method } ${ route } is forwarded`);
   }
-  // Each entry is one the page uses, so nothing is listed that the page does not write.
+  // Each entry is one the page uses, or since multi-user P1 one a person sends from outside it, so nothing is listed
+  // that nobody writes.
   for (const entry of UI_AGG_DEV_API_WRITES) {
-    assert.ok(PAGE_DEV_API_WRITES.some(([method, route]) => entry.methods.includes(method) && entry.pattern.test(route)), `${ entry.methods } ${ entry.pattern } is a write the page makes`);
+    assert.ok([...PAGE_DEV_API_WRITES, ...OUTSIDE_DEV_API_WRITES].some(([method, route]) => entry.methods.includes(method) && entry.pattern.test(route)), `${ entry.methods } ${ entry.pattern } is a write the page or a person makes`);
   }
   // And dev-api serves each, for that method: a review's keyed path by the number-only route its handler
   // serves it with (step 14, reviewDocKeyed).
   const routes = devApiRoutes();
 
-  for (const [method, route] of PAGE_DEV_API_WRITES) {
+  for (const [method, route] of [...PAGE_DEV_API_WRITES, ...OUTSIDE_DEV_API_WRITES]) {
     const served = reviewDocKeyed(route)?.path || route;
 
     assert.ok(routes.some((r) => r.method === method && r.pattern.test(served)), `dev-api serves ${ method } ${ route }`);
@@ -502,8 +513,9 @@ test('the allowlist: every write the page makes to dev-api is in it, every entry
   // routes, routes the page does not use, and paths that only look like one.
   for (const [method, route] of [
     ['GET', '/registrar'], ['GET', '/conversations'], ['POST', '/registrar'], ['POST', '/system/calls'], ['POST', '/conversations/ring'],
-    ['DELETE', '/conversations/agent-3/queue'], ['POST', '/conversations/agent-3/start/again'], ['POST', '/conversations/../system/calls'],
-    ['POST', '/workspaces/lte-c4/address-feedback'], ['PATCH', '/workspaces/lte-c4/role'], ['POST', '/workspaces/stages'], ['GET', '/workspaces/stages'],
+    ['POST', '/conversations/agent-3/start/again'], ['POST', '/conversations/../system/calls'],
+    // A dev-shell ticket is the agent pod's alone (multi-user P1.6a), never a person's through here.
+    ['POST', '/workspaces/lte-c4/proofs'], ['PATCH', '/workspaces/lte-c4/role'], ['POST', '/workspaces/stages'], ['GET', '/workspaces/stages'],
     // Since step 9 the page holds one workspace's stage; the store's merge is an older page's, by the service proxy.
     ['PUT', '/workspaces/stages'], ['POST', '/workspaces/lte-c4/stage'], ['PUT', '/workspaces/lte-c4/stages'],
     ['POST', '/jira/rest/api/2/issue/SURE-1/transitions'], ['POST', '/agents/review-mine/trigger'], ['POST', '/vpn/request'], ['POST', '/github/signin/request'], ['PUT', '/focus/cards/x'],

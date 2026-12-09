@@ -766,7 +766,10 @@ export function deliveryOf(out) {
 
 /**
  * The workspaces whose namespace has lost its terminal scripts: a namespace labelled for a workspace
- * (`dev-<name>`, as wsFinishNamespace writes into) with no `dev-terminal` ConfigMap in it.
+ * (`dev-<name>`, as wsFinishNamespace writes into) with no `dev-terminal` ConfigMap in it, or with one
+ * that lacks a file of `files` (WS_TERMINAL_FILES). The second is an upgrade that added a file, such as
+ * multi-user's `dev-proof`: the running pod gets it in its /seed from the kubelet once the map has it,
+ * without a restart, where it used to wait for the workspace's next start.
  *
  * A re-render onto a changed App recreates the namespace and takes the ConfigMap, the ServiceAccount
  * and its bindings with it, and the pod then boots with an empty /seed. Left out: a namespace on its
@@ -778,11 +781,13 @@ export function deliveryOf(out) {
  * @param opts.label    The label naming a namespace's workspace.
  * @param opts.removing Names of workspaces being removed.
  * @param opts.tried    namespace -> when it was last repaired.
+ * @param opts.files    The files a map should hold; a map lacking one is repaired too. A map with more is
+ *                      left alone, since the repair's merge patch would not take a file away.
  */
 export function terminalsToRepair(namespaces, terminals, {
-  label, removing = new Set(), tried = new Map(), now = Date.now(), gapMs = 10 * 60_000,
+  label, removing = new Set(), tried = new Map(), now = Date.now(), gapMs = 10 * 60_000, files = [],
 } = {}) {
-  const held = new Set((terminals || []).map((cm) => cm?.metadata?.namespace).filter(Boolean));
+  const held = new Set((terminals || []).filter((cm) => files.every((f) => typeof cm?.data?.[f] === 'string')).map((cm) => cm?.metadata?.namespace).filter(Boolean));
   const out = [];
 
   for (const ns of namespaces || []) {

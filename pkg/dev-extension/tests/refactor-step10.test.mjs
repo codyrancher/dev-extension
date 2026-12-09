@@ -624,6 +624,9 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     REGISTRAR:          'dev-workspaces',
     DOWNSTREAM_STATE:   'dev-workspaces-downstream',
     WS_TERMINAL_MAP:    'dev-terminal',
+    // No file asked for, so a deleted map is what is repaired here; a map lacking a file is
+    // tests/multiuser-p1-terminal-repair.test.mjs's.
+    WS_TERMINAL_FILES:  [],
     DEFAULT_REPO:       'rancher/dashboard',
     AUTOMATION_RE:      /^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$/,
     auto:               { defs: { at: 0, list: [], version: -1 }, holder: true },

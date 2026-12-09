@@ -150,7 +150,7 @@ import {
   networkPolicyLoopFor, networkPolicyLoopReach, networkPolicyLoopSources, NETWORK_POLICY_LOOP_EVERY_MS, NETWORK_POLICY_LOOP_PROBE_MS,
 } from './network-policy-loop.mjs';
 import { secretOwnerStateOf } from './secret-owner-state.mjs';
-import { treeLinksFor, treeLinksGateFor, treeLinksShared } from './tree-links.mjs';
+import { treeLinksFor, treeLinksGateFor, treeLinksShared, TREE_LINKS_RELINK } from './tree-links.mjs';
 import { prefsWritesFor } from './prefs-writes.mjs';
 import {
   reviewDocsFor, reviewDocKeyed, reviewDocAlias, reviewDocTopic,
@@ -10956,6 +10956,13 @@ const migrations = migrateP1For({
     // P1.7: the renderer reads the values Secret an Installation names (wsRenderBundle, renderCheck), so a moved
     // Installation renders from its Secret and not from the App's defaults.
     { ...MIGRATE_P1_VALUES, deps: () => ({ k8s, hash: (text) => crypto.createHash('sha256').update(text).digest('hex') }) },
+    // P1.9a's relink (S7): a tree's node_modules linked into another person's becomes its own, while nothing works in it.
+    {
+      ...TREE_LINKS_RELINK,
+      deps: () => ({
+        fs, path, root: WORKSPACES_ROOT, run: treeLinksRun, owner: treeLinksOwner, standing: treeLinksStanding, idle: treeLinksIdle, hash: (text) => crypto.createHash('sha256').update(text).digest('hex'),
+      }),
+    },
   ],
   read: async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ MIGRATE_P1_CONFIGMAP }`).catch((e) => {
     if (e?.status === 404) {
@@ -10986,13 +10993,22 @@ function treeLinksRun(argv, { uid } = {}) {
   });
 }
 
+/** A tree's owner, its Installation's label ('' for none), and the standing person's: the links' and the relink's. */
+async function treeLinksOwner(workspace) {
+  return String((await installationNamed(workspace))?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+}
+
+async function treeLinksStanding() {
+  return String(await agentStandingOwner() || '').replace(/^dev-secrets-/, '');
+}
+
 const treeLinks = treeLinksFor({
   fs,
   path,
   root:     WORKSPACES_ROOT,
   run:      treeLinksRun,
-  owner:    async(workspace) => String((await installationNamed(workspace))?.metadata?.labels?.['dev.rancher.io/owner'] || ''),
-  standing: async() => String(await agentStandingOwner() || '').replace(/^dev-secrets-/, ''),
+  owner:    treeLinksOwner,
+  standing: treeLinksStanding,
 });
 
 /** Whether an image is on the node a workspace's pod runs on; when it is not, a Job there pulls it, once. */
@@ -11047,20 +11063,23 @@ async function treeLinksImageReady(workspace, image) {
   return false;
 }
 
+/** Whether nothing works in a workspace: no conversation open on it, and no command exec-ed into its pod. The roll gate's and the relink's. */
+async function treeLinksIdle(workspace) {
+  const working = Object.values((await conversationDoc())?.items || {}).filter((row) => row?.workspace === workspace && row.alive && !row.resting);
+
+  if (working.length) {
+    return { idle: false, why: `${ working.length } conversation${ working.length === 1 ? '' : 's' } open on it` };
+  }
+  const target = await wsPodReady(workspace, () => {}, 0, { wake: false }).catch(() => null);
+  // Every command exec-ed into the pod is a child of nothing there; PID 1 and this probe are two of them.
+  const said = target ? String(await podExec(target.namespace, target.pod, 'workspace', ['/bin/sh', '-c', 'n=0; for s in /proc/[0-9]*/status; do grep -q "^PPid:[[:space:]]*0$" "$s" 2>/dev/null && n=$((n+1)); done; echo $((n-2))'])) : '0';
+  const busy = Number(said.trim().split('\n').pop()) || 0;
+
+  return busy > 0 ? { idle: false, why: `${ busy } command${ busy === 1 ? '' : 's' } running in its pod` } : { idle: true };
+}
+
 const treeLinksGate = treeLinksGateFor({
-  idle: async(workspace) => {
-    const working = Object.values((await conversationDoc())?.items || {}).filter((row) => row?.workspace === workspace && row.alive && !row.resting);
-
-    if (working.length) {
-      return { idle: false, why: `${ working.length } conversation${ working.length === 1 ? '' : 's' } open on it` };
-    }
-    const target = await wsPodReady(workspace, () => {}, 0, { wake: false }).catch(() => null);
-    // Every command exec-ed into the pod is a child of nothing there; PID 1 and this probe are two of them.
-    const said = target ? String(await podExec(target.namespace, target.pod, 'workspace', ['/bin/sh', '-c', 'n=0; for s in /proc/[0-9]*/status; do grep -q "^PPid:[[:space:]]*0$" "$s" 2>/dev/null && n=$((n+1)); done; echo $((n-2))'])) : '0';
-    const busy = Number(said.trim().split('\n').pop()) || 0;
-
-    return busy > 0 ? { idle: false, why: `${ busy } command${ busy === 1 ? '' : 's' } running in its pod` } : { idle: true };
-  },
+  idle:       treeLinksIdle,
   devShell: (workspace) => {
     try {
       return fs.readFileSync(path.join(WORKSPACES_ROOT, workspace, 'bin', 'dev-shell'), { encoding: 'utf8', flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW });
@@ -13487,7 +13506,9 @@ async function downstreamState() {
  * A workspace's terminal scripts, put back where its namespace lost them (terminalsToRepair).
  *
  * wsFinishNamespace writes them on every setup and every start; this is for a namespace that lost
- * them in between, which a re-render onto a changed App does, or a person deleting the ConfigMap. Run
+ * them in between, which a re-render onto a changed App does, or a person deleting the ConfigMap, and
+ * for one whose map lacks a file a release added (multi-user's dev-proof), so a running workspace gets
+ * it without waiting for its next start. A seed without that file is tried again after the gap. Run
  * a few seconds after the informer sees a `dev-terminal` deleted, and on the registrar's clock against
  * the namespaces it has just read, both from the informer's copies (a LIST only when it cannot vouch
  * for them). It was every tab's sweep that checked, with a GET per workspace, then a LIST a reconcile.
@@ -13507,13 +13528,16 @@ const repairTerminals = singleFlight(async(namespaces) => {
     return;
   }
   const names = terminalsToRepair(namespaces, terminals.items, {
-    label: LABEL_WORKSPACE, removing: wsDeletingNames(), tried: terminalRepairs, gapMs: TERMINAL_REPAIR_GAP_MS,
+    label: LABEL_WORKSPACE, removing: wsDeletingNames(), tried: terminalRepairs, gapMs: TERMINAL_REPAIR_GAP_MS, files: WS_TERMINAL_FILES,
   });
 
   for (const name of names) {
+    const had = terminals.items.find((cm) => cm?.metadata?.namespace === `dev-${ name }`);
+    const lacked = had ? WS_TERMINAL_FILES.filter((f) => typeof had.data?.[f] !== 'string').join(', ') : '';
+
     terminalRepairs.set(`dev-${ name }`, Date.now());
     await wsFinishNamespace(name, '', () => {})
-      .then(() => console.log(`[dev-api] dev-${ name } had no ${ WS_TERMINAL_MAP }: its terminal scripts and ServiceAccount are written again`))
+      .then(() => console.log(`[dev-api] dev-${ name } ${ lacked ? `had a ${ WS_TERMINAL_MAP } without ${ lacked }` : `had no ${ WS_TERMINAL_MAP }` }: its terminal scripts and ServiceAccount are written again`))
       .catch((e) => console.error(`[dev-api] dev-${ name }: its terminal scripts could not be written again:`, e.message || e));
   }
 });

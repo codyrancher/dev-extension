@@ -251,7 +251,7 @@ function repairer(list) {
   const finished = [];
   const start = server.indexOf('const TERMINAL_REPAIR_GAP_MS');
   const code = server.slice(start, server.indexOf('\n});\n', start) + 5);
-  const make = new Function('k8s', 'kubeList', 'terminalsToRepair', 'singleFlight', 'LABEL_WORKSPACE', 'wsDeletingNames', 'wsFinishNamespace', 'WS_TERMINAL_MAP', `${ code }\nreturn repairTerminals;`);
+  const make = new Function('k8s', 'kubeList', 'terminalsToRepair', 'singleFlight', 'LABEL_WORKSPACE', 'wsDeletingNames', 'wsFinishNamespace', 'WS_TERMINAL_MAP', 'WS_TERMINAL_FILES', `${ code }\nreturn repairTerminals;`);
 
   return {
     calls,
@@ -273,6 +273,9 @@ function repairer(list) {
       () => new Set(),
       async(name, title) => finished.push([name, title]),
       'dev-terminal',
+      // No file asked for, so only a missing map is repaired here; a map lacking a file is
+      // tests/multiuser-p1-terminal-repair.test.mjs's.
+      [],
     ),
   };
 }

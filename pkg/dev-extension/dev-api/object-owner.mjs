@@ -13,7 +13,10 @@
 //   - `prefs`: a person's preferences are named by their owner, so the name is the owner.
 //
 // `exists` says whether the object (for a workspace's objects, the workspace) is there; the guard answers an absent
-// object and somebody else's the same, so it is never told apart in an answer, only counted.
+// object and somebody else's the same, so it is never told apart in an answer, only counted. Except to an
+// administrator, who passes on an absent object as on an unowned one (the spec's "Owner checks") and so can tell
+// absent from somebody else's: not a criterion (S4 names a non-administrator; decided 2026-12-09), since it shows
+// nothing an administrator cannot list as a cluster administrator.
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `objectOwner` or
 // `OBJECT_OWNER_`. The Installation read is handed in: the informer's copy, or the apiserver when the copy cannot say.

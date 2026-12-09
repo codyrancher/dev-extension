@@ -3431,6 +3431,92 @@ export function askUiAggregatorApiService(): void {
 }
 
 /**
+ * Proof modes an administrator may set by hand on a Deployment this page keeps, weakest first (ext-api-install.mjs:
+ * `DEV_CRED_GITHUB_PROOF`, enforce by `kubectl set env`). A page load never puts one back to a weaker mode than the
+ * live Deployment runs; a release that makes a stronger one its default still reaches every install.
+ */
+const TEMPLATE_PROOF_MODES: Record<string, string[]> = { DEV_CRED_GITHUB_PROOF: ['report', 'enforce'] };
+
+/**
+ * Whether `live` holds everything `want` says: each key `want` sets at the same value, and a list the same length.
+ * A key only `live` has is the apiserver's default (a port's protocol, a probe's timeout) and is no difference.
+ */
+export function templateHolds(live: any, want: any): boolean {
+  if (Array.isArray(want)) {
+    return Array.isArray(live) && live.length === want.length && want.every((item, i) => templateHolds(live[i], item));
+  }
+  if (want && typeof want === 'object') {
+    return !!live && typeof live === 'object' && Object.keys(want).every((key) => templateHolds(live[key], want[key]));
+  }
+
+  return live === want;
+}
+
+/**
+ * Keep a Deployment's pod template this release's, and say whether it was rewritten (which rolls it).
+ *
+ * `ensure` creates and never rewrites, so an install made before a release that changed a template keeps the old
+ * one for ever: external-services-api made before multi-user P1.6a had no `proof-key` volume, refused every proof
+ * with a 503, and every dev-shell command ran without one (handoffs/p1-verify-d.md). So the template is compared
+ * and written when it differs, as ensureRules does for roles, and nothing else of the Deployment is touched. What
+ * is compared is what the release says, not what the apiserver added to it; a later release's stamp is left alone,
+ * as the source's is, so a tab left open across a release does not put an older template back.
+ */
+async function ensureTemplate(namespace: string, name: string, body: Json, base = BASE): Promise<boolean> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return false;
+  }
+  if (await installPinned(`apps.deployments/${ name }`)) {
+    return false;
+  }
+  const url = `${ base }/v1/apps.deployments/${ namespace }/${ name }`;
+  const live = await devFetch(url).catch(() => null);
+  const stamped = String(live?.metadata?.labels?.[VERSION_LABEL] || '');
+
+  // None yet: `ensure` makes it, whole, further on.
+  if (!live || (stamped && laterThan(stamped, OUR_VERSION) && !pinnedHere())) {
+    return false;
+  }
+  const template = JSON.parse(JSON.stringify(body.spec.template));
+  const running = live.spec?.template?.spec?.containers || [];
+
+  for (const [i, container] of (template.spec.containers || []).entries()) {
+    container.env = (container.env || []).map((e: Json) => {
+      const modes = TEMPLATE_PROOF_MODES[e.name];
+      const was = (running[i]?.env || []).find((r: Json) => r?.name === e.name)?.value;
+
+      return modes && modes.indexOf(was) > modes.indexOf(e.value) ? { ...e, value: was } : e;
+    });
+  }
+  if (templateHolds(live.spec?.template, template)) {
+    return false;
+  }
+  // The live template's annotations (the last roll's stamp) stay: what changes is what the release says.
+  const annotations = live.spec.template.metadata?.annotations;
+
+  template.metadata = { ...template.metadata, ...(annotations ? { annotations } : {}) };
+  try {
+    await devFetch(url, {
+      method: 'PUT',
+      body:   JSON.stringify({
+        ...live, metadata: { ...live.metadata, labels: { ...(live.metadata?.labels || {}), [VERSION_LABEL]: OUR_VERSION } }, spec: { ...live.spec, template },
+      }),
+    });
+    noteInstall(`apps.deployments/${ name }`, null);
+
+    return true;
+  } catch (e: any) {
+    const why = String(e?.message || e);
+
+    // Another tab's write in between (409) is this one's done.
+    noteInstall(`apps.deployments/${ name }`, /409/.test(why) ? null : why.slice(0, 200));
+
+    return false;
+  }
+}
+
+/**
  * external-services-api: every outside service, and the tokens it uses them with. Since step B1 it
  * is GitHub's - the token, the client, the GitHub store - and since B2 Jira's and Confluence's, and
  * dev-api reaches all three only through it (ext-api/server.mjs); since B3 it also answers a
@@ -3438,7 +3524,8 @@ export function askUiAggregatorApiService(): void {
  * same page load, as dev-api is: a ConfigMap holding its bundled source with the version label, a
  * ServiceAccount, the RBAC it needs (a Role to LIST the secret stores, a ClusterRole to review a
  * caller's token, and one to read a workspace's Installation), a Deployment, and a ClusterIP
- * Service. The bodies are ext-api-install.mjs's.
+ * Service. The bodies are ext-api-install.mjs's. Its Deployment's pod template is kept this release's since
+ * multi-user P1's verification (ensureTemplate); everything else is made once.
  *
  * Quiet, like everything else this extension installs, and recorded the same way (`ensure`).
  */
@@ -3451,9 +3538,12 @@ export async function ensureExternalServicesApi(cluster = ''): Promise<void> {
   await ensureDevNamespace(base);
 
   // The source first, since a Deployment naming an absent ConfigMap never starts; rolled only when
-  // this tab wrote it (ensureSourceConfigMap).
+  // this tab wrote it (ensureSourceConfigMap). An upgraded install's Deployment then gets this release's
+  // template (ensureTemplate), which rolls it onto the new source as well, so it is not rolled twice.
   await noteStampedOnly(base, namespace, EXT_API_NAME, { 'server.mjs': EXT_API_SERVER }).catch(() => undefined);
-  if (await ensureSourceConfigMap(base, namespace, EXT_API_NAME, objects.labels, { 'server.mjs': EXT_API_SERVER, version: OUR_VERSION })) {
+  const sourced = await ensureSourceConfigMap(base, namespace, EXT_API_NAME, objects.labels, { 'server.mjs': EXT_API_SERVER, version: OUR_VERSION });
+
+  if (!await ensureTemplate(namespace, EXT_API_NAME, objects.deployment, base) && sourced) {
     await rollDeployment(namespace, EXT_API_NAME, base);
   }
 

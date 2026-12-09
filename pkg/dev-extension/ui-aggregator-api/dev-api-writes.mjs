@@ -61,10 +61,17 @@ const UI_AGG_ROUTE_PARTS = {
  * release still sends: as with the stage store's, its 404 sends it by the service proxy for one release.
  * Since step 14 a pull request's review is named by its repository (`:p`, `<owner>/<name>/<n>`, or the
  * number alone that a tab on an older release still sends), and its submit is one write.
+ *
+ * Since multi-user P1's verification, writes a person sends from outside the page as well, which at enforce reach
+ * dev-api no other way (its service proxy carries no proof): an administrator's migration plan, apply and restore
+ * (dev-api answers anyone else 403), a conversation's queued text taken back, a workspace's or its agent's browser
+ * context, and a pull request's address-feedback prompt. Not `POST /workspaces/<name>/proofs`: only the agent pod
+ * mints a dev-shell ticket.
  */
 export const UI_AGG_DEV_API_WRITES = [
-  'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|rest|type|keys|thinking|image|fork|queue|context)',
-  'POST /workspaces', 'DELETE /workspaces/:w', 'PUT /workspaces/:w/(role|stage)', 'POST /workspaces/:w/(setup/retry|prepare|running|rancher-token(/claim)?|presence|status/refresh)',
+  'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|rest|type|keys|thinking|image|fork|queue|context)', 'DELETE /conversations/:c/queue',
+  'POST /workspaces', 'DELETE /workspaces/:w', 'PUT /workspaces/:w/(role|stage)', 'POST /workspaces/:w/(setup/retry|prepare|running|rancher-token(/claim)?|presence|status/refresh|address-feedback)',
+  'POST /system/migrations/:a/(plan|apply|restore)', 'POST /browser/contexts/:a(/:a)?',
   'POST /my-work/pr/:p/(comments|review-run|upload|review/submit|reply-drafts/send|ci/rerun)', 'PUT|DELETE /my-work/pr/:p/(comments|reply-drafts)/:n', 'POST /my-work/queue/refresh', 'PUT|DELETE /my-work/dependabot/reviews/:n',
   'POST /my-work/jira/:k/(apply|attach|recommendation/dismiss|run/:a)', 'PUT /my-work/jira/:k/recommendation',
   'POST /github/(write|refresh)',
@@ -85,11 +92,15 @@ export function uiAggDevApiAllowed(method, path) {
 
 const UI_AGG_DEVAPI_PATH = new RegExp(`^/apis/${ UI_AGG_GROUP.replace(/\./g, '\\.') }/${ UI_AGG_VERSION }/namespaces/([^/]+)/${ UI_AGG_DEVAPIS }/([a-z0-9][a-z0-9-]*)/${ UI_AGG_PROXY }(/.*)?$`);
 
-/** The namespace and dev-api path (without its query) a request addresses, when it is one of these; else null. */
+/**
+ * The namespace and dev-api path (without its query) a request addresses, when it is one of these; else null.
+ * `devapis/openapi/proxy` is dev-api's /openapi.json, whose first segment no resource name can be (a dot).
+ */
 export function uiAggDevApiTarget(pathname) {
   const match = UI_AGG_DEVAPI_PATH.exec(String(pathname || ''));
+  const path = match && `/${ match[2] }${ match[3] || '' }`;
 
-  return match ? { namespace: match[1], path: `/${ match[2] }${ match[3] || '' }` } : null;
+  return match ? { namespace: match[1], path: path === '/openapi' ? '/openapi.json' : path } : null;
 }
 
 /**

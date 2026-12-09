@@ -31,6 +31,7 @@ export const MIGRATE_P1_REGISTRY = [
   { name: 'github-tokens', step: 'P1.6b' },
   { name: 'appinstance-values', step: 'P1.7' },
   { name: 'grants', step: 'P1.8' },
+  { name: 'tree-relink', step: 'P1.9a' },
 ];
 /** The ConfigMap the reports and results are kept in, in dev-system. */
 export const MIGRATE_P1_CONFIGMAP = 'dev-migrations';

@@ -657,5 +657,5 @@ test('a service the update did not change says "No change needed", muted, never 
     assert.ok(releaseUpdatesView(releaseUpdatesPreviewFacts(id, { now: NOW })).blocks.some((b) => b.text === RELEASE_UPDATES_RESUME_NOTE), id);
   }
   assert.equal(RELEASE_UPDATES_RESUME_NOTE, 'Resume updates installs nothing. It only lets new versions be offered again.');
-  assert.match(read('api.ts'), /await noteStampedOnly\(base, namespace, EXT_API_NAME, \{ 'server\.mjs': EXT_API_SERVER \}\)\.catch\(\(\) => undefined\);\n\s+if \(await ensureSourceConfigMap\(base, namespace, EXT_API_NAME/);
+  assert.match(read('api.ts'), /await noteStampedOnly\(base, namespace, EXT_API_NAME, \{ 'server\.mjs': EXT_API_SERVER \}\)\.catch\(\(\) => undefined\);\n\s+const sourced = await ensureSourceConfigMap\(base, namespace, EXT_API_NAME/);
 });

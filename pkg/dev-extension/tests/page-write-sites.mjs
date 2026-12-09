@@ -115,6 +115,7 @@ export const SITES = {
   'api.ts:ensure':                                    ['install'],
   'api.ts:ensureGithubBrowser':                       ['install'],
   'api.ts:ensureRules':                               ['install'],
+  'api.ts:ensureTemplate':                            ['install'],
   'api.ts:ensureSourceConfigMap':                     ['install'],
   'api.ts:ensureVersioned':                           ['install'],
   'api.ts:reconcileApiMounts':                        ['install'],
