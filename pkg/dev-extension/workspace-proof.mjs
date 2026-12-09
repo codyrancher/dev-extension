@@ -247,7 +247,7 @@ export function proofRedeem({
   });
   if (!guard.take(claims.n)) {
     guard.revoke(claims.n);
-    throw proofFail(409, 'That ticket was used already, so it is refused, and what the first use was given is revoked.', { reused: true });
+    throw proofFail(409, 'That ticket was used already, so it is refused, and what the first use was given is revoked here. dev-api checks a session by its signature alone and still takes that one: rotate the proof key (dev-api\'s POST /system/proof-key/rotate) to end it there.', { reused: true });
   }
   const x = now + PROOF_SESSION_MS;
   const session = {

@@ -717,8 +717,9 @@ test('the backfill moves no render, no status and no Bundle: the fingerprint, re
   const inst = installation('lte-pr-1');
 
   assert.equal(renderFingerprint(app, inst), renderFingerprint(app, { ...inst, metadata: { ...inst.metadata, labels: { ...inst.metadata.labels, ...identityLabels({ name: 'lte-pr-1', app: 'lte-workspace' }) } } }));
-  // The check renders only an Installation whose stamp is not its fingerprint.
-  assert.match(server, /const fp = renderFingerprint\(app, instance\);\n\n\s+if \(instance\.metadata\?\.annotations\?\.\[RENDERED_INPUTS\] === fp\) \{\n\s+continue;/);
+  // The check renders only an Installation whose stamp is not its fingerprint. Since multi-user P1.7 that takes the
+  // metadata of the values Secret an Installation names (its uid and version), which a label does not move either.
+  assert.match(server, /const fp = renderFingerprint\(app, instance, await renderValuesMeta\(instance\)\);\n\n\s+if \(instance\.metadata\?\.annotations\?\.\[RENDERED_INPUTS\] === fp\) \{\n\s+continue;/);
   // render-core reads an Installation's spec and its name: never a label.
   assert.doesNotMatch(read('render-core.mjs'), /labels/);
   // What an Installation event moves a status for: role, repository, uid, deletion.

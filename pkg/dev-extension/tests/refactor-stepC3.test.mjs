@@ -813,11 +813,12 @@ test('discovery is honest and static: workspaces and workspacestatuses say get a
     name: 'workspacestatuses', singularName: 'workspacestatus', namespaced: true, kind: 'WorkspaceStatus', verbs: ['get', 'list'],
   });
   // C4a's devapis and devapis/proxy after C3's (refactor-stepC4.test.mjs checks them), C4b's writes
-  // after those (refactor-stepC4b.test.mjs), and C5's streams last (refactor-stepC5.test.mjs).
+  // after those (refactor-stepC4b.test.mjs), multi-user P1.7's installationvalues after them
+  // (multiuser-p1-values-page.test.mjs), and C5's streams last (refactor-stepC5.test.mjs).
   assert.deepEqual(list.resources.map((r) => r.name), [
     'whoami', 'workspaces', 'workspaces/scale', 'workspacestatuses', 'devapis', 'devapis/proxy',
     'secretstores', 'cloudcredentials', 'cloudcredentials/propagate', 'agentcredentials', 'ranchercredentials', 'installations',
-    'streams', 'streams/proxy',
+    'installationvalues', 'streams', 'streams/proxy',
   ]);
   // The namespace controller deletes what says delete; the garbage collector watches what says delete,
   // list and watch; quota what says create, list, watch and delete. None of this group's resources: the

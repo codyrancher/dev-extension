@@ -71,7 +71,10 @@ prepare() {
 }
 
 ensure_mirror() {
-  if [ -d "$MIRROR" ]; then
+  # A mirror's HEAD names a branch it has. A directory where it does not is a workspace pod's mount point (lte.ts
+  # mounts the store's objects, and the kubelet makes what is missing) or an in-place build that did not finish, and
+  # either is built into below rather than mistaken for a mirror.
+  if git --git-dir="$MIRROR" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     # --prune would delete a remote-tracking ref that upstream deleted; the workspace namespaces
     # are not touched by it, which is why they are where they are.
     git -C "$MIRROR" fetch --quiet --prune origin '+refs/heads/*:refs/heads/*' 2>&1 | tail -2
@@ -84,6 +87,26 @@ ensure_mirror() {
   say 'building the mirror; this is the one slow run'
   mkdir -p "$STORE/git" || return 1
   rm -rf "$MIRROR.partial"
+
+  # In place when a workspace pod already mounts the directory: a pod holds the directory it mounted, so a mirror
+  # moved over it would leave that pod's alternates naming an empty one, and the repack after attaching would take
+  # objects that pod's checkout cannot then find. `git init` keeps the directories that are there, and runs again
+  # harmlessly after an interrupted build. A fetch writes its refs only once it has every object, so until it ends
+  # HEAD resolves to nothing, and neither the check above nor a pod's (the same check) takes it for a mirror.
+  if [ -d "$MIRROR" ]; then
+    git init --quiet --bare "$MIRROR" &&
+      git -C "$MIRROR" config remote.origin.url "$UPSTREAM" &&
+      git -C "$MIRROR" config remote.origin.fetch '+refs/*:refs/*' &&
+      git -C "$MIRROR" config remote.origin.mirror true &&
+      git -C "$MIRROR" fetch --quiet origin || return 1
+    if [ -n "$FORK" ]; then
+      git -C "$MIRROR" remote add fork "$FORK" 2>/dev/null
+      git -C "$MIRROR" fetch --no-tags fork '+refs/heads/*:refs/fork/*' || true
+    fi
+    say "mirror built in place ($(du -sh "$MIRROR" 2>/dev/null | cut -f1))"
+
+    return 0
+  fi
 
   # Into a .partial name and moved when complete, so an interrupted clone is never mistaken for
   # a mirror - a half-built one would be attached to and would be missing objects.

@@ -19,6 +19,10 @@
 //   - `callers`: whom dev-api's route guard refused, or would have in report mode, over the last day
 //     (route-guard.mjs; multi-user phase 1). Not counted in `attention`: in report mode nothing is refused, and
 //     the count is what an administrator reads before switching the guard to enforce, not news for every page.
+//   - `storeMounts`: the dev-system Deployments that mount a person's secret store (S24, multi-user P1.11), by
+//     Deployment name only. Any is attention: a shared service then holds one person's tokens for everybody.
+//   - `network`: the NetworkPolicies dev-api keeps (network-policy-loop.mjs, P1.10), and any it put back because
+//     it cut its target off, which is attention until somebody looks.
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs: every top-level name starts with `systemHealth`
 // or `SYSTEM_HEALTH_`, and nothing is imported but local modules.
@@ -141,7 +145,67 @@ export function systemHealthProofs(credentials) {
     redeemed:  Number(proofs.redeemed) || 0,
     reused,
     lastReuse: last,
+    // P1.6b: whether git, gh and whoami refuse a request with no proof, and how many came with none since
+    // external-services-api started. What to read before switching DEV_CRED_GITHUB_PROOF to enforce: zero, or each
+    // source understood (ext-api's /system/credentials names them by workspace and route).
+    github:    { mode: credentials?.githubProof === 'enforce' ? 'enforce' : 'report', noProof: Number(proofs.noProof) || 0 },
     ...(reused ? { warn: `A command's ticket was used twice${ last?.workspace ? `, last in ${ last.workspace } at ${ last.at }` : '' }: somebody holds a copy. external-services-api refused it and ended that session; rotate the proof key (POST /system/proof-key/rotate) to end every other.` } : {}),
+  };
+}
+
+/** A Secret name that is a person's store (secret-stores.mjs names them `dev-secrets-<owner>`). */
+const SYSTEM_HEALTH_STORE_NAME = /^dev-secrets-./;
+
+/** Every Secret a pod template reads: volumes (projected ones too), env and envFrom, in every container. */
+function systemHealthSecretsOf(template) {
+  const spec = template?.spec || {};
+  const names = [];
+
+  for (const v of spec.volumes || []) {
+    names.push(v?.secret?.secretName, ...(v?.projected?.sources || []).map((s) => s?.secret?.name));
+  }
+  for (const c of [...(spec.initContainers || []), ...(spec.containers || [])]) {
+    names.push(...(c?.env || []).map((e) => e?.valueFrom?.secretKeyRef?.name), ...(c?.envFrom || []).map((e) => e?.secretRef?.name));
+  }
+
+  return names.filter(Boolean).map(String);
+}
+
+/**
+ * S24: which dev-system Deployments read a person's store (`deployments`, every Deployment there), by name, never the
+ * store's: those are people's ids. Null when they could not be read.
+ */
+export function systemHealthStoreMounts(deployments) {
+  if (!Array.isArray(deployments)) {
+    return null;
+  }
+  const mounting = deployments
+    .filter((d) => systemHealthSecretsOf(d?.spec?.template).some((name) => SYSTEM_HEALTH_STORE_NAME.test(name)))
+    .map((d) => String(d?.metadata?.name || ''))
+    .sort();
+
+  return {
+    state:       mounting.length ? 'mounted' : 'clear',
+    deployments: mounting,
+    ...(mounting.length ? { warn: `${ mounting.join(', ') } ${ mounting.length === 1 ? 'reads' : 'read' } a person's secret store, so a shared service holds one person's tokens for everybody: give ${ mounting.length === 1 ? 'it a Secret' : 'each a Secret' } of its own.` } : {}),
+  };
+}
+
+/** The NetworkPolicy loop's report (network-policy-loop.mjs): null before its first look. */
+export function systemHealthNetwork(report) {
+  if (!report?.at) {
+    return null;
+  }
+  const rolledBack = Array.isArray(report.rolledBack) ? report.rolledBack.map((r) => ({ policy: String(r?.policy || ''), why: String(r?.why || ''), at: String(r?.at || '') })) : [];
+
+  return {
+    mode:    report.mode === 'off' ? 'off' : 'on',
+    at:      String(report.at),
+    held:    Number(report.held) || 0,
+    rolledBack,
+    ...(report.waiting ? { waiting: String(report.waiting) } : {}),
+    ...(report.failed ? { failed: String(report.failed) } : {}),
+    ...(rolledBack.length ? { warn: `${ rolledBack.length === 1 ? 'A NetworkPolicy was' : `${ rolledBack.length } NetworkPolicies were` } put back because ${ rolledBack.length === 1 ? 'it' : 'each' } cut off what it guards (${ rolledBack[0].policy }: ${ rolledBack[0].why }). That target is open as before; it is not written again until what it would be changes.` } : {}),
   };
 }
 
@@ -173,11 +237,15 @@ export function systemHealthOf(input) {
   const cli = systemHealthCli(i.usage);
   const callers = systemHealthCallers(i.callers);
   const proofs = systemHealthProofs(i.credentials);
+  const storeMounts = systemHealthStoreMounts(i.systemDeployments);
+  const network = systemHealthNetwork(i.network);
   const attention = services.filter((s) => s.state === 'down' || s.state === 'missing').length +
     (github && (github.conflict || github.ownerMissing) ? 1 : 0) +
     (cli.claude.state === 'signed-out' ? 1 : 0) +
     (callers?.warn ? 1 : 0) +
-    (proofs?.warn ? 1 : 0);
+    (proofs?.warn ? 1 : 0) +
+    (storeMounts?.warn ? 1 : 0) +
+    (network?.warn ? 1 : 0);
 
   return {
     at:      String(i.at || ''),
@@ -187,6 +255,8 @@ export function systemHealthOf(input) {
     cli,
     callers,
     proofs,
+    storeMounts,
+    network,
     // The workspaces whose pods wait to restart onto a new template (tree-links.mjs's gate): for being busy, for
     // dev-shell's update, or for their image.
     rolls:   i.rolls && typeof i.rolls === 'object' ? i.rolls : {},

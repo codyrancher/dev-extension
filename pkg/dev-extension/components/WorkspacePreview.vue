@@ -147,30 +147,6 @@ export default {
             {{ state.url }}
           </UiText>
         </UiLink>
-        <Row
-          v-if="state.direct && state.state === 'serving'"
-          gap="1"
-          align="center"
-          wrap
-        >
-          <UiText
-            size="sm"
-            tone="muted"
-          >
-            Direct, no login:
-          </UiText>
-          <UiLink
-            :href="state.direct"
-            external
-          >
-            <UiText
-              size="sm"
-              tone="accent"
-            >
-              {{ state.direct }}
-            </UiText>
-          </UiLink>
-        </Row>
         <UiFacts :rows="factRows">
           <template #value:builtAt="{ row }">
             <UiCode>{{ row.v }}</UiCode>
@@ -180,7 +156,7 @@ export default {
           as="p"
           tone="muted"
         >
-          {{ kind === 'storybook' ? 'Share either link. The first asks for a login on this Rancher; the direct one asks for nothing.' : 'Share the link. It is on this Rancher, so a reviewer signs in the way they always do - GitHub included - and nothing else is theirs to set up.' }}
+          Share the link. It is on this Rancher, so a reviewer signs in the way they always do - GitHub included - and nothing else is theirs to set up.
         </UiText>
         <Row
           gap="3"

@@ -29,7 +29,8 @@
 // sending the page back to the service proxy.
 //
 // A workspace's pod is not a person (designs/multi-user/phase1-plan-rev1.md, Edit 5). On a person's route it acts
-// as the person a proof in `x-dev-proof` names (P1.6c, still to come), and without one as the setting
+// as the person a proof in `x-dev-proof` names (P1.6c: caller-class.mjs checks it), and without one, or with one
+// that does not hold, as the setting
 // DEV_API_WORKSPACE_PROOF (then devApiWorkspaceProof) says: `compat`, the phase 1 default, as the Installation's
 // owner, each such call counted in `workspaceCompat`; `report`, the same and counted as a would-be refusal too, so
 // the count before enforcing reads like every other; `enforce`, as nobody. The proof's header is reserved: nothing
@@ -51,7 +52,7 @@ export const ROUTE_GUARD_ENFORCE_BY_DEFAULT = false;
 export const ROUTE_GUARD_LOCAL_MS = 60_000;
 /** What a workspace's pod is on a person's route without a proof; anything else is compat. */
 export const ROUTE_GUARD_WORKSPACE_MODES = ['compat', 'report', 'enforce'];
-/** The header a workspace command's proof travels in (P1.6c). Reserved: never logged, counted or passed on. */
+/** The header a workspace command's proof travels in (P1.6c). Reserved: never logged, counted or passed on but to another dev-api. */
 export const ROUTE_GUARD_PROOF_HEADER = 'x-dev-proof';
 /** How many refusals /system/calls lists one by one, newest last. */
 export const ROUTE_GUARD_LAST = 20;
@@ -163,7 +164,7 @@ export function routeGuardRule(caller, parsed, object = null) {
     return caller.class === 'agent' || caller.class === 'workspace' ? pass('pod') : refuse(403, { error: 'Only a workspace\'s pod or the agent pod calls this.' }, 'not a pod');
   }
   if (caller.class === 'workspace' && !caller.proof && caller.acting !== 'owner') {
-    return refuse(403, { error: 'A workspace\'s command acts for nobody without a proof: run it through dev-shell.' }, 'no proof');
+    return caller.proofRefused ? refuse(403, { error: 'This command\'s proof does not hold for this workspace and its owner now: run it through dev-shell again.' }, 'proof refused') : refuse(403, { error: 'A workspace\'s command acts for nobody without a proof: run it through dev-shell.' }, 'no proof');
   }
   if (parsed?.object) {
     if (object?.owner && (caller.names || []).includes(object.owner)) {
@@ -205,6 +206,9 @@ export function routeGuardFor({
   let enforced = 0;
   let failed = 0;
   let compatCount = 0;
+  // Workspace calls on a person's route that carried a proof which held, and one which did not: the second is what
+  // to read before moving the workspace mode on, beside the compat count.
+  const proofs = { proven: 0, refused: 0 };
 
   let here = { at: -Infinity, value: false, asking: false };
 
@@ -313,10 +317,17 @@ export function routeGuardFor({
 
       seen[caller.class] = (seen[caller.class] || 0) + 1;
       note(caller, decision, route);
+      if (caller.class === 'workspace' && !['h', 'w', 's'].includes(routeGuardParse(found?.cls)?.kind || 'p')) {
+        if (caller.proof) {
+          proofs.proven += 1;
+        } else if (caller.proofRefused) {
+          proofs.refused += 1;
+        }
+      }
       if (asOwner && decision.pass) {
         noteCompat(caller, route);
         if (asOwner === 'report') {
-          note(caller, { pass: false, status: 403, why: 'no proof' }, route);
+          note(caller, { pass: false, status: 403, why: caller.proofRefused ? 'proof refused' : 'no proof' }, route);
         }
       }
       if (decision.pass || mode() !== 'enforce') {
@@ -368,7 +379,7 @@ export function routeGuardFor({
 
   /**
    * What /system/calls says: the mode, every caller seen by class, each kind of refusal counted, the last few, and
-   * the workspace calls that passed as their owner without a proof.
+   * the workspace calls that passed as their owner without a proof, and how many carried one that held or did not.
    */
   function report() {
     return {
@@ -378,7 +389,9 @@ export function routeGuardFor({
       last:            [...last],
       enforced,
       failed,
-      workspaceCompat: { mode: workspaceMode(), count: compatCount, calls: Object.fromEntries(compat) },
+      workspaceCompat: {
+        mode: workspaceMode(), count: compatCount, calls: Object.fromEntries(compat), ...proofs,
+      },
     };
   }
 

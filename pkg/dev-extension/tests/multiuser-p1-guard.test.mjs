@@ -244,6 +244,9 @@ test('a workspace is not a person: compat acts as its owner and counts it, repor
       'POST /tools/{name}/rancher lte-b': { n: 2, first: '2026-12-08T12:00:00.000Z', last: '2026-12-08T12:00:00.000Z' },
       'POST /tools/{name}/rancher lte-c': { n: 1, first: '2026-12-08T12:00:00.000Z', last: '2026-12-08T12:00:00.000Z' },
     },
+    // P1.6c: none of these carried a proof (tests/multiuser-p1-workspace-proof.test.mjs counts ones that did).
+    proven:  0,
+    refused: 0,
   });
   assert.equal(Object.keys(compat.report().wouldRefuse).length, 1, 'only the call its owner could not make either');
   // A pod's own routes are not person routes: never counted as compat.

@@ -1127,8 +1127,9 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   ]);
   assert.deepEqual(by('downstream'), ['previews.ts:rebuildPreview', 'rancher-master.ts:controlRancherMaster']);
   assert.deepEqual(by('trusted-code'), ['workspace-tools.ts:startBuilder']);
+  // writeInstanceValues since multi-user P1.7 (multiuser-p1-values-page.test.mjs).
   assert.deepEqual(by('aggregator'), [
-    'api.ts:saveSecrets', 'api.ts:setCloudCredentialPropagate', 'apps.ts:deleteInstance', 'apps.ts:deleteWorkspaceInstance', 'apps.ts:removeInstallation',
+    'api.ts:saveSecrets', 'api.ts:setCloudCredentialPropagate', 'api.ts:writeInstanceValues', 'apps.ts:deleteInstance', 'apps.ts:deleteWorkspaceInstance', 'apps.ts:removeInstallation',
     'credential.ts:writeSecret', 'ranchers.ts:deleteRancherInstance', 'ranchers.ts:storeAgentBearer', 'ui-aggregator.ts:scaleWorkspace',
   ]);
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);

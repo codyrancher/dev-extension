@@ -8,7 +8,7 @@
 
 import { DEFAULT_CLUSTER_VALUES } from './config/cluster-template';
 import {
-  substituteValues, mergeAppValues, renderAppTemplates, renderMissingValues, RENDER_BUILT_INS,
+  substituteValues, mergeAppValues, renderAppTemplates, renderMissingValues, renderValuesGiven, RENDER_BUILT_INS,
 } from './render-core.mjs';
 
 export interface Template {
@@ -167,19 +167,24 @@ export function requiredValues(app: any, includeCluster = false): string[] {
     .filter((name) => !isSet(app?.spec?.values, name));
 }
 
-/** What this instance still owes its app before it can be rendered at all. */
+/**
+ * What this instance still owes its app before it can be rendered at all. `secretValues` are its values Secret's
+ * (render-core.mjs, multi-user P1.7) when they were read; left out, the keys such a Secret holds count as given if
+ * the instance names one, since a page's state cannot wait on the read and the render itself holds back without it.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function missingValues(app: any, instance: any): string[] {
+export function missingValues(app: any, instance: any, secretValues?: Record<string, string>): string[] {
   const includeCluster = !!instance?.spec?.provisionCluster?.enabled;
 
   // render-core.mjs's, for the Installations dev-api renders, so dev-api holds back exactly the ones
   // this page shows as needing attention.
   if (!includeCluster) {
-    return renderMissingValues(app, instance);
+    return renderMissingValues(app, instance, secretValues);
   }
+  const given = renderValuesGiven(instance, secretValues);
 
   return requiredValues(app, includeCluster)
-    .filter((name) => !isSet(instance?.spec?.values, name));
+    .filter((name) => !isSet(instance?.spec?.values, name) && !isSet(given, name));
 }
 
 /**
@@ -195,15 +200,16 @@ export function substitute(source: string, values: Record<string, unknown>): str
 }
 
 /**
- * The values one instance renders with: the App's defaults, the instance's overrides on top,
- * and three the pair always knows about themselves.
+ * The values one instance renders with: the App's defaults, the instance's overrides on top, its
+ * values Secret's on top of those (the credentials, multi-user P1.7), and three the pair always knows
+ * about themselves.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function mergeValues(app: any, instance: any): Record<string, unknown> {
-  return mergeAppValues(app, instance);
+export function mergeValues(app: any, instance: any, secretValues: Record<string, string> = {}): Record<string, unknown> {
+  return mergeAppValues(app, instance, secretValues);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function renderTemplates(app: any, instance: any): Template[] {
-  return renderAppTemplates(app, instance) as Template[];
+export function renderTemplates(app: any, instance: any, secretValues: Record<string, string> = {}): Template[] {
+  return renderAppTemplates(app, instance, secretValues) as Template[];
 }

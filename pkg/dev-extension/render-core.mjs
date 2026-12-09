@@ -23,13 +23,61 @@ export function substituteValues(source, values) {
   });
 }
 
-/** The App's defaults, the Installation's overrides on top, and the values the pair knows about itself. */
-export function mergeAppValues(app, instance) {
+// The values that are credentials (multi-user P1.7, spec S14): never in an Installation's spec.values, which
+// anybody who may read Installations reads, but in the Secret dev-system/dev-values-<its name>, which the
+// Installation names by RENDER_VALUES_ANNOTATION. Spelled as ui-aggregator-api/names.mjs spells them, for the
+// aggregator that writes the Secret; the page, dev-api and the migration read them here.
+
+/** The annotation an Installation names its values Secret by. */
+export const RENDER_VALUES_ANNOTATION = 'dev.rancher.io/values-secret';
+/** That Secret's name, before the Installation's, in RENDER_VALUES_NAMESPACE. */
+export const RENDER_VALUES_PREFIX = 'dev-values-';
+export const RENDER_VALUES_NAMESPACE = 'dev-system';
+/** The keys a values Secret holds, and the only ones read from it. `adminPassword` is a Rancher's own admin password. */
+export const RENDER_VALUES_KEYS = ['adminPassword', 'agentToken', 'cloudCredentials', 'githubClientSecret', 'sourceToken'];
+
+/**
+ * The values Secret an Installation names: `dev-values-<its name>`, or '' when it names none. A name that is any
+ * other Secret's is '' too, so an Installation cannot have another Installation's values, or any Secret, rendered.
+ */
+export function renderValuesSecretName(instance) {
+  const name = instance?.metadata?.name || '';
+  const named = instance?.metadata?.annotations?.[RENDER_VALUES_ANNOTATION] || '';
+
+  return name && named === `${ RENDER_VALUES_PREFIX }${ name }` ? named : '';
+}
+
+/** A values Secret's data as plain strings, RENDER_VALUES_KEYS only. atob and TextDecoder: in the page and in node alike. */
+export function renderSecretValues(secret) {
+  const data = secret?.data || {};
+
+  return Object.fromEntries(RENDER_VALUES_KEYS.filter((key) => typeof data[key] === 'string').map((key) => [key, new TextDecoder().decode(Uint8Array.from(atob(data[key]), (c) => c.charCodeAt(0)))]));
+}
+
+/**
+ * Why an Installation cannot be rendered yet for its values Secret, or '' when it can: it names one, and `secret`
+ * (as read; null when there is none) is missing. Rendering without it would deploy the App's defaults in place of
+ * the credentials - a preview that fetches with `Bearer none` - so it is held back until the Secret is written,
+ * which is just after the Installation is made.
+ */
+export function renderValuesHold(instance, secret) {
+  const name = renderValuesSecretName(instance);
+
+  return name && !secret ? `its values Secret ${ RENDER_VALUES_NAMESPACE }/${ name } does not exist yet` : '';
+}
+
+/**
+ * The App's defaults, the Installation's overrides on top, its values Secret's on top of those (`secretValues`,
+ * renderSecretValues of it; the Secret is where a credential is, so it wins over a copy left in spec.values while
+ * the migration moves it), and the values the pair knows about itself.
+ */
+export function mergeAppValues(app, instance, secretValues = {}) {
   const namespace = instance?.spec?.namespace || 'default';
 
   return {
     ...(app?.spec?.values || {}),
     ...(instance?.spec?.values || {}),
+    ...(secretValues || {}),
     app:      app?.metadata?.name || instance?.spec?.app || '',
     install:  instance?.metadata?.name || '',
     // The name `install` had before Installations were called that; an App still using it renders.
@@ -40,9 +88,9 @@ export function mergeAppValues(app, instance) {
   };
 }
 
-/** Every template of the App, rendered for this Installation, as `{ name, content }`. */
-export function renderAppTemplates(app, instance) {
-  const values = mergeAppValues(app, instance);
+/** Every template of the App, rendered for this Installation (and its values Secret's values), as `{ name, content }`. */
+export function renderAppTemplates(app, instance, secretValues = {}) {
+  const values = mergeAppValues(app, instance, secretValues);
 
   return (app?.spec?.templates || []).map((template, i) => ({
     name:    substituteValues(template?.name || `resource-${ i }.yaml`, values),
@@ -89,13 +137,28 @@ function renderValueSet(bag, key) {
 }
 
 /**
- * What an Installation that provisions no cluster still owes its App: the values the App declares
- * without a default that the Installation does not give either. Rendering one with any missing would
- * deploy `${name}` as written, so it is held back and the last good render stands. render.ts's
- * missingValues asks this, and adds the cluster template's values for one that provisions.
+ * The values an Installation's values Secret gives: `secretValues` as read, or, when it was not read (a page's
+ * state, which cannot wait on a read), every RENDER_VALUES_KEYS key the Secret holds if the Installation names one -
+ * the render itself reads it, and holds back on what it lacks.
  */
-export function renderMissingValues(app, instance) {
+export function renderValuesGiven(instance, secretValues) {
+  if (secretValues) {
+    return secretValues;
+  }
+
+  return renderValuesSecretName(instance) ? Object.fromEntries(RENDER_VALUES_KEYS.map((key) => [key, key])) : {};
+}
+
+/**
+ * What an Installation that provisions no cluster still owes its App: the values the App declares
+ * without a default that neither the Installation nor its values Secret gives. Rendering one with any
+ * missing would deploy `${name}` as written, so it is held back and the last good render stands.
+ * render.ts's missingValues asks this, and adds the cluster template's values for one that provisions.
+ */
+export function renderMissingValues(app, instance, secretValues) {
+  const given = renderValuesGiven(instance, secretValues);
+
   return Object.keys(app?.spec?.values || {})
     .filter((name) => !RENDER_BUILT_INS.includes(name))
-    .filter((name) => !renderValueSet(app?.spec?.values, name) && !renderValueSet(instance?.spec?.values, name));
+    .filter((name) => !renderValueSet(app?.spec?.values, name) && !renderValueSet(instance?.spec?.values, name) && !renderValueSet(given, name));
 }

@@ -45,6 +45,8 @@ export const CRED_RANCHER_PATH = '/credentials/rancher';
 export const CRED_REDEEM_PATH = '/credentials/proofs/redeem';
 /** A ticket is a few hundred bytes; anything longer is not one. */
 export const CRED_TICKET_MAX = 4096;
+/** What a reuse leaves at dev-api, which revokes nothing: said with it on /system/credentials. */
+export const CRED_REUSE_DEV_API = 'dev-api still takes the session the first use was given; rotate the proof key (POST /system/proof-key/rotate) to end it there';
 /** Whether git, gh and whoami ask for the proof (P1.6b): `report` answers and counts, `enforce` refuses. */
 export const CRED_GITHUB_PROOF_MODES = ['report', 'enforce'];
 /** The only host this service has a credential for. Anything else git asks about gets an empty answer. */
@@ -350,7 +352,10 @@ export function credentialService({
       } catch (e) {
         if (e?.reused) {
           counts.proofReused++;
-          lastReuse = { workspace: where.workspace, owner: where.owner, at: new Date(now()).toISOString() };
+          // Revoked here only: dev-api checks a session by its signature, and takes it until the key turns.
+          lastReuse = {
+            workspace: where.workspace, owner: where.owner, at: new Date(now()).toISOString(), devApi: CRED_REUSE_DEV_API,
+          };
         }
         throw e;
       }

@@ -39,4 +39,8 @@
 // S20 follow-up (builder C, 2026-12-08): workspace-credential.mjs +100 (devApi 44,434): the helpers' second line, which
 // hands a command with a proof to the broker's python client, in place of node's own broker client; the gh wrapper's
 // execute-only preference and its hand-off to the broker. seed/dev-proof is in none of the three services.
-export default { devApi: 44_434, aggregator: 0, extApi: 16_855 };
+// Wave 3 (builder C, 2026-12-09), against HEAD 8bb9954e01: a reused ticket's refusal says that dev-api still takes
+// the session until the proof key turns. workspace-proof.mjs +160, in both services (devApi 44,594); ext-api's
+// credential-service.mjs +204, CRED_REUSE_DEV_API and lastReuse's `devApi` (extApi 17,219). P1.6c's proxy is in
+// seed/dev-proof, in none of the three.
+export default { devApi: 44_594, aggregator: 0, extApi: 17_219 };

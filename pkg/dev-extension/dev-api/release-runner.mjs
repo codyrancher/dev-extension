@@ -19,6 +19,12 @@
 //     credential helper (workspace-credential.mjs, dev-api's own copy, from the Job's spec) on the workspace's own
 //     ServiceAccount token, projected into those two containers alone; the steps that run the branch's code (the
 //     install, the tests, the build, the site's layout) have no token at all.
+//   - **The workspace image first, outside the workspace** (multi-user P1.12b; decision 8 a, D13; spec N5): when
+//     dev-system holds a packages token (RELEASE_RUNNER_IMAGE_SECRET), a Job in dev-system, not in the workspace whose
+//     account can read its own namespace's Secrets, publishes the sha's workspace image to one public ghcr.io package
+//     under the extension repository's owner, tagged by its hash, and pushes only when that hash has no image yet.
+//     The release Job then writes the digest into the sha's workspace-image.mjs before build-pkg, so the release
+//     names the image it pushed. Only the image Job reads the token, from that Secret; dev-api never does.
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `releaseRunner` or
 // `RELEASE_RUNNER_`, and nothing is imported but local modules: fs and the clock come in from the caller.
@@ -353,6 +359,9 @@ export const RELEASE_RUNNER_FETCH = [
   'fi',
 ].join('\n');
 
+/** The line of the sha's workspace-image.mjs the release build writes the pushed image into. */
+export const RELEASE_RUNNER_IMAGE_CONSTANT = 'WORKSPACE_IMAGE_RELEASED';
+
 /**
  * `build` (node): behind the load gate (apps.ts's and the live tool's: the one-minute load over one and a half times the
  * cores), then at nice 19 and idle I/O, the install from the shared cache, every test, and build-pkg, minified, which
@@ -413,6 +422,19 @@ export const RELEASE_RUNNER_BUILD = [
   '  sed -n "/^✖ failing tests:/,\\$p" "$L/tests.log" | head -n 150',
   '  fail "the tests failed (exit $rc)"',
   'fi',
+  // The workspace image the image Job published (WORKSPACE_IMAGE_REF, by digest), written into the sha's
+  // workspace-image.mjs after its tests and before the build, so the release names it. A source from before that
+  // line existed names none, and says so.
+  'if [ -n "${WORKSPACE_IMAGE_REF:-}" ]; then',
+  `  F="pkg/$PKG/workspace-image.mjs"; L="export const ${ RELEASE_RUNNER_IMAGE_CONSTANT } = "`,
+  '  if grep -q "^$L\'[^\']*\';\\$" "$F" 2>/dev/null; then',
+  '    sed -i "s#^$L\'[^\']*\';\\$#$L\'$WORKSPACE_IMAGE_REF\';#" "$F"',
+  '    grep -qxF "$L\'$WORKSPACE_IMAGE_REF\';" "$F" || fail "$F does not name $WORKSPACE_IMAGE_REF after it was written"',
+  '    say "image: this release names $WORKSPACE_IMAGE_REF"',
+  '  else',
+  '    say "image: $F has no line for the released image, so this release names none ($WORKSPACE_IMAGE_REF is published)"',
+  '  fi',
+  'fi',
   'say "build: yarn build-pkg $PKG"',
   '[ -n "$FAST_JOB" ] && export RELEASE_FAST_BUILD=1 RELEASE_WEBPACK_CACHE="/yarn-cache/.release-cache/webpack"',
   '$RUN yarn build-pkg "$PKG" > "$L/build.log" 2>&1 || { tail -n 60 "$L/build.log"; fail "yarn build-pkg $PKG failed"; }',
@@ -461,7 +483,7 @@ export const RELEASE_RUNNER_PUSH = [
  * (workspace-credential.mjs credentialHelperSource), `remote` where git fetches and pushes (GitHub's https URL).
  */
 export function releaseRunnerJob({
-  version, sha, workspace, helper, remote = `https://github.com/${ releaseRunnerRepo() }.git`, gitName = '', gitEmail = '', repoUrl = RELEASE_RUNNER_REPO_URL,
+  version, sha, workspace, helper, remote = `https://github.com/${ releaseRunnerRepo() }.git`, gitName = '', gitEmail = '', repoUrl = RELEASE_RUNNER_REPO_URL, image = '',
 }) {
   const name = releaseRunnerJobName(version);
   const labels = { app: 'dev-release', 'dev.rancher.io/release': version, 'dev.rancher.io/workspace': workspace };
@@ -509,7 +531,11 @@ export function releaseRunnerJob({
           initContainers: [
             step('fetch', RELEASE_RUNNER_IMAGES.node, RELEASE_RUNNER_FETCH, { env: env([{ name: 'RELEASE_GIT_HELPER', value: helper }]), volumeMounts: [release, account] }),
             step('build', RELEASE_RUNNER_IMAGES.node, RELEASE_RUNNER_BUILD, {
-              env:          env([{ name: 'YARN_CACHE_FOLDER', value: '/yarn-cache' }, { name: 'GATE_SECONDS', value: String(RELEASE_RUNNER_GATE_SECONDS) }]),
+              env: env([
+                { name: 'YARN_CACHE_FOLDER', value: '/yarn-cache' }, { name: 'GATE_SECONDS', value: String(RELEASE_RUNNER_GATE_SECONDS) },
+                // The image Job's, by digest (RELEASE_RUNNER_IMAGE_REF); anything else is not passed on.
+                ...(RELEASE_RUNNER_IMAGE_REF.test(String(image || '')) ? [{ name: 'WORKSPACE_IMAGE_REF', value: image }] : []),
+              ]),
               volumeMounts: [release, { name: 'yarn-cache', mountPath: '/yarn-cache' }],
             }),
             step('site', RELEASE_RUNNER_IMAGES.helm, RELEASE_RUNNER_SITE, {
@@ -712,4 +738,139 @@ export function releaseRunnerNote(view, sha) {
   }
 
   return `Taken: ${ short } (${ entry.state }).`;
+}
+
+// -- The workspace image -------------------------------------------------------------------------------------
+
+/** Where the image Job runs and its packages token is kept: dev-api's own namespace, which no workspace can read. */
+export const RELEASE_RUNNER_IMAGE_NAMESPACE = 'dev-system';
+/** The package the workspace image is published as, under the extension repository's owner on ghcr.io. */
+export const RELEASE_RUNNER_IMAGE_PACKAGE = 'dev-workspace';
+/**
+ * The Secret in dev-system holding a GitHub token that may write packages, as `token`: the person's to make (spec
+ * section 8, D13), and read by the image Job alone, through its env. Absent, no image is published and the release
+ * names the one its source already does.
+ */
+export const RELEASE_RUNNER_IMAGE_SECRET = 'dev-release-packages';
+/** The two files of the sha the image Job runs, laid out as the repository has them. */
+export const RELEASE_RUNNER_IMAGE_FILES = { 'workspace-image.mjs': `pkg/${ RELEASE_RUNNER_PKG }/workspace-image.mjs`, 'workspace-image.sh': 'scripts/workspace-image.sh' };
+/** apt, one layer, and a first push of the base's layers: measured builds take minutes, so half an hour. */
+export const RELEASE_RUNNER_IMAGE_DEADLINE_SECONDS = 30 * 60;
+export const RELEASE_RUNNER_IMAGE_RESOURCES = { requests: { cpu: '250m', memory: '512Mi' }, limits: { cpu: '2', memory: '2Gi' } };
+/** An image as the release names it: the package by digest, never by tag (N5.1). */
+export const RELEASE_RUNNER_IMAGE_REF = /^ghcr\.io\/[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9][a-z0-9._-]{0,99}@sha256:[0-9a-f]{64}$/;
+
+/** The package for a repository (`owner/name`): `ghcr.io/<owner>/dev-workspace`, '' with none. GHCR names are lower case. */
+export function releaseRunnerImageRepo(repo = releaseRunnerRepo()) {
+  const owner = String(repo || '').split('/')[0].toLowerCase();
+
+  return /^[a-z0-9][a-z0-9-]{0,38}$/.test(owner) ? `ghcr.io/${ owner }/${ RELEASE_RUNNER_IMAGE_PACKAGE }` : '';
+}
+
+export function releaseRunnerImageJobName(version) {
+  return `dev-release-image-${ String(version).replace(/\./g, '-') }`;
+}
+
+/**
+ * The image Job's script (the base image, as root, since scripts/workspace-image.sh installs with apt into a fresh
+ * container of it): the sha's image hash, then the package's digest for that tag; only with none is the image built
+ * and pushed. The last line is the image by digest, which dev-api reads (releaseRunnerImageOf). The token goes to
+ * curl and crane in files in the Job's own emptyDir (curl's `-H @file`), never on a command line or to the log.
+ */
+export const RELEASE_RUNNER_IMAGE = [
+  'set -uo pipefail',
+  ...RELEASE_RUNNER_SAY,
+  // /src and /work in the Job; the tests point them elsewhere and run the script as it is.
+  'S=${IMAGE_SRC:-/src}',
+  'export HOME="${IMAGE_WORK:-/work}/home" WORK="${IMAGE_WORK:-/work}/image"',
+  'mkdir -p "$HOME/.docker" "$WORK"',
+  'M="$S/pkg/$PKG/workspace-image.mjs"',
+  'HASH=$(node --input-type=module -e \'const m = await import(process.argv[1]); console.log(await m.workspaceImageHash());\' "$M") || fail "$SHA\'s workspace-image.mjs gave no image hash"',
+  '[[ "$HASH" =~ ^[0-9a-f]{64}$ ]] || fail "$SHA\'s workspace-image.mjs gave \"$HASH\" as its hash"',
+  'P=${IMAGE#ghcr.io/}',
+  'say "image: $SHA describes $IMAGE:$HASH"',
+  '[ -n "${PACKAGES_TOKEN:-}" ] || fail "the packages token is empty"',
+  'umask 077',
+  'AUTH=$(printf "release:%s" "$PACKAGES_TOKEN" | base64 -w0)',
+  'printf \'{"auths":{"ghcr.io":{"auth":"%s"}}}\' "$AUTH" > "$HOME/.docker/config.json"',
+  'printf "Authorization: Basic %s\\n" "$AUTH" > "$HOME/.basic"',
+  'curl -sf --max-time 60 -H @"$HOME/.basic" "https://ghcr.io/token?service=ghcr.io&scope=repository:$P:pull,push" | node -e \'let s="";process.stdin.on("data",(d)=>{s+=d;}).on("end",()=>{const t=JSON.parse(s||"{}").token;if(!t){process.exit(1);}process.stdout.write("Authorization: Bearer "+t+"\\n");})\' > "$HOME/.bearer" || fail "ghcr.io did not take the packages token for $P"',
+  // crane reads the config file; nothing after this needs the token in the environment.
+  'rm -f "$HOME/.basic"',
+  'unset PACKAGES_TOKEN AUTH',
+  'digest() { curl -sfI --max-time 60 -H @"$HOME/.bearer" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json" "https://ghcr.io/v2/$P/manifests/$HASH" | tr -d "\\r" | sed -n "s/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p" | head -n 1; }',
+  'D=$(digest)',
+  'if [ -n "$D" ]; then',
+  '  say "image: $IMAGE@$D (its hash had an image already: nothing pushed)"',
+  '  exit 0',
+  'fi',
+  'say "image: no image has hash $HASH yet: building and pushing it"',
+  'WORKSPACE_IMAGE_DECISION=8a bash "$S/scripts/workspace-image.sh" --push "$IMAGE:$HASH" || fail "scripts/workspace-image.sh did not build and push it"',
+  'D=$(digest)',
+  '[[ "$D" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "$IMAGE:$HASH was pushed, and ghcr.io names no digest for it"',
+  'say "image: $IMAGE@$D (pushed)"',
+].join('\n');
+
+/**
+ * The image Job, in dev-system: one container of the base as root, the sha's two files from ConfigMap `<name>`, the
+ * packages token from RELEASE_RUNNER_IMAGE_SECRET as env, and no ServiceAccount token. dev-api makes the ConfigMap
+ * (`files`, by RELEASE_RUNNER_IMAGE_FILES's keys) beside it.
+ */
+export function releaseRunnerImageJob({
+  version, sha, namespace = RELEASE_RUNNER_IMAGE_NAMESPACE, image = releaseRunnerImageRepo(),
+}) {
+  const name = releaseRunnerImageJobName(version);
+  const labels = { app: 'dev-release-image', 'dev.rancher.io/release': version };
+
+  return {
+    apiVersion: 'batch/v1',
+    kind:       'Job',
+    metadata:   {
+      name, namespace, labels, annotations: { 'dev.rancher.io/release-sha': sha },
+    },
+    spec: {
+      backoffLimit:            0,
+      activeDeadlineSeconds:   RELEASE_RUNNER_IMAGE_DEADLINE_SECONDS,
+      ttlSecondsAfterFinished: RELEASE_RUNNER_JOB_KEEP_SECONDS,
+      template:                {
+        metadata: { labels },
+        spec:     {
+          automountServiceAccountToken: false,
+          enableServiceLinks:           false,
+          restartPolicy:                'Never',
+          containers:                   [{
+            name:            'image',
+            image:           RELEASE_RUNNER_IMAGES.node,
+            command:         ['/bin/bash', '-c', RELEASE_RUNNER_IMAGE],
+            resources:       RELEASE_RUNNER_IMAGE_RESOURCES,
+            // apt into the container itself: root, and nothing more (no privilege, no host path, no capability added).
+            securityContext: { runAsUser: 0, runAsNonRoot: false, allowPrivilegeEscalation: false },
+            env:             [
+              { name: 'SHA', value: sha },
+              { name: 'VERSION', value: version },
+              { name: 'PKG', value: RELEASE_RUNNER_PKG },
+              { name: 'IMAGE', value: image },
+              { name: 'PACKAGES_TOKEN', valueFrom: { secretKeyRef: { name: RELEASE_RUNNER_IMAGE_SECRET, key: 'token' } } },
+            ],
+            volumeMounts: [{ name: 'src', mountPath: '/src', readOnly: true }, { name: 'work', mountPath: '/work' }],
+          }],
+          volumes: [
+            {
+              name:      'src',
+              configMap: { name, defaultMode: 0o555, items: Object.entries(RELEASE_RUNNER_IMAGE_FILES).map(([key, file]) => ({ key, path: file })) },
+            },
+            { name: 'work', emptyDir: { sizeLimit: '6Gi' } },
+          ],
+        },
+      },
+    },
+  };
+}
+
+/** The image a finished image Job's log names: `{ ref, pushed }`, or null when it names none. */
+export function releaseRunnerImageOf(log) {
+  const lines = String(log || '').split('\n').map((l) => /^\[release\] image: (\S+) \((pushed|its hash had an image already: nothing pushed)\)$/.exec(l.trim())).filter(Boolean);
+  const last = lines[lines.length - 1];
+
+  return last && RELEASE_RUNNER_IMAGE_REF.test(last[1]) ? { ref: last[1], pushed: last[2] === 'pushed' } : null;
 }

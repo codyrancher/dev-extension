@@ -16,8 +16,12 @@
 #   3. runs the command without DEV_TICKET, with DEV_PROOF naming an abstract socket (a name, not a secret);
 #   4. answers a helper on that socket only when the helper descends from it (SO_PEERCRED), asking
 #      external-services-api for the token with the pod's account and the session;
-#   5. passes signals on, and exits with the command's status.
-# A ticket that cannot be traded still runs the command, without DEV_PROOF, so it is given no token.
+#   5. serves dev-api to the command on 127.0.0.1 at a port of its own, named in DEV_PROOF_API: a connection is
+#      answered only when the process at its other end descends from it, and each request goes on to dev-api with
+#      the session as x-dev-proof, so the command acts as its person there too (P1.6c);
+#   6. passes signals on, and exits with the command's status.
+# A ticket that cannot be traded still runs the command, without DEV_PROOF or DEV_PROOF_API, so it is given no token
+# and dev-api takes it for the workspace, not a person.
 #
 # A helper writes `<route>\n<body>` and closes its side; it reads `<status>\n<body>`. Routes: rancher, gh,
 # whoami, and git (its body is git's credential request). Nothing here prints a ticket, a session or a token.
@@ -58,6 +62,7 @@ import sys  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 import urllib.error  # noqa: E402
+import urllib.parse  # noqa: E402
 import urllib.request  # noqa: E402
 
 TICKET = os.environ.pop('DEV_TICKET', '')
@@ -65,6 +70,7 @@ TICKET = os.environ.pop('DEV_TICKET', '')
 SERVICE = os.environ.get('DEV_PROOF_SERVICE') or 'http://external-services-api.dev-system.svc:8080'
 SA_DIR = os.environ.get('DEV_PROOF_SA') or '/var/run/secrets/kubernetes.io/serviceaccount'
 APISERVER = os.environ.get('DEV_PROOF_APISERVER') or ''
+DEV_API = os.environ.get('DEV_PROOF_DEV_API') or 'http://dev-api.dev-system.svc.cluster.local:8080'
 ROUTES = {
     'rancher': ('GET', '/credentials/rancher'),
     'gh': ('GET', '/credentials/gh'),
@@ -251,6 +257,146 @@ def serve(listener, session):
         threading.Thread(target=serve_one, args=(conn, session), daemon=True).start()
 
 
+# -- dev-api, through a loopback port that only the command's own processes are answered on (P1.6c) -----------------
+
+LOOPBACK = '127.0.0.1'
+# /proc/net/tcp writes an IPv4 address as the 32-bit word it is in memory.
+LOOPBACK_HEX = '%08X' % struct.unpack('=I', socket.inet_aton(LOOPBACK))[0]
+# Headers a hop sets for itself, and the proof, which only the broker puts on a request.
+HOP_HEADERS = {b'connection', b'proxy-connection', b'keep-alive', b'host', b'x-dev-proof', b'proxy-authorization', b'te', b'trailer'}
+
+
+def tcp_inode(peer_port, own_port):
+    """The socket connected from the loopback's `peer_port` to `own_port`, by inode, when this user holds it; else 0."""
+    local, remote, uid = '%s:%04X' % (LOOPBACK_HEX, peer_port), '%s:%04X' % (LOOPBACK_HEX, own_port), str(os.getuid())
+    try:
+        with open('/proc/net/tcp') as f:
+            next(f, None)
+            for line in f:
+                fields = line.split()
+                if len(fields) > 9 and fields[1] == local and fields[2] == remote and fields[7] == uid:
+                    return int(fields[9])
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def holder(inode):
+    """The process of this broker's command that holds socket `inode`, or 0 when none of them does."""
+    target, me = 'socket:[%d]' % inode, os.getpid()
+    for entry in os.listdir('/proc'):
+        if not entry.isdigit() or int(entry) == me or not descends(int(entry)):
+            continue
+        try:
+            for fd in os.listdir('/proc/%s/fd' % entry):
+                if os.readlink('/proc/%s/fd/%s' % (entry, fd)) == target:
+                    return int(entry)
+        except OSError:
+            continue
+    return 0
+
+
+def http_refusal(status, reason, message):
+    body = json.dumps({'error': message}).encode()
+    return b'HTTP/1.1 %d %s\r\ncontent-type: application/json\r\ncontent-length: %d\r\nconnection: close\r\n\r\n%s' % (status, reason, len(body), body)
+
+
+def request_head(conn):
+    """(head, what came after it) as read from the connection; head None when it is not one within 64 KiB."""
+    data = b''
+    while b'\r\n\r\n' not in data:
+        if len(data) > 65536:
+            return None, b''
+        chunk = conn.recv(65536)
+        if not chunk:
+            return None, b''
+        data += chunk
+    head, _, rest = data.partition(b'\r\n\r\n')
+    return head, rest
+
+
+def forwarded_head(head, session, upstream):
+    """The request's head for dev-api: its own Host, the session as x-dev-proof, one request per connection; or None."""
+    lines = head.split(b'\r\n')
+    parts = lines[0].split(b' ')
+    if len(parts) != 3 or not re.fullmatch(rb'[A-Z]{3,10}', parts[0]) or not parts[2].startswith(b'HTTP/1.'):
+        return None
+    target = re.sub(rb'^https?://[^/]*', b'', parts[1]) or b'/'
+    if not target.startswith(b'/'):
+        return None
+    kept, upgrade = [], False
+    for line in lines[1:]:
+        name, colon, _ = line.partition(b':')
+        if not colon or not re.fullmatch(rb'[!#$%&\'*+.^_`|~0-9A-Za-z-]+', name):
+            return None
+        if name.lower() == b'upgrade':
+            upgrade = True
+        if name.lower() not in HOP_HEADERS:
+            kept.append(line)
+    # A request to upgrade (a websocket) keeps its connection: it becomes the stream both ways pass over.
+    tail = [b'Host: ' + upstream.encode(), b'Connection: ' + (b'upgrade' if upgrade else b'close'), b'x-dev-proof: ' + session.encode()]
+    return b'\r\n'.join([b'%s %s %s' % (parts[0], target, parts[2])] + kept + tail) + b'\r\n\r\n'
+
+
+def pump(src, dst):
+    """Everything from one side to the other until it ends, then the other's sending side closed."""
+    try:
+        while True:
+            chunk = src.recv(65536)
+            if not chunk:
+                break
+            dst.sendall(chunk)
+    except OSError:
+        pass
+    try:
+        dst.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+
+
+def proxy_one(conn, session, own_port):
+    with conn:
+        conn.settimeout(60)
+        try:
+            # Read first, as the helpers' socket does, so a refusal arrives as an answer rather than a reset.
+            head, rest = request_head(conn)
+            inode = tcp_inode(conn.getpeername()[1], own_port)
+            if not inode or not holder(inode):
+                conn.sendall(http_refusal(403, b'Forbidden', "This proof answers the command it was made for, and that command's own processes only."))
+                return
+            target = urllib.parse.urlsplit(DEV_API)
+            upstream = '%s:%d' % (target.hostname, target.port or 80)
+            forwarded = forwarded_head(head, session, upstream) if head is not None else None
+            if forwarded is None:
+                conn.sendall(http_refusal(400, b'Bad Request', 'An HTTP/1 request, its head within 64 KiB.'))
+                return
+            try:
+                out = socket.create_connection((target.hostname, target.port or 80), timeout=20)
+            except OSError as e:
+                conn.sendall(http_refusal(502, b'Bad Gateway', 'dev-api could not be reached: %s' % (e.strerror or e)))
+                return
+            with out:
+                out.sendall(forwarded + rest)
+                conn.settimeout(None)
+                out.settimeout(None)
+                back = threading.Thread(target=pump, args=(out, conn), daemon=True)
+                back.start()
+                pump(conn, out)
+                back.join()
+        except OSError:
+            pass
+
+
+def proxy_serve(listener, session):
+    own_port = listener.getsockname()[1]
+    while True:
+        try:
+            conn, _ = listener.accept()
+        except OSError:
+            return
+        threading.Thread(target=proxy_one, args=(conn, session, own_port), daemon=True).start()
+
+
 def run(argv):
     if not argv:
         say('run what? dev-proof run -- <command> [args...]')
@@ -264,13 +410,21 @@ def run(argv):
     session = redeem(TICKET) if TICKET and _DUMPABLE_ERROR is None else ''
     env = dict(os.environ)
     env.pop('DEV_PROOF', None)
-    listener = None
+    env.pop('DEV_PROOF_API', None)
+    listener = loopback = None
     if session:
         name = 'dev-proof-%d-%s' % (os.getpid(), secrets.token_hex(8))
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         listener.bind('\0' + name)
         listener.listen(64)
         env['DEV_PROOF'] = '@' + name
+        if urllib.parse.urlsplit(DEV_API).scheme == 'http':
+            loopback = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            loopback.bind((LOOPBACK, 0))
+            loopback.listen(64)
+            env['DEV_PROOF_API'] = 'http://%s:%d' % (LOOPBACK, loopback.getsockname()[1])
+        else:
+            say('%s is not http://, so the command reaches dev-api without its proof.' % DEV_API)
 
     child = {'pid': 0}
 
@@ -295,6 +449,8 @@ def run(argv):
     child['pid'] = pid
     if listener is not None:
         threading.Thread(target=serve, args=(listener, session), daemon=True).start()
+    if loopback is not None:
+        threading.Thread(target=proxy_serve, args=(loopback, session), daemon=True).start()
     session = None
     # A subreaper is the parent of whatever its command leaves behind: each is reaped, and the command's own
     # status is the one this exits with.

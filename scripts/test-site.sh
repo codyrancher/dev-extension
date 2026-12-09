@@ -13,6 +13,9 @@
 #   --ref <rev>     ship the committed <rev> (git archive) rather than the working tree; the generator checks and the
 #                   tests are skipped, since they read the working tree
 #   --skip-tests    ship the working tree without running the suite first (the generator checks still run)
+#   --use-image     name the workspace image --image imported (this tree's hash, under workspace-image.mjs's local name)
+#                   as the release Job names a published one: WORKSPACE_IMAGE_RELEASED in the shipped copy only, after
+#                   checking the node has it, so the workspace pods render the uid 1000 template (P1.12b)
 #
 #   <kubeconfig>    an administrator's kubeconfig for the test Rancher's local cluster
 #   TEST_SITE_TOKEN a Rancher API token on the test Rancher for the install; the kubeconfig's own token otherwise
@@ -39,11 +42,12 @@ say() { echo "test-site: $(date -u +%T) $*" >&2; }
 [ $# -ge 3 ] || usage
 K=$1 URL=${2%/} WHAT=$3
 shift 3
-REF="" TESTS=1 DEVAPI=0
+REF="" TESTS=1 DEVAPI=0 USE_IMAGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --ref) REF=${2:?--ref needs a revision}; shift 2 ;;
     --skip-tests) TESTS=0; shift ;;
+    --use-image) USE_IMAGE=1; shift ;;
     --dev-api) DEVAPI=1; shift ;;
     *) usage ;;
   esac
@@ -140,8 +144,9 @@ EOF
   [ "$phase" = Succeeded ] || refuse "the image build ended '$phase'"
   say "importing it into the node's containerd"
   CTR="ctr --address /run/k3s/containerd/containerd.sock -n k8s.io"
-  kc -n "$NS" exec deploy/test-site -c importer -- sh -c "$CTR images import --platform linux/amd64 /w/image/workspace-image.tar >/dev/null && $CTR images ls -q" \
-    | grep -qxF "$LOCAL_REF" || refuse "the node's containerd does not list $LOCAL_REF after the import"
+  images=$(kc -n "$NS" exec deploy/test-site -c importer -- sh -c "$CTR images import --platform linux/amd64 /w/image/workspace-image.tar >/dev/null && $CTR images ls -q") \
+    || refuse "the import into the node's containerd failed"
+  printf '%s\n' "$images" | grep -qxF "$LOCAL_REF" || refuse "the node's containerd does not list $LOCAL_REF after the import"
   say "the test node has $LOCAL_REF ($(( $(date +%s) - START )) s); nothing was pushed"
   exit 0
 fi
@@ -177,6 +182,28 @@ if [ -z "$REF" ]; then
 fi
 git_() { git -c safe.directory='*' -C "$ROOT" "$@"; }
 [ -z "$REF" ] || git_ rev-parse --verify -q "$REF^{commit}" >/dev/null || refuse "no commit $REF"
+
+# The image the shipped copy names, by the hash of the description shipped (a --ref's own), and only one the node has:
+# the pods would otherwise wait on a pull from a registry that never had it.
+RELEASED=""
+if [ "$USE_IMAGE" = 1 ]; then
+  [ "$DEVAPI" = 0 ] || refuse "--use-image changes the page's templates, which --dev-api does not ship"
+  desc=$ROOT/pkg/$PKG/workspace-image.mjs
+  if [ -n "$REF" ]; then
+    desc=$(mktemp --suffix=.mjs)
+    git_ show "$REF:pkg/$PKG/workspace-image.mjs" > "$desc" || refuse "$REF has no workspace-image.mjs"
+  fi
+  RELEASED=$(node --input-type=module -e '
+    const m = await import(process.argv[1]);
+    console.log(m.workspaceImageLocalRef(await m.workspaceImageHash()));
+  ' "$desc")
+  [ -z "$REF" ] || rm -f "$desc"
+  CTR="ctr --address /run/k3s/containerd/containerd.sock -n k8s.io"
+  # Read whole before grep: under pipefail, grep -q leaving early fails the listing with SIGPIPE.
+  images=$(kc -n "$NS" exec deploy/test-site -c importer -- sh -c "$CTR images ls -q") || refuse "cannot list the test node's images"
+  printf '%s\n' "$images" | grep -qxF "$RELEASED" || refuse "the test node has no $RELEASED: run '$0 $K $URL --image' first"
+  say "the shipped copy names $RELEASED"
+fi
 
 if [ "$DEVAPI" = 1 ]; then
   # dev-api alone, from the generated payload, with the next version on its ConfigMap so a page on the installed
@@ -223,6 +250,9 @@ fi
 say "building $V"
 kc -n "$NS" exec deploy/test-site -c builder -- sh -c "cd /w/src && export RELEASE_FAST_BUILD=1 RELEASE_WEBPACK_CACHE=/w/webpack \
   && node -e 'const f=\"pkg/$PKG/package.json\",p=require(\"./\"+f);p.version=\"$V\";require(\"fs\").writeFileSync(f,JSON.stringify(p,null,2)+\"\\n\")' \
+  && { [ -z '$RELEASED' ] || { L=\"export const WORKSPACE_IMAGE_RELEASED = \" F=pkg/$PKG/workspace-image.mjs \
+       && sed -i \"s#^\$L'[^']*';\\\$#\$L'$RELEASED';#\" \$F && grep -qxF \"\$L'$RELEASED';\" \$F \
+       || { echo \"\$F does not name $RELEASED after it was written\"; exit 1; }; }; } \
   && YARN_CACHE_FOLDER=/w/yarn yarn install --frozen-lockfile --non-interactive --network-timeout 600000 >/w/install.log 2>&1 \
   || { tail -40 /w/install.log; exit 1; }; \
   rm -rf dist-pkg/$PKG-$V && yarn build-pkg $PKG >/w/build.log 2>&1 || { tail -60 /w/build.log; exit 1; }; \

@@ -9,6 +9,7 @@
 import { instancePasswordValues, newInstanceRandomBytes } from './instance-password';
 import {
   devFetch, clusterBase, cloudCredentialsManifest, secretValue, readSecretStore, readClusters, DEV_SYSTEM_NAMESPACE, DEV_API,
+  instanceValuesAnnotation, writeInstanceValues,
 } from './api';
 import { CHANNEL } from './channel';
 import { APP_INSTANCE } from './config/constants';
@@ -486,8 +487,8 @@ export async function nextRancherName(store: Store): Promise<string> {
  * browser does not have to read anything back out of an instance that may not be reachable yet.
  * 54 characters from the CSPRNG, the length Rancher's own tokens use.
  *
- * It goes into the instance through spec.values (admin-only, like adminPassword and the cloud
- * credentials) and into the agent pod's namespace as a Secret, and nowhere else.
+ * It goes into the instance through its values Secret (multi-user P1.7, with the GitHub client secret
+ * and the cloud credentials) and into the agent pod's namespace as a Secret, and nowhere else.
  */
 function agentBearer(): string {
   const bytes = new Uint8Array(27);
@@ -718,6 +719,9 @@ export async function primeAuth(registry: string): Promise<string> {
   return btoa(JSON.stringify({ auths: { [host]: { auth: btoa(`${ user }:${ password }`) } } }));
 }
 
+/** A Rancher's values that are credentials, kept in its values Secret: the rest of S14's are a preview's. */
+const RANCHER_SECRET_VALUES = ['adminPassword', 'agentToken', 'githubClientSecret', 'cloudCredentials'];
+
 export async function createRancherInstance(store: Store, name: string, app = RANCHER_SINGLE_APP, options: { version?: string; registry?: string } = {}): Promise<void> {
   const clean = name.trim().toLowerCase();
 
@@ -741,8 +745,8 @@ export async function createRancherInstance(store: Store, name: string, app = RA
     await checkRancherTag(tag, registry);
   }
   const agentToken = agentBearer();
-  // Its own admin password (P2's design section 3): made here for this instance, bootstrapped from its values and
-  // kept in its own Secret rancher-admin by its bundle; never one literal shared by every instance.
+  // Its own admin password (P2's design section 3): made here for this instance, kept in its values Secret below,
+  // and bootstrapped from it into its own Secret rancher-admin by its bundle; never one literal shared by every instance.
   const values: Record<string, string> = instancePasswordValues({
     ...RANCHER_INSTANCE_VALUES,
     ...(await managedValues()),
@@ -769,19 +773,39 @@ export async function createRancherInstance(store: Store, name: string, app = RA
   }
   Object.assign(values, await instanceAdminValues(admins?.data, [], { creator, orgs: devSettings().instanceAdminOrgs }));
 
+  // The credentials go into the values Secret the Installation names (multi-user P1.7, spec S14): its spec.values are
+  // read by anybody who may read Installations.
+  const credentials: Record<string, string> = {};
+
+  for (const key of RANCHER_SECRET_VALUES) {
+    if (values[key] !== undefined) {
+      credentials[key] = values[key];
+      delete values[key];
+    }
+  }
   const instance = await store.dispatch('management/create', {
     type:     APP_INSTANCE,
-    metadata: { name: clean, labels: { 'dev.rancher.io/kind': 'rancher' } },
+    metadata: { name: clean, labels: { 'dev.rancher.io/kind': 'rancher' }, annotations: instanceValuesAnnotation(clean) },
     spec:     {
       app, provisionCluster: { enabled: true }, targets: [], values,
     },
   });
 
+  // Its save renders nothing yet: the Secret it names is not there. It is written once the Installation exists, which
+  // the aggregator asks of it, and then the Installation is rendered.
   await instance.save();
+  try {
+    await writeInstanceValues(clean, credentials);
+  } catch (e) {
+    await removeInstallation(clean, () => instance.remove()).catch(() => null);
+    throw e;
+  }
+  await instance.reconcile();
 
   // After the instance exists, so a failure here cannot stop one being made.
   await storeAgentBearer(clean, agentToken);
 }
+
 
 /**
  * Delete a Rancher made here. The Installation owns the cluster Apps Plus provisioned for it

@@ -20,4 +20,8 @@
 //   as the trees' user, whether an image is on a node (pre-pulled by a Job when not, or when the node cannot be read), the gate's idle and dev-shell
 //   checks, `.shared` made at start, and `rolls` on the health check; system-health.mjs 30 (`rolls`).
 // - aggregator 0, extApi 0.
-export default { devApi: 13_500, aggregator: 0, extApi: 0 };
+//
+// Wave 3 (2026-12-09), the gate in the renderer: devApi 700 (about 665 measured): wsRenderBundle reads every
+// namespace's Bundle and asks renderRollGate for each one that would change before it writes any. The gate's hook in
+// render-bundles.mjs is builder C's, in p1-7.mjs.
+export default { devApi: 14_200, aggregator: 0, extApi: 0 };

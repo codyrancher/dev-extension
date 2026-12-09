@@ -349,7 +349,7 @@ test('discovery: the five writes, each with its one verb, after C4a\'s, and noth
   const list = uiAggResourceList();
   const byName = Object.fromEntries(list.resources.map((r) => [r.name, r]));
 
-  // C5's streams follow (refactor-stepC5.test.mjs).
+  // Multi-user P1.7's installationvalues, then C5's streams, follow (refactor-stepC5.test.mjs).
   assert.deepEqual(list.resources.slice(6, 12), [
     {
       name: 'secretstores', singularName: 'secretstore', namespaced: true, kind: 'SecretStore', verbs: ['patch'],
@@ -1078,7 +1078,7 @@ test('the owner rule: a principal named as the page has always named its store, 
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
 
-test('the RBAC: the five writes, each its one verb, bound to no one (aggregated into edit and admin until P1.5); the process gains no right', () => {
+test('the RBAC: the five writes (six since P1.7), each its one verb, bound to no one (aggregated into edit and admin until P1.5); the process gains no right', () => {
   const objects = uiAggregatorObjects({ namespace: NS });
 
   assert.deepEqual(objects.kubeWritersRole, {
@@ -1091,11 +1091,13 @@ test('the RBAC: the five writes, each its one verb, bound to no one (aggregated 
       { apiGroups: [UI_AGG_GROUP], resources: ['agentcredentials'], verbs: ['update'] },
       { apiGroups: [UI_AGG_GROUP], resources: ['ranchercredentials'], verbs: ['create'] },
       { apiGroups: [UI_AGG_GROUP], resources: ['installations'], verbs: ['delete'] },
+      // Multi-user P1.7: an Installation's credential values (multiuser-p1-values-page.test.mjs).
+      { apiGroups: [UI_AGG_GROUP], resources: ['installationvalues'], verbs: ['update'] },
     ],
   });
   assert.equal(UI_AGG_KUBE_WRITERS, 'ui-aggregator-api-kube-writers');
   // Each resource in discovery is granted exactly the verbs it serves.
-  const served = Object.fromEntries(uiAggResourceList().resources.slice(6, 12).filter((r) => r.verbs.length).map((r) => [r.name, r.verbs]));
+  const served = Object.fromEntries(uiAggResourceList().resources.slice(6, 13).filter((r) => r.verbs.length).map((r) => [r.name, r.verbs]));
   const granted = {};
 
   for (const rule of objects.kubeWritersRole.rules) {

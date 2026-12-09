@@ -115,6 +115,8 @@ function appsFromSource() {
     TOOL_APPS:            built({}, `const apps = ${ toolApps[1] };`, 'apps'),
     GITHUB_BROWSER_CDP:   one('GITHUB_BROWSER_CDP', read('api.ts')),
     WORKSPACE_VUE_CONFIG: built({}, stripTypeScriptTypes(read('workspace-config.ts')).replace(/^export /gm, ''), 'WORKSPACE_VUE_CONFIG'),
+    // No workspace image named, as in a release the image Job has not published one for.
+    WORKSPACE_IMAGE_RELEASED: '',
     ...liveTool,
   };
   const lte = read('lte.ts');
@@ -192,8 +194,12 @@ test('the App: a namespace, the live-config ConfigMap, a Deployment of build and
   assert.deepEqual(build.env, [{ name: 'LIVE_WORKSPACE', value: 'lte-dx-p1' }, { name: 'NODE_OPTIONS', value: '--max_old_space_size=3072' }]);
   assert.deepEqual(serve.env, [{ name: 'LIVE_DIR', value: liveDirOf('lte-dx-p1') }, { name: 'LIVE_PORT', value: '8080' }]);
   assert.deepEqual(build.resources, { requests: { cpu: '500m', memory: '1536Mi' }, limits: { cpu: '2', memory: '4Gi' } });
-  assert.deepEqual(pod.volumes[0], { name: 'work', hostPath: { path: '/var/lib/rancher/dev-workspaces', type: 'DirectoryOrCreate' } });
-  assert.deepEqual(pod.volumes[1], { name: 'live-config', configMap: { name: LIVE_CONFIG_MAP } });
+  // The workspace's own tree, the caches and the store's objects, since multi-user P1.9b (2026-12-09): the whole
+  // trees root before.
+  assert.deepEqual(pod.volumes[0], { name: 'tree', hostPath: { path: '/var/lib/rancher/dev-workspaces/lte-dx-p1', type: 'DirectoryOrCreate' } });
+  assert.deepEqual(pod.volumes.map((v) => v.name), ['tree', 'cache-yarn', 'cache-npm', 'cache-cypress', 'cache-playwright', 'store-objects', 'live-config']);
+  assert.ok(!pod.volumes.some((v) => v.hostPath?.path === '/var/lib/rancher/dev-workspaces'), 'not the whole trees root');
+  assert.deepEqual(pod.volumes.at(-1), { name: 'live-config', configMap: { name: LIVE_CONFIG_MAP } });
   // Nothing of `${...}` is left for anything to substitute again.
   assert.doesNotMatch(JSON.stringify([namespace, config, deployment, service]), /\$\{/);
   assert.equal(deployment.metadata.labels.app, ns);
@@ -246,13 +252,17 @@ test('every existing App is unchanged: its fingerprint from the source is the on
     // The workspace boot makes the shared caches as root since 2026-11-30, which a fresh node needs (issue #138):
     // its App moved on purpose, and every workspace pod restarts once onto it.
     'lte-workspace':  '0.3.876|d832f5b4',
-    'lte-dev-server': '0.3.677|b8192775',
-    'lte-storybook':  '0.3.478|3bf55518',
+    // Multi-user P1.9b and P1.10 (2026-12-09): the dev server, Storybook, Rancher and Firefox tools mount their
+    // workspace's tree rather than the whole trees root, and their Services are ClusterIP; Firefox's port env values
+    // reach the apiserver as strings. Each moved on purpose; a tool is rendered when it starts, so nothing running
+    // restarts for it. lte-workspace stays: its uid 1000 template renders only once a release names an image.
+    'lte-dev-server': '0.3.677|b69d26fd',
+    'lte-storybook':  '0.3.478|3b3fa468',
     // The Rancher tool's admin password, made for each tool since 2026-11-28 rather than one literal default
     // (tool-password.mjs): its App moved on purpose. No lte-rancher Installation existed on the cluster then,
     // so nothing renders again.
-    'lte-rancher':    '0.3.867|bd52277d',
-    'lte-firefox':    '0.3.453|aa7204e5',
+    'lte-rancher':    '0.3.867|8f8e1ee3',
+    'lte-firefox':    '0.3.453|9a3a8d3d',
   };
 
   for (const app of [APPS.lteWorkspaceApp(), APPS.devServerToolApp(), APPS.storybookToolApp(), APPS.rancherToolApp(), APPS.firefoxToolApp()]) {
@@ -1217,7 +1227,8 @@ test('dev-api stays under its budget, grown by Phase 1\'s pieces and little else
   // About 438,400 since the Releases page's route (2026-12-04): its line moved to 445,000.
   // About 452,700 since multi-user's route guard (phase 1's P1.1, 2026-12-08): its line moved to 460,000.
   // About 483,000 since multi-user phase 1's second wave (the migrations, the proof's wiring, the tree links; 2026-12-08): its line moved to 495,000.
-  assert.ok(devApiAsSent() < 495_000, 'about 325,500, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04)');
+  // About 499,000 since multi-user phase 1's third wave (the NetworkPolicies, the grants migration, the workspace image's publication; 2026-12-08): its line moved to 515,000.
+  assert.ok(devApiAsSent() < 515_000, 'about 325,500, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04)');
   // Under 16,500 since P1 put the live slot's repository read from the settings into it (2026-11-28).
   assert.ok(share > 10_000 && share < 16_500, `Phase 1's pieces of dev-api: ${ share } bytes`);
   assert.ok(devSource.length - share - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P0B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 1's`);

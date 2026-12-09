@@ -1,5 +1,4 @@
-// What P1.12b added to the three shipped services, in bytes. Nothing yet: this file exists so the sum reads every
-// step the revised plan names, and P1.12b's builder replaces the zeros.
+// What P1.12b added to the three shipped services, in bytes: the workspace image published by the release runner.
 // Only P1.12b's builder edits this file, so steps built at the same time never touch the same line;
 // tests/multiuser-p1-share.mjs sums every step's.
 //
@@ -10,4 +9,16 @@
 // - extApi: external-services-api's shipped server (part of AFTER_P5B_EXT_SCATTERED).
 //
 // Say beside a number what it is made of, as after-p5b-share.mjs does.
-export default { devApi: 0, aggregator: 0, extApi: 0 };
+//
+// Measured (builder A, wave 3, 2026-12-08) as the shipped source with builder A's files against the same tree with
+// them as HEAD (8bb9954e01) had them, so the other builders' edits to modules dev-api shares are not counted here.
+// Whole modules are stripped as the bundler ships them; server.mjs's growth (9,436 in all) is split between the steps
+// by the size of each one's pieces without comments.
+//
+// - devApi 13,400 (13,346 measured): release-runner.mjs 7,086 (the image Job in dev-system and its script: the hash,
+//   the packages token from its Secret alone, a push only for a new hash, the image named by digest; the release
+//   Job's line in workspace-image.mjs); server.mjs about 6,260 (the image Job made from the sha's own two files for a
+//   sha on main when the token's Secret is there, followed before the release Job, which is then made with the image).
+//   The pages' reading of the released image (lte.ts, apps.ts) is builder D's and in no shipped service.
+// - aggregator 0, extApi 0.
+export default { devApi: 13_400, aggregator: 0, extApi: 0 };

@@ -84,6 +84,15 @@ export const WORKSPACE_IMAGE_CRANE = {
 /** The platform the layer is built for and appended to; the base's digest is a multi-platform index. */
 export const WORKSPACE_IMAGE_PLATFORM = 'linux/amd64';
 
+/**
+ * The image workspace pods run, by digest, or '' when this release names none. The release Job rewrites this one line
+ * after the image Job has pushed or found the image (dev-api/release-runner.mjs, decision 8 a), and the test site
+ * rewrites it to the image it imported (scripts/test-site.sh --use-image). While it is '', lte.ts and apps.ts render
+ * the workspace as before: root, the whole trees root mounted, and the toolbelt installed at boot. Once it names an
+ * image, they render the uid 1000 pod on per-tree mounts (P1.9b with P1.12b), so each workspace pod restarts once.
+ */
+export const WORKSPACE_IMAGE_RELEASED = '';
+
 /** The name an image built for a node's own containerd (the test site, decision 8 b) carries, tagged by its hash. */
 export const WORKSPACE_IMAGE_LOCAL_NAME = 'dev-extension.local/workspace';
 

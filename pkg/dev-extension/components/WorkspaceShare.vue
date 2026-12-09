@@ -4,8 +4,8 @@
 // Two kinds of build, one mechanism (previews.ts, and the dashboard-preview App in apps.ts):
 // the dashboard itself, served under /dashboard/ with the API proxied to a Rancher of your
 // choosing, and its Storybook, a plain static site. Each is its own Installation, named for
-// this workspace, listed in the sidebar under "Other apps", with a NodePort of its own. What a
-// reviewer needs is the link and, for the dashboard, an account on that Rancher; nothing of
+// this workspace, listed in the sidebar under "Other apps". What a reviewer needs is the link
+// (through this Rancher, or a public name) and an account on that Rancher; nothing of
 // the workspace's own tools is exposed, which is the point of keeping them apart.
 import AsyncButton from '@shell/components/AsyncButton';
 import LabeledSelect from '@shell/components/form/LabeledSelect';
@@ -653,38 +653,6 @@ export default {
                       @click="askCertEmail"
                     >
                       Set certificate email
-                    </UiButton>
-                  </Row>
-                  <Row
-                    v-if="stateOf(k.kind).direct && stateOf(k.kind).state === 'serving'"
-                    gap="2"
-                    align="center"
-                    wrap
-                  >
-                    <UiText
-                      size="sm"
-                      tone="muted"
-                    >
-                      Direct, no login:
-                    </UiText>
-                    <UiLink
-                      :href="stateOf(k.kind).direct"
-                      external
-                    >
-                      <UiText
-                        size="sm"
-                        tone="accent"
-                      >
-                        {{ stateOf(k.kind).direct }}
-                      </UiText>
-                    </UiLink>
-                    <UiButton
-                      variant="tertiary"
-                      size="small"
-                      :left-icon="copiedUrl === stateOf(k.kind).direct ? 'icon-checkmark' : 'icon-copy'"
-                      @click="copy(stateOf(k.kind).direct)"
-                    >
-                      {{ copiedUrl === stateOf(k.kind).direct ? 'Copied' : 'Copy link' }}
                     </UiButton>
                   </Row>
                 </Stack>

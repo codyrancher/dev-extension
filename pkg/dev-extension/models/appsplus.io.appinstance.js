@@ -14,6 +14,7 @@ import {
 import {
   renderTemplates, mergeValues, substitute, missingValues, isSet
 } from '../render';
+import { renderValuesSecretName, renderSecretValues, RENDER_VALUES_NAMESPACE } from '../render-core.mjs';
 
 /**
  * What keeps a deleted installation in the list until its things are gone.
@@ -568,10 +569,37 @@ export default class AppInstance extends SteveModel {
       return false;
     }
 
+    // Its credentials are in the values Secret it names (multi-user P1.7), written just after it is made: until that
+    // Secret can be read, and gives what the App asks for, rendering would deploy the App's defaults in their place,
+    // so the last render stands.
+    const secretValues = await this.secretValues();
+
+    if (secretValues === null || missingValues(await this.resolveApp(), this, secretValues).length) {
+      return false;
+    }
+
     await this.syncCluster();
     await this.syncBundle();
 
     return true;
+  }
+
+  /**
+   * The values this instance's values Secret gives (render-core.mjs, multi-user P1.7), read as the person each time
+   * they are rendered and not kept in the store: {} when it names none, null when the Secret cannot be read (not
+   * there yet, or not the person's to read).
+   */
+  async secretValues() {
+    const name = renderValuesSecretName(this);
+
+    if (!name) {
+      return {};
+    }
+    try {
+      return renderSecretValues(await this.$dispatch('request', { url: `/v1/secrets/${ RENDER_VALUES_NAMESPACE }/${ name }` }));
+    } catch {
+      return null;
+    }
   }
 
   get ownerReference() {
@@ -656,7 +684,12 @@ export default class AppInstance extends SteveModel {
 
     const app = await this.resolveApp();
     const source = app?.spec?.clusterTemplate?.trim() || DEFAULT_CLUSTER_TEMPLATE;
-    const values = { ...DEFAULT_CLUSTER_VALUES, ...mergeValues(app, this) };
+    const secretValues = await this.secretValues();
+
+    if (secretValues === null) {
+      throw new Error(`The values Secret ${ RENDER_VALUES_NAMESPACE }/${ renderValuesSecretName(this) } could not be read, so the cluster is not rendered.`);
+    }
+    const values = { ...DEFAULT_CLUSTER_VALUES, ...mergeValues(app, this, secretValues) };
 
     if (!isSet(values, 'cloudCredential')) {
       values.cloudCredential = await this.cloudCredentialId();
@@ -804,7 +837,12 @@ export default class AppInstance extends SteveModel {
   /** Create or update one Bundle per workspace the targets fall in, and remove any left over. */
   async syncBundle() {
     const app = await this.resolveApp();
-    const resources = renderTemplates(app, this);
+    const secretValues = await this.secretValues();
+
+    if (secretValues === null) {
+      throw new Error(`The values Secret ${ RENDER_VALUES_NAMESPACE }/${ renderValuesSecretName(this) } could not be read, so nothing is rendered.`);
+    }
+    const resources = renderTemplates(app, this, secretValues);
     const byWorkspace = await this.targetsByWorkspace();
 
     for (const [namespace, targets] of byWorkspace) {

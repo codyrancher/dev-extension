@@ -123,6 +123,8 @@ export const SITES = {
   'api.ts:saveSecretsViaSteve':                       ['fallback'],
   'api.ts:setCloudCredentialPropagate':               ['aggregator'],
   'api.ts:setCloudCredentialPropagateViaSteve':       ['fallback'],
+  'api.ts:writeInstanceValues':                       ['aggregator'],
+  'api.ts:writeInstanceValuesViaSteve':               ['fallback'],
   'apps-plus.ts:ensureAppsPlusCrds':                  ['install'],
   'install-readiness.ts:kickWaitingPods':             ['install'],
   // The fresh-install test, C4: setup's fleet check's Set it for me, agent-tls-mode as the administrator who pressed it.

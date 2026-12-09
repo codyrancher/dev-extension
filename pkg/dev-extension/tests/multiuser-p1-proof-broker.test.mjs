@@ -10,7 +10,9 @@
 //   - a helper, and the gh wrapper, hold the token only in non-dumpable processes: while a call waits on its answer,
 //     another process of the same user is refused the helper's environment and descriptors (the pipe the token
 //     leaves on among them), and gh, execute-only as the workspace image installs it, keeps it unreadable after;
-//   - a ticket that is not taken still runs the command, with no DEV_PROOF;
+//   - dev-api, through the broker's loopback port (P1.6c): the command's requests reach it with the session as
+//     x-dev-proof, a forged one replaced, bodies and slow answers streamed; anybody else's connection is refused;
+//   - a ticket that is not taken still runs the command, with no DEV_PROOF and no DEV_PROOF_API;
 //   - the command's exit status, and a signal's, are the broker's, and signals sent to it reach the command.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -60,6 +62,7 @@ async function rig(t, { slow = 0 } = {}) {
   const bin = path.join(dir, 'bin');
   const minted = [];
   const asked = [];
+  const devApiSeen = [];
 
   fs.mkdirSync(sa);
   fs.mkdirSync(bin);
@@ -108,9 +111,25 @@ async function rig(t, { slow = 0 } = {}) {
     });
   });
 
+  // dev-api, faked: it writes down what each request carried, and answers in two pieces a moment apart.
+  const devApi = await listen((req, res) => {
+    const chunks = [];
+
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      devApiSeen.push({
+        method: req.method, url: req.url, proven: req.headers[PROOF_HEADER] === SESSION, proofs: req.rawHeaders.filter((h, i) => i % 2 === 0 && h.toLowerCase() === PROOF_HEADER).length, host: req.headers.host, body: Buffer.concat(chunks).toString('utf8'),
+      });
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.write('first ');
+      setTimeout(() => res.end('second\n'), 300);
+    });
+  });
+
   t.after(async() => {
     await apiserver.close();
     await service.close();
+    await devApi.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
   // The helpers ask the broker alone: the service they would ask directly is somewhere that answers nothing.
@@ -123,11 +142,11 @@ async function rig(t, { slow = 0 } = {}) {
   fs.writeFileSync(path.join(bin, 'gh'), ghWrapperSource({ gh: path.join(dir, 'gh-real'), also: [], broker: BROKER }), { mode: 0o755 });
   // A clean environment: nothing of the pod the test runs in (no RANCHER_TOKEN, no DEV_PROOF of its own).
   const env = (ticket = GOOD) => ({
-    PATH: `${ bin }:${ process.env.PATH }`, DEV_PROOF_SERVICE: service.url, DEV_PROOF_APISERVER: apiserver.url, DEV_PROOF_SA: sa, ...(ticket ? { DEV_TICKET: ticket } : {}),
+    PATH: `${ bin }:${ process.env.PATH }`, DEV_PROOF_SERVICE: service.url, DEV_PROOF_APISERVER: apiserver.url, DEV_PROOF_SA: sa, DEV_PROOF_DEV_API: devApi.url, ...(ticket ? { DEV_TICKET: ticket } : {}),
   });
 
   return {
-    dir, bin, env, minted, asked,
+    dir, bin, env, minted, asked, devApi, devApiSeen,
   };
 }
 
@@ -328,10 +347,11 @@ test('a ticket that is not taken still runs the command, with no DEV_PROOF and n
   const at = await rig(t);
 
   for (const ticket of ['t1.cmVmdXNlZA.bm90LXNpZ25lZA', 'not a ticket at all']) {
-    const ran = await broker(at.env(ticket), ['/bin/sh', '-c', 'echo "[${DEV_PROOF:-none}] [${DEV_TICKET:-none}]"; rancher-credential-dev token; echo "helper=$?"']).done;
+    const ran = await broker(at.env(ticket), ['/bin/sh', '-c', 'echo "[${DEV_PROOF:-none}] [${DEV_TICKET:-none}]"; echo "${DEV_PROOF_API:-}"; rancher-credential-dev token; echo "helper=$?"']).done;
 
     assert.equal(ran.code, 0);
     assert.match(ran.stdout, /^\[none\] \[none\]$/m);
+    assert.doesNotMatch(ran.stdout, /127\.0\.0\.1/, 'and no dev-api port of its own');
     assert.match(ran.stdout, /^helper=1$/m);
     assert.match(ran.stderr, /the command runs without credentials/);
     assert.match(ran.stderr, /rancher-credential-dev: this command carries no proof; run it through dev-shell/);
@@ -452,4 +472,54 @@ test('the gh wrapper prefers an execute-only gh, and gives a command with no pro
 
   assert.deepEqual([set.stdout, set.stderr], ['gh=0\n', ''], 'a token the caller set is left to gh');
   assert.equal(at.asked.length, asked, 'and the broker was asked for neither');
+});
+
+test('dev-api through the loopback port: the session is added, a forged one replaced, the body and a slow answer streamed', { skip: SKIP }, async(t) => {
+  const at = await rig(t);
+  const script = [
+    'echo "api=$DEV_PROOF_API"',
+    'curl -sS "$DEV_PROOF_API/prefs/alice?x=1"',
+    `curl -sS -X PUT -H 'x-dev-proof: s1.forged.value' -H 'content-type: application/json' --data '{"a":1}' "$DEV_PROOF_API/prefs/alice"`,
+  ].join('; ');
+  const ran = await broker(at.env(), ['/bin/sh', '-c', script]).done;
+
+  assert.equal(ran.code, 0, ran.stderr);
+  const [api, first, second] = ran.stdout.trim().split('\n');
+
+  assert.match(api, /^api=http:\/\/127\.0\.0\.1:\d+$/);
+  assert.equal(first, 'first second', 'the answer streamed back whole, in its two pieces');
+  assert.equal(second, 'first second');
+  const { host } = new URL(at.devApi.url);
+
+  assert.deepEqual(at.devApiSeen, [
+    {
+      method: 'GET', url: '/prefs/alice?x=1', proven: true, proofs: 1, host, body: '',
+    },
+    {
+      method: 'PUT', url: '/prefs/alice', proven: true, proofs: 1, host, body: '{"a":1}',
+    },
+  ]);
+  assert.ok(!ran.stdout.includes(SESSION.split('.')[1]) && !ran.stderr.includes(SESSION.split('.')[1]), 'the session is never the command\'s to see');
+});
+
+test('dev-api through the loopback port: a connection from outside the command is refused, and dev-api is not asked', { skip: SKIP }, async(t) => {
+  const at = await rig(t);
+  let outsider = null;
+  const { done } = broker(at.env(), ['/bin/sh', '-c', 'echo "api=$DEV_PROOF_API"; sleep 1.5'], {
+    onLine: (line) => {
+      if (line.startsWith('api=')) {
+        // This test is the same user, on the same loopback, and not the command's descendant.
+        fetch(`${ line.slice(4) }/prefs/alice`).then(async(res) => {
+          outsider = [res.status, (await res.json()).error];
+        }, (e) => {
+          outsider = [0, String(e)];
+        });
+      }
+    },
+  });
+  const ran = await done;
+
+  assert.equal(ran.code, 0, ran.stderr);
+  assert.deepEqual(outsider, [403, 'This proof answers the command it was made for, and that command\'s own processes only.']);
+  assert.deepEqual(at.devApiSeen, []);
 });

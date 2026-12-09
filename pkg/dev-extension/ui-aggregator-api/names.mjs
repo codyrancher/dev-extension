@@ -141,12 +141,25 @@ export const UI_AGG_AGENT_CREDENTIALS = 'agentcredentials';
 export const UI_AGG_RANCHER_CREDENTIALS = 'ranchercredentials';
 export const UI_AGG_INSTALLATIONS = 'installations';
 
+/**
+ * Multi-user P1.7's resource (spec S14): `installationvalues/<name>` in dev-system (update), the values of an
+ * Installation that hold a credential, written whole into the Secret `dev-values-<name>` there. The
+ * Installation names that Secret by UI_AGG_VALUES_ANNOTATION, and what renders it (render-core.mjs) takes
+ * those values from it, so its spec.values, which anyone who may read Installations reads, holds none of them.
+ * Only the keys below: the ones S14 names, and a Rancher's `adminPassword`, its bootstrap admin's password
+ * (the coordinator's decision, 2026-12-09: it is a credential too).
+ */
+export const UI_AGG_INSTALLATION_VALUES = 'installationvalues';
+export const UI_AGG_VALUES_ANNOTATION = 'dev.rancher.io/values-secret';
+export const UI_AGG_VALUES_PREFIX = 'dev-values-';
+export const UI_AGG_VALUES_KEYS = ['adminPassword', 'agentToken', 'cloudCredentials', 'githubClientSecret', 'sourceToken'];
+
 /** The namespaces those objects are in, beside dev-system: the agent pod's, and Rancher's cloud credentials'. */
 export const UI_AGG_AGENTS_NAMESPACE = 'dev-agents';
 export const UI_AGG_CLOUD_NAMESPACE = 'cattle-global-data';
 
 /**
- * The one ClusterRole granting the five, each with the one verb it serves, aggregated into Kubernetes'
+ * The one ClusterRole granting the five (six since P1.7's installationvalues), each with the one verb it serves, aggregated into Kubernetes'
  * `edit` and `admin`, which already grant that verb on the Secrets behind four of them: whoever may
  * change those Secrets in a namespace may ask this API to, and passes the second check as themselves.
  */

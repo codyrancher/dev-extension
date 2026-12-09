@@ -31,7 +31,7 @@ import {
 import {
   UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS, UI_AGG_READERS, UI_AGG_WRITERS, UI_AGG_ANSWERED_BY,
   UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_CLOUD_NAMESPACE, UI_AGG_STREAMERS, UI_AGG_GROUP_VERSION,
-  UI_AGG_ANSWERED_HEADER,
+  UI_AGG_ANSWERED_HEADER, UI_AGG_INSTALLATION_VALUES, UI_AGG_VALUES_ANNOTATION, UI_AGG_VALUES_PREFIX,
 } from './ui-aggregator-api/names.mjs';
 import { NODE_AGENT, NODE_BROWSER } from './node-folders.mjs';
 import { UI_AGG_SERVER } from './ui-aggregator-api.generated';
@@ -443,12 +443,10 @@ export interface DevWorkspace {
   detail: string;
 }
 
-/** A workspace's Service, as it exists rather than as its template described it. */
+/** A workspace's Service, as it exists rather than as its template described it. No node port since multi-user P1.10. */
 export interface DevService {
   name: string;
   port: number;
-  /** The port it is published on the node at, when the template asked for an origin of its own. */
-  nodePort: number;
 }
 
 // Steve hands back plain JSON with no types worth importing, and narrowing it here would only
@@ -1309,35 +1307,6 @@ export async function setWorkspaceRunning(name: string, running: boolean, cluste
 }
 
 /**
- * The address a published port answers on, which is the node's own.
- *
- * This used to be `window.location.hostname`, on the argument that the browser had just reached
- * Rancher at it so it could reach a node port at it too. That argument is wrong the moment the
- * two are not the same machine, and here they never are: Rancher is reached at a name that
- * resolves on its own network and nowhere else, so every published port this product offered was
- * a link that only worked from inside. What a node port is *for* is being reachable from outside,
- * so the address has to be the node's.
- *
- * ExternalIP first and InternalIP after it, which is the order kubectl's own `-o wide` uses: a
- * cloud node has both and only the first is routable from off the cluster, and a bare-metal or
- * dev node has only the second, which is still the best address there is. Any node's will do,
- * because a NodePort is opened on every node, so this does not need to know which one the pod
- * landed on.
- *
- * Cached for the life of the page. Node addresses do not change, and this is asked once per row
- * of the Ports tab.
- */
-export const nodeAddress = source(async(): Promise<string> => {
-  const nodes = await devFetch(`${ BASE }/v1/nodes`).catch(() => null);
-  const addresses = (nodes?.data || []).flatMap((node: Json) => node.status?.addresses || []);
-  const of = (type: string) => addresses.find((entry: Json) => entry.type === type)?.address;
-
-  // The page's own host is the last resort rather than the first. It is wrong, but a row with
-  // no address at all is worse, and this is the case where the person cannot read the nodes.
-  return of('ExternalIP') || of('InternalIP') || window.location.hostname;
-}, { name: 'node-address', ttl: Infinity }) as () => Promise<string>;
-
-/**
  * Run something in the agent pod, which is the one pod that has every workspace's tree.
  *
  * The trees live on the node, under one directory the agent pod mounts (/workspaces) so that a
@@ -1623,8 +1592,7 @@ export async function workspaceService(name: string): Promise<DevService | null>
 
   return {
     name:     service.metadata?.name,
-    port:     service.spec?.ports?.[0]?.port,
-    nodePort: service.spec?.ports?.[0]?.nodePort || 0,
+    port: service.spec?.ports?.[0]?.port,
   };
 }
 
@@ -2076,25 +2044,6 @@ async function ensure(type: string, namespace: string | null, name: string, body
 }
 
 /**
- * Let one ServiceAccount read and write the shared credentials Secret, and nothing else in that
- * namespace.
- *
- * `resourceNames` is what keeps this to the one Secret: without it this would be read access to
- * every Secret in the namespace, which today is the same thing and tomorrow is not.
- */
-function credentialsRoleBinding(name: string, namespace: string): Json {
-  return {
-    apiVersion: 'rbac.authorization.k8s.io/v1',
-    kind:       'RoleBinding',
-    metadata:   { namespace: DEV_SYSTEM_NAMESPACE, name: `creds-${ name }-${ namespace }` },
-    roleRef:    {
-      apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: CREDENTIALS_SECRET
-    },
-    subjects: [{ kind: 'ServiceAccount', name, namespace }],
-  };
-}
-
-/**
  * The ServiceAccounts, roles and bindings the terminals need.
  *
  * Idempotent and create-if-missing, the way everything else this extension puts in the cluster
@@ -2141,6 +2090,13 @@ export async function ensureDevRbac(): Promise<void> {
    * in. Installed as a Rancher UI extension this page is not served by one, and asking for the
    * account anyway put it in a namespace called `barn` that is not there - a failure Settings
    * reported on every load, about something nothing was going to use.
+   *
+   * Since multi-user P1.8 (spec S9, S10) the account and its ClusterRole are made but bound to
+   * nothing: no `dev-global-terminal` ClusterRoleBinding (namespaces made and deleted, and a shell
+   * in any pod, cluster-wide) and no `creds-dev-global-terminal-<namespace>` RoleBinding to the
+   * shared Claude login. The grants migration (dev-api/migrate-p1-grants.mjs) deletes the ones an
+   * older release made, and a page that made them again would undo it on every load. The ClusterRole
+   * stays so that the migration's restore has a role to bind to again.
    */
   if (!DEV_POD_SERVED) {
     return;
@@ -2182,20 +2138,6 @@ export async function ensureDevRbac(): Promise<void> {
       },
     ],
   });
-
-  await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, GLOBAL_SERVICE_ACCOUNT, {
-    apiVersion: 'rbac.authorization.k8s.io/v1',
-    kind:       'ClusterRoleBinding',
-    metadata:   { name: GLOBAL_SERVICE_ACCOUNT },
-    roleRef:    {
-      apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: GLOBAL_SERVICE_ACCOUNT
-    },
-    subjects: [{ kind: 'ServiceAccount', name: GLOBAL_SERVICE_ACCOUNT, namespace: DEV_POD_NAMESPACE }],
-  });
-
-  const binding = credentialsRoleBinding(GLOBAL_SERVICE_ACCOUNT, DEV_POD_NAMESPACE);
-
-  await ensure('rbac.authorization.k8s.io.rolebindings', DEV_SYSTEM_NAMESPACE, binding.metadata.name, binding);
 }
 
 /**
@@ -2427,6 +2369,65 @@ async function saveSecretsViaSteve(changes: Record<string, string>): Promise<voi
 
   if (existing) {
     await devFetch(url, { method: 'PUT', body: JSON.stringify({ ...existing, data: body.data, metadata: { ...existing.metadata, labels: body.metadata.labels } }) });
+  } else {
+    await devFetch(`${ base }/v1/secrets`, { method: 'POST', body: JSON.stringify(body) });
+  }
+}
+
+/**
+ * What an Installation whose values hold a credential carries when it is made (multi-user P1.7, spec S14): the
+ * annotation naming the Secret those values live in, `dev-values-<name>` in dev-system. What renders it takes them
+ * from there, and holds the render back until the Secret is written (writeInstanceValues), so make the
+ * Installation with this, then write its values.
+ */
+export function instanceValuesAnnotation(name: string): Record<string, string> {
+  return { [UI_AGG_VALUES_ANNOTATION]: `${ UI_AGG_VALUES_PREFIX }${ name }` };
+}
+
+/**
+ * An Installation's values that hold a credential (`sourceToken`, `adminPassword`, `agentToken`,
+ * `githubClientSecret`, `cloudCredentials`), written whole into the Secret it names, never into its
+ * spec.values, which anyone who may read Installations reads (multi-user P1.7, spec S14). Through ui-aggregator-api as the person, which writes
+ * only that Secret, only for an Installation this product made that names it, and owned by it so it goes with
+ * it; through Steve, the same Secret, only while the aggregator is not there to ask.
+ */
+export async function writeInstanceValues(name: string, values: Record<string, string>): Promise<void> {
+  const data = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, encodeSecret(value)]));
+
+  await uiAggKubeWriteOr({
+    action:        `update ${ UI_AGG_INSTALLATION_VALUES }`,
+    name,
+    viaAggregator: () => devFetch(`${ clusterBase('local') }${ uiAggKubePath(UI_AGG_INSTALLATION_VALUES, { namespace: DEV_SYSTEM_NAMESPACE, name }) }`, {
+      method: 'PUT', body: JSON.stringify({ data }),
+    }),
+    viaSteve: () => writeInstanceValuesViaSteve(name, data),
+    note:     notePageWrite,
+  });
+}
+
+/** The values Secret written through Steve, as the aggregator writes it: owned by the Installation, its owner label. */
+async function writeInstanceValuesViaSteve(name: string, data: Record<string, string>): Promise<void> {
+  const base = clusterBase('local');
+  const instance = await devFetch(`${ base }/v1/${ APP_INSTANCE }s/${ name }`);
+  const secret = `${ UI_AGG_VALUES_PREFIX }${ name }`;
+  const owner = instance?.metadata?.labels?.[SECRET_OWNER_LABEL];
+  const url = `${ base }/v1/secrets/${ DEV_SYSTEM_NAMESPACE }/${ secret }`;
+  const existing = await devFetch(url).catch(() => null);
+  const metadata = {
+    ...(existing?.metadata || {}),
+    namespace:       DEV_SYSTEM_NAMESPACE,
+    name:            secret,
+    labels:          { [SECRET_KIND_LABEL]: 'values', ...(owner ? { [SECRET_OWNER_LABEL]: owner } : {}) },
+    ownerReferences: [{
+      apiVersion: 'appsplus.io/v1alpha1', kind: 'AppInstance', name, uid: instance?.metadata?.uid,
+    }],
+  };
+  const body = {
+    apiVersion: 'v1', kind: 'Secret', type: 'Opaque', metadata, data,
+  };
+
+  if (existing) {
+    await devFetch(url, { method: 'PUT', body: JSON.stringify(body) });
   } else {
     await devFetch(`${ base }/v1/secrets`, { method: 'POST', body: JSON.stringify(body) });
   }
@@ -3048,6 +3049,12 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       {
         apiGroups: [''], resources: ['services'], verbs: ['get', 'list', 'create', 'patch']
       },
+      // Multi-user P1.10 (spec S11): the NetworkPolicies in front of the agent pod, the shared browser and each
+      // tool, which dev-api writes from who owns what (dev-api/network-policies.mjs), and deletes again when a
+      // probe through the service proxy stops answering. Only ones it labeled; a rule cannot say so.
+      {
+        apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']
+      },
       // `watch` for the workspace pods the registrar reads (step 10).
       { apiGroups: [''], resources: ['pods', 'pods/log'], verbs: ['get', 'list', 'watch'] },
       /*
@@ -3075,6 +3082,14 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       // deleted workspace leaves in dev-system.
       {
         apiGroups: ['rbac.authorization.k8s.io'], resources: ['rolebindings'], verbs: ['get', 'list', 'create', 'delete']
+      },
+      // Multi-user P1.8's grants migration (dev-api/migrate-p1-grants.mjs, spec S10): it lists the cluster's
+      // bindings, deletes the stale `dev-global-terminal` one by uid, and on restore makes it again. No `bind`:
+      // the apiserver lets an account make a binding only to rights it holds itself, and dev-api holds every
+      // right in `dev-global-terminal` cluster-wide (this role and `edit`; measured with SubjectAccessReviews on
+      // 2026-12-09). With `bind` it could hand any ClusterRole, cluster-admin included, to anyone.
+      {
+        apiGroups: ['rbac.authorization.k8s.io'], resources: ['clusterrolebindings'], verbs: ['get', 'list', 'create', 'delete']
       },
       // The Fleet layer under a workspace. The teardown reconciler reads Bundles to tell a live
       // workspace from a torn-down one, and deletes a BundleDeployment orphaned by a UI delete -

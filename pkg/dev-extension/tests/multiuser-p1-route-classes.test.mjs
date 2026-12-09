@@ -83,8 +83,10 @@ test('every route carries a class, and every class is one the guard can read', (
   assert.equal(marked, routes.length);
 });
 
-test('the health check is the only route that skips the guard, and the loops still take three elements', () => {
-  assert.deepEqual(routes.filter((e) => e.cls === 'h').map((e) => `${ e.method } ${ e.source }`), ['GET ^\\/$']);
+test('the health check and the network source are the only routes that skip the guard, and the loops still take three elements', () => {
+  // The source (P1.10) is asked by dev-api itself through the apiserver's pod proxy, which forwards no credential:
+  // it answers only `{ ok: true }` and records the asking address against a nonce dev-api is waiting on.
+  assert.deepEqual(routes.filter((e) => e.cls === 'h').map((e) => `${ e.method } ${ e.source }`), ['GET ^\\/$', 'GET ^\\/system\\/network-source$']);
   assert.equal(handlerRoutes.filter((e) => e.cls === 'h').length, 0);
   assert.equal(handlerRoutes.length, (server.slice(server.indexOf('\nconst handlerRoutes = [\n'), server.indexOf('\n];\n', server.indexOf('\nconst handlerRoutes = [\n'))).match(/^ {2}\{/gm) || []).length, 'every entry read');
   // The class is read by the guard alone; the dispatch loops destructure what they always did.

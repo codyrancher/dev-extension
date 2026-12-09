@@ -23,9 +23,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   rendersInBrowser, RENDERED_FROM, RENDERED_INPUTS, RENDER_DEFINITION_STAMP, renderMissingValues, renderAppTemplates,
+  renderValuesSecretName, renderSecretValues, renderValuesHold, RENDER_VALUES_NAMESPACE,
 } from '../render-core.mjs';
 import {
   renderFingerprint, renderWanted, renderWorkspaces, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue, renderCanonical,
+  renderRollGate,
 } from '../dev-api/render-bundles.mjs';
 import { idleStops, IDLE_STOP_MS, IDLE_VIEW_MS } from '../dev-api/idle-stop.mjs';
 import { wsTokenOwnerMayHand } from '../dev-api/workspace-token-owner.mjs';
@@ -209,7 +211,7 @@ test('the Bundles wanted are the Apps Plus model\'s: one per Fleet workspace, th
   assert.deepEqual(renderMissingValues(anApp('a', '', { need: '' }), anInstallation('i', { values: { need: ' y ' } })), []);
   assert.deepEqual(renderMissingValues(anApp('a', '', { need: null }), anInstallation('i', { values: { need: '  ' } })), ['need']);
   // render.ts asks the same rule for these, so the page and dev-api agree on what needs attention.
-  assert.match(fnOf(read('render.ts'), 'export function missingValues('), /if \(!includeCluster\) \{\s+return renderMissingValues\(app, instance\);/);
+  assert.match(fnOf(read('render.ts'), 'export function missingValues('), /if \(!includeCluster\) \{\s+return renderMissingValues\(app, instance, secretValues\);/);
 });
 
 // ── dev-api's renderer and its check, run for real ───────────────────────────────────────────────
@@ -355,6 +357,14 @@ function renderer(c, { holder = true } = {}) {
     renderOwned,
     renderBundleBody,
     renderDue,
+    // Multi-user P1.7 and P1.9a: none of these Installations names a values Secret, and no gate holds a restart
+    // (both run in tests/multiuser-p1-values-render.test.mjs).
+    renderValuesSecretName,
+    renderSecretValues,
+    renderValuesHold,
+    RENDER_VALUES_NAMESPACE,
+    renderRollGate,
+    treeLinksGate:  null,
   };
   const names = Object.keys(deps);
   // eslint-disable-next-line no-new-func
@@ -1007,6 +1017,8 @@ test('static: every place the page renders or releases an Installation is limite
     'list/appsplus.io.app.vue:releaseTerminating:releaseWhenEmpty',
     // An App's save: its Installations that provision a cluster, limited below.
     'models/appsplus.io.app.js:redeployInstances:reconcile', 'models/appsplus.io.app.js:save:redeployInstances',
+    // A new Rancher's first render, once its values Secret is written (multi-user P1.7): a person's action.
+    'ranchers.ts:createRancherInstance:reconcile',
     // The Installation model itself: its own save and Redeploy, a person's action on one Installation.
     'models/appsplus.io.appinstance.js:reconcile:syncBundle', 'models/appsplus.io.appinstance.js:redeploy:reconcile', 'models/appsplus.io.appinstance.js:save:reconcile',
   ].sort());
@@ -1175,7 +1187,10 @@ test('the size budgets hold: dev-api as sent, grown by step 11\'s pieces; the ag
   const devSource = devApiSource();
   const share = step11Share(devSource);
 
-  assert.ok(share > 12_000 && share < 20_000, `step 11's pieces of dev-api: ${ share } bytes`);
+  // About 20,800 since multi-user P1.7 and P1.9a (2026-12-09): the renderer reads an Installation's values Secret,
+  // waits for one not written yet, and asks the tree-links gate before a write would restart a workspace pod. Those
+  // bytes are also in mu-p1-sizes' p1-7.mjs and p1-9a.mjs. Its line moved to 22,000.
+  assert.ok(share > 12_000 && share < 22_000, `step 11's pieces of dev-api: ${ share } bytes`);
   assert.ok(devSource.length - share - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= STEP10_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 11's`);
   for (const name of ['function renderFingerprint(', 'function wsRenderBundle(', 'const renderCheck = singleFlight(', 'function idleStops(', 'async function idleStopTick(', 'function setupTokenClaim(']) {
     assert.ok(devSource.includes(name), name);

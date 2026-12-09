@@ -17,6 +17,9 @@
 //     person's route lets it act for somebody only on a proof (P1.6c), or as the guard's workspace mode allows.
 //     What it would act as then is `asOwner`: the Installation's owner, an administrator when that owner's Rancher
 //     user is; an owner that is empty or names no Rancher user counts as nobody's, which is an administrator's.
+//     The proof is the session in `x-dev-proof` that seed/dev-proof's proxy adds to a command dev-shell ran: it
+//     holds when it is signed with dev-proof-key, is for this pod's workspace, and names the Installation's owner as
+//     it is now (as held with the placement). A proof that does not hold is no proof; why is kept for the count.
 //     A tool's namespace and a preview's are not workspaces, whatever their names look like.
 //   - service: this process's own pod, or another dev-api process. A write another process passed on is
 //     placed again by the address it first came from, since that is the caller the write belongs to.
@@ -128,16 +131,17 @@ export function callerClassPlace(pods, {
  * The classifier. Handed in: `pods(ip)` (the pods whose status.podIP is the address), `instance(name)` (an
  * Installation or null), `tool(namespace)` (whether it is a tool's), `gone(placement)` (true once the informer's
  * copy no longer holds that pod, undefined when it cannot say), `peer(ip)` (a dev-api pod's address), `users()`
- * (management.cattle.io users), `review(spec)` (a SubjectAccessReview's status), and `standingOwner()`.
+ * (management.cattle.io users), `review(spec)` (a SubjectAccessReview's status), `standingOwner()`, and
+ * `verify({ proof, workspace, owner })` (a workspace command's proof: its claims, or a throw saying why not).
  */
 export function callerClassFor({
-  pods, instance, tool = () => false, gone = () => undefined, peer = async() => false, users = async() => null, review, standingOwner = () => '',
+  pods, instance, tool = () => false, gone = () => undefined, peer = async() => false, users = async() => null, review, standingOwner = () => '', verify = null,
   agentNamespace = 'dev-agents', agentApp = 'agent', previewApp = 'dashboard-preview', now = () => Date.now(),
 }) {
   const placed = new Map();
   const admins = new Map();
   const counts = {
-    placements: 0, held: 0, dropped: 0, reviews: 0, reviewsFailed: 0, usersFailed: 0,
+    placements: 0, held: 0, dropped: 0, reviews: 0, reviewsFailed: 0, usersFailed: 0, proofs: 0, proofsRefused: 0,
   };
   let userList = { at: -Infinity, value: null, pending: null };
 
@@ -257,31 +261,60 @@ export function callerClassFor({
     };
   }
 
-  /** A workspace's pod: nobody, with the owner it may act as where the guard allows it without a proof. */
-  async function workspaceCaller(placement) {
+  /** Whether a workspace command's proof holds for this placement: its claims, or why not. */
+  async function proven(placement, proof) {
+    if (!proof) {
+      return { claims: null, why: '' };
+    }
+    try {
+      if (!verify) {
+        throw new Error('this dev-api checks no proofs');
+      }
+      const claims = await verify({ proof, workspace: placement.workspace, owner: placement.owner || '' });
+
+      counts.proofs += 1;
+
+      return { claims, why: '' };
+    } catch (e) {
+      counts.proofsRefused += 1;
+
+      return { claims: null, why: String(e?.message || e).slice(0, 160) };
+    }
+  }
+
+  /**
+   * A workspace's pod: nobody, with the owner it may act as where the guard allows it without a proof. With a proof
+   * that holds it is the person the proof names, who is that owner (the proof holds only while they are), so it acts
+   * with the owner's names and rights and nothing more.
+   */
+  async function workspaceCaller(placement, proof = '') {
     const owner = placement.owner || '';
     const user = owner ? await ownerUser(owner) : '';
+    const asOwner = {
+      names: owner ? [owner] : [],
+      // Nobody's workspace, or one whose owner label names nobody (written under an older derivation), is an
+      // administrator's: that is the spec's "an unowned record counts as an administrator's".
+      admin: user === null ? null : user === '' ? true : await adminOf({ user, groups: ['system:authenticated', 'system:cattle:authenticated'] }),
+    };
+    const { claims, why } = await proven(placement, proof);
 
     return {
       ...placement,
-      proof: null,
-      names: [],
-      admin: false,
-      asOwner: {
-        names: owner ? [owner] : [],
-        // Nobody's workspace, or one whose owner label names nobody (written under an older derivation), is an
-        // administrator's: that is the spec's "an unowned record counts as an administrator's".
-        admin: user === null ? null : user === '' ? true : await adminOf({ user, groups: ['system:authenticated', 'system:cattle:authenticated'] }),
-      },
+      proof:   claims ? { person: String(claims.p || ''), origin: String(claims.o || ''), ...(claims.c ? { conversation: String(claims.c) } : {}) } : null,
+      ...(why ? { proofRefused: why } : {}),
+      names:   claims ? asOwner.names : [],
+      admin:   claims ? asOwner.admin : false,
+      asOwner,
     };
   }
 
   /**
-   * The caller of one request: `person` (the aggregator's, or null), the connection's address, and the two
-   * headers a passed-on write carries (`hop`, `from`).
+   * The caller of one request: `person` (the aggregator's, or null), the connection's address, the two headers a
+   * passed-on write carries (`hop`, `from`), and a workspace command's `proof`, which only a workspace's pod is
+   * asked about.
    */
   async function of({
-    person: who = null, ip: address = '', hop = '', from = '',
+    person: who = null, ip: address = '', hop = '', from = '', proof = '',
   } = {}) {
     if (who) {
       return person(who);
@@ -313,7 +346,7 @@ export function callerClassFor({
       };
     }
     if (placement.class === 'workspace') {
-      return { ...(await workspaceCaller(placement)), ip, forwarded };
+      return { ...(await workspaceCaller(placement, String(proof || '').trim())), ip, forwarded };
     }
 
     return {

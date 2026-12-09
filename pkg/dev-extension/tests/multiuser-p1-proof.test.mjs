@@ -19,7 +19,9 @@ import {
   proofMint, proofRedeem, proofVerify, proofSessionCheck, proofReplayGuard, proofKeyParse, proofKeyMake, proofKeyRotate,
   PROOF_TICKET_MS, PROOF_SESSION_MS, PROOF_NONCE_MS, PROOF_HEADER, PROOF_KEY_BYTES, PROOF_ORIGINS,
 } from '../workspace-proof.mjs';
-import { credentialService, CRED_RANCHER_PATH, CRED_REDEEM_PATH } from '../ext-api/credential-service.mjs';
+import {
+  credentialService, CRED_RANCHER_PATH, CRED_REDEEM_PATH, CRED_REUSE_DEV_API,
+} from '../ext-api/credential-service.mjs';
 import { callerAuth, CALLER_AUTH_AUDIENCE } from '../ext-api/caller-auth.mjs';
 import { extHttpHandler } from '../ext-api/ext-http.mjs';
 import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
@@ -289,13 +291,16 @@ test('over HTTP: a replay is a 409, revokes the first session, and is counted fo
   const again = await at.ask('sa-alice', CRED_REDEEM_PATH, { body: ticket });
 
   assert.equal(again.status, 409);
-  assert.match(JSON.parse(again.text).error, /used already/);
+  assert.match(JSON.parse(again.text).error, /used already[\s\S]*rotate the proof key \(dev-api.s POST \/system\/proof-key\/rotate\) to end it there/);
   assert.equal((await at.ask('sa-alice', CRED_RANCHER_PATH, { proof: session })).status, 403, 'what the first redeem got is revoked');
   const report = at.credentials.report();
 
   assert.equal(report.proofs.redeemed, 1);
   assert.equal(report.proofs.reused, 1);
-  assert.deepEqual(report.proofs.lastReuse, { workspace: 'lte-alice', owner: ALICE, at: new Date(T0).toISOString() });
+  assert.deepEqual(report.proofs.lastReuse, {
+    workspace: 'lte-alice', owner: ALICE, at: new Date(T0).toISOString(), devApi: CRED_REUSE_DEV_API,
+  });
+  assert.match(CRED_REUSE_DEV_API, /POST \/system\/proof-key\/rotate/, 'dev-api revokes nothing: the key\'s rotation is what ends it there');
   assert.equal(report.proofs.revoked, 1);
 });
 

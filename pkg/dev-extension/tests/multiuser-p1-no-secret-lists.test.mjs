@@ -9,7 +9,7 @@
 //   in cattle-global-data. The manifest still reads each chosen credential by name.
 // - No page module lists Secrets: a static scan for Steve's `/v1/secrets` or `/v1/secrets/<namespace>` with no name
 //   after it (a labelSelector included), and the apiserver's `/api/v1/[namespaces/<namespace>/]secrets` the same, but
-//   for three creates and the lists sent with the metadata-only Accept (the read above, and the removal review's
+//   for four creates and the lists sent with the metadata-only Accept (the read above, and the removal review's
 //   count of the stores in install-remove.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -77,7 +77,8 @@ test('no page module lists Secrets: Steve\'s or the apiserver\'s list of Secrets
     });
   }
   assert.deepEqual(lists.sort(), [
-    // A store's create (POST), not a list.
+    // A store's create (POST), not a list; and since P1.7 an Installation's values Secret's, through Steve as the fallback.
+    'api.ts: await devFetch(`${ base }/v1/secrets`, { method: \'POST\', body: JSON.stringify(body) });',
     'api.ts: await devFetch(`${ base }/v1/secrets`, { method: \'POST\', body: JSON.stringify(body) });',
     // The certificate's Secret, created (POST).
     'certs.ts: await devFetch(`${ base }/v1/secrets`, { method: \'POST\', body: JSON.stringify(secretBody) }).catch(() => null);',

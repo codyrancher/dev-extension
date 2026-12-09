@@ -57,9 +57,12 @@ import {
   workspaceAgents, isFixWorkspace, reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, STAGE_TONE,
 } from '../stage-derive.mjs';
 import { jiraStageOf, TRIAGE_ACTIONS } from '../jira-steps.mjs';
-import { rendersInBrowser, RENDERED_FROM, RENDERED_INPUTS, RENDER_DEFINITION_STAMP, renderMissingValues } from '../render-core.mjs';
 import {
-  renderFingerprint, renderWanted, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue,
+  rendersInBrowser, RENDERED_FROM, RENDERED_INPUTS, RENDER_DEFINITION_STAMP, renderMissingValues,
+  renderValuesSecretName, renderSecretValues, renderValuesHold, RENDER_VALUES_NAMESPACE,
+} from '../render-core.mjs';
+import {
+  renderFingerprint, renderWanted, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue, renderRollGate,
 } from './render-bundles.mjs';
 import { idleStops, IDLE_STOP_MS, IDLE_VIEW_MS } from './idle-stop.mjs';
 import { stampVersion } from '../versioned-store.mjs';
@@ -72,7 +75,7 @@ import {
   credentialProofScript,
 } from '../workspace-credential.mjs';
 import {
-  proofMint, proofKeyParse, proofKeyMake, proofKeyRotate, PROOF_KEY_SECRET,
+  proofMint, proofVerify, proofKeyParse, proofKeyMake, proofKeyRotate, PROOF_KEY_SECRET, PROOF_HEADER,
 } from '../workspace-proof.mjs';
 import { personIdOf, PERSON_ID_TOKEN_SHAPE } from '../person-id.mjs';
 import { personNamespaceTokenRead, personNamespaceTokenWrite } from './person-namespace.mjs';
@@ -141,6 +144,11 @@ import { routeGuardFor, routeGuardOpenApi } from './route-guard.mjs';
 import { migrateP1For, migrateP1Counts, MIGRATE_P1_CONFIGMAP } from './migrate-p1.mjs';
 import { MIGRATE_P1_PREVIEWS } from './migrate-p1-previews.mjs';
 import { MIGRATE_P1_TOKENS } from './migrate-p1-tokens.mjs';
+import { MIGRATE_P1_GRANTS } from './migrate-p1-grants.mjs';
+import { MIGRATE_P1_VALUES } from './migrate-p1-values.mjs';
+import {
+  networkPolicyLoopFor, networkPolicyLoopReach, networkPolicyLoopSources, NETWORK_POLICY_LOOP_EVERY_MS, NETWORK_POLICY_LOOP_PROBE_MS,
+} from './network-policy-loop.mjs';
 import { secretOwnerStateOf } from './secret-owner-state.mjs';
 import { treeLinksFor, treeLinksGateFor, treeLinksShared } from './tree-links.mjs';
 import { prefsWritesFor } from './prefs-writes.mjs';
@@ -178,6 +186,7 @@ import {
   RELEASE_RUNNER_LISTED_MS, RELEASE_RUNNER_HISTORY_MAX, releaseRunnerVersions, releaseRunnerJobName, releaseRunnerShipPrompt, releaseRunnerShippedRefusal,
   releaseRunnerTake, releaseRunnerDecide, releaseRunnerLockStale, releaseRunnerJob, releaseRunnerSteps, releaseRunnerOutcome, releaseRunnerLog,
   releaseRunnerView, releaseRunnerNote, releaseRunnerRepoUrlOf,
+  releaseRunnerImageRepo, releaseRunnerImageJob, releaseRunnerImageOf, RELEASE_RUNNER_IMAGE_SECRET, RELEASE_RUNNER_IMAGE_FILES, RELEASE_RUNNER_IMAGE_NAMESPACE,
 } from './release-runner.mjs';
 import {
   RELEASE_VERIFY_SETTLING, RELEASE_VERIFY_CHECK_MS, RELEASE_VERIFY_AGGREGATOR, RELEASE_VERIFY_RESTORE_MS, releaseVerifyRechecks,
@@ -3791,6 +3800,14 @@ const OPENAPI = {
         responses:   { 200: { description: '`{ counts, unread, hash }`.' } },
       },
     },
+    '/system/network-source': {
+      get: {
+        operationId: 'networkSource',
+        summary:     'dev-api\'s own: the apiserver proxies it here so dev-api learns the apiserver\'s address toward pods (NetworkPolicies, P1.10).',
+        description: 'Answers `{ ok: true }` to anyone, and records the caller\'s address only for a request dev-api itself is waiting on.',
+        responses:   { 200: { description: '`{ ok: true }`' } },
+      },
+    },
     '/system/proof-key/rotate': {
       post: {
         operationId: 'rotateProofKey',
@@ -3933,10 +3950,12 @@ const OPENAPI = {
           'signed in and Antigravity installed, from the last /system/usage read. `callers`: the route guard\'s',
           'refusals, and `warn` while report mode is set where enforcing is the default. `proofs`: command tickets',
           'redeemed and `reused`, with `warn` once one was used twice. `rolls`: the workspaces waiting to restart',
-          'onto a new pod template, and why. `attention` counts what a person should act on. Never a value from a',
-          'store. Read at most every 15 seconds for everyone.',
+          'onto a new pod template, and why. `storeMounts`: the dev-system Deployments that read a person\'s secret',
+          'store (S24), by name, with `warn` while any does. `network`: the NetworkPolicies kept, and `rolledBack`',
+          'with `warn` for one put back because it cut its target off. `attention` counts what a person should act',
+          'on. Never a value from a store. Read at most every 15 seconds for everyone.',
         ].join('\n'),
-        responses: { 200: { description: '`{ at, release, services, github, cli, callers, proofs, rolls, attention }`' } },
+        responses: { 200: { description: '`{ at, release, services, github, cli, callers, proofs, storeMounts, network, rolls, attention }`' } },
       },
     },
     '/system/agent-tools': {
@@ -7376,6 +7395,26 @@ function substitute(node, values) {
   return node;
 }
 
+/**
+ * A tool's Service as ClusterIP whatever its template says (multi-user P1.10, S12): a NodePort put the tool on every
+ * node's address, where no NetworkPolicy of its namespace is in the way. The type is said rather than left out and
+ * the ports carry no `nodePort`, so the merge patch over a Service that was NodePort replaces its ports and changes
+ * its type in one write. The person reaches it through Rancher's service proxy, as before.
+ */
+function toolClusterIp(object) {
+  if (object?.kind !== 'Service') {
+    return object;
+  }
+  const spec = object.spec || {};
+
+  return {
+    ...object,
+    spec: {
+      ...spec, type: 'ClusterIP', ports: (spec.ports || []).map(({ nodePort, ...port }) => port),
+    },
+  };
+}
+
 /** Create it, or bring what is there up to what was asked for. */
 async function applyObject(object) {
   const base = RESOURCES[object.kind];
@@ -7392,7 +7431,7 @@ async function applyObject(object) {
   }
 
   // 409: it is already there. A merge patch rather than a replace, so a field somebody else
-  // owns on it (a nodePort the apiserver chose, say) is not taken away.
+  // owns on it (a Service's clusterIP, say) is not taken away.
   return k8s(`${ path }/${ object.metadata.name }`, { method: 'PATCH', body: JSON.stringify(object) });
 }
 
@@ -7548,9 +7587,9 @@ async function podTool(workspace, kind, fresh = false) {
     return { kind, workspace, running: false };
   }
 
-  const [deployment, service, pods, admin] = await Promise.all([
+  // The Service is not read: since P1.10 it is ClusterIP, and its address is the predictable `url` below.
+  const [deployment, pods, admin] = await Promise.all([
     k8s(`/apis/apps/v1/namespaces/${ namespace }/deployments/${ namespace }`).catch(() => null),
-    k8s(`/api/v1/namespaces/${ namespace }/services/${ namespace }`).catch(() => null),
     k8s(`/api/v1/namespaces/${ namespace }/pods`).catch(() => ({ items: [] })),
     // A Rancher tool's login: the password made for it as it started (tool-password.mjs), read from its own Secret.
     kind === 'rancher' ? k8s(`/api/v1/namespaces/${ namespace }/secrets/${ TOOL_PASSWORD_SECRET }`).catch(() => null) : null,
@@ -7590,7 +7629,6 @@ async function podTool(workspace, kind, fresh = false) {
     namespace,
     port,
     scheme,
-    nodePort: service?.spec?.ports?.[0]?.nodePort || 0,
     // How something inside the cluster reaches it - an agent's curl, the shared browser. The
     // Service and the namespace have the same name, which is what makes this predictable.
     url:      `${ scheme }://${ namespace }.${ namespace }.svc:${ port }`,
@@ -7605,7 +7643,6 @@ async function podTool(workspace, kind, fresh = false) {
     ...(TOOL_DRIVE_PORTS[kind] ? {
       bidi:     `ws://${ namespace }.${ namespace }.svc:${ TOOL_DRIVE_PORTS[kind] }/session`,
       bidiPort: TOOL_DRIVE_PORTS[kind],
-      bidiNodePort: (service?.spec?.ports || []).find((p) => p.name === 'bidi')?.nodePort || 0,
     } : {}),
     // And how a person reaches it: this Rancher's service proxy, which is the only way in to
     // the host cluster from outside. The page puts the Rancher's own address in front.
@@ -7845,7 +7882,7 @@ async function renderTool(workspace, kind, app, owner, body) {
       throw failure(500, `The ${ appId } App's ${ t.name } would create a namespace owned by nothing, which is a tool that could outlive its workspace. Refusing.`);
     }
 
-    await applyObject(rendered);
+    await applyObject(toolClusterIp(rendered));
   }
 
   console.log(`[dev-api] started the ${ kind } tool for ${ workspace }, leased for ${ lease.minutes } minutes`);
@@ -7951,6 +7988,59 @@ async function reapTools() {
   // The live UIPlugin goes with its tool, and one left with no slot at all (a stop dev-api never saw) goes too.
   await liveSlotPluginKeep({ gone: liveGone });
 }
+
+// -- NetworkPolicies (multi-user P1.10, S11) --------------------------------------------------------------------
+//
+// network-policy-loop.mjs writes network-policies.mjs's policies on the Lease holder, probing each before and after,
+// and puts back one that cut its target off. DEV_NETWORK_POLICIES=off removes them all; /system/health lists what
+// was put back.
+
+/** Where the apiserver's proxied requests come from, read off one it proxies to this pod (GET /system/network-source). */
+const networkPolicySources = networkPolicyLoopSources({
+  ask: (n) => (process.env.HOSTNAME
+    ? k8s(`/api/v1/namespaces/${ NAMESPACE }/pods/${ process.env.HOSTNAME }:${ PORT }/proxy/system/network-source?n=${ n }`, { signal: AbortSignal.timeout(NETWORK_POLICY_LOOP_PROBE_MS) })
+    : Promise.reject(new Error('this pod does not know its name'))),
+  nonce: () => crypto.randomBytes(12).toString('hex'),
+});
+
+/**
+ * What the policies are made from. A workspace is an Installation in its own `dev-<name>` namespace, previews aside
+ * (caller-class.mjs's rule). Installations that cannot be read stop the tick: with no owners, every tool would be cut
+ * off from its own workspace, which no probe through the apiserver would see.
+ */
+async function networkPolicyInputs() {
+  const instances = await installations('network policies');
+
+  if (!instances) {
+    throw new Error('the installations could not be read');
+  }
+  const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`);
+
+  return {
+    workspaces: (instances.items || []).filter((i) => i.spec?.app !== PREVIEW_APP && i.spec?.namespace === `dev-${ i.metadata?.name }`).map((i) => ({
+      name: i.metadata.name, namespace: i.spec.namespace, owner: String(i.metadata?.labels?.['dev.rancher.io/owner'] || ''),
+    })),
+    tools: (namespaces?.items || []).filter((ns) => !ns.metadata?.deletionTimestamp).map((ns) => {
+      const kind = ns.metadata?.labels?.[LABEL_TOOL] || '';
+
+      return {
+        namespace: ns.metadata.name, workspace: ns.metadata?.labels?.[LABEL_TOOL_OF] || '', kind, port: TOOL_PORTS[kind] || 0, scheme: TOOL_SCHEMES[kind] || 'http',
+      };
+    }),
+    // The shared browser is the standing owner's in phase 1, as the agent pod is (agentStandingOwner).
+    browserOwner:     String(await agentStandingOwner().catch(() => '') || '').replace(/^dev-secrets-/, ''),
+    apiserverSources: await networkPolicySources.learn(),
+  };
+}
+
+const networkPolicyLoop = networkPolicyLoopFor({
+  k8s,
+  reach:  networkPolicyLoopReach({ fetch, root: ROOT, token: TOKEN }),
+  inputs: networkPolicyInputs,
+  mode:   () => String(process.env.DEV_NETWORK_POLICIES || '').trim() || 'on',
+  holder: () => auto.holder,
+  log:    (line) => console.error(`[dev-api] network policies: ${ line }`),
+});
 
 // -- The live slot (live dev, Phase 1) --------------------------------------------------------
 //
@@ -8771,41 +8861,57 @@ async function releaseRunnerStart(state, entry) {
   });
   Object.assign(releaseRunnerHeld, { logs: {}, logsFor: '' });
   try {
-    const job = releaseRunnerJob({
-      version:  lock.version,
-      sha:      lock.sha,
-      workspace: lock.workspace,
-      repoUrl:  releaseRunnerHeld.repoUrl || undefined,
-      helper:   credentialHelperSource({ service: EXT_SERVICES_URL }),
-      gitName:  await secretFromStores('GIT_NAME').catch(() => ''),
-      gitEmail: await secretFromStores('GIT_EMAIL').catch(() => ''),
-    });
-    const at = `/apis/batch/v1/namespaces/${ namespace }/jobs`;
+    // The workspace image first, when there is a packages token: followed by releaseRunnerFollow, which makes the
+    // release Job once it is published.
+    const imageJob = await releaseRunnerImageStart(lock);
 
-    await k8s(at, { method: 'POST', body: JSON.stringify(job) }).catch(async(e) => {
-      if (e.status !== 409) {
-        throw e;
-      }
-      // One of this name from before (a branch's test of the same version, a failed try): Jobs are not replaced, so a
-      // finished one is deleted first. One still running is not this runner's to stop.
-      const old = await k8s(`${ at }/${ lock.job }`);
+    if (imageJob) {
+      releaseRunnerLockWrite({ ...lock, image: { job: imageJob, state: 'publishing' } });
+      Object.assign(state.release, { step: 'image', why: 'the workspace image is being published' });
 
-      if (old?.status?.active) {
-        throw failure(409, `${ lock.job } is still running in ${ namespace }, and no lock says whose`);
-      }
-      await k8s(`${ at }/${ lock.job }?propagationPolicy=Background`, { method: 'DELETE' }).catch(() => {});
-      for (let i = 0; i < 30 && await k8s(`${ at }/${ lock.job }`).then(() => true, () => false); i++) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
-
-      return k8s(at, { method: 'POST', body: JSON.stringify(job) });
-    });
-    state.release.why = 'the Job is starting';
-    console.log(`[dev-api] release runner: ${ lock.version } from ${ lock.sha.slice(0, 12) }: Job ${ lock.job } in ${ namespace }`);
+      return;
+    }
+    await releaseRunnerMakeJob(state, lock, '');
   } catch (e) {
     fs.rmSync(RELEASE_RUNNER_LOCK_FILE, { force: true });
     Object.assign(state.release, { state: 'failed', why: `The Job could not be made: ${ String(e?.message || e).slice(0, 300) }. Nothing was published.`, finishedAt: new Date().toISOString() });
   }
+}
+
+/** The release Job, made in the workspace's namespace; `image` is the published workspace image, or ''. */
+async function releaseRunnerMakeJob(state, lock, image) {
+  const job = releaseRunnerJob({
+    version:   lock.version,
+    sha:       lock.sha,
+    workspace: lock.workspace,
+    repoUrl:   releaseRunnerHeld.repoUrl || undefined,
+    helper:    credentialHelperSource({ service: EXT_SERVICES_URL }),
+    gitName:   await secretFromStores('GIT_NAME').catch(() => ''),
+    gitEmail:  await secretFromStores('GIT_EMAIL').catch(() => ''),
+    image,
+  });
+  const at = `/apis/batch/v1/namespaces/${ lock.namespace }/jobs`;
+
+  await k8s(at, { method: 'POST', body: JSON.stringify(job) }).catch(async(e) => {
+    if (e.status !== 409) {
+      throw e;
+    }
+    // One of this name from before (a branch's test of the same version, a failed try): Jobs are not replaced, so a
+    // finished one is deleted first. One still running is not this runner's to stop.
+    const old = await k8s(`${ at }/${ lock.job }`);
+
+    if (old?.status?.active) {
+      throw failure(409, `${ lock.job } is still running in ${ lock.namespace }, and no lock says whose`);
+    }
+    await k8s(`${ at }/${ lock.job }?propagationPolicy=Background`, { method: 'DELETE' }).catch(() => {});
+    for (let i = 0; i < 30 && await k8s(`${ at }/${ lock.job }`).then(() => true, () => false); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+
+    return k8s(at, { method: 'POST', body: JSON.stringify(job) });
+  });
+  state.release.why = 'the Job is starting';
+  console.log(`[dev-api] release runner: ${ lock.version } from ${ lock.sha.slice(0, 12) }: Job ${ lock.job } in ${ lock.namespace }${ image ? `, naming ${ image }` : '' }`);
 }
 
 /**
@@ -8820,6 +8926,11 @@ async function releaseRunnerFollow(state, lock) {
     releaseRunnerBegin(state, {
       state: 'building', version: lock.version, sha: lock.sha, workspace: lock.workspace, namespace: lock.namespace, job: lock.job, step: '', steps: [], why: '', startedAt: lock.at, log: '',
     });
+  }
+  if (lock.image?.state === 'publishing') {
+    await releaseRunnerImageFollow(state, lock);
+
+    return;
   }
   if (job === undefined) {
     releaseRunnerKick(RELEASE_RUNNER_FOLLOW_MS * 3);
@@ -8915,6 +9026,144 @@ async function releaseRunnerShipped(body, req) {
   const release = await releaseRunnerAnswer();
 
   return { release, note: releaseRunnerNote(release, sha) };
+}
+
+// -- The workspace image (multi-user P1.12b's publication; decision 8 a, D13, spec N5) -------------------------
+//
+// Published before the release Job by a Job in dev-system (release-runner.mjs, releaseRunnerImageJob), which alone
+// reads the packages token, from its Secret. dev-api only looks whether that Secret is there, by its metadata.
+
+/**
+ * The image Job made, by name, or '' when there is none to make: no packages token, no extensionRepo, a sha not on
+ * main (the package is public; the release Job refuses such a sha anyway, at its end), or a source from before the
+ * image's two files. Each '' is said in the log.
+ */
+async function releaseRunnerImageStart(lock) {
+  const say = (why) => {
+    console.log(`[dev-api] release runner: ${ lock.version }: no workspace image is published: ${ why }`);
+
+    return '';
+  };
+  const secret = await k8s(`/api/v1/namespaces/${ RELEASE_RUNNER_IMAGE_NAMESPACE }/secrets/${ RELEASE_RUNNER_IMAGE_SECRET }`, { headers: { accept: 'application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1' } }).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+
+  if (!secret) {
+    return say(`dev-system has no ${ RELEASE_RUNNER_IMAGE_SECRET } Secret`);
+  }
+  const repo = releaseRunnerRepo();
+
+  if (!releaseRunnerImageRepo(repo)) {
+    return say('extensionRepo names no owner a package can be under');
+  }
+  const compare = await githubRaw(`/repos/${ repo }/compare/main...${ lock.sha }`, 'application/vnd.github+json', { owner: '' }).then((r) => r.json()).catch(() => null);
+
+  if (!['behind', 'identical'].includes(compare?.status)) {
+    return say(`${ lock.sha.slice(0, 12) } is not on main (${ compare?.status || 'GitHub did not say' })`);
+  }
+  const files = {};
+
+  for (const [key, file] of Object.entries(RELEASE_RUNNER_IMAGE_FILES)) {
+    const text = await githubRaw(`/repos/${ repo }/contents/${ file }?ref=${ lock.sha }`, 'application/vnd.github.raw', { owner: '' }).then((r) => r.text()).catch(() => null);
+
+    if (text === null) {
+      return say(`${ lock.sha.slice(0, 12) } has no ${ file }`);
+    }
+    files[key] = text;
+  }
+  const job = releaseRunnerImageJob({
+    version: lock.version, sha: lock.sha, namespace: RELEASE_RUNNER_IMAGE_NAMESPACE, image: releaseRunnerImageRepo(repo),
+  });
+  const name = job.metadata.name;
+  const jobs = `/apis/batch/v1/namespaces/${ RELEASE_RUNNER_IMAGE_NAMESPACE }/jobs`;
+  const maps = `/api/v1/namespaces/${ RELEASE_RUNNER_IMAGE_NAMESPACE }/configmaps`;
+  const old = await k8s(`${ jobs }/${ name }`).catch(() => null);
+
+  if (old?.status?.active) {
+    throw failure(409, `${ name } is still running in ${ RELEASE_RUNNER_IMAGE_NAMESPACE }, and no lock says whose`);
+  }
+  if (old) {
+    await k8s(`${ jobs }/${ name }?propagationPolicy=Background`, { method: 'DELETE' }).catch(() => {});
+    for (let i = 0; i < 30 && await k8s(`${ jobs }/${ name }`).then(() => true, () => false); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+  await k8s(`${ maps }/${ name }`, { method: 'DELETE' }).catch(() => {});
+  const made = await k8s(jobs, { method: 'POST', body: JSON.stringify(job) });
+
+  // Its files, owned by the Job so they go with it; its pod waits for them to mount.
+  await k8s(maps, {
+    method: 'POST',
+    body:   JSON.stringify({
+      apiVersion: 'v1',
+      kind:       'ConfigMap',
+      metadata:   {
+        name, namespace: RELEASE_RUNNER_IMAGE_NAMESPACE, labels: job.metadata.labels, ownerReferences: [{ apiVersion: 'batch/v1', kind: 'Job', name, uid: made.metadata.uid }],
+      },
+      data: files,
+    }),
+  });
+  console.log(`[dev-api] release runner: ${ lock.version }: publishing the workspace image from ${ lock.sha.slice(0, 12) }: Job ${ name } in ${ RELEASE_RUNNER_IMAGE_NAMESPACE }`);
+
+  return name;
+}
+
+/**
+ * The image Job, followed: running, look again; failed, the release fails with its reason and nothing is published;
+ * done, the image it names goes into the lock and the release Job is made with it.
+ */
+async function releaseRunnerImageFollow(state, lock) {
+  const name = lock.image.job;
+  const job = await k8s(`/apis/batch/v1/namespaces/${ RELEASE_RUNNER_IMAGE_NAMESPACE }/jobs/${ name }`).catch((e) => (e.status === 404 ? null : undefined));
+
+  Object.assign(state.release, { step: 'image', steps: [] });
+  if (job === undefined) {
+    releaseRunnerKick(RELEASE_RUNNER_FOLLOW_MS * 3);
+
+    return;
+  }
+  const failedJob = !job || Number(job.status?.failed) > 0 || (job.status?.conditions || []).some((c) => c.type === 'Failed' && c.status === 'True');
+
+  if (!failedJob && !(Number(job.status?.succeeded) > 0)) {
+    state.release.why = 'image: publishing the workspace image';
+    releaseRunnerKick(5_000);
+
+    return;
+  }
+  const pods = await k8s(`/api/v1/namespaces/${ RELEASE_RUNNER_IMAGE_NAMESPACE }/pods?labelSelector=${ encodeURIComponent(`job-name=${ name }`) }`).catch(() => null);
+  const pod = (pods?.items || [])[0];
+  const log = pod ? await k8sText(`/api/v1/namespaces/${ RELEASE_RUNNER_IMAGE_NAMESPACE }/pods/${ pod.metadata.name }/log?container=image&tailLines=200`).catch(() => '') : '';
+  const image = failedJob ? null : releaseRunnerImageOf(log);
+
+  state.release.log = String(log || '').split('\n').filter((l) => l.startsWith('[release] ')).slice(-20).join('\n');
+  if (!image) {
+    const why = (String(log || '').match(/^\[release\] FAILED: (.*)$/m) || [])[1] || (job ? 'its Job ended without naming an image' : 'its Job is gone');
+
+    fs.rmSync(RELEASE_RUNNER_LOCK_FILE, { force: true });
+    Object.assign(state.release, { state: 'failed', why: `The workspace image could not be published: ${ why.slice(0, 300) }`, finishedAt: new Date().toISOString() });
+    console.log(`[dev-api] release runner: ${ lock.version } failed: the workspace image: ${ why }`);
+
+    return;
+  }
+  const next = { ...lock, at: new Date().toISOString(), image: { ...lock.image, state: 'published', ref: image.ref, pushed: image.pushed } };
+
+  releaseRunnerLockWrite(next);
+  state.release.image = { ref: image.ref, pushed: image.pushed };
+  try {
+    await releaseRunnerMakeJob(state, next, image.ref);
+  } catch (e) {
+    fs.rmSync(RELEASE_RUNNER_LOCK_FILE, { force: true });
+    Object.assign(state.release, { state: 'failed', why: `The Job could not be made: ${ String(e?.message || e).slice(0, 300) }. Nothing was published.`, finishedAt: new Date().toISOString() });
+
+    return;
+  }
+  releaseRunnerKick(RELEASE_RUNNER_FOLLOW_MS);
+}
+
+/** The lock rewritten whole by a rename, once it is held: the image phase adds what it published. */
+function releaseRunnerLockWrite(lock) {
+  const tmp = `${ RELEASE_RUNNER_LOCK_FILE }.${ process.pid }.tmp`;
+
+  fs.writeFileSync(tmp, JSON.stringify(lock));
+  fs.renameSync(tmp, RELEASE_RUNNER_LOCK_FILE);
 }
 
 // -- HTTP ------------------------------------------------------------------------------------
@@ -10641,6 +10890,12 @@ const callerClass = callerClassFor({
     method: 'POST', body: JSON.stringify({ apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec }),
   })).status,
   standingOwner:  agentStandingOwner,
+  // A workspace command's proof (P1.6c): signed with dev-proof-key (wsProofKeys, read every minute), for the pod's
+  // workspace and its owner now. ext-api's revocations of a replayed ticket's session are its own; a rotation ends
+  // every session here too.
+  verify:         ({ proof, workspace, owner }) => proofVerify({
+    crypto, keys: wsProofKeys, proof, workspace, owner,
+  }),
   agentNamespace: AGENT_NAMESPACE,
   agentApp:       AGENT_APP,
   previewApp:     PREVIEW_APP,
@@ -10648,13 +10903,14 @@ const callerClass = callerClassFor({
 
 const routeGuard = routeGuardFor({
   classify: (req) => callerClass.of({
-    person: req.devCaller || null, ip: req.socket?.remoteAddress, hop: req.headers?.[WRITE_FORWARD_HOP], from: req.headers?.[WRITE_FORWARD_FROM],
+    person: req.devCaller || null, ip: req.socket?.remoteAddress, hop: req.headers?.[WRITE_FORWARD_HOP], from: req.headers?.[WRITE_FORWARD_FROM], proof: req.headers?.[PROOF_HEADER],
   }),
   objectOf:  objectOwnerFor({ instance: installationNamed }),
   ownerUser: (owner) => callerClass.ownerUser(owner),
   tables:    () => [handlerRoutes, routes],
   setting:   () => devSettings().devApiCallerProof,
-  // A workspace's pod on a person's route without a proof (rev1, Edit 5): its owner, counted, until P1.6c.
+  // A workspace's pod on a person's route without a proof that holds (rev1, Edit 5; P1.6c): its owner and counted in
+  // compat and report, nobody in enforce.
   workspaceSetting: () => devSettings().devApiWorkspaceProof,
   // Whether the aggregator serves this cluster's pages, where an unset mode enforces once P1.4 ships: a 503 is an
   // APIService that is there and down, which is no reason to stop guarding.
@@ -10695,6 +10951,11 @@ const migrations = migrateP1For({
   migrations: [
     { ...MIGRATE_P1_PREVIEWS, deps: () => ({ k8s, instances: () => k8s(INSTANCES), groupVersion: UI_AGG_HEALTH_GROUP }) },
     ...MIGRATE_P1_TOKENS.map((m) => ({ ...m, deps: migrateP1TokenDeps })),
+    // P1.8: wsFinishNamespace no longer makes the bindings it removes, so an applied item stays applied.
+    { ...MIGRATE_P1_GRANTS, deps: () => ({ k8s }) },
+    // P1.7: the renderer reads the values Secret an Installation names (wsRenderBundle, renderCheck), so a moved
+    // Installation renders from its Secret and not from the App's defaults.
+    { ...MIGRATE_P1_VALUES, deps: () => ({ k8s, hash: (text) => crypto.createHash('sha256').update(text).digest('hex') }) },
   ],
   read: async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ MIGRATE_P1_CONFIGMAP }`).catch((e) => {
     if (e?.status === 404) {
@@ -10896,6 +11157,13 @@ const routes = [
   ['GET', /^\/$/, async() => ({ api: 'ok', release: releaseCopyState.release }), 'h'],
   // What is running and what needs a person's attention, for every page's status chip (system-health.mjs).
   ['GET', /^\/system\/health$/, async() => systemHealth.get(), 'p'],
+  // The apiserver's proxied request back to this pod (network-policy-loop.mjs): its source address is what the
+  // NetworkPolicies let in for the person's tool pages. Only a nonce this process is waiting on is recorded.
+  ['GET', /^\/system\/network-source$/, async(m, url, body, req) => {
+    networkPolicySources.seen(url.searchParams.get('n'), req?.socket?.remoteAddress);
+
+    return { ok: true };
+  }, 'h'],
   // How the agent pod's install of Claude Code is going (agents-api's /tools, seed/agent/agent-tools.mjs): what the
   // sign-in shows while it waits out a first boot's install rather than failing its pane's start (lap 6's T1).
   ['GET', /^\/system\/agent-tools$/, async() => {
@@ -18282,8 +18550,10 @@ async function wsCredentialsEarly(name) {
 
 /** How long a changed Installation is left before it is rendered: a page's save through the Apps Plus model, or the share skill, writes its own Bundle within it. */
 const RENDER_SETTLE_MS = 5_000;
-/** How long after a failed render it is tried again, when nothing about it has moved meanwhile. */
+/** How long after a failed or waiting render it is tried again, when nothing about it has moved meanwhile. */
 const RENDER_RETRY_MS = 60_000;
+/** A values Secret as metadata alone (P1.7): its uid and resourceVersion are the fingerprint's, its data is not. */
+const RENDER_VALUES_META = 'application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1';
 const FLEET_BUNDLES = (namespace) => `/apis/fleet.cattle.io/v1alpha1/namespaces/${ namespace }/bundles`;
 
 /** What has been rendered since the start, for GET /system/calls: counts by result, and the latest twenty. */
@@ -18309,13 +18579,26 @@ async function renderFleet() {
   return list ? new Map((list.items || []).map((c) => [c.metadata?.name, c.metadata?.namespace])) : null;
 }
 
+/** A render that wrote nothing and waits: noted, and for the setup a failure its step tries again. */
+function renderWaiting(name, why, detail) {
+  renderNoted(name, why, 'waiting', detail);
+  if (why === 'setup') {
+    throw new Error(detail);
+  }
+
+  return 'waiting';
+}
+
 /**
  * Render one Installation into its Bundles, the ones the Apps Plus model would write, and stamp it.
  * `why` is `setup` (the workspace's own setup, whose failures are final where nothing could change
  * them) or `changed` (the render check). Unless `force`, an Installation whose stamp is its current
  * fingerprint is left as it is. One at a time per Installation, and read fresh inside that turn, so the
  * setup's render and the check's never write one Bundle twice. Answers `wrote` (a Bundle created,
- * replaced or removed), `stamped` (the Bundles already said it), `current`, `browser` or `gone`.
+ * replaced or removed), `stamped` (the Bundles already said it), `current`, `browser`, `gone`, or
+ * `waiting`: nothing written and nothing stamped, for a values Secret not written yet (P1.7) or a pod the
+ * tree-links gate will not restart yet (P1.9a). The setup's own render throws for that, so its step is
+ * tried again; the render check asks again after RENDER_RETRY_MS.
  */
 function wsRenderBundle(name, { why = 'setup', force = false, fleetOf } = {}) {
   return wsLocked(`render:${ name }`, async() => {
@@ -18336,33 +18619,61 @@ function wsRenderBundle(name, { why = 'setup', force = false, fleetOf } = {}) {
     if (!app) {
       throw finalFailure(`There is no Apps Plus App called ${ instance.spec?.app } to render ${ name } from.`);
     }
-    const missing = renderMissingValues(app, instance);
+    // P1.7: the credentials an Installation names a values Secret for are read from it, never from spec.values.
+    // One that names a Secret not written yet (the page writes it just after the Installation) waits for it: a
+    // render without it would deploy the App's defaults in place of the credentials.
+    const valuesName = renderValuesSecretName(instance);
+    const secret = valuesName ? await k8s(`/api/v1/namespaces/${ RENDER_VALUES_NAMESPACE }/secrets/${ valuesName }`).catch((e) => (e.status === 404 ? null : Promise.reject(e))) : null;
+    const hold = renderValuesHold(instance, secret);
+
+    if (hold) {
+      return renderWaiting(name, why, `${ name } is not rendered yet: ${ hold }`);
+    }
+    const missing = renderMissingValues(app, instance, valuesName ? renderSecretValues(secret) : undefined);
 
     if (missing.length) {
-      throw finalFailure(`${ name } is not rendered: its App asks for ${ missing.join(', ') }, which neither the App nor the Installation gives.`);
+      throw finalFailure(`${ name } is not rendered: its App asks for ${ missing.join(', ') }, which neither the App, the Installation nor its values Secret gives.`);
     }
-    const fp = renderFingerprint(app, instance);
+    const fp = renderFingerprint(app, instance, secret);
     const stamps = instance.metadata?.annotations || {};
 
     if (!force && stamps[RENDERED_INPUTS] === fp) {
       return 'current';
     }
     const fleet = fleetOf === undefined ? await renderFleet() : fleetOf;
-    const wanted = renderWanted(app, instance, fleet);
+    const wanted = renderWanted(app, instance, fleet, secret);
     const bundleName = `${ APPS_PLUS_PREFIX }${ name }`;
     let wrote = 0;
 
     // The workspaces it targets first and the rest after, so a retarget makes the new Bundle before the
     // old one goes, as the model's syncBundle writes and then prunes.
     const candidates = renderCandidates(fleet);
+    const namespaces = [...new Set([...wanted.map((w) => w.namespace), ...candidates])];
+    const helds = new Map();
 
-    for (const namespace of [...new Set([...wanted.map((w) => w.namespace), ...candidates])]) {
+    // Every Bundle read and every restart asked about first, and written after (P1.9a): a workspace whose pod may
+    // not restart yet gets none of the render, and keeps its stamp, so it is asked again.
+    for (const namespace of namespaces) {
+      const held = await k8s(`${ FLEET_BUNDLES(namespace) }/${ bundleName }`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+      const want = wanted.find((w) => w.namespace === namespace);
+
+      helds.set(namespace, held);
+      if (want && held && !renderSame(held, want.spec)) {
+        const gate = await renderRollGate(treeLinksGate, app, instance, held, want.spec);
+
+        if (!gate.roll) {
+          return renderWaiting(name, why, `${ name } waits to restart its pod: ${ gate.why || gate.waiting }`);
+        }
+      }
+    }
+    for (const namespace of namespaces) {
       const url = `${ FLEET_BUNDLES(namespace) }/${ bundleName }`;
       const want = wanted.find((w) => w.namespace === namespace);
-      let held = await k8s(url).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+      let held = helds.get(namespace);
 
       if (want && !held) {
-        // Made meanwhile by whoever made the Installation: then it is compared like any other.
+        // Made meanwhile by whoever made the Installation: then it is compared like any other, and a first render
+        // restarts nothing, so the gate is not asked.
         held = await k8s(FLEET_BUNDLES(namespace), { method: 'POST', body: JSON.stringify(renderBundleBody(bundleName, instance, namespace, want.spec)) })
           .then(() => null, (e) => (e.status === 409 ? k8s(url) : Promise.reject(e)));
         wrote += held ? 0 : 1;
@@ -18391,6 +18702,22 @@ function wsRenderBundle(name, { why = 'setup', force = false, fleetOf } = {}) {
 
     return result;
   });
+}
+
+/**
+ * The values Secret an Installation names, as the fingerprint needs it (its uid and resourceVersion), by one
+ * metadata GET: null when it names none or there is none. Not watched, so dev-api's role watches no Secrets and
+ * holds none: a Secret written after its Installation is found by the check the Installation's own event sets off
+ * (RENDER_SETTLE_MS later) or by the retry of a render that waited for it, and one changed alone by the next check.
+ */
+async function renderValuesMeta(instance) {
+  const name = renderValuesSecretName(instance);
+
+  if (!name) {
+    return null;
+  }
+
+  return k8s(`/api/v1/namespaces/${ RENDER_VALUES_NAMESPACE }/secrets/${ name }`, { headers: { accept: RENDER_VALUES_META } }).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
 }
 
 /**
@@ -18423,7 +18750,7 @@ const renderCheck = singleFlight(async() => {
     if (!name || !app || rendersInBrowser(instance) || instance.metadata?.deletionTimestamp) {
       continue;
     }
-    const fp = renderFingerprint(app, instance);
+    const fp = renderFingerprint(app, instance, await renderValuesMeta(instance));
 
     if (instance.metadata?.annotations?.[RENDERED_INPUTS] === fp) {
       continue;
@@ -18440,8 +18767,12 @@ const renderCheck = singleFlight(async() => {
       fleet = await renderFleet();
     }
     try {
-      await wsRenderBundle(name, { why: 'changed', fleetOf: fleet });
-      renderState.seen.delete(name);
+      if (await wsRenderBundle(name, { why: 'changed', fleetOf: fleet }) === 'waiting') {
+        seen.due = Date.now() + RENDER_RETRY_MS;
+        next = Math.min(next, seen.due);
+      } else {
+        renderState.seen.delete(name);
+      }
     } catch (e) {
       // Held back for a value nobody gives waits for the next change; anything else is tried again later.
       seen.due = e.final ? Infinity : Date.now() + RENDER_RETRY_MS;
@@ -18604,9 +18935,10 @@ function identityBackfillReport() {
 
 /**
  * What the product adds once Fleet has made the namespace: the pod's ServiceAccount and what it
- * may do (its own namespace, and the shared claude login in dev-system), the terminal scripts, and
- * the title. Written on every setup, not only the first: the terminal scripts are this release's,
- * and a namespace a re-render recreated has lost all of it.
+ * may do (its own namespace only), the terminal scripts, and the title. Written on every setup, not
+ * only the first: the terminal scripts are this release's, and a namespace a re-render recreated has
+ * lost all of it. The account no longer gets the shared Claude login in dev-system (multi-user P1.8,
+ * S9): workspace pods run no claude, and the `grants` migration removes the bindings made before.
  */
 async function wsFinishNamespace(name, title, say) {
   const namespace = `dev-${ name }`;
@@ -18626,13 +18958,6 @@ async function wsFinishNamespace(name, title, say) {
     kind:       'RoleBinding',
     metadata:   { namespace, name: WS_SA },
     roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'edit' },
-    subjects:   [{ kind: 'ServiceAccount', name: WS_SA, namespace }],
-  });
-  await create(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ NAMESPACE }/rolebindings`, {
-    apiVersion: 'rbac.authorization.k8s.io/v1',
-    kind:       'RoleBinding',
-    metadata:   { namespace: NAMESPACE, name: `creds-${ WS_SA }-${ namespace }` },
-    roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'claude-credentials' },
     subjects:   [{ kind: 'ServiceAccount', name: WS_SA, namespace }],
   });
   // The agent pod's own copy of the terminal scripts, which is the one this release keeps.
@@ -20910,8 +21235,9 @@ const UI_AGG_HEALTH_GROUP = process.env.DEV_UI_AGG_GROUP_VERSION || '';
  */
 async function readSystemHealth() {
   const maybe = (promise) => promise.catch(() => undefined);
-  const [deployments, pods, apiServiceStatus, agentDeployment, agentPods, stores, credentials] = await Promise.all([
-    maybe(k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments`).then((l) => (l.items || []).filter((d) => SYSTEM_HEALTH_DEPLOYMENTS.some((s) => s.id === d.metadata?.name)))),
+  const [systemDeployments, pods, apiServiceStatus, agentDeployment, agentPods, stores, credentials] = await Promise.all([
+    // Every Deployment in dev-system: the services' state, and which mount a person's store (S24).
+    maybe(k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments`).then((l) => l.items || [])),
     maybe(k8s(`/api/v1/namespaces/${ NAMESPACE }/pods`).then((l) => l.items || [])),
     UI_AGG_HEALTH_GROUP ? k8s(`/apis/${ UI_AGG_HEALTH_GROUP }`).then(() => 200, (e) => Number(e?.status) || 0) : Promise.resolve(undefined),
     k8s(`/apis/apps/v1/namespaces/${ AGENT_NAMESPACE }/deployments/${ AGENT_APP }`).catch((e) => (e?.status === 404 ? null : undefined)),
@@ -20922,9 +21248,10 @@ async function readSystemHealth() {
   ]);
 
   return systemHealthOf({
-    at:      new Date().toISOString(),
-    release: releaseCopyState.release,
-    deployments,
+    at:          new Date().toISOString(),
+    release:     releaseCopyState.release,
+    deployments: systemDeployments && systemDeployments.filter((d) => SYSTEM_HEALTH_DEPLOYMENTS.some((s) => s.id === d.metadata?.name)),
+    systemDeployments,
     pods,
     apiServiceStatus,
     agentDeployment,
@@ -20934,6 +21261,7 @@ async function readSystemHealth() {
     usage:   planUsage.value,
     callers: routeGuard.recent(),
     rolls:   treeLinksGate.report(),
+    network: networkPolicyLoop.report(),
     credentials,
   });
 }
@@ -21141,6 +21469,10 @@ server.listen(PORT, () => {
 
   setTimeout(tools, 20_000);
   setInterval(tools, 60_000);
+
+  // The NetworkPolicies (P1.10), on the holder: first once the Lease has settled and the informer has the tools.
+  setTimeout(() => networkPolicyLoop.tick(), 45_000);
+  setInterval(() => networkPolicyLoop.tick(), NETWORK_POLICY_LOOP_EVERY_MS);
 
   // The shared browser's contexts: an idle workspace's closed with its tabs, and old strays in the default one.
   setInterval(() => browserContextsSweep().catch((e) => console.error('[dev-api] browser sweep failed:', e.message || e)), 5 * 60_000);

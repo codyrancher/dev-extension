@@ -9,7 +9,8 @@
 //   - the body sent on is built here from a few named fields of the request, never passed through, and
 //     each field is checked before anything is sent;
 //   - the object's name is checked: the person's own secret store, the agent pod's one credential, a
-//     cloud credential's name, an Installation this product made;
+//     cloud credential's name, an Installation this product made (and, since multi-user P1.7, the values
+//     Secret of one that names it);
 //   - of the query, only `dryRun=All` is passed on, so a dry run stays one;
 //   - every call is made through impersonate.mjs's client, so the apiserver authorizes the person a
 //     second time for the object itself, and its 403 is theirs.
@@ -22,7 +23,7 @@
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_NAMESPACE, UI_AGG_ANSWERED_BY,
   UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_AGENT_CREDENTIALS, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
-  UI_AGG_AGENTS_NAMESPACE, UI_AGG_CLOUD_NAMESPACE,
+  UI_AGG_AGENTS_NAMESPACE, UI_AGG_CLOUD_NAMESPACE, UI_AGG_INSTALLATION_VALUES, UI_AGG_VALUES_ANNOTATION, UI_AGG_VALUES_PREFIX, UI_AGG_VALUES_KEYS,
 } from './names.mjs';
 import { uiAggStatus } from './documents.mjs';
 import { uiAggFieldManager } from './workspace-scale.mjs';
@@ -128,24 +129,30 @@ async function uiAggAgentCredential({ name, body, as }) {
   if (typeof token !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(token) || ![user, tokenId].every((v) => typeof v === 'string' && /^[\w:.@-]{0,128}$/.test(v))) {
     return uiAggInvalid('spec: token (printable, at most 512), user and tokenId (names, at most 128)');
   }
-  const at = uiAggSecrets(UI_AGG_AGENTS_NAMESPACE);
-  const secret = {
-    apiVersion: 'v1', kind: 'Secret', type: 'Opaque', metadata: { namespace: UI_AGG_AGENTS_NAMESPACE, name, labels: { app: 'agent' } }, data: { token: uiAggB64(token), user: uiAggB64(user), tokenId: uiAggB64(tokenId) },
+  // Whichever tab writes last is the one that should win.
+  return uiAggPutSecret(as, UI_AGG_AGENTS_NAMESPACE, {
+    metadata: { name, labels: { app: 'agent' } }, data: { token: uiAggB64(token), user: uiAggB64(user), tokenId: uiAggB64(tokenId) },
+  }, 'replace');
+}
+
+/**
+ * A Secret written whole, replacing what was there, unconditionally, as a Secret's update may be; made when it is
+ * not there, and replaced after all when another tab made it between the two.
+ */
+async function uiAggPutSecret(as, namespace, { metadata, data }, note) {
+  const at = uiAggSecrets(namespace);
+  const body = {
+    apiVersion: 'v1', kind: 'Secret', type: 'Opaque', metadata: { namespace, ...metadata }, data,
   };
-  // Unconditional, as a Secret's update may be: whichever tab writes last is the one that should win.
   const replace = () => as({
-    method: 'PUT', path: `${ at }/${ name }`, body: secret, note: 'replace',
+    method: 'PUT', path: `${ at }/${ metadata.name }`, body, note,
   });
-  let answer = await replace();
+  const answer = await replace();
+  const made = answer.status === 404 && await as({
+    method: 'POST', path: at, body, note: 'create',
+  });
 
-  if (answer.status === 404) {
-    answer = await as({
-      method: 'POST', path: at, body: secret, note: 'create',
-    });
-    answer = answer.status === 409 ? await replace() : answer;
-  }
-
-  return answer;
+  return !made ? answer : made.status === 409 ? replace() : made;
 }
 
 /**
@@ -190,7 +197,7 @@ async function uiAggUninstall({ name, as }) {
   if (got.status !== 200) {
     return got;
   }
-  if (labels['dev.rancher.io/workspace'] !== name && labels['dev.rancher.io/app'] !== name && labels['dev.rancher.io/kind'] !== 'rancher') {
+  if (!uiAggProductMade(name, labels)) {
     return uiAggBad(403, 'Forbidden', `ui-aggregator-api removes only the Installations this product makes, and ${ name } carries none of its labels`);
   }
   const finalizers = meta.finalizers || [];
@@ -208,6 +215,51 @@ async function uiAggUninstall({ name, as }) {
   return as({ method: 'DELETE', path: at, note: 'delete' });
 }
 
+/** Whether an Installation carries this product's mark for itself, as uiAggUninstall requires. */
+function uiAggProductMade(name, labels) {
+  return labels['dev.rancher.io/workspace'] === name || labels['dev.rancher.io/app'] === name || labels['dev.rancher.io/kind'] === 'rancher';
+}
+
+/**
+ * An Installation's values that hold a credential (multi-user P1.7, spec S14): `PUT installationvalues/<name>`
+ * with `{ data: { <key>: <base64> } }`, written whole into `dev-values-<name>` in dev-system, replacing what was
+ * there. Only for an Installation this product made that already names that Secret (UI_AGG_VALUES_ANNOTATION),
+ * so the Secret is never one nothing reads; only S14's keys; and owned by the Installation, so the garbage
+ * collector takes it with it. Its owner label is the Installation's. The values are never logged or answered.
+ */
+async function uiAggInstallationValues({ name, body, as }) {
+  const secret = `${ UI_AGG_VALUES_PREFIX }${ name }`;
+  const data = body?.data;
+
+  const keys = Object.keys(uiAggIsObject(data) ? data : {});
+
+  if (!UI_AGG_LABEL.test(name) || !keys.length || keys.some((key) => !UI_AGG_VALUES_KEYS.includes(key) || typeof data[key] !== 'string' || !UI_AGG_BASE64.test(data[key]))) {
+    return uiAggInvalid(`an Installation's name, and data: base64 values of ${ UI_AGG_VALUES_KEYS } alone`);
+  }
+  const got = await as({ method: 'GET', path: `/apis/appsplus.io/v1alpha1/appinstances/${ name }` });
+  const meta = got.body?.metadata || {};
+  const owner = meta.labels?.['dev.rancher.io/owner'];
+
+  if (got.status !== 200) {
+    return got;
+  }
+  // 403 and 409, never 404: the page would take a 404 for an absent aggregator and write it the old way.
+  if (!uiAggProductMade(name, meta.labels || {})) {
+    return uiAggBad(403, 'Forbidden', `${ name } is not an Installation this product made`);
+  }
+  if (meta.annotations?.[UI_AGG_VALUES_ANNOTATION] !== secret) {
+    return uiAggBad(409, 'Conflict', `${ name } does not name ${ secret }`);
+  }
+
+  // The values the page sends last are the Installation's.
+  return uiAggPutSecret(as, UI_AGG_NAMESPACE, {
+    metadata: {
+      name: secret, labels: { 'dev.rancher.io/kind': 'values', ...(owner && { 'dev.rancher.io/owner': owner }) }, ownerReferences: [{ apiVersion: 'appsplus.io/v1alpha1', kind: 'AppInstance', name, uid: meta.uid }],
+    },
+    data,
+  }, `${ keys.length } values`);
+}
+
 /** Each resource: where it lives ('' is cluster-scoped), its one method, its kind, and what it does. */
 const UI_AGG_KUBE_WRITES = {
   [UI_AGG_SECRET_STORES]:                                    { namespace: UI_AGG_NAMESPACE, method: 'PATCH', kind: 'SecretStore', make: uiAggSecretStore },
@@ -215,6 +267,7 @@ const UI_AGG_KUBE_WRITES = {
   [UI_AGG_AGENT_CREDENTIALS]:                                { namespace: UI_AGG_AGENTS_NAMESPACE, method: 'PUT', kind: 'AgentCredential', make: uiAggAgentCredential },
   [UI_AGG_RANCHER_CREDENTIALS]:                              { namespace: UI_AGG_AGENTS_NAMESPACE, method: 'POST', kind: 'RancherCredential', make: uiAggRancherCredential },
   [UI_AGG_INSTALLATIONS]:                                    { namespace: '', method: 'DELETE', kind: 'Installation', make: uiAggUninstall },
+  [UI_AGG_INSTALLATION_VALUES]:                              { namespace: UI_AGG_NAMESPACE, method: 'PUT', kind: 'InstallationValues', make: uiAggInstallationValues },
 };
 
 const UI_AGG_KUBE_PATH = new RegExp(`^/apis/${ UI_AGG_GROUP.replace(/\./g, '\\.') }/${ UI_AGG_VERSION }/(?:namespaces/([^/]+)/)?([a-z]+)(?:/([^/]+)(?:/([a-z]+))?)?/?$`);

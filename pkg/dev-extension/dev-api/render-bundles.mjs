@@ -15,10 +15,14 @@
 // its targets and the Installation's namespace as Fleet's default; a Bundle of the Installation left in
 // a workspace it no longer targets is removed, as pruneBundles does.
 //
+// Multi-user P1.7: an Installation that names a values Secret (render-core.mjs, renderValuesSecretName) is rendered
+// with that Secret's values, is held back while the Secret is missing, and is rendered again when the Secret is
+// written. P1.9a: a render that would restart a workspace's pod waits for the roll gate (renderRollGate).
+//
 // Pure: the apiserver calls are server.mjs's (wsRenderBundle). Inlined into server.mjs, so every
 // top-level name starts with `render`/`RENDER_`.
 
-import { renderAppTemplates } from '../render-core.mjs';
+import { renderAppTemplates, renderValuesSecretName, renderSecretValues } from '../render-core.mjs';
 
 /**
  * What a render reads that is not in the App or the Installation: the renderer itself. Raised when
@@ -65,12 +69,18 @@ function renderHash(text) {
  * namespace, targets and values). Two halves, so a collision in one is not a collision in the other.
  * Its metadata is left out - the stamps live there, and a label or an annotation changes no Bundle -
  * and so is its status.
+ *
+ * One that names a values Secret (P1.7) adds the Secret it read, by uid and resourceVersion: a write of
+ * the Secret's data moves it, and so renders again. Not its data, nor a hash of it: the stamp is on the
+ * Installation, which more people may read than the Secret. An Installation that names none has the
+ * fingerprint it had before P1.7, so nothing is rendered again for the release.
  */
-export function renderFingerprint(app, instance) {
+export function renderFingerprint(app, instance, secret = null) {
   const appPart = renderCanonical({ name: app?.metadata?.name || '', spec: app?.spec || {} });
   const instancePart = renderCanonical({ name: instance?.metadata?.name || '', spec: instance?.spec || {} });
+  const values = renderValuesSecretName(instance) ? `.${ renderHash(`${ secret?.metadata?.uid || '' }/${ secret?.metadata?.resourceVersion || '' }`) }` : '';
 
-  return `${ RENDER_VERSION }.${ renderHash(appPart) }.${ renderHash(instancePart) }`;
+  return `${ RENDER_VERSION }.${ renderHash(appPart) }.${ renderHash(instancePart) }${ values }`;
 }
 
 /**
@@ -103,9 +113,12 @@ export function renderWorkspaces(instance, fleetOf) {
   return out;
 }
 
-/** The Bundles an Installation should have: `{ namespace, spec }` for each workspace its targets fall in. */
-export function renderWanted(app, instance, fleetOf) {
-  const resources = renderAppTemplates(app, instance);
+/**
+ * The Bundles an Installation should have: `{ namespace, spec }` for each workspace its targets fall in. `secret` is
+ * its values Secret as read, when it names one (render-core.mjs, renderValuesHold says when it must).
+ */
+export function renderWanted(app, instance, fleetOf, secret = null) {
+  const resources = renderAppTemplates(app, instance, renderValuesSecretName(instance) ? renderSecretValues(secret) : {});
   const defaultNamespace = instance?.spec?.namespace || RENDER_DEFAULT_NAMESPACE;
 
   return [...renderWorkspaces(instance, fleetOf)].map(([namespace, targets]) => ({ namespace, spec: { resources, targets, defaultNamespace } }));
@@ -165,4 +178,116 @@ export function renderDue(seen, fp, now, settleMs) {
   const held = seen && seen.fp === fp ? seen : { fp, due: now + settleMs };
 
   return { seen: held, render: now >= held.due };
+}
+
+// -- P1.9a: the roll gate --------------------------------------------------------------------------
+//
+// A workspace pod restarts when its Deployment's pod template changes, and P1.12b's template change must not restart
+// one while it works, before its tree's dev-shell is ready, or before the new image is on its node. The gate
+// (tree-links.mjs, treeLinksGateFor) says whether it may; this asks it, only for a render that would restart one.
+
+/** The label a workspace App carries (config/constants.ts, APP_KIND_LABEL and APP_KIND_WORKSPACE): only its pods are gated. */
+const RENDER_WORKSPACE_KIND = ['dev.rancher.io/kind', 'workspace'];
+
+/**
+ * The pod template of the Deployment in rendered resources, as the gate reads it: `{ text, spec: { containers } }`,
+ * `text` the template's lines exactly as rendered, and each container's `name` and `image`. null when there is no
+ * Deployment. Read from the YAML's lines rather than parsed, since dev-api carries no YAML parser: the workspace
+ * Apps' templates (lte.ts, apps.ts) are written by this product in one shape, a document's `kind: Deployment` at
+ * the left margin and its `template:` two spaces in under `spec:`.
+ */
+export function renderPodTemplate(resources) {
+  for (const resource of resources || []) {
+    for (const doc of String(resource?.content || '').split(/^---[ \t]*$/m)) {
+      const lines = doc.split('\n');
+
+      if (!lines.some((line) => /^kind:\s*Deployment\s*$/.test(line))) {
+        continue;
+      }
+      const at = lines.findIndex((line, i) => /^ {2}template:\s*$/.test(line) && lines.slice(0, i).some((l) => /^spec:\s*$/.test(l)));
+
+      if (at < 0) {
+        continue;
+      }
+      const block = [];
+
+      for (const line of lines.slice(at + 1)) {
+        if (line.trim() && !/^ {3}/.test(line)) {
+          break;
+        }
+        block.push(line);
+      }
+      const containers = [];
+      let list = -1;
+      let item = -1;
+
+      // `containers:`'s items: each `- ` at the items' indent starts one, and its own keys are on that line or two
+      // spaces in; anything deeper (an env list's `- name:`) is not a container's.
+      for (const line of block) {
+        const indent = line.search(/\S/);
+        const field = line.match(/^\s*(?:- )?([A-Za-z]+):\s*(\S+)\s*$/);
+
+        if (indent < 0) {
+          continue;
+        }
+        if (/^\s*containers:\s*$/.test(line)) {
+          [list, item] = [indent, -1];
+          continue;
+        }
+        if (list < 0) {
+          continue;
+        }
+        if (indent < list || (indent === list && !line.trimStart().startsWith('- '))) {
+          list = -1;
+          continue;
+        }
+        if (item < 0 && line.trimStart().startsWith('- ')) {
+          item = indent;
+        }
+        if (indent === item && line.trimStart().startsWith('- ')) {
+          containers.push({ name: '', image: '' });
+        }
+        if (containers.length && field && ['name', 'image'].includes(field[1]) && (indent === item || indent === item + 2)) {
+          containers[containers.length - 1][field[1]] = field[2].replace(/^["']|["']$/g, '');
+        }
+      }
+
+      return { text: block.join('\n').replace(/\s+$/, ''), spec: { containers } };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * The new pod template when writing `spec` over the held Bundle would restart a workspace's pod: the App is a
+ * workspace App, a Bundle is held (a first render starts a pod rather than restarting one), and the Deployment's pod
+ * template differs. null otherwise, and then nothing is asked.
+ */
+export function renderRollTemplate(app, held, spec) {
+  const [label, kind] = RENDER_WORKSPACE_KIND;
+
+  if (app?.metadata?.labels?.[label] !== kind || !held?.spec) {
+    return null;
+  }
+  const next = renderPodTemplate(spec?.resources);
+  const was = renderPodTemplate(held.spec.resources);
+
+  return next && was && next.text !== was.text ? next : null;
+}
+
+/**
+ * Whether this render may write `spec` over `held`: `{ roll: true }` when it restarts no workspace pod or the gate
+ * lets it, else the gate's `{ roll: false, waiting, why }`, and then nothing of the render is written and the running
+ * template stays until a later render asks again. `gate` is tree-links.mjs's (server.mjs's treeLinksGate); without
+ * one, nothing waits.
+ */
+export async function renderRollGate(gate, app, instance, held, spec) {
+  const template = renderRollTemplate(app, held, spec);
+
+  if (!template || !gate) {
+    return { roll: true };
+  }
+
+  return gate.check(instance?.metadata?.name || '', template);
 }

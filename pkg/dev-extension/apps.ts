@@ -27,7 +27,11 @@ import { CHANNEL } from './channel';
 import { WORKSPACE_VUE_CONFIG } from './workspace-config';
 // The leased-tooling Apps: the slim workspace and the tools it attaches. Seeded here with the
 // rest, so one pass over Apps Plus writes every definition this product owns.
-import { lteApps } from './lte';
+import {
+  lteApps, treeVolumes, treeOwnerScript, treeOwnerContainer, yamlItems, NONROOT_SECURITY, TREE_STORE_VOLUME,
+  TREE_GITHUB_CHECKOUT, TREE_MODULES,
+} from './lte';
+import { WORKSPACE_IMAGE_RELEASED } from './workspace-image.mjs';
 import { rancherSingleApp, rancherShareApp, rancherMasterApp } from './apps-rancher';
 import { labVpnApp, VPN_APP } from './apps-vpn';
 import { ensureAppsPlusCrds } from './apps-plus';
@@ -184,7 +188,7 @@ export async function workspaceInstance(store: Store, name: string): Promise<Jso
  * namespace is also set explicitly, because Fleet's default namespace for a Bundle is what an
  * App's namespaced manifests land in when they name none.
  */
-export async function createWorkspaceInstance(store: Store, name: string, appId: string, cluster: string, values: Record<string, unknown> = {}, target = cluster): Promise<void> {
+export async function createWorkspaceInstance(store: Store, name: string, appId: string, cluster: string, values: Record<string, unknown> = {}, target = cluster, annotations: Record<string, string> = {}): Promise<void> {
   requireAppsPlus(store);
 
   const namespace = `dev-${ name }`;
@@ -200,6 +204,10 @@ export async function createWorkspaceInstance(store: Store, name: string, appId:
       labels: {
         [LABEL_WORKSPACE]: name, [LABEL_APP]: appId, [LABEL_CLUSTER]: cluster, ...(owner ? { [LABEL_OWNER]: owner } : {}),
       },
+      // Only when there are some, so an Installation made without them is written as it always was. A preview names
+      // the Secret its token is kept in here (dev.rancher.io/values-secret), which the aggregator checks before it
+      // writes that Secret (multi-user P1.7).
+      ...(Object.keys(annotations).length ? { annotations: { ...annotations } } : {}),
     },
     spec: {
       app:              appId,
@@ -695,6 +703,30 @@ const WORKSPACE_SCRIPT = [
 ].join(' && ');
 
 /**
+ * The same boot as uid 1000, once this release names a workspace image (multi-user P1.9b and P1.12b, as lte.ts has
+ * it): the uid 1000 half of WORKSPACE_SCRIPT with no setpriv. The image has ffmpeg, jq, lsof, ss, tmux and kubectl,
+ * dev-api makes `.shared` (P1.9a), and the init container tree-owner gives the tree to uid 1000, makes the
+ * subPaths the browser mounts, and makes the first checkout out of the node's store.
+ */
+const WORKSPACE_SCRIPT_NONROOT = [
+  'set -e',
+  'WS=/workspaces/${install}',
+  'SHARED=/workspaces/.shared',
+  'export HOME=$WS/.home',
+  'export YARN_CACHE_FOLDER=$SHARED/yarn CYPRESS_CACHE_FOLDER=$SHARED/cypress npm_config_cache=$SHARED/npm PLAYWRIGHT_BROWSERS_PATH=$SHARED/playwright',
+  TREE_GITHUB_CHECKOUT,
+  'cd $WS/dashboard',
+  ...TREE_MODULES,
+  'rm -rf $WS/.yarn-cache $WS/.home/.cache/Cypress $WS/.home/.local/share/claude $WS/.home/.local/bin/claude 2>/dev/null || true',
+  'git update-index --no-skip-worktree vue.config.js 2>/dev/null || true',
+  'git checkout -- vue.config.js 2>/dev/null || true',
+  'exec /bin/bash /dev-config/serve.sh ${port}',
+].join(' && ');
+
+/** tree-owner's script for the all-in-one pod: the browser container mounts these subPaths of the tree. */
+const WORKSPACE_TREE_OWNER = treeOwnerScript(['.a11y/opt', '.a11y/init']);
+
+/**
  * The dev server, supervised: the container's process is this loop, not the server.
  *
  * The harness's project container ran nothing in particular; its agents started a dev server
@@ -795,7 +827,9 @@ function yamlBlock(text: string, indent: number): string {
   return text.split('\n').map((line) => (line ? pad + line : line)).join('\n');
 }
 
-export function rancherWorkspaceApp(): Json {
+export function rancherWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED): Json {
+  const nonroot = !!released;
+  const tree = treeVolumes('${install}');
   const labels = [
     `    ${ LABEL_WORKSPACE }: \${install}`,
     `    ${ LABEL_APP }: \${app}`,
@@ -826,7 +860,8 @@ export function rancherWorkspaceApp(): Json {
         // browser sidecar opens; the service proxy has to be told to speak it too, or every
         // "is it up yet" from the workspace page is a 503 and the Browser tab never appears.
         scheme:      'https',
-        image:       'node:24',
+        // The workspace image once this release names one, which the uid 1000 template needs; node:24 until.
+        image:       nonroot ? released : 'node:24',
         hostCluster: 'local',
         // The Rancher the checkout's dev server talks to. The default is the Rancher this
         // cluster belongs to - `$(NODE_IP)` is the node's address, expanded by Kubernetes in
@@ -935,12 +970,14 @@ export function rancherWorkspaceApp(): Json {
             // changes them is a pod that restarts onto them - which is what the fingerprint
             // re-render was taken to do, and did not.
             '      annotations:',
-            `        dev.rancher.io/config: ${ definitionVersion(WORKSPACE_SCRIPT + WORKSPACE_SERVE + WORKSPACE_VUE_CONFIG) }`,
+            `        dev.rancher.io/config: ${ definitionVersion((nonroot ? WORKSPACE_TREE_OWNER + WORKSPACE_SCRIPT_NONROOT : WORKSPACE_SCRIPT) + WORKSPACE_SERVE + WORKSPACE_VUE_CONFIG) }`,
             '    spec:',
             '      serviceAccountName: dev-workspace',
+            ...(nonroot ? ['      initContainers:', ...treeOwnerContainer(tree, 8, WORKSPACE_TREE_OWNER)] : []),
             '      containers:',
             '        - name: workspace',
             '          image: ${image}',
+            ...(nonroot ? NONROOT_SECURITY.map((line) => `          ${ line }`) : []),
             // What one workspace may take from the node. Without a limit a dev server was 2 GB
             // and every core it could find, times nine workspaces, on the node that also runs
             // Rancher's own k3s - which is what kept starving it. The CPU limit is two cores,
@@ -971,7 +1008,7 @@ export function rancherWorkspaceApp(): Json {
             '          command:',
             '            - /bin/sh',
             '            - -c',
-            `            - ${ JSON.stringify(WORKSPACE_SCRIPT) }`,
+            `            - ${ JSON.stringify(nonroot ? WORKSPACE_SCRIPT_NONROOT : WORKSPACE_SCRIPT) }`,
             '          ports:',
             '            - name: http',
             '              containerPort: ${port}',
@@ -1044,8 +1081,10 @@ export function rancherWorkspaceApp(): Json {
             // whole saving below is node_modules hard-linked out of a shared template. It does
             // mean a workspace can see its neighbours' trees; they are all the same person's,
             // and the agent pod has had the same view since conversations moved there.
-            '            - name: work',
-            '              mountPath: /workspaces',
+            //
+            // Until the uid 1000 template, which mounts its own tree, the caches and the store's
+            // objects at the same paths (P1.9b), and has dev-api link node_modules (P1.9a).
+            ...(nonroot ? yamlItems(tree.mounts, 12) : ['            - name: work', '              mountPath: /workspaces']),
             '            - name: dev-config',
             '              mountPath: /dev-config',
             '              readOnly: true',
@@ -1140,25 +1179,27 @@ export function rancherWorkspaceApp(): Json {
             '          volumeMounts:',
             '            - name: dshm',
             '              mountPath: /dev/shm',
-            '            - name: work',
+            `            - name: ${ nonroot ? 'tree' : 'work' }`,
             '              mountPath: /artifacts',
-            '              subPath: ${install}/artifacts',
+            `              subPath: ${ nonroot ? '' : '${install}/' }artifacts`,
             // Written by the seed (layout.mjs) into the workspace's own volume, which is why
             // they are here rather than in a ConfigMap: they are part of the same bundle as
             // the skills and the rules, and they update when those do.
-            '            - name: work',
+            `            - name: ${ nonroot ? 'tree' : 'work' }`,
             '              mountPath: /opt/a11y',
-            '              subPath: ${install}/.a11y/opt',
+            `              subPath: ${ nonroot ? '' : '${install}/' }.a11y/opt`,
             '              readOnly: true',
-            '            - name: work',
+            `            - name: ${ nonroot ? 'tree' : 'work' }`,
             '              mountPath: /custom-cont-init.d',
-            '              subPath: ${install}/.a11y/init',
+            `              subPath: ${ nonroot ? '' : '${install}/' }.a11y/init`,
             '              readOnly: true',
             '      volumes:',
-            '        - name: work',
-            '          hostPath:',
-            '            path: /var/lib/rancher/dev-workspaces',
-            '            type: DirectoryOrCreate',
+            ...(nonroot ? yamlItems([...tree.volumes, TREE_STORE_VOLUME], 8) : [
+              '        - name: work',
+              '          hostPath:',
+              '            path: /var/lib/rancher/dev-workspaces',
+              '            type: DirectoryOrCreate',
+            ]),
             '        - name: dshm',
             '          emptyDir:',
             '            medium: Memory',
@@ -1185,7 +1226,9 @@ export function rancherWorkspaceApp(): Json {
             '  labels:',
             labels,
             'spec:',
-            '  type: NodePort',
+            // ClusterIP (multi-user P1.10): the page reaches it through this Rancher's service proxy,
+            // and a NodePort put the dev server and the desktop on the node's address for anyone.
+            '  type: ClusterIP',
             '  selector:',
             '    app: ${namespace}',
             '  ports:',
@@ -1433,7 +1476,7 @@ export function dashboardPreviewApp(): Json {
             '            - name: site',
             '              mountPath: /site',
             '            - name: workspaces',
-            '              mountPath: /workspaces',
+            '              mountPath: /workspaces/${sourceDir}',
             '              readOnly: true',
             '      containers:',
             '        - name: workspace',
@@ -1450,7 +1493,7 @@ export function dashboardPreviewApp(): Json {
             '              mountPath: /etc/nginx/conf.d',
             '              readOnly: true',
             '            - name: workspaces',
-            '              mountPath: /workspaces',
+            '              mountPath: /workspaces/${sourceDir}',
             '              readOnly: true',
             // A fetched build (sourceUrl) is under /work, which nginx has to see as well.
             '            - name: work',
@@ -1467,10 +1510,12 @@ export function dashboardPreviewApp(): Json {
             '            type: DirectoryOrCreate',
             '        - name: site',
             '          emptyDir: {}',
-            // Every workspace's /workspace, for the build one of them made (see sourceDir).
+            // The one build it serves, `<workspace>/share/<kind>` (see sourceDir), read-only at the path the
+            // build script reads it at, rather than every workspace's tree (multi-user P1.9b). A preview built
+            // from `ref` names `none`, which is an empty directory under the trees root.
             '        - name: workspaces',
             '          hostPath:',
-            '            path: /var/lib/rancher/dev-workspaces',
+            '            path: /var/lib/rancher/dev-workspaces/${sourceDir}',
             '            type: DirectoryOrCreate',
             '',
           ].join('\n'),
@@ -1486,7 +1531,8 @@ export function dashboardPreviewApp(): Json {
             '  labels:',
             labels,
             'spec:',
-            '  type: NodePort',
+            // ClusterIP (multi-user P1.10): reached through the Ingress or this Rancher's service proxy.
+            '  type: ClusterIP',
             '  selector:',
             '    app: ${namespace}',
             '  ports:',
