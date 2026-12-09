@@ -252,7 +252,10 @@ test('every existing App is unchanged: its fingerprint from the source is the on
     // (tool-password.mjs): its App moved on purpose. No lte-rancher Installation existed on the cluster then,
     // so nothing renders again.
     'lte-rancher':    '0.3.867|bd52277d',
-    'lte-firefox':    '0.3.453|aa7204e5',
+    // The Firefox tool's two port env values reach the apiserver as strings since 2026-12-09 (DEV_EMPTY, lte.ts):
+    // before, dev-api rendered them as numbers and every Firefox tool was refused with a 400. Its App moved on
+    // purpose; no lte-firefox Installation was on the cluster then (none had ever started), so nothing renders again.
+    'lte-firefox':    '0.3.893|4dfb423b',
   };
 
   for (const app of [APPS.lteWorkspaceApp(), APPS.devServerToolApp(), APPS.storybookToolApp(), APPS.rancherToolApp(), APPS.firefoxToolApp()]) {

@@ -41,6 +41,15 @@ export const SCREENS = {
   'ask-single-captured-2.1.332.txt':      { type: null, ask: ['Red', 'Green', 'Blue'] },
   'ask-two-second-captured-2.1.332.txt':  { type: null, ask: ['Circle', 'Square'] },
   'ask-review-captured-2.1.332.txt':      { type: null, ask: 'review' },
+  // 2.1.339's redrawn question dialog (chat-dialog.mjs ASK_TITLE), captured from 2.1.340 at a phone's 52 columns and at 110.
+  'ask-single-multi-captured-2.1.340.txt':            { type: null, composer: false, ask: ['Fix and ship', 'Repair', 'Refetch'], ticked: [] },
+  'ask-single-multi-ticked-captured-2.1.340.txt':     { type: null, composer: false, ask: ['Fix and ship', 'Repair', 'Refetch'], ticked: ['Fix and ship', 'Refetch'] },
+  'ask-single-multi-submit-row-captured-2.1.340.txt': { type: null, composer: false, ask: ['Fix and ship', 'Repair', 'Refetch'], ticked: ['Fix and ship', 'Refetch'] },
+  'ask-multi-tab1-captured-2.1.340.txt':              { type: null, composer: false, ask: ['Branch', 'Commit', 'Push'], ticked: [] },
+  'ask-two-second-captured-2.1.340.txt':              { type: null, composer: false, ask: ['Short', 'Detailed'] },
+  'ask-single-captured-2.1.340.txt':                  { type: null, composer: false, ask: ['Small', 'Large'] },
+  'ask-review-captured-2.1.340.txt':                  { type: null, composer: false, ask: 'review', answers: [{ question: 'Git', answer: 'Commit' }, { question: 'Style', answer: 'Detailed' }] },
+  'ask-review-unanswered-captured-2.1.340.txt':       { type: null, composer: false, ask: 'review', answers: [{ question: 'Color', answer: '' }, { question: 'Shape', answer: '' }] },
   'ask-review-under-transcript.txt':      { type: null, ask: 'review', answers: [{ question: 'Pick a size', answer: 'Large' }, { question: 'Pick a shape', answer: 'Square' }] },
   'ask-single-fullscreen.txt':             { type: null, ask: ['Patch the parser (Recommended)', 'Rewrite the reader', 'Leave it'] },
   'auto-mode-footer-idle.txt':             { type: null },
@@ -130,7 +139,9 @@ export const TRANSCRIPTS = {
  */
 export const CLI_STRINGS = [
   // The question dialog (chat-dialog.mjs: paneAsk, questionStep, countdownFrom).
-  'Review your answers', 'Submit answers', 'Type something', 'Chat about this', 'Some questions are unanswered', 'auto-continue in', 'any key to stay',
+  // 'Review your answers', 'Chat about this' and 'Some questions are unanswered' went in 2.1.339; the readers
+  // still know them for an older claude, and these are what the current one draws.
+  'Submit answers', 'Type something', 'Type something else', 'Not answered', 'Space to toggle', 'auto-continue in', 'any key to stay',
   // Permission prompts and the safety check (screenDialog, permission).
   'Do you want to proceed?', 'make this edit to', 'will automatically block this request in', 'can\'t be sure it read this command', 'No, and tell Claude what to do differently',
   // Dialogs that send no Notification.

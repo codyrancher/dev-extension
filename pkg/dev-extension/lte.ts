@@ -401,6 +401,23 @@ function toolService(kind: string, port: number): Json {
 }
 
 /**
+ * The empty variable a container lists first in its env when it uses toolEnvValue. No renderer here substitutes
+ * Kubernetes' `$(...)` reference to it, and the kubelet expands that reference to nothing.
+ */
+const TOOL_ENV_EMPTY = { name: 'DEV_EMPTY', value: '' };
+
+/**
+ * An env value that is one of the App's numeric values, such as a port. dev-api renders a string that is only
+ * `${name}` as the value's own type (server.mjs, substitute), which a Service or container port needs and an env value
+ * must not have: the apiserver answers 400 to a number there. That is why no firefox tool started on 0.3.891 or
+ * before. So the placeholder follows `$(DEV_EMPTY)` (TOOL_ENV_EMPTY, which must come first in the same env list), the
+ * string reaches the apiserver as a string, and the process sees the number's digits alone.
+ */
+function toolEnvValue(name: string, value: string): Json {
+  return { name, value: `$(${ TOOL_ENV_EMPTY.name })\${${ value }}` };
+}
+
+/**
  * The pod template every tool's Deployment shares: one replica, replaced rather than rolled. `annotations` go
  * on the pod template, and only when given, so the tools that pass none render exactly as they always have.
  */
@@ -697,9 +714,10 @@ function firefoxToolApp(): Json {
               image:     '${image}',
               resources: { requests: { cpu: '200m', memory: '1Gi' }, limits: { cpu: '2', memory: '4Gi' } },
               env:       [
+                TOOL_ENV_EMPTY,
                 { name: 'PUID', value: '1000' },
                 { name: 'PGID', value: '1000' },
-                { name: 'CUSTOM_PORT', value: '${port}' },
+                toolEnvValue('CUSTOM_PORT', 'port'),
                 { name: 'TITLE', value: 'Firefox' },
                 // The flags reach the process intact - checked by reading its argv in the
                 // running image. `--remote-debugging-port` serves WebDriver BiDi here; Firefox
@@ -720,7 +738,7 @@ function firefoxToolApp(): Json {
               name:         'bidi',
               image:        '${proxyImage}',
               command:      ['node', '/proxy/proxy.js'],
-              env:          [{ name: 'BIDI_LISTEN', value: '${bidiPort}' }, { name: 'BIDI_TARGET', value: '9222' }],
+              env:          [TOOL_ENV_EMPTY, toolEnvValue('BIDI_LISTEN', 'bidiPort'), { name: 'BIDI_TARGET', value: '9222' }],
               ports:        [{ name: 'bidi', containerPort: '${bidiPort}' }],
               resources:    { requests: { cpu: '10m', memory: '32Mi' }, limits: { cpu: '200m', memory: '128Mi' } },
               volumeMounts: [{ name: 'proxy', mountPath: '/proxy', readOnly: true }],

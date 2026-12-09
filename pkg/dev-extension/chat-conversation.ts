@@ -45,7 +45,7 @@ import {
   sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS,
 } from './chat-state.mjs';
 import {
-  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer,
+  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer, chatRowOnScreen, onLastRow,
 } from './chat-dialog.mjs';
 import {
   RESTART_NONE, inTurn, restartDrops, restartFailure, restartLook, updateLine,
@@ -2630,6 +2630,12 @@ export function useConversation(source: () => ConversationSource) {
         return;
       }
       await keys('Right');
+      // 2.1.339's one multi-select question takes Right as a move to its Submit row, and Enter there
+      // submits; with several questions, Right is already the next one.
+      await wait(400);
+      if (onLastRow(await screenNow())) {
+        await keys('Enter');
+      }
     } catch (e: any) {
       error.value = e.message || String(e);
     } finally {
@@ -2667,6 +2673,18 @@ export function useConversation(source: () => ConversationSource) {
     const dialog = pane.value.dialog;
     const question = state.value.question;
 
+    // 2.1.339 has no "Chat about this": Escape declines the question and stops the turn, and the
+    // message follows as the next prompt, which is the same conversation by another door.
+    if (dialog && dialog.reply === 'clarify' && dialog.cli !== 'agy' && !chatRowOnScreen(paneText.value) && !/review your answers/i.test(paneText.value)) {
+      if (!await questionOnScreen()) {
+        throw new Error('the question is not on the terminal\'s screen yet; send again in a moment');
+      }
+      await keys('Escape');
+      if (await waitUntil(() => !pane.value.dialog && state.value.phase !== 'question')) {
+        return 'clarify';
+      }
+      throw new Error('the question did not close; answer it above, or in the terminal');
+    }
     // Before the transcript has the question: the dialog's own "Chat about this" row, by its key.
     if (dialog?.fromPane && dialog.reply === 'clarify') {
       if (dialog.kind === 'review') {

@@ -9902,7 +9902,7 @@ function detailOf(row) {
   const detail = { said: '', question: null };
 
   if (!local) {
-    return detail;
+    return hookAsk(row, detail);
   }
 
   const entries = [];
@@ -9970,6 +9970,32 @@ function detailOf(row) {
       break;
     }
   }
+
+  return hookAsk(row, detail);
+}
+
+/**
+ * The question the conversation waits on, from its hook state when the transcript has none: since
+ * Claude Code 2.1.339 a question tool's call reaches the transcript only with its answer, and without
+ * this Next up called every waiting question "Permission to give". A subagent's is not the conversation's.
+ */
+function hookAsk(row, detail) {
+  if (detail.question || !/^[\w.-]+$/.test(String(row?.id || ''))) {
+    return detail;
+  }
+  try {
+    const hook = JSON.parse(fs.readFileSync(`${ AGENT_SESSIONS }/${ row.id }.state.json`, 'utf8'));
+    const asked = hook?.permission;
+    const up = hook?.event === 'PermissionRequest' || (hook?.event === 'Notification' && hook?.notification === 'permission_prompt');
+
+    if (up && asked && QUESTION_TOOLS.has(asked.tool) && !asked.agent) {
+      detail.question = {
+        tool:    asked.tool,
+        header:  String(asked.input?.questions?.[0]?.header || (asked.tool === 'ExitPlanMode' ? 'A plan to approve' : '')).slice(0, 120),
+        options: (asked.input?.questions?.[0]?.options || []).slice(0, 4).map((o) => String(o?.label || o).slice(0, 80)),
+      };
+    }
+  } catch { /* no state file, or one caught mid-write */ }
 
   return detail;
 }

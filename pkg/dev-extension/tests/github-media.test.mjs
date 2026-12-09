@@ -220,20 +220,20 @@ const { default: UiRichText } = await import(pathToFileURL(path.join(dir, 'rich.
 const m = UiRichText.methods;
 
 /** A recording's frame as videoFrame draws it, enough of it for these methods. */
-function frame({ type = 'video/webm', plays = 'maybe' } = {}) {
+function frame({ type = 'video/webm', plays = 'maybe', alt = '' } = {}) {
   const video = {
-    tagName: 'VIDEO', controls: false, muted: true, src: '/gh-asset?url=x#t=2', played: 0, canPlayType: (t) => (t === type ? plays : ''),
+    tagName: 'VIDEO', controls: false, muted: true, src: '/gh-asset?url=x#t=2', played: 0, error: null, canPlayType: (t) => (t === type ? plays : ''),
     play() {
       this.played++;
 
       return Promise.resolve();
     },
   };
-  const way = { hidden: true };
+  const way = { hidden: true, dataset: {} };
   const mark = { removed: false, remove() { this.removed = true; } };
   const attrs = { role: 'button', tabindex: '0', title: 'Play the recording' };
   const f = {
-    dataset: { type, video: '/gh-asset?url=x' }, isConnected: true, replacedWith: null, attrs, classes: new Set(['md-video']),
+    dataset: { type, video: '/gh-asset?url=x', ...(alt ? { alt } : {}) }, isConnected: true, replacedWith: null, attrs, classes: new Set(['md-video']),
     classList: { contains: (c) => f.classes.has(c), add: (c) => f.classes.add(c) },
     removeAttribute: (a) => delete attrs[a],
     querySelector: (s) => ({ video, ':scope > video': video, ':scope > .md-video__fallback': way, ':scope > .md-video__play': mark }[s] || null),
@@ -261,16 +261,59 @@ test('UiRichText: a recording this browser cannot play (WebM on an iPhone) is it
   assert.equal(chrome.f.replacedWith, null, 'one it can play stays a player');
 });
 
-test('UiRichText: a recording that fails to load, the still or the player in it, becomes its way to GitHub', () => {
+test('UiRichText: a recording with no other address that fails to load, the still or the player in it, becomes its way to GitHub', () => {
   const { f, video, way } = frame();
   const self = vm([f]);
 
+  video.error = { code: 2, message: 'MEDIA_ELEMENT_ERROR: network error' };
   self.onMediaError({ target: video });
   assert.equal(f.replacedWith, way);
+  assert.equal(way.dataset.error, '2 MEDIA_ELEMENT_ERROR: network error', 'why, on the link, for the next person who asks');
   const img = frame();
 
   self.onMediaError({ target: { tagName: 'IMG', closest: img.f.closest } });
   assert.equal(img.f.replacedWith, null, 'a picture is not a recording');
+});
+
+// rancher/dashboard#20052 on 2026-12-09: both recordings in the description were links on a phone. Each frame had one
+// address, dev-api's copy through Rancher's proxy, and one failed load of the still made it the link before anyone pressed
+// play. GitHub's own address plays for an anonymous browser (measured: a 302 to a signed file served as video/webm in
+// ranges), so it is the second address, and the link is what is left only when both fail.
+test('a GitHub recording carries GitHub\'s own address as its second; a recording of the agent\'s own has none', () => {
+  const html = renderBody(`Before:\n\n${ VIDEO }`, { [VIDEO]: 'video/webm' });
+
+  assert.equal(/data-video="([^"]*)"/.exec(html)?.[1], proxied(VIDEO), 'dev-api\'s copy first: it also reads private attachments');
+  assert.equal(/data-alt="([^"]*)"/.exec(html)?.[1], VIDEO);
+  const own = renderBody('[[attach:demo.webm]]', {}, { pr: 7, attachments: [{ name: 'demo.webm', path: 'verify/demo.webm', kind: 'video', found: true }] });
+
+  assert.ok(player(own), 'the agent\'s recording is a player');
+  assert.doesNotMatch(own, /data-alt=/, 'with nothing else to try');
+});
+
+test('UiRichText: a recording that fails to load plays from its second address, once, and only then is the link', () => {
+  const { f, video, way } = frame({ alt: VIDEO });
+  const self = vm([f]);
+
+  video.error = { code: 4, message: 'MEDIA_ELEMENT_ERROR: Format error' };
+  self.onMediaError({ target: video });
+  assert.equal(f.replacedWith, null, 'still a player');
+  assert.equal(video.src, `${ VIDEO }#t=2`, 'the still, from GitHub');
+  assert.equal(f.dataset.video, VIDEO, 'what a press, or Fill screen, plays');
+  assert.equal(f.dataset.alt, undefined, 'tried once');
+  assert.equal(video.played, 0, 'a still is not played');
+
+  self.onMediaError({ target: video });
+  assert.equal(f.replacedWith, way, 'both failed: the link');
+  assert.equal(way.hidden, false);
+  assert.equal(way.dataset.error, '4 MEDIA_ELEMENT_ERROR: Format error');
+
+  const playing = frame({ alt: VIDEO });
+
+  playing.f.classes.add('md-video--inline');
+  self.onMediaError({ target: playing.video });
+  assert.equal(playing.video.src, VIDEO, 'a pressed recording, from the start');
+  assert.equal(playing.video.played, 1, 'and on playing');
+  assert.equal(playing.f.replacedWith, null);
 });
 
 test('UiRichText: a press nothing above took plays the recording here, with controls, inline; a taken one is left alone', async() => {

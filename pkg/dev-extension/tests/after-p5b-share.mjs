@@ -251,7 +251,10 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'function stagingHeads(', 'function stagingHeads(')
     + afterP5bPiece(src, 'async function imageCreated(', 'async function imageCreated(')
     + afterP5bPiece(src, 'const DOCS_WORK_REPOS = ', 'function docsWorkspaceOf(')
-    + afterP5bPiece(src, 'function paneStartStatus(', 'function paneStartStatus(');
+    + afterP5bPiece(src, 'function paneStartStatus(', 'function paneStartStatus(')
+    // The question a conversation waits on, from its hook state, since Claude Code 2.1.339 writes it to the
+    // transcript only with its answer (2026-12-09); detailOf's two returns calling it are in AFTER_P5B_SCATTERED's slack.
+    + afterP5bPiece(src, 'function hookAsk(', 'function hookAsk(');
 }
 
 

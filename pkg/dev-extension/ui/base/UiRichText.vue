@@ -198,23 +198,49 @@ export default {
       }
     },
 
-    /** The frame's hidden link to the recording (on GitHub, for an attachment), shown in the frame's place. */
-    mediaWayOut(frame) {
+    /**
+     * The frame's hidden link to the recording (on GitHub, for an attachment), shown in the frame's place. `why` is the
+     * browser's own reason, kept on the link as `data-error`, because a phone has no console to ask afterwards.
+     */
+    mediaWayOut(frame, why = '') {
       const way = frame.querySelector(':scope > .md-video__fallback');
 
       if (way) {
+        if (why) {
+          way.dataset.error = why;
+        }
         way.hidden = false;
         frame.replaceWith(way);
       }
     },
 
-    /** A recording that fails to load, the still's or the player's (a 413, a 502, a type it cannot decode), the same. */
+    /**
+     * A recording that fails to load, the still's or the player's (a 502, a type it cannot decode): played from the
+     * frame's other address first (videoFrame's `data-alt`, GitHub's own), once, and only when that fails too is the link
+     * shown. One failed load used to be the link at once, before anyone had pressed play.
+     */
     onMediaError(event) {
-      const frame = /^(VIDEO|SOURCE)$/.test(event.target?.tagName || '') ? event.target.closest('.md-video') : null;
+      const media = event.target;
+      const frame = /^(VIDEO|SOURCE)$/.test(media?.tagName || '') ? media.closest('.md-video') : null;
 
-      if (frame) {
-        this.mediaWayOut(frame);
+      if (!frame) {
+        return;
       }
+      const alt = frame.dataset.alt;
+
+      if (alt && media.tagName === 'VIDEO') {
+        const playing = frame.classList.contains('md-video--inline');
+
+        delete frame.dataset.alt;
+        frame.dataset.video = alt;
+        media.src = playing ? alt : `${ alt }#t=2`;
+        if (playing) {
+          media.play?.()?.catch?.(() => { /* its own controls are there to press */ });
+        }
+
+        return;
+      }
+      this.mediaWayOut(frame, media.error ? `${ media.error.code } ${ media.error.message || '' }`.trim() : '');
     },
 
     /**

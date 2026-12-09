@@ -1,1 +1,1 @@
-0.3.892	9c38f64ad4a411a1	Workspaces no longer lose parts of their git history when the shared copy of the repository is tidied up.
+0.3.893	9c38f64ad4a411a1	Claude's questions can be read and answered on a phone again, New conversation starts the CLI you pick, recordings in pull requests play inline, and the Firefox tool starts.

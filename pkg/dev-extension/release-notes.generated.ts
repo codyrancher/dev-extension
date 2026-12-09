@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.893",
+    "date": "2026-12-09",
+    "summary": "Claude's questions can be read and answered on a phone again, New conversation starts the CLI you pick, recordings in pull requests play inline, and the Firefox tool starts."
+  },
+  {
     "version": "0.3.892",
     "date": "2026-12-09",
     "summary": "Workspaces no longer lose parts of their git history when the shared copy of the repository is tidied up."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.862",
     "date": "2026-11-26",
     "summary": "The change and Pull request views are rebuilt, and the coding agent's own dialogs are answered for you."
-  },
-  {
-    "version": "0.3.861",
-    "date": "2026-11-26",
-    "summary": "Pages look the same on a phone as on a desktop, and Antigravity's helper agents are followed correctly."
   }
 ];
 
