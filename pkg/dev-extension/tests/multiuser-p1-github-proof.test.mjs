@@ -6,7 +6,8 @@
 //     route; a proof that does not hold is counted too, and still answered;
 //   - `enforce` (R3) refuses a request with no proof and answers one with its session; a workspace on another
 //     cluster is exempt (decision 11);
-//   - ext-api-install.mjs ships `report`, and the mode is read from DEV_CRED_GITHUB_PROOF;
+//   - ext-api-install.mjs ships `enforce` (R3's flip), and the mode is an administrator's explicit one when set
+//     (DEV_CRED_GITHUB_PROOF_SET, from the pod template's annotation), else the release's (DEV_CRED_GITHUB_PROOF);
 //   - the gh wrapper puts the token in gh's environment and nowhere else: no file, no argv.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +20,7 @@ import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath } from 'node:url';
 import {
-  credentialService, CRED_GIT_PATH, CRED_GH_PATH, CRED_WHOAMI_PATH, CRED_REDEEM_PATH, CRED_GITHUB_PROOF_MODES,
+  credentialService, credGithubProofMode, CRED_GIT_PATH, CRED_GH_PATH, CRED_WHOAMI_PATH, CRED_REDEEM_PATH, CRED_GITHUB_PROOF_MODES,
 } from '../ext-api/credential-service.mjs';
 import { callerAuth, CALLER_AUTH_AUDIENCE } from '../ext-api/caller-auth.mjs';
 import { extHttpHandler } from '../ext-api/ext-http.mjs';
@@ -28,7 +29,7 @@ import { callCounter } from '../call-counter.mjs';
 import {
   proofMint, proofKeyParse, proofKeyMake, PROOF_HEADER,
 } from '../workspace-proof.mjs';
-import { extApiObjects, EXT_API_GITHUB_PROOF } from '../ext-api-install.mjs';
+import { extApiObjects, EXT_API_GITHUB_PROOF, EXT_API_GITHUB_PROOF_SET } from '../ext-api-install.mjs';
 import { ghWrapperSource } from '../workspace-credential.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -136,13 +137,26 @@ test('enforce: no proof is refused, saying to use dev-shell; its session is answ
   assert.equal(at.credentials.report().proofs.noProofBy['lte-far gh'], 1);
 });
 
-test('the mode ships as report, from DEV_CRED_GITHUB_PROOF, and only its two values are taken', () => {
+test('R3: the mode ships as enforce; an explicit setting wins either way; only the two modes are taken', () => {
   assert.deepEqual(CRED_GITHUB_PROOF_MODES, ['report', 'enforce']);
-  assert.equal(EXT_API_GITHUB_PROOF, 'report');
+  assert.equal(EXT_API_GITHUB_PROOF, 'enforce');
+  assert.equal(EXT_API_GITHUB_PROOF_SET, 'dev.rancher.io/github-proof');
   const env = extApiObjects({ namespace: 'dev-system', workspacesHostPath: '/x' }).deployment.spec.template.spec.containers[0].env;
 
-  assert.deepEqual(env.find((e) => e.name === 'DEV_CRED_GITHUB_PROOF'), { name: 'DEV_CRED_GITHUB_PROOF', value: 'report' });
-  assert.match(read('ext-api/server.mjs'), /const GITHUB_PROOF = CRED_GITHUB_PROOF_MODES\.includes\(process\.env\.DEV_CRED_GITHUB_PROOF\) \? process\.env\.DEV_CRED_GITHUB_PROOF : 'report';/);
+  assert.deepEqual(env.filter((e) => e.name.startsWith('DEV_CRED_GITHUB_PROOF')), [
+    { name: 'DEV_CRED_GITHUB_PROOF', value: 'enforce' },
+    { name: 'DEV_CRED_GITHUB_PROOF_SET', valueFrom: { fieldRef: { fieldPath: "metadata.annotations['dev.rancher.io/github-proof']" } } },
+  ]);
+  assert.match(read('ext-api/server.mjs'), /const GITHUB_PROOF = credGithubProofMode\(process\.env\);/);
+  // Nothing set by hand: the annotation is absent, so the downward API gives '' and the release's mode stands.
+  assert.equal(credGithubProofMode({ DEV_CRED_GITHUB_PROOF: 'enforce', DEV_CRED_GITHUB_PROOF_SET: '' }), 'enforce');
+  // An explicit setting wins, either way.
+  assert.equal(credGithubProofMode({ DEV_CRED_GITHUB_PROOF: 'enforce', DEV_CRED_GITHUB_PROOF_SET: 'report' }), 'report');
+  assert.equal(credGithubProofMode({ DEV_CRED_GITHUB_PROOF: 'report', DEV_CRED_GITHUB_PROOF_SET: 'enforce' }), 'enforce');
+  // A value that is not a mode is no setting: the next one down decides.
+  assert.equal(credGithubProofMode({ DEV_CRED_GITHUB_PROOF: 'enforce', DEV_CRED_GITHUB_PROOF_SET: 'off' }), 'enforce');
+  assert.equal(credGithubProofMode({ DEV_CRED_GITHUB_PROOF: 'nonsense' }), 'report');
+  assert.equal(credGithubProofMode({}), 'report', 'a Deployment from before P1.6b, with neither');
   assert.equal(credentialService({ installation: async() => null, token: async() => '', viewer: async() => '' }).report().githubProof, 'report', 'the service\'s own default');
 });
 

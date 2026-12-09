@@ -31,7 +31,7 @@ import { confluenceService } from './confluence-service.mjs';
 import {
   devSettings, devSettingsFrom, devSettingsUse, devSettingsReader,
 } from '../dev-settings.mjs';
-import { credentialService, CRED_GITHUB_PROOF_MODES } from './credential-service.mjs';
+import { credentialService, credGithubProofMode } from './credential-service.mjs';
 import { proofKeyParse, PROOF_KEY_MOUNT } from '../workspace-proof.mjs';
 import {
   personIdOf, personIdNamespace, PERSON_ID_TOKEN_SECRET,
@@ -261,8 +261,8 @@ function extProofKeysRead() {
 extProofKeysRead();
 setInterval(extProofKeysRead, 30_000).unref?.();
 
-/** Whether git, gh and whoami refuse a command with no proof (P1.6b): `report` until the release that enforces it. */
-const GITHUB_PROOF = CRED_GITHUB_PROOF_MODES.includes(process.env.DEV_CRED_GITHUB_PROOF) ? process.env.DEV_CRED_GITHUB_PROOF : 'report';
+/** Whether git, gh and whoami refuse a command with no proof (P1.6b): the release's mode, or the one set by hand. */
+const GITHUB_PROOF = credGithubProofMode(process.env);
 
 const credentials = credentialService({
   installation: (name) => k8s(`/apis/appsplus.io/v1alpha1/appinstances/${ encodeURIComponent(name) }`).catch((e) => (e.status === 404 ? null : Promise.reject(e))),

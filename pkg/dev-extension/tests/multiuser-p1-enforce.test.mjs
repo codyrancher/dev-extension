@@ -123,9 +123,10 @@ test('I6: the drawer agent keeps working: its seed, its conversations, the lists
 });
 
 test('unset, the mode enforces only by default and only where the aggregator is; a set mode is the set mode', async() => {
-  assert.equal(ROUTE_GUARD_ENFORCE_BY_DEFAULT, false, 'report until the release that ships P1.4 (rev1, Edit 3)');
-  assert.equal(routeGuardMode(''), 'report');
-  assert.equal(routeGuardMode('', { local: true }), 'report', 'not by default yet');
+  assert.equal(ROUTE_GUARD_ENFORCE_BY_DEFAULT, true, 'enforcing by default since the release that ships P1.4 (rev1, Edit 3)');
+  assert.equal(routeGuardMode(''), 'report', 'not known to be where the aggregator is');
+  assert.equal(routeGuardMode('', { local: true }), 'enforce');
+  assert.equal(routeGuardMode('', { local: true, byDefault: false }), 'report', 'before that release');
   assert.equal(routeGuardMode('', { local: true, byDefault: true }), 'enforce');
   assert.equal(routeGuardMode('', { local: false, byDefault: true }), 'report', 'downstream only reports (decision 5)');
   assert.equal(routeGuardMode('report', { local: true, byDefault: true }), 'report', 'the way back in');
@@ -165,7 +166,7 @@ test('unset, the mode enforces only by default and only where the aggregator is;
   // A guard that does not enforce by default never asks, and never warns.
   let never = 0;
   const quiet = routeGuardFor({
-    classify: (req) => req.caller, objectOf: async() => ({}), ownerUser: async() => '', tables: () => TABLES, local: async() => { never += 1; return true; },
+    classify: (req) => req.caller, objectOf: async() => ({}), ownerUser: async() => '', tables: () => TABLES, local: async() => { never += 1; return true; }, byDefault: false, workspaceByDefault: false,
   });
 
   quiet.enforcing();
