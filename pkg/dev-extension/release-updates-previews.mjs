@@ -4,6 +4,7 @@
 //
 // Plain JavaScript; every top-level name starts with `releaseUpdatesPreview`.
 import { RELEASE_UPDATES_PREVIEWS } from './release-updates.mjs';
+import { RELEASE_PHASE1_R1 } from './release-floor.mjs';
 
 const N = '0.3.870';
 
@@ -277,6 +278,32 @@ export function releaseUpdatesPreviewFacts(id, base = {}) {
   case 'too-old-rancher':
     set({ rancher: 'v2.12.4', index: [{ ...index[1], version: '0.3.875', rancherRange: '>= 2.14.0' }, ...upTo(N)] });
     break;
+  case 'go-back-past-phase1':
+  case 'go-back-past-phase1-none': {
+    // Around R1 (release-floor.mjs): the release before it, R1, and the one after, each verified here in turn. On the
+    // one after, Go back offers R1 and holds back the one before; on R1 itself there is nothing left to offer.
+    const [major, minor, patch] = RELEASE_PHASE1_R1.split('.').map(Number);
+    const before = `${ major }.${ minor }.${ patch - 1 }`;
+    const after = `${ major }.${ minor }.${ patch + 1 }`;
+    const at = id === 'go-back-past-phase1' ? after : RELEASE_PHASE1_R1;
+    const around = [after, RELEASE_PHASE1_R1, before].map((version, k) => ({
+      ...index[0], version, summary: 'Fixes under the hood; nothing looks different.', created: iso((k + 1) * 86_400_000),
+    }));
+    const ran = [before, RELEASE_PHASE1_R1, after].filter((v) => v === before || v === RELEASE_PHASE1_R1 || at === after);
+
+    set({
+      ours: at, installed: at, pluginSpec: at, services: at, lastRan: at, index: around.filter((e) => ran.includes(e.version)),
+      track: {
+        ...f.track,
+        good: at,
+        listed: ran,
+        history: ran.map((version, k) => ({
+          version, outcome: 'verified', at: iso((3 - k) * 86_400_000), from: ran[k - 1] || '', why: '', by: '',
+        })),
+      },
+    });
+    break;
+  }
   case 'bundle-missing': {
     const record = releaseUpdatesPreviewRecord({ state: 'installed', at: iso(5 * 60_000), startedAt: iso(6 * 60_000) }, now);
 

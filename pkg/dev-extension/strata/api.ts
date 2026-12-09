@@ -138,14 +138,16 @@ const PAUSES_MS = [1000, 2000, 4000, 8000, 15000];
  *
  * The first page load of a new release is what rolls dev-api, so for its first few seconds the
  * old pod answers - and it has no /strata paths at all. Half a minute of patience covers the
- * roll; an answer `final` recognises (a note that really is not there) is not retried.
+ * roll; an answer `final` recognises (a note that really is not there) is not retried, and nor
+ * is a refusal (403): someone dev-api will not let read notes is told so at once, not in half a
+ * minute (phase1-design.md 5.2).
  */
 async function read<T>(get: () => Promise<T>, final: (e: Error) => boolean = () => false): Promise<T> {
   for (let k = 0; ; k++) {
     try {
       return await get();
     } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-      if (k >= PAUSES_MS.length || final(e)) {
+      if (k >= PAUSES_MS.length || e?.status === 403 || final(e)) {
         throw e;
       }
       await new Promise((resolve) => setTimeout(resolve, PAUSES_MS[k]));

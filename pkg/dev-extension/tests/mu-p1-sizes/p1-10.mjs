@@ -21,4 +21,6 @@
 //   inputs and timers, GET /system/network-source and its spec, tool Services forced to ClusterIP, toolState without
 //   its node ports, `network` on the health check); system-health.mjs about 1,000 (`network` and its warning).
 // - aggregator 0, extApi 0.
-export default { devApi: 20_100, aggregator: 0, extApi: 0 };
+// - devApi +550 (529 measured, 2026-12-09): system-health.mjs warns when the NetworkPolicy self-check refuses a
+//   tick (network.failed), naming the tools.
+export default { devApi: 20_650, aggregator: 0, extApi: 0 };

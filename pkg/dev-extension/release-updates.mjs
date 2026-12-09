@@ -11,6 +11,7 @@
 import { releaseInstallCompare, RELEASE_INSTALL_STALE_MS } from './release-install.mjs';
 import { releaseNotesForbiddenIn, RELEASE_NOTES_PERSON_FORBIDDEN } from './release-notes.mjs';
 import { RELEASE_TRACK_ROWS as RELEASE_UPDATES_TRACKED } from './release-track.mjs';
+import { releasePhase1Floor, releasePhase1Keep } from './release-floor.mjs';
 
 /** The four rows a person reads (the design's 2.3): the services release-track.mjs checks, named and linked. */
 export const RELEASE_TRACK_ROWS = RELEASE_UPDATES_TRACKED.map((row) => ({
@@ -72,7 +73,8 @@ export const RELEASE_UPDATES_FAILURES = [
 ];
 export const RELEASE_UPDATES_PREVIEWS = [
   'current', 'available', 'available-agent', 'available-skip', 'installing', 'continuing', 'installed', 'rolling', 'rolling-slow', 'running',
-  'going-back', 'went-back', 'paused', 'history', 'member-available', 'member-first', 'member-paused', ...RELEASE_UPDATES_FAILURES,
+  'going-back', 'went-back', 'paused', 'history', 'member-available', 'member-first', 'member-paused', 'go-back-past-phase1', 'go-back-past-phase1-none',
+  ...RELEASE_UPDATES_FAILURES,
 ];
 
 /** Failures that need a press and count toward the bell (U38, A2). */
@@ -444,6 +446,11 @@ function caretOf(...groups) {
   return out;
 }
 
+/** Under Go back's versions when release-floor.mjs held some back (phase1-design.md, section 7). */
+export function releaseUpdatesFloorLine(floor) {
+  return `Versions older than ${ floor } aren't offered. Some of your workspaces, Ranchers and previews would stop working on them.`;
+}
+
 /**
  * Everything Settings → Dev version and the inbox say, from the facts (release-updates.ts):
  *   role          'admin' or 'member'
@@ -495,7 +502,11 @@ export function releaseUpdatesView(facts) {
   const leftFrom = !f.owner && record && record.purpose === 'release' && record.version === installed && RELEASE_UPDATES_VERSION.test(String(record.from || '')) ? String(record.from) : '';
   const ranAll = [...new Set([...releaseUpdatesRanHere(history, installed), ...(leftFrom && later(installed, leftFrom) && !failed.has(leftFrom) ? [leftFrom] : [])])]
     .sort((a, b) => releaseInstallCompare(b, a));
-  const ranHere = ranAll.filter((v) => !index || index.some((e) => e.version === v));
+  const ranListed = ranAll.filter((v) => !index || index.some((e) => e.version === v));
+  // Past phase 1 (release-floor.mjs): once a version this Rancher ran is R1 or later, nothing older than R1 is offered.
+  const phase1 = releasePhase1Floor([installed, ...(record?.state === 'installed' ? [record.version] : []), ...history.flatMap((h) => [h.version, h.from])]);
+  const ranHere = releasePhase1Keep(ranListed, phase1);
+  const floored = ranHere.length < ranListed.length ? releaseUpdatesFloorLine(phase1) : '';
   const oldestListed = index && index.length ? index[index.length - 1].version : '';
   const dropped = index && ranAll.some((v) => !index.some((e) => e.version === v)) && oldestListed ? `Versions older than ${ oldestListed } are no longer on the chart site.` : '';
   const droppedBelow = index && index.length ? index[index.length - 1].version : '';
@@ -520,6 +531,7 @@ export function releaseUpdatesView(facts) {
     ranHere,
     droppedBelow,
     dropped,
+    floored,
     restarts:   newest ? restarts(newest.version) : null,
   };
   const checked = f.repo?.checkedAt ? `Rancher last checked ${ releaseUpdatesAgo(f.repo.checkedAt, now) }` : '';

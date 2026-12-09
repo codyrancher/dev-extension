@@ -85,6 +85,7 @@ export default {
     :services-only="sheet.props.servicesOnly"
     :conversations="updates.conversations"
     :dropped="sheet.props.dropped"
+    :floored="sheet.props.floored"
     :busy="['go-back', 'finish-back'].includes(updates.busy)"
     @close="close"
     @pick="back"

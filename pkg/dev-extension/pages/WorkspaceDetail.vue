@@ -12,7 +12,7 @@
 // addressed by the hash. Each of those is on the rail now, so the tabs went with the last
 // workspaces that used them.
 import {
-  Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiModal, UiText
+  Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiModal, UiSplitButton, UiText
 } from '../ui';
 import WorkspacePreview from '../components/WorkspacePreview.vue';
 import WorkspaceRail from '../components/WorkspaceRail.vue';
@@ -20,13 +20,16 @@ import PrViewLoading from '../components/pr/PrViewLoading.vue';
 import { linkOf } from '../workspace-link.mjs';
 import { readKept, writeKept } from '../page-memory.mjs';
 import { prTabs, focusTab } from '../components/pr/pr-view.mjs';
-import { workspaceInstance } from '../apps';
+import { appsPlusAvailable, workspaceInstance } from '../apps';
+import { workspaceLookupRefused } from '../workspace-lookup.mjs';
 import { devServerState } from '../workspace-tools';
 import {
   getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster, workspaceIdentity
 } from '../api';
 import { rememberWorkspace } from '../recent';
-import { LABEL_CLUSTER, LABEL_ROLE } from '../config/constants';
+import {
+  BLANK_CLUSTER, DEV_PRODUCT, LABEL_CLUSTER, LABEL_ROLE, WORKSPACES_ROUTE
+} from '../config/constants';
 import { identityOf } from '../workspace-identity.mjs';
 import { noteRole } from '../workspace-status';
 import { sayShowing, setupActive, workspaceSetups } from '../workspace-service';
@@ -43,7 +46,7 @@ export default {
   name: 'DevWorkspaceDetail',
 
   components: {
-    Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiModal, UiText, WorkspacePreview, WorkspaceRail, PrViewLoading,
+    Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiModal, UiSplitButton, UiText, WorkspacePreview, WorkspaceRail, PrViewLoading,
   },
 
   props: {
@@ -433,13 +436,14 @@ export default {
         // underneath this page made every lookup fail for a minute, and the page took that
         // for a deletion and stopped asking - so it stayed a "may have been deleted" banner
         // until somebody reloaded it. Absence is only believed when the Installation lookup
-        // itself succeeded and found nothing; anything less keeps the page and keeps polling.
+        // itself answered: it found nothing, or Rancher refused it, or this person cannot see
+        // Installations at all (workspace-lookup.mjs). Only no answer keeps the page and keeps polling.
         let instance;
 
         try {
           instance = await workspaceInstance(this.$store, this.wsName);
-        } catch {
-          instance = undefined;
+        } catch (e) {
+          instance = workspaceLookupRefused(e, { canSeeInstallations: appsPlusAvailable(this.$store) }) ? null : undefined;
         }
 
         if (instance !== null) {
@@ -557,6 +561,11 @@ export default {
      * OOMed mid-install, a dev server wedged before the port opened - and it is safe: the
      * checkout, the artifacts and the conversations are all outside the pod.
      */
+    /** The one way on from a workspace this person can't open (phase1-design.md 5.1); in the modal, the route change closes it. */
+    goToWorkspaces() {
+      this.$router.push({ name: WORKSPACES_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } });
+    },
+
     restartWorkspace() {
       return this.run(async() => {
         await setWorkspaceRunning(this.wsName, false);
@@ -599,11 +608,29 @@ export default {
       :title="`${ wsName } is restarting`"
       description="Its pod is not answering right now, or this Rancher is restarting. Conversations carry on, and this page catches up in a moment."
     />
-    <UiBanner
+    <!--
+      Not here, refused, or no Installations to see: one state for all three, so the words never say which (S4).
+    -->
+    <UiEmptyState
       v-else
-      color="warning"
-      :label="`There is no workspace called ${ wsName }. It may have been deleted.`"
-    />
+      icon="icon-folder"
+      title="You can't open this workspace"
+      description="It isn't here, or it isn't shared with you."
+      fill
+      data-testid="workspace-cant-open"
+    >
+      <template #actions>
+        <UiSplitButton
+          variant="primary"
+          :options="[{ id: 'workspaces', label: 'Go to your workspaces', icon: 'icon-folder' }]"
+          label="Go to your workspaces"
+          testid="workspace-cant-open-go"
+          @pick="goToWorkspaces"
+        >
+          Go to your workspaces
+        </UiSplitButton>
+      </template>
+    </UiEmptyState>
   </Box>
   <Stack
     v-else

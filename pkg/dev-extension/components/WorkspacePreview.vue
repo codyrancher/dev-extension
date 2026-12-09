@@ -134,30 +134,42 @@ export default {
             {{ state.detail }}
           </UiText>
         </Row>
-        <UiLink
+        <!--
+          Who the link opens for, in the Share tab's words: a public name opens for anyone, and a link through this
+          Rancher asks for a login here. It replaced a paragraph that said every link was on this Rancher, which is
+          false for a preview served on a public name (phase1-design.md, section 1).
+        -->
+        <Row
           v-if="state.url && state.state === 'serving'"
-          :href="state.url"
-          external
+          gap="2"
+          align="center"
+          wrap
         >
-          <UiText
-            size="lg"
-            weight="semibold"
-            tone="accent"
+          <UiLink
+            :href="state.url"
+            external
           >
-            {{ state.url }}
+            <UiText
+              size="lg"
+              weight="semibold"
+              tone="accent"
+            >
+              {{ state.url }}
+            </UiText>
+          </UiLink>
+          <UiText
+            size="sm"
+            tone="muted"
+            data-testid="preview-link-reach"
+          >
+            {{ state.host ? 'public' : 'needs a login here' }}
           </UiText>
-        </UiLink>
+        </Row>
         <UiFacts :rows="factRows">
           <template #value:builtAt="{ row }">
             <UiCode>{{ row.v }}</UiCode>
           </template>
         </UiFacts>
-        <UiText
-          as="p"
-          tone="muted"
-        >
-          Share the link. It is on this Rancher, so a reviewer signs in the way they always do - GitHub included - and nothing else is theirs to set up.
-        </UiText>
         <Row
           gap="3"
           wrap

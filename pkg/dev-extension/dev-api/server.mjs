@@ -3952,10 +3952,12 @@ const OPENAPI = {
           'redeemed and `reused`, with `warn` once one was used twice. `rolls`: the workspaces waiting to restart',
           'onto a new pod template, and why. `storeMounts`: the dev-system Deployments that read a person\'s secret',
           'store (S24), by name, with `warn` while any does. `network`: the NetworkPolicies kept, and `rolledBack`',
-          'with `warn` for one put back because it cut its target off. `attention` counts what a person should act',
-          'on. Never a value from a store. Read at most every 15 seconds for everyone.',
+          'with `warn` for one put back because it cut its target off. `images`: the workspaces whose Installation',
+          'names an image other than the workspace App\'s (`released`), as `outside`, with `warn` while any does (N5.1).',
+          '`attention` counts what a person should act on. Never a value from a store. Read at most every 15 seconds',
+          'for everyone.',
         ].join('\n'),
-        responses: { 200: { description: '`{ at, release, services, github, cli, callers, proofs, storeMounts, network, rolls, attention }`' } },
+        responses: { 200: { description: '`{ at, release, services, github, cli, callers, proofs, storeMounts, network, images, rolls, attention }`' } },
       },
     },
     '/system/agent-tools': {
@@ -10892,9 +10894,10 @@ async function agentStandingOwner() {
 /*
  * Who each caller is, whose each named object is, and what each route lets each caller do (multi-user phase 1,
  * P1.1: caller-class.mjs, object-owner.mjs, route-guard.mjs). Decided before every route, every socket and every
- * hub subscription, and counted on /system/calls as `guard`; refused only once DEV_API_CALLER_PROOF or the
- * devApiCallerProof setting says `enforce`. dev-api's ClusterRole lets it create SubjectAccessReviews and read
- * Rancher's users; until a page has written that, every administrator check is unknown, and counted as such.
+ * hub subscription, and counted on /system/calls as `guard`; refused once the mode enforces, which
+ * DEV_API_CALLER_PROOF or devApiCallerProof sets, and route-guard.mjs's default when neither does. dev-api's
+ * ClusterRole lets it create SubjectAccessReviews and read Rancher's users; until a page has written that, every
+ * administrator check is unknown, and counted as such.
  *
  * Every route in `routes` carries its class last (route-guard.mjs has the grammar): `h` the health check, `p` a
  * person's (with `:<kind><group>` when it names an object), `a` an administrator's, `w` a workspace's or the agent's
@@ -21286,7 +21289,7 @@ const UI_AGG_HEALTH_GROUP = process.env.DEV_UI_AGG_GROUP_VERSION || '';
  */
 async function readSystemHealth() {
   const maybe = (promise) => promise.catch(() => undefined);
-  const [systemDeployments, pods, apiServiceStatus, agentDeployment, agentPods, stores, credentials] = await Promise.all([
+  const [systemDeployments, pods, apiServiceStatus, agentDeployment, agentPods, stores, credentials, apps, instances] = await Promise.all([
     // Every Deployment in dev-system: the services' state, and which mount a person's store (S24).
     maybe(k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments`).then((l) => l.items || [])),
     maybe(k8s(`/api/v1/namespaces/${ NAMESPACE }/pods`).then((l) => l.items || [])),
@@ -21296,6 +21299,9 @@ async function readSystemHealth() {
     maybe(secretStores.get().then((l) => l.items || [])),
     // A command proof used twice (P1.6a), from external-services-api's count.
     maybe(extServices.call('/system/credentials', { owner: '', what: 'credentials' })),
+    // The workspace App and the Installations (N5.1), from the informer's copy when it can vouch for it.
+    maybe(Promise.resolve(kubeList('apps') || k8s(APPS)).then((l) => l.items || [])),
+    maybe(Promise.resolve(kubeList('instances') || k8s(INSTANCES)).then((l) => l.items || [])),
   ]);
 
   return systemHealthOf({
@@ -21314,6 +21320,9 @@ async function readSystemHealth() {
     rolls:   treeLinksGate.report(),
     network: networkPolicyLoop.report(),
     credentials,
+    apps,
+    instances,
+    workspaceApp: LTE_APP,
   });
 }
 

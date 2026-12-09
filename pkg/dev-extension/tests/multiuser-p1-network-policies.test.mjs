@@ -10,6 +10,7 @@ import {
   NETWORK_POLICIES_LABEL, NETWORK_POLICIES_PORTS, NETWORK_POLICIES_RULES,
   networkPoliciesWanted, networkPoliciesGithubBrowser, networkPoliciesTool, networkPoliciesAgentsApi,
   networkPoliciesNamespaces, networkPoliciesSources, networkPoliciesDiffer, networkPoliciesProbe, networkPoliciesVerdict,
+  networkPoliciesAdmits, networkPoliciesProblems,
 } from '../dev-api/network-policies.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -188,6 +189,75 @@ test('a policy is deleted again only when its target answered before it and not 
   assert.equal(networkPoliciesVerdict({ before: { reached: false }, after: { reached: false } }).keep, true, 'already down');
   assert.equal(networkPoliciesVerdict({ before: { reached: false }, after: { reached: true } }).keep, true);
   assert.equal(networkPoliciesVerdict({}).keep, true);
+});
+
+/** A's workspace with every tool it uses together, a second workspace of A's with one, and C's with the same kinds. */
+const tooled = {
+  ...world,
+  tools: [
+    { namespace: 'dev-mu-a-ws1-e2e', workspace: 'mu-a-ws1' },
+    { namespace: 'dev-mu-a-ws1-dev-server', workspace: 'mu-a-ws1' },
+    { namespace: 'dev-mu-a-ws1-rancher', workspace: 'mu-a-ws1' },
+    { namespace: 'dev-mu-a-ws2-storybook', workspace: 'mu-a-ws2' },
+    { namespace: 'dev-mu-c-ws-e2e', workspace: 'mu-c-ws' },
+    { namespace: 'dev-mu-c-ws-rancher', workspace: 'mu-c-ws' },
+    { namespace: 'dev-mu-gone-e2e', workspace: 'mu-gone' },
+  ],
+};
+
+test('a tool admits its owner\'s other tools, of every workspace of theirs, and no one else\'s', () => {
+  const wanted = networkPoliciesWanted(tooled);
+  const of = (namespace) => wanted.find((p) => p.metadata.namespace === namespace);
+  const aE2e = pod('dev-mu-a-ws1-e2e', { app: 'e2e' });
+  const aDev = pod('dev-mu-a-ws1-dev-server', { app: 'dev-server' });
+  const aRancher = pod('dev-mu-a-ws1-rancher', { app: 'rancher' });
+  const aStorybook = pod('dev-mu-a-ws2-storybook', { app: 'storybook' });
+  const cE2e = pod('dev-mu-c-ws-e2e', { app: 'e2e' });
+  const cRancher = pod('dev-mu-c-ws-rancher', { app: 'rancher' });
+  const goneE2e = pod('dev-mu-gone-e2e', { app: 'e2e' });
+
+  assert.equal(admits(of('dev-mu-a-ws1-dev-server'), aE2e, aDev, 8005), true, 'the e2e runner drives the dev server');
+  assert.equal(admits(of('dev-mu-a-ws1-rancher'), aE2e, aRancher, 443), true, 'the e2e runner drives the Rancher tool');
+  assert.equal(admits(of('dev-mu-a-ws1-rancher'), aDev, aRancher, 443), true, 'the dev server\'s API proxy reaches its Rancher');
+  assert.equal(admits(of('dev-mu-a-ws1-dev-server'), aStorybook, aDev, 8005), true, 'a tool of another workspace of the same owner');
+  assert.equal(admits(of('dev-mu-a-ws2-storybook'), aRancher, aStorybook, 6006), true);
+  for (const [target, at, port] of [['dev-mu-a-ws1-dev-server', aDev, 8005], ['dev-mu-a-ws1-rancher', aRancher, 443]]) {
+    for (const from of [cE2e, cRancher, C_WS, C_SCRATCH, goneE2e]) {
+      assert.equal(admits(of(target), from, at, port), false, `${ from.namespace } into ${ target }`);
+    }
+  }
+  assert.equal(admits(of('dev-mu-c-ws-rancher'), aE2e, cRancher, 443), false, 'nor A\'s into C\'s');
+  assert.equal(admits(of('dev-mu-c-ws-rancher'), cE2e, cRancher, 443), true);
+  assert.equal(admits(of('dev-mu-gone-e2e'), aDev, goneE2e, 80), false, 'a gone workspace\'s tool has no owner\'s tools either');
+  assert.deepEqual(of('dev-mu-a-ws1-rancher').spec.ingress[0].from[1].namespaceSelector.matchExpressions[0].values,
+    ['dev-mu-a-ws1', 'dev-mu-a-ws1-dev-server', 'dev-mu-a-ws1-e2e', 'dev-mu-a-ws2', 'dev-mu-a-ws2-storybook'], 'one In, sorted, without the tool\'s own namespace');
+});
+
+test('the self-check names a tool policy that shuts out its owner\'s tools or lets another person\'s in, which the probe cannot see', () => {
+  const wanted = networkPoliciesWanted(tooled);
+
+  assert.deepEqual(networkPoliciesProblems(wanted, tooled), [], 'what is wanted passes its own check');
+
+  // The policy as phase 1 first wrote it: the owner's workspaces, not their tools.
+  const workspacesOnly = wanted.map((p) => (p.metadata.namespace === 'dev-mu-a-ws1-dev-server' ?
+    networkPoliciesTool({ namespace: 'dev-mu-a-ws1-dev-server', ownerNamespaces: ['dev-mu-a-ws1', 'dev-mu-a-ws2'], apiserverSources: [APISERVER.ip] }) : p));
+
+  assert.deepEqual(networkPoliciesProblems(workspacesOnly, tooled), [
+    'dev-mu-a-ws1-dev-server shuts out its owner\'s dev-mu-a-ws1-e2e, dev-mu-a-ws1-rancher, dev-mu-a-ws2-storybook',
+  ]);
+  const lets = wanted.map((p) => (p.metadata.namespace === 'dev-mu-a-ws1-rancher' ?
+    networkPoliciesTool({ namespace: 'dev-mu-a-ws1-rancher', ownerNamespaces: ['dev-mu-a-ws1', 'dev-mu-a-ws2', 'dev-mu-c-ws'], toolNamespaces: ['dev-mu-a-ws1-e2e', 'dev-mu-a-ws1-dev-server', 'dev-mu-a-ws2-storybook', 'dev-mu-c-ws-e2e'] }) : p));
+
+  assert.deepEqual(networkPoliciesProblems(lets, tooled), ['dev-mu-a-ws1-rancher lets in another person\'s dev-mu-c-ws, dev-mu-c-ws-e2e']);
+  // The probe cannot see it: through the apiserver, both reach the tool.
+  assert.equal(admits(workspacesOnly.find((p) => p.metadata.namespace === 'dev-mu-a-ws1-dev-server'), APISERVER, pod('dev-mu-a-ws1-dev-server', { app: 'dev-server' }), 8005), true);
+  // And wanted, given a builder that leaves the owner's tools out, writes nothing and says which.
+  assert.throws(() => networkPoliciesWanted({ ...tooled, tool: ({ toolNamespaces, ...rest }) => networkPoliciesTool(rest) }),
+    /^Error: no policy was written, because 6 tool policies would cut off its owner .*dev-mu-a-ws1-dev-server shuts out its owner's dev-mu-a-ws1-e2e, dev-mu-a-ws1-rancher/);
+  // A namespace selector is read the way the apiserver reads it, matchLabels and matchExpressions both.
+  assert.equal(networkPoliciesAdmits({ metadata: { namespace: 'x' }, spec: { ingress: [{ from: [{ namespaceSelector: { matchLabels: { [NAME]: 'y' } } }] }] } }, { namespace: 'y' }), true);
+  assert.equal(networkPoliciesAdmits({ metadata: { namespace: 'x' }, spec: { ingress: [{ from: [{ podSelector: {} }] }] } }, { namespace: 'y' }), false, 'a bare podSelector is the policy\'s own namespace');
+  assert.equal(networkPoliciesAdmits({ metadata: { namespace: 'x' }, spec: { ingress: [{ from: [{ ipBlock: { cidr: '10.0.0.0/8' } }] }] } }, { namespace: 'x' }), false);
 });
 
 test('the module follows the inlining rules: one prefix, only local named imports, no import.meta', () => {

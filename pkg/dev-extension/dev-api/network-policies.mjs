@@ -123,13 +123,19 @@ export function networkPoliciesGithubBrowser({ ownerNamespaces = [], apiserverSo
 }
 
 /**
- * A tool's namespace (`dev-<ws>-<kind>`): every port, from its owner's workspace namespaces, the agent pod, dev-api,
- * the shared browser, the apiserver, and the tool's own other pods (a tool may be more than one pod, as Rancher's is).
+ * A tool's namespace (`dev-<ws>-<kind>`): every port, from its owner's workspace namespaces and the owner's other tool
+ * namespaces, the agent pod, dev-api, the shared browser, the apiserver, and the tool's own other pods (a tool may be
+ * more than one pod, as Rancher's is). The owner's tools reach each other because that is how they are used: an e2e
+ * runner drives the dev server and the Rancher tool by their Service names, and a dev server's API proxy talks to the
+ * Rancher tool it is pointed at.
  */
-export function networkPoliciesTool({ namespace, ownerNamespaces = [], apiserverSources = [] }) {
-  const owners = networkPoliciesNamespaces(ownerNamespaces);
+export function networkPoliciesTool({
+  namespace, ownerNamespaces = [], toolNamespaces = [], apiserverSources = [],
+}) {
+  const own = String(namespace);
+  const owners = networkPoliciesNamespaces([...ownerNamespaces, ...toolNamespaces].filter((n) => String(n || '') !== own));
 
-  return networkPoliciesObject(String(namespace), 'dev-tool', 'tool', {}, [{
+  return networkPoliciesObject(own, 'dev-tool', 'tool', {}, [{
     from: [
       { podSelector: {} },
       ...(owners ? [owners] : []),
@@ -149,12 +155,46 @@ export function networkPoliciesTool({ namespace, ownerNamespaces = [], apiserver
  * - `browserOwner`: whose the shared browser is (the standing owner in phase 1).
  * - `apiserverSources`: the apiserver's source addresses.
  *
- * A person's workspace namespaces are those of every workspace they own, so a workspace reaches its owner's other
- * workspaces' tools, as it does today, and no one else's. A tool whose workspace is gone is reached by nothing but the
- * shared pieces and the apiserver until housekeeping removes it.
+ * A person's workspace namespaces are those of every workspace they own, and their tool namespaces those of every
+ * tool of those workspaces, so a workspace or a tool reaches its owner's other workspaces' and tools' tools, as it
+ * does today, and no one else's. A tool whose workspace is gone is reached by nothing but the shared pieces and the
+ * apiserver until housekeeping removes it, and reaches no other tool.
+ *
+ * Throws, writing nothing, when networkPoliciesProblems finds a tool policy that shuts its owner out or lets another
+ * person in: the loop's probe goes through the apiserver, which every tool policy admits by address, so a policy that
+ * cut the owner's own pods off would otherwise be written and kept. `tool` builds a tool's policy, and is handed in
+ * only by a test, to give the check a wrong one.
  */
-export function networkPoliciesWanted({ workspaces = [], tools = [], browserOwner = '', apiserverSources = [] } = {}) {
+export function networkPoliciesWanted({
+  workspaces = [], tools = [], browserOwner = '', apiserverSources = [], tool = networkPoliciesTool,
+} = {}) {
+  const { byOwner, toolsByOwner, ownerOf } = networkPoliciesOwners(workspaces, tools);
+  const wanted = [
+    networkPoliciesAgentsApi(),
+    networkPoliciesGithubBrowser({ ownerNamespaces: byOwner.get(String(browserOwner || '')) || [], apiserverSources }),
+  ];
+
+  for (const t of [...tools].sort((a, b) => String(a?.namespace).localeCompare(String(b?.namespace)))) {
+    const owner = ownerOf.get(String(t?.workspace || ''));
+    const known = owner !== undefined;
+
+    wanted.push(tool({
+      namespace: t.namespace, ownerNamespaces: known ? byOwner.get(owner) || [] : [], toolNamespaces: known ? toolsByOwner.get(owner) || [] : [], apiserverSources,
+    }));
+  }
+  const problems = networkPoliciesProblems(wanted, { workspaces, tools });
+
+  if (problems.length) {
+    throw new Error(`no policy was written, because ${ problems.length === 1 ? 'a tool policy' : `${ problems.length } tool policies` } would cut off its owner or let another person in: ${ problems.join('; ') }`);
+  }
+
+  return wanted;
+}
+
+/** Each owner's workspace namespaces and tool namespaces, and each workspace's owner. A tool of no workspace has none. */
+function networkPoliciesOwners(workspaces, tools) {
   const byOwner = new Map();
+  const toolsByOwner = new Map();
   const ownerOf = new Map();
 
   for (const w of workspaces) {
@@ -163,18 +203,64 @@ export function networkPoliciesWanted({ workspaces = [], tools = [], browserOwne
     ownerOf.set(String(w?.name || ''), owner);
     byOwner.set(owner, [...(byOwner.get(owner) || []), String(w?.namespace || '')]);
   }
-  const wanted = [
-    networkPoliciesAgentsApi(),
-    networkPoliciesGithubBrowser({ ownerNamespaces: byOwner.get(String(browserOwner || '')) || [], apiserverSources }),
-  ];
-
-  for (const t of [...tools].sort((a, b) => String(a?.namespace).localeCompare(String(b?.namespace)))) {
+  for (const t of tools) {
     const owner = ownerOf.get(String(t?.workspace || ''));
 
-    wanted.push(networkPoliciesTool({ namespace: t.namespace, ownerNamespaces: owner === undefined ? [] : byOwner.get(owner) || [], apiserverSources }));
+    if (owner !== undefined) {
+      toolsByOwner.set(owner, [...(toolsByOwner.get(owner) || []), String(t?.namespace || '')]);
+    }
   }
 
-  return wanted;
+  return { byOwner, toolsByOwner, ownerOf };
+}
+
+/**
+ * Whether a policy lets a pod `{ namespace, labels }` in on some port, as the NetworkPolicy API reads the peers this
+ * module writes: a namespaceSelector by labels or an `In` on the name label, a podSelector by labels (in the policy's
+ * own namespace when there is no namespaceSelector). A namespace carries its own name label, as the apiserver sets it.
+ */
+export function networkPoliciesAdmits(policy, from) {
+  const match = (sel, labels) => Object.entries(sel?.matchLabels || {}).every(([k, v]) => labels?.[k] === v) &&
+    (sel?.matchExpressions || []).every((e) => e.operator === 'In' && (e.values || []).includes(labels?.[e.key]));
+  const nsLabels = { [NETWORK_POLICIES_NAME_KEY]: String(from?.namespace || '') };
+
+  return (policy?.spec?.ingress || []).some((rule) => (rule.from || []).some((peer) => {
+    if (peer.ipBlock || !from?.namespace) {
+      return false;
+    }
+    const inNamespace = peer.namespaceSelector ? match(peer.namespaceSelector, nsLabels) : from.namespace === policy.metadata?.namespace;
+
+    return inNamespace && (!peer.podSelector || match(peer.podSelector, from.labels || {}));
+  }));
+}
+
+/**
+ * What a set of tool policies gets wrong, against the rule rather than against how networkPoliciesTool builds it:
+ * every namespace of a tool's owner (their workspaces and those workspaces' tools) gets in, and no workspace or tool
+ * namespace of anyone else's does. One line per policy that is wrong, naming the namespaces; empty when none is.
+ */
+export function networkPoliciesProblems(policies, { workspaces = [], tools = [] } = {}) {
+  const { byOwner, toolsByOwner, ownerOf } = networkPoliciesOwners(workspaces, tools);
+  const everyone = [...new Set([...byOwner.keys(), ...toolsByOwner.keys()])];
+  const problems = [];
+
+  for (const t of tools) {
+    const owner = ownerOf.get(String(t?.workspace || ''));
+    const policy = (policies || []).find((p) => p?.metadata?.namespace === t?.namespace && p?.metadata?.labels?.[NETWORK_POLICIES_LABEL] === 'tool');
+
+    if (owner === undefined || !policy) {
+      continue;
+    }
+    const mine = (o) => [...(byOwner.get(o) || []), ...(toolsByOwner.get(o) || [])].filter((n) => n && n !== t.namespace);
+    const shut = mine(owner).filter((n) => !networkPoliciesAdmits(policy, { namespace: n, labels: {} }));
+    const others = everyone.filter((o) => o !== owner).flatMap(mine).filter((n) => networkPoliciesAdmits(policy, { namespace: n, labels: {} }));
+
+    if (shut.length || others.length) {
+      problems.push(`${ t.namespace }${ shut.length ? ` shuts out its owner's ${ shut.join(', ') }` : '' }${ shut.length && others.length ? ' and' : '' }${ others.length ? ` lets in another person's ${ others.join(', ') }` : '' }`);
+    }
+  }
+
+  return problems;
 }
 
 /** Whether a policy on the cluster differs from the wanted one in anything this module decides. */

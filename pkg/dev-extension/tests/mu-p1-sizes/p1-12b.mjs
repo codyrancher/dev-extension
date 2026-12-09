@@ -21,4 +21,10 @@
 //   sha on main when the token's Secret is there, followed before the release Job, which is then made with the image).
 //   The pages' reading of the released image (lte.ts, apps.ts) is builder D's and in no shipped service.
 // - aggregator 0, extApi 0.
-export default { devApi: 13_400, aggregator: 0, extApi: 0 };
+//
+// N5.1's health line (builder A, 2026-12-09, from the pm's verification): devApi 1,750 (1,716 measured against
+// 4bad056ea3): system-health.mjs 1,292 (the workspaces whose Installation names an image other than the workspace
+// App's, and their attention); server.mjs 424 (the App and the Installations read for it, and its words in the spec).
+// The phase 1 design review's rollback floor (builders A and B, 2026-12-09): devApi +950 (902 measured):
+// release-floor.mjs 823, inlined into dev-api through release-verify.mjs, and release-verify.mjs 79.
+export default { devApi: 16_100, aggregator: 0, extApi: 0 };

@@ -18,7 +18,7 @@ import {
 import { api, NO_SUCH_NOTE } from '../../strata/api';
 import { DEV_PRODUCT, BLANK_CLUSTER, STRATA_ROUTE } from '../../config/constants';
 import {
-  Row, Stack, UiBanner, UiButton, UiText
+  Row, Stack, UiBanner, UiButton, UiEmptyState, UiSplitButton, UiText
 } from '../../ui';
 
 const props = defineProps<{ noteId: string }>();
@@ -35,6 +35,8 @@ const isNew = ref(false);
 const wasDeleted = ref(false);
 const highlightLineKey = ref<string | null>(null);
 const unreadable = ref('');
+/** dev-api refused the read (403): the person can't open this note, and trying again cannot change that. */
+const refused = ref(false);
 let created = false;
 let creating: Promise<void> | null = null;
 
@@ -61,6 +63,7 @@ function take(note: { title: string; content: string; label_ids: string[]; pinne
 
 async function load() {
   unreadable.value = '';
+  refused.value = false;
   await loadStrata();
   try {
     // Read on its own, fresh: the list may be minutes old.
@@ -70,6 +73,12 @@ async function load() {
     notesStore.upsert(note);
     wasDeleted.value = !!note.deleted;
   } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (e?.status === 403) {
+      // Refused, whether or not the note exists, so the state says neither (S4; phase1-design.md 5.2).
+      refused.value = true;
+
+      return;
+    }
     if (e?.message !== NO_SUCH_NOTE) {
       // Not "there is no such note" but "dev-api did not answer": an empty editor here would
       // save over the real note with whatever was typed, so there is no editor until it does.
@@ -171,6 +180,11 @@ async function handleDelete() {
   await notesStore.deleteNote(props.noteId);
 }
 
+/** The one way on from a note this person can't open. */
+function goToNotes() {
+  router.push(listTo);
+}
+
 async function restore() {
   const note = await notesStore.restoreNote(props.noteId);
 
@@ -228,6 +242,26 @@ async function restore() {
       @clear-highlight="highlightLineKey = null"
     />
   </Stack>
+  <UiEmptyState
+    v-else-if="refused"
+    icon="icon-file"
+    title="You can't open this note"
+    description="It isn't here, or it isn't yours."
+    fill
+    data-testid="strata-note-cant-open"
+  >
+    <template #actions>
+      <UiSplitButton
+        variant="primary"
+        :options="[{ id: 'notes', label: 'Go to your notes', icon: 'icon-file' }]"
+        label="Go to your notes"
+        testid="strata-note-cant-open-go"
+        @pick="goToNotes"
+      >
+        Go to your notes
+      </UiSplitButton>
+    </template>
+  </UiEmptyState>
   <Stack
     v-else-if="unreadable"
     gap="3"

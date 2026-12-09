@@ -21,8 +21,11 @@
 //     the count is what an administrator reads before switching the guard to enforce, not news for every page.
 //   - `storeMounts`: the dev-system Deployments that mount a person's secret store (S24, multi-user P1.11), by
 //     Deployment name only. Any is attention: a shared service then holds one person's tokens for everybody.
-//   - `network`: the NetworkPolicies dev-api keeps (network-policy-loop.mjs, P1.10), and any it put back because
-//     it cut its target off, which is attention until somebody looks.
+//   - `network`: the NetworkPolicies dev-api keeps (network-policy-loop.mjs, P1.10). Attention: any it put back
+//     because it cut its target off, until somebody looks, and a look that kept none (`failed`), the self-check's
+//     refusal of a tool policy that would shut its owner out or let another person in among them.
+//   - `images`: the workspaces whose Installation names an image other than this release's (N5.1), by name. Any is
+//     attention: such a pod is outside what the release vouches for (S20).
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs: every top-level name starts with `systemHealth`
 // or `SYSTEM_HEALTH_`, and nothing is imported but local modules.
@@ -191,12 +194,30 @@ export function systemHealthStoreMounts(deployments) {
   };
 }
 
+/**
+ * The tool namespaces a failed look names: each policy networkPoliciesProblems says would shut out its owner or let
+ * another person in (`<namespace> shuts out ...`), and each `<namespace>/<name>` that could not be written.
+ */
+function systemHealthNetworkNamed(failed) {
+  const found = [...failed.matchAll(/(?:^|: |; )([a-z0-9][a-z0-9-]*)(?: (?:shuts out|lets in) |\/[a-z0-9.-]+: )/g)].map((m) => m[1]);
+
+  return [...new Set(found)];
+}
+
 /** The NetworkPolicy loop's report (network-policy-loop.mjs): null before its first look. */
 export function systemHealthNetwork(report) {
   if (!report?.at) {
     return null;
   }
   const rolledBack = Array.isArray(report.rolledBack) ? report.rolledBack.map((r) => ({ policy: String(r?.policy || ''), why: String(r?.why || ''), at: String(r?.at || '') })) : [];
+  const failed = String(report.failed || '');
+  const named = systemHealthNetworkNamed(failed);
+  // Any failed look is attention: the self-check's refusal writes no policy at all, and a person reading this is the
+  // only one who learns that what dev-api would write is wrong.
+  const warns = [
+    ...(failed ? [`The NetworkPolicies${ named.length ? ` of ${ named.join(', ') }` : '' } were not kept: ${ failed }. What is on the cluster stays as it was.`] : []),
+    ...(rolledBack.length ? [`${ rolledBack.length === 1 ? 'A NetworkPolicy was' : `${ rolledBack.length } NetworkPolicies were` } put back because ${ rolledBack.length === 1 ? 'it' : 'each' } cut off what it guards (${ rolledBack[0].policy }: ${ rolledBack[0].why }). That target is open as before; it is not written again until what it would be changes.`] : []),
+  ];
 
   return {
     mode:    report.mode === 'off' ? 'off' : 'on',
@@ -204,8 +225,40 @@ export function systemHealthNetwork(report) {
     held:    Number(report.held) || 0,
     rolledBack,
     ...(report.waiting ? { waiting: String(report.waiting) } : {}),
-    ...(report.failed ? { failed: String(report.failed) } : {}),
-    ...(rolledBack.length ? { warn: `${ rolledBack.length === 1 ? 'A NetworkPolicy was' : `${ rolledBack.length } NetworkPolicies were` } put back because ${ rolledBack.length === 1 ? 'it' : 'each' } cut off what it guards (${ rolledBack[0].policy }: ${ rolledBack[0].why }). That target is open as before; it is not written again until what it would be changes.` } : {}),
+    ...(failed ? { failed, tools: named } : {}),
+    ...(warns.length ? { warn: warns.join(' ') } : {}),
+  };
+}
+
+/**
+ * N5.1: the workspaces whose Installation names an image other than this release's, by name. The release's is the
+ * workspace App's (`name`), which every page of a release writes from its WORKSPACE_IMAGE_RELEASED; an Installation's
+ * own `image` value wins over it, as the renderer merges them (render-core.mjs, mergeAppValues). Such a pod runs the
+ * uid 1000 template on an image this release did not build, so S20 is not the release's to vouch for there. Null when
+ * the Apps or the Installations could not be read, or the App names no image.
+ */
+export function systemHealthImages(apps, instances, name) {
+  if (!Array.isArray(apps) || !Array.isArray(instances)) {
+    return null;
+  }
+  const app = apps.find((a) => a?.metadata?.name === name);
+  const released = String(app?.spec?.values?.image || '');
+
+  if (!released) {
+    return null;
+  }
+  const outside = instances
+    .filter((i) => i?.spec?.app === name && !i?.metadata?.deletionTimestamp)
+    .map((i) => ({ workspace: String(i.metadata?.name || ''), image: String({ ...app.spec.values, ...(i.spec?.values || {}) }.image ?? '') }))
+    .filter((w) => w.image !== released)
+    .sort((a, b) => a.workspace.localeCompare(b.workspace));
+  const one = outside.length === 1;
+
+  return {
+    state: outside.length ? 'outside' : 'clear',
+    released,
+    outside,
+    ...(outside.length ? { warn: `${ one ? `${ outside[0].workspace } names` : `${ outside.length } workspaces name` } an image other than this release's (${ released }), so ${ one ? 'its pod runs' : 'their pods run' } outside what the release vouches for (S20). Take \`image\` out of ${ one ? 'its Installation\'s' : 'their Installations\'' } values to run the release's.` } : {}),
   };
 }
 
@@ -239,13 +292,15 @@ export function systemHealthOf(input) {
   const proofs = systemHealthProofs(i.credentials);
   const storeMounts = systemHealthStoreMounts(i.systemDeployments);
   const network = systemHealthNetwork(i.network);
+  const images = systemHealthImages(i.apps, i.instances, i.workspaceApp);
   const attention = services.filter((s) => s.state === 'down' || s.state === 'missing').length +
     (github && (github.conflict || github.ownerMissing) ? 1 : 0) +
     (cli.claude.state === 'signed-out' ? 1 : 0) +
     (callers?.warn ? 1 : 0) +
     (proofs?.warn ? 1 : 0) +
     (storeMounts?.warn ? 1 : 0) +
-    (network?.warn ? 1 : 0);
+    (network?.warn ? 1 : 0) +
+    (images?.warn ? 1 : 0);
 
   return {
     at:      String(i.at || ''),
@@ -257,6 +312,7 @@ export function systemHealthOf(input) {
     proofs,
     storeMounts,
     network,
+    images,
     // The workspaces whose pods wait to restart onto a new template (tree-links.mjs's gate): for being busy, for
     // dev-shell's update, or for their image.
     rolls:   i.rolls && typeof i.rolls === 'object' ? i.rolls : {},

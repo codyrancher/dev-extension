@@ -79,4 +79,21 @@ export default {
   &__desc  { margin: 0; font-size: 13px; color: var(--muted); max-width: 420px; }
   &__actions { margin-top: var(--dev-space-2); display: flex; gap: var(--dev-space-2); }
 }
+
+/*
+ * A phone's thumb is at the bottom of the screen, and an action centered at its words' width is a small target in the
+ * middle of it (phase1-design.md 5.3). So a state that fills its space puts its actions at the bottom, full width and
+ * one under another; the two auto margins split the space left, which keeps the words centered above them.
+ */
+@media (max-width: 760px) {
+  .ui-empty--fill {
+    > :first-child { margin-top: auto; }
+
+    .ui-empty__actions {
+      flex-direction: column;
+      align-self:     stretch;
+      margin-top:     auto;
+    }
+  }
+}
 </style>

@@ -34,6 +34,7 @@ import {
   releaseUpdatesView, releaseUpdatesFromIndex, releaseUpdatesNote, releaseUpdatesFailed, releaseUpdatesListed, RELEASE_UPDATES_INDEX_MS,
 } from './release-updates.mjs';
 import { releaseUpdatesPreviewFacts } from './release-updates-previews.mjs';
+import { releasePhase1Floor, releasePhase1Keep } from './release-floor.mjs';
 import { RELEASE_NOTES, RELEASE_AGENT_BOOT } from './release-notes.generated';
 import { ANNOUNCEMENTS } from './announcements.generated';
 import { readKept, writeKept } from './page-memory.mjs';
@@ -310,7 +311,7 @@ async function adoptOutsideUpdate(): Promise<void> {
   }
   adopted = true;
   const at = new Date().toISOString();
-  const listed = releaseUpdatesListed((updates.index || []).map((e: Json) => e.version));
+  const listed = (updates.index || []).length ? listedNow(OUR_VERSION) : [];
 
   let cleared = false;
 
@@ -327,7 +328,7 @@ async function adoptOutsideUpdate(): Promise<void> {
       install: JSON.stringify({
         version: OUR_VERSION, purpose: 'release', state: 'installed', by: RELEASE_INSTALL_TAB, from: track.good || before, startedAt: at, at, attempt: 0, loadedAt: '', loadedBy: '', why: 'installed from Rancher\'s Extensions page', took: '',
       }),
-      ...(listed.length ? { listed: JSON.stringify(listed) } : {}),
+      ...((updates.index || []).length ? { listed: JSON.stringify(listed) } : {}),
       ...(cleared ? {
         pin: '', reason: `cleared: ${ OUR_VERSION } was installed from Rancher's Extensions page after the pin to ${ pin }`, at, hold: '', holdBy: '',
       } : {}),
@@ -339,6 +340,17 @@ async function adoptOutsideUpdate(): Promise<void> {
     forgetReleasePin();
     await retryClusterInstall().catch(() => undefined);
   }
+}
+
+/**
+ * The versions a press writes into dev-release's `listed`, which is all the automatic rollback may go back to: once
+ * this Rancher runs, or is about to run, R1 or later, none older than R1 (release-floor.mjs), as Go back offers.
+ */
+function listedNow(target = ''): string[] {
+  const history = releaseTrackOf(updates.configMap).history || [];
+  const ran = [target, OUR_VERSION, releaseNotice.installed || '', ...history.flatMap((h: Json) => [h.version, h.from])];
+
+  return releasePhase1Keep(releaseUpdatesListed((updates.index || []).map((e: Json) => e.version)), releasePhase1Floor(ran));
 }
 
 /** Above zero when `a` is the later version. */
@@ -519,7 +531,7 @@ export function pressUpdate(version: string): Promise<void> {
   return pressing('update', async() => {
     updates.refused = '';
     await readRepo().catch(() => undefined);
-    const listed = releaseUpdatesListed((updates.index || []).map((e: Json) => e.version));
+    const listed = listedNow(version);
     const out = await installByPress({ version, purpose: 'release' }, { listed: JSON.stringify(listed) });
 
     if (out.refused) {
@@ -560,7 +572,7 @@ export function checkForUpdates(): Promise<void> {
 /** Go back to `version` by choice (U29, U30): the hold and the install back, in one claim. */
 export function pressGoBack(version: string): Promise<void> {
   return pressing('go-back', async() => {
-    const listed = releaseUpdatesListed((updates.index || []).map((e: Json) => e.version));
+    const listed = listedNow(version);
     const name = await myName();
 
     await installByPress({ version, purpose: 'rollback' }, {
@@ -821,6 +833,8 @@ export async function runVersionAction(id: string, view: Json, row: Json = {}): 
       choices:      id === 'finish-back' ? [{ version: view?.problem?.version || view?.installed, ran: '', restarts: finishRestarts(view) }] : goBackChoices(view).filter((c: Json) => !row?.version || c.version === row.version).concat(goBackChoices(view).filter((c: Json) => row?.version && c.version !== row.version)),
       servicesOnly: id === 'finish-back',
       dropped:      view?.dropped || '',
+      // Finishing a go-back puts the services on the pages' own version: nothing was held back from that choice.
+      floored:      id === 'finish-back' ? '' : view?.floored || '',
     };
 
     return '';

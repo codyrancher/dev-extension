@@ -232,7 +232,8 @@ export function treeLinksFor({
  * not) and `now()`.
  *
  * `check(workspace, podTemplate)` answers `{ roll: true }` or `{ roll: false, waiting, why }`, `waiting` being
- * `idle`, `dev-shell` or `image`; the page shows the workspace as waiting to restart, and /system/health lists them.
+ * `idle`, `dev-shell` or `image`. /system/health lists them. No page shows a workspace as waiting: the roll waits for
+ * it to be idle, so there is nothing for its person to do (reviews/phase1-design.md, 3.5).
  */
 export function treeLinksGateFor({
   idle, devShell, relayout, imageReady, now = () => Date.now(),

@@ -25,6 +25,8 @@ export default {
     conversations: { type: Number, default: null },
     /** "Versions older than X are no longer on the chart site.", when some were dropped. */
     dropped: { type: String, default: '' },
+    /** "Versions older than R1 aren't offered…", when this Rancher has run a phase 1 release (release-floor.mjs). */
+    floored: { type: String, default: '' },
     busy: { type: Boolean, default: false },
   },
 
@@ -106,6 +108,14 @@ export default {
         data-testid="go-back-dropped"
       >
         {{ dropped }}
+      </UiText>
+      <UiText
+        v-if="floored"
+        size="sm"
+        tone="muted"
+        data-testid="go-back-floored"
+      >
+        {{ floored }}
       </UiText>
     </Stack>
     <template #footer>

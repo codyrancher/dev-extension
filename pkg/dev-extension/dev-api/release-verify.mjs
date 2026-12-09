@@ -22,6 +22,7 @@
 // Inlined into server.mjs by scripts/gen-dev-api.mjs: every top-level name starts with `releaseVerify` or
 // `RELEASE_VERIFY_`, and nothing is imported but local modules.
 import { RELEASE_COPY_SERVICES, RELEASE_COPY_VERSION, releaseCopyCompare } from './release-copies.mjs';
+import { releasePhase1Floor, releasePhase1Keep } from '../release-floor.mjs';
 
 /** How long after the first page of a release loaded its checks may take before the release is called failed. */
 export const RELEASE_VERIFY_MS = 10 * 60_000;
@@ -106,14 +107,19 @@ export function releaseVerifyChecks(version, facts) {
 
 /**
  * Where a failed release goes back to: the newest release the runner verified, else the one whose tab installed it
- * (`from`: it ran the hand-off, so it has Phase 5c's pin rule), as long as it is earlier and the charts index still
- * lists it. '' when there is none.
+ * (`from`: it ran the hand-off, so it has Phase 5c's pin rule), as long as it is earlier, the charts index still
+ * lists it, and it is not older than phase 1's first release once the failing one is that or later
+ * (release-floor.mjs). '' when there is none.
  */
 export function releaseVerifyRollbackTo({
   version, good = '', from = '', versions = [],
 }) {
+  // The failing release has run here, so its own version sets the floor: R1's page was pressed from 0.3.893's, which
+  // keeps no floor in `listed`, and the owner's runner reads the charts index, which keeps none either.
+  const offered = releasePhase1Keep(versions, releasePhase1Floor([version]));
+
   for (const candidate of [good, from]) {
-    if (RELEASE_COPY_VERSION.test(String(candidate || '')) && releaseCopyCompare(candidate, version) < 0 && versions.includes(candidate)) {
+    if (RELEASE_COPY_VERSION.test(String(candidate || '')) && releaseCopyCompare(candidate, version) < 0 && offered.includes(candidate)) {
       return String(candidate);
     }
   }
