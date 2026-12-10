@@ -18,8 +18,9 @@ import { reactive, watch as vueWatch } from 'vue';
 import { storeScopeRun } from './store-scope.mjs';
 import { installState } from './install-state';
 import {
-  setSecretKeys, secretValue, currentOwner, devFetch, DEV_API,
+  setSecretKeys, secretValue, currentOwner, devFetch, DEV_API, meNow, readMe,
 } from './api';
+import { meRecordAgentOwn } from './me-record.mjs';
 import { readPrefs, onPrefs, patchPrefs } from './prefs';
 import { watch as watchApi } from './events';
 import { watchMyWorkQueue, readMyWorkQueue } from './github';
@@ -83,6 +84,13 @@ export interface SetupStatus {
   viewerLogin: string;
   /** Two stores hold GH_TOKEN and nobody is named for calls nobody can place, or the one named holds none (F38). */
   sharedStoreConflict: boolean;
+  /**
+   * The person has an agent of their own (design B3, multi-user P2.13): GET /me's `agentPod`, true with no record (a
+   * dev-api from before phase 2), null until GET /me answers. What exists only for an agent is drawn only when true.
+   */
+  agentOwn: boolean | null;
+  /** The person's record is finished: GET /me answered with neither `legacy` nor `finish`. */
+  finished: boolean;
 }
 
 /** The sources, as last read. `null` is "not read yet". */
@@ -103,7 +111,7 @@ const sources = reactive<{
 
 const listeners = new Set<(s: SetupStatus) => void>();
 let started = false;
-let current: SetupStatus = withStarts(setupStatusOf({ install: installState }));
+let current: SetupStatus = withStarts(setupStatusOf({ install: installState, agentOwn: null }));
 let lastRead = 0;
 let reading: Promise<void> | null = null;
 
@@ -150,6 +158,8 @@ function recompute(): void {
     workspaces: sources.workspaces,
     owner:      sources.owner,
     read:       sources.read,
+    me:         meNow.record,
+    agentOwn:   meRecordAgentOwn(meNow.record, meNow.known),
   }));
   for (const listener of [...listeners]) {
     try {
@@ -230,6 +240,7 @@ function follow(): void {
   vueWatch(() => [installState.phase, installState.checked, installState.admin, installState.devApiReachable, installState.steps.map((s) => s.status).join()], recompute);
   vueWatch(sources, recompute, { deep: true });
   vueWatch(() => answeredState.map, recompute);
+  vueWatch(() => [meNow.known, meNow.record], recompute);
   loadAnswered().then(recompute).catch(() => {});
   // dev-api's own documents are watched once it answers this person: for somebody it refuses they would
   // only be a 403 every minute.
@@ -239,6 +250,7 @@ function follow(): void {
       return;
     }
     readSources().catch(() => {});
+    readMe().catch(() => undefined);
     if (!healthWatched) {
       healthWatched = true;
       watchApi('/system/health', (value: Json) => {
@@ -343,6 +355,14 @@ export async function setupLater(id: SetupStepId): Promise<void> {
 export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?: string } = {}): Promise<boolean> {
   try {
     start();
+    // Without an agent of their own, a press that needs the agent opens the panel to design B3's line and starts
+    // nothing, before anything else is asked: nobody connects GitHub for a press that can't run (design review R2-S2).
+    // While GET /me has not answered this waits for it (R2-S1), on any page, since the panel is on every page.
+    if (needs.includes('agent') && await agentOwnNow() === false) {
+      await import('./overlay').then(({ openAssistant }) => openAssistant(), () => undefined);
+
+      return false;
+    }
     if (!setupPromptHosted()) {
       return true;
     }
@@ -418,6 +438,18 @@ export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?
     // The gate must never be why an action fails: a fault here lets it run as it did before.
     return true;
   }
+}
+
+/**
+ * Whether the person has an agent of their own, once GET /me has answered (me-record.mjs meRecordAgentOwn): read now if
+ * it has not. null when it could not be read, which the gate takes as today's Workbench.
+ */
+export async function agentOwnNow(): Promise<boolean | null> {
+  if (!meNow.known) {
+    await readMe().catch(() => undefined);
+  }
+
+  return meRecordAgentOwn(meNow.record, meNow.known);
 }
 
 /** A check answered this recently is answered again as it was, so a conversation's many matches ask once. */

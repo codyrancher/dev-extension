@@ -106,6 +106,53 @@ for f in /seed/skills"$SKILL_SEP"*; do
   cp "$f" "$dest"
 done
 
+# The skills of the person this agent pod is (multi-user phase 2, P2.7): the shipped ones with the cluster's
+# overrides and that person's own, as dev-api answers the agent pod for them (GET /agent-seed/skills, a map of
+# `skills/...` paths to their text). Written over the shipped copies above, so the drawer's conversations use the
+# skills the pod's person chose rather than whoever set them up first.
+#
+# Only in the agent pod, which alone has rancher-credential.sh (the credential step below keys on it too): a
+# workspace's pane is somebody else's, and dev-api answers a workspace 403 here anyway. The paths this wrote are
+# kept in .person-skills, so a skill the person dropped, or the last person's own after Finish names someone else,
+# is taken away again; a shipped one is not. Bounded and swallowed: dev-api rolling or down leaves the skills as
+# they were, and a pane starts at most five seconds later. dev-api is addressed by its Service, as chat-hook.mjs
+# says why, unless CLAUDE_HARNESS_API names another.
+if [ -f /seed/rancher-credential.sh ]; then
+  env "HOME=$HOME_DIR" node --input-type=module -e '
+    import fs from "node:fs";
+    import path from "node:path";
+
+    const [url, dir, seed, sep] = process.argv.slice(1);
+    const answer = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    const files = answer.ok ? await answer.json() : null;
+
+    if (!files || typeof files !== "object" || Array.isArray(files)) {
+      process.exit(0);
+    }
+    const ours = (rel) => /^skills(\/[\w.-]+)+$/.test(rel) && !rel.split("/").some((part) => part === "." || part === "..");
+    const now = Object.keys(files).filter((rel) => ours(rel) && typeof files[rel] === "string");
+    const shipped = new Set(fs.readdirSync(seed).filter((name) => name.startsWith(`skills${ sep }`)).map((name) => name.split(sep).join("/")));
+    const kept = path.join(dir, ".person-skills");
+    let before = [];
+
+    fs.mkdirSync(dir, { recursive: true });
+
+    try {
+      before = fs.readFileSync(kept, "utf8").split("\n").filter(ours);
+    } catch {}
+    for (const rel of now) {
+      const dest = path.join(dir, rel);
+
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, files[rel]);
+    }
+    for (const rel of before.filter((rel) => !now.includes(rel) && !shipped.has(rel))) {
+      fs.rmSync(path.join(dir, rel), { force: true });
+    }
+    fs.writeFileSync(kept, `${ now.join("\n") }\n`);
+  ' "${CLAUDE_HARNESS_API:-http://dev-api.dev-system.svc.cluster.local:8080}/agent-seed/skills" "$HOME_DIR/.claude" /seed "$SKILL_SEP" >/dev/null 2>&1 || true
+fi
+
 # Everything in the pane's home has to belong to the pane's user.
 #
 # The home outlives the pod, so one file written by something running as root - a root exec

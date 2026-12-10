@@ -42,8 +42,9 @@ test('dev-api reads the default off its own UIPlugin with the settings, and says
   assert.match(server, /function aiSkillsRepo\(\) \{\n\s+return devSettingsSkills\(devSettings\(\), aiSkillsDefaultRepo\)\.repo;\n\}/);
   assert.match(server, /aiSkillsDefaultRepo = devSettingsSkillsDefault\(plugin\);/);
   assert.match(server, /setInterval\(\(\) => aiSkillsDefaultRefresh\(\)\.catch\(\(\) => \{\}\), DEV_SETTINGS_HOLD_MS\);/);
-  assert.match(server, /\.\.\.devSettingsSkills\(devSettings\(\), aiSkillsDefaultRepo\), default: aiSkillsDefaultRepo, failure: aiSkillsFailure,/);
-  assert.match(server, /await devSettingsRefresh\(true\);\n\s+await aiSkillsDefaultRefresh\(\);\n\s+await aiSkillsFiles\(true\);/, '?check=1 reads all three again now');
+  // The failure and, for a token that cannot read the repository, `built-in` are the caller's own read's (multi-user P2.12).
+  assert.match(server, /\.\.\.devSettingsSkills\(devSettings\(\), aiSkillsDefaultRepo\), default: aiSkillsDefaultRepo, failure: read\.failure \|\| '',\n\s+\.\.\.\(read\.source === 'built-in' \? \{ source: 'built-in' \} : \{\}\),/);
+  assert.match(server, /await devSettingsRefresh\(true\);\n\s+await aiSkillsDefaultRefresh\(\);\n\s+\}\n(\s+\/\/.*\n)*\s+const read = await aiSkillsFiles\(!!url\?\.searchParams\?\.get\('check'\), person\);/, '?check=1 reads all three again now');
 });
 
 test('release-site.sh writes the default into the chart\'s plugin metadata, and only when the publisher names one', () => {

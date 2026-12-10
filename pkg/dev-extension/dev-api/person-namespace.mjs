@@ -17,8 +17,9 @@
 // their store by name, and nothing else. Nobody else is bound to either (S25), and neither grants a write: every write
 // here is dev-api's, made after its own check.
 //
-// What needs dev-api's ClusterRole: `create` on namespaces (held), `get`, `create` and `update` on Roles and
-// RoleBindings, and `update` on Secrets (handoffs/p1-6.md).
+// What needs dev-api's ClusterRole (api.ts): `create` on namespaces; `create` on Roles; `get` and `update` on these
+// Roles and RoleBindings by name, and `create` and `delete` on RoleBindings. `update` on Secrets comes with its `edit`
+// binding. No `escalate` or `bind`: it holds every right the two Roles grant (tests/multiuser-p2-dev-api-rbac.test.mjs).
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `personNamespace` or
 // `PERSON_NAMESPACE_`. The apiserver is handed in (`k8s(path, init)`, throwing with `status`), as everywhere else.

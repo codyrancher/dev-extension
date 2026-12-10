@@ -5,6 +5,9 @@
  *
  * Deleting asks first, which Strata did not: it takes the label off every note and every line,
  * and there is no undo for that.
+ *
+ * A label that is not among this person's (another person's is theirs alone, or it is gone) is "You can't open this
+ * label", with the note state's words and its one way on (P2.13 part 2, design review R2-S4).
  */
 import { ref, onMounted, computed, watch } from 'vue';
 import { useHostRouter } from '../../strata/router';
@@ -15,7 +18,7 @@ import TitleBar from './TitleBar.vue';
 import LabelContentsTree from './LabelContentsTree.vue';
 import { DEV_PRODUCT, BLANK_CLUSTER, STRATA_ROUTE } from '../../config/constants';
 import {
-  Section, Stack, UiBanner, UiButton, UiDialog, UiDot, UiInput, UiText
+  Section, Stack, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiInput, UiSplitButton, UiText
 } from '../../ui';
 
 const props = defineProps<{ labelId: string }>();
@@ -71,10 +74,17 @@ async function toggleParentLabel(labelId: string) {
   await labelsStore.updateLabel(props.labelId, { parent_id: label.value?.parent_id === labelId ? null : labelId });
 }
 
+const listTo = { name: STRATA_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
+
 async function deleteLabel() {
   confirmDelete.value = false;
-  router.push({ name: STRATA_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } });
+  router.push(listTo);
   await labelsStore.deleteLabel(props.labelId);
+}
+
+/** The one way on from a label this person can't open. */
+function goToNotes() {
+  router.push(listTo);
 }
 </script>
 
@@ -103,14 +113,26 @@ async function deleteLabel() {
       Try again
     </UiButton>
   </Stack>
-  <UiText
+  <UiEmptyState
     v-else-if="!label"
-    as="p"
-    tone="muted"
-    data-testid="strata-label-missing"
+    icon="icon-tag"
+    title="You can't open this label"
+    description="It isn't here, or it isn't yours."
+    fill
+    data-testid="strata-label-cant-open"
   >
-    There is no such label. It may have been deleted.
-  </UiText>
+    <template #actions>
+      <UiSplitButton
+        variant="primary"
+        :options="[{ id: 'notes', label: 'Go to your notes', icon: 'icon-file' }]"
+        label="Go to your notes"
+        testid="strata-label-cant-open-go"
+        @pick="goToNotes"
+      >
+        Go to your notes
+      </UiSplitButton>
+    </template>
+  </UiEmptyState>
   <Stack
     v-else
     gap="5"

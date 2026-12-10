@@ -3,6 +3,7 @@
 // that only administrators use Dev for now, and whose GitHub token runs the shared queue (install-onboarding 3.3). Reached from
 // the status chip, the home route while an administrator's cluster is not set up, My Work's Get set up
 // widget, and ?setup=1. Every step is derived (setup-status.ts), so a reload lands where it was.
+// Since multi-user phase 2 the queue section shows only before Finish: Finish's chooser is what says whose the work is.
 import {
   Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiText,
 } from '../ui';
@@ -104,8 +105,9 @@ export default {
         <ConnectionsSection bare />
       </Section>
 
+      <!-- Gone once the person's record is finished (multi-user P2.13, design S1): the queue is each person's own. -->
       <Section
-        v-if="status && status.admin && owners"
+        v-if="status && status.admin && !status.finished && owners"
         id="queue"
         boxed
         title="Whose GitHub token runs the shared queue"

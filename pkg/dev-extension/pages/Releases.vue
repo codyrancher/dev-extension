@@ -8,7 +8,7 @@
  */
 import {
   Box, Page, Row, Spacer, SplitLayout, Stack, UiBadge, UiBanner, UiButton, UiEmptyState, UiGantt, UiGanttKey,
-  UiIconButton, UiLoading, UiMenuItem, UiMonthGrid, UiPopover, UiSpinner, UiTabBar, UiText,
+  UiIconButton, UiLoading, UiMenuItem, UiMonthGrid, UiPopover, UiSpinner, UiSplitButton, UiTabBar, UiText,
 } from '../ui';
 import ReleasePanel from '../components/releases/ReleasePanel.vue';
 import ReleasesList from '../components/releases/ReleasesList.vue';
@@ -18,7 +18,7 @@ import { ask } from '../connect';
 import { releasesActiveOf, releasesCheckAll, releasesFacts } from '../releases-model.mjs';
 import {
   RELEASES_KEY_TEXT, RELEASES_PROJECT, RELEASES_RANGES, releasesChips, releasesInMonth, releasesLede, releasesListRows,
-  releasesBadge, releasesMonth, releasesNext30, releasesPanel, releasesProblems, releasesTimeline, releasesWindow,
+  releasesBadge, releasesMonth, releasesNext30, releasesPanel, releasesPreview, releasesProblems, releasesTimeline, releasesWindow,
 } from '../releases-view.mjs';
 
 /** The person's own day, as `YYYY-MM-DD`. */
@@ -33,7 +33,7 @@ export default {
 
   components: {
     Box, Page, Row, Spacer, SplitLayout, Stack, UiBadge, UiBanner, UiButton, UiEmptyState, UiGantt, UiGanttKey, UiIconButton,
-    UiLoading, UiMenuItem, UiMonthGrid, UiPopover, UiSpinner, UiTabBar, UiText, ReleasePanel, ReleasesList, ReleasesNext,
+    UiLoading, UiMenuItem, UiMonthGrid, UiPopover, UiSpinner, UiSplitButton, UiTabBar, UiText, ReleasePanel, ReleasesList, ReleasesNext,
   },
 
   data() {
@@ -120,7 +120,7 @@ export default {
     panel() {
       return this.current && this.facts ? releasesPanel(this.current, this.facts, this.today) : null;
     },
-    /** What could not be read, said once above the page; a missing Confluence token offers to connect it. */
+    /** What could not be read, said once above the page; a missing Confluence or GitHub token offers to connect it. */
     problems() {
       return releasesProblems(this.answer, this.checked);
     },
@@ -140,7 +140,8 @@ export default {
       this.loading = true;
       this.failed = '';
       try {
-        this.answer = await devFetch(`${ DEV_API }/releases${ refresh ? '?refresh=1' : '' }`, { timeoutMs: 120_000 });
+        // `?releases-preview=` (releases-view.mjs) adds a missing token's error to what was read, for captures.
+        this.answer = releasesPreview(await devFetch(`${ DEV_API }/releases${ refresh ? '?refresh=1' : '' }`, { timeoutMs: 120_000 }), typeof window === 'undefined' ? '' : window.location.search);
         this.unset = '';
         this.today = releasesToday();
       } catch (e) {
@@ -192,8 +193,9 @@ export default {
       this.menu = '';
     },
 
-    connectConfluence() {
-      ask('confluence', { why: 'The Releases page reads the release dates from the planning page.' });
+    /** A banner's missing token: its connection's sheet (releases-view.mjs RELEASES_CONNECT). */
+    connect(problem) {
+      ask(problem.service, { why: problem.why });
     },
   },
 };
@@ -312,14 +314,18 @@ export default {
           wrap
         >
           <UiText>{{ problem.text }}</UiText>
-          <UiButton
+          <UiSplitButton
             v-if="problem.connect"
             variant="secondary"
-            size="small"
-            @click="connectConfluence"
+            small
+            :options="[{ id: problem.service, label: problem.face }]"
+            :value="problem.service"
+            :label="problem.face"
+            :testid="`releases-connect-${ problem.service }`"
+            @pick="connect(problem)"
           >
-            Connect Confluence
-          </UiButton>
+            {{ problem.face }}
+          </UiSplitButton>
         </Row>
       </UiBanner>
 

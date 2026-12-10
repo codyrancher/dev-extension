@@ -4,8 +4,11 @@
  * from one note to another starts clean rather than carrying the last one's text.
  *
  * A note that does not exist yet is made on the first thing typed, labelled or pinned, under the
- * id the URL already has. Title and text save 800 ms after the last change, and never when
- * nothing changed; leaving the page saves anything still waiting.
+ * id the URL already has, but only when the address asks for a new one (`?new=1`, New note's): an
+ * unknown id without it is somebody else's note, or one that is gone, and draws "You can't open this
+ * note" (P2.13 part 2). Once the note is made, `new=1` leaves the address, so a copy of it opens the
+ * note rather than another blank editor. Title and text save 800 ms after the last change, and never
+ * when nothing changed; leaving the page saves anything still waiting.
  */
 import {
   ref, onMounted, onBeforeUnmount, watch, nextTick
@@ -35,8 +38,11 @@ const isNew = ref(false);
 const wasDeleted = ref(false);
 const highlightLineKey = ref<string | null>(null);
 const unreadable = ref('');
-/** dev-api refused the read (403): the person can't open this note, and trying again cannot change that. */
-const refused = ref(false);
+/**
+ * The person can't open this note, and trying again cannot change that: dev-api refused the read (403), or there is no
+ * such note of theirs and the address did not ask for a new one.
+ */
+const cantOpen = ref(false);
 let created = false;
 let creating: Promise<void> | null = null;
 
@@ -61,9 +67,14 @@ function take(note: { title: string; content: string; label_ids: string[]; pinne
   });
 }
 
+/** Whether the address asks for a new note: New note's `?new=1`. */
+function asksNew(): boolean {
+  return String(route.value.query.new ?? '') === '1';
+}
+
 async function load() {
   unreadable.value = '';
-  refused.value = false;
+  cantOpen.value = false;
   await loadStrata();
   try {
     // Read on its own, fresh: the list may be minutes old.
@@ -75,7 +86,7 @@ async function load() {
   } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
     if (e?.status === 403) {
       // Refused, whether or not the note exists, so the state says neither (S4; phase1-design.md 5.2).
-      refused.value = true;
+      cantOpen.value = true;
 
       return;
     }
@@ -83,6 +94,13 @@ async function load() {
       // Not "there is no such note" but "dev-api did not answer": an empty editor here would
       // save over the real note with whatever was typed, so there is no editor until it does.
       unreadable.value = e?.message || String(e);
+
+      return;
+    }
+    if (!asksNew()) {
+      // Not among this person's notes (another person's is theirs alone), and nothing asked for a new one: the same
+      // state as a refusal, so the words never say which (design review R2-B3).
+      cantOpen.value = true;
 
       return;
     }
@@ -94,12 +112,33 @@ async function load() {
 
 onMounted(load);
 
+/**
+ * The note is made: the address loses `new=1`, in place and keeping the rest of its query (`hl`), so a copy of it never
+ * opens a blank editor. Only while the address is still this note's: the person may have gone on before the save came
+ * back.
+ */
+function leaveNew() {
+  const at = route.value;
+
+  if (String(at.params?.id || '') !== props.noteId || !asksNew()) {
+    return;
+  }
+  const query = { ...(at.query || {}) };
+
+  delete query.new;
+  router.push({
+    path: at.path, query, hash: at.hash, replace: true,
+  });
+}
+
 function ensureCreated(): Promise<void> {
   if (!isNew.value || created) {
     return creating || Promise.resolve();
   }
   created = true;
-  creating = notesStore.createNote({ id: props.noteId, title: title.value, content: content.value }).then(() => undefined);
+  creating = notesStore.createNote({ id: props.noteId, title: title.value, content: content.value }).then(() => {
+    leaveNew();
+  });
 
   return creating;
 }
@@ -243,7 +282,7 @@ async function restore() {
     />
   </Stack>
   <UiEmptyState
-    v-else-if="refused"
+    v-else-if="cantOpen"
     icon="icon-file"
     title="You can't open this note"
     description="It isn't here, or it isn't yours."

@@ -12,6 +12,7 @@
 // Pure, for node tests; inbox.ts reads the sources and keeps what was read and dismissed.
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { connectionInboxItem } from './connections.mjs';
+import { finishUpdateFinishedBy } from './finish-update.mjs';
 
 export const INBOX_GROUPS = ['blocking', 'needs', 'fyi'];
 export const INBOX_GROUP_LABEL = { blocking: 'Blocking', needs: 'Needs you', fyi: 'For your information' };
@@ -28,6 +29,51 @@ export const INBOX_SETTLE_MS = 2 * 60_000;
 const INBOX_SERVICE_NAMES = {
   confluence: 'Confluence', figma: 'Figma', jira: 'Jira', vpn: 'the VPN', author: 'its commit author',
 };
+
+/**
+ * The items only an administrator can act on (multi-user P2.13 part 2): the services, setting Workbench up, its version
+ * and the agents' sign-in. Somebody else gets none of them.
+ */
+export const INBOX_ADMIN_ONLY = /^(service-|setup-|apiservice$|dev-version$|cli$|people-)/;
+
+/**
+ * The items that exist only for an agent of one's own (design B3, design review R2-S3): "Claude Code is signed out.",
+ * the shared browser's sign-in and the VPN's, asked by a workspace or by a conversation.
+ */
+export const INBOX_AGENT_ONLY = ['cli', 'github-signin', 'ask-github-signin', 'vpn', 'ask-vpn'];
+
+/**
+ * The FYI for the person an administrator finished Workbench's update for (design S9, design review R3-B1): GET /me's
+ * `finishedBy`, `{ owner, name, setup }`, or '' when there is none or it is the person themself.
+ */
+export function inboxFinishedByTitle(me) {
+  const by = me && typeof me === 'object' ? me.finishedBy : null;
+
+  if (!by || typeof by !== 'object' || !by.name || (by.owner && by.owner === me.owner)) {
+    return '';
+  }
+
+  return finishUpdateFinishedBy(by);
+}
+
+/** `?inbox-preview=` values (multi-user P2.13 part 2's captures): the bell with one of phase 2's items, from fixtures. */
+export const INBOX_PREVIEWS = ['finished-by', 'finished-by-setup', 'people'];
+
+/**
+ * What `?inbox-preview=` puts in front of the bell's sources: GET /me with `finishedBy`, or health's `people` with one
+ * store that cannot be read. Fixture names only; the page reads and writes nothing for them. null for anything else.
+ */
+export function inboxPreview(preview) {
+  if (preview === 'finished-by' || preview === 'finished-by-setup') {
+    return {
+      me: {
+        owner: 'local---u-preview', userId: 'u-preview', name: 'You', agentPod: 'dev-agents/agent', moved: [], finishedBy: { owner: 'local---u-alex', name: 'Alex Chen', setup: preview === 'finished-by-setup' },
+      },
+    };
+  }
+
+  return preview === 'people' ? { people: [{ owner: 'local---u-casey', name: 'Casey Lee', storeReadable: false }] } : null;
+}
 
 /** "in 20 minutes", "20 minutes ago": the spec's relative times, the exact one goes on hover. */
 export function inboxRelative(iso, now) {
@@ -88,7 +134,13 @@ export function inboxShort(text, max) {
  *   live          this tab runs the live build
  *   liveDiff      live-differs.mjs's `{ differs, why }`
  *   announcements announcements.generated.ts's list: `[{ id, title, body, since, until, action }]`
+ *   me            GET /me's answer, or null: its `finishedBy` is the FYI that someone else finished the update (S9)
+ *   agentOwn      whether the person has an agent of their own (setup-status `agentOwn`): anything but true leaves
+ *                 INBOX_AGENT_ONLY out, null (not known yet) included. Left out, as before phase 2: true
  *   now           the time
+ *
+ * `install.admin === false` leaves INBOX_ADMIN_ONLY out. `setup.finished` (the person's record is finished) leaves the
+ * `github-default` item out: the queue is each person's own from then on (design S1).
  *
  * Each item: `{ id, group, title, why, at, fp, action, dismissible, details, notes }`. `title` is the whole of what it
  * says, one sentence of at most 120 characters: what is wrong or new, and what it affects (the designer's
@@ -208,7 +260,26 @@ export function inboxItems(src) {
     });
   }
 
+  // A person whose secret store Workbench's API that reads stores can't read: their calls fail (design S10). Only an
+  // administrator can fix the grant, so only they are told (INBOX_ADMIN_ONLY).
+  for (const person of Array.isArray(s.health?.people) ? s.health.people : []) {
+    if (person && person.storeReadable === false) {
+      const name = inboxShort(person.name || person.owner, 40);
+
+      add({
+        id: `people-${ person.owner }`, group: 'blocking', title: `Workbench can't read ${ name }'s connections, so their GitHub, Jira and Confluence calls fail.`, action: { id: 'retry', label: 'Try again' }, details: `external-services-api cannot read dev-secrets-${ person.owner }`, fp: 'unreadable',
+      });
+    }
+  }
+
   // ── For your information ────────────────────────────────────────────────────────────────────
+  const finishedBy = inboxFinishedByTitle(s.me);
+
+  if (finishedBy) {
+    add({
+      id: 'finished-by', group: 'fyi', title: finishedBy, fp: `${ s.me.finishedBy.owner || s.me.finishedBy.name }:${ s.me.finishedBy.setup ? 'setup' : 'update' }`,
+    });
+  }
   // Onboarding P5 (U36, A1): one item about Dev's version at a time, `dev-version`, whatever state it is in: available,
   // installing, installed (reload), the services rolling, What changed, going back, paused, or a failure that needs a
   // press. It replaces the release, release-next, release-failed, release-rollback, pin and upgrading items. The
@@ -238,7 +309,12 @@ export function inboxItems(src) {
     });
   }
 
-  return items.sort((a, b) => INBOX_GROUPS.indexOf(a.group) - INBOX_GROUPS.indexOf(b.group));
+  const agentOwn = s.agentOwn === undefined ? true : s.agentOwn;
+  const shown = items.filter((item) => !(install.admin === false && INBOX_ADMIN_ONLY.test(item.id))
+    && !(agentOwn !== true && INBOX_AGENT_ONLY.includes(item.id))
+    && !(s.setup?.finished && item.id === 'github-default'));
+
+  return shown.sort((a, b) => INBOX_GROUPS.indexOf(a.group) - INBOX_GROUPS.indexOf(b.group));
 }
 
 /**

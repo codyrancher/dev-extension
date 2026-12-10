@@ -29,5 +29,5 @@ test('each new-conversation menu hands its pick to dev-api, which records it as 
   for (const file of ['components/AgentPanel.vue', 'components/GlobalConversations.vue']) {
     assert.match(read(file), /startAgentSession\('panel', '', \{ \.\.\.launch, cli: typeof cli === 'string' \? cli : '' \}\)/, file);
   }
-  assert.match(read('dev-api/server.mjs'), /const cli = LAUNCH_CLIS\.includes\(ask\.cli\) \? ask\.cli : \(d\.cli \|\| 'claude'\);|launchFor\(await agentDefaults\(\), \{ \.\.\.asked, \.\.\.\(cli \? \{ cli \} : \{\}\) \}\)/);
+  assert.match(read('dev-api/server.mjs'), /const cli = LAUNCH_CLIS\.includes\(ask\.cli\) \? ask\.cli : \(d\.cli \|\| 'claude'\);|launchFor\(await defaultsOf\('agent-defaults'\), \{ \.\.\.asked, \.\.\.\(cli \? \{ cli \} : \{\}\) \}\)/);
 });

@@ -76,9 +76,9 @@ test('a press runs what it ran before; the person\'s words reach every place tha
   assert.match(rail, /prompts\(\) \{\n\s+return legacyPromptsOf\(actionsDoc\(\)\);/);
   assert.match(rail, /if \(item\.own\) \{\n\s+return this\.pickSplit\(this\.actionLayout\.lead, item\.host\);/);
   assert.match(rail, /await this\.say\('', sent\.text, true, '', sent\.title\);/);
-  // dev-api's own sends read the same document.
+  // dev-api's own sends read the same document: since multi-user P2.11 that of the person the action is for.
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /const edited = await actionsEditedBody\('address-feedback'\) \|\| \(await promptOverrides\(\)\.catch\(\(\) => \(\{\}\)\)\)\?\.answerFeedback \|\| ANSWER_FEEDBACK_TEMPLATE;/);
+  assert.match(server, /const edited = await actionsEditedBody\('address-feedback', person\) \|\| \(await defaultsOf\('prompts', person\)\)\?\.answerFeedback \|\| ANSWER_FEEDBACK_TEMPLATE;/);
   assert.match(server, /\['PUT', \/\^\\\/actions\$\/,/);
 });

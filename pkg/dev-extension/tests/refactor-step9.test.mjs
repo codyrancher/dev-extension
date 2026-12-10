@@ -354,13 +354,16 @@ function eventsRig(initial, { holder = true } = {}) {
     auto:     { holder, state: { stages: null }, stagesAt: 0 },
     wsStatus: { stored: initial },
   };
-  const built = fromServer(['function slimStages(', 'async function writeDerivedStages(', 'async function stageWritten(', 'async function takeStages('], {
-    stageWrite:       writerOf(store),
+  // Since multi-user P2.9 through autoStagesMoved, on nobody's baseline, each person told of their own (autoRecordEach).
+  const built = fromServer(['function slimStages(', 'async function writeDerivedStages(', 'async function stageWritten(', 'async function takeStages(', 'function autoStagesMoved('], {
+    stageWrite:     writerOf(store),
     stageWriteNewer,
     stageEvents,
-    wsStatus:         it.wsStatus,
-    auto:             it.auto,
-    recordAutoEvents: async(events) => {
+    wsStatus:       it.wsStatus,
+    auto:           it.auto,
+    people:         { run: (person, fn) => fn() },
+    autoFresh:      () => {},
+    autoRecordEach: async(events) => {
       it.recorded.push(...events);
     },
     autoSaveState: () => {
@@ -434,7 +437,8 @@ test('the writer and the events are wired where the tick and the route write', (
 
   assert.match(write, /const written = await stageWrite\(changes, seen\);/);
   assert.match(write, /wsStatus\.stored = written\.merged;\n\s+await stageWritten\(written\.merged\)\.catch\(/);
-  assert.match(fnOf(server, 'async function stageWritten('), /if \(!auto\.holder \|\| !auto\.state\) \{\s+return;\s+\}\s+const events = stageEvents\(auto\.state\.stages, merged, new Date\(\)\.toISOString\(\)\);/);
+  assert.match(fnOf(server, 'async function stageWritten('), /if \(!auto\.holder\) \{\s+return;\s+\}\s+await autoStagesMoved\(merged\);/);
+  assert.match(fnOf(server, 'function autoStagesMoved('), /return people\.run\(null, async\(\) => \{\n\s+autoFresh\(\);\n\s+const events = stageEvents\(auto\.state\.stages, stages, new Date\(\)\.toISOString\(\)\);/);
   assert.match(server, /const stageWrite = stageWriterFor\(\{ k8s, namespace: NAMESPACE, map: STAGES_MAP \}\);/);
   assert.match(server, /const stageChoose = stageWriteRouteFor\(\{\n\s+inputs: stageChoiceInputs,\n\s+write: {2}\(records\) => writeDerivedStages\(records\),\n\s+tick: {3}statusTickNow,/);
   assert.match(server, /\['PUT', \/\^\\\/workspaces\\\/\(\[a-z0-9\]\[a-z0-9-\]\{0,120\}\)\\\/stage\$\/, async\(m, url, body, req\) => stageChoose\(m\[1\], body, req\), 'p:ws1'\],/);

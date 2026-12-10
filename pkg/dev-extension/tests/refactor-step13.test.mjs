@@ -459,7 +459,7 @@ function hubWithPrefs(api) {
   const routes = ['PATCH', 'GET'].map((m) => lineOf(server, `  ['${ m }', /^\\/prefs\\/(`));
   const floor = lineOf(server, '  [/^\\/prefs\\/');
   const deps = {
-    prefsWritesFor, k8s: api.k8s, NAMESPACE: NS, failure, callerRequest: { run: (req, fn) => fn() }, outboundCalls: { count() {} }, shapeOf: (p) => p, newsOf, HUB_LINGER_MS, hubReadIn, Date: clock.Date, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, setImmediate: clock.setImmediate,
+    prefsWritesFor, prefsScopeOf: async() => null, k8s: api.k8s, NAMESPACE: NS, failure, callerRequest: { run: (req, fn) => fn() }, partsPersonOf: async() => {}, outboundCalls: { count() {} }, shapeOf: (p) => p, newsOf, HUB_LINGER_MS, hubReadIn, Date: clock.Date, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, setImmediate: clock.setImmediate,
   };
   const code = `${ hub }\n${ instance }\nconst routes = [\n${ routes.join('\n') }\n];\nconst WATCHABLE = [\n${ floor }\n];\nreturn { join, leave, hubPublish, watches, routes };`;
   // eslint-disable-next-line no-new-func
@@ -529,9 +529,11 @@ test('the push: two tabs watching /prefs/<owner> both have a PATCH\'s key at onc
 
 test('server.mjs: the instance and its publish, the PATCH and GET routes (C4a\'s PUT gone since step 21), the floor, and the spec', () => {
   assert.match(server, /import \{ prefsWritesFor(?:, prefsWriteStored)? \} from '\.\/prefs-writes\.mjs';/);
-  assert.match(server, /const prefsWrites = prefsWritesFor\(\{\n\s+k8s, namespace: NAMESPACE, failure, publish: \(owner\) => hubPublish\(\(p\) => p === `\/prefs\/\$\{ owner \}`\),\n\}\);/);
-  // C4a's whole-field PUT stayed one release for tabs from before this step, and went in step 21.
-  assert.ok(!server.includes("['PUT', /^\\/prefs\\/("), 'C4a\'s PUT is gone');
+  // Since multi-user P2.11 the owner's scope says where the document is (tests/multiuser-p2-defaults-routes.test.mjs).
+  assert.match(server, /const prefsWrites = prefsWritesFor\(\{\n\s+k8s, namespace: NAMESPACE, failure, publish: \(owner\) => hubPublish\(\(p\) => p === `\/prefs\/\$\{ owner \}`\), scopeOf: prefsScopeOf,\n\}\);/);
+  // C4a's whole-field PUT stayed one release for tabs from before this step, and went in step 21. (P2.11's PUT is a
+  // layout's, /prefs/<owner>/layout.)
+  assert.ok(!server.includes("['PUT', /^\\/prefs\\/([a-z0-9][a-z0-9.-]{0,200})$/"), 'C4a\'s PUT is gone');
   assert.match(server, /\['PATCH', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => prefsWrites\.patch\(m\[1\], body, req\), 'p:prefs1'\],/);
   assert.match(server, /\['GET', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m\) => prefsWrites\.read\(m\[1\]\), 'p:prefs1'\],/);
   assert.match(server, /\[\/\^\\\/prefs\\\/\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\$\/, 300_000\],/);

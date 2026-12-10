@@ -82,6 +82,8 @@ export function workOfQueue(answer) {
     unassigned:         Array.isArray(answer?.unassigned) ? answer.unassigned : [],
     // Members the poll has not read whole yet: an empty list with some is still loading (queueSyncing).
     missing:            Number(answer?.missing) || 0,
+    // Followed issues the person's own token cannot read (multi-user phase 2, design 2.8); 0 from an older dev-api.
+    unreadable:         Number(answer?.unreadable) || 0,
   };
 }
 

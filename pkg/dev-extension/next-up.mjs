@@ -21,6 +21,7 @@ import { queueFacts } from './stage-facts.mjs';
 import { workspaceItemName } from './first-run-copy.mjs';
 import { wokeBy, reasonSnoozable } from './snooze-reasons.mjs';
 import { docsWorkRepoFor, docsWorkCodeRepoOf } from './docs-work.mjs';
+import { meRecordKeeps } from './me-record.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
@@ -321,6 +322,15 @@ export function rank(items, order = NEXT_UP_ORDER) {
 const rowsByName = (workspaces) => new Map((workspaces || []).map((w) => [w.name, w]));
 
 /**
+ * Whether a workspace or a conversation is the viewer's, so Next up builds only from their own (multi-user P2.13 part
+ * 2): `viewer` is their GET /me record (api.ts meNow.record), and the rule is meRecordKeeps, every row until that record
+ * is finished. A conversation's owner is its own, else its workspace's, as dev-api's conversationOwner reads it.
+ */
+function viewersOwn(viewer, row, rows = null) {
+  return meRecordKeeps(viewer, row?.owner || (rows && row?.workspace ? rows.get(row.workspace)?.owner : '') || '');
+}
+
+/**
  * Where an item is, in a person's words (onboarding P4, R24): its workspace named by its item ("Fix #1 · <title>"),
  * never the workspace object's name.
  */
@@ -387,7 +397,7 @@ function lastTurnOf(c) {
 const HANDS_OVER = /\b(left (for|to) you|over to you|up to you|for you to|your (review|call|turn|decision)|ready for (your )?review|you can (now )?(review|merge|mark|send|test))\b/i;
 
 export function agentItems(conversations = [], {
-  statuses = {}, workspaces = [], now = Date.now(), discussions = {}, workspacesLoaded = false,
+  statuses = {}, workspaces = [], now = Date.now(), discussions = {}, workspacesLoaded = false, viewer = null,
 } = {}) {
   const out = [];
   const rows = rowsByName(workspaces);
@@ -396,7 +406,7 @@ export function agentItems(conversations = [], {
   const discussing = new Set(Object.entries(discussions || {}).filter(([key]) => /#\d+:/.test(key)).map(([, d]) => String(d?.session || '')).filter(Boolean));
 
   for (const c of conversations || []) {
-    if (!c?.id || c.resting || ['working', 'none'].includes(c.state) || discussing.has(c.id)) {
+    if (!c?.id || c.resting || ['working', 'none'].includes(c.state) || discussing.has(c.id) || !viewersOwn(viewer, c, rows)) {
       continue;
     }
     // An ask of the Assistant's (its id says where it began: `agent_assistant-<n>`) is answered in the Assistant, as
@@ -496,17 +506,17 @@ const askedIn = (c) => String(c?.question?.questions?.[0]?.question || c?.questi
  * whatever its stage (workspace-link.mjs). Its second line is the agent's words.
  */
 export function discussionItems(conversations = [], {
-  discussions = {}, seenSince = 0, statuses = {}, workspaces = [], covered = new Set(),
+  discussions = {}, seenSince = 0, statuses = {}, workspaces = [], covered = new Set(), viewer = null,
 } = {}) {
   // Discussions only (the person's `<repo>#<pr>:<comment>` entries): a workspace's own tabs are agentItems' reports and
   // questions, which age by the agent's turn rather than by changedAt.
   const discussionSessions = new Set(Object.entries(discussions || {}).filter(([key]) => /#\d+:/.test(key)).map(([, d]) => String(d?.session || '')));
-  const rows = (conversations || []).filter((c) => c?.id && c.workspace && !c.resting && c.state !== 'gone' && !covered.has(c.id) && discussionSessions.has(String(c.id)));
+  const byName = rowsByName(workspaces);
+  const rows = (conversations || []).filter((c) => c?.id && c.workspace && !c.resting && c.state !== 'gone' && !covered.has(c.id) && discussionSessions.has(String(c.id)) && viewersOwn(viewer, c, byName));
   const byId = new Map(rows.map((c) => [String(c.id), c]));
   const prOfSession = new Map(Object.entries(discussions || {})
     .map(([key, d]) => [String(d?.session || ''), /^(.+)#(\d+):(.+)$/.exec(key)])
     .filter(([session, at]) => session && at));
-  const byName = rowsByName(workspaces);
   const out = [];
 
   for (const [workspace, state] of Object.entries(unreadByWorkspace(rows, discussions, seenSince))) {
@@ -593,7 +603,7 @@ export function foldDiscussions(items = []) {
  * for the rows on show: `{ findingsPending, findingsGood, drafts }` by subject.
  */
 export function workspaceItems({
-  statuses = {}, workspaces = [], conversations = [], context = {}, reviewed = new Set(), issueDone = () => false,
+  statuses = {}, workspaces = [], conversations = [], context = {}, reviewed = new Set(), issueDone = () => false, viewer = null,
 } = {}) {
   const out = [];
   const busy = new Set((conversations || []).filter((c) => c.workspace && ['working', 'input'].includes(c.state)).map((c) => c.workspace));
@@ -601,7 +611,7 @@ export function workspaceItems({
   for (const w of workspaces || []) {
     const s = statuses[w.name];
 
-    if (!s) {
+    if (!s || !viewersOwn(viewer, w)) {
       continue;
     }
     const repo = w.repo || 'rancher/dashboard';

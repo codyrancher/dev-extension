@@ -329,14 +329,16 @@ test('access is a fact for administrators, never a choice; integrations are done
   assert.deepEqual(s.steps.map((st) => st.id), SETUP_STEP_IDS);
 });
 
-test('first work: this person\'s workspaces, and the ones made before the owner label are the cluster owner\'s', () => {
-  const ws = [{ owner: '' }, { owner: '' }, { owner: 'other' }];
+// Since multi-user phase 2 (P2.13 part 2) a workspace with no owner is nobody's, not the cluster owner's
+// (tests/multiuser-p2-page.test.mjs holds F3.3's fixture).
+test('first work: this person\'s workspaces, and the ones with no owner are nobody\'s', () => {
+  const ws = [{ owner: '' }, { owner: '' }, { owner: 'other' }, { owner: 'me' }];
 
-  assert.equal(setupMine({ workspaces: ws, owner: 'me' }, true), 2, 'an admin, with the logins unknown, is the cluster owner');
-  assert.equal(setupMine({ workspaces: ws, owner: 'me' }, false), 0);
-  assert.equal(setupMine({ workspaces: ws, owner: 'me', queue: { login: 'boss' }, github: { login: 'me-gh' } }, true), 0, 'the queue runs on somebody else\'s token');
-  assert.equal(setupMine({ workspaces: ws, owner: 'other', queue: { login: 'boss' }, github: { login: 'boss' } }, false), 3);
-  assert.equal(stepOf(setupStatusOf(base({ workspaces: ws })), 'first-work').state, 'done');
+  assert.equal(setupMine({ workspaces: ws, owner: 'me' }), 1);
+  assert.equal(setupMine({ workspaces: ws, owner: 'other', queue: { login: 'boss' }, github: { login: 'boss' } }), 1, 'the queue\'s owner counts only their own');
+  assert.equal(setupMine({ workspaces: ws, owner: '' }), 0, 'nobody known counts none');
+  assert.equal(stepOf(setupStatusOf(base({ workspaces: ws, owner: 'me' })), 'first-work').state, 'done');
+  assert.equal(stepOf(setupStatusOf(base({ workspaces: ws.slice(0, 3), owner: 'me' })), 'first-work').state, 'todo');
 });
 
 test('a second token: saving would conflict only with one holder, nobody named, and not already this person\'s', () => {

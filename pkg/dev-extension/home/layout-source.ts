@@ -42,7 +42,8 @@ export function parseLayout(text: string): { doc: Json; error: string } {
     const mark = (e as { mark?: { line: number; column: number } })?.mark;
     const where = mark ? ` at line ${ mark.line + 1 }, column ${ mark.column + 1 }` : '';
 
-    return { doc: undefined, error: `${ MY_WORK_LAYOUT.key } is not valid YAML${ where }: ${ String((e as Error)?.message || e).split('\n')[0].slice(0, 160) }; showing the default layout` };
+    // Said on the page after whose layout it is (home-layout.mjs layoutLines), so it names no key or ConfigMap.
+    return { doc: undefined, error: `it is not valid YAML${ where }: ${ String((e as Error)?.message || e).split('\n')[0].slice(0, 160) }; showing the default layout` };
   }
 }
 

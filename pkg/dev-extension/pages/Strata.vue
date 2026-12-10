@@ -210,12 +210,15 @@ async function chooseNotesBackup(enable: boolean, closed = false) {
   }
 }
 
-function openNote(id: string) {
-  router.push({ name: STRATA_NOTE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id } });
+function openNote(id: string, query: Record<string, string> = {}) {
+  router.push({
+    name: STRATA_NOTE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id }, query,
+  });
 }
 
+/** A new note's page: an id nothing has yet, which only `new=1` lets open as a blank editor (NoteView, P2.13 part 2). */
 function newNote() {
-  openNote(crypto.randomUUID());
+  openNote(crypto.randomUUID(), { new: '1' });
 }
 
 function handleLabelClick(labelId: string) {

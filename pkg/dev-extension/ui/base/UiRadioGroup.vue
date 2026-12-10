@@ -1,5 +1,5 @@
 <script>
-// Accessible radio button group on the token spacing scale.
+// Accessible radio button group on the token spacing scale: the theme's color, and a 44px row per choice on a phone.
 export default {
   name: 'UiRadioGroup',
 
@@ -77,9 +77,28 @@ export default {
     }
   }
 
+  // The theme's color, not the browser's blue, and the ring the other inputs show for the keyboard (the designer's
+  // captures review, S1).
   &__input {
-    margin: 0;
-    flex:   0 0 auto;
+    margin:       0;
+    flex:         0 0 auto;
+    width:        16px;
+    height:       16px;
+    accent-color: var(--primary);
+    cursor:       inherit;
+
+    &:focus-visible {
+      outline:        var(--dev-focus-ring);
+      outline-offset: var(--dev-focus-offset);
+    }
+  }
+
+  // A tap target on a phone: each choice is a 44px row, as buttons are there, with nothing between the rows to miss.
+  @media (max-width: 760px) {
+    &--column { gap: 0; }
+
+    &__option,
+    &--row &__option { min-height: 44px; }
   }
 }
 </style>

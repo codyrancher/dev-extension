@@ -26,7 +26,8 @@
 // agent loses its credential when the token expires - which is the intended end of it, not a
 // bug to work around.
 import { AGENT_NS, AGENT_BASE, AGENT_OBJECT } from './pod';
-import { devFetch } from './api';
+import { devFetch, meNow, readMe } from './api';
+import { meRecordAgentOwn } from './me-record.mjs';
 import { notePageWrite } from './page-calls';
 import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
 import { UI_AGG_AGENT_CREDENTIALS } from './ui-aggregator-api/names.mjs';
@@ -230,6 +231,18 @@ function replaceSecret(minted: MintedToken, resourceVersion: string): Promise<un
  * "there is a token here", which is not the question - the question is whether it still works,
  * and the cheapest honest answer to that is a fresh one.
  */
+/**
+ * Whether this person mints the agent's credential: GET /me names the agent pod as theirs, or there is no record (a
+ * dev-api older than phase 2). GET /me not answering (a 5xx, R2 before Finish) mints nothing: the agent is nobody's yet.
+ */
+export async function mintsForThisPerson(): Promise<boolean> {
+  if (!meNow.known) {
+    await readMe().catch(() => undefined);
+  }
+
+  return meRecordAgentOwn(meNow.record, meNow.known) === true;
+}
+
 /** The mint this page owes the person once they are here (see ensureAgentCredential), asked for once. */
 let mintOnVisit: (() => void) | null = null;
 
@@ -254,6 +267,11 @@ export async function ensureAgentCredential({ force = false }: { force?: boolean
     }
 
     return last?.userId || '';
+  }
+  // Only the person whose record names the agent pod gives it their identity (multi-user P2.7): anyone else would lend
+  // the agent their own token by accident. A guard, not a boundary: every person with access is an administrator.
+  if (!await mintsForThisPerson()) {
+    return '';
   }
   // Said before the mint, so a second tab loading in the same moment sees it and leaves this one to it.
   writeKept(MINTED_KEY, JSON.stringify({ at: Date.now(), userId: last?.userId || '' }));

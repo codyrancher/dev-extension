@@ -65,6 +65,8 @@ export default {
       showCli:      false,
       /** dev-api's health as setup-status last heard it: Claude Code's sign-in, which the Agent CLI card says (2026-12-01b, N8). */
       agentHealth:  null,
+      /** Whether the person has an agent of their own (setup-status.ts `agentOwn`): the Agent CLI section is drawn only when true. */
+      agentOwn:     null,
       /** The team, one login a row as edited, and as dev-api has it. */
       teamRows:     [],
       teamSaved:    [],
@@ -209,8 +211,9 @@ export default {
   mounted() {
     this.readWhoami();
     this.readPin();
-    this.stopAgentHealth = watchSetupStatus(() => {
+    this.stopAgentHealth = watchSetupStatus((status) => {
       this.agentHealth = setupHealth();
+      this.agentOwn = status.agentOwn;
     });
   },
 
@@ -655,7 +658,9 @@ export default {
         Which CLI a conversation is held with. A preference rather than a per-conversation choice:
         a pane is its CLI for as long as it lives, so this decides what the next one opens with.
       -->
+      <!-- Absent without an agent of one's own (design B3, multi-user P2.13), and until that is known (R2-S1). -->
       <Section
+        v-if="agentOwn === true"
         id="cli"
         v-model:open="showCli"
         boxed

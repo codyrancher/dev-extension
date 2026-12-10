@@ -3321,6 +3321,15 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       {
         apiGroups: ['rbac.authorization.k8s.io'], resources: ['rolebindings'], verbs: ['get', 'list', 'create', 'delete']
       },
+      // A person's private namespace (dev-api/person-namespace.mjs, multi-user P1.6 and phase 2's 2.1): its two reader
+      // Roles and their bindings, made, and put right when they differ. `create` cannot be narrowed by name; the rest
+      // is. No `escalate` or `bind`: both Roles grant only reads this role grants dev-api cluster-wide (ConfigMaps get,
+      // list and watch, Secrets get), so the apiserver lets it make and bind them. With `escalate` on those names it
+      // could write anything into a Role called `person-reader` in any namespace, and grant it.
+      { apiGroups: ['rbac.authorization.k8s.io'], resources: ['roles'], verbs: ['create'] },
+      {
+        apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['person-reader', 'workspace-token-reader'], resources: ['rolebindings', 'roles'], verbs: ['get', 'update']
+      },
       // Multi-user P1.8's grants migration (dev-api/migrate-p1-grants.mjs, spec S10): it lists the cluster's
       // bindings, deletes the stale `dev-global-terminal` one by uid, and on restore makes it again. No `bind`:
       // the apiserver lets an account make a binding only to rights it holds itself, and dev-api holds every

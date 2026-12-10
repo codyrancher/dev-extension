@@ -369,12 +369,20 @@ export function releasesPrimeKeep(got) {
   return got?.exists === true && !!got.created;
 }
 
+/** What a reader with no GitHub token is told first (multi-user P2.12): the page words it, with Connect GitHub. */
+export const RELEASES_NO_TOKEN = 'No GitHub token is set.';
+
 /**
  * GitHub's errors as the page reads them: each message with the field it failed on (`r.tv2_16_1`, the dotted path of
- * its aliases), so the page makes that fact Unknown rather than reading the missing field as "none".
+ * its aliases), so the page makes that fact Unknown rather than reading the missing field as "none". Since GitHub is
+ * read with the reader's own token, a reader without one gets RELEASES_NO_TOKEN first, once, in place of each way
+ * external-services-api says it.
  */
 export function releasesGithubErrors(errors) {
-  return (errors || []).map((e) => ({ message: e?.message || String(e), path: Array.isArray(e?.path) ? e.path.join('.') : '' }));
+  const all = (errors || []).map((e) => ({ message: e?.message || String(e), path: Array.isArray(e?.path) ? e.path.join('.') : '' }));
+  const others = all.filter((e) => !/no github token/i.test(e.message));
+
+  return others.length < all.length ? [{ message: RELEASES_NO_TOKEN, path: '' }, ...others] : all;
 }
 
 /**
@@ -413,4 +421,24 @@ export async function releasesLookup(keys, kept, ask, keep, errors = [], size = 
   });
 
   return out;
+}
+
+/**
+ * One answer held per reader (multi-user P2.12): `make(person)` makes a person's hold (server.mjs's `heldFor` over a
+ * read made with their tokens) on their first read, and `of(person)` answers it. One reader's answer, read with what
+ * their tokens can see, is never another's; with no person there is no token to read with, so nothing private is
+ * held under ''.
+ */
+export function releasesHeldBy(make) {
+  const each = new Map();
+
+  return (person) => {
+    const key = String(person?.owner || '');
+
+    if (!each.has(key)) {
+      each.set(key, make(person));
+    }
+
+    return each.get(key);
+  };
 }

@@ -38,7 +38,8 @@ export function b4bShare(src) {
 
   return piece('const MY_WORK_QUEUE_SHAPE = 1;', end('function myWorkReadPath(')) +
     piece('function jiraQueueDashboard(', end('async function jiraQueueRead(')) +
-    piece('const myWorkSide = myWorkReads(', end('async function githubIssuesFor(')) +
+    // Each person's since multi-user P2.9 (mu-p2-sizes/p2-9.mjs counts what that added here).
+    piece('const myWorkSides = myWorkReadsBy(', end('async function githubIssuesFor(')) +
     piece("'/github/viewer': {", src.indexOf("'/my-work/pr/{num}': {")) +
     piece("'/my-work/jira/queue': {", src.indexOf("'/my-work/jira/changes': {")) +
     piece("[ 'GET', /^\\/github\\/viewer$/", routes) - classes;

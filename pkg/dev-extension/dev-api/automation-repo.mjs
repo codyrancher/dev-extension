@@ -6,8 +6,8 @@
 //   script.sh        - raw script body (when action is 'script' or script is non-empty)
 //   prompt.md        - raw prompt body (when action is 'agent' or prompt is non-empty)
 //
-// Pure apart from what is handed in (`gh`, `hash`), with only local imports so gen-dev-api.mjs
-// inlines this into server.mjs.
+// Pure apart from what is handed in (`gh`, `hash`, the mirror's `writes`), with only local imports so
+// gen-dev-api.mjs inlines this into server.mjs.
 import { automationWriteNameOk } from './automation-writes.mjs';
 
 const AUTOMATION_REPO_OMIT = new Set(['script', 'prompt', 'createdAt', 'updatedAt']);
@@ -242,4 +242,26 @@ export async function automationRepoCommit({
       throw e;
     }
   }
+}
+
+/**
+ * Mirror the repository's definitions into one person's (multi-user P2.9): `repoDefs` against `held`, that person's
+ * definitions as dev-api reads them now, each change written through `writes` (automationWritesFor's) with their
+ * `scope`. Only the adopted person's are mirrored (coordinator decision 4), so the caller hands in theirs. Once
+ * automation-defs has moved them, a definition the repository lacks is removed from their private namespace alone,
+ * and dev-system's copies stay as the migration left them (M5). Answers the plan it carried out.
+ */
+export async function automationRepoMirror({
+  repoDefs, held, writes, scope,
+}) {
+  const plan = automationRepoPlanSync(repoDefs, held, { freshInstall: held.length === 0 });
+
+  for (const { name, def } of plan.upsert) {
+    await writes.save(name, def, null, { localOnly: true, who: 'ai-skills', scope });
+  }
+  for (const name of plan.remove) {
+    await writes.remove(name, { localOnly: true, scope });
+  }
+
+  return plan;
 }

@@ -410,6 +410,7 @@ test('server.mjs: taking the lease loads the disk then starts the holder\'s work
     auto,
     AUTO_HOST:             'dev-api-a',
     autoLoad:              () => calls.push(`load:${ auto.holder }`),
+    autoPeople:            new Map(),
     loadWorkspaceStatuses: () => calls.push('statuses'),
     readStagesMap:         async() => '{}',
     takeStages:            async() => calls.push('stages taken'),
@@ -508,7 +509,8 @@ test('server.mjs: a stage the last holder wrote and did not live to record is re
       k8s:                   map.k8s,
       NAMESPACE:             'dev-system',
       STAGES_MAP:            'dev-workspace-stages',
-      recordAutoEvents:      async(events) => {
+      // Since multi-user P2.9 each person is told of their own; on nobody's baseline (autoStagesMoved).
+      autoRecordEach:        async(events) => {
         for (const e of events) {
           if (!ids.has(e.id)) {
             ids.add(e.id);
@@ -518,13 +520,16 @@ test('server.mjs: a stage the last holder wrote and did not live to record is re
       },
       autoSaveState:         () => {},
       autoLoad:              () => {},
+      autoFresh:             () => {},
+      autoPeople:            new Map(),
+      people:                { run: (person, fn) => fn() },
       loadWorkspaceStatuses: () => {},
       listingTick:           async() => {},
       rendersSoon:           () => {},
       AUTO_HOST:             'dev-api-b',
       console:               { log: () => {}, error: (...a) => assert.fail(a.join(' ')) },
     };
-    const code = ['function slimStages(stages) {', 'async function readStagesMap() {', 'async function takeStages(text) {', 'async function stageWritten(merged) {', 'async function writeDerivedStages(changes, seen) {', 'function holderTook() {']
+    const code = ['function slimStages(stages) {', 'async function readStagesMap() {', 'async function takeStages(text) {', 'async function stageWritten(merged) {', 'function autoStagesMoved(stages) {', 'async function writeDerivedStages(changes, seen) {', 'function holderTook() {']
       .map((h) => fnOf(server, h)).join('\n');
     const s = built(code, deps, ['slimStages', 'writeDerivedStages', 'holderTook']);
 
@@ -559,7 +564,7 @@ test('server.mjs: every holder-only loop asks first, and the automations tick as
     ['async function githubWanted() {', /^\s+if \(!auto\.holder\) \{/],
     ['async function listingWork() {', /^\s+if \(noAgentPod \|\| !auto\.holder\) \{/],
     ['async function strataBackupTick() {', /^\s+if \(!auto\.holder \|\|/],
-    ['async function stageWritten(merged) {', /^\s+if \(!auto\.holder \|\| !auto\.state\) \{/],
+    ['async function stageWritten(merged) {', /^\s+if \(!auto\.holder\) \{/],
     ['const workspaceStatusTick = singleFlight(async() => {', /^\s+if \(!auto\.holder\) \{/],
     ['async function statusTickNow(name) {', /^\s+if \(!auto\.holder\) \{/],
     ['const renderCheck = singleFlight(async() => {', /^\s+if \(!auto\.holder\) \{/],
@@ -1109,6 +1114,9 @@ const WRITES = [
   ['PUT /automations/team', true], ['POST /workspaces/w-1/status/refresh', true],
   ['POST /automations/runs/rabcdefghij12/stop', true], ['POST /automations/a-1/run', true], ['DELETE /automations/a-1/runs', true],
   ['PUT /automations/a-1', true], ['DELETE /automations/a-1', true],
+  // Multi-user P2.9: an automation named by its owner, the holder's like the caller's own.
+  ['PUT /automations/local---u-a/a-1', true], ['DELETE /automations/local---u-a/a-1', true],
+  ['POST /automations/local---u-a/a-1/run', true], ['DELETE /automations/local---u-a/a-1/runs', true],
   ['POST /workspaces', true], ['PATCH /prefs/user-1', true], ['PUT /workspaces/w-1/stage', true],
   ['POST /workspaces/w-1/setup/retry', true], ['POST /workspaces/w-1/rancher-token', true], ['POST /workspaces/w-1/rancher-token/claim', true],
   ['POST /workspaces/w-1/presence', true], ['POST /workspaces/w-1/prepare', true], ['POST /workspaces/w-1/running', true],
@@ -1147,6 +1155,10 @@ const WRITES = [
   ['POST /system/migrations/rancher-tokens/plan', true], ['POST /system/migrations/rancher-tokens/apply', true],
   ['POST /system/migrations/rancher-tokens/restore', true], ['POST /system/proof-key/rotate', true], ['POST /workspaces/w-1/proofs', true],
   ['POST /workspaces/w-1/node-modules', true], ['POST /workspaces/w-1/node-modules/template', true],
+  // Multi-user P2.11: a person's own defaults, secret store and My Work layout, the holder's like every other store write.
+  ['PUT /me/comment-style', true], ['PUT /me/agent-defaults', true], ['PUT /me/actions', true], ['PUT /me/prompts/review-1', true],
+  ['DELETE /me/prompts/review-1', true], ['PUT /me/skills/s-1', true], ['POST /me/skills/s-1/reset', true], ['PATCH /me/secrets', true],
+  ['PUT /prefs/user-1/layout', true], ['DELETE /prefs/user-1/layout', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

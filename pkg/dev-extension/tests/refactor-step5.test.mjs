@@ -407,12 +407,12 @@ function hub(answers) {
     [/^\/fixed$/, 3_000],
   ];
   const make = new Function(
-    'WATCHABLE', 'routes', 'callerRequest', 'outboundCalls', 'shapeOf', 'newsOf', 'HUB_LINGER_MS', 'hubReadIn',
+    'WATCHABLE', 'routes', 'callerRequest', 'partsPersonOf', 'outboundCalls', 'shapeOf', 'newsOf', 'HUB_LINGER_MS', 'hubReadIn',
     'Date', 'setTimeout', 'clearTimeout', 'setImmediate',
     `${ code }\nreturn { join, leave, hubPublish, watches };`,
   );
   const api = make(
-    WATCHABLE, routes, { run: (req, fn) => fn() }, { count() {} }, (p) => p, newsOf, HUB_LINGER_MS, hubReadIn,
+    WATCHABLE, routes, { run: (req, fn) => fn() }, async() => {}, { count() {} }, (p) => p, newsOf, HUB_LINGER_MS, hubReadIn,
     clock.Date, clock.setTimeout, clock.clearTimeout, clock.setImmediate,
   );
   const page = (owner = '') => {

@@ -2,14 +2,15 @@
  * My Work's layout: which widgets are drawn, in what order, and how each is set up. Pure, so `node --test`
  * reaches every rule (tests/home-layout.test.mjs).
  *
- * The layout is not edited on the page. It is YAML in a ConfigMap (MY_WORK_LAYOUT), which an agent edits
- * when asked; the page reads it and redraws within seconds. With no ConfigMap the shipped layout is drawn.
+ * The layout is not edited on the page. It is YAML, each person's own (dev-api's `/prefs/<owner>/layout`), else
+ * this Rancher's default (the ConfigMap MY_WORK_LAYOUT names), else the shipped one; an agent edits it when asked,
+ * and the page follows it and redraws within seconds (home/layout-source.ts).
  * A layout with mistakes in it is drawn as far as it can be: each problem is said in one quiet line and
  * the part it is in falls back to its default, so the page is never blank. A widget type this build does
  * not know (a newer build's) is kept out of the drawing and said, never an error that drops the rest.
  */
 
-/** Where the layout lives, and the schema version this build reads (a higher one is read as far as it can be). */
+/** Where this Rancher's default layout lives, and the schema version this build reads (a higher one is read as far as it can be). */
 export const MY_WORK_LAYOUT = { namespace: 'dev-system', name: 'dev-my-work', key: 'layout.yaml' };
 export const HOME_SCHEMA = 1;
 
@@ -566,8 +567,14 @@ export function layoutOf(doc, ctx = {}) {
   };
 }
 
-/** Where the layout is, in one line: what the card says once under its prompts. */
-export const LAYOUT_HINT = `My Work's layout is YAML in the ConfigMap ${ MY_WORK_LAYOUT.namespace }/${ MY_WORK_LAYOUT.name }, key ${ MY_WORK_LAYOUT.key }.`;
+/**
+ * Where the layout is and how to change it, in one line, for an agent (layoutPrompt): the person's own through dev-api,
+ * never a ConfigMap. The page draws none of it (design review B6).
+ */
+export const LAYOUT_HINT = 'My Work\'s layout is YAML, each person\'s own: read it with GET $API/prefs/<owner>/layout, write it whole with PUT, and go back to the default with DELETE (<owner> is `curl -s $API/me/owner`).';
+
+/** What an agent answers, word for word, when the person may not write this Rancher's default (the agent guide's). */
+export const LAYOUT_SHARED_REFUSAL = 'You cannot change My Work\'s layout on this Rancher: it is shared, and only someone who can edit Workbench\'s settings can change it.';
 
 const valuesOf = (field) => {
   const options = field.options || (field.optionsBySource ? [...new Set(Object.values(field.optionsBySource).flat().map((o) => o.value))].map((value) => ({ value })) : null);
@@ -584,10 +591,9 @@ const yamlOf = (value) => (Array.isArray(value) ? `[${ value.join(', ') }]` : (v
 
 /**
  * Everything an agent needs to change the layout, from the registry itself, so it is right for this build
- * and needs no checkout: where it is and who can read or write it, the shape, every type with every key,
- * its values and its default (per source where that differs), and the default layout. A conversation
- * started from the page's card carries it, and asks for it to be kept as the ConfigMap's README key, so
- * the next change can be made from the ConfigMap alone.
+ * and needs no checkout: whose layout is drawn and how to change it (the agent guide's "Changing My Work",
+ * seed/agent/session-claude.md), the shape, every type with every key, its values and its default (per source
+ * where that differs), and the default layout. A conversation started from the page's card carries it.
  */
 export function layoutReadme() {
   const ns = MY_WORK_LAYOUT.namespace;
@@ -610,13 +616,20 @@ export function layoutReadme() {
     return [`  ${ type }${ def.single ? ' (at most one)' : '' }: ${ def.label }. ${ def.blurb } Sizes: ${ def.sizes.join(', ') }.`, ...lines].join('\n');
   });
 
+  const owner = '$(curl -s $API/me/owner)';
+
   return [
-    `${ LAYOUT_HINT } It is read on the local cluster by each person's own Rancher access: someone who cannot read ConfigMaps in ${ ns } (a 403) gets the default layout, and writing it needs the right to create and update ConfigMaps there. With no ConfigMap everyone gets the default. An open page reads it again every few seconds, so a change shows without a reload. A mistake is shown on the page in one quiet line, and only the part it is in falls back to its default.`,
+    `My Work's layout is YAML. Each person's page draws their own layout, else this Rancher's default (${ MY_WORK_LAYOUT.key } in the ConfigMap ${ ns }/${ name } on the local cluster), else the built-in one. An open page shows a change within a few seconds, without a reload. A mistake is shown on the page in one quiet line, and only the part it is in falls back to its default.`,
     '',
-    'Read, write whole, or go back to the default:',
-    `  kubectl -n ${ ns } get configmap ${ name } -o jsonpath='{.data.layout\\.yaml}'`,
-    `  kubectl -n ${ ns } create configmap ${ name } --from-file=layout.yaml=layout.yaml --from-file=README=README --dry-run=client -o yaml | kubectl apply -f -`,
-    `  kubectl -n ${ ns } delete configmap ${ name }`,
+    'A change is to your person\'s own layout. dev-api knows whose that is, so it needs no kubectl and no jq:',
+    `  curl -s "$API/prefs/${ owner }/layout"                                         # theirs, and where it came from`,
+    `  curl -s -X PUT "$API/prefs/${ owner }/layout" --data-binary @/tmp/layout.yaml  # write it whole`,
+    `  curl -s -X DELETE "$API/prefs/${ owner }/layout"                               # back to the default`,
+    '',
+    `This Rancher's default is what everyone without a layout of their own sees: change it only when asked to change it for everyone. Writing it needs the right to create and update ConfigMaps in ${ ns }. Before writing, run \`kubectl auth can-i update configmap/${ name } -n ${ ns }\`; on \`no\`, write nothing and answer only "${ LAYOUT_SHARED_REFUSAL }"`,
+    `  kubectl -n ${ ns } get configmap ${ name } -o jsonpath='{.data.layout\\.yaml}'   # NotFound: the built-in default`,
+    `  kubectl -n ${ ns } create configmap ${ name } --from-file=layout.yaml=/tmp/layout.yaml --from-file=README=/tmp/README --dry-run=client -o yaml | kubectl apply -f -   # write it whole`,
+    `  kubectl -n ${ ns } delete configmap ${ name }   # back to the built-in default`,
     'Keep this text as the ConfigMap\'s README key when you write it.',
     '',
     'Shape: v: 1. landing: my-work or last-workspace (where pressing Workbench opens; default my-work). editOption: true or false (shows the Edit My Work option in the Refresh menu; default true). widgets: a list, top to bottom; a layout that names widgets draws only those. Each widget: id (optional; letters, digits and dashes; /my-work#<id> scrolls to it), type, title (optional; the type\'s own otherwise), size (full or half: two halves share a row on a wide screen), collapsed (true or false: starts collapsed), config. Any config key left out takes its default.',
@@ -626,7 +639,7 @@ export function layoutReadme() {
   ].join('\n');
 }
 
-/** The prompts My Work's card suggests; the card says where the layout is once, under them. */
+/** The prompts My Work's card suggests; where the layout is is said once, in the conversation they start (layoutPrompt). */
 export const LAYOUT_PROMPTS = [
   'On My Work, move Dependabot above Workbench',
   'On My Work, hide the Checks column in PRs assigned to me',
@@ -639,6 +652,103 @@ export const LAYOUT_PROMPTS = [
  */
 export function layoutPrompt(prompt, currentYaml = '') {
   return `${ prompt } (${ LAYOUT_HINT })\n\n${ layoutReadme() }${ currentYaml ? `\n\nThe layout drawn now:\n\`\`\`yaml\n${ currentYaml.trim() }\n\`\`\`` : '' }`;
+}
+
+// ── The page's lines about the layout (multi-user phase 2, P2.13 part 2; design review B6) ──────────────────────────
+
+/** Whose layout the page draws, as dev-api's topic says: the person's own, this Rancher's default, or the built-in one. */
+export const LAYOUT_SOURCES = ['own', 'cluster', 'default'];
+
+/**
+ * The source to word the page's lines by: the topic's, else the one kept with the layout from this browser's last visit
+ * (a topic read keeps its source as its `rv`, home/layout-source.ts), so a kept layout's mistake is not first blamed on
+ * this Rancher and then on the person. '' for a layout read the old way, from the ConfigMap, which is this Rancher's.
+ */
+export function layoutSourceOf({ source = '', rv = '' } = {}) {
+  if (source) {
+    return String(source);
+  }
+
+  return LAYOUT_SOURCES.includes(rv) ? rv : '';
+}
+
+/** A sentence of a phrase: capitalized, and ending with a period. */
+const layoutSentence = (text) => {
+  const said = String(text || '').trim();
+
+  return said ? `${ said[0].toUpperCase() }${ said.slice(1) }${ /[.!?]$/.test(said) ? '' : '.' }` : '';
+};
+
+/**
+ * The page's quiet lines about the layout, `{ problem, unread, all }`, in design review B6's words:
+ * - `problem`, the layout's mistakes: the first, and how many more, blamed on whose layout it is (`own` the person's,
+ *   anything else this Rancher's default); a mistake's own "showing the default ..." is cut, since the line says it;
+ * - `unread`, a read that failed, which is not a mistake in anybody's layout: its own sentence;
+ * - `all`, every mistake, for the problem line's hover text.
+ * `error` is the layout source's (a parse error or a failed read) and `problems` layoutOf's. Nothing here names where a
+ * layout is kept.
+ */
+export function layoutLines({ source = '', error = '', problems = [] } = {}) {
+  const failed = /could not be read/.test(String(error || ''));
+  const all = [failed ? '' : error, ...(problems || [])].filter(Boolean).map(String);
+  const unread = failed ? layoutSentence(error) : '';
+
+  if (!all.length) {
+    return { problem: '', unread, all };
+  }
+  const first = all[0].replace(/; showing the default (layout|widgets)$/, '');
+  const whose = source === 'own' ? 'Your layout' : 'This Rancher\'s default layout';
+  const more = all.length - 1;
+  const problem = more
+    ? `${ whose } has mistakes: ${ first } (and ${ more } more). Only those parts show their defaults.`
+    : `${ whose } has a mistake: ${ first }. Only that part shows its default.`;
+
+  return { problem, unread, all };
+}
+
+/** What My Work says when the layout draws no widgets, with the prompt that puts them back. */
+export function layoutEmptyDescription(prompt) {
+  return `Your layout has no widgets. Ask your agent to add some, for example: "${ prompt }".`;
+}
+
+/**
+ * The states `?layout-preview=<id>` draws on My Work, for captures: a mistake in the person's own layout (`own-1`), three
+ * (`own-3`), the same in this Rancher's default (`cluster-1`, `cluster-3`), a read that failed (`unread`), and a layout
+ * with no widgets (`empty`).
+ */
+export const LAYOUT_PREVIEWS = ['own-1', 'own-3', 'cluster-1', 'cluster-3', 'unread', 'empty'];
+
+/** Layouts with one mistake and with three, whose problems layoutOf words as it would any person's. */
+const LAYOUT_PREVIEW_DOCS = {
+  1: { v: 1, widgets: [{ type: 'next-up' }, { type: 'issue-list', size: 'wide' }] },
+  3: { v: 1, colour: 'blue', widgets: [{ type: 'next-up' }, { type: 'issue-list', size: 'wide' }, { type: 'pr-list', config: { rows: 7 } }] },
+};
+
+/**
+ * What a preview draws in place of the layout's lines, `{ source, error, problems, empty }`, or null for none. Only the
+ * lines' words change: the layout is read and drawn as it is (`empty` draws no widgets), and nothing is written.
+ */
+export function layoutPreview(search = '') {
+  const id = new URLSearchParams(String(search || '')).get('layout-preview') || '';
+
+  if (!LAYOUT_PREVIEWS.includes(id)) {
+    return null;
+  }
+  if (id === 'unread') {
+    return {
+      source: 'own', error: 'the layout could not be read (dev-api answered 503); showing it as this browser last read it', problems: [], empty: false,
+    };
+  }
+  if (id === 'empty') {
+    return {
+      source: 'own', error: '', problems: [], empty: true,
+    };
+  }
+  const [source, count] = id.split('-');
+
+  return {
+    source, error: '', problems: layoutOf(LAYOUT_PREVIEW_DOCS[count], { setupReady: true }).problems, empty: false,
+  };
 }
 
 // ── Addresses ───────────────────────────────────────────────────────────────────────────────────────

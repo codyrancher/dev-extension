@@ -51,8 +51,10 @@ test('the layout is read from its ConfigMap through Steve, followed every few se
   assert.match(page, /this\.stopLayout = watchLayout\(\);/);
   assert.match(page, /this\.stopLayout\?\.\(\);/);
   assert.match(page, /return layoutOf\(layoutSource\.doc, \{/);
-  // One quiet line for every problem: the first, and how many more.
-  assert.match(page, /return first \? `My Work's layout \(ConfigMap \$\{ MY_WORK_LAYOUT\.namespace \}\/\$\{ MY_WORK_LAYOUT\.name \}\): \$\{ first \}\$\{ rest\.length \? ` \(and \$\{ rest\.length \} more\)` : '' \}\.` : '';/);
+  // One quiet line for every problem: the first, and how many more, in whose layout (multi-user phase 2, design review
+  // B6; the words are home-layout.mjs layoutLines', run in multiuser-p2-lines.test.mjs).
+  assert.match(page, /return layoutLines\(said\);/);
+  assert.match(page, /problemLine\(\) \{\n\s+return this\.layoutLines\.problem;/);
   assert.match(page, /size="sm"\n\s+tone="muted"\n\s+:title="problems\.join\('\\n'\)"\n\s+data-testid="my-work-layout-problem"/);
 });
 
@@ -71,7 +73,8 @@ test('nothing on the page edits the layout: no edit mode, no prefs writes, no dr
 test('Customize is one card at the end of the column, naming widgets on the page, opening the agent with it unsent (onboarding P4, R14)', () => {
   assert.ok(!exists('components/home/LayoutPrompts.vue'), 'the copy rows are gone');
   assert.doesNotMatch(page, /HoverCard|customizeOpen|@mouseenter="showCustomize"/, 'no hover card and no phone dialog');
-  assert.match(page, /<Card\n\s+v-if="drawable && widgets\.length"\n\s+data-testid="my-work-customize-card"/);
+  // Only for someone with an agent of their own (multi-user phase 2, design B3): null, not known yet, draws nothing.
+  assert.match(page, /<Card\n\s+v-if="drawable && widgets\.length && agentOwn === true"\n\s+data-testid="my-work-customize-card"/);
   assert.match(page, /:options="\[\{ id: 'face', label: customize\.face \}\]"\n\s+:menu="customizeCaret"/);
   assert.match(page, /if \(!await requireSetup\(\['agent'\], 'An agent changes My Work\\'s layout for you\.'\)\) \{\n\s+return;\n\s+\}/);
   assert.match(page, /await startAgentConversationWith\(prompt, 'my-work-layout'\);/);

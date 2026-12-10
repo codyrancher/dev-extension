@@ -45,7 +45,7 @@ import {
   identityOf, identityRow, identityLabels, identityIs, identityBackfillLabels,
 } from '../workspace-identity.mjs';
 import { branchState } from './branch-state.mjs';
-import { seedRollout } from './seed-rollout.mjs';
+import { seedRollouts } from './seed-rollout.mjs';
 import { byteRange } from './ranges.mjs';
 import {
   GITHUB_POLL_MS, FULL_EVERY, EVENT_NAMES, makeEvent, GITHUB_LIGHT_FIELDS, GITHUB_LIGHT_QUERY, GITHUB_LIGHT_PAGE_QUERY, GITHUB_NODES_QUERY, DETAIL_BATCH, watchQueries, itemsToRead, githubRound, stageEvents, workspaceForItem,
@@ -141,10 +141,16 @@ import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs'
 import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWriteName } from './caller-writes.mjs';
 import { callerClassFor } from './caller-class.mjs';
-import { personScopeFor, personScopeRecords } from './person-scope.mjs';
+import {
+  personScopeFor, personScopeRecords, personScopeActive, personScopeAdopted, PERSON_SCOPE_AGENT_POD,
+} from './person-scope.mjs';
+import {
+  personDefaultsFor, personDefaultsOwn, PERSON_DEFAULTS_MAP, PERSON_DEFAULTS_KEYS, PERSON_DEFAULTS_SKILLS,
+} from './person-defaults.mjs';
+import { layoutStoreFor } from './layout-store.mjs';
 import {
   PERSON_RECORD_SELECTOR, PERSON_RECORD_PARTS, PERSON_RECORD_KINDS, personRecordParse, personRecordBody, personRecordActive, personRecordNamespaceTrusted,
-  personRecordMounts,
+  personRecordMounts, personEnsure,
 } from './person-record.mjs';
 import { objectOwnerFor } from './object-owner.mjs';
 import { routeGuardFor, routeGuardOpenApi } from './route-guard.mjs';
@@ -156,7 +162,7 @@ import { MIGRATE_P2_PERSON } from './migrate-p2-person.mjs';
 import { MIGRATE_P2_STORE } from './migrate-p2-store.mjs';
 import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from './migrate-p2-owners.mjs';
 import {
-  MIGRATE_P2_DOCS, MIGRATE_P2_DOCS_BY, MIGRATE_P2_DOCS_DEFAULTS, MIGRATE_P2_DOCS_SKILL_KEYS,
+  MIGRATE_P2_DOCS, MIGRATE_P2_DOCS_BY, MIGRATE_P2_DOCS_DEFAULTS, MIGRATE_P2_DOCS_SKILL_KEYS, migrateP2DocsCarry,
 } from './migrate-p2-docs.mjs';
 import { MIGRATE_P2_AUTOMATIONS } from './migrate-p2-automations.mjs';
 import { MIGRATE_P1_PREVIEWS } from './migrate-p1-previews.mjs';
@@ -184,7 +190,7 @@ import { stageWriterFor, stageWriteNewer, stageWriteRouteFor } from './stage-wri
 import { informerFor, informerSoon } from './informer.mjs';
 import { automationWritesFor } from './automation-writes.mjs';
 import {
-  automationRepoParse, automationRepoPlanSync, automationRepoCommit,
+  automationRepoParse, automationRepoMirror, automationRepoCommit,
 } from './automation-repo.mjs';
 import {
   holderLeaseKeeper, holderLeaseOwnIp, HOLDER_LEASE_CALL_MS,
@@ -219,7 +225,7 @@ import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
 } from './external-services.mjs';
 import {
-  MY_WORK_SETS, myWorkShow, myWorkShowStale, myWorkQueue, myWorkReads, myWorkReadPath, myWorkNodesRead, myWorkRelatedMilestones, myWorkMembers, myWorkIssueBoards,
+  MY_WORK_SETS, myWorkShow, myWorkShowStale, myWorkQueue, myWorkReads, myWorkReadsBy, myWorkQueueTokenless, myWorkReadPath, myWorkNodesRead, myWorkRelatedMilestones, myWorkMembers, myWorkIssueBoards,
 } from './my-work-queue.mjs';
 import { jiraQueueRead } from '../jira-queue.mjs';
 import {
@@ -236,12 +242,12 @@ import {
   launchDefaultsOf, launchFor, launchProblem, launchModels, LAUNCH_CLIS, LAUNCH_EFFORTS, LAUNCH_MODES,
 } from '../launch-options.mjs';
 import {
-  labPageId, LAB_PAGE_TTL_MS, labInstancesFrom, labTarget,
+  labPageId, labInstancesFrom, labTarget, labPagesBy,
 } from './lab-status.mjs';
 import {
   RELEASES_TTL_MS, RELEASES_DOC, RELEASES_DOC_LABELS, releasesAlias, releasesMinor, releasesVersionsIn, releasesQuery, releasesStep3,
   releasesTrim, releasesPrsIn, releasesTestsQuery, releasesChecksOf, releasesTablesOf, releasesPool, releasesMemoryNext, releasesStaging,
-  releasesTestsWanted, releasesTestsAnswer, releasesLookup, releasesPrimeKeep, releasesGithubErrors, releasesWithin, RELEASES_IMAGES_BUDGET_MS,
+  releasesTestsWanted, releasesTestsAnswer, releasesLookup, releasesPrimeKeep, releasesGithubErrors, releasesWithin, RELEASES_IMAGES_BUDGET_MS, releasesHeldBy,
 } from './releases-read.mjs';
 import {
   CI_FLAKES_SEED, ciAssertionText, ciFlakeMatch, ciFlakeInvalid, ciRunOf, ciVerdictOf,
@@ -902,7 +908,7 @@ const meNothingHeld = heldFor(60_000, async() => {
     return true;
   }
 
-  return !Number((await strataDb()).prepare('SELECT COUNT(*) AS n FROM notes').get().n);
+  return !Number((await strataDbAt(STRATA_DIR)).prepare('SELECT COUNT(*) AS n FROM notes').get().n);
 });
 
 async function meAnswer(req) {
@@ -933,6 +939,100 @@ async function meAnswer(req) {
   }
 
   return out;
+}
+
+/**
+ * Decision 8 (P2.7): the agent pod acts as the person whose record names it, with their Rancher access, so a drawer
+ * conversation, an Ask or an automation's agent run for anyone else would run as them and is refused instead. The
+ * words name that person by display name, else username, never an id (design B3).
+ */
+async function agentNotYours() {
+  const agent = await people.agent().catch(() => null);
+  const user = ((await meUsers.get().catch(() => null))?.items || []).find((u) => u.metadata?.name === String(agent?.userId || ''));
+  const name = String(agent?.displayName || user?.displayName || user?.username || '');
+
+  return `Your own agent isn't on this Rancher yet.${ name ? ` The one here acts only for ${ name }.` : '' }`;
+}
+
+/**
+ * The words of a per-person write refused before person-adopt (2.2, pm B1): 'setup' when there is nothing to adopt.
+ * For scripts and tabs opened before R1; the page shows these people the gate's card instead.
+ */
+async function personUnsaved() {
+  const setup = await meNothingHeld.get().catch(() => false);
+
+  return failure(409, `Workbench's ${ setup ? 'setup' : 'update' } isn't finished, so this can't be saved for you yet. An administrator finishes it on any Workbench page.`);
+}
+
+/** Records being made, one call per user at a time (person-record.mjs's personEnsure asks for that). */
+const personMaking = new Map();
+
+/**
+ * A record for someone who has none, once person-adopt is applied: made on an administrator's first person route
+ * (2.1), with its namespace, Roles and home under `/dev-users`. personEnsure never rewrites a record, and answers none
+ * for one that is restored or removed: that person is refused rather than given a second home.
+ */
+function personMade(person) {
+  const userId = String(person.userId || '');
+
+  if (!personMaking.has(userId)) {
+    personMaking.set(userId, (async() => {
+      const user = ((await meUsers.get().catch(() => null))?.items || []).find((u) => u.metadata?.name === userId);
+      const { record } = await personEnsure({
+        k8s,
+        fs,
+        userId,
+        displayName: String(user?.displayName || user?.username || ''),
+        reader:      WS_PERSON_READER,
+        mounts:      personRecordMounts(await k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/dev-api`), 'api'),
+      });
+
+      if (!record) {
+        throw failure(409, 'Your Workbench record was put back by an Undo, so nothing is saved for you until Workbench\'s update is finished again.');
+      }
+      // Their preferences waited in dev-system for this record (person-docs' `waiting`): moved before it is read.
+      await migrateP2DocsCarry(record.owner, await docsMigrationDeps()).catch((e) => console.log(`[dev-api] person-docs: a new record's preferences did not move: ${ e?.message || e }`));
+
+      return record;
+    })().finally(() => personMaking.delete(userId)));
+  }
+
+  return personMaking.get(userId);
+}
+
+/**
+ * Whose own data a request reaches (2.1, 2.2): the caller's record, which for the agent pod is its person's. Before
+ * person-adopt, anyone but the legacy record's person answers null, phase 1's places, counted, and is refused a write
+ * (`write`) so nothing per person is written into them for a second person. After it, an administrator with no
+ * record has one made; a caller who is nobody's is refused.
+ */
+async function personHere(req, { write = false } = {}) {
+  const person = await personOf(req);
+
+  if (person?.owner && person.record !== false) {
+    return person;
+  }
+  if (!await people.adopted()) {
+    if (write) {
+      throw await personUnsaved();
+    }
+    people.count('legacyPlace');
+
+    return null;
+  }
+  if (!person?.owner) {
+    throw failure(403, 'This is a person\'s own, and this caller is nobody\'s.');
+  }
+  if ((await routeGuard.caller(req))?.admin !== true) {
+    throw failure(403, 'Only an administrator can use this yet.');
+  }
+
+  return personMade(person);
+}
+
+/** Whether `person` is the one the agent pod acts for: their record (or, before person-adopt, the legacy one) names it. */
+function agentIsTheirs(person) {
+  return !!person && person.agentPod === PERSON_SCOPE_AGENT_POD;
 }
 
 /**
@@ -1069,10 +1169,13 @@ async function confluenceCall(path, ask = { reason: 'A conversation tried to sea
   } catch (e) {
     // No token: the person is asked on their Dev page (credential-asks.mjs), and the caller still gets the 400. A
     // caller that reads on every page load (`renew: false`) asks once, not again while its ask is still open.
-    const open = () => credentialAskList(credentialAsks, Date.now()).asks.some((a) => a.service === 'confluence');
+    // The acting person's (P2.10): the request's, else the loop's, so a background read (Releases, the Lab) asks
+    // the person it read for rather than nobody.
+    const owner = await githubOwner().catch(() => '');
+    const open = () => credentialAskList(credentialAsks, Date.now(), [owner]).asks.some((a) => a.service === 'confluence');
 
     if (CREDENTIAL_ASK_MISSING.test(String(e?.message || '')) && (ask.renew || !open())) {
-      credentialAskNote({ service: 'confluence', owner: await ownerOfCaller(callerRequest.getStore()).catch(() => ''), reason: ask.reason });
+      credentialAskNote({ service: 'confluence', owner, reason: ask.reason });
     }
     throw e;
   }
@@ -1094,8 +1197,13 @@ function credentialAskNote(ask) {
 }
 
 // The lab before an agent tries it (lab-status.mjs says why): the VPN, the shared instances the Confluence page
-// lists (read at most every ten minutes, credentials never kept), and whether each answers a TCP connect now.
-const labPages = new Map();
+// lists (read at most every ten minutes, credentials never kept), and whether each answers a TCP connect now. The
+// page is read with the viewer's Confluence token and held per (person, page) (P2.12); with none, they are asked.
+const labPage = labPagesBy({
+  read: (person, pageId) => people.run(person, () => confluenceCall(`/confluence/pages/${ pageId }`, {
+    reason: 'The lab status reads its page from Confluence, and no Confluence token is set for you.', renew: false,
+  })),
+});
 
 /** Whether something answers at host:port within `ms`: true, false, or null for an address that names nothing. */
 function labKnock(target, ms = 2_500) {
@@ -1116,17 +1224,15 @@ function labKnock(target, ms = 2_500) {
   });
 }
 
-/** GET /lab: `{ vpn, instances: [{ product, location, version, url, node, reachable }], page, pageError, checkedAt }`. */
-async function labStatus(params) {
+/**
+ * GET /lab, as `person` (P2.12): `{ vpn, instances: [{ product, location, version, url, node, reachable }], page, pageError,
+ * needs?, checkedAt }`; `needs: 'confluence'` when they have no Confluence token.
+ */
+async function labStatus(params, person) {
   const pageId = /^\d+$/.test(params?.get('page') || '') ? params.get('page') : labPageId();
-  let page = pageId ? labPages.get(pageId) : { at: Date.now(), read: { error: `No lab page is set: ${ devSettingsMissing('labPage') }` } };
-
-  if (!page || Date.now() - page.at > LAB_PAGE_TTL_MS) {
-    page = { at: Date.now(), read: await confluenceCall(`/confluence/pages/${ pageId }`).catch((e) => ({ error: e.message || String(e) })) };
-    labPages.set(pageId, page);
-  }
+  const page = pageId ? await labPage(person, pageId) : { at: Date.now(), read: { error: `No lab page is set: ${ devSettingsMissing('labPage') }` } };
   const [vpn, instances] = await Promise.all([
-    vpnStatus().catch(() => null),
+    vpnStatus(person).catch(() => null),
     Promise.all(labInstancesFrom(page.read?.text).map(async(i) => ({ ...i, reachable: await labKnock(labTarget(i.url)) }))),
   ]);
 
@@ -1135,13 +1241,15 @@ async function labStatus(params) {
     instances,
     page:      page.read?.url || '',
     pageError: page.read?.error || '',
+    ...(page.read?.needs ? { needs: page.read.needs } : {}),
     checkedAt: new Date().toISOString(),
   };
 }
 
 // The Releases page (releases-read.mjs says why it is shaped so): one answer for the whole page, kept for
-// RELEASES_TTL_MS however many tabs ask, and read again, every cache below with it, on `?refresh`.
-const releasesHeld = heldFor(RELEASES_TTL_MS, () => releasesRead(devSettings().releasePlanning));
+// RELEASES_TTL_MS however many tabs ask, and read again, every cache below with it, on `?refresh`. Each reader's own
+// (P2.12): read as them, so Confluence and GitHub are asked with their tokens, and one reader's answer is never another's.
+const releasesHeld = releasesHeldBy((person) => heldFor(RELEASES_TTL_MS, () => people.run(person, () => releasesRead(devSettings().releasePlanning))));
 // What a read keeps for the next one: a pull request's finished checks (`{ checks, at }`, for RELEASES_TESTS_TTL_MS),
 // a version's Prime image once it is there with its date, and a staging build's date (its tag names one build for
 // good). A lookup that failed is never kept.
@@ -1149,8 +1257,8 @@ const releasesTests = new Map();
 const releasesPrime = new Map();
 const releasesStagingDates = new Map();
 
-/** GET /releases: the planning page, the dates memory, GitHub's history and tags, and the images. */
-async function releasesGet(url) {
+/** GET /releases, as `person`: the planning page, the dates memory, GitHub's history and tags, and the images. */
+async function releasesGet(url, person) {
   if (!devSettings().releasePlanning) {
     throw failure(404, devSettingsMissing('releasePlanning'));
   }
@@ -1162,7 +1270,7 @@ async function releasesGet(url) {
     releasesStagingDates.clear();
   }
 
-  return releasesHeld.get(fresh);
+  return releasesHeld(person).get(fresh);
 }
 
 async function releasesRead(planning) {
@@ -1451,7 +1559,7 @@ function jiraKey(raw) {
 
 /** Where one bug's triage state is kept, beside the review documents. See reviewPaths. */
 function jiraFile(key, name) {
-  return `${ reviewStore() }/jira-${ jiraKey(key) }/${ name }`;
+  return `${ partsRoot() }/jira-${ jiraKey(key) }/${ name }`;
 }
 
 /** Business days between then and now: the deadlines in the process do not count weekends. */
@@ -1677,16 +1785,18 @@ async function transitionJira(key, status, resolution) {
  * Every write this makes to Jira, kept here too.
  *
  * Jira has its own history, but it is per-issue and buried; this is "what did I change during
- * interrupt duty", which is the thing that has to be reported afterwards. One file for the lot,
- * newest last, bounded so a long rotation cannot grow without limit.
+ * interrupt duty", which is the thing that has to be reported afterwards. One file per person, in
+ * their parts (P2.10), newest last, bounded so a long rotation cannot grow without limit.
  */
 function recordJiraChange(entry) {
-  const file = `${ reviewStore() }/.jira/changes.json`;
+  const file = `${ partsRoot() }/.jira/changes.json`;
+  // Whose change it was (P2.10).
+  const owner = String(partsPerson()?.owner || '');
 
   try {
     const log = readStoreDoc(file) || { changes: [] };
 
-    log.changes = [...(log.changes || []), { ...entry, at: new Date().toISOString() }].slice(-2000);
+    log.changes = [...(log.changes || []), { ...entry, ...(owner ? { owner } : {}), at: new Date().toISOString() }].slice(-2000);
     writeStoreDoc(file, log);
   } catch (e) {
     // Never fail a Jira write because the local log misbehaved.
@@ -1695,7 +1805,7 @@ function recordJiraChange(entry) {
 }
 
 function jiraChanges(days) {
-  const log = readStoreDoc(`${ reviewStore() }/.jira/changes.json`) || { changes: [] };
+  const log = readStoreDoc(`${ partsRoot() }/.jira/changes.json`) || { changes: [] };
   const since = Date.now() - days * 24 * 60 * 60 * 1000;
 
   return (log.changes || []).filter((c) => (Date.parse(c.at || '') || 0) >= since);
@@ -2083,10 +2193,13 @@ async function agentDefaults() {
   return launchDefaultsOf(await agentDefaultsHeld.get().catch(() => null));
 }
 
-/** PUT /agent-defaults: `{ cli?, claude?: {model, effort, mode}, agy?: {...} }`, merged; a value its CLI does not take is a 400. */
-async function agentDefaultsSave(body = {}) {
+/**
+ * PUT /agent-defaults: `{ cli?, claude?: {model, effort, mode}, agy?: {...} }`, merged; a value its CLI does not take is
+ * a 400. With `person`, PUT /me/agent-defaults (P2.11): merged over their own and saved as theirs.
+ */
+async function agentDefaultsSave(body = {}, person = null) {
   const b = body && typeof body === 'object' ? body : {};
-  const now = await agentDefaults();
+  const now = person ? await personDefaults.defaultsFor(person, 'agent-defaults') : await agentDefaults();
 
   for (const cli of LAUNCH_CLIS) {
     const problem = b[cli] && launchProblem(cli, b[cli]);
@@ -2102,8 +2215,12 @@ async function agentDefaultsSave(body = {}) {
     cli: b.cli === undefined ? now.cli : b.cli, claude: { ...now.claude, ...(b.claude || {}) }, agy: { ...now.agy, ...(b.agy || {}) },
   });
 
-  await writeDoc(AGENT_DEFAULTS_DOC, AGENT_DEFAULTS_KEY, kept);
-  agentDefaultsHeld.put(kept);
+  if (person) {
+    await defaultsOwnWrite(person, PERSON_DEFAULTS_MAP, { [PERSON_DEFAULTS_KEYS['agent-defaults']]: JSON.stringify(kept) });
+  } else {
+    await writeDoc(AGENT_DEFAULTS_DOC, AGENT_DEFAULTS_KEY, kept);
+    agentDefaultsHeld.put(kept);
+  }
   hubPublish((path) => path === '/agent-defaults');
 
   return kept;
@@ -2192,7 +2309,8 @@ async function agentChoices() {
  * CLI does not take is the creator's mistake, and a 400 before anything is made.
  */
 async function launchOfAsk(cli, asked = {}) {
-  const launch = launchFor(await agentDefaults(), { ...asked, ...(cli ? { cli } : {}) });
+  // The creator's defaults (P2.11): a person's own, else the cluster's.
+  const launch = launchFor(await defaultsOf('agent-defaults'), { ...asked, ...(cli ? { cli } : {}) });
   const problem = launchProblem(launch.cli, asked);
 
   if (problem) {
@@ -2202,12 +2320,16 @@ async function launchOfAsk(cli, asked = {}) {
   return launch;
 }
 
-/** PUT /comment-style: the profile, every key optional; what is kept is answered. */
-async function commentStyleSave(body = {}) {
-  const style = commentStyleOf({ ...(await commentStyle()), ...(body && typeof body === 'object' ? body : {}) });
+/** PUT /comment-style: the profile, every key optional; what is kept is answered. With `person`, PUT /me/comment-style. */
+async function commentStyleSave(body = {}, person = null) {
+  const style = commentStyleOf({ ...(person ? await personDefaults.defaultsFor(person, 'comment-style') : await commentStyle()), ...(body && typeof body === 'object' ? body : {}) });
 
-  await writeDoc(COMMENT_STYLE_DOC, COMMENT_STYLE_KEY, style);
-  commentStyleHeld.put(style);
+  if (person) {
+    await defaultsOwnWrite(person, PERSON_DEFAULTS_MAP, { [PERSON_DEFAULTS_KEYS['comment-style']]: JSON.stringify(style) });
+  } else {
+    await writeDoc(COMMENT_STYLE_DOC, COMMENT_STYLE_KEY, style);
+    commentStyleHeld.put(style);
+  }
   hubPublish((path) => path === '/comment-style');
 
   return style;
@@ -2353,6 +2475,73 @@ async function ciRerun(repo, num, body = {}) {
 // moment anything touched it. Caught before shipping; the lazy form cannot be ordered wrongly.
 const reviewStore = () => `${ WORKSPACES_ROOT }/.artifacts`;
 
+/*
+ * A person's parts of the artifact store (2.1, multi-user P2.10): the Jira change log and each bug's triage, Dependabot's
+ * reviews, the Assistant, and each pull request's review document, under their record's `artifacts`. The adopted
+ * person's is `.artifacts`, where they always were; a new person's is in their home. Everything else under
+ * `.artifacts` (a workspace's recordings and reports) stays where it is, and reviewStore() still names it.
+ */
+
+/**
+ * The request's person, read as it is dispatched (and again after 5 s, for a hub socket's request, which lives on), so
+ * partsRoot() can stay a plain synchronous path. After Finish someone with no record has no parts yet: an
+ * administrator's record is made here, on their first route (2.1, personHere), and anyone else's parts are refused by
+ * partsAt() rather than lent the adopted person's.
+ */
+async function partsPersonOf(req) {
+  if (req && !(Date.now() - (req.devPersonAt || 0) < 5_000)) {
+    const person = await personOf(req).catch(() => null);
+
+    req.devPerson = person?.record === false && await people.adopted().catch(() => false) ? await personHere(req).catch((refused) => ({ ...person, refused })) : person;
+    req.devPersonAt = Date.now();
+  }
+}
+
+/** The acting person: the request's (partsPersonOf), else the loop's (people.run). */
+function partsPerson() {
+  const req = callerRequest.getStore();
+
+  return req ? req.devPerson : people.now();
+}
+
+/** A person's folder for `kind` (2.1): their record's, else phase 1's `fallback` (nobody's, and everyone's before Finish). */
+function partsAt(kind, fallback, person = partsPerson()) {
+  if (person?.refused) {
+    throw person.refused;
+  }
+
+  return (person && person.record !== false && people.scope(person)?.path(kind)) || fallback;
+}
+
+/** The acting person's parts of the artifact store. */
+function partsRoot() {
+  return partsAt('artifacts', reviewStore());
+}
+
+/** Whether `owner` (a label's name) is `person`'s, by name or by the user it names. */
+function personOwns(person, owner) {
+  return !!owner && (owner === person?.owner || (!!person?.userId && personIdOf(owner) === person.userId));
+}
+
+/**
+ * A workspace's owner's parts, for the review document staged into it (P2.10: only an owner works in their own
+ * workspace in phase 2): the owner's record as the informer holds it, once person-adopt is applied; '' for a
+ * workspace nobody owns, an owner with no record, or before Finish, where the acting person's are used.
+ */
+function partsRootOfWorkspace(name) {
+  const owner = workspaceOwnerOf(name);
+  const records = kubeList('personRecords');
+  const namespaces = kubeList('personNamespaces');
+
+  if (!owner || !records || !namespaces) {
+    return '';
+  }
+  const all = personScopeRecords(records.items, namespaces.items);
+  const record = personScopeAdopted(all) ? all.find((r) => personScopeActive(r) && personOwns(r, owner)) : null;
+
+  return record ? people.scope(record)?.path('artifacts') || '' : '';
+}
+
 /**
  * The repository a workspace on this node works in: its Installation's (the default when it names
  * none), else its checkout's; '' when there is no such workspace or it cannot say. What decides
@@ -2373,7 +2562,8 @@ function workspaceRepoOf(name) {
 const reviewDocs = reviewDocsFor({
   fs,
   path,
-  root:            reviewStore,
+  root:            partsRoot,
+  rootOf:          partsRootOfWorkspace,
   workspacesRoot:  () => WORKSPACES_ROOT,
   workspaceRepo:   workspaceRepoOf,
   defaultRepo:     DEFAULT_REPO,
@@ -2388,21 +2578,24 @@ const reviewDocs = reviewDocsFor({
  * `.artifacts/*` and so never sees a dotted name - does not show it as somebody's evidence. It
  * belongs to no pull request and no workspace, so it has no subject and nothing stages it.
  */
-const dependabotFile = () => `${ reviewStore() }/.dependabot/reviews.json`;
+const dependabotFile = () => `${ partsRoot() }/.dependabot/reviews.json`;
 
-/** The Assistant's messages (assistant-messages.mjs, spec step 2a): one document, written whole. */
-const assistantFile = () => `${ reviewStore() }/.assistant/messages.json`;
+/**
+ * The Assistant's messages (assistant-messages.mjs, spec step 2a): one document, written whole, in the acting
+ * person's parts (P2.9), or under `root`.
+ */
+const assistantFile = (root = partsRoot()) => `${ root }/.assistant/messages.json`;
 
 /**
  * Change the Assistant's messages: `change(doc)` answers `{ doc, changed }`, written and pushed to the pages watching
  * GET /assistant when it changed. Never throws: what the Assistant says is never why an event or a run went wrong.
  */
-function assistantChange(change) {
+function assistantChange(change, root = undefined) {
   try {
-    const { doc, changed } = change(assistantDoc(readStoreDoc(assistantFile())));
+    const { doc, changed } = change(assistantDoc(readStoreDoc(assistantFile(root))));
 
     if (changed) {
-      writeStoreDoc(assistantFile(), trimMessages(doc));
+      writeStoreDoc(assistantFile(root), trimMessages(doc));
       hubPublish((p) => p === '/assistant');
     }
   } catch (e) {
@@ -2423,7 +2616,7 @@ function assistantFromEvents(events) {
       let step = null;
 
       if (e.name === 'pr.review-requested' && !e.payload?.self) {
-        step = upsertMessage(doc, reviewRequestMessage(e));
+        step = upsertMessage(doc, { ...reviewRequestMessage(e), owner: partsOwner() });
       } else if (reviewRequestDone(e)) {
         const why = e.name === 'pr.reviewed' ? 'You reviewed it' : `It was ${ e.name === 'pr.merged' ? 'merged' : 'closed' }`;
 
@@ -2439,8 +2632,14 @@ function assistantFromEvents(events) {
   });
 }
 
-/** Today's asks of the Assistant (spec step 2b): a ledger by UTC day, so closing an ask's tab does not undo its count. */
-const assistantAsksFile = () => `${ reviewStore() }/.assistant/asks.json`;
+/**
+ * Today's asks of the Assistant (spec step 2b): a ledger by UTC day, so closing an ask's tab does not undo its count;
+ * each person's, so the cap is too (P2.9).
+ */
+const assistantAsksFile = () => `${ partsRoot() }/.assistant/asks.json`;
+
+/** Whose a message the Assistant says is (P2.9): the acting person's. */
+const partsOwner = () => String(partsPerson()?.owner || '');
 
 /**
  * Whether one more ask may start (assistant-messages.mjs assistantCapVerdict): today's asks, each with its cost as the
@@ -2470,7 +2669,7 @@ function assistantRunMoved(run) {
   if (!run || /^suggest-/.test(String(run.automation || ''))) {
     return;
   }
-  assistantChange((doc) => upsertMessage(doc, runMessage(run)));
+  assistantChange((doc) => upsertMessage(doc, { ...runMessage(run), owner: partsOwner() }));
 }
 
 /**
@@ -3112,8 +3311,6 @@ function bakedSeed() {
 const SKILLS_MAP = process.env.DEV_SKILLS_MAP || 'dev-skills';
 /** The default the published chart put on Dev's UIPlugin (dev-settings.mjs), read with the settings; '' for none. */
 let aiSkillsDefaultRepo = '';
-/** Why the last read of the repository failed while a saved copy was used instead; '' when it did not. */
-let aiSkillsFailure = '';
 
 async function aiSkillsDefaultRefresh() {
   const plugin = await k8s(`/apis/catalog.cattle.io/v1/namespaces/${ DEV_SETTINGS_PLUGIN.namespace }/uiplugins/${ DEV_SETTINGS_PLUGIN.name }`).catch((e) => (e.status === 404 ? null : undefined));
@@ -3217,8 +3414,13 @@ function untar(tgz) {
   return files;
 }
 
-let aiSkills = null; // { sha, files, automations, checkedAt }
-let aiSkillsInFlight = null;
+/** Each owner's read (aiSkillsFiles), `{ sha, files, automations, checkedAt, source, failure }`, and the one under way. */
+const aiSkillsHeld = new Map();
+const aiSkillsInFlight = new Map();
+/** A commit's files, whoever read them: the same for anyone whose own token resolves that sha. */
+const aiSkillsShas = new Map();
+/** The copy kept in the ConfigMap, read once (undefined until then). */
+let aiSkillsSaved;
 
 async function aiSkillsSnapshot() {
   try {
@@ -3253,85 +3455,121 @@ async function saveAiSkillsSnapshot(snapshot) {
   }
 }
 
-/**
- * The repository's files at the branch's current commit. Checked at most once a minute, and only
- * downloaded when the commit moved. The last good copy is kept in a ConfigMap so a restart while
- * GitHub is unreachable still serves skills; with no copy at all this throws rather than serve a
- * seed without skills, because laying that out would empty every workspace's .claude.
- */
-async function aiSkillsFiles(force = false) {
-  if (!force && aiSkills && Date.now() - aiSkills.checkedAt < AI_SKILLS_CHECK_MS) {
-    return aiSkills;
+/** Whether GitHub refused this person the repository, or they have no token: theirs to fix, so no kept copy stands in. */
+function aiSkillsUnreadable(e) {
+  return [401, 403, 404].includes(e?.github) || /No GitHub token/i.test(String(e?.message || ''));
+}
+
+/** `repo`'s files at AI_SKILLS_REF's commit, as `owner`: the head with their token, the tarball only for a sha not read here yet. */
+async function aiSkillsCommit(repo, owner) {
+  const refused = (what) => (e) => {
+    throw e.github ? Object.assign(failure(502, `GitHub ${ what }: ${ e.github }`), { github: e.github }) : e;
+  };
+  const head = await githubRaw(`/repos/${ repo }/commits/${ encodeURIComponent(AI_SKILLS_REF) }`, 'application/vnd.github.sha', { owner })
+    .catch(refused(`could not resolve ${ repo }@${ AI_SKILLS_REF }`));
+  const sha = (await head.text()).trim();
+
+  if (aiSkillsSaved === undefined) {
+    aiSkillsSaved = await aiSkillsSnapshot();
   }
-  if (aiSkillsInFlight) {
-    return aiSkillsInFlight;
+  const known = aiSkillsShas.get(sha) || (aiSkillsSaved?.sha === sha ? aiSkillsSaved : null);
+
+  if (known) {
+    return { sha, files: known.files, automations: known.automations };
   }
-  aiSkillsInFlight = (async() => {
-    try {
-      aiSkillsRepoOrRefuse();
-      // Through external-services-api, which holds the token: the skills may live in a private
-      // repository, so without one this fails as before, with the service's "no token" 503.
-      const head = await githubRaw(`/repos/${ aiSkillsRepo() }/commits/${ encodeURIComponent(AI_SKILLS_REF) }`, 'application/vnd.github.sha').catch((e) => {
-        throw e.github ? failure(502, `GitHub could not resolve ${ aiSkillsRepo() }@${ AI_SKILLS_REF }: ${ e.github }`) : e;
-      });
-      const sha = (await head.text()).trim();
+  const tarball = await githubRaw(`/repos/${ repo }/tarball/${ sha }`, 'application/vnd.github+json', { owner }).catch(refused(`would not send ${ repo }@${ sha.slice(0, 12) }`));
+  const tarFiles = untar(Buffer.from(await tarball.arrayBuffer()));
+  const files = {};
 
-      if (!aiSkills) {
-        aiSkills = await aiSkillsSnapshot();
-      }
-      if (aiSkills?.sha === sha) {
-        aiSkills.checkedAt = Date.now();
+  for (const [repoPath, content] of Object.entries(tarFiles)) {
+    const key = seedKeyFor(repoPath);
 
-        return aiSkills;
-      }
-      const tarball = await githubRaw(`/repos/${ aiSkillsRepo() }/tarball/${ sha }`, 'application/vnd.github+json').catch((e) => {
-        throw e.github ? failure(502, `GitHub would not send ${ aiSkillsRepo() }@${ sha.slice(0, 12) }: ${ e.github }`) : e;
-      });
-      const tarFiles = untar(Buffer.from(await tarball.arrayBuffer()));
-      const files = {};
-
-      for (const [repoPath, content] of Object.entries(tarFiles)) {
-        const key = seedKeyFor(repoPath);
-
-        if (key) {
-          files[key] = content;
-        }
-      }
-      const automations = automationRepoParse(tarFiles, AI_SKILLS_ROOT);
-
-      if (!Object.keys(files).some((k) => /^skills\/[^/]+\/SKILL\.md$/.test(k))) {
-        throw failure(502, `${ aiSkillsRepo() }@${ sha.slice(0, 12) } has no skills under ${ AI_SKILLS_ROOT }/.claude/skills.`);
-      }
-      // The step that lays a workspace out is one of the repository's files now. A seed without
-      // it cannot be laid out at all, so a commit that lost it is refused like one with no skills.
-      if (!files['layout.mjs']) {
-        throw failure(502, `${ aiSkillsRepo() }@${ sha.slice(0, 12) } has no ${ AI_SKILLS_ROOT }/seed/layout.mjs.`);
-      }
-      aiSkills = {
-        sha, files, automations, checkedAt: Date.now(),
-      };
-      aiSkillsFailure = '';
-      await saveAiSkillsSnapshot({ sha, files, automations }).catch((e) => console.error('[dev-api] could not keep the ai-skills snapshot:', e.message || e));
-      console.log(`[dev-api] skills from ${ aiSkillsRepo() }@${ sha.slice(0, 12) }: ${ Object.keys(files).length } files, ${ Object.keys(automations.defs).length } automations`);
-
-      return aiSkills;
-    } catch (e) {
-      const last = aiSkills || await aiSkillsSnapshot();
-
-      if (last) {
-        aiSkillsFailure = String(e.message || e);
-        console.error(`[dev-api] keeping skills from ${ last.sha.slice(0, 12) }: ${ e.message || e }`);
-        aiSkills = { ...last, checkedAt: Date.now() };
-
-        return aiSkills;
-      }
-      throw e.status ? e : failure(503, `The skills could not be fetched from ${ aiSkillsRepo() }: ${ e.message || e }`);
-    } finally {
-      aiSkillsInFlight = null;
+    if (key) {
+      files[key] = content;
     }
-  })();
+  }
+  const automations = automationRepoParse(tarFiles, AI_SKILLS_ROOT);
 
-  return aiSkillsInFlight;
+  if (!Object.keys(files).some((k) => /^skills\/[^/]+\/SKILL\.md$/.test(k))) {
+    throw failure(502, `${ repo }@${ sha.slice(0, 12) } has no skills under ${ AI_SKILLS_ROOT }/.claude/skills.`);
+  }
+  // The step that lays a workspace out is one of the repository's files now. A seed without
+  // it cannot be laid out at all, so a commit that lost it is refused like one with no skills.
+  if (!files['layout.mjs']) {
+    throw failure(502, `${ repo }@${ sha.slice(0, 12) } has no ${ AI_SKILLS_ROOT }/seed/layout.mjs.`);
+  }
+  aiSkillsShas.set(sha, { files, automations });
+  // A commit or two of each repository read: older ones are nobody's any more.
+  for (const old of [...aiSkillsShas.keys()].slice(0, -4)) {
+    aiSkillsShas.delete(old);
+  }
+  console.log(`[dev-api] skills from ${ repo }@${ sha.slice(0, 12) }: ${ Object.keys(files).length } files, ${ Object.keys(automations.defs).length } automations`);
+
+  return {
+    sha, files, automations, fresh: true,
+  };
+}
+
+/**
+ * The repository's files at the branch's current commit, as `person` reads them, else whoever acts now (P2.12,
+ * coordinator decision 3): with their own GitHub token, checked at most once a minute each, and only downloaded when the
+ * commit moved. A token that cannot read the chosen repository reads the default Workbench names instead, `source:
+ * 'built-in'` (design S11). While GitHub cannot be reached, their last copy is served, else the one kept in a ConfigMap,
+ * so a restart then still serves skills; with no copy at all this throws rather than serve a seed without skills,
+ * because laying that out would empty every workspace's .claude.
+ */
+async function aiSkillsFiles(force = false, person = null) {
+  const owner = String(person?.owner || await githubOwner().catch(() => '') || '');
+  const held = aiSkillsHeld.get(owner);
+
+  if (!force && held && Date.now() - held.checkedAt < AI_SKILLS_CHECK_MS) {
+    return held;
+  }
+  if (!aiSkillsInFlight.has(owner)) {
+    aiSkillsInFlight.set(owner, aiSkillsRead(owner).finally(() => aiSkillsInFlight.delete(owner)));
+  }
+
+  return aiSkillsInFlight.get(owner);
+}
+
+async function aiSkillsRead(owner) {
+  const chosen = devSettingsSkills(devSettings(), aiSkillsDefaultRepo);
+  let read;
+
+  try {
+    aiSkillsRepoOrRefuse();
+    try {
+      read = { ...await aiSkillsCommit(chosen.repo, owner), source: chosen.source };
+    } catch (e) {
+      if (!aiSkillsUnreadable(e) || !aiSkillsDefaultRepo || aiSkillsDefaultRepo === chosen.repo) {
+        throw e;
+      }
+      read = { ...await aiSkillsCommit(aiSkillsDefaultRepo, owner), source: 'built-in' };
+    }
+  } catch (e) {
+    const held = aiSkillsHeld.get(owner);
+    // Refused: only Workbench's own, read by them before. An outage: whatever they had, else the kept copy.
+    const last = aiSkillsUnreadable(e) ? (held?.source === 'built-in' ? held : null) : held || aiSkillsSaved || await aiSkillsSnapshot();
+
+    if (last) {
+      console.error(`[dev-api] keeping skills from ${ last.sha.slice(0, 12) }: ${ e.message || e }`);
+      aiSkillsHeld.set(owner, {
+        ...last, source: last.source || chosen.source, checkedAt: Date.now(), failure: String(e.message || e),
+      });
+
+      return aiSkillsHeld.get(owner);
+    }
+    throw e.status ? e : failure(503, `The skills could not be fetched from ${ chosen.repo }: ${ e.message || e }`);
+  }
+  aiSkillsHeld.set(owner, {
+    sha: read.sha, files: read.files, automations: read.automations, source: read.source, checkedAt: Date.now(), failure: '',
+  });
+  if (read.fresh && read.source !== 'built-in') {
+    aiSkillsSaved = { sha: read.sha, files: read.files, automations: read.automations };
+    await saveAiSkillsSnapshot(aiSkillsSaved).catch((e) => console.error('[dev-api] could not keep the ai-skills snapshot:', e.message || e));
+  }
+
+  return aiSkillsHeld.get(owner);
 }
 
 /** What the extension itself ships, without anything the repository owns. */
@@ -3404,10 +3642,75 @@ async function skillOverrides() {
   }
 }
 
-/** The seed the workspaces are laid out from: what shipped, the repository's files, then the edited skills. */
-async function agentSeed() {
-  const seed = { ...shippedSeed(), ...(await aiSkillsFiles()).files };
-  const { skills, files } = await skillOverrides();
+/*
+ * A person's own defaults over the cluster's, over what shipped (multi-user P2.11, person-defaults.mjs): the cluster
+ * documents are read as they always were, and a person's own, `dev-u-<id>/defaults` and `dev-u-<id>/skills`, once
+ * their record has `docs` in `moved`.
+ */
+const personDefaults = personDefaultsFor({
+  cluster: async(kind) => Promise.resolve().then(() => ({
+    'comment-style':  () => commentStyleHeld.get(),
+    'agent-defaults': () => agentDefaultsHeld.get(),
+    actions:          () => actionsDocRead(),
+    prompts:          () => promptOverrides(),
+  })[kind]()).catch(() => null),
+  clusterSkills: () => skillOverrides(),
+  own:           (namespace, name) => personDefaultsMap(namespace, name).get(),
+});
+
+/** A person's own maps, held a few seconds (seedVersion is asked on every preparation) and forgotten on their write. */
+const personDefaultsMaps = new Map();
+
+function personDefaultsMap(namespace, name) {
+  const key = `${ namespace }/${ name }`;
+
+  if (!personDefaultsMaps.has(key)) {
+    personDefaultsMaps.set(key, heldFor(5_000, () => k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)))));
+  }
+
+  return personDefaultsMaps.get(key);
+}
+
+/** Whose own defaults apply: a person with a record, else nobody (the cluster's), as a refused or unknown caller is. */
+function defaultsPerson(person = partsPerson()) {
+  return person && !person.refused && person.record !== false ? person : null;
+}
+
+/** The acting person's value of a default; a failed read of their own is the cluster's, so a launch or a prompt goes on. */
+function defaultsOf(kind, person = partsPerson()) {
+  return personDefaults.defaultsFor(defaultsPerson(person), kind).catch(() => personDefaults.defaultsFor(null, kind));
+}
+
+/** The person a workspace is laid out for (P2.11): its owner's, whose own skills its seed carries. */
+async function workspacePersonOf(name) {
+  const owner = workspaceOwnerOf(name);
+
+  return defaultsPerson(owner ? await people.byOwner(owner) : null);
+}
+
+/**
+ * GET /agent-seed/skills (P2.7): the skills the agent pod lays out at each pane start (seed/shell.sh, after its
+ * `/seed/skills__*` loop), as one object of `skills/...` paths under `~/.claude/` to their text: what shipped and the
+ * repository's, the cluster's overrides, then those of the person whose record names the pod. All of them, so the pod
+ * can tell a skill its person dropped from one they never had. Only the agent pod reads it. A workspace's pod is
+ * refused, proven or not, so no workspace reads the agent person's own overrides (pm S15).
+ */
+async function agentSeedSkills(req) {
+  if ((await routeGuard.caller(req))?.class !== 'agent') {
+    throw failure(403, 'Only the agent pod reads its person\'s skills.');
+  }
+  const seed = await agentSeed(await people.agent());
+
+  return Object.fromEntries(Object.entries(seed).filter(([at, text]) => at.startsWith('skills/') && typeof text === 'string'));
+}
+
+/**
+ * The seed the workspaces are laid out from: what shipped, the repository's files, then the edited skills, the
+ * cluster's and `person`'s own over them (person-defaults.mjs; nobody's, the cluster's alone).
+ */
+async function agentSeed(person = null) {
+  const seed = { ...shippedSeed(), ...(await aiSkillsFiles(false, person)).files };
+  const { skills, files } = await personDefaults.skillOverridesFor(person);
 
   for (const [name, content] of Object.entries(skills)) {
     seed[`skills/${ name }/SKILL.md`] = content;
@@ -3419,13 +3722,15 @@ async function agentSeed() {
   return seed;
 }
 
-/** What the seed is now, for a workspace to compare its own copy against: shipped hash, repository commit, overrides. */
-async function seedVersion() {
+/** What the seed is now, for a workspace to compare its own copy against: shipped hash, repository commit, overrides (`person`'s own over the cluster's). */
+async function seedVersion(person = null) {
   if (!bakedVersion) {
     bakedVersion = fnv(JSON.stringify(shippedSeed()));
   }
-  const { sha } = await aiSkillsFiles();
-  const { version } = await skillOverrides();
+  const { sha } = await aiSkillsFiles(false, person);
+  const overrides = (await personDefaults.skillOverridesFor(person)).version;
+  // A person's own part (`<cluster>.<userId>-<resourceVersion>`) as digits, all a ready stamp's seed takes (agent-reads.mjs).
+  const version = /^\d*$/.test(overrides) ? overrides : String(parseInt(fnv(overrides), 16));
 
   return `${ bakedVersion }+${ sha.slice(0, 12) }${ version ? `+${ version }` : '' }`;
 }
@@ -3437,9 +3742,10 @@ function skillDescription(text) {
   return line ? line[1].trim().slice(0, 300) : '';
 }
 
-async function listSkills() {
-  const seed = (await aiSkillsFiles()).files;
-  const { skills, files } = await skillOverrides();
+/** The skills as `person` has them (P2.11): their own edits over the cluster's; nobody's, the cluster's alone. */
+async function listSkills(person = null) {
+  const seed = (await aiSkillsFiles(false, person)).files;
+  const { skills, files } = await personDefaults.skillOverridesFor(person);
   const names = Object.keys(seed).map((key) => /^skills\/([a-z0-9-]+)\/SKILL\.md$/.exec(key)?.[1]).filter(Boolean);
 
   for (const name of Object.keys(skills)) {
@@ -3480,13 +3786,13 @@ function skillFileNames(name, seed, overrides) {
   return [...found].sort();
 }
 
-async function readSkill(name) {
+async function readSkill(name, person = null) {
   if (!SKILL_NAME.test(name)) {
     throw failure(400, 'Not a skill name.');
   }
-  const seed = (await aiSkillsFiles()).files;
+  const seed = (await aiSkillsFiles(false, person)).files;
   const baked = seed[`skills/${ name }/SKILL.md`] || '';
-  const { skills, files } = await skillOverrides();
+  const { skills, files } = await personDefaults.skillOverridesFor(person);
 
   if (!baked && !(name in skills)) {
     throw failure(404, `There is no skill called ${ name }.`);
@@ -4064,6 +4370,34 @@ const OPENAPI = {
         summary:     'The caller\'s owner name alone, as text/plain, for a script with no JSON reader.',
         responses:   { 200: { description: 'The owner name and a newline.' } },
       },
+    },
+    // The caller's own defaults (P2.11): laid over the cluster's, which the same paths without /me set (administrators).
+    '/me/comment-style': {
+      put: { operationId: 'commentStyleSaveMine', summary: 'Change your own comment profile; every key is optional.', responses: { 200: { description: 'The profile kept.' }, 409: { description: 'Workbench\'s update is not finished.' } } },
+    },
+    '/me/agent-defaults': {
+      put: { operationId: 'agentDefaultsSaveMine', summary: 'Change your own CLI defaults: `{ cli?, claude?, agy? }`, merged.', responses: { 200: { description: 'The defaults kept.' }, 400: { description: 'A value its CLI does not take.' } } },
+    },
+    '/me/actions': {
+      put: { operationId: 'saveActionsMine', summary: 'Keep your own action buttons, whole: `{ actions }`.', responses: { 200: { description: '{ ok }' }, 400: { description: 'Not a document.' } } },
+    },
+    '/me/prompts/{name}': {
+      put:    { operationId: 'savePromptMine', summary: 'Your own copy of one prompt template: `{ template }`.', responses: { 200: { description: '{ ok }' }, 400: { description: 'The prompt is empty.' } } },
+      delete: { operationId: 'dropPromptMine', summary: 'Drop your copy; everyone\'s shows again.', responses: { 200: { description: '{ ok }' } } },
+    },
+    '/me/skills/{name}': {
+      put: { operationId: 'saveSkillMine', summary: 'Your own copy of one file of a skill: `{ path?, content }`, laid out in your workspaces alone. Committing is PUT /skills/{name}.', responses: { 200: { description: '{ ok, overridden, version }' } } },
+    },
+    '/me/skills/{name}/reset': {
+      post: { operationId: 'resetSkillMine', summary: 'Drop your copy of one file (`{ path }`, SKILL.md by default).', responses: { 200: { description: '{ ok, overridden, version }' } } },
+    },
+    '/me/secrets': {
+      patch: { operationId: 'patchSecretsMine', summary: 'Change keys of your own secret store, from the page only: `{ data: { KEY: value | null } }`, null taking a key out.', responses: { 200: { description: '`{ changed, at }`: the key names, never a value.' }, 403: { description: 'Not a person on the page.' } } },
+    },
+    '/prefs/{owner}/layout': {
+      get:    { operationId: 'readLayout', summary: 'My Work\'s layout for a person: `{ layout, source }`, `source` own, cluster or default (`layout` \'\'). Watchable.', responses: { 200: { description: 'The layout.' } } },
+      put:    { operationId: 'saveLayout', summary: 'Write the layout whole: the YAML as the body (`curl --data-binary @layout.yaml`), or `{ layout }` as JSON.', responses: { 200: { description: 'The layout as read back.' }, 400: { description: 'Not a layout.' }, 409: { description: 'Workbench\'s update is not finished.' } } },
+      delete: { operationId: 'dropLayout', summary: 'Back to the cluster\'s layout, or the default.', responses: { 200: { description: 'The layout as read back.' } } },
     },
     '/system/network-source': {
       get: {
@@ -4873,6 +5207,14 @@ const OPENAPI = {
         responses:   { 200: { description: '{ version }' } },
       },
     },
+    '/agent-seed/skills': {
+      get: {
+        operationId: 'agentSeedSkills',
+        summary:     'The skills the agent pod lays out: what shipped, then the cluster\'s overrides, then its person\'s own.',
+        description: 'One object of paths under `~/.claude/` (`skills/<name>/<file>`) to their text. Only the agent pod reads it: a workspace\'s pod gets 403.',
+        responses:   { 200: { description: 'Path to text.' }, 403: { description: 'Not the agent pod.' } },
+      },
+    },
     '/agent-seed/rollout': {
       get: {
         operationId: 'agentSeedRollout',
@@ -5299,6 +5641,47 @@ const OPENAPI = {
         responses:   { 200: { description: '{ run }' } },
       },
     },
+    '/automations/{owner}/{name}': {
+      parameters: [{
+        name: 'owner', in: 'path', required: true, schema: { type: 'string' },
+      }, {
+        name: 'name', in: 'path', required: true, schema: { type: 'string' },
+      }],
+      put: {
+        operationId: 'saveOwnersAutomation',
+        summary:     'Save an automation of {owner}\'s, as PUT /automations/{name} does for the caller\'s own; only {owner} may.',
+        responses:   { 200: { description: '{ automation }' } },
+      },
+      delete: {
+        operationId: 'deleteOwnersAutomation',
+        summary:     'Remove an automation of {owner}\'s; only {owner} may.',
+        responses:   { 200: { description: '{ ok }' } },
+      },
+    },
+    '/automations/{owner}/{name}/run': {
+      parameters: [{
+        name: 'owner', in: 'path', required: true, schema: { type: 'string' },
+      }, {
+        name: 'name', in: 'path', required: true, schema: { type: 'string' },
+      }],
+      post: {
+        operationId: 'runOwnersAutomation',
+        summary:     'Run an automation of {owner}\'s now, as POST /automations/{name}/run; only {owner} may.',
+        responses:   { 200: { description: '{ run }' } },
+      },
+    },
+    '/automations/{owner}/{name}/runs': {
+      parameters: [{
+        name: 'owner', in: 'path', required: true, schema: { type: 'string' },
+      }, {
+        name: 'name', in: 'path', required: true, schema: { type: 'string' },
+      }],
+      delete: {
+        operationId: 'deleteOwnersAutomationRuns',
+        summary:     'Forget the runs of an automation of {owner}\'s; only {owner} may.',
+        responses:   { 200: { description: '{ ok }' } },
+      },
+    },
     '/github/session': {
       get: {
         operationId: 'githubBrowserSession',
@@ -5351,8 +5734,8 @@ const OPENAPI = {
       get: {
         operationId: 'githubIssues',
         summary:     'Named issues of one repository, as My Work\'s tracker draws them.',
-        description: '`?repo=owner/name&numbers=1,2,3` (a hundred at most). One that is deleted or cannot be seen is left out. Held a minute.',
-        responses:   { 200: { description: '`{ repo, issues: [{ key, number, url, title, repo, labels, createdAt, milestone, milestoneUrl, milestoneDue, state, assignedAt, projectStatus }] }`.' } },
+        description: '`?repo=owner/name&numbers=1,2,3` (a hundred at most), read with the caller\'s token. One that is deleted or cannot be seen is left out, and counted in `unreadable`. Held a minute.',
+        responses:   { 200: { description: '`{ repo, issues: [{ key, number, url, title, repo, labels, createdAt, milestone, milestoneUrl, milestoneDue, state, assignedAt, projectStatus }], unreadable }`.' } },
       },
     },
     '/my-work/queue': {
@@ -5958,9 +6341,9 @@ async function actionsDocWrite(doc) {
   }
 }
 
-/** The person's words for a shipped prompt dev-api sends itself, when they edited it and kept it a prompt; else ''. */
-async function actionsEditedBody(id) {
-  const edit = (await actionsDocRead().catch(() => ({})))?.edited?.[id];
+/** `person`'s words for a shipped prompt dev-api sends itself, when they edited it and kept it a prompt; else ''. */
+async function actionsEditedBody(id, person) {
+  const edit = (await defaultsOf('actions', person))?.edited?.[id];
 
   return edit && typeof edit.body === 'string' && edit.body.trim() && (!edit.kind || edit.kind === 'prompt') ? edit.body : '';
 }
@@ -6078,7 +6461,8 @@ async function saveSkill(name, body) {
     ok:         true,
     overridden: path === 'SKILL.md' ? name in skills : `${ name }/${ path }` in files,
     commit,
-    version:    await seedVersion(),
+    // The saver's: what their workspaces' rollout is watched for (skills.ts, seedRolledOut).
+    version:    await seedVersion(defaultsPerson()),
   };
 }
 
@@ -8381,8 +8765,8 @@ async function networkPolicyInputs() {
         namespace: ns.metadata.name, workspace: ns.metadata?.labels?.[LABEL_TOOL_OF] || '', kind, port: TOOL_PORTS[kind] || 0, scheme: TOOL_SCHEMES[kind] || 'http',
       };
     }),
-    // The shared browser is the standing owner's in phase 1, as the agent pod is (agentStandingOwner).
-    browserOwner:     String(await agentStandingOwner().catch(() => '') || '').replace(/^dev-secrets-/, ''),
+    // The shared browser is the agent pod's person's, as the agent pod is (P2.7): the record naming it.
+    browserOwner:     String((await people.agent().catch(() => null))?.owner || ''),
     apiserverSources: await networkPolicySources.learn(),
   };
 }
@@ -9009,8 +9393,10 @@ async function releaseVerifyShipCheck(workspace) {
     }
   };
   const tree = path.join(WORKSPACES_ROOT, workspace);
+  // The shipper's store (P2.12): the workspace owner's, whose agent pushes and whom the release Job then acts for.
+  const shipper = workspaceOwnerOf(workspace) || '';
   const refusal = releaseVerifyShipRefusal({
-    workspace, local: small(path.join(tree, 'dashboard', '.git', 'config')), global: small(path.join(tree, '.home', '.gitconfig')), storeHas: !!(await secretFromStores('GIT_EMAIL').catch(() => '')),
+    workspace, local: small(path.join(tree, 'dashboard', '.git', 'config')), global: small(path.join(tree, '.home', '.gitconfig')), storeHas: !!(await secretFromStores('GIT_EMAIL', shipper).catch(() => '')),
   });
 
   if (refusal) {
@@ -9020,7 +9406,7 @@ async function releaseVerifyShipCheck(workspace) {
   const store = {};
 
   for (const key of [...RELEASE_VERIFY_OWNER_KEYS, 'VPN_USERNAME', 'VPN_REMOTE']) {
-    store[key] = !!(await secretFromStores(key).catch(() => ''));
+    store[key] = !!(await secretFromStores(key, shipper).catch(() => ''));
   }
   const owner = releaseVerifyOwnerRefusal(store);
 
@@ -9116,12 +9502,12 @@ async function releaseRunnerIndex({ fresh = false } = {}) {
   return index;
 }
 
-/** The version pkg/dev-extension/package.json names at `ref`, from GitHub through external-services-api, as nobody in particular. */
-async function releaseRunnerVersionAt(ref) {
+/** The version pkg/dev-extension/package.json names at `ref`, from GitHub through external-services-api, as `owner` (the shipper). */
+async function releaseRunnerVersionAt(ref, owner = '') {
   if (!releaseRunnerRepo()) {
     throw failure(409, devSettingsMissing('extensionRepo'));
   }
-  const resp = await githubRaw(`/repos/${ releaseRunnerRepo() }/contents/pkg/${ RELEASE_RUNNER_PKG }/package.json?ref=${ encodeURIComponent(ref) }`, 'application/vnd.github.raw');
+  const resp = await githubRaw(`/repos/${ releaseRunnerRepo() }/contents/pkg/${ RELEASE_RUNNER_PKG }/package.json?ref=${ encodeURIComponent(ref) }`, 'application/vnd.github.raw', { owner });
 
   return String(JSON.parse(await resp.text())?.version || '');
 }
@@ -9194,8 +9580,10 @@ async function releaseRunnerLook() {
   if (!state.shipped.some((e) => e.state === 'pending')) {
     return;
   }
-  // The backstop's read of main's head, while a shipped sha waits: shown beside it, never a reason to build.
-  const head = !releaseRunnerRepo() ? '' : await githubRaw(`/repos/${ releaseRunnerRepo() }/commits/main`, 'application/vnd.github.sha').then((r) => r.text()).catch(() => '');
+  // The backstop's read of main's head, while a shipped sha waits: shown beside it, never a reason to build. As the
+  // person who shipped the newest waiting one (P2.12), as every read of a release is.
+  const waiting = state.shipped.filter((e) => e.state === 'pending').pop();
+  const head = !releaseRunnerRepo() ? '' : await githubRaw(`/repos/${ releaseRunnerRepo() }/commits/main`, 'application/vnd.github.sha', { owner: waiting?.owner }).then((r) => r.text()).catch(() => '');
 
   if (/^[0-9a-f]{40}$/.test(head.trim()) && state.main?.sha !== head.trim()) {
     state.main = { sha: head.trim(), at: now };
@@ -9205,7 +9593,7 @@ async function releaseRunnerLook() {
 
   if (decision.act === 'read') {
     try {
-      entry.version = await releaseRunnerVersionAt(entry.sha);
+      entry.version = await releaseRunnerVersionAt(entry.sha, entry.owner);
       entry.why = '';
       releaseRunnerKick();
     } catch (e) {
@@ -9233,8 +9621,9 @@ async function releaseRunnerLook() {
 /** Take the lock and make the Job; a Job that cannot be made lets the lock go again and says why. */
 async function releaseRunnerStart(state, entry) {
   const namespace = `dev-${ entry.workspace }`;
+  // `owner`: the person the Ship's proof named (P1.6c), recorded when it was shipped. GitHub and the commit's name are theirs.
   const lock = {
-    version: entry.version, sha: entry.sha, workspace: entry.workspace, namespace, job: releaseRunnerJobName(entry.version), by: AUTO_HOST, at: new Date().toISOString(),
+    version: entry.version, sha: entry.sha, workspace: entry.workspace, namespace, job: releaseRunnerJobName(entry.version), by: AUTO_HOST, at: new Date().toISOString(), owner: entry.owner || '',
   };
 
   if (!releaseRunnerLockTake(lock)) {
@@ -9272,8 +9661,8 @@ async function releaseRunnerMakeJob(state, lock, image) {
     workspace: lock.workspace,
     repoUrl:   releaseRunnerHeld.repoUrl || undefined,
     helper:    credentialHelperSource({ service: EXT_SERVICES_URL }),
-    gitName:   await secretFromStores('GIT_NAME').catch(() => ''),
-    gitEmail:  await secretFromStores('GIT_EMAIL').catch(() => ''),
+    gitName:   await secretFromStores('GIT_NAME', lock.owner || '').catch(() => ''),
+    gitEmail:  await secretFromStores('GIT_EMAIL', lock.owner || '').catch(() => ''),
     image,
   });
   const at = `/apis/batch/v1/namespaces/${ lock.namespace }/jobs`;
@@ -9389,6 +9778,12 @@ async function releaseRunnerShipped(body, req) {
   }
   const taken = releaseRunnerTake(releaseRunnerLoad(), { sha, workspace, at: new Date().toISOString() });
 
+  // Whose release it is (P2.12): the person the command's proof names, the slot's workspace owner. Every read and the
+  // Job's commit name are theirs.
+  if (taken.added) {
+    taken.entry.owner = String((await personOf(req))?.owner || '');
+  }
+
   try {
     if (!body?.fullTests && String(RELEASE_ROOT).startsWith('/dev-workspaces/') && fs.existsSync(RELEASE_RUNNER_YARN_CACHE)) {
       const cacheDir = path.join(RELEASE_RUNNER_YARN_CACHE, '.release-cache');
@@ -9440,7 +9835,7 @@ async function releaseRunnerImageStart(lock) {
   if (!releaseRunnerImageRepo(repo)) {
     return say('extensionRepo names no owner a package can be under');
   }
-  const compare = await githubRaw(`/repos/${ repo }/compare/main...${ lock.sha }`, 'application/vnd.github+json').then((r) => r.json()).catch(() => null);
+  const compare = await githubRaw(`/repos/${ repo }/compare/main...${ lock.sha }`, 'application/vnd.github+json', { owner: lock.owner }).then((r) => r.json()).catch(() => null);
 
   if (!['behind', 'identical'].includes(compare?.status)) {
     return say(`${ lock.sha.slice(0, 12) } is not on main (${ compare?.status || 'GitHub did not say' })`);
@@ -9448,7 +9843,7 @@ async function releaseRunnerImageStart(lock) {
   const files = {};
 
   for (const [key, file] of Object.entries(RELEASE_RUNNER_IMAGE_FILES)) {
-    const text = await githubRaw(`/repos/${ repo }/contents/${ file }?ref=${ lock.sha }`, 'application/vnd.github.raw').then((r) => r.text()).catch(() => null);
+    const text = await githubRaw(`/repos/${ repo }/contents/${ file }?ref=${ lock.sha }`, 'application/vnd.github.raw', { owner: lock.owner }).then((r) => r.text()).catch(() => null);
 
     if (text === null) {
       return say(`${ lock.sha.slice(0, 12) } has no ${ file }`);
@@ -9588,11 +9983,14 @@ function send(res, status, body) {
 }
 
 function readBody(req) {
+  // A route of ROUTES_TEXT's takes any body that is not said to be JSON as `{ text }`.
+  const parse = (text) => (req.devText && !/json/i.test(String(req.headers?.['content-type'] || '')) ? { text } : (text ? JSON.parse(text) : {}));
+
   // A write read to be passed on, then served here once this process took the lease (holderWrite).
   if (req.devBody) {
     return new Promise((resolve, reject) => {
       try {
-        resolve(req.devBody.length ? JSON.parse(req.devBody.toString('utf8')) : {});
+        resolve(parse(req.devBody.toString('utf8')));
       } catch {
         reject(new Error('The body is not JSON.'));
       }
@@ -9607,13 +10005,22 @@ function readBody(req) {
     });
     req.on('end', () => {
       try {
-        resolve(body ? JSON.parse(body) : {});
+        resolve(parse(body));
       } catch {
         reject(new Error('The body is not JSON.'));
       }
     });
     req.on('error', reject);
   });
+}
+
+/** The handlers whose body is text (P2.11: a layout is YAML, sent as `curl --data-binary` sends a file). */
+const ROUTES_TEXT = new WeakSet();
+
+function routeText(handler) {
+  ROUTES_TEXT.add(handler);
+
+  return handler;
 }
 
 // -- Conversations ---------------------------------------------------------------------------
@@ -9786,7 +10193,7 @@ function conversationOwnersMerge(held, changed) {
 
     if (now - at > CONVERSATION_OWNERS_HOLD_MS) {
       conversationOwnersWaiting.delete(id);
-    } else if (row && row.state !== 'gone' && String(row.owner || '') !== owner) {
+    } else if (row && String(row.owner || '') !== owner) {
       items = items || { ...(held.items || {}) };
       items[id] = conversationOwned(row, owner);
     }
@@ -10962,9 +11369,13 @@ function df(path) {
 // -- Strata ----------------------------------------------------------------------------------
 //
 // The notes the Strata page keeps: notes, labels, labelled lines and pictures, in one SQLite file
-// on the workspaces disk. The queries are in strata-store.mjs; this is where the file lives and
+// per person. The queries are in strata-store.mjs; this is where the file lives and
 // how a request reaches it. Opened on the first call rather than at start, so a dev-api nobody
 // takes notes on never loads `node:sqlite`, which Node still calls experimental.
+//
+// Each person's are in their record's `notes` folder (multi-user P2.8): the adopted person's where they always were,
+// STRATA_DIR, so their ids are unchanged (M11); anyone else's in their own home. Phase 1's folder is also what anyone
+// but the legacy record's person reads before person-adopt (personHere).
 const STRATA_DIR = `${ WORKSPACES_ROOT }/.strata`;
 const strataOpening = new Map();
 
@@ -10986,28 +11397,50 @@ function strataStoreOf(url) {
   return asked;
 }
 
-function strataDb(store = '') {
-  if (!strataOpening.has(store)) {
-    strataOpening.set(store, (async() => {
+/** The database in a notes folder, held by folder and store: one person's handle is never another's. */
+function strataDbAt(dir, store = '') {
+  const key = `${ dir }\0${ store }`;
+
+  if (!strataOpening.has(key)) {
+    strataOpening.set(key, (async() => {
       const { DatabaseSync } = await import('node:sqlite');
 
-      fs.mkdirSync(STRATA_DIR, { recursive: true });
-      const db = new DatabaseSync(path.join(STRATA_DIR, STRATA_STORES[store]));
+      fs.mkdirSync(dir, { recursive: true });
+      const db = new DatabaseSync(path.join(dir, STRATA_STORES[store]));
 
       strataInit(db);
 
       return db;
     })().catch((e) => {
-      strataOpening.delete(store);
+      strataOpening.delete(key);
       throw e;
     }));
   }
 
-  return strataOpening.get(store);
+  return strataOpening.get(key);
 }
 
-/** A route handler with the database open: `fn(db, match, url, body)`. */
-const withStrata = (fn) => async(m, url, body) => fn(await strataDb(strataStoreOf(url)), m, url, body);
+/** The notes a request reaches, `{ dir, person }`: the caller's own folder, or phase 1's for `person: null` (personHere). */
+async function strataPlaceOf(req, write = false) {
+  const person = await personHere(req, { write });
+  const dir = person ? people.scope(person)?.path('notes') : STRATA_DIR;
+
+  if (!dir) {
+    throw failure(503, 'Your record names no notes folder this dev-api can reach.');
+  }
+
+  return { dir, person };
+}
+
+/** A request's database: the caller's own, in the store it asks for; a write is any method but GET. */
+async function strataDb(req, url) {
+  const store = strataStoreOf(url);
+
+  return strataDbAt((await strataPlaceOf(req, req?.method !== 'GET')).dir, store);
+}
+
+/** A route handler with the caller's database open: `fn(db, match, url, body)`. */
+const withStrata = (fn) => async(m, url, body, req) => fn(await strataDb(req, url), m, url, body);
 
 /*
  * Notes in Markdown, for whatever is not the editor - the agents, mostly. A write may send
@@ -11072,25 +11505,42 @@ function strataLinesOf(db, id) {
 }
 
 /*
- * The daily backup, to the private GitHub repository the person chose on the Notes page, or
- * STRATA_BACKUP_REPO; none until then. What is written and how is in strata-backup.mjs; this is when, as whom, and
- * what is remembered about the last one (backup.json beside the database), which the page shows.
+ * The daily backup of each person's notes, to the private GitHub repository they chose on the Notes page; none until
+ * then. STRATA_BACKUP_REPO stands for a choice only for the adopted person, whose notes it was set for. What is
+ * written and how is in strata-backup.mjs; this is when, as whom (the person, with their own token, P2.8), and what is
+ * remembered about the last one (backup.json beside the database, written whole or not at all), which the page shows.
  *
- * Checked every quarter of an hour by the process holding the automations lease, so two pods in a
+ * Checked every quarter of an hour by the process holding the automations lease, for each person, so two pods in a
  * rollout do not both commit; run when a day has passed since the last check, or an hour since
  * one that failed. Nothing happens until somebody has a note or a label, so nobody gets an empty
  * repository for opening the page once.
  */
-const STRATA_BACKUP_FILE = path.join(STRATA_DIR, 'backup.json');
+const STRATA_BACKUP_NAME = 'backup.json';
 const STRATA_BACKUP_TICK_MS = 15 * 60_000;
-let strataBackingUp = null;
+// The backup running for each notes folder, so a person's asked backup joins their scheduled one and nobody else's.
+const strataBackingUp = new Map();
 
-function strataBackupState() {
+function strataBackupState(dir) {
   try {
-    return JSON.parse(fs.readFileSync(STRATA_BACKUP_FILE, 'utf8'));
+    return JSON.parse(fs.readFileSync(path.join(dir, STRATA_BACKUP_NAME), 'utf8'));
   } catch {
     return {};
   }
+}
+
+/** backup.json, written beside and renamed over, so a reader never sees half of it. */
+function strataBackupWrite(dir, state) {
+  const at = path.join(dir, STRATA_BACKUP_NAME);
+  const next = `${ at }.${ process.pid }.tmp`;
+
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(next, `${ JSON.stringify(state, null, 2) }\n`);
+  fs.renameSync(next, at);
+}
+
+/** Whether STRATA_BACKUP_REPO is this person's choice: the adopted person's (or the legacy record's) alone. */
+function strataBackupEnvFor(person) {
+  return !!person && (!!person.legacy || person.adoptedBy === 'person-adopt');
 }
 
 /** A git blob id, as GitHub would name the same bytes. */
@@ -11103,18 +11553,21 @@ function gitBlobSha(bytes) {
  * is no default: `<login>/strata` was taken for a new Rancher before anyone chose, and was the repository the person's
  * other Rancher backs up to (the fresh-install test, W3). Notes kept on this Rancher only (`local`) go nowhere.
  */
-function strataBackupRepo(login, chosen = '') {
+function strataBackupRepo({ dir, person }, login, chosen = '') {
   const pick = String(chosen || '').trim();
 
   if (pick) {
     return pick.includes('/') ? pick : (login ? `${ login }/${ pick }` : '');
   }
-  const state = strataBackupState();
+  const state = strataBackupState(dir);
 
-  return state.local ? '' : (state.repo || '').trim() || (process.env.STRATA_BACKUP_REPO || '').trim();
+  return state.local ? '' : (state.repo || '').trim() || (strataBackupEnvFor(person) ? (process.env.STRATA_BACKUP_REPO || '').trim() : '');
 }
 
-/** This Rancher's id in its backups: its cluster's kube-system namespace uid, read once; '' when it cannot be read. */
+/**
+ * This Rancher's id in its backups: its cluster's kube-system namespace uid, read once; '' when it cannot be read. One
+ * for everyone, since it says which Rancher a backup came from, not whose notes it holds.
+ */
 let strataRancherIdHeld = '';
 
 async function strataRancherId() {
@@ -11125,28 +11578,33 @@ async function strataRancherId() {
   return strataRancherIdHeld;
 }
 
-/** Keep the notes on this Rancher only: no repository, and no backup until one is chosen. */
-function strataBackupLocal() {
-  const next = {
-    ...strataBackupState(), local: true, repo: '', result: 'local', error: '', checkedAt: new Date().toISOString(),
-  };
-
-  fs.mkdirSync(STRATA_DIR, { recursive: true });
-  fs.writeFileSync(STRATA_BACKUP_FILE, `${ JSON.stringify(next, null, 2) }\n`);
+/** Keep a person's notes on this Rancher only: no repository, and no backup until one is chosen. */
+function strataBackupLocal(dir) {
+  strataBackupWrite(dir, {
+    ...strataBackupState(dir), local: true, repo: '', result: 'local', error: '', checkedAt: new Date().toISOString(),
+  });
 }
 
-/** Back up now, or join the backup already running. Resolves with what backup.json says after. */
-function strataBackupNow(reason = 'scheduled', chosenRepo = '') {
-  strataBackingUp ||= (async() => {
-    const before = strataBackupState();
+/**
+ * Back up one person's notes now (`place`, strataPlaceOf's), or join their backup already running, as them: their
+ * token, their repository. Resolves with what their backup.json says after.
+ */
+function strataBackupNow(place, reason = 'scheduled', chosenRepo = '') {
+  const { dir, person } = place;
+
+  if (strataBackingUp.has(dir)) {
+    return strataBackingUp.get(dir);
+  }
+  strataBackingUp.set(dir, people.run(person, async() => {
+    const before = strataBackupState(dir);
     const at = new Date().toISOString();
     let next;
 
     try {
       const rancher = await strataRancherId();
-      const backup = strataBackupFiles(await strataDb(), { rancher });
+      const backup = strataBackupFiles(await strataDbAt(dir), { rancher });
       const login = chosenRepo || backup.live || before.backedUpAt ? await githubViewer() : '';
-      const repo = strataBackupRepo(login, chosenRepo);
+      const repo = strataBackupRepo(place, login, chosenRepo);
 
       // Another Rancher's backup is never written over (W3): checked whenever this Rancher has not backed up there
       // before, which is a repository just chosen, empty or not.
@@ -11195,29 +11653,30 @@ function strataBackupNow(reason = 'scheduled', chosenRepo = '') {
       next = {
         ...before, checkedAt: at, result: 'failed', error: e.message || String(e)
       };
-      console.error(`[dev-api] strata backup (${ reason }) failed:`, next.error);
+      console.error(`[dev-api] strata backup (${ reason }${ person?.owner ? `, ${ person.owner }` : '' }) failed:`, next.error);
     }
-    fs.mkdirSync(STRATA_DIR, { recursive: true });
-    fs.writeFileSync(STRATA_BACKUP_FILE, `${ JSON.stringify(next, null, 2) }\n`);
+    strataBackupWrite(dir, next);
 
     return next;
-  })().finally(() => {
-    strataBackingUp = null;
-  });
+  }).finally(() => {
+    strataBackingUp.delete(dir);
+  }));
 
-  return strataBackingUp;
+  return strataBackingUp.get(dir);
 }
 
-/** The quarter-hourly check: whether today's backup is due, on the one process that may make it. */
-async function strataBackupTick() {
-  if (!auto.holder || strataBackingUp || !fs.existsSync(path.join(STRATA_DIR, 'strata.db')) || !fs.existsSync(STRATA_BACKUP_FILE)) {
+/** One person's quarter-hourly check: whether their backup is due. */
+async function strataBackupDue(person) {
+  const dir = people.scope(person)?.path('notes') || '';
+
+  if (!dir || strataBackingUp.has(dir) || !fs.existsSync(path.join(dir, STRATA_STORES[''])) || !fs.existsSync(path.join(dir, STRATA_BACKUP_NAME))) {
     return;
   }
-  const state = strataBackupState();
+  const state = strataBackupState(dir);
   const last = Date.parse(state.checkedAt || '') || 0;
 
   // Kept on this Rancher only, or no repository chosen yet: nothing is due (W3).
-  if (state.local || !strataBackupRepo('')) {
+  if (state.local || !strataBackupRepo({ dir, person }, '')) {
     return;
   }
   // Nothing to back up is looked at again every tick - it costs one local read - so the first
@@ -11225,17 +11684,32 @@ async function strataBackupTick() {
   const wait = state.result === 'empty' ? 0 : state.result === 'failed' ? STRATA_BACKUP_RETRY_MS : STRATA_BACKUP_EVERY_MS;
 
   if (Date.now() - last >= wait) {
-    await strataBackupNow('scheduled');
+    await strataBackupNow({ dir, person }, 'scheduled');
   }
 }
 
-/** What the page shows about backups: the last one, where to, when the next is due. */
-async function strataBackupAnswer(url = null) {
-  const state = strataBackupState();
+/** The quarter-hourly check, for each person in turn, on the one process that may make their backups. */
+let strataTicking = false;
+
+async function strataBackupTick() {
+  if (!auto.holder || strataTicking) {
+    return;
+  }
+  strataTicking = true;
+  try {
+    await people.each(strataBackupDue);
+  } finally {
+    strataTicking = false;
+  }
+}
+
+/** What the page shows about a person's backups (`place`): the last one, where to, when the next is due. */
+async function strataBackupAnswer(url, place) {
+  const state = strataBackupState(place.dir);
   const last = Date.parse(state.checkedAt || '') || 0;
   const login = await githubViewer().catch(() => '');
   // The repository chosen, or '' for none chosen yet and for notes kept here (`local`): never one guessed for them.
-  const repo = strataBackupRepo(login);
+  const repo = strataBackupRepo(place, login);
   let repos;
 
   if (url?.searchParams?.get('repos') === '1' && login) {
@@ -11250,7 +11724,7 @@ async function strataBackupAnswer(url = null) {
     local:   !!state.local,
     login,
     ...(repos ? { repos } : {}),
-    running: !!strataBackingUp,
+    running: strataBackingUp.has(place.dir),
     dueAt:   new Date((last || Date.now()) + (state.result === 'failed' ? STRATA_BACKUP_RETRY_MS : last && state.result !== 'empty' ? STRATA_BACKUP_EVERY_MS : 0)).toISOString(),
   };
 }
@@ -11279,9 +11753,28 @@ const automationWrites = automationWritesFor({
   forget:     () => {
     auto.defs.at = 0;
   },
-  commitSave:   (name, def) => commitAutomationChange({ name, def }),
-  commitRemove: (name) => commitAutomationChange({ name, remove: true }),
+  // Only the adopted person's definitions reach the skills repository (P2.9, decision 4), with their token.
+  commitSave:   (name, def, who, scope) => (autoAdopted(scope?.person) ? commitAutomationChange({ name, def }) : null),
+  commitRemove: (name, scope) => (autoAdopted(scope?.person) ? commitAutomationChange({ name, remove: true }) : null),
 });
+
+/**
+ * An owner-named automation route's work, as that owner (P2.9): their scope and their state. Someone with no record gets
+ * 2.2's 409, since the write would land in dev-system, which is everyone's.
+ */
+async function autoAs(owner, fn) {
+  const person = await people.byOwner(owner);
+
+  if (!person || person.record === false) {
+    throw await personUnsaved();
+  }
+
+  return people.run(person, async() => {
+    autoFresh();
+
+    return fn(people.scope(person));
+  });
+}
 
 let lastSyncedAutomationsSha = '';
 
@@ -11307,20 +11800,24 @@ async function commitAutomationChange({ name, def, remove = false }) {
 
 /** Sync automations from the skills repository into cluster ConfigMaps when main moves. */
 async function syncAutomationsFromRepo() {
-  const fresh = await aiSkillsFiles();
+  // Into the adopted person's definitions alone, as them (P2.9, decision 4): after automation-defs, a definition the
+  // repository lacks goes from their namespace, and dev-system's copies stay as they were (pm S10). With nobody to
+  // mirror into (the records unread, or no one's before Finish) it waits, rather than write dev-system's as nobody.
+  const person = (await people.people().catch(() => null))?.find(autoAdopted);
 
-  if (!fresh?.automations?.hasDir || fresh.sha === lastSyncedAutomationsSha) {
+  if (!person) {
     return;
   }
-  const clusterDefs = await automationDefs(true);
-  const plan = automationRepoPlanSync(fresh.automations.defs, clusterDefs, { freshInstall: clusterDefs.length === 0 });
+  // The repository as their token reads it (P2.12). Workbench's own, read because theirs could not be, is not theirs.
+  const fresh = await aiSkillsFiles(false, person);
 
-  for (const { name, def } of plan.upsert) {
-    await automationWrites.save(name, def, null, { localOnly: true, who: 'ai-skills' });
+  if (!fresh?.automations?.hasDir || fresh.sha === lastSyncedAutomationsSha || fresh.source === 'built-in') {
+    return;
   }
-  for (const name of plan.remove) {
-    await automationWrites.remove(name, { localOnly: true });
-  }
+  const plan = await people.run(person, async() => automationRepoMirror({
+    repoDefs: fresh.automations.defs, held: await automationDefs(true), writes: automationWrites, scope: people.scope(person),
+  }));
+
   lastSyncedAutomationsSha = fresh.sha;
   if (plan.upsert.length || plan.remove.length) {
     hubPublish((p) => p === '/automations/defs');
@@ -11336,8 +11833,9 @@ async function installationNamed(name) {
 }
 
 /**
- * Whom the agent pod acts as in phase 1: DEV_SECRET_OWNER, or the one secret store when there is one, the same
- * answer secretFromList gives a call nobody can place. Phase 2 names each person's agent pod and this goes (I5).
+ * Phase 1's standing owner: DEV_SECRET_OWNER, or the one secret store when there is one, the same answer
+ * secretFromList gives a call nobody can place. Since P2.7 it is read only through the legacy record (person-scope.mjs),
+ * before person-adopt; the agent pod is the person's whose record names it. R2 deletes it (I5).
  */
 async function agentStandingOwner() {
   if (process.env.DEV_SECRET_OWNER) {
@@ -11375,7 +11873,17 @@ const callerClass = callerClassFor({
   review:   async(spec) => (await k8s('/apis/authorization.k8s.io/v1/subjectaccessreviews', {
     method: 'POST', body: JSON.stringify({ apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec }),
   })).status,
-  standingOwner:  agentStandingOwner,
+  // The agent pod is the person's whose record names it (P2.7): before person-adopt the legacy record, each use counted.
+  agentPerson:    async() => {
+    const agent = await people.agent();
+
+    if (agent?.legacy) {
+      people.count('legacyPlace');
+    }
+
+    return agent;
+  },
+  agentFinish:    async() => (await people.adopted() ? '' : await meNothingHeld.get().catch(() => false) ? 'setup' : 'needed'),
   // A workspace command's proof (P1.6c): signed with dev-proof-key (wsProofKeys, read every minute), for the pod's
   // workspace and its owner now. ext-api's revocations of a replayed ticket's session are its own; a rotation ends
   // every session here too.
@@ -11406,6 +11914,7 @@ const routeGuard = routeGuardFor({
   local:     async() => [200, 503].includes((await aggHere()).status),
   shape:     shapeOf,
   log:       (line) => console.error(`[dev-api] guard: ${ line }`),
+  borrowed:  (kind) => people.count(kind),
 });
 
 /*
@@ -11562,15 +12071,15 @@ async function ownersMigrationDeps() {
       {
         kind:    'conversations',
         batch:   true,
-        list:    async() => Object.values((await conversationDoc())?.items || {}).filter((r) => r.state !== 'gone')
+        list:    async() => Object.values((await conversationDoc())?.items || {})
           .map((r) => ({
             ref: String(r.id), owner: String(r.owner || ''), workspace: String(r.workspace || ''), drawer: !r.workspace,
           })),
         write:   (changes) => conversationOwnersSet(Object.fromEntries(changes.map((c) => [c.ref, c.owner]))),
         unwrite: (refs) => conversationOwnersSet(Object.fromEntries(refs.map((ref) => [ref, '']))),
       },
-      ownersEntryKind('assistant', () => assistantDoc(readStoreDoc(assistantFile())).messages.map((m) => [`m:${ m.key }`, m]),
-        (fn) => assistantChange((doc) => ({ doc: { messages: doc.messages.map((m) => fn(`m:${ m.key }`, m)) }, changed: true }))),
+      ownersEntryKind('assistant', () => assistantDoc(readStoreDoc(assistantFile(reviewStore()))).messages.map((m) => [`m:${ m.key }`, m]),
+        (fn) => assistantChange((doc) => ({ doc: { messages: doc.messages.map((m) => fn(`m:${ m.key }`, m)) }, changed: true }), reviewStore())),
       ownersDocKind('changelog', '.jira/changes.json', (doc) => (doc?.changes || []).map((e) => [`c:${ entryHash(e) }`, e]),
         (doc, fn) => ({ ...doc, changes: (doc.changes || []).map((e) => fn(`c:${ entryHash(e) }`, e)) })),
       ownersDocKind('dependabot', '.dependabot/reviews.json', (doc) => Object.entries(doc || {}).map(([pr, e]) => [`pr:${ pr }`, e]),
@@ -11595,7 +12104,7 @@ async function personMovedSet(userId, kind, on) {
     const record = configMap ? personRecordParse(configMap) : null;
 
     if (!record || !personRecordNamespaceTrusted(ns, userId) || !personRecordActive(record)) {
-      throw failure(409, 'their record is not active: person-adopt makes it, then apply this again');
+      throw failure(409, 'they have no active record: an administrator\'s is made on their first Workbench page after Finish');
     }
     if (record.moved.includes(kind) === on) {
       return false;
@@ -11691,6 +12200,14 @@ async function docsMigrationDeps() {
       }));
     },
     moved: (owner, kind, on) => personMovedSet(personIdOf(owner, users), kind, on),
+    // Whether they have an active record, read now: the informer can trail person-adopt's write by the next step.
+    recorded: async(owner) => {
+      const userId = personIdOf(owner, users);
+      const ns = personIdNamespace(userId);
+      const [held, record] = ns ? await Promise.all([k8s(`/api/v1/namespaces/${ ns }`).catch(missing), k8s(`/api/v1/namespaces/${ ns }/configmaps/${ PERSON_ID_RECORD }`).catch(missing)]) : [];
+
+      return !!record && personRecordNamespaceTrusted(held, userId) && personRecordActive(personRecordParse(record));
+    },
   };
 }
 
@@ -11816,8 +12333,9 @@ async function treeLinksOwner(workspace) {
   return String((await installationNamed(workspace))?.metadata?.labels?.['dev.rancher.io/owner'] || '');
 }
 
+/** Whose `.shared` itself is: the agent pod's person's, by the record naming it (P2.7), adopted where it always was. */
 async function treeLinksStanding() {
-  return String(await agentStandingOwner() || '').replace(/^dev-secrets-/, '');
+  return String((await people.agent())?.owner || '');
 }
 
 const treeLinks = treeLinksFor({
@@ -11930,7 +12448,7 @@ async function systemCounts() {
     if (!fs.existsSync(path.join(STRATA_DIR, STRATA_STORES['']))) {
       return { notes: [], labels: [], lineLabels: [] };
     }
-    const db = await strataDb();
+    const db = await strataDbAt(STRATA_DIR);
     const all = (table) => Number(db.prepare(`SELECT COUNT(*) AS n FROM ${ table }`).get().n);
 
     return { notes: all('notes'), labels: all('labels'), lineLabels: all('line_labels') };
@@ -11944,7 +12462,7 @@ async function systemCounts() {
       const maps = ((await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps`, { headers: { accept: 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1' } })).items || [])
         .filter((c) => String(c.metadata?.name || '').startsWith('dev-prefs-'));
 
-      return Promise.all(maps.map(async(c) => ({ name: c.metadata.name, labels: c.metadata.labels || {}, fields: (await prefsWrites.read(c.metadata.name.slice('dev-prefs-'.length)))?.prefs || {} })));
+      return Promise.all(maps.map(async(c) => ({ name: c.metadata.name, labels: c.metadata.labels || {}, fields: (await prefsWrites.read(c.metadata.name.slice('dev-prefs-'.length), null))?.prefs || {} })));
     }),
     maybe(() => people.people()),
     migrationCanonical(),
@@ -12011,12 +12529,231 @@ async function countsUnowned(stores, prefs) {
 }
 
 /*
+ * A person's own defaults written (multi-user P2.11): `PUT /me/<kind>`, the prompts' and the skills' keys, into
+ * `dev-u-<id>/defaults` (whole documents, as the cluster's are saved) and `dev-u-<id>/skills` (a key each, laid over the
+ * cluster's) once their record has `docs` moved. The old routes stay the administrator's, and mean everyone's default.
+ */
+async function defaultsOwnWrite(person, name, data) {
+  const namespace = personIdNamespace(person.userId);
+  const at = `/api/v1/namespaces/${ namespace }/configmaps`;
+
+  try {
+    await k8s(`${ at }/${ name }`, { method: 'PATCH', body: JSON.stringify({ data }) });
+  } catch (e) {
+    if (e.status !== 404) {
+      throw e;
+    }
+    await k8s(at, {
+      method: 'POST',
+      body:   JSON.stringify({
+        apiVersion: 'v1',
+        kind:       'ConfigMap',
+        metadata:   { namespace, name, labels: { 'dev.rancher.io/kind': name, 'dev.rancher.io/owner': person.owner } },
+        data:       Object.fromEntries(Object.entries(data).filter(([, v]) => v !== null)),
+      }),
+    });
+  }
+  personDefaultsMap(namespace, name).forget();
+}
+
+/**
+ * Where a `/me/` default is written: the caller's own place, or null for the cluster's, which only the legacy record's
+ * administrator writes, before Finish (2.2, as the old routes did). Anyone else with nowhere of their own yet is a 409.
+ */
+async function defaultsWhere(req) {
+  const person = await personHere(req, { write: true });
+
+  if (personDefaultsOwn(person)) {
+    return person;
+  }
+  if (person?.legacy && (await routeGuard.caller(req))?.admin === true) {
+    return null;
+  }
+  throw await personUnsaved();
+}
+
+/** A PUT of the actions' body: `{ actions }`, at most 256 KB. */
+function actionsChecked(body) {
+  const doc = body?.actions;
+
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    throw failure(400, 'Send { actions: { contexts, edited, custom } }.');
+  }
+  if (JSON.stringify(doc).length > 256 * 1024) {
+    throw failure(413, 'The actions are over 256 KB.');
+  }
+
+  return doc;
+}
+
+/** PUT|DELETE /me/prompts/<key>: the person's own template, or none (`template` null), and the cluster's shows again. */
+async function promptMine(req, key, template) {
+  if (template !== null && !template.trim()) {
+    throw failure(400, 'The prompt is empty.');
+  }
+  const person = await defaultsWhere(req);
+
+  await (person ? defaultsOwnWrite(person, PERSON_DEFAULTS_SKILLS, { [`prompt__${ key }`]: template }) : writeConfigValue(`prompt__${ key }`, template));
+
+  return { ok: true };
+}
+
+/**
+ * PUT /me/skills/<name> (`{ path?, content }`) and POST /me/skills/<name>/reset (`content` null): the person's own copy
+ * of one file of a skill. Text that is what everyone has (the cluster's edit, else what shipped) is no copy at all.
+ * Committing stays on /skills/<name>. Their workspaces take it at the next rollout, nobody else's.
+ */
+async function skillMine(req, name, path, content) {
+  if (!SKILL_NAME.test(name)) {
+    throw failure(400, 'Not a skill name.');
+  }
+  if (path !== 'SKILL.md' && !SKILL_FILE.test(path)) {
+    throw failure(400, `${ path } is not a file of a skill.`);
+  }
+  if (content !== null && !content.trim()) {
+    throw failure(400, `${ path === 'SKILL.md' ? 'The skill' : path } is empty.`);
+  }
+  const person = await defaultsWhere(req);
+
+  if (!person) {
+    await (content === null ? dropSkillOverride(name, path) : saveSkill(name, { path, content }));
+  } else {
+    const cluster = await skillOverrides();
+    const everyone = (path === 'SKILL.md' ? cluster.skills[name] : cluster.files[`${ name }/${ path }`]) ?? (await aiSkillsFiles(false, person)).files[`skills/${ name }/${ path }`] ?? '';
+
+    await defaultsOwnWrite(person, PERSON_DEFAULTS_SKILLS, { [overrideKey(name, path)]: content === null || content === everyone ? null : content });
+  }
+  kickSeedRollout();
+  const { skills, files } = await personDefaults.skillOverridesFor(person);
+
+  return {
+    ok: true, overridden: path === 'SKILL.md' ? name in skills : `${ name }/${ path }` in files, commit: null, version: await seedVersion(person),
+  };
+}
+
+/*
+ * PATCH /me/secrets (P2.11, pm B2): the caller's own secret store, `{ data: { KEY: value | null } }`, a null or '' value
+ * taking the key out. Only a person on the page sends it: the agent pod and a workspace's command, proven or not,
+ * would be writing somebody's credentials. It writes where the store is read from (personStoreValue): `dev-u-<id>`
+ * once the store is moved, else their store here, and answers the key names, never a value.
+ */
+const SECRET_KEY = /^[-._a-zA-Z0-9]{1,253}$/;
+
+async function secretsMine(req, body) {
+  if ((await routeGuard.caller(req))?.class !== 'person') {
+    throw failure(403, 'Only you, on the page, change your own secrets.');
+  }
+  const data = body?.data;
+
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !Object.keys(data).length) {
+    throw failure(400, 'Send { data: { KEY: value or null } }.');
+  }
+  for (const [key, value] of Object.entries(data)) {
+    if (!SECRET_KEY.test(key) || (value !== null && typeof value !== 'string')) {
+      throw failure(400, `${ SECRET_KEY.test(key) ? key : 'A key' } is not a secret's key and text, or null.`);
+    }
+  }
+  if (JSON.stringify(data).length > 256 * 1024) {
+    throw failure(413, 'The secrets are over 256 KB.');
+  }
+  const person = await personHere(req, { write: true });
+
+  if (!person?.owner) {
+    throw await personUnsaved();
+  }
+  const scope = people.scope(person);
+  const units = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value ? Buffer.from(value, 'utf8').toString('base64') : null]));
+  let stores;
+
+  if (scope.moved('secrets')) {
+    stores = [{ namespace: scope.namespace, name: PERSON_ID_STORE_SECRET }];
+  } else {
+    // Under their canonical name, or the first other name of theirs a store is under; a key taken out from every one.
+    const have = new Set(((await secretStores.get(true)).items || []).map((st) => st.metadata?.name));
+    const named = [person.owner, ...(person.names || [])].map((n) => `dev-secrets-${ secretStoreOwnerName(n) }`);
+    const into = named.find((n) => have.has(n)) || named[0];
+
+    stores = [into, ...named.filter((n) => n !== into && have.has(n))].map((name) => ({ namespace: NAMESPACE, name }));
+  }
+  for (const [i, { namespace, name }] of stores.entries()) {
+    const at = `/api/v1/namespaces/${ namespace }/secrets`;
+    const put = i ? Object.fromEntries(Object.entries(units).filter(([, v]) => v === null)) : units;
+
+    if (!Object.keys(put).length) {
+      continue;
+    }
+    try {
+      await k8s(`${ at }/${ name }`, { method: 'PATCH', body: JSON.stringify({ data: put }) });
+    } catch (e) {
+      if (e.status !== 404 || i) {
+        throw e;
+      }
+      await k8s(at, {
+        method: 'POST',
+        body:   JSON.stringify({
+          apiVersion: 'v1',
+          kind:       'Secret',
+          type:       'Opaque',
+          metadata:   { namespace, name, labels: { [SECRET_KIND_LABEL]: 'secrets', 'dev.rancher.io/owner': person.owner } },
+          data:       Object.fromEntries(Object.entries(put).filter(([, v]) => v !== null)),
+        }),
+      });
+    }
+  }
+  secretStores.forget();
+  personStoresHeld.get(scope.namespace)?.forget();
+  meNothingHeld.forget();
+
+  return { changed: Object.keys(data), at: new Date().toISOString() };
+}
+
+/*
+ * My Work's layout per person (P2.11, layout-store.mjs): `/prefs/<owner>/layout` answers `{ layout, source }` and is a hub
+ * topic, PUT takes the YAML whole (or `{ layout }` as JSON), DELETE goes back to the cluster's or the default. The guard
+ * holds `<owner>` to the caller, as for the rest of `/prefs/<owner>`.
+ */
+const layoutStore = layoutStoreFor({
+  read:  (namespace, name) => k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ name }`).then((c) => c?.data || {}, (e) => (e?.status === 404 ? null : Promise.reject(e))),
+  write: async(namespace, name, data, { owner }) => {
+    try {
+      await k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ name }`, { method: 'PATCH', body: JSON.stringify({ data }) });
+    } catch (e) {
+      if (e.status !== 404) {
+        throw e;
+      }
+      await k8s(`/api/v1/namespaces/${ namespace }/configmaps`, {
+        method: 'POST',
+        body:   JSON.stringify({
+          apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace, name, ...(owner ? { labels: { 'dev.rancher.io/owner': owner } } : {}) }, data,
+        }),
+      });
+    }
+  },
+  remove: (namespace, name) => k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ name }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e))),
+});
+
+/** A layout route's write, as the person the path names (a refusal carries the store's status), told to the page's watch. */
+async function layoutChange(owner, change) {
+  const answer = await change(await prefsScopeOf(owner));
+
+  hubPublish((p) => p === `/prefs/${ owner }/layout`);
+
+  return answer;
+}
+
+/** The person scope an owner name in a path is (P2.11): their record's, so its `moved` says where their documents are. */
+async function prefsScopeOf(owner) {
+  return people.scope(await people.byOwner(owner));
+}
+
+/*
  * Step 13: a person's preferences written by key (PATCH /prefs/<owner>, prefs-writes.mjs), each write
  * told to the hub so the person's other tabs have it without asking, and who wrote them recorded
- * (caller-writes.mjs). C4a's whole-field PUT went in step 21, a release after.
+ * (caller-writes.mjs). C4a's whole-field PUT went in step 21, a release after. Since P2.11 both go where the
+ * owner's record says (`prefsScopeOf`).
  */
 const prefsWrites = prefsWritesFor({
-  k8s, namespace: NAMESPACE, failure, publish: (owner) => hubPublish((p) => p === `/prefs/${ owner }`),
+  k8s, namespace: NAMESPACE, failure, publish: (owner) => hubPublish((p) => p === `/prefs/${ owner }`), scopeOf: prefsScopeOf,
 });
 
 const routes = [
@@ -12200,7 +12937,8 @@ const routes = [
   }, 'p'],
   ['GET', /^\/conversations$/, async(m, url, body, req) => conversationsAnswer(url, req), 'p'],
   // The Assistant's feed (assistant-messages.mjs): what dev-api said to the person, and the agents asking them now.
-  ['GET', /^\/assistant$/, async() => assistantAnswer(readStoreDoc(assistantFile()), Object.values((await conversationDoc()).items || {})), 'p'],
+  // The caller's own (P2.9): their messages, and the conversations of theirs asking them.
+  ['GET', /^\/assistant$/, async() => assistantAnswer(readStoreDoc(assistantFile()), Object.values((await conversationDoc()).items || {}).filter((c) => autoTakes(c.owner))), 'p'],
   // An ask's picks, posted by its agent from the agent pod (step 2b): checked, kept as one Idea per ask, pushed.
   ['POST', /^\/assistant\/messages$/, async(m, url, body) => {
     const { message, error } = suggestionMessage(body || {}, url.searchParams.get('conversation') || '');
@@ -12208,7 +12946,7 @@ const routes = [
     if (error) {
       throw failure(400, error);
     }
-    assistantChange((doc) => upsertMessage(doc, message));
+    assistantChange((doc) => upsertMessage(doc, { ...message, owner: partsOwner() }));
 
     return { ok: true, key: message.key, picks: message.picks.length };
   }, 'p'],
@@ -12296,37 +13034,35 @@ const routes = [
   // What a workspace is laid out from: the extension's own files, with the skills, rules and
   // CLAUDE.md from the skills repository over them. Served because an exec command is URL
   // arguments and this is most of a megabyte.
-  ['GET', /^\/agent-seed$/, async() => agentSeed(), 'w'],
-  ['GET', /^\/agent-seed\/version$/, async() => ({ version: await seedVersion() }), 'w'],
+  // For the calling workspace's owner (P2.11): their own skills are in it, and nobody else's.
+  ['GET', /^\/agent-seed$/, async() => agentSeed(defaultsPerson()), 'w'],
+  ['GET', /^\/agent-seed\/version$/, async() => ({ version: await seedVersion(defaultsPerson()) }), 'w'],
+  ['GET', /^\/agent-seed\/skills$/, async(m, url, body, req) => agentSeedSkills(req), 'w'],
   // Where the rollout of the last seed that moved is: pushed as each workspace is prepared.
-  ['GET', /^\/agent-seed\/rollout$/, async() => seedRolloutAnswer(), 'p'],
+  ['GET', /^\/agent-seed\/rollout$/, async() => seedRolloutAnswer(String(defaultsPerson()?.owner || '')), 'p'],
   // Which repository and where it came from (Settings → Skills); `?check=1` reads it again now.
   ['GET', /^\/skills$/, async(m, url) => {
+    const person = defaultsPerson();
+
     if (url?.searchParams?.get('check')) {
       await devSettingsRefresh(true);
       await aiSkillsDefaultRefresh();
-      await aiSkillsFiles(true);
     }
+    // As the caller's token reads it (P2.12): `built-in` when it cannot read the repository (design S11).
+    const read = await aiSkillsFiles(!!url?.searchParams?.get('check'), person);
 
     return {
-      skills: await listSkills(), version: await seedVersion(), ...devSettingsSkills(devSettings(), aiSkillsDefaultRepo), default: aiSkillsDefaultRepo, failure: aiSkillsFailure,
+      skills: await listSkills(person), version: await seedVersion(person), ...devSettingsSkills(devSettings(), aiSkillsDefaultRepo), default: aiSkillsDefaultRepo, failure: read.failure || '',
+      ...(read.source === 'built-in' ? { source: 'built-in' } : {}),
     };
   }, 'p'],
-  ['GET', /^\/actions$/, async() => ({ actions: await actionsDocRead() }), 'p'],
+  ['GET', /^\/actions$/, async() => ({ actions: await defaultsOf('actions') }), 'p'],
   ['PUT', /^\/actions$/, async(m, url, body) => {
-    const doc = body?.actions;
-
-    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
-      throw failure(400, 'Send { actions: { contexts, edited, custom } }.');
-    }
-    if (JSON.stringify(doc).length > 256 * 1024) {
-      throw failure(413, 'The actions are over 256 KB.');
-    }
-    await actionsDocWrite(doc);
+    await actionsDocWrite(actionsChecked(body));
 
     return { ok: true };
   }, 'a'],
-  ['GET', /^\/prompts$/, async() => ({ prompts: await promptOverrides() }), 'p'],
+  ['GET', /^\/prompts$/, async() => ({ prompts: await defaultsOf('prompts') }), 'p'],
   // A key is a skill's name or an action's method name, and the methods are camelCase
   // (`reviewAgain`), so a lowercase-only pattern answered every action's save with a 404.
   ['PUT', /^\/prompts\/([A-Za-z0-9-]+)$/, async(m, url, body) => {
@@ -12344,6 +13080,22 @@ const routes = [
 
     return { ok: true };
   }, 'a'],
+  // The caller's own defaults (P2.11): the page's Settings, Skills and actions, over everyone's, which the routes above set.
+  ['PUT', /^\/me\/comment-style$/, async(m, url, body, req) => commentStyleSave(body || {}, await defaultsWhere(req)), 'p'],
+  ['PUT', /^\/me\/agent-defaults$/, async(m, url, body, req) => agentDefaultsSave(body || {}, await defaultsWhere(req)), 'p'],
+  ['PUT', /^\/me\/actions$/, async(m, url, body, req) => {
+    const doc = actionsChecked(body);
+    const person = await defaultsWhere(req);
+
+    await (person ? defaultsOwnWrite(person, PERSON_DEFAULTS_MAP, { [PERSON_DEFAULTS_KEYS.actions]: JSON.stringify(doc) }) : actionsDocWrite(doc));
+
+    return { ok: true };
+  }, 'p'],
+  ['PUT', /^\/me\/prompts\/([A-Za-z0-9-]+)$/, async(m, url, body, req) => promptMine(req, m[1], String(body?.template || '')), 'p'],
+  ['DELETE', /^\/me\/prompts\/([A-Za-z0-9-]+)$/, async(m, url, body, req) => promptMine(req, m[1], null), 'p'],
+  ['PUT', /^\/me\/skills\/([a-z0-9-]+)$/, async(m, url, body, req) => skillMine(req, m[1], String(body?.path || 'SKILL.md'), String(body?.content || '')), 'p'],
+  ['POST', /^\/me\/skills\/([a-z0-9-]+)\/reset$/, async(m, url, body, req) => skillMine(req, m[1], String(body?.path || url.searchParams.get('path') || 'SKILL.md'), null), 'p'],
+  ['PATCH', /^\/me\/secrets$/, async(m, url, body, req) => secretsMine(req, body), 'p'],
   /*
    * Who is calling, as far as this service can tell.
    *
@@ -12403,7 +13155,7 @@ const routes = [
     };
   }, 'p'],
   ['GET', /^\/openapi.json$/, async() => (openApiClassed ||= routeGuardOpenApi(OPENAPI, [handlerRoutes, routes])), 'p'],
-  ['GET', /^\/skills\/([a-z0-9-]+)$/, async(m) => readSkill(m[1]), 'p'],
+  ['GET', /^\/skills\/([a-z0-9-]+)$/, async(m) => readSkill(m[1], defaultsPerson()), 'p'],
   ['PUT', /^\/skills\/([a-z0-9-]+)$/, async(m, url, body) => {
     const saved = await saveSkill(m[1], body);
 
@@ -12423,7 +13175,7 @@ const routes = [
     await dropSkillOverride(m[1], path);
     kickSeedRollout();
 
-    return { ok: true, version: await seedVersion() };
+    return { ok: true, version: await seedVersion(defaultsPerson()) };
   }, 'a'],
   // One piece of a comment's evidence, on GitHub's CDN and ready to embed. The review panel asks
   // for this as it submits, so a screenshot or a recording lands in the comment itself rather
@@ -12483,7 +13235,9 @@ const routes = [
 
     return { polled: false };
   }, 'p'],
-  ['PUT', /^\/automations\/mutes$/, async(m, url, body) => {
+  ['PUT', /^\/automations\/mutes$/, async(m, url, body, req) => {
+    // The caller's own (P2.9); before Finish only phase 1's person's, so nobody else's lands in theirs (2.2).
+    await personHere(req, { write: true });
     const list = Array.isArray(body?.workspaces) ? body.workspaces : [];
     const mutes = [...new Set(list.filter((w) => typeof w === 'string' && /^[a-z0-9][a-z0-9-]{0,120}$/.test(w)))].sort();
     const state = autoReadJson(autoPath('state.json'), null) || freshAutoState();
@@ -12496,7 +13250,7 @@ const routes = [
 
     return { mutes };
   }, 'p'],
-  ['GET', /^\/vpn$/, async() => vpnStatus(), 'p'],
+  ['GET', /^\/vpn$/, async(m, url, body, req) => vpnStatus(await personOf(req)), 'p'],
   ['POST', /^\/vpn\/request$/, async(m, url, body, req) => vpnRequest(req, body || {}, url.searchParams.get('wait')), 'a'],
   ['POST', /^\/vpn\/login$/, async(m, url, body, req) => vpnLogin(req, body || {}), 'a'],
   ['POST', /^\/vpn\/logout$/, async() => {
@@ -12518,7 +13272,8 @@ const routes = [
 
     return { team: auto.state.team || [] };
   }, 'p'],
-  ['PUT', /^\/automations\/team$/, async(m, url, body) => {
+  ['PUT', /^\/automations\/team$/, async(m, url, body, req) => {
+    await personHere(req, { write: true });
     const list = Array.isArray(body?.team) ? body.team : [];
     const team = [...new Set(list.map((w) => String(w || '').trim().replace(/^@/, '')).filter((w) => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(w)))].sort((a, b) => a.localeCompare(b));
     const state = autoReadJson(autoPath('state.json'), null) || freshAutoState();
@@ -12548,10 +13303,14 @@ const routes = [
   ['GET', /^\/automations\/([a-z0-9-]+)\/runs$/, async(m) => {
     const runs = autoRuns(m[1]);
 
-    // Runs from before the history moved to the disk were kept in a ConfigMap beside the definition.
-    return { runs: runs.length ? runs.slice().reverse() : ((await readDoc(`dev-agent-runs-${ m[1] }`, 'runs.json').catch(() => null)) || []).slice().reverse() };
+    // Runs from before the history moved to the disk were kept in a ConfigMap beside the definition: phase 1's person's.
+    return { runs: runs.length || !autoAdopted(partsPerson()) ? runs.slice().reverse() : ((await readDoc(`dev-agent-runs-${ m[1] }`, 'runs.json').catch(() => null)) || []).slice().reverse() };
   }, 'p'],
-  ['POST', /^\/automations\/([a-z0-9-]+)\/run$/, async(m, url, body) => requestAutoRun(m[1], body || {}), 'p'],
+  ['POST', /^\/automations\/([a-z0-9-]+)\/run$/, async(m, url, body, req) => {
+    await personHere(req, { write: true });
+
+    return requestAutoRun(m[1], body || {});
+  }, 'p'],
   ['DELETE', /^\/automations\/([a-z0-9-]+)\/runs$/, async(m) => {
     dropAutoRuns(m[1]);
 
@@ -12559,8 +13318,18 @@ const routes = [
   }, 'p'],
   // An automation's definition, written by dev-api since C4b (automation-writes.mjs). After the
   // routes above, so /automations/mutes and /automations/team stay theirs.
-  ['PUT', /^\/automations\/([a-z0-9-]+)$/, async(m, url, body, req) => automationWrites.save(m[1], body, req), 'p'],
-  ['DELETE', /^\/automations\/([a-z0-9-]+)$/, async(m) => automationWrites.remove(m[1]), 'p'],
+  // The caller's own (P2.9): in their scope, and refused for someone whose write would land in dev-system (2.2).
+  ['PUT', /^\/automations\/([a-z0-9-]+)$/, async(m, url, body, req) => automationWrites.save(m[1], body, req, { scope: people.scope(await personHere(req, { write: true })) }), 'p'],
+  ['DELETE', /^\/automations\/([a-z0-9-]+)$/, async(m, url, body, req) => automationWrites.remove(m[1], { scope: people.scope(await personHere(req, { write: true })) }), 'p'],
+  // Named by its owner (P2.9, F29.1): the guard lets only them through (p:auto1), and the work is done as them.
+  ['PUT', /^\/automations\/([a-z0-9][a-z0-9.-]{0,200})\/([a-z0-9-]+)$/, async(m, url, body, req) => autoAs(m[1], (scope) => automationWrites.save(m[2], body, req, { scope })), 'p:auto1'],
+  ['DELETE', /^\/automations\/([a-z0-9][a-z0-9.-]{0,200})\/([a-z0-9-]+)$/, async(m) => autoAs(m[1], (scope) => automationWrites.remove(m[2], { scope })), 'p:auto1'],
+  ['POST', /^\/automations\/([a-z0-9][a-z0-9.-]{0,200})\/([a-z0-9-]+)\/run$/, async(m, url, body) => autoAs(m[1], () => requestAutoRun(m[2], body || {})), 'p:auto1'],
+  ['DELETE', /^\/automations\/([a-z0-9][a-z0-9.-]{0,200})\/([a-z0-9-]+)\/runs$/, async(m) => autoAs(m[1], () => {
+    dropAutoRuns(m[2]);
+
+    return { ok: true };
+  }), 'p:auto1'],
   /*
    * The workspace projection this process writes, served rather than read from its ConfigMap.
    *
@@ -12620,6 +13389,9 @@ const routes = [
   // (prefs-writes.mjs). C4a's whole-field PUT, kept one release for tabs on an older one, went in step 21.
   ['PATCH', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m, url, body, req) => prefsWrites.patch(m[1], body, req), 'p:prefs1'],
   ['GET', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m) => prefsWrites.read(m[1]), 'p:prefs1'],
+  ['GET', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})\/layout$/, async(m) => layoutStore.read(await prefsScopeOf(m[1])), 'p:prefs1'],
+  ['PUT', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})\/layout$/, routeText(async(m, url, body) => layoutChange(m[1], (person) => layoutStore.write(person, typeof body?.text === 'string' ? body.text : body?.layout))), 'p:prefs1'],
+  ['DELETE', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})\/layout$/, async(m) => layoutChange(m[1], (person) => layoutStore.remove(person)), 'p:prefs1'],
   // A stage held by hand, or let go: the one write of a manual stage since step 9 (stage-writes.mjs).
   ['PUT', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/stage$/, async(m, url, body, req) => stageChoose(m[1], body, req), 'p:ws1'],
   ['GET', /^\/workspaces\/setup$/, async() => {
@@ -12904,9 +13676,9 @@ const routes = [
 
     return credentialAskList(credentialAsks, Date.now(), [person?.owner, ...(person?.names || [])].filter(Boolean));
   }, 'p'],
-  ['POST', /^\/secrets\/asks$/, async(m, url, body, req) => {
+  ['POST', /^\/secrets\/asks$/, async(m, url, body) => {
     const asked = credentialAskNote({
-      service: body?.service, owner: await ownerOfCaller(req).catch(() => ''), reason: body?.reason, from: body?.from,
+      service: body?.service, owner: await githubOwner().catch(() => ''), reason: body?.reason, from: body?.from,
     });
 
     if (!asked) {
@@ -12947,20 +13719,20 @@ const routes = [
   ['GET', /^\/github\/collaborators$/, async(m, url) => {
     const repo = myWorkRepoParam(url);
 
-    return { repo, collaborators: await myWorkSide.collaborators(repo) };
+    return { repo, collaborators: await myWorkSides(partsPerson()).collaborators(repo) };
   }, 'p'],
   ['GET', /^\/github\/users$/, async(m, url) => {
     const q = String(url.searchParams.get('q') || '').trim().replace(/^@/, '');
     const limit = Math.min(Math.max(Math.floor(Number(url.searchParams.get('limit')) || 8), 1), 30);
 
     // Two characters at least, and only what a login can hold: anything else finds nobody worth offering.
-    return { q, users: q.length >= 2 && /^[A-Za-z0-9-]+$/.test(q) ? await myWorkSide.users(q, limit) : [] };
+    return { q, users: q.length >= 2 && /^[A-Za-z0-9-]+$/.test(q) ? await myWorkSides(partsPerson()).users(q, limit) : [] };
   }, 'p'],
   ['GET', /^\/github\/releases$/, async(m, url) => {
     const repo = myWorkRepoParam(url);
     const limit = Math.min(Math.max(Math.floor(Number(url.searchParams.get('limit')) || 30), 1), 100);
 
-    return { repo, releases: await myWorkSide.releases(repo, limit) };
+    return { repo, releases: await myWorkSides(partsPerson()).releases(repo, limit) };
   }, 'p'],
   ['GET', /^\/github\/issues$/, async(m, url) => githubIssuesFor(url), 'p'],
   ['GET', /^\/github\/project-view$/, async(m, url) => githubProjectView(String(url.searchParams.get('url') || '')), 'p'],
@@ -13611,7 +14383,7 @@ const routes = [
    * and the report is worth taking first if it is wanted.
    */
   ['DELETE', /^\/my-work\/jira\/changes$/, () => {
-    const file = `${ reviewStore() }/.jira/changes.json`;
+    const file = `${ partsRoot() }/.jira/changes.json`;
     const cleared = (readStoreDoc(file)?.changes || []).length;
 
     writeStoreDoc(file, { changes: [] });
@@ -13645,8 +14417,10 @@ const routes = [
         note:      typeof body.note === 'string' ? body.note.slice(0, 400) : '',
         startedAt: previous.startedAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-        // Who moved the review along, when the page's request came through the aggregator (C4a).
+        // Who moved the review along, when the page's request came through the aggregator (C4a), and whose review
+        // it is (P2.10): the acting person, whose parts hold it.
         ...(callerWriteName(req) ? { by: callerWriteName(req) } : {}),
+        ...(req?.devPerson?.owner ? { owner: req.devPerson.owner } : {}),
       };
 
       await writeReview(repo, num, 'run.json', run);
@@ -13704,17 +14478,17 @@ const routes = [
   ['GET', /^\/my-work\/pr\/(\d+)\/ci\/verdict$/, async(m, url) => ciVerdict(await prRepoOf(url, m[1]), Number(m[1])), 'p'],
   ['POST', /^\/my-work\/pr\/(\d+)\/ci\/rerun$/, async(m, url, body) => ciRerun(await prRepoOf(url, m[1]), Number(m[1]), body || {}), 'p'],
   ['GET', /^\/ci\/flakes$/, async() => ({ flakes: await ciFlakes() }), 'p'],
-  ['GET', /^\/comment-style$/, async() => commentStyle(), 'p'],
-  ['GET', /^\/lab$/, async(m, url) => labStatus(url.searchParams), 'p'],
-  ['GET', /^\/releases$/, async(m, url) => releasesGet(url), 'p'],
+  ['GET', /^\/comment-style$/, async() => defaultsOf('comment-style'), 'p'],
+  ['GET', /^\/lab$/, async(m, url, body, req) => labStatus(url.searchParams, await personOf(req)), 'p'],
+  ['GET', /^\/releases$/, async(m, url, body, req) => releasesGet(url, await personOf(req)), 'p'],
   ['PUT', /^\/comment-style$/, async(m, url, body) => commentStyleSave(body || {}), 'a'],
-  ['GET', /^\/agent-defaults$/, async() => agentDefaults(), 'p'],
+  ['GET', /^\/agent-defaults$/, async() => defaultsOf('agent-defaults'), 'p'],
   ['PUT', /^\/agent-defaults$/, async(m, url, body) => agentDefaultsSave(body || {}), 'a'],
   ['GET', /^\/agent-defaults\/choices$/, async() => agentChoices(), 'p'],
   ['GET', /^\/tours$/, async() => tours(), 'p'],
   ['GET', /^\/tours\/([a-z0-9][a-z0-9-]{0,63})$/, async(m) => tourRead(m[1]), 'p'],
   ['PUT', /^\/tours\/([a-z0-9][a-z0-9-]{0,63})$/, async(m, url, body) => tourSave(m[1], body), 'a'],
-  ['POST', /^\/comment-style\/check$/, async(m, url, body) => ({ problems: commentStyleProblems(String(body?.body || ''), await commentStyle(), { review: !!body?.review }) }), 'p'],
+  ['POST', /^\/comment-style\/check$/, async(m, url, body) => ({ problems: commentStyleProblems(String(body?.body || ''), await defaultsOf('comment-style'), { review: !!body?.review }) }), 'p'],
   ['POST', /^\/ci\/flakes$/, async(m, url, body) => ciFlakeAdd(body || {}), 'p'],
   ['DELETE', /^\/ci\/flakes\/([a-z0-9-]+)$/, async(m) => ({ flakes: await ciFlakesWrite((await ciFlakes()).filter((f) => f.id !== m[1])) }), 'p'],
   ['POST', /^\/ci\/flakes\/([a-z0-9-]+)\/seen$/, async(m, url, body) => ciFlakeSeen(m[1], body || {}), 'p'],
@@ -13723,10 +14497,13 @@ const routes = [
   ['GET', /^\/my-work\/dependabot$/, async(m, url) => fetchDependabot(await repoOf(url)), 'p'],
   ['GET', /^\/my-work\/dependabot\/pr\/(\d+)\/review-context$/, async(m, url) => dependabotReviewContext(await repoOf(url), Number(m[1])), 'p'],
   ['GET', /^\/my-work\/dependabot\/reviews$/, () => ({ reviews: readStoreDoc(dependabotFile()) || {} }), 'p'],
-  ['PUT', /^\/my-work\/dependabot\/reviews\/(\d+)$/, async(m, url, body) => {
+  ['PUT', /^\/my-work\/dependabot\/reviews\/(\d+)$/, async(m, url, body, req) => {
     const all = readStoreDoc(dependabotFile()) || {};
 
-    all[m[1]] = { ...(all[m[1]] || {}), ...body, pr: Number(m[1]), updatedAt: new Date().toISOString() };
+    // Whose look it was (P2.10), beside what they said: the map is in their parts already.
+    all[m[1]] = {
+      ...(all[m[1]] || {}), ...body, pr: Number(m[1]), ...(req?.devPerson?.owner ? { owner: req.devPerson.owner } : {}), updatedAt: new Date().toISOString(),
+    };
     writeStoreDoc(dependabotFile(), all);
 
     return { review: all[m[1]] };
@@ -13761,15 +14538,17 @@ const routes = [
   ['GET', /^\/strata\/labels\/([\w-]+)\/line-labels$/, withStrata((db, m) => strataLabelLines(db, m[1])), 'p'],
   ['DELETE', /^\/strata\/line-labels\/([\w-]+)$/, withStrata((db, m) => strataRemoveLineLabel(db, m[1])), 'p'],
   ['DELETE', /^\/strata\/images\/([\w-]+)$/, withStrata((db, m) => strataDeleteImage(db, m[1])), 'p'],
-  ['GET', /^\/strata\/backup$/, (m, url) => strataBackupAnswer(url), 'p'],
-  ['POST', /^\/strata\/backup$/, async(m, url, body) => {
+  ['GET', /^\/strata\/backup$/, async(m, url, body, req) => strataBackupAnswer(url, await strataPlaceOf(req)), 'p'],
+  ['POST', /^\/strata\/backup$/, async(m, url, body, req) => {
+    const place = await strataPlaceOf(req, true);
+
     if (body?.local === true) {
-      strataBackupLocal();
+      strataBackupLocal(place.dir);
     } else {
-      await strataBackupNow('asked', body?.repo || '');
+      await strataBackupNow(place, 'asked', body?.repo || '');
     }
 
-    return strataBackupAnswer();
+    return strataBackupAnswer(null, place);
   }, 'p'],
   ['GET', /^\/strata\/search$/, withStrata((db, m, url) => strataWithMarkdown(url, strataSearch(db, url.searchParams.get('q') || '', url.searchParams.get('labels') || ''))), 'p'],
 ];
@@ -14301,6 +15080,8 @@ async function reconcileRegistrar(instances) {
     }
     if (inst?.metadata?.deletionTimestamp) ws.state = 'removing';
     ws.role = labels[LABEL_ROLE] || '';
+    // Whose it is (P2.13's own-only lists): the owners step's label; '' for one nobody owns, which every list keeps.
+    ws.owner = String(labels['dev.rancher.io/owner'] || '');
     /*
      * What it is for (step 17), from its Installation's labels, so the page groups it and finds it by
      * them rather than by its name: the kind, the pull request, issue or bug, and whether it is leased.
@@ -14595,7 +15376,8 @@ function watchKubernetes() {
     query:    label(LABEL_TOOL),
     onChange: (type, ns, prev) => toolsMoved(type === 'SYNCED' ? '' : ns?.metadata?.labels?.[LABEL_TOOL_OF] || prev?.metadata?.labels?.[LABEL_TOOL_OF] || ''),
   });
-  kube.add('agentDefs', { path: `/api/v1/namespaces/${ NAMESPACE }/configmaps`, query: label('dev.rancher.io/kind=agent'), onChange: () => hubPublish((p) => p === '/automations/defs') });
+  // Every person's (P2.9): dev-system's, and each moved person's namespace; automationDefs takes the acting person's.
+  kube.add('agentDefs', { path: '/api/v1/configmaps', query: label('dev.rancher.io/kind=agent'), onChange: () => hubPublish((p) => p === '/automations/defs') });
   // The Apps, since step 11: an App's definition changing is what renders its Installations again.
   kube.add('apps', { path: APPS, onChange: () => rendersSoon() });
 }
@@ -14910,6 +15692,8 @@ const WATCHABLE = [
   // another way (a hand edit, a write the other pod made in a roll), and is as late as a tab's
   // copy of them used to be allowed to get.
   [/^\/prefs\/[a-z0-9][a-z0-9.-]{0,200}$/, 300_000],
+  // My Work's layout (P2.11): published on its writes; a cluster layout written by kubectl is seen within this.
+  [/^\/prefs\/[a-z0-9][a-z0-9.-]{0,200}\/layout$/, 5_000],
   // A pull request's review document, by its repository (step 14): pushed by every route that writes
   // it and by its directory's watch (reviewPublish, reviewDocWatch), so the floor is only for an edit
   // neither saw. The number-only `/comments`, `/comments/revision` and `/review-run` topics a tab from
@@ -14983,6 +15767,8 @@ async function runGet(target, req) {
     const m = pattern.exec(url.pathname);
 
     if (m && method === 'GET') {
+      await partsPersonOf(req);
+
       return callerRequest.run(req, () => handler(m, url, {}, req));
     }
   }
@@ -15504,22 +16290,49 @@ const AUTOMATION_RE = /^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$/;
 const AUTO_HOST = process.env.HOSTNAME || `dev-api-${ process.pid }`;
 const LIVE_RUN_STATES = new Set(['requested', 'starting', 'running', 'waiting']);
 
-const auto = {
+/*
+ * What the automations keep, per person since multi-user P2.9: their events, state (the poll's, the Team, the mutes,
+ * the schedules), definitions, runs and poll, in the folder their record names for `automations` (the adopted
+ * person's is `.automations`, adopted in place), held once per folder. `auto` is the acting person's (partsPerson:
+ * the request's, else the loop's), so the code below acts for whoever it runs for; the lease and the stage store's
+ * read are this process's, shared (AUTO_SHARED).
+ */
+const AUTO_SHARED = new Set(['holder', 'stagesAt', 'stageFeed', 'stagesCaught']);
+const autoPeople = new Map();
+
+/** A person's automations folder; `.automations` for nobody's, and for everyone before Finish. */
+function autoOf(person = partsPerson()) {
+  const dir = partsAt('automations', AUTO_DIR, person);
+
+  if (!autoPeople.has(dir)) {
+    // Made as it is first used: the log is appended to (autoAppend makes only nobody's), and a home starts empty.
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+    } catch { /* a place this process does not mount: its reads find nothing */ }
+    autoPeople.set(dir, {
+      dir,
+      loadedAt: 0,
+      diskMark: '',
+      appended: 0,
+      events:   [],
+      ids:      new Set(),
+      state:    null,
+      defs:     { at: 0, list: [], version: -1 },
+      cronSlot: '',
+      polling:  false,
+      pollNext: 0,
+      pollFrom: 0,
+      // From one, so a restart - every publish is one - reads what moved rather than everything.
+      polls:    1,
+    });
+  }
+
+  return autoPeople.get(dir);
+}
+
+const auto = new Proxy({
   holder:    false,
-  loadedAt:  0,
-  diskMark:  '',
-  appended:  0,
-  events:    [],
-  ids:       new Set(),
-  state:     null,
-  defs:      { at: 0, list: [], version: -1 },
-  cronSlot:  '',
   stagesAt:  0,
-  polling:   false,
-  pollNext:  0,
-  pollFrom:  0,
-  // From one, so a restart - every publish is one - reads what moved rather than everything.
-  polls:     1,
   // What fed the tick the stage store's watch. Nothing does since step 10 took the watch away (dev-api
   // writes the store and records each write's events as it makes it, stageWritten), so `live` stays
   // false and the tick reads the store once a minute when nothing has. Since step 12 another replica
@@ -15532,7 +16345,56 @@ const auto = {
   // The read of the stage store a process makes as it takes the lease (holderTook), which its own
   // first stage write waits for (writeDerivedStages).
   stagesCaught: null,
-};
+}, {
+  get: (shared, key) => (AUTO_SHARED.has(key) ? shared : autoOf())[key],
+  set: (shared, key, value) => {
+    (AUTO_SHARED.has(key) ? shared : autoOf())[key] = value;
+
+    return true;
+  },
+});
+
+/** Whether `person`'s automations are phase 1's: the legacy record's, the adopted person's, or nobody's. */
+function autoAdopted(person) {
+  return !person || !!person.legacy || person.adoptedBy === 'person-adopt';
+}
+
+/** Whether a workspace's events and items are `person`'s (P2.9): their own; one nobody owns, the adopted person's. */
+function autoTakes(owner, person = partsPerson()) {
+  return !person || !!person.legacy || personOwns(person, owner) || (!owner && autoAdopted(person));
+}
+
+/**
+ * Workspace events (a stage moved, a cost) told to each person whose workspace it is (autoTakes), each a copy in their
+ * own log; nobody's, as phase 1 did, when the people cannot be read or there are none.
+ */
+async function autoRecordEach(events) {
+  if (!events.length) {
+    return;
+  }
+  const each = async() => {
+    autoFresh();
+    await recordAutoEvents(events.filter((e) => autoTakes(workspaceOwnerOf(e.workspace))).map((e) => ({ ...e })));
+  };
+
+  (await people.each(each))?.length || await people.run(null, each);
+}
+
+/**
+ * The automations tick for each person in turn: their poll, schedules, resource triggers and runs (P2.9). One round at
+ * a time, so a person's tick never waits on another's.
+ */
+const autoRound = singleFlight(async() => {
+  const tick = async() => {
+    autoFresh();
+    await automationTick();
+  };
+
+  (await people.each(tick))?.length || await people.run(null, tick);
+});
+
+/** Why an automation's run was not started (decision 8, design B3's row). */
+const AUTO_NOT_THEIRS = 'Didn\'t run: your own agent isn\'t on this Rancher yet.';
 
 function freshAutoState() {
   return {
@@ -15547,7 +16409,7 @@ function freshAutoState() {
   };
 }
 
-const autoPath = (...parts) => path.join(AUTO_DIR, ...parts);
+const autoPath = (...parts) => path.join(autoOf().dir, ...parts);
 
 function autoReadJson(file, fallback) {
   try {
@@ -15675,6 +16537,8 @@ const holderLease = holderLeaseKeeper({
 
 /** This process has the lease: it reads what the last holder left on the disk, then starts the holder's work. */
 function holderTook() {
+  // Every person's copy is read again from the disk as it is next used (P2.9); nobody's (`.automations`) now.
+  autoPeople.clear();
   autoLoad();
   loadWorkspaceStatuses();
   console.log(`[dev-api] automations: recording events as ${ AUTO_HOST }`);
@@ -15867,8 +16731,11 @@ async function automationDefs(force = false) {
   if (!held && !force && Date.now() - auto.defs.at < 10_000) {
     return auto.defs.list;
   }
-  const list = held ? { items: held } : await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent`);
-  const defs = (list.items || []).map((cm) => {
+  const list = held ? { items: held } : await k8s('/api/v1/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent');
+  // The acting person's (P2.9): their namespace once automation-defs moved them, else dev-system's.
+  const scope = people.scope(partsPerson());
+  const at = scope?.moved('automations') ? scope.namespace : NAMESPACE;
+  const defs = (list.items || []).filter((cm) => cm.metadata?.namespace === at).map((cm) => {
     try {
       const def = JSON.parse(cm.data?.['agent.json'] || '');
 
@@ -16010,6 +16877,12 @@ function runVars(def, run, event, context, there) {
  * title, the prompt queued, the pane started detached - so it shows up in the drawer like any other.
  */
 async function startAutoRun(def, run, event = null, context = null) {
+  // Decision 8: a run is made in its person's agent pod, and until phase 3 only the person the record names has one.
+  if (!agentIsTheirs(partsPerson())) {
+    updateAutoRun(def.name, run.id, { state: 'failed', note: AUTO_NOT_THEIRS, endedAt: new Date().toISOString() });
+
+    return;
+  }
   const dir = autoPath('runs', run.id);
   const there = `${ AUTO_DIR_IN_AGENT }/runs/${ run.id }`;
 
@@ -16457,12 +17330,15 @@ async function pollGithubEvents(force = false) {
 // with the pickers and the few live reads a page still needs. One person per cluster, as the code has
 // always described itself (refactor-plan.md, the owner's open questions): one watch set, one queue.
 
-/** The side reads and the pickers, through external-services-api; a side read that moves the queue pushes it. */
-const myWorkSide = myWorkReads({
-  graphql: (query, variables) => graphqlPartial(query, variables),
-  rest:    (apiPath) => ghRest('GET', apiPath),
+/**
+ * The side reads and the pickers, through external-services-api, each person's own with their token (P2.9): the pool,
+ * the boards and every held answer; a side read that moves a queue pushes it.
+ */
+const myWorkSides = myWorkReadsBy((person) => myWorkReads({
+  graphql: (query, variables) => people.run(person, () => graphqlPartial(query, variables)),
+  rest:    (apiPath) => people.run(person, () => ghRest('GET', apiPath)),
   changed: () => myWorkQueuePublish(),
-});
+}));
 
 /** Tell every page watching My Work's GitHub queue to read it again; the hub sends only what moved. */
 function myWorkQueuePublish() {
@@ -16492,10 +17368,16 @@ async function githubProjectView(link) {
   return { name: String(project.view?.name || project.title || ''), filter: String(project.view?.filter || ''), project: { title: String(project.title || ''), url: String(project.url || '') } };
 }
 
-/** GET /my-work/queue: the poll's snapshot as My Work's sections (myWorkQueue), from any process. */
+/**
+ * GET /my-work/queue: the caller's poll's snapshot as My Work's sections (myWorkQueue), from any process (P2.9). Someone
+ * whose poll found no GitHub token gets the usual answer, empty, with the reason the page offers Connect GitHub for.
+ */
 async function myWorkQueueAnswer() {
   autoFresh();
-  const { pool, boards } = await myWorkSide.sides();
+  if (/no github token/i.test(String(auto.state?.status?.github?.error || ''))) {
+    return myWorkQueueTokenless();
+  }
+  const { pool, boards } = await myWorkSides(partsPerson()).sides();
 
   return myWorkQueue({ github: auto.state?.github, status: auto.state?.status?.github, pool, boards });
 }
@@ -16511,7 +17393,7 @@ async function myWorkQueueRefresh() {
   } else {
     auto.pollNext = 0;
   }
-  await myWorkSide.sides({ force: true });
+  await myWorkSides(partsPerson()).sides({ force: true });
   myWorkQueuePublish();
 
   return myWorkQueueAnswer();
@@ -16528,39 +17410,46 @@ function myWorkWritten(body, answer) {
     auto.pollNext = Math.min(auto.pollNext, Date.now() + MY_WORK_WRITE_POLL_MS);
   }
   if (body?.action === 'set-issue-status' && answer?.answer) {
-    myWorkSide.boardMoved(String(body.item?.repo || ''), Number(body.item?.number), answer.answer);
+    myWorkSides(partsPerson()).boardMoved(String(body.item?.repo || ''), Number(body.item?.number), answer.answer);
   }
 }
 
 /** How soon after a page's write the poll looks: long enough for GitHub's search to have it. */
 const MY_WORK_WRITE_POLL_MS = 5_000;
 
-/** The Jira queue, held a minute and shared: what one read of myself and the five filters said. */
+/** The Jira queue, held a minute per person (P2.10): one read of myself and the five filters, with their token. */
 const JIRA_QUEUE_HOLD_MS = 60_000;
-const jiraQueueHeld = { at: 0, answer: null, flight: null };
+const jiraQueueHeld = new Map();
 
 /**
  * GET /my-work/jira/queue: `myself` and one search per filter (jira-queue.mjs), through
- * external-services-api, held JIRA_QUEUE_HOLD_MS for every page; `?fresh=1` reads it again now. A
- * read that fails is thrown, not held, so the page keeps the queue it drew and says why.
+ * external-services-api as the caller, held JIRA_QUEUE_HOLD_MS for each person's pages; `?fresh=1` reads it again
+ * now. A read that fails is thrown, not held, so the page keeps the queue it drew and says why.
  */
 async function myWorkJiraQueue(fresh = false) {
-  if (!fresh && jiraQueueHeld.answer && Date.now() - jiraQueueHeld.at < JIRA_QUEUE_HOLD_MS) {
-    return jiraQueueHeld.answer;
+  const owner = await githubOwner();
+
+  if (!jiraQueueHeld.has(owner)) {
+    jiraQueueHeld.set(owner, { at: 0, answer: null, flight: null });
   }
-  jiraQueueHeld.flight ||= jiraQueueRead({
+  const held = jiraQueueHeld.get(owner);
+
+  if (!fresh && held.answer && Date.now() - held.at < JIRA_QUEUE_HOLD_MS) {
+    return held.answer;
+  }
+  held.flight ||= jiraQueueRead({
     jira: (pathAndQuery) => jiraFetch(pathAndQuery), base: jiraBase(), daysSince: businessDaysSince, queue: devSettings().jiraQueue,
   })
     .then((answer) => {
-      Object.assign(jiraQueueHeld, { at: Date.now(), answer });
+      Object.assign(held, { at: Date.now(), answer });
 
       return answer;
     })
     .finally(() => {
-      jiraQueueHeld.flight = null;
+      held.flight = null;
     });
 
-  return jiraQueueHeld.flight;
+  return held.flight;
 }
 
 /** `?repo=owner/name`, or the 400 that says what is wanted. */
@@ -16590,7 +17479,10 @@ async function githubIssuesFor(url) {
   const repo = myWorkRepoParam(url);
   const numbers = [...new Set(String(url.searchParams.get('numbers') || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 100);
 
-  return { repo, issues: numbers.length ? await myWorkSide.tracked(repo, numbers) : [] };
+  const issues = numbers.length ? await myWorkSides(partsPerson()).tracked(repo, numbers) : [];
+
+  // The followed issues the caller's own token cannot read (P2.9, design 2.8): said as a count, never named.
+  return { repo, issues, unreadable: numbers.length - issues.length };
 }
 
 /** What is kept of the stage store: the fields an event names, not everything a record holds. */
@@ -16619,13 +17511,25 @@ async function takeStages(text) {
   // A read queued before a write this process made and recorded (stageWritten) is not news: per
   // workspace, the newer record stands, so it is neither diffed backwards nor put back in the copy.
   const after = stageWriteNewer(wsStatus.stored, read);
-  const events = stageEvents(auto.state.stages, after, new Date().toISOString());
 
   wsStatus.stored = after;
-  auto.state.stages = slimStages(after);
-  auto.stagesAt = Date.now();
-  await recordAutoEvents(events);
-  autoSaveState();
+  await autoStagesMoved(after);
+}
+
+/**
+ * The stage store moved: diffed against phase 1's baseline, nobody's (`.automations`), whichever person's tick or
+ * request it came in, and each person told of their own workspaces' moves (P2.9, autoRecordEach).
+ */
+function autoStagesMoved(stages) {
+  return people.run(null, async() => {
+    autoFresh();
+    const events = stageEvents(auto.state.stages, stages, new Date().toISOString());
+
+    auto.state.stages = slimStages(stages);
+    auto.stagesAt = Date.now();
+    await autoRecordEach(events);
+    autoSaveState();
+  });
 }
 
 async function readStagesMap() {
@@ -16664,9 +17568,7 @@ async function workspaceCostTick() {
   const { events, held } = workspaceCostEvents(auto.state.costs || {}, rows, new Date().toISOString(), { limit: AUTOMATION_BURST });
 
   auto.state.costs = held;
-  if (events.length) {
-    await recordAutoEvents(events);
-  }
+  await autoRecordEach(events);
   if (JSON.stringify(held) !== before) {
     autoSaveState();
   }
@@ -17444,7 +18346,8 @@ function workspaceItems() {
     const n = identityOf({ name, identity: i.identity });
     const repo = i.repo || DEFAULT_REPO;
 
-    if (!REPO_NAME.test(repo)) {
+    // The acting person's poll reads their own workspaces' (P2.9).
+    if (!REPO_NAME.test(repo) || !autoTakes(workspaceOwnerOf(name))) {
       continue;
     }
     if (n.pr) {
@@ -17756,15 +18659,10 @@ async function writeDerivedStages(changes, seen) {
  * minute (automationTick), now the store's watch has gone (step 10).
  */
 async function stageWritten(merged) {
-  if (!auto.holder || !auto.state) {
+  if (!auto.holder) {
     return;
   }
-  const events = stageEvents(auto.state.stages, merged, new Date().toISOString());
-
-  auto.state.stages = slimStages(merged);
-  auto.stagesAt = Date.now();
-  await recordAutoEvents(events);
-  autoSaveState();
+  await autoStagesMoved(merged);
 }
 
 /** Every workspace's status, re-derived; GitHub read only for the pull requests that need it. */
@@ -18303,6 +19201,10 @@ async function watchResourcePath(pathKey, loop) {
 
 /** The watches every resource trigger wants: started, kept, and stopped when nothing wants them. */
 async function resourceTick(defs) {
+  // One set of watches for this process (P2.9): the adopted person's, whose phase 1's automations were.
+  if (!autoAdopted(partsPerson())) {
+    return;
+  }
   const triggers = await resourceTriggers(defs);
   const wanted = new Map();
 
@@ -18990,6 +19892,10 @@ async function conversationCreate(body, req) {
   const person = req ? await personOf(req) : null;
   const names = new Set([person?.owner, ...(person?.names || [])].filter(Boolean));
 
+  // A drawer conversation runs in the agent pod, so it is its person's alone (decision 8); a workspace's runs in its pod.
+  if (!ask.workspace && person && !agentIsTheirs(person)) {
+    throw failure(403, await agentNotYours());
+  }
   if (ask.workspace && req) {
     const owner = String((await installationNamed(ask.workspace))?.metadata?.labels?.['dev.rancher.io/owner'] || '');
 
@@ -20200,7 +21106,7 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
 
   say('preparing the pod');
   await step('Preparing the pod', baseScript(), 'BASE-OK');
-  const version = seedMark(await seedVersion(), ctx, workspace);
+  const version = seedMark(await seedVersion(await workspacePersonOf(workspace)), ctx, workspace);
 
   if (seed && !seedCurrent(String(await inWorkspacePod(target, workspace, seedCheckScript(), true)), version)) {
     say('laying out the skills');
@@ -20546,11 +21452,13 @@ async function templatePrompt(template, {
     }
     // Phase 5c: a checkout that cannot commit stops Ship here, said in the Live tab, rather than at the agent's step 6.
     await releaseVerifyShipCheck(workspace);
-    const [main, index] = await Promise.all([releaseRunnerVersionAt('main').catch(() => ''), releaseRunnerIndex({ fresh: true })]);
+    const [main, index] = await Promise.all([releaseRunnerVersionAt('main', workspaceOwnerOf(workspace) || '').catch(() => ''), releaseRunnerIndex({ fresh: true })]);
 
     return releaseRunnerShipPrompt({ workspace, main, newest: index.newest });
   }
-  // The person's edit of the action (action-registry.mjs's ids), filled with what is known here; else what shipped.
+  // The person's edit of the action (action-registry.mjs's ids), filled with what is known here; else what shipped. The
+  // person is whom the action is for (P2.11): the workspace's owner, else whoever asks.
+  const person = workspace && workspaceOwnerOf(workspace) ? await workspacePersonOf(workspace) : defaultsPerson();
   const vars = {
     repo, workspace, pr: pr > 0 ? `#${ pr }` : '', prNumber: pr > 0 ? String(pr) : '', issue: issue > 0 ? `#${ issue }` : '', issueNumber: issue > 0 ? String(issue) : '',
     subject: pr > 0 ? `${ repo } PR #${ pr }` : `${ repo } issue #${ issue }`, context: pr > 0 ? `$CLAUDE_HARNESS_API/my-work/pr/${ pr }` : '', contextClause: pr > 0 ? ` - its context: $CLAUDE_HARNESS_API/my-work/pr/${ pr }.` : '.',
@@ -20560,7 +21468,7 @@ async function templatePrompt(template, {
     if (!(issue > 0)) {
       throw failure(400, 'A "fix" message is about an issue: send "issue", or name the workspace for one.');
     }
-    const edited = await actionsEditedBody('fix-issue');
+    const edited = await actionsEditedBody('fix-issue', person);
 
     return edited ? expandTemplate(edited, vars) : fixPrompt(issue, repo);
   }
@@ -20568,7 +21476,7 @@ async function templatePrompt(template, {
     // My Work's "Start doc" (docs-work.mjs): the workspace is a checkout of the docs repository, and the issue is
     // one of the repository whose docs it holds, so the words name that one.
     const code = docMessageCheck(repo, issue, workspace);
-    const edited = await actionsEditedBody('doc-issue');
+    const edited = await actionsEditedBody('doc-issue', person);
 
     return edited ? expandTemplate(edited, {
       ...vars, repo: code, issueUrl: `https://github.com/${ code }/issues/${ issue }`, subject: `${ code } issue #${ issue }`, docsSkill: docsWorkSkillFor(code),
@@ -20584,7 +21492,7 @@ async function templatePrompt(template, {
     return docsWords;
   }
   if (template === 'review' || template === 'review-again') {
-    const edited = await actionsEditedBody(template === 'review' ? 'full-review' : 'review-new-commits');
+    const edited = await actionsEditedBody(template === 'review' ? 'full-review' : 'review-new-commits', person);
 
     if (edited) {
       return expandTemplate(edited, vars);
@@ -20592,7 +21500,7 @@ async function templatePrompt(template, {
 
     return template === 'review' ? reviewPrompt(pr, repo) : reviewAgainPrompt(pr, repo);
   }
-  const edited = await actionsEditedBody('address-feedback') || (await promptOverrides().catch(() => ({})))?.answerFeedback || ANSWER_FEEDBACK_TEMPLATE;
+  const edited = await actionsEditedBody('address-feedback', person) || (await defaultsOf('prompts', person))?.answerFeedback || ANSWER_FEEDBACK_TEMPLATE;
 
   return expandTemplate(edited, vars);
 }
@@ -20835,7 +21743,7 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
  */
 function wsPrepareOnce(target, name, opts, say, { fresh = false, force = false, strict = true } = {}) {
   return wsLocked(`${ name }\u0000prepare`, async() => {
-    const key = `${ target.pod }:${ target.restarts }:${ seedMark(await seedVersion(), opts.context || identityContext(workspaceIdentity(name)), name) }`;
+    const key = `${ target.pod }:${ target.restarts }:${ seedMark(await seedVersion(await workspacePersonOf(name)), opts.context || identityContext(workspaceIdentity(name)), name) }`;
     const held = wsSetup.prepared.get(name);
 
     if (!fresh && !force && held?.key === key && Date.now() - held.at < 60 * 60_000) {
@@ -20877,33 +21785,50 @@ async function workspacePrepare(name, force = false) {
  * by the lease holder (seed-rollout.mjs says why it is no longer each tab's). The version last rolled
  * out is kept in SEED_ROLLOUT_FILE, which is also what a process that is not the holder answers
  * /agent-seed/rollout from. A save is rolled out at once (kickSeedRollout); a commit to the skills
- * repository, or a save another process served, within SEED_ROLLOUT_EVERY_MS.
+ * repository, or a save another process served, within SEED_ROLLOUT_EVERY_MS. Since P2.11 there is one per
+ * workspace owner, by the name their record goes by, and the file keeps each under `owners`.
  */
 const SEED_ROLLOUT_FILE = path.join(WORKSPACES_ROOT, '.seed-rollout.json');
 const SEED_ROLLOUT_EVERY_MS = 60_000;
 
-function readSeedRollout() {
+function readSeedRollouts() {
   try {
-    return JSON.parse(fs.readFileSync(SEED_ROLLOUT_FILE, 'utf8'));
+    const owners = JSON.parse(fs.readFileSync(SEED_ROLLOUT_FILE, 'utf8'))?.owners;
+
+    return owners && typeof owners === 'object' ? owners : {};
   } catch {
-    return null;
+    return {};
   }
 }
 
-const skillRollout = seedRollout({
-  version: () => seedVersion(),
-  running: () => (registrarDoc?.workspaces || [])
-    .filter((w) => (w.cluster || 'local') === 'local' && !w.preview && w.state === 'running')
-    .map((w) => w.name),
+function readSeedRollout(owner = '') {
+  return readSeedRollouts()[owner] || null;
+}
+
+function seedRolloutRunning() {
+  return (registrarDoc?.workspaces || []).filter((w) => (w.cluster || 'local') === 'local' && !w.preview && w.state === 'running');
+}
+
+/** Whose rollout each running workspace is in, read as a check starts. */
+let seedRolloutOwners = new Map();
+
+const skillRollout = seedRollouts({
+  owners: async() => {
+    seedRolloutOwners = new Map(await Promise.all(seedRolloutRunning().map(async(w) => [w.name, String((await people.byOwner(w.owner).catch(() => null))?.owner || '')])));
+
+    return [...seedRolloutOwners.values()];
+  },
+  version: async(owner) => seedVersion(defaultsPerson(owner ? await people.byOwner(owner) : null)),
+  running: (owner) => seedRolloutRunning().filter((w) => seedRolloutOwners.get(w.name) === owner).map((w) => w.name),
   prepare: async(name) => {
     const { skipped } = await workspacePrepare(name);
 
     console.log(`[dev-api] skill rollout: ${ name } ${ skipped ? 'already had this seed' : 'prepared' }`);
   },
   load: readSeedRollout,
-  save: (record) => {
+  save: (owner, record) => {
     try {
-      fs.writeFileSync(SEED_ROLLOUT_FILE, JSON.stringify(record));
+      fs.writeFileSync(SEED_ROLLOUT_FILE, JSON.stringify({ owners: { ...readSeedRollouts(), [owner]: record } }));
     } catch (e) {
       console.error('[dev-api] skill rollout: its record could not be written:', e.message || e);
     }
@@ -20945,8 +21870,8 @@ function kickSeedRollout() {
 let automationsSyncError = '';
 
 /** Where the rollout is: this process's own if it holds the lease, else what the holder wrote. */
-function seedRolloutAnswer() {
-  return auto.holder ? skillRollout.answer() : (readSeedRollout() || skillRollout.answer());
+function seedRolloutAnswer(owner = '') {
+  return auto.holder ? skillRollout.answer(owner) : (readSeedRollout(owner) || skillRollout.answer(owner));
 }
 
 /** Which nav group a workspace is in, on its Installation. */
@@ -21774,8 +22699,8 @@ let vpnAppliedAt = 0;
  * cluster's node runs on that desktop) reaches it too - and then nobody needs to be asked to log in to this one.
  * With no probe set, the lab is never taken to answer by another route.
  */
-async function labAnswers(timeoutMs = 3_000) {
-  const probe = vpnProbe(await secretFromStores('VPN_PROBE').catch(() => ''));
+async function labAnswers(person, timeoutMs = 3_000) {
+  const probe = vpnProbe(await secretFromStores('VPN_PROBE', String(person?.owner || '')).catch(() => ''));
 
   if (!probe) {
     return false;
@@ -21890,10 +22815,11 @@ function vpnChanged() {
 
 /**
  * Where the VPN is: the controller's state when the pod answers, `starting` while it is being made,
- * `off` when there is none; the asks still waiting, and whether a login could be made at all.
+ * `off` when there is none; the asks still waiting, and whether a login could be made at all. The tunnel is the
+ * node's (one per node until phase 4); `configured` and `missing` are `person`'s own keys (P2.12), else the acting one's.
  */
-async function vpnStatus() {
-  const [doc, secrets] = await Promise.all([vpnDoc(), vpnSecrets().catch((e) => ({ unread: String(e?.message || e) }))]);
+async function vpnStatus(person = null) {
+  const [doc, secrets] = await Promise.all([vpnDoc(), vpnSecrets(String(person?.owner || '')).catch((e) => ({ unread: String(e?.message || e) }))]);
   const live = await vpnControl('GET', '/status', null, 3_000).catch(() => null);
   const deployment = live ? null : await k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/${ VPN_NAME }`).catch(() => null);
   const phase = live?.phase || (deployment ? 'starting' : 'off');
@@ -21922,12 +22848,13 @@ async function vpnStatus() {
 async function vpnRequest(req, body = {}, waitSeconds = 0) {
   const caller = await callerOf(req);
   const who = caller.workspace || String(body.from || '').slice(0, 80) || 'something on the cluster';
-  let status = await vpnStatus();
+  const person = await personOf(req);
+  let status = await vpnStatus(person);
 
   if (status.phase === 'connected') {
     return { connected: true, since: status.since, note: `The VPN is up (since ${ status.since }): the lab is reachable from every pod.` };
   }
-  if (await labAnswers()) {
+  if (await labAnswers(person)) {
     return { connected: true, via: 'another route', note: 'The lab already answers from here (another VPN is up), so nobody was asked to log in.' };
   }
   await ensureVpnPod().catch(() => {});
@@ -21939,7 +22866,7 @@ async function vpnRequest(req, body = {}, waitSeconds = 0) {
 
   while (Date.now() < until) {
     await new Promise((resolve) => setTimeout(resolve, 5_000));
-    status = await vpnStatus();
+    status = await vpnStatus(person);
     if (status.phase === 'connected') {
       return { connected: true, since: status.since, note: 'The person logged in: the VPN is up, and the lab is reachable from every pod.' };
     }
@@ -22232,7 +23159,7 @@ const server = http.createServer(async(req, res) => {
 
   if (strataPicture && req.method === 'GET') {
     try {
-      const picture = strataImage(await strataDb(strataStoreOf(url)), strataPicture[1], !!strataPicture[2]);
+      const picture = strataImage(await strataDb(req, url), strataPicture[1], !!strataPicture[2]);
 
       if (!picture) {
         return send(res, 404, { error: 'No such picture.' });
@@ -22246,7 +23173,7 @@ const server = http.createServer(async(req, res) => {
       });
       res.end(picture.bytes);
     } catch (e) {
-      send(res, 500, { error: e.message || String(e) });
+      send(res, e.status || 500, { error: e.message || String(e) });
     }
 
     return;
@@ -22361,12 +23288,14 @@ const server = http.createServer(async(req, res) => {
       if (m && req.method === method) {
         // A PATCH carries a body as a PUT does, and so may a DELETE: taking a message back out of a
         // conversation's queue names the message. A DELETE with none reads as {}.
+        req.devText = ROUTES_TEXT.has(handler);
         const body = method === 'GET' ? {} : await readBody(req);
 
         // `req` last and unused by almost everything: only /whoami needs the request itself,
         // and threading it through is cheaper than a second dispatch for one route. The same
         // request is put in the async store so a credential fetched deep inside a handler can
         // be the caller's own - see callerRequest and ownerOfCaller.
+        await partsPersonOf(req);
         const answer = await callerRequest.run(req, () => handler(m, url, body, req));
 
         // A write the holder makes says which process made it, and whether it came passed on (step 12).
@@ -22850,14 +23779,14 @@ server.listen(PORT, () => {
   setTimeout(holderLeaseClock, 2_000);
   // Step 17's backfill of identity labels, on the holder, once: first a little after the lease is taken.
   setTimeout(identityBackfillClock, 15_000);
-  // Automations: the events log and its runs. Ticked in every process; recorded by the one holding
+  // Automations: the events log and its runs. Ticked in every process, for each person in turn (autoRound); recorded by the one holding
   // the lease, which it gives back on the way out so a rollout hands over in a look rather than in
   // the Lease's 45 s.
-  setTimeout(() => automationTick().catch(() => {}), 8_000);
+  setTimeout(() => autoRound().catch(() => {}), 8_000);
   // Workspace statuses: derived by the same process, once the lease is taken.
   setTimeout(() => workspaceStatusTick().catch(() => {}), 12_000);
   setInterval(() => workspaceStatusTick().catch((e) => console.error('[dev-api] workspace statuses tick failed:', e.message || e)), STATUS_TICK_MS);
-  setInterval(() => automationTick().catch((e) => console.error('[dev-api] automations tick failed:', e.message || e)), AUTO_TICK_MS);
+  setInterval(() => autoRound().catch((e) => console.error('[dev-api] automations tick failed:', e.message || e)), AUTO_TICK_MS);
   // The events shadow (step B4c): the store's changes as events, by the same lease holder, never fired.
   setInterval(() => shadowTick().catch((e) => console.error('[dev-api] events shadow tick failed:', e.message || e)), SHADOW_TICK_MS);
   // The GitHub store is external-services-api's since step B1: every process follows its change

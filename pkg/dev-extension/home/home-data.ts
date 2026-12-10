@@ -9,11 +9,14 @@
 // whose subscription dev-api answers with the frame it holds, so opening the page asks for it once
 // rather than four times. Only when nothing is heard in a few seconds is it read directly, which is
 // also how a queue that cannot be had says why (a push carries only answers).
-import { reactive } from 'vue';
+import { reactive, watch as watchVue } from 'vue';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { readMyWorkQueue, refreshMyWorkQueue, watchMyWorkQueue, issuesByNumber } from '../github';
 import { queueSyncing, queueSyncRetry, QUEUE_SYNC_RETRY_MS, QUEUE_SYNC_MAX_MS } from '../my-work-standing.mjs';
-import { listAllWorkspaces, takeRegistrar } from '../api';
+import {
+  listAllWorkspaces, takeRegistrar, meNow, readMe,
+} from '../api';
+import { meRecordKeeps } from '../me-record.mjs';
 import { watch as watchPath } from '../events';
 import { listApps } from '../apps';
 import { readPrefs, onPrefs } from '../prefs';
@@ -46,6 +49,8 @@ export interface HomeWorkspace {
   title: string;
   /** The App it was made from; '' for a tree left after its workspace was deleted. */
   app?: string;
+  /** Who it is (its `dev.rancher.io/owner`), '' for nobody: kept so the list can be the viewer's own. */
+  owner?: string;
 }
 
 export const home = reactive({
@@ -94,9 +99,18 @@ export function homeRepo(): string {
 /** Lookups made against the current list, so a row's workspace is found once per list, not per render. */
 let found = new Map<string, string>();
 
+/** Every workspace as dev-api last listed it, before the viewer's own are kept; null until the first list. */
+let listed: Json[] | null = null;
+
+/**
+ * The list My Work reads: from Finish on, only the viewer's own workspaces and those with no owner (P2.13 part 2,
+ * me-record.mjs meRecordKeeps), so Next up, First steps and the Workspaces widget count nobody else's work; before
+ * Finish, every one, as it always was.
+ */
 function takeWorkspaces(list: Json[]) {
-  home.workspaces = (list || []).map((w: Json) => ({
-    name: w.name, repo: w.repo || '', identity: w.identity, createdAt: w.createdAt || '', state: w.state || '', title: w.title || '',
+  listed = list || [];
+  home.workspaces = listed.filter((w: Json) => w && meRecordKeeps(meNow.record, w.owner)).map((w: Json) => ({
+    name: w.name, repo: w.repo || '', identity: w.identity, createdAt: w.createdAt || '', state: w.state || '', title: w.title || '', owner: String(w.owner || ''),
     // '' for a tree left on disk after its workspace was deleted ("on disk; nothing running"); absent when not said.
     ...(typeof w.app === 'string' ? { app: w.app } : {}),
   }));
@@ -183,6 +197,14 @@ function queueSource(): () => void {
 }
 
 function workspacesSource(): () => void {
+  // Whose rows are kept is GET /me's to say: its first answer, and Finish, take the list as last listed again.
+  readMe().catch(() => null);
+  const stopMe = watchVue(() => meNow.record, () => {
+    if (listed) {
+      takeWorkspaces(listed);
+    }
+  });
+
   listAllWorkspaces().then(takeWorkspaces).catch(() => {
     home.workspacesLoaded = true;
   });
@@ -191,14 +213,18 @@ function workspacesSource(): () => void {
       home.apps = apps;
     }).catch(() => {});
   }
-
-  return watchPath('/registrar', (doc: Json) => {
+  const stopList = watchPath('/registrar', (doc: Json) => {
     const rows = takeRegistrar(doc);
 
     if (rows) {
       takeWorkspaces(rows);
     }
   }, { every: 5000 });
+
+  return () => {
+    stopMe();
+    stopList();
+  };
 }
 
 function prefsSource(): () => void {

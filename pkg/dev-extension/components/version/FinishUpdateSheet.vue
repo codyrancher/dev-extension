@@ -1,11 +1,13 @@
 <script>
 // Finish the update (multi-user phase 2, P2.13 part 3; design 2.1, design review R3-B1): what the one step does, what
 // becomes whose, and the press, in every state of its two forms. finish-update.mjs has the words for each state and
-// finish-update.ts the run; this draws them. × closes the sheet and a run goes on.
+// finish-update.ts the run; this draws them. × closes the sheet and a run goes on. The footer is the sheet footer
+// ConnectSheet has (the designer's captures review, M1): one split button, full width on a phone with its caret as an
+// action sheet; SetupAction is a card's foot, and its raised bar drew a box around the face here.
 import {
-  Row, Stack, UiFacts, UiField, UiLoading, UiModal, UiProgressBar, UiRadioGroup, UiStatusLine, UiText,
+  Row, Stack, UiActionSheet, UiFacts, UiField, UiLoading, UiModal, UiProgressBar, UiRadioGroup, UiSplitButton, UiStatusLine, UiText,
 } from '../../ui';
-import SetupAction from '../setup/SetupAction.vue';
+import { NarrowMixin } from '../../design/narrow';
 import { finishUpdateSheet } from '../../finish-update.mjs';
 import {
   finishRun, closeFinish, pressFinish, pressUndo, planFinish, pickFinishPerson,
@@ -15,10 +17,16 @@ export default {
   name: 'FinishUpdateSheet',
 
   components: {
-    Row, Stack, UiFacts, UiField, UiLoading, UiModal, UiProgressBar, UiRadioGroup, UiStatusLine, UiText, SetupAction,
+    Row, Stack, UiActionSheet, UiFacts, UiField, UiLoading, UiModal, UiProgressBar, UiRadioGroup, UiSplitButton, UiStatusLine, UiText,
   },
 
+  mixins: [NarrowMixin],
+
   emits: ['go-back'],
+
+  data() {
+    return { moreSheet: false };
+  },
 
   computed: {
     sheet() {
@@ -40,7 +48,13 @@ export default {
       closeFinish();
     },
 
+    /** A phone's caret: the rows as an action sheet over the sheet. */
+    onMore() {
+      this.moreSheet = true;
+    },
+
     pick(id) {
+      this.moreSheet = false;
       if (finishRun.preview) {
         return;
       }
@@ -143,12 +157,6 @@ export default {
         >
           {{ block.text }}
           <template
-            v-if="block.quote"
-            #quote
-          >
-            {{ block.quote }}
-          </template>
-          <template
             v-if="block.fix"
             #fix
           >
@@ -162,19 +170,34 @@ export default {
         justify="end"
         fill
       >
-        <SetupAction
-          :face="sheet.face"
-          :menu="sheet.caret"
+        <UiSplitButton
           variant="primary"
+          :options="[sheet.face]"
+          :value="sheet.face.id"
+          :menu="sheet.caret"
+          :label="sheet.face.label"
           :busy="sheet.busy"
           :done="sheet.done"
           :done-label="sheet.doneLabel"
           :face-disabled="sheet.faceOff"
-          :about="sheet.title"
+          :block="narrow"
+          :more-sheet="narrow"
+          :more-label="`More for ${ sheet.title }`"
           testid="finish-face"
           @pick="pick"
-        />
+          @more="onMore"
+        >
+          {{ sheet.face.label }}
+        </UiSplitButton>
       </Row>
     </template>
+
+    <UiActionSheet
+      v-if="moreSheet && sheet.caret.length"
+      :title="sheet.title"
+      :items="sheet.caret"
+      @pick="pick"
+      @close="moreSheet = false"
+    />
   </UiModal>
 </template>

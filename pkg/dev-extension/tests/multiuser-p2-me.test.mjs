@@ -136,7 +136,7 @@ test('nothing to adopt is read once for two GET /me, and again after a write (pm
     path,
     STRATA_DIR:      strata,
     STRATA_STORES:   { '': 'notes.db' },
-    strataDb:        null,
+    strataDbAt:      null,
   }, constant('meNothingHeld'), ['meNothingHeld']);
 
   assert.equal(await meNothingHeld.get(), true);

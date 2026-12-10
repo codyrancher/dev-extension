@@ -9,7 +9,12 @@
 //
 // Both reads are on dev-api's hub (events.ts `watch`), so a second copy of this costs nothing extra: one read in dev-api
 // shared by every tab, pushed only when a number moved. Each is seeded from localStorage so the bars never pop in.
+//
+// The plans are the agent's (design B3, multi-user P2.13): without an agent of one's own they are another person's
+// usage, so only the node's memory and disk are drawn, and until GET /me has said, neither plan is.
 import { watch } from '../events';
+import { meNow, readMe } from '../api';
+import { meRecordAgentOwn } from '../me-record.mjs';
 import {
   Box, Row, Stack, UiIcon, UiProgressBar
 } from '../ui';
@@ -58,6 +63,11 @@ export default {
   },
 
   computed: {
+    /** The person has an agent of their own: the plans' bars are theirs to see (true only once GET /me has said). */
+    agentOwn() {
+      return meRecordAgentOwn(meNow.record, meNow.known) === true;
+    },
+
     /**
      * The plan's weekly allowance, as a bar above the machine's two.
      *
@@ -67,6 +77,10 @@ export default {
      */
     usageBars() {
       const out = [];
+
+      if (!this.agentOwn) {
+        return out;
+      }
       const at = (iso, how) => {
         const when = iso ? new Date(iso) : null;
 
@@ -177,7 +191,9 @@ export default {
         })),
       } : null;
 
-      return [plan('claude', 'Claude', this.usage?.claude, weekTitle('CLD')), plan('agy', 'Antigravity', this.usage?.agy, weekTitle('AGY')), node].filter(Boolean);
+      const plans = this.agentOwn ? [plan('claude', 'Claude', this.usage?.claude, weekTitle('CLD')), plan('agy', 'Antigravity', this.usage?.agy, weekTitle('AGY'))] : [];
+
+      return [...plans, node].filter(Boolean);
     },
   },
 
@@ -191,7 +207,12 @@ export default {
     }, { every: 10000 });
     // dev-api asks the plans at most every five minutes whatever this asks, so the minute is only how soon a new
     // number is seen.
+    readMe().catch(() => undefined);
     this.stopUsage = watch('/system/usage', (seen) => {
+      // GET /me not answered yet (dev-api was down when this mounted): asked again with each push.
+      if (!meNow.known) {
+        readMe().catch(() => undefined);
+      }
       if (seen?.claude?.week || seen?.agy?.week) {
         const merged = {
           ...(this.usage || {}),

@@ -6,8 +6,9 @@
 // `.shared/template`. P1.9b mounts each pod's own tree only, so the pod can no longer reach the template, and asks
 // dev-api, which mounts both, to do the linking. In the same move the templates and caches become per person (S7):
 // hard links are the same file, so two people's trees linked to one template are one person's write away from each
-// other. The ones that were always there are the standing person's, adopted where they are (M3); anybody else's
-// are under `.shared/people/<owner>`.
+// other. The ones that were always there are the agent pod's person's (the standing person's in phase 1; since P2.7
+// the person whose record names the agent pod, the legacy record before person-adopt), adopted where they are (M3);
+// anybody else's are under `.shared/people/<owner>`.
 //
 // A link (`cp -al`) cannot cross filesystems; dev-api sees the tree and the template on one mount, so it does not
 // fail with EXDEV, and falls back to a copy (`cp -a`) if it fails for any reason. It runs as the trees' user (1000),
@@ -34,8 +35,9 @@ const TREE_LINKS_OWNER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 export const TREE_LINKS_IDLE_MAX_MS = 24 * 60 * 60_000;
 
 /**
- * Where an owner's caches and templates are: `.shared` itself for the standing person and for a workspace nobody
- * owns (M3), `.shared/people/<owner>` for anybody else, and '' for an owner that cannot name a directory.
+ * Where an owner's caches and templates are: `.shared` itself for the agent pod's person (`standing`, from the record
+ * that names the pod) and for a workspace nobody owns (M3), `.shared/people/<owner>` for anybody else, and '' for an
+ * owner that cannot name a directory.
  */
 export function treeLinksRoot(path, root, owner, standing) {
   const name = String(owner || '');
@@ -87,7 +89,7 @@ export function treeLinksDevShellReady(text) {
 /**
  * The links. Handed in: `fs`, `path`, `root` (dev-api's mount of the workspaces disk), `run(argv, { uid })` (a
  * command's `{ code, stderr }`), `owner(workspace)` (its Installation's owner label, '' for none) and `standing()`
- * (the standing person's owner name).
+ * (the owner name of the person whose record names the agent pod, '' for none).
  */
 export function treeLinksFor({
   fs, path, root, run, owner, standing, uid = TREE_LINKS_UID,
@@ -293,8 +295,8 @@ export function treeLinksGateFor({
 // write to both. P1.9a's per-owner templates apply only to links made from now on; this migration makes the existing
 // trees and per-owner templates each their owner's own.
 //
-// Whose a node_modules is comes from where it is, never from who the standing person is (who that is depends on whose
-// store came first): a tree is its Installation owner's, and `.shared/people/<owner>/template/*` is that owner's.
+// Whose a node_modules is comes from where it is, never from whose record names the agent pod (in phase 1 that depended
+// on whose store came first): a tree is its Installation owner's, and `.shared/people/<owner>/template/*` is that owner's.
 // `.shared/template/*` and an unowned tree are nobody's by place, so each is taken as the one person's whose
 // node_modules share inodes with it, and as nobody's when there are more. A tree or template is listed when it holds an
 // inode that a node_modules whose is anybody else's holds as well. Links among one person's own (dedupe makes those on

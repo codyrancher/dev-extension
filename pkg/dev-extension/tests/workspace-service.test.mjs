@@ -404,6 +404,7 @@ function preparing(checkouts, { token = 'token-x:abc', context = null, handed = 
     baseScript:           () => 'BASE',
     seedMark:             () => 'v1',
     seedVersion:          async() => 'v1',
+    workspacePersonOf:    async() => null,
     seedCurrent:          () => false,
     seedCheckScript:      () => 'SEEDCHECK',
     seedScript:           (o) => `SEED ${ o.issue }/${ o.pr }`,
@@ -589,6 +590,11 @@ test('a named message is written by dev-api, the person\'s edit of the feedback 
     // A docs repository's review and feedback are the docs skills' (start-doc.test.mjs); a/b is no docs repository.
     docsWorkPressPrompt,
     promptOverrides:          async() => ({ answerFeedback: 'Mine: {{ subject }} in {{ workspace }}' }),
+    // Multi-user P2.11: the person the action is for, here nobody's, who has the cluster's documents.
+    defaultsOf:               async(kind) => (kind === 'prompts' ? ({ answerFeedback: 'Mine: {{ subject }} in {{ workspace }}' }) : {}),
+    workspaceOwnerOf:         () => '',
+    workspacePersonOf:        async() => null,
+    defaultsPerson:           () => null,
     // The action buttons' document (action-registry.mjs): an edit of the review, none of the rest.
     actionsEditedBody:        async(id) => (id === 'full-review' ? 'Edited review of {{ pr }} in {{ repo }}, from {{ context }}' : ''),
     ANSWER_FEEDBACK_TEMPLATE: 'default {{ pr }}',
@@ -615,6 +621,11 @@ test('a fix is written for the issue it is about, in My Work\'s words, and is re
     reviewAgainPrompt:        () => assert.fail('a fix is not a review'),
     fixPrompt,
     promptOverrides:          async() => ({}),
+    // Multi-user P2.11: the person the action is for, here nobody's, who has the cluster's documents.
+    defaultsOf:               async(kind) => (kind === 'prompts' ? ({}) : {}),
+    workspaceOwnerOf:         () => '',
+    workspacePersonOf:        async() => null,
+    defaultsPerson:           () => null,
     actionsEditedBody:        async() => '',
     ANSWER_FEEDBACK_TEMPLATE: '',
     expandTemplate:           () => assert.fail('a fix has no template to fill'),

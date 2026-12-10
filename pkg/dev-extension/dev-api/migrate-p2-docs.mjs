@@ -18,6 +18,10 @@
 // is is read when it is applied (`deps.adopted()`, '' before person-adopt), and its result keeps that person's hash,
 // by which restore finds them again among every record (`deps.owners()`) after person-adopt itself is undone.
 //
+// Someone with preferences and no record (2.1: an administrator's is made on their first person route after Finish,
+// anyone else's in phase 5) is `waiting`: their preferences stay where they are read today, and the step is not held
+// for them. When their record is made, server.mjs moves them with migrateP2DocsCarry, which is this plan and apply.
+//
 // The documents are read and written through `deps` (server.mjs builds them), so this file holds the choosing and the
 // report. Reports name objects by uid and owners and values only by 16-hex sha256 prefixes (2.8).
 //
@@ -106,12 +110,20 @@ async function migrateP2DocsNow(item, deps, person = '') {
   return owner ? { ...doc, owner } : null;
 }
 
+/** Whether `owner` has an active record (`deps.recorded`, else any record), so their documents have a place to go. */
+async function migrateP2DocsRecorded(owner, deps) {
+  return deps.recorded ? !!await deps.recorded(owner) : (await deps.owners()).includes(owner);
+}
+
 async function migrateP2DocsApply(item, deps) {
   const short = (v) => migrateP2Short(deps.hash, v);
   const doc = await migrateP2DocsNow(item, deps);
 
   if (!doc) {
     return item.person ? { state: 'skipped', why: 'its documents, or the person, are not the ones planned: plan again' } : { state: 'failed', why: 'nobody is adopted yet: apply person-adopt first' };
+  }
+  if (item.person && !await migrateP2DocsRecorded(doc.owner, deps)) {
+    return { state: 'waiting', person: item.person, why: 'they have no record yet, so their preferences stay where they are and move when it is made' };
   }
   // M2: a source that changed since the plan is a new plan's, never written from this one.
   for (const t of item.targets) {
@@ -129,7 +141,7 @@ async function migrateP2DocsApply(item, deps) {
     const target = await deps.target(doc.owner, t.to);
 
     if (!target) {
-      return { state: 'failed', why: 'the person has no private namespace yet: apply person-adopt first' };
+      return { state: 'failed', why: `their record is there but ${ t.to } could not be read: plan again` };
     }
     const units = {};
 
@@ -186,6 +198,9 @@ async function migrateP2DocsVerify(item, deps) {
   if (!doc) {
     return { ok: false, why: 'the person is not the one planned' };
   }
+  if (item.person && !await migrateP2DocsRecorded(doc.owner, deps)) {
+    return { ok: true, why: 'waiting: kept where it was until their record is made' };
+  }
   for (const t of item.targets) {
     const target = await deps.target(doc.owner, t.to);
     const missing = Object.keys(t.units).filter((unit) => !target || !(unit in target));
@@ -212,6 +227,22 @@ async function migrateP2DocsDrift(newest, deps) {
   }));
 
   return moved ? ['person-docs: a preference or default document changed after it was copied'] : [];
+}
+
+/**
+ * A waiting person's preferences moved when their record is made (personMade in server.mjs): their items of a plan
+ * made now, applied as Finish applies them. Answers each result with its id; nothing for someone with no preferences.
+ */
+export async function migrateP2DocsCarry(owner, deps) {
+  const short = (v) => migrateP2Short(deps.hash, v);
+  const items = (await migrateP2DocsPlan(deps)).items.filter((i) => i.person === short(owner));
+  const out = [];
+
+  for (const item of items) {
+    out.push({ id: item.id, ...await migrateP2DocsApply(item, deps) });
+  }
+
+  return out;
 }
 
 /** `person-docs`: preferences and personal defaults read from the person's own namespace. */

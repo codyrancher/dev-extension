@@ -10,7 +10,10 @@ import {
   Page, Row, UiLoading, UiBanner, UiButton, UiTable, UiDialog, UiLink
 } from '../ui';
 import ask from '../components/ask';
-import { deleteWorkspace, listAllWorkspaces, takeRegistrar, setWorkspaceRunning } from '../api';
+import {
+  deleteWorkspace, listAllWorkspaces, takeRegistrar, setWorkspaceRunning, meNow, readMe
+} from '../api';
+import { meRecordKeeps } from '../me-record.mjs';
 import { watch } from '../events';
 import { lastWorkspace } from '../recent';
 import { openCreateWorkspace } from '../create-workspace';
@@ -35,7 +38,9 @@ export default {
   mixins: [ask],
 
   async fetch() {
-    this.rows = await listAllWorkspaces();
+    const [rows] = await Promise.all([listAllWorkspaces(), readMe().catch(() => null)]);
+
+    this.rows = rows;
 
     // Straight through to a workspace. This page is the product's landing route, so pressing Dev
     // in Rancher's rail arrives here, and what somebody wants on arriving is a workspace rather
@@ -52,7 +57,7 @@ export default {
     // here with this, which is the way back in.
     const asked = this.$route.query.all !== undefined;
     const last = lastWorkspace();
-    const going = asked ? null : (this.rows.find((row) => row.name === last) || this.rows[0]);
+    const going = asked ? null : (this.ownRows.find((row) => row.name === last) || this.ownRows[0]);
 
     if (going) {
       this.$router.replace({
@@ -104,6 +109,13 @@ export default {
         },
       ],
     };
+  },
+
+  computed: {
+    /** From Finish on, the viewer's own workspaces and those with no owner (P2.13 part 2, me-record.mjs meRecordKeeps). */
+    ownRows() {
+      return this.rows.filter((row) => meRecordKeeps(meNow.record, row.owner));
+    },
   },
 
   mounted() {
@@ -224,7 +236,7 @@ export default {
 
     <UiTable
       :headers="headers"
-      :rows="rows"
+      :rows="ownRows"
       key-field="name"
       default-sort-by="name"
       :search="true"

@@ -16,6 +16,11 @@
 // (designs/workspace-start): the four steps, a start that is taking too long, one it can't
 // finish, a page that can't read the workspace, and a stopped one. `?start-preview=<state>`
 // draws any of those from a fixture (workspace-start-view.mjs START_PREVIEWS) and writes nothing.
+//
+// From Finish on, a workspace with an owner who is not the viewer is "You can't open this workspace", as one that is
+// not here is (P2.13 part 2): past its Installation, which says whose it is, nothing of it is read, and nothing is
+// started. `?workspace-preview=not-yours` draws that state over any workspace, here and in the workspace modal, for a
+// capture without a second person's data, and writes nothing.
 import {
   Box, Stack, UiBanner, UiEmptyState, UiLoading, UiModal, UiSplitButton
 } from '../ui';
@@ -30,11 +35,13 @@ import { appsPlusAvailable, workspaceInstance } from '../apps';
 import { workspaceLookupRefused } from '../workspace-lookup.mjs';
 import { devServerState, startDevServer, stopDevServer } from '../workspace-tools';
 import {
-  getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster, workspaceIdentity, workspaceStartPieces
+  getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster, workspaceIdentity, workspaceStartPieces,
+  registrarState, meNow, readMe
 } from '../api';
+import { meRecordKeeps } from '../me-record.mjs';
 import { rememberWorkspace } from '../recent';
 import {
-  BLANK_CLUSTER, DEV_PRODUCT, LABEL_CLUSTER, LABEL_ROLE, WORKSPACES_ROUTE
+  BLANK_CLUSTER, DEV_PRODUCT, LABEL_CLUSTER, LABEL_OWNER, LABEL_ROLE, WORKSPACES_ROUTE
 } from '../config/constants';
 import { identityOf } from '../workspace-identity.mjs';
 import { noteRole } from '../workspace-status';
@@ -49,6 +56,9 @@ import { watch } from '../events';
 import { pageVisit } from '../visit-gate.mjs'; // ── workspace design ── writes only on a person's visit
 
 const REFRESH_MS = 5000;
+
+/** `?workspace-preview=not-yours`: the state for someone else's workspace, drawn over this one. */
+const NOT_YOURS_PREVIEW = 'not-yours';
 
 export default {
   name: 'DevWorkspaceDetail',
@@ -76,6 +86,8 @@ export default {
   },
 
   async fetch() {
+    // GET /me says whether this workspace is the viewer's, so it is known before anything of the workspace is read.
+    await readMe().catch(() => null);
     await this.refresh();
   },
 
@@ -93,6 +105,8 @@ export default {
       clusterGone: false,
       /** The role its Installation asks for, over the one its name implies. See LABEL_ROLE. */
       role:        '',
+      /** Whose it is (LABEL_OWNER), from its Installation or its row in the list; '' for nobody, or not read yet. */
+      owner:       registrarState.list?.workspaces?.find((w) => w.name === (this.name || this.$route?.params?.workspace))?.owner || '',
       /** Whether its dev server was stopped on purpose, which is not the same as not being up. */
       devPaused:   false,
       devPausedAt: 0,
@@ -142,6 +156,17 @@ export default {
     /** Which workspace: the host's (`name`), else the page's address. */
     wsName() {
       return this.name || this.$route.params.workspace;
+    },
+
+    /**
+     * Someone else's, from Finish on (P2.13 part 2, me-record.mjs meRecordKeeps): its owner is set and is not the
+     * viewer. Drawn as one that is not here, and nothing of it is read or started. Before Finish, nobody's is.
+     */
+    notYours() {
+      const query = this.$route?.query?.['workspace-preview'];
+      const asked = (typeof query === 'string' && query) || (typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('workspace-preview') || '');
+
+      return asked === NOT_YOURS_PREVIEW || !meRecordKeeps(meNow.record, this.owner);
     },
 
     /**
@@ -295,6 +320,15 @@ export default {
   },
 
   watch: {
+    /** Found to be someone else's while open (Finish done in this tab): a start waiting on the person's visit is called off. */
+    notYours(on) {
+      if (on) {
+        this.startWait?.();
+        this.startWait = null;
+        this.workspace = null;
+      }
+    },
+
     /** F's clock: since when the page has not been able to read the workspace. */
     restarting: {
       handler(on) {
@@ -325,8 +359,12 @@ export default {
     // when its own row in it changed: every frame used to, for whichever workspace had moved.
     this.stopRegistrar = watch('/registrar', (doc) => {
       takeRegistrar(doc);
-      const row = JSON.stringify((doc?.workspaces || []).find((w) => w.name === this.wsName) || null);
+      const listed = (doc?.workspaces || []).find((w) => w.name === this.wsName) || null;
+      const row = JSON.stringify(listed);
 
+      if (listed?.owner) {
+        this.owner = listed.owner;
+      }
       if (row !== this.listedAs) {
         this.listedAs = row;
         this.refresh();
@@ -397,6 +435,7 @@ export default {
         const cluster = instance?.metadata?.labels?.[LABEL_CLUSTER];
 
         this.role = instance?.metadata?.labels?.[LABEL_ROLE] || '';
+        this.owner = instance?.metadata?.labels?.[LABEL_OWNER] || this.owner;
         noteRole(this.wsName, this.role);
 
         if (!cluster) {
@@ -503,6 +542,14 @@ export default {
       // Once the workspace is loaded, the setCluster below keeps BASE on its cluster.
       if (!this.workspace?.cluster || this.clusterGone) {
         await this.resolveCluster();
+      }
+
+      // Someone else's: nothing more of it is read, polled or started, and the page draws it as one that is not here.
+      if (this.notYours) {
+        this.workspace = null;
+        this.restarting = false;
+
+        return;
       }
 
       // Nothing to look up on a cluster that is not registered: resolveCluster has already
@@ -764,19 +811,19 @@ export default {
   </UiModal>
   <UiLoading v-else-if="$fetchState.pending" />
   <!--
-    Not here, refused, or no Installations to see: one state for all three, so the words never say which (S4). Decided
-    before the start view: only a lookup nobody answered (`restarting`) waits, so someone who can't open this workspace
-    never sees where its start is.
+    Not here, someone else's, refused, or no Installations to see: one state for all four, so the words never say which
+    (S4, P2.13 part 2). Decided before the start view: only a lookup nobody answered (`restarting`) waits, so someone
+    who can't open this workspace never sees where its start is.
   -->
   <Box
-    v-else-if="!workspace && !(restarting && startInput)"
+    v-else-if="notYours || (!workspace && !(restarting && startInput))"
     pad="5"
     fill
   >
     <UiEmptyState
       icon="icon-folder"
       title="You can't open this workspace"
-      description="It isn't here, or it isn't shared with you."
+      description="It isn't here, or it isn't yours."
       fill
       data-testid="workspace-cant-open"
     >

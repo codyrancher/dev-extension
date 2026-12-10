@@ -22,7 +22,7 @@
 //     `GITHUB_SIGNIN_DOC` to the end of `browserContextsSweep`, which since the same day also holds the sign-in made
 //     from the prompt (`githubLogin`) and a browser context per workspace (`BROWSER_CONTEXTS_DOC` on);
 //   - the lab before an agent tries it (2026-11-20): lab-status.mjs, `labPageId` to the end of `labTarget`, and
-//     server.mjs's `labPages` to the end of `labStatus`;
+//     server.mjs's `labPage` (`labPages` until multi-user P2.12 held it per person) to the end of `labStatus`;
 //   - the comment-style profile (2026-11-20): comment-style.mjs, `COMMENT_STYLE_DEFAULT` to the end of
 //     `commentStyleProblems`, and server.mjs's `COMMENT_STYLE_DOC` to the end of `commentStyleSave`;
 //   - the PR context's fields and since (2026-11-20): `PR_CONTEXT_FIELDS` to the end of `prContext`;
@@ -232,7 +232,7 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const COMMENT_STYLE_DOC = ', 'async function commentStyleSave(')
     + afterP5bPiece(src, 'const PR_CONTEXT_FIELDS = ', 'async function prContext(')
     + afterP5bPiece(src, 'function labPageId(', 'function labTarget(')
-    + afterP5bPiece(src, 'const labPages = ', 'async function labStatus(')
+    + afterP5bPiece(src, 'const labPage = ', 'async function labStatus(')
     + afterP5bPiece(src, 'const BROWSER_CONTEXT_IDLE_MS = ', 'function browserContextsSweepPlan(')
     + afterP5bPiece(src, 'const GITHUB_LOGIN_TTL_MS = ', 'function githubLoginDriver(')
     + afterP5bPiece(src, 'const LAUNCH_CLIS = ', 'function launchModels(')

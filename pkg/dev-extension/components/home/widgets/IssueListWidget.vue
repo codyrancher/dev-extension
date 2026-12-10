@@ -5,7 +5,7 @@
 import {
   Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, UiInput, UiDisclosure, UiModal,
 } from '../../../ui';
-import { emptySentence } from '../../../first-run-copy.mjs';
+import { emptySentence, followedUnreadableLine, followedUnreadablePreview } from '../../../first-run-copy.mjs';
 import WorkList from '../WorkList.vue';
 import WorkRow from '../WorkRow.vue';
 import StageSteps from '../../StageSteps.vue';
@@ -25,6 +25,9 @@ import { ago } from '../../../chat-state.mjs';
 
 /** The stored stages, read once a visit for every issue widget on the page. */
 let stagesRead = null;
+
+/** `?issues-preview=unreadable-<n>` (first-run-copy.mjs): the unreadable line for n followed issues, for captures. */
+const UNREADABLE_PREVIEW = followedUnreadablePreview(typeof window === 'undefined' ? '' : window.location.search);
 
 const HUE_TONES = {
   success: 'done', warning: 'attention', info: 'accent', error: 'error', muted: 'muted', accent: 'accent',
@@ -86,6 +89,18 @@ export default {
 
     projectStatusError() {
       return home.queue.work?.projectStatusError || '';
+    },
+
+    /**
+     * Followed issues the person's GitHub token cannot read (multi-user phase 2, design 2.8): the queue's `unreadable`,
+     * 0 from a dev-api that does not say. Only a list that shows followed issues says it, so Browse's pool never does.
+     */
+    unreadableLine() {
+      if (this.config.source === 'assigned' || this.config.source === 'unassigned') {
+        return '';
+      }
+
+      return followedUnreadableLine(UNREADABLE_PREVIEW ?? home.queue.work?.unreadable);
     },
 
     poolUrl() {
@@ -200,6 +215,14 @@ export default {
         href="https://github.com/settings/tokens"
         external
       >Edit the token</UiLink>
+    </UiText>
+    <UiText
+      v-if="unreadableLine"
+      size="sm"
+      tone="muted"
+      data-testid="home-issue-list-unreadable"
+    >
+      {{ unreadableLine }}
     </UiText>
     <WorkList
       :rows="github === 'failed' ? [] : rows"

@@ -625,7 +625,8 @@ test('step 12\'s leftovers: no lease.json, no mirror, no 0.3.795 holder; the sha
 });
 
 test('step 13\'s leftover: C4a\'s PUT /prefs, its spec, its piece of caller-writes.mjs and of c4-share', () => {
-  assert.doesNotMatch(server, /\['PUT', \/\^\\\/prefs|callerWritesFor|callerWrites\.prefs|operationId: 'writePrefs'/);
+  // (Multi-user P2.11's PUT under /prefs/ is a layout's, /prefs/<owner>/layout.)
+  assert.doesNotMatch(server, /\['PUT', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/|callerWritesFor|callerWrites\.prefs|operationId: 'writePrefs'/);
   assert.doesNotMatch(read('dev-api/caller-writes.mjs'), /function callerWritesFor|PUT \/prefs\/<owner> {7}/);
   assert.match(read('dev-api/caller-writes.mjs'), /export function callerWritePrefs\(/, 'the PATCH still builds its ConfigMap with it');
   assert.doesNotMatch(read('tests/c4-share.mjs').replace(/^\/\/.*$/gm, ''), /callerWritesFor|callerWrites\.prefs|'PUT'/);

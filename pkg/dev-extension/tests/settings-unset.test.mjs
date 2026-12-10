@@ -139,11 +139,12 @@ test('with every key unset: GET /lab says no lab page is set and never asks Conf
   const code = server.slice(start, server.indexOf('\n}\n', start) + 3);
   const asked = [];
   // eslint-disable-next-line no-new-func
-  const labStatus = new Function('labPageId', 'labPages', 'LAB_PAGE_TTL_MS', 'confluenceCall', 'vpnStatus', 'labInstancesFrom', 'labKnock', 'labTarget', 'devSettingsMissing', `${ code }\nreturn labStatus;`)(
-    () => devSettings().labPage, new Map(), 600_000, async(p) => {
-      asked.push(p);
+  // The page as the viewer reads it (multi-user P2.12: labPagesBy's `page(person, pageId)`), here straight from Confluence.
+  const labStatus = new Function('labPageId', 'labPage', 'vpnStatus', 'labInstancesFrom', 'labKnock', 'labTarget', 'devSettingsMissing', `${ code }\nreturn labStatus;`)(
+    () => devSettings().labPage, async(person, pageId) => {
+      asked.push(`/confluence/pages/${ pageId }`);
 
-      return { text: '', url: 'https://confluence.example.com/x' };
+      return { at: Date.now(), read: { text: '', url: 'https://confluence.example.com/x' } };
     }, async() => ({ phase: 'off', note: '' }), () => [], async() => null, () => null, devSettingsMissing,
   );
 

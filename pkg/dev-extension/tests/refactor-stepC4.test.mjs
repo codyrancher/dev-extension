@@ -429,15 +429,11 @@ const PAGE_DEV_API_WRITES = [
 ];
 
 /**
- * The samples above that dev-api serves from P2.11 (builder A, wave 3) and not yet: each is held to the allowlist now,
- * and to dev-api's routes once its route is there. One dev-api serves is taken out of here, so none waits for ever.
+ * The samples above that dev-api does not serve yet: each is held to the allowlist now, and to dev-api's routes once its
+ * route is there. One dev-api serves is taken out of here, so none waits for ever. P2.11 (builder A, wave 3) served the
+ * last of the `/me/` writes.
  */
-const AWAITING_P2_11 = new Set([
-  'PATCH /me/secrets', 'PUT /me/agent-defaults', 'PUT /me/comment-style', 'PUT /me/actions', 'PUT /me/prompts/review', 'DELETE /me/prompts/review',
-  'PUT /me/skills/my-pr-review', 'POST /me/skills/my-pr-review/reset',
-  'PUT /automations/local---u-abc12/review-mine', 'DELETE /automations/local---u-abc12/review-mine', 'POST /automations/local---u-abc12/review-mine/run',
-  'DELETE /automations/local---u-abc12/review-mine/runs',
-]);
+const AWAITING_P2_11 = new Set([]);
 
 /**
  * The writes a person sends dev-api from outside the page, which the allowlist also forwards since multi-user P1's
@@ -831,12 +827,13 @@ test('dev-api\'s wiring: the gate\'s refusal marked, every believed write logged
   assert.match(fnSlice(server, 'async function workspaceRequest('), /const record = live \? before : newSetup\(asked, \{ name, created, context: identityContext\(identityOf\(instance \|\| \{ name \}\)\) \}\);\n\s+const by = callerWriteName\(req\);\n\n[^\n]+\n\s+if \(by\) \{\n\s+record\.by = by;\n\s+\}/);
   // A comment submitted with a review, and the review's run (written to its repository's document since step 14).
   assert.match(server, /\['PUT', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/comments\\\/\(\\d\+\)\$\/, async\(m, url, body, req\) => \{[\s\S]*?const by = body\.submitted_at \? callerWriteName\(req\) : '';\n\n\s+if \(by\) \{\n\s+existing\.submitted_by = by;\n\s+\} else \{\n\s+delete existing\.submitted_by;/);
-  assert.match(server, /\['POST', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/review-run\$\/, async\(m, url, body, req\) => \{[\s\S]*?\.\.\.\(callerWriteName\(req\) \? \{ by: callerWriteName\(req\) \} : \{\}\),\n\s+\};\n\n\s+await writeReview\(repo, num, 'run\.json', run\);/);
+  assert.match(server, /\['POST', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/review-run\$\/, async\(m, url, body, req\) => \{[\s\S]*?\.\.\.\(callerWriteName\(req\) \? \{ by: callerWriteName\(req\) \} : \{\}\),\n(?:\s+\.\.\.\(req\?\.devPerson\?\.owner \? \{ owner: req\.devPerson\.owner \} : \{\}\),\n)?\s+\};\n\n\s+await writeReview\(repo, num, 'run\.json', run\);/);
   // The prefs route C4a added, and the stage store's merge beside it: the merge stayed a release after
   // step 9 for a page on an older release and went in step 10; the PUT stayed a release after step 13's
   // PATCH and went in step 21, with its spec. Step 13's writer by key (tests/refactor-step13.test.mjs) is
   // what is left, and records the writer with callerWritePrefs.
-  assert.doesNotMatch(server, /\['PUT', \/\^\\\/prefs|callerWrites\.prefs|callerWritesFor|operationId: 'writePrefs'/);
+  // (P2.11's PUT under /prefs/ is a layout's, /prefs/<owner>/layout.)
+  assert.doesNotMatch(server, /\['PUT', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/|callerWrites\.prefs|callerWritesFor|operationId: 'writePrefs'/);
   assert.doesNotMatch(server, /\/\^\\\/workspaces\\\/stages\$\/|callerWrites\.stages|'\/workspaces\/stages': \{/);
   assert.match(server, /\nconst prefsWrites = prefsWritesFor\(\{\n[^\n]+\n\}\);\n\nconst routes = \[/);
   assert.match(fnSlice(server, 'async function writeDerivedStages('), /wsStatus\.stored = written\.merged;[\s\S]*return written\.merged;/);

@@ -10,6 +10,9 @@
 // watch's, and the runs on the disk. dev-api forgets the definitions it held, so the change is in effect
 // on its next event rather than ten seconds later.
 //
+// Since multi-user P2.9 each write is a person's, in the place their scope says (automationWritePlace): their private
+// namespace once automation-defs has moved their definitions there, dev-system before.
+//
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with
 // `automationWrite`/`AUTOMATION_WRITE`.
 
@@ -31,11 +34,12 @@ export function automationWriteNameOk(name) {
 
 /**
  * The ConfigMap to write for `def`, saved as `name` by `who` at `now`: `existing` with the definition
- * put in, or a new one with the labels dev-api lists definitions by. `createdAt` is the one sent, else
- * the one the stored definition has, else now; a stored text that does not parse has none.
+ * put in, or a new one called `configMap` with the labels dev-api lists definitions by, and `owner`'s
+ * label when one is given. `createdAt` is the one sent, else the one the stored definition has, else
+ * now; a stored text that does not parse has none.
  */
 export function automationWriteBody(existing, def, {
-  namespace, name, who, now,
+  namespace, name, who, now, configMap = `dev-agent-${ name }`, owner = '',
 }) {
   let held = null;
 
@@ -47,8 +51,12 @@ export function automationWriteBody(existing, def, {
   const stored = {
     ...def, name, createdAt: def.createdAt || held?.createdAt || now, updatedAt: now,
   };
-  const metadata = existing?.metadata ? { ...existing.metadata } : { namespace, name: `dev-agent-${ name }`, labels: { 'dev.rancher.io/kind': 'agent', 'dev.rancher.io/agent': name } };
+  const metadata = existing?.metadata ? { ...existing.metadata } : { namespace, name: configMap, labels: { 'dev.rancher.io/kind': 'agent', 'dev.rancher.io/agent': name } };
   const annotations = { ...(metadata.annotations || {}) };
+
+  if (owner) {
+    metadata.labels = { ...(metadata.labels || {}), 'dev.rancher.io/owner': owner };
+  }
 
   delete annotations[AUTOMATION_WRITE_BY];
   metadata.annotations = who ? { ...annotations, [AUTOMATION_WRITE_BY]: who } : annotations;
@@ -64,8 +72,9 @@ export function automationWriteBody(existing, def, {
 /**
  * The two routes, given server.mjs's apiserver client (`k8s(path, init)`, throwing an Error with the
  * status), its namespace, its `failure(status, message)`, the caller's name for a request
- * (callerWriteName), `forget()` (the definitions dev-api holds are stale) and `dropRuns(name)` (the
- * runs on the disk, as DELETE /automations/<name>/runs drops them).
+ * (callerWriteName), `forget(scope)` (the definitions dev-api holds are stale) and `dropRuns(name, scope)`
+ * (the runs on the disk, as DELETE /automations/<name>/runs drops them). `opts.scope` is the person's
+ * (person-scope.mjs), handed on to each of those and to `commitSave` and `commitRemove`.
  *
  *   PUT /automations/<name>      the definition: saved; answers `{ automation }`
  *   DELETE /automations/<name>   the definition and what was kept beside it; answers `{ ok }`
@@ -73,7 +82,6 @@ export function automationWriteBody(existing, def, {
 export function automationWritesFor({
   k8s, namespace, failure, callerName, forget, dropRuns, commitSave, commitRemove,
 }) {
-  const at = `/api/v1/namespaces/${ namespace }/configmaps`;
   const named = (name) => {
     if (!automationWriteNameOk(name)) {
       throw failure(400, `${ name } is not an automation's name: lowercase letters, digits and dashes, up to 40, and not ${ AUTOMATION_WRITE_RESERVED.join(', ') }`);
@@ -86,18 +94,21 @@ export function automationWritesFor({
       throw failure(400, `the body is the definition of ${ name }, with its name or none`);
     }
     const who = opts.who !== undefined ? opts.who : callerName(req);
-    const commit = !opts.localOnly && commitSave ? await commitSave(name, def, who) : null;
+    const place = automationWritePlace(opts.scope, namespace);
+    const at = `/api/v1/namespaces/${ place.namespace }/configmaps`;
+    const configMap = `${ place.prefix }${ name }`;
+    const commit = !opts.localOnly && commitSave ? await commitSave(name, def, who, opts.scope) : null;
 
     // Read, put in, write, again on a 409: two tabs saving at once both land, the later one standing.
     for (let attempt = 0; attempt < 3; attempt++) {
-      const existing = await k8s(`${ at }/dev-agent-${ name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+      const existing = await k8s(`${ at }/${ configMap }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
       const written = automationWriteBody(existing, def, {
-        namespace, name, who, now: new Date().toISOString(),
+        namespace: place.namespace, name, who, now: new Date().toISOString(), configMap, owner: place.owner,
       });
 
       try {
-        await k8s(existing ? `${ at }/dev-agent-${ name }` : at, { method: existing ? 'PUT' : 'POST', body: JSON.stringify(written.body) });
-        forget();
+        await k8s(existing ? `${ at }/${ configMap }` : at, { method: existing ? 'PUT' : 'POST', body: JSON.stringify(written.body) });
+        forget(opts.scope);
 
         return commit ? { automation: written.stored, commit } : { automation: written.stored };
       } catch (e) {
@@ -106,21 +117,38 @@ export function automationWritesFor({
         }
       }
     }
-    throw failure(409, `dev-agent-${ name } changed under three writes in a row`);
+    throw failure(409, `${ configMap } changed under three writes in a row`);
   }
 
   async function remove(name, opts = {}) {
     named(name);
-    const commit = !opts.localOnly && commitRemove ? await commitRemove(name) : null;
+    const place = automationWritePlace(opts.scope, namespace);
+    const commit = !opts.localOnly && commitRemove ? await commitRemove(name, opts.scope) : null;
 
-    for (const kept of [`dev-agent-${ name }`, `dev-agent-runs-${ name }`, `dev-agent-watch-${ name }`]) {
-      await k8s(`${ at }/${ kept }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+    for (const prefix of [place.prefix, ...place.kept]) {
+      await k8s(`/api/v1/namespaces/${ place.namespace }/configmaps/${ prefix }${ name }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
     }
-    dropRuns(name);
-    forget();
+    dropRuns(name, opts.scope);
+    forget(opts.scope);
 
     return commit ? { ok: true, commit } : { ok: true };
   }
 
   return { save, remove };
+}
+
+/**
+ * Where a person's definitions are written (multi-user P2.9): once their record has `automations` moved, their
+ * private namespace, as automation-defs copied them (`automation-<name>`, under their owner label); before that, and
+ * with no scope, `namespace` (dev-system) as `dev-agent-<name>`, with what is kept beside it. So a moved person's save
+ * or removal never touches dev-system, whose copies the migration keeps for the release before (M5, M7).
+ */
+export function automationWritePlace(scope, namespace) {
+  return scope?.namespace && scope.moved?.('automations')
+    ? {
+      namespace: scope.namespace, prefix: 'automation-', owner: String(scope.owner || ''), kept: [],
+    }
+    : {
+      namespace, prefix: 'dev-agent-', owner: '', kept: ['dev-agent-runs-', 'dev-agent-watch-'],
+    };
 }

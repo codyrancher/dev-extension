@@ -12,7 +12,7 @@ import { devFetch, DEV_API, readMe } from './api';
 import { markFinish } from './install-state';
 import { meRecordFinishForm } from './me-record.mjs';
 import {
-  finishUpdatePending, finishUpdateTiles, finishUpdateChoice, finishUpdateCountsDiffer, finishUpdateFormFrom,
+  finishUpdatePending, finishUpdateTiles, finishUpdateChoice, finishUpdateCountsDiffer, finishUpdateFormFrom, finishUpdateUndoAsk, finishUpdateUndoFailed,
 } from './finish-update.mjs';
 import { readKept, writeKept } from './page-memory.mjs';
 
@@ -287,7 +287,11 @@ async function finished(): Promise<void> {
   await readMigrations();
 }
 
-/** Undo (R1): restore what phase 2's steps applied, last first (design 2.1). */
+/**
+ * Undo (R1): restore what phase 2's steps applied, last first (design 2.1). Each step is asked for exactly what its
+ * runner says is restorable (finish-update.mjs's `finishUpdateUndoAsk`), so a step that stopped partway is undone, one
+ * applied before a later plan of it is still put back, and a restore that failed is asked again by Try again.
+ */
 export async function pressUndo(): Promise<void> {
   if (finishRun.busy || finishRun.preview) {
     return;
@@ -297,17 +301,23 @@ export async function pressUndo(): Promise<void> {
   finishRun.reason = '';
   try {
     for (const name of [...FINISH_PHASE2].reverse()) {
-      const entry = await api(`/system/migrations/${ name }`).catch((e: Json) => (e?.status === 404 ? null : Promise.reject(e)));
-      const ids = Object.values(entry?.report?.results || {}).filter((r: Json) => r?.state === 'applied').map((r: Json) => r.id);
+      let entry = await api(`/system/migrations/${ name }`).catch((e: Json) => (e?.status === 404 ? null : Promise.reject(e)));
 
-      if (!entry || !ids.length) {
+      if (entry?.running) {
+        entry = await followStep(name);
+      }
+      const ids = finishUpdateUndoAsk(entry);
+
+      if (!ids.length) {
         continue;
       }
-      await api(`/system/migrations/${ name }/restore`, { method: 'POST', body: JSON.stringify({ ids }) });
-      const after = await followStep(name);
+      // A 409 is a step that changed under the press (someone else's restore): what is still restorable says.
+      await api(`/system/migrations/${ name }/restore`, { method: 'POST', body: JSON.stringify({ ids }) })
+        .catch((e: Json) => (e?.status === 409 ? null : Promise.reject(e)));
+      const failed = finishUpdateUndoFailed(await followStep(name), ids);
 
-      if (Object.values(after?.report?.results || {}).some((r: Json) => r?.state === 'failed')) {
-        throw new Error(failureOf(after));
+      if (failed.length) {
+        throw new Error([entry?.label, failed[0].why].filter(Boolean).join(': '));
       }
     }
     finishRun.state = 'undone';

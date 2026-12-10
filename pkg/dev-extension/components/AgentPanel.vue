@@ -32,6 +32,11 @@
 // sideways when there are more tabs than fit, and the new-conversation button rides at its end.
 // Dragging one along the row reorders it, and that order is this browser's - see drawer.ts.
 // ---------------------------------------------------------------------------
+// Whose the agent is (multi-user P2.7, design B3, design review R2-B2): the panel is today's only for the person whose
+// record names the agent pod (GET /me's `agentPod`). Anyone else gets the Assistant tab with one line, the options
+// menu and ×, and mints nothing; with no record naming the agent, a waiting line with Finish the update.
+// `?drawer-preview=waiting` and `waiting-setup` draw the waiting line's two forms and read nothing.
+// ---------------------------------------------------------------------------
 import { isAdminUser } from '@shell/store/type-map';
 // The Studio's design tokens, which SMenu and SIcon are drawn in. Imported here, the way every
 // Studio page imports them, because this panel is the one part of the Studio that opens over
@@ -58,8 +63,13 @@ import { readPrefs } from '../prefs';
 import SIcon from './ui/SIcon.vue';
 import SMenu from './ui/SMenu.vue';
 import {
-  Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText
+  Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText
 } from '../ui';
+import SetupAction from './setup/SetupAction.vue';
+import FinishUpdateSheet from './version/FinishUpdateSheet.vue';
+import { finishRun, openFinish } from '../finish-update';
+import { meNow, readMe } from '../api';
+import { meRecordPanel, meRecordPanelCopy, ME_RECORD_PANEL_PREVIEWS } from '../me-record.mjs';
 import { writeDraft } from '../page-memory.mjs';
 import AssistantComposer from './assistant/AssistantComposer.vue';
 import AssistantFeed from './assistant/AssistantFeed.vue';
@@ -167,7 +177,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, ConversationModal, ConversationViewSwitch,
+    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, FinishUpdateSheet, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, ConversationModal, ConversationViewSwitch,
   },
 
   /** The tab strip is the header its conversation's Terminal/Chat switch goes in (conversation-head.ts). */
@@ -195,6 +205,14 @@ export default {
       prompts:  [],
       /** dev-api's health as setup-status last heard it, for whether Claude Code is signed in (2026-12-01b, N5). */
       cliHealth:  null,
+      /** GET /me, as every page reads it (api.ts), and whether this panel's ask of it has settled (meRecordPanel). */
+      meNow,
+      meTried:    false,
+      finishRun,
+      /** The conversations are being read and polled: only once the panel is the person's own (`whose.state`). */
+      agentStarted: false,
+      /** Whether the next start mints again: the panel opened by hand rather than coming back with the page. */
+      remintOnStart: false,
       signinCopy: SIGNIN_DRAWER,
       active:   '',
       /** The header the tab strip's conversation claims for its Terminal/Chat switch (conversation-head.ts). */
@@ -328,6 +346,23 @@ export default {
       return !askHosted();
     },
 
+    /** Whose the agent is, for what this panel draws (me-record.mjs meRecordPanel): `own`, `other`, `waiting` or `unknown`. */
+    whose() {
+      return meRecordPanel({
+        me: this.meNow.record, known: this.meNow.known, tried: this.meTried, finish: String(this.cliHealth?.update?.finish || ''), preview: DRAWER_PREVIEW,
+      });
+    },
+
+    /** Today's panel: the person's own agent. Until GET /me has settled nothing agent-only is drawn (design review R2-S1). */
+    agentOwn() {
+      return this.whose.state === 'own';
+    },
+
+    /** Design B3's line or R2-B2's waiting line, or null for today's panel. */
+    whoseCopy() {
+      return meRecordPanelCopy(this.whose);
+    },
+
     /** Claude Code is read signed out, and it is what this person's conversations run: the empty panel asks for the sign-in first. */
     signedOut() {
       return signinNeeded(this.cliHealth, { cli: this.defaultCli || 'claude', signedInAt: agentSignedInAt() });
@@ -340,7 +375,7 @@ export default {
 
     /** The conversation in the phone's dialog, as its tab has it. */
     phoneChatSession() {
-      return this.phoneChat ? this.byId(this.phoneChat) : null;
+      return this.phoneChat && this.agentOwn ? this.byId(this.phoneChat) : null;
     },
 
     /** The Assistant's tab on top of an open panel. */
@@ -382,6 +417,18 @@ export default {
    * read that it was open, so this runs once and does not have to guard against being early.
    */
   watch: {
+    /** GET /me answering after the panel opened: the agent's half starts once it is the person's own, and stops if not. */
+    agentOwn(own) {
+      if (own) {
+        this.startAgent();
+      } else {
+        // No conversation tab for anyone else: the list is only ever read for the agent's own person (startAgent).
+        this.stopPolling();
+        this.agentStarted = false;
+        this.sessions = [];
+      }
+    },
+
     /** The feed in front of the person for a moment (as the inbox's 800ms): seen, so the badge stops pulsing for it. */
     feedSeen(now) {
       clearTimeout(this.seenTimer);
@@ -509,21 +556,57 @@ export default {
         if (wasOpen) {
           return;
         }
+        // The waiting line's previews draw from the URL alone: nothing is read or followed (design review R4-B1).
+        if (ME_RECORD_PANEL_PREVIEWS.includes(DRAWER_PREVIEW)) {
+          return;
+        }
         followAssistant();
         panelPrompts().then((prompts) => {
           this.prompts = prompts;
         });
         this.followSignin();
+        readMe().catch(() => undefined).finally(() => {
+          this.meTried = true;
+        });
         if (DRAWER_PREVIEW === 'empty') {
           return;
         }
         this.tokenEnded = false;
-        this.refresh({ remint: !restored });
-        this.startPolling();
-        this.watchToken();
+        this.remintOnStart = !restored;
+        this.startAgent();
       } else {
         this.stopPolling();
+        this.agentStarted = false;
       }
+    },
+
+    /**
+     * Read the conversations, mint the agent's credential and poll, once the agent is the person's own (P2.7): for
+     * anyone else the panel mints nothing and reads no conversation. Called on opening and when GET /me answers.
+     */
+    startAgent() {
+      if (!this.open || this.agentStarted || !this.agentOwn || DRAWER_PREVIEW === 'empty') {
+        return;
+      }
+      this.agentStarted = true;
+      // Opened by hand mints again; a panel that came back open with the page leaves it to the half-hour rule.
+      this.refresh({ remint: this.remintOnStart });
+      this.remintOnStart = false;
+      this.startPolling();
+      this.watchToken();
+    },
+
+    /** The waiting line's face: the Finish sheet, in its setup form when that is the step left. Read GET /me again once done. */
+    finishFromPanel() {
+      if (DRAWER_PREVIEW) {
+        return;
+      }
+      openFinish({
+        form:  this.whose.setup ? 'setup' : 'needed',
+        after: () => {
+          readMe(true).catch(() => undefined);
+        },
+      });
     },
 
     remember() {
@@ -1301,7 +1384,8 @@ export default {
         />
       </template>
       <template #tab-row-extras>
-        <Box>
+        <!-- New conversation and the Terminal/Chat switch are the agent's own: absent for anyone else (design B3). -->
+        <Box v-if="agentOwn">
           <SplitButton
             label="New conversation"
             :value="defaultCli"
@@ -1320,7 +1404,7 @@ export default {
           align="center"
         >
           <UiText
-            v-if="loading"
+            v-if="loading && agentOwn"
             size="sm"
             tone="muted"
           >
@@ -1359,7 +1443,37 @@ export default {
           One scroller for the whole tab: the tab panel is a flex column that hides its overflow (for a terminal), so the
           feed and the ask, taller together than the dock, overlapped rather than scrolled.
         -->
+        <!--
+          Someone else's agent, or none named yet (design B3, design review R2-B2): one line, and for the waiting line
+          its one press, Finish the update. Nothing else of the Assistant is drawn.
+        -->
         <Box
+          v-if="whoseCopy"
+          pad="4"
+          data-testid="agent-panel-whose"
+          :data-state="whose.state"
+        >
+          <Stack gap="3">
+            <UiStatusLine
+              :state="whoseCopy.tone"
+              strong
+            >
+              {{ whoseCopy.line }}
+              <template #fix>
+                {{ whoseCopy.fix }}
+              </template>
+            </UiStatusLine>
+            <SetupAction
+              v-if="whoseCopy.face"
+              :face="whoseCopy.face"
+              :about="whoseCopy.line"
+              testid="agent-panel-finish"
+              @pick="finishFromPanel"
+            />
+          </Stack>
+        </Box>
+        <Box
+          v-else-if="agentOwn"
           fill
           scroll="y"
           data-testid="assistant-scroller"
@@ -1559,6 +1673,8 @@ export default {
       :connection="connectAsk.id"
       :options="connectAsk.opts"
     />
+    <!-- Finish the update from the waiting line on a Rancher page, where DevShell's VersionSheets is not mounted. -->
+    <FinishUpdateSheet v-if="ownConnectSheet && finishRun.open" />
   </DockPanel>
 </template>
 

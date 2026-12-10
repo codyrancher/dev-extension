@@ -38,7 +38,13 @@
 // local tree's dev-shell asks for a proof; a downstream workspace's dev-shell asks for none until phase 5. The proof's
 // header is reserved: nothing here counts or keeps it, and dev-api never passes it to agents-api or the aggregator.
 //
-// The one rule that differs from phase to phase is routeGuardAdminPasses; phase 2 replaces it there.
+// The one rule that differs from phase to phase is routeGuardAdminPasses. Phase 2's (P2.7, the plan's 2.7): an
+// administrator passes on what nobody owns, and on an object only when it has no owner; nobody else's preferences,
+// automations or conversations are theirs to act on. The branch for an owner that names no Rancher user (a label
+// written under an older name derivation) is phase 1's, kept in R1 and counted as `borrowed.adminLegacyOwner` until
+// the owners migration has rewritten every such label; R2 deletes it. The agent pod is its person's (caller-class.mjs):
+// with no record naming it, a person's route answers it 409 with what is unfinished, so the agent can say so, and
+// an unproven caller still gets 401.
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `routeGuard` or
 // `ROUTE_GUARD_`. The caller, the object's owner and the Rancher user an owner names are handed in.
@@ -128,18 +134,29 @@ export function routeGuardOpenApi(spec, tables) {
 }
 
 /**
- * Whether an administrator passes where they are not the owner. Phase 1: on what nobody owns (no object, or an
- * object with no owner) and on an object whose owner names no Rancher user, a label written under an older name
- * derivation, so the person is never refused their own workspaces for a spelling. An owner that could not be looked
- * up (`ownerUser` null) does not pass: that is counted, not guessed.
+ * Whether an administrator passes where they are not the owner. Phase 2: on what nobody owns (no object, or an
+ * object with no owner: absent, or unowned, which the owners migration writes as empty). Until R2, also on an object
+ * whose owner names no Rancher user (routeGuardAdminLegacy), so the person is never refused their own workspaces for
+ * a spelling. An owner that could not be looked up (`ownerUser` null) does not pass: that is counted, not guessed.
  */
 export function routeGuardAdminPasses(caller, object = null) {
   if (caller?.admin !== true) {
     return false;
   }
 
-  return !object || !object.owner || object.ownerUser === '';
+  return !object || !object.owner || routeGuardAdminLegacy(caller, object);
 }
+
+/** R1 only: an administrator on an object whose owner names no Rancher user, counted as `adminLegacyOwner`. */
+export function routeGuardAdminLegacy(caller, object = null) {
+  return caller?.admin === true && !!object?.owner && object.ownerUser === '';
+}
+
+/** The words the agent pod gets on a person's route while no record names it: what its person has to finish. */
+export const ROUTE_GUARD_UNFINISHED = {
+  needed: 'Workbench\'s update isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.',
+  setup:  'Workbench\'s setup isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.',
+};
 
 /**
  * The decision table: `{ pass: true, why }`, or `{ pass: false, status, body, why }`. `object` is the named object's
@@ -167,6 +184,9 @@ export function routeGuardRule(caller, parsed, object = null) {
   if (kind === 'w') {
     return caller.class === 'agent' || caller.class === 'workspace' ? pass('pod') : refuse(403, { error: 'Only a workspace\'s pod or the agent pod calls this.' }, 'not a pod');
   }
+  if (caller.class === 'agent' && caller.person === '' && caller.admin !== null) {
+    return ROUTE_GUARD_UNFINISHED[caller.finish] ? refuse(409, { error: ROUTE_GUARD_UNFINISHED[caller.finish], finish: caller.finish }, 'agent before Finish') : refuse(403, { error: 'No person\'s record names this agent pod, so it acts for nobody.' }, 'agent of nobody');
+  }
   if (caller.class === 'workspace' && !caller.proof && caller.acting !== 'owner') {
     return caller.proofRefused ? refuse(403, { error: 'This command\'s proof does not hold for this workspace and its owner now: run it through dev-shell again.' }, 'proof refused') : refuse(403, { error: 'A workspace\'s command acts for nobody without a proof: run it through dev-shell.' }, 'no proof');
   }
@@ -192,8 +212,8 @@ export function routeGuardRule(caller, parsed, object = null) {
  * The guard. Handed in: `classify(req)` (caller-class.mjs's caller of a request), `objectOf(kind, a, b)`
  * (object-owner.mjs), `ownerUser(owner)`, `tables()` (the route tables), `setting()` (the mode's setting),
  * `workspaceSetting()` (the workspace mode's), `local()` (whether ui-aggregator-api is served on this cluster,
- * asked only when an unset mode may enforce) and `shape(pathname)` (a path with its ids taken out, as /system/calls
- * counts it).
+ * asked only when an unset mode may enforce), `shape(pathname)` (a path with its ids taken out, as /system/calls
+ * counts it) and `borrowed(kind)` (person-scope.mjs's count, for each pass on R1's legacy-owner branch).
  *
  *   - `check(req, method, pathname)`: decides and counts; answers the refusal to send only in enforce mode, else null.
  *     It never throws, and in report mode the request need not wait for it.
@@ -201,7 +221,7 @@ export function routeGuardRule(caller, parsed, object = null) {
  */
 export function routeGuardFor({
   classify, objectOf, ownerUser, tables, setting = () => '', workspaceSetting = () => '', local = async() => false, byDefault = ROUTE_GUARD_ENFORCE_BY_DEFAULT,
-  workspaceByDefault = ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT, shape = (p) => p, now = () => Date.now(), log = () => {},
+  workspaceByDefault = ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT, shape = (p) => p, now = () => Date.now(), log = () => {}, borrowed = () => {},
 }) {
   const seen = {};
   const counted = new Map();
@@ -260,7 +280,13 @@ export function routeGuardFor({
       }
     }
 
-    return { decision: routeGuardRule(acting, parsed, object), asOwner };
+    const decision = routeGuardRule(acting, parsed, object);
+
+    if (decision.pass && decision.why === 'administrator' && routeGuardAdminLegacy(acting, object)) {
+      borrowed('adminLegacyOwner');
+    }
+
+    return { decision, asOwner };
   }
 
   /** A workspace's call that passed as its owner for want of a proof, by route and workspace. */

@@ -86,14 +86,17 @@ function reviewDocSameRepo(a, b) {
  * @param {object} deps
  * @param {object} deps.fs node:fs.
  * @param {object} deps.path node:path.
- * @param {() => string} deps.root The artifact store (`/dev-workspaces/.artifacts`), asked each time.
+ * @param {() => string} deps.root The acting person's parts of the artifact store (`/dev-workspaces/.artifacts` for the
+ *   adopted person; multi-user P2.10), asked each time.
+ * @param {(workspace: string) => string} [deps.rootOf] The parts of the person who owns a workspace, '' when that is
+ *   not known: a document staged into a workspace is its owner's, whoever reads it.
  * @param {() => string} deps.workspacesRoot Where the workspaces' trees are (`/dev-workspaces`).
  * @param {(name: string) => string} deps.workspaceRepo The repository a workspace on the node works in; '' when it is not there.
  * @param {string} deps.defaultRepo rancher/dashboard.
  * @param {() => number} [deps.now]
  */
 export function reviewDocsFor({
-  fs, path, root, workspacesRoot, workspaceRepo, defaultRepo, workspacesForPr = null, now = () => Date.now(),
+  fs, path, root, rootOf = () => '', workspacesRoot, workspaceRepo, defaultRepo, workspacesForPr = null, now = () => Date.now(),
 }) {
   /** repo#n -> the end of the chain of writes to that document, so they take turns. */
   const turns = new Map();
@@ -130,8 +133,18 @@ export function reviewDocsFor({
     fs.renameSync(temp, file);
   }
 
+  /**
+   * Whose parts a document is in: the owner's of the workspace it is staged into, so the stage tick, the page and the
+   * agent in it all read one place; else the acting person's (a document whose workspace is gone, or nobody's).
+   */
+  function rootFor(repo, num) {
+    const workspace = workspaceOf(repo, num);
+
+    return (workspace && rootOf(workspace)) || root();
+  }
+
   function keyedDir(repo, num) {
-    return path.join(root(), `${ reviewDocSlug(repo) }-pr-${ Number(num) }`, 'review');
+    return path.join(rootFor(repo, num), `${ reviewDocSlug(repo) }-pr-${ Number(num) }`, 'review');
   }
 
   function legacyDir(num) {

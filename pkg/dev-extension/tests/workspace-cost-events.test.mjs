@@ -123,7 +123,8 @@ test('dev-api records them on the Lease holder, from a document it has folded a 
 
   assert.match(tick, /if \(!auto\.holder \|\| !auto\.state \|\| !listingDocHeld \|\| !memo\.doc\?\.items \|\| !wsStatus\.loadedAt\) \{\n\s+return;/);
   assert.match(tick, /workspaceCostEvents\(auto\.state\.costs \|\| \{\}, rows, new Date\(\)\.toISOString\(\), \{ limit: AUTOMATION_BURST \}\)/);
-  assert.match(tick, /await recordAutoEvents\(events\);/);
+  // Each workspace's owner told of its own since multi-user P2.9 (tests/multiuser-p2-automations.test.mjs).
+  assert.match(tick, /await autoRecordEach\(events\);/);
   assert.match(server, /setInterval\(\(\) => workspaceCostTick\(\)\.catch\(/);
   // The job dev-api did itself before the event is gone: what follows from a cost is an automation's.
   assert.doesNotMatch(server, /strataCostsTick|strata-costs\.mjs/);

@@ -12,8 +12,9 @@
 import { everyWhileShown } from '../read-pacing.mjs';
 import {
   listAllWorkspaces, takeRegistrar, deleteWorkspace, listClusters, readableBytes, refreshWorkspaceApis,
-  runHousekeepingFallback
+  runHousekeepingFallback, meNow
 } from '../api';
+import { meRecordKeeps } from '../me-record.mjs';
 import {
   listApps, reconcileUnrendered, releaseTerminating, ensureDefaultApp, workspaceInstance, RANCHER_SHARE_APP
 } from '../apps';
@@ -268,6 +269,9 @@ export default {
      *
      * The role is read from the workspace's row - its role label, else what its Installation's
      * labels say it is for (step 17) - so no row waits on a GitHub read to know where it goes.
+     *
+     * From Finish on, only the viewer's own and those with no owner (P2.13 part 2, me-record.mjs
+     * meRecordKeeps): the ones dev-api lets them open.
      */
     roleGroups() {
       const known = new Map(this.apps.map((app) => [app.id, app]));
@@ -275,7 +279,7 @@ export default {
       // Workspaces, not previews and not the other things Apps Plus installs: an App this
       // product calls a workspace app, one of the names it used to go by, or one whose App is
       // hidden in Settings or gone altogether (which is still a workspace, and still yours).
-      const mine = WORKSPACES_PREVIEW === 'none' ? [] : this.workspaces.filter((workspace) => isWorkspaceRow(workspace, known, LEGACY_WORKSPACE_APPS) && this.hits(workspace));
+      const mine = WORKSPACES_PREVIEW === 'none' ? [] : this.workspaces.filter((workspace) => meRecordKeeps(meNow.record, workspace.owner) && isWorkspaceRow(workspace, known, LEGACY_WORKSPACE_APPS) && this.hits(workspace));
       const groups = this.rolesIn(mine);
 
       // While something is typed, a heading with nothing under it is noise - it says a part you

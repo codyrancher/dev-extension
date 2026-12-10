@@ -49,8 +49,9 @@ function classifier({
 
       return { allowed: admins.includes(spec.user) };
     }),
-    standingOwner: async() => standing,
-    now:           clock ? () => clock.t : undefined,
+    // Since P2.7 the agent is the person whose record names it; before person-adopt, the standing owner's legacy record.
+    agentPerson: async() => (standing ? { owner: standing.replace(/^dev-secrets-/, ''), userId: '', legacy: true } : null),
+    now:         clock ? () => clock.t : undefined,
   });
 
   return { c, asked };

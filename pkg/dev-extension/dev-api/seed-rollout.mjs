@@ -145,3 +145,33 @@ export function seedRollout(io) {
 
   return { check, answer };
 }
+
+/**
+ * One rollout per workspace owner (multi-user P2.11): a person's own skills move only their own workspaces' seed,
+ * so each owner's version is rolled out to their workspaces alone. `io` is seedRollout's with the owner handed to
+ * `version`, `running`, `load` and `save`, and `owners()`, whose workspaces are running, read as each check starts;
+ * '' is nobody's, and the rollout of anyone with none of their own.
+ */
+export function seedRollouts(io) {
+  const each = new Map();
+  const of = (owner) => {
+    if (!each.has(owner)) {
+      each.set(owner, seedRollout({
+        ...io,
+        version: () => io.version(owner),
+        running: () => io.running(owner),
+        load:    () => io.load(owner),
+        save:    (record) => io.save(owner, record),
+      }));
+    }
+
+    return each.get(owner);
+  };
+
+  return {
+    async check() {
+      return Promise.all([...new Set(['', ...await io.owners()])].map((owner) => of(owner).check()));
+    },
+    answer: (owner = '') => of(owner).answer(),
+  };
+}

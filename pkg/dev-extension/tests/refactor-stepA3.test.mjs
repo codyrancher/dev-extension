@@ -188,6 +188,9 @@ before(async() => {
 });
 
 after(() => {
+  if (!agents) {
+    return;
+  }
   for (const res of agents.it.streams) {
     res.destroy();
   }

@@ -134,7 +134,10 @@ export default {
         states.browser = { ...states.browser, setup: this.browserSetup };
       }
 
-      return connectionGroups(states, { admin: this.ctx.admin, settings: this.ctx.settings, lab: this.labOn });
+      // Without an agent of one's own (design B3), and until that is known, the agent-only rows are absent.
+      return connectionGroups(states, {
+        admin: this.ctx.admin, settings: this.ctx.settings, lab: this.labOn, agentOwn: this.status ? this.status.agentOwn : null,
+      });
     },
 
     /**

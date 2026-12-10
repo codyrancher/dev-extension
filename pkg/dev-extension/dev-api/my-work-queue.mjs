@@ -1111,3 +1111,35 @@ export function myWorkReadPath(asked) {
 
   return p.length < 300 && !p.includes('..') && allowed.some((re) => re.test(p)) ? p : '';
 }
+
+/**
+ * The side reads and the pickers, one `myWorkReads` per person (multi-user P2.9): `make(person)` makes a person's on
+ * their first read, with calls that read as them, and `of(person)` answers it. So the pool, the boards and every held
+ * answer are each person's own: a private issue one person's token read, or the collaborators of a repository only
+ * they can list, are never another's answer from the cache. With no person there is no token to read with, so
+ * nothing private is held under ''.
+ */
+export function myWorkReadsBy(make) {
+  const each = new Map();
+
+  return (person) => {
+    const key = String(person?.owner || '');
+
+    if (!each.has(key)) {
+      each.set(key, make(person));
+    }
+
+    return each.get(key);
+  };
+}
+
+/** Why a person with no GitHub token has an empty queue: the page reads it as its Connect GitHub line (pm B6). */
+export const MY_WORK_NO_TOKEN = 'No GitHub token is set for you.';
+
+/**
+ * The queue of a person with no GitHub token: the usual answer, every list empty, with MY_WORK_NO_TOKEN as its
+ * reason. Never an answer of another shape, which the page would call unavailable rather than offer Connect GitHub.
+ */
+export function myWorkQueueTokenless(now = Date.now()) {
+  return myWorkQueue({ github: {}, status: { ok: false, error: MY_WORK_NO_TOKEN }, now });
+}

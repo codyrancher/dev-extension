@@ -4,6 +4,8 @@
 // stops running conversations. Mounted once, in DevShell; release-updates.ts's versionSheet says which is open.
 // Multi-user P2.13 part 3: Finish the update too, which finish-update.ts's finishRun opens, over the setup gate as
 // over any page; `?finish-preview=<state>` (and `setup-<state>`) draws one of its states and changes nothing.
+// `?goback-preview=one|choose` draws the Go back sheet from fixtures, for a Rancher with no earlier release to go back
+// to (the designer's captures review, M1); its press only closes it.
 import WhatChangedSheet from './WhatChangedSheet.vue';
 import GoBackSheet from './GoBackSheet.vue';
 import StopConversationsSheet from './StopConversationsSheet.vue';
@@ -11,6 +13,16 @@ import FinishUpdateSheet from './FinishUpdateSheet.vue';
 import { versionSheet, runVersionAction, updates, updatesView } from '../../release-updates';
 import { finishRun, previewFinish } from '../../finish-update';
 import { finishUpdatePreview } from '../../finish-update.mjs';
+
+/** What `?goback-preview=` draws: one version to go back to, or three to choose from (the radio group). */
+const GO_BACK_PREVIEWS = {
+  one:    [{ version: '0.3.869', ran: 'ran here Nov 28 to Dec 9', restarts: true }],
+  choose: [
+    { version: '0.3.880', ran: 'ran here Dec 2 to Dec 9', restarts: true },
+    { version: '0.3.869', ran: 'ran here Nov 28 to Dec 2', restarts: true },
+    { version: '0.3.851', ran: 'ran here Nov 20 to Nov 28', restarts: false },
+  ],
+};
 
 export default {
   name: 'VersionSheets',
@@ -21,7 +33,7 @@ export default {
 
   data() {
     return {
-      sheet: versionSheet, updates, done: false, finish: finishRun,
+      sheet: versionSheet, updates, done: false, finish: finishRun, goBackPreview: false,
     };
   },
 
@@ -30,6 +42,15 @@ export default {
 
     if (asked) {
       previewFinish(asked);
+    }
+    const back = GO_BACK_PREVIEWS[this.$route?.query?.['goback-preview']];
+
+    if (back) {
+      this.goBackPreview = true;
+      this.sheet.props = {
+        installed: '0.3.900', choices: back, servicesOnly: false, dropped: '', floored: '',
+      };
+      this.sheet.open = 'go-back';
     }
   },
 
@@ -41,6 +62,7 @@ export default {
 
     close() {
       this.sheet.open = '';
+      this.goBackPreview = false;
     },
 
     async changed(id) {
@@ -66,7 +88,7 @@ export default {
     },
 
     async back(pick) {
-      if (pick.id !== 'go-back') {
+      if (pick.id !== 'go-back' || this.goBackPreview) {
         this.close();
 
         return;

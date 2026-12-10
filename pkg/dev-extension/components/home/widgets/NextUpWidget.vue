@@ -12,6 +12,7 @@
 // caret's last item, "Go to the workspace page", leaves My Work. Nothing writes, starts or marks without a press
 // (home/next-up-run.ts): opening, refreshing and reading only read.
 import { defineAsyncComponent } from 'vue';
+import { meNow } from '../../../api';
 import {
   Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiQuote, UiSkeleton, UiSplitButton,
   UiText,
@@ -205,7 +206,7 @@ export default {
 
   data() {
     return {
-      data: nextUpData, duty, home,
+      data: nextUpData, duty, home, meNow,
       /** What was done or started this visit, by key: done rows leave at once, started rows say so. */
       cleared: {}, started: {}, busy: '',
       /** Cards just resolved, each its outcome row a few seconds: `{ label, undo, open, gone }` by key. */
@@ -332,15 +333,17 @@ export default {
         && String(this.workspaceRows[ws]?.repo || 'rancher/dashboard').toLowerCase() === String(pr.repo || '').toLowerCase()) || '';
 
       const discussions = home.prefs?.discussions || {};
+      // The viewer's own conversations only, once their record is finished (multi-user P2.13 part 2, F9.1).
+      const viewer = this.meNow.record;
       const agents = agentItems(this.data.conversations, {
-        statuses, workspaces: home.workspaces, discussions, workspacesLoaded: home.workspacesLoaded,
+        statuses, workspaces: home.workspaces, discussions, workspacesLoaded: home.workspacesLoaded, viewer,
       });
 
       return [
         ...agents,
         // The rest of what needs the person in a workspace's conversations, one card per workspace (conversation-unread.md).
         ...discussionItems(this.data.conversations, {
-          discussions, seenSince: home.prefs?.seenSince || 0, statuses, workspaces: home.workspaces, covered: new Set(agents.map((i) => i.conversation)),
+          discussions, seenSince: home.prefs?.seenSince || 0, statuses, workspaces: home.workspaces, covered: new Set(agents.map((i) => i.conversation)), viewer,
         }),
         ...workspaceItems({
           statuses,
@@ -350,6 +353,7 @@ export default {
           reviewed:     this.reviewedByMe,
           // A fix workspace whose issue's code is done elsewhere has nothing left in it (link-rules.mjs issueTracks).
           issueDone:    (w) => this.issueDoneFor(w),
+          viewer,
         }),
         ...mineItems(this.work.mine, { workspaceOf: workspaceOfPr, context }),
         ...reviewingItems(this.work.reviewing, this.work.assignedPrs, { context }),

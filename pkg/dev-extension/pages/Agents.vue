@@ -6,7 +6,15 @@
 // keeps - workspace stages moving, and what happens on the GitHub issues and pull requests you are
 // part of - with what each did to every automation that listens to it. Automations is the
 // definitions (agent-defs.ts): an agent, a script or a review, what sets it off, and its runs.
-import { Page, UiButton, UiTabs, UiTab } from '../ui';
+//
+// Someone without an agent of their own (multi-user P2.13 part 2, design review R2-S9) reads design B3's line once above
+// the tabs, so nobody sets up automations without knowing each run will say "Didn't run". New automation stays:
+// definitions start to run in phase 3.
+import {
+  Box, Page, UiButton, UiStatusLine, UiTabs, UiTab,
+} from '../ui';
+import { meNow, readMe } from '../api';
+import { meRecordPanel, meRecordPanelCopy } from '../me-record.mjs';
 import EventsTab from '../components/automations/EventsTab.vue';
 import AutomationsTab from '../components/automations/AutomationsTab.vue';
 import SourcesTab from '../components/automations/SourcesTab.vue';
@@ -20,19 +28,30 @@ export default {
   name: 'Automations',
 
   components: {
-    UiTabs, UiTab, UiButton, Page, EventsTab, AutomationsTab, SourcesTab
+    Box, UiTabs, UiTab, UiButton, UiStatusLine, Page, EventsTab, AutomationsTab, SourcesTab
   },
 
   data() {
     const asked = String(this.$route?.hash || '').replace(/^#/, '');
 
-    return { tab: TABS.includes(asked) ? asked : 'automations' };
+    return { tab: TABS.includes(asked) ? asked : 'automations', meNow };
   },
 
   computed: {
+    /** Design B3's line, when the agent here is someone else's; null otherwise, and while GET /me has not answered. */
+    notOwn() {
+      const whose = meRecordPanel({ me: this.meNow.record, known: this.meNow.known });
+
+      return whose.state === 'other' ? meRecordPanelCopy(whose) : null;
+    },
+
     newTo() {
       return { name: AGENT_EDIT_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
     },
+  },
+
+  mounted() {
+    readMe().catch(() => undefined);
   },
 
   methods: {
@@ -64,6 +83,22 @@ export default {
       </UiButton>
     </template>
 
+    <Box
+      v-if="notOwn"
+      pad="3"
+      pad-inline="0"
+      data-testid="agents-not-own"
+    >
+      <UiStatusLine
+        state="info"
+        strong
+      >
+        {{ notOwn.line }}
+        <template #fix>
+          {{ notOwn.fix }}
+        </template>
+      </UiStatusLine>
+    </Box>
     <UiTabs
       :default-tab="tab"
       responsive-tables

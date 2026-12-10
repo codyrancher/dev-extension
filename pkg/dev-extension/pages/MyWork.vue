@@ -1,13 +1,13 @@
 <script>
 // My Work: the page Dev opens on. A column of widgets (home/widgets.ts) whose order and settings are a
-// YAML layout in a ConfigMap (home-layout.mjs, MY_WORK_LAYOUT) that an agent changes when asked: the page
-// reads it every few seconds while it is seen, so a change shows without a reload. Nothing here edits the
-// layout. Customize is a card at the end of the column (onboarding P4, R14): its button opens the agent with a
-// change naming widgets on the page in its box, unsent.
+// YAML layout, the person's own, else this Rancher's default, else the built-in one (home-layout.mjs), that an
+// agent changes when asked. The page follows dev-api's topic for it (home/layout-source.ts, multi-user phase 2),
+// so a change shows without a reload. Nothing here edits the layout. Customize is a card at the end of the column
+// (onboarding P4, R14), drawn only for someone with an agent of their own: its button opens the agent with a change
+// naming widgets on the page in its box, unsent.
 //
-// The old tabs' addresses (`#reviewing`, `#dependabot`, ...) scroll to the widget that replaced them. The
-// queue is the cluster default owner's GitHub work, one person per cluster as dev-api has always read it,
-// so the header says whose it is when that is not the viewer's.
+// The old tabs' addresses (`#reviewing`, `#dependabot`, ...) scroll to the widget that replaced them. The header
+// names the viewer's GitHub login; until R2 a cluster whose queue is read as someone else's says whose it is.
 import { NarrowMixin } from '../design/narrow';
 import {
   Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiText, UiDialog, UiSplitButton,
@@ -16,7 +16,7 @@ import {
 import HomeFrame from '../components/home/HomeFrame.vue';
 import TrustSheet from '../components/trust/TrustSheet.vue';
 import {
-  layoutOf, widgetForHash, LAYOUT_HINT, MY_WORK_LAYOUT,
+  layoutOf, widgetForHash, layoutLines, layoutSourceOf, layoutEmptyDescription, layoutPreview,
 } from '../home-layout.mjs';
 import { customizePrompts, FIRST_RUN_CUSTOMIZE } from '../first-run-copy.mjs';
 import { firstStepsShown, firstStepsRecordNow } from '../home/first-steps';
@@ -27,6 +27,8 @@ import { layoutSource, watchLayout } from '../home/layout-source';
 import { requireSetup } from '../home/setup-gate';
 import { WIDGETS } from '../home/widgets';
 import { startAgentConversationWith } from '../overlay';
+import { meNow, readMe } from '../api';
+import { meRecordAgentOwn } from '../me-record.mjs';
 import { ago } from '../chat-state.mjs';
 import { readKept, writeKept } from '../page-memory.mjs';
 import {
@@ -42,6 +44,9 @@ const EMPTY_PROMPT = 'On My Work, put back the default widgets';
 
 /** The sources the page itself reads, whatever its widgets are. */
 const PAGE_SOURCES = ['prefs', 'setup', 'queue', 'workspaces'];
+
+/** `?layout-preview=<id>` (home-layout.mjs LAYOUT_PREVIEWS): the layout's lines drawn in one of their states, for captures. */
+const LAYOUT_PREVIEW = layoutPreview(typeof window === 'undefined' ? '' : window.location.search);
 
 export default {
   name: 'DevMyWork',
@@ -147,34 +152,61 @@ export default {
     },
 
     widgets() {
+      if (LAYOUT_PREVIEW?.empty) {
+        return [];
+      }
       // Dependabot is not drawn before GitHub is connected (onboarding P3, the design's 2.2): it has nothing to say.
       const connected = (this.facts || this.liveFacts).github;
 
       return this.layout.widgets.filter((w) => !this.dismissed[w.id] && (connected || w.type !== 'dependabot'));
     },
 
-    /** What is wrong with the layout, for one quiet line: the first problem, and how many more. */
-    problems() {
-      return [layoutSource.error, ...this.layout.problems].filter(Boolean);
+    /**
+     * What the page says about the layout (home-layout.mjs layoutLines, design review B6): its mistakes in one quiet line,
+     * blamed on whose layout it is, and a read that failed in a line of its own. Neither says where a layout is kept.
+     */
+    layoutLines() {
+      const said = LAYOUT_PREVIEW || {
+        source: layoutSourceOf(layoutSource), error: layoutSource.error, problems: this.layout.problems,
+      };
+
+      return layoutLines(said);
     },
 
-    /** What an empty layout says: where it is, and what to ask. */
-    emptyDescription() {
-      return `${ LAYOUT_HINT } Ask an agent to add some, for example: "${ EMPTY_PROMPT }".`;
+    /** Every mistake, for the problem line's hover text. */
+    problems() {
+      return this.layoutLines.all;
     },
 
     problemLine() {
-      const [first, ...rest] = this.problems;
+      return this.layoutLines.problem;
+    },
 
-      return first ? `My Work's layout (ConfigMap ${ MY_WORK_LAYOUT.namespace }/${ MY_WORK_LAYOUT.name }): ${ first }${ rest.length ? ` (and ${ rest.length } more)` : '' }.` : '';
+    /** A read of the layout that failed: not a mistake in it, so not said as one. */
+    unreadLine() {
+      return this.layoutLines.unread;
+    },
+
+    /** What an empty layout says, and what to ask. */
+    emptyDescription() {
+      return layoutEmptyDescription(EMPTY_PROMPT);
+    },
+
+    /**
+     * Whether the person has an agent of their own (me-record.mjs meRecordAgentOwn, design B3): Customize asks it, so the
+     * card is drawn only once GET /me says so. null until it answers, which draws nothing, so the card never flashes.
+     */
+    agentOwn() {
+      return meRecordAgentOwn(meNow.record, meNow.known);
     },
 
     sources() {
       return [...new Set([...PAGE_SOURCES, ...this.widgets.flatMap((w) => WIDGETS[w.type]?.sources || [])])].sort().join(',');
     },
 
+    /** The viewer's own GitHub login (multi-user phase 2): their queue's, else the one their setup read. */
     login() {
-      return home.queue.work?.login || home.setup?.queueLogin || '';
+      return home.queue.work?.login || home.setup?.viewerLogin || '';
     },
 
     /** Whose GitHub the queue is read as, when it is not the viewer's own (one person per cluster). */
@@ -290,6 +322,7 @@ export default {
 
   mounted() {
     this.stopLayout = watchLayout();
+    readMe().catch(() => undefined);
     this.factsTimer = setTimeout(() => {
       this.factsWaited = true;
     }, FACTS_WAIT_MS);
@@ -488,6 +521,14 @@ export default {
         {{ problemLine }}
       </UiText>
       <UiText
+        v-if="unreadLine"
+        size="sm"
+        tone="muted"
+        data-testid="my-work-layout-unread"
+      >
+        {{ unreadLine }}
+      </UiText>
+      <UiText
         v-if="cardError"
         size="sm"
         tone="error"
@@ -553,9 +594,12 @@ export default {
         </Tile>
       </Tiles>
 
-      <!-- Customize (onboarding P4, R14): what can change, how, and that the layout is everyone's. -->
+      <!--
+        Customize (onboarding P4, R14): what can change, how, and that the layout is the person's own. Only for someone
+        with an agent of their own (design B3): it is the agent that changes it.
+      -->
       <Card
-        v-if="drawable && widgets.length"
+        v-if="drawable && widgets.length && agentOwn === true"
         data-testid="my-work-customize-card"
       >
         <Row

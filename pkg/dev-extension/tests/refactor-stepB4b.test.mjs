@@ -712,7 +712,9 @@ test('dev-api\'s routes: the queue from the snapshot, the live read refused off 
   const fns = built({
     autoFresh:        () => {},
     auto,
-    myWorkSide:       side,
+    // Each person's since multi-user P2.9; this rig's one person.
+    myWorkSides:      () => side,
+    partsPerson:      () => null,
     myWorkQueue,
     myWorkReadPath,
     failure,
@@ -735,14 +737,14 @@ test('dev-api\'s routes: the queue from the snapshot, the live read refused off 
   assert.deepEqual(await fns.githubReadFor(new URL('http://d/github/read?path=%2Frepos%2Fo%2Fr%2Fpulls%2F5')), { body: 'now' });
   assert.deepEqual(ghCalls, ['GET /repos/o/r/pulls/5'], 'live, as the caller');
   await assert.rejects(fns.githubReadFor(new URL('http://d/github/read?path=%2Fuser%2Femails')), (e) => e.status === 403);
-  assert.deepEqual(await fns.githubIssuesFor(new URL('http://d/github/issues?repo=o/r&numbers=3,3,x,0,4')), { repo: 'o/r', issues: [{ key: 'o/r#3' }, { key: 'o/r#4' }] });
+  assert.deepEqual(await fns.githubIssuesFor(new URL('http://d/github/issues?repo=o/r&numbers=3,3,x,0,4')), { repo: 'o/r', issues: [{ key: 'o/r#3' }, { key: 'o/r#4' }], unreadable: 0 });
   await assert.rejects(fns.githubIssuesFor(new URL('http://d/github/issues?numbers=3')), (e) => e.status === 400);
 });
 
 test('a page\'s write pulls the poll forward, and a board status it set is on the queue at once', () => {
   const auto = { pollNext: Date.now() + 170_000, rate: { remaining: 4000 } };
   const moved = [];
-  const { myWorkWritten } = built({ auto, myWorkSide: { boardMoved: (...a) => moved.push(a) } }, between('function myWorkWritten(', '/** The Jira queue, held a minute'), ['myWorkWritten']);
+  const { myWorkWritten } = built({ auto, myWorkSides: () => ({ boardMoved: (...a) => moved.push(a) }), partsPerson: () => null }, between('function myWorkWritten(', '/** The Jira queue, held a minute'), ['myWorkWritten']);
 
   myWorkWritten({ method: 'POST', path: '/repos/o/r/pulls/1/merge' }, { answer: {} });
   assert.ok(auto.pollNext <= Date.now() + 5_000, 'within seconds, not three minutes');
@@ -787,7 +789,7 @@ test('the Jira queue: myself and one search per filter, held a minute for every 
     team:      'UI',
   };
   const { myWorkJiraQueue } = built({
-    jiraQueueRead, jiraFetch: jira, jiraBase: () => 'https://jira.example', devSettings: () => ({ jiraQueue: QUEUE }), businessDaysSince: () => 9,
+    jiraQueueRead, jiraFetch: jira, jiraBase: () => 'https://jira.example', devSettings: () => ({ jiraQueue: QUEUE }), businessDaysSince: () => 9, githubOwner: async() => 'local---u-a',
   }, between('const JIRA_QUEUE_HOLD_MS', '/** `?repo=owner/name`'), ['myWorkJiraQueue']);
   const [a, b] = await Promise.all([myWorkJiraQueue(), myWorkJiraQueue()]);
 
@@ -975,9 +977,10 @@ test('the push: a page watching the queue hears it when the poll moves it, and n
   const auto = { state: { github: polled(), status: { github: STATUS_OK } } };
   let reads = 0;
   const { myWorkQueueAnswer } = built({
-    autoFresh:  () => {},
+    autoFresh:   () => {},
     auto,
-    myWorkSide: { sides: async() => ({ pool: POOL, boards: BOARDS }) },
+    myWorkSides: () => ({ sides: async() => ({ pool: POOL, boards: BOARDS }) }),
+    partsPerson: () => null,
     myWorkQueue,
   }, slice('async function myWorkQueueAnswer('), ['myWorkQueueAnswer']);
   const routes = [['GET', /^\/my-work\/queue$/, async() => {
@@ -989,7 +992,7 @@ test('the push: a page watching the queue hears it when the poll moves it, and n
 
   assert.deepEqual(watchable.map((m) => [m[1] ? 'jira' : 'github', Number(m[2])]), [['github', 60], ['jira', 60]], 'both topics are watchable, on a minute\'s floor');
   const hub = built({
-    WATCHABLE: [[/^\/my-work\/queue$/, 60_000]], routes, callerRequest: { run: (req, fn) => fn() }, outboundCalls: { count() {} }, shapeOf: (p) => p, newsOf, HUB_LINGER_MS, hubReadIn,
+    WATCHABLE: [[/^\/my-work\/queue$/, 60_000]], routes, callerRequest: { run: (req, fn) => fn() }, partsPersonOf: async() => {}, outboundCalls: { count() {} }, shapeOf: (p) => p, newsOf, HUB_LINGER_MS, hubReadIn,
     Date: c.Date, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, setImmediate: c.setImmediate,
   }, between('/** How often a page may ask for the same path, at most', '/**\n * The same hub over a plain HTTP response'), ['join', 'leave', 'hubPublish', 'watches']);
   const { myWorkQueuePublish } = built({ hubPublish: hub.hubPublish }, slice('function myWorkQueuePublish('), ['myWorkQueuePublish']);
@@ -1027,7 +1030,8 @@ test('the push: a page watching the queue hears it when the poll moves it, and n
 
   // Where the publishes come from: every poll, and a side read that brought something new.
   assert.match(slice('async function pollGithubEvents('), /autoSaveState\(\);\n\s+\/\/ [^\n]+\n\s+myWorkQueuePublish\(\);\n\s+\}\n\}/);
-  assert.match(server, /const myWorkSide = myWorkReads\(\{\n[\s\S]{0,200}changed: \(\) => myWorkQueuePublish\(\),/);
+  // Each person's side reads since multi-user P2.9, every one of which pushes the queue.
+  assert.match(server, /const myWorkSides = myWorkReadsBy\(\(person\) => myWorkReads\(\{\n[\s\S]{0,250}changed: \(\) => myWorkQueuePublish\(\),/);
   assert.match(slice('function myWorkQueuePublish('), /hubPublish\(\(pathname\) => pathname === '\/my-work\/queue'\);/);
 });
 
@@ -1255,8 +1259,11 @@ test('both size budgets hold, and the queue\'s code is in dev-api\'s bundle and 
   // 42,000 since 2026-12-01: the board read's own builder (myWorkBoardOf, each board's color and link) and Longhorn's
   // headings in myWorkRelatedIssue grew its pieces past 40,000 (40,009). 46,000 the same day: the Workbench's link
   // rules - closingPrs, every issue listed under a Related Issue heading (myWorkRelatedIssues), the timeline PRs by
-  // anyone that link an issue, and the labels the views read - grew them to 44,478.
-  assert.ok(share > 25_000 && share < 46_000, `B4b's pieces: ${ share } bytes`);
+  // anyone that link an issue, and the labels the views read - grew them to 44,478. 46,500 since 2026-12-10: multi-user
+  // P2.10 holds the Jira queue per person (a Map by owner, read as the caller), 45,999 to 46,108. 47,000 the same day:
+  // P2.9 keeps each person's side reads (myWorkReadsBy, read as them), answers a person with no token in the usual
+  // shape, and counts the followed issues the caller cannot read, 46,564.
+  assert.ok(share > 25_000 && share < 47_000, `B4b's pieces: ${ share } bytes`);
   // Step B4c's events shadow came after, then C3's caller gate, C4a's callers' writes and C4b's
   // automation writes, and each is measured out as B4b measured its own (tests/b4c-share.mjs,
   // tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).

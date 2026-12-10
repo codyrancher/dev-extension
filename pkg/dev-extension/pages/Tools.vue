@@ -20,7 +20,10 @@ import { DEV_SOURCES, restSources } from '../ioc';
 import { toolLimit, leaseLeft } from '../tool-limits.mjs';
 import { ago } from '../workspace-rail';
 import { listRanchers } from '../ranchers';
-import { devFetch, globalBrowserUrl, DEV_API } from '../api';
+import {
+  devFetch, globalBrowserUrl, DEV_API, listAllWorkspaces, registrarState, meNow, readMe
+} from '../api';
+import { meRecordKeeps } from '../me-record.mjs';
 import { ask as askConnect } from '../connect';
 import { CONNECTIONS } from '../connections.mjs';
 import { browserSessionLine, browserSessionPreview, BROWSER_SESSION_PATH } from '../browser-session.mjs';
@@ -389,9 +392,7 @@ export default {
     tools() {
       return TOOL_ORDER.map((kind) => {
         const meta = TOOLS[kind];
-        const instances = this.running
-          .filter((tool) => tool.kind === kind && tool.running)
-          .map((inst) => ({ ...inst, key: `${ inst.workspace }/${ inst.kind }` }));
+        const held = this.running.filter((tool) => tool.kind === kind && tool.running);
 
         return {
           kind,
@@ -400,13 +401,20 @@ export default {
           what:        meta.what,
           multitenant: meta.multitenant,
           command:     START_COMMANDS[kind] || '',
-          instances,
-          // The ceiling dev-api holds starts to, and how much of it is taken: a stop in progress
-          // has already given its place back.
+          // From Finish on, only those held by the viewer's own workspaces and those with no owner (P2.13 part 2).
+          instances:   held.filter((inst) => meRecordKeeps(meNow.record, this.workspaceOwners.get(inst.workspace)))
+            .map((inst) => ({ ...inst, key: `${ inst.workspace }/${ inst.kind }` })),
+          // The ceiling dev-api holds starts to, and how much of it is taken by anyone, since the ceiling is the
+          // cluster's: a stop in progress has already given its place back.
           limit:       toolLimit(kind),
-          inUse:       instances.filter((inst) => !inst.removing).length,
+          inUse:       held.filter((inst) => !inst.removing).length,
         };
       });
+    },
+
+    /** Each workspace's owner, by name, from the list dev-api last gave this tab: whose a running tool is. */
+    workspaceOwners() {
+      return new Map((registrarState.list?.workspaces || []).map((w) => [w.name, w.owner || '']));
     },
   },
 
@@ -563,7 +571,10 @@ export default {
       this.readMaster();
 
       try {
-        this.running = await this.sources.allTools();
+        // With the workspaces and GET /me, so a tool is drawn already knowing whose it is.
+        const [tools] = await Promise.all([this.sources.allTools(), listAllWorkspaces().catch(() => []), readMe().catch(() => null)]);
+
+        this.running = tools;
       } catch (e) {
         this.error = e.message || String(e);
       } finally {

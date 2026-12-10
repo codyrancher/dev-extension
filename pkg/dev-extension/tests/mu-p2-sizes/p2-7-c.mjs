@@ -1,5 +1,8 @@
 // What builder C's half of P2.7 added to the three shipped services, in bytes: the agent pod is its person's, and the
-// guard's phase 2 rule. 0 until it is measured.
+// guard's phase 2 rule. Measured (builder C, wave 3, 2026-12-10) against HEAD 15e3526c3f.
+// - devApi 0, aggregator 0, extApi 0: C's half is seed/shell.sh alone, which travels in the agent pod's seed
+//   (seed.generated.ts, page code), 23,719 to 26,321 bytes (+2,602). It changes no hashed file (agent.ts,
+//   agentBootVersion), so the agent pod does not roll for it. dev-api's GET /agent-seed/skills is builder A's.
 // Each builder's half of a shared step has a record of its own, so writing one never touches another's line;
 // tests/multiuser-p2-share.mjs sums every record.
 //

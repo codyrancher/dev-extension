@@ -246,7 +246,7 @@ test('the ship template: named in MESSAGE_TEMPLATES, accepted on POST /workspace
 
   // No repository set, nothing is shipped (409, naming the setting); another repository's checkout is refused (400).
   assert.match(branch, /if \(template === 'ship'\) \{\n[^\n]*\n {4}if \(!releaseRunnerRepo\(\)\) \{\n {6}throw failure\(409, `Nothing is shipped from here: \$\{ devSettingsMissing\('extensionRepo'\) \}`\);\n {4}\}\n {4}if \(repo !== releaseRunnerRepo\(\)\) \{\n {6}throw failure\(400,/);
-  assert.match(branch, /const \[main, index\] = await Promise\.all\(\[releaseRunnerVersionAt\('main'\)\.catch\(\(\) => ''\), releaseRunnerIndex\(\{ fresh: true \}\)\]\);\n\n {4}return releaseRunnerShipPrompt\(\{ workspace, main, newest: index\.newest \}\);/);
+  assert.match(branch, /const \[main, index\] = await Promise\.all\(\[releaseRunnerVersionAt\('main', workspaceOwnerOf\(workspace\) \|\| ''\)\.catch\(\(\) => ''\), releaseRunnerIndex\(\{ fresh: true \}\)\]\);\n\n {4}return releaseRunnerShipPrompt\(\{ workspace, main, newest: index\.newest \}\);/);
   assert.ok(branch.indexOf("template === 'ship'") < branch.indexOf('pr > 0'), 'before the pull-request check: a ship is about no pull request');
 });
 
@@ -328,6 +328,8 @@ function runnerRig({ holder = true } = {}) {
     secretFromStores:      async(key) => ({ GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid' })[key] || '',
     liveSlotBound:         async() => binding.value,
     callerOf:              async() => caller,
+    // The person the Ship's proof names (multi-user P2.12): recorded on the entry, and the lock's.
+    personOf:              async() => ({ owner: 'local---u-ship' }),
     githubRaw:             async(apiPath) => {
       github.reads.push(apiPath);
       const ref = /[?&]ref=([^&]+)/.exec(apiPath)?.[1];
@@ -467,7 +469,7 @@ test('the runner: a shipped sha newer than the index takes the lock and makes Jo
   assert.equal(job.spec.template.spec.initContainers[0].env.find((e) => e.name === 'RELEASE_GIT_HELPER').value, credentialHelperSource({ service: EXT_SERVICES_URL }));
   assert.deepEqual(job.spec.template.spec.initContainers[2].env.filter((e) => /^GIT_/.test(e.name)).map((e) => e.value), ['Owner', 'owner@example.invalid'], 'the charts commit\'s author is the owner\'s GIT_NAME and GIT_EMAIL');
   assert.deepEqual(rig.lock(), {
-    version: '0.3.812', sha: SHA, workspace: WS, namespace: `dev-${ WS }`, job: 'dev-release-0-3-812', by: 'dev-api-test-1', at: rig.lock().at,
+    version: '0.3.812', sha: SHA, workspace: WS, namespace: `dev-${ WS }`, job: 'dev-release-0-3-812', by: 'dev-api-test-1', at: rig.lock().at, owner: 'local---u-ship',
   });
   assert.equal(answer.release.state, 'building');
   assert.equal(answer.release.job, 'dev-release-0-3-812');

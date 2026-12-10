@@ -217,7 +217,8 @@ test('the card\'s prompts are short, the place is said once, and a conversation 
   assert.equal(LAYOUT_PROMPTS.length, 3);
   assert.equal(LAYOUT_PROMPTS[0], 'On My Work, move Dependabot above Workbench');
   assert.ok(LAYOUT_PROMPTS.every((prompt) => !prompt.includes('ConfigMap')), 'the place is said once, under them');
-  assert.equal(LAYOUT_HINT, 'My Work\'s layout is YAML in the ConfigMap dev-system/dev-my-work, key layout.yaml.');
+  // Multi-user phase 2 (P2.13 part 2): the person's own, through dev-api's API, never a ConfigMap.
+  assert.equal(LAYOUT_HINT, 'My Work\'s layout is YAML, each person\'s own: read it with GET $API/prefs/<owner>/layout, write it whole with PUT, and go back to the default with DELETE (<owner> is `curl -s $API/me/owner`).');
   const readme = layoutReadme();
 
   for (const [type, def] of Object.entries(WIDGET_TYPES)) {
@@ -227,8 +228,9 @@ test('the card\'s prompts are short, the place is said once, and a conversation 
     }
   }
   assert.match(readme, /columns: .*Default \[repo, author, ci, updated, issue\] when source is review; \[repo, ci, updated, issue, draft\] when source is mine/);
-  assert.match(readme, /cannot read ConfigMaps in dev-system \(a 403\) gets the default layout, and writing it needs the right to create and update ConfigMaps there/);
-  assert.match(readme, /kubectl -n dev-system create configmap dev-my-work --from-file=layout\.yaml=layout\.yaml --from-file=README=README/);
+  assert.match(readme, /curl -s -X PUT "\$API\/prefs\/\$\(curl -s \$API\/me\/owner\)\/layout" --data-binary @\/tmp\/layout\.yaml/);
+  assert.match(readme, /Writing it needs the right to create and update ConfigMaps in dev-system\. Before writing, run `kubectl auth can-i update configmap\/dev-my-work -n dev-system`/);
+  assert.match(readme, /kubectl -n dev-system create configmap dev-my-work --from-file=layout\.yaml=\/tmp\/layout\.yaml --from-file=README=\/tmp\/README/);
   assert.match(readme, /Keep this text as the ConfigMap's README key/);
   const full = layoutPrompt(LAYOUT_PROMPTS[1], 'v: 1\nwidgets: []\n');
 

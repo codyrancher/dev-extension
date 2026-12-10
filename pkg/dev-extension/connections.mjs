@@ -1024,16 +1024,26 @@ export function connectionExtras(id, { set = false } = {}) {
 }
 
 /**
+ * The rows that exist only for an agent of one's own (design B3, multi-user P2.13): Claude Code (and Antigravity, the
+ * same row's Switch agent), the shared browser's GitHub session and the VPN. Without an agent of one's own they would be
+ * another person's, borrowed, so they are absent.
+ */
+export const CONNECTION_AGENT_ONLY = ['agent', 'browser', 'vpn'];
+
+/**
  * Settings → Connections' groups, from a `{ <id>: state }` map:
  *   - `yours`, `fold`, `shared` kept for compatibility with existing callers/tests
  *   - `services`: grouped by source/service (`GitHub`, `Coding agent`, `Figma`, `AWS`), with any unconnected personal
  *     connections folded under `Not connected yet (N)`, and `SUSE lab` (CONNECTION_SUSE_LAB, connected or not) last
  *     while `lab` is on; `lab` is that group's rows. The SUSE lab rows are never in `yours` or `fold`.
+ *   - `agentOwn`: whether the person has an agent of their own (setup-status.ts); anything but true leaves out
+ *     CONNECTION_AGENT_ONLY, null (not known yet) included, so they never flash in and out.
  */
 export function connectionGroups(states = {}, {
-  admin = false, settings = {}, now = Date.now(), lab = true,
+  admin = false, settings = {}, now = Date.now(), lab = true, agentOwn = true,
 } = {}) {
-  const all = CONNECTION_ORDER.map((id) => connectionRow(id, { ...(states[id] || {}), admin, settings, now })).filter(Boolean);
+  const absent = agentOwn === true ? [] : CONNECTION_AGENT_ONLY;
+  const all = CONNECTION_ORDER.filter((id) => !absent.includes(id)).map((id) => connectionRow(id, { ...(states[id] || {}), admin, settings, now })).filter(Boolean);
   // The SUSE lab connections are in their own group, connected or not, and nowhere at all while it is off (C7).
   const labRows = lab ? all.filter((r) => CONNECTION_SUSE_LAB.includes(r.id)) : [];
   const rows = all.filter((r) => !CONNECTION_SUSE_LAB.includes(r.id));
@@ -1051,7 +1061,7 @@ export function connectionGroups(states = {}, {
     fold = fold.filter((r) => r.id !== 'agent');
   }
   const shared = ['browser', 'rancher-oauth']
-    .filter((id) => !!states[id])
+    .filter((id) => !!states[id] && !absent.includes(id))
     .map((id) => connectionSharedRow(id, {
       ...(states[id] || {}), admin, settings, now,
     }))

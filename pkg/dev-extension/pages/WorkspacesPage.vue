@@ -19,8 +19,9 @@ import ask from '../components/ask';
 import { NarrowMixin } from '../design/narrow';
 import { everyWhileShown } from '../read-pacing.mjs';
 import {
-  listAllWorkspaces, takeRegistrar, registrarState, deleteWorkspace, setWorkspaceRunning,
+  listAllWorkspaces, takeRegistrar, registrarState, deleteWorkspace, setWorkspaceRunning, meNow, readMe,
 } from '../api';
+import { meRecordKeeps } from '../me-record.mjs';
 import { listApps } from '../apps';
 import { watch } from '../events';
 import { onConversations, restConversation } from '../conversations';
@@ -111,7 +112,10 @@ export default {
       return PREVIEW === 'loading' || !this.listed || !this.appsRead || (!grouped && !this.waited && this.workspaces.length > 0);
     },
 
-    /** Every workspace as a row, in no order yet. */
+    /**
+     * Every workspace as a row, in no order yet: from Finish on, only the viewer's own and those with no owner
+     * (P2.13 part 2, me-record.mjs meRecordKeeps), which are what dev-api lets them open.
+     */
     rows() {
       if (PREVIEW === 'none') {
         return [];
@@ -120,7 +124,7 @@ export default {
       const conversations = this.heard ? (this.heard.conversations || []) : null;
 
       return this.workspaces
-        .filter((workspace) => isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
+        .filter((workspace) => meRecordKeeps(meNow.record, workspace.owner) && isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
         .map((workspace) => this.rowOf(workspace, conversations));
     },
 
@@ -188,6 +192,7 @@ export default {
   },
 
   mounted() {
+    readMe().catch(() => null);
     this.stopHeard = onConversations((answer) => {
       this.heard = answer;
     });

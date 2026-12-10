@@ -1009,6 +1009,8 @@ function verifyRig({
     releaseRunnerIndex:        async() => ({ versions: index, newest: index[0], error: '' }),
     releaseRunnerPass:         async() => {},
     secretFromStores:          async(key) => store[key] || '',
+    // Ship's check reads the workspace owner's store (multi-user P2.12); this rig's store is nobody's in particular.
+    workspaceOwnerOf:          () => '',
     failure:                   (status, message) => fail(status, message),
     setTimeout:                (fn, ms) => {
       rig.timers.push(ms);

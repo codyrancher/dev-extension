@@ -94,6 +94,25 @@ export function finishUpdateUndoable(migrations) {
   return FINISH_UPDATE_UNDO && !!adopt && adopt.applied === true && !adopt.setup && !finishUpdateLeft(list) && !list.some((e) => e?.running);
 }
 
+/**
+ * What Undo asks one step's restore for (2.8; phase2-checks "Finish on N=14"): exactly the runner's `restorable`, the
+ * items whose newest apply is not yet put back, from whichever kept plan run applied them. What never applied (an
+ * apply that failed or never ran) is not on it, so it is never Undo's to put back, nor an Undo failure.
+ */
+export function finishUpdateUndoAsk(entry) {
+  return (Array.isArray(entry?.restorable) ? entry.restorable : []).filter((id) => typeof id === 'string' && id);
+}
+
+/**
+ * What a step's restore left in place, `[{ id, why }]`: each asked item still `restorable` afterwards, with the
+ * runner's `restoreFailed` reason. A failed restore stays restorable, so Try again asks for it again.
+ */
+export function finishUpdateUndoFailed(after, ids) {
+  const left = new Set(Array.isArray(after?.restorable) ? after.restorable : []);
+
+  return (ids || []).filter((id) => left.has(id)).map((id) => ({ id, why: String(after?.restoreFailed?.[id] || '') }));
+}
+
 /** The entries Finish plans and applies, in registry order: every one that is not applied. */
 export function finishUpdatePending(migrations) {
   return (Array.isArray(migrations) ? migrations : []).filter((e) => e && e.applied !== true);
@@ -204,15 +223,10 @@ export function finishUpdateCountsDiffer(before, after) {
   return null;
 }
 
-/**
- * A reason as the sheet may quote it: dev-api's words, cut short, with any hash in them cut out, since a report's
- * hash is the verifier's and never the person's (P2.13 part 3's copy test).
- */
-export function finishUpdateQuote(reason) {
-  return String(reason || '').replace(/\b[0-9a-f]{16,64}\b/gi, '…').replace(/\s+/g, ' ').trim().slice(0, 240);
-}
-
 // ── The words ────────────────────────────────────────────────────────────────────────────────────────
+
+/** The Undo states' title (the designer's captures review, M3): what that sheet is, not the step it undoes. */
+export const FINISH_UPDATE_UNDO_TITLE = 'Undo finishing the update';
 
 /** Whose the work or the agent becomes: "yours", or "Alex Chen's". */
 function finishUpdateWhose(name, mine) {
@@ -225,7 +239,7 @@ function finishUpdateWhose(name, mine) {
  * changed, differ, me, undo, backTo }`.
  *
  * Blocks: `{ kind: 'text'|'secondary'|'heading'|'muted', text }`, `{ kind: 'facts', rows }`, `{ kind: 'loading', text }`,
- * `{ kind: 'status', state, text, strong?, quote?, fix? }`, `{ kind: 'progress', value, max }` and
+ * `{ kind: 'status', state, text, strong?, fix? }`, `{ kind: 'progress', value, max }` and
  * `{ kind: 'chooser', label, hint, options: [{ value, label }], value }`. The face: `{ face: { id, label }, faceOff,
  * busy, done, doneLabel, caret }`.
  */
@@ -247,7 +261,7 @@ export function finishUpdateSheet(run) {
   const head = () => {
     if (setup) {
       blocks.push({ kind: 'text', text: 'This step says whose the agent on this Rancher is.' });
-      blocks.push({ kind: 'secondary', text: person && !mine ? `It acts as ${ person.name }, with their access, until each person gets an agent of their own in a later update.` : 'It acts as you, with your access, until each person gets an agent of their own in a later update.' });
+      blocks.push({ kind: 'secondary', text: person && !mine ? `It acts as ${ person.name }, with their access, until each person has an agent of their own.` : 'It acts as you, with your access, until each person has an agent of their own.' });
 
       return;
     }
@@ -287,17 +301,18 @@ export function finishUpdateSheet(run) {
     break;
   case 'could-not-plan':
     blocks.push({
-      kind: 'status', state: 'error', text: 'Workbench could not check what is on this Rancher.', quote: finishUpdateQuote(r.reason), fix: 'Nothing has changed.',
+      kind: 'status', state: 'error', text: 'Workbench could not check what is on this Rancher.', fix: 'Nothing has changed.',
     });
     out.face = { id: 'plan', label: 'Try again' };
     break;
   case 'planned':
   case 'choose':
   case 'changed':
+    head();
+    // After the sheet's two lines, which say what it is (the designer's captures review, M4), before what it shows.
     if (r.changed || r.state === 'changed') {
       blocks.push({ kind: 'status', state: 'info', text: 'Something changed while this was open. The numbers are new.' });
     }
-    head();
     chooser();
     counts();
     out.faceOff = choice.candidates.length > 0 && !picked;
@@ -345,13 +360,13 @@ export function finishUpdateSheet(run) {
   case 'failed':
     if (setup) {
       blocks.push({
-        kind: 'status', state: 'error', strong: true, text: 'Setup didn\'t finish.', quote: finishUpdateQuote(r.reason), fix: 'Nothing was changed. Try again.',
+        kind: 'status', state: 'error', strong: true, text: 'Setup didn\'t finish.', fix: 'Nothing was changed. Try again.',
       });
     } else {
       const at = r.failedAt || step;
 
       blocks.push({
-        kind: 'status', state: 'error', strong: true, text: `The update stopped at step ${ at } of ${ total }.`, quote: finishUpdateQuote(r.reason), fix: `Nothing was lost. Try again carries on from step ${ at }.`,
+        kind: 'status', state: 'error', strong: true, text: `The update stopped at step ${ at } of ${ total }.`, fix: `Nothing was lost. Try again carries on from step ${ at }.`,
       });
       // Offered at any step, as design 2.1 draws it: a step that stopped partway may have finished some of its items.
       if (undo) {
@@ -362,21 +377,29 @@ export function finishUpdateSheet(run) {
     }
     out.face = { id: 'finish', label: 'Try again' };
     break;
+  // The Undo states are a sheet of their own (the designer's captures review, M3): its own title and its two lines,
+  // and once undone, what is true now rather than a warning about what was already done.
   case 'undo':
   case 'undoing':
-  case 'undone':
-    blocks.push({ kind: 'status', state: 'warn', text: 'Undo goes back to how Workbench worked before this step. Nothing is deleted.' });
+    out.title = FINISH_UPDATE_UNDO_TITLE;
+    blocks.push({ kind: 'text', text: 'This undoes the update\'s last step.' });
+    blocks.push({ kind: 'secondary', text: 'Until someone finishes it again, Workbench works as it did before. Nothing is deleted.' });
     out.face = { id: 'undo-confirmed', label: r.state === 'undoing' ? 'Undoing…' : 'Undo' };
     out.busy = r.state === 'undoing';
-    if (r.state === 'undone') {
-      out.face = { id: 'close', label: 'Undone' };
-      out.done = true;
-      out.doneLabel = 'Undone';
-    }
+    break;
+  case 'undone':
+    out.title = FINISH_UPDATE_UNDO_TITLE;
+    blocks.push({
+      kind: 'status', state: 'ok', strong: true, text: 'The last step is undone.', fix: 'Workbench works as it did before. You can finish the update again from Settings.',
+    });
+    out.face = { id: 'close', label: 'Undone' };
+    out.done = true;
+    out.doneLabel = 'Undone';
     break;
   case 'undo-failed':
+    out.title = FINISH_UPDATE_UNDO_TITLE;
     blocks.push({
-      kind: 'status', state: 'error', strong: true, text: 'Undo didn\'t finish.', quote: finishUpdateQuote(r.reason), fix: 'Nothing was deleted. Try again carries on.',
+      kind: 'status', state: 'error', strong: true, text: 'Undo didn\'t finish.', fix: 'Nothing was deleted. Try again carries on.',
     });
     out.face = { id: 'undo-confirmed', label: 'Try again' };
     break;

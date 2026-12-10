@@ -15,7 +15,9 @@
 // the person's preferences (`prefs.inbox`) and in this browser until dev-api keeps that field.
 import { reactive, watch as vueWatch } from 'vue';
 import { installState, retryClusterInstall } from './install-state';
-import { probeDevApiHealth, currentOwner, releasePin, OUR_VERSION } from './api';
+import {
+  probeDevApiHealth, currentOwner, releasePin, OUR_VERSION, meNow, readMe,
+} from './api';
 import { watchSetupStatus, setupHealth } from './setup-status';
 import { releaseNotice, watchReleaseNotice } from './release-notice';
 import { readAgentCredential, renewAgentCredential } from './credential';
@@ -25,7 +27,9 @@ import { promptForSecret } from './secret-prompt';
 import { onPrefs, readPrefs, patchPrefs, PrefsOp } from './prefs';
 import { watch as watchApi } from './events';
 import { readKept, writeKept } from './page-memory.mjs';
-import { inboxItems, inboxView as viewOf, inboxLater } from './inbox-items.mjs';
+import {
+  inboxItems, inboxView as viewOf, inboxLater, inboxPreview,
+} from './inbox-items.mjs';
 import { inboxStateMerge, inboxStateMark, inboxStateCarryOver, inboxSeen } from './inbox-state.mjs';
 import { liveDiffers } from './live-differs.mjs';
 import { storeScopeRun } from './store-scope.mjs';
@@ -68,6 +72,8 @@ const src = reactive<{
 
 const listeners = new Set<(view: Json) => void>();
 let started = false;
+/** `?inbox-preview=` (inbox-items.mjs inboxPreview): one of phase 2's items from fixtures, for captures. Its press does nothing. */
+const PREVIEW = inboxPreview(typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('inbox-preview') || '');
 let carried = false;
 
 function localKey(): string {
@@ -143,10 +149,11 @@ function carriedMarks(items: Json[], marks: Record<string, Mark>): Record<string
 function recompute(): void {
   const vpnAsk = src.asked.vpn;
   const signinAsk = src.asked.signin;
+  const health = src.setup ? setupHealth() : null;
   const items = inboxItems({
     install:       installState,
     setup:         src.setup,
-    health:        src.setup ? setupHealth() : null,
+    health:        PREVIEW?.people ? { ...(health || {}), people: PREVIEW.people } : health,
     update:        { ours: OUR_VERSION, installed: releaseNotice.installed, release: releaseNotice.release },
     credential:    src.credential,
     connections:   src.connections,
@@ -159,6 +166,8 @@ function recompute(): void {
     liveDiff:      liveDiffNow(),
     announcements: shippedAnnouncements(),
     version:       versionItem(),
+    me:            PREVIEW?.me || meNow.record,
+    agentOwn:      src.setup ? src.setup.agentOwn : null,
     now:           src.now,
   });
 
@@ -341,7 +350,8 @@ function follow(): void {
   setInterval(() => {
     src.now = Date.now();
   }, 60_000);
-  vueWatch([() => installState.phase, () => installState.devApiReachable, () => installState.steps.map((s) => `${ s.status }${ s.stuck }`).join(), () => releaseNotice.installed, () => releaseNotice.release, src], recompute, { deep: true });
+  readMe().catch(() => undefined);
+  vueWatch([() => meNow.known, () => meNow.record, () => installState.admin, () => installState.phase, () => installState.devApiReachable, () => installState.steps.map((s) => `${ s.status }${ s.stuck }`).join(), () => releaseNotice.installed, () => releaseNotice.release, src], recompute, { deep: true });
   // The version item moves with its own reads (release-updates.ts); only a change to what it says is a recompute.
   vueWatch(() => {
     void updates.now;
@@ -502,6 +512,10 @@ function router(): Json {
 /** Do what an item's button says. Resolves true when it is done, so the bell can say "Done" before the item goes. */
 export async function runInboxAction(item: Json): Promise<boolean> {
   const action = item?.action || {};
+
+  if (PREVIEW && /^(people-|finished-by$)/.test(String(item?.id || ''))) {
+    return true;
+  }
 
   switch (action.id) {
   case 'retry':

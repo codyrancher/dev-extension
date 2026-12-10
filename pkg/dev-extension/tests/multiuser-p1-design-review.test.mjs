@@ -140,7 +140,7 @@ test('the workspace page: absent, refused or no Installations is "can\'t open"; 
 test('the workspace page draws "can\'t open" with the review\'s words, one primary choice, and no "no workspace" banner', () => {
   const source = read('pages/WorkspaceDetail.vue');
   const template = templateOf(source);
-  const head = '<Box\n    v-else-if="!workspace && !(restarting && startInput)"';
+  const head = '<Box\n    v-else-if="notYours || (!workspace && !(restarting && startInput))"';
   const state = sliceOf(template, head, '\n  </Box>\n');
 
   // Decided before the start view: with no workspace, only a lookup nobody answered (`restarting`, which refresh never
@@ -149,19 +149,21 @@ test('the workspace page draws "can\'t open" with the review\'s words, one prima
   assert.ok(template.indexOf('<WorkspaceStart') > template.indexOf(head), 'no start view is drawn before can\'t open is decided');
   assert.match(template, /\n  <\/Box>\n  <!--[^\n]*F\. -->\n  <WorkspaceStart\n    v-else-if="!workspace"\n    :input="startInput"\n  \/>/);
   // eslint-disable-next-line no-new-func
-  const cantOpenWhen = new Function('workspace', 'restarting', 'startInput', `return ${ /v-else-if="([^"]+)"/.exec(head)[1] };`);
+  const cantOpenWhen = new Function('workspace', 'restarting', 'startInput', 'notYours = false', `return ${ /v-else-if="([^"]+)"/.exec(head)[1] };`);
 
   for (const startInput of [null, { kind: 'start', name: 'lte-x', refused: { message: 'no' } }, { kind: 'start', name: 'lte-x', verdict: null }]) {
     assert.equal(cantOpenWhen(null, false, startInput), true, `refused or absent, with ${ JSON.stringify(startInput) }`);
   }
   assert.equal(cantOpenWhen(null, true, { kind: 'waiting', name: 'lte-x', since: 1 }), false, 'no answer waits, as F');
+  // Multi-user phase 2 (P2.13 part 2): someone else's is the same state, whatever else the page holds.
+  assert.equal(cantOpenWhen({ name: 'lte-x' }, true, { kind: 'waiting', name: 'lte-x', since: 1 }, true), true, 'someone else\'s');
   assert.match(sliceOf(source, '    startInput() {', '\n    },\n'), /if \(this\.restarting && \(!this\.workspace \|\| this\.notReady\)\) \{\n\s+return \{ kind: 'waiting', name, since: this\.restartingSince \};/);
   assert.doesNotMatch(source, /is restarting`/);
   const cantOpen = sliceOf(state, '<UiEmptyState\n', '</UiEmptyState>');
 
   assert.match(cantOpen, /\n\s+icon="icon-folder"\n/);
   assert.match(cantOpen, /\n\s+title="You can't open this workspace"\n/);
-  assert.match(cantOpen, /\n\s+description="It isn't here, or it isn't shared with you\."\n/);
+  assert.match(cantOpen, /\n\s+description="It isn't here, or it isn't yours\."\n/);
   assert.match(cantOpen, /\n\s+fill\n/);
   assert.match(cantOpen, /<template #actions>\s+<UiSplitButton\n\s+variant="primary"\n\s+:options="\[\{ id: 'workspaces', label: 'Go to your workspaces', icon: 'icon-folder' \}\]"\n\s+label="Go to your workspaces"[\s\S]*@pick="goToWorkspaces"\n\s+>\n\s+Go to your workspaces\n\s+<\/UiSplitButton>/);
   assert.doesNotMatch(source, /There is no workspace called/);
@@ -180,7 +182,7 @@ async function noteLoad() {
   const mod = await load([
     'export const stubs: any = {};',
     'const ref = (value: any) => ({ value });',
-    'const unreadable = ref(\'\'); const refused = ref(false); const isNew = ref(false); const loaded = ref(false);',
+    'const unreadable = ref(\'\'); const cantOpen = ref(false); const isNew = ref(false); const loaded = ref(false);',
     'const wasDeleted = ref(false); const highlightLineKey = ref(null);',
     'const route = ref({ query: {} }); const props = { noteId: \'n1\' };',
     'const NO_SUCH_NOTE = \'No such note.\';',
@@ -188,15 +190,16 @@ async function noteLoad() {
     'const api = { getNote: (id: string) => stubs.getNote(id) };',
     'const take = (note: any) => { stubs.taken = note; };',
     'const notesStore = { upsert() {} };',
+    sliceOf(source, 'function asksNew(): boolean {'),
     body,
     'export { load };',
-    'export const state = () => ({ unreadable: unreadable.value, refused: refused.value, isNew: isNew.value, loaded: loaded.value });',
+    'export const state = () => ({ unreadable: unreadable.value, refused: cantOpen.value, isNew: isNew.value, loaded: loaded.value });',
     // The page keys the view by the note's id, so each open starts from nothing.
-    'export const reset = () => { unreadable.value = \'\'; refused.value = false; isNew.value = false; loaded.value = false; };',
+    'export const reset = (query: any) => { unreadable.value = \'\'; cantOpen.value = false; isNew.value = false; loaded.value = false; route.value = { query }; };',
   ].join('\n'), 'ts');
 
-  return async(getNote) => {
-    mod.reset();
+  return async(getNote, query = {}) => {
+    mod.reset(query);
     mod.stubs.getNote = getNote;
     await mod.load();
 
@@ -204,15 +207,19 @@ async function noteLoad() {
   };
 }
 
-test('the note page: a 403 is "can\'t open"; other failures keep Try again; an unused id opens the empty editor', async() => {
+test('the note page: a 403 is "can\'t open"; other failures keep Try again; an unused id opens the empty editor only as a new note', async() => {
   const run = await noteLoad();
 
   assert.deepEqual(await run(async() => Promise.reject(fail(403))), {
     unreadable: '', refused: true, isNew: false, loaded: false,
   }, 'refused, whether or not the note is there');
-  assert.deepEqual(await run(async() => Promise.reject(Object.assign(new Error('No such note.'), { status: 404 }))), {
+  assert.deepEqual(await run(async() => Promise.reject(Object.assign(new Error('No such note.'), { status: 404 })), { new: '1' }), {
     unreadable: '', refused: false, isNew: true, loaded: true,
-  }, 'an unused id: the empty editor, as a new note starts');
+  }, 'an unused id with New note\'s `new=1`: the empty editor, as a new note starts');
+  // Multi-user phase 2 (P2.13 part 2): without `new=1` it is somebody else's, or gone, and "can't open" too.
+  assert.deepEqual(await run(async() => Promise.reject(Object.assign(new Error('No such note.'), { status: 404 }))), {
+    unreadable: '', refused: true, isNew: false, loaded: false,
+  }, 'an unknown id without `new=1`');
   assert.deepEqual(await run(async() => Promise.reject(fail(503))), {
     unreadable: 'HTTP 503', refused: false, isNew: false, loaded: false,
   }, 'no answer: the error and Try again');
@@ -224,9 +231,9 @@ test('the note page: a 403 is "can\'t open"; other failures keep Try again; an u
 test('the note page draws "can\'t open" with the review\'s words, before Try again, and no Strata banner over it', () => {
   const source = read('components/strata/NoteView.vue');
   const template = templateOf(source);
-  const refusedAt = template.indexOf('v-else-if="refused"');
+  const refusedAt = template.indexOf('v-else-if="cantOpen"');
   const unreadableAt = template.indexOf('v-else-if="unreadable"');
-  const cantOpen = sliceOf(template, '<UiEmptyState\n    v-else-if="refused"', '</UiEmptyState>');
+  const cantOpen = sliceOf(template, '<UiEmptyState\n    v-else-if="cantOpen"', '</UiEmptyState>');
 
   assert.ok(template.indexOf('v-if="loaded"') < refusedAt && refusedAt < unreadableAt, 'loaded, then refused, then the error with Try again');
   assert.match(cantOpen, /\n\s+icon="icon-file"\n\s+title="You can't open this note"\n\s+description="It isn't here, or it isn't yours\."\n\s+fill\n/);

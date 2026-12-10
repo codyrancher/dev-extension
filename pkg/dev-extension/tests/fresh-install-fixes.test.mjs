@@ -306,9 +306,10 @@ test('W3: a new Rancher has no backup target until one is chosen, keeping notes 
   const server = read('dev-api/server.mjs');
 
   assert.doesNotMatch(server, /login \? `\$\{ login \}\/strata` : ''/, 'no <login>/strata default');
-  assert.match(server, /return state\.local \? '' : \(state\.repo \|\| ''\)\.trim\(\) \|\| \(process\.env\.STRATA_BACKUP_REPO \|\| ''\)\.trim\(\);/);
-  assert.match(server, /if \(body\?\.local === true\) \{\n\s+strataBackupLocal\(\);/);
-  assert.match(server, /if \(state\.local \|\| !strataBackupRepo\(''\)\) \{\n\s+return;/, 'nothing is due');
+  // Per person since multi-user P2.8: the env stands for a choice only for the adopted person.
+  assert.match(server, /return state\.local \? '' : \(state\.repo \|\| ''\)\.trim\(\) \|\| \(strataBackupEnvFor\(person\) \? \(process\.env\.STRATA_BACKUP_REPO \|\| ''\)\.trim\(\) : ''\);/);
+  assert.match(server, /if \(body\?\.local === true\) \{\n\s+strataBackupLocal\(place\.dir\);/);
+  assert.match(server, /if \(state\.local \|\| !strataBackupRepo\(\{ dir, person \}, ''\)\) \{\n\s+return;/, 'nothing is due');
 });
 
 test('W3: another Rancher\'s notes are told by strata.json\'s `rancher`, and a repository holding them is refused before anything is written', async() => {

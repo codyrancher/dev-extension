@@ -668,6 +668,7 @@ function preparing({ helper, owner = 'alice' }) {
     baseScript:         () => 'BASE',
     seedMark:           () => 'v1',
     seedVersion:        async() => 'v1',
+    workspacePersonOf:  async() => null,
     seedCurrent:        () => true,
     seedCheckScript:    () => 'SEEDCHECK',
     seedScript:         () => 'SEED',

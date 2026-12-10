@@ -706,6 +706,8 @@ function devApiJira({ extServices, owner = '', disk = {} }) {
     failure,
     process:            { env: {} },
     reviewStore:        () => '/store',
+    partsRoot:          () => '/store',
+    partsPerson:        () => null,
     readStoreDoc:       (file) => disk[file] ?? null,
     writeStoreDoc:      (file, value) => {
       disk[file] = value;
@@ -720,6 +722,8 @@ function devApiJira({ extServices, owner = '', disk = {} }) {
       jiraBase: 'https://jira.example.com', jiraQueue: { teamField: 'customfield_10001', team: 'UI' }, jiraTriageOwner: { login: 'triage-lead', label: 'Triage Lead' },
     }),
     devSettingsMissing,
+    // The Lab's page hold, made as the section is evaluated (multi-user P2.12): not this test's.
+    labPagesBy:         () => async() => ({}),
   };
   // The client ends where the Releases page's reads begin: they are another reader of Confluence, not the client, and
   // their caches are made when the section is evaluated.

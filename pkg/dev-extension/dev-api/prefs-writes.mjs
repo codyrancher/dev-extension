@@ -20,6 +20,10 @@
 // C4a's `PUT /prefs/<owner>` stays for one release, for tabs on an older release (caller-writes.mjs); the
 // ConfigMap's shape, its labels and its writer annotation are C4a's, built by the same function.
 //
+// Since multi-user phase 2 (P2.11, pm round 4 B1) the document is where the person's record says: `dev-u-<id>/prefs`
+// once its `moved` has `prefs`, `dev-prefs-<owner>` here before that, for the legacy record and for anyone with none.
+// A write and the read after it go to the same place, so a person moved by person-docs is not written behind it.
+//
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with
 // `prefsWrite`/`PREFS_WRITE_`.
 import { callerWritePrefs, callerWriteName } from './caller-writes.mjs';
@@ -41,13 +45,24 @@ export function prefsWriteStored(cm) {
 
 /**
  * The routes, given server.mjs's apiserver client (`k8s(path, init)`, throwing an Error with the status),
- * its namespace, its `failure(status, message)`, and `publish(owner)`, which tells the hub that
- * `/prefs/<owner>` has moved.
+ * its namespace, its `failure(status, message)`, `publish(owner)`, which tells the hub that
+ * `/prefs/<owner>` has moved, and `scopeOf(owner)`, the person scope (person-scope.mjs) an owner name is, or null.
  */
 export function prefsWritesFor({
-  k8s, namespace, failure, publish = () => {},
+  k8s, namespace, failure, publish = () => {}, scopeOf = async() => null,
 }) {
-  const at = `/api/v1/namespaces/${ namespace }/configmaps`;
+  /** Where `owner`'s document is: their own namespace's once `scope` has `prefs` moved, else `dev-prefs-<owner>` here. */
+  function placeOf(owner, scope) {
+    if (scope?.namespace && scope.moved('prefs')) {
+      return {
+        at: `/api/v1/namespaces/${ scope.namespace }/configmaps`, namespace: scope.namespace, name: 'prefs', owner: scope.owner || owner,
+      };
+    }
+
+    return {
+      at: `/api/v1/namespaces/${ namespace }/configmaps`, namespace, name: `dev-prefs-${ owner }`, owner,
+    };
+  }
   /** The last write queued per document: the next one starts when it has finished, however it finished. */
   const turns = new Map();
 
@@ -65,10 +80,11 @@ export function prefsWritesFor({
     return run;
   }
 
-  const stored = (name) => k8s(`${ at }/${ name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  const stored = (place) => k8s(`${ place.at }/${ place.name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
 
-  async function read(owner) {
-    return { prefs: prefsWriteStored(await stored(`dev-prefs-${ owner }`)) };
+  /** `{ prefs }` where they are now; `scope` null reads the old place whoever's it is (the counts list those). */
+  async function read(owner, scope) {
+    return { prefs: prefsWriteStored(await stored(placeOf(owner, scope === undefined ? await scopeOf(owner) : scope))) };
   }
 
   async function patch(owner, body, req) {
@@ -78,10 +94,11 @@ export function prefsWritesFor({
     if (wrong) {
       throw failure(400, wrong);
     }
-    const name = `dev-prefs-${ owner }`;
-    const answer = await inTurn(name, async() => {
+    const place = placeOf(owner, await scopeOf(owner));
+    const { at, name } = place;
+    const answer = await inTurn(`${ place.namespace }/${ name }`, async() => {
       for (let tries = 1; tries <= PREFS_WRITE_TRIES; tries++) {
-        const existing = await stored(name);
+        const existing = await stored(place);
         const before = prefsWriteStored(existing);
         const prefs = prefsPatchApply(before, ops);
 
@@ -94,7 +111,7 @@ export function prefsWritesFor({
         // because C4a's merge lays fields over what is stored and a field an operation deleted must stay
         // deleted.
         const made = callerWritePrefs(existing && { ...existing, data: { ...existing.data, 'prefs.json': '{}' } }, prefs, {
-          namespace, name, owner, who: callerWriteName(req),
+          namespace: place.namespace, name, owner: place.owner, who: callerWriteName(req),
         });
 
         try {

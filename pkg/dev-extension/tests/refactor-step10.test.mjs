@@ -570,7 +570,8 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     downstream:  api.kind('/api/v1/namespaces/dev-system/configmaps', { field: 'metadata.name=dev-workspaces-downstream' }, [named('dev-workspaces-downstream', { namespace: 'dev-system' })]),
     terminals:   api.kind('/api/v1/configmaps', { field: 'metadata.name=dev-terminal' }, local.map((n) => objects.find((o) => o.instance.metadata.name === n).terminal)),
     tools:       api.kind('/api/v1/namespaces', { label: TOOL }, tools.map(([ws, kind]) => named(`${ ws }-${ kind }`, { labels: { [TOOL]: kind, [TOOL_OF]: ws } }))),
-    defs:        api.kind('/api/v1/namespaces/dev-system/configmaps', { label: 'dev.rancher.io/kind=agent' }, defs.map((d) => ({ metadata: { name: `dev-agent-${ d.name }`, namespace: 'dev-system' }, data: { 'agent.json': JSON.stringify(d) } }))),
+    // Every namespace's since multi-user P2.9 (each moved person's definitions are in theirs); dev-system's here.
+    defs:        api.kind('/api/v1/configmaps', { label: 'dev.rancher.io/kind=agent' }, defs.map((d) => ({ metadata: { name: `dev-agent-${ d.name }`, namespace: 'dev-system' }, data: { 'agent.json': JSON.stringify(d) } }))),
     // Since step 11 the Apps too, whose changes render their Installations again (tests/refactor-step11.test.mjs).
     apps:        api.kind('/apis/appsplus.io/v1alpha1/apps', {}, []),
     // The teardown's own LISTs, which stay (a minute apart): the Fleet layer and the bindings.
@@ -633,6 +634,9 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     DEFAULT_REPO:       'rancher/dashboard',
     AUTOMATION_RE:      /^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$/,
     auto:               { defs: { at: 0, list: [], version: -1 }, holder: true },
+    // Nobody's definitions (dev-system's), as phase 1 had them: multi-user P2.9 reads the acting person's.
+    people:             { scope: () => null },
+    partsPerson:        () => null,
     withoutReviewAction: (d) => d,
     failure:            (status, message) => Object.assign(new Error(message), { status }),
     workspaceDirs:      () => [...local],
@@ -711,7 +715,7 @@ test('dev-api watches the eight kinds the loops read, each with its own selector
     assert.deepEqual(watched, [
       '/api/v1/configmaps?fieldSelector=metadata.name%3Ddev-terminal',
       '/api/v1/namespaces/dev-system/configmaps?fieldSelector=metadata.name%3Ddev-workspaces-downstream',
-      '/api/v1/namespaces/dev-system/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent',
+      '/api/v1/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent',
       '/api/v1/namespaces?labelSelector=dev.rancher.io%2Ftool',
       '/api/v1/namespaces?labelSelector=dev.rancher.io%2Fworkspace',
       '/api/v1/pods?labelSelector=dev.rancher.io%2Fworkspace',

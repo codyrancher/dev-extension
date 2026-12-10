@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
-  finishUpdateSheet, finishUpdatePreview, finishUpdateTiles, finishUpdateTilesLine, finishUpdateChoice, finishUpdateCountsDiffer, finishUpdateQuote,
+  finishUpdateSheet, finishUpdatePreview, finishUpdateTiles, finishUpdateTilesLine, finishUpdateChoice, finishUpdateCountsDiffer, FINISH_UPDATE_UNDO_TITLE,
   finishUpdateLeft, finishUpdateHeld, finishUpdateNeedsOf, finishUpdateUndoable, finishUpdateFormFrom, finishUpdateVersion, finishUpdatePanel,
   finishUpdateCard, finishUpdateReadyLine, finishUpdateFinishedBy, FINISH_UPDATE_STATES, FINISH_UPDATE_SETUP_STATES,
 } from '../finish-update.mjs';
@@ -88,6 +88,11 @@ test('each state of the sheet says design 2.1\'s words, in its update form', () 
   assert.equal(picked.faceOff, false);
   assert.match(sheetWords(picked).join('\n'), /Everything here today becomes yours\.[\s\S]*What becomes yours/, 'the presser picked is "yours"');
   assert.match(words('changed'), /Something changed while this was open\. The numbers are new\./);
+  // After the sheet's two lines, which say what it is, and before what it shows (the designer's captures review, M4).
+  const changed = by.changed.blocks.map((b) => b.text || b.kind);
+
+  assert.deepEqual(changed.slice(0, 3), ['This step says whose the work on this Rancher is.', by.changed.blocks[1].text, 'Something changed while this was open. The numbers are new.']);
+  assert.ok(changed.indexOf('Something changed while this was open. The numbers are new.') < changed.indexOf('facts'), 'before the tiles');
   assert.match(words('running'), /Finishing the update…[\s\S]*Step 2 of 5\. Keep this page open until it's done\./);
   assert.deepEqual(by.running.blocks.find((b) => b.kind === 'progress'), { kind: 'progress', value: 1, max: 5 });
   assert.equal(by.running.busy, true);
@@ -102,10 +107,27 @@ test('each state of the sheet says design 2.1\'s words, in its update form', () 
   assert.equal(by.failed.face.label, 'Try again');
   assert.deepEqual(by.failed.caret, [{ id: 'undo', label: 'Undo the steps that finished' }]);
   assert.deepEqual(finishUpdateSheet({ ...finishUpdatePreview('failed'), failedAt: 1 }).caret, by.failed.caret, 'at any step');
-  assert.match(words('undo'), /Undo goes back to how Workbench worked before this step\. Nothing is deleted\./);
+  // The Undo states are a sheet of their own (the designer's captures review, M3).
+  for (const state of ['undo', 'undoing', 'undone', 'undo-failed']) {
+    assert.equal(by[state].title, FINISH_UPDATE_UNDO_TITLE, state);
+    assert.equal(by[state].title, 'Undo finishing the update');
+  }
+  for (const state of ['undo', 'undoing']) {
+    assert.deepEqual(by[state].blocks, [
+      { kind: 'text', text: 'This undoes the update\'s last step.' },
+      { kind: 'secondary', text: 'Until someone finishes it again, Workbench works as it did before. Nothing is deleted.' },
+    ], state);
+  }
   assert.equal(by.undo.face.label, 'Undo');
   assert.equal(by.undoing.face.label, 'Undoing…');
+  assert.equal(by.undoing.busy, true);
+  assert.deepEqual(by.undone.blocks, [{
+    kind: 'status', state: 'ok', strong: true, text: 'The last step is undone.', fix: 'Workbench works as it did before. You can finish the update again from Settings.',
+  }], 'a green line, no warning about what is already done');
   assert.equal(by.undone.doneLabel, 'Undone');
+  assert.match(words('undo-failed'), /^Undo finishing the update[\s\S]*Undo didn't finish\.\nNothing was deleted\. Try again carries on\.$/m);
+  assert.equal(by['undo-failed'].face.label, 'Try again');
+  assert.equal(by.done.title, 'Finish the update', 'the other states keep the sheet\'s own title');
   assert.match(words('someone-finished'), /Someone finished this while it was open\./);
 });
 
@@ -115,7 +137,7 @@ test('the setup form says design review R3-B1\'s words: no tiles, no other peopl
 
   assert.equal(by.planned.title, 'Finish setting up');
   assert.equal(by.planned.face.label, 'Finish setting up');
-  assert.match(words('planned'), /This step says whose the agent on this Rancher is\.\nIt acts as you, with your access, until each person gets an agent of their own in a later update\./);
+  assert.match(words('planned'), /This step says whose the agent on this Rancher is\.\nIt acts as you, with your access, until each person has an agent of their own\./);
   const chooser = by.choose.blocks.find((b) => b.kind === 'chooser');
 
   assert.equal(chooser.label, 'Whose is the agent here?');
@@ -160,16 +182,24 @@ test('no sentence Finish shows uses an internal word, a hash or a forbidden word
   }
 });
 
-test('a report\'s hash is never drawn: a reason that quotes one has it cut, and no step\'s hash reaches the sheet', () => {
+test('no reason is ever quoted: what stopped it stays in the run record, and no hash or internal name reaches the sheet', () => {
+  // The designer's captures review, M2: the reasons named stores, namespaces and the apiserver. What is needed to act
+  // is on screen already: what stopped, that nothing was lost, and Try again.
   const hash = 'a3f9c2e1b4d5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1';
-  const run = {
-    ...finishUpdatePreview('failed'), reason: `The store could not be written: plan ${ hash } is stale`, steps: [{ name: 'owners', hash }, { name: 'secret-store', hash }],
-  };
-  const shown = sheetWords(finishUpdateSheet(run));
+  const reason = `The store dev-u-u-alex/secrets could not be written: the apiserver answered 409 (plan ${ hash }; person-adopt)`;
 
-  assert.ok(shown.some((t) => /could not be written/.test(t)), 'the reason is quoted');
-  assert.ok(shown.every((t) => !t.includes(hash) && !HEX.test(t)), shown.join('\n'));
-  assert.equal(finishUpdateQuote(`x ${ hash } y`), 'x … y');
+  for (const id of ['could-not-plan', 'failed', 'undo-failed', 'setup-failed', 'setup-could-not-plan']) {
+    const run = { ...finishUpdatePreview(id), reason, steps: [{ name: 'owners', hash }, { name: 'secret-store', hash }] };
+    const sheet = finishUpdateSheet(run);
+    const shown = sheetWords(sheet);
+
+    assert.ok(sheet.blocks.every((b) => b.quote === undefined), `${ id }: no quote`);
+    assert.ok(shown.every((t) => !/could not be written|apiserver|dev-u-|secrets|person-adopt|409/.test(t)), `${ id }: ${ shown.join(' | ') }`);
+    assert.ok(shown.every((t) => !t.includes(hash) && !HEX.test(t)), shown.join('\n'));
+  }
+  assert.doesNotMatch(read('components/version/FinishUpdateSheet.vue'), /#quote|block\.quote/, 'and the sheet has no place to draw one');
+  // Mutation: put the quote back, and the words above carry the reason.
+  assert.ok([{ ...finishUpdateSheet({ ...finishUpdatePreview('failed'), reason }), blocks: [{ kind: 'status', text: 'x', quote: reason }] }].map(sheetWords)[0].some((t) => /apiserver/.test(t)));
 });
 
 test('the version section: `finish` replaces up to date, running and an update offered, for administrators only, and keeps Go back in its caret', () => {
@@ -261,9 +291,8 @@ test('with `setup`, no sentence the card, the sheet, the ready card, the panel, 
     LIVE_SLOT_WAIT_SETUP,
   ];
 
-  // The one "update" the design keeps (R3-B1's sheet line) is a later release, never this step.
   for (const text of setupTexts) {
-    assert.doesNotMatch(text.replace('in a later update', ''), /\bupdate\b/i, text);
+    assert.doesNotMatch(text, /\bupdate\b/i, text);
     assert.doesNotMatch(text, /\bundo\b/i, text);
   }
   // Mutation: draw the update form for `setup`, and the words above say "update".
@@ -337,6 +366,8 @@ async function runRig({ setup = false, failAt = '', conflictOnce = '', candidate
   };
   const entryOut = (e) => ({
     name: e.name, label: e.label, applied: e.applied, running: e.running, setup: e.setup, count: e.count, report: { hash: `h-${ e.name }`, results: e.results },
+    // The runner's `restorable` (C's runner change): what a restore would still put back.
+    restorable: Object.values(e.results).filter((r) => r.state === 'applied').map((r) => r.id), restoreFailed: {},
   });
 
   globalThis.finishRig = it;
@@ -527,5 +558,43 @@ test('the sheet is a ui/ sheet mounted with the version sheets, and every press 
   assert.match(updates, /case 'finish':\n\s+case 'finish-undo':\n\s+versionSheet\.open = '';\n\s+openFinish\(\{ form: view\?\.form \|\| 'needed', undo: id === 'finish-undo', backTo: view\?\.backTo \|\| '' \}\);/);
   assert.match(updates, /migrations: {4}finishRun\.migrations,/);
   assert.match(read('components/setup/SetupAction.vue'), /:pulse="pulse"\n\s+:face-disabled="faceDisabled"/);
+});
+
+test('both version sheets end in ConnectSheet\'s footer: one split button, full width on a phone, never a card\'s raised bar', () => {
+  // The designer's captures review, M1: SetupAction is a card's foot; in a sheet's footer its raised bar drew a box
+  // around the face and kept it as wide as its label on a phone.
+  for (const file of ['components/version/FinishUpdateSheet.vue', 'components/version/GoBackSheet.vue', 'components/connect/ConnectSheet.vue']) {
+    const footer = read(file).match(/<template #footer>([\s\S]*?)<\/template>/)[1];
+
+    assert.doesNotMatch(footer, /SetupAction|StickyBar/, file);
+    assert.match(footer, /<Row\n\s+justify="end"\n\s+fill\n\s+>\n\s+(<!--[^\n]*-->\n\s+)?<UiSplitButton\n/, file);
+    assert.match(footer, /:block="narrow"/, file);
+  }
+  const finish = read('components/version/FinishUpdateSheet.vue');
+
+  assert.doesNotMatch(finish, /import SetupAction|<SetupAction/);
+  assert.match(finish, /mixins: \[NarrowMixin\]/);
+  assert.match(finish, /:more-sheet="narrow"/);
+  assert.match(finish, /<UiActionSheet\n\s+v-if="moreSheet && sheet\.caret\.length"\n\s+:title="sheet\.title"\n\s+:items="sheet\.caret"/, 'a phone\'s caret is an action sheet titled as the sheet is');
+  assert.doesNotMatch(read('components/version/GoBackSheet.vue'), /import SetupAction|<SetupAction/);
+  // Go back's sheet has a preview (a test Rancher has no earlier release to open it for), and its press only closes it.
+  const sheets = read('components/version/VersionSheets.vue');
+
+  assert.match(sheets, /const back = GO_BACK_PREVIEWS\[this\.\$route\?\.query\?\.\['goback-preview'\]\];/);
+  assert.match(sheets, /if \(pick\.id !== 'go-back' \|\| this\.goBackPreview\) \{\n\s+this\.close\(\);\n\n\s+return;/);
+  assert.match(sheets, /choose: \[\n(\s+\{ version: [^\n]+\n){3}/, 'three to choose from, so the radio group shows');
+});
+
+test('UiRadioGroup draws its circle in the theme\'s color and gives each choice a 44px row on a phone', () => {
+  // The designer's captures review, S1: the browser's blue beside the theme's primary, and 19px rows where a mis-tap
+  // gives one person's work to another.
+  const radio = read('ui/base/UiRadioGroup.vue');
+
+  assert.match(radio, /accent-color: var\(--primary\);/);
+  assert.match(radio, /&:focus-visible \{\n\s+outline: {8}var\(--dev-focus-ring\);/);
+  const phone = radio.match(/@media \(max-width: 760px\) \{([\s\S]*?)\n {2}\}/)[1];
+
+  assert.match(phone, /&__option,\n\s+&--row &__option \{ min-height: 44px; \}/, 'both directions, after the row\'s 28px');
+  assert.ok(radio.indexOf('@media (max-width: 760px)') > radio.indexOf('&--row &__option { min-height: var(--dev-control-sm); }'));
   assert.equal((read('components/version/DevVersionSection.vue').match(/:pulse="!!view\.pulse"/g) || []).length, 2, 'desktop and phone');
 });

@@ -14,7 +14,10 @@
 //     result kept as it lands. An item already applied, or found already done, is skipped, so a second apply
 //     calls nothing and writes nothing (M6).
 //   - restore: an item this runner applied is put back by the migration's own restore (M7); one it did not change
-//     is left alone.
+//     is left alone. An item is restorable from the report holding its newest apply or restore (migrateP1Restorable),
+//     a later plan's `already` notwithstanding. A restore that fails leaves its `applied` result, with its `why` and
+//     `restoreFailed` (when) beside it, so Undo can try again; and a report past the newest few is kept as long as an item it applied is
+//     still in place, cut to those items.
 //   - counts: the M8 kinds, so the same snapshot before and after a migration is the check that nothing was lost.
 //
 // A run (apply, restore) can take minutes, since some items are checked in a workspace's pod, so it is started and
@@ -41,12 +44,16 @@ export const MIGRATE_P1_CONFIGMAP = 'dev-migrations';
 export const MIGRATE_P1_KEEP = 3;
 /** A migration's kept text past this is cut to its newest report: a ConfigMap holds 1 MiB in all. */
 export const MIGRATE_P1_MAX_TEXT = 300_000;
-/** The states an item can be left in by apply that mean it needs nothing more. */
-const MIGRATE_P1_DONE = ['applied', 'already'];
+/**
+ * The states an item can be left in by apply that mean it needs nothing more. `waiting` is person-docs' for someone
+ * with no record yet: theirs move when it is made, not by this step (phase2-checks, "Finish on N=14").
+ */
+const MIGRATE_P1_DONE = ['applied', 'already', 'waiting'];
 
 /**
- * Whether a migration is applied (multi-user phase 2, 2.8): every item of its newest report `applied` or `already`.
- * No report is not applied; a report with no items is. A restored item is neither, so a restore takes it back.
+ * Whether a migration is applied (multi-user phase 2, 2.8): every item of its newest report `applied`, `already` or
+ * `waiting`. No report is not applied; a report with no items is. A restored item is none of them, so a restore takes
+ * it back.
  */
 export function migrateP1Applied(newest) {
   if (!newest) {
@@ -54,6 +61,27 @@ export function migrateP1Applied(newest) {
   }
 
   return (newest.report?.items || []).every((item) => MIGRATE_P1_DONE.includes(newest.results?.[item.id]?.state));
+}
+
+/**
+ * The items a restore would still put back, across `reports` (newest first): `id => { hash, why }`, `hash` the report
+ * holding the item's newest apply or restore when that is an apply, and `why` its last restore's failure. A restore's
+ * result lands in the report it put back from, and only the newest report is applied, so the first found is newest.
+ */
+export function migrateP1Restorable(reports) {
+  const first = new Map();
+
+  for (const r of reports || []) {
+    for (const [id, res] of Object.entries(r?.results || {})) {
+      const put = ['restored', 'nothing'].includes(res?.state);
+
+      if (!first.has(id) && (put || res?.state === 'applied') && (r.report?.items || []).some((i) => i.id === id)) {
+        first.set(id, put ? null : { hash: r.hash, why: res.restoreFailed ? String(res.why || '') : '' });
+      }
+    }
+  }
+
+  return new Map([...first].filter(([, v]) => v));
 }
 
 /** JSON with every object's keys sorted, so the same value always hashes the same. */
@@ -155,10 +183,26 @@ export function migrateP1For({
     }
   }
 
+  /**
+   * The newest MIGRATE_P1_KEEP reports whole, and past MIGRATE_P1_MAX_TEXT the newest alone. An older report an item
+   * is still restorable from is kept cut to those items and their results, over the cap if it must be: without it
+   * that item could not be put back.
+   */
   async function keep(name, entry) {
-    const reports = entry.reports.slice(0, MIGRATE_P1_KEEP);
+    const live = migrateP1Restorable(entry.reports);
+    const cut = (r) => {
+      const ids = new Set([...live].filter(([, v]) => v.hash === r.hash).map(([id]) => id));
 
-    await write(name, { reports: JSON.stringify({ reports }).length > MIGRATE_P1_MAX_TEXT ? reports.slice(0, 1) : reports });
+      return ids.size ? {
+        hash: r.hash, at: r.at, report: { items: (r.report?.items || []).filter((i) => ids.has(i.id)) }, results: Object.fromEntries(Object.entries(r.results || {}).filter(([id]) => ids.has(id))),
+      } : null;
+    };
+    let reports = entry.reports.map((r, k) => (k < MIGRATE_P1_KEEP ? r : cut(r))).filter(Boolean);
+
+    if (JSON.stringify({ reports }).length > MIGRATE_P1_MAX_TEXT) {
+      reports = reports.map((r, k) => (k ? cut(r) : r)).filter(Boolean);
+    }
+    await write(name, { reports });
   }
 
   function answer(status, body) {
@@ -172,7 +216,9 @@ export function migrateP1For({
    */
   async function state(name, step) {
     const m = byName.get(name);
-    const newest = (await kept(name)).reports[0] || null;
+    const { reports } = await kept(name);
+    const newest = reports[0] || null;
+    const live = migrateP1Restorable(reports);
     const latest = Object.values(newest?.results || {});
     const results = latest.reduce((sum, r) => ({ ...sum, [r.state]: (sum[r.state] || 0) + 1 }), {});
     const applied = m?.applied ? !!(await Promise.resolve().then(async() => m.applied(await m.deps())).catch(() => false)) : migrateP1Applied(newest);
@@ -207,6 +253,9 @@ export function migrateP1For({
       count:   newest && m?.count ? m.count(newest.report) : null,
       kept:    latest.flatMap((r) => (Array.isArray(r.kept) ? r.kept.map((what) => ({ id: r.id, what: String(what?.what || what) })) : [])),
       setup:   newest?.report?.setup === true,
+      // What Undo still has to put back, older plans included, and why the last try at each failed (B's Undo fix).
+      restorable:    [...live.keys()],
+      restoreFailed: Object.fromEntries([...live].filter(([, v]) => v.why).map(([id, v]) => [id, v.why])),
     };
   }
 
@@ -306,9 +355,14 @@ export function migrateP1For({
           }
           const entry = await kept(name);
           const into = entry.reports.find((r) => r.hash === report) || entry.reports[0];
+          const at = new Date(now()).toISOString();
 
           if (into) {
-            into.results = { ...(into.results || {}), [item.id]: { ...result, id: item.id, at: new Date(now()).toISOString() } };
+            // A restore that failed has put nothing back: the item keeps its apply's result, so Try again finds it.
+            into.results = {
+              ...(into.results || {}),
+              [item.id]: kind === 'restore' && result.state === 'failed' ? { ...one.applied, why: String(result.why || ''), restoreFailed: at } : { ...result, id: item.id, at },
+            };
             await keep(name, entry);
           }
           progress.done += 1;
@@ -371,12 +425,13 @@ export function migrateP1For({
       return answer(400, { error: 'Restore names the items to put back: {"ids": ["<id>", ...]}.' });
     }
     const { reports } = await kept(name);
+    const live = migrateP1Restorable(reports);
     const items = [];
     const left = [];
 
     for (const id of new Set(ids)) {
-      // The newest report this runner applied the item from: that report's item says what to put back.
-      const report = reports.find((r) => r.results?.[id]?.state === 'applied' && (r.report?.items || []).some((i) => i.id === id));
+      // The report holding the item's newest apply: that report's item says what to put back.
+      const report = reports.find((r) => r.hash === live.get(id)?.hash);
 
       if (report) {
         items.push({ item: report.report.items.find((i) => i.id === id), report: report.hash, applied: report.results[id] });

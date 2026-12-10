@@ -99,7 +99,7 @@ function world() {
     k8s,
     STRATA_DIR:         strata,
     STRATA_STORES:      { '': 'notes.db' },
-    strataDb:           null,
+    strataDbAt:         null,
     INSTANCES:          '/instances',
     LABEL_WORKSPACE:    'dev.rancher.io/workspace',
     NAMESPACE:          'dev-system',

@@ -1,5 +1,6 @@
 // What builder B's half of P2.7 added to the three shipped services, in bytes: the agent pod is its person's, and the
-// guard's phase 2 rule. 0 until it is measured.
+// guard's phase 2 rule. Nothing: B's half is the panel and credential.ts, which are page code (builder B, wave 3,
+// 2026-12-10).
 // Each builder's half of a shared step has a record of its own, so writing one never touches another's line;
 // tests/multiuser-p2-share.mjs sums every record.
 //

@@ -3,16 +3,18 @@
 // copy): what going back does, that updates pause until Resume updates, and whether the agent restarts, all before the
 // press. Opening it only reads. The face is the danger variant: it restarts Dev's services.
 import {
-  Row, Stack, UiModal, UiRadioGroup, UiStatusLine, UiText,
+  Row, Stack, UiModal, UiRadioGroup, UiSplitButton, UiStatusLine, UiText,
 } from '../../ui';
-import SetupAction from '../setup/SetupAction.vue';
+import { NarrowMixin } from '../../design/narrow';
 
 export default {
   name: 'GoBackSheet',
 
   components: {
-    Row, Stack, UiModal, UiRadioGroup, UiStatusLine, UiText, SetupAction,
+    Row, Stack, UiModal, UiRadioGroup, UiSplitButton, UiStatusLine, UiText,
   },
+
+  mixins: [NarrowMixin],
 
   props: {
     /** The version this Rancher runs now. */
@@ -123,15 +125,20 @@ export default {
         justify="end"
         fill
       >
-        <SetupAction
-          :face="{ id: 'go-back', label: `Go back to ${ choice.version }` }"
-          :menu="[]"
+        <!-- The sheet footer ConnectSheet has (the designer's captures review, M1): the face alone, full width on a phone. -->
+        <UiSplitButton
           variant="danger"
+          :options="[{ id: 'go-back', label: `Go back to ${ choice.version }` }]"
+          value="go-back"
+          :menu="[]"
+          :label="`Go back to ${ choice.version }`"
           :busy="busy"
-          :about="`Going back to ${ choice.version }`"
+          :block="narrow"
           testid="go-back-face"
           @pick="(id) => $emit('pick', id === 'go-back' ? { id, version: choice.version } : { id })"
-        />
+        >
+          Go back to {{ choice.version }}
+        </UiSplitButton>
       </Row>
     </template>
   </UiModal>
