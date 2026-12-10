@@ -9,9 +9,10 @@
 //   visit with every kind moved (person-record.mjs), and then reads only the new place, so it must be filled already.
 //   Their private namespace is made for it when there is none. `moved` changes only on an active record.
 // - The newest save of each key wins (pm round 3 B1; pm N=24, M13), by migrateP2Newest against what this migration
-//   last copied (read from the earlier reports, `deps.reports`, which a restore carries forward). A key saved only in
-//   the new store since is kept and reported `kept-newer`; one changed in the old store since, after an Undo, is
-//   copied, and reported `replaced` when the new store had changed it too. Both report both hashes.
+//   last copied: the record kept on the new store itself (MIGRATE_P2_COPIED, pm N=26), carried forward on every apply
+//   and left alone by restore, so it never ages out with the reports. A key saved only in the new store since is kept
+//   and reported `kept-newer`; one changed in the old store since, after an Undo, is copied, and reported `replaced`
+//   when the new store had changed it too. Both report both hashes.
 // - apply refuses a store changed since the plan (M2); planning again makes it a new item. The old stores are never
 //   written (M5) and are listed in the result's `kept`. restore takes `secrets` out of `moved` where apply put it in,
 //   and leaves the copy, so a save made in the new place survives Undo and the next Finish.
@@ -29,9 +30,10 @@
 //   namespace        where the old stores are, dev-system
 //   secretOwner      DEV_SECRET_OWNER, '' when unset: whose keys the sheet counts as becoming the adopted person's
 //   reader           external-services-api's ServiceAccount, for a private namespace made here
-//   reports          the runner's: this migration's kept reports, newest first (plan only)
 import { personIdCanonical, personIdNamespace, personIdOf, PERSON_ID_STORE_SECRET } from '../person-id.mjs';
-import { migrateP2Newest, migrateP2Short } from './migrate-p2.mjs';
+import {
+  migrateP2Copied, migrateP2CopiedNext, migrateP2Newest, migrateP2Short, MIGRATE_P2_COPIED,
+} from './migrate-p2.mjs';
 import { migrateP2PersonRecords, migrateP2PersonRecordSet } from './migrate-p2-person.mjs';
 import { personNamespaceEnsure } from './person-namespace.mjs';
 import { personRecordActive, PERSON_RECORD_KINDS } from './person-record.mjs';
@@ -90,21 +92,6 @@ async function migrateP2StoreOld(deps) {
   return { stores, unplaced, users };
 }
 
-/** The last hash this migration wrote for each key of an item, newest report first; a restore carries it forward. */
-function migrateP2StoreLast(reports, id) {
-  const last = {};
-
-  for (const report of reports || []) {
-    for (const [key, hash] of Object.entries(report?.results?.[id]?.wrote || {})) {
-      if (!(key in last)) {
-        last[key] = hash;
-      }
-    }
-  }
-
-  return last;
-}
-
 /** A person's new store, `dev-u-<id>/secrets`, or null when there is none. */
 async function migrateP2StoreTarget(k8s, userId) {
   return k8s(`/api/v1/namespaces/${ personIdNamespace(userId) }/secrets/${ PERSON_ID_STORE_SECRET }`).catch((e) => (Number(e?.status) === 404 ? null : Promise.reject(e)));
@@ -118,7 +105,6 @@ async function migrateP2StorePlan(deps) {
   const standing = named ? personIdOf(named, users) : stores.length === 1 ? stores[0].userId : '';
   const items = stores.map((store) => {
     const id = `${ MIGRATE_P2_STORE_KIND }:${ short(store.owner) }`;
-    const last = migrateP2StoreLast(deps.reports, id);
 
     return {
       id,
@@ -126,7 +112,7 @@ async function migrateP2StorePlan(deps) {
       person:   short(store.owner),
       standing: store.userId === standing,
       sources:  store.sources,
-      keys:     Object.fromEntries(Object.keys(store.data).sort().map((key) => [key, { from: short(store.data[key]), last: last[key] || '' }])),
+      keys:     Object.fromEntries(Object.keys(store.data).sort().map((key) => [key, { from: short(store.data[key]) }])),
     };
   });
 
@@ -175,16 +161,19 @@ async function migrateP2StoreApply(item, deps) {
     k8s: deps.k8s, userId, owner, reader: deps.reader,
   });
   const target = await migrateP2StoreTarget(deps.k8s, userId);
+  const copied = migrateP2Copied(target?.metadata);
   const units = {};
   const wrote = {};
   const keptNewer = {};
   const replaced = {};
+  const acts = {};
 
   for (const [key, k] of Object.entries(item.keys)) {
     const there = target?.data?.[key] ? short(target.data[key]) : '';
-    // `last` is what the last copy wrote, which is what it read: the store's values are copied as they are.
-    const rule = migrateP2Newest({ source: k.from, copied: k.last, target: there });
+    // What the last copy read is also what it wrote: the store's values are copied as they are.
+    const rule = migrateP2Newest({ source: k.from, copied: copied[key] || '', target: there });
 
+    acts[key] = { act: rule, source: k.from };
     if (rule === 'kept-newer') {
       keptNewer[key] = { target: there, source: k.from };
       continue;
@@ -197,9 +186,13 @@ async function migrateP2StoreApply(item, deps) {
     }
     wrote[key] = k.from;
   }
-  if (Object.keys(units).length) {
+  const record = JSON.stringify(migrateP2CopiedNext(copied, acts));
+
+  // The record is written with the values, or alone when only it moved: then the store is not the migration's write.
+  if (Object.keys(units).length || record !== JSON.stringify(copied)) {
     const path = `/api/v1/namespaces/${ personIdNamespace(userId) }/secrets`;
     const meta = target?.metadata || {};
+    const by = Object.keys(units).length ? { 'dev.rancher.io/written-by': MIGRATE_P2_STORE_BY } : {};
     const body = {
       apiVersion: 'v1',
       kind:       'Secret',
@@ -209,7 +202,7 @@ async function migrateP2StoreApply(item, deps) {
         namespace:   personIdNamespace(userId),
         name:        PERSON_ID_STORE_SECRET,
         labels:      { ...(meta.labels || {}), 'dev.rancher.io/kind': MIGRATE_P2_STORE_KIND, 'dev.rancher.io/owner': owner },
-        annotations: { ...(meta.annotations || {}), 'dev.rancher.io/written-by': MIGRATE_P2_STORE_BY },
+        annotations: { ...(meta.annotations || {}), ...by, [MIGRATE_P2_COPIED]: record },
       },
       data: { ...(target?.data || {}), ...units },
     };
@@ -217,10 +210,8 @@ async function migrateP2StoreApply(item, deps) {
     await deps.k8s(target ? `${ path }/${ PERSON_ID_STORE_SECRET }` : path, { method: target ? 'PUT' : 'POST', body: JSON.stringify(body) });
     const back = await migrateP2StoreTarget(deps.k8s, userId);
 
-    for (const [key, value] of Object.entries(units)) {
-      if (short(back?.data?.[key] ?? '') !== short(value)) {
-        return { state: 'failed', why: 'The new store did not read back as written.', wrote };
-      }
+    if (JSON.stringify(migrateP2Copied(back?.metadata)) !== record || Object.entries(units).some(([key, value]) => short(back?.data?.[key] ?? '') !== short(value))) {
+      return { state: 'failed', why: 'The new store did not read back as written.', wrote };
     }
   }
   const moved = await migrateP2StoreMoved(deps.k8s, userId, true);
@@ -242,7 +233,7 @@ async function migrateP2StoreUserOf(deps, person) {
   return [...records.values()].find((r) => personRecordActive(r) && migrateP2Short(deps.hash, r.owner) === person)?.userId || '';
 }
 
-/** Back to the old place: `secrets` out of `moved` where apply put it in. The copy stays; what it wrote is carried. */
+/** Back to the old place: `secrets` out of `moved` where apply put it in. The copy and the record on it stay. */
 async function migrateP2StoreRestore(item, deps, applied) {
   const userId = applied?.moved ? await migrateP2StoreUserOf(deps, item.person) : '';
 
@@ -250,7 +241,7 @@ async function migrateP2StoreRestore(item, deps, applied) {
     await migrateP2StoreMoved(deps.k8s, userId, false);
   }
 
-  return { state: 'restored', wrote: applied?.wrote || {} };
+  return { state: 'restored' };
 }
 
 /** Each key it planned is in the new store (M12). */

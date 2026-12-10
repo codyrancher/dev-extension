@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 
+import { automationWriteBody } from '../dev-api/automation-writes.mjs';
 import { migrateP1For } from '../dev-api/migrate-p1.mjs';
 import { MIGRATE_P2_REGISTRY } from '../dev-api/migrate-p2.mjs';
 import { MIGRATE_P2_AUTOMATIONS, MIGRATE_P2_AUTOMATIONS_WROTE, migrateP2AutomationsMoved } from '../dev-api/migrate-p2-automations.mjs';
@@ -419,6 +420,49 @@ test('M13: a definition both places came to hold alike is taken as copied, so a 
 
   assert.equal(JSON.parse(api.get(`dev-u-${ A }`, 'automation-whoami').data['agent.json']).script, 'FAKE whoami saved later in the new place', 'the later save is kept');
   assert.equal(whoami(third).why, 'kept-newer');
+});
+
+test('N=26: a definition kept-newer through more Finishes than the runner keeps reports still loses to a later save in the old place', async() => {
+  const api = site();
+  const { runs, finish } = runner(api);
+  const save = (namespace, name, script) => {
+    const c = api.maps.get(`${ namespace }/${ name }`);
+
+    c.data['agent.json'] = JSON.stringify({ ...JSON.parse(c.data['agent.json']), script });
+  };
+  const undo = async() => {
+    assert.equal((await runs.restore('automation-defs', { ids: (await runs.get('automation-defs')).body.report.report.items.map((i) => i.id) })).status, 202);
+    await runs.idle();
+  };
+  const whoami = (entry) => Object.values(resultsOf(entry)).find((r) => r.target === `dev-u-${ A }/automation-whoami`);
+  const copied = () => api.get(`dev-u-${ A }`, 'automation-whoami').metadata.annotations[MIGRATE_P2_AUTOMATIONS_WROTE];
+
+  person(api, A, { adopted: true });
+  ownersApplied(api, A);
+  await finish();
+  const first = copied();
+  // As the person, through the new place's own writer (automation-writes.mjs), which keeps the copy's record.
+  const held = api.get(`dev-u-${ A }`, 'automation-whoami');
+  const { body } = automationWriteBody(held, { ...JSON.parse(held.data['agent.json']), script: 'FAKE whoami saved in the new place' }, {
+    namespace: `dev-u-${ A }`, name: 'whoami', who: personIdCanonical(A), now: '2026-12-10T00:00:00Z', configMap: 'automation-whoami', owner: personIdCanonical(A),
+  });
+
+  api.maps.set(`dev-u-${ A }/automation-whoami`, body);
+  assert.equal(copied(), first, 'a save in the new place keeps the record');
+  // Five Undo and Finish rounds, each a new plan (another definition changes in the old place), each keeping whoami.
+  for (let round = 1; round <= 5; round++) {
+    await undo();
+    save('dev-system', 'dev-agent-review-prs', `FAKE review round ${ round }`);
+    assert.equal(whoami(await finish()).why, 'kept-newer', `round ${ round }`);
+    assert.equal(copied(), first, 'the copy keeps the hash of the last copy while it is kept-newer');
+  }
+  // Then whoami is saved in the old place after an Undo: the person's newest save, so it wins.
+  await undo();
+  save('dev-system', 'dev-agent-whoami', 'FAKE whoami saved in the old place after the rounds');
+  const last = whoami(await finish());
+
+  assert.equal(last.why, 'replaced');
+  assert.equal(JSON.parse(api.get(`dev-u-${ A }`, 'automation-whoami').data['agent.json']).script, 'FAKE whoami saved in the old place after the rounds');
 });
 
 test('another person\'s definitions go to their own namespace, and the adopted person\'s reads move with nothing to copy', async() => {
