@@ -37,4 +37,8 @@
 // server.mjs changed: +1,142. The record of what each copy migration last copied, kept on the copy
 // (MIGRATE_P2_COPIED, migrateP2Copied, migrateP2CopiedNext, shared with C's secret-store), person-docs reading and
 // carrying it, and its deps' read and write of the annotation; less the reports' reading it replaces.
-export default { devApi: 38_695, aggregator: 0, extApi: 0 };
+//
+// A's N=27 fix (same handoff), measured the same way over e28ce81d8a with only server.mjs changed: +715. While Finish
+// is undone, /system/counts counts a moved person's store keys, preference fields and automations as the next Finish
+// leaves them, the old place's and their own together, each once.
+export default { devApi: 39_410, aggregator: 0, extApi: 0 };

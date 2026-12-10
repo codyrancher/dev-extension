@@ -16,6 +16,7 @@ import { MIGRATE_P2_REGISTRY } from '../dev-api/migrate-p2.mjs';
 import { migrateP2OwnersUnowned } from '../dev-api/migrate-p2-owners.mjs';
 import { prefsWriteStored } from '../dev-api/prefs-writes.mjs';
 import { personScopeActive, personScopeAdopted } from '../dev-api/person-scope.mjs';
+import { migrateP2AutomationsTarget } from '../dev-api/migrate-p2-automations.mjs';
 import { assistantDoc } from '../dev-api/assistant-messages.mjs';
 import { finishUpdateCountsDiffer } from '../finish-update.mjs';
 import { personIdNamespace, PERSON_ID_STORE_SECRET } from '../person-id.mjs';
@@ -141,6 +142,8 @@ function world() {
     },
     peopleRecordsNow:   async() => state.persons,
     personScopeActive,
+    personScopeAdopted,
+    migrateP2AutomationsTarget,
     migrationCanonical: async() => (owner) => ({ [A]: A, [LEGACY_A]: A, [B]: B, [C]: C }[owner] || ''),
     personIdNamespace,
     PERSON_ID_STORE_SECRET,
