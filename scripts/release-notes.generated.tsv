@@ -1,1 +1,1 @@
-0.3.895	9c38f64ad4a411a1	A starting workspace shows each step as it goes, starts itself again once if a step stalls, and says why when it can't start. Workspaces are no longer stopped for being idle.
+0.3.896	9c38f64ad4a411a1	A Storybook share no longer has a second, direct link that needed no login, and direct links already sent stop working.
