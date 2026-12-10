@@ -205,8 +205,8 @@ test('the workspace page sends prepare, presence, status/refresh and the seen PA
   // the seen mark (the prefs PATCH) and the dev server's stop: only once visited.
   assert.match(method(rail, 'refreshEvidence'), /if \(pageVisit\(\)\.visited\(\)\) \{\s*markSeen\(this\.workspace\.name\);/);
   assert.match(method(rail, 'stopForStage'), /if \(!pageVisit\(\)\.visited\(\)\)/);
-  // presence, and the start of a stopped workspace: only from the visit.
-  assert.match(page, /this\.stopShowingWait = pageVisit\(\)\.onVisit\(\(\) => \{\s*if \(!this\.gone\) \{\s*showing\(\);/);
+  // The start of a stopped workspace: only from the visit. Presence went with the idle stop (designs/workspace-start).
+  assert.doesNotMatch(page, /sayShowing|stopShowing/);
   assert.match(page, /this\.startWait = pageVisit\(\)\.onVisit\(\(\) => \{[\s\S]{0,200}setWorkspaceRunning\(this\.wsName, true/);
 });
 

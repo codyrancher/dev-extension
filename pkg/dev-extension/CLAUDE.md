@@ -124,9 +124,12 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
 Opening a workspace page used to POST `prepare` (which starts its pod), `presence` and `status/refresh`,
 and PATCH the person's preferences (the seen mark), so every capture of a workspace started pods and wrote
 presence as the person; and every page load in a fresh context minted the agent credential (a token and a
-rewritten Secret, `ensureAgentCredential`). Those writes, the start of a stopped workspace, the dev server's
-idle stop and the unforced credential mint now wait for `pageVisit()`: a tab in view that has had a real pointer or key press (or arrived by one, through
+rewritten Secret, `ensureAgentCredential`). Those writes, the start of a stopped workspace and the unforced
+credential mint now wait for `pageVisit()`: a tab in view that has had a real pointer or key press (or arrived by one, through
 `navigator.userActivation`), and that nothing marked as automation. Until then the page draws from reads.
+Nothing stops a workspace on its own any more. What needs no page is the start watchdog: dev-api's lease holder
+reads each local start every 5 s and restarts one stalled past its step's limit, once (`wsStartTick`; the steps
+and limits are `workspace-start.mjs`'s).
 - **Mark every automated tab.** A tab driven over CDP reports focus and no `navigator.webdriver`, and its
   synthesized clicks count as presses, so only the marker tells it apart. Any one of: `window.__devAutomation
   = true` before the page's scripts (`Page.addScriptToEvaluateOnNewDocument`), `sessionStorage['dev.automation']

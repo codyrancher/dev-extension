@@ -1574,13 +1574,34 @@ export async function workspaceLogTail(name: string, pod: string): Promise<strin
 }
 
 /**
- * The last line a container printed, or '' if there is nothing to read.
+ * What the workspace page reads of a start when dev-api cannot say (workspace-start-view.mjs startRead): the
+ * workspace's newest pod in any phase, that pod's events, and the last 3 lines of its container once it has
+ * restarted. Read as the person; a failed read is no pod, which reads as the first step.
+ */
+export async function workspaceStartPieces(name: string): Promise<{ pod: Json | null; events: Json[]; logTail: string }> {
+  const namespace = workspaceNamespace(name);
+  const pods = await devFetch(`${ BASE }/v1/pods/${ namespace }`, { timeoutMs: 5000 }).catch(() => null);
+  const pod = (pods?.data || []).filter((candidate: Json) => ownedByWorkspace(candidate, name))
+    .sort((a: Json, b: Json) => String(b.metadata?.creationTimestamp || '').localeCompare(String(a.metadata?.creationTimestamp || '')))[0] || null;
+
+  if (!pod) {
+    return { pod: null, events: [], logTail: '' };
+  }
+  const podName = pod.metadata?.name;
+  const events = await devFetch(`${ BASE }/api/v1/namespaces/${ namespace }/events?fieldSelector=${ encodeURIComponent(`involvedObject.name=${ podName }`) }`, { timeoutMs: 5000 }).catch(() => null);
+  const restarted = (pod.status?.containerStatuses || []).some((c: Json) => c.name === WORKSPACE_CONTAINER && c.restartCount > 0);
+
+  return { pod, events: events?.items || [], logTail: restarted ? await podLogTail(namespace, podName, WORKSPACE_CONTAINER, 3) : '' };
+}
+
+/**
+ * The last line a container printed (or its last `lines`), or '' if there is nothing to read.
  *
  * Not through devFetch: this is the apiserver's log subresource, which answers text rather than
  * JSON, and a 404 from it (a pod that has just gone) is an ordinary answer rather than an error.
  */
-export async function podLogTail(namespace: string, pod: string, container: string): Promise<string> {
-  const url = `${ BASE }/api/v1/namespaces/${ namespace }/pods/${ pod }/log?container=${ container }&tailLines=1&timestamps=false`;
+export async function podLogTail(namespace: string, pod: string, container: string, lines = 1): Promise<string> {
+  const url = `${ BASE }/api/v1/namespaces/${ namespace }/pods/${ pod }/log?container=${ container }&tailLines=${ lines }&timestamps=false`;
 
   try {
     const resp = await fetch(url, { cache: 'no-store' });
@@ -1589,7 +1610,7 @@ export async function podLogTail(namespace: string, pod: string, container: stri
       return '';
     }
 
-    return (await resp.text()).trim().split('\n').pop() || '';
+    return (await resp.text()).trim().split('\n').slice(-lines).join('\n');
   } catch {
     return '';
   }

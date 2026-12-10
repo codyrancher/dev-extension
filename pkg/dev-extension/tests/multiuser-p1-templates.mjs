@@ -39,6 +39,8 @@ function names() {
     ].map((n) => [n, one(n)])),
     TOOL_APPS:                built({}, `const apps = ${ /export const TOOL_APPS: Record<string, string> = (\{[\s\S]*?\n\});/.exec(constants)[1] };`, 'apps'),
     GITHUB_BROWSER_CDP:       one('GITHUB_BROWSER_CDP', read('api.ts')),
+    // The browser beside every workspace, pinned by the shared browser's digest since main's workspace start (0.3.895).
+    GITHUB_BROWSER_IMAGE:     one('GITHUB_BROWSER_IMAGE', read('api.ts')),
     WORKSPACE_VUE_CONFIG:     built({}, stripTypeScriptTypes(read('workspace-config.ts')).replace(/^export /gm, ''), 'WORKSPACE_VUE_CONFIG'),
     // What a release the image Job has not published one for ships; each App takes the image as an argument.
     WORKSPACE_IMAGE_RELEASED: '',
@@ -67,7 +69,6 @@ export function appsFromSource() {
   };
   const code = [
     lte.slice(lte.indexOf("from './api';") + "from './api';".length),
-    slice(apps, '/** The browser beside every workspace', '// The Vuex store'),
     slice(apps, 'const WORKSPACE_SCRIPT = [', 'export function devBrowserApp('),
     fn(apps, 'definitionVersion'),
   ].join('\n');

@@ -95,7 +95,7 @@ test('FindingsSection: the decisions its host calls through a ref, and the count
   assert.match(section, /async send\(how = 'send'\) \{/);
   // The question's words are review-post.mjs replySendQuestion's (tests/reply-comments.test.mjs).
   assert.match(section, /const question = replySendQuestion\(how, t\.all, this\.prNumber\);/);
-  assert.match(section, /if \(!await this\.askQuestion\(question\)\) \{\n\s+return;\n\s+\}\n\s+await this\.sendReplies\(how\);/);
+  assert.match(section, /const note = how === 'rerequest' \? \(await this\.askQuestion\(question\) \? '' : null\) : await this\.askText\(question\);\n\n\s+if \(note === null\) \{\n\s+return;\n\s+\}\n\s+await this\.sendReplies\(how, note\);/);
   assert.match(section, /async markAll\(\) \{/);
   assert.match(section, /c\.status = 'approved';\n\s+if \(await this\.change\(c, \(\) => updateComment\(this\.prNumber, c\.id, \{ status: 'approved' \}, this\.repo\)\) === false\) \{/, 'one write each, the press\'s path');
   assert.match(section, /this\.undo = \{ list: marked \};/);

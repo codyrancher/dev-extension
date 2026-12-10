@@ -1,7 +1,8 @@
 // Multi-user phase 1, the designer's review (designs/multi-user/reviews/phase1-design.md, "What must change"):
 //
 // - 5.1: a workspace this person can't open (not here, refused, or no Installations to see) is one state, "You can't
-//   open this workspace", with one way on; "restarting" is only for no answer. The "no workspace" banner is gone.
+//   open this workspace", with one way on, decided before main's start view; only no answer is "Waiting for <name> to
+//   answer" (WorkspaceStart's F, which replaced "restarting"). The "no workspace" banner is gone.
 // - 5.2: a note dev-api refuses (403) is "You can't open this note"; other failures keep Try again; an unused id still
 //   opens the empty editor. Strata's reads stop on a refusal rather than retrying it for half a minute.
 // - 5.3: UiEmptyState, filled, puts its actions full width at the bottom on a phone, inside its own media rule.
@@ -99,20 +100,24 @@ async function pageRefresh() {
       workspaceInstance:  async() => (instance instanceof Error || instance?._status ? Promise.reject(instance) : instance),
       appsPlusAvailable:  () => appsPlus,
     });
+    // `polled`: whether the page goes on asking on its own (main's start poll), which a refusal must not.
     const page = {
-      wsName: 'lte-x', $store: {}, workspace: shown, restarting: false, clusterGone: false, resolveCluster: async() => {},
+      wsName: 'lte-x', $store: {}, workspace: shown, restarting: false, clusterGone: false, resolveCluster: async() => {}, polled: false,
     };
 
+    page.pollWhileStarting = () => {
+      page.polled = true;
+    };
     await mod.methods.refresh.call(page);
 
-    return { workspace: page.workspace, restarting: page.restarting };
+    return { workspace: page.workspace, restarting: page.restarting, polled: page.polled };
   };
 }
 
 test('the workspace page: absent, refused or no Installations is "can\'t open"; only no answer is "restarting"', async() => {
   const refresh = await pageRefresh();
-  const cantOpen = { workspace: null, restarting: false };
-  const restarting = { workspace: null, restarting: true };
+  const cantOpen = { workspace: null, restarting: false, polled: false };
+  const restarting = { workspace: null, restarting: true, polled: true };
   const storeRefusal = (status) => Object.defineProperty(new Error('refused'), '_status', { value: status });
 
   assert.deepEqual(await refresh({ instance: null }), cantOpen, 'the lookup answered and found nothing');
@@ -125,21 +130,34 @@ test('the workspace page: absent, refused or no Installations is "can\'t open"; 
   const shown = { name: 'lte-x', cluster: '' };
 
   assert.deepEqual(await refresh({ instance: storeRefusal(403), shown }), cantOpen);
-  assert.deepEqual(await refresh({ instance: storeRefusal(503), shown }), { workspace: shown, restarting: true });
+  assert.deepEqual(await refresh({ instance: storeRefusal(503), shown }), { workspace: shown, restarting: true, polled: true });
   // The Installation answers while the namespace does not: drawn from the Installation, not "can't open".
   const fromInstance = await refresh({ instance: { metadata: { name: 'lte-x', labels: {} } } });
 
-  assert.deepEqual(fromInstance, { workspace: { name: 'lte-x', cluster: '' }, restarting: false });
+  assert.deepEqual(fromInstance, { workspace: { name: 'lte-x', cluster: '' }, restarting: false, polled: true });
 });
 
 test('the workspace page draws "can\'t open" with the review\'s words, one primary choice, and no "no workspace" banner', () => {
   const source = read('pages/WorkspaceDetail.vue');
   const template = templateOf(source);
-  const state = sliceOf(template, '<Box\n    v-else-if="!workspace"', '\n  </Box>\n');
+  const head = '<Box\n    v-else-if="!workspace && !(restarting && startInput)"';
+  const state = sliceOf(template, head, '\n  </Box>\n');
 
-  // Restarting first, for no answer; everything else that has no workspace is the one state.
-  assert.match(state, /<UiEmptyState\n\s+v-if="restarting"\n\s+icon="icon-refresh"\n\s+:title="`\$\{ wsName \} is restarting`"/);
-  const cantOpen = sliceOf(state, '<UiEmptyState\n      v-else', '</UiEmptyState>');
+  // Decided before the start view: with no workspace, only a lookup nobody answered (`restarting`, which refresh never
+  // sets for a refusal) draws the start in its place, and that is F, "Waiting for <name> to answer". Absent, refused or
+  // no Installations is this one state, whatever else the page holds (a refused start, a `?start-preview=`).
+  assert.ok(template.indexOf('<WorkspaceStart') > template.indexOf(head), 'no start view is drawn before can\'t open is decided');
+  assert.match(template, /\n  <\/Box>\n  <!--[^\n]*F\. -->\n  <WorkspaceStart\n    v-else-if="!workspace"\n    :input="startInput"\n  \/>/);
+  // eslint-disable-next-line no-new-func
+  const cantOpenWhen = new Function('workspace', 'restarting', 'startInput', `return ${ /v-else-if="([^"]+)"/.exec(head)[1] };`);
+
+  for (const startInput of [null, { kind: 'start', name: 'lte-x', refused: { message: 'no' } }, { kind: 'start', name: 'lte-x', verdict: null }]) {
+    assert.equal(cantOpenWhen(null, false, startInput), true, `refused or absent, with ${ JSON.stringify(startInput) }`);
+  }
+  assert.equal(cantOpenWhen(null, true, { kind: 'waiting', name: 'lte-x', since: 1 }), false, 'no answer waits, as F');
+  assert.match(sliceOf(source, '    startInput() {', '\n    },\n'), /if \(this\.restarting && \(!this\.workspace \|\| this\.notReady\)\) \{\n\s+return \{ kind: 'waiting', name, since: this\.restartingSince \};/);
+  assert.doesNotMatch(source, /is restarting`/);
+  const cantOpen = sliceOf(state, '<UiEmptyState\n', '</UiEmptyState>');
 
   assert.match(cantOpen, /\n\s+icon="icon-folder"\n/);
   assert.match(cantOpen, /\n\s+title="You can't open this workspace"\n/);
@@ -266,7 +284,8 @@ test('UiEmptyState, filled, puts its actions full width at the bottom on a phone
 
 // ── 7: Go back past phase 1 ─────────────────────────────────────────────────────────────────────
 
-const LAST_WITHOUT_PHASE1 = '0.3.893';
+// main shipped 0.3.894 and 0.3.895 before phase 1 merged it, so phase 1's first release is 0.3.896.
+const LAST_WITHOUT_PHASE1 = '0.3.895';
 const step = (version, by) => {
   const [a, b, c] = version.split('.').map(Number);
 

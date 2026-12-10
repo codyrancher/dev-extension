@@ -11,20 +11,26 @@
 // It used to be tabs - Conversations, Review, PR, Browser, Share - for anything without stages,
 // addressed by the hash. Each of those is on the rail now, so the tabs went with the last
 // workspaces that used them.
+//
+// Until its pod runs, WorkspaceStart stands in for the rail and says where the start is
+// (designs/workspace-start): the four steps, a start that is taking too long, one it can't
+// finish, a page that can't read the workspace, and a stopped one. `?start-preview=<state>`
+// draws any of those from a fixture (workspace-start-view.mjs START_PREVIEWS) and writes nothing.
 import {
-  Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiModal, UiSplitButton, UiText
+  Box, Stack, UiBanner, UiEmptyState, UiLoading, UiModal, UiSplitButton
 } from '../ui';
 import WorkspacePreview from '../components/WorkspacePreview.vue';
 import WorkspaceRail from '../components/WorkspaceRail.vue';
+import WorkspaceStart from '../components/WorkspaceStart.vue';
 import PrViewLoading from '../components/pr/PrViewLoading.vue';
 import { linkOf } from '../workspace-link.mjs';
 import { readKept, writeKept } from '../page-memory.mjs';
 import { prTabs, focusTab } from '../components/pr/pr-view.mjs';
 import { appsPlusAvailable, workspaceInstance } from '../apps';
 import { workspaceLookupRefused } from '../workspace-lookup.mjs';
-import { devServerState } from '../workspace-tools';
+import { devServerState, startDevServer, stopDevServer } from '../workspace-tools';
 import {
-  getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster, workspaceIdentity
+  getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster, workspaceIdentity, workspaceStartPieces
 } from '../api';
 import { rememberWorkspace } from '../recent';
 import {
@@ -32,21 +38,23 @@ import {
 } from '../config/constants';
 import { identityOf } from '../workspace-identity.mjs';
 import { noteRole } from '../workspace-status';
-import { sayShowing, setupActive, workspaceSetups } from '../workspace-service';
+import {
+  setupActive, workspaceSetups, setWorkspaceRunningVia, workspaceStart
+} from '../workspace-service';
+import { startAgentConversationWith } from '../overlay';
+import {
+  startRead, startPollDelay, startPreviewInput, startStandsIn, START_PREVIEWS
+} from '../workspace-start-view.mjs';
 import { watch } from '../events';
-import { everyWhileShown } from '../read-pacing.mjs';
 import { pageVisit } from '../visit-gate.mjs'; // ── workspace design ── writes only on a person's visit
 
 const REFRESH_MS = 5000;
-
-/** How often this page tells dev-api it is showing a workspace from before leasing: dev-api believes it for twelve minutes. */
-const SHOWING_MS = 5 * 60_000;
 
 export default {
   name: 'DevWorkspaceDetail',
 
   components: {
-    Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiModal, UiSplitButton, UiText, WorkspacePreview, WorkspaceRail, PrViewLoading,
+    Box, Stack, UiBanner, UiEmptyState, UiLoading, UiModal, UiSplitButton, WorkspacePreview, WorkspaceRail, WorkspaceStart, PrViewLoading,
   },
 
   props: {
@@ -90,20 +98,37 @@ export default {
       devPausedAt: 0,
       workspace:    null,
       pod:          '',
-      // The last line the container printed, while it is still starting. See refresh.
+      // The last line the container printed, while it is still starting, and when it last changed: a
+      // dev server whose log has stood still for minutes is stuck (WorkspaceStart's E). See refresh.
       logTail:      '',
+      logSince:     0,
       error:        '',
       busy:         false,
       stopRegistrar: null,
       // Whether this open has already spun a stopped workspace back up. Once: the poll re-reads
       // it as `starting`, and a second start would only race the first. See refresh.
       autoStarted:  false,
+      /** The person pressed Stop it: this open never starts it again on its own. */
+      heldStopped:  false,
+      /** Where the start is (workspace-start-view.mjs startRead), while it has no running pod or is not ready yet. */
+      start:        null,
+      /** When this page asked for the start, or first saw it starting: the first step's clock when dev-api cannot say. */
+      startAskedAt: 0,
+      /** The start request itself was refused, `{ message }`: said, rather than swallowed. */
+      refused:      null,
+      /** Since when the page has not been able to read the workspace (`restarting`). */
+      restartingSince: 0,
+      /** When this page first saw its pod running, for the dev server's clock when dev-api cannot say. */
+      podSeenAt:    0,
+      /** When `?start-preview=` was drawn: its fixtures are timed from here, so their clocks tick. */
+      previewAt:    Date.now(),
       /**
-       * The quick look while there is no pod yet: every two seconds rather than on the registrar's
-       * next change, which is up to twenty seconds after a pod is up. See pollWhileStarting.
+       * The quick look while it starts: every two seconds for three minutes rather than on the
+       * registrar's next change, which is up to twenty seconds after a pod is up, then every ten.
+       * See pollWhileStarting.
        */
       startPoll:    null,
-      startPollUntil: 0,
+      startPollFrom: 0,
       /** The page has gone: nothing it started may go on asking. */
       gone:         false,
       /** The pull request view the address opened was closed while this page was still reading: not opened again. */
@@ -168,7 +193,7 @@ export default {
       return this.identity.issue || 0;
     },
 
-    /** Read, and not leased: a workspace from before leasing, the only kind dev-api's idle stop stops. */
+    /** Read, and not leased: a workspace from before leasing, whose last part to come up is its dev server, not its dependencies. */
     fromBeforeLeasing() {
       return !!this.workspace && !identityOf(this.workspace).leased;
     },
@@ -179,15 +204,6 @@ export default {
     },
 
     /**
-     * Whether the workspace is up enough to be worked in: a pod that reports ready.
-     *
-     * Until it is, the stages and their buttons are a page of things that cannot be pressed -
-     * an agent cannot run a command, a dev server is not serving, and the evidence is whatever
-     * the last workspace left behind. So the page shows what state it is in, what its container
-     * last said, and the two things that help: look again, or restart it. The conversations are
-     * unaffected either way; they run in the agent pod.
-     */
-    /**
      * Whether there is nothing to show yet: no pod to run anything in.
      *
      * Deliberately *not* the pod's readiness. Readiness here means the dev server's port
@@ -197,9 +213,15 @@ export default {
      * stages, the conversations and the evidence for minutes after every restart - and for
      * ever when the dev server had been stopped on purpose. So the gate is a running pod,
      * which is exactly what the tunnel needs, and the dev server gets a line of its own below.
+     *
+     * A roll is the exception: workspacePod remembers the old pod's name for a minute, so while
+     * the workspace isn't ready and its start reads starting, slow or cannot, the new pod is
+     * still in its init container and the start card stands in (startStandsIn).
      */
     notReady() {
-      return !!this.workspace && !this.stopped && !this.clusterGone && !this.pod;
+      // A start preview's card stands in for the rail as a real start does.
+      return !!this.workspace && !this.stopped && !this.clusterGone
+        && (startStandsIn({ pod: this.pod, ready: this.workspace.ready, verdict: this.start }) || (!!this.startPreview && this.startPreview.kind !== 'server'));
     },
 
     /**
@@ -209,24 +231,57 @@ export default {
      */
     serverComing() {
       // Not behind a pull request view a host opened on its own (prFirst): the page under it is not drawn yet.
-      return !this.prFirst && !!this.workspace && !!this.pod && !this.stopped && !(this.workspace.ready > 0) && !this.devPaused && !setupActive(workspaceSetups.byName[this.wsName]);
+      return !this.prFirst && !!this.workspace && !!this.pod && !this.stopped && !this.notReady && !(this.workspace.ready > 0) && !this.devPaused && !setupActive(workspaceSetups.byName[this.wsName]);
     },
 
-    /** What to say about a workspace that is not ready yet. */
-    notReadyLabel() {
-      if (this.restarting) {
-        return `${ this.wsName } is restarting: its pod is not answering yet.`;
+    /** `?start-preview=<state>`: a fixture's input (workspace-start-view.mjs), or null. Nothing on the page writes while one is drawn. */
+    startPreview() {
+      const query = this.$route?.query?.['start-preview'];
+      const asked = (typeof query === 'string' && query) || (typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('start-preview') || '');
+
+      return START_PREVIEWS.includes(asked) ? startPreviewInput(asked, { name: this.wsName, at: this.previewAt }) : null;
+    },
+
+    /**
+     * What WorkspaceStart draws in place of the rail (A to D, F and G), or null while the rail is drawn: a refused
+     * start, a stopped workspace, one the page can't read, or one with no running pod yet.
+     */
+    startInput() {
+      const name = this.wsName;
+
+      if (this.startPreview) {
+        return this.startPreview.kind === 'server' ? null : this.startPreview;
       }
-      // This page started it, having found it stopped: the spin-down stops a workspace nobody has
-      // touched in 45 minutes, and the pod is usually back within seconds.
-      if (this.autoStarted && (this.workspace?.state === 'starting' || this.starting)) {
-        return `${ this.wsName } was stopped while idle and is starting again.`;
+      if (this.refused) {
+        return { kind: 'start', name, refused: this.refused };
       }
-      if (this.workspace?.state === 'starting' || this.starting) {
-        return `${ this.wsName } is starting up: its pod is not running yet. A first boot pulls the image and lays out the tree.`;
+      if (this.stopped) {
+        return { kind: 'stopped', name };
+      }
+      if (this.restarting && (!this.workspace || this.notReady)) {
+        return { kind: 'waiting', name, since: this.restartingSince };
+      }
+      if (this.notReady) {
+        return {
+          kind: 'start', name, verdict: this.start, autoStarted: this.autoStarted, createdAt: this.workspace.createdAt,
+        };
       }
 
-      return `${ this.wsName } has no ready pod right now, so there is nothing to run commands in.`;
+      return null;
+    },
+
+    /** E: the one line above the rail while the dev server (before leasing) or the dependencies (leased) come up. */
+    serverInput() {
+      if (this.startPreview) {
+        return this.startPreview.kind === 'server' ? this.startPreview : null;
+      }
+      if (!this.serverComing) {
+        return null;
+      }
+
+      return {
+        kind: 'server', name: this.wsName, leased: !this.fromBeforeLeasing, since: (this.start?.state === 'running' && this.start.runningSince) || this.podSeenAt, logLine: this.logTail, logSince: this.logSince,
+      };
     },
 
     stopped() {
@@ -240,27 +295,10 @@ export default {
   },
 
   watch: {
-    /**
-     * Held out of the spin-down while this page is shown: the one workspace being watched is the one a
-     * stop would be felt on. dev-api stops idle workspaces since step 11 (dev-api/idle-stop.mjs) and is
-     * told here, every few minutes while the tab is seen; only a workspace from before leasing is ever
-     * stopped, so only one of those is said. Which kind it is is its identity's `leased` (step 17), known
-     * once the workspace has been read, rather than whether its name starts with `lte-`.
-     */
-    fromBeforeLeasing: {
-      handler(legacy) {
-        if (legacy && !this.stopShowing && !this.gone) {
-          const showing = () => sayShowing(this.wsName).catch(() => {});
-
-          // ── workspace design ── presence is a write as the person: said from a visit (visit-gate.mjs), never from a capture.
-          this.stopShowing = () => this.stopShowingWait?.();
-          this.stopShowingWait = pageVisit().onVisit(() => {
-            if (!this.gone) {
-              showing();
-              this.stopShowing = everyWhileShown(showing, SHOWING_MS);
-            }
-          });
-        }
+    /** F's clock: since when the page has not been able to read the workspace. */
+    restarting: {
+      handler(on) {
+        this.restartingSince = on ? (this.restartingSince || Date.now()) : 0;
       },
       immediate: true,
     },
@@ -301,7 +339,6 @@ export default {
     clearTimeout(this.startPoll);
     this.startPoll = null;
     this.stopRegistrar?.();
-    this.stopShowing?.();
     this.startWait?.();
     /*
      * Put it back, but only if this page is still the one that moved it.
@@ -381,30 +418,82 @@ export default {
     },
 
     /**
-     * Look again every two seconds while the workspace has no pod, for up to three minutes.
+     * Whether the page keeps looking on its own: while the workspace has no running pod (A to D, which
+     * stays live, so a pull the kubelet retried or room that freed up is seen), while the page can't
+     * read it (F), and while the dev server or the dependencies come up (E). Never for a preview.
+     */
+    startPolling() {
+      if (this.gone || this.clusterGone || this.startPreview) {
+        return false;
+      }
+      if (this.restarting) {
+        return true;
+      }
+
+      return !!this.workspace && !this.stopped && !this.refused && (this.notReady || this.serverComing);
+    },
+
+    /**
+     * Read again every two seconds while it starts, for the first three minutes, then every five
+     * (workspace-start-view.mjs startPollDelay) until it runs; every ten while it can't start, can't be
+     * read, or its dev server comes up.
      *
      * The page otherwise re-reads when the registrar changes, and dev-api rewrites that every
-     * fifteen seconds: a workspace the spin-down had stopped came back in a second and its page
-     * still said "starting up" for most of half a minute, until it was refreshed by hand. One
-     * loop at a time; it ends itself once there is a pod, or the page goes.
+     * fifteen seconds, so a step the pod reached would show up to half a minute late. One loop at
+     * a time; it ends itself once there is nothing to wait for, or the page goes.
      */
     pollWhileStarting() {
       if (this.startPoll) {
         return;
       }
-      this.startPollUntil = Date.now() + 3 * 60_000;
+      if (!this.startPolling()) {
+        this.startPollFrom = 0;
+
+        return;
+      }
+      this.startPollFrom = this.startPollFrom || Date.now();
+      const delay = () => {
+        let state = this.start?.state === 'cannot' ? 'cannot' : '';
+
+        if (this.restarting) {
+          state = 'waiting';
+        } else if (this.pod && this.serverComing) {
+          state = 'server';
+        }
+
+        return startPollDelay({ from: this.startPollFrom, now: Date.now(), state });
+      };
       const step = async() => {
         this.startPoll = null;
-        if (!this.workspace || this.pod || this.stopped || Date.now() > this.startPollUntil || this.gone) {
+        if (!this.startPolling()) {
+          this.startPollFrom = 0;
+
           return;
         }
         await this.refresh({ quick: true }).catch(() => {});
-        if (!this.pod && !this.gone && Date.now() < this.startPollUntil) {
-          this.startPoll = setTimeout(step, 2000);
+        if (!this.startPoll && this.startPolling()) {
+          this.startPoll = setTimeout(step, delay());
+        } else if (!this.startPoll) {
+          this.startPollFrom = 0;
         }
       };
 
-      this.startPoll = setTimeout(step, 2000);
+      this.startPoll = setTimeout(step, delay());
+    },
+
+    /** Where the start is: dev-api's reading, or, from a dev-api without the route, the pod and its events read here. */
+    async readStart() {
+      const name = this.wsName;
+      const start = await startRead({
+        ask:       () => workspaceStart(name),
+        pieces:    () => workspaceStartPieces(name),
+        replicas:  this.workspace?.replicas || 0,
+        startedAt: this.startAskedAt,
+      }).catch(() => null);
+
+      if (!this.gone && name === this.wsName) {
+        this.start = start;
+      }
     },
 
     async refresh({ quick = false } = {}) {
@@ -463,6 +552,7 @@ export default {
             // it is catching up rather than tearing it down.
             this.restarting = true;
           }
+          this.pollWhileStarting();
 
           return;
         }
@@ -489,34 +579,57 @@ export default {
         this.pointedAtCluster = this.workspace.cluster;
       }
 
-      // Opening a stopped workspace starts it: the spin-down (dev-api's idle stop) leaves idle ones
-      // stopped, and this is the "spin up" half - a workspace is here because someone came to
-      // use it. Once per open; the next poll reads it as `starting`.
-      // ── workspace design ── Starting a pod is a write: only once a person is here (visit-gate.mjs).
-      if (!this.autoStarted && this.workspace?.state === 'stopped' && !this.startWait) {
+      // Opening a stopped workspace starts it: a workspace is here because someone came to use it,
+      // whoever or whatever stopped it. Once per open; the next poll reads it as `starting`.
+      // ── workspace design ── Starting a pod is a write: only once a person is here (visit-gate.mjs),
+      // never under a preview, and never after the person stopped it here.
+      if (!this.autoStarted && !this.heldStopped && !this.startPreview && this.workspace?.state === 'stopped' && !this.startWait) {
         this.startWait = pageVisit().onVisit(() => {
-          if (this.gone || this.autoStarted || this.workspace?.state !== 'stopped') {
+          if (this.gone || this.autoStarted || this.heldStopped || this.workspace?.state !== 'stopped') {
             return;
           }
           this.autoStarted = true;
           setWorkspaceRunning(this.wsName, true, this.workspace.cluster)
+            .then(() => this.startAsked(), (e) => this.startRefused(e))
             .then(() => this.refresh())
-            .then(() => this.pollWhileStarting())
             .catch(() => {});
         });
+      }
+      // Someone started it: whatever refused a start before is over.
+      if (this.workspace.replicas > 0) {
+        this.refused = null;
       }
 
       // Only ask for the pod when there could be one: a stopped workspace has none.
       this.pod = this.workspace.replicas > 0 ? await workspacePod(this.wsName) || '' : '';
-      // No pod yet on a workspace that is meant to have one: look again soon rather than on the
-      // registrar's schedule. A restart, a rollout, a first boot - all of them end the same way.
-      if (!this.pod && !this.stopped && this.workspace.replicas > 0) {
-        this.pollWhileStarting();
+      if (!this.pod && this.workspace.replicas > 0) {
+        this.startAskedAt = this.startAskedAt || Date.now();
       }
-      // The log's last line, only while the workspace is still coming up. It is the difference
-      // between "Starting up" and knowing it is four minutes into an install, and once the
-      // workspace is running it is the terminal's job rather than this page's.
-      this.logTail = this.starting && this.pod ? await workspaceLogTail(this.wsName, this.pod) : '';
+      if (this.pod && !this.podSeenAt) {
+        this.podSeenAt = Date.now();
+      } else if (!this.pod) {
+        this.podSeenAt = 0;
+      }
+      // Where the start is, while there is one to say: no running pod yet, or not ready yet. Asked
+      // on every read while it isn't ready, a running answer included: in a roll the remembered pod
+      // is the old one, and only the start says the new one is in its init container.
+      const following = this.workspace.replicas > 0 && (!this.pod || !(this.workspace.ready > 0));
+
+      if (following) {
+        await this.readStart();
+      } else {
+        this.start = null;
+        this.startAskedAt = 0;
+      }
+      // The log's last line, only while the workspace is still coming up: quoted when the dev
+      // server or the dependencies stall, and once the workspace is running it is the terminal's
+      // job rather than this page's.
+      const logTail = this.starting && this.pod ? await workspaceLogTail(this.wsName, this.pod) : '';
+
+      if (logTail !== this.logTail || !this.logSince) {
+        this.logSince = Date.now();
+      }
+      this.logTail = logTail;
       // Only while it looks unready, and not on every poll: one exec answers whether the dev
       // server was stopped on purpose, which is the difference between a workspace that cannot
       // be used and one that simply is not serving a page.
@@ -526,6 +639,9 @@ export default {
       } else if (this.workspace.ready > 0) {
         this.devPaused = false;
       }
+      // Read again soon rather than on the registrar's schedule while there is a start to follow.
+      // A restart, a rollout, a first boot - all of them end the same way.
+      this.pollWhileStarting();
     },
 
     async run(action, done) {
@@ -544,33 +660,84 @@ export default {
       }
     },
 
-    /**
-     * The one way to start a workspace from this page.
-     *
-     * The list is where a workspace is started and stopped, and the banner that stands in for the
-     * page while it is stopped offers it here.
-     */
-    startStopped() {
-      return this.run(() => setWorkspaceRunning(this.wsName, true), () => {});
+    /** A start was asked for and taken: its first step is timed from now. */
+    startAsked() {
+      this.refused = null;
+      this.start = null;
+      this.startAskedAt = Date.now();
+      // A new start is followed closely again, every two seconds for its first three minutes.
+      this.startPollFrom = Date.now();
+    },
+
+    /** A start request refused: said as the start that can't begin (WorkspaceStart's D), not swallowed. */
+    startRefused(e) {
+      this.refused = { message: e?.message || String(e) };
     },
 
     /**
-     * Take the pod down and let the Deployment make a new one.
-     *
-     * The one action that helps a workspace that is up but not answering - a container that
-     * OOMed mid-install, a dev server wedged before the port opened - and it is safe: the
-     * checkout, the artifacts and the conversations are all outside the pod.
+     * The one way to start a workspace from this page: G's Start it, and D's Try again after a
+     * refused start.
      */
+    startStopped() {
+      return this.run(() => setWorkspaceRunning(this.wsName, true).then(() => this.startAsked(), (e) => this.startRefused(e)), () => {});
+    },
+
     /** The one way on from a workspace this person can't open (phase1-design.md 5.1); in the modal, the route change closes it. */
     goToWorkspaces() {
       this.$router.push({ name: WORKSPACES_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } });
     },
 
+    /**
+     * Take the pod down and let the Deployment make a new one: D's caret, B's when dev-api can't
+     * restart it, and a leased workspace's stuck dependencies.
+     *
+     * The one action that helps a workspace that is up but not answering - a container that
+     * OOMed mid-install, a dev server wedged before the port opened - and it is safe: the
+     * checkout, the artifacts and the conversations are all outside the pod. The start is sent as
+     * the person's (`manual`), so dev-api does not restart it again on its own.
+     */
     restartWorkspace() {
       return this.run(async() => {
         await setWorkspaceRunning(this.wsName, false);
-        await setWorkspaceRunning(this.wsName, true);
+        await setWorkspaceRunningVia(this.wsName, true, { manual: true }).then(() => this.startAsked(), (e) => this.startRefused(e));
       }, () => {});
+    },
+
+    /** D's Stop it: replicas to 0, and this open does not start it again on its own. */
+    stopWorkspace() {
+      this.heldStopped = true;
+
+      return this.run(() => setWorkspaceRunning(this.wsName, false), () => {});
+    },
+
+    /** A stuck dev server's restart, from before leasing: the pod stays. */
+    restartDevServer() {
+      return this.run(async() => {
+        await stopDevServer(this.wsName);
+        await startDevServer(this.wsName);
+        this.logSince = Date.now();
+      }, () => {});
+    },
+
+    /** What WorkspaceStart's action asked for. A preview's actions do nothing: it writes nothing. */
+    pickStart(id, prompt) {
+      if (this.startPreview || this.busy) {
+        return;
+      }
+      if (id === 'ask') {
+        // A new drawer conversation with the prompt waiting in its box, unsent (overlay.ts).
+        startAgentConversationWith(prompt, 'workspace-start').catch((e) => {
+          this.error = e?.message || String(e);
+        });
+      } else if (id === 'restart') {
+        this.restartWorkspace();
+      } else if (id === 'stop') {
+        this.stopWorkspace();
+      } else if (id === 'start' || id === 'retry') {
+        this.startStopped();
+      } else if (id === 'restart-dev') {
+        this.restartDevServer();
+      }
     },
   },
 };
@@ -596,23 +763,17 @@ export default {
     />
   </UiModal>
   <UiLoading v-else-if="$fetchState.pending" />
+  <!--
+    Not here, refused, or no Installations to see: one state for all three, so the words never say which (S4). Decided
+    before the start view: only a lookup nobody answered (`restarting`) waits, so someone who can't open this workspace
+    never sees where its start is.
+  -->
   <Box
-    v-else-if="!workspace"
+    v-else-if="!workspace && !(restarting && startInput)"
     pad="5"
     fill
   >
-    <!-- In place of the page it cannot draw yet, rather than a banner over nothing (the notification rules). -->
     <UiEmptyState
-      v-if="restarting"
-      icon="icon-refresh"
-      :title="`${ wsName } is restarting`"
-      description="Its pod is not answering right now, or this Rancher is restarting. Conversations carry on, and this page catches up in a moment."
-    />
-    <!--
-      Not here, refused, or no Installations to see: one state for all three, so the words never say which (S4).
-    -->
-    <UiEmptyState
-      v-else
       icon="icon-folder"
       title="You can't open this workspace"
       description="It isn't here, or it isn't shared with you."
@@ -632,6 +793,11 @@ export default {
       </template>
     </UiEmptyState>
   </Box>
+  <!-- In place of the page it cannot draw yet, rather than a banner over nothing (the notification rules): F. -->
+  <WorkspaceStart
+    v-else-if="!workspace"
+    :input="startInput"
+  />
   <Stack
     v-else
     gap="2"
@@ -647,13 +813,9 @@ export default {
       :label="`${ wsName } was made on cluster ${ workspace.cluster }, which is not registered in this Rancher any more. It has no pod and cannot get one; its conversations are in the agent pod and still open. Make it again on a cluster that is here, or delete it.`"
     />
     <!--
-      No banner here for a workspace that is restarting.
-
-      The notice below says the same sentence and carries the two things that help - Look again,
-      Restart it - and the line about conversations carrying on. This one said it first, in full
-      width, with nothing to press, so the page opened with the same fact twice and the useless
-      copy on top. `restarting` is also set for a lookup that simply missed a poll while the pod
-      is up and fine, and "its pod is not answering right now" is then not even true.
+      No banner here for a workspace that is restarting: the start's card below says it, in place
+      of the rail, and `restarting` is also set for a lookup that simply missed a poll while the pod
+      is up and fine, when "it isn't answering" is not even true.
     -->
     <UiBanner
       v-if="error"
@@ -662,104 +824,33 @@ export default {
     />
 
     <!--
-      A stopped workspace is one line and the button that fixes it, and nothing else.
-
-      Everything below it needs a pod: one sentence and the button that fixes it is better than a
-      page of controls that each say the workspace is stopped in its own way. In place, not a banner.
+      Until its pod runs, the start (designs/workspace-start) stands in for the rail: where it is,
+      what is taking too long, why it can't start and what helps, or that it is stopped. Every
+      button on the rail needs a pod to run in, and a page of buttons that do nothing is worse than
+      a card that says why.
     -->
-    <Box
-      v-if="stopped"
-      pad="3"
-      bordered
-      radius="card"
-    >
-      <Row
-        gap="4"
-        align="center"
-        wrap
-      >
-        <UiText>This workspace is stopped, so there is nothing to talk to.</UiText>
-        <UiButton
-          variant="secondary"
-          size="small"
-          :disabled="busy"
-          :busy="busy"
-          @click="startStopped"
-        >
-          Start it
-        </UiButton>
-      </Row>
-    </Box>
+    <WorkspaceStart
+      v-if="startInput"
+      :input="startInput"
+      :busy="busy"
+      @pick="pickStart"
+    />
 
     <!--
-      Up, but the dev server is not serving yet. A line, not a wall: everything on the page
-      works while webpack finishes, which takes one to three minutes after a restart.
+      Up, but the dev server (or, leased, the dependencies) is not ready yet: a line, not a wall,
+      since everything else on the page works meanwhile; boxed with what helps once it is stuck.
     -->
     <!-- In the body's inset, as the rail under it is: flush against a modal's edge it read as a stray line (L4). -->
     <Box
-      v-if="serverComing"
+      v-if="serverInput"
       inset
       flush-bottom
     >
-      <UiText
-        size="sm"
-        tone="muted"
-        role="status"
-      >
-        {{ wsName }} is up and its dev server is still compiling, so anything that opens the app in a browser will not answer for a minute or two. Everything else works now.
-      </UiText>
-    </Box>
-
-    <!--
-      Not ready: the state, what the container last said, and the two things that help. The
-      stages are not drawn at all - every button on them needs a pod to run in, and a page of
-      buttons that do nothing is worse than a sentence that says why.
-    -->
-    <Box
-      v-if="notReady"
-      inset
-    >
-      <Stack gap="2">
-        <Row
-          gap="4"
-          align="center"
-          wrap
-        >
-          <UiText weight="medium">
-            {{ notReadyLabel }}
-          </UiText>
-          <UiButton
-            variant="secondary"
-            size="small"
-            :disabled="busy"
-            @click="refresh"
-          >
-            Look again
-          </UiButton>
-          <UiButton
-            variant="secondary"
-            size="small"
-            :disabled="busy"
-            @click="restartWorkspace"
-          >
-            Restart it
-          </UiButton>
-        </Row>
-        <UiCode
-          v-if="logTail"
-          block
-        >
-          {{ logTail }}
-        </UiCode>
-        <UiText
-          as="p"
-          size="sm"
-          tone="muted"
-        >
-          Its conversations are in the agent pod and are not affected by this; they carry on where
-          they were once the workspace answers.
-        </UiText>
-      </Stack>
+      <WorkspaceStart
+        :input="serverInput"
+        :busy="busy"
+        @pick="pickStart"
+      />
     </Box>
 
     <WorkspaceRail

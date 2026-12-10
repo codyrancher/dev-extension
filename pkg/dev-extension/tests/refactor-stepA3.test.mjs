@@ -691,14 +691,13 @@ test('the dot is the document\'s, the status\'s own agent stands only until ther
   assert.equal(mod.statusNote(mod.knownStatus('a')).error, 'dev-api is not answering');
 });
 
-test('the sidebar and the rail take the document, auto-stop is dev-api\'s, and nothing polls the pod for state', () => {
+test('the sidebar and the rail take the document, nothing stops a workspace automatically, and nothing polls the pod for state', () => {
   const statuses = read('workspace-status.ts');
 
   assert.match(fnOf(statuses, 'async function heardAgents('), /onConversations\(takeAgents\);[\s\S]*await heardConversations\(\);/);
   assert.match(fnOf(statuses, 'export async function workspaceStatuses('), /await heardAgents\(\);/);
-  // Since step 11 dev-api stops idle workspaces, and blind is still not idle: a listing not yet run,
-  // stopped or failing stops nothing (tests/refactor-step11.test.mjs runs it).
-  assert.match(fnOf(server, 'async function idleStopTick() {'), /if \(!fresh\.watchedAt \|\| fresh\.stale \|\| fresh\.ok === false\) \{\s+return;/);
+  // dev-api stopped idle workspaces from step 11 until 2026-12-09 (designs/workspace-start); nothing stops one now.
+  assert.doesNotMatch(server, /idleStopTick/);
   assert.match(fnOf(statuses, 'function fromServer('), /agent: {6}\(s\.agent \|\| 'none'\) as AgentState,/);
   // The drawer: what dev-api has not said is no state, which keeps the dot it had.
   const agent = read('agent.ts');

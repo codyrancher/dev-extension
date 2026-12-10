@@ -53,7 +53,7 @@ test('findings posted, replies sent, a review submitted, merged, marked ready, r
   // rail draws no findings section since their sheet went, 2026-12-06).
   assert.match(rail, /this\.notice = await postFindings\(this\.status\.pr, this\.repo, event, note\);\n\s+this\.taskFinished\('findings-posted'\);/);
   assert.doesNotMatch(rail, /findingsPosted|@posted=/);
-  assert.match(section, /this\.\$emit\('posted', await postFindings\(this\.prNumber, this\.repo, event\), 'findings-posted'\);/, 'only after the post resolved');
+  assert.match(section, /this\.\$emit\('posted', await postFindings\(this\.prNumber, this\.repo, event, note\), 'findings-posted'\);/, 'only after the post resolved');
   assert.match(section, /if \(done\.sent\) \{\n\s+taskDone\(\{ task: 'replies-sent'/);
   assert.match(section, /if \(done\.rerequested\?\.length\) \{\n\s+taskDone\(\{ task: 'reviewers-requested'/);
   assert.match(rail, /const \{ notice \} = await shipWithoutComments\(pr, this\.repo, live, \{[\s\S]{0,600}\}\);\n\n\s+this\.taskFinished\('review-submitted'\);/, 'the Actions row\'s Approve, after the approval');

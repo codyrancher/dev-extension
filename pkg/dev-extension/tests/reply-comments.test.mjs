@@ -40,7 +40,7 @@ test('what a reply send did before, and still does: one review whose event is CO
   // Each press's write: the replies alone, with review asked for again, or only the asking.
   const section = read('components/review/FindingsSection.vue');
 
-  assert.match(section, /sendReplyDrafts\(this\.prNumber, this\.repo, how === 'send' \? \{\} : \{ rerequest: how === 'rerequest' \? 'only' : true \}\)/);
+  assert.match(section, /const opts = how === 'send' \? \{\} : \{ rerequest: how === 'rerequest' \? 'only' : true \};\n\s+const done = await sendReplyDrafts\(this\.prNumber, this\.repo, note\.trim\(\) \? \{ \.\.\.opts, body: note\.trim\(\) \} : opts\);/);
 });
 
 test('the caret offers the reply sends whenever replies are drafted, with what each records', () => {
@@ -196,11 +196,11 @@ test('the view runs the joint post itself: the upload check and one question fir
   assert.match(pr, /case 'post-all-comments':\n\s+postAllAsComments\(\);/);
   assert.match(fn, /if \(postingBoth\.value \|\| !f\?\.ready \|\| !r\?\.ready\) \{/, 'only once both are marked good');
   const blocked = fn.indexOf('uploadBlocker(uploadsIn((walkItem.value?.items || []).filter((c: Json) => c.local)))');
-  const asked = fn.indexOf('await ask(bothQuestion(number.value, f.all, r.all))');
+  const asked = fn.indexOf('await askText(bothQuestion(number.value, f.all, r.all))');
   const wrote = fn.indexOf('await postBothAsComments(');
 
   assert.ok(blocked > 0 && asked > blocked && wrote > asked, 'uploads, then the question, then the writes');
-  assert.match(fn, /post: \(event: 'COMMENT'\) => postFindings\(number\.value, repo\.value, event\),/);
+  assert.match(fn, /post: \(event: 'COMMENT'\) => postFindings\(number\.value, repo\.value, event, note\),/);
   assert.match(fn, /send: \(opts: Json\) => sendReplyDrafts\(number\.value, repo\.value, opts\),/);
   assert.match(pr, /if \(walkRef\.value\?\.posting \|\| postingBoth\.value\) \{\n\s+return 'Posting…';/);
   // The face's Send asks first too, as the findings' post always did (FindingsSection `send`, through the walk's ref).

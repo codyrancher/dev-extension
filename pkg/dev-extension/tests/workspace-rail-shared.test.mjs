@@ -89,7 +89,7 @@ const source = fs.readFileSync(path.join(PKG, 'workspace-rail.ts'), 'utf8');
 const pointed = (text, map) => Object.entries(map).reduce((t, [from, to]) => t.replaceAll(`from '${ from }'`, `from '${ to }'`), text);
 
 // The real tallies (review-findings.ts), which the rail counts with as the pull request view does.
-write('review-findings.ts', pointed(fs.readFileSync(path.join(PKG, 'review-findings.ts'), 'utf8'), { './reviews': './reviews.mjs', './review-anchors.mjs': real('review-anchors.mjs') }));
+write('review-findings.ts', pointed(fs.readFileSync(path.join(PKG, 'review-findings.ts'), 'utf8'), { './reviews': './reviews.mjs', './review-anchors.mjs': real('review-anchors.mjs'), './review-post.mjs': real('review-post.mjs') }));
 pointTo['./review-findings'] = './review-findings.ts';
 pointTo['./components/pr/pr-view.mjs'] = real('components/pr/pr-view.mjs');
 write('workspace-rail.ts', pointed(source, pointTo));
@@ -372,13 +372,20 @@ test('every finding skipped: nothing to go, no count line, the title and the shi
   assert.equal(shippedLine(0), 'Approved on GitHub.');
 });
 
-test('"Ship it without comments" asks first, naming the pull request and how many findings stay unposted', () => {
+test('"Ship it without comments" asks first, naming the pull request and how many findings stay unposted, with the box', () => {
+  const box = { input: true, optional: true, placeholder: 'Optional' };
+
   assert.deepEqual(shipWithoutQuestion(19961, 9), {
-    title: 'Approve #19961 without posting the 9 findings?', message: 'They stay here, marked skipped, and nothing else is sent.', confirmLabel: 'Approve',
+    title:        'Approve #19961 without posting the 9 findings?',
+    message:      'They stay here, marked skipped. Anything you write here goes at the top of the review.',
+    confirmLabel: 'Approve',
+    ...box,
   });
   assert.equal(shipWithoutQuestion(19961, 1).title, 'Approve #19961 without posting the 1 finding?');
-  assert.equal(shipWithoutQuestion(19961, 1).message, 'It stays here, marked skipped, and nothing else is sent.');
-  assert.deepEqual(shipWithoutQuestion(19961, 0), { title: 'Approve #19961 without comments?', message: 'Nothing else is sent.', confirmLabel: 'Approve' });
+  assert.equal(shipWithoutQuestion(19961, 1).message, 'It stays here, marked skipped. Anything you write here goes at the top of the review.');
+  assert.deepEqual(shipWithoutQuestion(19961, 0), {
+    title: 'Approve #19961?', message: 'Anything you write here goes at the top of the review.', confirmLabel: 'Approve', ...box,
+  });
 });
 
 test('the column: an approval leaves the skipped findings one press away, titled by what was skipped', async() => {
@@ -436,6 +443,13 @@ test('shipWithoutComments: approves first, then marks each finding skipped throu
   assert.equal(part.notice, 'Approved on GitHub. 1 finding skipped. 2 could not be marked skipped and are still to go. https://github.com/r/d/pull/7#review');
   await assert.rejects(shipWithoutComments(7, 'r/d', live, { approve: async() => { throw new Error('422'); }, mark: async() => assert.fail('nothing marked before an approval') }), /422/);
   assert.deepEqual(await shipWithoutComments(7, 'r/d', [], { approve: async() => ({ url: null }), mark: async() => true }), { notice: 'Approved on GitHub.', marked: 0 });
+  // The box's words reach the approval; none written is ''.
+  const notes = [];
+  const keep = async(pr, repo, note) => { notes.push(note); return { url: null }; };
+
+  await shipWithoutComments(7, 'r/d', [], { approve: keep, mark: async() => true, note: 'Looks good, thanks.' });
+  await shipWithoutComments(7, 'r/d', [], { approve: keep, mark: async() => true });
+  assert.deepEqual(notes, ['Looks good, thanks.', '']);
 });
 
 test('the pull request view covers its sections: the workspace links leave them out and the Pull request link counts them', async() => {

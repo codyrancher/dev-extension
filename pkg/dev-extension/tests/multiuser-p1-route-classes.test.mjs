@@ -97,6 +97,10 @@ test('the health check and the network source are the only routes that skip the 
 test('a route that names an object says which, and the guard finds the name where the route captures it', () => {
   const cases = [
     ['GET', '/workspaces/lte-x/setup', 'p:ws1', ['lte-x']],
+    // Main's workspace start (designs/workspace-start): its read, the start and stop, and the presence left doing nothing.
+    ['GET', '/workspaces/lte-x/start', 'p:ws1', ['lte-x']],
+    ['POST', '/workspaces/lte-x/running', 'p:ws1', ['lte-x']],
+    ['POST', '/workspaces/lte-x/presence', 'p:ws1', ['lte-x']],
     ['POST', '/workspaces/lte-x/rancher-token', 'p:ws1', ['lte-x']],
     ['PUT', '/workspaces/lte-x/stage', 'p:ws1', ['lte-x']],
     ['DELETE', '/workspaces/lte-x', 'p:ws1', ['lte-x']],

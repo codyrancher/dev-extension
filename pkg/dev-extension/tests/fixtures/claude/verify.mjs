@@ -48,6 +48,10 @@ export const SCREENS = {
   'ask-multi-tab1-captured-2.1.340.txt':              { type: null, composer: false, ask: ['Branch', 'Commit', 'Push'], ticked: [] },
   'ask-two-second-captured-2.1.340.txt':              { type: null, composer: false, ask: ['Short', 'Detailed'] },
   'ask-single-captured-2.1.340.txt':                  { type: null, composer: false, ask: ['Small', 'Large'] },
+  // A phone-width pane (48x24): the question's first lines and the tab strip scrolled off; the hook record makes it whole.
+  'ask-narrow-scrolled-q1-captured-2.1.340.txt':      { type: null, composer: false, ask: ['Do both (Recommended)', 'Only the catalog credential', 'Neither for now'] },
+  'ask-narrow-q2-captured-2.1.340.txt':               { type: null, composer: false, ask: ['I\'ll provide them', 'Finish without them'] },
+  'ask-narrow-review-captured-2.1.340.txt':           { type: null, composer: false, ask: 'review', answers: [{ question: 'P1.11', answer: 'Do both (Recommended)' }, { question: 'Test accts', answer: 'Finish without them' }] },
   'ask-review-captured-2.1.340.txt':                  { type: null, composer: false, ask: 'review', answers: [{ question: 'Git', answer: 'Commit' }, { question: 'Style', answer: 'Detailed' }] },
   'ask-review-unanswered-captured-2.1.340.txt':       { type: null, composer: false, ask: 'review', answers: [{ question: 'Color', answer: '' }, { question: 'Shape', answer: '' }] },
   'ask-review-under-transcript.txt':      { type: null, ask: 'review', answers: [{ question: 'Pick a size', answer: 'Large' }, { question: 'Pick a shape', answer: 'Square' }] },

@@ -6,6 +6,10 @@
 // A line that passed, waits or informs is quiet (muted); one that warns or failed is in body ink, so the eye finds
 // the line that needs something. The glyph column keeps its width in every state, so lines do not move as they
 // resolve, and the line keeps its height while running.
+//
+// `trail` is what ticks, a row's time ("· 40 s"): muted, right after the sentence, in tabular figures so it does not
+// jiggle, and hidden from screen readers, so a live region around the lines speaks a line when its state or words
+// change and not every second (designs/workspace-start, 2.).
 const GLYPHS = {
   ok:      'icon-checkmark',
   warn:    'icon-warning',
@@ -81,11 +85,18 @@ export default {
       />
     </span>
     <span class="ui-status-line__body">
-      <span class="ui-status-line__text">
+      <span class="ui-status-line__head">
+        <span class="ui-status-line__text">
+          <span
+            v-if="said"
+            class="ui-status-line__sr"
+          >{{ said }}: </span><slot />
+        </span>
         <span
-          v-if="said"
-          class="ui-status-line__sr"
-        >{{ said }}: </span><slot />
+          v-if="$slots.trail"
+          class="ui-status-line__trail"
+          aria-hidden="true"
+        ><slot name="trail" /></span>
       </span>
       <span
         v-if="$slots.quote"
@@ -143,7 +154,26 @@ export default {
   min-width:      0;
 }
 
-.ui-status-line__text { overflow-wrap: anywhere; }
+.ui-status-line__head {
+  display:     flex;
+  flex-wrap:   wrap;
+  align-items: baseline;
+  column-gap:  var(--dev-space-2);
+  min-width:   0;
+}
+
+.ui-status-line__text {
+  flex:          0 1 auto;
+  min-width:     0;
+  overflow-wrap: anywhere;
+}
+
+.ui-status-line__trail {
+  color:                var(--muted);
+  font-weight:          normal;
+  font-variant-numeric: tabular-nums;
+  white-space:          nowrap;
+}
 
 .ui-status-line__sr {
   position: absolute;

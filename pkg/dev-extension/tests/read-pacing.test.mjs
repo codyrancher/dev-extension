@@ -223,8 +223,8 @@ test('findings are posted together, from the pull request view\'s face, once eve
   assert.match(section, /decide\(id = ''\) \{\n\s+const post = \/\^post:\(\.\+\)\$\/\.exec\(String\(id \|\| ''\)\);\n\n\s+if \(id === SHIP_WITHOUT\.id\) \{\n\s+this\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+if \(!this\.tally\?\.ready\) \{\n\s+this\.toNextToGo\(\);/);
   assert.match(section, /title: {8}`Post \$\{ n \} finding\$\{ n === 1 \? '' : 's' \} to #\$\{ this\.prNumber \}\?`/);
   // Onboarding P4 (R27, signoff 4): the message is the effect line, what GitHub will record.
-  assert.match(section, /message: {6}`\$\{ postEffectLine\(verdict, n, this\.prNumber\) \} There's no unposting\.`/);
-  assert.match(section, /this\.\$emit\('posted', await postFindings\(this\.prNumber, this\.repo, event\), 'findings-posted'\);/, 'one review with every finding on it');
+  assert.match(section, /message: {6}`\$\{ postEffectLine\(verdict, n, this\.prNumber\) \} There's no unposting\. \$\{ REVIEW_NOTE_LINE \}`/);
+  assert.match(section, /this\.\$emit\('posted', await postFindings\(this\.prNumber, this\.repo, event, note\), 'findings-posted'\);/, 'one review with every finding on it, the box\'s words at its top');
   // The section draws no footer of its own: the view's face is the decision.
   assert.doesNotMatch(section, /<UiModalHead|footerShown/);
   // The rail's Actions row posts through the same call.

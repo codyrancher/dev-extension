@@ -64,6 +64,9 @@
 //     conversation opens with (docs-work.mjs, `DOCS_WORK_REPOS` to the end of `docsWorkspaceOf`).
 //   - a pane start the agent pod refuses while it still installs Claude Code, answered 503 (lap 6 of the fresh-install
 //     test, T1, 2026-12-06): server.mjs's `paneStartStatus`.
+//   - a workspace's start (designs/workspace-start, 2026-12-09): the reading and verdict shared with the page
+//     (workspace-start.mjs, `START_STEPS` to the end of `startDecide`), and server.mjs's record, reads, route answer and
+//     one restart (`WS_START_TICK_MS` to the end of `wsStartRestart`). The idle stop it replaced was step 11's.
 //
 // The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
@@ -157,10 +160,12 @@ import { MU_P1 } from './multiuser-p1-share.mjs';
  * (2026-12-06) where code already was: GET /system/agent-tools, its OpenAPI entry, the start's 503 in its own, and the
  * three pane starts answering by paneStartStatus (about 1,450): about 69,350 in all by the strictest. Then the release
  * Job's node_modules cache made whole before it is read (2026-12-07, the runner's install lines: a copy where hard links
- * fail, a marker, a rename; about 340), which the allowance's last 190 did not cover. Held a little above. Then
+ * fail, a marker, a rename; about 340), which the allowance's last 190 did not cover. Then a workspace's start
+ * (2026-12-09) where code already was: GET /workspaces/<name>/start's route and OpenAPI entry, the running route taking
+ * `manual` and its summary, the start tick's timer in place of the idle stop's (1,186). Held a little above. Then
  * multi-user's phase 1, step by step (MU_P1.devApi).
  */
-export const AFTER_P5B_SCATTERED = 70_700 + MU_P1.devApi;
+export const AFTER_P5B_SCATTERED = 71_900 + MU_P1.devApi;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -260,7 +265,11 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'function paneStartStatus(', 'function paneStartStatus(')
     // The question a conversation waits on, from its hook state, since Claude Code 2.1.339 writes it to the
     // transcript only with its answer (2026-12-09); detailOf's two returns calling it are in AFTER_P5B_SCATTERED's slack.
-    + afterP5bPiece(src, 'function hookAsk(', 'function hookAsk(');
+    + afterP5bPiece(src, 'function hookAsk(', 'function hookAsk(')
+    // A workspace's start (designs/workspace-start, 2026-12-09): the reading and verdict it shares with the page
+    // (workspace-start.mjs), and the record, the reads, GET /workspaces/<name>/start and the one restart (server.mjs).
+    + afterP5bPiece(src, 'const START_STEPS = ', 'function startDecide(')
+    + afterP5bPiece(src, 'const WS_START_TICK_MS = ', 'async function wsStartRestart(');
 }
 
 
