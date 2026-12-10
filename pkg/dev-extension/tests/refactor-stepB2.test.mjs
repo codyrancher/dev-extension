@@ -452,7 +452,7 @@ test('over HTTP: every Jira and Confluence route, as each owner, and no answer c
   const seen = [];
   const ask = (target, init = {}) => fetch(`${ at.url }${ target }`, {
     ...init, headers: {
-      authorization: 'Bearer good', 'x-dev-owner': 'alice', 'x-dev-secret-owner': 'alice', ...(init.headers || {}),
+      authorization: 'Bearer good', 'x-dev-owner': 'alice', ...(init.headers || {}),
     },
   });
 
@@ -920,7 +920,8 @@ test('the page: a queue already drawn stays drawn when the service is not answer
 
   // Since C4a the error also says whether ui-aggregator-api's 404 or 503 was dev-api's own answer; since P1.3 a
   // 401 that dev-api could not prove the caller of says to reload instead of dev-api's words.
-  assert.match(api, /const message = resp\.status === 401 && data\?\.unproven \? UNPROVEN_MESSAGE : data\.message \|\| data\.error \|\| `HTTP \$\{ resp\.status \}`;\n\n\s+throw Object\.assign\(new Error\(message\), \{ status: resp\.status, /);
+  // Since multi-user R2 (P2.15) the 409's `finish` is taken between the two (multiuser-p2-gate).
+  assert.match(api, /const message = resp\.status === 401 && data\?\.unproven \? UNPROVEN_MESSAGE : data\.message \|\| data\.error \|\| `HTTP \$\{ resp\.status \}`;\n(?:[^\n]*\n){0,3}\n\s+throw Object\.assign\(new Error\(message\), \{ status: resp\.status, /);
   // Since step B4b the queue is assembled by jira-queue.mjs, in dev-api and (for a dev-api older than
   // its route) in the page: a refusal of myself (4xx) is "no token", anything else is thrown.
   assert.match(read('jira-queue.mjs'), /if \(e\?\.unavailable \|\| !\(Number\(e\?\.status\) >= 400 && Number\(e\?\.status\) < 500\)\) \{\n\s+throw e;\n\s+\}\n\n\s+return null;/);
@@ -933,16 +934,17 @@ test('the page: a queue already drawn stays drawn when the service is not answer
   assert.match(read('components/JiraTriage.vue'), /data-testid="jira-triage-status"/);
 });
 
-test('the install needs no new rights: the one LIST of the stores already carries both keys', () => {
+test('the install needs no new rights: a person\'s one store carries both keys', () => {
   const o = extApiObjects({ namespace: 'dev-system', workspacesHostPath: '/var/lib/rancher/dev-workspaces' });
 
-  // And since P1 (2026-11-28) the cluster's settings, one ConfigMap by name, for where Jira and Confluence are.
-  assert.deepEqual(o.role.rules, [{ apiGroups: [''], resources: ['secrets'], verbs: ['list'] }, { apiGroups: [''], resources: ['configmaps'], resourceNames: ['dev-settings'], verbs: ['get'] }]);
+  // Since P1 (2026-11-28) the cluster's settings, one ConfigMap by name, for where Jira and Confluence are; since R2
+  // (P2.15, S18) no LIST of the stores, which are read by name in each person's namespace.
+  assert.deepEqual(o.role.rules, [{ apiGroups: [''], resources: ['configmaps'], resourceNames: ['dev-settings'], verbs: ['get'] }]);
   assert.deepEqual(o.clusterRole.rules, [{ apiGroups: ['authentication.k8s.io'], resources: ['tokenreviews'], verbs: ['create'] }]);
   const env = o.deployment.spec.template.spec.containers[0].env;
 
   assert.ok(!env.some((e) => /TOKEN|JIRA|CONFLUENCE/.test(e.name)), 'no token, and the default addresses');
-  assert.match(extServer, /labelSelector=\$\{ encodeURIComponent\('dev\.rancher\.io\/kind=secrets'\) \}/, 'by label, every key of every store');
+  assert.doesNotMatch(extServer, /labelSelector=/, 'no store is found by label');
 });
 
 test('both size budgets hold, and Jira and Confluence moved from one bundle to the other', () => {

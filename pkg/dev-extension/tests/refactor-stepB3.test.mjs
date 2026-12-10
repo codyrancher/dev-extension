@@ -286,7 +286,7 @@ test('over HTTP: each workspace is answered with its owner\'s token, by git\'s p
     assert.equal(bobs.username, 'bob-gh');
 
     // Owner headers from a workspace are not read: whose workspace it is comes from its Installation.
-    const claimed = gitAnswer(await (await ask('ws-bob', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK, headers: { 'x-dev-owner': 'alice', 'x-dev-secret-owner': 'alice' } })).text());
+    const claimed = gitAnswer(await (await ask('ws-bob', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK, headers: { 'x-dev-owner': 'alice' } })).text());
 
     assert.ok(claimed.password === TOKENS.bob, 'a workspace cannot say it is somebody else\'s');
 
@@ -416,7 +416,7 @@ test('no token where it should not be: other answers are still guarded, an owner
 
     // The token is in the cache now; an answer of any other route that would carry it is withheld.
     assert.equal((await ask('ws-alice', CRED_GH_PATH)).status, 200);
-    const echo = await ask('dev', '/github/rest', { method: 'POST', body: JSON.stringify({ path: '/echo' }), headers: { 'x-dev-owner': 'alice', 'x-dev-secret-owner': 'alice' } });
+    const echo = await ask('dev', '/github/rest', { method: 'POST', body: JSON.stringify({ path: '/echo' }), headers: { 'x-dev-owner': 'alice' } });
 
     assert.equal(echo.status, 500);
     assert.match(await echo.text(), /withheld/);

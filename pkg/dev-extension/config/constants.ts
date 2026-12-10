@@ -131,12 +131,13 @@ export const LABEL_CLUSTER = 'dev.rancher.io/cluster';
 /** On an Installation: `developer`, `reviewer` or `other`, overriding the role its name implies. */
 export const LABEL_ROLE = 'dev.rancher.io/role';
 /**
- * On an Installation: whose workspace it is, as the per-person secret store names them.
+ * On an Installation: whose workspace it is, as dev-api names a person: canonical, `local---<id>`
+ * (api.ts currentOwner; multi-user P2.3's `owners` rewrote older labels).
  *
  * Written when the workspace is made, because that is the only moment anything knows: the
  * browser making it is signed in, and nothing afterwards can tell. It is what lets the
- * in-cluster API answer an agent's call with that person's own GitHub token instead of
- * refusing because two stores hold one - see `whoami` and `ownerOfCaller` in dev-api.
+ * in-cluster API answer an agent's call as that person, with the tokens in their own store
+ * (`dev-u-<id>/secrets`) - see `whoami` and `ownerOfCaller` in dev-api.
  */
 export const LABEL_OWNER = 'dev.rancher.io/owner';
 

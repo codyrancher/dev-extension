@@ -9,8 +9,8 @@
 //
 // Whose place it is follows person-defaults.mjs's rule: a person reads and writes their own once their record's
 // `moved` has `docs` (person-docs copies the adopted person's `dev-my-work` there; a record made new has every kind
-// moved). Before that, the legacy record's person writes the cluster's, as today (2.2), and anyone else is refused:
-// before adoption only the legacy record's person works (2.2's 409).
+// moved). Before that nobody writes through here: 409 (route-guard.mjs answers it first, before Finish). The cluster's
+// default is an administrator's, written where it is (CLAUDE.md's Changing My Work), never through a person's route.
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `layoutStore` or `LAYOUT_STORE_`.
 // Everything it reads and writes is handed in (layoutStoreFor's `deps`); the route, its guard and the hub topic are
@@ -31,12 +31,12 @@ const LAYOUT_STORE_MOVED = 'docs';
 
 /**
  * The namespace the person's own layout is in, or '' while they have none of their own yet: a person scope
- * (person-scope.mjs, `moved(kind)`) or a record (`moved`, a list) whose `moved` has `docs`, and never the legacy record.
+ * (person-scope.mjs, `moved(kind)`) or a record (`moved`, a list) whose `moved` has `docs`.
  */
 export function layoutStoreOwn(person) {
   const namespace = personIdNamespace(person?.userId);
 
-  if (!namespace || person.legacy) {
+  if (!namespace) {
     return '';
   }
   const moved = typeof person.moved === 'function' ? !!person.moved(LAYOUT_STORE_MOVED) : Array.isArray(person.moved) && person.moved.includes(LAYOUT_STORE_MOVED);
@@ -85,18 +85,14 @@ function layoutStoreRefusal(status, message) {
  * - `remove(namespace, name)`: deletes the ConfigMap; none there is not a failure.
  *
  * Answers `{ place(person), read(person), write(person, text), remove(person) }`. `person` is a person scope or a
- * record with `owner`, `userId`, `moved` and `legacy`. Every answer is `{ layout, source }`, read after a write.
+ * record with `owner`, `userId` and `moved`. Every answer is `{ layout, source }`, read after a write.
  */
 export function layoutStoreFor(deps) {
-  /** Where the person's writes go: their own, or the cluster's for the legacy record; null for anyone else. */
+  /** Where the person's writes go: their own; null while they have none. */
   const place = (person) => {
     const own = layoutStoreOwn(person);
 
-    if (own) {
-      return { namespace: own, name: LAYOUT_STORE_MAP, source: 'own' };
-    }
-
-    return person?.legacy ? { ...LAYOUT_STORE_CLUSTER, source: 'cluster' } : null;
+    return own ? { namespace: own, name: LAYOUT_STORE_MAP, source: 'own' } : null;
   };
   const textOf = (data) => (typeof data?.[LAYOUT_STORE_KEY] === 'string' && data[LAYOUT_STORE_KEY].trim() ? data[LAYOUT_STORE_KEY] : '');
 
@@ -138,7 +134,7 @@ export function layoutStoreFor(deps) {
       }
       const at = writable(person);
 
-      await deps.write(at.namespace, at.name, { [LAYOUT_STORE_KEY]: text }, { owner: at.source === 'own' ? String(person.owner || '') : '' });
+      await deps.write(at.namespace, at.name, { [LAYOUT_STORE_KEY]: text }, { owner: String(person.owner || '') });
 
       return read(person);
     },

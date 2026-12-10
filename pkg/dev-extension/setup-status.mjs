@@ -133,7 +133,6 @@ function setupIntegrationStep(id, keys, later) {
  *   install   installState: { checked, phase, devApiReachable, devApiStatus, admin, steps }
  *   keys      the person's secret keys, or null while unread
  *   github    what GitHub said about their token (github-token.mjs's verdict), or null
- *   queue     the My Work queue's `{ login, reason }`, or null
  *   health    dev-api's GET /system/health, or null
  *   prefs     the person's preferences (cli, setupLater, notesBackup)
  *   laterHere  integrations put off in this browser (answered.ts), until dev-api keeps `setupLater`
@@ -193,7 +192,6 @@ export function setupStatusOf(src) {
   // Nothing setup-ish is said until the install was probed, whether the person is an admin is known, and
   // the person's own sources were read once: before that a set-up person would read as not set up.
   const checked = !!install.checked && install.admin !== null && install.admin !== undefined && !!s.read;
-  const healthGithub = s.health?.github || null;
 
   return {
     checked,
@@ -208,12 +206,10 @@ export function setupStatusOf(src) {
     // open things as they are needed), never by redirecting anybody.
     adminSetupNeeded:    admin && checked && (['needs-consent', 'bootstrapping'].includes(phase) || cluster.state === 'failed'),
     agentOwn,
-    // The person's record is finished (multi-user P2.13): the queue is theirs, so Setup's queue-owner section and the
-    // bell's `github-default` item say nothing true any more (design S1). Finish's chooser decided whose the work is.
+    // The person's record is finished (multi-user P2.13). Since R2 every queue is its person's own, so nothing here says
+    // whose GitHub a list is read with.
     finished:            meRecordFinished(s.me),
-    queueLogin:          String(s.queue?.login || ''),
     viewerLogin:         String(s.github?.login || ''),
-    sharedStoreConflict: !!(healthGithub && (healthGithub.conflict || healthGithub.ownerMissing)),
   };
 }
 
@@ -264,22 +260,6 @@ export function setupMine(src) {
   const me = String(src?.owner || '');
 
   return me ? list.filter((w) => w?.owner === me).length : 0;
-}
-
-/**
- * Whether saving a GitHub token now would make a second store hold one with nobody named to answer the
- * calls nobody can place (F38): the My Work queue and every automation would then stop for everyone.
- * `health` is GET /system/health; `holdsOwn` says this person's own store already holds one (replacing
- * your own token never adds a store).
- */
-export function setupGithubWouldConflict(health, holdsOwn) {
-  const g = health?.github;
-
-  if (!g) {
-    return false;
-  }
-
-  return !g.named && (Number(g.holding) || 0) >= 1 && !holdsOwn;
 }
 
 /**

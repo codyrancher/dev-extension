@@ -26,12 +26,17 @@ const NEW_C = `/api/v1/namespaces/dev-u-${ C }/secrets/secrets`;
 const USERS = [user(A, 'mu-a', 'Test A'), user(C, 'mu-c', 'Test C', { principalIds: [`local://${ C }`, 'github_user://4242'] })];
 const STORE_A = { GH_TOKEN: 'FAKE-gh-a', JIRA_TOKEN: 'FAKE-jira-a', VPN_USER: 'FAKE-vpn-a' };
 
-/** A with a store and an adopted record; C with a store and no record (a person who has not visited since). */
-function site({ secretOwner = '' } = {}) {
+/**
+ * A with a store and an adopted record; C with a store and no record (a person who has not visited since), unless
+ * `alone`. `secretOwner` is handed in as R1's dev-api did, to show R2's plan does not read it.
+ */
+function site({ secretOwner = '', alone = false } = {}) {
   const api = apiserver();
 
   seedStore(api, OWNER_A, STORE_A);
-  seedStore(api, OWNER_C, { GH_TOKEN: 'FAKE-gh-c' });
+  if (!alone) {
+    seedStore(api, OWNER_C, { GH_TOKEN: 'FAKE-gh-c' });
+  }
   seedRecord(api, {
     userId: A, adoptedBy: 'person-adopt', agentPod: 'dev-agents/agent', moved: [],
   });
@@ -218,7 +223,7 @@ test('a target holding a value this migration never wrote is kept-newer, not ove
   assert.deepEqual(Object.keys(result.keptNewer), ['GH_TOKEN']);
 });
 
-test('verify says when a planned key is gone; count is the standing store\'s keys, for the sheet\'s connections tile', async() => {
+test('verify says when a planned key is gone; count is the only store\'s keys, for the sheet\'s connections tile', async() => {
   const s = site();
   const { planned } = await s.finish('secret-store');
   const held = s.api.get(NEW_A);
@@ -229,12 +234,18 @@ test('verify says when a planned key is gone; count is the standing store\'s key
 
   assert.equal(verify.ok, false);
   assert.equal(verify.items.find((i) => i.id === `secrets:${ short(OWNER_A) }`).why, '1 key not there');
-  assert.deepEqual(MIGRATE_P2_STORE.count(planned.report), { connections: 0 }, 'two stores and no DEV_SECRET_OWNER: nobody is standing');
+  assert.deepEqual(MIGRATE_P2_STORE.count(planned.report), { connections: 0 }, 'two stores: nobody is standing');
 
-  const named = site({ secretOwner: OWNER_A });
-  const report = await MIGRATE_P2_STORE.plan({ ...named.deps(), reports: [] });
+  // The only store is the adopted person's (0.3 item 2), so its keys are what becomes theirs.
+  const alone = await MIGRATE_P2_STORE.plan({ ...site({ alone: true }).deps(), reports: [] });
 
-  assert.deepEqual(MIGRATE_P2_STORE.count(report), { connections: 3 });
+  assert.deepEqual(MIGRATE_P2_STORE.count(alone), { connections: 3 });
+  assert.equal(alone.items[0].standing, true);
+  // R2 (P2.15): DEV_SECRET_OWNER is gone, so naming a store's owner in it, as R1's dev-api did, makes nobody standing.
+  const named = await MIGRATE_P2_STORE.plan({ ...site({ secretOwner: OWNER_A }).deps(), reports: [] });
+
+  assert.deepEqual(MIGRATE_P2_STORE.count(named), { connections: 0 });
+  assert.ok(named.items.every((item) => !item.standing));
   assert.doesNotMatch(MIGRATE_P2_STORE.label, /migration|phase|ConfigMap|namespace|secret store|hash/i);
 });
 

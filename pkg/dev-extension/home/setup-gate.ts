@@ -32,9 +32,7 @@ export interface SetupStatus {
   canAct: boolean;
   ready: boolean;
   steps: SetupStep[];
-  queueLogin: string;
   viewerLogin: string;
-  sharedStoreConflict: boolean;
   admin: boolean;
   adminSetupNeeded: boolean;
   /** True when setup-status.ts is not in this build, so nothing here is derived. */
@@ -69,9 +67,7 @@ export function untrackedStatus(): SetupStatus {
     canAct:              phase !== 'bootstrapping' && phase !== 'upgrading' && phase !== 'needs-admin',
     ready:               true,
     steps:               [],
-    queueLogin:          '',
     viewerLogin:         '',
-    sharedStoreConflict: false,
     admin:               false,
     adminSetupNeeded:    false,
     untracked:           true,

@@ -20,6 +20,7 @@ import {
   strataInit, strataNotes, strataNote, strataCreateNote,
 } from '../dev-api/strata-store.mjs';
 import { strataBackupFiles, STRATA_BACKUP_EVERY_MS, STRATA_BACKUP_RETRY_MS } from '../dev-api/strata-backup.mjs';
+import { ROUTE_GUARD_UNFINISHED } from '../dev-api/route-guard.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
@@ -64,10 +65,10 @@ const callerOf = {
 };
 
 /**
- * server.mjs's notes over a temp node: `records` is every person record there is, `standing` phase 1's standing owner.
+ * server.mjs's notes over a temp node: `records` is every person record there is (none adopted: before Finish).
  * `asked` logs each GitHub call with the person it was made as; `made` each record personEnsure made.
  */
-function notes({ records = [recordA, recordC], standing = '', logins = { [A]: 'ana', [C]: 'cyd' }, env = '' } = {}) {
+function notes({ records = [recordA, recordC], logins = { [A]: 'ana', [C]: 'cyd' }, env = '' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p2-strata-'));
   const workspaces = path.join(root, 'dev-workspaces');
   const users = path.join(root, 'dev-users');
@@ -76,11 +77,9 @@ function notes({ records = [recordA, recordC], standing = '', logins = { [A]: 'a
   const carried = [];
   const all = [...records];
   const people = personScopeFor({
-    storage:       new AsyncLocalStorage(),
-    records:       async() => all,
-    standingOwner: async() => standing,
-    legacy:        { paths: { notes: `${ NODE }/dev-workspaces/.strata` } },
-    mounts:        { workspaces, users, nodeWorkspaces: `${ NODE }/dev-workspaces` },
+    storage: new AsyncLocalStorage(),
+    records: async() => all,
+    mounts:  { workspaces, users, nodeWorkspaces: `${ NODE }/dev-workspaces` },
   });
   const as = async() => (await people.acting())?.owner || '';
   const stubs = {
@@ -106,6 +105,7 @@ function notes({ records = [recordA, recordC], standing = '', logins = { [A]: 'a
     NAMESPACE:          'dev-system',
     WS_PERSON_READER:   {},
     failure:            (status, message) => Object.assign(new Error(message), { status }),
+    ROUTE_GUARD_UNFINISHED,
     fs,
     path,
     process:            { pid: 7, env: { STRATA_BACKUP_REPO: env } },
@@ -147,9 +147,9 @@ function notes({ records = [recordA, recordC], standing = '', logins = { [A]: 'a
     line('const STRATA_BACKUP_NAME = '), line('const strataBackingUp = '), slice('strataBackupState'), slice('strataBackupWrite'),
     slice('strataBackupEnvFor'), slice('strataBackupRepo'), slice('strataBackupLocal'), slice('strataBackupNow'), slice('strataBackupDue'),
     line('let strataTicking = '), slice('strataBackupTick'), slice('strataBackupAnswer'),
-    slice('personUnsaved'), line('const personMaking = '), slice('personMade'), slice('personHere'),
+    slice('personFinish'), slice('personUnsaved'), slice('personFinished'), line('const personMaking = '), slice('personMade'), slice('personHere'),
   ].join('\n');
-  const fns = built(stubs, code, ['withStrata', 'strataDb', 'strataPlaceOf', 'strataBackupNow', 'strataBackupTick', 'strataBackupAnswer', 'strataBackupLocal', 'personHere', 'STRATA_DIR']);
+  const fns = built(stubs, code, ['withStrata', 'strataDb', 'strataDbAt', 'strataPlaceOf', 'strataBackupNow', 'strataBackupTick', 'strataBackupAnswer', 'strataBackupLocal', 'personHere', 'STRATA_DIR']);
   const url = (q = '') => new URL(`http://dev-api/strata/notes${ q }`);
   const req = (owner, method = 'GET') => ({ caller: callerOf[owner] || { class: 'person', names: [owner], username: owner.replace(/^local---/, ''), admin: true }, method });
   const list = (owner) => fns.withStrata((db) => strataNotes(db))(null, url(), null, req(owner));
@@ -176,8 +176,9 @@ test('A\'s and C\'s notes are in their own folders: C\'s list is empty, and C\'s
 });
 
 test('the adopted person\'s note ids are unchanged: a note made before Finish is the same note after (M11)', async() => {
-  const before = notes({ records: [], standing: `dev-secrets-${ A }` });
-  const note = await before.add(A, 'kept');
+  // Phase 1 and R1 wrote the notes in STRATA_DIR; R2 writes none there before Finish, so the note is made as they did.
+  const before = notes({ records: [] });
+  const note = strataCreateNote(await before.strataDbAt(before.STRATA_DIR), { title: 'kept' });
   // Finish: person-adopt's record names today's folder. Same node, so the same folder.
   const after = notes({ records: [recordA] });
 
@@ -187,14 +188,22 @@ test('the adopted person\'s note ids are unchanged: a note made before Finish is
   assert.deepEqual((await after.list(A)).map((x) => x.id), [note.id]);
 });
 
-test('before Finish, anyone but the legacy person reads phase 1\'s notes, counted, and a write is refused with the gate\'s words', async() => {
-  const n = notes({ records: [], standing: `dev-secrets-${ A }` });
+test('before Finish nobody reads or writes notes, an administrator included: the gate\'s 409, and phase 1\'s notes are not lent', async() => {
+  // R2 (P2.15) has no legacy person, so phase 1's notes are nobody's until person-adopt names whose they are.
+  const n = notes({ records: [] });
 
-  await n.add(A, 'legacy');
-  assert.deepEqual((await n.list(C)).map((x) => x.title), ['legacy'], 'phase 1\'s place, as R1 reads it');
-  assert.ok(n.people.report().legacyPlace > 0);
-  await assert.rejects(n.add(C, 'mine'), (e) => e.status === 409 && e.message === 'Workbench\'s update isn\'t finished, so this can\'t be saved for you yet. An administrator finishes it on any Workbench page.');
-  await assert.rejects(n.strataPlaceOf(n.req(C, 'POST'), true), (e) => e.status === 409, 'the backup\'s choice likewise');
+  strataCreateNote(await n.strataDbAt(n.STRATA_DIR), { title: 'phase 1\'s' });
+  for (const who of [A, C]) {
+    const unfinished = (e) => e.status === 409 && e.message === ROUTE_GUARD_UNFINISHED.needed;
+
+    await assert.rejects(n.list(who), unfinished, `${ who } reads`);
+    await assert.rejects(n.add(who, 'mine'), unfinished, `${ who } writes`);
+    await assert.rejects(n.strataPlaceOf(n.req(who, 'POST')), unfinished, 'the backup\'s choice likewise');
+  }
+  const { since, ...borrowed } = n.people.report();
+
+  assert.ok(since);
+  assert.deepEqual(Object.values(borrowed), [0, 0, 0, 0, 0], 'nothing borrowed');
   assert.deepEqual(n.made, [], 'no record is made before Finish');
   assert.deepEqual(n.carried, [], 'nor anything carried');
 });
@@ -202,7 +211,7 @@ test('before Finish, anyone but the legacy person reads phase 1\'s notes, counte
 test('after Finish an administrator with no record gets one on their first person route, made once however many ask', async() => {
   const n = notes({ records: [recordA] });
   const N = 'local---u-n';
-  const [one, two] = await Promise.all([n.personHere(n.req(N, 'POST'), { write: true }), n.personHere(n.req(N), {})]);
+  const [one, two] = await Promise.all([n.personHere(n.req(N, 'POST')), n.personHere(n.req(N))]);
 
   assert.deepEqual(n.made, [{ userId: 'u-n', displayName: 'Noor' }]);
   assert.deepEqual(n.carried, [N], 'their waiting preferences moved once, before the record is answered');

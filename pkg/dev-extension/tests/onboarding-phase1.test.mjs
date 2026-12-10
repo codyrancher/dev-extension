@@ -22,7 +22,7 @@ import {
 } from '../dev-api/system-health.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 import {
-  setupStatusOf, setupGithubWouldConflict, setupMine, SETUP_STEP_IDS, SETUP_GITHUB_TOKEN_URL,
+  setupStatusOf, setupMine, SETUP_STEP_IDS, SETUP_GITHUB_TOKEN_URL,
 } from '../setup-status.mjs';
 import { githubTokenVerdict, githubTokenScopes, GITHUB_TOKEN_NEW_URL } from '../github-token.mjs';
 import { askToPrompt, askId } from '../ask-prompt.mjs';
@@ -208,21 +208,17 @@ test('the readiness reads settle the rows: api.ts no longer marks a service read
 
 const store = (name, keys = ['GH_TOKEN']) => ({ metadata: { name }, data: Object.fromEntries(keys.map((k) => [k, Buffer.from('v').toString('base64')])) });
 
-test('the stores: counts and flags only, two with nobody named is the conflict the 409 is, and agrees with secretFromList', () => {
+test('the stores: a count only; since multi-user R2 several stores are no conflict, as secretFromList reads only the caller\'s', () => {
   const one = [store('dev-secrets-a')];
   const two = [store('dev-secrets-a'), store('dev-secrets-b'), store('dev-secrets-c', ['JIRA_TOKEN'])];
 
-  assert.deepEqual(systemHealthStores(one, 'GH_TOKEN', ''), {
-    holding: 1, named: false, conflict: false, ownerMissing: false,
-  });
-  assert.equal(systemHealthStores(two, 'GH_TOKEN', '').conflict, true);
-  assert.throws(() => secretFromList(two, 'GH_TOKEN', '', ''), (e) => e.status === 409, 'the same rule as the stores\' read');
-  assert.deepEqual(systemHealthStores(two, 'GH_TOKEN', 'b'), {
-    holding: 2, named: true, conflict: false, ownerMissing: false,
-  });
-  assert.equal(systemHealthStores(two, 'GH_TOKEN', 'dev-secrets-c').ownerMissing, true, 'a default with no token answers nothing');
-  assert.equal(secretFromList(two, 'GH_TOKEN', '', 'dev-secrets-c'), '');
-  assert.doesNotMatch(JSON.stringify(systemHealthStores(two, 'GH_TOKEN', 'b')), /dev-secrets/, 'no store\'s name, which is a person\'s id');
+  // R2 (P2.15, I5) deleted the standing owner the conflict and ownerMissing flags were about: every read names its person.
+  assert.deepEqual(systemHealthStores(one, 'GH_TOKEN'), { holding: 1 });
+  assert.deepEqual(systemHealthStores(two, 'GH_TOKEN'), { holding: 2 });
+  assert.equal(secretFromList(two, 'GH_TOKEN'), '', 'a read naming nobody gets nothing, however many stores there are');
+  assert.equal(secretFromList(two, 'GH_TOKEN', 'b'), 'v');
+  assert.equal(secretFromList(two, 'GH_TOKEN', 'c'), '');
+  assert.doesNotMatch(JSON.stringify(systemHealthStores(two, 'GH_TOKEN')), /dev-secrets/, 'no store\'s name, which is a person\'s id');
 });
 
 test('the document: each service\'s state, unknown when it could not be read, the APIService by its discovery, the CLIs by the usage read', () => {
@@ -233,7 +229,6 @@ test('the document: each service\'s state, unknown when it could not be read, th
     apiServiceStatus: 503,
     agentDeployment:  undefined,
     stores:           [store('dev-secrets-a'), store('dev-secrets-b')],
-    owner:            '',
     usage:            { claude: { error: 'not signed in' }, agy: { week: { percent: 3 } } },
   });
   const by = Object.fromEntries(doc.services.map((s) => [s.id, s]));
@@ -246,8 +241,8 @@ test('the document: each service\'s state, unknown when it could not be read, th
   assert.equal(by.agent.state, 'unknown', 'a failed read is not evidence');
   assert.equal(doc.cli.claude.state, 'signed-out');
   assert.equal(doc.cli.agy.state, 'signed-in');
-  assert.equal(doc.github.conflict, true);
-  assert.equal(doc.attention, 4, 'two services, the conflict and Claude');
+  assert.deepEqual(doc.github, { holding: 2 });
+  assert.equal(doc.attention, 3, 'two services and Claude: two stores are no conflict since multi-user R2');
   assert.equal(systemHealthApiService(200).state, 'ready');
   assert.equal(systemHealthApiService(404).state, 'missing');
   assert.equal(systemHealthCli({ claude: { error: 'the login has expired; it is renewed when a conversation next runs' } }).claude.state, 'signed-out');
@@ -258,7 +253,8 @@ test('the document: each service\'s state, unknown when it could not be read, th
 test('the route is served, read for everyone at most every 15 s, watched on the hub, and never a value from a store', () => {
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /\['GET', \/\^\\\/system\\\/health\$\/, async\(\) => systemHealth\.get\(\), 'p'\],/);
+  // An administrator's since multi-user R2 (P2.15), which it was in effect before: read before Finish too.
+  assert.match(server, /\['GET', \/\^\\\/system\\\/health\$\/, async\(\) => systemHealth\.get\(\), 'a'\],/);
   assert.match(server, /\[\/\^\\\/system\\\/health\$\/, 30_000\],/);
   assert.match(server, /'\/system\/health': \{/);
   assert.match(server, /const systemHealth = heldFor\(SYSTEM_HEALTH_HOLD_MS, readSystemHealth\);/);
@@ -341,14 +337,11 @@ test('first work: this person\'s workspaces, and the ones with no owner are nobo
   assert.equal(stepOf(setupStatusOf(base({ workspaces: ws.slice(0, 3), owner: 'me' })), 'first-work').state, 'todo');
 });
 
-test('a second token: saving would conflict only with one holder, nobody named, and not already this person\'s', () => {
-  const health = (holding, named = false) => ({ github: { holding, named } });
+test('a second token is no conflict: since multi-user R2 every person\'s token is their own (P2.15)', () => {
+  const status = setupStatusOf(base({ health: { github: { conflict: true, holding: 2, named: false } } }));
 
-  assert.equal(setupGithubWouldConflict(health(1), false), true);
-  assert.equal(setupGithubWouldConflict(health(1), true), false, 'replacing your own');
-  assert.equal(setupGithubWouldConflict(health(0), false), false, 'the first token');
-  assert.equal(setupGithubWouldConflict(health(1, true), false), false, 'a default is named');
-  assert.equal(setupStatusOf(base({ health: { github: { conflict: true } } })).sharedStoreConflict, true);
+  assert.ok(!('sharedStoreConflict' in status) && !('queueLogin' in status));
+  assert.doesNotMatch(read('setup-status.mjs'), /WouldConflict|sharedStoreConflict|queueLogin/);
 });
 
 test('requireSetup: never throws, never navigates, lets the action run where nobody can be asked, asks GitHub and the agent their own prompt', () => {
@@ -413,7 +406,6 @@ test('the GitHub ask saves nothing GitHub has not answered for', () => {
   const sheet = read('components/connect/ConnectSheet.vue');
 
   assert.match(sheet, /if \(outcome\.state === 'ok' && \(outcome\.canSave \|\| outcome\.signedIn\)\) \{\n\s+await this\.save\(outcome\);/);
-  assert.match(read('secret-owner.ts'), /application\/strategic-merge-patch\+json/);
 });
 
 // ── 8. Who can use Dev: held until phase 2 (the person's decision, 2026-11-27) ───────────────
@@ -478,53 +470,11 @@ test('admin is asked once management has loaded, never assumed; only an admin\'s
   assert.match(read('install-objects.mjs'), /privileged and bound to cluster-admin/);
 });
 
-// ── 11. The queue's login without a second read of the queue ─────────────────────────────────
+// ── 11. The queue's login: gone in R2 (P2.15), with the line that named whose queue it was ────────────
 
-test('the queue login comes from the shared watch\'s frame, and the queue is read only when no frame comes', async() => {
-  const { queueLoginOnce } = await import('../queue-login.mjs');
-  const timers = [];
-  const later = (fn) => {
-    timers.push(fn);
-
-    return timers.length;
-  };
-  const cancel = (id) => {
-    timers[id - 1] = null;
-  };
-  let reads = 0;
-  let stops = 0;
-  let deliver = null;
-  const watch = (cb) => {
-    deliver = cb;
-
-    return () => {
-      stops++;
-    };
-  };
-  const readQueue = () => {
-    reads++;
-
-    return Promise.resolve({ work: { login: 'from-read' } });
-  };
-
-  // A page with My Work open: the watch hands the held frame, and nothing reads the queue.
-  const first = queueLoginOnce({ watch, read: readQueue, later, cancel });
-
-  deliver({ work: null, standing: { state: 'setup' } });
-  deliver({ work: { login: 'octo' } });
-  assert.equal(await first, 'octo');
-  assert.equal(reads, 0, 'no read of its own');
-  assert.equal(stops, 1, 'the watch is let go');
-  assert.equal(timers[0], null, 'the fallback is cancelled');
-
-  // A page without it and no frame: one read when the wait runs out.
-  const second = queueLoginOnce({ watch, read: readQueue, later, cancel });
-
-  timers[1]();
-  assert.equal(await second, 'from-read');
-  assert.equal(reads, 1);
-  assert.equal(stops, 2);
-  assert.doesNotMatch(read('setup-status.ts'), /my-work\/queue/, 'setup-status never fetches the queue by its path');
+test('setup-status never reads the queue: nothing on the page says whose queue it is any more', () => {
+  assert.ok(!fs.existsSync(new URL('../queue-login.mjs', import.meta.url)));
+  assert.doesNotMatch(read('setup-status.ts'), /my-work\/queue|watchMyWorkQueue|readMyWorkQueue|queueLogin/, 'setup-status never fetches the queue');
 });
 
 // ── 12. Integration asks: once, to their own person, in one tab, never after Later or a refresh (M2) ──

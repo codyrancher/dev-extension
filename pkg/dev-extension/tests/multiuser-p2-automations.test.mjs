@@ -310,23 +310,24 @@ test('server.mjs: the loops run for each person, workspace events go to whoever\
   assert.match(slice('holderTook'), /autoPeople\.clear\(\);\n\s+autoLoad\(\);/);
   assert.match(server, /kube\.add\('agentDefs', \{ path: '\/api\/v1\/configmaps',/);
   for (const route of ['mutes', 'team']) {
-    assert.match(server, new RegExp(`\\['PUT', /\\^\\\\/automations\\\\/${ route }\\$/, async\\(m, url, body, req\\) => \\{\\n(\\s+//[^\\n]*\\n)*\\s+await personHere\\(req, \\{ write: true \\}\\);`), route);
+    assert.match(server, new RegExp(`\\['PUT', /\\^\\\\/automations\\\\/${ route }\\$/, async\\(m, url, body, req\\) => \\{\\n(\\s+//[^\\n]*\\n)*\\s+await personHere\\(req\\);`), route);
   }
 });
 
-test('which person takes a workspace\'s events: its owner; one nobody owns, the adopted person; before Finish, phase 1\'s one person', () => {
+test('which person takes a workspace\'s events: its owner; one nobody owns, the adopted person; R2 has no legacy person', () => {
   const { autoTakes, autoAdopted } = built({ partsPerson: () => null, personIdOf }, [slice('personOwns'), slice('autoAdopted'), slice('autoTakes')].join('\n'), ['autoTakes', 'autoAdopted']);
+  // A record marked as R1's legacy one is just another person's in R2 (P2.15): it takes only its own.
   const legacy = { owner: A, legacy: true };
 
-  // Whose automations are phase 1's (resource triggers, the skills repository's commits): before Finish the legacy
-  // person's, after it the adopted person's, and a loop's that runs for nobody.
-  assert.deepEqual([legacy, recordA, recordC, null].map(autoAdopted), [true, true, false, true]);
+  // Whose automations are phase 1's (resource triggers, the skills repository's commits): the adopted person's, and a
+  // loop's that runs for nobody.
+  assert.deepEqual([legacy, recordA, recordC, null].map(autoAdopted), [false, true, false, true]);
 
   assert.equal(autoTakes(C, recordA), false);
   assert.equal(autoTakes(C, recordC), true);
   assert.equal(autoTakes('', recordA), true);
   assert.equal(autoTakes('', recordC), false);
-  assert.equal(autoTakes(C, legacy), true);
+  assert.equal(autoTakes(C, legacy), false);
   assert.equal(autoTakes(C, null), true, 'nobody\'s loop takes everything, as phase 1 did');
 });
 

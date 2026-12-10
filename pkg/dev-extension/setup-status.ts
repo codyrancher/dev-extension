@@ -23,8 +23,6 @@ import {
 import { meRecordAgentOwn } from './me-record.mjs';
 import { readPrefs, onPrefs, patchPrefs } from './prefs';
 import { watch as watchApi } from './events';
-import { watchMyWorkQueue, readMyWorkQueue } from './github';
-import { queueLoginOnce } from './queue-login.mjs';
 import { setupStatusOf, setupCredentialMissing } from './setup-status.mjs';
 import { checkSavedGithubToken, GithubTokenVerdict } from './github-token-check';
 import { answeredState, loadAnswered, markAnswered } from './answered';
@@ -78,18 +76,14 @@ export interface SetupStatus {
   access: AccessChoice;
   /** An admin's cluster waits on their "Set up now", is being set up, or is broken: the home route goes to the setup page. */
   adminSetupNeeded: boolean;
-  /** Whose token the My Work queue is polled with. */
-  queueLogin: string;
   /** This person's GitHub login, from their own token. */
   viewerLogin: string;
-  /** Two stores hold GH_TOKEN and nobody is named for calls nobody can place, or the one named holds none (F38). */
-  sharedStoreConflict: boolean;
   /**
    * The person has an agent of their own (design B3, multi-user P2.13): GET /me's `agentPod`, true with no record (a
    * dev-api from before phase 2), null until GET /me answers. What exists only for an agent is drawn only when true.
    */
   agentOwn: boolean | null;
-  /** The person's record is finished: GET /me answered with neither `legacy` nor `finish`. */
+  /** The person's record is finished: GET /me answered a record without `finish`. */
   finished: boolean;
 }
 
@@ -97,16 +91,14 @@ export interface SetupStatus {
 const sources = reactive<{
   keys: string[] | null;
   github: GithubTokenVerdict | null;
-  queue: { login: string } | null;
   health: Json;
   prefs: Json;
   workspaces: { owner: string }[] | null;
   owner: string;
-  store: string;
   /** The sources were read once: setup says nothing before (`checked`). */
   read: boolean;
 }>({
-  keys: null, github: null, queue: null, health: null, prefs: null, workspaces: null, owner: '', store: '', read: false,
+  keys: null, github: null, health: null, prefs: null, workspaces: null, owner: '', read: false,
 });
 
 const listeners = new Set<(s: SetupStatus) => void>();
@@ -150,7 +142,6 @@ function recompute(): void {
     install: installState,
     keys:    sources.keys,
     github:  sources.github,
-    queue:   sources.queue,
     // A sign-in made in this browser stands over a health read older than it (the CLI is read every five minutes).
     health:  signinHealth(sources.health, { signedInAt: agentSignedInAt() }),
     prefs:   sources.prefs,
@@ -170,34 +161,13 @@ function recompute(): void {
   }
 }
 
-let learning = false;
-
-/**
- * Whose token the My Work queue runs with, from the page's one watch of the queue rather than a read of its own
- * (queue-login.mjs says why). An empty answer (no token, no answer) is not kept, so the next read asks again.
- */
-function learnQueueLogin(): void {
-  if (learning || sources.queue) {
-    return;
-  }
-  learning = true;
-  queueLoginOnce({ watch: watchMyWorkQueue, read: readMyWorkQueue }).then((login: string) => {
-    if (login) {
-      sources.queue = { login };
-    }
-  }).finally(() => {
-    learning = false;
-  });
-}
-
-/** Read everything nothing pushes: the keys, GitHub's word on the token, the queue's login, access, workspaces. */
+/** Read everything nothing pushes: the keys, GitHub's word on the token, access, workspaces. */
 function readSources(): Promise<void> {
   if (!reading) {
     reading = (async() => {
       const owner = await currentOwner().catch(() => '');
 
       sources.owner = owner;
-      sources.store = owner ? `dev-secrets-${ owner }` : '';
       const keys = await setSecretKeys().catch(() => null);
 
       sources.keys = keys;
@@ -209,7 +179,6 @@ function readSources(): Promise<void> {
         sources.github = null;
       }
       if (installState.devApiReachable) {
-        learnQueueLogin();
         const workspaces = await devFetch(`${ DEV_API }/workspaces`, { timeoutMs: 15_000 }).catch(() => null);
 
         if (Array.isArray(workspaces?.workspaces)) {
@@ -316,16 +285,6 @@ export function setupHealth(): Json {
   start();
 
   return signinPreviewHealth(signinHealth(sources.health, { signedInAt: agentSignedInAt() }), typeof window === 'undefined' ? '' : window.location.search);
-}
-
-/** The person's own store's name, `dev-secrets-<owner>`: the one an administrator names to make their own token the default. */
-export function setupStoreName(): string {
-  return sources.store;
-}
-
-/** Whether the person's own store holds a GitHub token: replacing it never adds a second store. */
-export function setupHoldsToken(): boolean {
-  return !!sources.keys?.includes('GH_TOKEN');
 }
 
 /** The integrations put off in this browser (answered.ts): `later:<id>`. */

@@ -11,8 +11,7 @@
 //   - agent: the address belongs to exactly one pod, and that pod is the agent Deployment's, running, in its
 //     namespace, not on the host's network. Since phase 2 (P2.7) it acts as the person whose record names it, with
 //     that person's names, and it is an administrator only when they are: their own SubjectAccessReview, no longer
-//     `true`. Before person-adopt that is the legacy record (person-scope.mjs). With no record naming it, it acts
-//     for nobody, and says why (`finish`), so route-guard.mjs can tell the agent what its person has to do.
+//     `true`. With no record naming it, it acts for nobody.
 //   - workspace: the address belongs to exactly one pod in `dev-<ws>`, not on the host's network, and the
 //     Installation `<ws>` exists for exactly that namespace (the rule ext-api's credential service places a
 //     workspace by). It is not a person: anyone with a shell in the pod is this caller, so it acts as nobody, and a
@@ -27,6 +26,10 @@
 //     placed again by the address it first came from, since that is the caller the write belongs to.
 //   - unproven: anything else. The node's address (the kubelet, the apiserver's service proxy, any pod on the
 //     host's network), an address several pods share, any other namespace.
+//
+// Before person-adopt is applied a person, the agent and a workspace carry `finish` ('needed', or 'setup' with
+// nothing to adopt), so route-guard.mjs answers a person's route with what is unfinished rather than with anybody's
+// data (P2.15).
 //
 // A pod's address outlives one request and is given to another pod when this one goes, so a placement is held
 // briefly and keyed by the pod's uid as well: CALLER_CLASS_PLACED_MS for a pod that placed, less for one that did
@@ -142,12 +145,13 @@ export function callerClassPlace(pods, {
  * Installation or null), `tool(namespace)` (whether it is a tool's), `gone(placement)` (true once the informer's
  * copy no longer holds that pod, undefined when it cannot say), `peer(ip)` (a dev-api pod's address), `users()`
  * (management.cattle.io users), `review(spec)` (a SubjectAccessReview's status), `agentPerson()` (the record that names
- * the agent pod, or null), `agentFinish()` (with no such record, what is unfinished: 'needed', 'setup' or '') and
- * `verify({ proof, workspace, owner })` (a workspace command's proof: its claims, or a throw saying why not).
+ * the agent pod, or null), `finish()` (what is unfinished before person-adopt: 'needed', 'setup', or '' once it is
+ * applied or when that cannot be told) and `verify({ proof, workspace, owner })` (a workspace command's proof: its
+ * claims, or a throw saying why not).
  */
 export function callerClassFor({
   pods, instance, tool = () => false, gone = () => undefined, peer = async() => false, users = async() => null, review, agentPerson = async() => null,
-  agentFinish = async() => '', verify = null,
+  finish = async() => '', verify = null,
   agentNamespace = 'dev-agents', agentApp = 'agent', previewApp = 'dashboard-preview', now = () => Date.now(),
 }) {
   const placed = new Map();
@@ -263,6 +267,13 @@ export function callerClassFor({
     return admin;
   }
 
+  /** `{ finish }` while something is unfinished, else nothing: a caller after Finish is as it always was. */
+  async function unfinished() {
+    const left = String(await Promise.resolve().then(finish).catch(() => '') || '');
+
+    return left ? { finish: left } : {};
+  }
+
   /**
    * The agent pod's caller (P2.7): the person its record names, under every name they go by (callerClassNames, from
    * their Rancher user's principals), an administrator by their own review. A record whose owner names no Rancher
@@ -280,7 +291,7 @@ export function callerClassFor({
     }
     if (!record?.owner) {
       return {
-        ...placement, names: [], admin: false, person: '', why: 'no person record names the agent pod', finish: String(await Promise.resolve().then(agentFinish).catch(() => '') || ''),
+        ...placement, names: [], admin: false, person: '', why: 'no person record names the agent pod', finish: '', ...(await unfinished()),
       };
     }
     const owner = String(record.owner);
@@ -293,7 +304,6 @@ export function callerClassFor({
       names:  [...new Set([...(user ? callerClassNames({ username: user, extra: { principalid: row?.principalIds || [] } }) : []), owner])],
       admin:  user === null ? null : user === '' ? false : await adminOf({ user, groups: ['system:authenticated', 'system:cattle:authenticated'] }),
       person: owner,
-      ...(record.legacy ? { legacy: true } : {}),
     };
   }
 
@@ -304,6 +314,7 @@ export function callerClassFor({
     return {
       class: 'person', why: '', names: callerClassNames(who), username: String(who?.username || ''), namespace: '',
       admin: await adminOf({ user: String(who?.username || ''), groups: who?.groups || [], extra, ...(who?.uid ? { uid: who.uid } : {}) }),
+      ...(await unfinished()),
     };
   }
 
@@ -351,6 +362,7 @@ export function callerClassFor({
       names:   claims ? asOwner.names : [],
       admin:   claims ? asOwner.admin : false,
       asOwner,
+      ...(await unfinished()),
     };
   }
 

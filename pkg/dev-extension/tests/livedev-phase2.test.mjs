@@ -997,6 +997,8 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
   const silent = Object.entries(SITES).filter(([, where]) => where.includes('install') || where.includes('reconciler')).map(([key]) => key);
 
   assert.deepEqual(silent.sort(), [
+    // Multi-user R2 (P2.15, pm B4): DEV_SECRET_OWNER taken off dev-api's Deployment.
+    'api.ts:dropSecretOwnerEnv',
     'api.ts:ensure', 'api.ts:ensureGithubBrowser', 'api.ts:ensureRules', 'api.ts:ensureSourceConfigMap',
     // Multi-user P1's verification: external-services-api's pod template kept this release's.
     'api.ts:ensureTemplate', 'api.ts:ensureVersioned',

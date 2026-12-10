@@ -58,9 +58,8 @@ test('setup: the Coding agent step only with an agent of one\'s own, and never w
   assert.equal(setupStatusOf(base({ agentOwn: false })).ready, true, 'the agent step was never required');
 });
 
-test('setup: finished once GET /me has neither legacy nor finish', () => {
+test('setup: finished once GET /me answers a record without finish', () => {
   assert.equal(setupStatusOf(base({ me: A })).finished, true);
-  assert.equal(setupStatusOf(base({ me: { ...A, legacy: true } })).finished, false);
   assert.equal(setupStatusOf(base({ me: { ...C, finish: 'needed' } })).finished, false);
   assert.equal(setupStatusOf(base({ me: null })).finished, false, 'no record: before phase 2, nothing changes');
 });
@@ -141,11 +140,13 @@ test('the bell: services, setup, the version and the agent sign-in only for admi
   }
 });
 
-test('the bell: no github-default once the person\'s record is finished (design S1)', () => {
+test('the bell: no github-default, before Finish or after (design S1; R2, P2.15: every queue is its person\'s own)', () => {
   const ids = (finished) => inboxItems({ install: install(), setup: { steps: [], sharedStoreConflict: true, finished }, now: Date.now() }).map((i) => i.id);
 
-  assert.ok(ids(false).includes('github-default'), 'before Finish, as today');
+  assert.ok(!ids(false).includes('github-default'));
   assert.ok(!ids(true).includes('github-default'));
+  assert.doesNotMatch(read('inbox-items.mjs'), /sharedStoreConflict|'github-default'|setup-github/);
+  assert.doesNotMatch(read('inbox.ts'), /setup-github|#queue/);
 });
 
 test('the bell: the FYI when someone else finished the update, in its update and setup forms (S9, R3-B1)', () => {
@@ -205,7 +206,6 @@ test('the panel: agentFor names the agent\'s person, never the viewer, and \'\' 
 
 test('the panel: the agent\'s own person, unknown, a failed read, and health\'s update.finish', () => {
   assert.deepEqual(meRecordPanel({ me: A, known: true, finish: 'needed' }), { state: 'own' }, 'A in R1 before Finish keeps today\'s panel');
-  assert.deepEqual(meRecordPanel({ me: { ...A, legacy: true }, known: true }), { state: 'own' });
   assert.deepEqual(meRecordPanel({ me: null, known: true }), { state: 'own' }, 'a dev-api older than R1');
   assert.deepEqual(meRecordPanel({ known: false }), { state: 'unknown' }, 'nothing agent-only before GET /me settles');
   assert.deepEqual(meRecordPanel({ known: false, tried: true }), { state: 'own' }, 'dev-api down never hides the person\'s conversations');
@@ -273,7 +273,8 @@ test('Settings\' Agent CLI, the footer\'s plan bars and the Automations line fol
 
   assert.match(agents, /return whose\.state === 'other' \? meRecordPanelCopy\(whose\) : null;/, 'B3\'s line, with the same words, only for someone else\'s agent');
   assert.match(agents, /data-testid="agents-new"/, 'New automation stays');
-  assert.match(read('pages/Setup.vue'), /v-if="status && status\.admin && !status\.finished && owners"/, 'the queue-owner section only before Finish');
+  // Since R2 (P2.15) Setup has no queue-owner section at all: every person's queue is their own.
+  assert.doesNotMatch(read('pages/Setup.vue'), /id="queue"|secret-owner|owners/);
 });
 
 /** requireSetup and agentOwnNow, sliced out of setup-status.ts, over stubs that record what was asked. */
@@ -348,7 +349,7 @@ test('requireSetup([\'agent\']): waits for GET /me while it loads (R2-S1), then 
 });
 
 test('the page\'s own lists keep every row until the record is finished, then the viewer\'s and unowned ones', () => {
-  assert.equal(meRecordKeeps({ ...A, legacy: true }, C.owner), true, 'before Finish, as today');
+  assert.equal(meRecordKeeps({ ...A, finish: 'needed' }, C.owner), true, 'before Finish, as today');
   assert.equal(meRecordKeeps(A, C.owner), false);
   assert.equal(meRecordKeeps(A, A.owner), true);
   assert.equal(meRecordKeeps(A, ''), true);

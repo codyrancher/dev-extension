@@ -1,6 +1,6 @@
-// Multi-user phase 2, P2.14 (builder D): the agent pod's seed reads its own person's store, by name. GET $API/me says
-// whose the pod is; `moved` with `secrets` is `dev-u-<id>/secrets`, anything else `dev-system/dev-secrets-<owner>`
-// (seed/agent/person-store.mjs). The Figma wrapper, its refresher and rancher-ec2.mjs read through it, the guide
+// Multi-user phase 2, P2.14 and P2.15 (builder D): the agent pod's seed reads its own person's store, by name. GET
+// $API/me says whose the pod is; `moved` with `secrets` is `dev-u-<id>/secrets`, and in R2 nothing else is read: no
+// store before the move, never `dev-system/dev-secrets-<owner>` (seed/agent/person-store.mjs). The Figma wrapper, its refresher and rancher-ec2.mjs read through it, the guide
 // writes a person's own My Work layout through dev-api, and nothing boot.sh runs changes, so the pod does not roll.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -122,9 +122,9 @@ test('static: no secrets list and no .items[0] in agent-mcp.ts or the agent pod\
   assert.match(read('seed.generated.ts'), /"person-store\.mjs": "#!\/usr\/bin\/env node\\n\/\/ The secret store of the person this pod is/, 'it reaches /seed');
 });
 
-test('the store GET /me names: dev-system\'s by name before the move (legacy, after Undo), dev-u-<id>\'s after it', () => {
-  assert.deepEqual(personStorePlace(LEGACY_ME), { namespace: 'dev-system', name: `dev-secrets-${ A.owner }` });
-  assert.deepEqual(personStorePlace({ ...LEGACY_ME, legacy: undefined, moved: ['prefs'] }), { namespace: 'dev-system', name: `dev-secrets-${ A.owner }` }, 'adopted, store not moved yet');
+test('the store GET /me names: none before the move (legacy, a stopped Finish), dev-u-<id>\'s after it', () => {
+  assert.equal(personStorePlace(LEGACY_ME), null, 'R2 reads no old place');
+  assert.equal(personStorePlace({ ...LEGACY_ME, legacy: undefined, moved: ['prefs'] }), null, 'adopted, store not moved yet: a Finish that stopped');
   assert.deepEqual(personStorePlace(MOVED_ME), { namespace: `dev-u-${ A.id }`, name: 'secrets' });
   assert.equal(personStorePlace(null), null, 'dev-api did not answer: nobody\'s store');
   assert.equal(personStorePlace({ owner: '', moved: [] }), null);
@@ -132,11 +132,11 @@ test('the store GET /me names: dev-system\'s by name before the move (legacy, af
   assert.equal(personStorePlace({ owner: A.owner, userId: '../x', moved: ['secrets'] }), null);
 });
 
-test('read through a fake /me and kubectl: the legacy case reads dev-system\'s store, the moved case dev-u-<id>\'s', (t) => {
+test('read through a fake /me and kubectl: the legacy case reads no store, the moved case dev-u-<id>\'s', (t) => {
   const legacy = fakes(t, { me: LEGACY_ME, stores: TWO_STORES });
 
-  assert.equal(within(legacy.env, () => personStoreValue('FIGMA_API_KEY')), 'FAKE-figma-a-old');
-  assert.match(legacy.log(), new RegExp(`kubectl get secret -n dev-system dev-secrets-${ A.owner } -o json`));
+  assert.equal(within(legacy.env, () => personStoreValue('FIGMA_API_KEY')), '', 'not A\'s old store, which holds a key');
+  assert.doesNotMatch(legacy.log(), /kubectl/);
   const moved = fakes(t, { me: MOVED_ME, stores: TWO_STORES });
 
   assert.equal(within(moved.env, () => personStoreValue('FIGMA_API_KEY')), 'FAKE-figma-a-moved');
@@ -147,22 +147,29 @@ test('read through a fake /me and kubectl: the legacy case reads dev-system\'s s
   assert.doesNotMatch(nobody.log(), /kubectl/);
 });
 
-test('mutation: pick the store by whether /me answers, and the legacy case reads dev-u-<id>', async() => {
+test('mutations: pick the store by whether /me answers, or put R1\'s old place back, and the legacy case reads one', async() => {
   const text = read('seed/agent/person-store.mjs');
-  const mutated = text.replace("if (Array.isArray(me?.moved) && me.moved.includes('secrets')) {", 'if (me) {');
+  const notMoved = "  if (!Array.isArray(me?.moved) || !me.moved.includes('secrets')) {\n    return null;\n  }\n";
+  const byAnswer = text.replace(notMoved, '  if (!me) {\n    return null;\n  }\n');
+  const oldPlace = text.replace(notMoved, "  if (!Array.isArray(me?.moved) || !me.moved.includes('secrets')) {\n    return { namespace: 'dev-system', name: `dev-secrets-${ me?.owner }` };\n  }\n");
 
-  assert.notEqual(mutated, text);
-  const mutant = await import(`data:text/javascript,${ encodeURIComponent(mutated) }`);
+  for (const [mutated, want, why] of [
+    [byAnswer, { namespace: `dev-u-${ A.id }`, name: 'secrets' }, 'the mutant reads the moved place before the move'],
+    [oldPlace, { namespace: 'dev-system', name: `dev-secrets-${ A.owner }` }, 'the mutant reads the old store'],
+  ]) {
+    assert.notEqual(mutated, text);
+    const mutant = await import(`data:text/javascript,${ encodeURIComponent(mutated) }`);
 
-  assert.deepEqual(mutant.personStorePlace(LEGACY_ME), { namespace: `dev-u-${ A.id }`, name: 'secrets' }, 'the mutant reads the moved place before the move');
-  assert.notDeepEqual(mutant.personStorePlace(LEGACY_ME), personStorePlace(LEGACY_ME));
+    assert.deepEqual(mutant.personStorePlace(LEGACY_ME), want, why);
+    assert.notDeepEqual(mutant.personStorePlace(LEGACY_ME), personStorePlace(LEGACY_ME));
+  }
 });
 
 test('rancher-ec2.mjs takes the AWS network from the caller\'s store, with two stores holding one', (t) => {
-  const two = fakes(t, { me: LEGACY_ME, stores: TWO_STORES });
+  const two = fakes(t, { me: MOVED_ME, stores: TWO_STORES });
 
-  assert.deepEqual(within(two.env, () => savedAwsNetwork()), { region: 'us-west-2', vpc: 'vpc-a' });
-  assert.deepEqual(within(fakes(t, { me: MOVED_ME, stores: TWO_STORES }).env, () => savedAwsNetwork()), { region: 'us-east-2', vpc: 'vpc-a-moved' });
+  assert.deepEqual(within(two.env, () => savedAwsNetwork()), { region: 'us-east-2', vpc: 'vpc-a-moved' });
+  assert.deepEqual(within(fakes(t, { me: LEGACY_ME, stores: TWO_STORES }).env, () => savedAwsNetwork()), {}, 'before the move: not A\'s old store');
   assert.deepEqual(within(fakes(t, { me: null, stores: TWO_STORES }).env, () => savedAwsNetwork()), {}, 'nobody: the environment\'s values only');
 
   // Mutation: restore the old read, the first store in the list that holds AWS_NETWORK, and it is B's.
@@ -194,11 +201,13 @@ test('the Figma wrapper starts the server with the person\'s own key, and withou
 
   assert.equal(moved.status, 0, moved.stderr);
   assert.match(moved.stdout, new RegExp(`npx with a key of ${ 'FAKE-figma-a-moved'.length } characters: -y figma-developer-mcp@`));
-  const none = run({ ...LEGACY_ME, owner: 'local---u-ccccc', userId: 'u-ccccc' });
+  for (const me of [{ ...MOVED_ME, owner: 'local---u-ccccc', userId: 'u-ccccc' }, LEGACY_ME]) {
+    const none = run(me);
 
-  assert.equal(none.status, 1);
-  assert.match(none.stderr, /No Figma key is set; add one in Workbench's Settings\./);
-  assert.doesNotMatch(none.stdout, /npx/);
+    assert.equal(none.status, 1, me.userId);
+    assert.match(none.stderr, /No Figma key is set; add one in Workbench's Settings\./);
+    assert.doesNotMatch(none.stdout, /npx/);
+  }
 });
 
 test('the refresher offers Figma by the person\'s own store, not by whoever has a key', (t) => {
@@ -216,7 +225,8 @@ test('the refresher offers Figma by the person\'s own store, not by whoever has 
   };
 
   assert.deepEqual(tick(MOVED_ME), ['figma']);
-  assert.deepEqual(tick({ ...LEGACY_ME, owner: 'local---u-ccccc', userId: 'u-ccccc' }), [], 'B has a key, and C is not offered it');
+  assert.deepEqual(tick({ ...MOVED_ME, owner: 'local---u-ccccc', userId: 'u-ccccc' }), [], 'B has a key, and C is not offered it');
+  assert.deepEqual(tick(LEGACY_ME), [], 'A\'s old store has a key, and it is not read before the move');
 });
 
 test('the guide writes the person\'s own layout through dev-api, and the cluster\'s only after can-i', () => {

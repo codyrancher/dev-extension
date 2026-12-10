@@ -25,7 +25,8 @@ process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
 /**
  * currentOwner, personDocOwner and the state they keep, out of api.ts with the real owner-name rule, run with a fake
- * read: `devFetch(url, n)` answers each request. Returns the two, `secretStoreName`, and the calls and counts seen.
+ * read: `devFetch(url, n)` answers each request. Returns the two, `secretStoreName` (the store's name as the save
+ * fallback forms it from personDocOwner), and the calls and counts seen.
  */
 async function ownerWith(devFetch) {
   const from = api.indexOf("let secretOwner = '';");
@@ -49,6 +50,8 @@ const devFetch = (url: string) => {
 };
 const countPageCall = (key: string) => it.rig.counted.push(key);
 ${ api.slice(from, to) }
+// The store's name as the save fallback forms it (saveSecretsViaSteve): api.ts has no reader of it since R2.
+const secretStoreName = async() => \`dev-secrets-\${ await personDocOwner('secrets', 'dev-secrets-') }\`;
 export { personDocOwner, secretStoreName };
 `);
   const mod = await import(pathToFileURL(file).href);
@@ -147,12 +150,13 @@ test('a store kept under the name from before phase 2 is used only while the can
   assert.deepEqual(blinked.counted, ['borrowed:legacyPlace dev-secrets-']);
 });
 
-test('every read and write of the store, and the Steve fallback\'s owner label, use the one name personDocOwner chose', () => {
+test('the store is read only where Finish moved it; a save on a dev-api without /me/secrets, and the Steve fallback\'s owner label, use the name personDocOwner chose', () => {
   const body = (head) => api.slice(api.indexOf(head), api.indexOf('\n}\n', api.indexOf(head)));
 
   assert.match(body('async function readSecretStoreNow('), /= await personDocPlace\('secrets'\);/);
-  // Until Finish moves the store (GET /me's `moved`), personDocPlace names it as before (P2.13).
-  assert.match(body('export async function personDocPlace('), /kind === 'secrets' \? await secretStoreName\(\)/);
+  // Since R2 (P2.15) there is no place but the moved one: before Finish the read answers 409 (multiuser-p2-page).
+  assert.match(body('export async function personDocPlace('), /if \(!namespace\) \{\n\s+throw notMovedYet\(\);\n\s+\}/);
+  assert.doesNotMatch(api, /secretStoreName/);
   assert.match(body('export async function saveSecrets('), /const owner = await personDocOwner\('secrets', 'dev-secrets-'\);/);
   assert.match(body('async function saveSecretsViaSteve('), /const owner = await personDocOwner\('secrets', 'dev-secrets-'\);\n {2}const name = `dev-secrets-\$\{ owner \}`;/);
   assert.match(body('async function saveSecretsViaSteve('), /\[SECRET_OWNER_LABEL\]: owner \}/);

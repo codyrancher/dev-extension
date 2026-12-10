@@ -1,9 +1,8 @@
 // Multi-user P1.13, the page's half: Setup and Settings read no one else's Secrets (spec S22;
 // designs/multi-user/phase1-plan-rev1.md, "P1.13").
 //
-// - Setup's secret owner (secret-owner.ts, readSecretOwnerState) asks dev-api `GET /system/secret-owner` through
-//   devFetch, as the person. A dev-api from before that route (404, or 405) leaves it the stores' metadata, which
-//   carries no data, and never the Steve list, which carried every store's every key.
+// - Setup's secret owner (secret-owner.ts) read dev-api's `GET /system/secret-owner`; multi-user R2 (P2.15) took it
+//   away with the standing owner it chose, so nothing on the page asks for it.
 // - Settings' cloud credentials (api.ts, listCloudCredentials and cloudCredentialsManifest) come from Rancher's own
 //   `/v3/cloudcredentials`, which answers only what the person may see and no secret field, instead of every Secret
 //   in cattle-global-data. The manifest still reads each chosen credential by name.
@@ -20,7 +19,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
-const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
 const METADATA_ONLY = 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p1-no-secret-lists-'));
 
@@ -86,7 +84,6 @@ test('no page module lists Secrets: Steve\'s or the apiserver\'s list of Secrets
     'install-remove.ts: list(`/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/secrets`, K8S_METADATA_ONLY),',
     // The agent credential's create, through Steve as the fallback (storeAgentBearerViaSteve, POST).
     'ranchers.ts: const url = `${ AGENT_BASE }/v1/secrets`;',
-    'secret-owner.ts: devFetch(`${ base }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/secrets?labelSelector=dev.rancher.io%2Fkind%3Dsecrets`, { headers: { Accept: K8S_METADATA_ONLY } }),',
   ]);
   assert.match(read('ranchers.ts'), /const url = `\$\{ AGENT_BASE \}\/v1\/secrets`;[\s\S]{0,600}?devFetch\(url, \{ method: 'POST'/, 'ranchers.ts\' Steve URL is a create');
   assert.match(read('api.ts'), /^export const K8S_METADATA_ONLY = 'application\/json;as=PartialObjectMetadataList;g=meta\.k8s\.io;v=v1';$/m);
@@ -98,68 +95,12 @@ test('no page module lists Secrets: Steve\'s or the apiserver\'s list of Secrets
   assert.equal(api.match(/\/v1\/secrets\/\$\{ CLOUD_CRED_NS \}\/\$\{ (?:name|id) \}/g).length, 2, 'the manifest\'s read and the propagate fallback\'s, each by name');
 });
 
-// ── Setup's secret owner ────────────────────────────────────────────────────────────────────────
+// ── Setup's secret owner, gone in R2 ─────────────────────────────────────────────────────────
 
-async function secretOwnerModule() {
-  fs.writeFileSync(path.join(dir, 'api.mjs'), [
-    'export const clusterBase = (c) => `/k8s/clusters/${ c }`;',
-    'export const DEV_SYSTEM_NAMESPACE = \'dev-system\';',
-    `export const DEV_API = '${ DEV_API }';`,
-    `export const K8S_METADATA_ONLY = '${ METADATA_ONLY }';`,
-    'export const devFetch = (...args) => globalThis.p113.devFetch(...args);',
-  ].join('\n'));
-  fs.writeFileSync(path.join(dir, 'secret-owner.ts'), read('secret-owner.ts').replace("} from './api';", "} from './api.mjs';"));
-
-  return import(`${ pathToFileURL(path.join(dir, 'secret-owner.ts')).href }?${ Math.random() }`);
-}
-
-const DEPLOYMENT = { spec: { template: { spec: { containers: [{ name: 'api', env: [{ name: 'DEV_SECRET_OWNER', value: 'dev-secrets-u-b' }] }] } } } };
-
-test('readSecretOwnerState asks dev-api\'s route alone, as the person, and answers what it says', async() => {
-  const it = fakeFetch();
-  const { readSecretOwnerState } = await secretOwnerModule();
-
-  it.answer = () => ({ holders: ['dev-secrets-u-b', 'dev-secrets-u-a'], owner: 'dev-secrets-u-b' });
-  assert.deepEqual(await readSecretOwnerState(), { holders: ['dev-secrets-u-a', 'dev-secrets-u-b'], owner: 'dev-secrets-u-b' });
-  assert.deepEqual(it.calls.map((c) => c.url), [`${ DEV_API }/system/secret-owner`]);
-});
-
-test('readSecretOwnerState on a dev-api from before the route (404, 405): the stores\' metadata, every store a possible holder, and never the Steve list', async() => {
-  for (const status of [404, 405]) {
-    const it = fakeFetch();
-    const { readSecretOwnerState } = await secretOwnerModule();
-
-    it.answer = (url) => {
-      if (url.endsWith('/system/secret-owner')) {
-        throw failure(status);
-      }
-      if (url.includes('/secrets?')) {
-        // What the apiserver answers for the metadata-only Accept: names and labels, no data.
-        return { kind: 'PartialObjectMetadataList', items: [{ metadata: { name: 'dev-secrets-u-b' } }, { metadata: { name: 'dev-secrets-u-a' } }] };
-      }
-
-      return DEPLOYMENT;
-    };
-    assert.deepEqual(await readSecretOwnerState(), { holders: ['dev-secrets-u-a', 'dev-secrets-u-b'], owner: 'dev-secrets-u-b' }, String(status));
-    assert.deepEqual(it.calls.map((c) => [c.url, c.accept]), [
-      [`${ DEV_API }/system/secret-owner`, ''],
-      ['/k8s/clusters/local/api/v1/namespaces/dev-system/secrets?labelSelector=dev.rancher.io%2Fkind%3Dsecrets', METADATA_ONLY],
-      ['/k8s/clusters/local/v1/apps.deployments/dev-system/dev-api', ''],
-    ], String(status));
-    assert.ok(!it.calls.some((c) => /\/v1\/secrets\//.test(c.url)), 'no Steve list');
-  }
-});
-
-test('readSecretOwnerState: any other failure (the person refused, dev-api down) is thrown, and nothing else is read', async() => {
-  for (const status of [403, 500, 503]) {
-    const it = fakeFetch();
-    const { readSecretOwnerState } = await secretOwnerModule();
-
-    it.answer = () => {
-      throw failure(status);
-    };
-    await assert.rejects(readSecretOwnerState(), (e) => e.status === status);
-    assert.equal(it.calls.length, 1, String(status));
+test('R2 (P2.15): no page module reads /system/secret-owner, and secret-owner.ts is gone', () => {
+  assert.ok(!fs.existsSync(path.join(PKG, 'secret-owner.ts')));
+  for (const file of pageFiles()) {
+    assert.doesNotMatch(read(file), /system\/secret-owner|readSecretOwnerState|setSecretOwner/, file);
   }
 });
 

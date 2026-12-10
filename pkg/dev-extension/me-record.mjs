@@ -25,20 +25,21 @@ export function meRecordPlace(me, owner, kind) {
 
 /**
  * Which form of Finish the person waits on, from GET /me: `needed` or `setup`, '' when they do not wait (design review
- * R2-B1, R3-B1). The legacy record's person never waits, whatever else the answer carries: their Workbench works as it
- * did until Finish.
+ * R2-B1, R3-B1). Since R2 everyone waits on it alike: R1's legacy record is gone with the standing owner
+ * (person-scope.mjs), and a page this new installs only once R1's migrations are applied (package.json's
+ * `dev.rancher.io/needs-migration`).
  */
 export function meRecordFinishForm(me) {
-  if (!me || typeof me !== 'object' || me.legacy) {
+  if (!me || typeof me !== 'object') {
     return '';
   }
 
   return me.finish === 'needed' || me.finish === 'setup' ? me.finish : '';
 }
 
-/** Whether the person's record is finished: GET /me answered with neither `legacy` nor `finish` (P2.13 part 2's rule). */
+/** Whether the person's record is finished: GET /me answered a record without `finish` (P2.13 part 2's rule). */
 export function meRecordFinished(me) {
-  return !!me && typeof me === 'object' && !!me.owner && !me.legacy && !meRecordFinishForm(me);
+  return !!me && typeof me === 'object' && !!me.owner && !meRecordFinishForm(me);
 }
 
 /**
@@ -75,7 +76,8 @@ export const ME_RECORD_PANEL_PREVIEWS = ['waiting', 'waiting-setup'];
  * What the agent panel draws (P2.7, design B3, design review R2-B2), from:
  *   me, known  GET /me as api.ts meNow holds it
  *   tried      GET /me was asked once and settled, answered or not
- *   finish     /system/health's `update.finish`: 'needed', 'setup' or ''
+ *   finish     /system/health's `update.finish`, or GET /me's 409 (api.ts meNow.finish) for a person health refuses:
+ *              'needed', 'setup' or ''
  *   preview    `?drawer-preview=`
  * The answer is `{ state }`: `own` today's panel; `other` design B3's line, with `name` (GET /me's `agentFor`, never the
  * person's own `name`); `waiting` R2-B2's line, `setup` for its setup form; `unknown` until GET /me has settled, when

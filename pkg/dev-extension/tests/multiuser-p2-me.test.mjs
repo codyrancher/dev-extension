@@ -7,7 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { heldFor } from '../dev-api/hub-pace.mjs';
-import { systemHealthPeople, systemHealthOf } from '../dev-api/system-health.mjs';
+import {
+  systemHealthPeople, systemHealthOf, SYSTEM_HEALTH_FINISH,
+} from '../dev-api/system-health.mjs';
+import { ROUTE_GUARD_UNFINISHED } from '../dev-api/route-guard.mjs';
 import { personIdOf } from '../person-id.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,7 +46,7 @@ function built(stubs, code, names) {
 
 /**
  * GET /me over a cluster of records: `records` by owner, `agent` the record naming the agent pod (or null), `adopted`
- * whether person-adopt has applied, `nothing` whether there is nothing to adopt.
+ * whether person-adopt has applied (null: the records could not be read), `nothing` whether there is nothing to adopt.
  */
 function me({
   records, agent = null, adopted = false, nothing = false, adoptSetup = false,
@@ -62,34 +65,34 @@ function me({
     meNothingHeld: { get: async() => nothing },
     migrations:    { get: async() => ({ body: { setup: adoptSetup } }) },
     people:        { adopted: async() => adopted, agent: async() => agent },
-  }, [slice('meNameOf'), slice('meAnswer')].join('\n'), ['meAnswer']).meAnswer;
+    ROUTE_GUARD_UNFINISHED,
+  }, ['meNameOf', 'personFinish', 'personUnsaved', 'personFinished', 'meAnswer'].map(slice).join('\n'), ['meAnswer']).meAnswer;
 }
 
 const recordOf = (owner, extra = {}) => ({
   owner, userId: owner.slice('local---'.length), names: [owner], agentPod: '', moved: [], ...extra,
 });
 
-test('before Finish: the legacy person is answered legacy, anyone else finish (needed or setup), with whose the agent is', async() => {
-  const legacy = recordOf(A, { legacy: true, agentPod: 'dev-agents/agent' });
-  const records = { [A]: legacy, [C]: recordOf(C) };
-  const meAnswer = me({ records, agent: legacy });
-  const a = await meAnswer({ who: A });
-  const c = await meAnswer({ who: C });
+test('before Finish every GET /me is the gate\'s 409, needed or setup, an administrator\'s included; unreadable records are a 503', async() => {
+  // R2 (P2.15) has no legacy person: nobody is anybody's until person-adopt is applied, so /me answers nobody either.
+  const records = { [A]: recordOf(A, { agentPod: 'dev-agents/agent' }), [C]: recordOf(C) };
 
-  assert.equal(a.legacy, true);
-  assert.equal('finish' in a, false, 'the legacy answer never has finish');
-  assert.equal('agentFor' in a, false, 'their record names the agent pod');
-  assert.equal(c.finish, 'needed');
-  assert.equal(c.agentFor, 'Ana', 'A\'s display name, never C\'s or an id');
-  assert.equal(c.name, 'cyd', 'no display name: the username');
-  assert.deepEqual(Object.keys(c).sort(), ['agentFor', 'agentPod', 'finish', 'moved', 'name', 'owner', 'userId']);
-  // Nothing to adopt: the setup form.
-  assert.equal((await me({ records, agent: legacy, nothing: true })({ who: C })).finish, 'setup');
-  // No record names the agent pod: an empty agentFor, so the page waits.
-  assert.equal((await me({ records: { [C]: recordOf(C) } })({ who: C })).agentFor, '');
+  for (const who of [A, C]) {
+    const needed = await me({ records })({ who }).catch((e) => e);
+
+    assert.deepEqual([needed.status, needed.message], [409, ROUTE_GUARD_UNFINISHED.needed], who);
+    const setup = await me({ records, nothing: true })({ who }).catch((e) => e);
+
+    assert.deepEqual([setup.status, setup.message], [409, ROUTE_GUARD_UNFINISHED.setup], who);
+  }
+  const unread = await me({ records, adopted: null })({ who: C }).catch((e) => e);
+
+  assert.equal(unread.status, 503, 'no reason to tell anyone to finish');
+  // Nobody's caller is refused before anything is said of the update.
+  assert.equal((await me({ records })({ who: 'nobody' }).catch((e) => e)).status, 403);
 });
 
-test('after Finish: neither legacy nor finish; finishedBy names who finished it, by name', async() => {
+test('after Finish: neither legacy nor finish; finishedBy names who finished it, by name; agentFor whose the agent is', async() => {
   const adoptedA = recordOf(A, { agentPod: 'dev-agents/agent', moved: ['prefs'], finishedBy: C });
   const records = { [A]: adoptedA, [C]: recordOf(C) };
   const meAnswer = me({
@@ -103,7 +106,11 @@ test('after Finish: neither legacy nor finish; finishedBy names who finished it,
   const c = await meAnswer({ who: C });
 
   assert.equal('finish' in c, false);
-  assert.equal(c.agentFor, 'Ana');
+  assert.equal(c.agentFor, 'Ana', 'A\'s display name, never C\'s or an id');
+  assert.equal(c.name, 'cyd', 'no display name: the username');
+  assert.deepEqual(Object.keys(c).sort(), ['agentFor', 'agentPod', 'moved', 'name', 'owner', 'userId']);
+  // No record names the agent pod: an empty agentFor, so the page waits.
+  assert.equal((await me({ records: { [C]: recordOf(C) }, adopted: true })({ who: C })).agentFor, '');
   // Somebody who finished it themselves is told nothing.
   assert.equal('finishedBy' in await me({ records: { [A]: { ...adoptedA, finishedBy: A } }, agent: adoptedA, adopted: true })({ who: A }), false);
   // Nobody's caller is refused.
@@ -152,20 +159,22 @@ test('nothing to adopt is read once for two GET /me, and again after a write (pm
   assert.equal(reads, 2);
 });
 
-test('the health fields: update.finish, each person\'s store readable, secretOwner, drift; each raises attention', () => {
-  const open = [{ applied: true }, { applied: false }];
+test('the health fields: update.finish, each person\'s store readable, drift; each raises attention', () => {
+  const all = SYSTEM_HEALTH_FINISH.map((name) => ({ name, applied: true }));
+  const open = all.map((m, i) => (i === 2 ? { ...m, applied: false } : m));
 
   assert.deepEqual(systemHealthPeople({ migrations: open }).update, { finish: 'needed' });
   assert.deepEqual(systemHealthPeople({ migrations: open, nothingToAdopt: true }).update, { finish: 'setup' });
-  assert.deepEqual(systemHealthPeople({ migrations: [{ applied: true }], nothingToAdopt: true }).update, { finish: '' });
+  assert.deepEqual(systemHealthPeople({ migrations: all, nothingToAdopt: true }).update, { finish: '' });
+  assert.deepEqual(systemHealthPeople({ migrations: all.slice(1) }).update, { finish: 'needed' }, 'one the registry does not name is not applied');
   assert.deepEqual(systemHealthPeople({ migrations: null }).update, { finish: '' }, 'unreadable: nothing claimed');
   const persons = {
-    migrations: [{ applied: true }], people: [{ owner: A, name: 'Ana', storeReadable: true }, { owner: C, name: 'cyd', storeReadable: false }], secretOwner: true, drift: ['person-docs: changed'],
+    migrations: all, people: [{ owner: A, name: 'Ana', storeReadable: true }, { owner: C, name: 'cyd', storeReadable: false }], drift: ['person-docs: changed'],
   };
   const block = systemHealthPeople(persons);
 
   assert.deepEqual(block.people.map((p) => p.storeReadable), [true, false]);
-  assert.deepEqual(block.env, { secretOwner: true });
+  assert.equal('env' in block, false, 'the env line is systemHealthEnv\'s, from the Deployment (multiuser-p2-nothing-borrowed)');
   const quiet = systemHealthOf({ persons: { migrations: [] } });
   const loud = systemHealthOf({ persons });
 

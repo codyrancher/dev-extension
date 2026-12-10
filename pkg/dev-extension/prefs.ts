@@ -229,8 +229,12 @@ export function onPrefs(listener: (prefs: DevPrefs) => void): () => void {
 }
 
 export async function readPrefs(): Promise<DevPrefs> {
-  const place = await personDocPlace('prefs');
+  // Before Finish moved them (multi-user R2) there are none to read: no preferences for this call, as a failed read is.
+  const place = await personDocPlace('prefs').catch(() => null);
 
+  if (!place) {
+    return view({});
+  }
   follow(place);
   const held = kept.get(keyOf(place));
 

@@ -24,6 +24,8 @@ let loads = 0;
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
 const fail = (status) => Promise.reject(Object.assign(new Error(`HTTP ${ status }`), { status }));
+/** What a read of a kind Finish has not moved answers since R2 (P2.15): design B2's words, as dev-api's person routes. */
+const NOT_MOVED = 'Workbench\'s update isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.';
 const ME = {
   owner: 'local---u-abc12', userId: 'u-abc12', name: 'Dana', agentPod: '', moved: [],
 };
@@ -41,8 +43,8 @@ function apiSlice(from, to) {
 
 /**
  * GET /me's reader, personDocPlace, viaMe, the store's read and saveSecrets, out of api.ts, over `answer(url, init)`.
- * personDocOwner and secretStoreName are stand-ins that record what they were asked: the name from before phase 2 is
- * theirs (tests/current-owner.test.mjs).
+ * personDocOwner is a stand-in that records what it was asked: the name from before phase 2 is its (current-owner),
+ * and since R2 only a save on a dev-api without /me/secrets asks it.
  */
 async function apiRig(answer, { owner = ME.owner, legacyName = '' } = {}) {
   const n = ++loads;
@@ -67,7 +69,6 @@ const uiAggKubePath = (r: string, o: Json) => '/agg/' + r + '/' + o.namespace + 
 const devFetch = (u: string, init: Json = {}) => { it.calls.push([init.method || 'GET', u, init.body ? JSON.parse(init.body) : undefined]); return it.answer(u, init); };
 const currentOwner = async() => ${ JSON.stringify(owner) };
 const personDocOwner = async(kind: string, prefix: string) => { it.docOwners.push(kind + ' ' + prefix); return ${ JSON.stringify(legacyName || owner) }; };
-const secretStoreName = async() => 'dev-secrets-' + await personDocOwner('secrets', 'dev-secrets-');
 const forgetSecretStore = () => { it.forgot++; };
 const note = (k: string, t: string) => it.notes.push(t);
 const encodeSecret = (v: string) => 'b64:' + v;
@@ -127,7 +128,7 @@ test('GET /me is read once and kept; a 404 or a 403 is known as nobody\'s; a 5xx
   assert.equal(fresh.rig.calls.length, 2);
 });
 
-test('the store and preferences: their own namespace once moved, dev-system under the name from before phase 2 until then', async() => {
+test('the store and preferences: their own namespace once moved, and before then nowhere: R2 answers 409 (P2.15)', async() => {
   let me = { ...ME };
   const { rig, personDocPlace, readSecretStoreNow } = await apiRig((u) => {
     if (u === '/api/me') {
@@ -140,12 +141,14 @@ test('the store and preferences: their own namespace once moved, dev-system unde
     return fail(404);
   }, { legacyName: 'github-user---583231' });
 
-  // Not moved: the store and the preferences where they were, under the name personDocOwner chose (the old one here).
-  assert.deepEqual(await personDocPlace('secrets'), { owner: 'github-user---583231', namespace: 'dev-system', name: 'dev-secrets-github-user---583231' });
-  assert.deepEqual(await personDocPlace('prefs'), { owner: 'github-user---583231', namespace: 'dev-system', name: 'dev-prefs-github-user---583231' });
-  assert.deepEqual(rig.docOwners, ['secrets dev-secrets-', 'configmaps dev-prefs-'], 'the old-name fallback is asked for each kind');
-  assert.deepEqual(await readSecretStoreNow(), { GH_TOKEN: 'ghp_FAKE', EMPTY: '' });
-  assert.equal(rig.calls.at(-1)[1], '/k8s/clusters/local/v1/secrets/dev-system/dev-secrets-github-user---583231');
+  // Not moved: no place to read, under any name. The read answers what a person route answers before Finish (B2).
+  const unfinished = (e) => e.status === 409 && e.message === NOT_MOVED;
+
+  await assert.rejects(personDocPlace('secrets'), unfinished);
+  await assert.rejects(personDocPlace('prefs'), unfinished);
+  await assert.rejects(readSecretStoreNow(), unfinished);
+  assert.deepEqual(rig.docOwners, [], 'the old name is never asked for a read');
+  assert.ok(!rig.calls.some(([, u]) => u.includes('/dev-system/')), 'nothing in dev-system is read');
   // Moved: theirs, by the canonical owner, with no ask of personDocOwner.
   me = { ...ME, moved: ['secrets', 'prefs'] };
   const moved = await apiRig((u) => (u === '/api/me' ? Promise.resolve(me) : Promise.resolve({ data: {} })), { legacyName: 'github-user---583231' });
@@ -155,13 +158,22 @@ test('the store and preferences: their own namespace once moved, dev-system unde
   assert.deepEqual(moved.rig.docOwners, []);
   await moved.readSecretStoreNow();
   assert.equal(moved.rig.calls.at(-1)[1], '/k8s/clusters/local/v1/secrets/dev-u-u-abc12/secrets');
-  // A dev-api from before phase 2 (no GET /me): where it was.
-  const old = await apiRig((u) => (u === '/api/me' ? fail(404) : fail(404)));
+  // R2's GET /me answers 409 before Finish, and a dev-api from before phase 2 404: neither names a place.
+  for (const status of [409, 404]) {
+    const before = await apiRig((u) => (u === '/api/me' ? fail(status) : Promise.resolve({ data: {} })));
 
-  assert.equal((await old.personDocPlace('prefs')).namespace, 'dev-system');
+    await before.readMe();
+    await assert.rejects(before.personDocPlace('prefs'), unfinished, String(status));
+    await assert.rejects(before.readSecretStoreNow(), unfinished, String(status));
+    // R2's 409 is not an answer (readMe asks again next time); a 404 is, and is kept. Nothing but GET /me is read.
+    assert.deepEqual([...new Set(before.rig.calls.map(([, u]) => u))], ['/api/me'], 'only GET /me');
+  }
+  // Moved, and the store missing or unreadable: an empty one, and any failure but a 404 is said.
+  const old = await apiRig((u) => (u === '/api/me' ? Promise.resolve(me) : fail(404)));
+
   assert.deepEqual(await old.readSecretStoreNow(), {}, 'no store is an empty one');
   assert.deepEqual(old.rig.notes, [], 'and is not a problem');
-  const broken = await apiRig((u) => (u === '/api/me' ? fail(404) : fail(500)));
+  const broken = await apiRig((u) => (u === '/api/me' ? Promise.resolve(me) : fail(500)));
 
   assert.deepEqual(await broken.readSecretStoreNow(), {});
   assert.deepEqual(broken.rig.notes, ['The store could not be read: 500'], 'any other failure is said');
@@ -220,6 +232,8 @@ test('Settings\' writes: each through viaMe, a skill\'s Save and commit on the c
   const prefs = read('prefs.ts');
 
   assert.match(prefs, /personDocPlace\('prefs'\)\.then\(follow\)/);
+  // Before Finish moved them (R2: 409) a read has none, as a failed read has none; a write is refused by the 409.
+  assert.match(prefs, /const place = await personDocPlace\('prefs'\)\.catch\(\(\) => null\);\n\n\s+if \(!place\) \{\n\s+return view\(\{\}\);\n\s+\}/);
   assert.match(prefs, /devFetch\(`\$\{ BASE \}\/v1\/configmaps\/\$\{ place\.namespace \}\/\$\{ place\.name \}`\)/);
   assert.match(prefs, /watchPath\(`\/prefs\/\$\{ place\.owner \}`/);
   assert.doesNotMatch(prefs, /DEV_SYSTEM_NAMESPACE/, 'no read assumes dev-system');
@@ -241,6 +255,7 @@ const DEV_SYSTEM_NAMESPACE = 'dev-system';
 const defName = (name: string) => 'dev-agent-' + name;
 const readMe = async() => (${ JSON.stringify(me) });
 const currentOwner = async() => ${ JSON.stringify(owner) };
+const notMovedYet = () => Object.assign(new Error(${ JSON.stringify(NOT_MOVED) }), { status: 409 });
 ${ source.slice(from, to) }
 export { defsPlace, byOwner };
 `);
@@ -250,10 +265,10 @@ export { defsPlace, byOwner };
 
 test('automations: definitions from their own namespace once moved, and each write by its owner, the old route only on a 404 or 405', async() => {
   const before = await defsRig({ ...ME });
-  const place = await before.defsPlace();
 
-  assert.equal(place.namespace, 'dev-system');
-  assert.equal(place.name('review-mine'), 'dev-agent-review-mine');
+  // Since R2 (P2.15) not moved is nowhere: the read answers 409, as dev-api's person routes do before Finish.
+  await assert.rejects(before.defsPlace(), (e) => e.status === 409 && e.message === NOT_MOVED);
+  await assert.rejects((await defsRig(null)).defsPlace(), (e) => e.status === 409);
   const after = await (await defsRig({ ...ME, moved: ['automations'] })).defsPlace();
 
   assert.equal(after.namespace, 'dev-u-u-abc12');

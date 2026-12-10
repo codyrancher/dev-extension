@@ -364,7 +364,8 @@ test('a placed caller is answered from their own store or not at all, never from
 
   assert.equal(secretFromList(items, 'GH_TOKEN', 'local---user-aaaaa'), 'token-of-a');
   assert.equal(secretFromList(items, 'GH_TOKEN', 'local---user-bbbbb'), '', 'B has no GitHub token and is not given A\'s');
-  assert.equal(secretFromList([items[0]], 'GH_TOKEN', ''), 'token-of-a', 'a call nobody can place still has the one store (the owner\'s cluster, unchanged)');
+  // Multi-user R2 (P2.15, I5): a call nobody can place is not given the only store either.
+  assert.equal(secretFromList([items[0]], 'GH_TOKEN', ''), '', 'a call nobody can place has no store, not even the only one');
   for (const principal of ['local://user-aaaaa', 'github_user://12345678', `activedirectory_user://CN=${ 'x'.repeat(60) },OU=People`, '', 'UPPER_case://x']) {
     assert.equal(secretStoreOwnerName(principal), uiAggOwnerName(principal), principal);
   }

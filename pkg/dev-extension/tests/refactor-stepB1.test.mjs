@@ -570,7 +570,7 @@ test('no route answers with a token: every documented route, and a GitHub that s
           const resp = await fetch(`${ at.url }${ target }`, {
             method:  verb.toUpperCase(),
             headers: {
-              authorization: 'Bearer good', 'x-dev-owner': owner, 'x-dev-secret-owner': 'alice', 'content-type': 'application/json',
+              authorization: 'Bearer good', 'x-dev-owner': owner, 'content-type': 'application/json',
             },
             ...(verb === 'get' ? {} : { body: JSON.stringify(bodies[spec] || {}) }),
           });
@@ -802,7 +802,6 @@ function clientOf(url, extra = {}) {
 
       return { token: `minted-${ minted.length }`, expiresAt: clock.now + 3_600_000 };
     },
-    secretOwner: 'alice',
     now:         () => clock.now,
     sleep:       async(ms) => {
       clock.now += ms;
@@ -822,7 +821,7 @@ function clientOf(url, extra = {}) {
   };
 }
 
-test('a call carries a token minted for the service, whose request it is and the standing owner; a token is minted again before it ends', async() => {
+test('a call carries a token minted for the service and whose request it is; a token is minted again before it ends', async() => {
   const svc = await fakeService((req, res) => answerJson(res, 200, { ok: true }));
   const { client, clock, minted } = clientOf(svc.url);
 
@@ -833,7 +832,8 @@ test('a call carries a token minted for the service, whose request it is and the
 
     assert.equal(first.headers.authorization, 'Bearer minted-1');
     assert.equal(first.headers['x-dev-owner'], 'bob');
-    assert.equal(first.headers['x-dev-secret-owner'], 'alice');
+    // Since R2 (P2.15, I5) no call names a standing owner: the request's person is the only one it carries.
+    assert.equal('x-dev-secret-owner' in first.headers, false);
     assert.equal(second.headers['x-dev-owner'], 'bob');
     assert.deepEqual(second.body, { path: '/user' });
     assert.equal(minted.length, 1, 'one token for both');
@@ -965,7 +965,8 @@ test('end to end: dev-api\'s client through the caller check to the service, a w
     await client.call('/github/wanted', { method: 'PUT', body: WANTED });
     await svc.tick();
     await settle(svc);
-    const following = client.follow('/github/stream', (frame) => heard.push(frame), { signal: stop.signal });
+    // Since R2 (P2.15) the stream is a person's too, and one naming nobody is refused.
+    const following = client.follow('/github/stream', (frame) => heard.push(frame), { signal: stop.signal, owner: 'bob' });
 
     for (let i = 0; i < 100 && !heard.length; i++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1212,7 +1213,8 @@ test('the install: a ServiceAccount, the RBAC it uses and no more, a Deployment 
   }
   assert.equal(o.serviceAccount.metadata.name, EXT_API_NAME);
   assert.deepEqual(o.clusterRole.rules, [{ apiGroups: ['authentication.k8s.io'], resources: ['tokenreviews'], verbs: ['create'] }]);
-  assert.deepEqual(o.role.rules, [{ apiGroups: [''], resources: ['secrets'], verbs: ['list'] }, { apiGroups: [''], resources: ['configmaps'], resourceNames: ['dev-settings'], verbs: ['get'] }], 'a LIST of the stores in dev-system and the settings by name, nothing cluster-wide');
+  // Since R2 (P2.15, S18) no LIST of the stores: a person's is read by name in their own namespace.
+  assert.deepEqual(o.role.rules, [{ apiGroups: [''], resources: ['configmaps'], resourceNames: ['dev-settings'], verbs: ['get'] }], 'the settings by name, nothing else in dev-system and nothing cluster-wide');
   assert.equal(o.role.metadata.namespace, 'dev-system');
   for (const binding of [o.clusterRoleBinding, o.roleBinding]) {
     assert.deepEqual(binding.subjects, [{ kind: 'ServiceAccount', name: EXT_API_NAME, namespace: 'dev-system' }]);

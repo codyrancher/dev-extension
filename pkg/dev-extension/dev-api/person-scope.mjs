@@ -6,13 +6,13 @@
 // A call that finds no person anywhere gets nobody's token, never the "standing owner" phase 1 fell back to.
 //
 // Who the people are is their records (dev-api/person-record.mjs, one ConfigMap `dev-u-<id>/person` each). Until the
-// person-adopt migration has made the existing person's record, the person today's code already acts for (phase 1's
-// standing owner: DEV_SECRET_OWNER, else the only store) has a legacy record, held here in memory and never written,
-// so their drawer, their loops and their lists work as they did (pm B1). person-adopt is applied while an active record
-// it wrote exists (2.8), so an Undo, which sets that record to `restored`, brings the legacy record back.
+// person-adopt migration has made the existing person's record there is nobody: R2 reads only the new places, so
+// before Finish, or after a restore set that record to `restored` (2.8), no loop runs and every person route answers
+// 409 (route-guard.mjs). R1's legacy record, phase 1's standing owner held in memory, is gone with the standing owner.
 //
-// What phase 2 still borrows from the one-person world is counted in `borrowed`, reported with `since` (this
-// process's start): R2 deletes each fallback, and ships only after every count has read zero for a day (section 1).
+// `borrowed` keeps R1's counts, reported with `since` (this process's start), so whoever watched them before R2
+// shipped reads the same fields. R2 deleted every fallback they counted; only `legacyPlace` can still move: a kind
+// read from where it was, for a person with no record or one whose copy migration has not moved it.
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `personScope` or `PERSON_SCOPE_`.
 // The AsyncLocalStorage is handed in: server.mjs imports the class, and a second import of it here would be a second
@@ -24,7 +24,7 @@ import { personRecordsFrom, PERSON_RECORD_AGENT_POD, PERSON_RECORD_KINDS } from 
 export const PERSON_SCOPE_AGENT_POD = PERSON_RECORD_AGENT_POD;
 /** The migration whose active record means the existing person is adopted (2.8's rule for `applied`). */
 export const PERSON_SCOPE_ADOPTED_BY = 'person-adopt';
-/** Each fallback R2 deletes, as `borrowed` counts it (section 1). */
+/** Each fallback R1 counted (section 1). R2 deleted them, and the counts stay in the report, reading 0. */
 export const PERSON_SCOPE_BORROWED = ['standingOwner', 'onlyStore', 'newestOwner', 'legacyPlace', 'adminLegacyOwner'];
 /** The kinds copied into `dev-u-<id>`; each is read from there once `moved` names it, and from the old place before. */
 export const PERSON_SCOPE_COPIED = PERSON_RECORD_KINDS;
@@ -46,29 +46,12 @@ export function personScopeRecords(configMaps, namespaces) {
 
 /** Whether a record is in force. A restored or removed record reads as no record, which is how Undo deletes nothing. */
 export function personScopeActive(record) {
-  return !!record && !record.legacy && String(record.state || 'active') === 'active' && !!record.owner;
+  return !!record && String(record.state || 'active') === 'active' && !!record.owner;
 }
 
 /** Whether person-adopt is applied: an active record it wrote exists (2.8). Its reports are not consulted. */
 export function personScopeAdopted(records) {
   return (records || []).some((r) => personScopeActive(r) && r.adoptedBy === PERSON_SCOPE_ADOPTED_BY);
-}
-
-/**
- * The legacy record of 2.2: phase 1's standing owner (a store's name, `dev-secrets-<owner>`, or the owner itself) as a
- * person, with today's paths and nothing moved. null when there is no standing owner: two stores and no
- * DEV_SECRET_OWNER, or no store at all, and then nobody is anybody's until Finish.
- */
-export function personScopeLegacy(standing, { home = '', paths = {}, parts = [] } = {}) {
-  const owner = String(standing || '').trim().replace(/^dev-secrets-/, '');
-
-  if (!owner) {
-    return null;
-  }
-
-  return {
-    v: 1, owner, userId: personIdOf(owner), displayName: '', projectId: '', home, paths: { ...paths }, parts: [...parts], agentPod: PERSON_SCOPE_AGENT_POD, moved: [], state: 'active', legacy: true,
-  };
 }
 
 /**
@@ -96,12 +79,11 @@ export function personScopeMount(nodePath, { workspaces = '/dev-workspaces', use
 /**
  * The people. Handed in: `storage` (an AsyncLocalStorage), `detach(fn)` (runs `fn` outside the request being handled,
  * so a loop started by a request does not act as its caller), `records()` (every person record, parsed, active or
- * not; null when they cannot be read), `standingOwner()` (phase 1's standing owner, a store's name or ''), `legacy`
- * (the legacy record's `{ home, paths, parts }`, node paths of today's places), `mounts` (personScopeMount's, or a
- * function answering them, read when a path is asked for: server.mjs builds this before it declares its roots), `log`.
+ * not; null when they cannot be read), `mounts` (personScopeMount's, or a function answering them, read when a path is
+ * asked for: server.mjs builds this before it declares its roots), `log`.
  */
 export function personScopeFor({
-  storage, detach = (fn) => fn(), records, standingOwner = async() => '', legacy: legacyPlaces = {}, mounts = {}, now = () => Date.now(), log = () => {},
+  storage, detach = (fn) => fn(), records, mounts = {}, now = () => Date.now(), log = () => {},
 }) {
   const since = now();
   const borrowed = Object.fromEntries(PERSON_SCOPE_BORROWED.map((k) => [k, 0]));
@@ -113,33 +95,26 @@ export function personScopeFor({
     }
   }
 
-  /** The records and the legacy record as they are now: `{ all, adopted, legacy }`, or null when they cannot be read. */
+  /** The records as they are now: `{ all, adopted }`, or null when they cannot be read. */
   async function read() {
     const all = await Promise.resolve().then(records).catch(() => null);
 
-    if (!Array.isArray(all)) {
-      return null;
-    }
-    const adopted = personScopeAdopted(all);
-
-    return {
-      all, adopted, legacy: adopted ? null : personScopeLegacy(await Promise.resolve().then(standingOwner).catch(() => ''), legacyPlaces),
-    };
-  }
-
-  /** Whether person-adopt is applied (2.8): an active record it wrote exists. False when the records cannot be read. */
-  async function adopted() {
-    return !!(await read())?.adopted;
-  }
-
-  /** The legacy record, or null: while person-adopt is applied, or with no standing owner, or with no records read. */
-  async function legacy() {
-    return (await read())?.legacy || null;
+    return Array.isArray(all) ? { all, adopted: personScopeAdopted(all) } : null;
   }
 
   /**
-   * Everyone a loop runs for: every active record once person-adopt is applied, else the legacy record alone. Records
-   * made after a Finish that was undone are not read until Finish is done again (2.2).
+   * Whether person-adopt is applied (2.8): an active record it wrote exists. null when the records cannot be read,
+   * which is falsy for a caller that only asks whether, and no reason to tell anyone the update is unfinished.
+   */
+  async function adopted() {
+    const seen = await read();
+
+    return seen ? seen.adopted : null;
+  }
+
+  /**
+   * Everyone a loop runs for: every active record once person-adopt is applied, else nobody. Records made after a
+   * Finish that was undone are not read until Finish is done again (2.2).
    */
   async function people() {
     const seen = await read();
@@ -148,24 +123,20 @@ export function personScopeFor({
       return null;
     }
 
-    return seen.adopted ? seen.all.filter(personScopeActive) : seen.legacy ? [seen.legacy] : [];
+    return seen.adopted ? seen.all.filter(personScopeActive) : [];
   }
 
-  /** The person the agent pod acts for: the record naming it, else the legacy record, else null (nobody until Finish). */
+  /** The person the agent pod acts for: the record naming it, once person-adopt is applied; else null. */
   async function agent() {
     const seen = await read();
 
-    if (!seen) {
-      return null;
-    }
-
-    return seen.adopted ? seen.all.find((r) => personScopeActive(r) && r.agentPod === PERSON_SCOPE_AGENT_POD) || null : seen.legacy;
+    return seen?.adopted ? seen.all.find((r) => personScopeActive(r) && r.agentPod === PERSON_SCOPE_AGENT_POD) || null : null;
   }
 
   /**
-   * The person an owner name is: their record, the legacy record when it is theirs, else a person with no record
-   * (`record: false`), whose reads are phase 1's and who is refused per-person writes until they have one. `names` are
-   * the other names the same person goes by (callerClassNames), which the legacy record's owner may be one of.
+   * The person an owner name is: their record once person-adopt is applied, else a person with no record (`record:
+   * false`), who is refused per-person writes until they have one. `names` are the other names the same person goes
+   * by (callerClassNames), any of which a record's owner may be.
    */
   async function byOwner(owner, names = []) {
     const name = String(owner || '');
@@ -183,8 +154,6 @@ export function personScopeFor({
       if (found) {
         return found;
       }
-    } else if (seen?.legacy && known.has(seen.legacy.owner)) {
-      return seen.legacy;
     }
 
     return { owner: name, userId: personIdOf(name), names: [...known], record: false };
@@ -219,14 +188,14 @@ export function personScopeFor({
 
   /**
    * Where a person's data is (2.3), built once per record and held until it changes: `path(kind)`, the folder this
-   * process reads a kind of data from (a record's paths mounted here; today's places for the legacy record, counted);
-   * `moved(kind)`, whether a copied kind is read from `dev-u-<id>` (`false` counts the old place); `namespace`.
+   * process reads a kind of data from (a record's paths mounted here); `moved(kind)`, whether a copied kind is read from
+   * `dev-u-<id>` (`false` counts the old place); `namespace`.
    */
   function scope(person) {
     if (!person?.owner) {
       return null;
     }
-    const key = JSON.stringify([person.owner, person.userId || '', person.legacy ? 1 : 0, person.paths || {}, person.moved || [], person.state || '']);
+    const key = JSON.stringify([person.owner, person.userId || '', person.record === false ? 0 : 1, person.paths || {}, person.moved || [], person.state || '']);
     const held = scopes.get(person.owner);
 
     if (held?.key === key) {
@@ -237,22 +206,14 @@ export function personScopeFor({
       person,
       owner:     person.owner,
       userId:    String(person.userId || ''),
-      legacy:    !!person.legacy,
       namespace: personIdNamespace(String(person.userId || '')),
       path(kind) {
         const at = person.paths?.[kind] || '';
 
-        if (!at) {
-          return '';
-        }
-        if (person.legacy || person.record === false) {
-          count('legacyPlace');
-        }
-
-        return personScopeMount(at, typeof mounts === 'function' ? mounts() : mounts);
+        return at ? personScopeMount(at, typeof mounts === 'function' ? mounts() : mounts) : '';
       },
       moved(kind) {
-        const yes = moved.has(kind) && !person.legacy && person.record !== false;
+        const yes = moved.has(kind) && person.record !== false;
 
         if (!yes) {
           count('legacyPlace');
@@ -327,6 +288,6 @@ export function personScopeFor({
   }
 
   return {
-    run, now: current, acting, agentLoops, each, people, agent, legacy, adopted, byOwner, forCaller, scope, count, report,
+    run, now: current, acting, agentLoops, each, people, agent, adopted, byOwner, forCaller, scope, count, report,
   };
 }

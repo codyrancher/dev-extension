@@ -45,7 +45,7 @@ let loads = 0;
 async function pageOwner(me) {
   const api = fs.readFileSync(path.join(PKG, 'api.ts'), 'utf8');
   const from = api.indexOf("let secretOwner = '';");
-  const to = api.indexOf('async function secretStoreName(');
+  const to = api.indexOf('/** Which of a person\'s documents personDocOwner has looked for');
   const file = path.join(dir, `owner-${ ++loads }.ts`);
 
   assert.ok(from > 0 && to > from, 'currentOwner is where it was in api.ts');

@@ -151,9 +151,11 @@ test('a route that names an object says which, and the guard finds the name wher
 test('the pod-only, administrator-only and person routes are the ones the plan names', () => {
   const expect = {
     w: ['GET /agent-seed', 'GET /agent-seed/version', 'POST /conversations/ring', 'POST /live/shipped'],
+    // GET /system/health and GET /live since multi-user R2 (P2.15): the page reads them before Finish, when a person
+    // route answers the gate's 409.
     a: ['GET /system/calls', 'GET /system/releases', 'GET /housekeeping', 'PUT /actions', 'PUT /skills/x', 'POST /vpn/login', 'POST /github/signin/request',
-      'PUT /rancher-master', 'POST /live/hold/30', 'PUT /comment-style', 'PUT /agent-defaults', 'PUT /tours/intro'],
-    p: ['GET /system/health', 'GET /workspaces', 'POST /workspaces', 'GET /conversations', 'GET /strata/notes', 'GET /my-work/queue', 'GET /whoami',
+      'PUT /rancher-master', 'POST /live/hold/30', 'PUT /comment-style', 'PUT /agent-defaults', 'PUT /tours/intro', 'GET /system/health', 'GET /live'],
+    p: ['GET /workspaces', 'POST /workspaces', 'GET /conversations', 'GET /strata/notes', 'GET /my-work/queue', 'GET /whoami',
       'GET /agent-seed/rollout', 'GET /events/stream', 'GET /events', 'GET /jira-attachment/1/x.png', 'GET /my-work/pr/1/artifact', 'GET /nothing-serves-this'],
   };
 
@@ -190,7 +192,7 @@ test('the shipped server carries the classes and the guard on every road in', ()
   const has = (piece) => assert.ok(src.includes(piece), piece);
 
   has("[ 'GET', /^\\/$/, async () => ({\n  api: 'ok',");
-  has("}), 'h' ], [ 'GET', /^\\/system\\/health$/, async () => systemHealth.get(), 'p' ]");
+  has("}), 'h' ], [ 'GET', /^\\/system\\/health$/, async () => systemHealth.get(), 'a' ]");
   has('  const guarded = routeGuard.check(req, req.method, url.pathname);\n  const refused = routeGuard.enforcing() ? await guarded : null;\n');
   has('  if (!await upgradeGuarded(req, socket, url)) {');
   has('const asked = routeGuard.topic(client.req, path);');

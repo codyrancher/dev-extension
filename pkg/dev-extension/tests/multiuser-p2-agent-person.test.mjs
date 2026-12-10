@@ -74,7 +74,7 @@ function agentClassifier({ record = null, admins = ['u-admin'], finish = 'needed
 
       return record;
     },
-    agentFinish: async() => finish,
+    finish: async() => finish,
   });
 
   return { c, reviews };
@@ -96,19 +96,20 @@ test('the agent pod\'s call carries the names and administrator check of the rec
   assert.equal((await admin.c.of({ ip: '10.0.9.1' })).admin, true, 'an administrator\'s agent is one');
 });
 
-test('before person-adopt the legacy record names the agent: its user found by its owner name', async() => {
-  const { c, reviews } = agentClassifier({ record: { owner: 'github-user---7', userId: '', legacy: true }, admins: ['u-a'] });
+test('a record whose owner is an older name finds its user by that name; R2 marks nothing legacy', async() => {
+  const { c, reviews } = agentClassifier({ record: { owner: 'github-user---7', userId: '' }, admins: ['u-a'], finish: 'needed' });
   const agent = await c.of({ ip: '10.0.9.1' });
 
   assert.equal(agent.person, 'github-user---7');
-  assert.equal(agent.legacy, true);
+  assert.equal('legacy' in agent, false);
+  assert.equal('finish' in agent, false, 'a record names it: nothing is unfinished for it to say');
   assert.deepEqual(agent.names.slice(0, 1), [A], 'the user\'s canonical name, found through the principal');
   assert.ok(agent.names.includes('github-user---7'));
   assert.equal(agent.admin, true);
   assert.deepEqual(reviews.map((r) => r.user), ['u-a']);
 
   // An owner that names no Rancher user keeps its names and is no administrator.
-  const stray = await agentClassifier({ record: { owner: 'an-old-spelling', userId: '', legacy: true } }).c.of({ ip: '10.0.9.1' });
+  const stray = await agentClassifier({ record: { owner: 'an-old-spelling', userId: '' } }).c.of({ ip: '10.0.9.1' });
 
   assert.deepEqual(stray.names, ['an-old-spelling']);
   assert.equal(stray.admin, false);
@@ -133,20 +134,20 @@ const tables = [[
   ['PUT', /^\/automations\/([a-z0-9][a-z0-9.-]{0,200})\/([a-z0-9-]+)$/, null, 'p:auto1'],
   ['GET', /^\/agent-seed\/skills$/, null, 'w'],
 ]];
+
+// What R1's guard looked each owner up as: handed in still, so R1's branch put back has what it read and is caught.
 const ownerUsers = { [A]: 'u-a', [C]: 'u-c', 'an-old-spelling': '' };
 
 function guard() {
-  const borrowed = [];
   const g = routeGuardFor({
     classify:  (req) => req.caller,
     objectOf:  objectOwnerFor({ instance: async() => null }),
     ownerUser: async(owner) => (owner in ownerUsers ? ownerUsers[owner] : ''),
     tables:    () => tables,
     setting:   () => 'enforce',
-    borrowed:  (kind) => borrowed.push(kind),
   });
 
-  return { g, borrowed };
+  return { g };
 }
 
 const nobody = (finish) => ({
@@ -175,8 +176,8 @@ test('an agent no record names gets the gate\'s 409 on a person\'s route, its po
   assert.equal(routeGuardRule({ ...nobody(''), admin: null }, routeGuardParse('p')).why, 'administrator unknown');
 });
 
-test('an administrator does not pass on another person\'s preferences or automation; a legacy owner passes, counted', async() => {
-  const { g, borrowed } = guard();
+test('an administrator does not pass on another person\'s preferences or automation, nor on an owner that names no user', async() => {
+  const { g } = guard();
 
   assert.equal((await g.check({ caller: adminC }, 'PATCH', `/prefs/${ A }`))?.status, 403);
   assert.equal((await g.check({ caller: adminC }, 'PUT', `/automations/${ A }/nightly`))?.status, 403);
@@ -188,10 +189,10 @@ test('an administrator does not pass on another person\'s preferences or automat
 
   assert.equal(await g.check({ caller: agentA }, 'PUT', `/automations/${ A }/nightly`), null);
   assert.equal((await g.check({ caller: agentA }, 'PATCH', `/prefs/${ C }`))?.status, 403);
-  assert.deepEqual(borrowed, []);
-  // R1 keeps phase 1's branch for an owner that names no Rancher user, and counts each pass on it (R2 deletes it).
-  assert.equal(await g.check({ caller: adminC }, 'PATCH', '/prefs/an-old-spelling'), null);
-  assert.deepEqual(borrowed, ['adminLegacyOwner']);
+  // R1's branch for an owner that names no Rancher user is gone in R2 (P2.15): such an object is somebody's, not the
+  // administrator's. Mutation: R1's branch back (the guard looks the owner up, and an administrator passes when it names
+  // no user), and this passes.
+  assert.equal((await g.check({ caller: adminC }, 'PATCH', '/prefs/an-old-spelling'))?.status, 403);
 });
 
 /** server.mjs's conversationCreate, its refusal and the words, over a record per caller and the Rancher users. */

@@ -2,11 +2,10 @@
 // The secret store of the person this pod is, read by name (multi-user phase 2, P2.14; I5).
 //
 // The pod is shared, and its kubectl can list every store in dev-system, so "the first store with the key in it" was
-// whoever's store sorted first. The person comes from dev-api instead: GET $API/me answers for the pod's own person
-// (the legacy record's before Finish, the record naming dev-agents/agent after it), and the store is where the page
-// reads its own (api.ts personDocPlace, me-record.mjs): `dev-u-<id>/secrets` once the record's `moved` has `secrets`,
-// else `dev-system/dev-secrets-<owner>`. Whether /me answers decides nothing: before adoption, between person-adopt
-// and secret-store, and after an Undo, it answers and the store has not moved.
+// whoever's store sorted first. The person comes from dev-api instead: GET $API/me answers for the pod's own person,
+// the record naming dev-agents/agent, and the store is that person's `dev-u-<id>/secrets` once the record's `moved`
+// has `secrets`. Nothing else is read (R2, P2.15): before Finish /me answers 409, and a record whose store has not
+// moved gets no store, never the old one in dev-system that R1 read, which is kept only as it was at the copy.
 //
 // Imported by rancher-ec2.mjs and mcp-refresh.mjs (both in /seed beside it), and run by figma-mcp.sh as
 // `node /seed/person-store.mjs <KEY>`, which prints that one value and nothing else. Synchronous (curl and kubectl), so
@@ -17,17 +16,18 @@ import { fileURLToPath } from 'node:url';
 
 const PERSON_STORE_API = 'http://dev-api.dev-system.svc.cluster.local:8080';
 
-/** Where the store of the person a GET /me answer is for is: `{ namespace, name }`, or null when it names nobody. */
+/**
+ * Where the store of the person a GET /me answer is for is: `{ namespace, name }`, or null when it names nobody or
+ * their store has not moved yet.
+ */
 export function personStorePlace(me) {
-  const owner = String(me?.owner || '');
   const id = String(me?.userId || '');
 
-  if (Array.isArray(me?.moved) && me.moved.includes('secrets')) {
-    return /^[a-z0-9]([a-z0-9-]{0,55}[a-z0-9])?$/.test(id) ? { namespace: `dev-u-${ id }`, name: 'secrets' } : null;
+  if (!Array.isArray(me?.moved) || !me.moved.includes('secrets')) {
+    return null;
   }
-  const name = `dev-secrets-${ owner }`;
 
-  return owner && name.length <= 253 && /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(name) ? { namespace: 'dev-system', name } : null;
+  return /^[a-z0-9]([a-z0-9-]{0,55}[a-z0-9])?$/.test(id) ? { namespace: `dev-u-${ id }`, name: 'secrets' } : null;
 }
 
 /** GET $API/me, or null when dev-api does not answer it. */

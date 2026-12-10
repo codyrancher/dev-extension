@@ -1,18 +1,24 @@
 // Multi-user phase 2, P2.13 part 3: the setup gate's `finish` view, its R1 cases (design B2, design review R2-B1, R3.1,
-// R3-B1; P2.15 adds the R2 cases). GET /me's `finish` is the phase `needs-finish`, which holds every Workbench page for
-// anyone waiting on Finish and never for the legacy record's person; the card's words in both forms; Go back only on an
-// administrator's card, and only when there is an earlier version; and the setup form, which never says "update".
+// R3-B1). GET /me's `finish` is the phase `needs-finish`, which holds every Workbench page for anyone waiting on Finish
+// (R1's legacy exemption is gone in R2); the card's words in both forms; Go back only on an administrator's card, and
+// only when there is an earlier version; and the setup form, which never says "update".
+// P2.15's R2 cases, at the end: GET /me answers 409 before Finish, with the form in its body, and /system/health's
+// `update.finish` says it to an administrator; /live's 403 (class `a`) asks GET /me, and someone it refuses too gets no
+// gate; nothing behind the gate is drawn; and R2's chart is held until all five phase 2 entries are applied (pm round 3 B2).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { installPhaseNext } from '../install-phase.mjs';
+import { installPhaseNext, installHealthFinish } from '../install-phase.mjs';
 import { meRecordFinishForm, meRecordFinished } from '../me-record.mjs';
 import {
-  finishUpdateCard, finishUpdateReadyLine, finishUpdatePanel, finishUpdateVersion, finishUpdateFinishedBy,
+  finishUpdateCard, finishUpdateReadyLine, finishUpdatePanel, finishUpdateVersion, finishUpdateFinishedBy, finishUpdateHeld,
 } from '../finish-update.mjs';
+import { releaseUpdatesFromIndex } from '../release-updates.mjs';
+import { systemHealthPeople } from '../dev-api/system-health.mjs';
 import { SETUP_PREVIEWS } from '../install-previews.mjs';
 import { LIVE_SLOT_WAIT_SETUP, LIVE_SLOT_WAIT_UPDATE } from '../dev-api/live-slot.mjs';
 
@@ -37,7 +43,7 @@ function blocks(phase) {
   return ['bootstrapping', 'needs-admin', 'needs-consent', 'needs-finish'].includes(phase);
 }
 
-test('GET /me\'s `finish` is the phase `needs-finish`, which the gate holds; the legacy record\'s person never gets it', () => {
+test('GET /me\'s `finish` is the phase `needs-finish`, which the gate holds, for everyone alike since R2', () => {
   const waiting = {
     owner: 'local---u-dana', userId: 'u-dana', name: 'Dana', agentPod: '', moved: [], agentFor: 'Alex', finish: 'needed',
   };
@@ -45,14 +51,16 @@ test('GET /me\'s `finish` is the phase `needs-finish`, which the gate holds; the
   assert.equal(phaseFor(waiting), 'needs-finish');
   assert.ok(blocks('needs-finish'));
   assert.equal(phaseFor({ ...waiting, finish: 'setup' }), 'needs-finish');
-  // A, the legacy record's person, before Finish. Mutation: give the legacy record `finish`, and A's page is gated.
-  const legacy = {
+  // R2 has no legacy record (person-scope.mjs), and installs only once R1's migrations are applied, so R1's `legacy`
+  // exempts nobody and a record without `finish` is finished. Mutation: R1's `me.legacy` back in me-record.mjs, and
+  // the agent's own person skips the gate while everyone else waits.
+  const alex = {
     owner: 'local---u-alex', userId: 'u-alex', name: 'Alex', agentPod: 'dev-agents/agent', moved: [], legacy: true,
   };
 
-  assert.equal(phaseFor(legacy), 'ready');
-  assert.equal(phaseFor({ ...legacy, finish: 'needed' }), 'ready', 'whatever else the answer carries');
-  assert.equal(meRecordFinished(legacy), false, 'not finished either: its lists stay as they were');
+  assert.equal(phaseFor({ ...alex, finish: 'needed' }), 'needs-finish');
+  assert.equal(meRecordFinished(alex), true);
+  assert.doesNotMatch(read('me-record.mjs'), /\.legacy\b/);
   // After Finish, and on a dev-api older than phase 2 (no GET /me).
   assert.equal(phaseFor({ ...waiting, finish: undefined }), 'ready');
   assert.equal(meRecordFinished({ ...waiting, finish: undefined }), true);
@@ -68,7 +76,7 @@ test('the page knows it before it is told dev-api answers, reads GET /me again w
   const api = read('api.ts');
   const probe = api.slice(api.indexOf('export async function probeDevApiHealth('), api.indexOf('\n}\n', api.indexOf('export async function probeDevApiHealth(')));
 
-  assert.ok(probe.indexOf('markFinish(meRecordFinishForm(await readMe(!!installState.finish)));') > 0, probe);
+  assert.ok(probe.indexOf('const me = await readMe(!!installState.finish);\n  const form = meRecordFinishForm(me) || meNow.finish;') > 0, probe);
   assert.ok(probe.indexOf('markFinish(') < probe.indexOf('markDevApiReachable(true)'), 'no flash of the pages before the gate');
   const setup = read('components/setup/ClusterSetup.vue');
 
@@ -158,4 +166,181 @@ test('with `setup`, nothing the card, the ready card, the panel, the bell, the F
   assert.equal(finishUpdatePanel('setup').text, 'The agent is waiting for Workbench\'s setup to be finished.');
   assert.equal(finishUpdateFinishedBy({ name: 'Dana Shah' }), 'Dana Shah finished Workbench\'s update. The work that was here is yours.');
   assert.equal(finishUpdateFinishedBy({ name: 'Dana Shah', setup: true }), 'Dana Shah finished setting up Workbench. The agent here acts as you.');
+});
+
+// ── R2 (P2.15): GET /me answers 409 until Finish, and its body or an admin's health says it ──────────────────────────────────────────
+
+/** DevShell's blockingSetup list, as the file has it, and whether the pages (every widget) are drawn in `phase`. */
+function shellDraws(phase) {
+  const shell = read('pages/DevShell.vue');
+  const list = /blockingSetup\(\) \{[\s\S]*?\[([^\]]*)\]\.includes\(this\.install\.phase\)/.exec(shell);
+
+  assert.ok(list, 'blockingSetup names its phases');
+  assert.match(shell, /v-if="blockingSetup"[\s\S]*?<ClusterSetup :preview="setupPreview" \/>[\s\S]*?<RouterView v-else \/>/, 'the gate in place of the pages');
+
+  return !list[1].split(',').map((p) => p.trim().replace(/'/g, '')).includes(phase);
+}
+
+test('R2: the form, from GET /me\'s 409 or an administrator\'s health, is the phase `needs-finish`; anyone else gets the second form, `setup` the setup form', () => {
+  const needed = installHealthFinish({ update: { finish: 'needed' } });
+
+  assert.equal(needed, 'needed');
+  // R2's GET /me answered 409, so readMe kept no record, only its form; an administrator's health says the same.
+  assert.equal(phaseFor(null, { finish: needed }), 'needs-finish');
+  assert.equal(finishUpdateCard({ form: needed, admin: false, link: LINK }).heading, 'Workbench is finishing an update', 'B, the second form');
+  assert.equal(finishUpdateCard({ form: needed, admin: true, link: LINK }).heading, 'One step left to finish this update');
+  const setup = installHealthFinish({ update: { finish: 'setup' } });
+
+  assert.equal(phaseFor(null, { finish: setup }), 'needs-finish');
+  assert.equal(finishUpdateCard({ form: setup, admin: true, link: LINK }).heading, 'One step left to set up Workbench');
+  assert.equal(finishUpdateCard({ form: setup, admin: false, link: LINK }).heading, 'Workbench is being set up');
+  for (const health of [{ update: { finish: '' } }, { update: {} }, {}, null, { update: { finish: 'later' } }]) {
+    assert.equal(installHealthFinish(health), '', JSON.stringify(health));
+  }
+  assert.equal(phaseFor(null, { finish: installHealthFinish({ update: { finish: '' } }) }), 'ready', 'after Finish');
+  assert.match(read('install-state.ts'), /export function finishOfHealth\(health: Json\): string \{\n\s+return installHealthFinish\(health\);/);
+});
+
+/**
+ * api.ts's probeDevApiHealth as it is, over `answers` by path (a value, or a status to fail with and the 409's body),
+ * GET /me read through readMe as api.ts has it. Answers what it marked, in order, and what it read.
+ */
+async function probeWith(answers) {
+  const api = read('api.ts');
+  const slice = (head, end = '\n}\n') => api.slice(api.indexOf(head), api.indexOf(end, api.indexOf(head)) + end.length);
+  const T = { marks: [], reads: [] };
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p2-probe-')), 'probe.ts');
+
+  globalThis.muP2Probe = Object.assign(T, { answers });
+  fs.writeFileSync(file, [
+    `import { meRecordFinishForm } from ${ JSON.stringify(pathToFileURL(path.join(here, '..', 'me-record.mjs')).href) };`,
+    `import { installHealthFinish } from ${ JSON.stringify(pathToFileURL(path.join(here, '..', 'install-phase.mjs')).href) };`,
+    'type Json = any;',
+    'type MeRecord = any;',
+    'const T = (globalThis as any).muP2Probe;',
+    'const DEV_API = \'/api\';',
+    'const reactive = <O>(o: O): O => o;',
+    'const installState = { finish: \'\' };',
+    'const finishOfHealth = installHealthFinish;',
+    'const markFinish = (form: string) => T.marks.push([\'finish\', form]);',
+    'const markDevApiReachable = (ok: boolean, status = 0) => T.marks.push(ok ? [\'reachable\', true] : [\'reachable\', false, status]);',
+    // devFetch's failure as api.ts throws it: the status, and the 409's `finish` when its body has one.
+    'const devFetch = async(url: string) => { const path = url.slice(DEV_API.length); T.reads.push(path); const a = T.answers[path];',
+    '  if (a && a.fail) { throw Object.assign(new Error(\'HTTP \' + a.fail), { status: a.fail }, typeof a.body?.finish === \'string\' ? { finish: a.body.finish } : {}); }',
+    '  return a; };',
+    slice('export const meNow = reactive<', '\nlet meReading: Promise<MeRecord | null> | null = null;\n'),
+    slice('export async function readMe('),
+    slice('export async function probeDevApiHealth('),
+  ].join('\n'));
+  await (await import(pathToFileURL(file).href)).probeDevApiHealth();
+
+  return T;
+}
+
+test('R2: the probe takes the form from GET /me\'s 409, else an administrator\'s /system/health; a 403 from /live asks GET /me', async() => {
+  const devFetch = read('api.ts').slice(read('api.ts').indexOf('export async function devFetch('));
+
+  assert.match(devFetch, /const finish = typeof data\?\.finish === 'string' \? \{ finish: data\.finish \} : \{\};\n\n\s+throw Object\.assign\(new Error\(message\), \{ status: resp\.status, \.\.\.finish,/, 'a 409\'s form rides on devFetch\'s failure');
+  const unfinished = (finish) => ({ fail: 409, body: { error: 'Workbench\'s update isn\'t finished, so it shows nobody\'s work yet.', finish } });
+  const waits = (form) => [['finish', form], ['reachable', true]];
+  // /live and /system/health are class `a` (route-guard.mjs): an administrator's, and 403 to anyone else, before
+  // Finish and after. GET /me is class `p`: 409 with the form to every person before Finish.
+  const cases = [
+    // An administrator before Finish: GET /me's 409 says the form, and the health is not read.
+    ['admin, R2 before Finish', { '/live': {}, '/me': unfinished('needed') }, waits('needed'), ['/live', '/me']],
+    // An administrator whose GET /me's 409 names no form: their health says it.
+    ['admin, a 409 with no form', { '/live': {}, '/me': unfinished(undefined), '/system/health': { update: { finish: 'setup' } } }, waits('setup'), ['/live', '/me', '/system/health']],
+    // A person with access who is not an administrator, before Finish: only GET /me's 409 says it, and it is the gate.
+    ['member, R2 before Finish', { '/live': { fail: 403 }, '/me': unfinished('setup') }, waits('setup'), ['/live', '/me']],
+    // The same person after Finish: their record, and dev-api answers them.
+    ['member, finished', { '/live': { fail: 403 }, '/me': { owner: 'local---u-m' } }, waits(''), ['/live', '/me']],
+    // B, a standard user with no Workbench access: refused everywhere, by the apiserver before dev-api. No form, no
+    // gate, and a refusal (not "not answering"), whether or not Finish is done, which B's page cannot know.
+    ['no access', { '/live': { fail: 403 }, '/me': { fail: 403 } }, [['reachable', false, 403]], ['/live', '/me']],
+    // R1: GET /me's record says it.
+    ['R1 record', { '/live': {}, '/me': { owner: 'local---u-b', finish: 'needed' } }, waits('needed'), ['/live', '/me']],
+    // Finished, an administrator: a record, no form, and the health is not read.
+    ['admin, finished', { '/live': {}, '/me': { owner: 'local---u-b' } }, waits(''), ['/live', '/me']],
+    // GET /me and the health both fail some other way: nothing is said, and the page is not held.
+    ['admin, both failing', { '/live': {}, '/me': { fail: 503 }, '/system/health': { fail: 500 } }, waits(''), ['/live', '/me', '/system/health']],
+    // dev-api not answering at all: today's card for a non-administrator (product.ts), and nothing else is read.
+    ['not answering', { '/live': { fail: 503 } }, [['reachable', false, 503]], ['/live']],
+  ];
+
+  for (const [why, answers, marks, reads] of cases) {
+    const T = await probeWith(answers);
+
+    assert.deepEqual(T.marks, marks, `${ why }: the form is known before the pages are told dev-api answers`);
+    assert.deepEqual(T.reads, reads, why);
+  }
+  // What B's page then is: not held (product.ts holds only a 5xx or no answer), so each page draws its own refusal.
+  assert.equal(installPhaseNext({ phase: 'idle', reachable: false, checked: true, finish: '' }, Date.now()).phase, 'idle');
+  assert.ok(shellDraws('idle'));
+  // The agent panel, which opens over any Rancher page, takes the same 409 form when health refuses the person.
+  assert.match(read('components/AgentPanel.vue'), /finish: String\(this\.cliHealth\?\.update\?\.finish \|\| this\.meNow\.finish \|\| ''\)/);
+});
+
+test('R2: a 409 from a person route never reaches a widget while the phase is `needs-finish`', () => {
+  // What a person route, and the page's own reads of a kind Finish has not moved, answer before Finish (design B2).
+  const body = 'Workbench\'s update isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.';
+  const api = read('api.ts');
+
+  assert.ok(api.includes(`export const NOT_MOVED_YET = '${ body.replace(/'/g, '\\\'') }';`));
+  const phase = phaseFor(null, { finish: installHealthFinish({ update: { finish: 'needed' } }) });
+  // Every widget is in a page; the pages are drawn only when the shell does not block. What one would show of a 409:
+  const widgets = shellDraws(phase) ? [body] : [];
+
+  assert.equal(phase, 'needs-finish');
+  assert.deepEqual(widgets, [], 'the gate draws, and no widget asked');
+  assert.ok(shellDraws('ready'), 'after Finish the pages draw');
+});
+
+/**
+ * release-install.ts's installByPress as it is, up to the point it would install: past the hold it reads the release
+ * record, which here answers that it would. `held` is the gate release-updates.ts hands it.
+ */
+async function pressFor(version, held) {
+  const install = read('release-install.ts');
+  const at = install.indexOf('export async function installByPress(');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p2-gate-')), 'press.ts');
+
+  fs.writeFileSync(file, [
+    'type Json = any;',
+    'const CHANNEL: string = \'release\';',
+    'const step = (_what: string, _detail = \'\') => undefined;',
+    'const readReleaseRecord = async(): Promise<any> => { throw Object.assign(new Error(\'installs\'), { installs: true }); };',
+    'declare const releaseInstallDecide: any, releaseInstallClaim: any, releaseInstallData: any, writeReleaseRecord: any, installAs: any;',
+    'declare let runningFor: string; declare const RELEASE_INSTALL_TAB: string, RELEASE_INSTALL_STALE_MS: number, OUR_VERSION: string;',
+    install.slice(at, install.indexOf('\n}\n', at) + 3),
+  ].join('\n'));
+  const { installByPress } = await import(pathToFileURL(file).href);
+
+  return installByPress({ version, purpose: 'release' }, {}, { held }).then((out) => out.outcome, (e) => (e.installs ? 'installs' : Promise.reject(e)));
+}
+
+test('R2: a Finish that stopped part way holds R2, by the five entries its package.json names', async() => {
+  const pkg = JSON.parse(read('package.json'));
+
+  assert.ok('catalog.cattle.io/rancher-version' in pkg.rancher.annotations, 'where catalog.cattle.io/rancher-version is');
+  // The chart as the catalog index lists it, with package.json's annotations (release-updates.mjs reads it as rancherRange).
+  const [r2] = releaseUpdatesFromIndex({ entries: { 'dev-extension': [{ version: '0.4.0', annotations: pkg.rancher.annotations }] } });
+  // Finish stopped at secret-store: person-adopt and owners applied, secret-store failed, the last two never run.
+  const phase1 = ['tree-relink', 'grants', 'proof-keys', 'store-labels', 'prefs-labels', 'network'].map((name) => ({ name, applied: true }));
+  const stopped = [
+    ...phase1, { name: 'person-adopt', applied: true }, { name: 'owners', applied: true }, { name: 'secret-store', applied: false, state: 'failed' },
+    { name: 'person-docs', applied: false }, { name: 'automation-defs', applied: false },
+  ];
+
+  assert.deepEqual(systemHealthPeople({ migrations: stopped }).update, { finish: 'needed' }, '/system/health says it');
+  // The gate as release-updates.ts builds it for the version pressed, and installByPress with it.
+  const updates = read('release-updates.ts');
+
+  assert.match(updates, /const gate = needs\.length \? \{ held: async\(\) => finishUpdateHeld\(await readMigrations\(\), needs\) \} : \{\};\n\s+const out = await installByPress\(\{ version, purpose: 'release' \}, \{ listed: JSON\.stringify\(listed\) \}, gate\);/);
+  assert.equal(await pressFor(r2.version, async() => finishUpdateHeld(stopped, r2.needs)), 'held', 'release-install holds R2');
+  assert.equal(pkg.rancher.annotations['dev.rancher.io/needs-migration'], 'person-adopt,owners,secret-store,person-docs,automation-defs');
+  assert.deepEqual(r2.needs, ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'], 'read as a list');
+  const finished = stopped.map((m) => ({ ...m, applied: true }));
+
+  assert.equal(systemHealthPeople({ migrations: finished }).update.finish, '');
+  assert.equal(await pressFor(r2.version, async() => finishUpdateHeld(finished, r2.needs)), 'installs', 'every one applied: it installs');
 });

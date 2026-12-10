@@ -1,5 +1,5 @@
 // Multi-user phase 2, P2.13 part 2: own-only lists and someone else's address (design review B4, R2-B3, R2-S4, pm round
-// 2 S5). From Finish on (GET /me has neither `legacy` nor `finish`), the Workspaces page, the sidebar's workspace rows,
+// 2 S5). From Finish on (GET /me has no `finish`), the Workspaces page, the sidebar's workspace rows,
 // My Work's Workspaces widget, First steps, Next up and the Tools page keep only the viewer's own rows and those with no
 // owner (me-record.mjs meRecordKeeps); before it, every row, as before. Someone else's workspace, an unknown note id
 // without New note's `new=1`, and an unknown label draw "You can't open this …", and `new=1` leaves the address once the
@@ -25,11 +25,10 @@ process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
 const ME = 'local---u-me';
 const THEM = 'local---u-them';
-/** The viewer's GET /me record: finished, and the two forms that are not. */
+/** The viewer's GET /me record: finished, and waiting on Finish. */
 const FINISHED = {
   owner: ME, userId: 'u-me', name: 'Me', agentPod: 'dev-agent', moved: [],
 };
-const LEGACY = { ...FINISHED, legacy: true };
 const WAITING = { ...FINISHED, finish: 'needed' };
 /** One workspace of each kind: the viewer's, someone else's, nobody's, and one from a list that does not say. */
 const ROWS = [
@@ -85,7 +84,7 @@ async function pageComputed(file, heads, extra = '') {
 }
 
 /** Each record the viewer may have, and the rows a list keeps for it. */
-const CASES = [[FINISHED, OWN, 'finished: their own and nobody\'s'], [LEGACY, EVERY, 'the legacy record: every row'], [WAITING, EVERY, 'waiting on Finish: every row'], [null, EVERY, 'no record known: every row']];
+const CASES = [[FINISHED, OWN, 'finished: their own and nobody\'s'], [WAITING, EVERY, 'waiting on Finish: every row'], [null, EVERY, 'no record known: every row']];
 
 test('meRecordKeeps, the one rule: every row until the record is finished, then the viewer\'s own and those with no owner', () => {
   for (const [record, kept, why] of CASES) {
@@ -295,7 +294,7 @@ test('Next up builds only from the viewer\'s own workspaces and their conversati
   assert.deepEqual(workspaceItems({ statuses, workspaces: rig.home.workspaces }).map((i) => i.workspace), OWN);
   assert.deepEqual(agentItems(asking, { statuses, workspaces: rig.home.workspaces, workspacesLoaded: true }).map((i) => i.workspace), OWN);
   // Before Finish, everyone's, as today.
-  const before = await homeRig(LEGACY);
+  const before = await homeRig(WAITING);
 
   before.useSources(['workspaces']);
   await tick();
@@ -332,13 +331,13 @@ test('First steps start for a viewer whose only workspace is someone else\'s, on
   finished.home.prefs = {};
   await finished.startFirstStepsIfNew();
   assert.equal(finished.it.patched.length, 1, 'no workspace of theirs: the list starts');
-  const legacy = await homeRig(LEGACY, [ROWS[1]]);
+  const waiting = await homeRig(WAITING, [ROWS[1]]);
 
-  legacy.useSources(['workspaces']);
+  waiting.useSources(['workspaces']);
   await tick();
-  legacy.home.prefs = {};
-  await legacy.startFirstStepsIfNew();
-  assert.deepEqual(legacy.it.patched, [], 'before Finish the workspace counts, as today');
+  waiting.home.prefs = {};
+  await waiting.startFirstStepsIfNew();
+  assert.deepEqual(waiting.it.patched, [], 'before Finish the workspace counts, as today');
 });
 
 // ── Someone else's workspace ────────────────────────────────────────────────────────────────────
@@ -384,7 +383,7 @@ test('the workspace page: someone else\'s, once finished, is "You can\'t open th
   assert.equal(notYours(''), false, 'nobody\'s is anybody\'s to open, as dev-api\'s guard lets it');
   assert.equal(notYours(ME, { 'workspace-preview': 'not-yours' }), true, 'the preview');
   assert.equal(notYours(ME, { 'workspace-preview': 'other' }), false);
-  for (const record of [LEGACY, WAITING, null]) {
+  for (const record of [WAITING, null]) {
     page.meNow.record = record;
     assert.equal(notYours(THEM), false, 'before Finish, today\'s page');
   }

@@ -7,7 +7,7 @@
 // naming widgets on the page in its box, unsent.
 //
 // The old tabs' addresses (`#reviewing`, `#dependabot`, ...) scroll to the widget that replaced them. The header
-// names the viewer's GitHub login; until R2 a cluster whose queue is read as someone else's says whose it is.
+// names the viewer's GitHub login: since multi-user R2 the queue is always the viewer's own.
 import { NarrowMixin } from '../design/narrow';
 import {
   Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiText, UiDialog, UiSplitButton,
@@ -207,18 +207,6 @@ export default {
     /** The viewer's own GitHub login (multi-user phase 2): their queue's, else the one their setup read. */
     login() {
       return home.queue.work?.login || home.setup?.viewerLogin || '';
-    },
-
-    /** Whose GitHub the queue is read as, when it is not the viewer's own (one person per cluster). */
-    whose() {
-      const queue = home.setup?.queueLogin || home.queue.work?.login || '';
-      const viewer = home.setup?.viewerLogin || '';
-
-      return queue && viewer && queue.toLowerCase() !== viewer.toLowerCase() ? queue : '';
-    },
-
-    conflict() {
-      return !!home.setup?.sharedStoreConflict;
     },
 
     /** The queue's standing, when it is worth a line: late, or failing. No token is the widgets' to say. */
@@ -498,19 +486,6 @@ export default {
     </template>
 
     <Stack gap="4">
-      <!--
-        Whose GitHub this is, when it is not the viewer's. Two tokens and no default is the inbox's
-        (`github-default`, 2026-11-27): one place for one fact, so the page says nothing of it here.
-      -->
-      <UiText
-        v-if="whose && !conflict"
-        size="sm"
-        tone="muted"
-        data-testid="my-work-whose"
-      >
-        Showing @{{ whose }}'s GitHub work. This cluster reads one person's GitHub.
-      </UiText>
-
       <UiText
         v-if="problemLine"
         size="sm"

@@ -178,10 +178,8 @@ test('Get set up: each step is started by the setup work\'s own start(), and the
   assert.doesNotMatch(setup, /Start your first piece of work/, 'the old first-work box is gone');
 });
 
-test('the header says whose GitHub work this is when it is not the viewer\'s; two tokens and no default is the inbox\'s', () => {
-  assert.match(page, /Showing @\{\{ whose \}\}'s GitHub work\. This cluster reads one person's GitHub\./);
-  assert.match(page, /return queue && viewer && queue\.toLowerCase\(\) !== viewer\.toLowerCase\(\) \? queue : '';/);
-  // The notifications rules (2026-11-27): one fact in one place. The bell carries it as `github-default`.
+test('the header never says whose GitHub work this is: since multi-user R2 the queue is the viewer\'s own (P2.15)', () => {
+  assert.doesNotMatch(page, /Showing @|my-work-whose|reads one person's GitHub|sharedStoreConflict|queueLogin/);
   assert.doesNotMatch(page, /two people's tokens are saved/);
   assert.doesNotMatch(page, /<UiToast|<UiBanner/, 'no toast and no banner on My Work: results on their buttons, errors where they happened');
 });

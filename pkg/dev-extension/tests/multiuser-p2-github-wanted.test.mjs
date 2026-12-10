@@ -84,7 +84,7 @@ test('each person\'s store is told their own workspaces\' items; the poll\'s wat
   assert.deepEqual(by['local---u-e'].body.items, [w.items[3]]);
 });
 
-test('a service older than 8 is told the whole list once, as the loop\'s person; before Finish, one store, the agent\'s', async() => {
+test('a service older than 8 is told the whole list once, as the loop\'s person; before Finish, no store is told anything', async() => {
   const old = wanted({ speaks: false });
 
   await old.githubWantedSay(old.items, old.watch);
@@ -93,9 +93,10 @@ test('a service older than 8 is told the whole list once, as the loop\'s person;
   }]);
   const before = wanted({ adopted: false });
 
+  // R2 (P2.15): before Finish there is nobody, so no store, the agent pod's included (R1 told the legacy person's).
   await before.githubWantedSay(before.items, before.watch);
-  assert.deepEqual(before.sent.map((s) => [s.owner, s.body.items.length, s.body.watch.length]), [[A, 4, 1]]);
-  assert.deepEqual((await before.githubStores()).owners, [A]);
+  assert.deepEqual(before.sent, []);
+  assert.deepEqual((await before.githubStores()).owners, []);
 });
 
 /**

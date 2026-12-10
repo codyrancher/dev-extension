@@ -85,9 +85,10 @@ test('the decision table: owner, administrator, pod-only, administrator-only and
   assert.equal(await decide(wsB, 'POST', '/tools/lte-b/rancher'), null);
   assert.equal(await decide(alice, 'PATCH', '/prefs/local---u-alice'), null);
   assert.equal(await decide(alice, 'GET', '/conversations/p-lte-a-3/screen'), null);
-  // An administrator passes on what nobody owns and on an owner label that names no Rancher user (the legacy label).
+  // An administrator passes on what nobody owns. Since R2 (P2.15) not on an owner label that names no Rancher user:
+  // the owners migration rewrote every such label before R2 installs, so R1's branch for one is gone.
   assert.equal(await decide(admin, 'GET', '/workspaces/lte-none/setup'), null);
-  assert.equal(await decide(admin, 'GET', '/workspaces/lte-old/setup'), null);
+  assert.equal((await decide(admin, 'GET', '/workspaces/lte-old/setup'))?.status, 403);
   assert.equal(await decide(admin, 'GET', '/workspaces/lte-gone/setup'), null, 'absent: the handler answers it as it always has');
   assert.equal(await decide(agent, 'GET', '/conversations/agent-1/screen'), null, 'a drawer conversation is nobody\'s yet');
   assert.equal(await decide(admin, 'GET', '/workspace/set/lte-a/media'), null, 'a kept set is nobody\'s');

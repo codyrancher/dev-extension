@@ -26,7 +26,6 @@
 //   hash(text)       sha256, hex
 //   users()          Rancher's users (`{ items }`), for a store under a name that is not a local principal
 //   namespace        where the old stores are, dev-system
-//   secretOwner      DEV_SECRET_OWNER, '' when unset: whose keys the sheet counts as becoming the adopted person's
 //   reader           external-services-api's ServiceAccount, for a private namespace made here
 //   reports          the runner's: this migration's kept reports, newest first (plan only)
 import { personIdCanonical, personIdNamespace, personIdOf, PERSON_ID_STORE_SECRET } from '../person-id.mjs';
@@ -112,9 +111,10 @@ async function migrateP2StoreTarget(k8s, userId) {
 /** The plan: reads and writes nothing. */
 async function migrateP2StorePlan(deps) {
   const short = (v) => migrateP2Short(deps.hash, v);
-  const { stores, unplaced, users } = await migrateP2StoreOld(deps);
-  const named = String(deps.secretOwner || '').trim().replace(/^dev-secrets-/, '');
-  const standing = named ? personIdOf(named, users) : stores.length === 1 ? stores[0].userId : '';
+  const { stores, unplaced } = await migrateP2StoreOld(deps);
+  // Whose keys the sheet counts as becoming the adopted person's: the only store's, as person-adopt adopts its person
+  // (0.3 item 2). With two or more, nobody's: R2 has no DEV_SECRET_OWNER to name one (P2.15).
+  const standing = stores.length === 1 ? stores[0].userId : '';
   const items = stores.map((store) => {
     const id = `${ MIGRATE_P2_STORE_KIND }:${ short(store.owner) }`;
     const last = migrateP2StoreLast(deps.reports, id);

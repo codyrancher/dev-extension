@@ -139,8 +139,7 @@ export function inboxShort(text, max) {
  *                 INBOX_AGENT_ONLY out, null (not known yet) included. Left out, as before phase 2: true
  *   now           the time
  *
- * `install.admin === false` leaves INBOX_ADMIN_ONLY out. `setup.finished` (the person's record is finished) leaves the
- * `github-default` item out: the queue is each person's own from then on (design S1).
+ * `install.admin === false` leaves INBOX_ADMIN_ONLY out.
  *
  * Each item: `{ id, group, title, why, at, fp, action, dismissible, details, notes }`. `title` is the whole of what it
  * says, one sentence of at most 120 characters: what is wrong or new, and what it affects (the designer's
@@ -221,11 +220,6 @@ export function inboxItems(src) {
         id: item.id, group: item.group, title: item.title, action: { id: 'connection-replace', label: item.action, service: id }, fp: meta.expiresAt,
       });
     }
-  }
-  if (s.setup?.sharedStoreConflict) {
-    add({
-      id: 'github-default', group: 'needs', title: 'Two GitHub tokens are saved and neither is the default, so the queue and automations are stopped.', action: { id: 'setup-github', label: 'Choose the default' }, fp: 'conflict',
-    });
   }
   const agent = step('agent');
 
@@ -311,8 +305,7 @@ export function inboxItems(src) {
 
   const agentOwn = s.agentOwn === undefined ? true : s.agentOwn;
   const shown = items.filter((item) => !(install.admin === false && INBOX_ADMIN_ONLY.test(item.id))
-    && !(agentOwn !== true && INBOX_AGENT_ONLY.includes(item.id))
-    && !(s.setup?.finished && item.id === 'github-default'));
+    && !(agentOwn !== true && INBOX_AGENT_ONLY.includes(item.id)));
 
   return shown.sort((a, b) => INBOX_GROUPS.indexOf(a.group) - INBOX_GROUPS.indexOf(b.group));
 }

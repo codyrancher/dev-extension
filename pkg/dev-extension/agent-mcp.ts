@@ -18,8 +18,9 @@
  * stored, and revoking the key in Settings is enough to stop it working.
  *
  * The store is the pod's own person's, by name (seed/agent/person-store.mjs): GET $API/me says whose
- * this pod is and whether their store has moved to `dev-u-<id>/secrets`. Not the first store a label
- * finds: the pod is shared, and that was whoever's store sorted first.
+ * this pod is, and their store is `dev-u-<id>/secrets` once Finish has moved it. Before that there is
+ * no key, never the old store in dev-system. Not the first store a label finds: the pod is shared,
+ * and that was whoever's store sorted first.
  */
 export const FIGMA_MCP_WRAPPER = `#!/bin/sh
 # Started by claude as an MCP server; speaks stdio, so nothing may be printed on stdout.

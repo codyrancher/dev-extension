@@ -24,7 +24,9 @@ import { layoutStoreFor } from '../dev-api/layout-store.mjs';
 import { prefsWritesFor } from '../dev-api/prefs-writes.mjs';
 import { seedRollouts } from '../dev-api/seed-rollout.mjs';
 import { heldFor } from '../dev-api/hub-pace.mjs';
-import { routeGuardFind, routeGuardParse, routeGuardRule } from '../dev-api/route-guard.mjs';
+import {
+  routeGuardFind, routeGuardParse, routeGuardRule, ROUTE_GUARD_UNFINISHED,
+} from '../dev-api/route-guard.mjs';
 import { objectOwnerFor } from '../dev-api/object-owner.mjs';
 import { secretStoreOwnerName } from '../secret-stores.mjs';
 import {
@@ -183,18 +185,17 @@ const BAKED = 'The skill as the repository has it.';
 
 /**
  * server.mjs's defaults, `/me/` routes, secrets, layout, preferences and skill rollout, as they ship, over `api`. The
- * records are read from `state.records` at each call, and the standing owner (before Finish) is `state.standing`.
+ * records are read from `state.records` at each call; with none adopted it is before Finish.
  */
-function rig({ records = [recordA(), recordC()], standing = '' } = {}) {
+function rig({ records = [recordA(), recordC()] } = {}) {
   const api = apiserver();
-  const state = { records, standing };
+  const state = { records };
   const callerRequest = new AsyncLocalStorage();
   const people = personScopeFor({
-    storage:       new AsyncLocalStorage(),
-    detach:        (fn) => callerRequest.run(undefined, fn),
-    records:       async() => state.records,
-    standingOwner: async() => state.standing,
-    mounts:        {},
+    storage: new AsyncLocalStorage(),
+    detach:  (fn) => callerRequest.run(undefined, fn),
+    records: async() => state.records,
+    mounts:  {},
   });
   const published = [];
   const said = {
@@ -213,7 +214,7 @@ function rig({ records = [recordA(), recordC()], standing = '' } = {}) {
     statement('const personDefaults = personDefaultsFor({'), line('const personDefaultsMaps = '), slice('personDefaultsMap'), slice('defaultsPerson'), slice('defaultsOf'),
     slice('workspacePersonOf'), slice('agentSeed'), line('let bakedVersion = '), slice('fnv'), slice('seedVersion'), slice('skillDescription'), slice('listSkills'),
     slice('skillFileNames'), slice('readSkill'),
-    slice('partsPerson'), slice('personHere'),
+    slice('partsPerson'), slice('personFinish'), slice('personUnsaved'), slice('personFinished'), slice('personHere'),
     slice('defaultsOwnWrite'), slice('defaultsWhere'), slice('actionsChecked'), slice('promptMine'), slice('skillMine'), line('const SECRET_KEY = '), slice('secretsMine'),
     statement('const layoutStore = layoutStoreFor({'), slice('layoutChange'), slice('prefsScopeOf'), statement('const prefsWrites = prefsWritesFor({'),
     slice('readSeedRollouts'), slice('readSeedRollout'), slice('seedRolloutRunning'), line('let seedRolloutOwners = '), statement('const skillRollout = seedRollouts({'),
@@ -237,8 +238,8 @@ function rig({ records = [recordA(), recordC()], standing = '' } = {}) {
     routeGuard:             { caller: async(req) => req?.caller || null },
     personOf:               async(req) => req?.person || null,
     personMade:             async(person) => person,
-    personUnsaved:          async() => failure(409, 'Workbench\'s update isn\'t finished, so this can\'t be saved for you yet.'),
-    meNothingHeld:          { forget() {} },
+    ROUTE_GUARD_UNFINISHED,
+    meNothingHeld:          { forget() {}, get: async() => false },
     secretStores:           heldFor(30_000, () => api.k8s(`/api/v1/namespaces/${ NS }/secrets`)),
     personStoresHeld:       new Map(),
     SECRET_KIND_LABEL:      'dev.rancher.io/kind',
@@ -411,7 +412,7 @@ test('the other /me writes: the comment style and the actions whole, a prompt an
   assert.equal(r.api.data('configmaps', NS, 'dev-actions'), undefined);
 });
 
-test('where a /me write goes before its person has somewhere: 409 for a record whose documents are not moved yet and for anyone but the legacy person before Finish; the legacy administrator writes everyone\'s, as the old routes did', async() => {
+test('where a /me write goes before its person has somewhere: 409 for a record whose documents are not moved yet, and for everyone before Finish', async() => {
   // Adopted, and A's documents not copied yet (person-docs not applied).
   const r = rig({ records: [recordA([]), recordC()] });
 
@@ -420,20 +421,17 @@ test('where a /me write goes before its person has somewhere: 409 for a record w
   }
   assert.deepEqual(r.api.writes(), []);
 
-  // Before Finish: no records, A the standing owner (the legacy person, an administrator), C nobody's yet.
-  const before = rig({ records: [], standing: A });
+  // Before Finish (R2, P2.15): nobody's, the administrator included, with the gate's words; nothing written anywhere,
+  // everyone's included, which R1's legacy administrator wrote through these routes.
+  const before = rig({ records: [] });
 
-  await assert.rejects(before.call('C', 'PUT', '/me/comment-style', { maxSentences: 1 }), (e) => e.status === 409);
-  await before.call('A', 'PUT', '/me/comment-style', { maxSentences: 1 });
-  assert.equal(JSON.parse(before.api.data('configmaps', NS, 'dev-comment-style')['style.json']).maxSentences, 1, 'everyone\'s, as PUT /comment-style wrote it');
-  await before.call('A', 'PUT', '/me/prompts/x', { template: 't' });
-  assert.equal(before.api.data('configmaps', NS, 'dev-skills').prompt__x, 't');
-  await before.call('A', 'PUT', '/me/skills/my-pr-review', { content: 'legacy' });
-  assert.deepEqual(before.said.saved, [['my-pr-review', 'SKILL.md', 'legacy']]);
-  assert.ok(!before.api.writes().some((w) => w.includes('/dev-u-')), 'nothing in a namespace of its own');
-  // The legacy person who is not an administrator has nowhere to write.
-  before.callers.A.admin = false;
-  await assert.rejects(before.call('A', 'PUT', '/me/comment-style', { maxSentences: 3 }), (e) => e.status === 409);
+  for (const who of ['A', 'C']) {
+    for (const [method, p, body] of [['PUT', '/me/comment-style', { maxSentences: 1 }], ['PUT', '/me/prompts/x', { template: 't' }], ['PUT', '/me/skills/my-pr-review', { content: 'x' }], ['PUT', '/me/actions', { actions: {} }]]) {
+      await assert.rejects(before.call(who, method, p, body), (e) => e.status === 409 && e.message === ROUTE_GUARD_UNFINISHED.needed, `${ who } ${ method } ${ p }`);
+    }
+  }
+  assert.deepEqual(before.api.writes(), []);
+  assert.deepEqual(before.said.saved, []);
 });
 
 test('a workspace is laid out with its owner\'s own skills and nobody else\'s; A\'s edit rolls out to A\'s workspaces alone; each version stays a ready stamp\'s', async() => {
@@ -517,12 +515,12 @@ test('the layout: A\'s write is told to A\'s watch at once; everyone\'s, written
   assert.equal((await r.call('A', 'DELETE', `/prefs/${ A }/layout`)).source, 'cluster');
   assert.equal(r.api.data('configmaps', NS, 'dev-my-work').README, 'kept');
 
-  // Before Finish, the legacy person's layout is everyone's map, as the guide's kubectl wrote it.
-  const before = rig({ records: [], standing: A });
+  // Before Finish (R2) nobody's layout is written, everyone's map included, which R1's legacy person wrote here.
+  const before = rig({ records: [] });
 
-  assert.equal((await before.call('A', 'PUT', `/prefs/${ A }/layout`, { text: YAML_A })).source, 'cluster');
-  assert.equal(before.api.data('configmaps', NS, 'dev-my-work')['layout.yaml'], YAML_A);
+  await assert.rejects(before.call('A', 'PUT', `/prefs/${ A }/layout`, { text: YAML_A }), (e) => e.status === 409);
   await assert.rejects(before.call('C', 'PUT', `/prefs/${ C }/layout`, { text: YAML_A }), (e) => e.status === 409);
+  assert.deepEqual(before.api.writes(), []);
 });
 
 test('a text route\'s body: YAML as curl --data-binary sends it is `{ text }`, JSON said to be JSON is parsed, and every other route still takes JSON only', async() => {
@@ -592,12 +590,13 @@ test('PATCH /me/secrets: the agent pod and a workspace\'s command are refused, p
   }
   assert.equal(r.api.writes().length, before);
 
-  // Before Finish: the legacy person writes theirs; anyone else is a 409.
-  const first = rig({ records: [], standing: A });
+  // Before Finish (R2): everyone is a 409, and nothing is written into the old stores.
+  const first = rig({ records: [] });
 
-  await assert.rejects(first.call('C', 'PATCH', '/me/secrets', { data: { GH_TOKEN: FAKE } }), (e) => e.status === 409);
-  await first.call('A', 'PATCH', '/me/secrets', { data: { GH_TOKEN: FAKE } });
-  assert.deepEqual(first.api.data('secrets', NS, `dev-secrets-${ A }`), { GH_TOKEN: b64(FAKE) });
+  for (const who of ['A', 'C']) {
+    await assert.rejects(first.call(who, 'PATCH', '/me/secrets', { data: { GH_TOKEN: FAKE } }), (e) => e.status === 409 && e.message === ROUTE_GUARD_UNFINISHED.needed, who);
+  }
+  assert.deepEqual(first.api.writes(), []);
 });
 
 test('PATCH /prefs/<A>: dev-system/dev-prefs-<A> before the move, dev-u-<id>/prefs after it, the old place again after restore; GET reads where the write went', async() => {

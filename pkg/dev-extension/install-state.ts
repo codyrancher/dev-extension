@@ -10,7 +10,7 @@ import { reactive, ref } from 'vue';
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { uiAggOnGroup } from './ui-aggregator-group.mjs';
 import {
-  INSTALL_TYPICAL_MS, INSTALL_DEGRADED_GRACE_MS, installPhaseNext, installStepStuck, installPersistentProblems,
+  INSTALL_TYPICAL_MS, INSTALL_DEGRADED_GRACE_MS, installPhaseNext, installStepStuck, installPersistentProblems, installHealthFinish,
 } from './install-phase.mjs';
 import { previewBrowserRow, previewArrivingRow } from './install-previews.mjs';
 import { SHARED_BROWSER_USE } from './browser-session.mjs';
@@ -261,6 +261,14 @@ export function markDevApiReachable(reachable: boolean, status = 0) {
   installState.devApiStatus = reachable ? 0 : status;
   installState.checked = true;
   syncPhase();
+}
+
+/**
+ * Which form of Finish `/system/health` says the cluster waits on (install-phase.mjs installHealthFinish). Since
+ * multi-user R2 GET /me answers 409 until Finish is done, so this is how a page learns it then (P2.15).
+ */
+export function finishOfHealth(health: Json): string {
+  return installHealthFinish(health);
 }
 
 /** Whether the person waits on Finish, and in which form (GET /me's `finish`, me-record.mjs): `needs-finish` while they do. */

@@ -349,7 +349,7 @@ export default {
     /** Whose the agent is, for what this panel draws (me-record.mjs meRecordPanel): `own`, `other`, `waiting` or `unknown`. */
     whose() {
       return meRecordPanel({
-        me: this.meNow.record, known: this.meNow.known, tried: this.meTried, finish: String(this.cliHealth?.update?.finish || ''), preview: DRAWER_PREVIEW,
+        me: this.meNow.record, known: this.meNow.known, tried: this.meTried, finish: String(this.cliHealth?.update?.finish || this.meNow.finish || ''), preview: DRAWER_PREVIEW,
       });
     },
 

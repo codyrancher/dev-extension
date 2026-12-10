@@ -1,6 +1,6 @@
 // Multi-user phase 2, P2.11's layout-store.mjs (B): a person's own layout over the cluster's over the default, as
-// `{ layout, source }`; whose place a write goes to (their own once `docs` is moved, the cluster's for the legacy
-// record before adoption, nobody else's); what a write must be. Over a fake of the ConfigMaps it is handed.
+// `{ layout, source }`; whose place a write goes to (their own once `docs` is moved, nobody's before; never the
+// cluster's, since R2 has no legacy record); what a write must be. Over a fake of the ConfigMaps it is handed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,9 +18,6 @@ const yaml = createRequire(path.join(PKG, 'package.json'))('js-yaml');
 
 const A = {
   owner: 'local---u-alex1', userId: 'u-alex1', moved: ['secrets', 'prefs', 'docs', 'automations'],
-};
-const LEGACY = {
-  owner: 'local---u-alex1', userId: 'u-alex1', moved: [], legacy: true,
 };
 const D = {
   owner: 'local---u-dana1', userId: 'u-dana1', moved: [],
@@ -72,7 +69,6 @@ test('own over the cluster\'s over the default, each said by its source', async(
 
   assert.deepEqual(await store.read(A), { layout: OWN, source: 'own' });
   assert.deepEqual(await store.read(D), { layout: CLUSTER, source: 'cluster' }, 'D has nothing of their own moved yet');
-  assert.deepEqual(await store.read(LEGACY), { layout: CLUSTER, source: 'cluster' }, 'before adoption, the legacy person\'s is the cluster\'s');
   m.store.delete('dev-u-u-alex1/my-work');
   assert.deepEqual(await store.read(A), { layout: CLUSTER, source: 'cluster' });
   m.store.set('dev-u-u-alex1/my-work', { data: { [LAYOUT_STORE_KEY]: '   \n' } });
@@ -96,7 +92,7 @@ test('a failed read of a person\'s own is a failure, never the cluster\'s layout
   assert.deepEqual(await layoutStoreFor(m.deps).read(D), { layout: CLUSTER, source: 'cluster' }, 'nobody\'s own is read for D');
 });
 
-test('writes: A\'s own, labeled A\'s; the legacy record\'s person the cluster\'s, keeping its README; anyone else refused', async() => {
+test('writes: A\'s own, labeled A\'s; the cluster\'s never, from anyone; nobody\'s before their own exists', async() => {
   const m = maps({ 'dev-system/dev-my-work': { [LAYOUT_STORE_KEY]: CLUSTER, README: 'kept' } });
   const store = layoutStoreFor(m.deps);
 
@@ -106,22 +102,18 @@ test('writes: A\'s own, labeled A\'s; the legacy record\'s person the cluster\'s
   // Back to the default: A's own goes, and the cluster's is A's again.
   assert.deepEqual(await store.remove(A), { layout: CLUSTER, source: 'cluster' });
   assert.equal(m.store.has('dev-u-u-alex1/my-work'), false);
-  // Before adoption (2.2): the legacy person's write is the cluster's, as today.
-  assert.deepEqual(await store.write(LEGACY, OWN), { layout: OWN, source: 'cluster' });
-  assert.deepEqual(m.store.get('dev-system/dev-my-work').data, { [LAYOUT_STORE_KEY]: OWN, README: 'kept' });
-  assert.deepEqual(m.store.get('dev-system/dev-my-work').labels, {}, 'no owner on the cluster\'s');
-  await store.remove(LEGACY);
-  assert.equal(m.store.has('dev-system/dev-my-work'), false);
-  // D before Finish, and a person scope with nothing moved: 409, and nothing is written.
+  // D before Finish, and R1's legacy record (R2 has none, so its flag says nothing): 409, and nothing is written. Mutation:
+  // R1's `person?.legacy ? LAYOUT_STORE_CLUSTER` back in place(), and the second write reaches the cluster's.
   const before = m.log.length;
 
   await assert.rejects(store.write(D, OWN), (e) => e.status === 409);
   await assert.rejects(store.remove(D), (e) => e.status === 409);
+  await assert.rejects(store.write({ ...D, legacy: true }, OWN), (e) => e.status === 409);
   assert.deepEqual(m.log.slice(before), []);
+  assert.deepEqual(m.store.get('dev-system/dev-my-work').data, { [LAYOUT_STORE_KEY]: CLUSTER, README: 'kept' });
   // A person scope (person-scope.mjs) says moved by a function.
   assert.equal(layoutStoreOwn({ userId: 'u-alex1', moved: (k) => k === 'docs' }), 'dev-u-u-alex1');
   assert.equal(layoutStoreOwn({ userId: 'u-alex1', moved: () => false }), '');
-  assert.equal(layoutStoreOwn({ ...A, legacy: true }), '', 'never the legacy record');
   assert.equal(layoutStoreOwn({ ...A, userId: '../x' }), '');
   assert.deepEqual(store.place(A), { namespace: 'dev-u-u-alex1', name: 'my-work', source: 'own' });
   assert.equal(store.place(D), null);

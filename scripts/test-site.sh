@@ -13,6 +13,8 @@
 #   --ref <rev>     ship the committed <rev> (git archive) rather than the working tree; the generator checks and the
 #                   tests are skipped, since they read the working tree
 #   --skip-tests    ship the working tree without running the suite first (the generator checks still run)
+#   --publish-only  put the version on the chart site and wait for the ClusterRepo to list it, and install nothing: a
+#                   newer release the installed page offers, or holds (multi-user R2 waits for Finish)
 #   --use-image     name the workspace image --image imported (this tree's hash, under workspace-image.mjs's local name)
 #                   as the release Job names a published one: WORKSPACE_IMAGE_RELEASED in the shipped copy only, after
 #                   checking the node has it, so the workspace pods render the uid 1000 template (P1.12b)
@@ -42,13 +44,14 @@ say() { echo "test-site: $(date -u +%T) $*" >&2; }
 [ $# -ge 3 ] || usage
 K=$1 URL=${2%/} WHAT=$3
 shift 3
-REF="" TESTS=1 DEVAPI=0 USE_IMAGE=0
+REF="" TESTS=1 DEVAPI=0 USE_IMAGE=0 PUBLISH_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --ref) REF=${2:?--ref needs a revision}; shift 2 ;;
     --skip-tests) TESTS=0; shift ;;
     --use-image) USE_IMAGE=1; shift ;;
     --dev-api) DEVAPI=1; shift ;;
+    --publish-only) PUBLISH_ONLY=1; shift ;;
     *) usage ;;
   esac
 done
@@ -270,7 +273,7 @@ kc -n "$NS" exec deploy/test-site -c helm -- sh -c "rm -rf /w/work/site/.git && 
 TOKEN=${TEST_SITE_TOKEN:-$(kubectl --kubeconfig "$K" config view --raw --minify -o jsonpath='{.users[0].user.token}')}
 [ -n "$TOKEN" ] || refuse "no Rancher token: set TEST_SITE_TOKEN or use a kubeconfig with a token"
 api() { curl -sS --fail-with-body -H "Authorization: Bearer $TOKEN" "$@"; }
-say "installing $V"
+say "$CLUSTER_REPO reads the site again"
 kc patch clusterrepo "$CLUSTER_REPO" --type merge -p "{\"spec\":{\"forceUpdate\":\"$(date -u +%FT%TZ)\"}}" >/dev/null
 for _ in $(seq 60); do
   api "$URL/v1/catalog.cattle.io.clusterrepos/$CLUSTER_REPO?link=index" 2>/dev/null | grep -q "\"version\":\"$V\"" && break
@@ -278,6 +281,11 @@ for _ in $(seq 60); do
 done
 api "$URL/v1/catalog.cattle.io.clusterrepos/$CLUSTER_REPO?link=index" | grep -q "\"version\":\"$V\"" \
   || refuse "the ClusterRepo $CLUSTER_REPO does not list $V after a minute"
+if [ "$PUBLISH_ONLY" = 1 ]; then
+  say "$CLUSTER_REPO lists $V; nothing installed (--publish-only)"
+  exit 0
+fi
+say "installing $V"
 body=$(cd "$ROOT" && node -e "import('./pkg/$PKG/release-install.mjs').then((m) => process.stdout.write(m.releaseInstallUpgradeBody('$V', '$CLUSTER_REPO')))")
 api -X POST -H 'Content-Type: application/json' "$URL/v1/catalog.cattle.io.clusterrepos/$CLUSTER_REPO?action=upgrade" -d "$body" >/dev/null
 for _ in $(seq 150); do

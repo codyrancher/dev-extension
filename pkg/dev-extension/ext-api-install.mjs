@@ -85,16 +85,15 @@ export function extApiObjects({ namespace, workspacesHostPath, usersHostPath = N
       roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: EXT_API_INSTALLATIONS },
       subjects,
     },
-    // The per-person secret stores, which are where the tokens are: one labelled LIST of them in
-    // dev-system, so a Role there and `list` alone. Reading a Secret by name is never needed. Jira's
-    // and Confluence's tokens (step B2) are keys of the same stores, so the same LIST carries them
-    // and nothing was added for them.
+    // The cluster's settings, one ConfigMap by name: where Jira and Confluence are. Nothing else in dev-system: since
+    // multi-user R2 (P2.15, S18) a person's tokens are read from their own namespace by name (dev-api's
+    // person-namespace.mjs grants that there), and this account cannot list the Secrets here, nor read one. ensureRules
+    // is version-ordered, so a tab from before R2 does not put the old `list` back.
     role: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
       kind:       'Role',
       metadata:   { namespace, name, labels },
-      // And the cluster's settings, one ConfigMap by name: where Jira and Confluence are.
-      rules:      [{ apiGroups: [''], resources: ['secrets'], verbs: ['list'] }, {
+      rules:      [{
         apiGroups: [''], resourceNames: ['dev-settings'], resources: ['configmaps'], verbs: ['get'],
       }],
     },

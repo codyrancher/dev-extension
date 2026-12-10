@@ -10,10 +10,8 @@
 //   - `services`: dev-api (this process answered, so it is up), external-services-api and
 //     ui-aggregator-api by their Deployments and pods, the aggregator's APIService (while it is
 //     unavailable no namespace on the cluster finishes deleting), and the agent pod;
-//   - `github`: how many stores hold GH_TOKEN, whether one is named to answer the calls nobody can place
-//     (DEV_SECRET_OWNER), and whether that is a conflict: two stores and nobody named makes every
-//     untraced GitHub call 409, the My Work queue included (F38). Counts, never the stores' names, which
-//     are people's ids: an administrator reads those from the cluster themselves (secret-owner.ts);
+//   - `github`: how many stores in dev-system have GH_TOKEN. A count, never the stores' names, which are
+//     people's ids. Nothing is chosen from it: since multi-user R2 a call is made for its person or not at all;
 //   - `cli`: whether the shared Claude login is signed in, and whether Antigravity is installed and
 //     answering, from the plan-usage read the sidebar's bar already makes (`/system/usage`);
 //   - `callers`: whom dev-api's route guard refused, or would have in report mode, over the last day
@@ -40,23 +38,9 @@ export const SYSTEM_HEALTH_DEPLOYMENTS = [
   { id: 'ui-aggregator-api', label: 'UI aggregator' },
 ];
 
-/**
- * Whether a call nobody can place has a store to answer it, from the stores alone. `items` are the
- * store Secrets (values are only tested for presence), `owner` is DEV_SECRET_OWNER: the rule is
- * secret-stores.mjs's secretFromList, which this must not disagree with. Counts and flags only.
- */
-export function systemHealthStores(items, key, owner) {
-  const holders = (items || []).filter((s) => s?.data?.[key]).map((s) => String(s.metadata?.name || '')).filter(Boolean);
-  const named = String(owner || '').trim();
-  const namedHolds = !!named && holders.some((n) => n === named || n === `dev-secrets-${ named }`);
-
-  return {
-    holding:      holders.length,
-    named:        !!named,
-    conflict:     !named && holders.length > 1,
-    // A name that holds no token answers every untraced call with nothing: as broken as a conflict, and quieter.
-    ownerMissing: !!named && !namedHolds,
-  };
+/** How many of the store Secrets `items` have `key`: values are only tested for presence. */
+export function systemHealthStores(items, key) {
+  return { holding: (items || []).filter((s) => s?.data?.[key] && s.metadata?.name).length };
 }
 
 /** One CLI's sign-in from the plan-usage read: `signed-in`, `signed-out`, `not-installed` or `unknown`. */
@@ -263,21 +247,49 @@ export function systemHealthImages(apps, instances, name) {
 }
 
 /**
- * Multi-user phase 2's fields (P2.3, 2.8): `update.finish`, 'needed' or 'setup' while a migration in the registry is
- * not applied and '' once each is; `people`, whether external-services-api can read each person's store; `env`, whether
- * dev-api still carries DEV_SECRET_OWNER, which R2 deletes; `drift`, a line per kept copy changed after its copy. A
- * person whose store cannot be read, and any drift, asks for attention.
+ * The migrations R2 reads the new places of (pm round 3 B2): until each is applied by 2.8's rule, R2's gate shows the
+ * Finish card. package.json's `dev.rancher.io/needs-migration` names the same five, which holds R2 back in R1.
+ */
+export const SYSTEM_HEALTH_FINISH = ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'];
+
+/**
+ * Multi-user phase 2's fields (P2.3, 2.8): `update.finish`, 'needed' or 'setup' while one of SYSTEM_HEALTH_FINISH is
+ * not applied in `migrations` (the registry's list) and '' once each is; `people`, whether external-services-api can
+ * read each person's store; `drift`, a line per kept copy changed after its copy. A person whose store cannot be read,
+ * and any drift, asks for attention. A migration the list does not name is not applied: a registry that cannot say is
+ * no finished update.
  */
 export function systemHealthPeople({
-  migrations, nothingToAdopt = false, people, secretOwner = false, drift,
+  migrations, nothingToAdopt = false, people, drift,
 } = {}) {
-  const open = Array.isArray(migrations) ? migrations.some((m) => !m?.applied) : false;
+  const applied = new Set((Array.isArray(migrations) ? migrations : []).filter((m) => m?.applied).map((m) => m.name));
+  const open = Array.isArray(migrations) && SYSTEM_HEALTH_FINISH.some((name) => !applied.has(name));
 
   return {
     update: { finish: open ? (nothingToAdopt ? 'setup' : 'needed') : '' },
     people: Array.isArray(people) ? people.map((p) => ({ owner: String(p.owner || ''), name: String(p.name || ''), storeReadable: !!p.storeReadable })) : null,
-    env:    { secretOwner: !!secretOwner },
     drift:  Array.isArray(drift) ? drift.map(String) : [],
+  };
+}
+
+/** The env R2's installer deletes from dev-api's own Deployment (pm B4): read here as a name, never as a value. */
+const SYSTEM_HEALTH_RETIRED_ENV = 'DEV_SECRET_OWNER';
+
+/**
+ * `env.secretOwner`: whether the live dev-api Deployment's `api` container still sets SYSTEM_HEALTH_RETIRED_ENV, with
+ * a line naming it while it does. Nothing reads it since R2; it is left only where the installer could not take it
+ * off (a pin on an older release, or an install made outside Workbench). Null when the Deployments were not read.
+ */
+export function systemHealthEnv(deployments) {
+  if (!Array.isArray(deployments)) {
+    return null;
+  }
+  const api = (deployments.find((d) => d?.metadata?.name === 'dev-api')?.spec?.template?.spec?.containers || []).find((c) => c?.name === 'api');
+  const left = (api?.env || []).some((e) => e?.name === SYSTEM_HEALTH_RETIRED_ENV);
+
+  return {
+    secretOwner: left,
+    ...(left ? { warn: `dev-api's Deployment still sets ${ SYSTEM_HEALTH_RETIRED_ENV }, which nothing reads now. Delete it from the api container's env.` } : {}),
   };
 }
 
@@ -305,7 +317,7 @@ export function systemHealthOf(input) {
   services.push({
     id: 'agent', label: 'Agent pod', ...(i.agentDeployment === undefined ? { state: 'unknown', reason: 'could not be read' } : serviceReadinessOf(i.agentDeployment, i.agentPods || [])),
   });
-  const github = i.stores === undefined ? null : systemHealthStores(i.stores, 'GH_TOKEN', i.owner);
+  const github = i.stores === undefined ? null : systemHealthStores(i.stores, 'GH_TOKEN');
   const cli = systemHealthCli(i.usage);
   const callers = systemHealthCallers(i.callers);
   const proofs = systemHealthProofs(i.credentials);
@@ -313,8 +325,9 @@ export function systemHealthOf(input) {
   const network = systemHealthNetwork(i.network);
   const images = systemHealthImages(i.apps, i.instances, i.workspaceApp);
   const persons = systemHealthPeople(i.persons || {});
+  const env = systemHealthEnv(i.systemDeployments);
   const attention = services.filter((s) => s.state === 'down' || s.state === 'missing').length +
-    (github && (github.conflict || github.ownerMissing) ? 1 : 0) +
+    (env?.warn ? 1 : 0) +
     (cli.claude.state === 'signed-out' ? 1 : 0) +
     (callers?.warn ? 1 : 0) +
     (proofs?.warn ? 1 : 0) +
@@ -339,6 +352,7 @@ export function systemHealthOf(input) {
     // dev-shell's update, or for their image.
     rolls:   i.rolls && typeof i.rolls === 'object' ? i.rolls : {},
     ...persons,
+    env,
     attention: attention + raised,
   };
 }

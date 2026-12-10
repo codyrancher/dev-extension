@@ -71,6 +71,16 @@ export function installFailing(steps, problems, now) {
 }
 
 /**
+ * The form of Finish `/system/health` says the cluster waits on: its `update.finish`, 'needed' or 'setup', '' for none
+ * or for anything else (multi-user R2, P2.15: GET /me answers 409 until Finish, so the page reads this instead).
+ */
+export function installHealthFinish(health) {
+  const form = health && typeof health === 'object' ? health.update?.finish : '';
+
+  return form === 'needed' || form === 'setup' ? form : '';
+}
+
+/**
  * The next phase, and since when the install has been failing (0 when it is not), from `state`:
  * `{ phase, reachable, checked, steps, problems, writing, failingSince, setUp, finish }` at time `now`.
  *

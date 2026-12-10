@@ -1,5 +1,15 @@
-// What builder A's half of P2.15 added to the three shipped services, in bytes: R2: the fallbacks go. 0 until it is
-// measured.
+// What builder A's half of P2.15 added to the three shipped services, in bytes: R2: the fallbacks go. Measured
+// (builder A, wave 4, 2026-12-10) as dev-api's shipped source built over HEAD 517c29b033 with only A's files changed,
+// each added in turn:
+// - devApi -4,243: server.mjs -2,984 (GET /system/secret-owner and its openapi entry, agentStandingOwner, the
+//   DEV_SECRET_OWNER reads, the legacy scope's branches in personHere, defaultsWhere, the /me writes, githubStores, the
+//   live keeper and the automations; personFinish and personFinished added; GET /me's openapi text for R2, with its
+//   409 and 503, +183; /system/health and /live class `a`, 0); dev-api/secret-owner-state.mjs deleted
+//   (inside server.mjs's figure); person-scope.mjs -1,182 (the legacy record and the counts that cannot happen);
+//   route-guard.mjs -543 (the legacy-owner branch and its counting); caller-class.mjs +120 (`finish` on every caller);
+//   system-health.mjs +438 (update.finish over the five migrations and the env line, less conflict and ownerMissing);
+//   external-services.mjs -92 (x-dev-secret-owner).
+// - aggregator 0, extApi 0.
 // Each builder's half of a shared step has a record of its own, so writing one never touches another's line;
 // tests/multiuser-p2-share.mjs sums every record.
 //
@@ -10,4 +20,4 @@
 // - extApi: external-services-api's shipped server (part of AFTER_P5B_EXT_SCATTERED).
 //
 // Say beside a number what it is made of, as after-p5b-share.mjs does.
-export default { devApi: 0, aggregator: 0, extApi: 0 };
+export default { devApi: -4_243, aggregator: 0, extApi: 0 };

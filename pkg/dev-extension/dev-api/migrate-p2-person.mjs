@@ -3,9 +3,10 @@
 // already is (person-record.mjs, personRecordLegacyPlaces) and which names the one agent pod. Nothing is copied:
 // their notes, conversations, automations and artifacts are adopted in place.
 //
-// Who that is (0.3 item 2): the store DEV_SECRET_OWNER names, else the only store. With two or more stores and no
-// DEV_SECRET_OWNER the plan names nobody and lists the candidates, and apply refuses until the Finish sheet's pick
-// (`deps.person`) names one. With no store, the administrator planning it (`deps.by`) is preselected (decision 15).
+// Who that is (0.3 item 2): the only store's person. R1 took the store DEV_SECRET_OWNER named first; R2 has no
+// DEV_SECRET_OWNER (P2.15), so with two or more stores the plan names nobody, lists the candidates with nobody
+// preselected, and apply refuses until the Finish sheet's pick (`deps.person`) names one. With no store, the
+// administrator planning it (`deps.by`) is preselected (decision 15).
 //   - A candidate is always an administrator, by a SubjectAccessReview as them (the check caller-class.mjs makes). A
 //     store owner who is not one is never offered and keeps what is theirs, as a `new` item (design review R3-B2).
 //     When no store owner can be offered, every administrator is, nobody is preselected and the hint says why (R4-S1).
@@ -29,7 +30,6 @@
 //   review(spec)     a SubjectAccessReview's status
 //   instances()      the AppInstances (`{ items }`), for their owner labels
 //   namespace        where the stores and preference documents are, dev-system
-//   secretOwner      DEV_SECRET_OWNER, '' when unset
 //   nothing()        whether there is nothing to adopt (server.mjs's rule for GET /me's `finish`)
 //   counts()         /system/counts' snapshot, for what the sheet shows becoming theirs (optional)
 //   mounts()         dev-api's own mounts, personRecordMounts of its Deployment
@@ -194,12 +194,9 @@ async function migrateP2PersonPlan(deps) {
       }
     }
     if (storeOffered.length) {
-      // 0.3 item 2: DEV_SECRET_OWNER's store, else the only store, as phase 1's standing owner is chosen.
-      const named = String(deps.secretOwner || '').trim().replace(/^dev-secrets-/, '');
-      const standing = named ? personIdOf(named, users) : storeIds.length === 1 ? storeIds[0] : '';
-
+      // 0.3 item 2, the only store: its person is then the one candidate, adopted without asking. With two or more,
+      // nothing says whose the work is since DEV_SECRET_OWNER went (P2.15), so nobody is preselected.
       pool = storeOffered;
-      preselect = storeOffered.includes(standing) ? standing : '';
     } else {
       for (const user of (users?.items || []).filter(migrateP2PersonSignsIn)) {
         if (await offerable(user.metadata.name)) {

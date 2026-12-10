@@ -957,7 +957,10 @@ async function checkImage(registry, image) {
   }
 }
 
-/** The AWS network saved in Settings, from the pod's own person's store (person-store.mjs); {} when they saved none. */
+/**
+ * The AWS network saved in Settings, from the pod's own person's store (person-store.mjs); {} when they saved none, or
+ * before Finish has moved their store, when only the environment's values are used.
+ */
 export function savedAwsNetwork() {
   try {
     const net = JSON.parse(personStoreValue('AWS_NETWORK') || '{}');

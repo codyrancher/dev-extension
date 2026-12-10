@@ -489,6 +489,8 @@ const DRIVERS = {
   'ensure.ts:ensureCurrent': 'creates the agent objects replaceIfStale orders by version',
 };
 const ORDERED = [
+  // Multi-user R2 (P2.15, pm B4): DEV_SECRET_OWNER taken off dev-api's Deployment.
+  'api.ts:dropSecretOwnerEnv',
   'api.ts:ensureRules', 'api.ts:ensureSourceConfigMap', 'api.ts:ensureTemplate', 'api.ts:ensureUiAggregatorApi', 'api.ts:ensureUiAggregatorApiService', 'api.ts:ensureVersioned',
   // Multi-user phase 2's N=15: the roll a closed tab left undone, finished by a later page.
   'api.ts:rollOntoSource',

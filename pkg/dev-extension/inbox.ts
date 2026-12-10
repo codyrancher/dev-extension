@@ -524,11 +524,8 @@ export async function runInboxAction(item: Json): Promise<boolean> {
 
     return true;
   case 'setup':
-  case 'setup-github':
     await closeInbox();
-    await router()?.push({
-      name: SETUP_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, ...(action.id === 'setup-github' ? { hash: '#queue' } : {}),
-    }).catch(() => undefined);
+    await router()?.push({ name: SETUP_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } }).catch(() => undefined);
 
     return false;
   case 'github':

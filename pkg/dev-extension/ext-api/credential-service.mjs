@@ -193,7 +193,7 @@ export function credentialService({
     const value = String(await token(where.owner) || '');
 
     if (!value) {
-      throw failure(404, `No GitHub token is saved for ${ where.owner }: save one on the Settings page.`);
+      throw failure(404, `No GitHub token is saved for ${ where.owner }: they save one in Workbench's Settings. One saved before Workbench's update is read once they have opened Workbench.`);
     }
     // A token is one line of printable characters; one that is not would break git's format, and
     // could add a line of its own to it.

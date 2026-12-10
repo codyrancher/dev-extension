@@ -5,12 +5,11 @@
 // (ext-api/), and dev-api reaches it over the pod network through the `dev-system/external-services-api`
 // Service the page installs beside dev-api's own. Every call carries a token dev-api mints for that
 // service's audience (the TokenRequest API, on its own ServiceAccount), whose owner the service checks
-// with a TokenReview; and the two headers that say whose token - GitHub's, Jira's, Confluence's - the
-// call is made with: `x-dev-owner`, the person dev-api placed its caller as, and
-// `x-dev-secret-owner`, dev-api's DEV_SECRET_OWNER, which R1 of multi-user phase 2 still sends and R2 drops.
-// Since phase 2 a call that names no person is refused here, before anything is sent (I4): the service
-// would have answered it with the standing owner's token. A call that carries nobody's data (the service's
-// own counts, its change stream) says so with `service`, and goes with no person.
+// with a TokenReview; and `x-dev-owner`, the person dev-api placed its caller as, which says whose token -
+// GitHub's, Jira's, Confluence's - the call is made with. Since multi-user R2 it is the only such header.
+// A call that names no person is refused here, before anything is sent (I4): R1's service would have
+// answered it with the standing owner's token. A call that carries nobody's data (the service's own
+// counts, its change stream) says so with `service`, and goes with no person.
 //
 // The service is installed by the same page load that rolls dev-api onto this code, so there is a
 // window - seconds, usually - in which dev-api is up and it is not, or is and still runs the release
@@ -138,11 +137,11 @@ export function extServicesFrames(buffer) {
  * `options.bytes` sends a body that is not JSON - a file for a Jira ticket - as it is.
  *
  * @param {{ url?: string, fetch: Function, mint: () => Promise<{ token: string, expiresAt: number }>,
- *   secretOwner?: string, now?: () => number, sleep?: (ms: number) => Promise<void>, log?: (line: string) => void }} deps
- *   `mint` asks the apiserver for a token for EXT_SERVICES_AUDIENCE; `secretOwner` is DEV_SECRET_OWNER.
+ *   now?: () => number, sleep?: (ms: number) => Promise<void>, log?: (line: string) => void }} deps
+ *   `mint` asks the apiserver for a token for EXT_SERVICES_AUDIENCE.
  */
 export function extServicesClient({
-  url = EXT_SERVICES_URL, fetch: fetchFn, mint, secretOwner = '', now = () => Date.now(),
+  url = EXT_SERVICES_URL, fetch: fetchFn, mint, now = () => Date.now(),
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = () => {},
 }) {
   const held = {
@@ -231,7 +230,7 @@ export function extServicesClient({
         headers: {
           authorization: `Bearer ${ token }`,
           accept,
-          ...(service ? {} : { 'x-dev-owner': person, 'x-dev-secret-owner': String(secretOwner || '') }),
+          ...(service ? {} : { 'x-dev-owner': person }),
           ...(bytes !== undefined ? { 'content-type': 'application/octet-stream' } : body !== undefined ? { 'content-type': 'application/json' } : {}),
         },
         body:   bytes !== undefined ? bytes : body !== undefined ? JSON.stringify(body) : undefined,

@@ -53,15 +53,16 @@ function recorded(userId, extra = {}) {
   return { configMap: personRecordBody(record), namespace };
 }
 
-/** The people over fixed records (or the standing owner alone), with a real AsyncLocalStorage. */
-function peopleOver({ records = [], standing = '' } = {}) {
+/** The people over fixed records, with a real AsyncLocalStorage. */
+function peopleOver({ records = [] } = {}) {
   return personScopeFor({
-    storage:       new AsyncLocalStorage(),
-    records:       async() => personScopeRecords(records.map((r) => r.configMap), records.map((r) => r.namespace)),
-    standingOwner: async() => standing,
-    legacy:        { paths: PLACES, parts: [] },
+    storage: new AsyncLocalStorage(),
+    records: async() => personScopeRecords(records.map((r) => r.configMap), records.map((r) => r.namespace)),
   });
 }
+
+/** A adopted, the agent pod's: the people after Finish. */
+const ADOPTED = () => [recorded(A, { adoptedBy: 'person-adopt', agentPod: 'dev-agents/agent' })];
 
 /** The client over a fetch that records each request's headers. */
 function clientOver() {
@@ -74,7 +75,6 @@ function clientOver() {
 
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json', 'x-external-services-api': '8' } });
     },
-    secretOwner: 'dev-secrets-standing',
   });
 
   return { client, sent };
@@ -117,7 +117,7 @@ test('two people under each() make two calls, each with their own x-dev-owner', 
 });
 
 test('a timer started after agentLoops() acts as the agent pod\'s person, read when it acts; a run() does not leak', async() => {
-  const people = peopleOver({ standing: 'dev-secrets-local---u-4xw7c' });
+  const people = peopleOver({ records: ADOPTED() });
   const seen = await new Promise((resolve) => {
     // Its own async context, as dev-api's listen callback is: the mark stays in it.
     setImmediate(() => {
@@ -127,6 +127,15 @@ test('a timer started after agentLoops() acts as the agent pod\'s person, read w
   });
 
   assert.equal(seen.acting, 'local---u-4xw7c');
+  // Before Finish (R2) the agent pod is nobody's, so such a timer acts for nobody.
+  const before = peopleOver();
+
+  assert.equal(await new Promise((resolve) => {
+    setImmediate(() => {
+      before.agentLoops();
+      setTimeout(async() => resolve(await before.acting()), 1);
+    });
+  }), null);
   assert.equal(seen.now, null, 'now() is a person, never the mark');
   assert.equal(await people.acting(), null, 'outside the loops, nobody');
 });
@@ -134,7 +143,7 @@ test('a timer started after agentLoops() acts as the agent pod\'s person, read w
 // ── githubOwner: asked, else the request, else the loop, else nobody ────────────────────────────
 
 test('githubOwner: the asked owner, the request\'s, the loop\'s; outside all of them it is \'\' and the call is refused', async() => {
-  const people = peopleOver({ standing: 'dev-secrets-local---u-4xw7c' });
+  const people = peopleOver({ records: ADOPTED() });
   const callerRequest = new AsyncLocalStorage();
   const { githubOwner } = built({ people, callerRequest, personOwnerOf: async(req) => req.owner }, slice('async function githubOwner('), ['githubOwner']);
 
@@ -199,13 +208,14 @@ test('a workspace made with no person is refused, and one made for a person take
 
 // ── The live build: as lte-live's owner or the agent pod's person, else it waits and says why ───
 
-/** liveAlwaysTick and its two helpers over stubs: `standing`/`records` are the people, `owner` lte-live's label. */
-function liveRig({ standing = '', records = [], instance = null } = {}) {
-  const people = peopleOver({ standing, records });
+/** liveAlwaysTick and its two helpers over stubs: `records` are the people, `nothing` whether there is nothing to adopt. */
+function liveRig({ records = [], instance = null, nothing = false } = {}) {
+  const people = peopleOver({ records });
   const said = [];
   const made = [];
   const stubs = {
     people,
+    meNothingHeld:       { get: async() => nothing },
     auto:                { holder: true },
     liveAlwaysHeld:      { running: false },
     k8s:                 async() => (instance ? structuredClone(instance) : Promise.reject(Object.assign(new Error('404'), { status: 404 }))),
@@ -223,29 +233,35 @@ function liveRig({ standing = '', records = [], instance = null } = {}) {
     stopTool:            async() => {},
     startTool:           async() => made.push({ start: true, as: people.now()?.owner }),
   };
-  const code = ['async function liveAlwaysPerson(', 'async function liveAlwaysWaiting(', 'async function liveAlwaysTick('].map(slice).join('\n');
+  const code = ['async function personFinish(', 'async function liveAlwaysPerson(', 'async function liveAlwaysWaiting(', 'async function liveAlwaysTick('].map(slice).join('\n');
 
   return { ...built(stubs, code, ['liveAlwaysTick', 'liveAlwaysWaiting']), said, made };
 }
 
-test('the live keeper makes lte-live as the legacy person before Finish, and with nobody waits with the setup line', async() => {
-  const before = liveRig({ standing: 'dev-secrets-local---u-4xw7c' });
+test('the live keeper makes lte-live as the adopted person; before Finish it waits, with the setup line when there is nothing to adopt', async() => {
+  const after = liveRig({ records: ADOPTED() });
+
+  await after.liveAlwaysTick();
+  assert.deepEqual(after.made.map((m) => m.as), ['local---u-4xw7c'], after.said.join('; '));
+
+  // R2 has no legacy record: before Finish nothing is made, and the line says what is unfinished.
+  const before = liveRig();
 
   await before.liveAlwaysTick();
-  assert.deepEqual(before.made.map((m) => m.as), ['local---u-4xw7c'], before.said.join('; '));
-
-  const fresh = liveRig();
+  assert.deepEqual(before.made, [], 'nothing is made for nobody');
+  assert.deepEqual(before.said, [`waiting: ${ LIVE_SLOT_WAIT_UPDATE }`]);
+  const fresh = liveRig({ nothing: true });
 
   await fresh.liveAlwaysTick();
-  assert.deepEqual(fresh.made, [], 'nothing is made for nobody');
+  assert.deepEqual(fresh.made, []);
   assert.deepEqual(fresh.said, [`waiting: ${ LIVE_SLOT_WAIT_SETUP }`]);
   assert.equal(await fresh.liveAlwaysWaiting(null), LIVE_SLOT_WAIT_SETUP);
   assert.doesNotMatch(LIVE_SLOT_WAIT_SETUP, /update/, 'a fresh install says no "update" (design review R3-B1)');
-  // Adopted, with nobody naming the agent pod: the update's line.
-  const adoptedNoAgent = liveRig({ records: [recorded(A, { adoptedBy: 'person-adopt', state: 'active' })] });
+  // Adopted, with nobody naming the agent pod: the update's line, whatever there was to adopt.
+  const adoptedNoAgent = liveRig({ records: [recorded(A, { adoptedBy: 'person-adopt', state: 'active' })], nothing: true });
 
   assert.equal(await adoptedNoAgent.liveAlwaysWaiting(null), LIVE_SLOT_WAIT_UPDATE, 'no record names the agent pod');
-  assert.equal(await before.liveAlwaysWaiting(null), '', 'someone to act for: not waiting');
+  assert.equal(await after.liveAlwaysWaiting(null), '', 'someone to act for: not waiting');
   assert.match(server, /waiting: binding \? '' : await liveAlwaysWaiting\(/, '/live says it');
 });
 
@@ -268,15 +284,16 @@ test('a person record planted in a project-owned dev-u-* namespace is ignored: n
   const forged = recorded(C, { adoptedBy: 'person-adopt', agentPod: 'dev-agents/agent', paths: { ...PLACES, notes: '/users/u-4xw7c/strata' } });
 
   forged.namespace.metadata.annotations = { 'field.cattle.io/projectId': 'local:p-cst4c' };
-  const people = peopleOver({ standing: 'dev-secrets-local---u-4xw7c', records: [forged] });
+  const people = peopleOver({ records: [forged] });
 
-  assert.deepEqual((await people.people()).map((p) => [p.owner, !!p.legacy]), [['local---u-4xw7c', true]], 'still before Finish: the legacy person alone');
-  assert.equal((await people.agent()).owner, 'local---u-4xw7c');
+  assert.deepEqual(await people.people(), [], 'still before Finish: nobody');
+  assert.equal(await people.adopted(), false);
+  assert.equal(await people.agent(), null);
   assert.equal((await people.byOwner(personIdCanonical(C))).record, false, 'C is a person with no record');
   // Mutation: trust the ConfigMap alone (no namespace check), and the forged record is the adopted agent person.
   const trusted = recorded(C, { adoptedBy: 'person-adopt', agentPod: 'dev-agents/agent' });
 
-  assert.equal((await peopleOver({ standing: 'dev-secrets-local---u-4xw7c', records: [trusted] }).agent()).owner, personIdCanonical(C));
+  assert.equal((await peopleOver({ records: [trusted] }).agent()).owner, personIdCanonical(C));
   assert.match(server, /kube\.add\('personNamespaces', \{ path: '\/api\/v1\/namespaces', query: label\('dev\.rancher\.io\/kind=person'\) \}\);/);
   assert.match(slice('async function peopleRecordsNow('), /return records && namespaces \? personScopeRecords\(records\.items, namespaces\.items\) : null;/);
 });

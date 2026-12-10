@@ -149,11 +149,11 @@ import {
 } from './person-defaults.mjs';
 import { layoutStoreFor } from './layout-store.mjs';
 import {
-  PERSON_RECORD_SELECTOR, PERSON_RECORD_PARTS, PERSON_RECORD_KINDS, personRecordParse, personRecordBody, personRecordActive, personRecordNamespaceTrusted,
+  PERSON_RECORD_SELECTOR, PERSON_RECORD_KINDS, personRecordParse, personRecordBody, personRecordActive, personRecordNamespaceTrusted,
   personRecordMounts, personEnsure,
 } from './person-record.mjs';
 import { objectOwnerFor } from './object-owner.mjs';
-import { routeGuardFor, routeGuardOpenApi } from './route-guard.mjs';
+import { routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED } from './route-guard.mjs';
 import {
   migrateP1For, migrateP1Counts, migrateP1Effective, MIGRATE_P1_CONFIGMAP,
 } from './migrate-p1.mjs';
@@ -173,7 +173,6 @@ import { MIGRATE_P1_VALUES } from './migrate-p1-values.mjs';
 import {
   networkPolicyLoopFor, networkPolicyLoopReach, networkPolicyLoopSources, NETWORK_POLICY_LOOP_EVERY_MS, NETWORK_POLICY_LOOP_PROBE_MS,
 } from './network-policy-loop.mjs';
-import { secretOwnerStateOf } from './secret-owner-state.mjs';
 import { treeLinksFor, treeLinksGateFor, treeLinksShared, TREE_LINKS_RELINK } from './tree-links.mjs';
 import { prefsWritesFor, prefsWriteStored } from './prefs-writes.mjs';
 import {
@@ -647,25 +646,6 @@ const callerIdentity = callerIdentityGate({
 const inboundCalls = callCounter();
 
 /**
- * One key out of the per-person secret stores in dev-system.
- *
- * There is one store per person, and this service has no idea which person is calling. It
- * cannot have one on the path it is reached by: the browser reaches it through Kubernetes'
- * service proxy, which authenticates the user at the apiserver and then opens its own
- * connection - the caller's bearer token is not forwarded, and the only header this server has
- * ever read is `range`. An agent reaches it from inside the cluster with no user at all.
- *
- * So while there is exactly one store the answer is unambiguous, and that is the situation this
- * was written for - "this harness is one person's". With two it is a coin toss, and a coin toss
- * between two people's credentials is the wrong kind of quiet: it would act as the wrong person
- * and look like it worked.
- *
- * `DEV_SECRET_OWNER` names the store to use when there is more than one, and without it a second
- * store is refused rather than guessed at. That is the honest state of per-user identity here:
- * not solved, but no longer silent. Solving it needs an identity the caller can prove, which
- * needs a path that carries one.
- */
-/**
  * Whose request this is, worked out from where it came from.
  *
  * An agent calls this service from inside its own workspace's pod, over the ClusterIP, so the
@@ -762,25 +742,12 @@ const secretStores = heldFor(SECRET_STORES_HOLD_MS, () => k8s(`/api/v1/namespace
  * One key of a person's secret store (multi-user phase 2, storeOf): `caller`'s, an owner name, when it is said, else
  * the acting person's (the loop's, else the request's). Since step B2 dev-api reads none of GH_TOKEN, JIRA_TOKEN and
  * CONFLUENCE_TOKEN here but GH_TOKEN for the environment of a workspace made before step B3 (workspaceGithubToken);
- * what is left is the VPN's login and the like.
- *
- * R1 only: a read with no person at all takes phase 1's answer for a caller nobody can place, secret-stores.mjs's rule
- * (DEV_SECRET_OWNER's store, else the only one), counted in `borrowed`. R2 deletes it, and such a read is nobody's.
+ * what is left is the VPN's login and the like. A read with no person is nobody's, and finds nothing (I5).
  */
 async function secretFromStores(key, caller = '') {
   const person = caller ? await people.byOwner(caller) : await personActing();
 
-  if (person?.owner) {
-    return personStoreValue(person, key);
-  }
-  const standing = process.env.DEV_SECRET_OWNER || '';
-  const value = secretFromList((await secretStores.get()).items, key, '', standing);
-
-  if (value) {
-    people.count(standing ? 'standingOwner' : 'onlyStore');
-  }
-
-  return value;
+  return person?.owner ? personStoreValue(person, key) : '';
 }
 
 /** A moved store, `dev-u-<id>/secrets`, read by its name and held as the list is; per private namespace. */
@@ -832,27 +799,15 @@ async function workspaceGithubToken() {
 /*
  * The acting person (multi-user phase 2, P2.4; person-scope.mjs): whom each call is made for. A request's is its
  * caller's, by the guard's class of it (2.2); a loop's is the person `people.run` names. The people are their records,
- * `dev-u-<id>/person` (informer `personRecords`), and until person-adopt is applied the legacy record of phase 1's
- * standing owner, held in memory, with today's places (0.3 item 3).
+ * `dev-u-<id>/person` (informer `personRecords`); before person-adopt is applied there is nobody (P2.15).
  */
 const people = personScopeFor({
-  storage:       new AsyncLocalStorage(),
-  detach:        (fn) => callerRequest.run(undefined, fn),
-  records:       peopleRecordsNow,
-  standingOwner: agentStandingOwner,
-  // Today's places, as the node has them: node-folders.mjs's NODE_WORKSPACES, which every cluster shares.
-  legacy:        {
-    paths: {
-      notes:       '/var/lib/rancher/dev-workspaces/.strata',
-      automations: '/var/lib/rancher/dev-workspaces/.automations',
-      artifacts:   '/var/lib/rancher/dev-workspaces/.artifacts',
-      githubStore: '/var/lib/rancher/dev-workspaces/.github-store',
-    },
-    parts: PERSON_RECORD_PARTS,
-  },
+  storage: new AsyncLocalStorage(),
+  detach:  (fn) => callerRequest.run(undefined, fn),
+  records: peopleRecordsNow,
   // A function: this runs at load, above where the roots are declared, and reading them here is a TDZ error.
-  mounts: () => ({ workspaces: WORKSPACES_ROOT, agent: AGENT_ROOT }),
-  log:    (line) => console.error(`[dev-api] people: ${ line }`),
+  mounts:  () => ({ workspaces: WORKSPACES_ROOT, agent: AGENT_ROOT }),
+  log:     (line) => console.error(`[dev-api] people: ${ line }`),
 });
 
 /**
@@ -879,9 +834,9 @@ function migrationApplyAsked(body, url, by) {
 }
 
 /*
- * GET /me (multi-user P2.2): the caller's record for the page and the agent guide. Before Finish, the legacy person
- * is answered with `legacy`, anyone else with `finish` ('setup' when there is nothing to adopt) and nobody's record
- * is made by a read (decision 15). `agentFor` names whose the agent pod is, for a caller whose record names none.
+ * GET /me (multi-user P2.2): the caller's record for the page and the agent guide. Before Finish it is a person's
+ * route like any other and answers 409 (P2.15; the page reads /system/health's `update.finish` instead), and nobody's
+ * record is made by a read (decision 15). `agentFor` names whose the agent pod is, for a caller whose record names none.
  */
 const meUsers = heldFor(60_000, () => k8s('/apis/management.cattle.io/v3/users'));
 
@@ -917,6 +872,7 @@ async function meAnswer(req) {
   if (!person?.owner) {
     throw failure(403, 'GET /me answers a person, and this caller is nobody\'s.');
   }
+  await personFinished();
   const userId = String(person.userId || personIdOf(person.owner) || '');
   const out = {
     owner: person.owner, userId, name: String(person.displayName || await meNameOf(userId)), agentPod: String(person.agentPod || ''), moved: [...(person.moved || [])],
@@ -926,11 +882,6 @@ async function meAnswer(req) {
     const adopt = (await migrations.get('person-adopt').catch(() => null))?.body;
 
     out.finishedBy = { owner: person.finishedBy, name: await meNameOf(personIdOf(person.finishedBy)), setup: !!adopt?.setup };
-  }
-  if (person.legacy) {
-    out.legacy = true;
-  } else if (!await people.adopted()) {
-    out.finish = await meNothingHeld.get().catch(() => false) ? 'setup' : 'needed';
   }
   if (!out.agentPod) {
     const agent = await people.agent();
@@ -955,13 +906,36 @@ async function agentNotYours() {
 }
 
 /**
- * The words of a per-person write refused before person-adopt (2.2, pm B1): 'setup' when there is nothing to adopt.
- * For scripts and tabs opened before R1; the page shows these people the gate's card instead.
+ * What is unfinished before person-adopt is applied (2.8): 'needed', or 'setup' when there is nothing to adopt; ''
+ * once it is applied, and '' when the records cannot be read, which is no reason to tell anyone to finish. The guard
+ * reads it on every caller (callerClass's `finish`).
+ */
+async function personFinish() {
+  if (await people.adopted() !== false) {
+    return '';
+  }
+
+  return await meNothingHeld.get().catch(() => false) ? 'setup' : 'needed';
+}
+
+/**
+ * The 409 a person's route answers before Finish (design B2, design review R3-B1), as the guard words it: for a route
+ * reached in the guard's report mode, a script, or a tab opened before R2; the page shows the gate's card instead.
  */
 async function personUnsaved() {
-  const setup = await meNothingHeld.get().catch(() => false);
+  return failure(409, ROUTE_GUARD_UNFINISHED[await personFinish()] || ROUTE_GUARD_UNFINISHED.needed);
+}
 
-  return failure(409, `Workbench's ${ setup ? 'setup' : 'update' } isn't finished, so this can't be saved for you yet. An administrator finishes it on any Workbench page.`);
+/** Refused with personUnsaved() until person-adopt is applied; a 503 when the records cannot be read. */
+async function personFinished() {
+  const adopted = await people.adopted();
+
+  if (adopted === null) {
+    throw failure(503, 'dev-api could not read the person records; ask again.');
+  }
+  if (!adopted) {
+    throw await personUnsaved();
+  }
 }
 
 /** Records being made, one call per user at a time (person-record.mjs's personEnsure asks for that). */
@@ -1002,24 +976,16 @@ function personMade(person) {
 
 /**
  * Whose own data a request reaches (2.1, 2.2): the caller's record, which for the agent pod is its person's. Before
- * person-adopt, anyone but the legacy record's person answers null, phase 1's places, counted, and is refused a write
- * (`write`) so nothing per person is written into them for a second person. After it, an administrator with no
- * record has one made; a caller who is nobody's is refused.
+ * person-adopt nobody's, read or write: a 409 that says what is unfinished (P2.15). After it, an administrator with
+ * no record has one made; a caller who is nobody's is refused.
  */
-async function personHere(req, { write = false } = {}) {
+async function personHere(req) {
   const person = await personOf(req);
 
   if (person?.owner && person.record !== false) {
     return person;
   }
-  if (!await people.adopted()) {
-    if (write) {
-      throw await personUnsaved();
-    }
-    people.count('legacyPlace');
-
-    return null;
-  }
+  await personFinished();
   if (!person?.owner) {
     throw failure(403, 'This is a person\'s own, and this caller is nobody\'s.');
   }
@@ -1030,7 +996,7 @@ async function personHere(req, { write = false } = {}) {
   return personMade(person);
 }
 
-/** Whether `person` is the one the agent pod acts for: their record (or, before person-adopt, the legacy one) names it. */
+/** Whether `person` is the one the agent pod acts for: their record names it. */
 function agentIsTheirs(person) {
   return !!person && person.agentPod === PERSON_SCOPE_AGENT_POD;
 }
@@ -1071,8 +1037,8 @@ async function personAs(owner, fn) {
 
 /**
  * A loop that is not yet each person's own (P2.8 to P2.12 move them onto people.each) runs as the person the agent
- * pod acts for: phase 1's standing owner before Finish, the adopted person after it, so it acts for nobody new. With
- * no such person yet it does not run.
+ * pod acts for, the adopted person, so it acts for nobody new. Before Finish there is no such person, and it does not
+ * run.
  */
 async function personAgentLoop(fn) {
   const person = await people.agent();
@@ -2020,9 +1986,8 @@ async function mintExtServicesToken() {
 
 const extServices = extServicesClient({
   fetch,
-  mint:        mintExtServicesToken,
-  secretOwner: process.env.DEV_SECRET_OWNER || '',
-  log:         (line) => console.error(`[dev-api] external-services-api: ${ line }`),
+  mint: mintExtServicesToken,
+  log:  (line) => console.error(`[dev-api] external-services-api: ${ line }`),
 });
 
 /**
@@ -4355,15 +4320,20 @@ const OPENAPI = {
     '/me': {
       get: {
         operationId: 'readMe',
-        summary:     'The caller\'s own record (multi-user phase 2): `{ owner, userId, name, agentPod, moved }`, with `finishedBy`, `legacy`, `finish` and `agentFor` when they apply.',
+        summary:     'The caller\'s own record (multi-user phase 2): `{ owner, userId, name, agentPod, moved }`, with `finishedBy` and `agentFor` when they apply.',
         description: [
-          'Before the update is finished, the person the agent acted for until now is answered with `legacy: true`, and anyone',
-          'else with `finish`: `needed`, or `setup` when there is nothing to adopt. The page treats the record as finished only',
-          'without either. `agentFor` is the name of the person whose agent this Rancher\'s is, for a caller whose record names',
-          'no agent pod (\'\' when nobody\'s does). `finishedBy` is `{ owner, name, setup }` when another administrator\'s',
-          'Finish adopted them. Reading it never makes a record.',
+          'A record exists only once the update is finished. Before that, and after an Undo, every caller is answered 409',
+          '`{ error, finish }`, `finish` being `needed`, or `setup` when there is nothing to adopt, and the page draws the gate',
+          'from it. `agentFor` is the name of the person whose agent this Rancher\'s is, for a caller whose record names no',
+          'agent pod (\'\' when nobody\'s does). `finishedBy` is `{ owner, name, setup }` when another administrator\'s Finish',
+          'adopted them. Reading it never makes a record.',
         ].join('\n'),
-        responses:   { 200: { description: 'The record.' }, 403: { description: 'The caller is not a person.' } },
+        responses:   {
+          200: { description: 'The record.' },
+          403: { description: 'The caller is not a person.' },
+          409: { description: 'Workbench\'s update is not finished: `{ error, finish }`.' },
+          503: { description: 'dev-api could not read the person records.' },
+        },
       },
     },
     '/me/owner': {
@@ -4417,13 +4387,6 @@ const OPENAPI = {
         responses:   { 200: { description: '`{ rotated: true, at }`. Never a key.' } },
       },
     },
-    '/system/secret-owner': {
-      get: {
-        operationId: 'readSecretOwner',
-        summary:     'Which secret stores hold a GitHub token, by name, and which one DEV_SECRET_OWNER names.',
-        responses:   { 200: { description: '`{ holders, owner }`. No value is ever in it.' } },
-      },
-    },
     '/system/calls': {
       get: {
         operationId: 'readSystemCalls',
@@ -4455,9 +4418,9 @@ const OPENAPI = {
           '`workspaceCompat` counts the calls a workspace\'s pod made on a person\'s route without a proof, which',
           'passed as its owner: its `mode` (`compat`, `report` or `enforce`), the `count`, and the `calls` by route and workspace.',
           '`borrowed` (multi-user phase 2) counts, `since` this process started, each time something was done for a person',
-          'it was not proven to be: `standingOwner` and `onlyStore` (a secret read with no person, phase 1\'s rule),',
-          '`newestOwner`, `legacyPlace` (a path or kind read where it was before the person had their own) and',
-          '`adminLegacyOwner`. R2 removes each fallback once its count stays at 0.',
+          'it was not proven to be. R2 deleted the fallbacks R1 counted, so `standingOwner`, `onlyStore`, `newestOwner` and',
+          '`adminLegacyOwner` stay 0; `legacyPlace` counts a kind read where it was before the person had their own (no',
+          'record yet, or a copy migration that has not moved it).',
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'The rates.' } },
@@ -4549,9 +4512,8 @@ const OPENAPI = {
           '`services`: dev-api, external-services-api and ui-aggregator-api by their Deployments and pods,',
           'the aggregator\'s APIService (from its discovery: while it is unavailable no namespace finishes',
           'deleting) and the agent pod, each `{ id, label, state, reason }` with `state` ready, starting, down,',
-          'missing or unknown (could not be read). `github`: how many secret stores hold GH_TOKEN (`holding`),',
-          'whether DEV_SECRET_OWNER names one (`named`), and `conflict` when two hold it and nobody is named, which',
-          'makes every such call 409; never a store\'s name. `cli`: whether the shared Claude login is',
+          'missing or unknown (could not be read). `github`: how many of the stores in dev-system have GH_TOKEN',
+          '(`holding`), never a store\'s name. `cli`: whether the shared Claude login is',
           'signed in and Antigravity installed, from the last /system/usage read. `callers`: the route guard\'s',
           'refusals, and `warn` while report mode is set where enforcing is the default. `proofs`: command tickets',
           'redeemed and `reused`, with `warn` once one was used twice. `rolls`: the workspaces waiting to restart',
@@ -4561,9 +4523,10 @@ const OPENAPI = {
           'names an image other than the workspace App\'s (`released`), as `outside`, with `warn` while any does (N5.1).',
           '`attention` counts what a person should act on. Never a value from a store. Read at most every 15 seconds',
           'for everyone.',
-          'Multi-user phase 2: `update.finish` is `needed` (or `setup`, with nothing to adopt) while a migration is not applied,',
-          'and \'\' once every one is; `people` says per person whether external-services-api can read their store; `env.secretOwner`',
-          'whether dev-api still carries DEV_SECRET_OWNER; `drift` a line per kept copy changed after it was copied.',
+          'Multi-user phase 2: `update.finish` is `needed` (or `setup`, with nothing to adopt) while person-adopt, owners,',
+          'secret-store, person-docs or automation-defs is not applied, and \'\' once each is; `people` says per person whether',
+          'external-services-api can read their store; `env.secretOwner` whether dev-api\'s Deployment still sets the env R2',
+          'deletes, with `warn` while it does; `drift` a line per kept copy changed after it was copied.',
         ].join('\n'),
         responses: { 200: { description: '`{ at, release, services, github, cli, callers, proofs, storeMounts, network, images, rolls, update, people, env, drift, attention }`' } },
       },
@@ -5154,10 +5117,9 @@ const OPENAPI = {
           'the request: the connection\'s source address resolves to a pod, the pod to a namespace, the',
           'namespace to a workspace, and the workspace\'s Installation carries the person who made it.',
           'It is empty for the browser, whose calls arrive from the apiserver\'s own proxy.',
-          '`stores` lists the per-person secret stores that exist, and `owner` whether one has been',
-          'named for this Deployment.',
+          '`stores` lists the per-person secret stores that exist.',
         ].join('\n'),
-        responses: { 200: { description: '{ headers, authorization, resolved, owner, stores }' } },
+        responses: { 200: { description: '{ headers, authorization, resolved, caller, from, stores }' } },
       },
     },
     '/openapi.json': {
@@ -7725,16 +7687,14 @@ async function followGithubAll() {
 }
 
 /**
- * Whose GitHub stores there are, and whose a workspace's items go to (P2.5). After Finish: every person's, a
- * workspace's owner's (by their record, under the canonical name), and one nobody owns the agent pod's person's. Before
- * Finish: one store, the agent pod's person's, as before.
+ * Whose GitHub stores there are, and whose a workspace's items go to (P2.5): every person's, a workspace's owner's (by
+ * their record, under the canonical name), and one nobody owns the agent pod's person's. Before Finish: nobody's.
  */
 async function githubStores() {
-  const agent = String((await people.agent())?.owner || '');
-
   if (!await people.adopted()) {
-    return { agent, owners: agent ? [agent] : [], whose: () => agent };
+    return { agent: '', owners: [], whose: () => '' };
   }
+  const agent = String((await people.agent())?.owner || '');
   const instances = (kubeList('instances') || await k8s(INSTANCES))?.items || [];
   const byWorkspace = new Map();
 
@@ -8977,7 +8937,7 @@ function liveAlwaysSay(line) {
 
 /**
  * Whom the live build acts for (multi-user P2.4, section 9 item 18): `lte-live`'s owner when that is a person with a
- * record (or the legacy record's), else the person the agent pod acts for; null with neither, and it waits.
+ * record, else the person the agent pod acts for; null with neither, and it waits.
  */
 async function liveAlwaysPerson(instance) {
   const owner = String(instance?.metadata?.labels?.['dev.rancher.io/owner'] || '');
@@ -8991,9 +8951,8 @@ async function liveAlwaysWaiting(instance) {
   if (await liveAlwaysPerson(instance)) {
     return '';
   }
-  const everyone = await people.people();
 
-  return everyone ? liveSlotWaiting(null, { setup: !everyone.length && !(await people.legacy()) }) : '';
+  return await people.people() ? liveSlotWaiting(null, { setup: await personFinish() === 'setup' }) : '';
 }
 
 /** One look: the next step towards the build running on lte-live, on the Lease holder only. */
@@ -10229,7 +10188,7 @@ async function conversationOwnersSet(owners, was = {}) {
 
 /**
  * Whose each conversation row is (2.6, pm S12): its stamped `owner`; else a workspace's row is its workspace's owner,
- * and a drawer row the agent pod's person's (before Finish, the legacy record's). The list and the guard's `conv` kind
+ * and a drawer row the agent pod's person's (nobody's before Finish). The list and the guard's `conv` kind
  * both read it. Answers a function of a row, with the Installations and the agent pod's person read once.
  */
 async function conversationOwnersOf() {
@@ -11380,8 +11339,8 @@ function df(path) {
 // takes notes on never loads `node:sqlite`, which Node still calls experimental.
 //
 // Each person's are in their record's `notes` folder (multi-user P2.8): the adopted person's where they always were,
-// STRATA_DIR, so their ids are unchanged (M11); anyone else's in their own home. Phase 1's folder is also what anyone
-// but the legacy record's person reads before person-adopt (personHere).
+// STRATA_DIR, so their ids are unchanged (M11); anyone else's in their own home. Before person-adopt nobody's are
+// read (personHere).
 const STRATA_DIR = `${ WORKSPACES_ROOT }/.strata`;
 const strataOpening = new Map();
 
@@ -11426,10 +11385,10 @@ function strataDbAt(dir, store = '') {
   return strataOpening.get(key);
 }
 
-/** The notes a request reaches, `{ dir, person }`: the caller's own folder, or phase 1's for `person: null` (personHere). */
-async function strataPlaceOf(req, write = false) {
-  const person = await personHere(req, { write });
-  const dir = person ? people.scope(person)?.path('notes') : STRATA_DIR;
+/** The notes a request reaches, `{ dir, person }`: the caller's own folder (personHere). */
+async function strataPlaceOf(req) {
+  const person = await personHere(req);
+  const dir = people.scope(person)?.path('notes');
 
   if (!dir) {
     throw failure(503, 'Your record names no notes folder this dev-api can reach.');
@@ -11442,7 +11401,7 @@ async function strataPlaceOf(req, write = false) {
 async function strataDb(req, url) {
   const store = strataStoreOf(url);
 
-  return strataDbAt((await strataPlaceOf(req, req?.method !== 'GET')).dir, store);
+  return strataDbAt((await strataPlaceOf(req)).dir, store);
 }
 
 /** A route handler with the caller's database open: `fn(db, match, url, body)`. */
@@ -11544,9 +11503,9 @@ function strataBackupWrite(dir, state) {
   fs.renameSync(next, at);
 }
 
-/** Whether STRATA_BACKUP_REPO is this person's choice: the adopted person's (or the legacy record's) alone. */
+/** Whether STRATA_BACKUP_REPO is this person's choice: the adopted person's alone. */
 function strataBackupEnvFor(person) {
-  return !!person && (!!person.legacy || person.adoptedBy === 'person-adopt');
+  return person?.adoptedBy === 'person-adopt';
 }
 
 /** A git blob id, as GitHub would name the same bytes. */
@@ -11838,20 +11797,6 @@ async function installationNamed(name) {
   return held !== undefined ? held : k8s(`${ INSTANCES }/${ encodeURIComponent(name) }`).catch(() => null);
 }
 
-/**
- * Phase 1's standing owner: DEV_SECRET_OWNER, or the one secret store when there is one, the same answer
- * secretFromList gives a call nobody can place. Since P2.7 it is read only through the legacy record (person-scope.mjs),
- * before person-adopt; the agent pod is the person's whose record names it. R2 deletes it (I5).
- */
-async function agentStandingOwner() {
-  if (process.env.DEV_SECRET_OWNER) {
-    return process.env.DEV_SECRET_OWNER;
-  }
-  const stores = (await secretStores.get().catch(() => null))?.items || [];
-
-  return stores.length === 1 ? String(stores[0].metadata?.name || '') : '';
-}
-
 /*
  * Who each caller is, whose each named object is, and what each route lets each caller do (multi-user phase 1,
  * P1.1: caller-class.mjs, object-owner.mjs, route-guard.mjs). Decided before every route, every socket and every
@@ -11879,17 +11824,10 @@ const callerClass = callerClassFor({
   review:   async(spec) => (await k8s('/apis/authorization.k8s.io/v1/subjectaccessreviews', {
     method: 'POST', body: JSON.stringify({ apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec }),
   })).status,
-  // The agent pod is the person's whose record names it (P2.7): before person-adopt the legacy record, each use counted.
-  agentPerson:    async() => {
-    const agent = await people.agent();
-
-    if (agent?.legacy) {
-      people.count('legacyPlace');
-    }
-
-    return agent;
-  },
-  agentFinish:    async() => (await people.adopted() ? '' : await meNothingHeld.get().catch(() => false) ? 'setup' : 'needed'),
+  // The agent pod is the person's whose record names it (P2.7), and nobody's before person-adopt.
+  agentPerson:    () => people.agent(),
+  // Before person-adopt, what a person's route answers instead (P2.15): every caller carries it to the guard.
+  finish:         personFinish,
   // A workspace command's proof (P1.6c): signed with dev-proof-key (wsProofKeys, read every minute), for the pod's
   // workspace and its owner now. ext-api's revocations of a replayed ticket's session are its own; a rotation ends
   // every session here too.
@@ -11909,7 +11847,6 @@ const routeGuard = routeGuardFor({
   objectOf:  objectOwnerFor({
     instance: installationNamed, row: async(id) => (await conversationDoc())?.items?.[id] || null, agent: async() => (await people.agent())?.owner || '',
   }),
-  ownerUser: (owner) => callerClass.ownerUser(owner),
   tables:    () => [handlerRoutes, routes],
   setting:   () => devSettings().devApiCallerProof,
   // A workspace's pod on a person's route without a proof that holds (rev1, Edit 5; P1.6c): its owner and counted in
@@ -11920,7 +11857,6 @@ const routeGuard = routeGuardFor({
   local:     async() => [200, 503].includes((await aggHere()).status),
   shape:     shapeOf,
   log:       (line) => console.error(`[dev-api] guard: ${ line }`),
-  borrowed:  (kind) => people.count(kind),
 });
 
 /*
@@ -11929,7 +11865,7 @@ const routeGuard = routeGuardFor({
  */
 const migrationHash = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
-/** The adopted person's owner name: once person-adopt is applied, never the legacy record's before it. */
+/** The adopted person's owner name once person-adopt is applied; '' before it. */
 async function migrationAdopted() {
   return await people.adopted() ? String((await people.agent())?.owner || '') : '';
 }
@@ -12290,7 +12226,6 @@ const migrationsP2 = [
       })).status,
       instances:   () => k8s(INSTANCES),
       namespace:   NAMESPACE,
-      secretOwner: process.env.DEV_SECRET_OWNER || '',
       nothing:     () => meNothingHeld.get(),
       counts:      systemCounts,
       // dev-api's own Deployment: the folders it mounts are where the adopted person's paths are.
@@ -12305,7 +12240,7 @@ const migrationsP2 = [
   {
     ...MIGRATE_P2_STORE,
     deps: () => ({
-      k8s, hash: migrationHash, users: () => meUsers.get(), namespace: NAMESPACE, secretOwner: process.env.DEV_SECRET_OWNER || '', reader: WS_PERSON_READER,
+      k8s, hash: migrationHash, users: () => meUsers.get(), namespace: NAMESPACE, reader: WS_PERSON_READER,
     }),
   },
   { ...MIGRATE_P2_DOCS, deps: docsMigrationDeps },
@@ -12612,18 +12547,12 @@ async function defaultsOwnWrite(person, name, data) {
   personDefaultsMap(namespace, name).forget();
 }
 
-/**
- * Where a `/me/` default is written: the caller's own place, or null for the cluster's, which only the legacy record's
- * administrator writes, before Finish (2.2, as the old routes did). Anyone else with nowhere of their own yet is a 409.
- */
+/** Where a `/me/` default is written: the caller's own place; a 409 until person-docs has moved theirs there. */
 async function defaultsWhere(req) {
-  const person = await personHere(req, { write: true });
+  const person = await personHere(req);
 
   if (personDefaultsOwn(person)) {
     return person;
-  }
-  if (person?.legacy && (await routeGuard.caller(req))?.admin === true) {
-    return null;
   }
   throw await personUnsaved();
 }
@@ -12647,9 +12576,7 @@ async function promptMine(req, key, template) {
   if (template !== null && !template.trim()) {
     throw failure(400, 'The prompt is empty.');
   }
-  const person = await defaultsWhere(req);
-
-  await (person ? defaultsOwnWrite(person, PERSON_DEFAULTS_SKILLS, { [`prompt__${ key }`]: template }) : writeConfigValue(`prompt__${ key }`, template));
+  await defaultsOwnWrite(await defaultsWhere(req), PERSON_DEFAULTS_SKILLS, { [`prompt__${ key }`]: template });
 
   return { ok: true };
 }
@@ -12670,15 +12597,10 @@ async function skillMine(req, name, path, content) {
     throw failure(400, `${ path === 'SKILL.md' ? 'The skill' : path } is empty.`);
   }
   const person = await defaultsWhere(req);
+  const cluster = await skillOverrides();
+  const everyone = (path === 'SKILL.md' ? cluster.skills[name] : cluster.files[`${ name }/${ path }`]) ?? (await aiSkillsFiles(false, person)).files[`skills/${ name }/${ path }`] ?? '';
 
-  if (!person) {
-    await (content === null ? dropSkillOverride(name, path) : saveSkill(name, { path, content }));
-  } else {
-    const cluster = await skillOverrides();
-    const everyone = (path === 'SKILL.md' ? cluster.skills[name] : cluster.files[`${ name }/${ path }`]) ?? (await aiSkillsFiles(false, person)).files[`skills/${ name }/${ path }`] ?? '';
-
-    await defaultsOwnWrite(person, PERSON_DEFAULTS_SKILLS, { [overrideKey(name, path)]: content === null || content === everyone ? null : content });
-  }
+  await defaultsOwnWrite(person, PERSON_DEFAULTS_SKILLS, { [overrideKey(name, path)]: content === null || content === everyone ? null : content });
   kickSeedRollout();
   const { skills, files } = await personDefaults.skillOverridesFor(person);
 
@@ -12712,11 +12634,7 @@ async function secretsMine(req, body) {
   if (JSON.stringify(data).length > 256 * 1024) {
     throw failure(413, 'The secrets are over 256 KB.');
   }
-  const person = await personHere(req, { write: true });
-
-  if (!person?.owner) {
-    throw await personUnsaved();
-  }
+  const person = await personHere(req);
   const scope = people.scope(person);
   const units = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value ? Buffer.from(value, 'utf8').toString('base64') : null]));
   let stores;
@@ -12831,8 +12749,10 @@ const routes = [
    * vouched for. The probe reads the status only, so the field costs it nothing.
    */
   ['GET', /^\/$/, async() => ({ api: 'ok', release: releaseCopyState.release }), 'h'],
-  // What is running and what needs a person's attention, for every page's status chip (system-health.mjs).
-  ['GET', /^\/system\/health$/, async() => systemHealth.get(), 'p'],
+  // What is running and what needs a person's attention, for every page's status chip (system-health.mjs). An
+  // administrator's, not a person's (multi-user R2, P2.15): before Finish GET /me answers the gate's 409, and the page
+  // learns what is unfinished here, so the guard must not answer it 409 too. Only an administrator read it before.
+  ['GET', /^\/system\/health$/, async() => systemHealth.get(), 'a'],
   // The apiserver's proxied request back to this pod (network-policy-loop.mjs): its source address is what the
   // NetworkPolicies let in for the person's tool pages. Only a nonce this process is waiting on is recorded.
   ['GET', /^\/system\/network-source$/, async(m, url, body, req) => {
@@ -12912,9 +12832,6 @@ const routes = [
 
     return { rotated: true, at: new Date().toISOString() };
   }, 'a'],
-  // Which stores hold a GitHub token, by name, and which answers the calls nobody can place (P1.13, S22): the page
-  // asked Steve for every Secret in dev-system to find out.
-  ['GET', /^\/system\/secret-owner$/, async() => secretOwnerStateOf((await secretStores.get()).items || [], process.env.DEV_SECRET_OWNER || ''), 'a'],
   // Live dev Phase 5a: this release, and the copies of each release's source kept for a rollback.
   ['GET', /^\/system\/releases$/, async() => releaseCopyAnswer(), 'a'],
   ['GET', /^\/system\/external-services-api$/, async(m, url) => externalServicesStatus(url), 'a'],
@@ -13141,9 +13058,8 @@ const routes = [
   ['PUT', /^\/me\/agent-defaults$/, async(m, url, body, req) => agentDefaultsSave(body || {}, await defaultsWhere(req)), 'p'],
   ['PUT', /^\/me\/actions$/, async(m, url, body, req) => {
     const doc = actionsChecked(body);
-    const person = await defaultsWhere(req);
 
-    await (person ? defaultsOwnWrite(person, PERSON_DEFAULTS_MAP, { [PERSON_DEFAULTS_KEYS.actions]: JSON.stringify(doc) }) : actionsDocWrite(doc));
+    await defaultsOwnWrite(await defaultsWhere(req), PERSON_DEFAULTS_MAP, { [PERSON_DEFAULTS_KEYS.actions]: JSON.stringify(doc) });
 
     return { ok: true };
   }, 'p'],
@@ -13206,7 +13122,6 @@ const routes = [
       // apiserver's own proxy, and for a workspace made before the owner label existed.
       caller:        await ownerOfCaller(req),
       from:          String(req?.socket?.remoteAddress || '').replace(/^::ffff:/, ''),
-      owner:         (process.env.DEV_SECRET_OWNER || '').trim(),
       stores,
     };
   }, 'p'],
@@ -13292,8 +13207,8 @@ const routes = [
     return { polled: false };
   }, 'p'],
   ['PUT', /^\/automations\/mutes$/, async(m, url, body, req) => {
-    // The caller's own (P2.9); before Finish only phase 1's person's, so nobody else's lands in theirs (2.2).
-    await personHere(req, { write: true });
+    // The caller's own (P2.9): refused before Finish, so nobody's lands in anybody's (2.2).
+    await personHere(req);
     const list = Array.isArray(body?.workspaces) ? body.workspaces : [];
     const mutes = [...new Set(list.filter((w) => typeof w === 'string' && /^[a-z0-9][a-z0-9-]{0,120}$/.test(w)))].sort();
     const state = autoReadJson(autoPath('state.json'), null) || freshAutoState();
@@ -13329,7 +13244,7 @@ const routes = [
     return { team: auto.state.team || [] };
   }, 'p'],
   ['PUT', /^\/automations\/team$/, async(m, url, body, req) => {
-    await personHere(req, { write: true });
+    await personHere(req);
     const list = Array.isArray(body?.team) ? body.team : [];
     const team = [...new Set(list.map((w) => String(w || '').trim().replace(/^@/, '')).filter((w) => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(w)))].sort((a, b) => a.localeCompare(b));
     const state = autoReadJson(autoPath('state.json'), null) || freshAutoState();
@@ -13363,7 +13278,7 @@ const routes = [
     return { runs: runs.length || !autoAdopted(partsPerson()) ? runs.slice().reverse() : ((await readDoc(`dev-agent-runs-${ m[1] }`, 'runs.json').catch(() => null)) || []).slice().reverse() };
   }, 'p'],
   ['POST', /^\/automations\/([a-z0-9-]+)\/run$/, async(m, url, body, req) => {
-    await personHere(req, { write: true });
+    await personHere(req);
 
     return requestAutoRun(m[1], body || {});
   }, 'p'],
@@ -13375,8 +13290,8 @@ const routes = [
   // An automation's definition, written by dev-api since C4b (automation-writes.mjs). After the
   // routes above, so /automations/mutes and /automations/team stay theirs.
   // The caller's own (P2.9): in their scope, and refused for someone whose write would land in dev-system (2.2).
-  ['PUT', /^\/automations\/([a-z0-9-]+)$/, async(m, url, body, req) => automationWrites.save(m[1], body, req, { scope: people.scope(await personHere(req, { write: true })) }), 'p'],
-  ['DELETE', /^\/automations\/([a-z0-9-]+)$/, async(m, url, body, req) => automationWrites.remove(m[1], { scope: people.scope(await personHere(req, { write: true })) }), 'p'],
+  ['PUT', /^\/automations\/([a-z0-9-]+)$/, async(m, url, body, req) => automationWrites.save(m[1], body, req, { scope: people.scope(await personHere(req)) }), 'p'],
+  ['DELETE', /^\/automations\/([a-z0-9-]+)$/, async(m, url, body, req) => automationWrites.remove(m[1], { scope: people.scope(await personHere(req)) }), 'p'],
   // Named by its owner (P2.9, F29.1): the guard lets only them through (p:auto1), and the work is done as them.
   ['PUT', /^\/automations\/([a-z0-9][a-z0-9.-]{0,200})\/([a-z0-9-]+)$/, async(m, url, body, req) => autoAs(m[1], (scope) => automationWrites.save(m[2], body, req, { scope })), 'p:auto1'],
   ['DELETE', /^\/automations\/([a-z0-9][a-z0-9.-]{0,200})\/([a-z0-9-]+)$/, async(m) => autoAs(m[1], (scope) => automationWrites.remove(m[2], { scope })), 'p:auto1'],
@@ -13679,7 +13594,8 @@ const routes = [
     return stopTool(m[1], m[2]);
   }, 'p:tool1'],
   // The live slot (live dev, Phase 1): who holds it, the tool, and its build; and a hold on the build served now.
-  ['GET', /^\/live$/, async() => liveSlotAnswer(), 'p'],
+  // An administrator's for the reason /system/health is: the page's probe reads it first, before Finish too (P2.15).
+  ['GET', /^\/live$/, async() => liveSlotAnswer(), 'a'],
   ['POST', /^\/live\/hold\/(\d{1,3})$/, async(m, url, body, req) => liveSlotHold(Number(m[1]), req), 'a'],
   // Live dev Phase 5b: an experiment's Ship pushed main; the release runner builds and publishes it.
   ['POST', /^\/live\/shipped$/, async(m, url, body, req) => releaseRunnerShipped(body, req), 'w'],
@@ -14596,7 +14512,7 @@ const routes = [
   ['DELETE', /^\/strata\/images\/([\w-]+)$/, withStrata((db, m) => strataDeleteImage(db, m[1])), 'p'],
   ['GET', /^\/strata\/backup$/, async(m, url, body, req) => strataBackupAnswer(url, await strataPlaceOf(req)), 'p'],
   ['POST', /^\/strata\/backup$/, async(m, url, body, req) => {
-    const place = await strataPlaceOf(req, true);
+    const place = await strataPlaceOf(req);
 
     if (body?.local === true) {
       strataBackupLocal(place.dir);
@@ -16410,14 +16326,14 @@ const auto = new Proxy({
   },
 });
 
-/** Whether `person`'s automations are phase 1's: the legacy record's, the adopted person's, or nobody's. */
+/** Whether `person`'s automations are phase 1's: the adopted person's, or nobody's. */
 function autoAdopted(person) {
-  return !person || !!person.legacy || person.adoptedBy === 'person-adopt';
+  return !person || person.adoptedBy === 'person-adopt';
 }
 
 /** Whether a workspace's events and items are `person`'s (P2.9): their own; one nobody owns, the adopted person's. */
 function autoTakes(owner, person = partsPerson()) {
-  return !person || !!person.legacy || personOwns(person, owner) || (!owner && autoAdopted(person));
+  return !person || personOwns(person, owner) || (!owner && autoAdopted(person));
 }
 
 /**
@@ -23541,7 +23457,6 @@ async function readSystemHealth() {
     agentDeployment,
     agentPods,
     stores,
-    owner:   process.env.DEV_SECRET_OWNER || '',
     usage:   planUsage.value,
     callers: routeGuard.recent(),
     rolls:   treeLinksGate.report(),
@@ -23557,7 +23472,8 @@ async function readSystemHealth() {
 /**
  * Multi-user phase 2's health inputs (systemHealthPeople): the registry's `applied`, whether there is anything to
  * adopt, each person's store as external-services-api may read it (a SubjectAccessReview as its ServiceAccount, on
- * the store a read would use), DEV_SECRET_OWNER, and each migration's drift lines (a module's `drift(deps)`).
+ * the store a read would use), and each migration's drift lines (a module's `drift(deps)`). The env line is read from
+ * the Deployments systemHealth already has.
  */
 async function healthPersons() {
   const list = (await migrations.list().catch(() => null)) || null;
@@ -23578,7 +23494,7 @@ async function healthPersons() {
   }));
 
   return {
-    migrations: list, nothingToAdopt: list?.some((m) => !m.applied) ? await meNothingHeld.get().catch(() => false) : false, people: persons, secretOwner: !!process.env.DEV_SECRET_OWNER, drift: await healthDriftHeld.get().catch(() => []),
+    migrations: list, nothingToAdopt: list?.some((m) => !m.applied) ? await meNothingHeld.get().catch(() => false) : false, people: persons, drift: await healthDriftHeld.get().catch(() => []),
   };
 }
 
@@ -23754,8 +23670,7 @@ function scheduleHousekeeping(delay) {
 server.listen(PORT, () => {
   console.log(`[dev-api] listening on :${ PORT }`);
   // Every timer and watch started below runs as the person the agent pod acts for (multi-user P2.4), read each time it
-  // acts: phase 1's standing owner before Finish, the adopted person after. Requests are handled in a context of their
-  // own, as their caller.
+  // acts: the adopted person, and nobody before Finish. Requests are handled in a context of their own, as their caller.
   people.agentLoops();
 
   // The command proof's key (P1.6a), made if missing, and read again each minute for a rotation another replica made.

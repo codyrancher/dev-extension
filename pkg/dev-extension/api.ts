@@ -20,7 +20,7 @@ import { CHANNEL } from './channel';
 import {
   setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry, installState, resolveClusterChecked,
   resolveServicesInstalled,
-  markInstallWriting, verifyInstallNow, markFinish,
+  markInstallWriting, verifyInstallNow, markFinish, finishOfHealth,
 } from './install-state';
 import { WORKSPACE_API_FILES } from './workspace-api';
 import { EXT_API_SERVER } from './ext-api.generated';
@@ -649,7 +649,10 @@ export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: 
     const answeredBy = data?.[UI_AGG_ANSWERED_BY] || resp.headers.get(UI_AGG_ANSWERED_HEADER);
     const message = resp.status === 401 && data?.unproven ? UNPROVEN_MESSAGE : data.message || data.error || `HTTP ${ resp.status }`;
 
-    throw Object.assign(new Error(message), { status: resp.status, ...(answeredBy ? { [UI_AGG_ANSWERED_BY]: answeredBy } : {}) });
+    // Multi-user R2: a person's route before Finish answers 409 with the form of Finish it waits on (route-guard.mjs).
+    const finish = typeof data?.finish === 'string' ? { finish: data.finish } : {};
+
+    throw Object.assign(new Error(message), { status: resp.status, ...finish, ...(answeredBy ? { [UI_AGG_ANSWERED_BY]: answeredBy } : {}) });
   }
 
   return data;
@@ -1955,20 +1958,36 @@ export async function installDevResources(store: Store): Promise<void> {
 
 /** Check whether dev-api answers /health through Rancher's service proxy. */
 export async function probeDevApiHealth(): Promise<boolean> {
-  try {
-    await devFetch(`${ DEV_API }/live`, { timeoutMs: 8_000 });
-    // Multi-user P2.13: whether this person waits on Finish, known before the page is told dev-api answers, so its pages
-    // never flash before the gate's `finish` view; asked again on each probe while they wait, which is how it lifts.
-    markFinish(meRecordFinishForm(await readMe(!!installState.finish)));
-    markDevApiReachable(true);
+  // Since multi-user R2 (P2.15) /live and /system/health answer only an administrator (route-guard.mjs class `a`), and
+  // anyone else 403, before Finish and after: their 403 is asked again of GET /me, below.
+  const live = await devFetch(`${ DEV_API }/live`, { timeoutMs: 8_000 }).then(() => 0, (e: Json) => Number(e?.status) || -1);
 
-    return true;
-  } catch (e: any) {
-    // The status tells a person with no access (403) from a service that is not there or not answering.
-    markDevApiReachable(false, Number(e?.status) || 0);
+  if (live && live !== 403) {
+    // A service that is not there or not answering (5xx, or no answer: 0), or anything else it said.
+    markDevApiReachable(false, Math.max(live, 0));
 
     return false;
   }
+  // Multi-user P2.13: whether this person waits on Finish, known before the page is told dev-api answers, so its pages
+  // never flash before the gate's `finish` view; asked again on each probe while they wait, which is how it lifts.
+  // Since R2 GET /me answers 409 until Finish, with the form in its body (meNow.finish); /system/health's
+  // `update.finish` says it too, to an administrator.
+  const me = await readMe(!!installState.finish);
+  const form = meRecordFinishForm(me) || meNow.finish;
+
+  // GET /me refusing as well is someone with no Workbench access: no road to dev-api until phase 5 binds one, so nothing
+  // can tell them whether Finish is done. No gate, then, and each page says what it can't open, as after Finish.
+  if (live === 403 && !me && !form) {
+    markDevApiReachable(false, 403);
+
+    return false;
+  }
+  const health = form || me || live ? null : await devFetch(`${ DEV_API }/system/health`, { timeoutMs: 8_000 }).catch(() => null);
+
+  markFinish(form || finishOfHealth(health));
+  markDevApiReachable(true);
+
+  return true;
 }
 
 /**
@@ -2295,10 +2314,6 @@ export async function currentOwner(): Promise<string> {
   return secretOwnerReading;
 }
 
-async function secretStoreName(): Promise<string> {
-  return `dev-secrets-${ await personDocOwner('secrets', 'dev-secrets-') }`;
-}
-
 /** Which of a person's documents personDocOwner has looked for, by `<kind>/<prefix>`, once per page. */
 const docOwners = new Map<string, Promise<string>>();
 
@@ -2378,8 +2393,6 @@ export interface MeRecord {
   agentFor?: string;
   /** Someone else's Finish adopted this person. */
   finishedBy?: { owner: string; name: string; setup: boolean };
-  /** The record before Finish: the person Workbench has worked for until now. */
-  legacy?: boolean;
   /** Finish is not done, and this person waits on it: `setup` when there is nothing to adopt. */
   finish?: 'needed' | 'setup';
 }
@@ -2387,8 +2400,10 @@ export interface MeRecord {
 /**
  * GET /me as this page last read it. `known` once dev-api has answered, or said it has no such route (a dev-api from
  * before phase 2) or that this caller is nobody's: `record` is null for both, and every reader takes today's places.
+ * `finish` is the form of Finish R2's 409 named (route-guard.mjs's body), '' once a record or a refusal answers: since
+ * R2 it is the only place a person who is not an administrator learns it, as /system/health answers only those.
  */
-export const meNow = reactive<{ record: MeRecord | null; known: boolean }>({ record: null, known: false });
+export const meNow = reactive<{ record: MeRecord | null; known: boolean; finish: string }>({ record: null, known: false, finish: '' });
 let meReading: Promise<MeRecord | null> | null = null;
 
 /**
@@ -2402,12 +2417,17 @@ export async function readMe(force = false): Promise<MeRecord | null> {
   meReading ||= devFetch(`${ DEV_API }/me`, { timeoutMs: 8_000 }).then((me: Json) => {
     meNow.record = me && typeof me === 'object' && me.owner ? me as MeRecord : null;
     meNow.known = true;
+    meNow.finish = '';
 
     return meNow.record;
   }, (e: Json) => {
     if (e?.status === 404 || e?.status === 403) {
       meNow.record = null;
       meNow.known = true;
+      meNow.finish = '';
+    }
+    if (e?.status === 409 && (e.finish === 'needed' || e.finish === 'setup')) {
+      meNow.finish = e.finish;
     }
 
     return meNow.record;
@@ -2418,20 +2438,28 @@ export async function readMe(force = false): Promise<MeRecord | null> {
   return meReading;
 }
 
+/** What a read of the person's own documents says before Finish moved them (design B2's words, multi-user R2). */
+export const NOT_MOVED_YET = 'Workbench\'s update isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.';
+
+/** The error a read of a kind Finish has not moved answers: 409, as dev-api's person routes answer before Finish. */
+export function notMovedYet(): Error {
+  return Object.assign(new Error(NOT_MOVED_YET), { status: 409 });
+}
+
 /**
- * Where the person's store (`secrets`) or preferences (`prefs`) are read (P2.13): their own namespace once GET /me's
- * `moved` names the kind, else dev-system under personDocOwner's name. `owner` is the name dev-api's routes take for it.
+ * Where the person's store (`secrets`) or preferences (`prefs`) are read: their own namespace, once GET /me's `moved`
+ * names the kind. `owner` is the name dev-api's routes take for it. Since multi-user R2 there is no other place: before
+ * Finish moved the kind this answers 409 (notMovedYet), and the setup gate's `finish` view is what the person sees.
  */
 export async function personDocPlace(kind: 'secrets' | 'prefs'): Promise<{ owner: string; namespace: string; name: string }> {
   const owner = await currentOwner();
   const namespace = meRecordPlace(await readMe(), owner, kind);
 
-  if (namespace) {
-    return { owner, namespace, name: kind };
+  if (!namespace) {
+    throw notMovedYet();
   }
-  const name = kind === 'secrets' ? await secretStoreName() : `dev-prefs-${ await personDocOwner('configmaps', 'dev-prefs-') }`;
 
-  return { owner: name.slice(kind === 'secrets' ? 'dev-secrets-'.length : 'dev-prefs-'.length), namespace: DEV_SYSTEM_NAMESPACE, name };
+  return { owner, namespace, name: kind };
 }
 
 /**
@@ -3026,6 +3054,56 @@ async function reconcileApiMounts(namespace: string, base = BASE): Promise<void>
   });
 }
 
+/** The standing owner R1 and earlier read on dev-api's `api` container, which multi-user R2 takes away (pm B4). */
+const SECRET_OWNER_ENV = 'DEV_SECRET_OWNER';
+
+/**
+ * Take DEV_SECRET_OWNER off the live dev-api Deployment's `api` container when it is there (multi-user R2, P2.15, pm
+ * B4): R2 reads only each person's own store, and /system/health names the env while it remains. A strategic merge
+ * with `$patch: delete`, as Setup's owner chooser sent before R2, through the Kubernetes API (Steve
+ * takes no strategic merge); it rolls dev-api once. Ordered by version as ensureRules is, by the release whose source
+ * dev-api runs (its ConfigMap's stamp): a later release's is left to that release unless the pin names this one, and a
+ * pin naming another release writes nothing. Only the local cluster's dev-api: nothing set it anywhere else.
+ */
+async function dropSecretOwnerEnv(namespace: string, base = BASE): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+  // Only the local dev-api ever had it: Setup's chooser named the local cluster.
+  if (base !== clusterBase(DEFAULT_CLUSTER)) {
+    return;
+  }
+  if (await installPinned(`apps.deployments/${ API_NAME } env`)) {
+    return;
+  }
+  const live = await devFetch(`${ base }/v1/apps.deployments/${ namespace }/${ API_NAME }`).catch(() => null);
+  const env = (live?.spec?.template?.spec?.containers || []).find((c: Json) => c?.name === 'api')?.env;
+
+  if (!Array.isArray(env) || !env.some((e: Json) => e?.name === SECRET_OWNER_ENV)) {
+    return;
+  }
+  const source = await devFetch(`${ base }/v1/configmaps/${ namespace }/${ API_NAME }?exclude=data&exclude=metadata.annotations`).catch(() => null);
+  const stamped = String(source?.metadata?.labels?.[VERSION_LABEL] || '');
+
+  if (stamped && laterThan(stamped, OUR_VERSION) && !pinnedHere()) {
+    return;
+  }
+  const what = `apps.deployments/${ API_NAME } env`;
+
+  await devFetch(`${ base }/apis/apps/v1/namespaces/${ namespace }/deployments/${ API_NAME }`, {
+    method:  'PATCH',
+    headers: { 'Content-Type': 'application/strategic-merge-patch+json' },
+    body:    JSON.stringify({ spec: { template: { spec: { containers: [{ name: 'api', env: [{ name: SECRET_OWNER_ENV, $patch: 'delete' }] }] } } } }),
+  }).then(() => {
+    noteInstall(what, null);
+    markInstallWriting(API_NAME);
+    verifyInstallNow();
+  }).catch((e: Json) => {
+    noteInstall(what, String(e?.message || e).slice(0, 200));
+  });
+}
+
 /**
  * A service's source ConfigMap, written when this release's source differs, and whether it was: the
  * caller rolls its Deployment only on `true`, since a write that failed left the old source in
@@ -3520,6 +3598,7 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
   // created with - for ever. This brings back the mounts that have to be right, on this cluster's
   // dev-api: `base`, not BASE, for the reason at the top of this function.
   await reconcileApiMounts(namespace, base);
+  await dropSecretOwnerEnv(namespace, base);
 
   await ensure('services', namespace, API_NAME, {
     apiVersion: 'v1',

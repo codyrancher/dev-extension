@@ -62,22 +62,20 @@ const callers = {
 
 /**
  * server.mjs's parts of the artifact store over a temp node. `instances` are the workspaces with their owner labels;
- * `records` every person record, `standing` phase 1's standing owner (before Finish).
+ * `records` every person record (with none adopted it is before Finish).
  */
 function parts({
-  records = [recordA, recordC], instances = { 'lte-pr-7': C }, standing = '', made = () => recordC,
+  records = [recordA, recordC], instances = { 'lte-pr-7': C }, made = () => recordC,
 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p2-parts-'));
   const workspaces = path.join(root, 'dev-workspaces');
   const users = path.join(root, 'dev-users');
   const callerRequest = new AsyncLocalStorage();
   const people = personScopeFor({
-    storage:       new AsyncLocalStorage(),
-    detach:        (fn) => callerRequest.run(undefined, fn),
-    records:       async() => records,
-    standingOwner: async() => standing,
-    legacy:        { paths: { artifacts: `${ NODE }/dev-workspaces/.artifacts` } },
-    mounts:        { workspaces, users, nodeWorkspaces: `${ NODE }/dev-workspaces` },
+    storage: new AsyncLocalStorage(),
+    detach:  (fn) => callerRequest.run(undefined, fn),
+    records: async() => records,
+    mounts:  { workspaces, users, nodeWorkspaces: `${ NODE }/dev-workspaces` },
   });
   const items = Object.entries(instances).map(([name, owner]) => ({ metadata: { name, labels: { 'dev.rancher.io/owner': owner } }, spec: { values: { repo: 'rancher/dashboard' } } }));
   const fns = built({
@@ -189,15 +187,23 @@ test('after Finish someone with no record gets their own parts or none, never th
   await assert.rejects(p.as('local---u-d', async() => p.jiraChanges(1)), (e) => e.status === 403);
 });
 
-test('before Finish everyone\'s parts are phase 1\'s, as they were; the legacy person\'s use is counted', async() => {
-  // C's record is left from a Finish that was undone: it is not read until Finish is done again (2.2).
-  const p = parts({ records: [{ ...recordC }], standing: `dev-secrets-${ A }` });
+test('before Finish no record is read: the parts are phase 1\'s folder, nobody\'s, and nothing is borrowed', async() => {
+  // C's record is left from a Finish that was undone: it is not read until Finish is done again (2.2). R2 has no legacy
+  // person, so C and A are people with no record; their routes answer the guard's 409 (multiuser-p2-nothing-borrowed),
+  // and what still reaches these functions is a loop acting for nobody, which phase 1's folder is.
+  const p = parts({ records: [{ ...recordC }] });
 
   await p.as(C, () => p.recordJiraChange({ key: 'SURE-3' }));
   assert.ok(fs.existsSync(path.join(p.workspaces, '.artifacts', '.jira', 'changes.json')));
-  assert.equal(p.partsRootOfWorkspace('lte-pr-7'), '', 'no record is read before Finish: the acting person\'s');
+  assert.equal(p.partsRootOfWorkspace('lte-pr-7'), '', 'no record is read before Finish');
+  assert.equal(await p.people.run(null, () => p.partsRoot()), path.join(p.workspaces, '.artifacts'));
   await p.as(A, () => p.jiraChanges(1));
-  assert.ok(p.people.report().legacyPlace > 0);
+  const { since, ...borrowed } = p.people.report();
+
+  assert.ok(since);
+  assert.deepEqual(borrowed, {
+    standingOwner: 0, onlyStore: 0, newestOwner: 0, legacyPlace: 0, adminLegacyOwner: 0,
+  });
 });
 
 /** server.mjs's held Jira queue, read as each person in turn. */

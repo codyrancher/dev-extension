@@ -121,7 +121,7 @@ test('finishedBy names the administrator who applied it only when that is someon
   assert.equal(recordOf(mine.api, A).finishedBy, '');
 });
 
-test('two stores and no DEV_SECRET_OWNER: nobody is named, both are offered, and apply refuses without a pick', async() => {
+test('two stores: nobody is named, both are offered, and apply refuses without a pick', async() => {
   const s = site({ stores: [A, C] });
   const { planned, entry } = await s.finish('person-adopt');
 
@@ -155,13 +155,16 @@ test('a pick the plan does not offer is refused', async() => {
   assert.equal(recordOf(s.api, B), null);
 });
 
-test('two stores with DEV_SECRET_OWNER: its owner is named and preselected among the candidates', async() => {
-  const s = site({ stores: [A, C], secretOwner: `dev-secrets-${ personIdCanonical(C) }` });
-  const report = await MIGRATE_P2_PERSON.plan(s.deps());
+test('R2 (P2.15): DEV_SECRET_OWNER names nobody, so with two stores nobody is preselected however it is handed in', async() => {
+  // R1 preselected the store DEV_SECRET_OWNER named; R2 deletes the env, and the plan no longer reads it.
+  for (const secretOwner of [`dev-secrets-${ personIdCanonical(C) }`, personIdCanonical(C), C]) {
+    const s = site({ stores: [A, C], secretOwner });
+    const report = await MIGRATE_P2_PERSON.plan(s.deps());
 
-  assert.equal(adoptOf(report).userId, C);
-  assert.deepEqual(report.candidates.map((c) => [c.userId, c.preselected]), [[A, false], [C, true]]);
-  assert.deepEqual(report.items.filter((i) => i.kind === 'new').map((i) => i.userId), [A], 'the other store owner keeps what is theirs');
+    assert.equal(adoptOf(report).userId, '', secretOwner);
+    assert.deepEqual(report.candidates.map((c) => [c.userId, c.preselected]), [[A, false], [C, false]], secretOwner);
+    assert.deepEqual(report.items.filter((i) => i.kind === 'new').map((i) => i.userId), [A, C], 'both counted until one is picked');
+  }
 });
 
 test('a store owner who is not an administrator is never offered, and keeps what is theirs as a new item', async() => {

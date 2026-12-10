@@ -1,7 +1,9 @@
-// Multi-user phase 2, P2.5 (designs/multi-user/phase2-plan.md 2.4, S18, I4): external-services-api reads one named
-// person. Each call's token comes from the store of the person `x-dev-owner` names and nobody else's; a GitHub, Jira
-// or Confluence call that names nobody is refused before any store is read or any call made; each person has a
-// GitHub store of their own, in the folder their record names; and the call log says whose each call was.
+// Multi-user phase 2, P2.5 and R2's P2.15 (designs/multi-user/phase2-plan.md 2.4, S18, I4, I5): external-services-api
+// reads one named person. Each call's token comes from the store of the person `x-dev-owner` names and nobody else's,
+// read by name in their namespace once their record says it moved, and from nowhere else; a GitHub, Jira or
+// Confluence call that names nobody, the change stream included, is refused before any store is read or any call made;
+// each person has a GitHub store of their own, in the folder their record names; and the call log says whose each
+// call was.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -23,7 +25,7 @@ import { NODE_USERS_MOUNT, NODE_WORKSPACES } from '../node-folders.mjs';
 import { personRecordParse, personRecordNamespaceTrusted } from '../dev-api/person-record.mjs';
 import { personIdOf } from '../person-id.mjs';
 import {
-  apiserver, seedStore, seedRecord, seedNamespace, sha, b64,
+  apiserver, seedStore, seedRecord, sha, b64,
 } from './multiuser-p2-migrate-rig.mjs';
 
 const A = 'u-4xw7c';
@@ -38,7 +40,13 @@ const LOGINS = { [TOKENS.alice]: 'alice-gh', [TOKENS.bob]: 'bob-gh', [TOKENS.ali
 /** Rancher's users, by the principal-derived names a store may be under: Alice has a GitHub principal too. */
 const NAMES = { 'github-user---4242': A };
 const personOf = async(owner) => personIdOf(owner) || NAMES[owner] || '';
-const LIST = '/api/v1/namespaces/dev-system/secrets?labelSelector=dev.rancher.io%2Fkind%3Dsecrets';
+
+/** `userId`'s store where secret-store moved it: `dev-u-<id>/secrets`. */
+function seedMovedStore(api, userId, data) {
+  return api.seed(`/api/v1/namespaces/dev-u-${ userId }/secrets/secrets`, {
+    metadata: { name: 'secrets', namespace: `dev-u-${ userId }` }, data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, b64(v)])),
+  });
+}
 
 /** Alice's record: adopted, keeping today's folders, with `moved` as given. */
 function adopt(api, moved = []) {
@@ -59,9 +67,7 @@ function adopt(api, moved = []) {
  * external-services-api as server.mjs wires it, over an apiserver in memory: the people, one GitHub store per person
  * made as `make` makes it, the fetch counting each call by person, and Jira and Confluence on the same stores.
  */
-function world({
-  list = true, envOwner = '', seed = () => {}, clock = { now: Date.now() },
-} = {}) {
+function world({ seed = () => {}, clock = { now: Date.now() } } = {}) {
   const api = apiserver();
   const reads = [];
   const k8s = (at, init) => {
@@ -77,7 +83,7 @@ function world({
 
   seed(api);
   const people = extPersonStoresFor({
-    k8s, personOf, list: list ? () => k8s(LIST) : null, envOwner, hash: sha, dir: today, now: () => clock.now,
+    k8s, personOf, hash: sha, dir: today, now: () => clock.now,
   });
 
   /** The outside world: GitHub says whose a token is; Jira and Confluence say whose key they were sent. */
@@ -146,13 +152,30 @@ async function listening(w) {
 
   return {
     ask: (target, owner, init = {}) => fetch(`${ url }${ target }`, { ...init, headers: { authorization: 'Bearer good', ...(owner === undefined ? {} : { 'x-dev-owner': owner }), ...(init.headers || {}) } }),
-    close: () => new Promise((resolve) => srv.close(resolve)),
+    close: () => {
+      srv.closeAllConnections();
+
+      return new Promise((resolve) => srv.close(resolve));
+    },
   };
 }
 
+const ALICE = { GH_TOKEN: TOKENS.alice, JIRA_TOKEN: 'jira-alice-P25-0001', CONFLUENCE_TOKEN: 'conf-alice-P25-0001' };
+const BOB = { GH_TOKEN: TOKENS.bob, JIRA_TOKEN: 'jira-bob-P25-0002', CONFLUENCE_TOKEN: 'conf-bob-P25-0002' };
+
+/** Alice adopted and Bob with a record, each store moved to its person's namespace. */
 const seedTwo = (api) => {
-  seedStore(api, `local---${ A }`, { GH_TOKEN: TOKENS.alice, JIRA_TOKEN: 'jira-alice-P25-0001', CONFLUENCE_TOKEN: 'conf-alice-P25-0001' });
-  seedStore(api, `local---${ B }`, { GH_TOKEN: TOKENS.bob, JIRA_TOKEN: 'jira-bob-P25-0002', CONFLUENCE_TOKEN: 'conf-bob-P25-0002' });
+  adopt(api, ['secrets']);
+  seedMovedStore(api, A, ALICE);
+  seedRecord(api, { userId: B, moved: ['secrets'] });
+  seedMovedStore(api, B, BOB);
+};
+
+/** Phase 1's stores, still in dev-system under every name they had, and no record moving any. */
+const seedOld = (api) => {
+  seedStore(api, `local---${ A }`, ALICE);
+  seedStore(api, 'github-user---4242', { GH_TOKEN: TOKENS.aliceOld, JIRA_TOKEN: 'jira-alice-old' });
+  seedStore(api, `local---${ B }`, BOB);
 };
 
 // ── Whose store ────────────────────────────────────────────────────────────────────────────────
@@ -171,36 +194,38 @@ test('two people\'s tokens are read by name: each call is made with the store of
     assert.match(w.calls.at(-1).auth, /jira-bob-P25-0002/, 'Bob\'s Jira key for Bob');
     await at.ask('/confluence/search?q=fleet', `local---${ A }`);
     assert.match(w.calls.at(-1).auth, /conf-alice-P25-0001/);
-    // x-dev-secret-owner, which dev-api still sends in R1, chooses nothing.
+    // x-dev-secret-owner, which R1's dev-api sent, chooses nothing and is not read.
     assert.deepEqual(await (await at.ask('/github/viewer', `local---${ B }`, { headers: { 'x-dev-secret-owner': `local---${ A }` } })).json(), { login: 'bob-gh' });
-    assert.equal(w.people.report().secretOwnerHeader, 1, 'only counted');
+    assert.equal(w.people.report().secretOwnerHeader, 0, 'not even counted');
   } finally {
     await at.close();
     w.close();
   }
 });
 
-test('a GitHub, Jira or Confluence call that names nobody is refused, with no store read and no call made', async() => {
+test('a GitHub, Jira or Confluence call that names nobody, the change stream too, is refused with no store read and no call made', async() => {
   const w = world({ seed: seedTwo });
   const at = await listening(w);
 
   try {
-    // One call made first, so the stores' LIST and Alice's GitHub store are held and a read for nobody would show.
+    // One call made first, so Alice's record, store and GitHub store are held and a read for nobody would show.
     await at.ask('/github/viewer', `local---${ A }`);
     const reads = w.reads.length;
     const calls = w.calls.length;
 
     for (const [target, init] of [
-      ['/github/items', {}], ['/github/viewer', {}], ['/github/status', {}], ['/github/wanted', { method: 'PUT', body: '{}' }],
+      ['/github/items', {}], ['/github/viewer', {}], ['/github/status', {}], ['/github/wanted', { method: 'PUT', body: '{}' }], ['/github/stream', {}],
       ['/github/rest', { method: 'POST', body: JSON.stringify({ path: '/user' }) }],
       ['/jira/rest', { method: 'POST', body: JSON.stringify({ path: '/rest/api/2/myself' }) }], ['/jira/attachments/7', {}],
       ['/confluence/search?q=x', {}], ['/confluence/pages/42', {}],
     ]) {
       for (const owner of [undefined, '', 'Not A Name!']) {
         const resp = await at.ask(target, owner, { ...init, headers: { 'x-dev-secret-owner': `local---${ A }` } });
+
+        // Before the body is read: a stream answered would never end.
+        assert.equal(resp.status, 400, `${ target } as ${ JSON.stringify(owner) }`);
         const body = await resp.json();
 
-        assert.equal(resp.status, 400, `${ target } as ${ JSON.stringify(owner) }`);
         assert.equal(body.noPerson, true);
         assert.match(body.error, /^No person:/);
       }
@@ -219,8 +244,14 @@ test('a GitHub, Jira or Confluence call that names nobody is refused, with no st
 
 test('a name that is no Rancher user\'s is nobody, and one store never answers for a person with none', async() => {
   // Phase 1 answered a call nobody could place with the only store there was, and the standing owner's for nobody's:
-  // here Carol has no store, Alice's is the only one, and the standing owner is Alice.
-  const w = world({ envOwner: `local---${ A }`, seed: (api) => seedStore(api, `local---${ A }`, { GH_TOKEN: TOKENS.alice }) });
+  // here Carol has no store and Alice's is the only one, in the old place and the new.
+  const w = world({
+    seed: (api) => {
+      seedStore(api, `local---${ A }`, { GH_TOKEN: TOKENS.alice });
+      adopt(api, ['secrets']);
+      seedMovedStore(api, A, { GH_TOKEN: TOKENS.alice });
+    },
+  });
 
   try {
     assert.equal(await w.people.storeOf(`local---${ C }`), null);
@@ -238,95 +269,69 @@ test('a name that is no Rancher user\'s is nobody, and one store never answers f
   }
 });
 
-test('R1: a person\'s old stores are read under any name of theirs, the canonical one first, and counted', async() => {
-  const w = world({
-    seed: (api) => {
-      seedStore(api, 'github-user---4242', { GH_TOKEN: TOKENS.aliceOld, JIRA_TOKEN: 'jira-alice-old' });
-      seedStore(api, `local---${ A }`, { GH_TOKEN: TOKENS.alice });
-      seedStore(api, `local---${ B }`, { GH_TOKEN: TOKENS.bob, CONFLUENCE_TOKEN: 'conf-bob' });
-    },
-  });
-
-  try {
-    const store = await w.people.storeOf('github-user---4242');
-    const value = (key) => (store.data[key] ? Buffer.from(store.data[key], 'base64').toString() : '');
-
-    assert.equal(value('GH_TOKEN'), TOKENS.alice, 'the canonical store wins a key both hold');
-    assert.equal(value('JIRA_TOKEN'), 'jira-alice-old', 'a key only the other name holds is still theirs');
-    assert.equal(value('CONFLUENCE_TOKEN'), '', 'nobody else\'s store is read in');
-    assert.equal(w.people.report().oldStore, 1);
-    // Asked by the canonical name, the store under her GitHub principal's name is still hers.
-    const canonical = await w.people.storeOf(`local---${ A }`);
-
-    assert.equal(Buffer.from(canonical.data.JIRA_TOKEN, 'base64').toString(), 'jira-alice-old');
-    assert.equal(canonical.data.CONFLUENCE_TOKEN, undefined);
-  } finally {
-    w.close();
-  }
-});
-
-test('once the store is moved it is read by name in the person\'s namespace, never from the LIST; R2 has no LIST', async() => {
+test('a store is read by name in the person\'s namespace once their record says it moved, and only then; nothing lists the stores', async() => {
   const w = world({
     seed: (api) => {
       seedTwo(api);
-      adopt(api, ['secrets']);
-      api.seed(`/api/v1/namespaces/dev-u-${ A }/secrets/secrets`, { metadata: { name: 'secrets', namespace: `dev-u-${ A }` }, data: { GH_TOKEN: b64('ghp_moved_P25_DO_NOT_PRINT_04') } });
+      seedStore(api, `local---${ A }`, { GH_TOKEN: 'ghp_old_place_P25_DO_NOT_PRINT_5' });
     },
   });
 
   try {
     const store = await w.people.storeOf(`local---${ A }`);
 
-    assert.equal(Buffer.from(store.data.GH_TOKEN, 'base64').toString(), 'ghp_moved_P25_DO_NOT_PRINT_04');
-    assert.ok(!w.reads.includes(LIST), 'the LIST is not read for a moved store');
+    assert.equal(Buffer.from(store.data.GH_TOKEN, 'base64').toString(), TOKENS.alice, 'the new place, not the old');
+    assert.equal(Buffer.from((await w.people.storeOf('github-user---4242')).data.JIRA_TOKEN, 'base64').toString(), 'jira-alice-P25-0001', 'by any name of hers');
     assert.ok(w.reads.includes(`/api/v1/namespaces/dev-u-${ A }/secrets/secrets`));
-    assert.equal(w.people.report().oldStore, 0);
   } finally {
     w.close();
   }
 
-  // Adopted, but the store not moved yet: still the old one.
-  const before = world({
+  // R2 (S18, I5): a store still in dev-system is read for nobody, under any name, adopted or not. Nothing lists the
+  // stores and no store there is read by name, so a person whose store did not move has no token: they are asked for
+  // one rather than handed somebody's.
+  const old = world({
     seed: (api) => {
-      seedTwo(api);
+      seedOld(api);
       adopt(api);
     },
   });
 
   try {
-    assert.equal(Buffer.from((await before.people.storeOf(`local---${ A }`)).data.GH_TOKEN, 'base64').toString(), TOKENS.alice);
-    assert.ok(!before.reads.includes(`/api/v1/namespaces/dev-u-${ A }/secrets/secrets`));
+    for (const owner of [`local---${ A }`, 'github-user---4242', `local---${ B }`]) {
+      assert.equal(await old.people.storeOf(owner), null, owner);
+      assert.equal(await old.people.storeOf(owner, true), null, `${ owner }, fresh`);
+      assert.equal(await old.service.token(owner), '', `${ owner }'s credential`);
+    }
+    assert.equal(await old.als.run({ owner: `local---${ B }` }, () => old.service.viewer()), '', 'no token, so no login');
+    assert.ok(!old.reads.some((at) => at.startsWith('/api/v1/namespaces/dev-system/')), 'nothing read in dev-system');
+    assert.ok(!old.reads.some((at) => at.includes('/secrets?') || /\/secrets$/.test(at)), 'no LIST of Secrets anywhere');
+    assert.ok(old.calls.every((c) => !c.auth), 'no call carried a token');
+    assert.deepEqual(old.people.report(), {
+      since: old.people.report().since, oldStore: 0, legacyPlace: 0, ownerlessStream: 0, secretOwnerHeader: 0,
+    }, 'nothing borrowed');
   } finally {
-    before.close();
-  }
-
-  // R2: no LIST to fall back on. A person whose store is not moved has none; nothing lists the stores.
-  const r2 = world({ list: false, seed: seedTwo });
-
-  try {
-    assert.equal(await r2.people.storeOf(`local---${ B }`), null);
-    assert.ok(!r2.reads.some((at) => at.includes('?')), 'no LIST at all');
-  } finally {
-    r2.close();
+    old.close();
   }
 });
 
-test('R1: a standing person whose name is no Rancher user\'s still has their store and today\'s folder; no one else does', async() => {
+test('a store under a name that is no Rancher user\'s is nobody\'s, and so is today\'s folder', async() => {
   // A store made before onboarding may be under a name no principal gives; phase 1 answered it as DEV_SECRET_OWNER.
   const w = world({
-    envOwner: 'early-store',
-    seed:     (api) => {
+    seed: (api) => {
       seedStore(api, 'early-store', { GH_TOKEN: TOKENS.alice });
       seedStore(api, 'stranger', { GH_TOKEN: TOKENS.bob });
     },
   });
 
   try {
-    assert.equal(Buffer.from((await w.people.storeOf('early-store')).data.GH_TOKEN, 'base64').toString(), TOKENS.alice);
-    assert.equal(await w.people.dirOf('early-store'), w.today);
-    assert.equal(await w.people.storeOf('stranger'), null, 'a name that is nobody\'s and not the standing one');
-    assert.equal(await w.people.dirOf('stranger'), '');
-    assert.equal(await w.als.run({ owner: 'early-store' }, () => w.service.viewer()), 'alice-gh');
+    for (const owner of ['early-store', 'stranger']) {
+      assert.equal(await w.people.storeOf(owner), null, owner);
+      assert.equal(await w.people.dirOf(owner), '', `${ owner } has no folder`);
+      await assert.rejects(w.als.run({ owner }, () => w.service.viewer()), (e) => e.status === 400 && /not a Rancher user here/.test(e.message), owner);
+    }
+    assert.equal(w.made.length, 0, 'no GitHub store made');
+    assert.equal(w.calls.length, 0);
   } finally {
     w.close();
   }
@@ -380,14 +385,15 @@ test('the GitHub store\'s folder is the record\'s, as this pod mounts it; a reco
   assert.equal(dir(''), '');
 });
 
-test('the store dir comes from the record; before Finish the standing person keeps today\'s, everyone else their home', async() => {
-  const w = world({ envOwner: `local---${ A }`, seed: seedTwo });
+test('the store dir comes from the record; with none, a person\'s home and never today\'s folder', async() => {
+  // Phase 1's standing person kept today's folder before Finish; R2 has no standing person, so it is the adopted one's.
+  const w = world({ seed: seedOld });
 
   try {
-    assert.equal(await w.people.dirOf(`local---${ A }`), w.today, 'the standing person, before Finish');
-    assert.equal(await w.people.dirOf('github-user---4242'), w.today, 'by any name of theirs');
-    assert.equal(w.people.report().legacyPlace, 2);
-    assert.equal(await w.people.dirOf(`local---${ B }`), `/dev-users/${ B }/github-store/items`, 'anyone else\'s is their home, even before a record says so');
+    assert.equal(await w.people.dirOf(`local---${ A }`), `/dev-users/${ A }/github-store/items`, 'no record: her home');
+    assert.equal(await w.people.dirOf('github-user---4242'), `/dev-users/${ A }/github-store/items`, 'by any name of hers');
+    assert.equal(w.people.report().legacyPlace, 0);
+    assert.equal(await w.people.dirOf(`local---${ B }`), `/dev-users/${ B }/github-store/items`, 'everyone\'s is their home, even before a record says so');
     assert.equal(await w.people.dirOf('someone-else'), '');
     assert.equal(await w.people.dirOf(''), '');
   } finally {
@@ -435,7 +441,7 @@ test('the store dir comes from the record; before Finish the standing person kee
 // ── One GitHub store each ──────────────────────────────────────────────────────────────────────
 
 test('two people have two GitHub stores, each in their own folder with their own viewer; two names of one person share one', async() => {
-  const w = world({ envOwner: `local---${ A }`, seed: seedTwo });
+  const w = world({ seed: seedTwo });
 
   try {
     const as = (owner, fn) => w.als.run({ owner }, fn);
@@ -469,50 +475,52 @@ test('two people have two GitHub stores, each in their own folder with their own
 });
 
 test('Finish moving a person\'s folder makes their store again there, and stops the old one', async() => {
-  // Bob is phase 1's standing person, so his store is in today's folder; Finish adopts Alice, whose that folder is.
+  // Alice has no record yet, so her GitHub store is in her home and she has no token; Finish adopts her, moving her
+  // store to her namespace and her folder to today's.
   let api;
   const clock = { now: 1_000_000 };
   const w = world({
-    envOwner: `local---${ B }`,
     clock,
-    seed:     (a) => {
+    seed: (a) => {
       api = a;
-      seedTwo(a);
+      seedStore(a, `local---${ A }`, ALICE);
     },
   });
 
   try {
-    await w.als.run({ owner: `local---${ B }` }, () => w.service.viewer());
-    assert.equal(w.made[0].dir, w.today);
-    adopt(api);
-    seedRecord(api, { userId: B });
+    assert.equal(await w.als.run({ owner: `local---${ A }` }, () => w.service.viewer()), '', 'no token before her store moves');
+    assert.equal(w.made[0].dir, `/dev-users/${ A }/github-store/items`);
+    adopt(api, ['secrets']);
+    seedMovedStore(api, A, ALICE);
     clock.now += 59_000;
-    await w.als.run({ owner: `local---${ B }` }, () => w.service.viewer());
+    await w.als.run({ owner: `local---${ A }` }, () => w.service.viewer());
     assert.equal(w.made.length, 1, 'a record is read again a minute on, not on every call');
     clock.now += 2_000;
-    assert.equal(await w.als.run({ owner: `local---${ B }` }, () => w.service.viewer()), 'bob-gh');
-    assert.deepEqual(w.made.map((m) => [m.owner, m.dir, m.stopped]), [[`local---${ B }`, w.today, 1], [`local---${ B }`, `/dev-users/${ B }/github-store/items`, 0]]);
-    await w.als.run({ owner: `local---${ A }` }, () => w.service.viewer());
-    assert.equal(w.made.at(-1).dir, w.today, 'and Alice\'s is today\'s');
+    assert.equal(await w.als.run({ owner: `local---${ A }` }, () => w.service.viewer()), 'alice-gh');
+    assert.deepEqual(w.made.map((m) => [m.owner, m.dir, m.stopped]), [[`local---${ A }`, `/dev-users/${ A }/github-store/items`, 1], [`local---${ A }`, w.today, 0]]);
   } finally {
     w.close();
   }
 });
 
-test('R1: the change stream that names nobody follows whoever last said what is wanted, counted', async() => {
-  const w = world({ envOwner: `local---${ A }`, seed: seedTwo });
+test('the change stream is the named person\'s; one that names nobody follows nobody', async() => {
+  const w = world({ seed: seedTwo });
 
   try {
-    const frames = [];
+    const frames = { bob: [], nobody: [] };
 
+    // R1 followed whoever last said what is wanted (Bob, here) for a stream that named nobody.
     await w.als.run({ owner: `local---${ B }` }, () => w.service.wanted({ items: [] }));
-    const close = w.service.stream((frame) => frames.push(frame));
+    const nobody = w.service.stream((frame) => frames.nobody.push(frame));
+    const bob = w.als.run({ owner: `local---${ B }` }, () => w.service.stream((frame) => frames.bob.push(frame)));
 
     await new Promise((resolve) => setTimeout(resolve, 20));
-    close();
-    assert.equal(w.people.report().ownerlessStream, 1);
-    assert.equal(frames[0]?.kind, 'full');
-    assert.deepEqual(w.made.map((m) => m.owner), [`local---${ B }`], 'Bob\'s store, not the standing person\'s');
+    nobody();
+    bob();
+    assert.equal(frames.bob[0]?.kind, 'full', 'Bob\'s stream starts with his store');
+    assert.deepEqual(frames.nobody, [], 'nobody\'s stream sends nothing');
+    assert.deepEqual(w.made.map((m) => m.owner), [`local---${ B }`], 'no store made for nobody');
+    assert.equal(w.people.report().ownerlessStream, 0);
   } finally {
     w.close();
   }

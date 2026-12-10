@@ -225,19 +225,20 @@ test('every key and every caller is answered from one LIST of the stores, held f
   const r = secretReader([{ metadata: { name: 'dev-secrets-alice' }, data: { GH_TOKEN: b64('gh'), JIRA_TOKEN: b64('jira'), VPN_USERNAME: b64('al') } }]);
 
   for (const key of ['GH_TOKEN', 'JIRA_TOKEN', 'CONFLUENCE_TOKEN', 'VPN_USERNAME', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH', 'GIT_NAME']) {
-    await r.secretFromStores(key);
+    await r.secretFromStores(key, 'alice');
   }
   assert.equal(await r.secretFromStores('GH_TOKEN', 'alice'), 'gh');
-  assert.equal(await r.secretFromStores('JIRA_TOKEN'), 'jira');
+  // Multi-user R2 (P2.15, I5): a read naming nobody is not given the only store, and reads no store at all.
+  assert.equal(await r.secretFromStores('JIRA_TOKEN'), '');
   assert.equal(r.lists.length, 1, 'one LIST for all of them');
   assert.match(r.lists[0], /\/api\/v1\/namespaces\/dev-system\/secrets\?labelSelector=dev\.rancher\.io\/kind%3Dsecrets/);
 
   r.at(SECRET_STORES_HOLD_MS);
-  await r.secretFromStores('GH_TOKEN');
+  await r.secretFromStores('GH_TOKEN', 'alice');
   assert.equal(r.lists.length, 2, 'and again once the hold is up');
 
   r.secretStores.forget();
-  await r.secretFromStores('VPN_CA');
+  await r.secretFromStores('VPN_CA', 'alice');
   assert.equal(r.lists.length, 3, 'a forget reads the stores again');
 });
 

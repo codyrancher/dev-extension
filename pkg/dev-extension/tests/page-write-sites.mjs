@@ -97,7 +97,7 @@ export const EXCEPTIONS = {
   // Onboarding P3's AWS ask: Rancher checks a key with AWS only through a cloud credential of its own.
   'rancher-credential': 'Rancher\'s cloud credential API as the person: made to check an AWS key through Rancher\'s own signing proxy, and deleted again when AWS refuses it or the person does not keep it, so nothing unchecked stays',
   // P2's design section 3: a provisioned Rancher's own admin password.
-  'admin-choice': 'an administrator\'s choice made as that administrator through the apiserver: whose GitHub token answers calls nobody can place (DEV_SECRET_OWNER on dev-api), and since onboarding P3 the Jira or Confluence address in dev-system/dev-settings, asked of an administrator at its first use. No release orders it by version and no aggregator route could authorize it more narrowly than the apiserver already does',
+  'admin-choice': 'an administrator\'s choice made as that administrator through the apiserver: until multi-user R2 whose GitHub token answers calls nobody can place, and since onboarding P3 the Jira or Confluence address in dev-system/dev-settings, asked of an administrator at its first use. No release orders it by version and no aggregator route could authorize it more narrowly than the apiserver already does',
 };
 export const SITES = {
   // Edit actions' Save: the action buttons' one document, and the edits kept before it let go.
@@ -120,6 +120,8 @@ export const SITES = {
   'api.ts:ensureVersioned':                           ['install'],
   'api.ts:reconcileApiMounts':                        ['install'],
   'api.ts:rollDeployment':                            ['install'],
+  // Multi-user R2 (P2.15, pm B4): DEV_SECRET_OWNER taken off dev-api's Deployment, ordered by version.
+  'api.ts:dropSecretOwnerEnv':                        ['install'],
   // Since multi-user P2.13 dev-api's PATCH /me/secrets first, and the aggregator's store write on a dev-api without it.
   'api.ts:saveSecrets':                               ['dev-api', 'aggregator'],
   'api.ts:saveSecretsViaSteve':                       ['fallback'],
@@ -250,7 +252,6 @@ export const SITES = {
   'reviews.ts:rerunPrCi':                             ['dev-api'],
   'comment-style.ts:saveCommentStyle':                ['dev-api'],
   'launch-defaults.ts:saveAgentDefaults':             ['dev-api'],
-  'secret-owner.ts:setSecretOwner':                   ['admin-choice'],
   'skills.ts:resetPromptTemplate':                    ['dev-api'],
   'skills.ts:resetSkill':                             ['dev-api'],
   'skills.ts:savePromptTemplate':                     ['dev-api'],

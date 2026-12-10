@@ -457,7 +457,8 @@ test('holds: whole minutes from 0 to 30; the follower\'s retry doubles to ten se
 
 test('server.mjs: /live is a watched topic, its hold a write made by the holder; the follower starts at listen and hears the tool namespaces move', () => {
   assert.match(server, /\[\/\^\\\/live\$\/, 30_000\],/);
-  assert.match(server, /\['GET', \/\^\\\/live\$\/, async\(\) => liveSlotAnswer\(\), 'p'\],/);
+  // An administrator's since multi-user R2 (P2.15): the page's probe reads it before Finish, when person routes answer 409.
+  assert.match(server, /\['GET', \/\^\\\/live\$\/, async\(\) => liveSlotAnswer\(\), 'a'\],/);
   assert.match(server, /\['POST', \/\^\\\/live\\\/hold\\\/\(\\d\{1,3\}\)\$\/, async\(m, url, body, req\) => liveSlotHold\(Number\(m\[1\]\), req\), 'a'\],/);
   assert.equal(writeForwardWanted('POST', '/live/hold/10'), true);
   assert.equal(writeForwardWanted('GET', '/live'), false);

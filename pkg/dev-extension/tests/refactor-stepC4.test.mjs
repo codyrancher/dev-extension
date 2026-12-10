@@ -1057,7 +1057,8 @@ test('the page\'s wiring: devFetch forwards, the error says whose a failure was,
   assert.match(devFetch, /if \(forward && write\) \{\n\s+return uiAggDevApiWriteOr\(\{\n\s+method: {8}String\(rest\.method\)\.toUpperCase\(\),\n\s+route: {9}forward\.route,\n(?:\s+\/\/[^\n]*\n)?\s+viaAggregator: async\(\) => \{\n\s+await devApiReadsReady\(\);\n\n\s+return viaAggregator\(\);\n\s+\},\n\s+viaFallback: \(\) => devFetch\(plain, \{ \.\.\.init, direct: true \}\),\n\s+note: {8}notePageWrite,/);
   // Since P1.3 the mark is the aggregator's header as well as dev-api's body.
   assert.match(devFetch, /const answeredBy = data\?\.\[UI_AGG_ANSWERED_BY\] \|\| resp\.headers\.get\(UI_AGG_ANSWERED_HEADER\);/);
-  assert.match(devFetch, /\{ status: resp\.status, \.\.\.\(answeredBy \? \{ \[UI_AGG_ANSWERED_BY\]: answeredBy \} : \{\}\) \}\);/);
+  // Since multi-user R2 (P2.15) a 409's `finish` rides along too (multiuser-p2-gate).
+  assert.match(devFetch, /\{ status: resp\.status, (?:\.\.\.finish, )?\.\.\.\(answeredBy \? \{ \[UI_AGG_ANSWERED_BY\]: answeredBy \} : \{\}\) \}\);/);
   // Since step 13 the preferences are one PATCH by key through devFetch, and nothing writes them through
   // Steve: a whole field merged from a tab's copy is the lost update step 13 removed.
   const prefs = fnSlice(read('prefs.ts'), 'export async function patchPrefs(');

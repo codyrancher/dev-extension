@@ -26,6 +26,7 @@
 #   p2-c       after Finish on R1: C's store (a Jira token only), preferences, an automation sharing A's trigger, two
 #              stopped workspaces, and C's asks ledger at the cap
 #   p2-c-confluence  after F24.4 is checked: C's Confluence token
+#   p2-env     DEV_SECRET_OWNER alone, as p2 sets it: again on R1 after R2 deleted it (the R2 plan's second round)
 #   p2-show    read only: what of the above is there, by count and name, never a value
 #
 # Everything it makes carries the label wb.test/seed=<criterion>, and every made-up value starts with FAKE (after a
@@ -33,7 +34,7 @@
 # scripts/test-site-env.sh's functions, which refuse anything but `multiuser`.
 set -euo pipefail
 
-[ $# -eq 3 ] || { sed -n '6,31p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ $# -eq 3 ] || { sed -n '6,32p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/test-site-env.sh
 . "$ROOT/scripts/test-site-env.sh" "$1" "$2"
@@ -349,13 +350,8 @@ store_has() { mu -n dev-system get secret "$1" -o go-template="{{if index .data 
 
 # D's, with kubectl in dev-system and through D's own routes, before R1.
 p2_d() {
-  local want="dev-secrets-$A_OWNER" actions
-  say "DEV_SECRET_OWNER names A's store on dev-api (pm B4), so R1 reads I5 and F3.2 NOT MET until R2 deletes it"
-  if [ "$(mu -n dev-system get deploy dev-api -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].env[?(@.name=="DEV_SECRET_OWNER")].value}')" != "$want" ]; then
-    mu -n dev-system annotate --overwrite deploy/dev-api "$LABEL=p2-DEV_SECRET_OWNER" >/dev/null
-    mu -n dev-system set env deploy/dev-api -c api "DEV_SECRET_OWNER=$want" >/dev/null
-    mu -n dev-system rollout status deploy/dev-api --timeout=300s >&2
-  fi
+  local actions
+  p2_env
   # After DEV_SECRET_OWNER, never before: two stores and no name leave phase 1's loops with nobody to run for.
   say "B's FAKE store (pm S5): a Jira token only, since no two stores may hold a GitHub token here (5.3, F3.1)"
   mu -n dev-system get secret "dev-secrets-$B_OWNER" >/dev/null 2>&1 || mu apply -f - >/dev/null <<EOF
@@ -390,6 +386,16 @@ EOF
     || mu -n dev-system create configmap dev-skills >/dev/null
   mu -n dev-system patch configmap dev-skills --type merge -p "$(json '({ metadata: { labels: { "dev.rancher.io/kind": "skills", [a[0]]: "p2" } }, data: {
     "skill__fake-p2-cluster": "---\nname: fake-p2-cluster\ndescription: FAKE-p2 cluster override, seeded for phase 2\n---\nFAKE-p2: the cluster override of this skill.\n" } })' "$LABEL")" >/dev/null
+}
+
+p2_env() {
+  local want="dev-secrets-$A_OWNER"
+  say "DEV_SECRET_OWNER names A's store on dev-api (pm B4), so R1 reads I5 and F3.2 NOT MET until R2 deletes it"
+  if [ "$(mu -n dev-system get deploy dev-api -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].env[?(@.name=="DEV_SECRET_OWNER")].value}')" != "$want" ]; then
+    mu -n dev-system annotate --overwrite deploy/dev-api "$LABEL=p2-DEV_SECRET_OWNER" >/dev/null
+    mu -n dev-system set env deploy/dev-api -c api "DEV_SECRET_OWNER=$want" >/dev/null
+    mu -n dev-system rollout status deploy/dev-api --timeout=300s >&2
+  fi
 }
 
 # A's, through Workbench's own routes as A (an administrator), before R1.
@@ -536,6 +542,7 @@ case "$WHAT" in
   p2) p2_d; p2_a ;;
   p2-c) p2_c ;;
   p2-c-confluence) p2_c_confluence ;;
+  p2-env) p2_env ;;
   p2-show) p2_show ;;
   testbed) testbed ;;
   s6) s6 ;;

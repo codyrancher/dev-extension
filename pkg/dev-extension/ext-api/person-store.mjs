@@ -3,16 +3,14 @@
 // for whom.
 //
 // - personKey(owner): whom an owner name is, as one key, since dev-api names one person by more than one name (a page
-//   by the store its names find, a loop by the standing owner, a workspace by its label): their user id, or in R1 the
-//   standing person's name when it is no user's.
-// - storeOf(owner): the person's record (`dev-u-<id>/person`, read by name), then their store by name: `dev-u-<id>/
-//   secrets` once the record's `moved` names `secrets`. Until then, R1 reads today's LIST of `dev-system` stores, the
-//   ones named for this person alone, and counts it in `borrowed.oldStore`; R2 takes that `list` away (P2.15). A call
-//   that names nobody reads no store at all.
+//   by the store its names find, a loop by its person, a workspace by its label): their Rancher user id. A name that
+//   is no user's is nobody.
+// - storeOf(owner): the person's record (`dev-u-<id>/person`, read by name), then their store by name,
+//   `dev-u-<id>/secrets`, once the record's `moved` names `secrets`. Nothing else: since R2 (P2.15, S18) this service
+//   cannot list `dev-system`'s Secrets, so a person with no record, or a call that names nobody, reads no store.
 // - dirOf(owner): the folder of their GitHub store, from the record's `githubStore` as this pod mounts it. The adopted
 //   person keeps today's `.github-store`; anyone else has `<home>/github-store`, even before their record is made,
-//   since that is where the record will point. In R1, before Finish, phase 1's standing person (DEV_SECRET_OWNER,
-//   else the only store) keeps today's folder, counted in `borrowed.legacyPlace`.
+//   since that is where the record will point.
 // - A record counts only in a namespace labeled for its user and in no project, as dev-api's person-record.mjs
 //   (personRecordNamespaceTrusted) holds: a project owner can make a namespace of a free name and grant this account
 //   a read in it, and a record planted there could point a person's calls at another person's folder.
@@ -21,9 +19,12 @@
 // - extPersonGithub: one GitHub store per person, and what the routes call, which answers from the store of the
 //   person the request names.
 //
+// R1's fallbacks went in R2: the `dev-system` LIST, the standing person (dev-api's env and header naming them, else the
+// only store) and its folder, and a change stream that names nobody. `/system/credentials` still answers `borrowed`,
+// every count 0, for a verifier that reads it.
+//
 // Inlined into server.mjs by scripts/gen-ext-api.mjs, so every top-level name starts with `extPerson` or
-// `EXT_PERSON_`. The apiserver (`k8s`), whose user id an owner name is (`personOf`), the stores' LIST and a hash are
-// handed in.
+// `EXT_PERSON_`. The apiserver (`k8s`), whose user id an owner name is (`personOf`) and a hash are handed in.
 import {
   personIdCanonical, personIdNamespace, PERSON_ID_RECORD, PERSON_ID_STORE_SECRET,
 } from '../person-id.mjs';
@@ -37,7 +38,7 @@ const EXT_PERSON_NODE_WORKSPACES = '/var/lib/rancher/dev-workspaces';
 /** A record and a moved store are each read again after this; a call that missed its key reads again after the second. */
 const EXT_PERSON_HOLD_MS = 60_000;
 const EXT_PERSON_MISS_MS = 2_000;
-/** What R2 deletes, as `borrowed` counts it (pm S7). */
+/** What R1 borrowed and R2 deleted, as `borrowed` counted it (pm S7): each 0 since. */
 export const EXT_PERSON_BORROWED = ['oldStore', 'legacyPlace', 'ownerlessStream', 'secretOwnerHeader'];
 /** The services whose calls are a person's (I4). */
 export const EXT_PERSON_SERVICES = ['github', 'jira', 'confluence'];
@@ -98,19 +99,16 @@ export function extPersonStoreDir(record, today = `${ EXT_PERSON_STORE_MOUNT }/i
 
 /**
  * The people, as this service reads them. Handed in: `k8s(path)` (throwing with `status`), `personOf(owner)` (a user
- * id or ''), `list(fresh)` (R1's held LIST of `dev-system` stores, null in R2), `envOwner` (this process's own
- * DEV_SECRET_OWNER, R1), `hash(text)` (sha256, hex), `dir` (today's items folder) and `now()`.
+ * id or ''), `hash(text)` (sha256, hex), `dir` (today's items folder) and `now()`.
  */
 export function extPersonStoresFor({
-  k8s, personOf, list = null, envOwner = '', hash, dir, now = () => Date.now(),
+  k8s, personOf, hash, dir, now = () => Date.now(),
 }) {
   const since = new Date(now()).toISOString();
-  const borrowed = Object.fromEntries(EXT_PERSON_BORROWED.map((kind) => [kind, 0]));
   const byPerson = Object.fromEntries(EXT_PERSON_SERVICES.map((s) => [s, {}]));
   const personless = Object.fromEntries(EXT_PERSON_SERVICES.map((s) => [s, 0]));
   const records = new Map();
   const moved = new Map();
-  let heardOwner = '';
   // A 403 is a Role that does not grant the read (yet): read as nothing there, never as an error that stops a call.
   const get = (path) => k8s(path).catch((e) => ([403, 404].includes(Number(e?.status)) ? null : Promise.reject(e)));
 
@@ -137,65 +135,19 @@ export function extPersonStoresFor({
     });
   }
 
-  /** R1's standing person, before Finish: DEV_SECRET_OWNER, else the one dev-api last named, else the only store. */
-  async function legacyOwner() {
-    const named = String(envOwner || heardOwner || '').replace(/^dev-secrets-/, '');
-
-    if (named || !list) {
-      return named;
-    }
-    const items = (await Promise.resolve().then(() => list()).catch(() => null))?.items || [];
-
-    return items.length === 1 ? String(items[0]?.metadata?.name || '').replace(/^dev-secrets-/, '') : '';
-  }
-
-  /**
-   * Whom `owner` names: `{ key, userId }`, the key being their user id, or (R1 only) `name:<owner>` for the standing
-   * person when their name is no Rancher user's, as a store made before onboarding may be. Null for nobody.
-   */
+  /** Whom `owner` names: `{ key, userId }`, the key being their user id. Null for nobody. */
   async function personKey(owner) {
     const userId = owner ? await personOf(owner) : '';
 
-    if (userId) {
-      return { key: userId, userId };
-    }
-
-    return owner && list && owner === await legacyOwner() ? { key: `name:${ owner }`, userId: '' } : null;
+    return userId ? { key: userId, userId } : null;
   }
 
   /** The store of the person `owner` names: `{ data }` of the Secret it is read from, or null. */
   async function storeOf(owner, fresh = false) {
     const who = await personKey(owner);
+    const record = who ? await recordOf(who.userId, fresh) : null;
 
-    if (!who) {
-      return null;
-    }
-    const record = who.userId ? await recordOf(who.userId, fresh) : null;
-
-    if (record?.active && record.moved.includes('secrets')) {
-      return held(moved, who.userId, fresh, () => get(`/api/v1/namespaces/${ personIdNamespace(who.userId) }/secrets/${ PERSON_ID_STORE_SECRET }`));
-    }
-    if (!list) {
-      return null;
-    }
-    // R1: their stores are still in dev-system, under any name of theirs: the canonical one first, then the one they
-    // were asked by, then any other, each key from the first that has it. Nobody else's is read.
-    const names = [who.userId ? personIdCanonical(who.userId) : '', owner].filter(Boolean);
-    const found = [];
-
-    for (const item of (await list(fresh))?.items || []) {
-      const name = String(item?.metadata?.name || '').replace(/^dev-secrets-/, '');
-
-      if (names.includes(name) || (who.userId && await personOf(name) === who.userId)) {
-        found.push({ rank: names.includes(name) ? names.indexOf(name) : names.length, data: item.data || {} });
-      }
-    }
-    if (!found.length) {
-      return null;
-    }
-    borrowed.oldStore += 1;
-
-    return { data: Object.assign({}, ...found.sort((a, b) => b.rank - a.rank).map((one) => one.data)) };
+    return record?.active && record.moved.includes('secrets') ? held(moved, who.userId, fresh, () => get(`/api/v1/namespaces/${ personIdNamespace(who.userId) }/secrets/${ PERSON_ID_STORE_SECRET }`)) : null;
   }
 
   /** The items folder of `owner`'s GitHub store, or '' when the name is nobody's. */
@@ -205,41 +157,15 @@ export function extPersonStoresFor({
     if (!who) {
       return '';
     }
-    const record = who.userId ? await recordOf(who.userId) : null;
-    const recorded = record?.active ? extPersonStoreDir(record, dir) : '';
+    const record = await recordOf(who.userId);
 
-    if (recorded) {
-      return recorded;
-    }
-    // Before Finish the standing person keeps today's folder, which Finish then records as theirs.
-    const legacy = record?.active ? '' : await legacyOwner();
-
-    if (legacy && (legacy === owner || (who.userId && await personOf(legacy) === who.userId))) {
-      borrowed.legacyPlace += 1;
-
-      return dir;
-    }
-
-    return who.userId ? `${ EXT_PERSON_USERS_MOUNT }/${ who.userId }/github-store/items` : '';
+    return (record?.active && extPersonStoreDir(record, dir)) || `${ EXT_PERSON_USERS_MOUNT }/${ who.userId }/github-store/items`;
   }
 
   return {
     personKey,
     storeOf,
     dirOf,
-    legacyOwner,
-    count(kind) {
-      if (kind in borrowed) {
-        borrowed[kind] += 1;
-      }
-    },
-    /** What dev-api sent beside the person: its DEV_SECRET_OWNER (R1 only), kept for legacyOwner and counted. */
-    heard(secretOwner) {
-      if (typeof secretOwner === 'string' && secretOwner) {
-        heardOwner = secretOwner;
-        borrowed.secretOwnerHeader += 1;
-      }
-    },
     /**
      * One outbound call of `service` (github, jira, confluence) made for `owner`, '' for nobody. Counted by whom the
      * name is, so one person named two ways is one count; answers once it is counted.
@@ -259,7 +185,7 @@ export function extPersonStoresFor({
       byPerson[service][key] = (byPerson[service][key] || 0) + 1;
     },
     /** /system/credentials' `borrowed`, with `since` (pm S7). */
-    report: () => ({ since, ...borrowed }),
+    report: () => ({ since, ...Object.fromEntries(EXT_PERSON_BORROWED.map((kind) => [kind, 0])) }),
     /** /system/calls' `byPerson` and `personless`, since `since`. */
     calls: () => ({ since, byPerson: structuredClone(byPerson), personless: { ...personless } }),
   };
@@ -280,8 +206,6 @@ const EXT_PERSON_GITHUB_CALLS = [
  */
 export function extPersonGithub({ people, make, asking }) {
   const stores = new Map();
-  /** Who last said what is wanted: R1's change stream follows them when dev-api names nobody on it. */
-  let wantedBy = '';
 
   async function storeFor(owner, loops = true) {
     const who = owner ? await people.personKey(owner) : null;
@@ -321,33 +245,14 @@ export function extPersonGithub({ people, make, asking }) {
 
   return {
     ...service,
-    async wanted(body) {
-      const owner = named();
-      const one = await storeFor(owner);
-
-      wantedBy = owner;
-
-      return one.wanted(body);
-    },
-
-    /**
-     * The person's change stream. R1 only: a stream that names nobody, as dev-api before phase 2 opens it, follows
-     * whoever last said what is wanted, else the standing person, counted; R2 has no standing person to follow.
-     */
+    wanted: async(body) => (await storeFor(named())).wanted(body),
+    /** The change stream of the person the request names (ext-http.mjs refuses one that names nobody). */
     stream(send) {
-      const owner = String(asking().owner || '');
       let close = null;
       let closed = false;
-      const whose = owner ? Promise.resolve(owner) : people.legacyOwner().then((legacy) => {
-        if (wantedBy || legacy) {
-          people.count('ownerlessStream');
-        }
 
-        return wantedBy || legacy;
-      });
-
-      whose.then((who) => (who ? storeFor(who) : null)).then((one) => {
-        if (one && !closed) {
+      Promise.resolve().then(() => storeFor(named())).then((one) => {
+        if (!closed) {
           close = one.stream(send);
         }
       }, () => {});
@@ -365,7 +270,6 @@ export function extPersonGithub({ people, make, asking }) {
       return one ? one.token(owner) : '';
     },
     tokens: () => [...stores.values()].flatMap((held) => held.service.tokens()),
-    heard:  (context) => people.heard(context?.secretOwner),
     // Each person's loops start with their first call, so there is nothing to start for nobody.
     start:  () => {},
     stop:   () => stores.forEach((held) => held.service.stop()),

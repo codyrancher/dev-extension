@@ -48,13 +48,8 @@ import { callCounter, k8sCall, shapeOf } from '../call-counter.mjs';
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = 'https://kubernetes.default.svc';
 const SA = '/var/run/secrets/kubernetes.io/serviceaccount';
-const NAMESPACE = process.env.DEV_SYSTEM_NAMESPACE || 'dev-system';
 /** Where the store's items are kept: the hostPath dev-api kept them on, so nothing was lost in the move. */
 const STORE_DIR = process.env.GITHUB_STORE_DIR || '/github-store/items';
-/** One LIST of the stores, shared by every key and caller for this long: a Settings save is seen within it. */
-const SECRETS_HOLD_MS = 30_000;
-/** A key missing from the held LIST is looked for in a new one held no longer than this: a token saved a moment ago. */
-const SECRETS_MISS_MS = 2_000;
 /**
  * Where Jira and Confluence are: the cluster's `jiraBase` and `confluenceBase` settings (dev-settings.mjs), with the
  * names dev-api read before step B2 (DEV_JIRA_BASE, DEV_CONFLUENCE_BASE) winning, so a Deployment that set them still
@@ -89,10 +84,8 @@ const asking = new AsyncLocalStorage();
 const people = extPersonStoresFor({
   k8s,
   personOf,
-  list:     (fresh) => secretStores(fresh),
-  envOwner: process.env.DEV_SECRET_OWNER || '',
-  hash:     (text) => crypto.createHash('sha256').update(text).digest('hex'),
-  dir:      STORE_DIR,
+  hash: (text) => crypto.createHash('sha256').update(text).digest('hex'),
+  dir:  STORE_DIR,
 });
 
 function keyOfCall(method, url) {
@@ -169,30 +162,6 @@ const settingsRefresh = devSettingsReader({ get: (p) => k8s(p), env: process.env
 
 settingsRefresh().catch(() => {});
 setInterval(() => settingsRefresh().catch(() => {}), 30_000).unref?.();
-
-/**
- * The per-person secret stores still in dev-system, one LIST held for SECRETS_HOLD_MS; a failed LIST is not kept.
- * `fresh` is a caller that did not find its key in the held one: it gets a LIST at most SECRETS_MISS_MS old. Read
- * only for a person whose record does not name `secrets` yet (person-store.mjs), and gone in R2.
- */
-let secretsHeld = { at: 0, value: null, loading: null };
-
-function secretStores(fresh = false) {
-  if (secretsHeld.value && Date.now() - secretsHeld.at < (fresh ? SECRETS_MISS_MS : SECRETS_HOLD_MS)) {
-    return Promise.resolve(secretsHeld.value);
-  }
-  secretsHeld.loading ||= k8s(`/api/v1/namespaces/${ NAMESPACE }/secrets?labelSelector=${ encodeURIComponent('dev.rancher.io/kind=secrets') }`)
-    .then((value) => {
-      secretsHeld = { at: Date.now(), value, loading: null };
-
-      return value;
-    })
-    .finally(() => {
-      secretsHeld.loading = null;
-    });
-
-  return secretsHeld.loading;
-}
 
 /*
  * One GitHub store per person (multi-user phase 2, P2.5, person-store.mjs's extPersonGithub): their items in their own
@@ -330,7 +299,7 @@ const server = http.createServer(extHttpHandler({
   confluence,
   connections,
   auth,
-  // What R2 deletes, counted where the verifier reads it (pm S7).
+  // What R1 borrowed, each 0 since R2, where the verifier reads it (pm S7).
   credentials: { ...credentials, report: () => ({ ...credentials.report(), borrowed: people.report() }) },
   // Each person's service calls beside the minute counts (I4): `byPerson` and `personless`.
   calls:       { report: (minutes) => ({ ...outboundCalls.report(minutes), ...people.calls() }) },

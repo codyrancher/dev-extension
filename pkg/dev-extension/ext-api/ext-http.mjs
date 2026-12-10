@@ -8,8 +8,7 @@
 // Whose request it is travels in `x-dev-owner`, the person dev-api acts for, believed only from an
 // allowed caller. Since multi-user phase 2 (version 8) it is the only thing that chooses whose token a
 // GitHub, Jira or Confluence call is made with, and whose GitHub store answers it: a call to any of
-// them that names nobody is refused before any store is read (S18). `x-dev-secret-owner`, dev-api's
-// DEV_SECRET_OWNER, is still read in R1, only counted and for the change stream (person-store.mjs).
+// them that names nobody is refused before any store is read (S18), the change stream included since R2.
 //
 // No answer carries a token, but for the credential routes (step B3). The service never puts one in
 // any other answer, and `send` checks anyway: a JSON answer holding the text of any token this
@@ -361,16 +360,10 @@ export function extHttpHandler({
       if (url.pathname.startsWith('/credentials/')) {
         return send(res, 403, { error: 'Credentials are given to a workspace\'s own account, and to no other caller.' }, { [EXT_HTTP_REFUSED]: '1' });
       }
-      const context = {
-        user:  allowed.user,
-        owner: extHttpOwner(req.headers['x-dev-owner']),
-        ...(req.headers['x-dev-secret-owner'] !== undefined ? { secretOwner: extHttpOwner(req.headers['x-dev-secret-owner']) } : {}),
-      };
+      const context = { user: allowed.user, owner: extHttpOwner(req.headers['x-dev-owner']) };
 
-      service.heard?.(context);
-      // R1's change stream may still name nobody (person-store.mjs says whose it follows then); every other call to a
-      // person's service names its person, or is answered with no token read and no call made.
-      if (!context.owner && EXT_HTTP_PERSON.test(url.pathname) && url.pathname !== '/github/stream') {
+      // A call to a person's service names its person, or is answered with no token read and no call made.
+      if (!context.owner && EXT_HTTP_PERSON.test(url.pathname)) {
         return send(res, 400, { error: EXT_PERSON_NOBODY, noPerson: true });
       }
 

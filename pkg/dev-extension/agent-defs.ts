@@ -16,7 +16,7 @@
 // and Resource triggers sections of dev-api/server.mjs).
 
 import {
-  devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, currentOwner, readMe,
+  devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, currentOwner, readMe, notMovedYet,
 } from './api';
 import { meRecordPlace } from './me-record.mjs';
 import { devApi } from './reviews';
@@ -240,13 +240,17 @@ export function defsOf(answer: Json): AgentDef[] | null {
 }
 
 /**
- * Where the person's definitions are read (multi-user P2.13): their own namespace once Finish moved them (GET /me's
- * `moved` has `automations`), as `automation-<name>`; dev-system's `dev-agent-<name>` until then.
+ * Where the person's definitions are read: their own namespace once Finish moved them (GET /me's `moved` has
+ * `automations`), as `automation-<name>`. Since multi-user R2 there is no other place: before then this answers 409.
  */
 async function defsPlace(): Promise<{ namespace: string; name: (name: string) => string }> {
   const namespace = meRecordPlace(await readMe(), await currentOwner(), 'automations');
 
-  return namespace ? { namespace, name: (name: string) => `automation-${ name }` } : { namespace: DEV_SYSTEM_NAMESPACE, name: defName };
+  if (!namespace) {
+    throw notMovedYet();
+  }
+
+  return { namespace, name: (name: string) => `automation-${ name }` };
 }
 
 /**

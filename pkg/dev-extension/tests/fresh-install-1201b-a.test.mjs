@@ -15,6 +15,10 @@ import {
   skillsRowAwaitingToken, skillsNoticeAfter, skillsRowOf, SKILLS_NOTICE_WAIT_MS, SKILLS_NOTICE_RETRY_MS,
 } from '../skills-row.mjs';
 import { githubService } from '../ext-api/github-service.mjs';
+import { extPersonStoresFor } from '../ext-api/person-store.mjs';
+import {
+  apiserver, seedRecord, sha, b64,
+} from './multiuser-p2-migrate-rig.mjs';
 import { inboxItems, INBOX_SETTLE_MS } from '../inbox-items.mjs';
 import {
   signinLinkAge, signinKeptOf, signinKeepable, signinResume, signinAlive, agentSigninRow, SIGNIN_STEPS, SIGNIN_COPY,
@@ -69,7 +73,7 @@ test('N1: My Work reads the skills again when GitHub is saved and on Refresh, an
   assert.match(read('skills-gate.ts'), /Date\.now\(\) - held\.at > \(held\.failure \? 5_000 : 60_000\)/, 'a press a moment later reads again');
 });
 
-test('N1 and N7: external-services-api looks for a token it did not find in a new LIST, not one held half a minute', async() => {
+test('N1 and N7: external-services-api looks for a token it did not find in a new read of the store, not one held a minute', async() => {
   const TOKEN = 'ghp_fresh_install_DO_NOT_PRINT_0001';
   const store = { metadata: { name: 'dev-secrets-alice' }, data: { GH_TOKEN: Buffer.from(TOKEN).toString('base64') } };
   const lists = [];
@@ -91,10 +95,27 @@ test('N1 and N7: external-services-api looks for a token it did not find in a ne
   assert.deepEqual(lists, [false, true]);
   assert.equal(await svc.token(), TOKEN);
   assert.equal(lists.length, 2, 'a token found is held as before');
-  const server = read('ext-api/server.mjs');
+  assert.match(read('ext-api/server.mjs'), /store: +\(asked, fresh\) => people\.storeOf\(asked, fresh\),/, 'passed through to the person\'s store');
 
-  assert.match(server, /const SECRETS_MISS_MS = 2_000;/);
-  assert.match(server, /function secretStores\(fresh = false\) \{\n\s+if \(secretsHeld\.value && Date\.now\(\) - secretsHeld\.at < \(fresh \? SECRETS_MISS_MS : SECRETS_HOLD_MS\)\)/);
+  // Since R2 (P2.15) there is no LIST: the person's store is read by name, held a minute, and a miss reads one held
+  // more than two seconds again.
+  const api = apiserver();
+  const clock = { now: 1_000_000 };
+  const at = '/api/v1/namespaces/dev-u-u-early1/secrets/secrets';
+  const saved = (data) => api.seed(at, { metadata: { name: 'secrets', namespace: 'dev-u-u-early1' }, data });
+  const people = extPersonStoresFor({
+    k8s: (p, init) => api.k8s(p, init), personOf: async(owner) => (owner === 'local---u-early1' ? 'u-early1' : ''), hash: sha, dir: '/github-store/items', now: () => clock.now,
+  });
+
+  seedRecord(api, { userId: 'u-early1', moved: ['secrets'] });
+  saved({});
+  assert.equal((await people.storeOf('local---u-early1')).data.GH_TOKEN, undefined);
+  saved({ GH_TOKEN: b64(TOKEN) });
+  clock.now += 1_000;
+  assert.equal((await people.storeOf('local---u-early1', true)).data.GH_TOKEN, undefined, 'a store read a second ago is new enough');
+  clock.now += 1_500;
+  assert.equal((await people.storeOf('local---u-early1')).data.GH_TOKEN, undefined, 'held for a call that found what it wanted');
+  assert.equal((await people.storeOf('local---u-early1', true)).data.GH_TOKEN, b64(TOKEN), 'read again for one that did not');
 });
 
 // ── N2: the bell right after setup ─────────────────────────────────────────────────────────────
