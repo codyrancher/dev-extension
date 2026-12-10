@@ -31,12 +31,14 @@
 //   namespace        where the stores and preference documents are, dev-system
 //   secretOwner      DEV_SECRET_OWNER, '' when unset
 //   nothing()        whether there is nothing to adopt (server.mjs's rule for GET /me's `finish`)
-//   counts()         /system/counts' snapshot, for what the sheet shows becoming theirs (optional)
+//   owners()         the owners migration's deps, for whose each workspace, conversation and automation becomes (optional)
+//   legacyNotes()    how many notes the old place holds (optional); with owners(), what the sheet shows becoming theirs
 //   mounts()         dev-api's own mounts, personRecordMounts of its Deployment
 //   fs, reader       for personEnsure: the node, and external-services-api's ServiceAccount
 //   by, person       the runner's: who planned or applied it (an owner name), and the sheet's pick (a user id)
 import { personIdCanonical, personIdNamespace, personIdOf, personIdValid, PERSON_ID_RECORD } from '../person-id.mjs';
 import { migrateP2Short } from './migrate-p2.mjs';
+import { migrateP2OwnersWant, MIGRATE_P2_OWNERS_CLUSTER_WIDE } from './migrate-p2-owners.mjs';
 import {
   personEnsure, personRecordActive, personRecordBody, personRecordLegacyPlaces, personRecordNamespaceTrusted, personRecordParse, personRecordsFrom,
   PERSON_RECORD_AGENT_POD, PERSON_RECORD_SELECTOR,
@@ -130,6 +132,37 @@ function migrateP2PersonOwnerOf(object, prefix, users) {
   const id = personIdOf(named, users);
 
   return id ? personIdCanonical(id) : named ? '?' : '';
+}
+
+/** The owners migration's kinds that are tiles of the sheet's, by the same name. */
+const MIGRATE_P2_PERSON_TILES = ['conversations', 'automations'];
+
+/**
+ * What the sheet shows becoming the person's (design 2.1's tiles), for `userId`, '' before the chooser's pick: only what
+ * they take over (N=24). The notes in the old place; and each workspace, conversation and automation that is theirs
+ * once the owners migration has run: one with no owner that its rule gives the adopted person, or one already theirs
+ * by any name. Another person's owned records, and the notes in their own home, are never counted.
+ */
+async function migrateP2PersonAdopts(deps, { userId, users, instances }) {
+  const maybe = (load) => Promise.resolve().then(load).catch(() => null);
+  // `true` for what goes to whoever is adopted; else whether the owner it keeps or gets is this person.
+  const theirs = (named) => (named ? !!userId && personIdOf(named, users) === userId : true);
+  const owners = await maybe(() => deps.owners?.());
+  const counts = { notes: await maybe(() => deps.legacyNotes?.()) };
+  const workspaces = (instances?.items || []).filter((i) => {
+    const name = String(i?.metadata?.name || '');
+
+    return name && i.metadata.labels?.['dev.rancher.io/workspace'] === name && !MIGRATE_P2_OWNERS_CLUSTER_WIDE.includes(name);
+  });
+
+  counts.workspaces = workspaces.filter((i) => theirs(String(i.metadata.labels?.['dev.rancher.io/owner'] || ''))).length;
+  for (const kind of (owners?.kinds || []).filter((k) => MIGRATE_P2_PERSON_TILES.includes(k.kind))) {
+    const records = await maybe(() => kind.list());
+
+    counts[kind.kind] = records && records.filter((r) => theirs(String(r.owner || '') || String(migrateP2OwnersWant(r, owners)?.owner || ''))).length;
+  }
+
+  return Object.fromEntries(Object.entries(counts).filter(([, n]) => Number.isInteger(n) && n > 0));
 }
 
 /** The plan: reads and writes nothing. */
@@ -241,9 +274,7 @@ async function migrateP2PersonPlan(deps) {
   if (unplaced) {
     notes.push('Some owner labels name nobody on this Rancher, so they are nobody\'s new item; the owners migration reads them.');
   }
-  const snapshot = (await maybe(() => deps.counts?.()))?.counts || {};
-  const adopts = Object.fromEntries([['notes', snapshot.notes], ['conversations', snapshot.conversationRows], ['automations', snapshot.automations]]
-    .filter(([, n]) => Number.isInteger(n) && n > 0));
+  const adopts = await migrateP2PersonAdopts(deps, { userId: chosen, users, instances });
 
   return {
     items:      [adopt, ...others.map((id) => ({

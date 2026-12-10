@@ -27,6 +27,9 @@ export const FINISH_UPDATE_TILES = [
   ['connections', 'connection', 'connections'],
 ];
 
+/** The tiles person-adopt counts for the person adopted (migrate-p2-person.mjs, `adopts`). */
+const FINISH_UPDATE_TILE_ADOPTED = ['workspaces', 'conversations', 'notes', 'automations'];
+
 /** A step's `count` kind that is a tile's by another name: the owners step counts workspaces by their object. */
 const FINISH_UPDATE_TILE_SAME = { appinstances: 'workspaces' };
 
@@ -141,16 +144,23 @@ export function finishUpdateNeedsOf(annotation) {
 /**
  * What becomes the adopted person's, by tile kind, from each planned entry's `count` (the module's count of what its
  * plan moves). Two entries may count the same kind, so each kind takes the largest; kinds with none are left out.
+ * person-adopt counts only what the person takes over; the owners and automation steps count every person's records
+ * they move, other people's too, so once person-adopt has a count its kinds are its alone (N=24).
  */
 export function finishUpdateTiles(migrations) {
   const tiles = {};
   const shown = new Set(FINISH_UPDATE_TILES.map(([kind]) => kind));
+  const list = Array.isArray(migrations) ? migrations : [];
+  const adopt = list.find((e) => e?.name === 'person-adopt' && e.count && typeof e.count === 'object');
 
-  for (const e of Array.isArray(migrations) ? migrations : []) {
+  for (const e of list) {
     for (const [counted, value] of Object.entries(e?.count && typeof e.count === 'object' ? e.count : {})) {
       const kind = FINISH_UPDATE_TILE_SAME[counted] || counted;
       const n = Number(value);
 
+      if (adopt && e !== adopt && FINISH_UPDATE_TILE_ADOPTED.includes(kind)) {
+        continue;
+      }
       if (shown.has(kind) && Number.isInteger(n) && n > 0 && n > (tiles[kind] || 0)) {
         tiles[kind] = n;
       }
