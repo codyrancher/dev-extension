@@ -41,6 +41,7 @@ import {
 import { watch } from '../../events';
 import { STATUS_PATH, duration, stamp } from '../../automations';
 import { exitNote } from '../../dev-api/automation-rules.mjs';
+import { RUN_LIVE_STATES, runStateWord, runStateTone } from '../../automation-run-state.mjs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, AGENT_EDIT_ROUTE, DEV_API_IN_CLUSTER, SETTINGS_ROUTE
 } from '../../config/constants';
@@ -169,7 +170,7 @@ export default {
       return (this.open?.runs || []).map((run) => ({
         key:     run.id,
         run,
-        state:   run.state === 'requested' ? 'queued' : run.state,
+        state:   runStateWord(run.state),
         when:    stamp(run.startedAt),
         trigger: this.runTrigger(run),
         outcome: this.runOutcome(run),
@@ -187,7 +188,7 @@ export default {
     rows() {
       return this.agents.map((def) => {
         const runs = this.status.runs?.[def.name] || [];
-        const live = runs.filter((r) => ['requested', 'starting', 'running', 'waiting'].includes(r.state)).length;
+        const live = runs.filter((r) => RUN_LIVE_STATES.includes(r.state)).length;
         const last = runs[0] || null;
         const kind = def.action === 'script' ? 'script' : 'agent';
 
@@ -422,22 +423,10 @@ export default {
       return run ? (run.result || run.note || '') : '';
     },
 
-    runStateTone(state) {
-      if (state === 'done') {
-        return 'done';
-      }
-      if (state === 'failed') {
-        return 'error';
-      }
-      if (state === 'running' || state === 'starting') {
-        return 'accent';
-      }
-      if (state === 'waiting' || state === 'requested') {
-        return 'attention';
-      }
+    /** A run's state as a tone and a word (automation-run-state.mjs): a run that did not run is "didn't run", idle. */
+    runStateTone,
 
-      return 'muted';
-    },
+    runStateWord,
   },
 };
 </script>
@@ -569,7 +558,7 @@ export default {
                 weight="semibold"
                 :tone="runStateTone(row.last.state)"
               >
-                {{ row.last.state === 'requested' ? 'queued' : row.last.state }}
+                {{ runStateWord(row.last.state) }}
               </UiText>
               <UiText
                 size="xs"

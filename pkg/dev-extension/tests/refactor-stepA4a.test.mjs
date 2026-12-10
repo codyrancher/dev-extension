@@ -1038,11 +1038,13 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
   assert.match(agent, /await queueFirstMessage\(id, prompt\);\n\s+await markOrigin\(id, 'api'\);\n\s+await conversationPaneStart\(id, '', \{ patient: true \}\);/);
   assert.equal([...agent.matchAll(/podExec\(|inAgent\(|\/seed\/shell\.sh/g)].length, 0);
   // What still execs in the agent pod, and nothing else: agents-api's own start, an automation's
-  // script, the tree removal, plan usage and housekeeping. None of it is a lifecycle verb, a pane
+  // script and its person's credential, the tree removal, plan usage and housekeeping. None of it is a lifecycle verb, a pane
   // started or a message typed: those are agents-api's routes since A5a (refactor-stepA5a.test.mjs).
   assert.deepEqual(agentExecSites(), {
     agentsApiClient:         ['state-api.sh'],
     startAutoRun:            ['sh -c'],
+    // Multi-user N=17: the run's person's Rancher credential, written before either kind of run (F29.2).
+    autoCredential:          ['rancher-credential.sh'],
     stopAutoRun:             ['sh -c'],
     inAgent:                 ['argv'],
     // removeTree's own capture-and-remove script went in step 21: housekeeping.mjs keeps the artifacts

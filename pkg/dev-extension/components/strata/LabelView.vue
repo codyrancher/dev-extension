@@ -115,7 +115,7 @@ function goToNotes() {
   </Stack>
   <UiEmptyState
     v-else-if="!label"
-    icon="icon-tag"
+    icon="icon-tag-alt"
     title="You can't open this label"
     description="It isn't here, or it isn't yours."
     fill

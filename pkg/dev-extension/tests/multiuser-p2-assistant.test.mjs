@@ -104,7 +104,7 @@ function rig({ conversations = {} } = {}) {
   }, [
     line('const reviewStore = '), slice('partsPerson'), slice('partsAt'), slice('partsRoot'), slice('personOwns'), slice('autoAdopted'), slice('autoTakes'),
     line('const assistantFile = '), slice('assistantChange'), slice('assistantFromEvents'), line('const assistantAsksFile = '), line('const partsOwner = '),
-    slice('assistantCapToday'), slice('assistantAskMade'), slice('assistantRunMoved'), slice('readStoreDoc'), slice('writeStoreDoc'),
+    slice('assistantCapToday'), slice('assistantAskMade'), line('const AUTO_SKIPPED = '), slice('assistantRunMoved'), slice('readStoreDoc'), slice('writeStoreDoc'),
     `const feed = ${ route("['GET', /^\\/assistant$/,") };`,
   ].join('\n'), ['assistantFromEvents', 'assistantCapToday', 'assistantAskMade', 'assistantRunMoved', 'feed']);
   const loop = (person, fn) => people.run(person, fn);

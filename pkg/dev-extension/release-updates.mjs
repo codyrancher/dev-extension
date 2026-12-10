@@ -652,7 +652,8 @@ export function releaseUpdatesView(facts) {
   };
 
   view.second = [checked].filter(Boolean);
-  // After an update's Finish, in R1: its Undo, which opens the Finish sheet in its Undo state (design 2.1).
+  // After an update's Finish, in R1: its Undo, which opens the Finish sheet in its Undo state (design 2.1). Offered until
+  // the next version is installed (M7), so with one available too, after Version history as when there is none.
   const undoFinish = admin && finishUpdateUndoable(f.migrations) ? { id: 'finish-undo', label: 'Undo finishing the update…' } : null;
 
   switch (state) {
@@ -697,7 +698,7 @@ export function releaseUpdatesView(facts) {
         view.blocks.push(agent);
       }
       view.face = face('update', `Update to ${ newest.version }`, 'primary');
-      view.caret = caretOf([{ id: 'not-now', label: 'Not now' }, check, history_], [goBack]);
+      view.caret = caretOf([{ id: 'not-now', label: 'Not now' }, check, history_, undoFinish], [goBack]);
     } else {
       view.blocks.push({ kind: 'note', text: 'A Rancher administrator can install it.' });
       view.face = face('copy-available', 'Copy a note for your administrator');
@@ -875,7 +876,7 @@ export function releaseUpdatesView(facts) {
       view.target = offer.version;
     }
     view.face = later(ours, installed) ? face('reload', 'Reload page', 'primary') : offer ? { ...face('update', `Update to ${ offer.version }`, 'primary'), version: offer.version } : face('check', 'Check for updates');
-    view.caret = caretOf([left ? { id: 'try-again', label: `Try ${ left } again`, version: left } : null, { id: 'resume', label: 'Resume updates' }, later(ours, installed) || offer ? check : null, history_], [ranHere.find((v) => v !== to) ? { id: 'go-back', label: `Go back to ${ ranHere.find((v) => v !== to) }…`, version: ranHere.find((v) => v !== to) } : null]);
+    view.caret = caretOf([left ? { id: 'try-again', label: `Try ${ left } again`, version: left } : null, { id: 'resume', label: 'Resume updates' }, later(ours, installed) || offer ? check : null, history_, undoFinish], [ranHere.find((v) => v !== to) ? { id: 'go-back', label: `Go back to ${ ranHere.find((v) => v !== to) }…`, version: ranHere.find((v) => v !== to) } : null]);
     break;
   }
   case 'paused':
@@ -896,7 +897,7 @@ export function releaseUpdatesView(facts) {
     view.blocks.push({ kind: 'note', text: `Workbench stays on ${ installed } until you press Resume updates.` });
     view.blocks.push({ kind: 'note', text: RELEASE_UPDATES_RESUME_NOTE });
     view.face = face('resume', 'Resume updates', 'primary');
-    view.caret = caretOf([newest ? { id: 'update', label: `Update to ${ newest.version }`, version: newest.version } : null, check, history_]);
+    view.caret = caretOf([newest ? { id: 'update', label: `Update to ${ newest.version }`, version: newest.version } : null, check, history_, undoFinish]);
     view.pausedBy = who(track.holdBy);
     break;
   }

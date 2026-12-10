@@ -145,6 +145,8 @@ export default {
   &--tone-waiting   { color: var(--status-waiting); }
   &--tone-error     { color: var(--status-error); }
   &--tone-info      { color: var(--status-info); }
+  // A state that is settled and asks nothing: an automation's run that did not run.
+  &--tone-idle      { color: var(--status-idle); }
 
   &--mono {
     font-family: var(--mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);

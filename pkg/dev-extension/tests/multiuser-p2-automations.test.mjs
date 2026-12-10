@@ -89,7 +89,7 @@ function rig({ records = [recordA, recordC], defs = [cm('dev-u-u-a', def('review
     legacy:  { paths: { automations: `${ NODE }/dev-workspaces/.automations` } },
     mounts:  { workspaces, users, nodeWorkspaces: `${ NODE }/dev-workspaces` },
   });
-  const said = { pods: 0, env: [] };
+  const said = { pods: 0, env: [], credentials: [] };
   const AUTO_DIR = path.join(workspaces, '.automations');
   const fns = built({
     AUTO_DIR,
@@ -121,6 +121,13 @@ function rig({ records = [recordA, recordC], defs = [cm('dev-u-u-a', def('review
       return { metadata: { namespace: 'dev-agents', name: 'agent-0' } };
     },
     podExec:             async() => 'STARTED',
+    // The person's credential, asked for by user id before any run (multiuser-p2-run-credential.test.mjs has the rest).
+    autoCredential:      async(pod, userId) => {
+      said.credentials.push(userId);
+
+      return '';
+    },
+    wsPersonId:          async() => '',
     envFile:             (vars) => {
       said.env.push(vars);
 
@@ -144,7 +151,7 @@ function rig({ records = [recordA, recordC], defs = [cm('dev-u-u-a', def('review
   }, [
     slice('partsPerson'), line('const partsOwner = '), slice('partsAt'), slice('personOwns'), slice('agentIsTheirs'),
     line('const AUTO_SHARED = '), line('const autoPeople = '), slice('autoOf'), statement('const auto = new Proxy('), slice('autoAdopted'), slice('autoTakes'),
-    line('const AUTO_NOT_THEIRS = '), line('const autoPath = '), slice('freshAutoState'), slice('autoReadJson'), slice('autoWriteJson'), slice('autoDiskMark'),
+    line('const AUTO_SKIPPED = '), line('const AUTO_NOT_THEIRS = '), line('const autoPath = '), slice('freshAutoState'), slice('autoReadJson'), slice('autoWriteJson'), slice('autoDiskMark'),
     slice('autoLoad'), slice('autoFresh'), slice('autoSaveState'), slice('autoAppend'), line('const autoMuted = '), slice('automationDefs'),
     slice('autoRuns'), slice('autoSaveRuns'), slice('updateAutoRun'), slice('eventBrief'), slice('newAutoRun'), slice('startAutoRun'),
     slice('recordAutoEvents'), slice('requestAutoRun'), slice('autoAs'), slice('ownersDropped'), slice('ownersEntryKind'), slice('ownersRunsKind'),
@@ -209,6 +216,7 @@ test('an event on A\'s poll runs only A\'s automations, and with A\'s Team; C\'s
   assert.equal((await r.as(recordA, () => r.autoRuns('review-mine'))).length, 1);
   assert.deepEqual(await r.as(recordC, () => r.autoRuns('review-mine')), [], 'C\'s automation of the same name saw nothing');
   assert.deepEqual(r.said.env.map((e) => e.TEAM), ['alice']);
+  assert.deepEqual(r.said.credentials, ['u-a'], 'run with A\'s Rancher credential');
 });
 
 test('a run for someone whose agent this is not is recorded as not run, with design B3\'s words, and nothing reaches the agent pod', async() => {
@@ -219,8 +227,9 @@ test('a run for someone whose agent this is not is recorded as not run, with des
   const [kept] = await r.as(recordC, () => r.autoRuns('review-mine'));
 
   assert.equal(kept.id, run.id);
-  assert.equal(kept.state, 'failed');
-  assert.equal(kept.note, 'Didn\'t run: your own agent isn\'t on this Rancher yet.');
+  // Design review W4: not `failed`, and the note without the state's own words (multiuser-p2-agent-own has the rest).
+  assert.equal(kept.state, 'skipped');
+  assert.equal(kept.note, 'Your own agent isn\'t on this Rancher yet.');
   assert.equal(r.said.pods, 0);
   // A's runs, from the same route as A.
   await r.as(recordA, () => r.requestAutoRun('review-mine'));
