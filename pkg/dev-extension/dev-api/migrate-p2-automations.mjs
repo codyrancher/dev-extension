@@ -11,9 +11,10 @@
 //
 // - apply (one copy): refuses a definition changed or gone since the plan (M2); writes the copy with the owner label,
 //   `written-by: migration:automation-defs` and the hash it wrote (MIGRATE_P2_AUTOMATIONS_WROTE); compares hashes. Over
-//   an existing copy it writes only while the copy still holds what this migration last wrote; a copy the person has
-//   saved since is kept and reported `kept-newer` with both hashes (pm round 3 B1). Its result keeps the old
-//   ConfigMap in `kept`.
+//   an existing copy the newest save wins, by migrateP2Newest against that hash (pm round 3 B1; pm N=24, M13): a copy
+//   the person has saved since is kept and reported `kept-newer`; a definition changed in the old place since, after
+//   an Undo, is copied, and reported `replaced` when the copy had changed too. Both report both hashes. Its result
+//   keeps the old ConfigMap in `kept`.
 // - restore: a copy is left where it is, so a save made in the new place survives Undo and a second Finish; a `moved`
 //   item takes `automations` out of the records it put it in.
 // - verify (M12): the copy is there with its owner label; the record still names `automations`.
@@ -28,7 +29,7 @@
 
 import { personIdCanonical, personIdNamespace, personIdOf, PERSON_ID_RECORD } from '../person-id.mjs';
 import { migrateP1Canonical } from './migrate-p1.mjs';
-import { migrateP2Short } from './migrate-p2.mjs';
+import { migrateP2Newest, migrateP2Short } from './migrate-p2.mjs';
 import {
   personRecordActive, personRecordBody, personRecordNamespaceTrusted, personRecordParse, personRecordsFrom, PERSON_RECORD_KINDS,
   PERSON_RECORD_SELECTOR,
@@ -247,20 +248,34 @@ async function migrateP2AutomationsCopy(item, deps) {
     data: { ...(source.data || {}) },
   });
 
+  let replaced = null;
+
   if (copy) {
     const held = migrateP2AutomationsDataHash(hash, copy.data);
+    // What the last copy wrote is what it read: a definition's data is copied whole. A person's save keeps the hash.
+    const copied = String(copy.metadata?.annotations?.[MIGRATE_P2_AUTOMATIONS_WROTE] || '');
+    const rule = migrateP2Newest({ source: item.hash, copied, target: held });
 
     // The same data under the wrong owner label is still written over: a copy is only ever read as its label says.
-    if (held === item.hash && copy.metadata?.labels?.[MIGRATE_P2_AUTOMATIONS_OWNER] === owner) {
+    if (rule === 'already' && copy.metadata?.labels?.[MIGRATE_P2_AUTOMATIONS_OWNER] === owner) {
+      // Both places came to hold this definition since the last copy: it is the one copied now, or a later save in the
+      // new place alone would be judged against the older hash and lose to this one at the next Finish.
+      if (copied !== item.hash) {
+        await k8s(`${ path }/${ item.target }`, {
+          method: 'PUT', body: JSON.stringify({ ...copy, metadata: { ...copy.metadata, annotations: { ...copy.metadata.annotations, [MIGRATE_P2_AUTOMATIONS_WROTE]: item.hash } } }),
+        });
+      }
+
       return {
         id: item.id, state: 'already', target: `${ into }/${ item.target }`, kept,
       };
     }
-    if (held !== item.hash && copy.metadata?.annotations?.[MIGRATE_P2_AUTOMATIONS_WROTE] !== held) {
+    if (rule === 'kept-newer') {
       return {
         id: item.id, state: 'already', why: 'kept-newer', hashes: { source: item.hash, target: held }, target: `${ into }/${ item.target }`, kept,
       };
     }
+    replaced = rule === 'replaced' ? { why: 'replaced', hashes: { source: item.hash, target: held } } : null;
     await k8s(`${ path }/${ item.target }`, { method: 'PUT', body: JSON.stringify(body(copy)) });
   } else {
     await k8s(path, { method: 'POST', body: JSON.stringify(body(null)) });
@@ -272,7 +287,7 @@ async function migrateP2AutomationsCopy(item, deps) {
   }
 
   return {
-    id: item.id, state: 'applied', target: `${ into }/${ item.target }`, kept,
+    id: item.id, state: 'applied', ...replaced, target: `${ into }/${ item.target }`, kept,
   };
 }
 

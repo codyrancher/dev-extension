@@ -179,7 +179,9 @@ test('the runner\'s hand-off: R2 ready while Finish stopped part way is not clai
   assert.deepEqual(cluster.writes(), [], 'no claim, no refresh, no upgrade');
   assert.deepEqual(cluster.log, [`GET ${ REPO }?link=index`, `GET ${ MIGRATIONS }`], 'the chart\'s needs, then the migrations, and nothing else');
   assert.ok(tab.steps().includes(`held: ${ R2 } needs secret-store, person-docs, automation-defs first`), tab.steps().join('\n'));
-  assert.deepEqual(tab.later, [5 * 60_000 + 1_000], 'it looks again in five minutes');
+  // The delay is `at - Date.now()`, so a clock tick between the two reads takes a millisecond or two off it.
+  assert.equal(tab.later.length, 1, 'it looks again once');
+  assert.ok(tab.later[0] <= 5 * 60_000 + 1_000 && tab.later[0] > 5 * 60_000 + 1_000 - 50, `it looks again in five minutes: ${ tab.later[0] }`);
   // Finish done: the next look installs it.
   const done = fakeCluster({ migrations: FINISHED });
   const next = await tabOf(done);

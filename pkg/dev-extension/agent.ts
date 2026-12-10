@@ -421,6 +421,23 @@ export function ensureAgent(): Promise<void> {
 }
 
 /**
+ * The agent's seed alone, which an update writes before the services (main.ts) while its Deployment still waits for them.
+ * Writing it rolls nothing: the pod template carries only agentBootVersion, and the ConfigMap volume takes the rest in
+ * place. Behind the services installer it was lost to a tab closed early, and nothing but a page writes it: on N=25
+ * the visit wrote all three services by 20:12:26 and closed at 20:12:28, leaving R2's seed under R1's dev-api until
+ * the next page.
+ */
+export function ensureAgentSource(): Promise<void> {
+  if (CHANNEL === 'live') {
+    return Promise.resolve();
+  }
+
+  const all = [...sharedSteps(), ...agentSteps()];
+
+  return ensureCurrent(all.filter((step) => step.id === 'agent-source'), all.map((step) => step.label).join(', '));
+}
+
+/**
  * The running agent pod - its name, and when it came up - or null while there isn't one.
  *
  * `Running` rather than `Ready` is not the distinction it is for an extension - this pod has no

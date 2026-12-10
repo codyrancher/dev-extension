@@ -344,6 +344,83 @@ test('Undo moves the reads back and keeps the copies; a save made there survives
   assert.equal((await runs.get('automation-defs')).body.count.automations, 2, 'counts compare equal');
 });
 
+test('M13: Finish again after an Undo keeps each definition\'s newest save: the old place\'s change after the Undo wins, a save only in the new place is kept', async() => {
+  const api = site();
+
+  api.put('dev-system', 'dev-agent-nightly', { 'agent.json': JSON.stringify({ name: 'nightly', action: 'script', script: 'FAKE nightly' }) },
+    { 'dev.rancher.io/kind': 'agent', 'dev.rancher.io/agent': 'nightly' });
+  const { runs, finish } = runner(api);
+  const save = (namespace, name, script) => {
+    const c = api.maps.get(`${ namespace }/${ name }`);
+
+    c.data['agent.json'] = JSON.stringify({ ...JSON.parse(c.data['agent.json']), script });
+  };
+
+  person(api, A, { adopted: true });
+  ownersApplied(api, A);
+  await finish();
+  // As the person, after Finish: definitions 1 and 2 saved in the new place (A's P2.9 writes keep the metadata).
+  save(`dev-u-${ A }`, 'automation-whoami', 'FAKE whoami saved in the new place');
+  save(`dev-u-${ A }`, 'automation-review-prs', 'FAKE review saved in the new place');
+  const ids = (await runs.get('automation-defs')).body.report.report.items.map((i) => i.id);
+
+  assert.equal((await runs.restore('automation-defs', { ids })).status, 202);
+  await runs.idle();
+  // After the Undo the old place is read again: definitions 2 and 3 change there.
+  save('dev-system', 'dev-agent-review-prs', 'FAKE review saved in the old place after Undo');
+  save('dev-system', 'dev-agent-nightly', 'FAKE nightly saved in the old place after Undo');
+  const left = ['dev-agent-review-prs', 'dev-agent-nightly', 'dev-agent-whoami'].map((name) => api.get('dev-system', name));
+  const entry = await finish();
+  const result = (name) => Object.values(resultsOf(entry)).find((r) => r.target === `dev-u-${ A }/automation-${ name }`);
+  const script = (name) => JSON.parse(api.get(`dev-u-${ A }`, `automation-${ name }`).data['agent.json']).script;
+
+  assert.equal(script('whoami'), 'FAKE whoami saved in the new place', 'definition 1, changed only in the new place, is kept');
+  assert.equal(result('whoami').why, 'kept-newer');
+  assert.equal(script('review-prs'), 'FAKE review saved in the old place after Undo', 'definition 2, changed in both, has the old place\'s');
+  assert.equal(result('review-prs').state, 'applied');
+  assert.equal(result('review-prs').why, 'replaced');
+  assert.notEqual(result('review-prs').hashes.source, result('review-prs').hashes.target);
+  assert.equal(script('nightly'), 'FAKE nightly saved in the old place after Undo', 'definition 3, changed only in the old place, is copied');
+  assert.deepEqual({ state: result('nightly').state, why: result('nightly').why }, { state: 'applied', why: undefined });
+  assert.deepEqual(['dev-agent-review-prs', 'dev-agent-nightly', 'dev-agent-whoami'].map((name) => api.get('dev-system', name)), left, 'the old place is what the person left in it');
+  assert.deepEqual(recordOf(api, A).moved, ['automations']);
+  assert.equal(entry.applied, true);
+});
+
+test('M13: a definition both places came to hold alike is taken as copied, so a later save in the new place alone is kept', async() => {
+  const api = site();
+  const { runs, finish } = runner(api);
+  const save = (namespace, name, script) => {
+    const c = api.maps.get(`${ namespace }/${ name }`);
+
+    c.data['agent.json'] = JSON.stringify({ ...JSON.parse(c.data['agent.json']), script });
+  };
+  const undo = async() => {
+    assert.equal((await runs.restore('automation-defs', { ids: (await runs.get('automation-defs')).body.report.report.items.map((i) => i.id) })).status, 202);
+    await runs.idle();
+  };
+
+  person(api, A, { adopted: true });
+  ownersApplied(api, A);
+  await finish();
+  save(`dev-u-${ A }`, 'automation-whoami', 'FAKE whoami the same in both');
+  await undo();
+  save('dev-system', 'dev-agent-whoami', 'FAKE whoami the same in both');
+  const second = await finish();
+  const whoami = (entry) => Object.values(resultsOf(entry)).find((r) => r.target === `dev-u-${ A }/automation-whoami`);
+
+  assert.deepEqual({ state: whoami(second).state, why: whoami(second).why }, { state: 'already', why: undefined });
+  save(`dev-u-${ A }`, 'automation-whoami', 'FAKE whoami saved later in the new place');
+  await undo();
+  // Another definition changed in the old place makes a new plan, so whoami is judged again (an unchanged plan is the
+  // same report, whose `already` items are not applied again).
+  save('dev-system', 'dev-agent-review-prs', 'FAKE review changed in the old place');
+  const third = await finish();
+
+  assert.equal(JSON.parse(api.get(`dev-u-${ A }`, 'automation-whoami').data['agent.json']).script, 'FAKE whoami saved later in the new place', 'the later save is kept');
+  assert.equal(whoami(third).why, 'kept-newer');
+});
+
 test('another person\'s definitions go to their own namespace, and the adopted person\'s reads move with nothing to copy', async() => {
   const api = apiserver();
 

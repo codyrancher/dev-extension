@@ -24,7 +24,7 @@ import { builder, stageResource } from './builder/state';
 import { openBuilder, toggleBuilder, restoreBuilder } from './builder/overlay';
 import { initPageMarks } from './builder/page-marks';
 import { ADD_TO_APP_ACTION, PRODUCT_NAME as APPS_PLUS_PRODUCT } from './config/types';
-import { ensureAgent } from './agent';
+import { ensureAgent, ensureAgentSource } from './agent';
 import {
   setInstallStep, verifyInstallNow, whenClusterChecked, whenServicesInstalled, setupRunning,
 } from './install-state';
@@ -84,6 +84,8 @@ export default function(plugin: IPlugin): void {
     if (!(await whenClusterChecked())) {
       return;
     }
+    // Its seed first, before the services' sources, so a tab that lived long enough to write dev-api's wrote it too.
+    await ensureAgentSource().catch(() => undefined);
     // An update rolls the agent pod last, after the services (install-state.ts, whenServicesInstalled); a setup makes it
     // at once, since its pod is the slowest row and there is nothing yet for it to take down.
     if (!setupRunning()) {

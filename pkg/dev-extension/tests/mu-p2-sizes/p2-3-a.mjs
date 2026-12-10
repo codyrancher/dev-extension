@@ -25,4 +25,11 @@
 // - extApi: external-services-api's shipped server (part of AFTER_P5B_EXT_SCATTERED).
 //
 // Say beside a number what it is made of, as after-p5b-share.mjs does.
-export default { devApi: 36_893, aggregator: 0, extApi: 0 };
+//
+// A's M13 fix (handoffs/p2-fix-m13-a.md), measured (2026-12-10) as dev-api's shipped source over 326e84e80d with only
+// migrate-p2.mjs and migrate-p2-docs.mjs changed: +711. migrateP2Newest (the newest save of each key wins, shared by the
+// three copy migrations), person-docs asking it, and its `replaced` report.
+//
+// A's N=25 fix (same handoff), measured the same way with only health's store probe changed: -51. The probe asks ext-api's
+// own read (`list` of dev-system's secrets for a store not moved) and no longer names the old store.
+export default { devApi: 37_553, aggregator: 0, extApi: 0 };

@@ -32,7 +32,8 @@
 //   namespace        where the stores and preference documents are, dev-system
 //   nothing()        whether there is nothing to adopt (server.mjs's rule for GET /me's `finish`)
 //   owners()         the owners migration's deps, for whose each workspace, conversation and automation becomes (optional)
-//   legacyNotes()    how many notes the old place holds (optional); with owners(), what the sheet shows becoming theirs
+//   legacyNotes()    how many live notes the old place holds (optional); with owners(), what the sheet shows becoming
+//                    theirs
 //   mounts()         dev-api's own mounts, personRecordMounts of its Deployment
 //   fs, reader       for personEnsure: the node, and external-services-api's ServiceAccount
 //   by, person       the runner's: who planned or applied it (an owner name), and the sheet's pick (a user id)
@@ -132,6 +133,14 @@ function migrateP2PersonOwnerOf(object, prefix, users) {
   const id = personIdOf(named, users);
 
   return id ? personIdCanonical(id) : named ? '?' : '';
+}
+
+/**
+ * How many notes a Strata database holds that its person lists: not the deleted ones, which /system/counts and M8's
+ * compare still count (N=25).
+ */
+export function migrateP2PersonLiveNotes(db) {
+  return Number(db.prepare('SELECT COUNT(*) AS n FROM notes WHERE deleted = 0').get().n);
 }
 
 /** The owners migration's kinds that are tiles of the sheet's, by the same name. */

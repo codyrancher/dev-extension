@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrateP1For, migrateP1Counts, migrateP1Effective } from '../dev-api/migrate-p1.mjs';
-import { MIGRATE_P2_REGISTRY } from '../dev-api/migrate-p2.mjs';
+import { MIGRATE_P2_REGISTRY, migrateP2Newest } from '../dev-api/migrate-p2.mjs';
 import {
   MIGRATE_P2_DOCS, MIGRATE_P2_DOCS_BY, MIGRATE_P2_DOCS_DEFAULTS, MIGRATE_P2_DOCS_SKILL_KEYS,
 } from '../dev-api/migrate-p2-docs.mjs';
@@ -176,6 +176,63 @@ test('a save in the new place survives Undo and a second Finish, reported kept-n
   const after = counts(migrateP1Effective([], [{ owner: A, data: prefsWriteStored({ data: { 'prefs.json': JSON.stringify(Object.fromEntries(Object.entries(r.world.targets[A].prefs).map(([k, v]) => [k, JSON.parse(v)]))) } }) }, { owner: B, data: prefsWriteStored({ data: { 'prefs.json': JSON.stringify({ theme: 'light' }) } }) }]));
 
   assert.deepEqual(after, before);
+});
+
+test('M13: Finish, saves in the new place, Undo, changes in the old place, Finish: each key\'s newest save wins, judged whole', async() => {
+  const r = rig();
+
+  // Key 1 (`theme`), key 2 (`inbox`) and key 3 (`focus`) of A's preferences; B's defaults for a document key.
+  r.world.prefs[A] = { theme: '"dark"', inbox: '{"seen":[]}', focus: '{"snooze":0}' };
+  const planned = await finish(r);
+
+  // As A, after Finish: new values for keys 1 and 2 where A's preferences are read now; B saves new actions there.
+  r.world.targets[A].prefs.theme = '"solarized"';
+  r.world.targets[A].prefs.inbox = '{"seen":["n1"]}';
+  r.world.targets[B].defaults['actions.json'] = '[{"id":"new"}]';
+  await r.runner.restore('person-docs', { ids: planned.report.items.map((i) => i.id) });
+  await r.runner.idle();
+  // After Undo, in the old place, read again: keys 2 and 3 changed; B's actions changed there too.
+  r.world.prefs[A].inbox = '{"seen":["n2"]}';
+  r.world.prefs[A].focus = '{"snooze":1765395838000}';
+  r.world.defaults['actions.json'] = '[{"id":"old-after-undo"}]';
+  const left = structuredClone({ prefs: r.world.prefs, defaults: r.world.defaults });
+
+  await finish(r);
+  const got = await results(r);
+
+  // Key 1 changed only in the new place: kept, as before (kept-newer, both hashes).
+  assert.equal(r.world.targets[A].prefs.theme, '"solarized"');
+  assert.deepEqual(got['prefs:uid-a'].keptNewer, { 'prefs/theme': { target: short('"solarized"'), source: short('"dark"') } });
+  // Key 2 changed in both, the old place after Undo: its value wins whole (replaced, both hashes). Not merged: n1 is gone.
+  assert.equal(r.world.targets[A].prefs.inbox, '{"seen":["n2"]}');
+  assert.deepEqual(got['prefs:uid-a'].replaced, { 'prefs/inbox': { target: short('{"seen":["n1"]}'), source: short('{"seen":["n2"]}') } });
+  // Key 3 changed only in the old place: copied, and written.
+  assert.equal(r.world.targets[A].prefs.focus, '{"snooze":1765395838000}');
+  assert.equal(got['prefs:uid-a'].wrote['prefs/focus'], short('{"snooze":1765395838000}'));
+  assert.equal(got['prefs:uid-a'].wrote['prefs/inbox'], short('{"seen":["n2"]}'));
+  assert.equal('prefs/theme' in got['prefs:uid-a'].wrote, false, 'a kept key is not what this copy wrote');
+  // A default document's key is judged the same way.
+  assert.equal(r.world.targets[B].defaults['actions.json'], '[{"id":"old-after-undo"}]');
+  assert.deepEqual(Object.keys(got.docs.replaced), ['defaults/actions.json']);
+  // Nothing wrote the old place: it is byte for byte what the person left in it.
+  assert.deepEqual({ prefs: r.world.prefs, defaults: r.world.defaults }, left);
+  // Mutation: the rule before N=24 (a key the target holds and the last copy did not write is kept-newer, whatever the
+  // old place did), and key 2 and B's actions keep the new place's older values.
+});
+
+test('migrateP2Newest, the rule each copy migration asks (secret-store, person-docs, automation-defs)', () => {
+  const at = (source, copied, target, wrote) => migrateP2Newest({ source, copied, target, ...(wrote === undefined ? {} : { wrote }) });
+
+  assert.equal(at('s1', '', ''), 'copy', 'nothing there: copied');
+  assert.equal(at('s1', 's0', ''), 'copy', 'gone from the new place: copied again');
+  assert.equal(at('s1', '', 's1'), 'already', 'the source is there');
+  assert.equal(at('s1', '', 't1'), 'kept-newer', 'no earlier copy and a value there (pm round 4 S2)');
+  assert.equal(at('s1', 's1', 't1'), 'kept-newer', 'only the new place changed');
+  assert.equal(at('s2', 's1', 's1'), 'copy', 'only the old place changed: the last copy is overwritten');
+  assert.equal(at('s2', 's1', 't1'), 'replaced', 'both changed: the old place, written after Undo, wins whole');
+  assert.equal(at('s1', 's1', 'w1', 'w1'), 'already', 'neither changed, for a copy that writes another hash than it reads');
+  assert.equal(at('s2', 's1', 'w1', 'w1'), 'copy');
+  assert.equal(at('s2', 's1', 's1', 'w1'), 'replaced', 'the target is judged against what was written, not what was read');
 });
 
 test('a unit with no record of what was written there, holding a value, is kept-newer too (pm round 4 S2)', async() => {

@@ -12,7 +12,7 @@ import { devFetch, DEV_API, readMe, meNow } from './api';
 import { markFinish } from './install-state';
 import { meRecordFinishForm } from './me-record.mjs';
 import {
-  finishUpdatePending, finishUpdateTiles, finishUpdateChoice, finishUpdateAdopted, finishUpdateCountsDiffer, finishUpdateFormFrom, finishUpdateUndoAsk, finishUpdateUndoFailed,
+  finishUpdatePending, finishUpdateWhole, finishUpdateTiles, finishUpdateChoice, finishUpdateAdopted, finishUpdateCountsDiffer, finishUpdateFormFrom, finishUpdateUndoAsk, finishUpdateUndoFailed,
 } from './finish-update.mjs';
 import { readKept, writeKept } from './page-memory.mjs';
 
@@ -26,13 +26,16 @@ const FINISH_FOLLOW_MS = 15 * 60_000;
 /** This browser has opened the sheet once: the version section's face stops pulsing. */
 const FINISH_SEEN = 'finish.seen';
 
-interface FinishStep { name: string; label: string; hash: string }
+/** `at`: the step's place in the whole Finish, counted from 1 (design review R5-S1). */
+interface FinishStep { name: string; label: string; hash: string; at: number }
 
 export const finishRun = reactive<{
   open: boolean;
   form: 'needed' | 'setup';
   state: string;
   steps: FinishStep[];
+  /** How many steps the whole Finish has, those applied before this plan included. */
+  total: number;
   done: number;
   failedAt: number;
   reason: string;
@@ -56,6 +59,7 @@ export const finishRun = reactive<{
   form:       'needed',
   state:      '',
   steps:      [],
+  total:      0,
   done:       0,
   failedAt:   0,
   reason:     '',
@@ -162,7 +166,13 @@ export async function planFinish(changed = false): Promise<void> {
     const left = finishUpdatePending(list);
 
     finishRun.form = finishUpdateFormFrom(list, me) as 'needed' | 'setup';
-    finishRun.steps = left.map((e: Json) => ({ name: e.name, label: String(e.label || e.name), hash: String(plans[e.name]?.hash || e.planned?.hash || '') }));
+    // Counted in the whole Finish (design review R5-S1): carried on after a stop at step 4, the sheet runs "Step 4 of 5".
+    const whole = finishUpdateWhole(list, FINISH_PHASE2);
+
+    finishRun.steps = left.map((e: Json) => ({
+      name: e.name, label: String(e.label || e.name), hash: String(plans[e.name]?.hash || e.planned?.hash || ''), at: whole.indexOf(e.name) + 1,
+    }));
+    finishRun.total = whole.length;
     finishRun.done = 0;
     finishRun.failedAt = 0;
     finishRun.tiles = finishUpdateTiles(list) as Record<string, number>;
@@ -339,6 +349,6 @@ export async function pressUndo(): Promise<void> {
 /** Draw a preview's run (`?finish-preview=<state>`): nothing is read, and the sheet's presses do nothing. */
 export function previewFinish(run: Json): void {
   Object.assign(finishRun, {
-    open: true, preview: String(run.preview || ''), form: run.form, state: run.state, steps: run.steps, done: run.done, failedAt: run.failedAt, reason: run.reason, tiles: run.tiles, choice: run.choice, picked: run.picked, changed: run.changed, differ: run.differ, me: run.me, backTo: run.backTo,
+    open: true, preview: String(run.preview || ''), form: run.form, state: run.state, steps: run.steps, total: run.total || 0, done: run.done, failedAt: run.failedAt, reason: run.reason, tiles: run.tiles, choice: run.choice, picked: run.picked, changed: run.changed, differ: run.differ, me: run.me, backTo: run.backTo,
   });
 }
