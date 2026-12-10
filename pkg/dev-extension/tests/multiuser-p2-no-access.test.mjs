@@ -206,4 +206,15 @@ test('nothing is read after the answer that decided it: the shell starts nothing
   assert.match(agentPanel, /noAccess: this\.install\.noAccess,/);
   assert.match(agentPanel, /if \(ME_RECORD_PANEL_PREVIEWS\.includes\(DRAWER_PREVIEW\) \|\| this\.whose\.state === 'no-access'\) \{\n\s+return;/, 'nothing followed or read');
   assert.match(agentPanel, /v-if="whoseCopy"[\s\S]*?v-else-if="agentOwn"/, 'its line in place of the Assistant\'s feed');
+  // The designer's answer (Round 4, "the panel's tab for B"): the tab is "Workbench", with no count and no options menu;
+  // only × stays, and the body holds the two lines with no button (the copy has no face).
+  assert.match(agentPanel, /noAccess\(\) \{\n\s+return this\.whose\.state === 'no-access';\n\s+\}/);
+  assert.match(agentPanel, /firstTabLabel\(\) \{\n\s+return this\.noAccess \? 'Workbench' : 'Assistant';/);
+  assert.match(agentPanel, /data-testid="assistant-tab"\n\s+>\n\s+\{\{ firstTabLabel \}\}/, 'the tab says it');
+  assert.match(agentPanel, /:name="ASSISTANT_TAB"\n\s+:label="firstTabLabel"/, 'and its name says it too');
+  assert.match(agentPanel, /<UiBadge\n\s+v-if="feedView\.badge\.count && !noAccess"/, 'no count');
+  assert.match(agentPanel, /<SMenu\n\s+v-if="!noAccess"\n\s+:items="menuItems"/, 'no options menu');
+  assert.match(agentPanel, /<UiIconButton\n\s+icon="icon-close"[\s\S]*?data-testid="agent-panel-close"/, 'the × stays, drawn for everyone');
+  assert.equal(meRecordPanelCopy(panel).face, undefined, 'no button in the body');
+  assert.match(agentPanel, /<SetupAction\n\s+v-if="whoseCopy\.face"/);
 });

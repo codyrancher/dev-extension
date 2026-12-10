@@ -25,5 +25,6 @@
 // server.mjs, system-health.mjs and caller-class.mjs changed: +700. personFinishRegistry and personMigrationsOpen (the
 // gate on every migration R2 needs, by systemHealthUnfinished), personFinished and personHere asking it, the registry
 // forgotten on a migration call, `finish` on the handler's 409 and the agent with a record. R1's copy of this record
-// (+662, its N=21 line) counts the same pieces, so merged into R2 it adds nothing.
+// (+662, its N=21 line) counts the same pieces, so merged into R2 it adds nothing. R1's N=22 line (+431, R1's legacy
+// person after an Undo) is code R2 does not have: nothing of it is R2's.
 export default { devApi: -3_543, aggregator: 0, extApi: 0 };
