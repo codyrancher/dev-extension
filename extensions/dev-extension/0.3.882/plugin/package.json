@@ -1,0 +1,20 @@
+{
+  "name": "dev-extension",
+  "description": "Fix issues and review pull requests in workspaces with coding agents. Needs a single-node Rancher and an administrator; Workbench checks your cluster before it installs anything.",
+  "version": "0.3.882",
+  "private": false,
+  "rancher": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@vue/cli-plugin-babel": "5.0.9",
+    "@vue/cli-service": "5.0.8",
+    "@vue/cli-plugin-typescript": "5.0.9"
+  },
+  "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB4PSIyIiB5PSIyIiB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHJ4PSIxMiIgZmlsbD0iI2ZmZmZmZiIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDggOCkgc2NhbGUoMikiPjxwYXRoIGZpbGw9IiMzZDk4ZDMiIGQ9Ik00IDNoMTZhMyAzIDAgMCAxIDMgM3YxMmEzIDMgMCAwIDEtMyAzSDRhMyAzIDAgMCAxLTMtM1Y2YTMgMyAwIDAgMSAzLTN6bTAgMmExIDEgMCAwIDAtMSAxdjEyYTEgMSAwIDAgMCAxIDFoMTZhMSAxIDAgMCAwIDEtMVY2YTEgMSAwIDAgMC0xLTF6bTIuMyAzLjYgNC40IDMuNC00LjQgMy40LTEuMi0xLjYgMi40LTEuOC0yLjQtMS44ek0xMiAxNWg2djJoLTZ6Ii8+PC9nPjwvc3ZnPg==",
+  "files": [
+    "**/*"
+  ],
+  "main": "dev-extension-0.3.882.umd.min.js"
+}
