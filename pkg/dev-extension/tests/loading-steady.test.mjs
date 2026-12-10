@@ -66,7 +66,8 @@ test('the layout source starts from the kept layout, maps 404 and 403 to the def
 test('My Work draws nothing that will be replaced: a neutral loader until the layout and the facts that pick its widgets are known', () => {
   const page = read('pages/MyWork.vue');
 
-  assert.match(page, /drawable\(\) \{\n\s+return layoutSource\.known && !!this\.facts;/);
+  // `?layout-preview=unread-first` keeps the loader up for its capture (design review R4-M2); nothing else does.
+  assert.match(page, /drawable\(\) \{\n\s+return !LAYOUT_PREVIEW\?\.unknown && layoutSource\.known && !!this\.facts;/);
   assert.match(page, /<UiLoading\n\s+v-if="!drawable"\n\s+inline/);
   assert.doesNotMatch(page, /layoutSource\.read\b/, 'drawn on known, not on read: a kept layout is drawn at once');
   assert.match(page, /return factsToDraw\(\{\n\s+live: this\.liveFacts, liveKnown: this\.factsKnown, kept: this\.keptFacts, waited: this\.factsWaited,/);

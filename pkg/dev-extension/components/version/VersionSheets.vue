@@ -10,7 +10,7 @@ import WhatChangedSheet from './WhatChangedSheet.vue';
 import GoBackSheet from './GoBackSheet.vue';
 import StopConversationsSheet from './StopConversationsSheet.vue';
 import FinishUpdateSheet from './FinishUpdateSheet.vue';
-import { versionSheet, runVersionAction, updates, updatesView } from '../../release-updates';
+import { versionSheet, runVersionAction, updates, updatesViewBeforeFinish } from '../../release-updates';
 import { finishRun, previewFinish } from '../../finish-update';
 import { finishUpdatePreview } from '../../finish-update.mjs';
 
@@ -55,9 +55,12 @@ export default {
   },
 
   methods: {
-    /** The Finish sheet's Failed state offers Go back where there is no Undo (R2): the Go back sheet, over the page. */
+    /**
+     * The Finish sheet's Failed state offers Go back where there is no Undo (R2): the Go back sheet, over the page, with
+     * only the versions that run without Finish (design review R4-S2).
+     */
     finishBack(row) {
-      runVersionAction('go-back', updatesView(), row || {});
+      runVersionAction('go-back', updatesViewBeforeFinish(), row || {});
     },
 
     close() {

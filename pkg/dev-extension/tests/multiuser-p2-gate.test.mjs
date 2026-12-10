@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { installPhaseNext, installHealthFinish } from '../install-phase.mjs';
+import { gateView } from '../gate-view.mjs';
 import { meRecordFinishForm, meRecordFinished } from '../me-record.mjs';
 import {
   finishUpdateCard, finishUpdateReadyLine, finishUpdatePanel, finishUpdateVersion, finishUpdateFinishedBy,
@@ -36,11 +37,11 @@ function phaseFor(me, extra = {}) {
 /** DevShell's blockingSetup, for a phase. */
 function blocks(phase) {
   const shell = read('pages/DevShell.vue');
-  const list = /\['bootstrapping', 'needs-admin', 'needs-consent', 'needs-finish'\]\.includes\(this\.install\.phase\)/.exec(shell);
 
-  assert.ok(list, 'blockingSetup names its phases');
+  // One rule for the shell and the card (gate-view.mjs, design review R4-M1 and N=21's blank page).
+  assert.match(shell, /blockingSetup\(\) \{\n\s+return this\.gate !== '';/, 'blockingSetup is the gate\'s view');
 
-  return ['bootstrapping', 'needs-admin', 'needs-consent', 'needs-finish'].includes(phase);
+  return gateView({ phase, admin: true, checked: true }) !== '';
 }
 
 test('GET /me\'s `finish` is the phase `needs-finish`, which the gate holds, for everyone alike since R2', () => {
@@ -80,7 +81,9 @@ test('the page knows it before it is told dev-api answers, reads GET /me again w
   assert.ok(probe.indexOf('markFinish(') < probe.indexOf('markDevApiReachable(true)'), 'no flash of the pages before the gate');
   const setup = read('components/setup/ClusterSetup.vue');
 
-  assert.match(setup, /if \(this\.install\.phase === 'needs-finish'\) \{\n\s+return 'finish';/);
+  assert.equal(gateView({ phase: 'needs-finish', admin: true, checked: true }), 'finish');
+  assert.equal(gateView({ phase: 'needs-finish', admin: false, checked: true }), 'finish', 'anyone\'s card');
+  assert.match(setup, /view\(\) \{\n\s+return gateView\(\{/);
   assert.match(setup, /<Card\n\s+v-else-if="view === 'finish'"/);
   assert.match(setup, /\['consent', 'progress', 'ready', 'blocked', 'finish'\]\.includes\(view\)/, 'Back to Rancher above it');
   assert.match(read('install-state.ts'), /export function markFinish\(form: string\) \{/);
@@ -134,7 +137,8 @@ test('Go back: on an administrator\'s card in both forms whenever there is an ea
   // The card's Go back opens the Go back sheet through the version sheets, which are mounted outside the gate.
   const setup = read('components/setup/ClusterSetup.vue');
 
-  assert.match(setup, /runVersionAction\('go-back', updatesView\(\), this\.finishCard\.menu\.find\(\(row\) => row\.id === 'go-back'\)\);/);
+  // Only to a version that runs without Finish (design review R4-S2, tests/multiuser-p2-finish-goback.test.mjs).
+  assert.match(setup, /runVersionAction\('go-back', updatesViewBeforeFinish\(\), this\.finishCard\.menu\.find\(\(row\) => row\.id === 'go-back'\)\);/);
   assert.match(read('pages/DevShell.vue'), /<VersionSheets/);
 });
 
@@ -171,14 +175,16 @@ test('with `setup`, nothing the card, the ready card, the panel, the bell, the F
 // ── R2 (P2.15): GET /me answers 409 until Finish, and its body or an admin's health says it ──────────────────────────────────────────
 
 /** DevShell's blockingSetup list, as the file has it, and whether the pages (every widget) are drawn in `phase`. */
-function shellDraws(phase) {
+function shellDraws(phase, state = {}) {
   const shell = read('pages/DevShell.vue');
-  const list = /blockingSetup\(\) \{[\s\S]*?\[([^\]]*)\]\.includes\(this\.install\.phase\)/.exec(shell);
 
-  assert.ok(list, 'blockingSetup names its phases');
+  // One rule for the shell and the card (gate-view.mjs, design review R4-M1 and N=21's blank page).
+  assert.match(shell, /blockingSetup\(\) \{\n\s+return this\.gate !== '';/, 'blockingSetup is the gate\'s view');
   assert.match(shell, /v-if="blockingSetup"[\s\S]*?<ClusterSetup :preview="setupPreview" \/>[\s\S]*?<RouterView v-else \/>/, 'the gate in place of the pages');
 
-  return !list[1].split(',').map((p) => p.trim().replace(/'/g, '')).includes(phase);
+  return gateView({
+    phase, admin: true, checked: true, ...state,
+  }) === '';
 }
 
 test('R2: the form, from GET /me\'s 409 or an administrator\'s health, is the phase `needs-finish`; anyone else gets the second form, `setup` the setup form', () => {
@@ -224,6 +230,7 @@ async function probeWith(answers) {
     'const finishOfHealth = installHealthFinish;',
     'const markFinish = (form: string) => T.marks.push([\'finish\', form]);',
     'const markDevApiReachable = (ok: boolean, status = 0) => T.marks.push(ok ? [\'reachable\', true] : [\'reachable\', false, status]);',
+    'const markNoAccess = () => T.marks.push([\'no-access\']);',
     // devFetch's failure as api.ts throws it: the status, and the 409's `finish` when its body has one.
     'const devFetch = async(url: string) => { const path = url.slice(DEV_API.length); T.reads.push(path); const a = T.answers[path];',
     '  if (a && a.fail) { throw Object.assign(new Error(\'HTTP \' + a.fail), { status: a.fail }, typeof a.body?.finish === \'string\' ? { finish: a.body.finish } : {}); }',
@@ -254,9 +261,11 @@ test('R2: the probe takes the form from GET /me\'s 409, else an administrator\'s
     ['member, R2 before Finish', { '/live': { fail: 403 }, '/me': unfinished('setup') }, waits('setup'), ['/live', '/me']],
     // The same person after Finish: their record, and dev-api answers them.
     ['member, finished', { '/live': { fail: 403 }, '/me': { owner: 'local---u-m' } }, waits(''), ['/live', '/me']],
-    // B, a standard user with no Workbench access: refused everywhere, by the apiserver before dev-api. No form, no
-    // gate, and a refusal (not "not answering"), whether or not Finish is done, which B's page cannot know.
-    ['no access', { '/live': { fail: 403 }, '/me': { fail: 403 } }, [['reachable', false, 403]], ['/live', '/me']],
+    // B, a standard user with no Workbench access: refused everywhere, by the apiserver before dev-api. No form, and
+    // the no-access state (design review R4-M1), whether or not Finish is done, which B's page cannot know.
+    ['no access', { '/live': { fail: 403 }, '/me': { fail: 403 } }, [['no-access']], ['/live', '/me']],
+    // GET /me failing another way after /live's refusal: no more than that refusal says.
+    ['refused, GET /me failing', { '/live': { fail: 403 }, '/me': { fail: 503 } }, [['reachable', false, 403]], ['/live', '/me']],
     // R1: GET /me's record says it.
     ['R1 record', { '/live': {}, '/me': { owner: 'local---u-b', finish: 'needed' } }, waits('needed'), ['/live', '/me']],
     // Finished, an administrator: a record, no form, and the health is not read.
@@ -273,8 +282,9 @@ test('R2: the probe takes the form from GET /me\'s 409, else an administrator\'s
     assert.deepEqual(T.marks, marks, `${ why }: the form is known before the pages are told dev-api answers`);
     assert.deepEqual(T.reads, reads, why);
   }
-  // What B's page then is: not held (product.ts holds only a 5xx or no answer), so each page draws its own refusal.
+  // What B's page then is: the no-access state in place of every page (tests/multiuser-p2-no-access.test.mjs).
   assert.equal(installPhaseNext({ phase: 'idle', reachable: false, checked: true, finish: '' }, Date.now()).phase, 'idle');
+  assert.ok(!shellDraws('idle', { noAccess: true }));
   assert.ok(shellDraws('idle'));
   // The agent panel, which opens over any Rancher page, takes the same 409 form when health refuses the person.
   assert.match(read('components/AgentPanel.vue'), /finish: String\(this\.cliHealth\?\.update\?\.finish \|\| this\.meNow\.finish \|\| ''\)/);

@@ -112,6 +112,12 @@ export const installState = reactive<{
    * Reached dev-api with it set is the phase `needs-finish`, the setup gate's `finish` view.
    */
   finish: '' | 'needed' | 'setup';
+  /**
+   * GET /me was refused (403) as well as dev-api's /live: someone with no road to Workbench, refused by Rancher before
+   * dev-api sees the call. The gate draws its no-access state on every page, and nothing is read after it (design review
+   * R4-M1). It is an end: the page does not ask again.
+   */
+  noAccess: boolean;
 }>({
   phase:           'idle',
   devApiReachable: false,
@@ -130,6 +136,7 @@ export const installState = reactive<{
   leftover:        { kind: 'none', line: null },
   setUp:           false,
   finish:          '',
+  noAccess:        false,
   // The rows of P2's design 1.4, in order: each thing on the consent card has one (install-objects.mjs maps them).
   steps:           [
     step('cluster', 'Cluster check', 'Creates the two namespaces, then asks the cluster whether it admits the agent pod', '/dashboard/c/local/explorer/namespace/dev-system', 'namespace/dev-system'),
@@ -260,7 +267,16 @@ export function markDevApiReachable(reachable: boolean, status = 0) {
   installState.devApiReachable = reachable;
   installState.devApiStatus = reachable ? 0 : status;
   installState.checked = true;
+  if (reachable) {
+    installState.noAccess = false;
+  }
   syncPhase();
+}
+
+/** /live and GET /me both refused with 403: the gate's no-access state (design review R4-M1). */
+export function markNoAccess() {
+  installState.noAccess = true;
+  markDevApiReachable(false, 403);
 }
 
 /**

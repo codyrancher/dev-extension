@@ -380,7 +380,8 @@ test('My Work\'s layout: a dev-api with no topic (404 or 405) is followed as bef
   down.watchLayout();
   await settle();
   assert.equal(down.layoutSource.known, false, 'nothing kept and nothing read: the loader waits');
-  assert.match(down.layoutSource.error, /503/);
+  // Said in plain words, never its reason (design review R4-M2).
+  assert.equal(down.layoutSource.error, 'My Work\'s layout could not be read. Trying again.');
   assert.equal(down.rig.watched.length, 1);
   // Nobody known: the ConfigMap, as before.
   const nobody = await layoutRig(() => Promise.resolve({ data: {} }), '');

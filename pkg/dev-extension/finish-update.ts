@@ -12,7 +12,7 @@ import { devFetch, DEV_API, readMe, meNow } from './api';
 import { markFinish } from './install-state';
 import { meRecordFinishForm } from './me-record.mjs';
 import {
-  finishUpdatePending, finishUpdateTiles, finishUpdateChoice, finishUpdateCountsDiffer, finishUpdateFormFrom, finishUpdateUndoAsk, finishUpdateUndoFailed,
+  finishUpdatePending, finishUpdateTiles, finishUpdateChoice, finishUpdateAdopted, finishUpdateCountsDiffer, finishUpdateFormFrom, finishUpdateUndoAsk, finishUpdateUndoFailed,
 } from './finish-update.mjs';
 import { readKept, writeKept } from './page-memory.mjs';
 
@@ -166,7 +166,9 @@ export async function planFinish(changed = false): Promise<void> {
     finishRun.done = 0;
     finishRun.failedAt = 0;
     finishRun.tiles = finishUpdateTiles(list) as Record<string, number>;
-    finishRun.choice = finishUpdateChoice(plans['person-adopt']?.report);
+    // Carried on after a stop, person-adopt is applied and not planned again: the sheet still names whose the work
+    // becomes, the person its record is for (design review R4-M4).
+    finishRun.choice = plans['person-adopt'] ? finishUpdateChoice(plans['person-adopt'].report) : finishUpdateAdopted((await api('/system/migrations/person-adopt').catch(() => null))?.report);
     finishRun.picked = finishRun.choice.picked;
     finishRun.changed = changed;
     finishRun.state = !left.length ? 'someone-finished' : finishRun.choice.candidates.length ? 'choose' : 'planned';

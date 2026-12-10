@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
-  finishUpdateSheet, finishUpdatePreview, finishUpdateTiles, finishUpdateTilesLine, finishUpdateChoice, finishUpdateCountsDiffer, FINISH_UPDATE_UNDO_TITLE,
+  finishUpdateSheet, finishUpdatePreview, finishUpdateTiles, finishUpdateTilesLine, finishUpdateChoice, finishUpdateAdopted, finishUpdateCountsDiffer, FINISH_UPDATE_UNDO_TITLE,
   finishUpdateLeft, finishUpdateHeld, finishUpdateNeedsOf, finishUpdateUndoable, finishUpdateFormFrom, finishUpdateVersion, finishUpdatePanel,
   finishUpdateCard, finishUpdateReadyLine, finishUpdateFinishedBy, FINISH_UPDATE_STATES, FINISH_UPDATE_SETUP_STATES,
 } from '../finish-update.mjs';
@@ -18,6 +18,11 @@ import { releaseUpdatesView, releaseUpdatesFromIndex, releaseUpdatesAllCopy, REL
 import { releaseUpdatesPreviewFacts } from '../release-updates-previews.mjs';
 import { releaseNotesForbiddenIn, RELEASE_NOTES_PERSON_FORBIDDEN } from '../release-notes.mjs';
 import { LIVE_SLOT_WAIT_SETUP } from '../dev-api/live-slot.mjs';
+import { MIGRATE_P2_PERSON } from '../dev-api/migrate-p2-person.mjs';
+import { personIdCanonical } from '../person-id.mjs';
+import {
+  apiserver, MOUNTS, node, READER, reviews, runner, seedStore, sha, user,
+} from './multiuser-p2-migrate-rig.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -122,7 +127,7 @@ test('each state of the sheet says design 2.1\'s words, in its update form', () 
   assert.equal(by.undoing.face.label, 'Undoing…');
   assert.equal(by.undoing.busy, true);
   assert.deepEqual(by.undone.blocks, [{
-    kind: 'status', state: 'ok', strong: true, text: 'The last step is undone.', fix: 'Workbench works as it did before. You can finish the update again from Settings.',
+    kind: 'status', state: 'ok', strong: true, text: 'The last step is undone.', fix: 'Workbench works as it did before. You can finish the update again at any time.',
   }], 'a green line, no warning about what is already done');
   assert.equal(by.undone.doneLabel, 'Undone');
   assert.match(words('undo-failed'), /^Undo finishing the update[\s\S]*Undo didn't finish\.\nNothing was deleted\. Try again carries on\.$/m);
@@ -392,8 +397,10 @@ async function runRig({ setup = false, failAt = '', conflictOnce = '', candidate
       name, label: `${ name } label`, applied: name === 'grants', running: null, setup: false, count: null, results: {}, empty: setup && name !== 'person-adopt',
     }])),
   };
+  // Each step's one item, by the id the runner keys its result by: person-adopt's is `adopt`, naming whom it adopted.
+  const itemId = (name) => (name === 'person-adopt' ? 'adopt' : `${ name }-1`);
   const entryOut = (e) => ({
-    name: e.name, label: e.label, applied: e.applied, running: e.running, setup: e.setup, count: e.count, report: { hash: `h-${ e.name }`, results: e.results },
+    name: e.name, label: e.label, applied: e.applied, running: e.running, setup: e.setup, count: e.count, report: { hash: `h-${ e.name }`, results: e.results, ...(e.planned ? { report: e.planned } : {}) },
     // The runner's `restorable` (C's runner change): what a restore would still put back.
     restorable: Object.values(e.results).filter((r) => r.state === 'applied').map((r) => r.id), restoreFailed: {},
   });
@@ -419,17 +426,23 @@ async function runRig({ setup = false, failAt = '', conflictOnce = '', candidate
     if (!m[2]) {
       if (e.running) {
         e.running = null;
+        const id = itemId(e.name);
+
         if (e.pending === 'apply') {
           e.applied = it.failAt !== e.name;
-          e.results = { [`${ e.name }-1`]: { id: `${ e.name }-1`, state: it.failAt === e.name ? 'failed' : 'applied', why: it.failAt === e.name ? 'the apiserver answered 409' : undefined } };
+          e.results = {
+            [id]: {
+              id, state: it.failAt === e.name ? 'failed' : 'applied', why: it.failAt === e.name ? 'the apiserver answered 409' : undefined, ...(e.applied && e.person ? { userId: e.person } : {}),
+            },
+          };
         } else {
           e.applied = false;
-          e.results = { [`${ e.name }-1`]: { id: `${ e.name }-1`, state: 'restored' } };
+          e.results = { [id]: { id, state: 'restored' } };
         }
         if (!names.some((n) => !it.entries[n].applied)) {
           it.finished = true;
         }
-        if (names.some((n) => it.entries[n].results[`${ n }-1`]?.state === 'restored')) {
+        if (names.some((n) => it.entries[n].results[itemId(n)]?.state === 'restored')) {
           it.finished = false;
         }
       }
@@ -445,14 +458,18 @@ async function runRig({ setup = false, failAt = '', conflictOnce = '', candidate
         e.setup = setup;
       }
 
-      return {
-        name: e.name, hash: `h-${ e.name }`, report: e.name === 'person-adopt' ? { items: [{ id: 'a', kind: 'adopt', userId: 'u-dana', name: 'Dana' }], candidates } : { items: [] },
-      };
+      const report = e.name === 'person-adopt' ? { items: [{ id: 'adopt', kind: 'adopt', userId: 'u-dana', name: 'Dana' }, { id: 'new:1', kind: 'new', userId: 'u-alex' }], candidates } : { items: [] };
+
+      e.planned = report;
+
+      return { name: e.name, hash: `h-${ e.name }`, report };
     }
     if (m[3] === 'apply') {
       const body = JSON.parse(init.body);
 
       it.applied = [...(it.applied || []), { name: e.name, ...body }];
+      // As the runner's apply does: the pick, else the person the plan's item names.
+      e.person = e.name === 'person-adopt' ? body.person || e.planned?.items?.[0]?.userId || '' : '';
       if (conflictOnce === e.name && !it.conflicted) {
         it.conflicted = true;
         throw Object.assign(new Error('the source changed'), { status: 409 });
@@ -574,6 +591,98 @@ test('the run: a setup\'s Finish is one write, sends the chooser\'s pick, and le
   } finally {
     done();
   }
+});
+
+test('a Finish stopped after step 1 and carried on names the person step 1 adopted, as before the stop (design review R4-M4)', async() => {
+  const words = (run) => sheetWords(finishUpdateSheet(run.finishRun)).join('\n');
+  const two = [{ userId: 'u-dana', name: 'Dana', preselected: true }, { userId: 'u-alex', name: 'Alex' }];
+  const { it, run, done } = await runRig({ failAt: 'owners', candidates: two });
+
+  try {
+    await run.planFinish();
+    run.pickFinishPerson('u-alex');
+    const before = words(run);
+
+    assert.match(before, /Everything here today becomes Alex's\./);
+    await run.pressFinish();
+    assert.equal(run.finishRun.state, 'failed');
+    assert.equal(run.finishRun.failedAt, 2, 'stopped after person-adopt');
+
+    // Opened again: person-adopt is applied, so it is not planned again, and the sheet names whom it adopted, not the
+    // plan's own pick (Dana) and not a fresh chooser.
+    await run.planFinish();
+    assert.equal(run.finishRun.state, 'planned');
+    assert.deepEqual(run.finishRun.steps.map((x) => x.name), ['owners', 'secret-store', 'person-docs', 'automation-defs']);
+    assert.equal(it.calls.filter((c) => c === 'POST /system/migrations/person-adopt/plan').length, 1, 'planned once, before the stop');
+    const after = words(run);
+
+    assert.match(after, /Everything here today becomes Alex's\./);
+    assert.match(after, /What becomes Alex's/);
+    assert.doesNotMatch(after, /What becomes theirs/);
+    assert.ok(!finishUpdateSheet(run.finishRun).blocks.some((b) => b.kind === 'chooser'), 'nobody to choose');
+    assert.ok(!finishUpdateSheet(run.finishRun).faceOff, 'and the face is on');
+    it.failAt = '';
+    await run.pressFinish();
+    assert.equal(run.finishRun.state, 'done');
+    assert.deepEqual(it.applied.filter((a) => a.name === 'person-adopt').map((a) => a.person), ['u-alex'], 'person-adopt applied once, with the pick');
+  } finally {
+    done();
+  }
+
+  // The presser adopted: "yours", as before the stop.
+  const mine = await runRig({ failAt: 'owners' });
+
+  try {
+    await mine.run.planFinish();
+    await mine.run.pressFinish();
+    await mine.run.planFinish();
+    assert.match(words(mine.run), /Everything here today becomes yours\./);
+    assert.match(words(mine.run), /What becomes yours/);
+  } finally {
+    mine.done();
+  }
+});
+
+test('finishUpdateAdopted reads the runner\'s kept report: the person the apply adopted, with the others who keep theirs', async() => {
+  // The real runner and person-adopt, two administrators with stores and nobody preselected, C picked.
+  const [A, C] = ['u-4xw7c', 'u-hfxl7'];
+  const api = apiserver();
+  const sar = reviews([A, C]);
+
+  seedStore(api, personIdCanonical(A), { GH_TOKEN: 'FAKE-a' });
+  seedStore(api, personIdCanonical(C), { GH_TOKEN: 'FAKE-c' });
+  const deps = () => ({
+    k8s:       api.k8s,
+    hash:      sha,
+    users:     async() => ({ items: [user(A, 'mu-a', 'Test A'), user(C, 'mu-c', 'Test C')] }),
+    review:    sar.review,
+    instances: async() => ({ items: [] }),
+    namespace: 'dev-system',
+    nothing:   async() => false,
+    counts:    async() => null,
+    mounts:    async() => MOUNTS,
+    fs:        node(),
+    reader:    READER,
+    by:        personIdCanonical(A),
+  });
+  const { runs } = runner([{ ...MIGRATE_P2_PERSON, deps }]);
+  const planned = await runs.plan('person-adopt');
+
+  assert.deepEqual(finishUpdateChoice(planned.body.report).candidates.map((c) => [c.userId, c.preselected]), [[A, false], [C, false]], 'nobody preselected before the pick');
+  await runs.apply('person-adopt', { hash: planned.body.hash, person: C });
+  await runs.idle();
+  const entry = (await runs.get('person-adopt')).body;
+
+  assert.equal(entry.applied, true);
+  assert.deepEqual(finishUpdateAdopted(entry.report), {
+    adopt: { userId: C, name: 'Test C' }, candidates: [], picked: '', hint: '', others: 1,
+  });
+  // A plan made after it was applied names the adopted person too; a report with nobody adopted names nobody.
+  const again = await runs.plan('person-adopt');
+
+  assert.deepEqual(finishUpdateAdopted({ report: again.body.report, results: {} }).adopt, { userId: C, name: 'Test C' });
+  assert.equal(finishUpdateAdopted(null).adopt, null);
+  assert.equal(finishUpdateAdopted({ report: planned.body.report, results: {} }).adopt, null, 'before the pick, nobody');
 });
 
 test('the sheet is a ui/ sheet mounted with the version sheets, and every press of the version section and the bell reaches it', () => {

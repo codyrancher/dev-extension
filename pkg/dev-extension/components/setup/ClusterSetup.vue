@@ -39,7 +39,8 @@ import { DEV_PRODUCT, BLANK_CLUSTER, MY_WORK_ROUTE } from '../../config/constant
 import { refreshSetupStatus } from '../../setup-status';
 import { finishUpdateCard, finishUpdateReadyLine, finishUpdatePreview } from '../../finish-update.mjs';
 import { openFinish, previewFinish } from '../../finish-update';
-import { updatesView, watchUpdates, runVersionAction } from '../../release-updates';
+import { updatesViewBeforeFinish, watchUpdates, runVersionAction } from '../../release-updates';
+import { gateView } from '../../gate-view.mjs';
 
 const ORIGIN = () => window.location.origin;
 
@@ -87,60 +88,11 @@ export default {
       return installCreates();
     },
 
-    /** Which card: blocked (dev-api not answering), consent, progress, ready, removing, removed. */
+    /** Which card: blocked (dev-api not answering), consent, progress, ready, removing, removed (gate-view.mjs, DevShell's rule too). */
     view() {
-      const p = this.preview;
-
-      if (p) {
-        if (p === 'notice' || p === 'remove-review') {
-          return p;
-        }
-        if (p === 'down') {
-          return 'blocked';
-        }
-        if (p.startsWith('finish')) {
-          return 'finish';
-        }
-        if (p === 'consent' || p.startsWith('checks-')) {
-          return 'consent';
-        }
-        if (p.startsWith('progress')) {
-          return 'progress';
-        }
-        if (p.startsWith('ready')) {
-          return 'ready';
-        }
-        if (p.startsWith('removing')) {
-          return 'removing';
-        }
-        if (p.startsWith('removed')) {
-          return 'removed';
-        }
-      }
-      if (this.removal.done) {
-        return 'removed';
-      }
-      if (this.removal.active) {
-        return 'removing';
-      }
-      if (this.install.readyCard) {
-        return 'ready';
-      }
-      if (this.blocked) {
-        return 'blocked';
-      }
-      if (this.install.phase === 'needs-finish') {
-        return 'finish';
-      }
-      if (this.install.phase === 'needs-consent') {
-        return 'consent';
-      }
-      // While setup this page started (or follows) is under way, the rows stay up even once dev-api answers.
-      if (this.install.phase === 'bootstrapping' || (this.install.setupStartedAt && !this.install.setupDoneAt) || (this.page && this.install.admin)) {
-        return 'progress';
-      }
-
-      return '';
+      return gateView({
+        preview: this.preview, noAccess: this.install.noAccess, phase: this.install.phase, admin: this.install.admin, checked: this.install.checked, readyCard: this.install.readyCard, setupStartedAt: this.install.setupStartedAt, setupDoneAt: this.install.setupDoneAt, removalActive: this.removal.active, removalDone: this.removal.done, page: this.page,
+      });
     },
 
     /** Rancher has installed a newer Dev than this page runs (P5, U8). */
@@ -180,13 +132,16 @@ export default {
       return this.preview ? !this.preview.endsWith('-member') : this.install.admin === true;
     },
 
-    /** The version Go back offers from the card: the version section's, a preview's, or '' for none (a fresh install). */
+    /**
+     * The version Go back offers from the card: the version section's, a preview's, or '' for none (a fresh install). Only
+     * one that runs without Finish (design review R4-S2), so going back never lands on the same card.
+     */
     finishBackTo() {
       if (!this.finishAdmin) {
         return '';
       }
 
-      return this.preview ? (this.finishForm === 'setup' ? '' : updatesView('finish').backTo) : updatesView().backTo || '';
+      return this.preview ? (this.finishForm === 'setup' ? '' : updatesViewBeforeFinish('finish').backTo) : updatesViewBeforeFinish().backTo || '';
     },
 
     finishCard() {
@@ -569,7 +524,7 @@ export default {
       } else if (id === 'finish') {
         openFinish({ form: this.finishForm, backTo: this.finishBackTo });
       } else if (id === 'go-back') {
-        runVersionAction('go-back', updatesView(), this.finishCard.menu.find((row) => row.id === 'go-back'));
+        runVersionAction('go-back', updatesViewBeforeFinish(), this.finishCard.menu.find((row) => row.id === 'go-back'));
       } else if (id === 'retry') {
         probeDevApiHealth();
       }

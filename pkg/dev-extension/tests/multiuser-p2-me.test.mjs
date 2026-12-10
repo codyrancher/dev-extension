@@ -171,6 +171,9 @@ test('the health fields: update.finish, each person\'s store readable, drift; ea
   assert.deepEqual(systemHealthPeople({ migrations: all, nothingToAdopt: true }).update, { finish: '' });
   assert.deepEqual(systemHealthPeople({ migrations: all.slice(1) }).update, { finish: 'needed' }, 'one the registry does not name is not applied');
   assert.deepEqual(systemHealthPeople({ migrations: null }).update, { finish: '' }, 'unreadable: nothing claimed');
+  // A phase 1 migration is the administrator's runner work, not one R2 reads the places of: unapplied, it leaves
+  // `update.finish` alone.
+  assert.deepEqual(systemHealthPeople({ migrations: [...all, { name: 'tree-relink', applied: false }] }).update, { finish: '' });
   const persons = {
     migrations: all, people: [{ owner: A, name: 'Ana', storeReadable: true }, { owner: C, name: 'cyd', storeReadable: false }], drift: ['person-docs: changed'],
   };

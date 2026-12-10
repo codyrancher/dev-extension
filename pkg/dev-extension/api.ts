@@ -18,7 +18,7 @@
 import { reactive } from 'vue';
 import { CHANNEL } from './channel';
 import {
-  setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry, installState, resolveClusterChecked,
+  setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry, installState, resolveClusterChecked, markNoAccess,
   resolveServicesInstalled,
   markInstallWriting, verifyInstallNow, markFinish, finishOfHealth,
 } from './install-state';
@@ -1975,10 +1975,15 @@ export async function probeDevApiHealth(): Promise<boolean> {
   const me = await readMe(!!installState.finish);
   const form = meRecordFinishForm(me) || meNow.finish;
 
-  // GET /me refusing as well is someone with no Workbench access: no road to dev-api until phase 5 binds one, so nothing
-  // can tell them whether Finish is done. No gate, then, and each page says what it can't open, as after Finish.
+  // GET /me refused as well (403, known with no record) is someone with no road to Workbench until phase 5 binds one:
+  // the no-access state on every page, and nothing read after it (design review R4-M1). GET /me failing another way
+  // says no more than /live's refusal did.
   if (live === 403 && !me && !form) {
-    markDevApiReachable(false, 403);
+    if (meNow.known) {
+      markNoAccess();
+    } else {
+      markDevApiReachable(false, 403);
+    }
 
     return false;
   }

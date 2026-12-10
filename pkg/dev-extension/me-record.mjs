@@ -72,6 +72,9 @@ export function meRecordKeeps(me, rowOwner) {
 /** `?drawer-preview=` values that draw the panel's waiting state (design review R2-B2 and R3-B1), reading nothing. */
 export const ME_RECORD_PANEL_PREVIEWS = ['waiting', 'waiting-setup'];
 
+/** The no-access state's words (design review R4-M1): the gate's, on every Workbench page, and the panel's. */
+export const ME_RECORD_NO_ACCESS = { title: 'You can\'t open Workbench', description: 'Only this Rancher\'s administrators can use it for now.' };
+
 /**
  * What the agent panel draws (P2.7, design B3, design review R2-B2), from:
  *   me, known  GET /me as api.ts meNow holds it
@@ -79,14 +82,18 @@ export const ME_RECORD_PANEL_PREVIEWS = ['waiting', 'waiting-setup'];
  *   finish     /system/health's `update.finish`, or GET /me's 409 (api.ts meNow.finish) for a person health refuses:
  *              'needed', 'setup' or ''
  *   preview    `?drawer-preview=`
- * The answer is `{ state }`: `own` today's panel; `other` design B3's line, with `name` (GET /me's `agentFor`, never the
+ *   noAccess   /live and GET /me both refused (install-state.ts): someone with no road to Workbench (design review R4-M1)
+ * The answer is `{ state }`: `no-access` the gate's words, and nothing of the Assistant; `own` today's panel; `other` design B3's line, with `name` (GET /me's `agentFor`, never the
  * person's own `name`); `waiting` R2-B2's line, `setup` for its setup form; `unknown` until GET /me has settled, when
  * nothing agent-only is drawn. GET /me failing (dev-api down) is today's panel unless health says Finish is waiting,
  * so a dev-api outage never hides a person's own conversations.
  */
 export function meRecordPanel({
-  me = null, known = false, tried = false, finish = '', preview = '',
+  me = null, known = false, tried = false, finish = '', preview = '', noAccess = false,
 } = {}) {
+  if (noAccess || preview === 'no-access') {
+    return { state: 'no-access' };
+  }
   if (ME_RECORD_PANEL_PREVIEWS.includes(preview)) {
     return { state: 'waiting', setup: preview === 'waiting-setup' };
   }
@@ -109,6 +116,9 @@ export function meRecordPanel({
 
 /** The panel's words for a state meRecordPanel answered (design B3's line, design review R2-B2 and R3-B1). */
 export function meRecordPanelCopy(panel) {
+  if (panel?.state === 'no-access') {
+    return { tone: 'info', line: ME_RECORD_NO_ACCESS.title, fix: ME_RECORD_NO_ACCESS.description };
+  }
   if (panel?.state === 'other') {
     return {
       tone: 'info', line: 'Your own agent isn\'t on this Rancher yet.', fix: `The agent here acts as ${ panel.name }, with their access, so it takes work only from them. You get an agent of your own in a later update.`,

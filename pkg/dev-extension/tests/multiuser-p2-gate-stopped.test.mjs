@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { installPhaseNext } from '../install-phase.mjs';
+import { gateView } from '../gate-view.mjs';
 import { finishUpdateCard, finishUpdatePanel, finishUpdatePending } from '../finish-update.mjs';
 import { meRecordPanel, meRecordPanelCopy } from '../me-record.mjs';
 
@@ -71,6 +72,7 @@ async function tab(answers) {
     'const finishOfHealth = installHealthFinish;',
     'const markFinish = (form: string) => { T.marks.push([\'finish\', form]); installState.finish = form === \'needed\' || form === \'setup\' ? form : \'\'; };',
     'const markDevApiReachable = (ok: boolean, status = 0) => { T.marks.push(ok ? [\'reachable\', true] : [\'reachable\', false, status]); installState.reachable = ok; };',
+    'const markNoAccess = () => { T.marks.push([\'no-access\']); };',
     'const readMigrations = async() => null;',
     // devFetch's failure as api.ts throws it: the status, and the 409's `finish` when its body has one.
     'const devFetch = async(url: string) => { const path = url.slice(DEV_API.length); T.reads.push(path); const a = T.answers[path];',
@@ -91,16 +93,17 @@ const phaseOf = (T) => installPhaseNext({
   phase: 'ready', reachable: T.installState.reachable === true, checked: true, steps: [], problems: {}, writing: false, failingSince: 0, setUp: true, finish: T.installState.finish,
 }, Date.now()).phase;
 
-/** DevShell's blockingSetup list, and that the gate is drawn in place of every page while it holds. */
+/** Whether the gate holds every page in `phase` (gate-view.mjs, DevShell's and ClusterSetup's one rule), with the card. */
 function gateHolds(phase) {
   const shell = read('pages/DevShell.vue');
-  const list = /blockingSetup\(\) \{[\s\S]*?\[([^\]]*)\]\.includes\(this\.install\.phase\)/.exec(shell);
 
-  assert.ok(list, 'blockingSetup names its phases');
+  assert.match(shell, /blockingSetup\(\) \{\n\s+return this\.gate !== '';/);
   assert.match(shell, /v-if="blockingSetup"[\s\S]*?<ClusterSetup :preview="setupPreview" \/>[\s\S]*?<RouterView v-else \/>/);
-  assert.match(read('components/setup/ClusterSetup.vue'), /if \(this\.install\.phase === 'needs-finish'\) \{\n\s+return 'finish';/, 'the card is the gate\'s view');
+  const view = gateView({ phase, admin: true, checked: true });
 
-  return list[1].split(',').map((p) => p.trim().replace(/'/g, '')).includes(phase);
+  assert.ok(view === '' || view === 'finish', view);
+
+  return view === 'finish';
 }
 
 test('after a Finish stopped at step 4, a fresh page of each person draws the card from GET /me\'s 409, and no page', async() => {

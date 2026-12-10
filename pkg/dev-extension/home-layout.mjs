@@ -713,10 +713,10 @@ export function layoutEmptyDescription(prompt) {
 
 /**
  * The states `?layout-preview=<id>` draws on My Work, for captures: a mistake in the person's own layout (`own-1`), three
- * (`own-3`), the same in this Rancher's default (`cluster-1`, `cluster-3`), a read that failed (`unread`), and a layout
- * with no widgets (`empty`).
+ * (`own-3`), the same in this Rancher's default (`cluster-1`, `cluster-3`), a read that failed (`unread`), the first read
+ * failing with nothing kept (`unread-first`: the loader stays, `unknown`), and a layout with no widgets (`empty`).
  */
-export const LAYOUT_PREVIEWS = ['own-1', 'own-3', 'cluster-1', 'cluster-3', 'unread', 'empty'];
+export const LAYOUT_PREVIEWS = ['own-1', 'own-3', 'cluster-1', 'cluster-3', 'unread', 'unread-first', 'empty'];
 
 /** Layouts with one mistake and with three, whose problems layoutOf words as it would any person's. */
 const LAYOUT_PREVIEW_DOCS = {
@@ -737,6 +737,11 @@ export function layoutPreview(search = '') {
   if (id === 'unread') {
     return {
       source: 'own', error: 'My Work\'s layout could not be read, so it shows as this browser last saw it.', problems: [], empty: false,
+    };
+  }
+  if (id === 'unread-first') {
+    return {
+      source: 'own', error: 'My Work\'s layout could not be read. Trying again.', problems: [], empty: false, unknown: true,
     };
   }
   if (id === 'empty') {

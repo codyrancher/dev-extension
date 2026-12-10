@@ -69,6 +69,7 @@ import SetupAction from './setup/SetupAction.vue';
 import FinishUpdateSheet from './version/FinishUpdateSheet.vue';
 import { finishRun, openFinish } from '../finish-update';
 import { meNow, readMe } from '../api';
+import { installState } from '../install-state';
 import { meRecordPanel, meRecordPanelCopy, ME_RECORD_PANEL_PREVIEWS } from '../me-record.mjs';
 import { writeDraft } from '../page-memory.mjs';
 import AssistantComposer from './assistant/AssistantComposer.vue';
@@ -208,6 +209,8 @@ export default {
       /** GET /me, as every page reads it (api.ts), and whether this panel's ask of it has settled (meRecordPanel). */
       meNow,
       meTried:    false,
+      /** Whether this person may open Workbench at all (install-state.ts `noAccess`, design review R4-M1). */
+      install:    installState,
       finishRun,
       /** The conversations are being read and polled: only once the panel is the person's own (`whose.state`). */
       agentStarted: false,
@@ -350,6 +353,7 @@ export default {
     whose() {
       return meRecordPanel({
         me: this.meNow.record, known: this.meNow.known, tried: this.meTried, finish: String(this.cliHealth?.update?.finish || this.meNow.finish || ''), preview: DRAWER_PREVIEW,
+        noAccess: this.install.noAccess,
       });
     },
 
@@ -556,8 +560,9 @@ export default {
         if (wasOpen) {
           return;
         }
-        // The waiting line's previews draw from the URL alone: nothing is read or followed (design review R4-B1).
-        if (ME_RECORD_PANEL_PREVIEWS.includes(DRAWER_PREVIEW)) {
+        // The waiting line's previews draw from the URL alone: nothing is read or followed (design review R4-B1). Nor for
+        // someone with no road to Workbench, who gets the gate's words (design review R4-M1).
+        if (ME_RECORD_PANEL_PREVIEWS.includes(DRAWER_PREVIEW) || this.whose.state === 'no-access') {
           return;
         }
         followAssistant();
