@@ -361,7 +361,7 @@ export async function submitReview(num: number, repo = DEFAULT_REPO, event: 'COM
 }
 
 /**
- * Approve with nothing said.
+ * Approve with no finding posted: the verdict, and `body` at the top when the person wrote one.
  *
  * Separate from `submitReview` because that one refuses an empty review - rightly: posting a
  * review with no comments and no verdict is a no-op that looks like a success. Here the verdict
@@ -372,9 +372,10 @@ export async function submitReview(num: number, repo = DEFAULT_REPO, event: 'COM
  * says they were not sent. The old prompt told an agent they were "discarded", which an agent
  * could have read as `rm`.
  */
-export async function approveWithNothing(num: number, repo = DEFAULT_REPO): Promise<{ url: string | null; unsent: number }> {
+export async function approveWithNothing(num: number, repo = DEFAULT_REPO, body = ''): Promise<{ url: string | null; unsent: number }> {
   const unsent = (await listComments(num, repo).catch(() => [] as LocalComment[])).filter((c) => !c.submitted_at).length;
-  const review = await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, { event: 'APPROVE' });
+  const note = String(body || '').trim();
+  const review = await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, note ? { event: 'APPROVE', body: note } : { event: 'APPROVE' });
 
   return { url: review?.html_url || null, unsent };
 }

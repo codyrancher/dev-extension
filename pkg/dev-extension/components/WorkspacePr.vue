@@ -1368,13 +1368,16 @@ async function postAllAsComments() {
 
     return;
   }
-  if (!await ask(bothQuestion(number.value, f.all, r.all))) {
+  // The box's words go at the top of the findings' review; the replies' review goes without.
+  const note = await askText(bothQuestion(number.value, f.all, r.all));
+
+  if (note === null) {
     return;
   }
   postingBoth.value = true;
   try {
     const done = await postBothAsComments(number.value, { findings: f.all, replies: r.all }, {
-      post: (event: 'COMMENT') => postFindings(number.value, repo.value, event),
+      post: (event: 'COMMENT') => postFindings(number.value, repo.value, event, note),
       send: (opts: Json) => sendReplyDrafts(number.value, repo.value, opts),
     });
 

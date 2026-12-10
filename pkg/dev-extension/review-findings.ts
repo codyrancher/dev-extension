@@ -3,6 +3,9 @@
 // The workspace's Findings sheet paged through them with markers until it went (2026-12-06).
 import { githubBrowserSession, submitReview } from './reviews';
 import { movedNote } from './review-anchors.mjs';
+import { REVIEW_NOTE_BOX, REVIEW_NOTE_LINE } from './review-post.mjs';
+
+export { REVIEW_NOTE_BOX, REVIEW_NOTE_LINE };
 
 /** The verdicts the findings go out as: the stage's own words for each, and the review event it sends. */
 export const FINDING_VERDICTS = [
@@ -97,23 +100,25 @@ export function countLine(tally: { all: number; good: number; skipped?: number }
   return `${ tally.good } ${ short ? 'good' : 'marked good' } · ${ tally.all - tally.good } to go${ skipped }`;
 }
 
-/** "Ship it without comments": the confirm, naming the pull request and how many findings stay unposted. */
-export function shipWithoutQuestion(pr: number, findings = 0): { title: string; message: string; confirmLabel: string } {
+/** "Ship it without comments": the question, naming the pull request and how many findings stay unposted, with the box. */
+export function shipWithoutQuestion(pr: number, findings = 0): { title: string; message: string; confirmLabel: string } & typeof REVIEW_NOTE_BOX {
   if (!findings) {
-    return { title: `Approve #${ pr } without comments?`, message: 'Nothing else is sent.', confirmLabel: 'Approve' };
+    return { title: `Approve #${ pr }?`, message: REVIEW_NOTE_LINE, confirmLabel: 'Approve', ...REVIEW_NOTE_BOX };
   }
 
   return {
     title:        `Approve #${ pr } without posting the ${ findings } finding${ findings === 1 ? '' : 's' }?`,
-    message:      `${ findings === 1 ? 'It stays' : 'They stay' } here, marked skipped, and nothing else is sent.`,
+    message:      `${ findings === 1 ? 'It stays' : 'They stay' } here, marked skipped. ${ REVIEW_NOTE_LINE }`,
     confirmLabel: 'Approve',
+    ...REVIEW_NOTE_BOX,
   };
 }
 
 /**
  * "Ship it without comments", the one implementation the findings' caret, the pull request view's caret and the rail's
  * Actions-row Approve all run, once the person has said yes to shipWithoutQuestion: `approve` (reviews.ts
- * approveWithNothing, which posts nothing and leaves the findings alone), then every finding still in play (`live`)
+ * approveWithNothing, which posts no finding and leaves the findings alone, with `note` at the top when the person
+ * wrote one), then every finding still in play (`live`)
  * marked skipped through `mark`, the caller's own write, one at a time and stopping at the first that fails. Answers
  * what to say ("Approved on GitHub. 9 findings skipped." and the review's address) and how many were marked.
  */
@@ -121,9 +126,13 @@ export async function shipWithoutComments(
   pr: number,
   repo: string,
   live: Thread[],
-  { approve, mark }: { approve: (pr: number, repo: string) => Promise<{ url?: string | null }>; mark: (c: Thread) => Promise<boolean> },
+  { approve, mark, note = '' }: {
+    approve: (pr: number, repo: string, note?: string) => Promise<{ url?: string | null }>;
+    mark: (c: Thread) => Promise<boolean>;
+    note?: string;
+  },
 ): Promise<{ notice: string; marked: number }> {
-  const { url } = await approve(pr, repo);
+  const { url } = await approve(pr, repo, note);
   let marked = 0;
 
   for (const c of live) {

@@ -28,7 +28,7 @@ import {
   walkBoxes, walkCounts, nextToGoBox, stepBox, spyIndex, walkTarget, quietLine, threadKey,
 } from './walk.mjs';
 import { attend } from '../../design/attention';
-import { postEffectLine, replySendQuestion } from '../../review-post.mjs';
+import { postEffectLine, replySendQuestion, REVIEW_NOTE_BOX, REVIEW_NOTE_LINE } from '../../review-post.mjs';
 import { taskDone } from '../../task-done';
 import { NarrowMixin } from '../../design/narrow';
 import ask from '../ask';
@@ -814,11 +814,13 @@ export default {
       }
       // What appears on GitHub and that it carries no verdict: a reply send is always a review that comments.
       const question = replySendQuestion(how, t.all, this.prNumber);
+      // Asking again alone posts no review, so it has no box; a send has one for the review's top comment.
+      const note = how === 'rerequest' ? (await this.askQuestion(question) ? '' : null) : await this.askText(question);
 
-      if (!await this.askQuestion(question)) {
+      if (note === null) {
         return;
       }
-      await this.sendReplies(how);
+      await this.sendReplies(how, note);
     },
 
     async confirmPost(verdict = this.verdictNow) {
@@ -832,18 +834,22 @@ export default {
         return;
       }
 
-      if (!await this.askQuestion({
+      // The effect line as the message (signoff 4): what GitHub records, before the one press that cannot be undone,
+      // then the box for what the review says at the top (REVIEW_NOTE_BOX). A cancel is null; an empty box is ''.
+      const note = await this.askText({
         title:        `Post ${ n } finding${ n === 1 ? '' : 's' } to #${ this.prNumber }?`,
-        // The effect line as the message (signoff 4): what GitHub records, before the one press that cannot be undone.
-        message:      `${ postEffectLine(verdict, n, this.prNumber) } There's no unposting.`,
+        message:      `${ postEffectLine(verdict, n, this.prNumber) } There's no unposting. ${ REVIEW_NOTE_LINE }`,
         confirmLabel: words,
-      })) {
+        ...REVIEW_NOTE_BOX,
+      });
+
+      if (note === null) {
         return;
       }
-      await this.post(verdict);
+      await this.post(verdict, note);
     },
 
-    async post(verdict) {
+    async post(verdict, note = '') {
       const event = FINDING_VERDICTS.find((v) => v.id === verdict)?.event;
 
       if (this.posting || !event || !this.prNumber || POST_PREVIEW) {
@@ -851,7 +857,7 @@ export default {
       }
       this.posting = verdict;
       try {
-        this.$emit('posted', await postFindings(this.prNumber, this.repo, event), 'findings-posted');
+        this.$emit('posted', await postFindings(this.prNumber, this.repo, event, note), 'findings-posted');
         // (The rail says so to Next up on `posted`, with the Actions row's own posting.)
       } catch (e) {
         this.$emit('error', e?.message || String(e));
@@ -861,8 +867,8 @@ export default {
     },
 
     /**
-     * "Ship it without comments": after asking, an approval on GitHub with no comments and no body
-     * (reviews.ts approveWithNothing, which leaves the findings alone), then every finding still in play marked
+     * "Ship it without comments": after asking, an approval on GitHub with no finding posted and the box's words at
+     * the top, if any (reviews.ts approveWithNothing, which leaves the findings alone), then every finding still in play marked
      * skipped, one write each, kept here to restore and post later. The footer's caret and the pull request view's
      * (through its ref) both run this. Nothing on the person's own pull request, whose approval GitHub refuses.
      */
@@ -872,12 +878,15 @@ export default {
       }
       const live = this.items.filter((c) => c.local && !c.answered && !isSkipped(c));
 
-      if (!await this.askQuestion(shipWithoutQuestion(this.prNumber, live.length))) {
+      const note = await this.askText(shipWithoutQuestion(this.prNumber, live.length));
+
+      if (note === null) {
         return;
       }
       this.shipping = true;
       try {
         const { notice } = await shipWithoutComments(this.prNumber, this.repo, live, {
+          note,
           approve: approveWithNothing,
           mark:    (c) => this.change(c, () => updateComment(this.prNumber, c.id, { status: 'skipped' }, this.repo)).then((ok) => ok !== false),
         });
@@ -917,13 +926,14 @@ export default {
     },
 
     /** Every drafted reply as one review of yours, and or a review asked for again (`how`: 'send', 'sendRerequest' or 'rerequest'). */
-    async sendReplies(how = 'send') {
+    async sendReplies(how = 'send', note = '') {
       if (this.sending || !this.prNumber) {
         return;
       }
       this.sending = how;
       try {
-        const done = await sendReplyDrafts(this.prNumber, this.repo, how === 'send' ? {} : { rerequest: how === 'rerequest' ? 'only' : true });
+        const opts = how === 'send' ? {} : { rerequest: how === 'rerequest' ? 'only' : true };
+        const done = await sendReplyDrafts(this.prNumber, this.repo, note.trim() ? { ...opts, body: note.trim() } : opts);
         const said = [
           done.sent ? `${ done.sent } repl${ done.sent === 1 ? 'y' : 'ies' } sent as one review` : '',
           done.rerequested?.length ? `review asked of ${ done.rerequested.join(', ') } again` : '',

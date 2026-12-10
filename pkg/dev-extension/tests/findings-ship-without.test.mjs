@@ -47,10 +47,10 @@ test('the view\'s caret: the same row with what it records, unless the pull requ
 
 test('one implementation: an approval with nothing posted, then every finding in play marked skipped, one write each', () => {
   const ship = section.slice(section.indexOf('async shipWithout() {'), section.indexOf('async setSkipped('));
-  const shared = /const \{ notice \} = await shipWithoutComments\((this\.prNumber|pr), this\.repo, live, \{\n\s+approve: approveWithNothing,/;
+  const shared = /const \{ notice \} = await shipWithoutComments\((this\.prNumber|pr), this\.repo, live, \{\n\s+note,\n\s+approve: approveWithNothing,/;
 
   assert.match(ship, /if \(this\.own \|\| this\.shipping \|\| this\.posting \|\| !this\.prNumber \|\| !this\.walk\) \{/, 'the Conversation tab\'s walk');
-  assert.match(ship, /if \(!await this\.askQuestion\(shipWithoutQuestion\(this\.prNumber, live\.length\)\)\) \{\n\s+return;/, 'asks first');
+  assert.match(ship, /const note = await this\.askText\(shipWithoutQuestion\(this\.prNumber, live\.length\)\);\n\n\s+if \(note === null\) \{\n\s+return;/, 'asks first, with the box for the review\'s top comment');
   assert.match(ship, shared, 'the one implementation (review-findings.ts shipWithoutComments)');
   assert.match(ship, /mark: {4}\(c\) => this\.change\(c, \(\) => updateComment\(this\.prNumber, c\.id, \{ status: 'skipped' \}, this\.repo\)\)/);
   assert.doesNotMatch(ship, /deleteComment|postFindings|submitReview/, 'nothing deleted, nothing posted');
@@ -154,8 +154,8 @@ test('the rail\'s Actions-row Ship it and Approve run the same: asked first by t
   const approve = rail.slice(rail.indexOf('    async openApprove() {'), rail.indexOf('/** Restart CI', rail.indexOf('    async openApprove() {')));
 
   assert.match(approve, /const live = \(await listComments\(pr, this\.repo\)\)\.filter\(\(c\) => !c\.submitted_at && c\.status !== 'skipped'\);/, 'counted fresh, whether the sheet is open or not');
-  assert.match(approve, /if \(!await this\.askQuestion\(shipWithoutQuestion\(pr, live\.length\)\)\) \{\n\s+return;/, 'the same question, "Approve #N without comments?" with none');
-  assert.match(approve, /const \{ notice \} = await shipWithoutComments\(pr, this\.repo, live, \{\n\s+approve: approveWithNothing,\n\s+mark: {4}\(c\) => updateComment\(pr, c\.id, \{ status: 'skipped' \}, this\.repo\)/);
+  assert.match(approve, /const note = await this\.askText\(shipWithoutQuestion\(pr, live\.length\)\);\n\n\s+if \(note === null\) \{\n\s+return;/, 'the same question, "Approve #N?" with none, and the same box');
+  assert.match(approve, /const \{ notice \} = await shipWithoutComments\(pr, this\.repo, live, \{\n\s+note,\n\s+approve: approveWithNothing,\n\s+mark: {4}\(c\) => updateComment\(pr, c\.id, \{ status: 'skipped' \}, this\.repo\)/);
   assert.match(approve, /this\.taskFinished\('review-submitted'\);/);
   assert.doesNotMatch(approve, /approvePr|deleteComment/, 'nothing deleted');
   assert.doesNotMatch(rail, /v-if="approving"|approvePr\(/, 'the old dialog, which dropped the findings, is gone');

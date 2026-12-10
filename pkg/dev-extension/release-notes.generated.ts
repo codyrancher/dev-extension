@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.894",
+    "date": "2026-12-10",
+    "summary": "Approving, asking for changes, posting findings and sending replies each offer a box again for a comment at the top of the review."
+  },
+  {
     "version": "0.3.893",
     "date": "2026-12-09",
     "summary": "Claude's questions can be read and answered on a phone again, New conversation starts the CLI you pick, recordings in pull requests play inline, and the Firefox tool starts."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.863",
     "date": "2026-11-27",
     "summary": "Next up, the notifications bell, a light theme and a redesigned workspace page."
-  },
-  {
-    "version": "0.3.862",
-    "date": "2026-11-26",
-    "summary": "The change and Pull request views are rebuilt, and the coding agent's own dialogs are answered for you."
   }
 ];
 

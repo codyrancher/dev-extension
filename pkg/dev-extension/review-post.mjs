@@ -43,6 +43,16 @@ export function bothEffect(findings, replies) {
 }
 
 /**
+ * The box every review action asks with: what the review says at the top, above its line comments (GitHub's review
+ * body). Optional, so an empty box is an answer and the review goes without one; asked with `askText`, which tells an
+ * empty box from a cancel.
+ */
+export const REVIEW_NOTE_BOX = { input: true, optional: true, placeholder: 'Optional' };
+
+/** Said under every review action's question: where the box's words go. */
+export const REVIEW_NOTE_LINE = 'Anything you write here goes at the top of the review.';
+
+/**
  * The question before the drafted replies go, `how` one of the face's sends ('send', 'sendRerequest' or
  * 'rerequest'): what appears on GitHub, that it carries no verdict, and that it cannot be taken back. 'rerequest'
  * sends nothing and says so.
@@ -60,8 +70,9 @@ export function replySendQuestion(how, n, pr) {
 
   return {
     title:        `Send ${ postCount(n, 'reply', 'replies') } on #${ pr }?`,
-    message:      `${ one ? 'It goes' : 'They go' } to GitHub as one review of yours that comments, with no verdict: ${ one ? 'the reply' : 'each reply' } under what it answers.${ then } There is no unsending ${ one ? 'it' : 'them' }.`,
+    message:      `${ one ? 'It goes' : 'They go' } to GitHub as one review of yours that comments, with no verdict: ${ one ? 'the reply' : 'each reply' } under what it answers.${ then } There is no unsending ${ one ? 'it' : 'them' }. ${ REVIEW_NOTE_LINE }`,
     confirmLabel: how === 'sendRerequest' ? 'Send and re-request' : 'Send',
+    ...REVIEW_NOTE_BOX,
   };
 }
 
@@ -69,8 +80,9 @@ export function replySendQuestion(how, n, pr) {
 export function bothQuestion(pr, findings, replies) {
   return {
     title:        `Post ${ postCount(findings, 'finding') } and ${ postCount(replies, 'reply', 'replies') } to #${ pr }?`,
-    message:      `Both go to GitHub as comments, with no verdict: one review of yours with the ${ Number(findings) === 1 ? 'finding' : 'findings' }, then one with the ${ Number(replies) === 1 ? 'reply' : 'replies' }, each under what it answers. There's no unposting.`,
+    message:      `Both go to GitHub as comments, with no verdict: one review of yours with the ${ Number(findings) === 1 ? 'finding' : 'findings' }, then one with the ${ Number(replies) === 1 ? 'reply' : 'replies' }, each under what it answers. There's no unposting. Anything you write here goes at the top of the ${ Number(findings) === 1 ? 'finding\'s' : 'findings\'' } review.`,
     confirmLabel: 'Post as comments',
+    ...REVIEW_NOTE_BOX,
   };
 }
 
