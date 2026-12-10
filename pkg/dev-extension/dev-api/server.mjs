@@ -64,7 +64,7 @@ import {
 import {
   renderFingerprint, renderWanted, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue, renderRollGate,
 } from './render-bundles.mjs';
-import { idleStops, IDLE_STOP_MS, IDLE_VIEW_MS } from './idle-stop.mjs';
+import { startReading, startVerdict, startDecide } from '../workspace-start.mjs';
 import { stampVersion } from '../versioned-store.mjs';
 import {
   seedMark, workspaceTree, rootScript, nodeScript, rootCommand, nodeCommand, baseScript, seedCheckScript, seedCurrent, seedScript, toolsCheckScript, toolsMissing, toolsScript,
@@ -3526,8 +3526,9 @@ const OPENAPI = {
     '/workspaces/{name}/presence': {
       post: {
         operationId: 'sayWorkspaceShown',
-        summary:     'A page is showing this workspace: it is not stopped for idleness for the next twelve minutes.',
-        responses:   { 200: { description: '{name, forMs}.' } },
+        deprecated:  true,
+        summary:     'Does nothing: the idle stop it held off is gone. Answered for the pages of the release before; removed in the next.',
+        responses:   { 200: { description: '{}.' } },
       },
     },
     '/workspaces/{name}/proofs': {
@@ -3563,8 +3564,18 @@ const OPENAPI = {
     '/workspaces/{name}/running': {
       post: {
         operationId: 'setWorkspaceRunning',
-        summary:     'Start or stop its pod: `{"running": true|false}`.',
+        summary:     'Start or stop its pod: `{"running": true|false}`. `"manual": true` marks a person\'s Restart, after which nothing restarts it automatically.',
         responses:   { 200: { description: '{name, running}.' }, 404: { description: 'No such workspace.' } },
+      },
+    },
+    '/workspaces/{name}/start': {
+      get: {
+        operationId: 'getWorkspaceStart',
+        summary:     'Where a local workspace\'s start is, from its Deployment, newest pod and that pod\'s events, and dev-api\'s one restart of a start that stalls.',
+        description: '`state`: stopped, starting, slow (dev-api restarts it once), cannot, running, or unknown (a preview, another cluster, being made or removed). `step`: pod, schedule, images, containers, since `since` (ms). `images`: {pulled, total, pulling}. `cause`: no-room, image, crash, stuck-twice, with `quote` the cluster\'s words or the log\'s last lines. `restarted`: {at, step}. Times are ms; what does not apply is \'\' or null.',
+        responses:   {
+          200: { description: '{name, state, step, since, images, cause, quote, restarted, runningSince, startedAt}.' }, 404: { description: 'No such workspace.' },
+        },
       },
     },
     '/workspaces/{name}/role': {
@@ -11892,12 +11903,12 @@ const routes = [
     // The owner, so the page describes the token it mints as that person's workspace token (P1.6a).
     return { name: m[1], ...answer, owner: String(claimed?.metadata?.labels?.['dev.rancher.io/owner'] || '') };
   }, 'p:ws1'],
-  // A page is showing this workspace (step 11): it is not stopped for idleness while one says so (idle-stop.mjs).
-  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/presence$/, async(m) => {
-    wsIdle.viewed.set(m[1], Date.now());
-
-    return { name: m[1], forMs: IDLE_VIEW_MS };
-  }, 'p:ws1'],
+  /*
+   * Deprecated, and taken out in the release after this one. It held off the idle stop, which is gone
+   * (designs/workspace-start); a page of the release before still says it every five minutes, so it is
+   * answered and nothing is done.
+   */
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/presence$/, async() => ({}), 'p:ws1'],
   // Prepare a workspace for a page that is opening it; cheap when it already is. `?force=1` redoes it.
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/prepare$/, async(m, url) => workspacePrepare(m[1], url.searchParams.get('force') === '1'), 'p:ws1'],
   // node_modules linked from the owner's template of the lockfile's hash, and the template made from a tree's own
@@ -11934,8 +11945,10 @@ const routes = [
       crypto, keys: wsProofKeys, workspace: m[1], person: owner, origin, conversation: String(body?.conversation || ''),
     });
   }, 'p:ws1'],
-  // Start or stop one: `{"running": true|false}`.
-  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/running$/, async(m, url, body) => workspaceRunning(m[1], body?.running !== false), 'p:ws1'],
+  // Start or stop one: `{"running": true|false}`, and `"manual": true` for a person's Restart (wsStartAsked).
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/running$/, async(m, url, body) => wsStartAsked(m[1], body?.running !== false, body?.manual === true), 'p:ws1'],
+  // Where a local workspace's start is, for its page to draw while it has no running pod (wsStartAnswer).
+  ['GET', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/start$/, async(m) => wsStartAnswer(m[1]), 'p:ws1'],
   // Which nav group it is in: `{"role": "review"}`.
   ['PUT', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/role$/, async(m, url, body) => workspaceRole(m[1], String(body?.role || '')), 'p:ws1'],
   /*
@@ -14759,7 +14772,7 @@ function autoLease() {
 // ── The lease holder, and writes made where it is (step 12) ────────────────────────────────────
 //
 // One process does what must happen once: records events and runs automations, derives statuses,
-// carries setups and removals, renders, stops idle workspaces, folds the conversation listing, rolls the
+// carries setups and removals, renders, restarts a stalled start, folds the conversation listing, rolls the
 // seed out, backs Strata up. Which one is a coordination.k8s.io Lease, `dev-system/dev-api-holder`
 // (holder-lease.mjs), in place of the `lease.json` that two processes in a roll could each read as
 // theirs. A write that lands on the other process is passed to the holder (write-forward.mjs,
@@ -20011,50 +20024,6 @@ async function workspaceRole(name, role) {
 }
 
 /** Start or stop a workspace: its pod. Starting writes the product's objects again, as setup does. */
-/** The idle clocks (idle-stop.mjs), kept by the lease holder: when each workspace was first seen idle, and when a page last said it was looking. */
-const wsIdle = { since: new Map(), viewed: new Map(), stopping: new Set() };
-
-/**
- * Stop the workspaces nobody is using: once a minute, on the lease holder, what the sidebar's
- * autoStopIdle did in every tab until step 11 (idle-stop.mjs says what is stopped and why).
- */
-async function idleStopTick() {
-  if (!auto.holder) {
-    return;
-  }
-  const now = Date.now();
-
-  for (const [name, at] of wsIdle.viewed) {
-    if (now - at >= IDLE_VIEW_MS) {
-      wsIdle.viewed.delete(name);
-    }
-  }
-  const { workspaces } = await registrarAnswer();
-
-  // Only a workspace from before leasing runs anything to stop: with none, nothing is read. Leased is the
-  // row's label (step 17), so a leased workspace whose name had no room for `lte-` is still leased.
-  if (!workspaces.some((w) => !identityOf(w).leased)) {
-    wsIdle.since.clear();
-
-    return;
-  }
-  // Blind is not idle: with the listing stopped, failing or not yet run, every agent would read as `none`.
-  const fresh = freshness();
-
-  if (!fresh.watchedAt || fresh.stale || fresh.ok === false) {
-    return;
-  }
-  for (const name of idleStops(workspaces, await agentsByWorkspace(), {
-    now, since: wsIdle.since, viewed: wsIdle.viewed, stopping: wsIdle.stopping,
-  })) {
-    wsIdle.stopping.add(name);
-    workspaceRunning(name, false)
-      .then(() => console.log(`[dev-api] stopped ${ name }: its agent has been idle for ${ IDLE_STOP_MS / 60_000 } minutes and no page is showing it`))
-      .catch((e) => console.error(`[dev-api] stopping idle ${ name }:`, e.message || e))
-      .finally(() => wsIdle.stopping.delete(name));
-  }
-}
-
 async function workspaceRunning(name, running) {
   const namespace = `dev-${ name }`;
   const url = `/apis/apps/v1/namespaces/${ namespace }/deployments/${ namespace }`;
@@ -20070,6 +20039,320 @@ async function workspaceRunning(name, running) {
   kickStatusTick();
 
   return { name, running };
+}
+
+// ── A workspace's start (designs/workspace-start, 2026-12-09) ───────────────────────────────────
+//
+// From a start until the workspace container runs, the page draws where the start is (GET
+// /workspaces/<name>/start), and the lease holder restarts a start that stalls, once (wsStartTick).
+// workspace-start.mjs reads the pod and decides; what is here is the reads, each start's record and
+// the restart. The record is in memory: dev-api runs one replica, a start lasts seconds to minutes, and
+// a start nobody told dev-api about (a rollout, a node restart, this process starting) gets its record
+// when it is first seen, so a lost record costs only the time already waited.
+
+/** How often the lease holder looks at the starts: half START_CONFIRM_MS, so the two reads that agree are 10 s apart. */
+const WS_START_TICK_MS = 5_000;
+
+/** The longest a restart waits for the Deployment to have taken its pod away before it asks for one again. */
+const WS_START_SETTLE_MS = 30_000;
+
+/** Each local workspace's start: name -> { startedAt, manual, restarted, due } (workspace-start.mjs, startDecide). */
+const wsStarts = new Map();
+
+/** The workspaces whose restart is between its two writes: a read that finds no replicas then must not end the record. */
+const wsStartRestarting = new Set();
+
+/**
+ * Restarts whose second write failed, by their record: the Deployment's generation once the restart
+ * wrote 0. The workspace is left with no pod and no person asked for that, so the next look writes 1
+ * again (wsStartFinish).
+ */
+const wsStartUnfinished = new WeakMap();
+
+/**
+ * The lease holder's look at every start, every WS_START_TICK_MS: the starts it has a record of, and
+ * every local workspace the registrar says wants a pod and has none ready. A start found past its
+ * step's limit by two reads 10 s apart is restarted, once (startDecide). Nothing it reads is thrown out
+ * of it.
+ */
+const wsStartTick = singleFlight(async() => {
+  if (!auto.holder) {
+    return;
+  }
+  const rows = new Map((await registrarAnswer()).workspaces.map((w) => [w.name, w]));
+  const names = new Set(wsStarts.keys());
+
+  for (const row of rows.values()) {
+    if (wsStartLocal(row) && row.replicas > 0 && !(row.ready > 0)) {
+      names.add(row.name);
+    }
+  }
+  for (const name of names) {
+    if (!wsStartLocal(rows.get(name))) {
+      wsStarts.delete(name);
+      continue;
+    }
+    if (wsStartRestarting.has(name)) {
+      continue;
+    }
+    try {
+      const held = wsStarts.get(name);
+      const { generation, reading } = await wsStartRead(name, held?.startedAt || 0, false);
+
+      // Asked for, stopped or restarted while it read: the next look reads it again.
+      if (wsStarts.get(name) !== held || wsStartRestarting.has(name)) {
+        continue;
+      }
+      if (wsStartUnfinishedNow(name, held, reading, generation)) {
+        await wsStartFinish(name, held);
+        continue;
+      }
+      const now = Date.now();
+      const record = wsStartKeep(name, held, reading, now);
+
+      if (!record || reading.stopped || reading.running) {
+        continue;
+      }
+      const decided = startDecide(startVerdict(reading, record, now), record, now);
+
+      wsStarts.set(name, decided.record);
+      if (decided.restart) {
+        wsStartRestart(name, decided.record);
+      }
+    } catch (e) {
+      console.error(`[dev-api] reading ${ name }'s start:`, e.message || e);
+    }
+  }
+});
+
+/** A registrar row whose pod this process can read: local, and not a preview. */
+function wsStartLocal(row) {
+  return !!row && !row.preview && (row.cluster || 'local') === 'local';
+}
+
+/**
+ * Where a workspace's start is now: whether it has a Deployment, its generation, and startReading's
+ * answer from its replica count, its newest pod, that pod's events and, with `logs`, the workspace container's last
+ * three lines when a container keeps stopping. Events are read only for a pod that is there and not
+ * running yet, so a running workspace costs two reads.
+ */
+async function wsStartRead(name, startedAt = 0, logs = true) {
+  const namespace = `dev-${ name }`;
+  const [deployment, pods] = await Promise.all([
+    k8s(`/apis/apps/v1/namespaces/${ namespace }/deployments/${ namespace }`).catch((e) => (e.status === 404 ? null : Promise.reject(e))),
+    k8s(`/api/v1/namespaces/${ namespace }/pods?labelSelector=${ encodeURIComponent(`${ LABEL_WORKSPACE }=${ name }`) }`),
+  ]);
+  const replicas = Number(deployment?.spec?.replicas) || 0;
+  // The Deployment's own pods: a release Job's in lte-live's namespace carries the workspace label too.
+  const selector = Object.entries(deployment?.spec?.selector?.matchLabels || {});
+  const own = (pods?.items || []).filter((p) => selector.every(([key, value]) => p.metadata?.labels?.[key] === value));
+  // The newest; on a tie, one that is not on its way out.
+  const pod = own.sort((a, b) => String(b.metadata?.creationTimestamp || '').localeCompare(String(a.metadata?.creationTimestamp || ''))
+    || (a.metadata?.deletionTimestamp ? 1 : 0) - (b.metadata?.deletionTimestamp ? 1 : 0))[0] || null;
+  const read = (events = [], logTail = '') => startReading({
+    replicas, pod, events, startedAt, logTail, now: Date.now(),
+  });
+  let reading = read();
+
+  const generation = Number(deployment?.metadata?.generation) || 0;
+
+  if (reading.stopped || reading.running || !pod || pod.metadata?.deletionTimestamp) {
+    return { deployment: !!deployment, generation, reading };
+  }
+  const podName = pod.metadata.name;
+  const events = (await k8s(`/api/v1/namespaces/${ namespace }/events?fieldSelector=${ encodeURIComponent(`involvedObject.name=${ podName }`) }`).catch(() => null))?.items || [];
+
+  reading = read(events);
+  if (logs && reading.problem?.cause === 'crash') {
+    const names = (pod.spec?.containers || []).map((c) => c.name);
+    const log = `/api/v1/namespaces/${ namespace }/pods/${ podName }/log?container=${ names.includes('workspace') ? 'workspace' : names[0] }&tailLines=3`;
+    // The run that stopped says why; a container that has not stopped yet has only its current one.
+    const tail = await k8sText(`${ log }&previous=true`).catch(() => k8sText(log)).catch(() => '');
+
+    reading = read(events, tail);
+  }
+
+  return { deployment: !!deployment, generation, reading };
+}
+
+/**
+ * The record a start keeps after a read: none once the workspace runs or is stopped, and a new one,
+ * timed from now, for a start nobody asked dev-api for (a rollout, a node restart). `held` is the
+ * record the read was made with: a record replaced while it read (a start or a stop asked for, a
+ * restart made) is newer than the read and is left alone, as is one whose restart is half done, or
+ * `unfinished` (its second write failed: wsStartUnfinishedNow). Answers the record to judge the read
+ * by, or null.
+ */
+function wsStartKeep(name, held, reading, now = Date.now(), unfinished = false) {
+  const current = wsStarts.get(name);
+
+  if (current !== held || wsStartRestarting.has(name)) {
+    return current || null;
+  }
+  if (!unfinished && (reading.stopped || reading.running)) {
+    wsStarts.delete(name);
+
+    return held || null;
+  }
+  if (held) {
+    return held;
+  }
+  const record = {
+    startedAt: now, manual: false, restarted: null, due: null,
+  };
+
+  wsStarts.set(name, record);
+
+  return record;
+}
+
+/** GET /workspaces/<name>/start: where a local workspace's start is, for its page to draw. Every field is there; one that does not apply is '' or null. */
+async function wsStartAnswer(name) {
+  const row = (await registrarAnswer()).workspaces.find((w) => w.name === name) || null;
+  const answer = (verdict, record = null) => ({
+    name,
+    state:        verdict.state,
+    step:         verdict.step || '',
+    since:        verdict.since || null,
+    images:       verdict.images || null,
+    cause:        verdict.cause || '',
+    quote:        verdict.quote || '',
+    restarted:    record?.restarted || null,
+    runningSince: verdict.runningSince || null,
+    startedAt:    record?.startedAt || null,
+  });
+
+  if (row && !wsStartLocal(row)) {
+    return answer({ state: 'unknown' });
+  }
+  const held = wsStarts.get(name);
+  const { deployment, generation, reading } = await wsStartRead(name, held?.startedAt || 0);
+
+  if (!deployment) {
+    wsStarts.delete(name);
+    if (!row) {
+      throw failure(404, `There is no workspace called ${ name }.`);
+    }
+
+    // A tree with nothing made for it is stopped; one being made or removed has its setup or removal to say where it is.
+    return answer({ state: row.state === 'stopped' ? 'stopped' : 'unknown' });
+  }
+  const now = Date.now();
+  const unfinished = wsStartUnfinishedNow(name, held, reading, generation);
+  const record = wsStartKeep(name, held, reading, now, unfinished);
+  // Between a restart's two writes the Deployment wants no pod for a moment (longer when the second
+  // failed, until the next look makes it): still this start, at its first step.
+  const shown = reading.stopped && (unfinished || wsStartRestarting.has(name)) ? {
+    step: 'pod', since: record?.restarted?.at || now, images: null, problem: null, quote: '',
+  } : reading;
+  const verdict = startVerdict(shown, record || {}, now);
+
+  return answer(verdict, verdict.state === 'stopped' ? null : record);
+}
+
+/**
+ * Start or stop, as a person's page asks: a start begins its record, and `manual` (the page's
+ * Restart, a stop then a start) leaves nothing to restart automatically; a stop ends it. Kept once
+ * the Deployment is written, so no read in between finds it stopped and ends the new record.
+ */
+async function wsStartAsked(name, running, manual = false) {
+  // Theirs stands over a restart still to finish, whichever they asked for.
+  wsStartUnfinished.delete(wsStarts.get(name));
+  const answer = await workspaceRunning(name, running);
+
+  if (running) {
+    wsStarts.set(name, {
+      startedAt: Date.now(), manual, restarted: null, due: null,
+    });
+  } else {
+    wsStarts.delete(name);
+  }
+
+  return answer;
+}
+
+/**
+ * Whether `held`'s restart is still to finish: its second write failed, the Deployment is at the 0 the
+ * restart wrote with nothing written to it since (its generation), and the record is still the
+ * workspace's (a person's Stop or Start replaces it). Anything else and the restart is no longer
+ * dev-api's to finish, so it is forgotten.
+ */
+function wsStartUnfinishedNow(name, held, reading, generation) {
+  if (!wsStartUnfinished.has(held)) {
+    return false;
+  }
+  if (wsStarts.get(name) === held && reading.stopped && wsStartUnfinished.get(held) === generation) {
+    return true;
+  }
+  wsStartUnfinished.delete(held);
+
+  return false;
+}
+
+/** One write of a restart: the Deployment's `spec.replicas` and nothing else, not through workspaceRunning, which writes the workspace's objects again (pm W9). */
+function wsStartScale(name, replicas) {
+  return k8s(`/apis/apps/v1/namespaces/dev-${ name }/deployments/dev-${ name }`, { method: 'PATCH', body: JSON.stringify({ spec: { replicas } }) });
+}
+
+/** A restart's second write, made again on a later look after it failed. A failure again is logged, and the next look tries again. */
+async function wsStartFinish(name, record) {
+  try {
+    await wsStartScale(name, 1);
+  } catch (e) {
+    console.error(`[dev-api] restarting ${ name }, writing 1 again:`, e.message || e);
+
+    return;
+  }
+  wsStartUnfinished.delete(record);
+  if (wsStarts.get(name) === record) {
+    wsStarts.set(name, { ...record, startedAt: Date.now() });
+  }
+  console.log(`[dev-api] restarted ${ name }: ${ record.restarted?.step } took too long (its second write failed once, and was made again)`);
+  workspaceMoved(name);
+  kickStatusTick();
+}
+
+/**
+ * The one automatic restart: the Deployment to 0, then, once it has taken its pod away (or after
+ * WS_START_SETTLE_MS), back to 1. Two writes made at once can reach the controller as one, which
+ * changes nothing. A record replaced meanwhile is a person's Stop or Start, and theirs stands: the
+ * second write is not made. A second write that fails is made again by the next look
+ * (wsStartUnfinished), so a restart never leaves a workspace stopped.
+ */
+async function wsStartRestart(name, record) {
+  const url = `/apis/apps/v1/namespaces/dev-${ name }/deployments/dev-${ name }`;
+  let generation = null;
+
+  wsStartRestarting.add(name);
+  try {
+    generation = Number((await wsStartScale(name, 0))?.metadata?.generation) || 0;
+
+    for (const until = Date.now() + WS_START_SETTLE_MS; Date.now() < until;) {
+      const seen = await k8s(url).catch(() => null);
+
+      if (seen && (Number(seen.status?.observedGeneration) || 0) >= generation && !(Number(seen.status?.replicas) > 0)) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    if (wsStarts.get(name) !== record) {
+      return;
+    }
+    await wsStartScale(name, 1);
+    wsStarts.set(name, { ...record, startedAt: Date.now() });
+    console.log(`[dev-api] restarted ${ name }: ${ record.restarted?.step } took too long`);
+  } catch (e) {
+    const unfinished = generation !== null && wsStarts.get(name) === record;
+
+    if (unfinished) {
+      wsStartUnfinished.set(record, generation);
+    }
+    console.error(`[dev-api] restarting ${ name }:`, e.message || e, ...(unfinished ? ['(it has no pod now: the next look writes 1 again)'] : []));
+  } finally {
+    wsStartRestarting.delete(name);
+    workspaceMoved(name);
+    kickStatusTick();
+  }
 }
 
 /*
@@ -21541,8 +21824,8 @@ server.listen(PORT, () => {
   setTimeout(() => liveAlwaysTick().catch(() => {}), 25_000);
   setInterval(() => liveAlwaysTick().catch(() => {}), LIVE_SLOT_ALWAYS_EVERY_MS);
 
-  // Idle workspaces stopped, by the lease holder (step 11): once a minute is finer than the 45 it waits.
-  setInterval(() => idleStopTick().catch((e) => console.error('[dev-api] idle stop tick failed:', e.message || e)), 60_000);
+  // Workspace starts, by the lease holder: a start that stalls is restarted once (wsStartTick).
+  setInterval(() => wsStartTick().catch((e) => console.error('[dev-api] workspace start tick failed:', e.message || e)), WS_START_TICK_MS);
 
   // The conversations in the agent pod: what finished, and what is asking, while no page was open.
   // agents-api's change stream, opened after a first read of its list, and the floor's read of the

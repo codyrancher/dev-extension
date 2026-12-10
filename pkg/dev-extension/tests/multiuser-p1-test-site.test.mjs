@@ -33,7 +33,8 @@ test('the sums are what the steps add up to, and the after-Phase-5b shares carry
   for (const k of SERVICES) {
     assert.equal(MU_P1[k], Object.values(MU_P1_STEPS).reduce((n, s) => n + s[k], 0));
   }
-  assert.equal(AFTER_P5B_SCATTERED, 70_700 + MU_P1.devApi);
+  // 71,900 since main's workspace start (2026-12-09) moved the base it adds phase 1 to.
+  assert.equal(AFTER_P5B_SCATTERED, 71_900 + MU_P1.devApi);
   assert.equal(AFTER_P5B_AGGREGATOR, 548 + MU_P1.aggregator);
   assert.equal(AFTER_P5B_EXT_SCATTERED, 2_750 + MU_P1.extApi);
 });

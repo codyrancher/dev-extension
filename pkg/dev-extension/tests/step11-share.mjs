@@ -5,11 +5,11 @@
 //     Installation that provisions no cluster still owes (`renderMissingValues`);
 //   - dev-api/render-bundles.mjs as the bundle inlines it: the fingerprint, the Bundles wanted, the
 //     candidates, the comparison, the owner test, the body and the settle;
-//   - dev-api/idle-stop.mjs: which workspaces to stop;
+//   - dev-api/idle-stop.mjs: which workspaces to stop (removed with the idle stop, 2026-12-09, and no longer counted);
 //   - in dev-api/workspace-setup.mjs: the token claim (`setupClaimLet`, `setupTokenClaim`);
 //   - in server.mjs: the renderer (`wsRenderBundle` and the render check, from RENDER_SETTLE_MS to
-//     `renderReport`), the idle clock (`wsIdle`, `idleStopTick`), the claim and presence routes and their
-//     spec entries.
+//     `renderReport`), the idle clock (`wsIdle`, `idleStopTick`; removed with the idle stop and no longer counted),
+//     the claim and presence routes and their spec entries.
 //
 // The earlier steps' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); step 11
 // measures its own out as C3 to step 10 did, so those pins keep saying what they were written to say.
@@ -54,10 +54,8 @@ export function step11Share(src) {
 
   return piece('const RENDER_DEFINITION_STAMP = ', end('function renderMissingValues(')) +
     piece('const RENDER_VERSION = ', end('function renderDue(')) +
-    piece('const IDLE_STOP_MS = ', end('function idleStops(')) +
     piece('const SETUP_TOKEN_CLAIM_MS = ', end('function setupTokenClaim(')) +
     piece('const RENDER_SETTLE_MS = ', end('function renderReport(')) +
-    piece('const wsIdle = ', end('async function idleStopTick(')) +
     piece(claimRoute, before(claimRoute, prepareRoute)) +
     piece("'/workspaces/{name}/rancher-token/claim': {", before("'/workspaces/{name}/rancher-token/claim': {", "'/workspaces/{name}/prepare': {"));
 }

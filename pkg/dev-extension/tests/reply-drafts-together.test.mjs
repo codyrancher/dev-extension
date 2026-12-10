@@ -64,7 +64,7 @@ test('the panel: Mark good on each draft, no Send it, the count and Send the rep
   // The face's press asks first (the walk's send), as every post does; sendReplies is what a yes runs.
   assert.match(pr, /case 'send-replies':\n\s+withWalk\(\(walk\) => walk\.send\('send'\)\);/);
   assert.match(pr, /case 'send-rerequest':\n\s+withWalk\(\(walk\) => walk\.send\('sendRerequest'\)\);/);
-  assert.match(section, /sendReplyDrafts\(this\.prNumber, this\.repo, how === 'send' \? \{\} : \{ rerequest: how === 'rerequest' \? 'only' : true \}\)/);
+  assert.match(section, /const opts = how === 'send' \? \{\} : \{ rerequest: how === 'rerequest' \? 'only' : true \};\n\s+const done = await sendReplyDrafts\(this\.prNumber, this\.repo, note\.trim\(\) \? \{ \.\.\.opts, body: note\.trim\(\) \} : opts\);/);
   // A thread still to go until every reply in it is marked good: the walk's own boxes.
   assert.match(findings, /if \(c\.drafts\?\.length\) \{\n\s+return c\.drafts\.every\(\(d\) => d\.status === 'approved'\) \? 'good' : 'todo';/);
   assert.match(read('workspace-rail.ts'), /status: r\.status === 'approved' \? 'approved' as const : 'pending' as const,/);

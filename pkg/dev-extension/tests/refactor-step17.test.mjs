@@ -21,7 +21,6 @@ import {
 import {
   setupRequest, resolveName, setupPlace, setupDistinctName, newSetup, setupToConfirm, addConversation, setupSummary, WORKSPACE_NAME,
 } from '../dev-api/workspace-setup.mjs';
-import { idleStops, IDLE_STOP_MS } from '../dev-api/idle-stop.mjs';
 import { renderFingerprint } from '../dev-api/render-bundles.mjs';
 import { roleOf } from '../workspace-roles.mjs';
 import { isFixWorkspace } from '../stage-derive.mjs';
@@ -280,24 +279,10 @@ test('a 41-character leased name is still leased: made without its prefix, label
   assert.equal(identityOf(installation(LONG)).leased, true);
   assert.equal(identityOf(installation(LONG)).kind, 'other');
   assert.equal(identityOf({ name: LONG }).leased, false);
-  // The idle stop: its row carries the identity, so it is never a candidate however long it sits idle.
-  const row = {
-    name: LONG, state: 'running', replicas: 1, cluster: 'local', identity: identityRow(identityOf(inst)),
-  };
-  const clocks = () => ({ since: new Map(), viewed: new Map(), stopping: new Set() });
-  const leasedClocks = clocks();
-  const oldClocks = clocks();
-
-  for (const now of [0, IDLE_STOP_MS + 1]) {
-    assert.deepEqual(idleStops([row], {}, { now, ...leasedClocks }), []);
-  }
-  assert.deepEqual(idleStops([{ ...row, identity: undefined }], {}, { now: 0, ...oldClocks }), []);
-  assert.deepEqual(idleStops([{ ...row, identity: undefined }], {}, { now: IDLE_STOP_MS + 1, ...oldClocks }), [LONG], 'read by its name, as before: stopped');
-  // The rail's leased, the workspace page's presence, the prepare's browser, the idle tick's shortcut.
+  // The rail's leased, the workspace page's, the prepare's browser. (The idle stop that read it too is gone, 2026-12-09.)
   assert.match(read('components/WorkspaceRail.vue'), /leased\(\) \{\n\s+return identityOf\(this\.workspace \|\| \{\}\)\.leased;/);
   assert.match(read('pages/WorkspaceDetail.vue'), /return !!this\.workspace && !identityOf\(this\.workspace\)\.leased;/);
   assert.match(fnOf(server, 'async function wsPrepare('), /browserCdp: identity\.leased \? `\$\{ await cdpBase\(\) \}` : 'http:\/\/localhost:9222',/);
-  assert.match(fnOf(server, 'async function idleStopTick() {'), /if \(!workspaces\.some\(\(w\) => !identityOf\(w\)\.leased\)\) \{/);
   assert.doesNotMatch(read('config/constants.ts'), /export function lteName/);
 });
 
@@ -841,7 +826,7 @@ test('dev-api reads the labels where it read names: the status tick, the registr
   for (const gone of ['workspaceNumbers', 'nameContext', 'numbersIn(name)', 'LTE_PREFIX', "startsWith('lte-')"]) {
     assert.ok(!server.includes(gone), `server.mjs has no ${ gone }`);
   }
-  for (const file of ['dev-api/workspace-setup.mjs', 'dev-api/idle-stop.mjs', 'dev-api/review-docs.mjs', 'dev-api/server.mjs']) {
+  for (const file of ['dev-api/workspace-setup.mjs', 'dev-api/review-docs.mjs', 'dev-api/server.mjs']) {
     assert.doesNotMatch(read(file), /pr-\(\\d|issue-\(\\d|sure-\\d|\(\^\|-\)pr-\$\{/, file);
   }
   assert.match(read('dev-api/automation-events.mjs'), /const named = new RegExp\(`\(\^\|-\)\$\{ kind === 'pr' \? 'pr' : 'issue' \}-\$\{ n \}\$`\);/, 'still there, pinned by B4c');

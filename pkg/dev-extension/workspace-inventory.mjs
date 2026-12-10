@@ -103,7 +103,7 @@ function liveConversation(conversation) {
 /**
  * Whether a workspace holds memory on the node, and which of its conversations do.
  *
- * - `stopped`: its pod is scaled down (the workspace's Stop, or dev-api's idle stop).
+ * - `stopped`: its pod is scaled down (the workspace's Stop).
  * - `running`: an agent of it is alive in the agent pod, or the workspace is one from before leasing, whose pod runs
  *   its own dev server.
  * - `resting`: up, with every conversation rested: the transcript is kept, nothing is in memory, and the next message

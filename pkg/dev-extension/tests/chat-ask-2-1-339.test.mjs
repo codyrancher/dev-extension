@@ -187,3 +187,27 @@ test('dev-api\'s listing takes a waiting question from the hook state, so Next u
     fsMod.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a phone-width pane too short for the question: the card is the record\'s, whole, at every step (2026-12-09)', () => {
+  // 48x24: the title, the tab strip and the question's first lines scrolled off ("↑ 6 more lines").
+  const hook = JSON.parse(fs.readFileSync(path.join(here, 'fixtures/claude/hooks/ask-narrow-hook-2.1.340.json'), 'utf8'));
+  const card = (name) => {
+    const pane = screen(name);
+
+    return dialogFromState(deriveState({ entries: [], hook, attached: true, alive: true, paneText: pane, now: 0 }), pane, {}, { now: 0 });
+  };
+  const one = card('ask-narrow-scrolled-q1-captured-2.1.340.txt');
+
+  assert.match(screen('ask-narrow-scrolled-q1-captured-2.1.340.txt'), /↑ \d+ more lines/);
+  assert.deepEqual([one.kind, one.header, one.step, one.press], ['options', 'P1.11', { at: 1, of: 2 }, 'pick']);
+  assert.equal(one.prompt, hook.permission.input.questions[0].question, 'the whole question, not the lines left on screen');
+  assert.deepEqual(one.options.map((o) => o.label), ['Do both (Recommended)', 'Only the catalog credential', 'Neither for now', 'Other…']);
+  const two = card('ask-narrow-q2-captured-2.1.340.txt');
+
+  assert.deepEqual([two.header, two.step], ['Test accts', { at: 2, of: 2 }]);
+  assert.deepEqual(two.options.map((o) => o.label), ['I\'ll provide them', 'Finish without them', 'Other…']);
+  const review = card('ask-narrow-review-captured-2.1.340.txt');
+
+  assert.equal(review.kind, 'review');
+  assert.deepEqual(review.options.map((o) => o.label), ['Submit answers', 'Back']);
+});

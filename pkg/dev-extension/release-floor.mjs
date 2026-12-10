@@ -10,8 +10,8 @@
 // version. Plain JavaScript, every top-level name starting with `releasePhase1` or `RELEASE_PHASE1_`, so dev-api's
 // generator can inline it beside everything else.
 
-/** R1: the version the first phase 1 release ships as. 0.3.893 is the newest release without phase 1. */
-export const RELEASE_PHASE1_R1 = '0.3.894';
+/** R1: the version the first phase 1 release ships as. 0.3.895 is the newest release without phase 1. */
+export const RELEASE_PHASE1_R1 = '0.3.896';
 
 const RELEASE_PHASE1_VERSION = /^\d+\.\d+\.\d+$/;
 

@@ -130,7 +130,7 @@ write('workspace-status.mjs', "export const isBot = (who) => /\\[bot\\]$/.test(S
 write('artifact-kind.mjs', "export const artifactKind = () => 'file';\n");
 write('jira.mjs', "export const jiraDetail = async() => null; export const jiraProposal = async() => null; export function jiraBase() { return 'https://jira.test'; }\n");
 // The tallies the rail counts its titles and its Pull request link with, as the pull request view does.
-write('review-findings.ts', pointed(read('review-findings.ts'), { './reviews': './reviews.ts', './review-anchors.mjs': pathToFileURL(path.join(PKG, 'review-anchors.mjs')).href }));
+write('review-findings.ts', pointed(read('review-findings.ts'), { './reviews': './reviews.ts', './review-anchors.mjs': pathToFileURL(path.join(PKG, 'review-anchors.mjs')).href, './review-post.mjs': pathToFileURL(path.join(PKG, 'review-post.mjs')).href }));
 write('workspace-rail.ts', pointed(read('workspace-rail.ts'), {
   './review-findings': './review-findings.ts',
   './components/pr/pr-view.mjs': pathToFileURL(path.join(PKG, 'components', 'pr', 'pr-view.mjs')).href,

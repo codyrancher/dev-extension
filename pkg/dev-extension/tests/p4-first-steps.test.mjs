@@ -334,7 +334,7 @@ test('19: every way to post says what GitHub records; on the person\'s own PR on
   assert.match(view, /description: postEffect\(r\.verdict, findings\.all\),/, 'each option\'s second line');
   const findings = read('components/review/FindingsSection.vue');
 
-  assert.match(findings, /message: {6}`\$\{ postEffectLine\(verdict, n, this\.prNumber\) \} There's no unposting\.`/, 'the confirmation says it too');
+  assert.match(findings, /message: {6}`\$\{ postEffectLine\(verdict, n, this\.prNumber\) \} There's no unposting\. \$\{ REVIEW_NOTE_LINE \}`/, 'the confirmation says it too, then where the box\'s words go');
   assert.match(read('components/WorkspaceRail.vue'), /description: verdictEffect\(a\.run, this\.findingCount\)/, 'the Actions row\'s verdicts too');
   assert.match(read('components/ui/SMenu.vue'), /class="s-menu__item-description"/);
   assert.match(read('ui/base/UiActionSheet.vue'), /class="ui-action-sheet__description"/);

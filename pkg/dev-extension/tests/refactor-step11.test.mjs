@@ -8,11 +8,12 @@
 // Installation that does not provision a cluster, stamps what it rendered from, and renders it again
 // exactly when that moves, driven by its informer's Installation and App events; the browser renders and
 // releases only the Installations that provision one (the Ranchers). A tab mints a token only when it
-// holds the setup's claim on the mint. And dev-api stops idle workspaces once, on the lease holder, told
-// by a workspace page that it is being shown.
+// holds the setup's claim on the mint. And dev-api stopped idle workspaces once, on the lease holder, told
+// by a workspace page that it was being shown, until the idle stop was removed (designs/workspace-start,
+// 2026-12-09): the presence route stays one release, doing nothing.
 //
-// dev-api's own renderer, render check, claim route, presence route and idle clock run here from
-// server.mjs's source against fakes; the page's token hand-over and its two remaining reconcilers run
+// dev-api's own renderer, render check, claim route and presence route run here from server.mjs's source
+// against fakes; the page's token hand-over and its two remaining reconcilers run
 // for real with node's type stripping.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,9 +30,7 @@ import {
   renderFingerprint, renderWanted, renderWorkspaces, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue, renderCanonical,
   renderRollGate,
 } from '../dev-api/render-bundles.mjs';
-import { idleStops, IDLE_STOP_MS, IDLE_VIEW_MS } from '../dev-api/idle-stop.mjs';
 import { wsTokenOwnerMayHand } from '../dev-api/workspace-token-owner.mjs';
-import { identityOf } from '../workspace-identity.mjs';
 import {
   newSetup, setupFailed, setupResumed, setupAdvance, setupTokenClaim, setupClaimLet, SETUP_TOKEN_CLAIM_MS, SETUP_CLAIMANT,
 } from '../dev-api/workspace-setup.mjs';
@@ -698,13 +697,12 @@ test('the claim belongs to the wait: the token arriving, a retry, a step finishi
 /** server.mjs's claim route and presence route, built from the source over stand-ins. */
 function routes() {
   const claimAt = server.indexOf("rancher-token\\/claim$/, async(m, url, body, req) => {");
-  const claimEnd = server.indexOf("\n  }, 'p:ws1'],\n  // A page is showing this workspace", claimAt);
-  const presenceAt = server.indexOf('presence$/, async(m) => {');
-  const presenceEnd = server.indexOf("\n  }, 'p:ws1'],\n  // Prepare a workspace", presenceAt);
+  const claimEnd = server.indexOf("\n  }, 'p:ws1'],\n", claimAt);
+  const presenceAt = server.indexOf("presence$/, async() => ({}), 'p:ws1'],");
 
-  assert.ok(claimAt > 0 && claimEnd > claimAt && presenceAt > 0 && presenceEnd > presenceAt, 'the routes are where they were');
+  assert.ok(claimAt > 0 && claimEnd > claimAt && presenceAt > 0, 'the routes are where they were');
   const it = {
-    records: new Map(), saved: [], loads: 0, viewed: new Map(), inside: false,
+    records: new Map(), saved: [], loads: 0, inside: false,
   };
   const deps = {
     callerOf:      async() => (it.inside ? { workspace: 'lte-other' } : { workspace: '' }),
@@ -714,8 +712,6 @@ function routes() {
     wsSetupLoad:   () => it.loads++,
     wsSetup:       { records: it.records },
     wsSetupSave:   (record) => it.saved.push({ ...record }),
-    wsIdle:        { viewed: it.viewed },
-    IDLE_VIEW_MS,
     // Onboarding P3 (criterion 22): the claim is the workspace's own person's. Here every tab is that person's.
     k8s:           async() => ({ metadata: { labels: { 'dev.rancher.io/owner': 'local---user-aaaaa' } } }),
     INSTANCES:     '/apis/appsplus.io/v1alpha1/appinstances',
@@ -728,7 +724,8 @@ function routes() {
   return {
     it,
     claim:    handler(server.slice(claimAt + "rancher-token\\/claim$/, ".length, claimEnd)),
-    presence: handler(server.slice(presenceAt + 'presence$/, '.length, presenceEnd)),
+    // Since the idle stop went it answers and keeps nothing: there is nothing in scope for it to write to.
+    presence: new Function(`return ${ server.slice(presenceAt + 'presence$/, '.length, server.indexOf(", 'p:ws1'],", presenceAt)) }`)(),
   };
 }
 
@@ -1035,121 +1032,14 @@ test('static: every place the page renders or releases an Installation is limite
   }
 });
 
-// ── autoStopIdle's replacement ──────────────────────────────────────────────────────────────────
+// ── autoStopIdle's replacement, and its removal ──────────────────────────────────────────────────
 
-test('idle stop, decided once: a workspace from before leasing whose agent has been idle 45 minutes, with no page showing it, is stopped once; nothing else is', () => {
-  const row = (name, extra = {}) => ({
-    name, state: 'running', replicas: 1, cluster: 'local', ...extra,
-  });
-  const clocks = () => ({ since: new Map(), viewed: new Map(), stopping: new Set() });
-  const rows = [row('issue-1'), row('lte-pr-2'), row('preview-issue-1', { preview: true }), row('issue-3', { cluster: 'c-m-1' }), row('issue-4', { state: 'stopped', replicas: 0 }), row('issue-5'), row('issue-6'), row('issue-7')];
-  const agents = { 'issue-5': 'working', 'issue-6': 'input', 'issue-7': 'idle' };
-  const c = clocks();
+test('the presence route answers and does nothing since the idle stop went; the sidebar stops nothing, and no idle clock runs', async() => {
+  const { presence } = routes();
 
-  assert.deepEqual(idleStops(rows, agents, { now: 0, ...c }), []);
-  assert.deepEqual([...c.since.keys()].sort(), ['issue-1', 'issue-7'], 'the clock starts on the first idle sight, for candidates only');
-  assert.deepEqual(idleStops(rows, agents, { now: IDLE_STOP_MS - 1, ...c }), []);
-  assert.deepEqual(idleStops(rows, agents, { now: IDLE_STOP_MS, ...c }), ['issue-1', 'issue-7']);
-  assert.deepEqual([...c.since.keys()], [], 'and its clock with it');
-  // Busy again, or shown: its clock starts over.
-  const d = clocks();
-
-  idleStops([row('issue-1')], {}, { now: 0, ...d });
-  idleStops([row('issue-1')], { 'issue-1': 'working' }, { now: 10, ...d });
-  assert.equal(d.since.has('issue-1'), false);
-  idleStops([row('issue-1')], {}, { now: 20, ...d });
-  d.viewed.set('issue-1', IDLE_STOP_MS);
-  assert.deepEqual(idleStops([row('issue-1')], {}, { now: IDLE_STOP_MS + 20, ...d }), [], 'a page said it is showing it');
-  assert.equal(d.since.has('issue-1'), false);
-  // The word lapses after IDLE_VIEW_MS, and the clock runs again from there.
-  assert.deepEqual(idleStops([row('issue-1')], {}, { now: IDLE_STOP_MS + IDLE_VIEW_MS, ...d }), []);
-  assert.deepEqual(idleStops([row('issue-1')], {}, { now: 2 * IDLE_STOP_MS + IDLE_VIEW_MS, ...d }), ['issue-1']);
-  // One already being stopped is not asked again; one gone from the list forgets its clock.
-  const e = clocks();
-
-  idleStops([row('issue-1'), row('issue-2')], {}, { now: 0, ...e });
-  e.stopping.add('issue-1');
-  assert.deepEqual(idleStops([row('issue-1')], {}, { now: IDLE_STOP_MS, ...e }), []);
-  assert.deepEqual([...e.since.keys()], []);
-  assert.equal(IDLE_STOP_MS, 45 * 60_000);
-  assert.equal(IDLE_VIEW_MS, 12 * 60_000);
-});
-
-test('dev-api\'s idle clock: the lease holder\'s, blind is not idle, nothing read with only leased workspaces; a page\'s presence holds a workspace', async() => {
-  const it = {
-    holder: true, fresh: { watchedAt: 'x', stale: false, ok: true }, rows: [], agentReads: 0, stopped: [], now: 1_000_000,
-  };
-  const code = `${ server.slice(server.indexOf('const wsIdle = {'), server.indexOf('\n}\n', server.indexOf('async function idleStopTick() {')) + 2) }\nreturn { wsIdle, idleStopTick };`;
-  const deps = {
-    auto:             { get holder() { return it.holder; } },
-    Date:             { now: () => it.now },
-    registrarAnswer:  async() => ({ workspaces: it.rows }),
-    freshness:        () => it.fresh,
-    agentsByWorkspace: async() => {
-      it.agentReads++;
-
-      return {};
-    },
-    workspaceRunning: async(name, running) => it.stopped.push([name, running]),
-    // Step 17: leased is what a row's identity says; these rows carry none, so their names are read.
-    identityOf,
-    idleStops,
-    IDLE_STOP_MS,
-    IDLE_VIEW_MS,
-    console:          { log: () => {}, error: () => {} },
-  };
-  const names = Object.keys(deps);
-  const { wsIdle, idleStopTick } = new Function(...names, code)(...names.map((n) => deps[n]));
-  const running = (name) => ({ name, state: 'running', replicas: 1, cluster: 'local' });
-
-  it.rows = [running('lte-a'), running('lte-b')];
-  await idleStopTick();
-  assert.equal(it.agentReads, 0, 'only leased workspaces: nothing read');
-  it.rows = [running('lte-a'), running('issue-1')];
-  for (const fresh of [{ watchedAt: '', stale: false, ok: true }, { watchedAt: 'x', stale: true, ok: true }, { watchedAt: 'x', stale: false, ok: false }]) {
-    it.fresh = fresh;
-    await idleStopTick();
-  }
-  assert.equal(it.agentReads, 0, 'a listing not yet run, stopped or failing is not read as idle');
-  it.fresh = { watchedAt: 'x', stale: false, ok: true };
-  await idleStopTick();
-  it.now += IDLE_STOP_MS;
-  await idleStopTick();
-  await sleep(5);
-  assert.deepEqual(it.stopped, [['issue-1', false]], 'stopped once, through the same stop as a page\'s');
-  // A page saying it shows one holds it.
-  it.stopped.length = 0;
-  wsIdle.viewed.set('issue-1', it.now);
-  it.now += IDLE_STOP_MS;
-  await idleStopTick();
-  assert.deepEqual(it.stopped, []);
-  // Not the holder: nothing.
-  it.holder = false;
-  it.now += 10 * IDLE_STOP_MS;
-  await idleStopTick();
-  assert.deepEqual(it.stopped, []);
-});
-
-test('the presence route takes a page\'s word; the workspace page says it for a workspace from before leasing, now and every five minutes while shown; the sidebar stops nothing', async() => {
-  const { it, presence } = routes();
-  const before = Date.now();
-  const answer = await presence(['', 'issue-1']);
-
-  assert.deepEqual(answer, { name: 'issue-1', forMs: IDLE_VIEW_MS });
-  assert.ok(it.viewed.get('issue-1') >= before);
-  // The page.
-  const detail = read('pages/WorkspaceDetail.vue');
-
-  assert.match(detail, /const SHOWING_MS = 5 \* 60_000;/);
-  // Since step 17 once the workspace is read and its identity says it is not leased, not by its name.
-  assert.match(detail, /fromBeforeLeasing\(\) \{\n\s+return !!this\.workspace && !identityOf\(this\.workspace\)\.leased;/);
-  // ── workspace design (2026-11-27) ── said from a person's visit (visit-gate.mjs), then every five minutes.
-  assert.match(detail, /fromBeforeLeasing: \{\n\s+handler\(legacy\) \{\n\s+if \(legacy && !this\.stopShowing && !this\.gone\) \{\n\s+const showing = \(\) => sayShowing\(this\.wsName\)\.catch\(\(\) => \{\}\);\n[\s\S]{0,300}this\.stopShowingWait = pageVisit\(\)\.onVisit\(\(\) => \{\n\s+if \(!this\.gone\) \{\n\s+showing\(\);\n\s+this\.stopShowing = everyWhileShown\(showing, SHOWING_MS\);/);
-  assert.match(detail, /this\.stopShowing\?\.\(\);/);
-  assert.doesNotMatch(detail, /setViewing/);
-  const ws = read('workspace-service.ts');
-
-  assert.match(fnOf(ws, 'export async function sayShowing('), /call\(`\/workspaces\/\$\{ encodeURIComponent\(name\) \}\/presence`, \{ method: 'POST', body: '\{\}' \}\)/);
+  assert.deepEqual(await presence(['', 'issue-1']), {});
+  // It stays one release for an open page of the release before, and is deprecated in the spec.
+  assert.match(server, /'\/workspaces\/\{name\}\/presence': \{\n\s+post: \{\n\s+operationId: 'sayWorkspaceShown',\n\s+deprecated: {2}true,/);
   // The tab's own idle stop is gone, with its clocks and its storage.
   const statuses = read('workspace-status.ts');
 
@@ -1160,8 +1050,11 @@ test('the presence route takes a page\'s word; the workspace page says it for a 
 
   assert.doesNotMatch(sidebar, /autoStopIdle/);
   assert.match(sidebar, /handRancherToken\(setup\.name\)/, 'the sidebar still hands tokens over, through the claim');
-  // The idle clock runs once a minute at listen.
-  assert.match(server.slice(server.indexOf('server.listen(PORT')), /setInterval\(\(\) => idleStopTick\(\)\.catch\([^\n]*\), 60_000\);/);
+  // dev-api's idle stop is gone too: its module, its clock and its timer.
+  assert.ok(!fs.existsSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-api', 'idle-stop.mjs')));
+  for (const gone of ['idleStopTick', 'wsIdle', 'idleStops', 'IDLE_STOP_MS', 'IDLE_VIEW_MS']) {
+    assert.ok(!server.includes(gone), gone);
+  }
 });
 
 // ── The aggregator, and sizes ───────────────────────────────────────────────────────────────────
@@ -1192,7 +1085,7 @@ test('the size budgets hold: dev-api as sent, grown by step 11\'s pieces; the ag
   // bytes are also in mu-p1-sizes' p1-7.mjs and p1-9a.mjs. Its line moved to 22,000.
   assert.ok(share > 12_000 && share < 22_000, `step 11's pieces of dev-api: ${ share } bytes`);
   assert.ok(devSource.length - share - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= STEP10_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 11's`);
-  for (const name of ['function renderFingerprint(', 'function wsRenderBundle(', 'const renderCheck = singleFlight(', 'function idleStops(', 'async function idleStopTick(', 'function setupTokenClaim(']) {
+  for (const name of ['function renderFingerprint(', 'function wsRenderBundle(', 'const renderCheck = singleFlight(', 'function setupTokenClaim(']) {
     assert.ok(devSource.includes(name), name);
   }
 });

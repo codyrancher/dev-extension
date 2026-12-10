@@ -55,7 +55,7 @@ import { requireSetup } from '../setup-status';
 import { stageAction, sayInWorkspace } from '../stage-actions';
 import { docsWorkIssueOf, docsWorkPressPrompt } from '../docs-work.mjs';
 import WorkspaceSetupStage from './WorkspaceSetupStage.vue';
-import { postEffect } from '../review-post.mjs';
+import { postEffect, REVIEW_NOTE_BOX, REVIEW_NOTE_LINE } from '../review-post.mjs';
 import { applicableAction, actionApplies, withDelete } from '../action-applies.mjs';
 import { stageFacts } from '../stage-facts.mjs';
 import { setTask } from '../pr-body.mjs';
@@ -3821,14 +3821,10 @@ export default {
        */
       const note = await this.askText({
         title:        `Submit ${ n || 'the' } finding${ n === 1 ? '' : 's' } to PR #${ this.status.pr } ${ what }?`,
-        message:      'They become public comments on GitHub, and there is no unsending them. Anything you write here goes at the top of the review.',
-        input:        true,
-        // Leaving it empty is an answer: the review goes with its line comments and says
-        // nothing at the top, which is what most reviews do. Without this the dialog refused to
-        // confirm an empty box and there was no way past it at all.
-        optional:     true,
-        placeholder:  'A word about the change as a whole - optional',
+        message:      `They become public comments on GitHub, and there is no unsending them. ${ REVIEW_NOTE_LINE }`,
         confirmLabel: event === 'REQUEST_CHANGES' ? 'Ask for changes' : (event === 'APPROVE' ? 'Ship it' : 'Post comments'),
+        // Leaving it empty is an answer: the review goes with its line comments and says nothing at the top.
+        ...REVIEW_NOTE_BOX,
       });
 
       if (note === null) {
@@ -3867,7 +3863,8 @@ export default {
     /**
      * The Actions row's Ship it and Approve: "Ship it without comments", the findings' own (review-findings.ts
      * shipWithoutComments). It asks first, naming the pull request and the findings that stay unposted (read fresh,
-     * whether or not the pull request view is open); then approves on GitHub with nothing posted, and marks each finding
+     * whether or not the pull request view is open), with the box for the review's top comment; then approves on GitHub
+     * with no finding posted, and marks each finding
      * skipped, kept to restore from the Conversation tab's Skipped row. It used to delete them (approvePr).
      */
     async openApprove() {
@@ -3881,12 +3878,15 @@ export default {
       }
       const live = (await listComments(pr, this.repo)).filter((c) => !c.submitted_at && c.status !== 'skipped');
 
-      if (!await this.askQuestion(shipWithoutQuestion(pr, live.length))) {
+      const note = await this.askText(shipWithoutQuestion(pr, live.length));
+
+      if (note === null) {
         return;
       }
       this.approveBusy = 'approve';
       try {
         const { notice } = await shipWithoutComments(pr, this.repo, live, {
+          note,
           approve: approveWithNothing,
           mark:    (c) => updateComment(pr, c.id, { status: 'skipped' }, this.repo).then((done) => {
             amendPrComment(pr, c.id, done?.id ? done : null, this.repo);

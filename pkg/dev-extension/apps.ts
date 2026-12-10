@@ -40,15 +40,12 @@ import { note } from './dev-log.mjs';
 // The same-origin fetch and cluster path every other Rancher call in this product goes through.
 // Imported rather than reinvented so the CSRF header and the error shape stay in one place.
 import {
-  devFetch, clusterBase, activeCluster, currentOwner, installPinned, pinnedHere, GITHUB_BROWSER_CDP,
+  devFetch, clusterBase, activeCluster, currentOwner, installPinned, pinnedHere, GITHUB_BROWSER_CDP, GITHUB_BROWSER_IMAGE,
 } from './api';
 import { notePageWrite } from './page-calls';
 import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
 import { UI_AGG_INSTALLATIONS } from './ui-aggregator-api/names.mjs';
 import { rendersInBrowser, RENDERED_FROM, RENDER_DEFINITION_STAMP } from './render-core.mjs';
-
-/** The browser beside every workspace: the image the harness's browser sidecar and the dev-browser App use. */
-const BROWSER_IMAGE = 'lscr.io/linuxserver/chromium:latest';
 
 // The Vuex store the dashboard hands every component. Untyped for the same reason the
 // dashboard's own extensions leave it untyped: the shell exports no type for it.
@@ -1128,8 +1125,15 @@ export function rancherWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED)
             // The harness's browser sidecar, as a second container: Chromium with CDP open on
             // this pod's localhost, opened on the dev server, sharing the workspace's artifacts as
             // /artifacts. Its desktop is what the Browser tab frames.
+            //
+            // The shared browser's own Chromium, pinned by digest and pulled only when the node does
+            // not have it. It was `:latest`, which Kubernetes pulls on every start, so each start
+            // downloaded 719 MB again: 28 of the 31 seconds of issue-18062's start on 2026-12-09
+            // (designs/workspace-start). The shared browser's digest, so the node keeps one copy for
+            // both. Read here rather than at load, where an import cycle through api.ts could find it unset.
             '        - name: browser',
-            `          image: ${ BROWSER_IMAGE }`,
+            `          image: ${ GITHUB_BROWSER_IMAGE }`,
+            '          imagePullPolicy: IfNotPresent',
             // A desktop and a Chromium: measured at ~400 MB idle, more with tabs open.
             '          resources:',
             '            requests:',
