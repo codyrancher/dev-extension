@@ -210,8 +210,12 @@ const STEPS: Record<string, () => Promise<string>> = {
     for (const i of instances) {
       await del(`/apis/appsplus.io/v1alpha1/appinstances/${ i.metadata.name }`);
     }
+    // The Kubernetes API honors labelSelector; the label is checked here too, so a list that did not select deletes no
+    // namespace of anybody else's.
     for (const ns of await list('/api/v1/namespaces?labelSelector=dev.rancher.io%2Fworkspace')) {
-      await del(`/api/v1/namespaces/${ ns.metadata.name }`);
+      if (ns.metadata?.labels?.['dev.rancher.io/workspace'] !== undefined) {
+        await del(`/api/v1/namespaces/${ ns.metadata.name }`);
+      }
     }
     await until(async() => (await list('/apis/appsplus.io/v1alpha1/appinstances')).length === 0, 3 * 60_000);
 

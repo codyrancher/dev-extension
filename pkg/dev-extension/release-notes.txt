@@ -8,6 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.901 2026-12-10 Fixes a restart that, when refused, could delete every Workbench pod instead of its own; a refused restart now waits for the next page.
 0.3.900 2026-12-10 Fixes an update that could leave Workbench's services on old code when the page installing it was closed partway; the next page now finishes it.
 0.3.899 2026-12-10 Fixes the health check showing Workbench's own API as unknown on older installs.
 0.3.898 2026-12-10 Fixes starting a conversation from a workspace, which 0.3.896 broke. 0.3.897 carried the same fix but could not be installed.
