@@ -490,6 +490,8 @@ const DRIVERS = {
 };
 const ORDERED = [
   'api.ts:ensureRules', 'api.ts:ensureSourceConfigMap', 'api.ts:ensureTemplate', 'api.ts:ensureUiAggregatorApi', 'api.ts:ensureUiAggregatorApiService', 'api.ts:ensureVersioned',
+  // Multi-user phase 2's N=15: the roll a closed tab left undone, finished by a later page.
+  'api.ts:rollOntoSource',
   'apps.ts:ensureDefaultApp', 'ensure.ts:replaceIfStale',
 ];
 

@@ -59,6 +59,12 @@ export function installersOf({ api, ensure, apps }) {
     'const VERSION_LABEL = \'dev.rancher.io/version\';',
     'const DEV_SYSTEM_NAMESPACE = \'dev-system\';',
     'const RESTART_ANNOTATION = \'dev.rancher.io/restarted-at\';',
+    // Since multi-user phase 2's N=15: the release a pod template was rolled onto, and the sources this load holds.
+    'const SOURCE_ANNOTATION = \'dev.rancher.io/source-version\';',
+    'const sourcesHeld = new Set();',
+    // What a roll that landed tells Settings (install-state.ts): not about versions.
+    'function markInstallWriting(name) { T.said.push([\'writing\', name]); }',
+    'function verifyInstallNow() {}',
     'const UI_AGG_SERVER = \'the aggregator, as shipped\';',
     'const UI_AGG_RETRY_S = [20, 40, 80, 160];',
     'let uiAggRetries = 0;',
@@ -81,11 +87,13 @@ export function installersOf({ api, ensure, apps }) {
     'const DEFINITION_STAMP = \'dev.rancher.io/definition-stamp\';',
     `function extensionVersion() { return '${ OURS }'; }`,
     ...['clusterBase', 'laterThan', 'noteInstall', 'installProblems', 'ensure', 'ensureDevNamespace', 'rollDeployment', 'ensureSourceConfigMap', 'ensureVersioned', 'ensureUiAggregatorApi', 'ensureUiAggregatorApiService'].map((name) => fnFrom(api, name)),
+    // A tree from before N=15's fix has neither.
+    ...['sourceKey', 'rollOntoSource', 'sourceAnnotations'].filter((name) => api.includes(`function ${ name }(`)).map((name) => fnFrom(api, name)),
     pinBlock,
     ...['objectPath', 'objectExists', 'createIfAbsent'].map((name) => fnFrom(pod, name)),
     ensureTs,
     ...['ensureDefaultApp', 'ownRancherDefaults', 'ownServerUrl', 'shouldRewrite', 'olderThan', 'definitionVersion'].map((name) => fnFrom(apps, name)),
-    'T.fns = { ensureSourceConfigMap, ensureUiAggregatorApi, ensureCurrent, ensureDefaultApp, installProblems, releasePin: typeof releasePin === \'function\' ? releasePin : null, pinnedInstalls: typeof pinnedInstalls === \'function\' ? pinnedInstalls : null };',
+    'T.fns = { ensureSourceConfigMap, ensureUiAggregatorApi, ensureCurrent, ensureDefaultApp, installProblems, releasePin: typeof releasePin === \'function\' ? releasePin : null, pinnedInstalls: typeof pinnedInstalls === \'function\' ? pinnedInstalls : null, rollOntoSource: typeof rollOntoSource === \'function\' ? rollOntoSource : null };',
   ].join('\n');
 }
 

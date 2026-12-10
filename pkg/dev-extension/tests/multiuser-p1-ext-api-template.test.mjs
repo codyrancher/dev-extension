@@ -51,6 +51,11 @@ async function pageModule() {
     'const installPinned = async(what: string) => T().pinned(what);',
     'const pinnedHere = () => T().here;',
     'const noteInstall = (what: string, why: string | null) => T().notes.push([what, why]);',
+    // Since multi-user phase 2's N=15: what a rewrite marks on the template when this load holds the source.
+    'const SOURCE_ANNOTATION = \'dev.rancher.io/source-version\';',
+    'const sourcesHeld = new Set<string>((globalThis as any).p1t.held || []);',
+    sliceOf(api, 'function sourceKey('),
+    sliceOf(api, 'function sourceAnnotations('),
     sliceOf(api, 'export function laterThan('),
     sliceOf(api, 'const TEMPLATE_PROOF_MODES', ';\n'),
     sliceOf(api, 'export function templateHolds('),
