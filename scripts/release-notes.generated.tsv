@@ -1,1 +1,1 @@
-0.3.897	9c38f64ad4a411a1	Fixes starting a conversation from a workspace, which the last update broke.
+0.3.898	9c38f64ad4a411a1	Fixes starting a conversation from a workspace, which 0.3.896 broke. 0.3.897 carried the same fix but could not be installed.
