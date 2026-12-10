@@ -417,22 +417,21 @@ test('server.mjs: taking the lease loads the disk then starts the holder\'s work
     resourceWatch:         { loops: new Map([['/x', {}]]) },
     stopResourceWatches:   () => calls.push('watches stopped'),
     console:               { log: () => {}, error: () => {} },
-    wsIdle:                { since: new Map(), viewed: new Map(), stopping: new Set() },
-    IDLE_VIEW_MS:          1,
-    IDLE_STOP_MS:          1,
-    LTE_PREFIX:            'lte-',
     registrarAnswer:       async() => {
       registrar.reads += 1;
 
       return { workspaces: [] };
     },
-    freshness:         () => ({}),
-    idleStops:         () => [],
-    agentsByWorkspace: async() => ({}),
-    workspaceRunning:  async() => ({}),
+    // The start tick (designs/workspace-start): a holder-only loop since the idle stop it replaced.
+    singleFlight:      (fn) => fn,
+    wsStarts:          new Map(),
+    wsStartRestarting: new Set(),
+    wsStartLocal:      () => false,
   };
-  const code = `let listingDocHeld = true;\n${ fnOf(server, 'function autoLease() {') }\n${ fnOf(server, 'function holderTook() {') }\n${ fnOf(server, 'function holderLost(why) {') }\n${ fnOf(server, 'async function idleStopTick() {') }\nconst held = () => listingDocHeld;`;
-  const s = built(code, deps, ['autoLease', 'holderTook', 'holderLost', 'idleStopTick', 'held']);
+  const tickAt = server.indexOf('const wsStartTick = singleFlight(async() => {');
+  const tick = server.slice(tickAt, server.indexOf('\n});\n', tickAt) + 4);
+  const code = `let listingDocHeld = true;\n${ fnOf(server, 'function autoLease() {') }\n${ fnOf(server, 'function holderTook() {') }\n${ fnOf(server, 'function holderLost(why) {') }\n${ tick }\nconst held = () => listingDocHeld;`;
+  const s = built(code, deps, ['autoLease', 'holderTook', 'holderLost', 'wsStartTick', 'held']);
   const api = fakeApiserver();
   const clock = { t: T0 };
   const a = holderLeaseKeeper({
@@ -444,7 +443,7 @@ test('server.mjs: taking the lease loads the disk then starts the holder\'s work
   await auto.stagesCaught;
   assert.deepEqual(calls, ['load:false', 'statuses', 'listing', 'renders', 'stages taken'], 'the disk read before the holder\'s work starts; the stage store read as it starts');
   assert.equal(s.autoLease(), true, 'the automations tick only asks');
-  await s.idleStopTick();
+  await s.wsStartTick();
   assert.equal(registrar.reads, 1);
 
   calls.length = 0;
@@ -455,7 +454,7 @@ test('server.mjs: taking the lease loads the disk then starts the holder\'s work
   assert.equal(s.held(), false, 'the held conversation document forgotten');
   assert.deepEqual(calls, ['watches stopped']);
   assert.equal(s.autoLease(), false);
-  await s.idleStopTick();
+  await s.wsStartTick();
   assert.equal(registrar.reads, 1, 'a holder-only loop does nothing once the lease is lost');
 });
 
@@ -566,7 +565,7 @@ test('server.mjs: every holder-only loop asks first, and the automations tick as
     ['function wsSetupKick(name) {', /^\s+if \(!auto\.holder\) \{/],
     ['const wsSetupTick = singleFlight(async() => {', /^\s+if \(!auto\.holder\) \{/],
     ['const wsDeleteTick = singleFlight(async() => {', /^\s+if \(!auto\.holder\) \{/],
-    ['async function idleStopTick() {', /^\s+if \(!auto\.holder\) \{/],
+    ['const wsStartTick = singleFlight(async() => {', /^\s+if \(!auto\.holder\) \{/],
     ['function kickSeedRollout() {', /^\s+if \(auto\.holder\) \{/],
   ];
 
@@ -679,7 +678,7 @@ function serverPieces({ keeper, counter, pod, port }) {
 /** server.mjs's token-claim route over one process's memory and the shared disk. */
 function claimRoute({ disk, records, counts }) {
   const claimAt = server.indexOf("rancher-token\\/claim$/, async(m, url, body, req) => {");
-  const claimEnd = server.indexOf('\n  }],\n  // A page is showing this workspace', claimAt);
+  const claimEnd = server.indexOf('\n  }],\n', claimAt);
 
   assert.ok(claimAt > 0 && claimEnd > claimAt, 'the claim route is where it was');
   const deps = {

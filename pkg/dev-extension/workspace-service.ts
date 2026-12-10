@@ -192,9 +192,53 @@ export async function prepareWorkspaceNow(name: string, force = false): Promise<
   await call(`/workspaces/${ encodeURIComponent(name) }/prepare${ force ? '?force=1' : '' }`, { method: 'POST', body: '{}', timeoutMs: 600_000 });
 }
 
-/** Start or stop a workspace's pod. */
-export async function setWorkspaceRunningVia(name: string, running: boolean): Promise<void> {
-  await call(`/workspaces/${ encodeURIComponent(name) }/running`, { method: 'POST', body: JSON.stringify({ running }) });
+/**
+ * Start or stop a workspace's pod. `manual` marks a start as a person's Restart, which dev-api then never restarts on
+ * its own (workspace-start.mjs startVerdict's record); a dev-api from before that ignores the field.
+ */
+export async function setWorkspaceRunningVia(name: string, running: boolean, { manual = false }: { manual?: boolean } = {}): Promise<void> {
+  await call(`/workspaces/${ encodeURIComponent(name) }/running`, { method: 'POST', body: JSON.stringify(manual ? { running, manual: true } : { running }) });
+}
+
+/** dev-api's reading of a start (GET /workspaces/<name>/start; workspace-start.mjs startVerdict, with its record). */
+export interface WorkspaceStartAnswer {
+  name: string;
+  /** 'unknown' for a workspace dev-api does not start (a downstream one). */
+  state: 'stopped' | 'running' | 'starting' | 'slow' | 'cannot' | 'unknown';
+  step?: 'pod' | 'schedule' | 'images' | 'containers';
+  since?: number | string;
+  images?: { pulled: number; total: number; pulling: boolean } | null;
+  cause?: 'no-room' | 'image' | 'crash' | 'stuck-twice';
+  quote?: string;
+  restarted?: { at: number | string; step: string } | null;
+  runningSince?: number | string;
+  startedAt?: number | string;
+}
+
+/** Until when this tab takes dev-api to have no start route: it answered "No such path." (a release from before it). */
+let startRouteMissingUntil = 0;
+
+/**
+ * A workspace's start as dev-api reads it, or null when this dev-api has no such route, which is every dev-api until
+ * the release that adds it ships: then the page reads the pod and its events itself (workspace-start-view.mjs
+ * startRead). A missing route is asked about again after ten minutes, so a live tab finds it once it ships.
+ */
+export async function workspaceStart(name: string): Promise<WorkspaceStartAnswer | null> {
+  if (Date.now() < startRouteMissingUntil) {
+    return null;
+  }
+  try {
+    return await call(`/workspaces/${ encodeURIComponent(name) }/start`, { timeoutMs: 5000 });
+  } catch (e) {
+    if ((e as Json)?.status === 404) {
+      if (/no such path/i.test(String((e as Json)?.message || ''))) {
+        startRouteMissingUntil = Date.now() + 10 * 60_000;
+      }
+
+      return null;
+    }
+    throw e;
+  }
 }
 
 /** Which nav group a workspace is in. */
@@ -260,14 +304,4 @@ export async function handRancherToken(name: string): Promise<boolean> {
   await call(path, { method: 'POST', body: JSON.stringify({ token: minted.token, rancher }) });
 
   return true;
-}
-
-/**
- * Say this page is showing a workspace, so dev-api does not stop it for idleness meanwhile (step 11:
- * dev-api's idle stop, which replaced each sidebar's autoStopIdle). Only a workspace from before
- * leasing is ever stopped, so only one of those is said; the workspace page says it every five
- * minutes while it is shown, and dev-api believes it for twelve.
- */
-export async function sayShowing(name: string): Promise<void> {
-  await call(`/workspaces/${ encodeURIComponent(name) }/presence`, { method: 'POST', body: '{}' });
 }

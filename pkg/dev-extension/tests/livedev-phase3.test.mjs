@@ -807,7 +807,9 @@ test('the sizes: dev-api as sent under its budget, grown by Phase 3\'s pieces an
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
   // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
   // About 438,400 since the Releases page's route (2026-12-04): its line moved to 445,000.
-  assert.ok(devApiAsSent() < 445_000, `about 327,300, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04) (${ devApiAsSent() })`);
+  // About 447,300 since a workspace's start, its record and its one restart (designs/workspace-start, 2026-12-09):
+  // its line moved to 450,000. The budget is 900,000.
+  assert.ok(devApiAsSent() < 450_000, `about 327,300, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09) (${ devApiAsSent() })`);
   assert.ok(share > 3_000 && share < 6_000, `Phase 3's pieces of dev-api: ${ share } bytes`);
   assert.ok(devSource.length - share - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P1_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 3's`);
   // The page's pieces are not in dev-api: no tab code, no create.

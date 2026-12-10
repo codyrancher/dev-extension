@@ -282,7 +282,6 @@ export const SITES = {
   'workspace-service.ts:prepareWorkspaceNow':         ['dev-api'],
   'workspace-service.ts:requestWorkspace':            ['dev-api'],
   'workspace-service.ts:retrySetup':                  ['dev-api'],
-  'workspace-service.ts:sayShowing':                  ['dev-api'],
   'workspace-service.ts:setWorkspaceRoleVia':         ['dev-api'],
   'workspace-service.ts:setWorkspaceRunningVia':      ['dev-api'],
   'workspace-status.ts:serverRefresh':                ['dev-api'],

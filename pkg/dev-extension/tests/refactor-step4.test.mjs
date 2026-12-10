@@ -514,16 +514,12 @@ test('prefs are read once in five minutes, kept current by this tab\'s saves, an
 
 // ── 7. Auto-stop, when there is nothing it could stop ────────────────────────────────────────
 
-// Since step 11 auto-stop is dev-api's, once, on the lease holder (dev-api/idle-stop.mjs, idleStopTick);
-// the page's autoStopIdle is gone. What this held it to holds there: with only leased workspaces
-// nothing is read, and a workspace from before leasing is still watched (tests/refactor-step11.test.mjs
-// runs both).
-test('auto-stop does nothing at all when every workspace is a leased one, and still looks at the others', () => {
+// Since step 11 auto-stop was dev-api's, once, on the lease holder; the page's autoStopIdle went then.
+// Since 2026-12-09 (designs/workspace-start) there is no automatic stop at all: dev-api's went too.
+test('nothing stops a workspace automatically: neither the page nor dev-api', () => {
   assert.doesNotMatch(source('workspace-status.ts'), /autoStopIdle/);
   const server = source('dev-api/server.mjs');
-  const tick = fnOf(server, 'async function idleStopTick() {');
 
-  // Since step 17 leased is what each row's identity says (its Installation's label), not its name's prefix.
-  assert.ok(tick.indexOf('if (!workspaces.some((w) => !identityOf(w).leased)) {') < tick.indexOf('await agentsByWorkspace()'), 'nothing read with only leased workspaces');
-  assert.match(source('dev-api/idle-stop.mjs'), /const candidate = name && !identityOf\(row\)\.leased/);
+  assert.doesNotMatch(server, /idleStopTick|idleStops|idle-stop\.mjs/);
+  assert.ok(!fs.existsSync(path.join(here, '..', 'dev-api', 'idle-stop.mjs')));
 });

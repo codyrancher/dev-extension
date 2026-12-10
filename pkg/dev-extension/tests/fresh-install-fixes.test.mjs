@@ -95,7 +95,9 @@ test('L4, W4: the dev-server line is in the body\'s inset and waits for setup; t
   const detail = read('pages/WorkspaceDetail.vue');
   const rail = read('components/WorkspaceRail.vue');
 
-  assert.match(detail, /<Box\n\s+v-if="serverComing"\n\s+inset\n\s+flush-bottom\n\s+>/);
+  // The line is WorkspaceStart's E now (designs/workspace-start), drawn only while serverComing says so.
+  assert.match(detail, /<Box\n\s+v-if="serverInput"\n\s+inset\n\s+flush-bottom\n\s+>/);
+  assert.match(detail, /if \(!this\.serverComing\) \{\n\s+return null;/);
   assert.match(detail, /!this\.devPaused && !setupActive\(workspaceSetups\.byName\[this\.wsName\]\);/);
   assert.match(rail, /v-else-if="shownConversation && shownConversation\.id === c\.id && !c\.alive && !!setupBanner && setup\.state !== 'failed'"\n\s+description="Your agent starts here once the workspace is set up\."/);
 });

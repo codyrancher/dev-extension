@@ -514,9 +514,9 @@
     },
     "UiStatusLine": {
       "source": "ui/base/UiStatusLine.vue",
-      "purpose": "One line of a checklist or a state: a 16px glyph for `state` (ok, warn, error, running, idle as a hollow ring, info), the sentence, and under it the cluster's reason (`quote`, mono, a rule on its left) and what to do (`fix`); quiet when it passed or informs, body ink when it warns or failed; never a dot",
+      "purpose": "One line of a checklist or a state: a 16px glyph for `state` (ok, warn, error, running, idle as a hollow ring, info), the sentence, and under it the cluster's reason (`quote`, mono, a rule on its left) and what to do (`fix`); `trail` is a muted, aria-hidden time in tabular figures right after the sentence (a row's \"· 40 s\", so a live region does not speak it every second); quiet when it passed or informs, body ink when it warns or failed; never a dot",
       "props": ["state", "strong", "spoken"],
-      "slots": ["default", "quote", "fix"],
+      "slots": ["default", "quote", "fix", "trail"],
       "replaces": ["UiDot + text", "li with a status icon"]
     },
     "UiHero": {

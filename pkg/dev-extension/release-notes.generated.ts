@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.895",
+    "date": "2026-12-10",
+    "summary": "A starting workspace shows each step as it goes, starts itself again once if a step stalls, and says why when it can't start. Workspaces are no longer stopped for being idle."
+  },
+  {
     "version": "0.3.894",
     "date": "2026-12-10",
     "summary": "Approving, asking for changes, posting findings and sending replies each offer a box again for a comment at the top of the review."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.864",
     "date": "2026-11-27",
     "summary": "Next up opens the workspace in a large window on what needs you, and the Pull request view is redesigned."
-  },
-  {
-    "version": "0.3.863",
-    "date": "2026-11-27",
-    "summary": "Next up, the notifications bell, a light theme and a redesigned workspace page."
   }
 ];
 
