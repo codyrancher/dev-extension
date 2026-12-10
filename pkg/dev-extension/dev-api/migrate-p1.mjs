@@ -236,7 +236,7 @@ export function migrateP1For({
     return done;
   }
 
-  async function apply(name, { hash: asked } = {}) {
+  async function apply(name, { hash: asked, ids } = {}) {
     const refused = usable(name);
 
     if (refused) {
@@ -251,11 +251,18 @@ export function migrateP1For({
       return answer(409, { error: `Apply names the plan it applies: the newest plan of ${ name } is ${ newest.hash }.`, hash: newest.hash });
     }
     const m = byName.get(name);
-    const items = (newest.report?.items || []).filter((item) => !MIGRATE_P1_DONE.includes(newest.results?.[item.id]?.state));
+    const planned = newest.report?.items || [];
+
+    // `ids` narrows the run to some of the plan's items, so one can be applied and checked before the rest.
+    if (ids !== undefined && (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== 'string' || !planned.some((item) => item.id === id)))) {
+      return answer(400, { error: `Apply's ids must name items of the newest plan of ${ name }.` });
+    }
+    const chosen = ids === undefined ? planned : planned.filter((item) => ids.includes(item.id));
+    const items = chosen.filter((item) => !MIGRATE_P1_DONE.includes(newest.results?.[item.id]?.state));
 
     if (!items.length) {
       return answer(200, {
-        name, hash: newest.hash, started: 0, skipped: (newest.report?.items || []).length,
+        name, hash: newest.hash, started: 0, skipped: chosen.length,
       });
     }
     const deps = await m.deps();
@@ -263,7 +270,7 @@ export function migrateP1For({
     run(name, 'apply', items.map((item) => ({ item, report: newest.hash })), (item) => m.apply(item, deps));
 
     return answer(202, {
-      name, hash: newest.hash, started: items.length, skipped: (newest.report?.items || []).length - items.length,
+      name, hash: newest.hash, started: items.length, skipped: chosen.length - items.length,
     });
   }
 

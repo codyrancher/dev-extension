@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.902",
+    "date": "2026-12-10",
+    "summary": "A migration can be applied to some of its items first, so one can be checked before the rest."
+  },
+  {
     "version": "0.3.901",
     "date": "2026-12-10",
     "summary": "Fixes a restart that, when refused, could delete every Workbench pod instead of its own; a refused restart now waits for the next page."
@@ -150,11 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.872",
-    "date": "2026-11-30",
-    "summary": "Documentation and walkthrough videos are updated; nothing in Dev looks different."
-  },
-  {
-    "version": "0.3.871",
     "date": "2026-11-30",
     "summary": "Documentation and walkthrough videos are updated; nothing in Dev looks different."
   }

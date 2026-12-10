@@ -115,6 +115,36 @@ test('apply refuses without the newest plan\'s hash, and acts on that plan\'s it
   assert.equal((await runner.apply('preview-sources', { hash })).status, 409);
 });
 
+test('apply can name some of the plan\'s items, so one is applied and checked before the rest', async() => {
+  const { runner, world, calls } = setup();
+  const { body: { hash } } = await runner.plan('preview-sources');
+
+  assert.equal((await runner.apply('preview-sources', { hash, ids: [] })).status, 400, 'an empty list names nothing');
+  assert.equal((await runner.apply('preview-sources', { hash, ids: 'thing:a' })).status, 400, 'ids is a list');
+  assert.equal((await runner.apply('preview-sources', { hash, ids: ['thing:a', 'thing:z'] })).status, 400, 'an id the plan does not have');
+  assert.deepEqual(calls, []);
+  const one = await runner.apply('preview-sources', { hash, ids: ['thing:b'] });
+
+  assert.deepEqual(one.body, {
+    name: 'preview-sources', hash, started: 1, skipped: 0,
+  });
+  await runner.idle();
+  assert.deepEqual(calls, ['apply thing:b']);
+  assert.equal(world.a, 'old', 'an item not named is left alone');
+  assert.equal(world.b, 'new');
+  // The rest, by the same hash: the one already applied is skipped.
+  const rest = await runner.apply('preview-sources', { hash });
+
+  assert.deepEqual(rest.body, {
+    name: 'preview-sources', hash, started: 1, skipped: 1,
+  });
+  await runner.idle();
+  assert.deepEqual(calls, ['apply thing:b', 'apply thing:a']);
+  assert.deepEqual((await runner.apply('preview-sources', { hash, ids: ['thing:a'] })).body, {
+    name: 'preview-sources', hash, started: 0, skipped: 1,
+  });
+});
+
 test('a second apply calls nothing and writes nothing (M6); a failed item is tried again', async() => {
   const { runner, calls, writes } = setup();
   const { body: { hash } } = await runner.plan('preview-sources');

@@ -1,1 +1,1 @@
-0.3.901	9c38f64ad4a411a1	Fixes a restart that, when refused, could delete every Workbench pod instead of its own; a refused restart now waits for the next page.
+0.3.902	9c38f64ad4a411a1	A migration can be applied to some of its items first, so one can be checked before the rest.
