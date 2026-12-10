@@ -655,13 +655,14 @@ function fakeGithub() {
 
 function madeService() {
   const gh = fakeGithub();
+  // Alice's GitHub store, as ext-api's server.mjs makes one per person since multi-user phase 2.
   const svc = githubService({
-    fetch:   gh.fetch,
-    secrets: async() => ({ items: [{ metadata: { name: 'dev-secrets-alice' }, data: { GH_TOKEN: Buffer.from('ghp_test_DO_NOT_PRINT_0001').toString('base64') } }] }),
-    asking:  () => ({}),
+    fetch:  gh.fetch,
+    store:  async(owner) => (owner === 'alice' ? { data: { GH_TOKEN: Buffer.from('ghp_test_DO_NOT_PRINT_0001').toString('base64') } } : null),
+    asking: () => ({ owner: 'alice' }),
     fs,
     path,
-    dir:     fs.mkdtempSync(path.join(os.tmpdir(), 'gh-b4c-')),
+    dir:    fs.mkdtempSync(path.join(os.tmpdir(), 'gh-b4c-')),
   });
 
   return { svc, gh };
@@ -764,11 +765,12 @@ test('the poll is woken by the feeds that woke it before B4c, not by the ones th
 test('the version: 5 for the shadow\'s read of the store, and only for that', async() => {
   // Onboarding P3 moved the service to 6 for a credential checked before it is saved (`connections`), and only for that.
   // Multi-user P1.6a moved it to 7 for the command proof's redeem route, which only a workspace's broker calls.
-  assert.equal(EXT_HTTP_VERSION, 7);
+  // Multi-user phase 2 moved it to 8 for one named person per call and a GitHub store per person (`person`).
+  assert.equal(EXT_HTTP_VERSION, 8);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  assert.equal(EXT_OPENAPI.info.version, '7');
+  assert.equal(EXT_OPENAPI.info.version, '8');
   assert.deepEqual(EXT_SERVICES_SINCE, {
-    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: 5, connections: 6,
+    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: 5, connections: 6, person: 8,
   });
   assert.equal(GH_SERVICE_VERSION, 1, 'the stream\'s frames are as they were');
   const fake = async() => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'x-external-services-api': '4', 'content-type': 'application/json' } });
@@ -808,7 +810,9 @@ test('dev-api tells the store the kind of what the poll watches, so it need not 
     githubFollow:           { wantedAt: 0, wantedText: '' },
     GITHUB_WANTED_AGAIN_MS: 60_000,
     githubCall:             async(p, o) => sent.push(o.body),
-  }, slice('async function githubWanted('), ['githubWanted']).githubWanted;
+    // A service older than multi-user P2.5's: one store, the whole list.
+    extServices:            { speaks: () => false },
+  }, `${ slice('async function githubWanted(') }\n${ slice('async function githubWantedSay(') }`, ['githubWanted']).githubWanted;
 
   await githubWanted();
   assert.deepEqual(sent[0].watch, [{ repo: 'o/r', number: 9, kind: 'pr', roles: { requested: true } }, { repo: 'o/r', number: 3, roles: { assignee: true } }]);

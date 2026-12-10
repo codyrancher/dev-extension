@@ -1,0 +1,329 @@
+// Finish the update, run from the page (multi-user phase 2, P2.13 part 3; design B1, design review 2.1 and R3-B1).
+//
+// Finish is dev-api's migrations, pressed by an administrator: each step not applied is planned (POST plan), the sheet
+// shows what becomes whose from the plans' counts, and the press applies each in registry order (POST apply with the
+// plan's hash, and the chooser's pick for person-adopt), following each until it stops running. /system/counts is read
+// before and after, and each step is verified (`?verify=1`). Undo restores what phase 2's steps applied, last first.
+// The words are finish-update.mjs's; the sheet is components/version/FinishUpdateSheet.vue.
+//
+// The run lives here, not in the sheet: × closes the sheet and the run goes on, and opening it again shows where it is.
+import { reactive } from 'vue';
+import { devFetch, DEV_API, readMe } from './api';
+import { markFinish } from './install-state';
+import { meRecordFinishForm } from './me-record.mjs';
+import {
+  finishUpdatePending, finishUpdateTiles, finishUpdateChoice, finishUpdateCountsDiffer, finishUpdateFormFrom,
+} from './finish-update.mjs';
+import { readKept, writeKept } from './page-memory.mjs';
+
+type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** Phase 2's steps, in registry order: what Undo restores, last first. */
+const FINISH_PHASE2 = ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'];
+/** How often a running step is read while it runs, and how long one is followed before it is called stopped. */
+const FINISH_POLL_MS = 1500;
+const FINISH_FOLLOW_MS = 15 * 60_000;
+/** This browser has opened the sheet once: the version section's face stops pulsing. */
+const FINISH_SEEN = 'finish.seen';
+
+interface FinishStep { name: string; label: string; hash: string }
+
+export const finishRun = reactive<{
+  open: boolean;
+  form: 'needed' | 'setup';
+  state: string;
+  steps: FinishStep[];
+  done: number;
+  failedAt: number;
+  reason: string;
+  tiles: Record<string, number>;
+  choice: Json;
+  picked: string;
+  changed: boolean;
+  differ: Json;
+  /** The pressing administrator's user id, so "yours" is said to them. */
+  me: string;
+  undo: boolean;
+  backTo: string;
+  /** GET /system/migrations' entries as last read, null unread (or not this person's to read). */
+  migrations: Json[] | null;
+  seen: boolean;
+  /** `?finish-preview=` draws this instead, and nothing is pressed. */
+  preview: string;
+  busy: boolean;
+}>({
+  open:       false,
+  form:       'needed',
+  state:      '',
+  steps:      [],
+  done:       0,
+  failedAt:   0,
+  reason:     '',
+  tiles:      {},
+  choice:     null,
+  picked:     '',
+  changed:    false,
+  differ:     null,
+  me:         '',
+  undo:       true,
+  backTo:     '',
+  migrations: null,
+  seen:       readKept(FINISH_SEEN) === '1',
+  preview:    '',
+  busy:       false,
+});
+
+/** What runs when the sheet is done and closed: the ready card's Continue goes on to My Work (design review R3-B1). */
+let afterDone: (() => void) | null = null;
+/** Counts as read before the press, for after it (M8). */
+let countsBefore: Json = null;
+
+const api = (path: string, init?: RequestInit) => devFetch(`${ DEV_API }${ path }`, init);
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const why = (e: Json) => String(e?.message || e || '').slice(0, 300);
+
+/** GET /system/migrations, kept for the version section and the install hold. A refusal (not an administrator) is null. */
+export async function readMigrations(): Promise<Json[] | null> {
+  try {
+    const answer = await api('/system/migrations');
+
+    finishRun.migrations = Array.isArray(answer?.migrations) ? answer.migrations : null;
+  } catch (e: Json) {
+    if (e?.status === 403 || e?.status === 404) {
+      finishRun.migrations = null;
+    }
+  }
+
+  return finishRun.migrations;
+}
+
+/**
+ * Open the sheet. `form` is which Finish (the gate's or the version section's); `undo` opens it in its Undo state;
+ * `after` runs when a done sheet is closed. A run already going is shown as it is.
+ */
+export function openFinish({
+  form = 'needed', undo = false, after = null, backTo = '',
+}: { form?: string; undo?: boolean; after?: (() => void) | null; backTo?: string } = {}): void {
+  finishRun.open = true;
+  finishRun.preview = '';
+  finishRun.backTo = backTo;
+  afterDone = after;
+  if (!finishRun.seen) {
+    finishRun.seen = true;
+    writeKept(FINISH_SEEN, '1');
+  }
+  if (finishRun.busy) {
+    return;
+  }
+  finishRun.form = form === 'setup' ? 'setup' : 'needed';
+  if (undo) {
+    finishRun.state = 'undo';
+
+    return;
+  }
+  void planFinish();
+}
+
+/** Close the sheet; a run goes on (design 2.1, Running). A done sheet runs what was waiting on it. */
+export function closeFinish(): void {
+  finishRun.open = false;
+  finishRun.preview = '';
+  if (['done', 'someone-finished', 'undone'].includes(finishRun.state)) {
+    const after = afterDone;
+
+    afterDone = null;
+    after?.();
+  }
+}
+
+/** Plan every step that is not applied, and draw what Finish would do. */
+export async function planFinish(changed = false): Promise<void> {
+  finishRun.state = 'loading';
+  finishRun.reason = '';
+  finishRun.changed = false;
+  finishRun.differ = null;
+  try {
+    const me = await readMe();
+
+    finishRun.me = String(me?.userId || '');
+    countsBefore = await api('/system/counts').catch(() => null);
+    const first = await readMigrations();
+
+    if (!first) {
+      throw new Error('Workbench could not read its steps.');
+    }
+    const plans: Record<string, Json> = {};
+
+    for (const entry of finishUpdatePending(first)) {
+      plans[entry.name] = await api(`/system/migrations/${ entry.name }/plan`, { method: 'POST', body: '{}' });
+    }
+    // A plan with nothing to do is applied once it is made (2.8), so the steps are what is still left after planning.
+    const list = await readMigrations() || first;
+    const left = finishUpdatePending(list);
+
+    finishRun.form = finishUpdateFormFrom(list, me) as 'needed' | 'setup';
+    finishRun.steps = left.map((e: Json) => ({ name: e.name, label: String(e.label || e.name), hash: String(plans[e.name]?.hash || e.planned?.hash || '') }));
+    finishRun.done = 0;
+    finishRun.failedAt = 0;
+    finishRun.tiles = finishUpdateTiles(list) as Record<string, number>;
+    finishRun.choice = finishUpdateChoice(plans['person-adopt']?.report);
+    finishRun.picked = finishRun.choice.picked;
+    finishRun.changed = changed;
+    finishRun.state = !left.length ? 'someone-finished' : finishRun.choice.candidates.length ? 'choose' : 'planned';
+  } catch (e: Json) {
+    finishRun.reason = why(e);
+    finishRun.state = 'could-not-plan';
+  }
+}
+
+/** The chooser's pick. */
+export function pickFinishPerson(userId: string): void {
+  finishRun.picked = String(userId || '');
+}
+
+/** Follow one step until it stops running; answers its entry with its newest report. */
+async function followStep(name: string): Promise<Json> {
+  const until = Date.now() + FINISH_FOLLOW_MS;
+
+  while (Date.now() < until) {
+    const entry = await api(`/system/migrations/${ name }`).catch(() => null);
+
+    if (entry && !entry.running) {
+      return entry;
+    }
+    await pause(FINISH_POLL_MS);
+  }
+  throw new Error(`${ name } was still running after ${ FINISH_FOLLOW_MS / 60_000 } minutes.`);
+}
+
+/** The first failed item's reason in an entry's newest report, as the sheet may quote it: the step's own words first. */
+function failureOf(entry: Json): string {
+  const failed = Object.values(entry?.report?.results || {}).find((r: Json) => r?.state === 'failed') as Json;
+
+  return [entry?.label, failed?.why].filter(Boolean).join(': ') || String(entry?.label || '');
+}
+
+/** The press: apply each step left, in order, then check that everything is where it was. */
+export async function pressFinish(): Promise<void> {
+  if (finishRun.busy || finishRun.preview) {
+    return;
+  }
+  finishRun.busy = true;
+  finishRun.reason = '';
+  try {
+    // Someone may have finished while the sheet was open: nothing is left, and nothing is pressed.
+    const list = await readMigrations();
+
+    if (list && !finishUpdatePending(list).length) {
+      finishRun.state = 'someone-finished';
+      await finished();
+
+      return;
+    }
+    finishRun.state = 'running';
+    for (let k = finishRun.done; k < finishRun.steps.length; k++) {
+      const step = finishRun.steps[k];
+      const person = step.name === 'person-adopt' && finishRun.choice?.candidates?.length ? finishRun.picked : '';
+
+      try {
+        await api(`/system/migrations/${ step.name }/apply`, { method: 'POST', body: JSON.stringify({ hash: step.hash, ...(person ? { person } : {}) }) });
+      } catch (e: Json) {
+        if (e?.status === 409) {
+          // The source changed after it was planned: planned again, and the person sees the new numbers.
+          finishRun.busy = false;
+          await planFinish(true);
+          if (finishRun.state !== 'could-not-plan') {
+            finishRun.state = 'changed';
+          }
+
+          return;
+        }
+        throw e;
+      }
+      const entry = await followStep(step.name);
+
+      if (entry.applied !== true) {
+        finishRun.failedAt = k + 1;
+        finishRun.reason = failureOf(entry);
+        finishRun.state = 'failed';
+
+        return;
+      }
+      finishRun.done = k + 1;
+    }
+    await checkAfter();
+  } catch (e: Json) {
+    finishRun.failedAt = finishRun.done + 1;
+    finishRun.reason = why(e);
+    finishRun.state = 'failed';
+  } finally {
+    finishRun.busy = false;
+  }
+}
+
+/** After the last step: the counts again and each step's own check (M8, M11, M12). */
+async function checkAfter(): Promise<void> {
+  const after = await api('/system/counts').catch(() => null);
+  const differ = countsBefore && after ? finishUpdateCountsDiffer(countsBefore, after) : null;
+  let verified = true;
+
+  for (const step of finishRun.steps) {
+    const entry = await api(`/system/migrations/${ step.name }?verify=1`).catch(() => null);
+
+    if (entry?.verify && entry.verify.ok === false) {
+      verified = false;
+    }
+  }
+  finishRun.differ = differ;
+  finishRun.state = differ || !verified ? 'counts-differ' : 'done';
+  await finished();
+}
+
+/** Finish is done (or undone): this person's record and every step are read again, so the gate and Settings follow. */
+async function finished(): Promise<void> {
+  const me = await readMe(true);
+
+  markFinish(meRecordFinishForm(me));
+  await readMigrations();
+}
+
+/** Undo (R1): restore what phase 2's steps applied, last first (design 2.1). */
+export async function pressUndo(): Promise<void> {
+  if (finishRun.busy || finishRun.preview) {
+    return;
+  }
+  finishRun.busy = true;
+  finishRun.state = 'undoing';
+  finishRun.reason = '';
+  try {
+    for (const name of [...FINISH_PHASE2].reverse()) {
+      const entry = await api(`/system/migrations/${ name }`).catch((e: Json) => (e?.status === 404 ? null : Promise.reject(e)));
+      const ids = Object.values(entry?.report?.results || {}).filter((r: Json) => r?.state === 'applied').map((r: Json) => r.id);
+
+      if (!entry || !ids.length) {
+        continue;
+      }
+      await api(`/system/migrations/${ name }/restore`, { method: 'POST', body: JSON.stringify({ ids }) });
+      const after = await followStep(name);
+
+      if (Object.values(after?.report?.results || {}).some((r: Json) => r?.state === 'failed')) {
+        throw new Error(failureOf(after));
+      }
+    }
+    finishRun.state = 'undone';
+    finishRun.done = 0;
+    await finished();
+  } catch (e: Json) {
+    finishRun.reason = why(e);
+    finishRun.state = 'undo-failed';
+  } finally {
+    finishRun.busy = false;
+  }
+}
+
+/** Draw a preview's run (`?finish-preview=<state>`): nothing is read, and the sheet's presses do nothing. */
+export function previewFinish(run: Json): void {
+  Object.assign(finishRun, {
+    open: true, preview: String(run.preview || ''), form: run.form, state: run.state, steps: run.steps, done: run.done, failedAt: run.failedAt, reason: run.reason, tiles: run.tiles, choice: run.choice, picked: run.picked, changed: run.changed, differ: run.differ, me: run.me, backTo: run.backTo,
+  });
+}

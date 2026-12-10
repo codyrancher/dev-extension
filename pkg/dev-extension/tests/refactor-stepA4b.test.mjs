@@ -499,6 +499,9 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
       return { skipped: false };
     },
     wsDeletingNames: () => new Set(deleting),
+    // Multi-user phase 2 (P2.6): nobody's request and no Installation, so a workspace is nobody's and nothing is stamped.
+    personOf:          async() => null,
+    installationNamed: async() => null,
     agentsHeld:      held,
     failure:         (status, message) => Object.assign(new Error(message), { status }),
     // Settings' defaults are none here: the CLI as asked, and what was asked for (launch-options.mjs).

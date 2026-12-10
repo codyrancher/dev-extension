@@ -44,6 +44,8 @@ import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs'
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
 import { MU_P1 } from './multiuser-p1-share.mjs';
+// Multi-user phase 2's growth is measured out the same way, step by step (multiuser-p2-share.mjs).
+import { MU_P2 } from './multiuser-p2-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -526,7 +528,7 @@ test('the push: two tabs watching /prefs/<owner> both have a PATCH\'s key at onc
 });
 
 test('server.mjs: the instance and its publish, the PATCH and GET routes (C4a\'s PUT gone since step 21), the floor, and the spec', () => {
-  assert.match(server, /import \{ prefsWritesFor \} from '\.\/prefs-writes\.mjs';/);
+  assert.match(server, /import \{ prefsWritesFor(?:, prefsWriteStored)? \} from '\.\/prefs-writes\.mjs';/);
   assert.match(server, /const prefsWrites = prefsWritesFor\(\{\n\s+k8s, namespace: NAMESPACE, failure, publish: \(owner\) => hubPublish\(\(p\) => p === `\/prefs\/\$\{ owner \}`\),\n\}\);/);
   // C4a's whole-field PUT stayed one release for tabs from before this step, and went in step 21.
   assert.ok(!server.includes("['PUT', /^\\/prefs\\/("), 'C4a\'s PUT is gone');
@@ -588,6 +590,7 @@ export const DEV_SYSTEM_NAMESPACE = 'dev-system';
 export const clusterBase = () => '/k8s/clusters/local';
 export const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
 export const currentOwner = async() => '${ ME }';
+export const personDocPlace = async() => ({ owner: '${ ME }', namespace: 'dev-system', name: 'dev-prefs-${ ME }' });
 export async function devFetch(url, init = {}) {
   const it = globalThis.prefs13;
   it.calls.push(\`\${ init.method || 'GET' } \${ url }\`);
@@ -854,7 +857,8 @@ test('every page site that writes the preferences makes one patchPrefs per save,
   const patch = fnOf(prefs, 'export async function patchPrefs(');
 
   assert.equal((patch.match(/devFetch\(/g) || []).length, 1);
-  assert.match(patch, /await devFetch\(`\$\{ DEV_API_PREFS \}\$\{ owner \}`, \{ method: 'PATCH', body: JSON\.stringify\(\{ ops \}\) \}\);/);
+  // Since multi-user P2.13 by the owner its place is read under (api.ts personDocPlace), so dev-api writes where the page reads.
+  assert.match(patch, /await devFetch\(`\$\{ DEV_API_PREFS \}\$\{ place\.owner \}`, \{ method: 'PATCH', body: JSON\.stringify\(\{ ops \}\) \}\);/);
   assert.doesNotMatch(prefs, /method: '(PUT|POST)'|dev\.rancher\.io\/kind|notePageWrite/, 'no road through Steve, and no ConfigMap made by the page');
   // The probe on window.__devCalls.
   assert.match(read('page-calls.ts'), /w\.__devCalls\.prefs = \(path\?: string\) => prefsProbe\?\.\(path\) \?\? null;/);
@@ -869,7 +873,7 @@ test('the size budgets hold: dev-api as sent, grown by step 13\'s pieces; the ag
 
   // `PUT /prefs/:o` became `PATCH /prefs/:o`: the one entry changed, nothing added (92,000 is its budget).
   // Step 14's keyed review paths and submit are measured out (STEP14_AGGREGATOR).
-  assert.ok(agg - STEP14_AGGREGATOR - AFTER_P5B_AGGREGATOR - 91_358 <= 2 && agg - MU_P1.aggregator < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg - STEP14_AGGREGATOR - AFTER_P5B_AGGREGATOR - 91_358 <= 2 && agg - MU_P1.aggregator - MU_P2.aggregator < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
   const share = step13Share(devSource);

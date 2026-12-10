@@ -5,6 +5,7 @@
  * actions, and a save takes them over.
  */
 import { devApi } from './reviews';
+import { viaMe } from './api';
 import { readPrompts, resetPromptTemplate } from './skills';
 import { normalizeActionsDoc, withLegacyPrompts, legacyKeysIn } from './action-registry.mjs';
 import { actionsState, actionsDoc } from './actions-doc';
@@ -53,9 +54,10 @@ export function loadActions(force = false): Promise<void> {
 export async function saveActions(doc: Json): Promise<void> {
   const next = normalizeActionsDoc(doc);
 
-  await devApi('/actions', {
+  // The person's own since multi-user phase 2 (P2.13).
+  await viaMe('/actions', (path) => devApi(path, {
     method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ actions: next }),
-  });
+  }));
   const old = legacyKeysIn(actionsState.legacy);
 
   await Promise.all(old.map((key) => resetPromptTemplate(key).catch(() => {})));

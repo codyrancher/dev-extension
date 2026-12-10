@@ -72,7 +72,10 @@ export function installFailing(steps, problems, now) {
 
 /**
  * The next phase, and since when the install has been failing (0 when it is not), from `state`:
- * `{ phase, reachable, checked, steps, problems, writing, failingSince, setUp }` at time `now`.
+ * `{ phase, reachable, checked, steps, problems, writing, failingSince, setUp, finish }` at time `now`.
+ *
+ * `finish` (multi-user P2.13 part 3) is GET /me's: the person waits on Finish, so a dev-api that answers them is the
+ * gate's `finish` view, `needs-finish`, until it is done. A dev-api that does not answer keeps today's phases.
  */
 export function installPhaseNext(state, now) {
   const s = state || {};
@@ -97,6 +100,9 @@ export function installPhaseNext(state, now) {
     const bootstrapping = s.phase === 'bootstrapping' || (s.checked && (running || failing));
 
     return { phase: bootstrapping ? 'bootstrapping' : s.phase, failingSince: 0 };
+  }
+  if (s.finish === 'needed' || s.finish === 'setup') {
+    return { phase: 'needs-finish', failingSince: 0 };
   }
   if (s.writing) {
     return { phase: 'upgrading', failingSince: 0 };

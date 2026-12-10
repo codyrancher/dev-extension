@@ -134,27 +134,36 @@ demo on v2.15.1".
 ## Changing My Work
 
 My Work (`/dashboard/dev/c/_/my-work`, where Workbench opens) is a column of widgets, and nobody edits it on
-the page. Its layout is YAML under the key `layout.yaml` of the ConfigMap `dev-system/dev-my-work` on the
-local cluster. Its Customize card puts a change in your box, like "On My Work, move My pull requests
-above Next up". With no ConfigMap the page draws its default; an open page reads the ConfigMap every
-few seconds, so a change shows without a reload. A mistake is shown on the page in one quiet line, and
-only the part it is in falls back to its default. One layout serves the whole cluster. Each person's
-page reads it with their own Rancher access, so someone who cannot read ConfigMaps in `dev-system` (a
-403) gets the default; writing it needs the right to create and update ConfigMaps there. Before writing, run `kubectl auth can-i
-update configmap/dev-my-work -n dev-system`; on `no`, write nothing and answer only "You cannot change My
-Work's layout on this Rancher: it is shared, and only someone who can edit Workbench's settings can change it."
+the page. Its layout is YAML. Its Customize card puts a change in your box, like "On My Work, move My pull
+requests above Next up". Each person's page draws their own layout, else the cluster's default (`layout.yaml`
+in the ConfigMap `dev-system/dev-my-work` on the local cluster), else the built-in one. An open page shows a
+change within a few seconds, without a reload. A mistake is shown on the page in one quiet line, and only the
+part it is in falls back to its default.
 
-A new person's `setup` widget is their First steps list. Asked to show it again after Hide first steps:
-`curl -s -X PATCH "$API/prefs/<owner>" -H 'Content-Type: application/json' -d
-'{"ops":[{"op":"delete","path":"firstSteps.hidden"}]}'`, `<owner>` being the end of their
-`dev-system/dev-prefs-<owner>` ConfigMap's name.
+A change is to your person's own layout. dev-api knows whose that is, so it needs no kubectl and no `jq`:
 
 ```bash
-kubectl -n dev-system get configmap dev-my-work -o jsonpath='{.data.layout\.yaml}'   # NotFound: the default
+curl -s "$API/prefs/$(curl -s $API/me/owner)/layout"                                         # theirs, and where it came from
+curl -s -X PUT "$API/prefs/$(curl -s $API/me/owner)/layout" --data-binary @/tmp/layout.yaml  # write it whole
+curl -s -X DELETE "$API/prefs/$(curl -s $API/me/owner)/layout"                               # back to the default
+```
+
+The cluster's default is what everyone without a layout of their own sees: change it only when asked to change
+it for everyone. Writing it needs the right to create and update ConfigMaps in `dev-system`. Before writing, run
+`kubectl auth can-i update configmap/dev-my-work -n dev-system`; on `no`, write nothing and answer only "You
+cannot change My Work's layout on this Rancher: it is shared, and only someone who can edit Workbench's settings
+can change it."
+
+```bash
+kubectl -n dev-system get configmap dev-my-work -o jsonpath='{.data.layout\.yaml}'   # NotFound: the built-in default
 kubectl -n dev-system create configmap dev-my-work --from-file=layout.yaml=/tmp/layout.yaml \
   --from-file=README=/tmp/README --dry-run=client -o yaml | kubectl apply -f -         # write it whole
-kubectl -n dev-system delete configmap dev-my-work                                     # back to the default
+kubectl -n dev-system delete configmap dev-my-work                                     # back to the built-in default
 ```
+
+A new person's `setup` widget is their First steps list. Asked to show it again after Hide first steps:
+`curl -s -X PATCH "$API/prefs/$(curl -s $API/me/owner)" -H 'Content-Type: application/json' -d
+'{"ops":[{"op":"delete","path":"firstSteps.hidden"}]}'`.
 
 The shape:
 

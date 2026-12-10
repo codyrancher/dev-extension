@@ -61,6 +61,7 @@ import {
   afterP5bShare, AFTER_P5B_SCATTERED, afterP5bExtShare, AFTER_P5B_EXT_SCATTERED,
 } from './after-p5b-share.mjs';
 import { MU_P1 } from './multiuser-p1-share.mjs';
+import { MU_P2 } from './multiuser-p2-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -893,8 +894,9 @@ test('the page\'s wiring: each moved write builds its path, sends the named fiel
 test('the page\'s automations: a definition saved and removed through dev-api, through Steve only while dev-api\'s route is absent; `team` is not a name', () => {
   const defs = read('agent-defs.ts');
 
-  assert.match(fnSlice(defs, 'export async function saveAgent('), /await viaDevApiOrSteve\('PUT \/automations\/\{name\}', def\.name, \(\) => devApi\(`\/automations\/\$\{ def\.name \}`, \{ method: 'PUT', body: JSON\.stringify\(def\) \}\), \(\) => saveAgentViaSteve\(def\)\);/);
-  assert.match(fnSlice(defs, 'export async function deleteAgent('), /await viaDevApiOrSteve\('DELETE \/automations\/\{name\}', name, \(\) => devApi\(`\/automations\/\$\{ name \}`, \{ method: 'DELETE' \}\), \(\) => deleteAgentViaSteve\(name\)\);/);
+  // Since multi-user P2.13 named by its owner (`byOwner`), and by its name alone on a dev-api before phase 2.
+  assert.match(fnSlice(defs, 'export async function saveAgent('), /await viaDevApiOrSteve\('PUT \/automations\/\{name\}', def\.name, \(\) => byOwner\(def\.name, '', \(path\) => devApi\(path, \{ method: 'PUT', body: JSON\.stringify\(def\) \}\)\), \(\) => saveAgentViaSteve\(def\)\);/);
+  assert.match(fnSlice(defs, 'export async function deleteAgent('), /await viaDevApiOrSteve\('DELETE \/automations\/\{name\}', name, \(\) => byOwner\(name, '', \(path\) => devApi\(path, \{ method: 'DELETE' \}\)\), \(\) => deleteAgentViaSteve\(name\)\);/);
   const fallback = fnSlice(defs, 'async function viaDevApiOrSteve(');
 
   assert.match(fallback, /if \(!\[404, 503\]\.includes\(Number\(e\?\.status\)\)\) \{\n\s+throw e;/);
@@ -1146,7 +1148,7 @@ test('the process makes C4b\'s calls through one function, entered only with a v
   assert.equal((shipped.match(/process\.getBuiltinModule\(/g) || []).length, 4);
   assert.doesNotMatch(read('ui-aggregator-api/kube-writes.mjs'), /Impersonate-|getBuiltinModule/);
   // ui-aggregator-api: 80 KB since C4b and 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why); C4a left it at 63,363.
-  assert.ok(agg - MU_P1.aggregator < 92_000 && agg > 70_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg - MU_P1.aggregator - MU_P2.aggregator < 92_000 && agg > 70_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   // dev-api: under its PUT budget, and grown by C4b's pieces alone (tests/c4b-share.mjs).
   const devSource = devApiSource();
   const share = c4bShare(devSource);

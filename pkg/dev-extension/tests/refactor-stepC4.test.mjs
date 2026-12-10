@@ -76,6 +76,7 @@ import {
   afterP5bShare, AFTER_P5B_SCATTERED, afterP5bExtShare, AFTER_P5B_EXT_SCATTERED,
 } from './after-p5b-share.mjs';
 import { MU_P1 } from './multiuser-p1-share.mjs';
+import { MU_P2 } from './multiuser-p2-share.mjs';
 import {
   pageFiles, ENCLOSING, NOT_A_NAME, pageWriteSites, EXCEPTIONS, SITES,
 } from './page-write-sites.mjs';
@@ -417,7 +418,26 @@ const PAGE_DEV_API_WRITES = [
   ['POST', '/strata/notes'], ['PUT', '/strata/notes/n_1'], ['DELETE', '/strata/notes/n_1'], ['POST', '/strata/notes/n_1/restore'], ['POST', '/strata/notes/n_1/labels'],
   ['DELETE', '/strata/notes/n_1/labels/l_1'], ['POST', '/strata/notes/n_1/line-labels'], ['POST', '/strata/notes/n_1/images'], ['POST', '/strata/labels'],
   ['PUT', '/strata/labels/l_1'], ['DELETE', '/strata/labels/l_1'], ['DELETE', '/strata/line-labels/ll_1'], ['DELETE', '/strata/images/i_1'], ['POST', '/strata/backup'],
+  // Since multi-user P2.13 a person's own copies under /me/, and an automation named by its owner. The routes above
+  // without them stay the page's on a dev-api from before phase 2, which answers these 404.
+  ['PATCH', '/me/secrets'], ['PUT', '/me/agent-defaults'], ['PUT', '/me/comment-style'], ['PUT', '/me/actions'], ['PUT', '/me/prompts/review'], ['DELETE', '/me/prompts/review'],
+  ['PUT', '/me/skills/my-pr-review'], ['POST', '/me/skills/my-pr-review/reset'],
+  ['PUT', '/automations/local---u-abc12/review-mine'], ['DELETE', '/automations/local---u-abc12/review-mine'], ['POST', '/automations/local---u-abc12/review-mine/run'],
+  ['DELETE', '/automations/local---u-abc12/review-mine/runs'],
+  // Since P2.13 part 3 the page's Finish the update: phase 2's steps by name, as GET /system/migrations lists them.
+  ['POST', '/system/migrations/person-adopt/plan'], ['POST', '/system/migrations/owners/apply'], ['POST', '/system/migrations/automation-defs/restore'],
 ];
+
+/**
+ * The samples above that dev-api serves from P2.11 (builder A, wave 3) and not yet: each is held to the allowlist now,
+ * and to dev-api's routes once its route is there. One dev-api serves is taken out of here, so none waits for ever.
+ */
+const AWAITING_P2_11 = new Set([
+  'PATCH /me/secrets', 'PUT /me/agent-defaults', 'PUT /me/comment-style', 'PUT /me/actions', 'PUT /me/prompts/review', 'DELETE /me/prompts/review',
+  'PUT /me/skills/my-pr-review', 'POST /me/skills/my-pr-review/reset',
+  'PUT /automations/local---u-abc12/review-mine', 'DELETE /automations/local---u-abc12/review-mine', 'POST /automations/local---u-abc12/review-mine/run',
+  'DELETE /automations/local---u-abc12/review-mine/runs',
+]);
 
 /**
  * The writes a person sends dev-api from outside the page, which the allowlist also forwards since multi-user P1's
@@ -506,8 +526,13 @@ test('the allowlist: every write the page makes to dev-api is in it, every entry
 
   for (const [method, route] of [...PAGE_DEV_API_WRITES, ...OUTSIDE_DEV_API_WRITES]) {
     const served = reviewDocKeyed(route)?.path || route;
+    const serves = routes.some((r) => r.method === method && r.pattern.test(served));
 
-    assert.ok(routes.some((r) => r.method === method && r.pattern.test(served)), `dev-api serves ${ method } ${ route }`);
+    if (AWAITING_P2_11.has(`${ method } ${ route }`)) {
+      assert.ok(!serves, `dev-api serves ${ method } ${ route } now: take it out of AWAITING_P2_11`);
+      continue;
+    }
+    assert.ok(serves, `dev-api serves ${ method } ${ route }`);
   }
   // What is not the page's to write through here: reads, the agents' own routes, dev-api's system
   // routes, routes the page does not use, and paths that only look like one.
@@ -523,6 +548,8 @@ test('the allowlist: every write the page makes to dev-api is in it, every entry
     ['PUT', '/focus'],
     // Since step 13 an older tab's whole-field PUT of the preferences goes by the service proxy.
     ['PUT', '/prefs/github-user---583231'], ['PATCH', '/prefs/'], ['PATCH', '/prefs/Me'],
+    // Multi-user P2.13: /me/ only for what the page writes there; the owner is read, never written.
+    ['PUT', '/me/secrets'], ['PATCH', '/me/owner'], ['PUT', '/me'], ['PATCH', '/me/prefs'], ['PUT', '/me/automations/review-mine'], ['PUT', '/automations/Local/review-mine'],
     ['PUT', '/prefs/'], ['PUT', '/prefs/Me'], ['POST', '/strata/notes/n_1/labels/l_1/x'], ['DELETE', '/my-work/jira/changes'], ['POST', '/my-work/pr/1/review'],
     // Starting a review is a script's, keyed or not; a submit has its own path.
     ['POST', '/my-work/pr/rancher/dashboard/1/review'], ['POST', '/my-work/pr/rancher/dashboard/1/submit'],
@@ -1040,7 +1067,8 @@ test('the page\'s wiring: devFetch forwards, the error says whose a failure was,
 
   // dev-api's one base URL since step 21 (api.ts, DEV_API).
   assert.match(read('prefs.ts'), /const DEV_API_PREFS = `\$\{ DEV_API \}\/prefs\/`;/);
-  assert.match(prefs, /await devFetch\(`\$\{ DEV_API_PREFS \}\$\{ owner \}`, \{ method: 'PATCH', body: JSON\.stringify\(\{ ops \}\) \}\);/);
+  // Since multi-user P2.13 the place GET /me names (personDocPlace): the owner's key, the moved copy's or the old one's.
+  assert.match(prefs, /await devFetch\(`\$\{ DEV_API_PREFS \}\$\{ place\.owner \}`, \{ method: 'PATCH', body: JSON\.stringify\(\{ ops \}\) \}\);/);
   assert.doesNotMatch(read('prefs.ts'), /method: '(PUT|POST)'|notePageWrite/);
   // Since step 9 a stage is held through dev-api's PUT /workspaces/<name>/stage, with no Steve fallback.
   assert.match(fnSlice(read('workspace-status.ts'), 'async function writeStage('), /await devApi\(`\/workspaces\/\$\{ name \}\/stage`, \{ method: 'PUT', body: JSON\.stringify\(\{ stage \}\) \}\);/);
@@ -1150,7 +1178,7 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
   // step 14 a review's submit; the Focus page's removal took its document's PUT out; Edit actions' Save (2026-12-01).
-  assert.equal(PAGE_DEV_API_WRITES.length, 88, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, and the action buttons' document");
+  assert.equal(PAGE_DEV_API_WRITES.length, 103, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and Finish's three");
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
@@ -1195,7 +1223,7 @@ test('the process writes to dev-api from the forwarding route alone, and the siz
   }
   // ui-aggregator-api: 70 KB since C4a, 80 KB since C4b and 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says
   // why); C3 left it at 53,216.
-  assert.ok(agg - MU_P1.aggregator < 92_000 && agg > 60_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg - MU_P1.aggregator - MU_P2.aggregator < 92_000 && agg > 60_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   // dev-api: under its PUT budget, and grown by C4a's pieces alone (tests/c4-share.mjs).
   const devSource = devApiSource();
   const share = c4Share(devSource);

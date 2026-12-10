@@ -31,6 +31,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { personStoreData, personStoreValue } from './person-store.mjs';
 
 const REGION = process.env.AWS_REGION || 'us-west-2';
 /** How this script recognises its own instances, and nothing else's. */
@@ -721,21 +722,13 @@ function parentGithub() {
       return '';
     }
   };
+  // The OAuth app saved in the pod's own person's store (person-store.mjs), not the first store that has one.
   const savedSecrets = (() => {
-    try {
-      const doc = JSON.parse(read(['get', 'secrets', '-n', 'dev-system', '-l', 'dev.rancher.io/kind=secrets', '-o', 'json']) || '{}');
+    const store = personStoreData();
+    const id = personStoreValue('GITHUB_OAUTH_CLIENT_ID', store);
+    const sec = personStoreValue('GITHUB_OAUTH_CLIENT_SECRET', store);
 
-      for (const item of doc.items || []) {
-        const id = item?.data?.GITHUB_OAUTH_CLIENT_ID ? Buffer.from(item.data.GITHUB_OAUTH_CLIENT_ID, 'base64').toString('utf8').trim() : '';
-        const sec = item?.data?.GITHUB_OAUTH_CLIENT_SECRET ? Buffer.from(item.data.GITHUB_OAUTH_CLIENT_SECRET, 'base64').toString('utf8').trim() : '';
-
-        if (id && sec) {
-          return { clientId: id, clientSecret: sec };
-        }
-      }
-    } catch {}
-
-    return null;
+    return id && sec ? { clientId: id, clientSecret: sec } : null;
   })();
   const clientId = savedSecrets?.clientId || read(['get', 'authconfig', 'github', '-o', 'jsonpath={.clientId}']);
   const principals = read(['get', 'authconfig', 'github', '-o', 'jsonpath={.allowedPrincipalIds}']);
@@ -964,25 +957,15 @@ async function checkImage(registry, image) {
   }
 }
 
-function savedAwsNetwork() {
+/** The AWS network saved in Settings, from the pod's own person's store (person-store.mjs); {} when they saved none. */
+export function savedAwsNetwork() {
   try {
-    const raw = execFileSync('kubectl', ['get', 'secrets', '-n', 'dev-system', '-l', 'dev.rancher.io/kind=secrets', '-o', 'json'], { encoding: 'utf8' });
-    const doc = JSON.parse(raw || '{}');
+    const net = JSON.parse(personStoreValue('AWS_NETWORK') || '{}');
 
-    for (const item of doc.items || []) {
-      const b64 = item?.data?.AWS_NETWORK;
-
-      if (b64) {
-        const net = JSON.parse(Buffer.from(b64, 'base64').toString('utf8').trim() || '{}');
-
-        if (net && typeof net === 'object') {
-          return net;
-        }
-      }
-    }
-  } catch {}
-
-  return {};
+    return net && typeof net === 'object' && !Array.isArray(net) ? net : {};
+  } catch {
+    return {};
+  }
 }
 
 async function main() {

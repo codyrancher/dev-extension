@@ -1,0 +1,531 @@
+// Multi-user phase 2, P2.13 part 3: Finish the update (design B1, design review 2.1 and R3-B1). Every sentence the sheet,
+// the version section and its bell item say, in both forms, held to the person's words; the state `finish` and its
+// carets; the run itself (finish-update.ts) over a fake dev-api, from plan to done, a source changed under it, a step
+// that fails, Undo, and a setup's Finish; and release-install's hold on a chart that needs a step applied first.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import {
+  finishUpdateSheet, finishUpdatePreview, finishUpdateTiles, finishUpdateTilesLine, finishUpdateChoice, finishUpdateCountsDiffer, finishUpdateQuote,
+  finishUpdateLeft, finishUpdateHeld, finishUpdateNeedsOf, finishUpdateUndoable, finishUpdateFormFrom, finishUpdateVersion, finishUpdatePanel,
+  finishUpdateCard, finishUpdateReadyLine, finishUpdateFinishedBy, FINISH_UPDATE_STATES, FINISH_UPDATE_SETUP_STATES,
+} from '../finish-update.mjs';
+import { releaseUpdatesView, releaseUpdatesFromIndex, releaseUpdatesAllCopy, RELEASE_UPDATES_PREVIEWS } from '../release-updates.mjs';
+import { releaseUpdatesPreviewFacts } from '../release-updates-previews.mjs';
+import { releaseNotesForbiddenIn, RELEASE_NOTES_PERSON_FORBIDDEN } from '../release-notes.mjs';
+import { LIVE_SLOT_WAIT_SETUP } from '../dev-api/live-slot.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const PKG = path.join(here, '..');
+const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
+
+/** Words the person is never shown about Finish (P2.13 part 3's copy test), beside release-notes.mjs's. */
+const FINISH_FORBIDDEN = [...RELEASE_NOTES_PERSON_FORBIDDEN, 'migration', 'migrations', 'phase', 'ConfigMap', 'namespace', 'secret store', 'hash'];
+const HEX = /\b[0-9a-f]{16,64}\b/i;
+
+/** Every sentence a sheet shows: its title, each block's words, the face and every caret row. */
+function sheetWords(sheet) {
+  return [
+    sheet.title, sheet.face.label, sheet.doneLabel, ...sheet.caret.map((r) => r.label),
+    ...sheet.blocks.flatMap((b) => [b.text, b.quote, b.fix, b.label, b.hint, ...(b.options || []).map((o) => o.label), ...(b.rows || []).flatMap((r) => [r.k, r.v])]),
+  ].filter(Boolean);
+}
+
+/** Every state of a form, as the previews draw it. */
+function everyState(form) {
+  return (form === 'setup' ? FINISH_UPDATE_SETUP_STATES : FINISH_UPDATE_STATES).map((state) => {
+    const run = finishUpdatePreview(form === 'setup' ? `setup-${ state }` : state);
+
+    assert.ok(run, `${ form } ${ state } has a preview`);
+
+    return { state, run, sheet: finishUpdateSheet(run) };
+  });
+}
+
+/** Every module's label, phase 1's and phase 2's: the sheet names a failed step by it. */
+function everyLabel() {
+  const labels = [];
+
+  for (const file of fs.readdirSync(path.join(PKG, 'dev-api')).filter((f) => /^migrate-p[12].*\.mjs$/.test(f))) {
+    for (const m of read(`dev-api/${ file }`).matchAll(/\blabel:\s+'((?:[^'\\]|\\.)+)'/g)) {
+      labels.push(m[1].replace(/\\'/g, '\''));
+    }
+  }
+
+  return labels;
+}
+
+test('each state of the sheet says design 2.1\'s words, in its update form', () => {
+  const by = Object.fromEntries(everyState('needed').map(({ state, sheet }) => [state, sheet]));
+  const words = (state) => sheetWords(by[state]).join('\n');
+
+  assert.equal(by.planned.title, 'Finish the update');
+  assert.match(words('loading'), /Checking what is on this Rancher…/);
+  assert.equal(by.loading.faceOff, true, 'the face is off while it plans');
+  assert.match(words('could-not-plan'), /Workbench could not check what is on this Rancher\.[\s\S]*Nothing has changed\./);
+  assert.equal(by['could-not-plan'].face.label, 'Try again');
+  assert.match(words('planned'), /This step says whose the work on this Rancher is\./);
+  // As A sees it (design 2.1's drawing): it becomes theirs.
+  assert.match(words('planned'), /From now on, each person who uses Workbench here sees only their own work\. Everything here today becomes yours\./);
+  assert.match(words('planned'), /What becomes yours/);
+  // As D sees it: it becomes A's, by name.
+  assert.match(sheetWords(finishUpdateSheet({ ...finishUpdatePreview('planned'), me: 'u-dana' })).join('\n'), /Everything here today becomes Alex Chen's\.\nWhat becomes Alex Chen's/);
+  assert.match(words('planned'), /2 other people who used Workbench here keep what is theirs\./);
+  assert.deepEqual(by.planned.blocks.find((b) => b.kind === 'facts').rows, [
+    { k: 'workspaces', v: '26' }, { k: 'conversations', v: '59' }, { k: 'notes', v: '214' }, { k: 'automations', v: '5' }, { k: 'connections', v: '9' },
+  ]);
+  // Choose: two candidates and nobody named, so the face waits for a pick, and the words name nobody yet.
+  assert.equal(by.choose.faceOff, true);
+  assert.equal(by.choose.blocks.find((b) => b.kind === 'chooser').label, 'Whose is the work here today?');
+  assert.deepEqual(by.choose.blocks.find((b) => b.kind === 'chooser').options.map((o) => o.label), ['Alex Chen (achen)', 'Dana Shah (dshah)']);
+  assert.match(words('choose'), /What becomes theirs/);
+  const picked = finishUpdateSheet({ ...finishUpdatePreview('choose'), picked: 'u-dana' });
+
+  assert.equal(picked.faceOff, false);
+  assert.match(sheetWords(picked).join('\n'), /Everything here today becomes yours\.[\s\S]*What becomes yours/, 'the presser picked is "yours"');
+  assert.match(words('changed'), /Something changed while this was open\. The numbers are new\./);
+  assert.match(words('running'), /Finishing the update…[\s\S]*Step 2 of 5\. Keep this page open until it's done\./);
+  assert.deepEqual(by.running.blocks.find((b) => b.kind === 'progress'), { kind: 'progress', value: 1, max: 5 });
+  assert.equal(by.running.busy, true);
+  assert.equal(by.running.face.label, 'Finishing…');
+  assert.match(words('done'), /The update is finished\.[\s\S]*Everything is where it was: 26 workspaces, 59 conversations, 214 notes, 5 automations and 9 connections\./);
+  assert.equal(by.done.doneLabel, 'Finished');
+  assert.deepEqual(by.done.caret, [{ id: 'undo', label: 'Undo this step' }]);
+  assert.match(words('counts-differ'), /Something is not where it was\.[\s\S]*214 notes before, 213 now\. Undo puts everything back as it was\. Nothing has been deleted\./);
+  assert.equal(by['counts-differ'].face.label, 'Undo');
+  assert.deepEqual(by['counts-differ'].caret, [], '× keeps it as it is');
+  assert.match(words('failed'), /The update stopped at step 3 of 5\.[\s\S]*Nothing was lost\. Try again carries on from step 3\./);
+  assert.equal(by.failed.face.label, 'Try again');
+  assert.deepEqual(by.failed.caret, [{ id: 'undo', label: 'Undo the steps that finished' }]);
+  assert.deepEqual(finishUpdateSheet({ ...finishUpdatePreview('failed'), failedAt: 1 }).caret, by.failed.caret, 'at any step');
+  assert.match(words('undo'), /Undo goes back to how Workbench worked before this step\. Nothing is deleted\./);
+  assert.equal(by.undo.face.label, 'Undo');
+  assert.equal(by.undoing.face.label, 'Undoing…');
+  assert.equal(by.undone.doneLabel, 'Undone');
+  assert.match(words('someone-finished'), /Someone finished this while it was open\./);
+});
+
+test('the setup form says design review R3-B1\'s words: no tiles, no other people, no progress bar and no Undo', () => {
+  const by = Object.fromEntries(everyState('setup').map(({ state, sheet }) => [state, sheet]));
+  const words = (state) => sheetWords(by[state]).join('\n');
+
+  assert.equal(by.planned.title, 'Finish setting up');
+  assert.equal(by.planned.face.label, 'Finish setting up');
+  assert.match(words('planned'), /This step says whose the agent on this Rancher is\.\nIt acts as you, with your access, until each person gets an agent of their own in a later update\./);
+  const chooser = by.choose.blocks.find((b) => b.kind === 'chooser');
+
+  assert.equal(chooser.label, 'Whose is the agent here?');
+  assert.equal(chooser.hint, 'It acts as them, with their access.');
+  assert.equal(chooser.value, 'u-dana', 'the presser is preselected (decision 15)');
+  assert.match(sheetWords(finishUpdateSheet({ ...finishUpdatePreview('setup-choose'), picked: 'u-alex' })).join('\n'), /It acts as Alex Chen, with their access, until/);
+  assert.match(words('running'), /Finishing setup…/);
+  assert.match(words('done'), /Workbench is set up\.\nThe agent here acts as you\./);
+  assert.match(words('failed'), /Setup didn't finish\.[\s\S]*Nothing was changed\. Try again\./);
+  assert.match(words('someone-finished'), /Someone finished this while it was open\./);
+  for (const [state, sheet] of Object.entries(by)) {
+    assert.ok(!sheet.blocks.some((b) => ['facts', 'progress', 'muted', 'heading'].includes(b.kind)), `${ state }: no tiles, other people or progress`);
+    assert.deepEqual(sheet.caret, [], `${ state }: no Undo, no caret`);
+  }
+});
+
+test('no sentence Finish shows uses an internal word, a hash or a forbidden word: the sheet, the version section, the bell, the card, the panel, the FYI item and every step\'s label', () => {
+  const texts = [
+    ...['needed', 'setup'].flatMap((form) => everyState(form).flatMap(({ sheet }) => sheetWords(sheet))),
+    ...['needed', 'setup'].flatMap((form) => {
+      const v = finishUpdateVersion(form, '0.3.900');
+      const p = finishUpdatePanel(form);
+
+      return [v.status, v.text, v.fix, v.face.label, v.bell, v.newer, p.text, p.fix, p.face.label, finishUpdateReadyLine(form),
+        ...[true, false].flatMap((admin) => {
+          const c = finishUpdateCard({
+            form, admin, backTo: '0.3.899', link: 'https://rancher.example/dashboard/dev/c/_/my-work',
+          });
+
+          return [c.heading, c.text, c.face.label, c.note, ...c.menu.map((r) => r.label)];
+        })];
+    }),
+    finishUpdateFinishedBy({ name: 'Dana Shah' }), finishUpdateFinishedBy({ name: 'Dana Shah', setup: true }),
+    ...releaseUpdatesAllCopy(),
+    ...everyLabel(),
+  ].filter(Boolean);
+
+  assert.ok(everyLabel().includes('Say whose work and agent this is'), 'the labels are read');
+  for (const text of texts) {
+    assert.deepEqual(releaseNotesForbiddenIn(text, FINISH_FORBIDDEN), [], text);
+    assert.doesNotMatch(text, HEX, text);
+  }
+});
+
+test('a report\'s hash is never drawn: a reason that quotes one has it cut, and no step\'s hash reaches the sheet', () => {
+  const hash = 'a3f9c2e1b4d5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1';
+  const run = {
+    ...finishUpdatePreview('failed'), reason: `The store could not be written: plan ${ hash } is stale`, steps: [{ name: 'owners', hash }, { name: 'secret-store', hash }],
+  };
+  const shown = sheetWords(finishUpdateSheet(run));
+
+  assert.ok(shown.some((t) => /could not be written/.test(t)), 'the reason is quoted');
+  assert.ok(shown.every((t) => !t.includes(hash) && !HEX.test(t)), shown.join('\n'));
+  assert.equal(finishUpdateQuote(`x ${ hash } y`), 'x … y');
+});
+
+test('the version section: `finish` replaces up to date, running and an update offered, for administrators only, and keeps Go back in its caret', () => {
+  const view = releaseUpdatesView(releaseUpdatesPreviewFacts('finish', {}));
+
+  assert.equal(view.state, 'finish');
+  assert.equal(view.statusText, 'One step left');
+  assert.equal(view.tone, 'attention');
+  assert.deepEqual(view.face, { id: 'finish', label: 'Finish the update', variant: 'primary' });
+  assert.equal(view.pulse, true, 'it pulses until the sheet has been opened once');
+  assert.equal(releaseUpdatesView({ ...releaseUpdatesPreviewFacts('finish', {}), finishSeen: true }).pulse, false);
+  assert.ok(view.backTo, 'the preview has an earlier version');
+  // pm round 2 B2: Go back stays on the page before Finish. Mutation: build the caret without goBack, and this fails.
+  assert.ok(view.caret.some((r) => r.id === 'go-back' && r.version === view.backTo), JSON.stringify(view.caret));
+  assert.deepEqual(view.caret.filter((r) => r.id).map((r) => r.id), ['check', 'history', 'go-back']);
+  assert.deepEqual(view.blocks.find((b) => b.id === 'finish'), {
+    kind: 'status', state: 'warn', text: 'One more step says whose the work on this Rancher is.', fix: 'Until then Workbench works as it did.', id: 'finish',
+  });
+  assert.ok(!view.blocks.some((b) => b.kind === 'note'), 'no newer version, no note');
+  // A newer version waits: it is not offered until Finish.
+  const newer = releaseUpdatesView(releaseUpdatesPreviewFacts('finish-available', {}));
+
+  assert.equal(newer.state, 'finish');
+  assert.ok(newer.blocks.some((b) => b.kind === 'note' && b.text === 'Finish this update before installing the next one.'));
+  // A member sees the version as before.
+  assert.notEqual(releaseUpdatesView({ ...releaseUpdatesPreviewFacts('finish', {}), role: 'member' }).state, 'finish');
+  // It never interrupts an install.
+  assert.equal(releaseUpdatesView({ ...releaseUpdatesPreviewFacts('installing', {}), migrations: releaseUpdatesPreviewFacts('finish', {}).migrations }).state, 'installing');
+  // A dev-api from before phase 2 answers no `applied` and nothing is left.
+  assert.equal(releaseUpdatesView({ ...releaseUpdatesPreviewFacts('current', {}), migrations: [{ name: 'grants', state: 'applied' }] }).state, 'current');
+  // Each preview id is one the page lists.
+  for (const id of ['finish', 'finish-available', 'finish-setup', 'finished-undo']) {
+    assert.ok(RELEASE_UPDATES_PREVIEWS.includes(id), id);
+  }
+});
+
+test('the bell: one Needs you item with the update\'s words, or the setup form\'s', () => {
+  const update = releaseUpdatesView(releaseUpdatesPreviewFacts('finish', {})).inbox;
+
+  assert.equal(update.group, 'needs');
+  assert.equal(update.title, 'Workbench 0.3.870 needs one more step to finish its update.');
+  assert.deepEqual(update.action, { id: 'finish', label: 'Finish the update' });
+  const setup = releaseUpdatesView(releaseUpdatesPreviewFacts('finish-setup', {}));
+
+  assert.equal(setup.inbox.title, 'Workbench needs one more step to finish setting up.');
+  assert.deepEqual(setup.inbox.action, { id: 'finish', label: 'Finish setting up' });
+  assert.equal(setup.face.label, 'Finish setting up');
+});
+
+test('after an update\'s Finish, R1 offers Undo in the version section\'s caret; after a setup\'s, nothing does, and the section is up to date', () => {
+  const after = releaseUpdatesView(releaseUpdatesPreviewFacts('finished-undo', {}));
+
+  assert.equal(after.state, 'current');
+  assert.ok(after.caret.some((r) => r.id === 'finish-undo' && r.label === 'Undo finishing the update…'));
+  assert.ok(after.caret.some((r) => r.id === 'go-back'), 'Go back stays after Finish too');
+  // A setup's Finish (person-adopt's report says `setup`): every step applied, the section is `current`, and no Undo.
+  const migrations = releaseUpdatesPreviewFacts('finished-undo', {}).migrations.map((e) => (e.name === 'person-adopt' ? { ...e, setup: true } : e));
+  const setup = releaseUpdatesView({ ...releaseUpdatesPreviewFacts('finished-undo', {}), migrations });
+
+  assert.ok(migrations.every((e) => e.applied === true));
+  assert.equal(setup.state, 'current');
+  assert.ok(!setup.caret.some((r) => /undo/.test(r.id || '')), JSON.stringify(setup.caret));
+  assert.equal(finishUpdateUndoable(migrations), false);
+  assert.equal(finishUpdateFormFrom(migrations, null), 'setup');
+});
+
+test('R2 has no Undo: its Failed state offers Go back in its place when there is an earlier version, and nothing when there is not', () => {
+  const failed = finishUpdateSheet({ ...finishUpdatePreview('failed'), undo: false });
+
+  assert.deepEqual(failed.caret, [{ id: 'go-back', label: 'Go back to 0.3.899…', version: '0.3.899' }]);
+  assert.ok(!failed.caret.some((r) => r.id === 'undo'));
+  assert.deepEqual(finishUpdateSheet({ ...finishUpdatePreview('failed'), undo: false, backTo: '' }).caret, []);
+  assert.deepEqual(finishUpdateSheet({ ...finishUpdatePreview('done'), undo: false }).caret, []);
+  assert.match(sheetWords(finishUpdateSheet({ ...finishUpdatePreview('counts-differ'), undo: false })).join('\n'), /214 notes before, 213 now\. Nothing has been deleted\./);
+});
+
+test('with `setup`, no sentence the card, the sheet, the ready card, the panel, the bell, the FYI item or /live shows says "update" about itself, and none offers Undo', () => {
+  const setupTexts = [
+    ...everyState('setup').flatMap(({ sheet }) => sheetWords(sheet)),
+    ...[true, false].flatMap((admin) => {
+      const c = finishUpdateCard({ form: 'setup', admin, link: 'https://rancher.example/x' });
+
+      return [c.heading, c.text, c.face.label, c.note, ...c.menu.map((r) => r.label)];
+    }),
+    finishUpdateReadyLine('setup'),
+    finishUpdatePanel('setup').text, finishUpdatePanel('setup').fix, finishUpdatePanel('setup').face.label,
+    finishUpdateVersion('setup', '0.3.900').bell, finishUpdateVersion('setup', '0.3.900').face.label, finishUpdateVersion('setup', '0.3.900').text,
+    finishUpdateFinishedBy({ name: 'Dana Shah', setup: true }),
+    LIVE_SLOT_WAIT_SETUP,
+  ];
+
+  // The one "update" the design keeps (R3-B1's sheet line) is a later release, never this step.
+  for (const text of setupTexts) {
+    assert.doesNotMatch(text.replace('in a later update', ''), /\bupdate\b/i, text);
+    assert.doesNotMatch(text, /\bundo\b/i, text);
+  }
+  // Mutation: draw the update form for `setup`, and the words above say "update".
+  assert.ok(sheetWords(finishUpdateSheet({ ...finishUpdatePreview('setup-planned'), form: 'needed' })).some((t) => /\bupdate\b/i.test(t)));
+  for (const state of FINISH_UPDATE_SETUP_STATES) {
+    assert.ok(!finishUpdateSheet(finishUpdatePreview(`setup-${ state }`)).caret.some((r) => /undo/i.test(r.id || '')));
+  }
+});
+
+test('the tiles, the chooser and the counts: the largest of each kind, zeros left out; candidates only from two; the first kind that differs', () => {
+  const tiles = finishUpdateTiles([
+    { name: 'owners', count: { workspaces: 26, conversations: 59 } }, { name: 'person-docs', count: { notes: 214, workspaces: 3 } }, { name: 'secret-store', count: { connections: 0 } }, { name: 'automation-defs', count: null },
+  ]);
+
+  assert.deepEqual(tiles, { workspaces: 26, conversations: 59, notes: 214 });
+  // The owners step's kinds are its objects': `appinstances` are the workspaces tile; a kind with no tile is left out.
+  assert.deepEqual(finishUpdateTiles([{ name: 'owners', count: { appinstances: 26, conversations: 59, triage: 4, reviews: 7 } }, { name: 'automation-defs', count: { automations: 5 } }]), { workspaces: 26, conversations: 59, automations: 5 });
+  assert.equal(finishUpdateTilesLine({ workspaces: 1, notes: 2 }), '1 workspace and 2 notes');
+  assert.equal(finishUpdateTilesLine({}), '');
+  const one = finishUpdateChoice({ items: [{ id: 'a', kind: 'adopt', userId: 'u-a', name: 'A' }, { id: 'b', kind: 'new', userId: 'u-b' }], candidates: [{ userId: 'u-a', name: 'A', preselected: true }] });
+
+  assert.deepEqual(one, {
+    adopt: { userId: 'u-a', name: 'A' }, candidates: [], picked: '', hint: '', others: 1,
+  });
+  const two = finishUpdateChoice({ items: [], candidates: [{ userId: 'u-a', name: 'A' }, { userId: 'u-d', name: 'D', preselected: true }], hint: 'Only administrators can be chosen for now.' });
+
+  assert.equal(two.picked, 'u-d');
+  assert.equal(finishUpdateSheet({
+    form: 'needed', state: 'choose', steps: [], choice: { ...two, picked: '' }, picked: '',
+  }).blocks.find((b) => b.kind === 'chooser').hint, 'Only administrators can be chosen for now.');
+  assert.deepEqual(finishUpdateCountsDiffer({ counts: { workspaces: 3, notes: 214 } }, { counts: { workspaces: 3, notes: 213 } }), { kind: 'notes', before: 214, after: 213 });
+  assert.equal(finishUpdateCountsDiffer({ counts: { notes: null } }, { counts: { notes: 3 } }), null, 'a kind that could not be read decides nothing');
+  assert.equal(finishUpdateCountsDiffer({ counts: { secretStores: { a: { K: 'x' } } } }, { counts: { secretStores: { a: { K: 'x' } } } }), null);
+});
+
+test('a chart that needs steps applied is held until GET /system/migrations answers each applied; going back never is', () => {
+  const index = releaseUpdatesFromIndex({ entries: { 'dev-extension': [{ version: '0.4.0', annotations: { 'dev.rancher.io/needs-migration': 'person-adopt, owners' } }, { version: '0.3.900', annotations: {} }] } });
+
+  assert.deepEqual(index.map((e) => e.needs), [['person-adopt', 'owners'], []]);
+  assert.deepEqual(finishUpdateNeedsOf(''), []);
+  const migrations = [{ name: 'person-adopt', applied: true }, { name: 'owners', applied: false }];
+
+  assert.deepEqual(finishUpdateHeld(migrations, ['person-adopt', 'owners']), ['owners']);
+  assert.deepEqual(finishUpdateHeld(null, ['owners']), ['owners'], 'an unread list holds');
+  assert.deepEqual(finishUpdateHeld(migrations, []), []);
+  assert.equal(finishUpdateLeft(migrations), true);
+  assert.equal(finishUpdateLeft([{ name: 'a', applied: true }]), false);
+  assert.equal(finishUpdateLeft([{ name: 'a' }]), false, 'a dev-api from before phase 2 says nothing is left');
+  const install = read('release-install.ts');
+  const press = install.slice(install.indexOf('export async function installByPress('), install.indexOf('\n}\n', install.indexOf('export async function installByPress(')));
+
+  assert.match(press, /if \(wanted\.purpose === 'release' && gate\.held\) \{\n\s+const held = await gate\.held\(\);/);
+  assert.ok(press.indexOf('await gate.held()') < press.indexOf('writeReleaseRecord('), 'held before any claim is written');
+  assert.match(read('release-updates.ts'), /const gate = needs\.length \? \{ held: async\(\) => finishUpdateHeld\(await readMigrations\(\), needs\) \} : \{\};\n\s+const out = await installByPress\(\{ version, purpose: 'release' \}, \{ listed: JSON\.stringify\(listed\) \}, gate\);/);
+});
+
+// ── The run, over a fake dev-api ──────────────────────────────────────────────────────────────────────────
+
+/**
+ * finish-update.ts with its imports replaced: a dev-api that keeps each entry, answers plans with a hash and a report,
+ * runs an apply or a restore for one read, and counts; GET /me; and the gate's markFinish.
+ */
+async function runRig({ setup = false, failAt = '', conflictOnce = '', candidates = [] } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'finish-'));
+  const names = ['grants', 'person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'];
+  const it = {
+    calls: [], marked: [], conflicted: false, failAt,
+    entries: Object.fromEntries(names.map((name) => [name, {
+      name, label: `${ name } label`, applied: name === 'grants', running: null, setup: false, count: null, results: {}, empty: setup && name !== 'person-adopt',
+    }])),
+  };
+  const entryOut = (e) => ({
+    name: e.name, label: e.label, applied: e.applied, running: e.running, setup: e.setup, count: e.count, report: { hash: `h-${ e.name }`, results: e.results },
+  });
+
+  globalThis.finishRig = it;
+  it.fetch = async(url, init = {}) => {
+    const method = init.method || 'GET';
+    const p = url.replace(/^\/api/, '');
+
+    it.calls.push(`${ method } ${ p }`);
+    if (p === '/me') {
+      return { owner: 'local---u-dana', userId: 'u-dana', name: 'Dana', ...(it.finished ? {} : { finish: setup ? 'setup' : 'needed' }) };
+    }
+    if (p === '/system/counts') {
+      return { counts: { workspaces: 3, notes: 9 } };
+    }
+    if (p === '/system/migrations') {
+      return { migrations: names.map((n) => entryOut(it.entries[n])) };
+    }
+    const m = /^\/system\/migrations\/([a-z-]+)(\/(plan|apply|restore))?(\?verify=1)?$/.exec(p);
+    const e = it.entries[m[1]];
+
+    if (!m[2]) {
+      if (e.running) {
+        e.running = null;
+        if (e.pending === 'apply') {
+          e.applied = it.failAt !== e.name;
+          e.results = { [`${ e.name }-1`]: { id: `${ e.name }-1`, state: it.failAt === e.name ? 'failed' : 'applied', why: it.failAt === e.name ? 'the apiserver answered 409' : undefined } };
+        } else {
+          e.applied = false;
+          e.results = { [`${ e.name }-1`]: { id: `${ e.name }-1`, state: 'restored' } };
+        }
+        if (!names.some((n) => !it.entries[n].applied)) {
+          it.finished = true;
+        }
+        if (names.some((n) => it.entries[n].results[`${ n }-1`]?.state === 'restored')) {
+          it.finished = false;
+        }
+      }
+
+      return { ...entryOut(e), ...(m[4] ? { verify: { ok: true, items: [] } } : {}) };
+    }
+    if (m[3] === 'plan') {
+      e.count = { workspaces: 3 };
+      if (e.empty) {
+        e.applied = true;
+      }
+      if (e.name === 'person-adopt') {
+        e.setup = setup;
+      }
+
+      return {
+        name: e.name, hash: `h-${ e.name }`, report: e.name === 'person-adopt' ? { items: [{ id: 'a', kind: 'adopt', userId: 'u-dana', name: 'Dana' }], candidates } : { items: [] },
+      };
+    }
+    if (m[3] === 'apply') {
+      const body = JSON.parse(init.body);
+
+      it.applied = [...(it.applied || []), { name: e.name, ...body }];
+      if (conflictOnce === e.name && !it.conflicted) {
+        it.conflicted = true;
+        throw Object.assign(new Error('the source changed'), { status: 409 });
+      }
+      e.running = { kind: 'apply' };
+      e.pending = 'apply';
+
+      return { name: e.name, hash: body.hash, started: true };
+    }
+    const body = JSON.parse(init.body);
+
+    it.restored = [...(it.restored || []), { name: e.name, ids: body.ids }];
+    e.running = { kind: 'restore' };
+    e.pending = 'restore';
+
+    return {};
+  };
+  fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `
+export const DEV_API = '/api';
+export const devFetch = (url, init) => globalThis.finishRig.fetch(url, init);
+export async function readMe() { return globalThis.finishRig.fetch('/api/me'); }
+`);
+  fs.writeFileSync(path.join(dir, 'state-stub.mjs'), 'export const markFinish = (form) => globalThis.finishRig.marked.push(form);\n');
+  fs.writeFileSync(path.join(dir, 'memory-stub.mjs'), 'export const readKept = () => \'\';\nexport const writeKept = () => {};\n');
+  for (const file of ['finish-update.mjs', 'me-record.mjs']) {
+    fs.copyFileSync(path.join(PKG, file), path.join(dir, file));
+  }
+  const source = read('finish-update.ts')
+    .replace("import { reactive } from 'vue';", 'const reactive = <T>(o: T): T => o;')
+    .replace("from './api'", "from './api-stub.mjs'").replace("from './install-state'", "from './state-stub.mjs'").replace("from './page-memory.mjs'", "from './memory-stub.mjs'")
+    .replace('const FINISH_POLL_MS = 1500;', 'const FINISH_POLL_MS = 1;');
+
+  fs.writeFileSync(path.join(dir, 'finish-update.ts'), source);
+  const run = await import(pathToFileURL(path.join(dir, 'finish-update.ts')).href);
+
+  return { it, run, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('the run: plans each step left, applies each in order with its hash, checks the counts and each step, and reads GET /me again so the gate lifts', async() => {
+  const { it, run, done } = await runRig();
+
+  try {
+    run.openFinish({ form: 'needed' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(run.finishRun.state, 'planned');
+    assert.deepEqual(run.finishRun.steps.map((s) => s.name), ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'], 'grants was applied already');
+    assert.ok(run.finishRun.steps.every((s) => s.hash === `h-${ s.name }`));
+    assert.deepEqual(run.finishRun.tiles, { workspaces: 3 });
+    await run.pressFinish();
+    assert.equal(run.finishRun.state, 'done');
+    assert.deepEqual(it.applied.map((a) => a.name), ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs']);
+    assert.ok(it.applied.every((a) => !('person' in a)), 'one candidate: nobody is sent');
+    assert.ok(it.calls.includes('GET /system/migrations/automation-defs?verify=1'));
+    assert.deepEqual(it.marked, [''], 'GET /me read again: the gate lifts');
+    // Undo restores phase 2's steps, last first, each with the ids it applied.
+    await run.pressUndo();
+    assert.equal(run.finishRun.state, 'undone');
+    assert.deepEqual(it.restored.map((r) => r.name), ['automation-defs', 'person-docs', 'secret-store', 'owners', 'person-adopt']);
+    assert.deepEqual(it.restored[0].ids, ['automation-defs-1']);
+    assert.equal(it.marked.at(-1), 'needed', 'and the gate comes back for whoever waits on it');
+  } finally {
+    done();
+  }
+});
+
+test('the run: a source changed under the press is planned again and said; a step that fails stops there and Try again carries on from it', async() => {
+  const changed = await runRig({ conflictOnce: 'owners' });
+
+  try {
+    await changed.run.planFinish();
+    await changed.run.pressFinish();
+    assert.equal(changed.run.finishRun.state, 'changed');
+    assert.equal(changed.run.finishRun.changed, true);
+    await changed.run.pressFinish();
+    assert.equal(changed.run.finishRun.state, 'done');
+  } finally {
+    changed.done();
+  }
+  const failing = await runRig({ failAt: 'secret-store' });
+
+  try {
+    await failing.run.planFinish();
+    await failing.run.pressFinish();
+    assert.equal(failing.run.finishRun.state, 'failed');
+    assert.equal(failing.run.finishRun.failedAt, 3);
+    assert.equal(failing.run.finishRun.reason, 'secret-store label: the apiserver answered 409');
+    assert.match(sheetWords(finishUpdateSheet(failing.run.finishRun)).join('\n'), /The update stopped at step 3 of 5\./);
+    // Try again, once the cause is gone: from step 3, not from the start.
+    failing.it.failAt = '';
+    await failing.run.pressFinish();
+    assert.equal(failing.run.finishRun.state, 'done');
+    assert.deepEqual(failing.it.applied.map((x) => x.name), ['person-adopt', 'owners', 'secret-store', 'secret-store', 'person-docs', 'automation-defs']);
+  } finally {
+    failing.done();
+  }
+});
+
+test('the run: a setup\'s Finish is one write, sends the chooser\'s pick, and leaves every step applied; someone else\'s Finish while it was open is said', async() => {
+  const { it, run, done } = await runRig({ setup: true, candidates: [{ userId: 'u-dana', name: 'Dana', preselected: true }, { userId: 'u-alex', name: 'Alex' }] });
+
+  try {
+    await run.planFinish();
+    assert.equal(run.finishRun.form, 'setup');
+    assert.equal(run.finishRun.state, 'choose');
+    assert.equal(run.finishRun.picked, 'u-dana', 'the presser, preselected');
+    assert.deepEqual(run.finishRun.steps.map((s) => s.name), ['person-adopt'], 'the other steps had nothing to do');
+    run.pickFinishPerson('u-alex');
+    await run.pressFinish();
+    assert.equal(run.finishRun.state, 'done');
+    assert.deepEqual(it.applied, [{ name: 'person-adopt', hash: 'h-person-adopt', person: 'u-alex' }]);
+    const after = (await it.fetch('/api/system/migrations')).migrations;
+
+    assert.ok(after.every((e) => e.applied === true), 'every entry applied');
+    assert.equal(releaseUpdatesView({ ...releaseUpdatesPreviewFacts('current', {}), migrations: after }).state, 'current');
+    // Pressed again with nothing left: someone finished it.
+    await run.pressFinish();
+    assert.equal(run.finishRun.state, 'someone-finished');
+  } finally {
+    done();
+  }
+});
+
+test('the sheet is a ui/ sheet mounted with the version sheets, and every press of the version section and the bell reaches it', () => {
+  const sheet = read('components/version/FinishUpdateSheet.vue');
+
+  assert.match(sheet, /<UiModal\n\s+:title="sheet\.title"\n\s+width="md"/);
+  assert.doesNotMatch(sheet, /<style|style="/);
+  assert.match(read('components/version/VersionSheets.vue'), /<FinishUpdateSheet\n\s+v-else-if="finish\.open"/);
+  const updates = read('release-updates.ts');
+
+  assert.match(updates, /case 'finish':\n\s+case 'finish-undo':\n\s+versionSheet\.open = '';\n\s+openFinish\(\{ form: view\?\.form \|\| 'needed', undo: id === 'finish-undo', backTo: view\?\.backTo \|\| '' \}\);/);
+  assert.match(updates, /migrations: {4}finishRun\.migrations,/);
+  assert.match(read('components/setup/SetupAction.vue'), /:pulse="pulse"\n\s+:face-disabled="faceDisabled"/);
+  assert.equal((read('components/version/DevVersionSection.vue').match(/:pulse="!!view\.pulse"/g) || []).length, 2, 'desktop and phone');
+});

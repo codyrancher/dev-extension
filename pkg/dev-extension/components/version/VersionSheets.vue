@@ -2,23 +2,43 @@
 // The sheets of the update road (onboarding P5), drawn over whatever page asked for one, so the inbox item and
 // Settings → Dev version open the same sheet: What changed, Go back, and the one confirmation before an update that
 // stops running conversations. Mounted once, in DevShell; release-updates.ts's versionSheet says which is open.
+// Multi-user P2.13 part 3: Finish the update too, which finish-update.ts's finishRun opens, over the setup gate as
+// over any page; `?finish-preview=<state>` (and `setup-<state>`) draws one of its states and changes nothing.
 import WhatChangedSheet from './WhatChangedSheet.vue';
 import GoBackSheet from './GoBackSheet.vue';
 import StopConversationsSheet from './StopConversationsSheet.vue';
-import { versionSheet, runVersionAction, updates } from '../../release-updates';
+import FinishUpdateSheet from './FinishUpdateSheet.vue';
+import { versionSheet, runVersionAction, updates, updatesView } from '../../release-updates';
+import { finishRun, previewFinish } from '../../finish-update';
+import { finishUpdatePreview } from '../../finish-update.mjs';
 
 export default {
   name: 'VersionSheets',
 
-  components: { WhatChangedSheet, GoBackSheet, StopConversationsSheet },
+  components: {
+    WhatChangedSheet, GoBackSheet, StopConversationsSheet, FinishUpdateSheet,
+  },
 
   data() {
     return {
-      sheet: versionSheet, updates, done: false,
+      sheet: versionSheet, updates, done: false, finish: finishRun,
     };
   },
 
+  mounted() {
+    const asked = finishUpdatePreview(this.$route?.query?.['finish-preview']);
+
+    if (asked) {
+      previewFinish(asked);
+    }
+  },
+
   methods: {
+    /** The Finish sheet's Failed state offers Go back where there is no Undo (R2): the Go back sheet, over the page. */
+    finishBack(row) {
+      runVersionAction('go-back', updatesView(), row || {});
+    },
+
     close() {
       this.sheet.open = '';
     },
@@ -89,6 +109,10 @@ export default {
     :busy="['go-back', 'finish-back'].includes(updates.busy)"
     @close="close"
     @pick="back"
+  />
+  <FinishUpdateSheet
+    v-else-if="finish.open"
+    @go-back="finishBack"
   />
   <StopConversationsSheet
     v-else-if="sheet.open === 'stop'"

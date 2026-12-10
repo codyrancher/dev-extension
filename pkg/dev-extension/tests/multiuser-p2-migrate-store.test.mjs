@@ -1,0 +1,251 @@
+// Multi-user phase 2, P2.3's `secret-store` (dev-api/migrate-p2-store.mjs, builder C), through phase 1's runner
+// against an apiserver held in memory (multiuser-p2-migrate-rig.mjs). What is held: one item per person with key names
+// and value hashes, and no owner or value in the clear; a copy whose hashes equal the old store's, with the owner
+// label, made for people who have no record yet; reads moved only on an active record; the old store left byte for
+// byte (M5); a store changed since the plan refused (M2); Undo moving the reads back and leaving the copy; a key saved
+// in the new place surviving Undo and the next Finish as `kept-newer` (pm round 3 B1); an old store changed after
+// its copy raising the health line and planned again as a new item (pm S8); a second apply writing nothing.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { migrateP1Counts, migrateP1Effective } from '../dev-api/migrate-p1.mjs';
+import { MIGRATE_P2_STORE, MIGRATE_P2_STORE_BY, MIGRATE_P2_STORE_DRIFT } from '../dev-api/migrate-p2-store.mjs';
+import { personRecordParse } from '../dev-api/person-record.mjs';
+import { personIdCanonical } from '../person-id.mjs';
+import {
+  apiserver, b64, READER, runner, seedRecord, seedStore, sha, short, user,
+} from './multiuser-p2-migrate-rig.mjs';
+
+const A = 'u-4xw7c';
+const C = 'u-hfxl7';
+const OWNER_A = personIdCanonical(A);
+const OWNER_C = personIdCanonical(C);
+const OLD_A = `/api/v1/namespaces/dev-system/secrets/dev-secrets-${ OWNER_A }`;
+const NEW_A = `/api/v1/namespaces/dev-u-${ A }/secrets/secrets`;
+const NEW_C = `/api/v1/namespaces/dev-u-${ C }/secrets/secrets`;
+const USERS = [user(A, 'mu-a', 'Test A'), user(C, 'mu-c', 'Test C', { principalIds: [`local://${ C }`, 'github_user://4242'] })];
+const STORE_A = { GH_TOKEN: 'FAKE-gh-a', JIRA_TOKEN: 'FAKE-jira-a', VPN_USER: 'FAKE-vpn-a' };
+
+/** A with a store and an adopted record; C with a store and no record (a person who has not visited since). */
+function site({ secretOwner = '' } = {}) {
+  const api = apiserver();
+
+  seedStore(api, OWNER_A, STORE_A);
+  seedStore(api, OWNER_C, { GH_TOKEN: 'FAKE-gh-c' });
+  seedRecord(api, {
+    userId: A, adoptedBy: 'person-adopt', agentPod: 'dev-agents/agent', moved: [],
+  });
+  const deps = () => ({
+    k8s: api.k8s, hash: sha, users: async() => ({ items: USERS }), namespace: 'dev-system', secretOwner, reader: READER,
+  });
+  const run = runner([{ ...MIGRATE_P2_STORE, deps }]);
+
+  return { api, deps, ...run };
+}
+
+const recordOf = (api, id) => personRecordParse(api.get(`/api/v1/namespaces/dev-u-${ id }/configmaps/person`));
+const itemOf = (report, owner) => report.items.find((i) => i.person === short(owner));
+const decoded = (secret) => Object.fromEntries(Object.entries(secret?.data || {}).map(([k, v]) => [k, Buffer.from(v, 'base64').toString()]));
+/** M8's stores, by owner: the old store, or the new one for a person whose record names `secrets`. */
+function counted(api, ids) {
+  const old = ids.map((id) => ({ owner: personIdCanonical(id), data: api.get(`/api/v1/namespaces/dev-system/secrets/dev-secrets-${ personIdCanonical(id) }`)?.data || {} }));
+  const moved = ids.filter((id) => recordOf(api, id)?.moved.includes('secrets')).map((id) => ({ owner: personIdCanonical(id), data: api.get(`/api/v1/namespaces/dev-u-${ id }/secrets/secrets`)?.data || {} }));
+
+  return migrateP1Counts({ stores: migrateP1Effective(old, moved).map((s) => ({ name: s.owner, data: s.data })) }, sha).counts.secretStores;
+}
+
+test('the plan has one item per person, by store uid, with key names and value hashes, and writes nothing', async() => {
+  const s = site();
+  const report = await MIGRATE_P2_STORE.plan({ ...s.deps(), reports: [] });
+
+  assert.deepEqual(s.api.writes, []);
+  assert.equal(report.items.length, 2);
+  const a = itemOf(report, OWNER_A);
+
+  assert.equal(a.id, `secrets:${ short(OWNER_A) }`);
+  assert.deepEqual(a.sources, [s.api.get(OLD_A).metadata.uid]);
+  assert.deepEqual(Object.keys(a.keys), ['GH_TOKEN', 'JIRA_TOKEN', 'VPN_USER']);
+  assert.equal(a.keys.GH_TOKEN.from, short(b64('FAKE-gh-a')), 'hashed as the Secret holds it, as /system/counts hashes it');
+  assert.equal(a.keys.GH_TOKEN.last, '');
+  assert.doesNotMatch(JSON.stringify(report), /local---|FAKE-|dev-secrets-/, 'no owner, value or store name in the clear');
+  assert.deepEqual(report.counts, { stores: 2, keys: 4 });
+});
+
+test('a store kept under an older name of the same person is merged after the canonical one, key by key', async() => {
+  const s = site();
+
+  seedStore(s.api, 'github-user---4242', { GH_TOKEN: 'FAKE-older', CONFLUENCE_TOKEN: 'FAKE-conf-c' }, { 'dev.rancher.io/owner': 'github-user---4242' });
+  const report = await MIGRATE_P2_STORE.plan({ ...s.deps(), reports: [] });
+  const c = itemOf(report, OWNER_C);
+
+  assert.equal(c.sources.length, 2);
+  assert.equal(c.keys.GH_TOKEN.from, short(b64('FAKE-gh-c')), 'the canonical store wins');
+  assert.equal(c.keys.CONFLUENCE_TOKEN.from, short(b64('FAKE-conf-c')));
+});
+
+test('a store whose owner names nobody is left where it is, and the plan says so', async() => {
+  const s = site();
+
+  seedStore(s.api, 'github---9999', { GH_TOKEN: 'FAKE-x' }, { 'dev.rancher.io/owner': 'github---9999' });
+  const report = await MIGRATE_P2_STORE.plan({ ...s.deps(), reports: [] });
+
+  assert.equal(report.items.length, 2);
+  assert.match(report.notes.join(' '), /1 store names nobody/);
+});
+
+test('apply copies each store with equal hashes and its owner label, moves the reads of a recorded person, keeps the old store byte for byte', async() => {
+  const s = site();
+  const oldA = s.api.get(OLD_A);
+  const before = counted(s.api, [A, C]);
+  const { entry } = await s.finish('secret-store');
+  const a = s.api.get(NEW_A);
+
+  assert.deepEqual(a.data, oldA.data, 'the same bytes');
+  assert.equal(a.type, 'Opaque');
+  assert.equal(a.metadata.labels['dev.rancher.io/kind'], 'secrets');
+  assert.equal(a.metadata.labels['dev.rancher.io/owner'], OWNER_A);
+  assert.equal(a.metadata.annotations['dev.rancher.io/written-by'], MIGRATE_P2_STORE_BY);
+  assert.deepEqual(recordOf(s.api, A).moved, ['secrets']);
+  assert.deepEqual(s.api.get(OLD_A), oldA, 'the old store is untouched');
+  assert.ok(!s.api.writes.some((w) => w.includes('/namespaces/dev-system/')), 'nothing in dev-system is written');
+
+  // C has no record yet: the copy is made, with their private namespace, so their first visit reads it.
+  assert.deepEqual(decoded(s.api.get(NEW_C)), { GH_TOKEN: 'FAKE-gh-c' });
+  assert.equal(s.api.get(`/api/v1/namespaces/dev-u-${ C }`).metadata.labels['dev.rancher.io/user'], C);
+  assert.equal(recordOf(s.api, C), null, 'no record is made here');
+
+  assert.equal(entry.applied, true);
+  const result = entry.report.results[`secrets:${ short(OWNER_A) }`];
+
+  assert.equal(result.state, 'applied');
+  assert.equal(result.moved, true);
+  assert.deepEqual(result.wrote, Object.fromEntries(Object.entries(STORE_A).map(([k, v]) => [k, short(b64(v))])));
+  assert.deepEqual(entry.kept.map((k) => k.what).sort(), [`Secret uid ${ oldA.metadata.uid }`, `Secret uid ${ s.api.get(`/api/v1/namespaces/dev-system/secrets/dev-secrets-${ OWNER_C }`).metadata.uid }`].sort());
+  assert.deepEqual(counted(s.api, [A, C]), before, 'M8: the counts compare equal');
+  assert.equal((await s.runs.get('secret-store', { verify: true })).body.verify.ok, true);
+
+  const writes = s.api.writes.length;
+  const again = await s.finish('secret-store');
+
+  assert.equal(s.api.writes.length, writes, 'a second plan and apply write nothing');
+  assert.ok(Object.values(again.entry.report.results).every((r) => r.state === 'already'));
+});
+
+test('apply refuses a store changed since the plan, and writes nothing for it', async() => {
+  const s = site();
+  const planned = await s.runs.plan('secret-store');
+
+  seedStore(s.api, OWNER_A, { ...STORE_A, GH_TOKEN: 'FAKE-gh-a-2' });
+  await s.runs.apply('secret-store', { hash: planned.body.hash });
+  await s.runs.idle();
+  const entry = (await s.runs.get('secret-store')).body;
+
+  assert.equal(entry.report.results[`secrets:${ short(OWNER_A) }`].state, 'failed');
+  assert.match(entry.report.results[`secrets:${ short(OWNER_A) }`].why, /changed since the plan/);
+  assert.equal(s.api.get(NEW_A), undefined);
+  assert.deepEqual(recordOf(s.api, A).moved, []);
+  assert.equal(entry.applied, false);
+
+  // Planning again makes the change part of a new item, which applies.
+  const next = await s.finish('secret-store');
+
+  assert.equal(decoded(s.api.get(NEW_A)).GH_TOKEN, 'FAKE-gh-a-2');
+  assert.equal(next.entry.applied, true);
+});
+
+test('restore moves the reads back and leaves the copy; verify then still finds it', async() => {
+  const s = site();
+
+  await s.finish('secret-store');
+  const { entry } = await s.undo('secret-store');
+
+  assert.deepEqual(recordOf(s.api, A).moved, []);
+  assert.deepEqual(decoded(s.api.get(NEW_A)), STORE_A, 'the copy stays');
+  assert.equal(entry.applied, false);
+  assert.equal(entry.state, 'restored');
+  assert.deepEqual(entry.report.results[`secrets:${ short(OWNER_A) }`].wrote.GH_TOKEN, short(b64('FAKE-gh-a')), 'what it wrote is carried forward');
+});
+
+test('a key saved in the new place survives Undo and the next Finish, reported kept-newer; the other keys still compare equal', async() => {
+  const s = site();
+
+  await s.finish('secret-store');
+  // As the person, through dev-api's writer: a new GitHub token in the new store.
+  const held = s.api.get(NEW_A);
+
+  await s.api.k8s(NEW_A, { method: 'PUT', body: JSON.stringify({ ...held, data: { ...held.data, GH_TOKEN: b64('FAKE-gh-a-saved') } }) });
+  await s.undo('secret-store');
+  const again = await s.finish('secret-store');
+  const result = again.entry.report.results[`secrets:${ short(OWNER_A) }`];
+
+  assert.equal(decoded(s.api.get(NEW_A)).GH_TOKEN, 'FAKE-gh-a-saved', 'the save is kept');
+  assert.deepEqual(result.keptNewer, { GH_TOKEN: { target: short(b64('FAKE-gh-a-saved')), source: short(b64('FAKE-gh-a')) } });
+  assert.equal(result.state, 'applied', 'the reads move again');
+  assert.deepEqual(recordOf(s.api, A).moved, ['secrets']);
+  const after = counted(s.api, [A, C]);
+
+  assert.equal(after[OWNER_A].GH_TOKEN, result.keptNewer.GH_TOKEN.target, 'M8 takes the kept-newer hash as the expected one');
+  assert.deepEqual({ ...after[OWNER_A], GH_TOKEN: '' }, { ...Object.fromEntries(Object.entries(STORE_A).map(([k, v]) => [k, short(b64(v))])), GH_TOKEN: '' });
+});
+
+test('an old store changed after its copy raises the health line, and the next plan copies the change over what it wrote', async() => {
+  const s = site();
+
+  await s.finish('secret-store');
+  const newest = async() => (await s.runs.get('secret-store')).body.report;
+
+  assert.deepEqual(await MIGRATE_P2_STORE.drift(await newest(), s.deps()), []);
+  // A tab from before R1 writes the old store through the aggregator's writer.
+  seedStore(s.api, OWNER_A, { ...STORE_A, JIRA_TOKEN: 'FAKE-jira-a-2' });
+  assert.deepEqual(await MIGRATE_P2_STORE.drift(await newest(), s.deps()), [MIGRATE_P2_STORE_DRIFT]);
+
+  const again = await s.finish('secret-store');
+
+  assert.equal(itemOf(again.planned.report, OWNER_A).keys.JIRA_TOKEN.last, short(b64('FAKE-jira-a')), 'the plan carries what it last wrote');
+  assert.equal(decoded(s.api.get(NEW_A)).JIRA_TOKEN, 'FAKE-jira-a-2', 'the new store still held what was written, so the change is copied');
+  assert.deepEqual(await MIGRATE_P2_STORE.drift(await newest(), s.deps()), []);
+});
+
+test('a target holding a value this migration never wrote is kept-newer, not overwritten', async() => {
+  const s = site();
+
+  s.api.seed(`/api/v1/namespaces/dev-u-${ A }/secrets/secrets`, { apiVersion: 'v1', kind: 'Secret', metadata: { namespace: `dev-u-${ A }`, name: 'secrets', labels: {} }, data: { GH_TOKEN: b64('FAKE-own') } });
+  const { entry } = await s.finish('secret-store');
+  const result = entry.report.results[`secrets:${ short(OWNER_A) }`];
+
+  assert.equal(decoded(s.api.get(NEW_A)).GH_TOKEN, 'FAKE-own');
+  assert.equal(decoded(s.api.get(NEW_A)).JIRA_TOKEN, 'FAKE-jira-a', 'the keys it does not hold are filled');
+  assert.deepEqual(Object.keys(result.keptNewer), ['GH_TOKEN']);
+});
+
+test('verify says when a planned key is gone; count is the standing store\'s keys, for the sheet\'s connections tile', async() => {
+  const s = site();
+  const { planned } = await s.finish('secret-store');
+  const held = s.api.get(NEW_A);
+
+  delete held.data.VPN_USER;
+  await s.api.k8s(NEW_A, { method: 'PUT', body: JSON.stringify(held) });
+  const verify = (await s.runs.get('secret-store', { verify: true })).body.verify;
+
+  assert.equal(verify.ok, false);
+  assert.equal(verify.items.find((i) => i.id === `secrets:${ short(OWNER_A) }`).why, '1 key not there');
+  assert.deepEqual(MIGRATE_P2_STORE.count(planned.report), { connections: 0 }, 'two stores and no DEV_SECRET_OWNER: nobody is standing');
+
+  const named = site({ secretOwner: OWNER_A });
+  const report = await MIGRATE_P2_STORE.plan({ ...named.deps(), reports: [] });
+
+  assert.deepEqual(MIGRATE_P2_STORE.count(report), { connections: 3 });
+  assert.doesNotMatch(MIGRATE_P2_STORE.label, /migration|phase|ConfigMap|namespace|secret store|hash/i);
+});
+
+test('a restored record is left as it is: only an active record has its reads moved', async() => {
+  const s = site();
+
+  seedRecord(s.api, { userId: C, adoptedBy: 'person-adopt', state: 'restored' });
+  const { entry } = await s.finish('secret-store');
+
+  assert.deepEqual(recordOf(s.api, C).moved, []);
+  assert.equal(recordOf(s.api, C).state, 'restored');
+  assert.equal(entry.report.results[`secrets:${ short(OWNER_C) }`].moved, false);
+  assert.deepEqual(decoded(s.api.get(NEW_C)), { GH_TOKEN: 'FAKE-gh-c' }, 'the copy is still made');
+});

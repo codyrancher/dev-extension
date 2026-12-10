@@ -71,6 +71,7 @@ import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs'
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 import { MU_P1 } from './multiuser-p1-share.mjs';
+import { MU_P2 } from './multiuser-p2-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -1363,7 +1364,7 @@ test('the process opens dev-api\'s streams from the stream routes alone, through
   // ui-aggregator-api: 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why).
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
-  assert.ok(agg - MU_P1.aggregator < 92_000 && agg > 80_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg - MU_P1.aggregator - MU_P2.aggregator < 92_000 && agg > 80_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   // dev-api: C5's pieces, and nothing else grew.
   const devSource = devApiSource();
   const share = c5Share(devSource);

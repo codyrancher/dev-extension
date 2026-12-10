@@ -206,12 +206,16 @@ function fakeGithub() {
   return { fetch, calls, gh };
 }
 
+/** One person's store, as ext-api's server.mjs reads it by name since multi-user phase 2 (person-store.mjs). */
+const storeOf = (names) => async(owner) => stores(names).items.find((s) => s.metadata.name === `dev-secrets-${ owner }`) || null;
+
+/** A GitHub service as server.mjs makes one per person since multi-user phase 2: its loops act as `owner`. */
 function made({
-  gh = fakeGithub(), names = ['alice'], dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-store-')), envOwner = '', asking,
+  gh = fakeGithub(), names = ['alice'], dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-store-')), owner = names[0], asking,
 } = {}) {
   const ctx = { current: {} };
   const svc = githubService({
-    fetch: gh.fetch, secrets: async() => stores(names), envOwner, asking: asking || (() => ctx.current), fs, path, dir,
+    fetch: gh.fetch, store: storeOf(names), asking: asking || (() => ({ owner, ...ctx.current })), fs, path, dir,
   });
 
   return {
@@ -411,7 +415,6 @@ test('a write goes onto the item at once and is streamed; one off the list is re
   const { svc, gh, ctx } = made({ names: ['alice', 'bob'] });
   const frames = [];
 
-  svc.heard({ secretOwner: 'alice' });
   gh.gh.meta.requested_reviewers = [{ login: 'bob' }];
   svc.wanted(WANTED);
   await svc.tick();
@@ -483,25 +486,31 @@ test('the stream: a full frame of every held line first, then each move, until i
 
 // ── Tokens: per caller, and never in an answer ────────────────────────────────────────────────
 
-test('a call is made with the caller\'s token, the standing owner\'s for nobody\'s, and two stores with no owner are refused', async() => {
-  const { svc, gh, ctx } = made({ names: ['alice', 'bob'] });
+test('a call is made with the token of the person it names; a call naming nobody reads no store (multi-user phase 2, S18)', async() => {
+  const read = [];
+  const { svc, gh, ctx } = made({
+    names: ['alice', 'bob'], owner: '', asking: () => ctx.current,
+  });
+  const store = storeOf(['alice', 'bob']);
 
   ctx.current = { owner: 'bob' };
   assert.equal((await svc.rest({ path: '/user' })).body.login, 'bob');
-  ctx.current = {};
-  await assert.rejects(svc.rest({ path: '/user' }), (e) => e.status === 409 && /DEV_SECRET_OWNER/.test(e.message));
+  ctx.current = { owner: 'alice', secretOwner: 'bob' };
+  assert.equal((await svc.rest({ path: '/user' })).body.login, 'alice', 'dev-api\'s DEV_SECRET_OWNER chooses nothing');
   ctx.current = { secretOwner: 'alice' };
-  assert.equal((await svc.rest({ path: '/user' })).body.login, 'alice', 'dev-api\'s standing owner');
-  // The loops have no request: they use the standing owner dev-api last named.
-  svc.heard({ secretOwner: 'bob' });
-  ctx.current = {};
-  assert.equal(await svc.viewer(), 'bob');
+  const before = gh.calls.length;
+
+  await assert.rejects(svc.rest({ path: '/user' }), (e) => e.status === 503);
+  assert.equal(await svc.viewer(), '', 'nobody\'s viewer is nobody');
+  assert.equal(gh.calls.length, before, 'no call goes out for nobody');
   assert.ok(gh.calls.every((c) => c.who !== 'unknown'));
 
-  const own = made({ names: ['alice', 'bob'], envOwner: 'alice' });
+  const counted = githubService({
+    fetch: gh.fetch, store: async(owner, fresh) => (read.push(owner), store(owner, fresh)), asking: () => ({}), fs, path, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'gh-store-')),
+  });
 
-  own.svc.heard({ secretOwner: 'bob' });
-  assert.equal((await own.svc.rest({ path: '/user' })).body.login, 'alice', 'this process\'s own DEV_SECRET_OWNER outranks dev-api\'s');
+  assert.equal(await counted.token(), '');
+  assert.deepEqual(read, [], 'no store is read for nobody');
 });
 
 test('a path that is not a GitHub API path is refused', () => {
@@ -605,14 +614,14 @@ test('the raw route passes GitHub\'s body on, and GitHub\'s refusal as a 502 wit
   const at = await listening(svc, als);
 
   try {
-    const ok = await fetch(`${ at.url }/github/raw?path=${ encodeURIComponent('/repos/o/r/tarball/abc') }&accept=application/vnd.github%2Bjson`, { headers: { authorization: 'Bearer good' } });
+    const ok = await fetch(`${ at.url }/github/raw?path=${ encodeURIComponent('/repos/o/r/tarball/abc') }&accept=application/vnd.github%2Bjson`, { headers: { authorization: 'Bearer good', 'x-dev-owner': 'alice' } });
 
     assert.equal(ok.status, 200);
     assert.equal(ok.headers.get('x-github-status'), '200');
     assert.equal(ok.headers.get('content-type'), 'application/x-gzip');
     assert.equal(await ok.text(), 'TARBYTES');
 
-    const refused = await fetch(`${ at.url }/github/raw?path=${ encodeURIComponent('/repos/o/r/nothing') }`, { headers: { authorization: 'Bearer good' } });
+    const refused = await fetch(`${ at.url }/github/raw?path=${ encodeURIComponent('/repos/o/r/nothing') }`, { headers: { authorization: 'Bearer good', 'x-dev-owner': 'alice' } });
 
     assert.equal(refused.status, 502);
     assert.equal((await refused.json()).status, 404);
@@ -721,10 +730,15 @@ test('over HTTP: only the health check and the spec answer without a token, and 
       assert.equal(resp.headers.get('x-caller-refused'), '1', 'marked as the caller refused, not GitHub');
       assert.match((await resp.json()).error, /ServiceAccount token/);
     }
-    const allowed = await fetch(`${ at.url }/github/items`, { headers: { authorization: 'Bearer dev' } });
+    const allowed = await fetch(`${ at.url }/github/items`, { headers: { authorization: 'Bearer dev', 'x-dev-owner': 'alice' } });
 
     assert.equal(allowed.status, 200);
     assert.deepEqual(await allowed.json(), { rev: 0, items: [] });
+    // Since version 8 (multi-user phase 2, S18) an allowed caller still names a person, or nothing is read for it.
+    const nobody = await fetch(`${ at.url }/github/items`, { headers: { authorization: 'Bearer dev' } });
+
+    assert.equal(nobody.status, 400);
+    assert.equal((await nobody.json()).noPerson, true);
   } finally {
     await at.close();
   }
@@ -1114,7 +1128,9 @@ function wantedRun({ holder = true, failed = false, list } = {}) {
 
       return { items: 1 };
     },
-  }, slice('async function githubWanted('), 'githubWanted');
+    // A service older than multi-user P2.5's: one store, the whole list (multiuser-p2-github-wanted has the rest).
+    extServices: { speaks: () => false },
+  }, `${ slice('async function githubWanted(') }\n${ slice('async function githubWantedSay(') }`, 'githubWanted');
 
   return { githubWanted, sent, follow };
 }
@@ -1167,7 +1183,8 @@ test('the background loops wait out external-services-api\'s window rather than 
   assert.match(server, /if \(e\?\.unavailable && extServices\.waiting\(\)\) \{\n\s+i\.retryAt = nowMs \+ GITHUB_WAIT_RETRY_MS;\n\s+\} else \{\n\s+i\.error = /, 'the status tick keeps its last inputs and marks nothing failing');
   // Both kinds of workspace (step B3): the one with the helper asks as its owner, and both wait.
   assert.match(slice('async function wsPrepare('), /const login = helper\n\s+\? await githubViewer\(\{ patient: true, owner: [^\n]+\}\)\n\s+: await githubViewer\(\{ patient: true \}\);/, 'a workspace\'s setup waits for it');
-  assert.match(server, /setTimeout\(\(\) => followGithub\(\)\.catch\(/);
+  // One stream per person since multi-user P2.5 (followGithubAll), each as followGithub was.
+  assert.match(server, /setTimeout\(\(\) => followGithubAll\(\)\.catch\(/);
   assert.match(server, /setInterval\(kickGithubWanted, GITHUB_WANTED_MS\);/);
   assert.doesNotMatch(server, /ghStoreTick|GH_STORE_TICK_MS/, 'the store\'s loops are not run here any more');
 });

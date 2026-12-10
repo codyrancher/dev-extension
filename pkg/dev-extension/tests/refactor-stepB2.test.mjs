@@ -136,6 +136,8 @@ const b64 = (s) => Buffer.from(s).toString('base64');
 const stores = (names, keys = ['JIRA_TOKEN', 'CONFLUENCE_TOKEN']) => ({
   items: names.map((n) => ({ metadata: { name: `dev-secrets-${ n }` }, data: Object.fromEntries(keys.map((k) => [k, b64(TOKENS[n][k])])) })),
 });
+/** One person's store, read by name, as ext-api's server.mjs reads it since multi-user phase 2 (person-store.mjs). */
+const storeOf = (names, keys) => async(owner) => stores(names, keys).items.find((s) => s.metadata.name === `dev-secrets-${ owner }`) || null;
 
 function fakeAtlassian() {
   const calls = [];
@@ -243,12 +245,12 @@ function fakeAtlassian() {
 }
 
 function made({
-  names = ['alice'], keys, envOwner = '', asking,
+  names = ['alice'], keys, owner = names[0], asking,
 } = {}) {
   const fake = fakeAtlassian();
   const ctx = { current: {} };
   const deps = {
-    fetch: fake.fetch, secrets: async() => stores(names, keys), envOwner, asking: asking || (() => ctx.current),
+    fetch: fake.fetch, store: storeOf(names, keys), asking: asking || (() => ({ owner, ...ctx.current })),
   };
 
   return {
@@ -258,51 +260,52 @@ function made({
 
 // ── Jira and Confluence, in their new home ────────────────────────────────────────────────────
 
-test('a Jira call is made with the caller\'s token, the standing owner\'s for nobody\'s, and two stores with no owner are refused', async() => {
-  const { jira, confluence, fake, ctx } = made({ names: ['alice', 'bob'] });
+test('a Jira call is made with the token of the person it names, and one naming nobody with nobody\'s (multi-user phase 2, S18)', async() => {
+  const { jira, confluence, fake, ctx } = made({ names: ['alice', 'bob'], owner: '' });
 
   ctx.current = { owner: 'bob' };
   assert.deepEqual(await jira.rest({ path: '/rest/api/2/myself' }), { status: 200, body: { name: 'bob:jira' } });
-  ctx.current = {};
-  await assert.rejects(jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 409 && /DEV_SECRET_OWNER/.test(e.message));
+  ctx.current = { owner: 'alice', secretOwner: 'bob' };
+  assert.equal((await jira.rest({ path: '/rest/api/2/myself' })).body.name, 'alice:jira', 'dev-api\'s DEV_SECRET_OWNER chooses nothing');
+  // Nobody named: no store is read, nothing is sent, and the answer is the one for no token.
+  const sent = fake.calls.length;
+
   ctx.current = { secretOwner: 'alice' };
-  assert.equal((await jira.rest({ path: '/rest/api/2/myself' })).body.name, 'alice:jira', 'dev-api\'s standing owner');
-  // Not kept between requests, as GitHub's is for its loops: nothing reads Jira on its own.
-  ctx.current = {};
-  await assert.rejects(jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 409);
+  await assert.rejects(jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 400 && /No Jira token/.test(e.message));
+  assert.equal(fake.calls.length, sent);
 
   ctx.current = { owner: 'bob' };
   await confluence.rest('/rest/api/space');
   assert.equal(fake.calls.at(-1).who, 'bob:confluence', 'Confluence by the same rule, with its own key');
 
-  const own = made({ names: ['alice', 'bob'], envOwner: 'alice' });
-
-  own.ctx.current = { secretOwner: 'bob' };
-  assert.equal((await own.jira.rest({ path: '/rest/api/2/myself' })).body.name, 'alice:jira', 'this process\'s own DEV_SECRET_OWNER outranks dev-api\'s');
   // A caller whose own store holds no Jira token is not answered with anybody else's (onboarding P3, P-6): no token,
   // the 400 that asks them to connect theirs.
   const one = made({ names: ['alice'] });
 
   one.ctx.current = { owner: 'carol', secretOwner: 'alice' };
   await assert.rejects(one.jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 400 && /No Jira token/.test(e.message));
-  assert.ok([...fake.calls, ...own.fake.calls, ...one.fake.calls].every((c) => c.who !== 'unknown'));
+  assert.ok([...fake.calls, ...one.fake.calls].every((c) => c.who !== 'unknown'));
 });
 
-test('a token is held a minute per caller and standing owner, never one for everybody', async() => {
+test('a token is held a minute per person, never one for everybody, and nobody\'s store is never read', async() => {
   let lists = 0;
   const clock = { now: 0 };
-  const ctx = { current: { owner: 'alice' } };
+  const ctx = { current: {} };
+  const store = storeOf(['alice', 'bob']);
   const reader = atlassianToken({
-    key:     'JIRA_TOKEN',
-    secrets: async() => {
+    key:   'JIRA_TOKEN',
+    store: async(owner) => {
       lists++;
 
-      return stores(['alice', 'bob']);
+      return store(owner);
     },
     asking: () => ctx.current,
     now:    () => clock.now,
   });
 
+  assert.equal(await reader.token(), '');
+  assert.equal(lists, 0, 'a call naming nobody reads no store');
+  ctx.current = { owner: 'alice' };
   assert.equal(await reader.token(), TOKENS.alice.JIRA_TOKEN);
   ctx.current = { owner: 'bob' };
   assert.equal(await reader.token(), TOKENS.bob.JIRA_TOKEN, 'the second caller is not handed the first one\'s');
@@ -448,7 +451,9 @@ test('over HTTP: every Jira and Confluence route, as each owner, and no answer c
   const at = await listening(parts, als);
   const seen = [];
   const ask = (target, init = {}) => fetch(`${ at.url }${ target }`, {
-    ...init, headers: { authorization: 'Bearer good', 'x-dev-secret-owner': 'alice', ...(init.headers || {}) },
+    ...init, headers: {
+      authorization: 'Bearer good', 'x-dev-owner': 'alice', 'x-dev-secret-owner': 'alice', ...(init.headers || {}),
+    },
   });
 
   try {
@@ -480,10 +485,13 @@ test('over HTTP: every Jira and Confluence route, as each owner, and no answer c
           if (spec === '/confluence/rest') {
             target += `?path=${ encodeURIComponent('/rest/api/space') }`;
           }
+          const sent = parts.fake.calls.length;
           const resp = await ask(target, init);
 
-          assert.equal(resp.status, 200, `${ verb } ${ target } as ${ owner || 'nobody' }`);
+          // Since version 8 (multi-user phase 2, S18) a call naming nobody is refused, and nothing is sent for it.
+          assert.equal(resp.status, owner ? 200 : 400, `${ verb } ${ target } as ${ owner || 'nobody' }`);
           seen.push(`${ resp.status } ${ JSON.stringify([...resp.headers]) } ${ await resp.text() }`);
+          assert.equal(parts.fake.calls.length > sent, Boolean(owner), `${ verb } ${ target } as ${ owner || 'nobody' }`);
         }
       }
     }
@@ -567,8 +575,8 @@ test('the service counts its Jira and Confluence calls by the hosts it was point
   assert.equal(keyOfCall('GET', `${ CONFLUENCE }/rest/api/content/search`), 'confluence:rest GET');
   assert.equal(keyOfCall('POST', 'https://api.github.com/graphql'), 'github:graphql');
   // Where each is, the cluster's settings, read when a call is made: DEV_JIRA_BASE and DEV_CONFLUENCE_BASE still win (dev-settings.mjs).
-  assert.match(extServer, /base: {5}\(\) => devSettings\(\)\.jiraBase,/);
-  assert.match(extServer, /base: {5}\(\) => devSettings\(\)\.confluenceBase,/);
+  assert.match(extServer, /base: +\(\) => devSettings\(\)\.jiraBase,/);
+  assert.match(extServer, /base: +\(\) => devSettings\(\)\.confluenceBase,/);
   assert.match(extServer, /devSettingsUse\(devSettingsFrom\(\{\}, process\.env\)\);/);
   assert.match(extServer, /jira,\n\s+confluence,\n(\s+connections,\n)?\s+auth,/, 'both are handed to the HTTP layer');
 });

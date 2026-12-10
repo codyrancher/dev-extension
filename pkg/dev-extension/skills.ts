@@ -4,6 +4,7 @@
 // rolls the moved seed out, once, whoever saved it and however many tabs are open
 // (dev-api/seed-rollout.mjs); a page only watches that happen.
 import { devApi } from './reviews';
+import { viaMe } from './api';
 import { watch } from './events';
 
 export interface SkillSummary {
@@ -44,20 +45,26 @@ export async function readSkill(name: string): Promise<Skill> {
   return devApi(`/skills/${ encodeURIComponent(name) }`);
 }
 
-/** Save one file of a skill; `path` is its SKILL.md unless something says otherwise. */
+/**
+ * Save one file of a skill; `path` is its SKILL.md unless something says otherwise. The person's own copy since
+ * multi-user phase 2 (P2.13); Save and commit, which changes the skill in its repository for everyone, stays the
+ * cluster's route.
+ */
 export async function saveSkill(name: string, content: string, commit = false, message = '', path = 'SKILL.md'): Promise<{ overridden: boolean; commit: { committed: boolean; url: string } | null; version: string }> {
-  return devApi(`/skills/${ encodeURIComponent(name) }`, {
+  const send = (route: string) => devApi(route, {
     method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
       content, commit, message, path,
     }),
   });
+
+  return commit ? send(`/skills/${ encodeURIComponent(name) }`) : viaMe(`/skills/${ encodeURIComponent(name) }`, send);
 }
 
 /** Drop one file's override; the answer carries the seed's new version, for seedRolledOut. */
 export async function resetSkill(name: string, path = 'SKILL.md'): Promise<{ version: string }> {
-  return devApi(`/skills/${ encodeURIComponent(name) }/reset`, {
+  return viaMe(`/skills/${ encodeURIComponent(name) }/reset`, (route) => devApi(route, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }),
-  });
+  }));
 }
 
 /** Where dev-api's rollout of the last seed that moved has got to. See dev-api/seed-rollout.mjs. */
@@ -128,12 +135,12 @@ export async function readPrompts(): Promise<Record<string, string>> {
 }
 
 export async function savePromptTemplate(key: string, template: string): Promise<void> {
-  await devApi(`/prompts/${ encodeURIComponent(key) }`, {
+  await viaMe(`/prompts/${ encodeURIComponent(key) }`, (path) => devApi(path, {
     method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ template }),
-  });
+  }));
 }
 
 export async function resetPromptTemplate(key: string): Promise<void> {
-  await devApi(`/prompts/${ encodeURIComponent(key) }`, { method: 'DELETE' });
+  await viaMe(`/prompts/${ encodeURIComponent(key) }`, (path) => devApi(path, { method: 'DELETE' }));
 }
 

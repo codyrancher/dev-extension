@@ -661,6 +661,8 @@ async function treeLinksRelinkRestore(item, deps, applied) {
 /** `tree-relink` (S7): no tree's or template's node_modules is linked into another person's. */
 export const TREE_LINKS_RELINK = {
   name:    'tree-relink',
+  label:   'Each workspace gets its own copy of the packages it shared',
+  count:   (report) => ({ trees: (report?.items || []).length }),
   title:   'Trees and templates stop sharing node_modules files with other people\'s',
   plan:    treeLinksRelinkPlan,
   apply:   treeLinksRelinkApply,

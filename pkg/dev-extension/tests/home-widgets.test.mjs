@@ -42,7 +42,9 @@ test('the registry\'s page half and its tested half name the same types, and eac
 test('the layout is read from its ConfigMap through Steve, followed every few seconds while seen, and never blank', () => {
   assert.match(source, /const PATH = `\$\{ clusterBase\('local'\) \}\/v1\/configmaps\/\$\{ MY_WORK_LAYOUT\.namespace \}\/\$\{ MY_WORK_LAYOUT\.name \}`;/);
   assert.match(source, /export const LAYOUT_READ_MS = 4000;/);
-  assert.match(source, /return everyWhileShown\(\(\) => \{\n\s+readLayout\(\);\n\s+\}, LAYOUT_READ_MS\);/);
+  // Since multi-user P2.13 only for a dev-api with no layout topic (a 404 or 405); the topic is pushed.
+  assert.match(source, /stop = everyWhileShown\(\(\) => \{\n\s+readLayout\(\);\n\s+\}, LAYOUT_READ_MS\);/);
+  assert.match(source, /stop = watch\(topic, take, \{ every: LAYOUT_TOPIC_MS \}\);/);
   assert.match(source, /if \(status === 404 \|\| status === 403\) \{\n\s+return \{ status \};/, 'no ConfigMap, or none this person may read, is the default');
   assert.match(source, /return \{ doc: jsyaml\.load\(text, \{ schema: jsyaml\.CORE_SCHEMA \}\), error: '' \};/, 'no tag turns into code');
   assert.match(source, /is not valid YAML\$\{ where \}/);

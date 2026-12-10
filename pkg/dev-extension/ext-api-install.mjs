@@ -55,11 +55,16 @@ export function extApiObjects({ namespace, workspacesHostPath, usersHostPath = N
     // a request names its workspace (its account's namespace), and nothing here needs the others.
     // Multi-user P1.6a: Rancher's users, listed only to find the private namespace of an owner who is not
     // a local principal (../person-id.mjs); the token itself is read by a Role in that namespace alone.
+    // Multi-user phase 2: `get` on a namespace by name, to read a person record only where it may be one, in the
+    // user's own namespace in no project (ext-api/person-store.mjs). A namespace says nothing more than its labels.
     installationsRole: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
       kind:       'ClusterRole',
       metadata:   { name: EXT_API_INSTALLATIONS, labels },
-      rules:      [{ apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }, { apiGroups: ['management.cattle.io'], resources: ['users'], verbs: ['list'] }],
+      rules:      [
+        { apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }, { apiGroups: ['management.cattle.io'], resources: ['users'], verbs: ['list'] },
+        { apiGroups: [''], resources: ['namespaces'], verbs: ['get'] },
+      ],
     },
     installationsBinding: {
       apiVersion: 'rbac.authorization.k8s.io/v1',

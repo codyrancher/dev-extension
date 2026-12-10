@@ -146,6 +146,8 @@ async function migrateP1PreviewsRestore(item, deps) {
 /** `preview-sources`: the previews on other clusters fetch their builds through ui-aggregator-api. */
 export const MIGRATE_P1_PREVIEWS = {
   name:    'preview-sources',
+  label:   'Previews on other clusters fetch their builds as the person who made them',
+  count:   (report) => ({ previews: (report?.items || []).length }),
   title:   'Previews on other clusters fetch their builds as the person',
   plan:    migrateP1PreviewsPlan,
   apply:   migrateP1PreviewsApply,

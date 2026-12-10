@@ -67,6 +67,9 @@ const UI_AGG_ROUTE_PARTS = {
  * (dev-api answers anyone else 403), a conversation's queued text taken back, a workspace's or its agent's browser
  * context, and a pull request's address-feedback prompt. Not `POST /workspaces/<name>/proofs`: only the agent pod
  * mints a dev-shell ticket.
+ *
+ * Since multi-user phase 2 (P2.13), a person's own copies under `/me/` (their store, defaults, row actions, prompts and
+ * skills) and an automation named by its owner (`/automations/<owner>/<name>`), each widened in place of a new entry.
  */
 export const UI_AGG_DEV_API_WRITES = [
   'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|rest|type|keys|thinking|image|fork|queue|context)', 'DELETE /conversations/:c/queue',
@@ -75,9 +78,9 @@ export const UI_AGG_DEV_API_WRITES = [
   'POST /my-work/pr/:p/(comments|review-run|upload|review/submit|reply-drafts/send|ci/rerun)', 'PUT|DELETE /my-work/pr/:p/(comments|reply-drafts)/:n', 'POST /my-work/queue/refresh', 'PUT|DELETE /my-work/dependabot/reviews/:n',
   'POST /my-work/jira/:k/(apply|attach|recommendation/dismiss|run/:a)', 'PUT /my-work/jira/:k/recommendation',
   'POST /github/(write|refresh)',
-  'POST /automations/events/poll', 'PUT /automations/(mutes|team)', 'PUT /(comment-style|agent-defaults)', 'POST /automations/runs/:r/stop', 'POST /automations/:a/run', 'DELETE /automations/:a/runs', 'PUT|DELETE /automations/:a',
+  'POST /automations/events/poll', 'PUT /automations/(mutes|team)', 'PUT /(me/)?(comment-style|agent-defaults)', 'POST /automations/runs/:r/stop', 'POST /automations/(:o/)?:a/run', 'DELETE /automations/(:o/)?:a/runs', 'PUT|DELETE /automations/(:o/)?:a',
   'POST|DELETE /tools/:w/:a', 'POST /tools/:w/:a/renew', 'POST /vpn/(login|logout|dismiss)', 'POST /github/signin/(dismiss|login|otp|cancel|signout)', 'POST /connections/check', 'DELETE /browser/(contexts|tabs)/:id(/:id)?', 'PUT|DELETE /rancher-master',
-  'PUT /skills/:a', 'POST /skills/:a/reset', 'PUT|DELETE /(prompts/:id|actions)', 'PATCH /prefs/:o',
+  'PUT /(me/)?skills/:a', 'POST /(me/)?skills/:a/reset', 'PUT|DELETE /(me/)?(prompts/:id|actions)', 'PATCH /(prefs/:o|me/secrets)',
   'POST /strata/(notes|labels|backup)', 'PUT|DELETE /strata/(notes|labels)/:id', 'POST /strata/notes/:id/(restore|labels|line-labels|images)', 'DELETE /strata/notes/:id/labels/:id', 'DELETE /strata/(line-labels|images)/:id',
 ].map((entry) => {
   const [methods, route] = entry.split(' ');

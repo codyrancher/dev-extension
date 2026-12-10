@@ -116,6 +116,8 @@ const TOKENS = { alice: 'ghp_alice_B3_DO_NOT_PRINT_01', bob: 'ghp_bob_B3_DO_NOT_
 const ALL_TOKENS = Object.values(TOKENS);
 const LOGINS = { [TOKENS.alice]: 'alice-gh', [TOKENS.bob]: 'bob-gh' };
 const stores = (names = ['alice', 'bob']) => ({ items: names.map((n) => ({ metadata: { name: `dev-secrets-${ n }` }, data: { GH_TOKEN: b64(TOKENS[n]) } })) });
+/** One person's store, read by name, as ext-api's server.mjs reads it since multi-user phase 2 (person-store.mjs). */
+const storeOf = (names) => async(owner) => stores(names).items.find((s) => s.metadata.name === `dev-secrets-${ owner }`) || null;
 const account = (namespace, name = 'dev-workspace') => `system:serviceaccount:${ namespace }:${ name }`;
 const DEV_API = 'system:serviceaccount:dev-system:dev-api';
 const INSTALLATIONS = {
@@ -159,7 +161,7 @@ async function serviceOn({ reviews, names = ['alice', 'bob'], installations = IN
   const github = fakeGithub();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'b3-store-'));
   const service = githubService({
-    fetch: github.fetch, secrets: async() => stores(names), asking: () => asking.getStore() || {}, fs, path, dir,
+    fetch: github.fetch, store: storeOf(names), asking: () => asking.getStore() || {}, fs, path, dir,
   });
   const installationReads = [];
   const credentials = credentialService({
@@ -261,8 +263,8 @@ test('over HTTP: each workspace is answered with its owner\'s token, by git\'s p
   const ask = (token, target, init = {}) => fetch(`${ at.url }${ target }`, { ...init, headers: { authorization: `Bearer ${ token }`, ...(init.headers || {}) } });
 
   try {
-    // dev-api names the standing owner, as it does on every call; a workspace never can.
-    assert.equal((await ask('dev', '/github/viewer', { headers: { 'x-dev-secret-owner': 'alice' } })).status, 200);
+    // dev-api names the person, as it does on every call; a workspace never can.
+    assert.equal((await ask('dev', '/github/viewer', { headers: { 'x-dev-owner': 'alice' } })).status, 200);
 
     const git = await ask('ws-alice', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK, headers: { 'content-type': 'text/plain' } });
 
@@ -288,10 +290,14 @@ test('over HTTP: each workspace is answered with its owner\'s token, by git\'s p
 
     assert.ok(claimed.password === TOKENS.bob, 'a workspace cannot say it is somebody else\'s');
 
-    // No owner on the Installation: the standing owner dev-api named, as a pre-B3 .env got.
-    assert.ok(gitAnswer(await (await ask('ws-issue', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK })).text()).password === TOKENS.alice);
-    // An owner label that is not a name is no owner.
-    assert.ok(gitAnswer(await (await ask('ws-odd', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK })).text()).password === TOKENS.alice);
+    // No owner on the Installation, or an owner label that is not a name: nobody's token, since multi-user phase 2
+    // left no standing owner to answer for them (S18).
+    for (const nobody of ['ws-issue', 'ws-odd']) {
+      const none = await ask(nobody, CRED_GIT_PATH, { method: 'POST', body: GIT_ASK });
+
+      assert.equal(none.status, 404, nobody);
+      assert.match((await none.json()).error, /has no owner/);
+    }
 
     // Another host, or http: nothing, which is git's "not mine".
     for (const other of ['protocol=https\nhost=gitlab.com\n\n', 'protocol=http\nhost=github.com\n\n', '']) {
@@ -319,7 +325,7 @@ test('over HTTP: each workspace is answered with its owner\'s token, by git\'s p
 
     // Multi-user P1.6 counts the Rancher route beside them; it answers nothing until its proof exists.
     assert.deepEqual(report.answered, {
-      git: 5, gh: 1, whoami: 1, rancher: 0,
+      git: 3, gh: 1, whoami: 1, rancher: 0,
     });
     assert.equal(report.elsewhere, 3);
     assert.deepEqual({ ...report.lastAnswer, at: '' }, {
@@ -346,7 +352,7 @@ test('over HTTP: refused callers - a workspace off its routes, dev-api on them, 
   };
 
   try {
-    assert.equal((await ask('dev', '/github/viewer', { headers: { 'x-dev-secret-owner': 'alice' } })).status, 200);
+    assert.equal((await ask('dev', '/github/viewer', { headers: { 'x-dev-owner': 'alice' } })).status, 200);
 
     // A workspace's account reaches its credentials and nothing else.
     for (const [target, init] of [['/github/items', {}], ['/github/viewer', {}], ['/system/credentials', {}], ['/system/auth', {}], ['/jira/rest', { method: 'POST', body: '{}' }], [CRED_GIT_PATH, {}], [CRED_GH_PATH, { method: 'POST' }]]) {
@@ -389,7 +395,7 @@ test('over HTTP: refused callers - a workspace off its routes, dev-api on them, 
   }
 });
 
-test('no token where it should not be: other answers are still guarded, an owner with no token is said, two stores and no owner are refused, and a bad token is not passed on', async() => {
+test('no token where it should not be: other answers are still guarded, an owner with no token is said, a workspace with no owner is refused, and a bad token is not passed on', async() => {
   const logs = [];
   const at = await serviceOn({ reviews: reviewOf, logs });
   const ask = (token, target, init = {}) => fetch(`${ at.url }${ target }`, { ...init, headers: { authorization: `Bearer ${ token }`, ...(init.headers || {}) } });
@@ -400,11 +406,13 @@ test('no token where it should not be: other answers are still guarded, an owner
   console.error = (...args) => said.push(args.join(' '));
   console.log = (...args) => said.push(args.join(' '));
   try {
-    // Before dev-api has named a standing owner, a workspace with no owner is two stores and no name.
+    // A workspace with no owner is given nobody's token: since multi-user phase 2 there is no standing owner to fall back on.
+    const reads = at.github.calls.length;
     const unplaced = await ask('ws-issue', CRED_GH_PATH);
 
-    assert.equal(unplaced.status, 409);
-    assert.match((await unplaced.json()).error, /2 secret stores hold GH_TOKEN/);
+    assert.equal(unplaced.status, 404);
+    assert.match((await unplaced.json()).error, /has no owner/);
+    assert.equal(at.github.calls.length, reads);
 
     // The token is in the cache now; an answer of any other route that would carry it is withheld.
     assert.equal((await ask('ws-alice', CRED_GH_PATH)).status, 200);
@@ -1152,8 +1160,12 @@ test('the install: a ClusterRole of its own to read an Installation, bound to th
   const o = extApiObjects({ namespace: 'dev-system', workspacesHostPath: '/var/lib/rancher/dev-workspaces' });
 
   assert.equal(EXT_API_INSTALLATIONS, 'external-services-api-installations');
-  // Multi-user P1.6a lists Rancher's users beside it, to place an owner who is not a local principal.
-  assert.deepEqual(o.installationsRole.rules, [{ apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }, { apiGroups: ['management.cattle.io'], resources: ['users'], verbs: ['list'] }], 'get by name, no list');
+  // Multi-user P1.6a lists Rancher's users beside it, to place an owner who is not a local principal; phase 2 reads a
+  // namespace by name, to read a person record only in the user's own namespace (ext-api/person-store.mjs).
+  assert.deepEqual(o.installationsRole.rules, [
+    { apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }, { apiGroups: ['management.cattle.io'], resources: ['users'], verbs: ['list'] },
+    { apiGroups: [''], resources: ['namespaces'], verbs: ['get'] },
+  ], 'get by name, no list');
   for (const rule of o.installationsRole.rules) {
     assert.deepEqual(Object.keys(rule), [...Object.keys(rule)].sort(), 'in the order the apiserver hands back');
   }
@@ -1192,11 +1204,12 @@ test('the version: the service says 3 or later and serves the credentials from 3
   // credentials are still served from 3, and nothing before them moved.
   assert.ok(EXT_HTTP_VERSION >= 3);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  // B4b added the board status (4) and B4c the events shadow's read of the store (5): later steps'.
+  // B4b added the board status (4) and B4c the events shadow's read of the store (5), and multi-user phase 2 the
+  // per-person service (8): later steps'.
   assert.deepEqual({
-    ...EXT_SERVICES_SINCE, issueStatus: undefined, githubPeek: undefined, connections: undefined,
+    ...EXT_SERVICES_SINCE, issueStatus: undefined, githubPeek: undefined, connections: undefined, person: undefined,
   }, {
-    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: undefined, githubPeek: undefined, connections: undefined,
+    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: undefined, githubPeek: undefined, connections: undefined, person: undefined,
   });
   assert.equal(EXT_OPENAPI.info.version, String(EXT_HTTP_VERSION));
   for (const [p, verb] of [[CRED_GIT_PATH, 'post'], [CRED_GH_PATH, 'get'], [CRED_WHOAMI_PATH, 'get'], ['/system/credentials', 'get']]) {

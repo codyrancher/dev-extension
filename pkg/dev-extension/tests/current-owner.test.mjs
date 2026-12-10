@@ -150,7 +150,9 @@ test('a store kept under the name from before phase 2 is used only while the can
 test('every read and write of the store, and the Steve fallback\'s owner label, use the one name personDocOwner chose', () => {
   const body = (head) => api.slice(api.indexOf(head), api.indexOf('\n}\n', api.indexOf(head)));
 
-  assert.match(body('async function readSecretStoreNow('), /const name = await secretStoreName\(\);/);
+  assert.match(body('async function readSecretStoreNow('), /= await personDocPlace\('secrets'\);/);
+  // Until Finish moves the store (GET /me's `moved`), personDocPlace names it as before (P2.13).
+  assert.match(body('export async function personDocPlace('), /kind === 'secrets' \? await secretStoreName\(\)/);
   assert.match(body('export async function saveSecrets('), /const owner = await personDocOwner\('secrets', 'dev-secrets-'\);/);
   assert.match(body('async function saveSecretsViaSteve('), /const owner = await personDocOwner\('secrets', 'dev-secrets-'\);\n {2}const name = `dev-secrets-\$\{ owner \}`;/);
   assert.match(body('async function saveSecretsViaSteve('), /\[SECRET_OWNER_LABEL\]: owner \}/);

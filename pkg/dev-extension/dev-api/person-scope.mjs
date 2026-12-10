@@ -127,6 +127,11 @@ export function personScopeFor({
     };
   }
 
+  /** Whether person-adopt is applied (2.8): an active record it wrote exists. False when the records cannot be read. */
+  async function adopted() {
+    return !!(await read())?.adopted;
+  }
+
   /** The legacy record, or null: while person-adopt is applied, or with no standing owner, or with no records read. */
   async function legacy() {
     return (await read())?.legacy || null;
@@ -322,6 +327,6 @@ export function personScopeFor({
   }
 
   return {
-    run, now: current, acting, agentLoops, each, people, agent, legacy, byOwner, forCaller, scope, count, report,
+    run, now: current, acting, agentLoops, each, people, agent, legacy, adopted, byOwner, forCaller, scope, count, report,
   };
 }

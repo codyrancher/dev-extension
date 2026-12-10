@@ -1,6 +1,7 @@
 // What a new conversation's CLI starts with, from the dashboard: Settings' defaults and what each CLI offers,
 // read from dev-api and kept; written from Settings. See launch-options.mjs.
 import { devApi } from './reviews';
+import { viaMe } from './api';
 import { readPrefs } from './prefs';
 import { launchDefaultsOf } from './launch-options.mjs';
 
@@ -26,7 +27,8 @@ export function readAgentDefaults(): Promise<Json> {
 
 /** Change them: `{ cli?, claude?, agy? }`, merged by dev-api; what is kept is answered. */
 export async function saveAgentDefaults(patch: Json): Promise<Json> {
-  const saved = launchDefaultsOf(await devApi('/agent-defaults', { method: 'PUT', body: JSON.stringify(patch) }));
+  // The person's own since multi-user phase 2 (P2.13): `PUT /agent-defaults` stays dev-api's route for the cluster's.
+  const saved = launchDefaultsOf(await viaMe('/agent-defaults', (path) => devApi(path, { method: 'PUT', body: JSON.stringify(patch) })));
 
   held = Promise.resolve(saved);
 

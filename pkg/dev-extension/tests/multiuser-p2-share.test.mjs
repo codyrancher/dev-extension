@@ -55,11 +55,11 @@ test('P2.0 itself changes no shipped bundle, and the page-only halves record not
   assert.deepEqual({ ...MU_P2_STEPS['P2.2 B'] }, { devApi: 0, aggregator: 0, extApi: 0 });
 });
 
-// The six pins of dev-api's soft line that P2.0 moves (coordinator decision 5). The seventh,
-// refactor-step21.test.mjs, is builder B's and moves in P2.13.
-const PINS = ['livedev-phase0b', 'livedev-phase1', 'livedev-phase3', 'livedev-phase5a', 'livedev-phase5b', 'livedev-phase5c'];
+// The seven pins of dev-api's soft line (coordinator decision 5): P2.0 moved the six live dev ones, and A's wave 1
+// moved refactor-step21's when its own bytes crossed 520,000.
+const PINS = ['livedev-phase0b', 'livedev-phase1', 'livedev-phase3', 'livedev-phase5a', 'livedev-phase5b', 'livedev-phase5c', 'refactor-step21'];
 
-test('the six soft-line pins say 590,000 and why, and none still says 520,000', () => {
+test('the seven soft-line pins say 590,000 and why, and none still says 520,000', () => {
   for (const pin of PINS) {
     const src = fs.readFileSync(path.join(here, `${ pin }.test.mjs`), 'utf8');
 

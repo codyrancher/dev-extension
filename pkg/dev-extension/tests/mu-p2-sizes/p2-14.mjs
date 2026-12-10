@@ -1,5 +1,7 @@
-// What P2.14 added to the three shipped services, in bytes: the agent pod's seed reads its own person. 0 until it is
-// measured.
+// What P2.14 added to the three shipped services, in bytes: the agent pod's seed reads its own person. Measured
+// (builder D, wave 2, 2026-12-10): none of the three. The change is the agent pod's seed (seed.generated.ts, 826,036
+// to 829,435 bytes: seed/agent/person-store.mjs is 3,289 of them) and agent-mcp.ts in the page's bundle (197 bytes
+// smaller), neither of which is a service's source.
 // Each step has a record of its own, so writing one never touches another's line; tests/multiuser-p2-share.mjs
 // sums every record.
 //

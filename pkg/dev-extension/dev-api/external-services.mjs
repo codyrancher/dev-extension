@@ -29,23 +29,24 @@ export const EXT_SERVICES_URL = 'http://external-services-api.dev-system.svc:808
  * The service this dev-api was built beside, as its `x-external-services-api` header says it: the
  * same number as EXT_HTTP_VERSION in ext-api/ext-http.mjs, and a test keeps it so.
  */
-export const EXT_SERVICES_VERSION = 7;
+export const EXT_SERVICES_VERSION = 8;
 /**
  * The oldest service that serves each outside source: GitHub since step B1 (1), Jira and Confluence
  * since B2 (2), the workspaces' credentials since B3 (3), of which dev-api only reads the counts, and
  * an issue's board status since B4b (4), the one GraphQL write a page makes (`/github/write`'s
  * `set-issue-status`), and the store's held items read for the events shadow since B4c (5, `?peek=1`,
- * which an older service would take for a page's read and answer by reading GitHub). A call says
+ * which an older service would take for a page's read and answer by reading GitHub), and one GitHub
+ * store per person, each with its own wanted list and change stream, since multi-user P2.5 (8). A call says
  * which it is for (`what`, GitHub's when it does not), and a service older than that is unavailable
  * for that call alone - so a B1 service a rollout has not replaced yet still answers dev-api's GitHub
  * calls, and only Jira and Confluence wait for the new one.
  */
 export const EXT_SERVICES_SINCE = {
-  github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: 5, connections: 6,
+  github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: 5, connections: 6, person: 8,
 };
 /** How each is named in a 503, so the page says which outside service could not be reached. */
 const EXT_SERVICES_NAMES = {
-  github: 'GitHub', jira: 'Jira', confluence: 'Confluence', credentials: 'the workspaces\' GitHub credentials', issueStatus: 'an issue\'s board status', githubPeek: 'the GitHub store\'s held items for the events shadow', connections: 'a credential\'s check',
+  github: 'GitHub', jira: 'Jira', confluence: 'Confluence', credentials: 'the workspaces\' GitHub credentials', issueStatus: 'an issue\'s board status', githubPeek: 'the GitHub store\'s held items for the events shadow', connections: 'a credential\'s check', person: 'each person\'s own GitHub store',
 };
 /** The audience dev-api mints its token for, and the service reviews it against. */
 export const EXT_SERVICES_AUDIENCE = 'external-services-api';
@@ -159,6 +160,8 @@ export function extServicesClient({
     stream:     {
       open: false, since: 0, frames: 0, frameAt: 0, ended: '', endedAt: 0,
     },
+    // Streams open now: one per person since P2.5, so one ending does not mark the others closed.
+    streams:    0,
   };
 
   function down(reason, what) {
@@ -326,12 +329,14 @@ export function extServicesClient({
 
   /**
    * Follow the change stream: `onFrame` with each frame until the service closes it, nothing
-   * arrives for `silentMs`, or `signal` aborts. Resolves with why it ended and never throws.
+   * arrives for `silentMs`, or `signal` aborts. Resolves with why it ended and never throws. With
+   * `owner`, that person's store's stream (P2.5); without, the service's own, as before.
    */
-  async function follow(path, onFrame, { signal, silentMs = EXT_SERVICES_SILENT_MS } = {}) {
+  async function follow(path, onFrame, { signal, silentMs = EXT_SERVICES_SILENT_MS, owner = '' } = {}) {
     const stop = new AbortController();
     const halt = () => stop.abort();
     const stream = held.stream;
+    let opened = false;
     let silent = false;
     let timer = null;
     const quiet = () => {
@@ -345,13 +350,17 @@ export function extServicesClient({
     const run = async() => {
       try {
         quiet();
-        const resp = await request(path, { accept: 'text/event-stream', signal: stop.signal, service: true });
+        const resp = await request(path, {
+          accept: 'text/event-stream', signal: stop.signal, ...(owner ? { owner, what: 'person' } : { service: true }),
+        });
 
         if (!resp.ok || !resp.body) {
           await resp.body?.cancel().catch(() => {});
 
           return `it answered ${ resp.status }`;
         }
+        opened = true;
+        held.streams++;
         Object.assign(stream, { open: true, since: now(), frames: 0 });
         const decoder = new TextDecoder();
         let buffer = '';
@@ -400,8 +409,14 @@ export function extServicesClient({
       clearTimeout(timer);
       signal?.removeEventListener('abort', halt);
       stop.abort();
-      Object.assign(stream, { open: false, endedAt: now() });
+      held.streams -= opened ? 1 : 0;
+      Object.assign(stream, { open: held.streams > 0, endedAt: now() });
     }
+  }
+
+  /** Whether the service last heard from serves `what` (EXT_SERVICES_SINCE); false until it has answered once. */
+  function speaks(what) {
+    return held.version >= (EXT_SERVICES_SINCE[what] || EXT_SERVICES_VERSION);
   }
 
   /**
@@ -437,6 +452,6 @@ export function extServicesClient({
   }
 
   return {
-    call, raw, follow, waiting, report, held,
+    call, raw, follow, waiting, report, held, speaks,
   };
 }

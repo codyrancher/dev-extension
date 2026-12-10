@@ -280,8 +280,8 @@ export default {
 
     blockingSetup() {
       // P2: also while setup this page started (or follows) is under way, its "Dev is installed." card until Continue,
-      // and a removal and its end screen (install-remove.ts).
-      return !!this.setupPreview || ['bootstrapping', 'needs-admin', 'needs-consent'].includes(this.install.phase)
+      // and a removal and its end screen (install-remove.ts). Multi-user P2.13: while the person waits on Finish.
+      return !!this.setupPreview || ['bootstrapping', 'needs-admin', 'needs-consent', 'needs-finish'].includes(this.install.phase)
         || this.install.readyCard || (!!this.install.setupStartedAt && !this.install.setupDoneAt) || this.removal.active || this.removal.done;
     },
 

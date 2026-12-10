@@ -6,6 +6,11 @@
 //
 // Drawn by DevShell's full-page gate while Dev cannot be used yet, and at the top of the setup page. `?setup-gate=`
 // draws any state from install-previews.mjs and install-checks.mjs's previews, and changes nothing else.
+//
+// Multi-user phase 2 (P2.13 part 3, design review R2-B1, R3.1, R3-B1): the `finish` view, for anyone waiting on Finish
+// (GET /me's `finish`): an administrator's card opens the Finish sheet, with Go back in its caret when there is an
+// earlier version; anyone else's asks an administrator. With `setup` both say so in the setup form's words, and the
+// ready card's Continue opens the sheet in that form before it goes on.
 import {
   Card, Divider, Row, Stack, UiHeading, UiLink, UiProgressBar, UiStatusLine, UiText,
 } from '../../ui';
@@ -32,6 +37,9 @@ import { removalEnd, removalStays } from '../../install-removal.mjs';
 import { removalState, retryRemoval, finishKeepingFolders } from '../../install-remove';
 import { DEV_PRODUCT, BLANK_CLUSTER, MY_WORK_ROUTE } from '../../config/constants';
 import { refreshSetupStatus } from '../../setup-status';
+import { finishUpdateCard, finishUpdateReadyLine, finishUpdatePreview } from '../../finish-update.mjs';
+import { openFinish, previewFinish } from '../../finish-update';
+import { updatesView, watchUpdates, runVersionAction } from '../../release-updates';
 
 const ORIGIN = () => window.location.origin;
 
@@ -90,6 +98,9 @@ export default {
         if (p === 'down') {
           return 'blocked';
         }
+        if (p.startsWith('finish')) {
+          return 'finish';
+        }
         if (p === 'consent' || p.startsWith('checks-')) {
           return 'consent';
         }
@@ -117,6 +128,9 @@ export default {
       }
       if (this.blocked) {
         return 'blocked';
+      }
+      if (this.install.phase === 'needs-finish') {
+        return 'finish';
       }
       if (this.install.phase === 'needs-consent') {
         return 'consent';
@@ -149,6 +163,41 @@ export default {
       }
 
       return null;
+    },
+
+    // ── Finish (multi-user P2.13 part 3) ─────────────────────────────────────────────────────────────────
+
+    /** Which Finish this person waits on: `needed` or `setup`, the preview's when there is one. */
+    finishForm() {
+      if (this.preview) {
+        return /setup/.test(this.preview) ? 'setup' : 'needed';
+      }
+
+      return this.install.finish === 'setup' ? 'setup' : 'needed';
+    },
+
+    finishAdmin() {
+      return this.preview ? !this.preview.endsWith('-member') : this.install.admin === true;
+    },
+
+    /** The version Go back offers from the card: the version section's, a preview's, or '' for none (a fresh install). */
+    finishBackTo() {
+      if (!this.finishAdmin) {
+        return '';
+      }
+
+      return this.preview ? (this.finishForm === 'setup' ? '' : updatesView('finish').backTo) : updatesView().backTo || '';
+    },
+
+    finishCard() {
+      return finishUpdateCard({
+        form: this.finishForm, admin: this.finishAdmin, backTo: this.finishBackTo, link: `${ ORIGIN() }/dashboard/dev/c/_/my-work`,
+      });
+    },
+
+    /** The ready card's line before Continue: with `setup` it names the step Continue opens (design review R3-B1). */
+    readyLine() {
+      return finishUpdateReadyLine(this.preview ? (this.preview === 'ready-setup' ? 'setup' : '') : this.install.finish);
     },
 
     // ── Consent (1.2, 1.3, 1.7) ──────────────────────────────────────────────────────────────────────────
@@ -245,7 +294,7 @@ export default {
 
     rows() {
       if (this.preview.startsWith('progress') || this.preview.startsWith('ready')) {
-        const phase = this.preview === 'progress' || this.preview === 'progress-interrupted' ? 'progress' : this.preview.replace(/^progress-/, '');
+        const phase = this.preview === 'progress' || this.preview === 'progress-interrupted' ? 'progress' : this.preview.replace(/^progress-/, '').replace(/^ready-setup$/, 'ready');
 
         return previewSetupRows(phase, this.now);
       }
@@ -408,6 +457,10 @@ export default {
           recheckBeforeConsent().catch(() => undefined);
           this.check();
         }
+        // The card's Go back is the version section's: its reads start here, since the gate holds every other page.
+        if (view === 'finish' && !this.preview) {
+          watchUpdates();
+        }
       },
     },
 
@@ -502,6 +555,26 @@ export default {
       }
     },
 
+    pickFinish(id) {
+      if (id === 'copy') {
+        this.copy(this.finishCard.note, 'finish-note');
+      } else if (id === 'back') {
+        this.back();
+      } else if (this.preview) {
+        // A preview changes nothing: Finish draws the sheet from its fixtures, where a press does nothing, and Go back,
+        // whose sheet would go back for real, is not opened (as the version section's preview does).
+        if (id === 'finish') {
+          previewFinish(finishUpdatePreview(this.finishForm === 'setup' ? 'setup-planned' : 'planned'));
+        }
+      } else if (id === 'finish') {
+        openFinish({ form: this.finishForm, backTo: this.finishBackTo });
+      } else if (id === 'go-back') {
+        runVersionAction('go-back', updatesView(), this.finishCard.menu.find((row) => row.id === 'go-back'));
+      } else if (id === 'retry') {
+        probeDevApiHealth();
+      }
+    },
+
     pickConsent(id) {
       if (this.preview) {
         if (id === 'names') {
@@ -567,6 +640,16 @@ export default {
 
     async pickReady(id) {
       if (this.preview) {
+        if (id === 'continue' && this.preview === 'ready-setup') {
+          previewFinish(finishUpdatePreview('setup-planned'));
+        }
+
+        return;
+      }
+      // A fresh install waits on Finish's setup form (design review R3-B1): Continue opens it, and goes on once it is done.
+      if (id === 'continue' && this.install.finish === 'setup') {
+        openFinish({ form: 'setup', after: () => this.pickReady('continue') });
+
         return;
       }
       if (id === 'continue') {
@@ -631,7 +714,7 @@ export default {
   >
     <!-- The gate hides Rancher's own header and side menu: the way back, which leaves Dev as it is (a cold reader did
          not know where they were or how to return). -->
-    <Row v-if="['consent', 'progress', 'ready', 'blocked'].includes(view)">
+    <Row v-if="['consent', 'progress', 'ready', 'blocked', 'finish'].includes(view)">
       <UiLink
         href="/dashboard/home"
         data-testid="dev-setup-back"
@@ -674,6 +757,36 @@ export default {
         about="Workbench on this Rancher"
         testid="dev-setup-blocked-face"
         @pick="pickBlocked"
+      />
+    </Card>
+
+    <!-- Waiting on Finish (multi-user P2.13 part 3): an administrator finishes it here; anyone else asks one. -->
+    <Card
+      v-else-if="view === 'finish'"
+      pad="5"
+      gap="3"
+      tone="raised"
+      data-testid="dev-setup-finish"
+      :data-form="finishForm"
+    >
+      <UiHeading :level="2">
+        {{ finishCard.heading }}
+      </UiHeading>
+      <UiText
+        as="p"
+        tone="muted"
+      >
+        {{ finishCard.text }}
+      </UiText>
+      <SetupAction
+        :face="finishCard.face"
+        :menu="finishCard.menu"
+        :variant="finishAdmin ? 'primary' : 'secondary'"
+        :done="copied === 'finish-note'"
+        done-label="Copied"
+        about="Workbench on this Rancher"
+        testid="dev-setup-finish-face"
+        @pick="pickFinish"
       />
     </Card>
 
@@ -950,8 +1063,11 @@ export default {
         :rows="rows"
         :now="now"
       />
-      <UiText as="p">
-        Next, connect GitHub so My Work can list your pull requests and issues.
+      <UiText
+        as="p"
+        data-testid="dev-setup-ready-next"
+      >
+        {{ readyLine }}
       </UiText>
       <SetupAction
         :face="{ id: 'continue', label: 'Continue' }"

@@ -73,23 +73,23 @@ test('N1 and N7: external-services-api looks for a token it did not find in a ne
   const TOKEN = 'ghp_fresh_install_DO_NOT_PRINT_0001';
   const store = { metadata: { name: 'dev-secrets-alice' }, data: { GH_TOKEN: Buffer.from(TOKEN).toString('base64') } };
   const lists = [];
+  // Since multi-user phase 2 the person's store is read by name (ext-api/person-store.mjs), `fresh` passed through.
   const svc = githubService({
-    fetch:   async() => assert.fail('nothing is fetched'),
-    secrets: async(fresh = false) => {
+    fetch: async() => assert.fail('nothing is fetched'),
+    store: async(owner, fresh = false) => {
       lists.push(fresh);
 
-      return { items: lists.length === 1 ? [] : [store] };
+      return lists.length === 1 || owner !== 'alice' ? null : store;
     },
-    asking: () => ({}),
+    asking: () => ({ owner: 'alice' }),
     fs,
     path,
     dir:    fs.mkdtempSync(path.join(os.tmpdir(), 'n1-')),
   });
 
-  svc.heard({ secretOwner: 'alice' });
-  assert.equal(await svc.token(''), TOKEN, 'saved a moment ago, after the held LIST was made');
+  assert.equal(await svc.token(), TOKEN, 'saved a moment ago, after the held LIST was made');
   assert.deepEqual(lists, [false, true]);
-  assert.equal(await svc.token(''), TOKEN);
+  assert.equal(await svc.token(), TOKEN);
   assert.equal(lists.length, 2, 'a token found is held as before');
   const server = read('ext-api/server.mjs');
 

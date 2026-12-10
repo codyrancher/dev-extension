@@ -15,7 +15,10 @@
 // so nothing waits for a dashboard to be open (dev-api/automation-rules.mjs and the Automations
 // and Resource triggers sections of dev-api/server.mjs).
 
-import { devFetch, clusterBase, DEV_SYSTEM_NAMESPACE } from './api';
+import {
+  devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, currentOwner, readMe,
+} from './api';
+import { meRecordPlace } from './me-record.mjs';
 import { devApi } from './reviews';
 import { notePageWrite } from './page-calls';
 import { withoutReviewAction } from './automation-scripts.mjs';
@@ -236,9 +239,38 @@ export function defsOf(answer: Json): AgentDef[] | null {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * Where the person's definitions are read (multi-user P2.13): their own namespace once Finish moved them (GET /me's
+ * `moved` has `automations`), as `automation-<name>`; dev-system's `dev-agent-<name>` until then.
+ */
+async function defsPlace(): Promise<{ namespace: string; name: (name: string) => string }> {
+  const namespace = meRecordPlace(await readMe(), await currentOwner(), 'automations');
+
+  return namespace ? { namespace, name: (name: string) => `automation-${ name }` } : { namespace: DEV_SYSTEM_NAMESPACE, name: defName };
+}
+
+/**
+ * An automation's route by its owner, `/automations/<owner>/<name><rest>` (P2.13), handed to `send`; the route without
+ * the owner only when dev-api answers that it has no such route (a 404 or 405 from a dev-api before phase 2).
+ */
+async function byOwner<T>(name: string, rest: string, send: (path: string) => Promise<T>): Promise<T> {
+  const owner = await currentOwner();
+
+  try {
+    return await send(owner ? `/automations/${ owner }/${ name }${ rest }` : `/automations/${ name }${ rest }`);
+  } catch (e: Json) {
+    if (!owner || (e?.status !== 404 && e?.status !== 405)) {
+      throw e;
+    }
+
+    return send(`/automations/${ name }${ rest }`);
+  }
+}
+
 /** Every definition, read through Steve: the page's first read, and its read after a save or a removal. */
 export async function listAgents(): Promise<AgentDef[]> {
-  const cms = await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }?labelSelector=${ KIND_LABEL }%3Dagent`).catch(() => null);
+  const { namespace } = await defsPlace();
+  const cms = await devFetch(`${ BASE }/v1/configmaps/${ namespace }?labelSelector=${ KIND_LABEL }%3Dagent`).catch(() => null);
 
   return ((cms?.data || []) as Json[])
     .filter((cm) => cm.metadata?.labels?.[KIND_LABEL] === 'agent')
@@ -248,7 +280,8 @@ export async function listAgents(): Promise<AgentDef[]> {
 }
 
 export async function getAgent(name: string): Promise<AgentDef | null> {
-  const cm = await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ defName(name) }`).catch(() => null);
+  const place = await defsPlace();
+  const cm = await devFetch(`${ BASE }/v1/configmaps/${ place.namespace }/${ place.name(name) }`).catch(() => null);
 
   return cm ? parseDef(cm) : null;
 }
@@ -278,7 +311,7 @@ export async function saveAgent(def: AgentDef): Promise<void> {
   if (!validName(def.name)) {
     throw new Error('An agent\'s name is lowercase letters, digits and dashes, up to 40 characters.');
   }
-  await viaDevApiOrSteve('PUT /automations/{name}', def.name, () => devApi(`/automations/${ def.name }`, { method: 'PUT', body: JSON.stringify(def) }), () => saveAgentViaSteve(def));
+  await viaDevApiOrSteve('PUT /automations/{name}', def.name, () => byOwner(def.name, '', (path) => devApi(path, { method: 'PUT', body: JSON.stringify(def) })), () => saveAgentViaSteve(def));
 }
 
 /** The definition written through Steve, as before C4b. */
@@ -309,7 +342,7 @@ async function saveAgentViaSteve(def: AgentDef): Promise<void> {
 
 /** Remove an automation: its definition and what was kept beside it, and its runs. dev-api's since C4b. */
 export async function deleteAgent(name: string): Promise<void> {
-  await viaDevApiOrSteve('DELETE /automations/{name}', name, () => devApi(`/automations/${ name }`, { method: 'DELETE' }), () => deleteAgentViaSteve(name));
+  await viaDevApiOrSteve('DELETE /automations/{name}', name, () => byOwner(name, '', (path) => devApi(path, { method: 'DELETE' })), () => deleteAgentViaSteve(name));
 }
 
 /** The same through Steve, as before C4b; the runs were already dev-api's. */
@@ -317,7 +350,7 @@ async function deleteAgentViaSteve(name: string): Promise<void> {
   await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ defName(name) }`, { method: 'DELETE' }).catch(() => null);
   await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/dev-agent-runs-${ name }`, { method: 'DELETE' }).catch(() => null);
   await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/dev-agent-watch-${ name }`, { method: 'DELETE' }).catch(() => null);
-  await devApi(`/automations/${ name }/runs`, { method: 'DELETE' }).catch(() => null);
+  await byOwner(name, '/runs', (path) => devApi(path, { method: 'DELETE' })).catch(() => null);
 }
 
 // ── Runs ────────────────────────────────────────────────────────────────────────────────────
@@ -332,7 +365,7 @@ export async function listRuns(name: string): Promise<AgentRun[]> {
 
 /** Run an automation now: by hand, for an API call or a resource, or on one recorded event. */
 export async function runAutomation(name: string, body: { trigger?: string; context?: Record<string, string>; note?: string; eventId?: string } = {}): Promise<AgentRun> {
-  const answer = await devApi(`/automations/${ name }/run`, { method: 'POST', body: JSON.stringify(body) });
+  const answer = await byOwner(name, '/run', (path) => devApi(path, { method: 'POST', body: JSON.stringify(body) }));
 
   return answer?.run;
 }

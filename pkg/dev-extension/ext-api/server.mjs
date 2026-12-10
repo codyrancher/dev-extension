@@ -17,6 +17,8 @@
 //   - confluence-service.mjs  Confluence's token, its search, its pages, its REST API, read-only;
 //   - credential-service.mjs  a workspace's GitHub credentials, for its git and gh, as its owner, and
 //                             (multi-user P1.6a, for a command that carries its proof) its owner's Rancher token;
+//   - person-store.mjs        whose store a call's token comes from, and where their GitHub store is kept
+//                             (multi-user phase 2: one named person per call, one GitHub store per person);
 //   - caller-auth.mjs         who may call (a TokenReview of the caller's ServiceAccount token);
 //   - ext-http.mjs            the routes, and the guard that no answer carries a token;
 //   - ext-openapi.mjs         the routes as an OpenAPI document.
@@ -37,6 +39,7 @@ import {
   personIdOf, personIdNamespace, PERSON_ID_TOKEN_SECRET,
 } from '../person-id.mjs';
 import { connectionCheckService } from './connection-check.mjs';
+import { extPersonStoresFor, extPersonGithub } from './person-store.mjs';
 import { callerAuth, CALLER_AUTH_ALLOWED } from './caller-auth.mjs';
 import { extHttpHandler } from './ext-http.mjs';
 import { EXT_OPENAPI } from './ext-openapi.mjs';
@@ -75,6 +78,22 @@ const hostOf = (base) => {
  */
 const outboundCalls = callCounter();
 const fetchUncounted = globalThis.fetch;
+/** Whose request is being served: ext-http.mjs runs each in it, and each person's GitHub store runs its loops in it. */
+const asking = new AsyncLocalStorage();
+
+/*
+ * The people (multi-user phase 2, P2.5, person-store.mjs): each call's token from the store of the one person it
+ * names, their GitHub store in their own folder, and each GitHub, Jira and Confluence call counted by person (I4).
+ * Made before anything here calls out, so the first count finds it.
+ */
+const people = extPersonStoresFor({
+  k8s,
+  personOf,
+  list:     (fresh) => secretStores(fresh),
+  envOwner: process.env.DEV_SECRET_OWNER || '',
+  hash:     (text) => crypto.createHash('sha256').update(text).digest('hex'),
+  dir:      STORE_DIR,
+});
 
 function keyOfCall(method, url) {
   let u;
@@ -108,6 +127,10 @@ async function countedFetch(input, init = {}) {
   const key = keyOfCall(method, url);
 
   outboundCalls.count(key);
+  // A person's service is counted by whose call it is: a store's loops run as its person (person-store.mjs).
+  if (/^(?:github|jira|confluence):/.test(key)) {
+    people.called(key.split(':')[0], String(asking.getStore()?.owner || '')).catch(() => {});
+  }
   const response = await fetchUncounted(input, init);
 
   // A conditional read the far end answered from its cache: still a call, but a cheap one.
@@ -148,8 +171,9 @@ settingsRefresh().catch(() => {});
 setInterval(() => settingsRefresh().catch(() => {}), 30_000).unref?.();
 
 /**
- * The per-person secret stores, one LIST held for SECRETS_HOLD_MS; a failed LIST is not kept. `fresh` is a caller that
- * did not find its key in the held one: it gets a LIST at most SECRETS_MISS_MS old.
+ * The per-person secret stores still in dev-system, one LIST held for SECRETS_HOLD_MS; a failed LIST is not kept.
+ * `fresh` is a caller that did not find its key in the held one: it gets a LIST at most SECRETS_MISS_MS old. Read
+ * only for a person whose record does not name `secrets` yet (person-store.mjs), and gone in R2.
  */
 let secretsHeld = { at: 0, value: null, loading: null };
 
@@ -170,32 +194,40 @@ function secretStores(fresh = false) {
   return secretsHeld.loading;
 }
 
-const asking = new AsyncLocalStorage();
+/*
+ * One GitHub store per person (multi-user phase 2, P2.5, person-store.mjs's extPersonGithub): their items in their own
+ * folder, their own loops, `me`, pending reviews and concerns. Every call a person's store makes, its loops' included,
+ * runs as them, so it is made with their token and counted as theirs. `service` is what the routes call.
+ */
+const service = extPersonGithub({
+  people,
+  asking: () => asking.getStore() || {},
+  make:   (owner, dir) => {
+    const as = () => ({ ...(asking.getStore() || {}), owner });
 
-const service = githubService({
-  fetch:    countedFetch,
-  secrets:  secretStores,
-  envOwner: process.env.DEV_SECRET_OWNER || '',
-  asking:   () => asking.getStore() || {},
-  fs,
-  path,
-  dir:      STORE_DIR,
+    return githubService({
+      fetch:  (input, init) => asking.run(as(), () => countedFetch(input, init)),
+      store:  (asked, fresh) => people.storeOf(asked, fresh),
+      asking: as,
+      fs,
+      path,
+      dir,
+    });
+  },
 });
 
-// Jira and Confluence read the same stores through the same held LIST, by the same per-caller rule.
+// Jira and Confluence read the person's store by the same rule, through the same reads.
 const jira = jiraService({
-  fetch:    countedFetch,
-  secrets:  secretStores,
-  envOwner: process.env.DEV_SECRET_OWNER || '',
-  asking:   () => asking.getStore() || {},
-  base:     () => devSettings().jiraBase,
+  fetch:  countedFetch,
+  store:  (owner) => people.storeOf(owner),
+  asking: () => asking.getStore() || {},
+  base:   () => devSettings().jiraBase,
 });
 const confluence = confluenceService({
-  fetch:    countedFetch,
-  secrets:  secretStores,
-  envOwner: process.env.DEV_SECRET_OWNER || '',
-  asking:   () => asking.getStore() || {},
-  base:     () => devSettings().confluenceBase,
+  fetch:  countedFetch,
+  store:  (owner) => people.storeOf(owner),
+  asking: () => asking.getStore() || {},
+  base:   () => devSettings().confluenceBase,
 });
 
 /*
@@ -298,8 +330,10 @@ const server = http.createServer(extHttpHandler({
   confluence,
   connections,
   auth,
-  credentials,
-  calls:   outboundCalls,
+  // What R2 deletes, counted where the verifier reads it (pm S7).
+  credentials: { ...credentials, report: () => ({ ...credentials.report(), borrowed: people.report() }) },
+  // Each person's service calls beside the minute counts (I4): `byPerson` and `personless`.
+  calls:       { report: (minutes) => ({ ...outboundCalls.report(minutes), ...people.calls() }) },
   asking,
   openapi: EXT_OPENAPI,
   log:     (line) => console.error(`[external-services-api] ${ line }`),

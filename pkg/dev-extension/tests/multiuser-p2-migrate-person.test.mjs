@@ -1,0 +1,316 @@
+// Multi-user phase 2, P2.3's `person-adopt` (dev-api/migrate-p2-person.mjs, builder C), through phase 1's runner
+// against an apiserver held in memory (multiuser-p2-migrate-rig.mjs). What is held: who the plan names and offers
+// (0.3 item 2, decision 15, design review R3-B2, R3-S1 and R4-S1); that apply refuses to guess between two people;
+// that the record keeps the data where it is and names the agent pod; `finishedBy`; Undo and a second Finish bringing
+// back the same record; `applied(deps)` by the records alone (2.8); `setup` with nothing to adopt; a second apply
+// writing nothing; and no owner name in a report.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { MIGRATE_P2_PERSON, MIGRATE_P2_PERSON_HINT_ADMINS } from '../dev-api/migrate-p2-person.mjs';
+import { personRecordLegacyPlaces, personRecordParse, PERSON_RECORD_PARTS } from '../dev-api/person-record.mjs';
+import { personIdCanonical } from '../person-id.mjs';
+import {
+  apiserver, MOUNTS, node, READER, reviews, runner, seedRecord, seedStore, sha, user,
+} from './multiuser-p2-migrate-rig.mjs';
+
+const A = 'u-4xw7c';
+const B = 'u-g2f2f';
+const C = 'u-hfxl7';
+const D = 'u-mg272';
+const USERS = [
+  user(A, 'mu-a', 'Test A'), user(B, 'mu-b', 'Test B'), user(C, 'mu-c', 'Test C'), user(D, 'mu-d', 'Test D'),
+  user('u-b4qkhsnliz', '', 'System account for Cluster local', { principalIds: ['system://local', 'local://u-b4qkhsnliz'] }),
+];
+const recordOf = (api, id) => personRecordParse(api.get(`/api/v1/namespaces/dev-u-${ id }/configmaps/person`));
+
+/**
+ * The person's Rancher in miniature: A, C and D administrators, B a standard user, a system account that is an
+ * administrator too (and is never offered). `stores` are dev-system stores by user id.
+ */
+function site({
+  stores = [], admins = [A, C, D, 'u-b4qkhsnliz'], secretOwner = '', nothing = false, counts = null, by = '',
+} = {}) {
+  const api = apiserver();
+  const sar = reviews(admins);
+  const fs = node();
+
+  for (const id of stores) {
+    seedStore(api, personIdCanonical(id), { GH_TOKEN: `FAKE-${ id }` });
+  }
+  const deps = () => ({
+    k8s:       api.k8s,
+    hash:      sha,
+    users:     async() => ({ items: USERS }),
+    review:    sar.review,
+    instances: async() => ({ items: [] }),
+    namespace: 'dev-system',
+    secretOwner,
+    nothing:   async() => nothing,
+    counts:    async() => counts,
+    mounts:    async() => MOUNTS,
+    fs,
+    reader:    READER,
+    by,
+  });
+  const run = runner([{ ...MIGRATE_P2_PERSON, deps }]);
+
+  return {
+    api, sar, fs, deps, ...run,
+  };
+}
+
+const adoptOf = (report) => report.items.find((i) => i.kind === 'adopt');
+
+test('one store: its owner is the one adopted, with nobody to choose between, and the report names no owner in the clear', async() => {
+  const s = site({ stores: [A] });
+  const report = await MIGRATE_P2_PERSON.plan(s.deps());
+
+  assert.deepEqual(s.api.writes, [], 'a plan writes nothing');
+  assert.equal(adoptOf(report).userId, A);
+  assert.equal(adoptOf(report).name, 'Test A');
+  assert.equal(adoptOf(report).username, 'mu-a');
+  assert.equal(adoptOf(report).namespace, `dev-u-${ A }`);
+  assert.equal(adoptOf(report).record, false);
+  assert.deepEqual(report.candidates, []);
+  assert.equal(report.setup, false);
+  assert.doesNotMatch(JSON.stringify(report), /local---/);
+});
+
+test('apply makes the record where the data already is, naming the agent pod; a second apply writes nothing', async() => {
+  const s = site({ stores: [A] });
+  const { planned, entry } = await s.finish('person-adopt', { by: personIdCanonical(A) });
+
+  assert.equal(entry.report.results.adopt.state, 'applied');
+  const record = recordOf(s.api, A);
+  const places = personRecordLegacyPlaces(MOUNTS);
+
+  assert.equal(record.home, '/var/lib/rancher/extension-studio/agent');
+  assert.deepEqual(record.paths, places.paths);
+  assert.equal(record.paths.notes, '/var/lib/rancher/dev-workspaces/.strata');
+  assert.deepEqual(record.parts, PERSON_RECORD_PARTS);
+  assert.equal(record.agentPod, 'dev-agents/agent');
+  assert.equal(record.adoptedBy, 'person-adopt');
+  assert.deepEqual(record.moved, [], 'nothing is read from the new place until its copy is made');
+  assert.equal(record.finishedBy, '', 'A finished it for themselves');
+  assert.equal(record.displayName, 'Test A');
+  assert.equal(s.fs.dirs.size, 0, 'no new home is made for the adopted person');
+  assert.equal(entry.applied, true);
+  assert.equal(entry.state, 'applied');
+
+  const before = s.api.writes.length;
+  const same = await s.runs.apply('person-adopt', { hash: planned.hash, by: personIdCanonical(A) });
+
+  assert.equal(same.status, 200, 'the same plan again has nothing left to apply');
+  assert.equal(same.body.started, 0);
+  const again = await s.finish('person-adopt', { by: personIdCanonical(A) });
+
+  assert.equal(s.api.writes.length, before, 'a new plan and its apply write nothing');
+  assert.equal(again.entry.report.results.adopt.state, 'already');
+});
+
+test('finishedBy names the administrator who applied it only when that is someone else', async() => {
+  const s = site({ stores: [A] });
+
+  await s.finish('person-adopt', { by: personIdCanonical(D) });
+  assert.equal(recordOf(s.api, A).finishedBy, personIdCanonical(D));
+  // The runner hands the applying administrator over the one deps() named, as `by` is the request's.
+  const mine = site({ stores: [A], by: personIdCanonical(D) });
+
+  await mine.finish('person-adopt', { by: personIdCanonical(A) });
+  assert.equal(recordOf(mine.api, A).finishedBy, '');
+});
+
+test('two stores and no DEV_SECRET_OWNER: nobody is named, both are offered, and apply refuses without a pick', async() => {
+  const s = site({ stores: [A, C] });
+  const { planned, entry } = await s.finish('person-adopt');
+
+  assert.equal(adoptOf(planned.report).userId, '');
+  assert.deepEqual(planned.report.candidates, [
+    {
+      userId: A, name: 'Test A', username: 'mu-a', preselected: false,
+    },
+    {
+      userId: C, name: 'Test C', username: 'mu-c', preselected: false,
+    },
+  ]);
+  assert.equal(entry.report.results.adopt.state, 'failed');
+  assert.match(entry.report.results.adopt.why, /apply needs the one chosen/);
+  assert.equal(recordOf(s.api, A), null);
+  assert.equal(recordOf(s.api, C), null);
+  assert.equal(entry.applied, false);
+
+  await s.runs.apply('person-adopt', { hash: planned.hash, person: C });
+  await s.runs.idle();
+  assert.equal(recordOf(s.api, C).adoptedBy, 'person-adopt');
+  assert.equal(recordOf(s.api, A), null);
+});
+
+test('a pick the plan does not offer is refused', async() => {
+  const s = site({ stores: [A, C] });
+  const { entry } = await s.finish('person-adopt', { person: B });
+
+  assert.equal(entry.report.results.adopt.state, 'failed');
+  assert.match(entry.report.results.adopt.why, /not someone this plan offers/);
+  assert.equal(recordOf(s.api, B), null);
+});
+
+test('two stores with DEV_SECRET_OWNER: its owner is named and preselected among the candidates', async() => {
+  const s = site({ stores: [A, C], secretOwner: `dev-secrets-${ personIdCanonical(C) }` });
+  const report = await MIGRATE_P2_PERSON.plan(s.deps());
+
+  assert.equal(adoptOf(report).userId, C);
+  assert.deepEqual(report.candidates.map((c) => [c.userId, c.preselected]), [[A, false], [C, true]]);
+  assert.deepEqual(report.items.filter((i) => i.kind === 'new').map((i) => i.userId), [A], 'the other store owner keeps what is theirs');
+});
+
+test('a store owner who is not an administrator is never offered, and keeps what is theirs as a new item', async() => {
+  const s = site({ stores: [A, B] });
+  const report = await MIGRATE_P2_PERSON.plan(s.deps());
+
+  assert.equal(adoptOf(report).userId, A, 'one candidate is simply the one adopted');
+  assert.deepEqual(report.candidates, []);
+  assert.deepEqual(report.items.filter((i) => i.kind === 'new').map((i) => [i.userId, i.name, i.username]), [[B, 'Test B', 'mu-b']]);
+  assert.ok(report.items.find((i) => i.kind === 'new').id.startsWith('new:'));
+  assert.ok(s.sar.asked.includes(B), 'B was checked, not assumed');
+
+  const { entry } = await site({ stores: [A, B] }).finish('person-adopt');
+
+  assert.equal(entry.report.results[report.items[1].id].state, 'already', 'a new item changes nothing');
+});
+
+test('every store owner a standard user: the administrators are offered, nobody preselected, with the administrators hint', async() => {
+  const s = site({ stores: [B], by: personIdCanonical(A) });
+  const report = await MIGRATE_P2_PERSON.plan(s.deps());
+
+  assert.deepEqual(report.candidates.map((c) => [c.userId, c.preselected]), [[A, false], [C, false], [D, false]]);
+  assert.equal(report.hint, MIGRATE_P2_PERSON_HINT_ADMINS);
+  assert.equal(adoptOf(report).userId, '');
+  assert.ok(!report.candidates.some((c) => c.userId === 'u-b4qkhsnliz'), 'a system account is never offered');
+  assert.deepEqual(report.items.filter((i) => i.kind === 'new').map((i) => i.userId), [B]);
+});
+
+test('no store: the administrator planning it is preselected; a fresh install with one administrator asks nothing and says setup', async() => {
+  const s = site({ by: personIdCanonical(D), nothing: true });
+  const report = await MIGRATE_P2_PERSON.plan(s.deps());
+
+  assert.equal(adoptOf(report).userId, D);
+  assert.deepEqual(report.candidates.map((c) => [c.userId, c.preselected]), [[A, false], [C, false], [D, true]]);
+  assert.equal(report.hint, '');
+  assert.equal(report.setup, true);
+
+  const one = site({ by: personIdCanonical(A), nothing: true, admins: [A] });
+  const { planned, entry } = await one.finish('person-adopt');
+
+  assert.equal(adoptOf(planned.report).userId, A);
+  assert.deepEqual(planned.report.candidates, []);
+  assert.equal(entry.setup, true);
+  assert.equal(entry.applied, true);
+  assert.equal(recordOf(one.api, A).agentPod, 'dev-agents/agent');
+});
+
+test('no store but notes and conversation rows: not setup, and they are adopted in place for the person chosen', async() => {
+  const s = site({
+    by: personIdCanonical(A), nothing: false, admins: [A], counts: { counts: { notes: 214, conversationRows: 59, automations: 0 } },
+  });
+  const { planned, entry } = await s.finish('person-adopt');
+
+  assert.equal(planned.report.setup, false);
+  assert.deepEqual(MIGRATE_P2_PERSON.count(planned.report), { notes: 214, conversations: 59 });
+  assert.deepEqual(entry.count, { notes: 214, conversations: 59 });
+  assert.equal(recordOf(s.api, A).paths.notes, '/var/lib/rancher/dev-workspaces/.strata', 'the notes database where it is');
+});
+
+test('the presser is preselected only when they can be chosen: an administrator with a home of their own is not offered', async() => {
+  const s = site({ by: personIdCanonical(D) });
+
+  seedRecord(s.api, { userId: D });
+  const report = await MIGRATE_P2_PERSON.plan(s.deps());
+
+  assert.ok(!report.candidates.some((c) => c.userId === D), 'D has an active record of their own');
+  assert.deepEqual(report.candidates.map((c) => [c.userId, c.preselected]), [[A, false], [C, false]]);
+  assert.equal(adoptOf(report).userId, '');
+});
+
+test('Undo sets the record restored, which is not applied; the next Finish brings the same record back', async() => {
+  const s = site({ stores: [A] });
+
+  await s.finish('person-adopt', { by: personIdCanonical(D) });
+  const first = recordOf(s.api, A);
+
+  assert.equal(await MIGRATE_P2_PERSON.applied(s.deps()), true);
+  const { entry } = await s.undo('person-adopt');
+
+  assert.equal(recordOf(s.api, A).state, 'restored');
+  assert.equal(entry.applied, false);
+  assert.equal(await MIGRATE_P2_PERSON.applied(s.deps()), false);
+  assert.equal((await s.runs.get('person-adopt', { verify: true })).body.verify.ok, false);
+
+  // A restored record this migration wrote is offered again; it is the only store, so it is the one.
+  const again = await s.finish('person-adopt', { by: personIdCanonical(D) });
+
+  assert.equal(adoptOf(again.planned.report).userId, A);
+  assert.equal(adoptOf(again.planned.report).record, true);
+  assert.equal(again.entry.applied, true);
+  assert.deepEqual({ ...recordOf(s.api, A), state: 'active' }, { ...first, state: 'active' }, 'the same paths, parts and agent pod');
+  assert.equal(recordOf(s.api, A).state, 'active');
+  assert.equal((await s.runs.get('person-adopt', { verify: true })).body.verify.ok, true);
+});
+
+test('applied(deps) reads the records: none, someone else\'s, or a restored one is not applied', async() => {
+  const s = site({ stores: [A] });
+
+  assert.equal(await MIGRATE_P2_PERSON.applied(s.deps()), false, 'no record');
+  seedRecord(s.api, { userId: C });
+  assert.equal(await MIGRATE_P2_PERSON.applied(s.deps()), false, 'an active record person-adopt did not write');
+  seedRecord(s.api, { userId: A, adoptedBy: 'person-adopt', state: 'restored' });
+  assert.equal(await MIGRATE_P2_PERSON.applied(s.deps()), false, 'restored');
+  seedRecord(s.api, { userId: A, adoptedBy: 'person-adopt', state: 'active' });
+  assert.equal(await MIGRATE_P2_PERSON.applied(s.deps()), true);
+});
+
+test('once someone is adopted, a plan names them and nobody else can be adopted', async() => {
+  const s = site({ stores: [A, C] });
+
+  seedRecord(s.api, { userId: A, adoptedBy: 'person-adopt', state: 'active' });
+  const { planned, entry } = await s.finish('person-adopt', { person: C });
+
+  assert.equal(adoptOf(planned.report).userId, A);
+  assert.equal(entry.report.results.adopt.state, 'failed', 'C is not offered by this plan');
+  assert.equal(recordOf(s.api, C), null);
+
+  // Planned with both offered, then another tab's Finish adopted A before this one applied C.
+  const late = site({ stores: [A, C] });
+  const planned2 = await late.runs.plan('person-adopt');
+
+  seedRecord(late.api, { userId: A, adoptedBy: 'person-adopt', state: 'active' });
+  const result = await MIGRATE_P2_PERSON.apply(adoptOf(planned2.body.report), { ...late.deps(), person: C });
+
+  assert.equal(result.state, 'failed');
+  assert.match(result.why, /Someone else is adopted already/);
+  assert.equal(recordOf(late.api, C), null);
+});
+
+test('an administrator no longer one when it is applied is not adopted', async() => {
+  const s = site({ stores: [A] });
+  const planned = await s.runs.plan('person-adopt');
+
+  s.sar.asked.length = 0;
+  const demoted = { ...s.deps(), review: reviews([C]).review };
+
+  await assert.doesNotReject(async() => {
+    const result = await MIGRATE_P2_PERSON.apply(adoptOf(planned.body.report), demoted);
+
+    assert.equal(result.state, 'failed');
+    assert.match(result.why, /not an administrator now/);
+  });
+  assert.equal(recordOf(s.api, A), null);
+});
+
+test('the label is the registry\'s, and the module has every call the runner and the sheet use', () => {
+  assert.equal(MIGRATE_P2_PERSON.name, 'person-adopt');
+  for (const call of ['plan', 'apply', 'restore', 'verify', 'applied', 'count']) {
+    assert.equal(typeof MIGRATE_P2_PERSON[call], 'function', call);
+  }
+  assert.doesNotMatch(MIGRATE_P2_PERSON.label, /migration|phase|ConfigMap|namespace|secret store|hash/i);
+});

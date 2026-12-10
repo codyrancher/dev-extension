@@ -464,12 +464,11 @@ function fakeGithub({ refuseMerge = false } = {}) {
   return { fetch, calls, gh };
 }
 
+/** Alice's GitHub store, as ext-api's server.mjs makes one per person since multi-user phase 2: its loops act as her. */
 function made({ gh = fakeGithub(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-b4a-')) } = {}) {
   const svc = githubService({
-    fetch: gh.fetch, secrets: async() => stores, asking: () => ({}), fs, path, dir,
+    fetch: gh.fetch, store: async(owner) => (owner === 'alice' ? stores.items[0] : null), asking: () => ({ owner: 'alice' }), fs, path, dir,
   });
-
-  svc.heard({ secretOwner: 'alice' });
 
   return { svc, gh, dir };
 }

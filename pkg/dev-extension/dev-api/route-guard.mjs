@@ -43,7 +43,7 @@
 import { OBJECT_OWNER_KINDS } from './object-owner.mjs';
 
 /** A route's class: `h`, `a`, `s`, `w`, `w:ws<group>`, `p`, or `p:<kind><group>`. */
-export const ROUTE_GUARD_CLASS = /^(?:h|a|s|w(?::ws[1-9])?|p(?::(?:ws|conv|tool|prefs|share|media)[1-9])?)$/;
+export const ROUTE_GUARD_CLASS = /^(?:h|a|s|w(?::ws[1-9])?|p(?::(?:ws|conv|tool|prefs|auto|share|media)[1-9])?)$/;
 /** The modes. */
 export const ROUTE_GUARD_MODES = ['report', 'enforce'];
 /** Whether an unset mode enforces where the aggregator is (P1.4). Off until R2 ships it (phase1-plan-rev1.md, Edit 3). */

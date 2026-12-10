@@ -358,6 +358,8 @@ async function migrateP1TokensTreeApply(item, deps) {
 /** `rancher-tokens`: one Rancher token per person, kept in their private namespace; no tree holds one. */
 export const MIGRATE_P1_TOKENS_RANCHER = {
   name:  'rancher-tokens',
+  label: 'Each workspace signs in to Rancher with a token of its own',
+  count: (report) => ({ workspaces: (report?.items || []).length }),
   title: 'Rancher tokens out of the workspaces\' trees',
   plan:  migrateP1TokensRancherPlan,
   apply: (item, deps) => (item.kind === 'secret' ? migrateP1TokensSecretApply(item, deps) : migrateP1TokensTreeApply(item, deps)),
@@ -534,6 +536,8 @@ async function migrateP1TokensGithubApply(item, deps) {
 /** `github-tokens`: the six workspaces from before step B3 moved to the credential helper. */
 export const MIGRATE_P1_TOKENS_GITHUB = {
   name:    'github-tokens',
+  label:   'The oldest workspaces stop keeping a GitHub token in their files',
+  count:   (report) => ({ workspaces: (report?.items || []).length }),
   title:   'GitHub tokens out of the six oldest workspaces',
   plan:    migrateP1TokensGithubPlan,
   apply:   migrateP1TokensGithubApply,

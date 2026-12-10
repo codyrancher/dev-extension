@@ -32,6 +32,10 @@ export default {
     hint: { type: String, default: '' },
     hintTone: { type: String, default: 'muted' },
     faceMin: { type: String, default: '' },
+    /** The face asks to be pressed until it has been once (multi-user P2.13's Finish, design section 5). */
+    pulse: { type: Boolean, default: false },
+    /** The face is off until something is chosen; the caret still opens (Finish's chooser, design 2.1). */
+    faceDisabled: { type: Boolean, default: false },
   },
 
   emits: ['pick'],
@@ -84,6 +88,8 @@ export default {
         :busy="busy"
         :done="done"
         :done-label="doneLabel"
+        :pulse="pulse"
+        :face-disabled="faceDisabled"
         :testid="testid"
         @pick="pick"
         @more="sheet = true"
@@ -128,6 +134,8 @@ export default {
         :busy="busy"
         :done="done"
         :done-label="doneLabel"
+        :pulse="pulse"
+        :face-disabled="faceDisabled"
         :testid="testid"
         @pick="pick"
       >

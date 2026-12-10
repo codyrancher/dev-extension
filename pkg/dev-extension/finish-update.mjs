@@ -1,0 +1,508 @@
+// Finish the update (multi-user phase 2, design B1 and B2, design review rounds 2 to 4): every sentence the Finish
+// sheet, the setup gate's `finish` card, the ready card's setup line, the agent panel's waiting line, the bell and the
+// FYI item say, and the rules that choose between them. One module from state to words, so a node test reads every
+// sentence a person can be shown and holds it free of internal words, as release-updates.mjs does for versions.
+//
+// Two forms of the same steps (design review R3-B1): `needed`, an update over work that is already here, and `setup`,
+// a fresh install with nothing to adopt, which never says "update" about itself and offers no Undo.
+//
+// The facts are dev-api's: GET /system/migrations (each entry's `applied`, `label`, `count`, `running`, `state`),
+// each plan's report (person-adopt's `items`, `candidates` and `hint`), GET /system/counts before and after, and
+// GET /me (`finish`, `legacy`, `finishedBy`; me-record.mjs reads its form). finish-update.ts reads them and drives the presses; the sheet is
+// components/version/FinishUpdateSheet.vue. Plain JavaScript with no imports; every top-level name starts with
+// `finishUpdate` or `FINISH_UPDATE_`.
+
+/**
+ * This release can put the steps back (R1). R2 reads only the new places, so it has no Undo, and its Failed state
+ * offers Go back in its place (pm round 2 S6).
+ */
+export const FINISH_UPDATE_UNDO = true;
+
+/** The kinds the sheet's tiles show, in order, with their words for one and for many. */
+export const FINISH_UPDATE_TILES = [
+  ['workspaces', 'workspace', 'workspaces'],
+  ['conversations', 'conversation', 'conversations'],
+  ['notes', 'note', 'notes'],
+  ['automations', 'automation', 'automations'],
+  ['connections', 'connection', 'connections'],
+];
+
+/** A step's `count` kind that is a tile's by another name: the owners step counts workspaces by their object. */
+const FINISH_UPDATE_TILE_SAME = { appinstances: 'workspaces' };
+
+/** `/system/counts` kinds, in the words "214 notes before, 213 now." uses for each. */
+const FINISH_UPDATE_COUNT_WORDS = {
+  workspaces:          ['workspace', 'workspaces'],
+  conversationFolders: ['conversation folder', 'conversation folders'],
+  conversationRows:    ['conversation', 'conversations'],
+  notes:               ['note', 'notes'],
+  labels:              ['label', 'labels'],
+  lineLabels:          ['labeled line', 'labeled lines'],
+  automations:         ['automation', 'automations'],
+  automationRuns:      ['automation run', 'automation runs'],
+  assistantMessages:   ['Assistant message', 'Assistant messages'],
+  reviewDocuments:     ['review', 'reviews'],
+  secretStores:        ['saved connection', 'saved connections'],
+  preferences:         ['saved preference', 'saved preferences'],
+};
+
+/** The states each form's sheet can be in, for `?finish-preview=<state>` and `setup-<state>` and the copy test. */
+export const FINISH_UPDATE_STATES = ['loading', 'could-not-plan', 'planned', 'choose', 'changed', 'running', 'done', 'counts-differ', 'failed', 'undo', 'undoing', 'undone', 'undo-failed', 'someone-finished'];
+export const FINISH_UPDATE_SETUP_STATES = ['loading', 'could-not-plan', 'planned', 'choose', 'running', 'done', 'failed', 'someone-finished'];
+
+
+/** "1 workspace", "26 workspaces". */
+function finishUpdateCount(n, one, many) {
+  return `${ n } ${ n === 1 ? one : many }`;
+}
+
+/** "a, b and c". */
+function finishUpdateList(parts) {
+  return parts.length > 1 ? `${ parts.slice(0, -1).join(', ') } and ${ parts[parts.length - 1] }` : parts.join('');
+}
+
+// ── The facts ────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Whether GET /system/migrations says a step is left: some entry is not applied by 2.8's rule, phase 1's included.
+ * A dev-api older than phase 2 answers no `applied` at all, and says nothing is left.
+ */
+export function finishUpdateLeft(migrations) {
+  const list = Array.isArray(migrations) ? migrations : [];
+
+  return list.some((e) => typeof e?.applied === 'boolean') && list.some((e) => e && e.applied !== true);
+}
+
+/**
+ * Which form Finish takes: `setup` when there is nothing to adopt (person-adopt's entry says `setup`, or GET /me's
+ * `finish` does), else `needed` (design review R3-B1).
+ */
+export function finishUpdateFormFrom(migrations, me) {
+  const adopt = (Array.isArray(migrations) ? migrations : []).find((e) => e?.name === 'person-adopt');
+
+  return adopt?.setup || me?.finish === 'setup' ? 'setup' : 'needed';
+}
+
+/**
+ * Whether Undo is offered after Finish (R1, design 2.1): every step applied, the person's adoption among them, and it
+ * was an update's. A setup's Finish offers none: Undo would only bring the card back for everyone (design review R3-B1).
+ */
+export function finishUpdateUndoable(migrations) {
+  const list = Array.isArray(migrations) ? migrations : [];
+  const adopt = list.find((e) => e?.name === 'person-adopt');
+
+  return FINISH_UPDATE_UNDO && !!adopt && adopt.applied === true && !adopt.setup && !finishUpdateLeft(list) && !list.some((e) => e?.running);
+}
+
+/** The entries Finish plans and applies, in registry order: every one that is not applied. */
+export function finishUpdatePending(migrations) {
+  return (Array.isArray(migrations) ? migrations : []).filter((e) => e && e.applied !== true);
+}
+
+/**
+ * The migrations a chart's `dev.rancher.io/needs-migration` names that are not applied, so R1 does not install it
+ * (P2.13 part 3, P2.15). One that GET /system/migrations does not list, or a list that could not be read, holds it.
+ */
+export function finishUpdateHeld(migrations, needs) {
+  const wanted = (Array.isArray(needs) ? needs : []).map(String).filter(Boolean);
+
+  if (!wanted.length) {
+    return [];
+  }
+  const list = Array.isArray(migrations) ? migrations : [];
+
+  return wanted.filter((name) => list.find((e) => e?.name === name)?.applied !== true);
+}
+
+/** A chart annotation's list: "person-adopt, owners" as names. */
+export function finishUpdateNeedsOf(annotation) {
+  return String(annotation || '').split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * What becomes the adopted person's, by tile kind, from each planned entry's `count` (the module's count of what its
+ * plan moves). Two entries may count the same kind, so each kind takes the largest; kinds with none are left out.
+ */
+export function finishUpdateTiles(migrations) {
+  const tiles = {};
+  const shown = new Set(FINISH_UPDATE_TILES.map(([kind]) => kind));
+
+  for (const e of Array.isArray(migrations) ? migrations : []) {
+    for (const [counted, value] of Object.entries(e?.count && typeof e.count === 'object' ? e.count : {})) {
+      const kind = FINISH_UPDATE_TILE_SAME[counted] || counted;
+      const n = Number(value);
+
+      if (shown.has(kind) && Number.isInteger(n) && n > 0 && n > (tiles[kind] || 0)) {
+        tiles[kind] = n;
+      }
+    }
+  }
+
+  return tiles;
+}
+
+/** "26 workspaces, 59 conversations, 214 notes, 5 automations and 9 connections", or '' with none. */
+export function finishUpdateTilesLine(tiles) {
+  return finishUpdateList(FINISH_UPDATE_TILES.filter(([kind]) => tiles?.[kind] > 0).map(([kind, one, many]) => finishUpdateCount(tiles[kind], one, many)));
+}
+
+/** The tiles as UiFacts rows. */
+export function finishUpdateTileRows(tiles) {
+  return FINISH_UPDATE_TILES.filter(([kind]) => tiles?.[kind] > 0).map(([kind, one, many]) => ({ k: tiles[kind] === 1 ? one : many, v: String(tiles[kind]) }));
+}
+
+/**
+ * The person-adopt plan's choice (P2.3): the one person it adopts, the chooser's candidates (two or more) with the one
+ * it preselects, its hint, and how many other people keep what is theirs (its `new` items).
+ */
+export function finishUpdateChoice(report) {
+  const r = report || {};
+  const items = Array.isArray(r.items) ? r.items : [];
+  const candidates = (Array.isArray(r.candidates) ? r.candidates : []).filter((c) => c?.userId).map((c) => ({
+    userId: String(c.userId), name: String(c.name || c.username || c.userId), username: String(c.username || ''), preselected: !!c.preselected,
+  }));
+  const adopt = items.find((i) => i?.kind === 'adopt');
+
+  return {
+    adopt:      adopt ? { userId: String(adopt.userId || ''), name: String(adopt.name || adopt.username || '') } : null,
+    candidates: candidates.length >= 2 ? candidates : [],
+    picked:     candidates.length >= 2 ? candidates.find((c) => c.preselected)?.userId || '' : '',
+    hint:       String(r.hint || ''),
+    others:     items.filter((i) => i?.kind === 'new').length,
+  };
+}
+
+/** A snapshot's kind as one number: a count, or how many entries a per-store or per-document map holds. */
+function finishUpdateAmount(value) {
+  if (Number.isInteger(value)) {
+    return value;
+  }
+  if (value && typeof value === 'object') {
+    return Object.values(value).reduce((sum, v) => sum + (Array.isArray(v) ? v.length : v && typeof v === 'object' ? Object.keys(v).length : 1), 0);
+  }
+
+  return null;
+}
+
+/**
+ * The first kind `/system/counts` read differently after Finish than before it (M8), as `{ kind, before, after }`, or
+ * null when every kind both snapshots could read is the same. A kind either could not read decides nothing.
+ */
+export function finishUpdateCountsDiffer(before, after) {
+  const a = before?.counts || {};
+  const b = after?.counts || {};
+
+  for (const kind of Object.keys(FINISH_UPDATE_COUNT_WORDS)) {
+    const was = finishUpdateAmount(a[kind]);
+    const now = finishUpdateAmount(b[kind]);
+
+    if (was !== null && now !== null && was !== now) {
+      return { kind, before: was, after: now };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * A reason as the sheet may quote it: dev-api's words, cut short, with any hash in them cut out, since a report's
+ * hash is the verifier's and never the person's (P2.13 part 3's copy test).
+ */
+export function finishUpdateQuote(reason) {
+  return String(reason || '').replace(/\b[0-9a-f]{16,64}\b/gi, '…').replace(/\s+/g, ' ').trim().slice(0, 240);
+}
+
+// ── The words ────────────────────────────────────────────────────────────────────────────────────────
+
+/** Whose the work or the agent becomes: "yours", or "Alex Chen's". */
+function finishUpdateWhose(name, mine) {
+  return mine || !name ? 'yours' : `${ name }'s`;
+}
+
+/**
+ * The sheet in one state, as blocks the sheet draws in order and the one control at its foot. `run` is
+ * finish-update.ts's state (or a preview's): `{ form, state, steps, done, failedAt, reason, tiles, choice, picked,
+ * changed, differ, me, undo, backTo }`.
+ *
+ * Blocks: `{ kind: 'text'|'secondary'|'heading'|'muted', text }`, `{ kind: 'facts', rows }`, `{ kind: 'loading', text }`,
+ * `{ kind: 'status', state, text, strong?, quote?, fix? }`, `{ kind: 'progress', value, max }` and
+ * `{ kind: 'chooser', label, hint, options: [{ value, label }], value }`. The face: `{ face: { id, label }, faceOff,
+ * busy, done, doneLabel, caret }`.
+ */
+export function finishUpdateSheet(run) {
+  const r = run || {};
+  const setup = r.form === 'setup';
+  const undo = r.undo !== undefined ? !!r.undo : FINISH_UPDATE_UNDO;
+  const choice = r.choice || { adopt: null, candidates: [], picked: '', hint: '', others: 0 };
+  const picked = choice.candidates.find((c) => c.userId === r.picked) || null;
+  const person = choice.candidates.length ? picked : choice.adopt;
+  const mine = !!person && !!r.me && person.userId === r.me;
+  const total = Math.max(1, (r.steps || []).length);
+  const step = Math.min(total, (r.done || 0) + 1);
+  const blocks = [];
+  const out = {
+    title: setup ? 'Finish setting up' : 'Finish the update', blocks, face: { id: 'finish', label: setup ? 'Finish setting up' : 'Finish the update' }, faceOff: false, busy: false, done: false, doneLabel: '', caret: [],
+  };
+  const options = choice.candidates.map((c) => ({ value: c.userId, label: c.username ? `${ c.name } (${ c.username })` : c.name }));
+  const head = () => {
+    if (setup) {
+      blocks.push({ kind: 'text', text: 'This step says whose the agent on this Rancher is.' });
+      blocks.push({ kind: 'secondary', text: person && !mine ? `It acts as ${ person.name }, with their access, until each person gets an agent of their own in a later update.` : 'It acts as you, with your access, until each person gets an agent of their own in a later update.' });
+
+      return;
+    }
+    blocks.push({ kind: 'text', text: 'This step says whose the work on this Rancher is.' });
+    blocks.push({ kind: 'secondary', text: person ? `From now on, each person who uses Workbench here sees only their own work. Everything here today becomes ${ finishUpdateWhose(person.name, mine) }.` : 'From now on, each person who uses Workbench here sees only their own work.' });
+  };
+  const chooser = () => {
+    if (!choice.candidates.length) {
+      return;
+    }
+    blocks.push(setup ? {
+      kind: 'chooser', label: 'Whose is the agent here?', hint: 'It acts as them, with their access.', options, value: r.picked || '',
+    } : {
+      kind: 'chooser', label: 'Whose is the work here today?', hint: choice.hint || 'The person who has used Workbench on this Rancher until now.', options, value: r.picked || '',
+    });
+  };
+  const counts = () => {
+    const rows = finishUpdateTileRows(r.tiles);
+
+    if (setup) {
+      return;
+    }
+    if (rows.length) {
+      // Before a pick the chooser has just asked whose it is: the tiles are "theirs", whoever is picked.
+      blocks.push({ kind: 'heading', text: person ? `What becomes ${ finishUpdateWhose(person.name, mine) }` : 'What becomes theirs' });
+      blocks.push({ kind: 'facts', rows });
+    }
+    if (choice.others > 0) {
+      blocks.push({ kind: 'muted', text: choice.others === 1 ? '1 other person who used Workbench here keeps what is theirs.' : `${ choice.others } other people who used Workbench here keep what is theirs.` });
+    }
+  };
+
+  switch (r.state) {
+  case 'loading':
+    blocks.push({ kind: 'loading', text: 'Checking what is on this Rancher…' });
+    out.faceOff = true;
+    break;
+  case 'could-not-plan':
+    blocks.push({
+      kind: 'status', state: 'error', text: 'Workbench could not check what is on this Rancher.', quote: finishUpdateQuote(r.reason), fix: 'Nothing has changed.',
+    });
+    out.face = { id: 'plan', label: 'Try again' };
+    break;
+  case 'planned':
+  case 'choose':
+  case 'changed':
+    if (r.changed || r.state === 'changed') {
+      blocks.push({ kind: 'status', state: 'info', text: 'Something changed while this was open. The numbers are new.' });
+    }
+    head();
+    chooser();
+    counts();
+    out.faceOff = choice.candidates.length > 0 && !picked;
+    break;
+  case 'running':
+    if (setup) {
+      blocks.push({ kind: 'status', state: 'running', text: 'Finishing setup…' });
+    } else {
+      blocks.push({
+        kind: 'status', state: 'running', text: 'Finishing the update…', fix: `Step ${ step } of ${ total }. Keep this page open until it's done.`,
+      });
+      blocks.push({ kind: 'progress', value: r.done || 0, max: total });
+    }
+    out.face = { id: 'finish', label: 'Finishing…' };
+    out.busy = true;
+    break;
+  case 'done':
+    if (setup) {
+      blocks.push({
+        kind: 'status', state: 'ok', strong: true, text: 'Workbench is set up.', fix: person && !mine ? `The agent here acts as ${ person.name }.` : 'The agent here acts as you.',
+      });
+    } else {
+      const line = finishUpdateTilesLine(r.tiles);
+
+      blocks.push({
+        kind: 'status', state: 'ok', strong: true, text: 'The update is finished.', fix: line ? `Everything is where it was: ${ line }.` : 'Everything is where it was.',
+      });
+      out.caret = undo ? [{ id: 'undo', label: 'Undo this step' }] : [];
+    }
+    out.face = { id: 'close', label: 'Finished' };
+    out.done = true;
+    out.doneLabel = 'Finished';
+    break;
+  case 'counts-differ': {
+    const d = r.differ;
+    const words = d ? FINISH_UPDATE_COUNT_WORDS[d.kind] || [d.kind, d.kind] : null;
+    const which = d ? `${ finishUpdateCount(d.before, words[0], words[1]) } before, ${ d.after } now. ` : '';
+
+    blocks.push({
+      kind: 'status', state: 'warn', strong: true, text: 'Something is not where it was.', fix: undo ? `${ which }Undo puts everything back as it was. Nothing has been deleted.` : `${ which }Nothing has been deleted.`,
+    });
+    out.face = undo ? { id: 'undo-confirmed', label: 'Undo' } : { id: 'close', label: 'Close' };
+    break;
+  }
+  case 'failed':
+    if (setup) {
+      blocks.push({
+        kind: 'status', state: 'error', strong: true, text: 'Setup didn\'t finish.', quote: finishUpdateQuote(r.reason), fix: 'Nothing was changed. Try again.',
+      });
+    } else {
+      const at = r.failedAt || step;
+
+      blocks.push({
+        kind: 'status', state: 'error', strong: true, text: `The update stopped at step ${ at } of ${ total }.`, quote: finishUpdateQuote(r.reason), fix: `Nothing was lost. Try again carries on from step ${ at }.`,
+      });
+      // Offered at any step, as design 2.1 draws it: a step that stopped partway may have finished some of its items.
+      if (undo) {
+        out.caret = [{ id: 'undo', label: 'Undo the steps that finished' }];
+      } else if (!undo && r.backTo) {
+        out.caret = [{ id: 'go-back', label: `Go back to ${ r.backTo }…`, version: r.backTo }];
+      }
+    }
+    out.face = { id: 'finish', label: 'Try again' };
+    break;
+  case 'undo':
+  case 'undoing':
+  case 'undone':
+    blocks.push({ kind: 'status', state: 'warn', text: 'Undo goes back to how Workbench worked before this step. Nothing is deleted.' });
+    out.face = { id: 'undo-confirmed', label: r.state === 'undoing' ? 'Undoing…' : 'Undo' };
+    out.busy = r.state === 'undoing';
+    if (r.state === 'undone') {
+      out.face = { id: 'close', label: 'Undone' };
+      out.done = true;
+      out.doneLabel = 'Undone';
+    }
+    break;
+  case 'undo-failed':
+    blocks.push({
+      kind: 'status', state: 'error', strong: true, text: 'Undo didn\'t finish.', quote: finishUpdateQuote(r.reason), fix: 'Nothing was deleted. Try again carries on.',
+    });
+    out.face = { id: 'undo-confirmed', label: 'Try again' };
+    break;
+  case 'someone-finished':
+    blocks.push({ kind: 'status', state: 'info', text: 'Someone finished this while it was open.' });
+    out.face = { id: 'close', label: 'Finished' };
+    out.done = true;
+    out.doneLabel = 'Finished';
+    break;
+  default:
+    break;
+  }
+
+  return out;
+}
+
+/**
+ * The setup gate's `finish` card (design review R2-B1, R2-B4, R3.1, R3-B1): its heading, text, face, caret and the
+ * note B copies. `admin` says which form; `backTo` is the version Go back offers, '' for none; `link` is My Work's
+ * address on this Rancher.
+ */
+export function finishUpdateCard({
+  form = 'needed', admin = false, backTo = '', link = '',
+} = {}) {
+  const setup = form === 'setup';
+  const back = admin && backTo ? [{ id: 'go-back', label: `Go back to ${ backTo }…`, version: backTo }] : [];
+
+  if (admin) {
+    return setup ? {
+      heading: 'One step left to set up Workbench', text: 'Workbench keeps each person\'s work separate. For now this Rancher has one agent, and it acts as one person, with their access. This step says who.', face: { id: 'finish', label: 'Finish setting up' }, menu: back, note: '',
+    } : {
+      heading: 'One step left to finish this update', text: 'Workbench now keeps each person\'s work separate. This step says whose the work here is. Until then, Workbench shows you none of it.', face: { id: 'finish', label: 'Finish the update' }, menu: back, note: '',
+    };
+  }
+  const menu = [{ id: 'copy', label: 'Copy a note for your administrator' }, { id: 'back', label: 'Back to Rancher' }];
+
+  return setup ? {
+    heading: 'Workbench is being set up', text: 'An administrator needs to finish setting it up, on any Workbench page.', face: { id: 'retry', label: 'Try again' }, menu, note: `Workbench on this Rancher needs one more step to finish setting up. Could you open ${ link }? It shows the step.`,
+  } : {
+    heading: 'Workbench is finishing an update', text: 'An administrator needs to finish it, on any Workbench page.', face: { id: 'retry', label: 'Try again' }, menu, note: `Workbench on this Rancher needs one more step to finish its update. Could you open ${ link }? It shows the step.`,
+  };
+}
+
+/** The ready card's line before Continue (design review R3-B1): with `setup`, it names the step Continue opens. */
+export function finishUpdateReadyLine(form) {
+  return form === 'setup' ? 'Next, say whose the agent here is. Then connect GitHub so My Work can list your pull requests and issues.' : 'Next, connect GitHub so My Work can list your pull requests and issues.';
+}
+
+/** The agent panel's waiting state (design review R2-B2, R3-B1), for P2.13 part 2's AgentPanel. */
+export function finishUpdatePanel(form) {
+  return form === 'setup' ? {
+    text: 'The agent is waiting for Workbench\'s setup to be finished.', fix: 'That step says whose the agent is.', face: { id: 'finish', label: 'Finish setting up' },
+  } : {
+    text: 'The agent is waiting for Workbench\'s update to be finished.', fix: 'Nothing here is lost.', face: { id: 'finish', label: 'Finish the update' },
+  };
+}
+
+/** The version section's `finish` state (design 2.1): its status, its line and its face, and the line when a newer version waits. */
+export function finishUpdateVersion(form, version) {
+  return form === 'setup' ? {
+    status: 'One step left', text: 'One more step says whose the agent on this Rancher is.', fix: '', face: { id: 'finish', label: 'Finish setting up' }, bell: 'Workbench needs one more step to finish setting up.', newer: 'Finish setting up before installing a newer version.',
+  } : {
+    status: 'One step left', text: 'One more step says whose the work on this Rancher is.', fix: 'Until then Workbench works as it did.', face: { id: 'finish', label: 'Finish the update' }, bell: `Workbench ${ version } needs one more step to finish its update.`, newer: 'Finish this update before installing the next one.',
+  };
+}
+
+/** The FYI item when someone else's Finish adopted this person (design S9, design review R3-B1). */
+export function finishUpdateFinishedBy(finishedBy) {
+  const name = String(finishedBy?.name || '').trim() || 'An administrator';
+
+  return finishedBy?.setup ? `${ name } finished setting up Workbench. The agent here acts as you.` : `${ name } finished Workbench's update. The work that was here is yours.`;
+}
+
+// ── Previews ─────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The run `?finish-preview=<state>` (and `setup-<state>`) draws: what a Rancher with A's work and two other people
+ * would give in that state, run through the same words, so each state can be captured without a cluster. Null for an
+ * id that is not one. A preview changes what is drawn and nothing else.
+ */
+export function finishUpdatePreview(id) {
+  const asked = String(id || '');
+  const setup = asked.startsWith('setup-');
+  const state = setup ? asked.slice(6) : asked;
+
+  if (!(setup ? FINISH_UPDATE_SETUP_STATES : FINISH_UPDATE_STATES).includes(state)) {
+    return null;
+  }
+  const choose = state === 'choose';
+  const steps = ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'].map((name) => ({ name, hash: '' }));
+  const candidates = setup ? [
+    {
+      userId: 'u-dana', name: 'Dana Shah', username: 'dshah', preselected: true,
+    },
+    {
+      userId: 'u-alex', name: 'Alex Chen', username: 'achen', preselected: false,
+    },
+  ] : [
+    {
+      userId: 'u-alex', name: 'Alex Chen', username: 'achen', preselected: false,
+    },
+    {
+      userId: 'u-dana', name: 'Dana Shah', username: 'dshah', preselected: false,
+    },
+  ];
+  const choice = {
+    adopt: setup ? { userId: 'u-dana', name: 'Dana Shah' } : { userId: 'u-alex', name: 'Alex Chen' }, candidates: choose ? candidates : [], picked: '', hint: '', others: setup ? 0 : 2,
+  };
+
+  return {
+    form:     setup ? 'setup' : 'needed',
+    state,
+    steps:    setup ? steps.slice(0, 1) : steps,
+    done:     state === 'running' ? 1 : state === 'failed' ? 2 : 0,
+    failedAt: state === 'failed' ? 3 : 0,
+    reason:   state === 'could-not-plan' ? 'dev-api answered 503: no endpoints available for service "dev-api"' : state === 'failed' ? 'The store dev-u-u-alex/secrets could not be written: the apiserver answered 409.' : state === 'undo-failed' ? 'The record could not be put back: the apiserver answered 409.' : '',
+    tiles:    setup ? {} : {
+      workspaces: 26, conversations: 59, notes: 214, automations: 5, connections: 9,
+    },
+    choice,
+    picked:  choose && setup ? 'u-dana' : '',
+    changed: state === 'changed',
+    differ:  state === 'counts-differ' ? { kind: 'notes', before: 214, after: 213 } : null,
+    // A's sheet says "yours"; the chooser is D's, with two people and nobody named (design 2.1).
+    me:      setup || choose ? 'u-dana' : 'u-alex',
+    backTo:  '0.3.899',
+    preview: asked,
+  };
+}

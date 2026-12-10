@@ -60,6 +60,7 @@ import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs'
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 import { MU_P1 } from './multiuser-p1-share.mjs';
+import { MU_P2 } from './multiuser-p2-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -767,7 +768,7 @@ test('the size budget holds, and dev-api and external-services-api carry none of
 
   // 70 KB since C4a, 80 KB since C4b (tests/ui-aggregator-api-size.test.mjs says why).
   // 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why).
-  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length - MU_P1.aggregator < 92_000, 'ui-aggregator-api');
+  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length - MU_P1.aggregator - MU_P2.aggregator < 92_000, 'ui-aggregator-api');
   assert.ok(JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length < 350_000, 'external-services-api');
   assert.ok(devApiAsSent() < 900_000, 'dev-api');
   // As B4c left it, but for C3's caller gate, C4a's callers' writes and C4b's automation writes, which

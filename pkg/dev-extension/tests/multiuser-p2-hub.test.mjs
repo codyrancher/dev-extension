@@ -1,0 +1,237 @@
+// Multi-user phase 2's hub and lists per person (P2.6, S19; designs/multi-user/phase2-plan.md 2.5 and 2.6): each
+// person's watch of a topic is their own, the topics shared in meaning keep one, and the conversation list, the guard
+// and the credential asks say whose a row is by the same rule. server.mjs's own functions, sliced out as they ship.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { routeGuardFor } from '../dev-api/route-guard.mjs';
+import { objectOwnerFor } from '../dev-api/object-owner.mjs';
+import { credentialAskList } from '../dev-api/credential-asks.mjs';
+
+const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
+const A = 'local---u-a';
+const C = 'local---u-c';
+const AGENT = 'local---u-admin';
+
+function slice(name) {
+  const start = server.search(new RegExp(`^(async )?function ${ name }\\(`, 'm'));
+  const end = server.indexOf('\n}\n', start);
+
+  assert.ok(start >= 0 && end > start, `server.mjs has no ${ name }`);
+
+  return server.slice(start, end + 2);
+}
+
+function line(prefix) {
+  const at = server.indexOf(`\n${ prefix }`) + 1;
+
+  assert.ok(at > 0, `server.mjs has no ${ prefix }`);
+
+  return server.slice(at, server.indexOf('\n', at));
+}
+
+function built(stubs, code, names) {
+  const keys = Object.keys(stubs);
+
+  // eslint-disable-next-line no-new-func
+  return new Function(...keys, `${ code }\nreturn { ${ names.join(', ') } };`)(...keys.map((k) => stubs[k]));
+}
+
+/** The hub's join, its watches in a Map, each loop's reads counted by key and never run. */
+function hub() {
+  const watches = new Map();
+  const pumped = [];
+  const { join } = built({
+    watches,
+    watchableEvery: () => 1000,
+    pump:           (w) => pumped.push(w.key),
+    scheduleWatch:  () => {},
+    hubReadIn:      () => 0,
+    watchDelay:     () => 1000,
+    HUB_LINGER_MS:  1000,
+  }, [line('const HUB_SHARED'), slice('hubKey'), slice('join')].join('\n'), ['join']);
+  const client = (owner) => ({
+    owner, req: { owner }, topics: new Set(), sent: [], send(text) {
+      this.sent.push(text);
+    },
+  });
+
+  return {
+    watches, pumped, join, client,
+  };
+}
+
+test('each person\'s topic is a watch of its own, read with their request; a shared topic is one watch (pm B3)', () => {
+  const h = hub();
+  const a = h.client(A);
+  const c = h.client(C);
+
+  for (const topic of ['/conversations', `/prefs/${ A }`, '/secrets/asks', '/vpn', '/agent-seed/rollout', '/registrar', '/system/health', '/live']) {
+    h.join(a, topic);
+    h.join(c, topic);
+  }
+  const of = (topic) => [...h.watches.values()].filter((w) => w.path === topic);
+
+  for (const topic of ['/conversations', '/secrets/asks', '/vpn', '/agent-seed/rollout']) {
+    assert.equal(of(topic).length, 2, topic);
+    assert.deepEqual(of(topic).map((w) => w.req.owner), [A, C], `${ topic }: each loop reads as its own subscriber`);
+  }
+  for (const topic of ['/registrar', '/system/health', '/live']) {
+    assert.equal(of(topic).length, 1, topic);
+    assert.equal(of(topic)[0].subs.size, 2);
+  }
+  // A query string does not make a shared topic personal.
+  h.join(a, '/system/health?x=1');
+  h.join(c, '/system/health?x=1');
+  assert.equal(of('/system/health?x=1').length, 1);
+});
+
+test('HUB_SHARED is the plan\'s list, and each of its topics is answered without reading who asks', () => {
+  const shared = built({}, line('const HUB_SHARED'), ['HUB_SHARED']).HUB_SHARED;
+
+  assert.deepEqual([...shared].sort(), ['/browser/contexts', '/github/signin', '/live', '/registrar', '/system/health', '/system/stats']);
+  // Byte for byte the same answer to A and C: each route's handler takes no request, and what it calls reads no person.
+  for (const topic of shared) {
+    const pattern = `['GET', /^${ topic.replace(/\//g, '\\/') }$/, async() => `;
+    const at = server.indexOf(pattern);
+
+    assert.ok(at > 0, `${ topic } is served by a handler that takes no request`);
+    const called = /^(\w+)\(\)/.exec(server.slice(at + pattern.length))?.[1];
+
+    if (called && called !== 'systemHealth') {
+      assert.doesNotMatch(slice(called), /personOf|personActing|callerRequest|ownerOfCaller|secretOwnerOf/, called);
+    }
+  }
+});
+
+/** Rows of every kind: stamped, a workspace's unstamped, a drawer's unstamped, an orphan's. */
+const rows = {
+  'p-lte-a-1': { id: 'p-lte-a-1', workspace: 'lte-a', owner: A, changedAt: '3' },
+  'p-lte-a-2': { id: 'p-lte-a-2', workspace: 'lte-a', changedAt: '2' },
+  'p-lte-c-1': { id: 'p-lte-c-1', workspace: 'lte-c', changedAt: '1' },
+  'agent-1':   { id: 'agent-1', workspace: '', changedAt: '0' },
+  'p-lte-x-1': { id: 'p-lte-x-1', workspace: 'lte-gone', changedAt: '0' },
+};
+const instances = {
+  'lte-a': { metadata: { name: 'lte-a', labels: { 'dev.rancher.io/owner': A } } },
+  'lte-c': { metadata: { name: 'lte-c', labels: { 'dev.rancher.io/owner': C } } },
+};
+
+function lists() {
+  const people = {
+    [A]:     { owner: A, names: [A, 'github---1'] },
+    [C]:     { owner: C, names: [C] },
+    [AGENT]: { owner: AGENT, names: [AGENT] },
+  };
+
+  return built({
+    conversationDoc: async() => ({ items: rows }),
+    routeGuard:      { caller: async(req) => ({ admin: req.who === AGENT }) },
+    personOf:        async(req) => people[req.who],
+    kubeList:        () => ({ items: Object.values(instances) }),
+    k8s:             async() => ({ items: [] }),
+    INSTANCES:       '',
+    people:          { agent: async() => ({ owner: AGENT }) },
+    freshness:       () => ({}),
+  }, [slice('conversationOwnersOf'), slice('conversationsAnswer')].join('\n'), ['conversationsAnswer', 'conversationOwnersOf']);
+}
+
+test('the list shows each person their rows: stamped, their workspace\'s, and the drawer\'s for the agent pod\'s person', async() => {
+  const { conversationsAnswer } = lists();
+  const ids = async(who) => (await conversationsAnswer(new URL('http://x/conversations'), { who })).conversations.map((c) => c.id);
+
+  assert.deepEqual(await ids(A), ['p-lte-a-1', 'p-lte-a-2']);
+  assert.deepEqual(await ids(C), ['p-lte-c-1']);
+  // The agent pod's person (an administrator here) has the drawer's, and the rows nobody owns.
+  assert.deepEqual(await ids(AGENT), ['agent-1', 'p-lte-x-1']);
+  // dev-api's own refresh, with no request, has every row.
+  assert.equal((await conversationsAnswer(new URL('http://x/conversations'))).conversations.length, 5);
+});
+
+test('the guard says whose an unstamped row is by the list\'s rule, and C is kept out of A\'s at enforce', async() => {
+  const { conversationOwnersOf } = lists();
+  const ownerOf = await conversationOwnersOf();
+  const of = objectOwnerFor({ instance: async(name) => instances[name] || null, row: async(id) => rows[id] || null, agent: async() => AGENT });
+
+  for (const id of ['p-lte-a-1', 'p-lte-a-2', 'p-lte-c-1', 'agent-1']) {
+    assert.equal((await of('conv', id)).owner, ownerOf(rows[id]), id);
+  }
+  const g = routeGuardFor({
+    classify:  (req) => req.caller,
+    objectOf:  of,
+    ownerUser: async(owner) => owner.slice('local---'.length),
+    tables:    () => [[
+      ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/screen$/, null, 'p:conv1'],
+      ['GET', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, null, 'p:prefs1'],
+    ]],
+    setting:          () => 'enforce',
+    workspaceSetting: () => '',
+    shape:            (p) => p,
+    log:              () => {},
+  });
+  const person = (owner) => ({
+    caller: {
+      class: 'person', names: [owner], admin: false, username: owner.slice('local---'.length), namespace: '',
+    },
+  });
+
+  assert.equal(await g.check(person(A), 'GET', '/conversations/p-lte-a-2/screen'), null);
+  assert.equal((await g.check(person(C), 'GET', '/conversations/p-lte-a-2/screen'))?.status, 403);
+  assert.equal((await g.check(person(C), 'GET', '/conversations/agent-1/screen'))?.status, 403, 'the drawer is the agent pod\'s person\'s');
+  assert.equal((await g.check(person(C), 'GET', `/prefs/${ A }`))?.status, 403);
+  assert.equal(await g.check(person(C), 'GET', `/prefs/${ C }`), null);
+  // A join is checked as the GET it stands for: C's subscription to A's preferences is answered `{ t, e }`.
+  const sent = [];
+  const { joinGuarded } = built({
+    routeGuard: { topic: (req, p) => g.check(req, 'GET', p), enforcing: () => true },
+    join:       () => sent.push('joined'),
+    hubKey:     (client, p) => p,
+  }, slice('joinGuarded'), ['joinGuarded']);
+  const subscribe = async(who, topic) => {
+    joinGuarded({
+      req: person(who), topics: new Set(), alive: true, send: (text) => sent.push(JSON.parse(text)),
+    }, topic);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+
+  await subscribe(C, `/prefs/${ A }`);
+  await subscribe(C, `/prefs/${ C }`);
+  assert.deepEqual(sent.map((s) => (typeof s === 'string' ? s : Object.keys(s).sort().join())), ['e,t', 'joined']);
+});
+
+test('C\'s POST /conversations into A\'s workspace is 403; into C\'s own it goes on', async() => {
+  const went = Object.assign(new Error('went on'), { status: 0 });
+  const { conversationCreate } = built({
+    conversationRequest: (body) => body,
+    wsDeletingNames:     () => new Set(),
+    personOf:            async(req) => ({ owner: req.who, names: [req.who] }),
+    installationNamed:   async(name) => instances[name] || null,
+    failure:             (status, message) => Object.assign(new Error(message), { status }),
+    locationSlug:        () => 'chat',
+    launchOfAsk:         async() => {
+      throw went;
+    },
+  }, slice('conversationCreate'), ['conversationCreate']);
+  const refused = await conversationCreate({ workspace: 'lte-a', cli: 'claude' }, { who: C }).catch((e) => e);
+
+  assert.equal(refused.status, 403);
+  assert.equal(refused.message, 'This workspace isn\'t yours.');
+  assert.equal(await conversationCreate({ workspace: 'lte-c', cli: 'claude' }, { who: C }).catch((e) => e), went);
+  assert.equal(await conversationCreate({ workspace: 'lte-a', cli: 'claude' }, { who: A }).catch((e) => e), went);
+  // dev-api's own (no request) and a workspace nobody owns go on as before.
+  assert.equal(await conversationCreate({ workspace: 'lte-a', cli: 'claude' }).catch((e) => e), went);
+  assert.equal(await conversationCreate({ workspace: 'lte-live', cli: 'claude' }, { who: C }).catch((e) => e), went);
+});
+
+test('the credential asks: each person sees theirs, by any of their names; the route hands the person\'s names', () => {
+  const at = new Date().toISOString();
+  const asks = [{ service: 'jira', owner: A, at }, { service: 'github', owner: 'github---1', at }, { service: 'jira', owner: C, at }];
+
+  assert.deepEqual(credentialAskList(asks, Date.now(), [A, 'github---1']).asks.map((a) => a.service), ['jira', 'github']);
+  assert.deepEqual(credentialAskList(asks, Date.now(), [C]).asks.map((a) => a.owner), [C]);
+  assert.equal(credentialAskList(asks, Date.now()).asks.length, 3, 'dev-api\'s own check sees every ask');
+  assert.match(server, /return credentialAskList\(credentialAsks, Date\.now\(\), \[person\?\.owner, \.\.\.\(person\?\.names \|\| \[\]\)\]\.filter\(Boolean\)\);/);
+});

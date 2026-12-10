@@ -4,13 +4,16 @@
 // workspace, and a workspace's owner is its Installation's `dev.rancher.io/owner` label, the one record of who made
 // it, so most of this is "which workspace is this":
 //   - `ws`: the workspace itself;
-//   - `conv`: a workspace's conversation (`p-<ws>[_<location>]-<n>`) is the workspace's; a drawer conversation
-//     (`agent-<n>`) has no owner until phase 2 gives each person their own agent pod;
+//   - `conv`: since multi-user phase 2 (2.6), conversationOwner(row): the row's stamped `owner`; else a workspace's
+//     conversation (`p-<ws>[_<location>]-<n>`) is the workspace's, and a drawer conversation (`agent-<n>`) is the
+//     person the agent pod acts for (before Finish, the legacy record's), so a drawer conversation is nobody's only
+//     when the agent pod is;
 //   - `tool`: `<ws>/<kind>` is the workspace's;
 //   - `share`: a built site under a workspace's tree is the workspace's;
 //   - `media`: a workspace's artifacts are the workspace's, and a set kept after its workspace was deleted has no
 //     owner left to name, so it is nobody's;
-//   - `prefs`: a person's preferences are named by their owner, so the name is the owner.
+//   - `prefs`: a person's preferences are named by their owner, so the name is the owner;
+//   - `auto`: a person's automation, named by its owner as preferences are (phase 2, `/automations/<owner>/<name>`).
 //
 // `exists` says whether the object (for a workspace's objects, the workspace) is there; the guard answers an absent
 // object and somebody else's the same, so it is never told apart in an answer, only counted. Except to an
@@ -28,6 +31,7 @@ export const OBJECT_OWNER_KINDS = {
   conv:  'conversation',
   tool:  'tool',
   prefs: 'preferences',
+  auto:  'automation',
   share: 'share',
   media: 'media',
 };
@@ -52,21 +56,33 @@ export function objectOwnerWorkspace(kind, a, b) {
 
 /**
  * `of(kind, a, b)`: `{ kind, workspace, exists, owner }` for the object a route names. `instance(name)` answers
- * the Installation, or null when there is none; a read that fails counts as none.
+ * the Installation, or null when there is none; a read that fails counts as none. `row(id)` answers a conversation's
+ * row (its stamped `owner`), and `agent()` the owner the agent pod acts for, for an unstamped drawer conversation.
  */
-export function objectOwnerFor({ instance }) {
+export function objectOwnerFor({ instance, row = () => null, agent = () => '' }) {
   return async function of(kind, a, b) {
-    if (kind === 'prefs') {
+    if (kind === 'prefs' || kind === 'auto') {
       return {
         kind, workspace: '', exists: true, owner: String(a || ''),
       };
     }
     const workspace = objectOwnerWorkspace(kind, a, b);
+    const stamped = kind === 'conv' ? String((await Promise.resolve(row(String(a || ''))).catch(() => null))?.owner || '') : '';
 
-    if (!workspace) {
-      // A drawer conversation exists for all the guard can tell; a kept set may or may not, and is nobody's either way.
+    if (stamped) {
+      // Stamped at conversationCreate, which refuses a workspace the caller does not own, so it is the workspace's
+      // owner too; a deleted workspace's conversation stays its person's.
       return {
-        kind, workspace: '', exists: kind === 'conv' && isDrawerConversationId(String(a || '')), owner: '',
+        kind, workspace, exists: true, owner: stamped,
+      };
+    }
+    if (!workspace) {
+      // A drawer conversation exists for all the guard can tell, and is the agent pod's person's; a kept set may or
+      // may not exist, and is nobody's either way.
+      const drawer = kind === 'conv' && isDrawerConversationId(String(a || ''));
+
+      return {
+        kind, workspace: '', exists: drawer, owner: drawer ? String(await Promise.resolve(agent()).catch(() => '') || '') : '',
       };
     }
     const found = await Promise.resolve(instance(workspace)).catch(() => null);

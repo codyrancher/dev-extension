@@ -120,7 +120,8 @@ export const SITES = {
   'api.ts:ensureVersioned':                           ['install'],
   'api.ts:reconcileApiMounts':                        ['install'],
   'api.ts:rollDeployment':                            ['install'],
-  'api.ts:saveSecrets':                               ['aggregator'],
+  // Since multi-user P2.13 dev-api's PATCH /me/secrets first, and the aggregator's store write on a dev-api without it.
+  'api.ts:saveSecrets':                               ['dev-api', 'aggregator'],
   'api.ts:saveSecretsViaSteve':                       ['fallback'],
   'api.ts:setCloudCredentialPropagate':               ['aggregator'],
   'api.ts:setCloudCredentialPropagateViaSteve':       ['fallback'],
@@ -182,6 +183,10 @@ export const SITES = {
   'credential.ts:writeSecret':                        ['aggregator'],
   'credential.ts:writeSecretViaSteve':                ['fallback'],
   'ensure.ts:replaceIfStale':                         ['install'],
+  // Multi-user P2.13 part 3: Finish the update plans, applies and restores each step left, as the person.
+  'finish-update.ts:planFinish':                      ['dev-api'],
+  'finish-update.ts:pressFinish':                     ['dev-api'],
+  'finish-update.ts:pressUndo':                       ['dev-api'],
   'github-store.ts:markReady':                        ['dev-api'],
   'github-store.ts:refreshGithub':                    ['dev-api'],
   'github-store.ts:setBoardStatus':                   ['dev-api'],

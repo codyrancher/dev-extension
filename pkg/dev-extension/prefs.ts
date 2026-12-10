@@ -4,10 +4,12 @@
 // workspaces from - a Rancher HA install, a static site. Rather than guess which, the person
 // says, in Settings, and the sidebar and the Create page offer only those. Kept per person in
 // a ConfigMap of their own in dev-system, beside their secrets, for the same reason the secrets
-// are per person: a colleague's clutter is not yours to tidy.
+// are per person: a colleague's clutter is not yours to tidy. Since multi-user phase 2 in their
+// own namespace once Finish moved it (api.ts personDocPlace), and under their name from before
+// phase 2 while only that one exists.
 
 import {
-  devFetch, currentOwner, DEV_SYSTEM_NAMESPACE, DEV_API, clusterBase,
+  devFetch, personDocPlace, DEV_API, clusterBase,
 } from './api';
 import { watch as watchPath, pushed } from './events';
 import { setPrefsProbe } from './page-calls';
@@ -102,9 +104,11 @@ const BASE = clusterBase('local');
 /** dev-api's preferences route by its service proxy; devFetch sends a write to it through ui-aggregator-api. */
 const DEV_API_PREFS = `${ DEV_API }/prefs/`;
 
-async function prefsName(): Promise<string> {
-  return `dev-prefs-${ await currentOwner() }`;
-}
+/** Where the person's preferences are (api.ts personDocPlace): `owner` names them on dev-api's route and topic. */
+type Place = { owner: string; namespace: string; name: string };
+
+/** The kept copy's key for a place. */
+const keyOf = (place: Place) => `${ place.namespace }/${ place.name }`;
 
 /**
  * How long this tab trusts the preferences it last read or wrote while nothing is pushing them.
@@ -115,7 +119,7 @@ async function prefsName(): Promise<string> {
  */
 const PREFS_KEEP_MS = 5 * 60_000;
 
-/** The stored document as last read, written or pushed, by ConfigMap name; a read in flight is shared. */
+/** The stored document as last read, written or pushed, by `<namespace>/<name>`; a read in flight is shared. */
 const kept = new Map<string, { prefs: Json; at: number }>();
 const reading = new Map<string, Promise<Json>>();
 
@@ -138,23 +142,25 @@ let heardAt = '';
  * The stored document, read now through Steve and kept. Rejects when nothing was read - a failure, or a
  * person with no preferences saved yet, which this cannot tell from one - so that is never kept.
  */
-function readStored(name: string): Promise<Json> {
-  if (!reading.has(name)) {
-    reading.set(name, devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ name }`).then((found) => {
+function readStored(place: Place): Promise<Json> {
+  const key = keyOf(place);
+
+  if (!reading.has(key)) {
+    reading.set(key, devFetch(`${ BASE }/v1/configmaps/${ place.namespace }/${ place.name }`).then((found) => {
       const text = found?.data?.['prefs.json'];
 
       if (typeof text !== 'string') {
-        throw new Error(`${ name } has no preferences`);
+        throw new Error(`${ place.name } has no preferences`);
       }
       const prefs = storedPrefs(text);
 
-      kept.set(name, { prefs, at: Date.now() });
+      kept.set(key, { prefs, at: Date.now() });
 
       return prefs;
-    }).finally(() => reading.delete(name)));
+    }).finally(() => reading.delete(key)));
   }
 
-  return reading.get(name) as Promise<Json>;
+  return reading.get(key) as Promise<Json>;
 }
 
 /** A stored text as an object; one that does not parse is no preferences. */
@@ -174,8 +180,8 @@ function view(base: Json): DevPrefs {
 }
 
 /** Tell everyone listening what the preferences are now - only once there is a copy, so nobody is handed a blank. */
-function tell(name: string): void {
-  const held = kept.get(name);
+function tell(key: string): void {
+  const held = kept.get(key);
 
   if (!held) {
     return;
@@ -194,26 +200,28 @@ function tell(name: string): void {
  * document after every PATCH, and the kept copy and every listener move with it. With no socket the
  * same document is read through Steve on the keep's cadence, as readPrefs did.
  */
-function follow(name: string): void {
+function follow(place: Place): void {
   if (followed) {
     return;
   }
-  followed = name;
-  watchPath(`/prefs/${ name.slice('dev-prefs-'.length) }`, (value) => {
+  const key = keyOf(place);
+
+  followed = key;
+  watchPath(`/prefs/${ place.owner }`, (value) => {
     if (!value?.prefs || typeof value.prefs !== 'object' || Array.isArray(value.prefs)) {
       return;
     }
-    kept.set(name, { prefs: value.prefs, at: Date.now() });
+    kept.set(key, { prefs: value.prefs, at: Date.now() });
     heard++;
     heardAt = new Date().toISOString();
-    tell(name);
-  }, { every: PREFS_KEEP_MS, read: () => readStored(name).then((prefs) => ({ prefs })) });
+    tell(key);
+  }, { every: PREFS_KEEP_MS, read: () => readStored(place).then((prefs) => ({ prefs })) });
 }
 
 /** Hear every change to the preferences, this tab's or another's, for as long as the returned stop is not called. */
 export function onPrefs(listener: (prefs: DevPrefs) => void): () => void {
   listeners.add(listener);
-  prefsName().then(follow).catch(() => {});
+  personDocPlace('prefs').then(follow).catch(() => {});
 
   return () => {
     listeners.delete(listener);
@@ -221,17 +229,17 @@ export function onPrefs(listener: (prefs: DevPrefs) => void): () => void {
 }
 
 export async function readPrefs(): Promise<DevPrefs> {
-  const name = await prefsName();
+  const place = await personDocPlace('prefs');
 
-  follow(name);
-  const held = kept.get(name);
+  follow(place);
+  const held = kept.get(keyOf(place));
 
-  if (held && (pushed(`/prefs/${ name.slice('dev-prefs-'.length) }`) || Date.now() - held.at < PREFS_KEEP_MS)) {
+  if (held && (pushed(`/prefs/${ place.owner }`) || Date.now() - held.at < PREFS_KEEP_MS)) {
     return view(held.prefs);
   }
 
   // A read that failed is no preferences for this call, and is not kept: the next call asks again.
-  return view(await readStored(name).catch(() => ({})));
+  return view(await readStored(place).catch(() => ({})));
 }
 
 /**
@@ -253,24 +261,25 @@ function prefsOf(stored: Json): DevPrefs {
  * replaced. A dev-api from before step 13 answers 404, which is shown; the page's roll replaces it first.
  */
 export async function patchPrefs(ops: PrefsOp[]): Promise<DevPrefs> {
-  const owner = await currentOwner();
-  const name = `dev-prefs-${ owner }`;
+  // The owner the preferences are read under, so dev-api writes where this page reads (P2.11, P2.13).
+  const place = await personDocPlace('prefs');
+  const key = keyOf(place);
 
-  follow(name);
+  follow(place);
   sending.push(ops);
-  tell(name);
+  tell(key);
   try {
-    const written = await devFetch(`${ DEV_API_PREFS }${ owner }`, { method: 'PATCH', body: JSON.stringify({ ops }) });
+    const written = await devFetch(`${ DEV_API_PREFS }${ place.owner }`, { method: 'PATCH', body: JSON.stringify({ ops }) });
 
     if (written?.prefs && typeof written.prefs === 'object') {
-      kept.set(name, { prefs: written.prefs, at: Date.now() });
+      kept.set(key, { prefs: written.prefs, at: Date.now() });
     }
   } finally {
     sending.splice(sending.indexOf(ops), 1);
-    tell(name);
+    tell(key);
   }
 
-  return view(kept.get(name)?.prefs || {});
+  return view(kept.get(key)?.prefs || {});
 }
 
 /*

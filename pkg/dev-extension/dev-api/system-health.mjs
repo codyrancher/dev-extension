@@ -263,6 +263,25 @@ export function systemHealthImages(apps, instances, name) {
 }
 
 /**
+ * Multi-user phase 2's fields (P2.3, 2.8): `update.finish`, 'needed' or 'setup' while a migration in the registry is
+ * not applied and '' once each is; `people`, whether external-services-api can read each person's store; `env`, whether
+ * dev-api still carries DEV_SECRET_OWNER, which R2 deletes; `drift`, a line per kept copy changed after its copy. A
+ * person whose store cannot be read, and any drift, asks for attention.
+ */
+export function systemHealthPeople({
+  migrations, nothingToAdopt = false, people, secretOwner = false, drift,
+} = {}) {
+  const open = Array.isArray(migrations) ? migrations.some((m) => !m?.applied) : false;
+
+  return {
+    update: { finish: open ? (nothingToAdopt ? 'setup' : 'needed') : '' },
+    people: Array.isArray(people) ? people.map((p) => ({ owner: String(p.owner || ''), name: String(p.name || ''), storeReadable: !!p.storeReadable })) : null,
+    env:    { secretOwner: !!secretOwner },
+    drift:  Array.isArray(drift) ? drift.map(String) : [],
+  };
+}
+
+/**
  * The whole document from what was read. Each input may be null when it could not be read, which is
  * `unknown` rather than `down`: a failed read is not evidence.
  */
@@ -293,6 +312,7 @@ export function systemHealthOf(input) {
   const storeMounts = systemHealthStoreMounts(i.systemDeployments);
   const network = systemHealthNetwork(i.network);
   const images = systemHealthImages(i.apps, i.instances, i.workspaceApp);
+  const persons = systemHealthPeople(i.persons || {});
   const attention = services.filter((s) => s.state === 'down' || s.state === 'missing').length +
     (github && (github.conflict || github.ownerMissing) ? 1 : 0) +
     (cli.claude.state === 'signed-out' ? 1 : 0) +
@@ -301,6 +321,8 @@ export function systemHealthOf(input) {
     (storeMounts?.warn ? 1 : 0) +
     (network?.warn ? 1 : 0) +
     (images?.warn ? 1 : 0);
+  // A person whose store external-services-api cannot read, and each kept copy changed after its copy.
+  const raised = (persons.people || []).filter((p) => !p.storeReadable).length + persons.drift.length;
 
   return {
     at:      String(i.at || ''),
@@ -316,6 +338,7 @@ export function systemHealthOf(input) {
     // The workspaces whose pods wait to restart onto a new template (tree-links.mjs's gate): for being busy, for
     // dev-shell's update, or for their image.
     rolls:   i.rolls && typeof i.rolls === 'object' ? i.rolls : {},
-    attention,
+    ...persons,
+    attention: attention + raised,
   };
 }

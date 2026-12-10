@@ -59,16 +59,15 @@ export function jiraFileName(raw) {
 /**
  * @param {object} deps
  * @param {Function} deps.fetch the outbound fetch, counted by the server
- * @param {() => Promise<{items: object[]}>} deps.secrets the secret stores, one held LIST
- * @param {string} [deps.envOwner] this process's own DEV_SECRET_OWNER
- * @param {() => {owner?: string, secretOwner?: string}} deps.asking whose request is being served
+ * @param {(owner: string) => Promise<object|null>} deps.store the person's secret store, read by name
+ * @param {() => {owner?: string}} deps.asking whose request is being served
  * @param {string | (() => string)} [deps.base] Jira's address, or what reads it (the cluster's `jiraBase` setting)
  */
 export function jiraService({
-  fetch, secrets, envOwner = '', asking = () => ({}), base: baseOf = '',
+  fetch, store, asking = () => ({}), base: baseOf = '',
 }) {
   const jiraTokens = atlassianToken({
-    key: 'JIRA_TOKEN', secrets, envOwner, asking,
+    key: 'JIRA_TOKEN', store, asking,
   });
 
   /** Where Jira is, or the 400 that names the setting: there is no default Jira. */

@@ -44,6 +44,18 @@ export const MIGRATE_P1_MAX_TEXT = 300_000;
 /** The states an item can be left in by apply that mean it needs nothing more. */
 const MIGRATE_P1_DONE = ['applied', 'already'];
 
+/**
+ * Whether a migration is applied (multi-user phase 2, 2.8): every item of its newest report `applied` or `already`.
+ * No report is not applied; a report with no items is. A restored item is neither, so a restore takes it back.
+ */
+export function migrateP1Applied(newest) {
+  if (!newest) {
+    return false;
+  }
+
+  return (newest.report?.items || []).every((item) => MIGRATE_P1_DONE.includes(newest.results?.[item.id]?.state));
+}
+
 /** JSON with every object's keys sorted, so the same value always hashes the same. */
 export function migrateP1Canonical(value) {
   if (Array.isArray(value)) {
@@ -64,8 +76,10 @@ export function migrateP1Canonical(value) {
 export function migrateP1Counts(sources, hash) {
   const n = (list) => (Array.isArray(list) ? list.length : Number.isInteger(list) ? list : null);
   const sorted = (list) => [...list].sort();
-  const stores = Array.isArray(sources.stores) ? Object.fromEntries(sources.stores.map((s) => [s.name, Object.fromEntries(sorted(Object.keys(s.data || {})).map((k) => [k, hash(String(s.data[k])).slice(0, 16)]))]).sort(([a], [b]) => a.localeCompare(b))) : null;
-  const prefs = Array.isArray(sources.prefs) ? Object.fromEntries(sources.prefs.map((p) => [p.name, sorted(Object.keys(p.fields || {}))]).sort(([a], [b]) => a.localeCompare(b))) : null;
+  // Keyed by owner when a source names one (multi-user phase 2, 2.8): a store's name changes when it moves, its owner
+  // does not. Phase 1's sources name none and are keyed by name, as they were.
+  const stores = Array.isArray(sources.stores) ? Object.fromEntries(sources.stores.map((s) => [s.owner || s.name, Object.fromEntries(sorted(Object.keys(s.data || {})).map((k) => [k, hash(String(s.data[k])).slice(0, 16)]))]).sort(([a], [b]) => a.localeCompare(b))) : null;
+  const prefs = Array.isArray(sources.prefs) ? Object.fromEntries(sources.prefs.map((p) => [p.owner || p.name, sorted(Object.keys(p.fields || {}))]).sort(([a], [b]) => a.localeCompare(b))) : null;
   const counts = {
     workspaces:          n(sources.workspaces),
     conversationFolders: n(sources.conversationFolders),
@@ -81,8 +95,36 @@ export function migrateP1Counts(sources, hash) {
     preferences:         prefs,
   };
   const unread = Object.keys(counts).filter((k) => counts[k] === null);
+  // M9: the records of each of 2.6's kinds with no owner. Beside the counts, not in them: the owners migration takes it
+  // to zero, and the counts before and after it compare equal.
+  const unowned = sources.unowned && typeof sources.unowned === 'object' ? { unowned: Object.fromEntries(Object.keys(sources.unowned).sort().map((k) => [k, n(sources.unowned[k])])) } : {};
 
-  return { counts, unread, hash: hash(migrateP1Canonical(counts)) };
+  return {
+    counts, ...unowned, unread, hash: hash(migrateP1Canonical(counts)),
+  };
+}
+
+/**
+ * The per-person mode's effective things (multi-user phase 2, 2.8), by owner: what is still in the old place (`old`,
+ * each `{ owner, data }`, owners canonical where they can be), with each person who reads a kind from their own
+ * namespace (`moved`, `{ owner, data }`) counted there instead. A moved person's old copy is kept (M5) and is not
+ * counted beside the new one; a faithful copy so counts the same before and after. Two old things of one owner (a
+ * store under a legacy name beside one under the canonical name) count as one, their keys together, as a move leaves
+ * them; numbers add.
+ */
+export function migrateP1Effective(old, moved) {
+  const byOwner = new Map();
+
+  for (const s of old || []) {
+    const had = byOwner.get(s.owner);
+
+    byOwner.set(s.owner, had === undefined ? s.data : typeof had === 'number' ? had + s.data : { ...s.data, ...had });
+  }
+  for (const s of moved || []) {
+    byOwner.set(s.owner, s.data);
+  }
+
+  return [...byOwner].map(([owner, data]) => ({ owner, data }));
 }
 
 /**
@@ -93,8 +135,10 @@ export function migrateP1Counts(sources, hash) {
  * Each call answers `{ status, body }`; a refusal's body is `{ error }`.
  */
 export function migrateP1For({
-  migrations = [], read, write, hash, now = () => Date.now(), log = () => {},
+  migrations = [], extra: registered = [], read, write, hash, now = () => Date.now(), log = () => {},
 }) {
+  // Phase 1's registry, then what a later phase hands in (multi-user phase 2's MIGRATE_P2_REGISTRY), in that order.
+  const registry = [...MIGRATE_P1_REGISTRY, ...registered];
   const byName = new Map(migrations.map((m) => [m.name, m]));
   const running = new Map();
   const runs = new Set();
@@ -121,45 +165,90 @@ export function migrateP1For({
     return { status, body };
   }
 
-  /** What there is to say of one migration: its step, its newest plan, its items' states, and whether it runs. */
+  /**
+   * What there is to say of one migration: its step, its newest plan, its items' states, and whether it runs; since
+   * multi-user phase 2 (2.8) also its plain `label`, what its plan moves (`count`), the old things its applies `kept`,
+   * whether it is `applied` and its `state`. A module may say `applied(deps)` itself (person-adopt reads the records).
+   */
   async function state(name, step) {
     const m = byName.get(name);
     const newest = (await kept(name)).reports[0] || null;
-    const results = Object.values(newest?.results || {}).reduce((sum, r) => ({ ...sum, [r.state]: (sum[r.state] || 0) + 1 }), {});
+    const latest = Object.values(newest?.results || {});
+    const results = latest.reduce((sum, r) => ({ ...sum, [r.state]: (sum[r.state] || 0) + 1 }), {});
+    const applied = m?.applied ? !!(await Promise.resolve().then(async() => m.applied(await m.deps())).catch(() => false)) : migrateP1Applied(newest);
+    let said = 'planned';
+
+    if (running.has(name)) {
+      said = 'running';
+    } else if (!newest) {
+      said = 'none';
+    } else if (applied) {
+      said = 'applied';
+    } else if (results.restored) {
+      said = 'restored';
+    } else if (results.failed) {
+      said = 'failed';
+    } else if (results.applied || results.already) {
+      said = 'partial';
+    }
 
     return {
       name,
       step,
       title:   m?.title || '',
+      label:   String(m?.label || registry.find((r) => r.name === name)?.label || ''),
       ready:   !!m,
       running: running.get(name) || null,
       planned: newest ? {
         hash: newest.hash, at: newest.at, counts: newest.report?.counts || {}, items: (newest.report?.items || []).length, results,
       } : null,
+      applied,
+      state:   said,
+      count:   newest && m?.count ? m.count(newest.report) : null,
+      kept:    latest.flatMap((r) => (Array.isArray(r.kept) ? r.kept.map((what) => ({ id: r.id, what: String(what?.what || what) })) : [])),
+      setup:   newest?.report?.setup === true,
     };
   }
 
   async function list() {
-    const named = new Set(MIGRATE_P1_REGISTRY.map((r) => r.name));
-    const extra = migrations.filter((m) => !named.has(m.name)).map((m) => ({ name: m.name, step: '' }));
+    const named = new Set(registry.map((r) => r.name));
+    const unlisted = migrations.filter((m) => !named.has(m.name)).map((m) => ({ name: m.name, step: '' }));
 
-    return Promise.all([...MIGRATE_P1_REGISTRY, ...extra].map((r) => state(r.name, r.step)));
+    return Promise.all([...registry, ...unlisted].map((r) => state(r.name, r.step)));
   }
 
-  /** The newest plan with its items' states, for one migration. */
-  async function get(name) {
-    if (!byName.has(name) && !MIGRATE_P1_REGISTRY.some((r) => r.name === name)) {
+  /**
+   * The newest plan with its items' states, for one migration; `verify` adds each item's check that its object or path
+   * is still where apply left it (M12), from the module's `verify(item, deps)`.
+   */
+  async function get(name, { verify = false } = {}) {
+    if (!byName.has(name) && !registry.some((r) => r.name === name)) {
       return answer(404, { error: `No migration is called ${ name }.` });
     }
+    const newest = (await kept(name)).reports[0] || null;
+    const body = { ...(await state(name, registry.find((r) => r.name === name)?.step || '')), report: newest };
+    const m = byName.get(name);
 
-    return answer(200, { ...(await state(name, MIGRATE_P1_REGISTRY.find((r) => r.name === name)?.step || '')), report: (await kept(name)).reports[0] || null });
+    if (verify && m?.verify) {
+      const deps = await m.deps();
+      const items = [];
+
+      for (const item of newest?.report?.items || []) {
+        const checked = await Promise.resolve().then(() => m.verify(item, deps)).catch((e) => ({ ok: false, why: String(e?.message || e).slice(0, 200) }));
+
+        items.push({ id: item.id, ok: !!checked?.ok, ...(checked?.why ? { why: String(checked.why) } : {}) });
+      }
+      body.verify = { ok: items.every((i) => i.ok), items };
+    }
+
+    return answer(200, body);
   }
 
   function usable(name) {
     const m = byName.get(name);
 
     if (!m) {
-      const step = MIGRATE_P1_REGISTRY.find((r) => r.name === name)?.step;
+      const step = registry.find((r) => r.name === name)?.step;
 
       return answer(step ? 409 : 404, { error: step ? `${ name } comes with ${ step }, which this release does not have.` : `No migration is called ${ name }.` });
     }
@@ -177,9 +266,10 @@ export function migrateP1For({
       return refused;
     }
     const m = byName.get(name);
-    const report = await m.plan(await m.deps());
-    const digest = hash(migrateP1Canonical(report));
     const entry = await kept(name);
+    // The reports kept so far, for a copy that reads what it last wrote (multi-user phase 2, 2.8: `kept-newer`).
+    const report = await m.plan({ ...await m.deps(), reports: entry.reports });
+    const digest = hash(migrateP1Canonical(report));
 
     if (entry.reports[0]?.hash === digest) {
       return answer(200, { name, hash: digest, at: entry.reports[0].at, report, unchanged: true });
@@ -236,7 +326,11 @@ export function migrateP1For({
     return done;
   }
 
-  async function apply(name, { hash: asked } = {}) {
+  /**
+   * Apply the newest plan by its hash. `person` (the Finish sheet's pick, a user id) and `by` (the applying
+   * administrator's owner name) are handed to the module in its deps, for person-adopt's choice and `finishedBy`.
+   */
+  async function apply(name, { hash: asked, person = '', by = '' } = {}) {
     const refused = usable(name);
 
     if (refused) {
@@ -258,7 +352,7 @@ export function migrateP1For({
         name, hash: newest.hash, started: 0, skipped: (newest.report?.items || []).length,
       });
     }
-    const deps = await m.deps();
+    const deps = { ...await m.deps(), person: String(person || ''), by: String(by || '') };
 
     run(name, 'apply', items.map((item) => ({ item, report: newest.hash })), (item) => m.apply(item, deps));
 

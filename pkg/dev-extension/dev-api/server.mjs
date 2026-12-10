@@ -77,7 +77,9 @@ import {
 import {
   proofMint, proofVerify, proofKeyParse, proofKeyMake, proofKeyRotate, PROOF_KEY_SECRET, PROOF_HEADER,
 } from '../workspace-proof.mjs';
-import { personIdOf, PERSON_ID_TOKEN_SHAPE, PERSON_ID_STORE_SECRET } from '../person-id.mjs';
+import {
+  personIdOf, personIdNamespace, personIdCanonical, PERSON_ID_TOKEN_SHAPE, PERSON_ID_STORE_SECRET, PERSON_ID_RECORD,
+} from '../person-id.mjs';
 import { personNamespaceTokenRead, personNamespaceTokenWrite } from './person-namespace.mjs';
 import {
   reviewPrompt, reviewAgainPrompt, fixPrompt, ANSWER_FEEDBACK_TEMPLATE, expandTemplate
@@ -140,10 +142,23 @@ import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWriteName } from './caller-writes.mjs';
 import { callerClassFor } from './caller-class.mjs';
 import { personScopeFor, personScopeRecords } from './person-scope.mjs';
-import { PERSON_RECORD_SELECTOR, PERSON_RECORD_PARTS } from './person-record.mjs';
+import {
+  PERSON_RECORD_SELECTOR, PERSON_RECORD_PARTS, PERSON_RECORD_KINDS, personRecordParse, personRecordBody, personRecordActive, personRecordNamespaceTrusted,
+  personRecordMounts,
+} from './person-record.mjs';
 import { objectOwnerFor } from './object-owner.mjs';
 import { routeGuardFor, routeGuardOpenApi } from './route-guard.mjs';
-import { migrateP1For, migrateP1Counts, MIGRATE_P1_CONFIGMAP } from './migrate-p1.mjs';
+import {
+  migrateP1For, migrateP1Counts, migrateP1Effective, MIGRATE_P1_CONFIGMAP,
+} from './migrate-p1.mjs';
+import { MIGRATE_P2_REGISTRY } from './migrate-p2.mjs';
+import { MIGRATE_P2_PERSON } from './migrate-p2-person.mjs';
+import { MIGRATE_P2_STORE } from './migrate-p2-store.mjs';
+import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from './migrate-p2-owners.mjs';
+import {
+  MIGRATE_P2_DOCS, MIGRATE_P2_DOCS_BY, MIGRATE_P2_DOCS_DEFAULTS, MIGRATE_P2_DOCS_SKILL_KEYS,
+} from './migrate-p2-docs.mjs';
+import { MIGRATE_P2_AUTOMATIONS } from './migrate-p2-automations.mjs';
 import { MIGRATE_P1_PREVIEWS } from './migrate-p1-previews.mjs';
 import { MIGRATE_P1_TOKENS } from './migrate-p1-tokens.mjs';
 import { MIGRATE_P1_GRANTS } from './migrate-p1-grants.mjs';
@@ -153,7 +168,7 @@ import {
 } from './network-policy-loop.mjs';
 import { secretOwnerStateOf } from './secret-owner-state.mjs';
 import { treeLinksFor, treeLinksGateFor, treeLinksShared, TREE_LINKS_RELINK } from './tree-links.mjs';
-import { prefsWritesFor } from './prefs-writes.mjs';
+import { prefsWritesFor, prefsWriteStored } from './prefs-writes.mjs';
 import {
   reviewDocsFor, reviewDocKeyed, reviewDocAlias, reviewDocTopic,
 } from './review-docs.mjs';
@@ -177,7 +192,7 @@ import {
   writeForwardWanted, writeForwardHeaders, writeForwardAnswerHeaders, writeForwardBusy, writeForwardServed, writeForwardBody, writeForwardSend, writeForwardCounter,
   WRITE_FORWARD_HOP, WRITE_FORWARD_FROM, WRITE_FORWARD_POD, WRITE_FORWARD_BUSY, WRITE_FORWARD_DRAIN_MS,
 } from './write-forward.mjs';
-import { secretFromList, secretOwnerForPerson } from '../secret-stores.mjs';
+import { secretFromList, secretOwnerForPerson, secretStoreOwnerName } from '../secret-stores.mjs';
 import { wsTokenOwnerSources, wsTokenOwnerMayHand, wsTokenOwnerMap } from './workspace-token-owner.mjs';
 import {
   RELEASE_COPY_DIR, RELEASE_COPY_KEEP, RELEASE_COPY_EVERY_MS, RELEASE_COPY_SERVICES, RELEASE_COPY_LABEL, RELEASE_COPY_VERSION,
@@ -849,6 +864,74 @@ async function peopleRecordsNow() {
 /** The person a request acts for (2.2), by the guard's class of its caller; null for a service or an unproven caller. */
 async function personOf(req) {
   return req ? people.forCaller(await routeGuard.caller(req)) : null;
+}
+
+/** What an apply was asked: the plan's hash, the Finish sheet's pick (body or `?person=`) and who asked (`by`). */
+function migrationApplyAsked(body, url, by) {
+  return { ...(body || {}), person: String(body?.person || url.searchParams.get('person') || ''), by };
+}
+
+/*
+ * GET /me (multi-user P2.2): the caller's record for the page and the agent guide. Before Finish, the legacy person
+ * is answered with `legacy`, anyone else with `finish` ('setup' when there is nothing to adopt) and nobody's record
+ * is made by a read (decision 15). `agentFor` names whose the agent pod is, for a caller whose record names none.
+ */
+const meUsers = heldFor(60_000, () => k8s('/apis/management.cattle.io/v3/users'));
+
+/** The name a person goes by (0.3 item 8): their Rancher user's display name, else username, else id. */
+async function meNameOf(userId) {
+  const user = ((await meUsers.get().catch(() => null))?.items || []).find((u) => u.metadata?.name === userId);
+
+  return String(user?.displayName || user?.username || userId || '');
+}
+
+/**
+ * Whether there is nothing to adopt (design review R3-B1's setup form): no secret store, no conversation row and no
+ * note. Held for a minute, and forgotten on any write: GET /me runs on every page load, and an unreadable kind counts
+ * as something.
+ */
+const meNothingHeld = heldFor(60_000, async() => {
+  const stores = (await secretStores.get().catch(() => null))?.items;
+  const rows = await conversationDoc().then((doc) => Object.keys(doc?.items || {}).length, () => 1);
+
+  if (!Array.isArray(stores) || stores.length || rows) {
+    return false;
+  }
+  if (!fs.existsSync(path.join(STRATA_DIR, STRATA_STORES['']))) {
+    return true;
+  }
+
+  return !Number((await strataDb()).prepare('SELECT COUNT(*) AS n FROM notes').get().n);
+});
+
+async function meAnswer(req) {
+  const person = await personOf(req);
+
+  if (!person?.owner) {
+    throw failure(403, 'GET /me answers a person, and this caller is nobody\'s.');
+  }
+  const userId = String(person.userId || personIdOf(person.owner) || '');
+  const out = {
+    owner: person.owner, userId, name: String(person.displayName || await meNameOf(userId)), agentPod: String(person.agentPod || ''), moved: [...(person.moved || [])],
+  };
+
+  if (person.finishedBy && person.finishedBy !== person.owner) {
+    const adopt = (await migrations.get('person-adopt').catch(() => null))?.body;
+
+    out.finishedBy = { owner: person.finishedBy, name: await meNameOf(personIdOf(person.finishedBy)), setup: !!adopt?.setup };
+  }
+  if (person.legacy) {
+    out.legacy = true;
+  } else if (!await people.adopted()) {
+    out.finish = await meNothingHeld.get().catch(() => false) ? 'setup' : 'needed';
+  }
+  if (!out.agentPod) {
+    const agent = await people.agent();
+
+    out.agentFor = agent && agent.owner !== person.owner ? String(agent.displayName || await meNameOf(String(agent.userId || ''))) : '';
+  }
+
+  return out;
 }
 
 /**
@@ -3915,15 +3998,17 @@ const OPENAPI = {
     '/system/migrations': {
       get: {
         operationId: 'listMigrations',
-        summary:     'Multi-user phase 1\'s migrations: each one\'s step, whether this release has it, its newest plan and its items\' states.',
-        description: 'Administrators. A migration this release does not have yet is listed with its step and `ready: false`. The reports are kept in the ConfigMap `configMap`.',
-        responses:   { 200: { description: '`{ migrations: [{ name, step, title, ready, running, planned }], configMap }`.' } },
+        summary:     'Multi-user phase 1\'s and phase 2\'s migrations: each one\'s step, whether this release has it, its newest plan and its items\' states.',
+        description: 'Administrators. A migration this release does not have yet is listed with its step and `ready: false`. The reports are kept in the ConfigMap `configMap`. Since phase 2 each also has `label` (the Finish sheet\'s words), `count` (what its newest plan moves, by kind), `kept` (old objects and paths its applies left in place), `applied` (every item of the newest report applied or already; person-adopt: an active record it wrote exists) and `state` (none, planned, running, applied, partial, failed or restored), and person-adopt `setup` (nothing was adopted).',
+        responses:   { 200: { description: '`{ migrations: [{ name, step, label, title, ready, running, planned, applied, state, count, kept, setup }], configMap }`.' } },
       },
     },
     '/system/migrations/{name}': {
       get: {
         operationId: 'readMigration',
         summary:     'One migration with its newest plan whole: every item, and each item\'s result.',
+        description: 'With `verify=1`, also `verify: { ok, items: [{ id, ok, why }] }`: whether each item\'s object or path is still where apply left it.',
+        parameters:  [{ name: 'verify', in: 'query', schema: { type: 'string', enum: ['1'] } }],
         responses:   { 200: { description: 'The state, and `report`: `{ hash, at, report: { items, counts, notes }, results }`.' }, 404: { description: 'No such migration.' } },
       },
     },
@@ -3938,7 +4023,7 @@ const OPENAPI = {
     '/system/migrations/{name}/apply': {
       post: {
         operationId: 'applyMigration',
-        summary:     'Apply the newest plan, named by its hash: `{"hash": "<hash>"}`.',
+        summary:     'Apply the newest plan, named by its hash: `{"hash": "<hash>"}`, and for person-adopt the person chosen, `"person": "<user id>"` (or `?person=`).',
         description: 'Starts at once and answers what it started; GET /system/migrations/{name} shows each item as it lands. Items already applied are skipped, so applying again does nothing.',
         responses:   { 200: { description: '`{ name, hash, started, skipped }`.' }, 409: { description: 'No plan, a hash that is not the newest plan\'s, or it is running.' } },
       },
@@ -3954,8 +4039,29 @@ const OPENAPI = {
       get: {
         operationId: 'readSystemCounts',
         summary:     'How many of each kind of thing there is, to compare before and after a migration (spec M8).',
-        description: 'Workspaces, conversation folders and rows, notes, labels, line labels, automations and their runs, Assistant messages, review documents, each secret store\'s key names and a hash of each value, and each preference document\'s fields. `hash` is the whole snapshot\'s; `unread` lists the kinds that could not be read.',
-        responses:   { 200: { description: '`{ counts, unread, hash }`.' } },
+        description: 'Workspaces, conversation folders and rows, notes, labels, line labels, automations and their runs, Assistant messages, review documents, each secret store\'s key names and a hash of each value, and each preference document\'s fields, by owner, each person\'s from where they read it. `hash` is the whole snapshot\'s; `unread` lists the kinds that could not be read; `unowned` counts, per kind of record, those with no owner.',
+        responses:   { 200: { description: '`{ counts, unowned, unread, hash }`.' } },
+      },
+    },
+    '/me': {
+      get: {
+        operationId: 'readMe',
+        summary:     'The caller\'s own record (multi-user phase 2): `{ owner, userId, name, agentPod, moved }`, with `finishedBy`, `legacy`, `finish` and `agentFor` when they apply.',
+        description: [
+          'Before the update is finished, the person the agent acted for until now is answered with `legacy: true`, and anyone',
+          'else with `finish`: `needed`, or `setup` when there is nothing to adopt. The page treats the record as finished only',
+          'without either. `agentFor` is the name of the person whose agent this Rancher\'s is, for a caller whose record names',
+          'no agent pod (\'\' when nobody\'s does). `finishedBy` is `{ owner, name, setup }` when another administrator\'s',
+          'Finish adopted them. Reading it never makes a record.',
+        ].join('\n'),
+        responses:   { 200: { description: 'The record.' }, 403: { description: 'The caller is not a person.' } },
+      },
+    },
+    '/me/owner': {
+      get: {
+        operationId: 'readMeOwner',
+        summary:     'The caller\'s owner name alone, as text/plain, for a script with no JSON reader.',
+        responses:   { 200: { description: 'The owner name and a newline.' } },
       },
     },
     '/system/network-source': {
@@ -4118,8 +4224,11 @@ const OPENAPI = {
           'names an image other than the workspace App\'s (`released`), as `outside`, with `warn` while any does (N5.1).',
           '`attention` counts what a person should act on. Never a value from a store. Read at most every 15 seconds',
           'for everyone.',
+          'Multi-user phase 2: `update.finish` is `needed` (or `setup`, with nothing to adopt) while a migration is not applied,',
+          'and \'\' once every one is; `people` says per person whether external-services-api can read their store; `env.secretOwner`',
+          'whether dev-api still carries DEV_SECRET_OWNER; `drift` a line per kept copy changed after it was copied.',
         ].join('\n'),
-        responses: { 200: { description: '`{ at, release, services, github, cli, callers, proofs, storeMounts, network, images, rolls, attention }`' } },
+        responses: { 200: { description: '`{ at, release, services, github, cli, callers, proofs, storeMounts, network, images, rolls, update, people, env, drift, attention }`' } },
       },
     },
     '/system/agent-tools': {
@@ -7164,29 +7273,108 @@ function githubFrame(frame) {
  * external-services-api's change stream, followed for as long as this process runs, by every
  * process: each serves its own pages. A stream that ends is opened again soon after one that had
  * been up, and after a doubling wait while each attempt fails (extServicesRetry); the hub's floors
- * read the topics through the service meanwhile, so a page is at most a floor behind.
+ * read the topics through the service meanwhile, so a page is at most a floor behind. `owner`'s
+ * store's stream since P2.5, until `signal` stops it (followGithubAll); with none, the service's own.
  */
-async function followGithub() {
+async function followGithub(owner = '', signal = null) {
   let retryMs = 0;
   let said = '';
 
-  for (;;) {
+  while (!signal?.aborted) {
     const opened = Date.now();
-    // The events shadow (step B4c) takes each frame too, after the pages have been told.
-    const why = await extServices.follow('/github/stream', (frame) => {
+    // The events shadow (step B4c) takes each frame too, after the pages have been told: of the agent pod's person's
+    // store alone, which holds the events poll's items.
+    const shadowed = !owner || owner === String((await people.agent().catch(() => null))?.owner || '');
+    const why = await extServices.follow('/github/stream', shadowed ? (frame) => {
       githubFrame(frame);
       shadowFrame(frame);
-    });
+    } : githubFrame, { signal, owner });
     const lasted = Date.now() - opened;
 
+    if (signal?.aborted) {
+      return;
+    }
     retryMs = extServicesRetry(retryMs, lasted);
     // Said once per spell: a service that is down is one line, not one per attempt.
     if (why !== said || lasted >= 60_000) {
-      console.log(`[dev-api] external-services-api's change stream ended after ${ Math.round(lasted / 1000) }s: ${ why }. Opening it again in ${ Math.round(retryMs / 1000) }s.`);
+      console.log(`[dev-api] external-services-api's change stream${ owner ? ` for ${ owner }` : '' } ended after ${ Math.round(lasted / 1000) }s: ${ why }. Opening it again in ${ Math.round(retryMs / 1000) }s.`);
       said = why;
     }
     await new Promise((resolve) => setTimeout(resolve, retryMs));
   }
+}
+
+/** How often the streams are matched to the people (followGithubAll). */
+const GITHUB_STREAMS_MS = 15_000;
+/** The streams followed now, by owner ('' for a service's own, before P2.5), each with what stops it. */
+const githubStreams = new Map();
+
+/**
+ * One change stream per person's store (P2.5), matched to the people every GITHUB_STREAMS_MS: one opened for a person
+ * who has none, one stopped for an owner who has gone. A service older than 8 keeps one store, followed as before
+ * with no person; so is one not heard from yet, whose first answer says which it is.
+ */
+async function followGithubAll() {
+  for (;;) {
+    const owners = extServices.speaks('person') ? (await githubStores().catch(() => null))?.owners : [''];
+
+    // Unreadable people or Installations: the streams stay as they are.
+    for (const owner of owners ? [...githubStreams.keys()].filter((o) => !owners.includes(o)) : []) {
+      githubStreams.get(owner).abort();
+      githubStreams.delete(owner);
+    }
+    for (const owner of (owners || []).filter((o) => !githubStreams.has(o))) {
+      const stop = new AbortController();
+
+      githubStreams.set(owner, stop);
+      followGithub(owner, stop.signal).catch((e) => console.error('[dev-api] a GitHub change stream stopped:', e.message || e)).finally(() => {
+        if (githubStreams.get(owner) === stop) {
+          githubStreams.delete(owner);
+        }
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, GITHUB_STREAMS_MS));
+  }
+}
+
+/**
+ * Whose GitHub stores there are, and whose a workspace's items go to (P2.5). After Finish: every person's, a
+ * workspace's owner's (by their record, under the canonical name), and one nobody owns the agent pod's person's. Before
+ * Finish: one store, the agent pod's person's, as before.
+ */
+async function githubStores() {
+  const agent = String((await people.agent())?.owner || '');
+
+  if (!await people.adopted()) {
+    return { agent, owners: agent ? [agent] : [], whose: () => agent };
+  }
+  const instances = (kubeList('instances') || await k8s(INSTANCES))?.items || [];
+  const byWorkspace = new Map();
+
+  for (const i of instances) {
+    const label = String(i.metadata?.labels?.['dev.rancher.io/owner'] || '');
+
+    byWorkspace.set(String(i.metadata?.name || ''), label ? String((await people.byOwner(label))?.owner || label) : agent);
+  }
+  const owners = new Set([...((await people.people()) || []).map((p) => p.owner), ...byWorkspace.values()].filter(Boolean));
+
+  return { agent, owners: [...owners], whose: (workspace) => byWorkspace.get(workspace) || agent };
+}
+
+/**
+ * The wanted list said to each person's store (P2.5): their own workspaces' items, and the events poll's watch to the
+ * agent pod's person's, whose poll it is. Every person is told, an empty list too, so a store lets go of what its person
+ * no longer wants. A service older than 8 keeps one store, and has the whole list as the loop's person, as before.
+ */
+async function githubWantedSay(items, watch) {
+  if (!extServices.speaks('person')) {
+    return githubCall('/github/wanted', { method: 'PUT', body: { items, watch } });
+  }
+  const stores = await githubStores();
+
+  await Promise.all(stores.owners.map((owner) => githubCall('/github/wanted', {
+    method: 'PUT', owner, body: { items: items.filter((item) => stores.whose(item.workspace) === owner), watch: owner === stores.agent ? watch : [] },
+  })));
 }
 
 /**
@@ -7243,9 +7431,8 @@ async function githubWanted() {
     return;
   }
   try {
-    // As the person the loop runs for (kickGithubWanted). One list for everyone until external-services-api keeps one
-    // per person (phase 2's P2.5), which a list per owner would otherwise overwrite in turn.
-    await githubCall('/github/wanted', { method: 'PUT', body: { items, watch } });
+    // To each person's store, their part (P2.5); to the one store of an older service, all of it.
+    await githubWantedSay(items, watch);
     Object.assign(githubFollow, {
       wantedText: text, wantedAt: Date.now(), wantedError: '', wantedItems: items.length,
     });
@@ -9559,6 +9746,8 @@ async function conversationDoc(force = false) {
 }
 
 async function writeConversations(doc, changed) {
+  // Owners stamped meanwhile (conversationOwnersSet), over a fold that read the document before they were.
+  ({ doc, changed } = conversationOwnersMerge(doc, changed));
   memo = { at: Date.now(), doc };
   if (!changed) {
     return;
@@ -9573,6 +9762,68 @@ async function writeConversations(doc, changed) {
    */
   kickStatusTick();
   hubPublish((p) => p === '/conversations');
+}
+
+/**
+ * Owners for conversation rows (multi-user phase 2): conversationCreate's stamp and the owners migration's map, merged
+ * into the held document and written once. Only the lease holder writes the document, and every write is passed to
+ * it, so a process that is not the holder (the lease moved during a run) refuses rather than writing beside it.
+ *
+ * Each owner is held for CONVERSATION_OWNERS_HOLD_MS and merged into every write of the document meanwhile
+ * (writeConversations): a row the listing has not folded in yet gets it when it is, and a fold that read the document
+ * before the stamp and writes it back does not take it off again.
+ */
+const CONVERSATION_OWNERS_HOLD_MS = 10 * 60_000;
+const conversationOwnersWaiting = new Map();
+
+function conversationOwnersMerge(held, changed) {
+  const now = Date.now();
+  let items = null;
+
+  for (const [id, { owner, at }] of conversationOwnersWaiting) {
+    const row = (items || held?.items || {})[id];
+
+    if (now - at > CONVERSATION_OWNERS_HOLD_MS) {
+      conversationOwnersWaiting.delete(id);
+    } else if (row && row.state !== 'gone' && String(row.owner || '') !== owner) {
+      items = items || { ...(held.items || {}) };
+      items[id] = conversationOwned(row, owner);
+    }
+  }
+
+  return items ? { doc: { ...held, items }, changed: true } : { doc: held, changed };
+}
+
+/** A row given `owner`, or with its owner taken off for '' (the owners migration's restore). */
+function conversationOwned(row, owner) {
+  const rest = { ...row };
+
+  delete rest.owner;
+
+  return owner ? { ...rest, owner } : rest;
+}
+
+async function conversationOwnersSet(owners) {
+  if (!auto.holder) {
+    throw failure(503, 'This dev-api process does not hold the lease, so it does not write conversation owners.');
+  }
+  for (const [id, owner] of Object.entries(owners || {})) {
+    conversationOwnersWaiting.set(id, { owner: String(owner || ''), at: Date.now() });
+  }
+  await writeConversations(await conversationDoc(!listingDocHeld), false);
+}
+
+/**
+ * Whose each conversation row is (2.6, pm S12): its stamped `owner`; else a workspace's row is its workspace's owner,
+ * and a drawer row the agent pod's person's (before Finish, the legacy record's). The list and the guard's `conv` kind
+ * both read it. Answers a function of a row, with the Installations and the agent pod's person read once.
+ */
+async function conversationOwnersOf() {
+  const instances = (kubeList('instances') || await k8s(INSTANCES).catch(() => null))?.items || [];
+  const byName = new Map(instances.map((i) => [String(i.metadata?.name || ''), String(i.metadata?.labels?.['dev.rancher.io/owner'] || '')]));
+  const agentOwner = String((await people.agent().catch(() => null))?.owner || '');
+
+  return (row) => String(row?.owner || (row?.workspace ? byName.get(row.workspace) || '' : agentOwner));
 }
 
 /**
@@ -10648,11 +10899,20 @@ function freshness() {
   };
 }
 
-async function conversationsAnswer(url) {
+/**
+ * GET /conversations. For a request, the rows the guard lets its caller read (2.5): their own by conversationOwner,
+ * and for an administrator also those nobody owns. Without one (dev-api's own refresh), every row.
+ */
+async function conversationsAnswer(url, req) {
   const doc = await conversationDoc();
   const workspace = url.searchParams.get('workspace') || '';
   const states = (url.searchParams.get('state') || '').split(',').filter(Boolean);
+  const caller = req ? await routeGuard.caller(req).catch(() => null) : null;
+  const person = req ? await personOf(req).catch(() => null) : null;
+  const mine = new Set([person?.owner, ...(person?.names || [])].filter(Boolean));
+  const ownerOf = req ? await conversationOwnersOf() : null;
   const conversations = Object.values(doc.items || {})
+    .filter((c) => !ownerOf || mine.has(ownerOf(c)) || (!ownerOf(c) && caller?.admin === true))
     .filter((c) => !workspace || c.workspace === workspace)
     .filter((c) => !states.length || states.includes(c.state))
     .sort((a, b) => String(b.changedAt).localeCompare(String(a.changedAt)));
@@ -11130,7 +11390,10 @@ const routeGuard = routeGuardFor({
   classify: (req) => callerClass.of({
     person: req.devCaller || null, ip: req.socket?.remoteAddress, hop: req.headers?.[WRITE_FORWARD_HOP], from: req.headers?.[WRITE_FORWARD_FROM], proof: req.headers?.[PROOF_HEADER],
   }),
-  objectOf:  objectOwnerFor({ instance: installationNamed }),
+  // A conversation by conversationOwner (2.6): its row's stamp, else its workspace's, else the agent pod's person's.
+  objectOf:  objectOwnerFor({
+    instance: installationNamed, row: async(id) => (await conversationDoc())?.items?.[id] || null, agent: async() => (await people.agent())?.owner || '',
+  }),
   ownerUser: (owner) => callerClass.ownerUser(owner),
   tables:    () => [handlerRoutes, routes],
   setting:   () => devSettings().devApiCallerProof,
@@ -11143,6 +11406,292 @@ const routeGuard = routeGuardFor({
   shape:     shapeOf,
   log:       (line) => console.error(`[dev-api] guard: ${ line }`),
 });
+
+/*
+ * Multi-user phase 2's migrations' reads and writes (P2.3): what owners (migrate-p2-owners.mjs) and person-docs
+ * (migrate-p2-docs.mjs) are handed. Each module holds its rule and its report; the objects and files are here.
+ */
+const migrationHash = (text) => crypto.createHash('sha256').update(text).digest('hex');
+
+/** The adopted person's owner name: once person-adopt is applied, never the legacy record's before it. */
+async function migrationAdopted() {
+  return await people.adopted() ? String((await people.agent())?.owner || '') : '';
+}
+
+/** An owner name's canonical form (I2), by the users; '' for one that names nobody here. */
+async function migrationCanonical() {
+  const users = await meUsers.get().catch(() => null);
+
+  return (owner) => personIdCanonical(personIdOf(owner, users)) || '';
+}
+
+/** A copy of `entry` without the owner fields the owners migration writes. */
+function ownersDropped(entry) {
+  const rest = { ...entry };
+
+  delete rest.owner;
+  delete rest.writtenBy;
+
+  return rest;
+}
+
+/** One of the owners migration's kinds that is a label: the objects `list()` reads, each patched at `at(object)`. */
+function ownersLabelKind(kind, list, at, workspaceOf = () => '') {
+  const record = (o) => ({
+    ref: String(o.metadata?.uid || ''), name: String(o.metadata?.name || ''), owner: String(o.metadata?.labels?.['dev.rancher.io/owner'] || ''), workspace: workspaceOf(o),
+  });
+  const byRef = async(ref) => (await list()).find((o) => o.metadata?.uid === ref) || null;
+  const patch = (o, labels, annotations) => k8s(at(o), { method: 'PATCH', body: JSON.stringify({ metadata: { labels, annotations } }) });
+
+  return {
+    kind,
+    list:  async() => (await list()).map(record),
+    read:  async(ref) => (await byRef(ref).then((o) => o && record(o))),
+    write: async(changes) => {
+      for (const c of changes) {
+        const o = await byRef(c.ref);
+
+        // The name it had, for restore: a legacy name is put back as it was.
+        await (o && patch(o, { 'dev.rancher.io/owner': c.owner }, { 'dev.rancher.io/written-by': MIGRATE_P2_OWNERS_BY, ...(c.was ? { 'dev.rancher.io/owner-was': c.was } : {}) }));
+      }
+    },
+    unwrite: async(refs) => {
+      for (const ref of refs) {
+        const o = await byRef(ref);
+        const said = o?.metadata?.annotations || {};
+
+        await (o && patch(o, { 'dev.rancher.io/owner': said['dev.rancher.io/owner-was'] || null }, {
+          'dev.rancher.io/owner-was': null, ...(said['dev.rancher.io/written-by'] === MIGRATE_P2_OWNERS_BY ? { 'dev.rancher.io/written-by': null } : {}),
+        }));
+      }
+    },
+  };
+}
+
+/**
+ * One of the owners migration's kinds that is JSON under the artifacts folder (2.6): `entries(doc)`, `[ref, entry]`
+ * pairs read from its documents, and `change(fn)`, which writes each entry back as `fn(ref, entry)` answers it, a whole
+ * document at once, written then renamed. An entry's owner is its `owner` field, with `writtenBy` beside it.
+ */
+function ownersEntryKind(kind, entries, change) {
+  return {
+    kind,
+    batch:   true,
+    list:    async() => entries().map(([ref, e]) => ({ ref, owner: String(e?.owner || '') })),
+    write:   async(changes) => {
+      const to = new Map(changes.map((c) => [c.ref, c.owner]));
+
+      change((ref, e) => (to.has(ref) ? { ...e, owner: to.get(ref), writtenBy: MIGRATE_P2_OWNERS_BY } : e));
+    },
+    unwrite: async(refs) => {
+      const back = new Set(refs);
+
+      change((ref, e) => (back.has(ref) ? ownersDropped(e) : e));
+    },
+  };
+}
+
+/** The object documents of a kind of folder under the artifacts folder (`jira-<key>`, a review's), by path. */
+function ownersFiles(folder, names) {
+  const root = reviewStore();
+  const dirs = fs.existsSync(root) ? fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && folder.test(d.name)) : [];
+
+  return dirs.flatMap((d) => names(path.join(root, d.name)).map((file) => path.relative(root, file)))
+    .filter((rel) => {
+      const doc = readStoreDoc(path.join(root, rel));
+
+      return !!doc && typeof doc === 'object' && !Array.isArray(doc);
+    });
+}
+
+/** Files of documents, each one entry whose ref is its path under the artifacts folder. */
+function ownersFileKind(kind, files) {
+  const at = (rel) => path.join(reviewStore(), rel);
+
+  return ownersEntryKind(kind, () => files().map((rel) => [rel, readStoreDoc(at(rel))]), (fn) => {
+    for (const rel of files()) {
+      const doc = readStoreDoc(at(rel));
+      const next = fn(rel, doc);
+
+      if (next !== doc) {
+        writeStoreDoc(at(rel), next);
+      }
+    }
+  });
+}
+
+/** One document's entries, `[ref, entry]`, and its writer: `put(doc, fn)` the document with each entry changed. */
+function ownersDocKind(kind, rel, entries, put) {
+  const at = path.join(reviewStore(), rel);
+
+  return ownersEntryKind(kind, () => entries(readStoreDoc(at)), (fn) => {
+    const doc = readStoreDoc(at);
+
+    if (doc) {
+      writeStoreDoc(at, put(doc, fn));
+    }
+  });
+}
+
+/**
+ * The owners migration's deps: every kind 2.6 counts in `unowned`. AppInstances (not rancher-master or lte-live, which
+ * the module leaves out), automation definitions, conversation rows (written by the lease holder), and under the
+ * artifacts folder the Assistant's messages, the Jira change log, Dependabot reviews, Jira triage and review documents.
+ */
+async function ownersMigrationDeps() {
+  const instances = async() => (kubeList('instances') || await k8s(INSTANCES))?.items || [];
+  const listed = await instances();
+  const workspaceOf = (i) => {
+    const ws = String(i.metadata?.labels?.[LABEL_WORKSPACE] || '');
+
+    return ws && ws !== i.metadata?.name ? ws : '';
+  };
+  const owners = new Map(listed.filter((i) => !workspaceOf(i)).map((i) => [String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || ''), String(i.metadata?.labels?.['dev.rancher.io/owner'] || '')]));
+  const definitions = async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps?labelSelector=${ encodeURIComponent('dev.rancher.io/kind=agent') }`)).items || [];
+  const entryHash = (e) => migrationHash(JSON.stringify(ownersDropped(e))).slice(0, 16);
+
+  return {
+    hash:           migrationHash,
+    canonical:      await migrationCanonical(),
+    adopted:        migrationAdopted,
+    workspaceOwner: (name) => owners.get(name) || '',
+    kinds:          [
+      ownersLabelKind('appinstances', instances, (o) => `${ INSTANCES }/${ o.metadata.name }`, workspaceOf),
+      ownersLabelKind('automations', definitions, (o) => `/api/v1/namespaces/${ NAMESPACE }/configmaps/${ o.metadata.name }`),
+      {
+        kind:    'conversations',
+        batch:   true,
+        list:    async() => Object.values((await conversationDoc())?.items || {}).filter((r) => r.state !== 'gone')
+          .map((r) => ({
+            ref: String(r.id), owner: String(r.owner || ''), workspace: String(r.workspace || ''), drawer: !r.workspace,
+          })),
+        write:   (changes) => conversationOwnersSet(Object.fromEntries(changes.map((c) => [c.ref, c.owner]))),
+        unwrite: (refs) => conversationOwnersSet(Object.fromEntries(refs.map((ref) => [ref, '']))),
+      },
+      ownersEntryKind('assistant', () => assistantDoc(readStoreDoc(assistantFile())).messages.map((m) => [`m:${ m.key }`, m]),
+        (fn) => assistantChange((doc) => ({ doc: { messages: doc.messages.map((m) => fn(`m:${ m.key }`, m)) }, changed: true }))),
+      ownersDocKind('changelog', '.jira/changes.json', (doc) => (doc?.changes || []).map((e) => [`c:${ entryHash(e) }`, e]),
+        (doc, fn) => ({ ...doc, changes: (doc.changes || []).map((e) => fn(`c:${ entryHash(e) }`, e)) })),
+      ownersDocKind('dependabot', '.dependabot/reviews.json', (doc) => Object.entries(doc || {}).map(([pr, e]) => [`pr:${ pr }`, e]),
+        (doc, fn) => Object.fromEntries(Object.entries(doc).map(([pr, e]) => [pr, fn(`pr:${ pr }`, e)]))),
+      ownersFileKind('triage', () => ownersFiles(/^jira-[A-Z]+-\d+$/, (dir) => fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => path.join(dir, f)))),
+      ownersFileKind('reviews', () => ownersFiles(/^(?:[\w.-]+__[\w.-]+-)?pr-\d+$/, (dir) => ['run.json', 'submit.json'].map((f) => path.join(dir, 'review', f)).filter((f) => fs.existsSync(f)))),
+    ],
+  };
+}
+
+/**
+ * Add a copied kind to a person's record's `moved`, or take it out (person-docs, and C's secret-store): under the
+ * version read, again on a conflict. Only an active record in its trusted namespace; answers whether it changed.
+ */
+async function personMovedSet(userId, kind, on) {
+  const namespace = personIdNamespace(userId);
+  const at = `/api/v1/namespaces/${ namespace }/configmaps/${ PERSON_ID_RECORD }`;
+  const missing = (e) => (e?.status === 404 ? null : Promise.reject(e));
+
+  for (let tries = 0; tries < 3; tries++) {
+    const [ns, configMap] = await Promise.all([k8s(`/api/v1/namespaces/${ namespace }`).catch(missing), k8s(at).catch(missing)]);
+    const record = configMap ? personRecordParse(configMap) : null;
+
+    if (!record || !personRecordNamespaceTrusted(ns, userId) || !personRecordActive(record)) {
+      throw failure(409, 'their record is not active: person-adopt makes it, then apply this again');
+    }
+    if (record.moved.includes(kind) === on) {
+      return false;
+    }
+    const moved = new Set(record.moved);
+
+    moved[on ? 'add' : 'delete'](kind);
+    const body = personRecordBody({ ...record, moved: PERSON_RECORD_KINDS.filter((k) => moved.has(k)) });
+
+    body.metadata = {
+      ...configMap.metadata, ...body.metadata, labels: { ...(configMap.metadata.labels || {}), ...body.metadata.labels }, resourceVersion: configMap.metadata.resourceVersion,
+    };
+    delete body.metadata.managedFields;
+    try {
+      await k8s(at, { method: 'PUT', body: JSON.stringify(body) });
+
+      return true;
+    } catch (e) {
+      if (Number(e?.status) !== 409) {
+        throw e;
+      }
+    }
+  }
+  throw failure(409, 'their record kept changing while `moved` was written');
+}
+
+/**
+ * What person-docs copies, as it is now: each `dev-prefs-<owner>` by its uid, field by field, and the cluster's
+ * defaults (comment style, agent defaults, actions, the person's skills and prompts, My Work) for the adopted person.
+ */
+async function docsMigrationDocuments(canonical) {
+  const maps = (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps`)).items || [];
+  const named = (name) => maps.find((c) => c.metadata?.name === name) || null;
+  const fields = (c) => Object.fromEntries(Object.entries(prefsWriteStored(c)).map(([k, v]) => [k, JSON.stringify(v)]));
+  const prefs = maps.filter((c) => String(c.metadata?.name || '').startsWith('dev-prefs-')).map((c) => {
+    const owner = canonical(String(c.metadata.labels?.['dev.rancher.io/owner'] || c.metadata.name.slice('dev-prefs-'.length)));
+
+    return owner && {
+      id: `prefs:${ c.metadata.uid }`, kind: 'prefs', owner, sources: [String(c.metadata.uid)], targets: [{ to: 'prefs', units: fields(c) }],
+    };
+  }).filter(Boolean);
+  const defaults = MIGRATE_P2_DOCS_DEFAULTS.map((d) => ({ ...d, map: named(d.name === 'dev-actions' ? ACTIONS_MAP : d.name) })).filter((d) => typeof d.map?.data?.[d.key] === 'string');
+  const skills = named(SKILLS_MAP);
+  const myWork = named('dev-my-work');
+
+  return [...prefs, {
+    id:      'docs',
+    kind:    'docs',
+    owner:   '',
+    sources: [...defaults.map((d) => d.map), skills, myWork].filter(Boolean).map((c) => String(c.metadata.uid)),
+    targets: [
+      { to: 'defaults', units: Object.fromEntries(defaults.map((d) => [d.as, d.map.data[d.key]])) },
+      { to: 'skills', units: Object.fromEntries(Object.entries(skills?.data || {}).filter(([k]) => MIGRATE_P2_DOCS_SKILL_KEYS.test(k))) },
+      ...(myWork ? [{ to: 'my-work', units: { ...(myWork.data || {}) } }] : []),
+    ],
+  }];
+}
+
+/** person-docs' deps: the documents, the person's own (`dev-u-<id>/<to>`), and their record's `moved`. */
+async function docsMigrationDeps() {
+  const users = await meUsers.get().catch(() => null);
+  const missing = (e) => (e?.status === 404 ? null : Promise.reject(e));
+  const at = (owner) => personIdNamespace(personIdOf(owner, users));
+  const units = (c, to) => (to === 'prefs' ? Object.fromEntries(Object.entries(prefsWriteStored(c)).map(([k, v]) => [k, JSON.stringify(v)])) : { ...(c?.data || {}) });
+  const canonical = await migrationCanonical();
+
+  return {
+    hash:      migrationHash,
+    adopted:   migrationAdopted,
+    owners:    async() => ((await peopleRecordsNow()) || []).map((r) => r.owner).filter(Boolean),
+    documents: () => docsMigrationDocuments(canonical),
+    target:    async(owner, to) => {
+      const ns = at(owner);
+
+      if (!ns || !await k8s(`/api/v1/namespaces/${ ns }`).catch(missing)) {
+        return null;
+      }
+
+      return units(await k8s(`/api/v1/namespaces/${ ns }/configmaps/${ to }`).catch(missing), to);
+    },
+    write: async(owner, to, written) => {
+      const where = `/api/v1/namespaces/${ at(owner) }/configmaps/${ to }`;
+      const now = await k8s(where).catch(missing);
+      const metadata = { labels: { 'dev.rancher.io/owner': owner, 'dev.rancher.io/kind': to }, annotations: { 'dev.rancher.io/written-by': MIGRATE_P2_DOCS_BY } };
+      // Preferences are fields of one key, merged over what is there; the others are keys of their own.
+      const data = to === 'prefs' ? { 'prefs.json': JSON.stringify({ ...prefsWriteStored(now), ...Object.fromEntries(Object.entries(written).map(([k, v]) => [k, JSON.parse(v)])) }) } : written;
+
+      await (now ? k8s(where, { method: 'PATCH', body: JSON.stringify({ metadata: { ...metadata, resourceVersion: now.metadata.resourceVersion }, data }) }) : k8s(where.slice(0, where.lastIndexOf('/')), {
+        method: 'POST',
+        body:   JSON.stringify({
+          apiVersion: 'v1', kind: 'ConfigMap', metadata: { ...metadata, namespace: at(owner), name: to }, data,
+        }),
+      }));
+    },
+    moved: (owner, kind, on) => personMovedSet(personIdOf(owner, users), kind, on),
+  };
+}
 
 /*
  * Multi-user phase 1's migrations (migrate-p1.mjs, P1.2): each planned, read, applied by its plan's hash and put
@@ -11172,6 +11721,45 @@ const migrateP1TokenDeps = () => ({
   reader:  WS_PERSON_READER,
   service: EXT_SERVICES_URL,
 });
+/** Multi-user phase 2's modules (P2.3), each with its deps, in the registry's order. */
+const migrationsP2 = [
+  {
+    ...MIGRATE_P2_PERSON,
+    deps: async() => ({
+      k8s,
+      hash:        migrationHash,
+      users:       () => meUsers.get(),
+      // The SubjectAccessReview callerClass makes: whether a candidate is an administrator.
+      review:      async(spec) => (await k8s('/apis/authorization.k8s.io/v1/subjectaccessreviews', {
+        method: 'POST', body: JSON.stringify({ apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec }),
+      })).status,
+      instances:   () => k8s(INSTANCES),
+      namespace:   NAMESPACE,
+      secretOwner: process.env.DEV_SECRET_OWNER || '',
+      nothing:     () => meNothingHeld.get(),
+      counts:      systemCounts,
+      // dev-api's own Deployment: the folders it mounts are where the adopted person's paths are.
+      mounts:      async() => personRecordMounts(await k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/dev-api`), 'api'),
+      fs,
+      reader:      WS_PERSON_READER,
+      // The plan's: the administrator who pressed it, preselected when there is no store. Apply's is the runner's.
+      by:          await personOwnerOf(callerRequest.getStore()),
+    }),
+  },
+  { ...MIGRATE_P2_OWNERS, deps: ownersMigrationDeps },
+  {
+    ...MIGRATE_P2_STORE,
+    deps: () => ({
+      k8s, hash: migrationHash, users: () => meUsers.get(), namespace: NAMESPACE, secretOwner: process.env.DEV_SECRET_OWNER || '', reader: WS_PERSON_READER,
+    }),
+  },
+  { ...MIGRATE_P2_DOCS, deps: docsMigrationDeps },
+  {
+    ...MIGRATE_P2_AUTOMATIONS, deps: () => ({
+      k8s, hash: migrationHash, users: () => meUsers.get(), namespace: NAMESPACE,
+    }),
+  },
+];
 const migrations = migrateP1For({
   migrations: [
     { ...MIGRATE_P1_PREVIEWS, deps: () => ({ k8s, instances: () => k8s(INSTANCES), groupVersion: UI_AGG_HEALTH_GROUP }) },
@@ -11189,8 +11777,11 @@ const migrations = migrateP1For({
         fs, path, root: WORKSPACES_ROOT, run: treeLinksRun, owner: treeLinksOwner, idle: treeLinksIdle, hash: (text) => crypto.createHash('sha256').update(text).digest('hex'),
       }),
     },
+    ...migrationsP2,
   ],
-  read: async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ MIGRATE_P1_CONFIGMAP }`).catch((e) => {
+  // Multi-user phase 2's entries after phase 1's (2.8): listed from the start, each module added by its own step.
+  extra: MIGRATE_P2_REGISTRY,
+  read:  async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ MIGRATE_P1_CONFIGMAP }`).catch((e) => {
     if (e?.status === 404) {
       return null;
     }
@@ -11343,18 +11934,37 @@ async function systemCounts() {
 
     return { notes: all('notes'), labels: all('labels'), lineLabels: all('line_labels') };
   });
-  const [workspaces, rows, automations, stores, prefs] = await Promise.all([
+  const [workspaces, rows, definitions, stores, prefs, persons, canonical] = await Promise.all([
     maybe(async() => (await k8s(`${ INSTANCES }?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`)).items || []),
     maybe(async() => Object.keys((await conversationDoc(true))?.items || {})),
-    maybe(() => automationDefs(true)),
+    maybe(async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent`)).items || []),
     maybe(async() => (await secretStores.get(true)).items || []),
     maybe(async() => {
-      const names = ((await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps`, { headers: { accept: 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1' } })).items || [])
-        .map((c) => String(c.metadata?.name || '')).filter((n) => n.startsWith('dev-prefs-'));
+      const maps = ((await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps`, { headers: { accept: 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1' } })).items || [])
+        .filter((c) => String(c.metadata?.name || '').startsWith('dev-prefs-'));
 
-      return Promise.all(names.map(async(name) => ({ name, fields: (await prefsWrites.read(name.slice('dev-prefs-'.length)))?.prefs || {} })));
+      return Promise.all(maps.map(async(c) => ({ name: c.metadata.name, labels: c.metadata.labels || {}, fields: (await prefsWrites.read(c.metadata.name.slice('dev-prefs-'.length)))?.prefs || {} })));
     }),
+    maybe(() => people.people()),
+    migrationCanonical(),
   ]);
+  // The per-person mode (multi-user phase 2, 2.8): stores, preferences and definitions by canonical owner, each person
+  // who reads a kind from their own namespace counted there and not in the old place too.
+  const ownerOf = (labels, fallback) => {
+    const named = String(labels?.['dev.rancher.io/owner'] || fallback || '');
+
+    return canonical(named) || named;
+  };
+  // Nobody known is unread: a person's kind may be only where they read it now.
+  const moved = (kind) => persons.filter((p) => !p.legacy && p.record !== false && (p.moved || []).includes(kind));
+  const own = (p, rest) => k8s(`/api/v1/namespaces/${ personIdNamespace(p.userId) }/${ rest }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  const [newStores, newPrefs, newDefinitions] = await Promise.all([
+    maybe(() => Promise.all(moved('secrets').map(async(p) => ({ owner: p.owner, data: (await own(p, `secrets/${ PERSON_ID_STORE_SECRET }`))?.data || {} })))),
+    maybe(() => Promise.all(moved('prefs').map(async(p) => ({ owner: p.owner, data: prefsWriteStored(await own(p, 'configmaps/prefs')) })))),
+    maybe(() => Promise.all(moved('automations').map(async(p) => ({ owner: p.owner, data: ((await own(p, 'configmaps'))?.items || []).filter((c) => String(c.metadata?.name || '').startsWith('automation-')).length })))),
+  ]);
+  const byOwner = (list) => Object.entries(list.reduce((sum, owner) => ({ ...sum, [owner]: (sum[owner] || 0) + 1 }), {})).map(([owner, data]) => ({ owner, data }));
+  const automations = definitions && newDefinitions && migrateP1Effective(byOwner(definitions.map((c) => ownerOf(c.metadata?.labels, ''))), newDefinitions).reduce((sum, d) => sum + d.data, 0);
 
   return migrateP1Counts({
     workspaces,
@@ -11367,9 +11977,36 @@ async function systemCounts() {
     automationRuns:      await maybe(() => autoRunNames().flatMap((name) => autoRuns(name))),
     assistantMessages:   await maybe(() => assistantDoc(readStoreDoc(assistantFile())).messages),
     reviewDocuments:     await maybe(() => dirs(reviewStore()).filter((name) => /^(?:[\w.-]+__[\w.-]+-)?pr-\d+$/.test(name) && fs.existsSync(path.join(reviewStore(), name, 'review')))),
-    stores:              stores && stores.map((st) => ({ name: String(st.metadata?.name || ''), data: st.data || {} })),
-    prefs,
-  }, (text) => crypto.createHash('sha256').update(text).digest('hex'));
+    stores:              stores && newStores && migrateP1Effective(stores.map((st) => ({ owner: ownerOf(st.metadata?.labels, String(st.metadata?.name || '').replace(/^dev-secrets-/, '')), data: st.data || {} })), newStores),
+    prefs:               prefs && newPrefs && migrateP1Effective(prefs.map((p) => ({ owner: ownerOf(p.labels, p.name.slice('dev-prefs-'.length)), data: p.fields })), newPrefs).map((p) => ({ owner: p.owner, fields: p.data })),
+    unowned:             await countsUnowned(stores, prefs),
+  }, migrationHash);
+}
+
+/**
+ * M9's `unowned` (2.6): per kind, the records with no owner. The owners migration's kinds, as its plan reads them;
+ * secret stores and preference documents still in dev-system; credential asks; and the ConfigMaps and Secrets in each
+ * person's namespace but the cluster's own CA bundle. A kind that could not be read is null.
+ */
+async function countsUnowned(stores, prefs) {
+  const unlabeled = (labels) => !labels?.['dev.rancher.io/owner'];
+  const kinds = await migrateP2OwnersUnowned((await ownersMigrationDeps().catch(() => null))?.kinds || []);
+  const records = await peopleRecordsNow().catch(() => null);
+  const objects = records && await Promise.all(records.map(async(r) => {
+    const partial = { headers: { accept: 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1' } };
+    const ns = personIdNamespace(r.userId);
+    const [maps, secrets] = await Promise.all([k8s(`/api/v1/namespaces/${ ns }/configmaps`, partial), k8s(`/api/v1/namespaces/${ ns }/secrets`, partial)]);
+
+    return [...maps.items || [], ...secrets.items || []].filter((o) => o.metadata?.name !== 'kube-root-ca.crt' && unlabeled(o.metadata?.labels)).length;
+  })).then((n) => n.reduce((a, b) => a + b, 0), () => null);
+
+  return {
+    ...kinds,
+    stores:        stores ? stores.filter((st) => unlabeled(st.metadata?.labels)).length : null,
+    prefs:         prefs ? prefs.filter((p) => unlabeled(p.labels)).length : null,
+    asks:          credentialAsks.filter((a) => !a.owner).length,
+    personObjects: objects ?? null,
+  };
 }
 
 /*
@@ -11457,11 +12094,15 @@ const routes = [
   // Multi-user phase 1 (P1.2): the migrations, each planned, applied by its plan's hash and put back by item, and the
   // M8 counts to compare before and after one.
   ['GET', /^\/system\/migrations$/, async() => ({ migrations: await migrations.list(), configMap: `${ NAMESPACE }/${ MIGRATE_P1_CONFIGMAP }` }), 'a'],
-  ['GET', /^\/system\/migrations\/([a-z0-9-]{1,60})$/, async(m) => migrationAnswered(await migrations.get(m[1])), 'a'],
+  // `?verify=1`: each item's object or path still where apply left it (M12), for the Finish sheet's last check.
+  ['GET', /^\/system\/migrations\/([a-z0-9-]{1,60})$/, async(m, url) => migrationAnswered(await migrations.get(m[1], { verify: url.searchParams.get('verify') === '1' })), 'a'],
   ['POST', /^\/system\/migrations\/([a-z0-9-]{1,60})\/plan$/, async(m) => migrationAnswered(await migrations.plan(m[1])), 'a'],
-  ['POST', /^\/system\/migrations\/([a-z0-9-]{1,60})\/apply$/, async(m, url, body) => migrationAnswered(await migrations.apply(m[1], body || {})), 'a'],
+  // The Finish sheet's pick (`person`, a user id, in the body or `?person=`) and who pressed it (`by`, for finishedBy).
+  ['POST', /^\/system\/migrations\/([a-z0-9-]{1,60})\/apply$/, async(m, url, body, req) => migrationAnswered(await migrations.apply(m[1], migrationApplyAsked(body, url, await personOwnerOf(req)))), 'a'],
   ['POST', /^\/system\/migrations\/([a-z0-9-]{1,60})\/restore$/, async(m, url, body) => migrationAnswered(await migrations.restore(m[1], body || {})), 'a'],
   ['GET', /^\/system\/counts$/, async() => systemCounts(), 'a'],
+  // Multi-user P2.2: the caller's own record (GET /me/owner, its owner alone as text, is served before this table).
+  ['GET', /^\/me$/, async(m, url, body, req) => meAnswer(req), 'p'],
   /*
    * A new proof key (P1.6a): the current one becomes the previous, so a ticket or session signed a moment ago still
    * holds. ext-api reads its mount every 30 s, and the kubelet updates the mount within about a minute; until both
@@ -11556,7 +12197,7 @@ const routes = [
 
     return agentsApi(workspace ? `/conversations?workspace=${ encodeURIComponent(workspace) }` : '/conversations');
   }, 'p'],
-  ['GET', /^\/conversations$/, async(m, url) => conversationsAnswer(url), 'p'],
+  ['GET', /^\/conversations$/, async(m, url, body, req) => conversationsAnswer(url, req), 'p'],
   // The Assistant's feed (assistant-messages.mjs): what dev-api said to the person, and the agents asking them now.
   ['GET', /^\/assistant$/, async() => assistantAnswer(readStoreDoc(assistantFile()), Object.values((await conversationDoc()).items || {})), 'p'],
   // An ask's picks, posted by its agent from the agent pod (step 2b): checked, kept as one Idea per ask, pushed.
@@ -11619,7 +12260,7 @@ const routes = [
    * than at the next read. The id pattern is spelled out, as for /events, because it reaches a
    * path in the agent pod.
    */
-  ['POST', /^\/conversations$/, async(m, url, body) => conversationCreate(body), 'p'],
+  ['POST', /^\/conversations$/, async(m, url, body, req) => conversationCreate(body, req), 'p'],
   ['PATCH', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m, url, body) => conversationRename(m[1], body), 'p:conv1'],
   ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => conversationEnd(m[1]), 'p:conv1'],
   ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationQueue(m[1], body), 'p:conv1'],
@@ -12256,7 +12897,12 @@ const routes = [
   ['GET', /^\/github\/session$/, () => githubBrowserSession(), 'p'],
   // Integrations something found unset, for the person's page to prompt (credential-asks.mjs). An agent asks for one
   // itself with { service, reason }; the person is its workspace's owner, as the store a call is answered from is.
-  ['GET', /^\/secrets\/asks$/, async() => credentialAskList(credentialAsks, Date.now()), 'p'],
+  // The caller's own asks (2.5): by every name their record knows, so an ask made under an older name is still theirs.
+  ['GET', /^\/secrets\/asks$/, async(m, url, body, req) => {
+    const person = await personOf(req).catch(() => null);
+
+    return credentialAskList(credentialAsks, Date.now(), [person?.owner, ...(person?.names || [])].filter(Boolean));
+  }, 'p'],
   ['POST', /^\/secrets\/asks$/, async(m, url, body, req) => {
     const asked = credentialAskNote({
       service: body?.service, owner: await ownerOfCaller(req).catch(() => ''), reason: body?.reason, from: body?.from,
@@ -13142,6 +13788,7 @@ const handlerRoutes = [
   { method: 'GET', pattern: /^\/workspace\/(set\/)?([a-z0-9][a-z0-9-]*)\/media$/, cls: 'p:media1' },
   { method: 'GET', pattern: /^\/strata\/images\/([\w-]+)(\/thumbnail)?$/, cls: 'p' },
   { method: 'GET', pattern: /^\/jira-attachment\/(\d+)(?:\/.*)?$/, cls: 'p' },
+  { method: 'GET', pattern: /^\/me\/owner$/, cls: 'p' },
   { method: 'GET', pattern: /^\/workspace\/(set\/)?([a-z0-9][a-z0-9-]*)\/media\/file$/, cls: 'p:media1' },
   { method: 'POST', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/image$/, cls: 'p:conv1' },
   // The sockets (server.on('upgrade')): an upgrade is a GET.
@@ -14436,6 +15083,26 @@ function hubPublish(test) {
 }
 
 /**
+ * The topics whose answer is the same for everyone (multi-user phase 2, 2.5): one watch each, keyed by the empty
+ * owner. Every other topic is keyed by its subscriber's person, so two people never share a loop's answer and each
+ * loop reads with its own person's request. `/vpn` and `/agent-seed/rollout` are per person (pm B3).
+ */
+const HUB_SHARED = new Set(['/registrar', '/system/stats', '/system/health', '/live', '/github/signin', '/browser/contexts']);
+
+/** The key a client's subscription to `path` is filed under: its person's owner name, or '' for a shared topic. */
+function hubKey(client, path) {
+  return `${ HUB_SHARED.has(new URL(path, 'http://dev-api').pathname) ? '' : client.owner }\u0000${ path }`;
+}
+
+/**
+ * Whom a hub client's watches are keyed by: its person's canonical owner name (a page's by the principals the
+ * aggregator vouched for, the agent pod's by the record that names it), else its caller's owner as before phase 2.
+ */
+async function hubOwnerOf(req) {
+  return String((await personOf(req).catch(() => null))?.owner || await ownerOfCaller(req) || '');
+}
+
+/**
  * A page's subscription to `path`, checked first as a GET by the subscriber (route-guard.mjs, multi-user phase 1):
  * counted beside the join in report mode; in enforce mode the join waits for the answer, and a refusal is said for
  * that path alone. Held as asked meanwhile, so a subscription the page has dropped is not joined after it.
@@ -14446,7 +15113,7 @@ function joinGuarded(client, path) {
   if (!routeGuard.enforcing()) {
     return join(client, path);
   }
-  const key = `${ client.owner }\u0000${ path }`;
+  const key = hubKey(client, path);
 
   client.asking = client.asking || new Set();
   client.asking.add(key);
@@ -14467,7 +15134,7 @@ function join(client, path) {
     return;
   }
 
-  const key = `${ client.owner }\u0000${ path }`;
+  const key = hubKey(client, path);
   let watch = watches.get(key);
 
   if (!watch) {
@@ -14600,7 +15267,7 @@ function serveEventStream(req, res, url) {
   // headers back waiting to see whether this is really a stream.
   res.write(': open\n\n');
 
-  ownerOfCaller(req).then((owner) => {
+  hubOwnerOf(req).then((owner) => {
     if (!client.alive) {
       return;
     }
@@ -14649,14 +15316,14 @@ async function serveEvents(req, socket, head) {
    *
    * Two callers must never share one loop's answer, and the key a subscription is filed under
    * includes the owner - so a `sub` that arrived before this resolved would be filed under the
-   * wrong one. A browser coming through the apiserver's proxy has no pod behind it and
-   * resolves to the empty owner, which is every page and is exactly what makes sharing the
-   * read safe; anything inside the cluster resolves to itself and gets its own loop.
+   * wrong one. Since multi-user phase 2 a page resolves to its person, so two people's pages
+   * never share a loop but the topics in HUB_SHARED; anything inside the cluster resolves to
+   * its own person and gets its own loop.
    *
    * The socket is still paused here - nothing reads it until the `data` handler below goes on -
    * so nothing is missed while this is in flight.
    */
-  const owner = await ownerOfCaller(req).catch(() => '');
+  const owner = await hubOwnerOf(req).catch(() => '');
 
   if (!acceptWebSocket(req, socket)) {
     return;
@@ -14763,7 +15430,7 @@ async function serveEvents(req, socket, head) {
       }
 
       const wanted = new Set(asked.sub.filter((p) => typeof p === 'string' && p.startsWith('/')).slice(0, MAX_TOPICS)
-        .map((p) => `${ client.owner }\u0000${ p }`));
+        .map((p) => hubKey(client, p)));
 
       for (const key of [...client.topics]) {
         if (!wanted.has(key)) {
@@ -18296,11 +18963,23 @@ async function conversationPrepare(workspace) {
  * conversation and not two. One whose pane would not start is kept - it is there, with what it was
  * given, and opening it starts it - and the error says so.
  */
-async function conversationCreate(body) {
+async function conversationCreate(body, req) {
   const ask = conversationRequest(body);
 
   if (ask.workspace && wsDeletingNames().has(ask.workspace)) {
     throw failure(409, `${ ask.workspace } is being deleted, so nothing is started in it.`);
+  }
+  // Whose it is, stamped on its row (2.6). Until phase 6 nobody starts one in a workspace that is somebody else's, so
+  // a workspace's row is its workspace owner's (pm S12); one nobody owns (lte-live, rancher-master) is its starter's.
+  const person = req ? await personOf(req) : null;
+  const names = new Set([person?.owner, ...(person?.names || [])].filter(Boolean));
+
+  if (ask.workspace && req) {
+    const owner = String((await installationNamed(ask.workspace))?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+
+    if (owner && !names.has(owner)) {
+      throw failure(403, 'This workspace isn\'t yours.');
+    }
   }
   // An ask of the Assistant's (spec step 2b) is held to the day's limit on asks, here where every one is made.
   const asked = !ask.workspace && locationSlug(ask.from) === 'assistant';
@@ -18345,6 +19024,9 @@ async function conversationCreate(body) {
   }
   conversationsRing(id);
   await conversationsListFresh(id);
+  if (person?.owner) {
+    await conversationOwnersSet({ [id]: person.owner }).catch((e) => console.error(`[dev-api] conversation ${ id }: its owner was not written: ${ e.message || e }`));
+  }
 
   return {
     id,
@@ -21328,6 +22010,10 @@ const server = http.createServer(async(req, res) => {
   if (vouched.caller && req.method !== 'GET') {
     console.log(`[dev-api] ${ vouched.caller.username } via ${ vouched.caller.via }: ${ req.method } ${ url.pathname }`);
   }
+  // A write can make something to adopt, so GET /me's held 'setup' is read again after one (pm round 3 S4).
+  if (req.method !== 'GET') {
+    meNothingHeld.forget();
+  }
 
   // A write the lease holder makes, on a process that does not hold it (step 12): passed to the holder,
   // or refused with when to send it again (holderWrite). Before every route, the imperative ones too.
@@ -21544,6 +22230,21 @@ const server = http.createServer(async(req, res) => {
     }
 
     return;
+  }
+
+  // GET /me/owner (multi-user P2.2): the caller's owner name alone, as text, so the agent guide needs no jq.
+  const meOwner = /^\/me\/owner$/.exec(url.pathname);
+
+  if (meOwner && req.method === 'GET') {
+    try {
+      const text = `${ (await meAnswer(req)).owner }\n`;
+
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-length': Buffer.byteLength(text) });
+
+      return res.end(text);
+    } catch (e) {
+      return send(res, e.status || 500, { error: e.message });
+    }
   }
 
   const jiraAsset = /^\/jira-attachment\/(\d+)(?:\/.*)?$/.exec(url.pathname);
@@ -21837,12 +22538,60 @@ async function readSystemHealth() {
     callers: routeGuard.recent(),
     rolls:   treeLinksGate.report(),
     network: networkPolicyLoop.report(),
+    persons: await maybe(healthPersonsHeld.get()),
     credentials,
     apps,
     instances,
     workspaceApp: LTE_APP,
   });
 }
+
+/**
+ * Multi-user phase 2's health inputs (systemHealthPeople): the registry's `applied`, whether there is anything to
+ * adopt, each person's store as external-services-api may read it (a SubjectAccessReview as its ServiceAccount, on
+ * the store a read would use), DEV_SECRET_OWNER, and each migration's drift lines (a module's `drift(deps)`).
+ */
+async function healthPersons() {
+  const list = (await migrations.list().catch(() => null)) || null;
+  const everyone = (await people.people().catch(() => null)) || [];
+  const reader = `system:serviceaccount:${ NAMESPACE }:external-services-api`;
+  const persons = await Promise.all(everyone.map(async(person) => {
+    // The record's own `moved`, not the scope's: that counts a borrowed read, and this is no call made for them.
+    const moved = (person.moved || []).includes('secrets');
+    const attributes = moved ? { namespace: personIdNamespace(String(person.userId || '')), name: PERSON_ID_STORE_SECRET } : { namespace: NAMESPACE, name: `dev-secrets-${ secretStoreOwnerName(person.owner) }` };
+    const review = await k8s('/apis/authorization.k8s.io/v1/subjectaccessreviews', {
+      method: 'POST',
+      body:   JSON.stringify({
+        apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec: { user: reader, resourceAttributes: { verb: 'get', resource: 'secrets', ...attributes } },
+      }),
+    }).catch(() => null);
+
+    return { owner: person.owner, name: String(person.displayName || await meNameOf(String(person.userId || ''))), storeReadable: !!review?.status?.allowed };
+  }));
+
+  return {
+    migrations: list, nothingToAdopt: list?.some((m) => !m.applied) ? await meNothingHeld.get().catch(() => false) : false, people: persons, secretOwner: !!process.env.DEV_SECRET_OWNER, drift: await healthDriftHeld.get().catch(() => []),
+  };
+}
+
+/** Held a minute: health is read every half minute, and this is a SubjectAccessReview per person. */
+const healthPersonsHeld = heldFor(60_000, healthPersons);
+
+/**
+ * A copy migration's `drift(newest, deps)`: a kept copy whose old place changed since it was applied (pm S8). Held
+ * five minutes, since it reads every document the migration copies.
+ */
+const healthDriftHeld = heldFor(5 * 60_000, async() => {
+  const drift = [];
+
+  for (const m of migrationsP2.filter((one) => one.drift)) {
+    const newest = (await migrations.get(m.name).catch(() => null))?.body?.report;
+
+    drift.push(...newest ? await Promise.resolve().then(async() => m.drift(newest, await m.deps())).catch(() => []) : []);
+  }
+
+  return drift;
+});
 
 const systemHealth = heldFor(SYSTEM_HEALTH_HOLD_MS, readSystemHealth);
 
@@ -22092,8 +22841,8 @@ server.listen(PORT, () => {
   setInterval(() => shadowTick().catch((e) => console.error('[dev-api] events shadow tick failed:', e.message || e)), SHADOW_TICK_MS);
   // The GitHub store is external-services-api's since step B1: every process follows its change
   // stream, to push what moved to the pages on its own hub, and the one holding the lease says who
-  // wants what. See followGithub.
-  setTimeout(() => followGithub().catch((e) => console.error('[dev-api] external-services-api\'s change stream stopped:', e.message || e)), 4_000);
+  // wants what. See followGithubAll: one stream per person since P2.5.
+  setTimeout(() => followGithubAll().catch((e) => console.error('[dev-api] external-services-api\'s change streams stopped:', e.message || e)), 4_000);
   // Live dev Phase 5a: this release's source kept on the disk, a few seconds in, then the other two services'
   // once the Lease is settled, and again on a slow clock for a release of theirs that came after this start.
   setTimeout(() => releaseCopyTick().catch((e) => console.error('[dev-api] release tick failed:', e.message || e)), 5_000);

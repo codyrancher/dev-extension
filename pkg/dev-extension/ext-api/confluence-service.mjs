@@ -21,13 +21,12 @@ import { devSettingsMissing } from '../dev-settings.mjs';
 /**
  * @param {object} deps
  * @param {Function} deps.fetch the outbound fetch, counted by the server
- * @param {() => Promise<{items: object[]}>} deps.secrets the secret stores, one held LIST
- * @param {string} [deps.envOwner] this process's own DEV_SECRET_OWNER
- * @param {() => {owner?: string, secretOwner?: string}} deps.asking whose request is being served
+ * @param {(owner: string) => Promise<object|null>} deps.store the person's secret store, read by name
+ * @param {() => {owner?: string}} deps.asking whose request is being served
  * @param {string | (() => string)} [deps.base] Confluence's address, or what reads it (the `confluenceBase` setting)
  */
 export function confluenceService({
-  fetch, secrets, envOwner = '', asking = () => ({}), base: baseOf = '',
+  fetch, store, asking = () => ({}), base: baseOf = '',
 }) {
   /** Where Confluence is, or the 400 that names the setting: there is no default Confluence. */
   function confluenceBaseNow() {
@@ -41,7 +40,7 @@ export function confluenceService({
   }
 
   const confluenceTokens = atlassianToken({
-    key: 'CONFLUENCE_TOKEN', secrets, envOwner, asking,
+    key: 'CONFLUENCE_TOKEN', store, asking,
   });
 
   /**

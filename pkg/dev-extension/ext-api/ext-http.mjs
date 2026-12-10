@@ -5,10 +5,11 @@
 // ClusterIP in dev-system, so nothing outside the cluster reaches it at all; inside it, the check is
 // what keeps a pod that can open a socket from acting on GitHub as the owner.
 //
-// Whose request it is travels in two headers dev-api sets: `x-dev-owner`, the person a caller of
-// dev-api's was placed as (an agent's workspace owner, '' for a page), and `x-dev-secret-owner`,
-// dev-api's DEV_SECRET_OWNER. They choose whose GitHub token a call is made with, by the same rule
-// dev-api used (../secret-stores.mjs), and they are believed only from an allowed caller.
+// Whose request it is travels in `x-dev-owner`, the person dev-api acts for, believed only from an
+// allowed caller. Since multi-user phase 2 (version 8) it is the only thing that chooses whose token a
+// GitHub, Jira or Confluence call is made with, and whose GitHub store answers it: a call to any of
+// them that names nobody is refused before any store is read (S18). `x-dev-secret-owner`, dev-api's
+// DEV_SECRET_OWNER, is still read in R1, only counted and for the change stream (person-store.mjs).
 //
 // No answer carries a token, but for the credential routes (step B3). The service never puts one in
 // any other answer, and `send` checks anyway: a JSON answer holding the text of any token this
@@ -23,6 +24,7 @@
 // Inlined into server.mjs; its top-level names start with `extHttp`/`EXT_HTTP`.
 import { GH_RAW_MAX_BYTES, failure } from './github-service.mjs';
 import { JIRA_ATTACHMENT_MAX_BYTES } from './jira-service.mjs';
+import { EXT_PERSON_NOBODY } from './person-store.mjs';
 import {
   CRED_GIT_PATH, CRED_GH_PATH, CRED_WHOAMI_PATH, CRED_RANCHER_PATH, CRED_REDEEM_PATH, CRED_INPUT_MAX, CRED_TICKET_MAX,
 } from './credential-service.mjs';
@@ -34,12 +36,18 @@ import {
  * else; 4 is B4b's, whose `/github/write` also sets an issue's board status (`set-issue-status`),
  * which a B3 service would refuse as a write it does not make; 5 is B4c's, which holds the items the
  * events poll watches and answers `?peek=1` on an item, for dev-api's events shadow, where a B4b
- * service would ignore the parameter and read GitHub for an item it does not hold. dev-api asks an answer for the version that serves what it is calling
+ * service would ignore the parameter and read GitHub for an item it does not hold; 8 is multi-user
+ * phase 2's, which answers each person from their own store and GitHub store and refuses a GitHub,
+ * Jira or Confluence call naming nobody, where a 7 would answer it with the standing owner's token
+ * and the standing owner's store. dev-api asks an answer for the version that serves what it is calling
  * (dev-api/external-services.mjs, EXT_SERVICES_SINCE), so a dev-api newer than this process is told
  * plainly that Jira is not here yet rather than handed a 404 that reads like Jira's own; a
  * workspace's helper reads the same header when it is refused, to say the service is older than it.
  */
-export const EXT_HTTP_VERSION = 7;
+export const EXT_HTTP_VERSION = 8;
+
+/** The routes that act for a person, and are refused without one (S18). */
+const EXT_HTTP_PERSON = /^\/(?:github|jira|confluence)\//;
 
 /** A person's name as a store's suffix, or a store's whole name: a DNS label, a little longer. */
 const EXT_HTTP_OWNER = /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/;
@@ -359,7 +367,12 @@ export function extHttpHandler({
         ...(req.headers['x-dev-secret-owner'] !== undefined ? { secretOwner: extHttpOwner(req.headers['x-dev-secret-owner']) } : {}),
       };
 
-      service.heard(context);
+      service.heard?.(context);
+      // R1's change stream may still name nobody (person-store.mjs says whose it follows then); every other call to a
+      // person's service names its person, or is answered with no token read and no call made.
+      if (!context.owner && EXT_HTTP_PERSON.test(url.pathname) && url.pathname !== '/github/stream') {
+        return send(res, 400, { error: EXT_PERSON_NOBODY, noPerson: true });
+      }
 
       return await asking.run(context, async() => {
         if (req.method === 'GET' && url.pathname === '/github/stream') {

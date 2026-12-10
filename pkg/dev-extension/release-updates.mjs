@@ -12,6 +12,9 @@ import { releaseInstallCompare, RELEASE_INSTALL_STALE_MS } from './release-insta
 import { releaseNotesForbiddenIn, RELEASE_NOTES_PERSON_FORBIDDEN } from './release-notes.mjs';
 import { RELEASE_TRACK_ROWS as RELEASE_UPDATES_TRACKED } from './release-track.mjs';
 import { releasePhase1Floor, releasePhase1Keep } from './release-floor.mjs';
+import {
+  finishUpdateLeft, finishUpdateFormFrom, finishUpdateUndoable, finishUpdateVersion, finishUpdateNeedsOf,
+} from './finish-update.mjs';
 
 /** The four rows a person reads (the design's 2.3): the services release-track.mjs checks, named and linked. */
 export const RELEASE_TRACK_ROWS = RELEASE_UPDATES_TRACKED.map((row) => ({
@@ -74,11 +77,17 @@ export const RELEASE_UPDATES_FAILURES = [
 export const RELEASE_UPDATES_PREVIEWS = [
   'current', 'available', 'available-agent', 'available-skip', 'installing', 'continuing', 'installed', 'rolling', 'rolling-slow', 'running',
   'going-back', 'went-back', 'paused', 'history', 'member-available', 'member-first', 'member-paused', 'go-back-past-phase1', 'go-back-past-phase1-none',
+  // Multi-user phase 2's Finish (P2.13 part 3): the step left, with a newer version waiting, in its setup form, and
+  // Settings after Finish with Undo in its caret.
+  'finish', 'finish-available', 'finish-setup', 'finished-undo',
   ...RELEASE_UPDATES_FAILURES,
 ];
 
-/** Failures that need a press and count toward the bell (U38, A2). */
-export const RELEASE_UPDATES_NEEDS = ['install-timeout', 'rollback-install-failed', 'rollback-checks-failed', 'no-earlier-version', 'downgraded-outside', 'bundle-missing'];
+/**
+ * States that need a press and count toward the bell (U38, A2): six failures, and since multi-user P2.13 the step left
+ * to Finish an update, an administrator's Needs you item.
+ */
+export const RELEASE_UPDATES_NEEDS = ['install-timeout', 'rollback-install-failed', 'rollback-checks-failed', 'no-earlier-version', 'downgraded-outside', 'bundle-missing', 'finish'];
 
 const RELEASE_UPDATES_VERSION = /^\d+\.\d+\.\d+$/;
 const later = (a, b) => RELEASE_UPDATES_VERSION.test(String(a || '')) && RELEASE_UPDATES_VERSION.test(String(b || '')) && releaseInstallCompare(a, b) > 0;
@@ -292,6 +301,8 @@ export function releaseUpdatesFromIndex(index, chart = 'dev-extension') {
       summary:      String(a['dev.rancher.io/summary'] || '').trim(),
       boot:         String(a['dev.rancher.io/agent-boot'] || '').trim(),
       rancherRange: String(a['catalog.cattle.io/rancher-version'] || ''),
+      // The migrations it needs applied before it is installed (multi-user P2.13, P2.15): R2 names phase 2's five.
+      needs:        finishUpdateNeedsOf(a['dev.rancher.io/needs-migration']),
       created:      String(e.created || ''),
     });
   }
@@ -466,6 +477,8 @@ export function releaseUpdatesFloorLine(floor) {
  *   tab           this tab's claim id; lastRan: the version this person last ran in this browser
  *   refused       Rancher's answer to this person's press when it said no (F3), or ''
  *   phase         installState.phase; now; origin
+ *   migrations    GET /system/migrations' entries (multi-user P2.13), null unread; meRecord: GET /me's answer, null unread
+ *   finishSeen    the Finish sheet has been opened once in this browser, so its face stops pulsing
  * Answers `{ state, name, statusText, tone, second, face, caret, blocks, inbox, target, ... }`.
  */
 export function releaseUpdatesView(facts) {
@@ -614,6 +627,13 @@ export function releaseUpdatesView(facts) {
   } else if (fitting.length && f.owner) {
     state = admin ? 'available' : 'member-available';
   }
+  // Multi-user P2.13 part 3: a step of an update that is not applied, any phase's, is the news in place of being up to
+  // date or an update offered, for administrators. It never interrupts an install, a roll or a go-back (design review R2-S8).
+  const finishLeft = admin && finishUpdateLeft(f.migrations);
+
+  if (finishLeft && ['current', 'running', 'available'].includes(state)) {
+    state = 'finish';
+  }
   if (!admin && ['claim-held', 'continuing', 'installing', 'refused', 'install-timeout', 'rollback-install-failed', 'rollback-checks-failed', 'no-earlier-version', 'bundle-missing', 'downgraded-outside'].includes(state)) {
     state = 'current';
   }
@@ -632,14 +652,34 @@ export function releaseUpdatesView(facts) {
   };
 
   view.second = [checked].filter(Boolean);
+  // After an update's Finish, in R1: its Undo, which opens the Finish sheet in its Undo state (design 2.1).
+  const undoFinish = admin && finishUpdateUndoable(f.migrations) ? { id: 'finish-undo', label: 'Undo finishing the update…' } : null;
+
   switch (state) {
   case 'current': {
     view.statusText = tooNew.length && !fitting.length ? 'Up to date for this Rancher' : 'Up to date';
     view.tone = 'done';
     if (admin) {
       view.face = face('check', 'Check for updates');
-      view.caret = caretOf([history_], [goBack]);
+      view.caret = caretOf([history_, undoFinish], [goBack]);
     }
+    break;
+  }
+  case 'finish': {
+    view.form = finishUpdateFormFrom(f.migrations, f.meRecord);
+    const words = finishUpdateVersion(view.form, installed);
+
+    view.statusText = words.status;
+    view.tone = 'attention';
+    view.blocks.push({
+      kind: 'status', state: 'warn', text: words.text, fix: words.fix, id: 'finish',
+    });
+    if (fitting.length) {
+      view.blocks.push({ kind: 'note', text: words.newer });
+    }
+    view.face = face('finish', words.face.label, 'primary');
+    view.pulse = !f.finishSeen;
+    view.caret = caretUsual();
     break;
   }
   case 'available':
@@ -764,7 +804,7 @@ export function releaseUpdatesView(facts) {
     }
     if (admin) {
       view.face = face('changed', 'What changed');
-      view.caret = caretUsual();
+      view.caret = caretUsual(undoFinish);
     } else {
       view.face = face('changed', 'What changed');
     }
@@ -1100,6 +1140,14 @@ export function releaseUpdatesInbox(view, ctx) {
   const fixOf = (p) => `${ p.text } ${ p.fix }`;
 
   switch (view.state) {
+  case 'finish': {
+    // Needs you (multi-user P2.13 part 3, design 2.1): the one step an administrator presses, counted on the bell.
+    const words = finishUpdateVersion(view.form, installed);
+
+    return item({
+      group: 'needs', quiet: false, dismissible: false, declineInCaret: false, title: words.bell, action: { id: 'finish', label: words.face.label }, fp: `finish:${ view.form }:${ installed }`,
+    });
+  }
   case 'available': {
     if (!admin || owner || !newest) {
       return null;
@@ -1257,6 +1305,12 @@ export function releaseUpdatesAllCopy() {
     }
   }
   out.push(RELEASE_UPDATES_RESUME_NOTE, 'No change needed', 'Goes back when this page reloads');
+  for (const form of ['needed', 'setup']) {
+    const words = finishUpdateVersion(form, '0.3.871');
+
+    out.push(words.status, words.text, words.fix, words.face.label, words.bell, words.newer);
+  }
+  out.push('Undo finishing the update…');
   for (const kind of ['available', 'member-first', 'going-back', 'refused']) {
     out.push(releaseUpdatesNote(kind, { origin: 'https://rancher.example', version: '0.3.871', from: '0.3.870', message: 'forbidden' }));
   }

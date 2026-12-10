@@ -20,7 +20,7 @@ import { CHANNEL } from './channel';
 import {
   setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry, installState, resolveClusterChecked,
   resolveServicesInstalled,
-  markInstallWriting, verifyInstallNow,
+  markInstallWriting, verifyInstallNow, markFinish,
 } from './install-state';
 import { WORKSPACE_API_FILES } from './workspace-api';
 import { EXT_API_SERVER } from './ext-api.generated';
@@ -69,6 +69,7 @@ import {
   APP_INSTANCE,
 } from './config/constants';
 import { noteRancherAnswer } from './session-guard';
+import { meRecordPlace, meRecordFinishForm } from './me-record.mjs';
 
 // The labels live in config/constants now, beside the Apps Plus names that use them; re-exported
 // so the components that always imported them from here keep working.
@@ -1956,6 +1957,9 @@ export async function installDevResources(store: Store): Promise<void> {
 export async function probeDevApiHealth(): Promise<boolean> {
   try {
     await devFetch(`${ DEV_API }/live`, { timeoutMs: 8_000 });
+    // Multi-user P2.13: whether this person waits on Finish, known before the page is told dev-api answers, so its pages
+    // never flash before the gate's `finish` view; asked again on each probe while they wait, which is how it lifts.
+    markFinish(meRecordFinishForm(await readMe(!!installState.finish)));
     markDevApiReachable(true);
 
     return true;
@@ -2361,6 +2365,91 @@ const secretStore = source(() => readSecretStoreNow(), {
   keep: (got: Record<string, string>) => !!Object.keys(got).length,
 } as any) as (() => Promise<Record<string, string>>) & { forget: () => void }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+/** GET /me's answer (multi-user P2.2): who the person is to dev-api, where their documents are, and whether Finish is done. */
+export interface MeRecord {
+  owner: string;
+  userId: string;
+  name: string;
+  /** The agent pod their conversations run in; '' for someone without an agent of their own. */
+  agentPod: string;
+  /** The kinds already in their own namespace: `secrets`, `prefs`, `docs`, `automations`. */
+  moved: string[];
+  /** Whose the agent is, for someone without their own; '' when no record names one. */
+  agentFor?: string;
+  /** Someone else's Finish adopted this person. */
+  finishedBy?: { owner: string; name: string; setup: boolean };
+  /** The record before Finish: the person Workbench has worked for until now. */
+  legacy?: boolean;
+  /** Finish is not done, and this person waits on it: `setup` when there is nothing to adopt. */
+  finish?: 'needed' | 'setup';
+}
+
+/**
+ * GET /me as this page last read it. `known` once dev-api has answered, or said it has no such route (a dev-api from
+ * before phase 2) or that this caller is nobody's: `record` is null for both, and every reader takes today's places.
+ */
+export const meNow = reactive<{ record: MeRecord | null; known: boolean }>({ record: null, known: false });
+let meReading: Promise<MeRecord | null> | null = null;
+
+/**
+ * GET /me, read once per page and again with `force` (when Finish is done, or the gate looks again). A failure that is
+ * not an answer (a 5xx, a timeout, R2's 409 before Finish) keeps what was known, and is asked again next time.
+ */
+export async function readMe(force = false): Promise<MeRecord | null> {
+  if (meNow.known && !force) {
+    return meNow.record;
+  }
+  meReading ||= devFetch(`${ DEV_API }/me`, { timeoutMs: 8_000 }).then((me: Json) => {
+    meNow.record = me && typeof me === 'object' && me.owner ? me as MeRecord : null;
+    meNow.known = true;
+
+    return meNow.record;
+  }, (e: Json) => {
+    if (e?.status === 404 || e?.status === 403) {
+      meNow.record = null;
+      meNow.known = true;
+    }
+
+    return meNow.record;
+  }).finally(() => {
+    meReading = null;
+  });
+
+  return meReading;
+}
+
+/**
+ * Where the person's store (`secrets`) or preferences (`prefs`) are read (P2.13): their own namespace once GET /me's
+ * `moved` names the kind, else dev-system under personDocOwner's name. `owner` is the name dev-api's routes take for it.
+ */
+export async function personDocPlace(kind: 'secrets' | 'prefs'): Promise<{ owner: string; namespace: string; name: string }> {
+  const owner = await currentOwner();
+  const namespace = meRecordPlace(await readMe(), owner, kind);
+
+  if (namespace) {
+    return { owner, namespace, name: kind };
+  }
+  const name = kind === 'secrets' ? await secretStoreName() : `dev-prefs-${ await personDocOwner('configmaps', 'dev-prefs-') }`;
+
+  return { owner: name.slice(kind === 'secrets' ? 'dev-secrets-'.length : 'dev-prefs-'.length), namespace: DEV_SYSTEM_NAMESPACE, name };
+}
+
+/**
+ * A write to one of the person's own copies (P2.13): `send` is given `/me<path>`, and the route it had before phase 2
+ * only when dev-api answers that it has no such route (a 404 or 405 from an older dev-api).
+ */
+export async function viaMe<T>(path: string, send: (path: string) => Promise<T>): Promise<T> {
+  try {
+    return await send(`/me${ path }`);
+  } catch (e: Json) {
+    if (e?.status !== 404 && e?.status !== 405) {
+      throw e;
+    }
+
+    return send(path);
+  }
+}
+
 /** Forget the cached store. Called after a write, and exported for a caller that knows better. */
 export function forgetSecretStore(): void {
   secretStore.forget();
@@ -2372,12 +2461,19 @@ export async function readSecretStore(): Promise<Record<string, string>> {
 }
 
 async function readSecretStoreNow(): Promise<Record<string, string>> {
-  const name = await secretStoreName();
+  const { namespace, name } = await personDocPlace('secrets');
   // Always the local cluster, never BASE: the store is one per-user Secret on this Rancher's own
   // cluster, not a per-workspace thing. BASE follows whatever workspace was last opened, so a page
   // read after a downstream workspace would look for the token on that cluster and find none - the
   // "No GitHub token" that a refresh (which resets BASE to local) then cleared. See saveSecrets.
-  const secret = await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/v1/secrets/${ DEV_SYSTEM_NAMESPACE }/${ name }`).catch(() => null);
+  // No store (404) is an empty one; any other failure is too, for this read, and is noted, never kept (the keep rule above).
+  const secret = await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/v1/secrets/${ namespace }/${ name }`).catch((e: Json) => {
+    if (e?.status !== 404) {
+      note('secret-store', `The store could not be read: ${ e?.status || e?.message || e }`);
+    }
+
+    return null;
+  });
   const out: Record<string, string> = {};
 
   for (const [key, value] of Object.entries(secret?.data || {})) {
@@ -2425,6 +2521,25 @@ export async function saveSecrets(changes: Record<string, string>): Promise<void
   // replaced. Cleared before the write as well as after, so a read that races it still misses.
   forgetSecretStore();
 
+  /*
+   * Since multi-user phase 2, dev-api's PATCH /me/secrets (through the aggregator, as the person): it writes where the
+   * store is read, theirs once Finish moved it, and answers the key names it changed and never a value, so nothing of
+   * the answer is kept. `null` clears a key. The road below is the one before phase 2, taken only when dev-api answers
+   * that it has no such route.
+   */
+  try {
+    await devFetch(`${ DEV_API }/me/secrets`, {
+      method: 'PATCH', body: JSON.stringify({ data: Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, value === '' ? null : value])) }),
+    });
+    forgetSecretStore();
+
+    return;
+  } catch (e: Json) {
+    if (e?.status !== 404 && e?.status !== 405) {
+      forgetSecretStore();
+      throw e;
+    }
+  }
   const owner = await personDocOwner('secrets', 'dev-secrets-');
   const data = Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, value === '' ? null : encodeSecret(value)]));
 

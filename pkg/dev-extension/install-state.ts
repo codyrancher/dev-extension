@@ -19,7 +19,7 @@ import { SHARED_BROWSER_USE } from './browser-session.mjs';
 type Json = any;
 
 export type InstallStepStatus = 'pending' | 'running' | 'ready' | 'failed';
-export type InstallPhase = 'idle' | 'needs-consent' | 'bootstrapping' | 'upgrading' | 'ready' | 'degraded' | 'needs-admin';
+export type InstallPhase = 'idle' | 'needs-consent' | 'bootstrapping' | 'upgrading' | 'ready' | 'degraded' | 'needs-admin' | 'needs-finish';
 
 export interface InstallStep {
   id: string;
@@ -107,6 +107,11 @@ export const installState = reactive<{
    * with the cluster in Phoenix: "I now sometimes see this page when I reload").
    */
   setUp: boolean;
+  /**
+   * The person waits on Finish (multi-user P2.13 part 3): GET /me's `finish`, `needed` or `setup`, '' when they do not.
+   * Reached dev-api with it set is the phase `needs-finish`, the setup gate's `finish` view.
+   */
+  finish: '' | 'needed' | 'setup';
 }>({
   phase:           'idle',
   devApiReachable: false,
@@ -124,6 +129,7 @@ export const installState = reactive<{
   following:       false,
   leftover:        { kind: 'none', line: null },
   setUp:           false,
+  finish:          '',
   // The rows of P2's design 1.4, in order: each thing on the consent card has one (install-objects.mjs maps them).
   steps:           [
     step('cluster', 'Cluster check', 'Creates the two namespaces, then asks the cluster whether it admits the agent pod', '/dashboard/c/local/explorer/namespace/dev-system', 'namespace/dev-system'),
@@ -257,6 +263,16 @@ export function markDevApiReachable(reachable: boolean, status = 0) {
   syncPhase();
 }
 
+/** Whether the person waits on Finish, and in which form (GET /me's `finish`, me-record.mjs): `needs-finish` while they do. */
+export function markFinish(form: string) {
+  const next = form === 'needed' || form === 'setup' ? form : '';
+
+  if (installState.finish !== next) {
+    installState.finish = next;
+    syncPhase();
+  }
+}
+
 /** The person is not an admin, and dev-api is not answering at all (5xx or no answer): the gate's "not answering" card. */
 export function markNeedsAdmin() {
   installState.checked = true;
@@ -333,6 +349,7 @@ export function syncPhase() {
     problems:     installState.problems,
     writing:      Object.keys(installState.writing).length > 0,
     failingSince: installState.failingSince,
+    finish:       installState.finish,
     setUp:        installState.setUp,
   }, now);
 

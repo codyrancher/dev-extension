@@ -19,7 +19,7 @@ const SOURCES = [
   [/^raw\(`\/github\/raw\?path=.*owner: await githubOwner\(owner\)/, 'githubRaw, by githubOwner'],
   [/^raw\(`\/jira\/attachments\/.*owner: await personOwnerOf\(req\)/, '/jira-attachment, the request\'s caller'],
   [/^call\('\/connections\/check', \{$/, '/connections/check, by githubOwner (the request\'s caller)'],
-  [/^follow\('\/github\/stream'/, 'the change stream, the service\'s own (service: true in the client)'],
+  [/^follow\('\/github\/stream'/, 'the change stream: a person\'s store\'s by its owner since P2.5, else the service\'s own'],
   [/^call\('\/system\/credentials', \{ service: true/, 'the service\'s own counts'],
 ];
 
@@ -32,7 +32,8 @@ test('every direct call of the client says whose it is', () => {
   assert.match(server, /owner: await githubOwner\(owner\), \.\.\.\(timeoutMs \? \{ timeoutMs \} : \{\}\),\n\s+\}\);\n\}/, 'atlassianCall');
   assert.match(server, /\.\.\.\(service \? \{ service \} : \{ owner: await githubOwner\(owner\) \}\)/, 'githubCall');
   assert.match(server, /value: String\(body\?\.value \|\| ''\), base: String\(body\?\.base \|\| ''\), username: String\(body\?\.username \|\| ''\) \}, owner: await githubOwner\(\), timeoutMs: 20_000,/, '/connections/check');
-  assert.match(read('dev-api/external-services.mjs'), /request\(path, \{ accept: 'text\/event-stream', signal: stop\.signal, service: true \}\)/, 'the stream');
+  assert.match(read('dev-api/external-services.mjs'), /accept: 'text\/event-stream', signal: stop\.signal, \.\.\.\(owner \? \{ owner, what: 'person' \} : \{ service: true \}\),/, 'the stream');
+  assert.match(server, /\} : githubFrame, \{ signal, owner \}\);/, 'each stream by its owner');
 });
 
 function read(file) {

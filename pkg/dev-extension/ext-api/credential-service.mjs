@@ -9,8 +9,8 @@
 // Who is asking is the workspace's own ServiceAccount (`dev-workspace` in `dev-<name>`), reviewed
 // by caller-auth.mjs like any caller; the helper mints that token from the one its pod already
 // carries, for this service's audience. Whose token it gets is read off the workspace's Installation
-// - its `dev.rancher.io/owner`, written when the workspace was made - and chosen by the same rule
-// every other call uses (../secret-stores.mjs): that person's store, else the standing owner's. So
+// - its `dev.rancher.io/owner`, written when the workspace was made - and read from that person's store
+// alone (multi-user phase 2, S18): a workspace with no owner gets nobody's token. So
 // a workspace is answered with its owner's token and no one else's, and nothing in the request can
 // say otherwise: the namespace is the apiserver's word, the owner the Installation's.
 //
@@ -178,10 +178,13 @@ export function credentialService({
 
   /** The token, or a refusal that says why there is none. Never returned with anything around it but git's own lines. */
   async function tokenFor(where) {
+    if (!where.owner) {
+      throw failure(404, 'This workspace has no owner, so it is given nobody\'s GitHub token.');
+    }
     const value = String(await token(where.owner) || '');
 
     if (!value) {
-      throw failure(404, `No GitHub token is saved for ${ where.owner || 'the owner of this workspace' }, nor for the standing owner: save one on the Settings page.`);
+      throw failure(404, `No GitHub token is saved for ${ where.owner }: save one on the Settings page.`);
     }
     // A token is one line of printable characters; one that is not would break git's format, and
     // could add a line of its own to it.
@@ -323,7 +326,8 @@ export function credentialService({
     try {
       const where = await placeFor(workspace, headers, githubProof() === 'enforce');
       const claims = proven(where, headers, 'whoami', githubRequired(where));
-      const value = String(await token(where.owner) || '');
+      // A workspace with no owner is nobody's: no store is read for it.
+      const value = where.owner ? String(await token(where.owner) || '') : '';
 
       answered('whoami', where);
 

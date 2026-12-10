@@ -1,5 +1,6 @@
 // The comment-style profile from the dashboard: read once and kept, written from Settings. See comment-style.mjs.
 import { devApi } from './reviews';
+import { viaMe } from './api';
 import { commentStyleOf } from './comment-style.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -19,7 +20,8 @@ export function readCommentStyle(): Promise<Json> {
 }
 
 export async function saveCommentStyle(style: Json): Promise<Json> {
-  const saved = commentStyleOf(await devApi('/comment-style', { method: 'PUT', body: JSON.stringify(style) }));
+  // The person's own since multi-user phase 2 (P2.13), with the same words.
+  const saved = commentStyleOf(await viaMe('/comment-style', (path) => devApi(path, { method: 'PUT', body: JSON.stringify(style) })));
 
   held = Promise.resolve(saved);
 

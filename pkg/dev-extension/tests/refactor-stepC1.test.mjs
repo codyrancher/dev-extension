@@ -56,6 +56,7 @@ import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs'
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 import { MU_P1 } from './multiuser-p1-share.mjs';
+import { MU_P2 } from './multiuser-p2-share.mjs';
 import {
   uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER,
 } from '../ui-aggregator-install.mjs';
@@ -889,7 +890,7 @@ test('the three size budgets hold, and dev-api did not grow', () => {
   assert.ok(JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length < 350_000, 'external-services-api');
   // 70 KB since C4a, 80 KB since C4b (tests/ui-aggregator-api-size.test.mjs says why).
   // 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why).
-  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length - MU_P1.aggregator < 92_000, 'ui-aggregator-api');
+  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length - MU_P1.aggregator - MU_P2.aggregator < 92_000, 'ui-aggregator-api');
   assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'), 'neither carries any of it');
   // Step B4c shipped dev-api at 760,471 bytes; C1 adds nothing to it. C3's caller gate, C4a's callers'
   // writes and C4b's automation writes are measured out (tests/c3-share.mjs, tests/c4-share.mjs,
@@ -907,9 +908,9 @@ test('agents-api, external-services-api\'s version and the agent pod\'s hashed f
   const file = (name) => crypto.createHash('sha256').update(fs.readFileSync(path.join(here, '..', name))).digest('hex');
 
   assert.match(read('seed/agent/state-api.mjs'), /^const VERSION = 3;$/m);
-  // 6 since onboarding P3's credential check, its one new route; 7 since multi-user P1.6a's redeem route
-  // (tests/refactor-stepB4c.test.mjs holds it there).
-  assert.match(read('ext-api/ext-http.mjs'), /EXT_HTTP_VERSION = 7\b/);
+  // 6 since onboarding P3's credential check, its one new route; 7 since multi-user P1.6a's redeem route; 8 since
+  // multi-user phase 2's one named person per call (tests/refactor-stepB4c.test.mjs holds it there).
+  assert.match(read('ext-api/ext-http.mjs'), /EXT_HTTP_VERSION = 8\b/);
   assert.equal(file('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
   assert.equal(file('seed/terminal-tools.sh'), 'b2007d0cc42266e1ba4ac74882149186bae9199e9ef280ab119aeac5e2fc9fe8');
   assert.equal(file('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');

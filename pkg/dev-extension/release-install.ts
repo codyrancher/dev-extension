@@ -391,9 +391,21 @@ async function handOff(wanted: Json, key: string): Promise<void> {
  * one catalog call: the second is told the claim is held. Answers what happened: `installed`, `failed` (with why and,
  * when Rancher refused the person, `refused`), `held` (another page has it) or `lost`.
  */
-export async function installByPress(wanted: { version: string; purpose: 'release' | 'rollback' }, extra: Record<string, string> = {}): Promise<{ outcome: string; why: string; refused?: string }> {
+export async function installByPress(wanted: { version: string; purpose: 'release' | 'rollback' }, extra: Record<string, string> = {}, gate: { held?: () => Promise<string[]> } = {}): Promise<{ outcome: string; why: string; refused?: string }> {
   if (CHANNEL === 'live') {
     return { outcome: 'lost', why: 'a live build installs nothing' };
+  }
+  // Multi-user P2.13: a release whose chart names migrations it needs (`dev.rancher.io/needs-migration`) waits until
+  // GET /system/migrations answers each one applied (2.8): Finish the update first. `held` is the caller's read of
+  // which are not (finish-update.mjs's finishUpdateHeld). Going back is never held.
+  if (wanted.purpose === 'release' && gate.held) {
+    const held = await gate.held();
+
+    if (held.length) {
+      step('held', `${ wanted.version } needs ${ held.join(', ') } applied first`);
+
+      return { outcome: 'held', why: 'Finish this update before installing the next one.' };
+    }
   }
   const read = await readReleaseRecord();
   const decision: Json = releaseInstallDecide({ record: read.record, wanted: wanted as Json, now: Date.now() });

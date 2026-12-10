@@ -293,6 +293,8 @@ async function migrateP1ValuesRestore(item, deps) {
 /** `appinstance-values`: every credential an Installation held in its spec.values is in the Secret it names. */
 export const MIGRATE_P1_VALUES = {
   name:    'appinstance-values',
+  label:   'Workspace credentials move out of their settings',
+  count:   (report) => ({ workspaces: (report?.items || []).length }),
   title:   'Credentials move out of Installations into the Secrets they name',
   plan:    migrateP1ValuesPlan,
   apply:   migrateP1ValuesApply,

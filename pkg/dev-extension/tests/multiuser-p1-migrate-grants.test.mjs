@@ -262,5 +262,5 @@ test('the module follows the inlining rules: one prefix, no imports, no import.m
   for (const m of src.matchAll(/^(?:export )?(?:const|function|async function) (\w+)/gm)) {
     assert.match(m[1], /^(migrateP1Grants|MIGRATE_P1_GRANTS)/, m[1]);
   }
-  assert.deepEqual(Object.keys(MIGRATE_P1_GRANTS), ['name', 'title', 'plan', 'apply', 'restore']);
+  assert.deepEqual(Object.keys(MIGRATE_P1_GRANTS), ['name', 'label', 'count', 'title', 'plan', 'apply', 'restore']);
 });

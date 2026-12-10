@@ -248,6 +248,8 @@ async function migrateP1GrantsRestore(item, deps) {
 /** `grants`: no workspace account holds the Claude login, and no binding names a namespace that is gone. */
 export const MIGRATE_P1_GRANTS = {
   name:    'grants',
+  label:   'Workspaces lose access they no longer need',
+  count:   (report) => ({ bindings: (report?.items || []).length }),
   title:   'Workspaces lose the Claude login, and stale grants are removed',
   plan:    migrateP1GrantsPlan,
   apply:   migrateP1GrantsApply,

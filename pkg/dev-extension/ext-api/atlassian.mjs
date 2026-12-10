@@ -8,48 +8,43 @@
 //
 // Inlined into server.mjs by scripts/gen-ext-api.mjs, so its top-level names are the server's:
 // they start with `atlassian`/`ATLASSIAN`.
-import { secretFromList } from '../secret-stores.mjs';
-import { failure } from './github-service.mjs';
+import { failure, ghSecretValue } from './github-service.mjs';
 
-/** How long a token read from the stores is used before the stores are asked again: a Settings save is seen within it. */
+/** How long a token read from a store is used before the store is asked again: a Settings save is seen within it. */
 const ATLASSIAN_TOKEN_HOLD_MS = 60_000;
 /** The longest path and query passed on: a JQL search for five saved filters is a few hundred characters. */
 const ATLASSIAN_PATH_MAX = 4_000;
 
 /**
- * One store key (JIRA_TOKEN, CONFLUENCE_TOKEN), per caller, by the rule GitHub's token is read by
- * (github-service.mjs, githubToken) and that every reader of the stores shares (../secret-stores.mjs):
- * the store of the person dev-api placed its caller as (`x-dev-owner`), else the standing owner -
- * this process's own DEV_SECRET_OWNER, else dev-api's (`x-dev-secret-owner`) - else the only store.
- *
- * Held per caller and standing owner, because one holding for everybody would hand the first
+ * One store key (JIRA_TOKEN, CONFLUENCE_TOKEN) of the person a call names (`x-dev-owner`), read from that person's
+ * store by name (multi-user phase 2, S18), as GitHub's token is (github-service.mjs, githubToken). A call naming
+ * nobody gets '' and no store is read. Held per person, because one holding for everybody would hand the first
  * caller's token to the second, which would act as the wrong person and look like it worked.
- * Unlike GitHub's there is no standing owner kept between requests: nothing here reads Jira or
- * Confluence on its own, so every read is a request's and carries the request's headers.
  *
  * @param {object} deps
  * @param {string} deps.key the store's data key
- * @param {() => Promise<{items: object[]}>} deps.secrets the secret stores, one held LIST
- * @param {string} [deps.envOwner] this process's own DEV_SECRET_OWNER, which outranks dev-api's
- * @param {() => {owner?: string, secretOwner?: string}} deps.asking whose request is being served
+ * @param {(owner: string) => Promise<object|null>} deps.store the person's secret store, read by name
+ * @param {() => {owner?: string}} deps.asking whose request is being served
  */
 export function atlassianToken({
-  key, secrets, envOwner = '', asking = () => ({}), now = () => Date.now(),
+  key, store, asking = () => ({}), now = () => Date.now(),
 }) {
   const held = new Map();
 
   async function token() {
     const caller = String(asking().owner || '');
-    const standing = String(envOwner || asking().secretOwner || '').trim();
-    const slot = `${ caller }\u0000${ standing }`;
-    const kept = held.get(slot);
+
+    if (!caller) {
+      return '';
+    }
+    const kept = held.get(caller);
 
     if (kept && now() - kept.at < ATLASSIAN_TOKEN_HOLD_MS && kept.token) {
       return kept.token;
     }
-    const value = secretFromList((await secrets()).items, key, caller, standing);
+    const value = ghSecretValue(await store(caller), key);
 
-    held.set(slot, { at: now(), token: value });
+    held.set(caller, { at: now(), token: value });
 
     return value;
   }

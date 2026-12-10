@@ -448,6 +448,7 @@ export const DEV_SYSTEM_NAMESPACE = 'dev-system';
 export const clusterBase = () => '/k8s/clusters/local';
 export const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
 export const currentOwner = async() => 'me';
+export const personDocPlace = async() => ({ owner: 'me', namespace: 'dev-system', name: 'dev-prefs-me' });
 export async function devFetch(url, init = {}) {
   const it = globalThis.prefsRig;
   if (url === '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/prefs/me' && init.method === 'PATCH') {

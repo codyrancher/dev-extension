@@ -879,11 +879,11 @@ test('POST /github/write set-issue-status: read, moved, said; as the caller\'s t
 
     return new Response(JSON.stringify({ data: { repository: { issue: { projectItems: conn([boardItem(now)]) } } } }), { status: 200 });
   };
+  // Alice's GitHub store, as ext-api's server.mjs makes one per person since multi-user phase 2.
   const svc = githubService({
-    fetch, secrets: async() => STORES, asking: () => ({}), fs, path, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'b4b-')),
+    fetch, store: async(owner) => (owner === 'alice' ? STORES.items[0] : null), asking: () => ({ owner: 'alice' }), fs, path, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'b4b-')),
   });
 
-  svc.heard({ secretOwner: 'alice' });
   const moved = await svc.write({ action: 'set-issue-status', item: { repo: 'o/r', number: 10 } });
 
   assert.deepEqual(moved, {
@@ -901,7 +901,7 @@ test('POST /github/write set-issue-status: read, moved, said; as the caller\'s t
   await assert.rejects(svc.write({ action: 'set-issue-status', item: { repo: 'o/r', number: 10 } }), (e) => e.status === 502 && /would not set the board status of o\/r#10: Resource not accessible/.test(e.message));
   await assert.rejects(svc.write({ action: 'set-issue-status', item: { repo: 'nope', number: 0 } }), (e) => e.status === 400);
   const bare = githubService({
-    fetch, secrets: async() => ({ items: [] }), asking: () => ({}), fs, path, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'b4b-')),
+    fetch, store: async() => null, asking: () => ({ owner: 'alice' }), fs, path, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'b4b-')),
   });
 
   await assert.rejects(bare.write({ action: 'set-issue-status', item: { repo: 'o/r', number: 10 } }), (e) => e.status === 503 && /No GitHub token/.test(e.message));
@@ -919,8 +919,10 @@ test('dev-api asks version 4 for a board status: a B4a service is the 503 that s
   // Step B4c moved the service to 5 for the events shadow's read of the store, and only for that.
   assert.ok(EXT_HTTP_VERSION >= 4);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  assert.deepEqual({ ...EXT_SERVICES_SINCE, githubPeek: undefined, connections: undefined }, {
-    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: undefined, connections: undefined,
+  assert.deepEqual({
+    ...EXT_SERVICES_SINCE, githubPeek: undefined, connections: undefined, person: undefined,
+  }, {
+    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: undefined, connections: undefined, person: undefined,
   });
   assert.equal(EXT_OPENAPI.info.version, String(EXT_HTTP_VERSION));
   assert.match(EXT_OPENAPI.paths['/github/write'].post.summary, /set-issue-status/);
