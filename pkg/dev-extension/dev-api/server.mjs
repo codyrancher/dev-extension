@@ -180,7 +180,9 @@ import {
   reviewDocsFor, reviewDocKeyed, reviewDocAlias, reviewDocTopic,
 } from './review-docs.mjs';
 import { reviewSubmitFor } from './review-submit.mjs';
-import { SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf } from './system-health.mjs';
+import {
+  SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf, systemHealthUnfinished,
+} from './system-health.mjs';
 import { CREDENTIAL_ASK_MISSING, credentialAskAdd, credentialAskList } from './credential-asks.mjs';
 import {
   assistantDoc, upsertMessage, resolveMessages, trimMessages, reviewRequestMessage, reviewRequestDone, runMessage, assistantAnswer,
@@ -881,7 +883,9 @@ function migrationApplyAsked(body, url, by) {
 /*
  * GET /me (multi-user P2.2): the caller's record for the page and the agent guide. Before Finish, the legacy person
  * is answered with `legacy`, anyone else with `finish` ('setup' when there is nothing to adopt) and nobody's record
- * is made by a read (decision 15). `agentFor` names whose the agent pod is, for a caller whose record names none.
+ * is made by a read (decision 15). `finish` stays until every migration Finish applies is, so a Finish stopped after
+ * person-adopt keeps the card (R4-M3, N=21). `agentFor` names whose the agent pod is, for a caller whose record names
+ * none.
  */
 const meUsers = heldFor(60_000, () => k8s('/apis/management.cattle.io/v3/users'));
 
@@ -911,6 +915,20 @@ const meNothingHeld = heldFor(60_000, async() => {
   return !Number((await strataDbAt(STRATA_DIR)).prepare('SELECT COUNT(*) AS n FROM notes').get().n);
 });
 
+/**
+ * The migration registry's list (migrateP1For's `list`), held as /system/health holds itself, and forgotten when a
+ * migration is planned, applied or put back (migrationAnswered). Null when it cannot be read.
+ */
+const personFinishRegistry = heldFor(SYSTEM_HEALTH_HOLD_MS, () => migrations.list().catch(() => null));
+
+/**
+ * Whether a migration Finish applies is not applied yet, by /system/health's own rule over the same list
+ * (systemHealthUnfinished). A list that cannot be read is unfinished: the card stays until each is known applied.
+ */
+async function personMigrationsOpen() {
+  return systemHealthUnfinished(await personFinishRegistry.get()) !== false;
+}
+
 async function meAnswer(req) {
   const person = await personOf(req);
 
@@ -929,7 +947,7 @@ async function meAnswer(req) {
   }
   if (person.legacy) {
     out.legacy = true;
-  } else if (!await people.adopted()) {
+  } else if (!await people.adopted() || await personMigrationsOpen()) {
     out.finish = await meNothingHeld.get().catch(() => false) ? 'setup' : 'needed';
   }
   if (!out.agentPod) {
@@ -12467,6 +12485,11 @@ const treeLinksGate = treeLinksGateFor({
 
 /** A runner's answer as a route's: the body, or its refusal thrown with its status. */
 function migrationAnswered({ status, body }) {
+  // A plan, an apply or a put-back can change what is applied, so GET /me's `finish` and /system/health's
+  // `update.finish` both read the registry again, and together.
+  personFinishRegistry.forget();
+  healthPersonsHeld.forget();
+  systemHealth.forget();
   if (status >= 400) {
     throw Object.assign(new Error(body?.error || `migration refused (${ status })`), { status });
   }
@@ -23616,7 +23639,8 @@ async function readSystemHealth() {
  * the store a read would use), DEV_SECRET_OWNER, and each migration's drift lines (a module's `drift(deps)`).
  */
 async function healthPersons() {
-  const list = (await migrations.list().catch(() => null)) || null;
+  // GET /me's own reading of the registry (personFinishRegistry), so `update.finish` and `finish` read one list.
+  const list = await personFinishRegistry.get();
   const everyone = (await people.people().catch(() => null)) || [];
   const reader = `system:serviceaccount:${ NAMESPACE }:external-services-api`;
   const persons = await Promise.all(everyone.map(async(person) => {

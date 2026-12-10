@@ -18,7 +18,7 @@
 import { reactive } from 'vue';
 import { CHANNEL } from './channel';
 import {
-  setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry, installState, resolveClusterChecked,
+  setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry, installState, resolveClusterChecked, markNoAccess,
   resolveServicesInstalled,
   markInstallWriting, verifyInstallNow, markFinish,
 } from './install-state';
@@ -1964,8 +1964,15 @@ export async function probeDevApiHealth(): Promise<boolean> {
 
     return true;
   } catch (e: any) {
-    // The status tells a person with no access (403) from a service that is not there or not answering.
-    markDevApiReachable(false, Number(e?.status) || 0);
+    // The status tells a person with no access (403) from a service that is not there or not answering. GET /me refused
+    // too is someone with no road to Workbench: the no-access state, on every page, and nothing read after it (R4-M1).
+    const status = Number(e?.status) || 0;
+
+    if (status === 403 && !await readMe() && meNow.known) {
+      markNoAccess();
+    } else {
+      markDevApiReachable(false, status);
+    }
 
     return false;
   }

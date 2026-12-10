@@ -113,9 +113,10 @@ function takeLayout(answer: Json): void {
   const next = layoutAfterRead(layoutSource, answer);
 
   if (next.failed) {
-    // Said while it matters: with nothing known the loader waits and says why; a kept layout says it is the kept one.
+    // Said while it matters: with nothing known the loader waits and says it is trying again; a kept layout says it is
+    // the kept one. Plain words in both (design review phase 2, W1 and R4-M2): why the read failed is not the page's.
     if (!next.known) {
-      layoutSource.error = `the layout could not be read (${ next.failed }); trying again`;
+      layoutSource.error = 'My Work\'s layout could not be read. Trying again.';
     } else if (!layoutSource.read) {
       // Plain words only (design review phase 2, W1): why the read failed is for the trace, not the page.
       layoutSource.error = 'My Work\'s layout could not be read, so it shows as this browser last saw it.';

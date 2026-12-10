@@ -227,7 +227,7 @@ test('the panel: ?drawer-preview=waiting and waiting-setup draw the waiting stat
 
   assert.match(finish, /if \(DRAWER_PREVIEW\) \{\s*return;/, 'a preview\'s Finish the update opens nothing');
   const open = panel.slice(panel.indexOf('    setOpen(open'), panel.indexOf('    startAgent() {'));
-  const early = open.indexOf('if (ME_RECORD_PANEL_PREVIEWS.includes(DRAWER_PREVIEW)) {');
+  const early = open.indexOf('if (ME_RECORD_PANEL_PREVIEWS.includes(DRAWER_PREVIEW) || this.whose.state === \'no-access\') {');
 
   assert.ok(early > 0 && early < open.indexOf('followAssistant()') && early < open.indexOf('readMe()'), 'and opening it reads and follows nothing');
 });

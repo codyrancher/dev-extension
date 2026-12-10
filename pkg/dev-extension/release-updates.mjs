@@ -327,6 +327,19 @@ export function releaseUpdatesFailed(history) {
   return out;
 }
 
+/**
+ * Go back from Finish's card or its Failed sheet (design review R4-S2): `view` with only the versions that run without
+ * Finish, those whose chart names no migration it needs (`needs`, dev.rancher.io/needs-migration). An earlier version
+ * that also needs it would restart the services into the same card. A version the chart site does not list cannot say,
+ * so it is not offered from there.
+ */
+export function releaseUpdatesBackWithoutFinish(view, index) {
+  const needs = new Map((Array.isArray(index) ? index : []).map((e) => [e?.version, Array.isArray(e?.needs) ? e.needs : []]));
+  const ranHere = (view?.ranHere || []).filter((v) => needs.has(v) && !needs.get(v).length);
+
+  return { ...view, ranHere, backTo: ranHere[0] || '' };
+}
+
 /** Versions this Rancher ran, newest first: what Go back can offer (U29). */
 export function releaseUpdatesRanHere(history, installed) {
   const ran = new Set();

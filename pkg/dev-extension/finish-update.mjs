@@ -191,6 +191,28 @@ export function finishUpdateChoice(report) {
   };
 }
 
+/**
+ * Whose person-adopt's record is once the step is applied, for a Finish carried on after a stop, which does not plan it
+ * again (design review R4-M4). `kept` is GET /system/migrations/person-adopt's `report`, the plan run it was applied
+ * from: the person is the one its apply adopted, which is whom the record is for, else the `adopt` item of a plan made
+ * since (person-adopt's plan names the adopted person). Never a fresh choice: no candidates, nothing to pick.
+ */
+export function finishUpdateAdopted(kept) {
+  const report = kept?.report || {};
+  const items = Array.isArray(report.items) ? report.items : [];
+  const named = items.filter((i) => i?.kind === 'adopt');
+  const userId = String(kept?.results?.adopt?.userId || named[0]?.userId || '');
+  const one = userId ? [...named, ...(Array.isArray(report.candidates) ? report.candidates : [])].find((c) => c?.userId === userId) : null;
+
+  return {
+    adopt:      one ? { userId, name: String(one.name || one.username || '') } : null,
+    candidates: [],
+    picked:     '',
+    hint:       '',
+    others:     items.filter((i) => i?.kind === 'new' && i.userId !== userId).length,
+  };
+}
+
 /** A snapshot's kind as one number: a count, or how many entries a per-store or per-document map holds. */
 function finishUpdateAmount(value) {
   if (Number.isInteger(value)) {
@@ -390,7 +412,7 @@ export function finishUpdateSheet(run) {
   case 'undone':
     out.title = FINISH_UPDATE_UNDO_TITLE;
     blocks.push({
-      kind: 'status', state: 'ok', strong: true, text: 'The last step is undone.', fix: 'Workbench works as it did before. You can finish the update again from Settings.',
+      kind: 'status', state: 'ok', strong: true, text: 'The last step is undone.', fix: 'Workbench works as it did before. You can finish the update again at any time.',
     });
     out.face = { id: 'close', label: 'Undone' };
     out.done = true;

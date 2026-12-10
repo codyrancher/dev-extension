@@ -10,4 +10,10 @@
 // - extApi: external-services-api's shipped server (part of AFTER_P5B_EXT_SCATTERED).
 //
 // Say beside a number what it is made of, as after-p5b-share.mjs does.
-export default { devApi: 0, aggregator: 0, extApi: 0 };
+//
+// A's N=21 fix in R1 (handoffs/p2-fix-n21-a.md, R1 section), measured (2026-12-10) as dev-api's shipped source over
+// 2e623ac72d with only server.mjs and system-health.mjs changed: +662. SYSTEM_HEALTH_FINISH and systemHealthUnfinished
+// (health's `update.finish` over Finish's five), personFinishRegistry and personMigrationsOpen, GET /me's `finish` kept
+// until each is applied (R4-M3), healthPersons reading the same held list, and migrationAnswered forgetting it. R2's
+// own record holds the same pieces in its N=21 line: on a merge into R2, R2's number stands.
+export default { devApi: 662, aggregator: 0, extApi: 0 };

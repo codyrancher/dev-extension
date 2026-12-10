@@ -130,14 +130,14 @@ test('whose layout it is: the topic\'s source, else the one kept from the last v
 });
 
 /** home/layout-source.ts with its imports replaced, for parseLayout's real messages. */
-async function layoutSourceModule() {
+async function layoutSourceModule(failure = 'new Error(\'not here\')') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p2-lines-'));
 
   fs.writeFileSync(path.join(dir, 'stubs.mjs'), `
 export const DEV_API = '/api';
 export const clusterBase = (c) => '/k8s/clusters/' + c;
 export const currentOwner = async() => '';
-export const devFetch = () => Promise.reject(new Error('not here'));
+export const devFetch = () => Promise.reject(${ failure });
 export const watch = () => () => {};
 export const everyWhileShown = () => () => {};
 export const readKept = () => '';
@@ -157,6 +157,39 @@ export const writeKept = () => {};
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test('the first read failing with nothing kept says so in plain words, for any reason (design review R4-M2), and the loader stays', async() => {
+  const line = 'My Work\'s layout could not be read. Trying again.';
+  // B's page (r2-gate-b-*): Rancher's refusal at the aggregator; a service not answering; a timeout; a 503 with a body.
+  const failures = [
+    'new Error(\'devapis.ui.dev-extension.internal "prefs" is forbidden: User "u-g2f2f" cannot get resource "devapis/proxy" in API group \')',
+    'Object.assign(new Error(\'HTTP 503\'), { status: 503 })',
+    'new Error(\'The operation was aborted due to timeout\')',
+    'Object.assign(new Error(\'dev-api answered 500: boom\'), { status: 500 })',
+  ];
+
+  for (const failure of failures) {
+    const { layoutSource, readLayout } = await layoutSourceModule(failure);
+
+    await readLayout();
+    assert.equal(layoutSource.error, line, failure);
+    assert.equal(layoutSource.known, false, 'nothing kept: the loader stays');
+    assert.equal(layoutLines({ source: 'own', error: layoutSource.error }).unread, line, 'drawn as it is');
+    assert.equal(layoutLines({ source: 'own', error: layoutSource.error }).problem, '');
+  }
+  // The other branch, a kept layout, is the test above; both are the only lines a failed read sets.
+  const source = read('home/layout-source.ts');
+  const branch = source.slice(source.indexOf('    if (!next.known) {'), source.indexOf('} else if (!layoutSource.read) {'));
+
+  assert.doesNotMatch(branch, /next\.failed|\$\{/, 'nothing of why the read failed');
+  // Its preview, for the capture: the same line, with the loader up.
+  const preview = layoutPreview('?layout-preview=unread-first');
+
+  assert.equal(preview.error, line);
+  assert.equal(preview.unknown, true);
+  assert.equal(layoutLines(preview).unread, line);
+  assert.match(page, /drawable\(\) \{\n\s+return !LAYOUT_PREVIEW\?\.unknown && layoutSource\.known && !!this\.facts;/);
+});
 
 test('no line the page shows names a ConfigMap, a namespace or layout.yaml: YAML that does not parse, every kind of mistake, a failed read, every preview', async() => {
   const { parseLayout } = await layoutSourceModule();

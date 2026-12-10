@@ -426,10 +426,12 @@ test('nothing in the page can make or bind a role that grants Dev, and no card i
   assert.deepEqual(making, [], 'no page code names the Dev user role or a GlobalRole write');
   assert.equal(fs.existsSync(path.join(PKG, 'access-role.mjs')), false);
   assert.equal(fs.existsSync(path.join(PKG, 'access.ts')), false);
-  // Dev is for a single-user Rancher whose one user is an administrator (the person, 2026-11-30): no card says who
-  // may use it, nothing tells "no access" from "not set up", and the README says it once, where an installer reads.
+  // Dev is for a single-user Rancher whose one user is an administrator (the person, 2026-11-30): no setup card says who
+  // may use it, nothing tells "not set up" apart, and the README says it once, where an installer reads. Since multi-user
+  // phase 2 someone Rancher refuses outright gets one can't-open state (design review R4-M1), drawn by DevShell and
+  // tested in tests/multiuser-p2-no-access.test.mjs; it is not a setup card and grants nothing.
   for (const file of ['pages/Setup.vue', 'components/setup/ClusterSetup.vue', 'setup-status.mjs', 'install-previews.mjs', 'product.ts', 'install-state.ts']) {
-    assert.doesNotMatch(read(file), /for administrators for now|Only Rancher administrators can use|no-access|not-set-up|devRegistered/, file);
+    assert.doesNotMatch(read(file), /for administrators for now|Only Rancher administrators can use|not-set-up|devRegistered/, file);
   }
   assert.match(fs.readFileSync(path.join(PKG, '..', '..', 'README.md'), 'utf8'), /Workbench is meant for a Rancher that one person uses, and that person must be a Rancher administrator\./);
   assert.match(read('product.ts'), /if \(!ok && \(installState\.devApiStatus >= 500 \|\| installState\.devApiStatus === 0\)\) \{\n\s+markNeedsAdmin\(\);/, 'only a dev-api that is not answering holds a page that is not an administrator\'s');

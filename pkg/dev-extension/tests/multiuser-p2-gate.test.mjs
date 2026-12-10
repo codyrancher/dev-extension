@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { installPhaseNext } from '../install-phase.mjs';
+import { gateView } from '../gate-view.mjs';
 import { meRecordFinishForm, meRecordFinished } from '../me-record.mjs';
 import {
   finishUpdateCard, finishUpdateReadyLine, finishUpdatePanel, finishUpdateVersion, finishUpdateFinishedBy,
@@ -30,11 +31,11 @@ function phaseFor(me, extra = {}) {
 /** DevShell's blockingSetup, for a phase. */
 function blocks(phase) {
   const shell = read('pages/DevShell.vue');
-  const list = /\['bootstrapping', 'needs-admin', 'needs-consent', 'needs-finish'\]\.includes\(this\.install\.phase\)/.exec(shell);
 
-  assert.ok(list, 'blockingSetup names its phases');
+  // One rule for the shell and the card (gate-view.mjs, design review R4-M1 and N=21's blank page).
+  assert.match(shell, /blockingSetup\(\) \{\n\s+return this\.gate !== '';/, 'blockingSetup is the gate\'s view');
 
-  return ['bootstrapping', 'needs-admin', 'needs-consent', 'needs-finish'].includes(phase);
+  return gateView({ phase, admin: true, checked: true }) !== '';
 }
 
 test('GET /me\'s `finish` is the phase `needs-finish`, which the gate holds; the legacy record\'s person never gets it', () => {
@@ -72,7 +73,9 @@ test('the page knows it before it is told dev-api answers, reads GET /me again w
   assert.ok(probe.indexOf('markFinish(') < probe.indexOf('markDevApiReachable(true)'), 'no flash of the pages before the gate');
   const setup = read('components/setup/ClusterSetup.vue');
 
-  assert.match(setup, /if \(this\.install\.phase === 'needs-finish'\) \{\n\s+return 'finish';/);
+  assert.equal(gateView({ phase: 'needs-finish', admin: true, checked: true }), 'finish');
+  assert.equal(gateView({ phase: 'needs-finish', admin: false, checked: true }), 'finish', 'anyone\'s card');
+  assert.match(setup, /view\(\) \{\n\s+return gateView\(\{/);
   assert.match(setup, /<Card\n\s+v-else-if="view === 'finish'"/);
   assert.match(setup, /\['consent', 'progress', 'ready', 'blocked', 'finish'\]\.includes\(view\)/, 'Back to Rancher above it');
   assert.match(read('install-state.ts'), /export function markFinish\(form: string\) \{/);
@@ -126,7 +129,8 @@ test('Go back: on an administrator\'s card in both forms whenever there is an ea
   // The card's Go back opens the Go back sheet through the version sheets, which are mounted outside the gate.
   const setup = read('components/setup/ClusterSetup.vue');
 
-  assert.match(setup, /runVersionAction\('go-back', updatesView\(\), this\.finishCard\.menu\.find\(\(row\) => row\.id === 'go-back'\)\);/);
+  // Only to a version that runs without Finish (design review R4-S2, tests/multiuser-p2-finish-goback.test.mjs).
+  assert.match(setup, /runVersionAction\('go-back', updatesViewBeforeFinish\(\), this\.finishCard\.menu\.find\(\(row\) => row\.id === 'go-back'\)\);/);
   assert.match(read('pages/DevShell.vue'), /<VersionSheets/);
 });
 

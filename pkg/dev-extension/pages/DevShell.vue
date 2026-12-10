@@ -64,13 +64,15 @@ import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import LiveTourRow from '../components/LiveTourRow.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
-  AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+  AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
 import { probeDevApiHealth, currentOwner, OUR_VERSION } from '../api';
 import { installState } from '../install-state';
+import { whenAdminKnown } from '../install-gate';
 import { removalState } from '../install-remove';
+import { gateView } from '../gate-view.mjs';
 import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
 import { socketsWork, rancherOwnAddress } from '../sockets';
@@ -82,7 +84,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText
   },
 
   data() {
@@ -278,11 +280,21 @@ export default {
       return at && this.visible && this.answered.ready && !this.answered.map[`ask:github-signin:${ at }`] ? at : '';
     },
 
+    /**
+     * What the gate draws in place of the pages, '' for none (gate-view.mjs, ClusterSetup's rule too). P2: while setup
+     * this page started (or follows) is under way, its "Dev is installed." card until Continue, and a removal and its end
+     * screen (install-remove.ts). Multi-user P2.13: while the person waits on Finish. R4-M1: no access, and a page that is
+     * not an administrator's until dev-api says whether it may open Workbench.
+     */
+    gate() {
+      return gateView({
+        preview: this.setupPreview, noAccess: this.install.noAccess, phase: this.install.phase, admin: this.install.admin, checked: this.install.checked, readyCard: this.install.readyCard, setupStartedAt: this.install.setupStartedAt, setupDoneAt: this.install.setupDoneAt, removalActive: this.removal.active, removalDone: this.removal.done,
+      });
+    },
+
+    /** The gate holds the page exactly when it has something to draw, so it is never blank (N=21). */
     blockingSetup() {
-      // P2: also while setup this page started (or follows) is under way, its "Dev is installed." card until Continue,
-      // and a removal and its end screen (install-remove.ts). Multi-user P2.13: while the person waits on Finish.
-      return !!this.setupPreview || ['bootstrapping', 'needs-admin', 'needs-consent', 'needs-finish'].includes(this.install.phase)
-        || this.install.readyCard || (!!this.install.setupStartedAt && !this.install.setupDoneAt) || this.removal.active || this.removal.done;
+      return this.gate !== '';
     },
 
     /** `?setup-gate=` draws the gate in one of its states for a visual check ('1' is the progress card), and changes nothing else. */
@@ -363,6 +375,15 @@ export default {
   },
 
   async mounted() {
+    // Someone who is not an administrator may have no road to Workbench (design review R4-M1): their page waits for
+    // dev-api's answer (the gate's checking state) and, refused, starts nothing, so nothing is read after that answer.
+    // An administrator's starts at once, as before.
+    if (!await whenAdminKnown().catch(() => true) && !this.install.checked) {
+      await probeDevApiHealth();
+    }
+    if (this.install.noAccess || this.unmounted) {
+      return;
+    }
     // The Assistant's feed, for the header's badge on every Workbench page (spec step 2a).
     followAssistant();
     this.stopSetupHost = registerAskHost();
@@ -430,6 +451,11 @@ export default {
       // when an administrator fixes the services, which takes longer than that.
       const waitingOnAdmin = this.install.phase === 'needs-admin';
 
+      // No access is an end (R4-M1): nothing is asked again.
+      if (this.install.noAccess) {
+        return;
+      }
+
       // And while a set-up cluster's dev-api has not answered this load (a slow link): the page draws from what it has,
       // and finds the service again within seconds of it answering.
       const unanswered = this.install.setUp && this.install.checked && !this.install.devApiReachable;
@@ -442,6 +468,8 @@ export default {
   },
 
   beforeUnmount() {
+    // A mount still waiting on the access answer starts nothing once the page is gone.
+    this.unmounted = true;
     clearTimeout(this.switcherSeenTimer);
     window.removeEventListener('storage', this.onSwitcherSeen);
     this.stopSetupHost?.();
@@ -817,7 +845,41 @@ export default {
       fill
       align="center"
     >
+      <!-- Someone with no road to Workbench (design review R4-M1): the one way out, said once; on a phone at the foot. -->
       <Box
+        v-if="gate === 'no-access'"
+        fill
+        center
+        pad="6"
+        max-width="640px"
+      >
+        <UiEmptyState
+          icon="icon-lock"
+          title="You can't open Workbench"
+          description="Only this Rancher's administrators can use it for now."
+          fill
+          data-testid="dev-no-access"
+        >
+          <template #actions>
+            <UiSplitButton
+              variant="primary"
+              :options="[{ id: 'back', label: 'Back to Rancher' }]"
+              label="Back to Rancher"
+              testid="dev-no-access-back"
+              @pick="toRancher"
+            >
+              Back to Rancher
+            </UiSplitButton>
+          </template>
+        </UiEmptyState>
+      </Box>
+      <!-- Not an administrator, before dev-api has said whether they may open Workbench: the pages are not drawn on a guess. -->
+      <UiLoading
+        v-else-if="gate === 'checking'"
+        data-testid="dev-gate-checking"
+      />
+      <Box
+        v-else
         pad="6"
         max-width="640px"
       >

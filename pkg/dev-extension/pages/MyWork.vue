@@ -131,7 +131,7 @@ export default {
 
     /** The layout is known (read, or kept from the last visit) and so is what decides its widgets: draw them. */
     drawable() {
-      return layoutSource.known && !!this.facts;
+      return !LAYOUT_PREVIEW?.unknown && layoutSource.known && !!this.facts;
     },
 
     layout() {

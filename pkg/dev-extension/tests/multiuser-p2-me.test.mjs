@@ -7,7 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { heldFor } from '../dev-api/hub-pace.mjs';
-import { systemHealthPeople, systemHealthOf } from '../dev-api/system-health.mjs';
+import {
+  systemHealthPeople, systemHealthOf, systemHealthUnfinished, SYSTEM_HEALTH_FINISH,
+} from '../dev-api/system-health.mjs';
 import { personIdOf } from '../person-id.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -41,12 +43,16 @@ function built(stubs, code, names) {
   return new Function(...keys, `${ code }\nreturn { ${ names.join(', ') } };`)(...keys.map((k) => stubs[k]));
 }
 
+/** The registry's list after Finish applied its first `k` steps, in its order, beside a phase 1 migration. */
+const FINISHED_AFTER = (k) => [{ name: 'preview-sources', applied: true }, ...SYSTEM_HEALTH_FINISH.map((name, i) => ({ name, applied: i < k }))];
+
 /**
  * GET /me over a cluster of records: `records` by owner, `agent` the record naming the agent pod (or null), `adopted`
- * whether person-adopt has applied, `nothing` whether there is nothing to adopt.
+ * whether person-adopt has applied, `nothing` whether there is nothing to adopt, `registry` the registry's list (each
+ * of Finish's migrations applied when not given; null when it cannot be read).
  */
 function me({
-  records, agent = null, adopted = false, nothing = false, adoptSetup = false,
+  records, agent = null, adopted = false, nothing = false, adoptSetup = false, registry = FINISHED_AFTER(5),
 }) {
   const users = {
     items: [
@@ -62,7 +68,10 @@ function me({
     meNothingHeld: { get: async() => nothing },
     migrations:    { get: async() => ({ body: { setup: adoptSetup } }) },
     people:        { adopted: async() => adopted, agent: async() => agent },
-  }, [slice('meNameOf'), slice('meAnswer')].join('\n'), ['meAnswer']).meAnswer;
+    systemHealthUnfinished,
+
+    personFinishRegistry: { get: async() => registry },
+  }, [slice('meNameOf'), slice('personMigrationsOpen'), slice('meAnswer')].join('\n'), ['meAnswer']).meAnswer;
 }
 
 const recordOf = (owner, extra = {}) => ({
@@ -90,6 +99,7 @@ test('before Finish: the legacy person is answered legacy, anyone else finish (n
 });
 
 test('after Finish: neither legacy nor finish; finishedBy names who finished it, by name', async() => {
+  // The rig's registry has each of Finish's migrations applied: Finish ran to its end.
   const adoptedA = recordOf(A, { agentPod: 'dev-agents/agent', moved: ['prefs'], finishedBy: C });
   const records = { [A]: adoptedA, [C]: recordOf(C) };
   const meAnswer = me({
@@ -108,6 +118,48 @@ test('after Finish: neither legacy nor finish; finishedBy names who finished it,
   assert.equal('finishedBy' in await me({ records: { [A]: { ...adoptedA, finishedBy: A } }, agent: adoptedA, adopted: true })({ who: A }), false);
   // Nobody's caller is refused.
   assert.equal((await meAnswer({ who: 'nobody' }).catch((e) => e)).status, 403);
+});
+
+test('N=21, R4-M3: a Finish stopped after any of its first four steps keeps `finish`, and after all five it goes, as /system/health says', async() => {
+  // After person-adopt A's record is adopted, not legacy: the card is told by `finish` alone.
+  const adoptedA = recordOf(A, { agentPod: 'dev-agents/agent' });
+  const records = { [A]: adoptedA, [C]: recordOf(C) };
+
+  for (let k = 1; k <= 5; k++) {
+    for (const nothing of [false, true]) {
+      const meAnswer = me({
+        records, agent: adoptedA, adopted: true, nothing, registry: FINISHED_AFTER(k),
+      });
+      const health = systemHealthPeople({ migrations: FINISHED_AFTER(k), nothingToAdopt: nothing }).update.finish;
+
+      for (const who of [A, C]) {
+        const answer = await meAnswer({ who });
+
+        // One rule over one list: GET /me's `finish` is /system/health's `update.finish`, step by step.
+        assert.equal(answer.finish || '', health, `after step ${ k }, ${ who }`);
+        if (k === 5) {
+          assert.equal('finish' in answer, false, `after step 5, ${ who }`);
+        } else {
+          assert.equal(answer.finish, nothing ? 'setup' : 'needed', `after step ${ k }, ${ who }`);
+        }
+        assert.equal('legacy' in answer, false);
+      }
+    }
+  }
+  // A registry that cannot be read is not finished: the card stays though /system/health cannot say.
+  assert.equal((await me({
+    records, agent: adoptedA, adopted: true, registry: null,
+  })({ who: C })).finish, 'needed');
+  assert.equal(systemHealthUnfinished(null), null);
+  // The scan: meAnswer asks the registry through systemHealthUnfinished, the rule `update.finish` is read by; health's
+  // input reads the same held list; a migration call forgets both.
+  assert.match(slice('personMigrationsOpen'), /systemHealthUnfinished\(await personFinishRegistry\.get\(\)\) !== false/);
+  assert.match(slice('meAnswer'), /\} else if \(!await people\.adopted\(\) \|\| await personMigrationsOpen\(\)\) \{/);
+  assert.match(slice('healthPersons'), /const list = await personFinishRegistry\.get\(\);/);
+  assert.match(slice('migrationAnswered'), /personFinishRegistry\.forget\(\);\n {2}healthPersonsHeld\.forget\(\);\n {2}systemHealth\.forget\(\);/);
+  assert.match(fs.readFileSync(path.join(PKG, 'dev-api', 'system-health.mjs'), 'utf8'), /const open = systemHealthUnfinished\(migrations\) === true;/);
+  // Mutations: meAnswer back to person-adopt alone (`!await people.adopted()`), and steps 1 to 4 lose `finish`; GET /me
+  // or the health reading its own list (one without automation-defs), and step 4 has them disagree.
 });
 
 test('a read of /me makes no record: meAnswer writes nothing (decision 15)', () => {
@@ -153,20 +205,23 @@ test('nothing to adopt is read once for two GET /me, and again after a write (pm
 });
 
 test('the health fields: update.finish, each person\'s store readable, secretOwner, drift; each raises attention', () => {
-  const open = [{ applied: true }, { applied: false }];
+  const open = FINISHED_AFTER(4);
+  const done = FINISHED_AFTER(5);
 
   assert.deepEqual(systemHealthPeople({ migrations: open }).update, { finish: 'needed' });
   assert.deepEqual(systemHealthPeople({ migrations: open, nothingToAdopt: true }).update, { finish: 'setup' });
-  assert.deepEqual(systemHealthPeople({ migrations: [{ applied: true }], nothingToAdopt: true }).update, { finish: '' });
+  assert.deepEqual(systemHealthPeople({ migrations: done, nothingToAdopt: true }).update, { finish: '' });
   assert.deepEqual(systemHealthPeople({ migrations: null }).update, { finish: '' }, 'unreadable: nothing claimed');
+  // A phase 1 migration is not Finish's to apply: unapplied, it leaves `update.finish` alone.
+  assert.deepEqual(systemHealthPeople({ migrations: [...done, { name: 'tree-relink', applied: false }] }).update, { finish: '' });
   const persons = {
-    migrations: [{ applied: true }], people: [{ owner: A, name: 'Ana', storeReadable: true }, { owner: C, name: 'cyd', storeReadable: false }], secretOwner: true, drift: ['person-docs: changed'],
+    migrations: done, people: [{ owner: A, name: 'Ana', storeReadable: true }, { owner: C, name: 'cyd', storeReadable: false }], secretOwner: true, drift: ['person-docs: changed'],
   };
   const block = systemHealthPeople(persons);
 
   assert.deepEqual(block.people.map((p) => p.storeReadable), [true, false]);
   assert.deepEqual(block.env, { secretOwner: true });
-  const quiet = systemHealthOf({ persons: { migrations: [] } });
+  const quiet = systemHealthOf({ persons: { migrations: done } });
   const loud = systemHealthOf({ persons });
 
   assert.equal(loud.attention - quiet.attention, 2, 'C\'s store and the drift line');

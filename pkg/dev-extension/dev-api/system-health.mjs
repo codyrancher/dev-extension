@@ -263,15 +263,37 @@ export function systemHealthImages(apps, instances, name) {
 }
 
 /**
- * Multi-user phase 2's fields (P2.3, 2.8): `update.finish`, 'needed' or 'setup' while a migration in the registry is
- * not applied and '' once each is; `people`, whether external-services-api can read each person's store; `env`, whether
- * dev-api still carries DEV_SECRET_OWNER, which R2 deletes; `drift`, a line per kept copy changed after its copy. A
- * person whose store cannot be read, and any drift, asks for attention.
+ * The migrations Finish applies (finish-update.ts's FINISH_PHASE2), which R2 reads the new places of (pm round 3 B2).
+ * Until each is applied, GET /me says `finish` and the page keeps the Finish card (design review R4-M3).
+ */
+export const SYSTEM_HEALTH_FINISH = ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'];
+
+/**
+ * Whether Workbench's update is unfinished: true while one of SYSTEM_HEALTH_FINISH is not applied in `migrations` (the
+ * registry's list), false once each is, null when the list was not read. A migration the list does not name is not
+ * applied. `update.finish` below and GET /me's `finish` (server.mjs meAnswer) both read it, over the same list, so a
+ * Finish stopped partway is unfinished to both (N=21).
+ */
+export function systemHealthUnfinished(migrations) {
+  if (!Array.isArray(migrations)) {
+    return null;
+  }
+  const applied = new Set(migrations.filter((m) => m?.applied).map((m) => m.name));
+
+  return SYSTEM_HEALTH_FINISH.some((name) => !applied.has(name));
+}
+
+/**
+ * Multi-user phase 2's fields (P2.3, 2.8): `update.finish`, 'needed' or 'setup' while one of SYSTEM_HEALTH_FINISH is
+ * not applied in `migrations` (the registry's list) and '' once each is; `people`, whether external-services-api can
+ * read each person's store; `env`, whether dev-api still carries DEV_SECRET_OWNER, which R2 deletes; `drift`, a line
+ * per kept copy changed after its copy. A person whose store cannot be read, and any drift, asks for attention. A phase
+ * 1 migration is not Finish's to apply, so it leaves `update.finish` alone (as in R2).
  */
 export function systemHealthPeople({
   migrations, nothingToAdopt = false, people, secretOwner = false, drift,
 } = {}) {
-  const open = Array.isArray(migrations) ? migrations.some((m) => !m?.applied) : false;
+  const open = systemHealthUnfinished(migrations) === true;
 
   return {
     update: { finish: open ? (nothingToAdopt ? 'setup' : 'needed') : '' },
