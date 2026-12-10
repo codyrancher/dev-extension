@@ -1,1 +1,1 @@
-0.3.902	9c38f64ad4a411a1	A migration can be applied to some of its items first, so one can be checked before the rest.
+0.3.903	9c38f64ad4a411a1	Fixes keeping a person's Rancher token in their own namespace, which Workbench's API was not allowed to do.
