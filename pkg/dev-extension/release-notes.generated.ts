@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.897",
+    "date": "2026-12-10",
+    "summary": "Fixes starting a conversation from a workspace, which the last update broke."
+  },
+  {
     "version": "0.3.896",
     "date": "2026-12-10",
     "summary": "A Storybook share no longer has a second, direct link that needed no login, and direct links already sent stop working."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.866",
     "date": "2026-11-28",
     "summary": "My Work reads every pull request again, and never offers to start on a pull request you reviewed."
-  },
-  {
-    "version": "0.3.865",
-    "date": "2026-11-28",
-    "summary": "My Work no longer stops waiting for GitHub on a slow read."
   }
 ];
 

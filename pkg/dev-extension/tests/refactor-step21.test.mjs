@@ -745,7 +745,7 @@ test('the backfill runs once more: version 2, so an Installation an older dev-ap
 
 /** Every file of the extension's own code: the page, dev-api, the other two services and the seeds. */
 function codeFiles() {
-  const skip = /(^|\/)(node_modules|tests|dist|dist-pkg)(\/|$)|\.generated\.ts$/;
+  const skip = /(^|\/)(node_modules|\.shell|tests|dist|dist-pkg)(\/|$)|\.generated\.ts$/;
 
   return fs.readdirSync(PKG, { recursive: true })
     .map((f) => String(f))

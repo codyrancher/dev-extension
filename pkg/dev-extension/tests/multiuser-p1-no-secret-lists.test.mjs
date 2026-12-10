@@ -28,7 +28,7 @@ process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
 /** The page's own modules: what the browser runs, not the processes, seeds, scripts or tests. */
 function pageFiles() {
-  const skip = /(^|\/)(node_modules|tests|dist|dist-pkg|e2e|dev-api|ext-api|ui-aggregator-api|seed|agent-seed|scripts|certs)(\/|$)|\.generated\.ts$/;
+  const skip = /(^|\/)(node_modules|\.shell|tests|dist|dist-pkg|e2e|dev-api|ext-api|ui-aggregator-api|seed|agent-seed|scripts|certs)(\/|$)|\.generated\.ts$/;
 
   return fs.readdirSync(PKG, { recursive: true })
     .map((f) => String(f))

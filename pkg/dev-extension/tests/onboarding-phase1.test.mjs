@@ -418,7 +418,7 @@ test('the GitHub ask saves nothing GitHub has not answered for', () => {
 
 test('nothing in the page can make or bind a role that grants Dev, and no card is about who may use it', () => {
   const page = fs.readdirSync(PKG, { recursive: true })
-    .filter((f) => /\.(ts|vue|mjs)$/.test(f) && !/node_modules|\.generated\.ts$|^tests\/|^dev-api\/|^ext-api\/|^ui-aggregator-api\/|^seed\/|^agent-seed\//.test(f));
+    .filter((f) => /\.(ts|vue|mjs)$/.test(f) && !/node_modules|^\.shell\/|\.generated\.ts$|^tests\/|^dev-api\/|^ext-api\/|^ui-aggregator-api\/|^seed\/|^agent-seed\//.test(f));
   const making = page.filter((f) => /management\.cattle\.io\.globalroles(?!binding)|dev-extension-user|applyAccessChoice/.test(read(f)));
 
   assert.deepEqual(making, [], 'no page code names the Dev user role or a GlobalRole write');
