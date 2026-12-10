@@ -32,4 +32,9 @@
 //
 // A's N=25 fix (same handoff), measured the same way with only health's store probe changed: -51. The probe asks ext-api's
 // own read (`list` of dev-system's secrets for a store not moved) and no longer names the old store.
-export default { devApi: 37_553, aggregator: 0, extApi: 0 };
+//
+// A's N=26 fix (same handoff), measured the same way over c6af20fe6f with only migrate-p2.mjs, migrate-p2-docs.mjs and
+// server.mjs changed: +1,142. The record of what each copy migration last copied, kept on the copy
+// (MIGRATE_P2_COPIED, migrateP2Copied, migrateP2CopiedNext, shared with C's secret-store), person-docs reading and
+// carrying it, and its deps' read and write of the annotation; less the reports' reading it replaces.
+export default { devApi: 38_695, aggregator: 0, extApi: 0 };

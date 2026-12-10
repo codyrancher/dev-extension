@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { migrateP1Counts, migrateP1Effective } from '../dev-api/migrate-p1.mjs';
+import { migrateP2Copied, MIGRATE_P2_COPIED } from '../dev-api/migrate-p2.mjs';
 import { MIGRATE_P2_STORE, MIGRATE_P2_STORE_BY, MIGRATE_P2_STORE_DRIFT } from '../dev-api/migrate-p2-store.mjs';
 import { personRecordParse } from '../dev-api/person-record.mjs';
 import { personIdCanonical } from '../person-id.mjs';
@@ -71,7 +72,7 @@ test('the plan has one item per person, by store uid, with key names and value h
   assert.deepEqual(a.sources, [s.api.get(OLD_A).metadata.uid]);
   assert.deepEqual(Object.keys(a.keys), ['GH_TOKEN', 'JIRA_TOKEN', 'VPN_USER']);
   assert.equal(a.keys.GH_TOKEN.from, short(b64('FAKE-gh-a')), 'hashed as the Secret holds it, as /system/counts hashes it');
-  assert.equal(a.keys.GH_TOKEN.last, '');
+  assert.deepEqual(Object.keys(a.keys.GH_TOKEN), ['from'], 'what was last copied is on the copy, not in the plan (N=26)');
   assert.doesNotMatch(JSON.stringify(report), /local---|FAKE-|dev-secrets-/, 'no owner, value or store name in the clear');
   assert.deepEqual(report.counts, { stores: 2, keys: 4 });
 });
@@ -125,6 +126,7 @@ test('apply copies each store with equal hashes and its owner label, moves the r
   assert.equal(result.state, 'applied');
   assert.equal(result.moved, true);
   assert.deepEqual(result.wrote, Object.fromEntries(Object.entries(STORE_A).map(([k, v]) => [k, short(b64(v))])));
+  assert.deepEqual(migrateP2Copied(a.metadata), result.wrote, 'the copy keeps what each key\'s copy read');
   assert.deepEqual(entry.kept.map((k) => k.what).sort(), [`Secret uid ${ oldA.metadata.uid }`, `Secret uid ${ s.api.get(`/api/v1/namespaces/dev-system/secrets/dev-secrets-${ OWNER_C }`).metadata.uid }`].sort());
   assert.deepEqual(counted(s.api, [A, C]), before, 'M8: the counts compare equal');
   assert.equal((await s.runs.get('secret-store', { verify: true })).body.verify.ok, true);
@@ -133,7 +135,7 @@ test('apply copies each store with equal hashes and its owner label, moves the r
   const again = await s.finish('secret-store');
 
   assert.equal(s.api.writes.length, writes, 'a second plan and apply write nothing');
-  assert.ok(Object.values(again.entry.report.results).every((r) => r.state === 'already'));
+  assert.equal(again.planned.unchanged, true, 'the second plan is the first');
 });
 
 test('apply refuses a store changed since the plan, and writes nothing for it', async() => {
@@ -168,7 +170,7 @@ test('restore moves the reads back and leaves the copy; verify then still finds 
   assert.deepEqual(decoded(s.api.get(NEW_A)), STORE_A, 'the copy stays');
   assert.equal(entry.applied, false);
   assert.equal(entry.state, 'restored');
-  assert.deepEqual(entry.report.results[`secrets:${ short(OWNER_A) }`].wrote.GH_TOKEN, short(b64('FAKE-gh-a')), 'what it wrote is carried forward');
+  assert.equal(migrateP2Copied(s.api.get(NEW_A).metadata).GH_TOKEN, short(b64('FAKE-gh-a')), 'the record of the copy stays on it');
 });
 
 test('a key saved in the new place survives Undo and the next Finish, reported kept-newer; the other keys still compare equal', async() => {
@@ -204,9 +206,8 @@ test('an old store changed after its copy raises the health line, and the next p
   seedStore(s.api, OWNER_A, { ...STORE_A, JIRA_TOKEN: 'FAKE-jira-a-2' });
   assert.deepEqual(await MIGRATE_P2_STORE.drift(await newest(), s.deps()), [MIGRATE_P2_STORE_DRIFT]);
 
-  const again = await s.finish('secret-store');
-
-  assert.equal(itemOf(again.planned.report, OWNER_A).keys.JIRA_TOKEN.last, short(b64('FAKE-jira-a')), 'the plan carries what it last wrote');
+  assert.equal(migrateP2Copied(s.api.get(NEW_A).metadata).JIRA_TOKEN, short(b64('FAKE-jira-a')), 'the copy says what it last copied');
+  await s.finish('secret-store');
   assert.equal(decoded(s.api.get(NEW_A)).JIRA_TOKEN, 'FAKE-jira-a-2', 'the new store still held what was written, so the change is copied');
   assert.deepEqual(await MIGRATE_P2_STORE.drift(await newest(), s.deps()), []);
 });
@@ -264,6 +265,72 @@ test('M13: a key both stores came to hold alike is taken as copied, so a later s
 
   assert.equal(decoded(s.api.get(NEW_A)).GH_TOKEN, 'FAKE-gh-a-later', 'the later save, made only in the new store, is kept');
   assert.deepEqual(Object.keys(third.keptNewer || {}), ['GH_TOKEN']);
+});
+
+test('N=26: a key kept-newer through more Finishes than the runner keeps reports still loses to a later save in the old store', async() => {
+  const s = site();
+  const held = s.api.get.bind(s.api);
+
+  await s.finish('secret-store');
+  const first = held(NEW_A);
+
+  await s.api.k8s(NEW_A, { method: 'PUT', body: JSON.stringify({ ...first, data: { ...first.data, GH_TOKEN: b64('FAKE-gh-a-new') } }) });
+  // Five Undo and Finish rounds, each a new plan (another key changes in the old store), each keeping GH_TOKEN.
+  for (let round = 1; round <= 5; round++) {
+    await s.undo('secret-store');
+    seedStore(s.api, OWNER_A, { ...STORE_A, VPN_USER: `FAKE-vpn-a-${ round }` });
+    const result = (await s.finish('secret-store')).entry.report.results[`secrets:${ short(OWNER_A) }`];
+
+    assert.deepEqual(Object.keys(result.keptNewer || {}), ['GH_TOKEN'], `round ${ round }`);
+    assert.equal(migrateP2Copied(held(NEW_A).metadata).GH_TOKEN, short(b64('FAKE-gh-a')), 'the record keeps the last copy\'s hash while the key is kept-newer');
+  }
+  // Then GH_TOKEN is saved in the old store after an Undo: the person's newest save, so it wins.
+  await s.undo('secret-store');
+  seedStore(s.api, OWNER_A, { ...STORE_A, VPN_USER: 'FAKE-vpn-a-5', GH_TOKEN: 'FAKE-gh-a-old-later' });
+  const last = (await s.finish('secret-store')).entry.report.results[`secrets:${ short(OWNER_A) }`];
+
+  assert.deepEqual(last.replaced, { GH_TOKEN: { target: short(b64('FAKE-gh-a-new')), source: short(b64('FAKE-gh-a-old-later')) } });
+  assert.equal(decoded(held(NEW_A)).GH_TOKEN, 'FAKE-gh-a-old-later');
+  assert.equal(migrateP2Copied(held(NEW_A).metadata).GH_TOKEN, short(b64('FAKE-gh-a-old-later')));
+});
+
+test('N=26: a key both stores hold alike has its record written alone, without calling the store the migration\'s write', async() => {
+  const s = site();
+
+  await s.finish('secret-store');
+  const held = s.api.get(NEW_A);
+
+  // The person saves one value in the new store, Undoes, and saves the same value in the old one.
+  await s.api.k8s(NEW_A, { method: 'PUT', body: JSON.stringify({ ...held, metadata: { ...held.metadata, annotations: { ...held.metadata.annotations, 'dev.rancher.io/written-by': OWNER_A } }, data: { ...held.data, GH_TOKEN: b64('FAKE-gh-a-same') } }) });
+  await s.undo('secret-store');
+  seedStore(s.api, OWNER_A, { ...STORE_A, GH_TOKEN: 'FAKE-gh-a-same' });
+  const result = (await s.finish('secret-store')).entry.report.results[`secrets:${ short(OWNER_A) }`];
+  const after = s.api.get(NEW_A);
+
+  assert.equal(result.keptNewer, undefined);
+  assert.equal(migrateP2Copied(after.metadata).GH_TOKEN, short(b64('FAKE-gh-a-same')));
+  assert.equal(after.metadata.annotations['dev.rancher.io/written-by'], OWNER_A, 'the values are still the person\'s write');
+});
+
+test('N=26: a new store that does not keep the record is a failed apply, not an applied one', async() => {
+  const s = site();
+  const k8s = s.api.k8s;
+
+  // An apiserver that drops the record from the new store's write.
+  s.api.k8s = (path, init = {}) => {
+    if (init.method && path.startsWith(`/api/v1/namespaces/dev-u-${ A }/secrets`)) {
+      const body = JSON.parse(init.body);
+
+      delete body.metadata.annotations[MIGRATE_P2_COPIED];
+
+      return k8s(path, { ...init, body: JSON.stringify(body) });
+    }
+
+    return k8s(path, init);
+  };
+  const { entry } = await s.finish('secret-store');
+
+  assert.equal(entry.report.results[`secrets:${ short(OWNER_A) }`].state, 'failed');
 });
 
 test('a target holding a value this migration never wrote is kept-newer, not overwritten', async() => {

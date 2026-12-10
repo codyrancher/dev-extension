@@ -9,7 +9,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrateP1For, migrateP1Counts, migrateP1Effective } from '../dev-api/migrate-p1.mjs';
-import { MIGRATE_P2_REGISTRY, migrateP2Newest } from '../dev-api/migrate-p2.mjs';
+import {
+  MIGRATE_P2_REGISTRY, MIGRATE_P2_COPIED, migrateP2Newest, migrateP2Copied, migrateP2CopiedNext,
+} from '../dev-api/migrate-p2.mjs';
 import {
   MIGRATE_P2_DOCS, MIGRATE_P2_DOCS_BY, MIGRATE_P2_DOCS_DEFAULTS, MIGRATE_P2_DOCS_SKILL_KEYS,
 } from '../dev-api/migrate-p2-docs.mjs';
@@ -30,7 +32,8 @@ const B = 'local---u-b';
 
 /**
  * Two people's preferences, the cluster's defaults, skills and My Work, in memory. `targets[owner][to]` are the
- * people's own documents (a namespace is there when the owner has a key), `moved[owner]` their record's.
+ * people's own documents (a namespace is there when the owner has a key), `copied[owner][to]` the record of what was
+ * copied that each of them carries (MIGRATE_P2_COPIED), `moved[owner]` their record's.
  */
 function rig({ myWork = true, adopted = B } = {}) {
   const world = {
@@ -39,6 +42,7 @@ function rig({ myWork = true, adopted = B } = {}) {
     skills:    { 'prompt__fix': 'Fix it', 'skill__review': '# Review' },
     myWork:    myWork ? { 'layout.yaml': 'v: 1\n' } : null,
     targets:   { [A]: {}, [B]: {} },
+    copied:    { [A]: {}, [B]: {} },
     moved:     { [A]: [], [B]: [] },
     writes:    0,
     adopted,
@@ -64,9 +68,13 @@ function rig({ myWork = true, adopted = B } = {}) {
       },
     ],
     target: async(owner, to) => (world.targets[owner] ? { ...world.targets[owner][to] || {} } : null),
-    write:  async(owner, to, units) => {
+    copied: async(owner, to) => ({ ...world.copied[owner]?.[to] || {} }),
+    write:  async(owner, to, units, copied) => {
       world.targets[owner][to] = { ...world.targets[owner][to] || {}, ...units };
       world.writes += Object.keys(units).length;
+      if (copied) {
+        world.copied[owner][to] = { ...copied };
+      }
     },
     moved: async(owner, kind, on) => {
       const had = world.moved[owner].includes(kind);
@@ -87,7 +95,9 @@ function rig({ myWork = true, adopted = B } = {}) {
     hash: sha,
   });
 
-  return { world, runner, deps };
+  return {
+    world, runner, deps, kept,
+  };
 }
 
 async function finish(r) {
@@ -139,17 +149,23 @@ test('applying twice writes nothing the second time; planning again finds the sa
   const r = rig();
   const planned = await finish(r);
   const writes = r.world.writes;
+  const copied = structuredClone(r.world.copied);
 
   const again = await r.runner.apply('person-docs', { hash: planned.hash });
 
   await r.runner.idle();
   assert.equal(again.body.started, 0);
+  // The plan carries no record (pm N=26: it is on the documents), so planning again finds the very same plan.
   const fresh = await r.runner.plan('person-docs');
 
-  await r.runner.apply('person-docs', { hash: fresh.body.hash });
-  await r.runner.idle();
+  assert.equal(fresh.body.unchanged, true);
+  assert.equal(fresh.body.hash, planned.hash);
+  // Applied again outside the runner, each item finds every unit there and its record as it was.
+  for (const item of fresh.body.report.items) {
+    assert.equal((await MIGRATE_P2_DOCS.apply(item, r.deps())).state, 'already', item.id);
+  }
   assert.equal(r.world.writes, writes);
-  assert.deepEqual(Object.values(await results(r)).map((x) => x.state), ['already', 'already', 'already']);
+  assert.deepEqual(r.world.copied, copied);
 });
 
 test('a save in the new place survives Undo and a second Finish, reported kept-newer, and the counts compare equal', async() => {
@@ -163,10 +179,10 @@ test('a save in the new place survives Undo and a second Finish, reported kept-n
   await r.runner.restore('person-docs', { ids: planned.report.items.map((i) => i.id) });
   await r.runner.idle();
   assert.deepEqual(r.world.moved, { [A]: [], [B]: [] });
-  // Finish again: a fresh plan reads what it last wrote from the earlier report, which the restore kept.
+  // Finish again: what it last copied is on A's own document, which the restore left alone (pm N=26).
+  assert.equal(r.world.copied[A].prefs.theme, short('"dark"'));
   const fresh = await r.runner.plan('person-docs');
 
-  assert.equal(fresh.body.report.items.find((i) => i.kind === 'prefs' && i.person === short(A)).targets[0].units.theme.last, short('"dark"'));
   await r.runner.apply('person-docs', { hash: fresh.body.hash });
   await r.runner.idle();
   assert.equal(r.world.targets[A].prefs.theme, '"solarized"', 'the save is still there');
@@ -238,11 +254,115 @@ test('migrateP2Newest, the rule each copy migration asks (secret-store, person-d
 test('a unit with no record of what was written there, holding a value, is kept-newer too (pm round 4 S2)', async() => {
   const r = rig();
 
+  // Also a unit a release from before the record copied (pm N=26): it has no entry, and stays the person's.
   r.world.targets[A].prefs = { theme: '"mine"' };
-  await finish(r);
+  const planned = await finish(r);
+
   assert.equal(r.world.targets[A].prefs.theme, '"mine"');
   assert.equal(r.world.targets[A].prefs.seen, '{"lte-a":1}', 'a field it does not hold is still copied');
   assert.deepEqual(Object.keys((await results(r))['prefs:uid-a'].keptNewer), ['prefs/theme']);
+  assert.deepEqual(r.world.copied[A].prefs, { seen: short('{"lte-a":1}') }, 'a kept-newer unit gets no entry');
+  // Still the person's after Undo and a change in the old place: nothing says this copy ever wrote it.
+  await r.runner.restore('person-docs', { ids: planned.report.items.map((i) => i.id) });
+  await r.runner.idle();
+  r.world.prefs[A].theme = '"blue"';
+  await finish(r);
+  assert.equal(r.world.targets[A].prefs.theme, '"mine"');
+  assert.deepEqual((await results(r))['prefs:uid-a'].keptNewer, { 'prefs/theme': { target: short('"mine"'), source: short('"blue"') } });
+  // Mutation: a kept-newer unit takes the source's entry, and this Finish replaces "mine" with "blue".
+});
+
+test('N=26: an old-place change after Undo still wins once more than three Finishes kept the new place\'s save', async() => {
+  const r = rig();
+  const undo = async(planned) => {
+    await r.runner.restore('person-docs', { ids: planned.report.items.map((i) => i.id) });
+    await r.runner.idle();
+  };
+
+  // N=26's fields: `focus` and `inbox`, copied by the first Finish; `interruptDuty` too; and `seenSince`, which A's
+  // page moves on every visit, so each Finish after an Undo is a new plan with a report of its own.
+  r.world.prefs[A] = {
+    focus: '{"snoozed":{}}', inbox: '{"seen":0}', interruptDuty: '"off"', seenSince: '1',
+  };
+  let planned = await finish(r);
+  const first = { focus: short('{"snoozed":{}}'), inbox: short('{"seen":0}'), interruptDuty: short('"off"') };
+
+  assert.deepEqual(r.world.copied[A].prefs, { ...first, seenSince: short('1') });
+  // As A, in the new place: each saved once.
+  Object.assign(r.world.targets[A].prefs, { focus: '{"snoozed":{"c":1}}', inbox: '{"seen":1}', interruptDuty: '"on"' });
+  // Undo and Finish four times with only seenSince changed in the old place: each keeps A's saves, and the record stays.
+  for (let k = 2; k <= 5; k++) {
+    await undo(planned);
+    assert.deepEqual(r.world.copied[A].prefs, { ...first, seenSince: short(String(k - 1)) }, 'Undo leaves the record alone');
+    r.world.prefs[A].seenSince = String(k);
+    planned = await finish(r);
+    assert.deepEqual(Object.keys((await results(r))['prefs:uid-a'].keptNewer).sort(), ['prefs/focus', 'prefs/inbox', 'prefs/interruptDuty']);
+    assert.deepEqual(r.world.copied[A].prefs, { ...first, seenSince: short(String(k)) }, 'a kept-newer unit keeps its entry');
+  }
+  // The first copy's report is gone: the reports kept never name focus or inbox as written.
+  const reports = JSON.parse(r.kept['person-docs']).reports;
+
+  assert.ok(reports.length <= 3);
+  assert.ok(reports.every((report) => !('prefs/focus' in (report.results?.['prefs:uid-a']?.wrote || {}))), 'only the record knows');
+  // After the last Undo, as A, in the old place: focus and inbox changed; interruptDuty not.
+  await undo(planned);
+  Object.assign(r.world.prefs[A], { focus: '{"snoozed":{"c":2}}', inbox: '{"seen":2}' });
+  await finish(r);
+  const got = (await results(r))['prefs:uid-a'];
+
+  assert.equal(r.world.targets[A].prefs.focus, '{"snoozed":{"c":2}}');
+  assert.equal(r.world.targets[A].prefs.inbox, '{"seen":2}');
+  assert.deepEqual(got.replaced, {
+    'prefs/focus': { target: short('{"snoozed":{"c":1}}'), source: short('{"snoozed":{"c":2}}') },
+    'prefs/inbox': { target: short('{"seen":1}'), source: short('{"seen":2}') },
+  });
+  assert.deepEqual(got.keptNewer, { 'prefs/interruptDuty': { target: short('"on"'), source: short('"off"') } });
+  assert.equal(r.world.targets[A].prefs.interruptDuty, '"on"');
+  assert.deepEqual(r.world.copied[A].prefs, {
+    ...first, focus: short('{"snoozed":{"c":2}}'), inbox: short('{"seen":2}'), seenSince: short('5'),
+  });
+  // Mutation: person-docs reading what it last copied from the reports again (HEAD c6af20fe6f's module), and focus and
+  // inbox come back kept-newer, as on N=26.
+});
+
+test('a unit already there with no entry gets one, alone, so a later change in the old place is copied', async() => {
+  const r = rig();
+
+  // The value is the same in both places, and no record says it was copied (C's same-value case).
+  r.world.targets[A].prefs = { theme: '"dark"' };
+  const planned = await finish(r);
+  const writes = r.world.writes;
+
+  assert.equal((await results(r))['prefs:uid-a'].wrote['prefs/theme'], short('"dark"'));
+  assert.equal(r.world.copied[A].prefs.theme, short('"dark"'));
+  await r.runner.restore('person-docs', { ids: planned.report.items.map((i) => i.id) });
+  await r.runner.idle();
+  r.world.prefs[A].theme = '"blue"';
+  await finish(r);
+  assert.equal(r.world.targets[A].prefs.theme, '"blue"', 'copied, not kept-newer');
+  assert.equal(r.world.writes, writes + 1);
+  assert.equal(r.world.copied[A].prefs.theme, short('"blue"'));
+});
+
+test('the record: read from an annotation, sorted, {} when it is not one; carried forward by each apply\'s acts', () => {
+  const on = (text) => ({ annotations: { [MIGRATE_P2_COPIED]: text } });
+
+  assert.equal(MIGRATE_P2_COPIED, 'dev.rancher.io/migrated-hashes');
+  assert.deepEqual(Object.entries(migrateP2Copied(on('{"b":"h2","a":"h1"}'))), [['a', 'h1'], ['b', 'h2']]);
+  for (const bad of ['', 'not json', '[]', 'null', '"text"']) {
+    assert.deepEqual(migrateP2Copied(on(bad)), {}, bad);
+  }
+  assert.deepEqual(migrateP2Copied(on('{"a":"h1","b":"","c":3}')), { a: 'h1' });
+  assert.deepEqual(migrateP2Copied(undefined), {});
+  assert.deepEqual(migrateP2CopiedNext({ kept: 'k0', newer: 'n0', other: 'o0' }, {
+    kept:  { act: 'kept-newer', source: 'k1' },
+    newer: { act: 'replaced', source: 'n1' },
+    fresh: { act: 'copy', source: 'f1' },
+    same:  { act: 'already', source: 's1' },
+    none:  { act: 'kept-newer', source: 'x1' },
+  }), {
+    fresh: 'f1', kept: 'k0', newer: 'n1', other: 'o0', same: 's1',
+  });
 });
 
 test('a source changed since the plan is skipped (M2); before person-adopt the defaults fail and say why', async() => {
@@ -384,6 +504,8 @@ test('dev-api\'s own writes: each document labeled with its owner and written-by
     MIGRATE_P2_DOCS_BY,
     MIGRATE_P2_DOCS_DEFAULTS,
     MIGRATE_P2_DOCS_SKILL_KEYS,
+    MIGRATE_P2_COPIED,
+    migrateP2Copied,
   };
   const code = [
     slice('migrationAdopted'), slice('migrationCanonical'), slice('personMovedSet'), slice('docsMigrationDocuments'), slice('docsMigrationDeps'),
@@ -415,6 +537,20 @@ test('dev-api\'s own writes: each document labeled with its owner and written-by
     assert.equal(written.metadata.labels['dev.rancher.io/kind'], to);
     assert.equal(written.metadata.annotations['dev.rancher.io/written-by'], 'migration:person-docs');
   }
+  // What was copied, kept on each document (pm N=26).
+  assert.deepEqual(JSON.parse(objects.get(`/api/v1/namespaces/${ ns }/configmaps/prefs`).metadata.annotations[MIGRATE_P2_COPIED]), { theme: short('"light"') });
+  assert.deepEqual(JSON.parse(objects.get(`/api/v1/namespaces/${ ns }/configmaps/skills`).metadata.annotations[MIGRATE_P2_COPIED]), { prompt__fix: short('Fix it') });
+  // The same value with no entry: the record is written alone, and the data is not written again.
+  const prefsAt = `/api/v1/namespaces/${ ns }/configmaps/prefs`;
+  const held = objects.get(prefsAt);
+
+  objects.set(prefsAt, { ...held, metadata: { ...held.metadata, annotations: { 'dev.rancher.io/written-by': 'someone' } } });
+  const data = JSON.stringify(objects.get(prefsAt).data);
+  const item = planned.body.report.items.find((i) => i.kind === 'prefs');
+
+  assert.equal((await MIGRATE_P2_DOCS.apply(item, await docsMigrationDeps())).state, 'already');
+  assert.equal(JSON.stringify(objects.get(prefsAt).data), data);
+  assert.deepEqual(JSON.parse(objects.get(prefsAt).metadata.annotations[MIGRATE_P2_COPIED]), { theme: short('"light"') });
   assert.deepEqual(prefsWriteStored(objects.get(`/api/v1/namespaces/${ ns }/configmaps/prefs`)), { theme: 'light' });
   assert.deepEqual(objects.get(`/api/v1/namespaces/${ ns }/configmaps/defaults`).data, { 'comment-style.json': '{"tone":"plain"}' });
   assert.deepEqual(objects.get(`/api/v1/namespaces/${ ns }/configmaps/skills`).data, { prompt__fix: 'Fix it' });

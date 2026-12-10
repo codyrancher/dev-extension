@@ -12,8 +12,10 @@
 // the others) wins (pm round 3 B1, pm N=24, spec M13; migrateP2Newest): a unit whose old place changed since this
 // migration last copied it is copied over the target, reported `replaced` with both hashes when the person had changed
 // the target too; a unit changed only in the target is the person's own, kept and reported `kept-newer`. A unit is
-// judged whole. What it last copied is read from this migration's earlier reports (`deps.reports`, handed in by the
-// runner), which a restore carries forward; when there is none and the target holds a value, the unit is `kept-newer`.
+// judged whole. What it last copied is kept on each target document (MIGRATE_P2_COPIED, `deps.copied`), written with
+// the copy and carried forward by every apply (pm N=26: read from the reports, it aged out with them); a restore leaves
+// it. A unit with no entry whose target holds another value is `kept-newer`: only a copy made by a release from before
+// the record has none.
 //
 // Finish plans every entry before person-adopt applies, so the defaults' item names no person: who the adopted person
 // is is read when it is applied (`deps.adopted()`, '' before person-adopt), and its result keeps that person's hash,
@@ -28,7 +30,7 @@
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `migrateP2Docs` or
 // `MIGRATE_P2_DOCS_`.
-import { migrateP2Short, migrateP2Newest } from './migrate-p2.mjs';
+import { migrateP2Short, migrateP2Newest, migrateP2CopiedNext } from './migrate-p2.mjs';
 
 /** What a write of this migration's says made it. */
 export const MIGRATE_P2_DOCS_BY = 'migration:person-docs';
@@ -54,41 +56,19 @@ export const MIGRATE_P2_DOCS_SKILL_KEYS = /^(?:prompt|skill|file)__/;
  * @property {MigrateP2DocsTarget[]} targets
  */
 
-/**
- * The hash this migration last copied for each `to/unit` of an item, newest report first: the source's, which is also
- * what it wrote, since a unit is written as it is read.
- */
-function migrateP2DocsLast(reports, id) {
-  const last = {};
-
-  for (const report of reports || []) {
-    for (const [unit, hash] of Object.entries(report?.results?.[id]?.wrote || {})) {
-      if (!(unit in last)) {
-        last[unit] = hash;
-      }
-    }
-  }
-
-  return last;
-}
-
 async function migrateP2DocsPlan(deps) {
   const short = (v) => migrateP2Short(deps.hash, v);
   const documents = await deps.documents();
-  const items = documents.map((doc) => {
-    const last = migrateP2DocsLast(deps.reports, doc.id);
-
-    return {
-      id:      doc.id,
-      kind:    doc.kind,
-      person:  doc.owner ? short(doc.owner) : '',
-      sources: [...doc.sources],
-      targets: doc.targets.map((t) => ({
-        to:    t.to,
-        units: Object.fromEntries(Object.entries(t.units).sort(([a], [b]) => a.localeCompare(b)).map(([unit, text]) => [unit, { from: short(text), last: last[`${ t.to }/${ unit }`] || '' }])),
-      })),
-    };
-  });
+  const items = documents.map((doc) => ({
+    id:      doc.id,
+    kind:    doc.kind,
+    person:  doc.owner ? short(doc.owner) : '',
+    sources: [...doc.sources],
+    targets: doc.targets.map((t) => ({
+      to:    t.to,
+      units: Object.fromEntries(Object.entries(t.units).sort(([a], [b]) => a.localeCompare(b)).map(([unit, text]) => [unit, { from: short(text) }])),
+    })),
+  }));
 
   return {
     items, counts: { prefs: items.filter((i) => i.kind === 'prefs').length, docs: items.filter((i) => i.kind === 'docs').length }, notes: [],
@@ -148,12 +128,16 @@ async function migrateP2DocsApply(item, deps) {
     if (!target) {
       return { state: 'failed', why: `their record is there but ${ t.to } could not be read: plan again` };
     }
+    // What this migration last copied into each unit, kept on the document itself.
+    const copied = await deps.copied(doc.owner, t.to);
     const units = {};
+    const acts = {};
 
     for (const [unit, u] of Object.entries(t.units)) {
       const there = unit in target ? short(target[unit]) : '';
-      const act = migrateP2Newest({ source: u.from, copied: u.last, target: there });
+      const act = migrateP2Newest({ source: u.from, copied: copied[unit] || '', target: there });
 
+      acts[unit] = { act, source: u.from };
       if (act === 'kept-newer') {
         keptNewer[`${ t.to }/${ unit }`] = { target: there, source: u.from };
         continue;
@@ -166,8 +150,11 @@ async function migrateP2DocsApply(item, deps) {
       }
       wrote[`${ t.to }/${ unit }`] = u.from;
     }
-    if (Object.keys(units).length) {
-      await deps.write(doc.owner, t.to, units);
+    const record = migrateP2CopiedNext(copied, acts);
+
+    // The record moves alone when a unit was already there without an entry; it is written with any unit copied.
+    if (Object.keys(units).length || JSON.stringify(record) !== JSON.stringify(copied)) {
+      await deps.write(doc.owner, t.to, units, record);
       written += Object.keys(units).length;
       const back = await deps.target(doc.owner, t.to);
 
@@ -175,6 +162,9 @@ async function migrateP2DocsApply(item, deps) {
         if (!back || short(back[unit] ?? '') !== short(text)) {
           return { state: 'failed', why: `${ t.to } did not read back as written`, wrote };
         }
+      }
+      if (JSON.stringify(await deps.copied(doc.owner, t.to)) !== JSON.stringify(record)) {
+        return { state: 'failed', why: `${ t.to }'s record of what was copied did not read back as written`, wrote };
       }
     }
   }
@@ -190,16 +180,16 @@ async function migrateP2DocsApply(item, deps) {
   };
 }
 
-/** Back to the old places: the kind out of `moved`. What was copied stays, and what it wrote is carried forward. */
+/** Back to the old places: the kind out of `moved`. What was copied stays, with its record of what it copied. */
 async function migrateP2DocsRestore(item, deps, applied) {
   const doc = await migrateP2DocsNow(item, deps, applied?.person || '');
 
   if (!doc) {
-    return { state: 'nothing', why: 'the person is not the one planned', wrote: applied?.wrote || {} };
+    return { state: 'nothing', why: 'the person is not the one planned' };
   }
   await deps.moved(doc.owner, item.kind, false);
 
-  return { state: 'restored', wrote: applied?.wrote || {} };
+  return { state: 'restored' };
 }
 
 /** Each unit it planned is still in the person's document (M12). */

@@ -31,8 +31,8 @@ export function migrateP2Short(hash, value) {
  * What a copy migration does with one key (a store key, a preference field, a document key, an automation definition)
  * when it copies again: the newest save wins (2.8, pm N=24, spec M13). The hashes, '' for none:
  *   - `source`: the old place's value now;
- *   - `copied`: the old place's value at this migration's last copy of the key, from the newest earlier report that
- *     applied it (a restore does not change it);
+ *   - `copied`: the old place's value at this migration's last copy of the key: its entry in the record kept on the
+ *     target (MIGRATE_P2_COPIED), which a restore leaves alone;
  *   - `target`: the new place's value now;
  *   - `wrote`: what that copy wrote. `copied` when not given: a copy written as read writes the hash it read.
  *
@@ -43,7 +43,8 @@ export function migrateP2Short(hash, value) {
  *     is later than any save in the new place before the Undo. Report it with both hashes;
  *   - 'already': nothing to write. The target holds the source, or neither place changed since the last copy;
  *   - 'kept-newer': keep the target, the person's own save. Only the new place changed since the last copy, or there
- *     is no earlier copy and the target holds a value (pm round 4 S2). Report it with both hashes.
+ *     is no record of an earlier copy and the target holds a value (pm round 4 S2; also a key copied by a release from
+ *     before the record, N=26). Report it with both hashes.
  * A key is judged whole: two changed fields inside one value are not merged.
  */
 export function migrateP2Newest({
@@ -63,4 +64,44 @@ export function migrateP2Newest({
   }
 
   return target === wrote ? 'already' : 'kept-newer';
+}
+
+/**
+ * What each copy migration last copied, kept on the object it copies into (pm N=26): the annotation below on the
+ * person's ConfigMap or Secret, JSON `{ key: hash }`, each entry the migrateP2Short hash of the old place's value the
+ * last copy of that key read. It used to be read from the migration's reports, and only the newest three are kept, so a
+ * key kept-newer through three Finishes lost its record and stayed kept-newer for good. On the copy, it is lost only
+ * with the copy itself, and a restore, which leaves the copies alone, leaves it too.
+ */
+export const MIGRATE_P2_COPIED = 'dev.rancher.io/migrated-hashes';
+
+/** The record on an object's `metadata`, keys sorted: {} when there is none or it does not read as one. */
+export function migrateP2Copied(metadata) {
+  let held = null;
+
+  try {
+    held = JSON.parse(metadata?.annotations?.[MIGRATE_P2_COPIED] || '{}');
+  } catch {
+    held = null;
+  }
+  const entries = held && typeof held === 'object' && !Array.isArray(held) ? Object.entries(held).filter(([, hash]) => typeof hash === 'string' && hash) : [];
+
+  return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/**
+ * The record after an apply, from the one before it and each key judged (`acts`: `{ key: { act, source } }`, `act` what
+ * migrateP2Newest answered): a key copied, replaced or already there takes its source's hash; a kept-newer key keeps
+ * its entry, or has none; a key not judged keeps its entry. Written with the copied values, or alone when only it moved.
+ */
+export function migrateP2CopiedNext(previous, acts) {
+  const next = { ...previous };
+
+  for (const [key, { act, source }] of Object.entries(acts || {})) {
+    if (act !== 'kept-newer' && source) {
+      next[key] = source;
+    }
+  }
+
+  return Object.fromEntries(Object.entries(next).sort(([a], [b]) => a.localeCompare(b)));
 }

@@ -157,7 +157,7 @@ import { routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED } from './rout
 import {
   migrateP1For, migrateP1Counts, migrateP1Effective, MIGRATE_P1_CONFIGMAP,
 } from './migrate-p1.mjs';
-import { MIGRATE_P2_REGISTRY } from './migrate-p2.mjs';
+import { MIGRATE_P2_REGISTRY, MIGRATE_P2_COPIED, migrateP2Copied } from './migrate-p2.mjs';
 import { MIGRATE_P2_PERSON, migrateP2PersonLiveNotes } from './migrate-p2-person.mjs';
 import { MIGRATE_P2_STORE } from './migrate-p2-store.mjs';
 import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from './migrate-p2-owners.mjs';
@@ -12184,12 +12184,15 @@ async function docsMigrationDeps() {
 
       return units(await k8s(`/api/v1/namespaces/${ ns }/configmaps/${ to }`).catch(missing), to);
     },
-    write: async(owner, to, written) => {
+    // What the migration last copied into each unit, kept on the document (pm N=26); {} for none.
+    copied: async(owner, to) => migrateP2Copied((await k8s(`/api/v1/namespaces/${ at(owner) }/configmaps/${ to }`).catch(missing))?.metadata),
+    write:  async(owner, to, written, copied) => {
       const where = `/api/v1/namespaces/${ at(owner) }/configmaps/${ to }`;
       const now = await k8s(where).catch(missing);
-      const metadata = { labels: { 'dev.rancher.io/owner': owner, 'dev.rancher.io/kind': to }, annotations: { 'dev.rancher.io/written-by': MIGRATE_P2_DOCS_BY } };
-      // Preferences are fields of one key, merged over what is there; the others are keys of their own.
-      const data = to === 'prefs' ? { 'prefs.json': JSON.stringify({ ...prefsWriteStored(now), ...Object.fromEntries(Object.entries(written).map(([k, v]) => [k, JSON.parse(v)])) }) } : written;
+      const metadata = { labels: { 'dev.rancher.io/owner': owner, 'dev.rancher.io/kind': to }, annotations: { 'dev.rancher.io/written-by': MIGRATE_P2_DOCS_BY, ...(copied ? { [MIGRATE_P2_COPIED]: JSON.stringify(copied) } : {}) } };
+      // Preferences are fields of one key, merged over what is there; the others are keys of their own. None when only
+      // the record moved.
+      const data = !Object.keys(written).length ? undefined : to === 'prefs' ? { 'prefs.json': JSON.stringify({ ...prefsWriteStored(now), ...Object.fromEntries(Object.entries(written).map(([k, v]) => [k, JSON.parse(v)])) }) } : written;
 
       await (now ? k8s(where, { method: 'PATCH', body: JSON.stringify({ metadata: { ...metadata, resourceVersion: now.metadata.resourceVersion }, data }) }) : k8s(where.slice(0, where.lastIndexOf('/')), {
         method: 'POST',

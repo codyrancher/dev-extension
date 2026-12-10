@@ -31,6 +31,8 @@ function rig({ recorded = true } = {}) {
     prefs:   { [ADOPTED]: { theme: '"dark"' }, [LATER]: { theme: '"light"', seen: '{"lte-b":1}' }, [TOKENED]: { theme: '"blue"' } },
     records: [ADOPTED],
     targets: { [ADOPTED]: {}, [TOKENED]: {} },
+    // What person-docs last copied, kept on each of a person's documents (pm N=26).
+    copied:  {},
     moved:   { [ADOPTED]: [] },
     writes:  [],
   };
@@ -49,9 +51,11 @@ function rig({ recorded = true } = {}) {
       },
     ],
     target: async(owner, to) => (world.targets[owner] ? { ...world.targets[owner][to] || {} } : null),
-    write:  async(owner, to, units) => {
+    copied: async(owner, to) => ({ ...world.copied[`${ owner }/${ to }`] || {} }),
+    write:  async(owner, to, units, copied) => {
       world.writes.push(`${ owner }/${ to }`);
       world.targets[owner][to] = { ...world.targets[owner][to] || {}, ...units };
+      world.copied[`${ owner }/${ to }`] = { ...copied };
     },
     moved: async(owner, kind, on) => {
       if (!world.records.includes(owner)) {
