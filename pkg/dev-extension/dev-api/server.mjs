@@ -2039,7 +2039,9 @@ async function mintExtServicesToken() {
 const extServices = extServicesClient({
   fetch,
   mint:        mintExtServicesToken,
-  secretOwner: process.env.DEV_SECRET_OWNER || '',
+  // ext-api's legacy person is what this says (person-store.mjs legacyOwner): with no DEV_SECRET_OWNER, which R2 deletes,
+  // it is dev-api's own legacy record's, so an Undo after going back from R2 reaches the same person (N=22).
+  secretOwner: async() => process.env.DEV_SECRET_OWNER || String((await people.legacy().catch(() => null))?.owner || ''),
   log:         (line) => console.error(`[dev-api] external-services-api: ${ line }`),
 });
 

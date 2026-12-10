@@ -367,6 +367,19 @@ export default {
       return meRecordPanelCopy(this.whose);
     },
 
+    /**
+     * Someone with no road to Workbench (design review R4-M1, the panel's tab): the tab is "Workbench", with no count and
+     * no options menu, and holds the gate's two lines. Only × is offered, since they are already on Rancher.
+     */
+    noAccess() {
+      return this.whose.state === 'no-access';
+    },
+
+    /** The first tab's label: the Assistant's, or "Workbench" for someone with no access. */
+    firstTabLabel() {
+      return this.noAccess ? 'Workbench' : 'Assistant';
+    },
+
     /** Claude Code is read signed out, and it is what this person's conversations run: the empty panel asks for the sign-in first. */
     signedOut() {
       return signinNeeded(this.cliHealth, { cli: this.defaultCli || 'claude', signedInAt: agentSignedInAt() });
@@ -1364,10 +1377,10 @@ export default {
             weight="semibold"
             data-testid="assistant-tab"
           >
-            Assistant
+            {{ firstTabLabel }}
           </UiText>
           <UiBadge
-            v-if="feedView.badge.count"
+            v-if="feedView.badge.count && !noAccess"
             size="xs"
             :tone="feedView.badge.tone === 'neutral' ? 'default' : feedView.badge.tone"
             data-testid="assistant-tab-count"
@@ -1422,6 +1435,7 @@ export default {
           />
 
           <SMenu
+            v-if="!noAccess"
             :items="menuItems"
             icon="more"
             :icon-size="12"
@@ -1441,7 +1455,7 @@ export default {
       <!-- The Assistant, pinned first: where the person asks what to work on (spec step 1). -->
       <Tab
         :name="ASSISTANT_TAB"
-        label="Assistant"
+        :label="firstTabLabel"
         :weight="orderedSessions.length + 1"
       >
         <!--

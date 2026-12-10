@@ -16,4 +16,9 @@
 // (health's `update.finish` over Finish's five), personFinishRegistry and personMigrationsOpen, GET /me's `finish` kept
 // until each is applied (R4-M3), healthPersons reading the same held list, and migrationAnswered forgetting it. R2's
 // own record holds the same pieces in its N=21 line: on a merge into R2, R2's number stands.
-export default { devApi: 662, aggregator: 0, extApi: 0 };
+//
+// A's N=22 fix in R1 (handoffs/p2-fix-n21-a.md, N=22 section), measured (2026-12-10) over f5e9c80b49 with only
+// server.mjs, person-scope.mjs and external-services.mjs changed: +431. personScopeUndone (the one restored person-adopt
+// record's person, the legacy person when no standing owner answers), and extServices' `secretOwner` a function saying
+// that person to ext-api. R1 only: R2 has no legacy person, so on a merge into R2 these 431 are not R2's.
+export default { devApi: 1_093, aggregator: 0, extApi: 0 };

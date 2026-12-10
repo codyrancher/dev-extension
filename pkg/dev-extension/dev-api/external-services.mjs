@@ -138,8 +138,10 @@ export function extServicesFrames(buffer) {
  * `options.bytes` sends a body that is not JSON - a file for a Jira ticket - as it is.
  *
  * @param {{ url?: string, fetch: Function, mint: () => Promise<{ token: string, expiresAt: number }>,
- *   secretOwner?: string, now?: () => number, sleep?: (ms: number) => Promise<void>, log?: (line: string) => void }} deps
- *   `mint` asks the apiserver for a token for EXT_SERVICES_AUDIENCE; `secretOwner` is DEV_SECRET_OWNER.
+ *   secretOwner?: string | (() => Promise<string>), now?: () => number, sleep?: (ms: number) => Promise<void>,
+ *   log?: (line: string) => void }} deps
+ *   `mint` asks the apiserver for a token for EXT_SERVICES_AUDIENCE; `secretOwner` is R1's standing person (DEV_SECRET_OWNER,
+ *   else the legacy record's), or a function answering it per call.
  */
 export function extServicesClient({
   url = EXT_SERVICES_URL, fetch: fetchFn, mint, secretOwner = '', now = () => Date.now(),
@@ -231,7 +233,7 @@ export function extServicesClient({
         headers: {
           authorization: `Bearer ${ token }`,
           accept,
-          ...(service ? {} : { 'x-dev-owner': person, 'x-dev-secret-owner': String(secretOwner || '') }),
+          ...(service ? {} : { 'x-dev-owner': person, 'x-dev-secret-owner': String((typeof secretOwner === 'function' ? await secretOwner() : secretOwner) || '') }),
           ...(bytes !== undefined ? { 'content-type': 'application/octet-stream' } : body !== undefined ? { 'content-type': 'application/json' } : {}),
         },
         body:   bytes !== undefined ? bytes : body !== undefined ? JSON.stringify(body) : undefined,

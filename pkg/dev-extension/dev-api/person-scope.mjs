@@ -9,7 +9,9 @@
 // person-adopt migration has made the existing person's record, the person today's code already acts for (phase 1's
 // standing owner: DEV_SECRET_OWNER, else the only store) has a legacy record, held here in memory and never written,
 // so their drawer, their loops and their lists work as they did (pm B1). person-adopt is applied while an active record
-// it wrote exists (2.8), so an Undo, which sets that record to `restored`, brings the legacy record back.
+// it wrote exists (2.8), so an Undo, which sets that record to `restored`, brings the legacy record back. When neither
+// answers, that restored record's person is the legacy one: R2 deletes DEV_SECRET_OWNER, so after going back to R1 and
+// undoing Finish with two stores there would be nobody (N=22), and person-adopt adopted them in today's places.
 //
 // What phase 2 still borrows from the one-person world is counted in `borrowed`, reported with `since` (this
 // process's start): R2 deletes each fallback, and ships only after every count has read zero for a day (section 1).
@@ -52,6 +54,16 @@ export function personScopeActive(record) {
 /** Whether person-adopt is applied: an active record it wrote exists (2.8). Its reports are not consulted. */
 export function personScopeAdopted(records) {
   return (records || []).some((r) => personScopeActive(r) && r.adoptedBy === PERSON_SCOPE_ADOPTED_BY);
+}
+
+/**
+ * Whom an undone Finish had adopted: the owner of the one `restored` record person-adopt wrote, '' with none or with two
+ * or more (two Undos that adopted different people), since a record says nothing of when it was restored.
+ */
+export function personScopeUndone(records) {
+  const undone = (records || []).filter((r) => r?.adoptedBy === PERSON_SCOPE_ADOPTED_BY && r.state === 'restored' && r.owner);
+
+  return undone.length === 1 ? String(undone[0].owner) : '';
 }
 
 /**
@@ -121,10 +133,10 @@ export function personScopeFor({
       return null;
     }
     const adopted = personScopeAdopted(all);
+    // The standing owner first, so an Undo is the answer from before Finish whenever there was one (N=22).
+    const standing = adopted ? '' : await Promise.resolve().then(standingOwner).catch(() => '') || personScopeUndone(all);
 
-    return {
-      all, adopted, legacy: adopted ? null : personScopeLegacy(await Promise.resolve().then(standingOwner).catch(() => ''), legacyPlaces),
-    };
+    return { all, adopted, legacy: adopted ? null : personScopeLegacy(standing, legacyPlaces) };
   }
 
   /** Whether person-adopt is applied (2.8): an active record it wrote exists. False when the records cannot be read. */

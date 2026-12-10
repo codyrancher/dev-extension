@@ -367,7 +367,7 @@ test('no Assistant count on the panel\'s tab or the header while the panel has n
   const panel = read('components/AgentPanel.vue');
 
   assert.match(panel, /feedView\(\) \{\n\s+return assistantView\(\);/);
-  assert.match(panel, /v-if="feedView\.badge\.count"[\s\S]{0,200}data-testid="assistant-tab-count"/);
+  assert.match(panel, /v-if="feedView\.badge\.count( && !noAccess)?"[\s\S]{0,200}data-testid="assistant-tab-count"/);
 });
 
 test('Tools: the Browser card keeps its name and description; its status, sign-in line and face are the agent\'s person\'s (W5)', () => {
