@@ -19179,6 +19179,15 @@ async function wsPersonId(owner) {
  * on the pod's own Rancher, the workspace's `rancherUrl` and the Rancher the dashboard is on.
  * `handed` says a dashboard's token was among them, so one that does not work is said, not waited on.
  */
+/** Whether a tree's own .env still holds a Rancher token, one the rancher-tokens migration has not moved yet. */
+function wsTreeRancherToken(workspace) {
+  try {
+    return /^RANCHER_TOKEN=\S+$/m.test(fs.readFileSync(path.join(WORKSPACES_ROOT, workspace, '.env'), 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
 async function wsRancherToken(target, workspace, host) {
   // The person's own kept token first (multi-user P1.6a): the helper fetches it from ext-api under the setup proof, so
   // it is in no exec's arguments; dev-api reads only where it was minted, as one more Rancher to try it on.
@@ -19186,12 +19195,16 @@ async function wsRancherToken(target, workspace, host) {
   const userId = owner ? await wsPersonId(owner) : '';
   const kept = userId ? await personNamespaceTokenRead({ k8s, userId }).catch(() => null) : null;
 
-  if (kept) {
+  // A tree whose .env still holds its token is prepared as before phase 1 until the rancher-tokens migration moves it,
+  // so `kept` (the helper's way, with no token in .env) is only for a tree that holds none.
+  if (kept && !wsTreeRancherToken(workspace)) {
     const said = String(await inWorkspacePod(target, workspace, firstWorkingTokenScript([], [host, kept.rancher], { helper: true }), false, { proof: true })).trim().split('\n').pop() || '';
     const [token = '', answered = ''] = said.split(' ');
 
     if (PERSON_ID_TOKEN_SHAPE.test(token)) {
-      return { token, host: answered, handed: false };
+      return {
+        token, host: answered, handed: false, kept: true,
+      };
     }
   }
   const own = String(await inWorkspacePod(target, workspace, rancherTokenScript(host, { helper: true }), false, { proof: true })).trim();
@@ -19332,9 +19345,11 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
   say('writing its environment');
   await step('Writing the environment', environmentScript({
     workspace,
-    // No token in it (spec 2.7.12): the script asks the helper, under this step's proof, only to check one answers.
-    rancher:       '',
-    rancherHelper: true,
+    // No token in it (spec 2.7.12) once the person's token is kept: the script asks the helper, under this step's proof,
+    // only to check one answers. Before that (no kept token, or a tree the migration has not reached) the helper has
+    // nothing to give, so .env keeps the token as it did before phase 1.
+    rancher:       found.kept ? '' : rancher,
+    rancherHelper: !!found.kept,
     github,
     login,
     ...(helper ? { helper } : {}),
