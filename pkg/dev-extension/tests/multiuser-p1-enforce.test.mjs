@@ -184,5 +184,6 @@ test('the health check asks for attention while report mode is the way back in, 
 });
 
 test('server.mjs asks whether the aggregator is here by its group, and a 503 is an aggregator that is there', () => {
-  assert.ok(server.includes("local:     async() => !!UI_AGG_HEALTH_GROUP && k8s(`/apis/${ UI_AGG_HEALTH_GROUP }`).then(() => true, (e) => Number(e?.status) === 503),"));
+  // The group itself, from discovery when dev-api's Deployment predates the variable: tests/multiuser-p1-agg-group.test.mjs.
+  assert.ok(server.includes('local:     async() => [200, 503].includes((await aggHere()).status),'));
 });

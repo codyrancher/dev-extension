@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { actionOf } from '../dev-api/automation-rules.mjs';
 import { seedRollout, seedRolloutStep } from '../dev-api/seed-rollout.mjs';
-import { terminalsToRepair } from '../dev-api/workspace-setup.mjs';
+import { terminalsToRepair, terminalRepairOutcome } from '../dev-api/workspace-setup.mjs';
 import { singleFlight } from '../dev-api/housekeeping.mjs';
 import { podMemo, POD_MEMO_MS } from '../pod-memo.mjs';
 
@@ -251,7 +251,7 @@ function repairer(list) {
   const finished = [];
   const start = server.indexOf('const TERMINAL_REPAIR_GAP_MS');
   const code = server.slice(start, server.indexOf('\n});\n', start) + 5);
-  const make = new Function('k8s', 'kubeList', 'terminalsToRepair', 'singleFlight', 'LABEL_WORKSPACE', 'wsDeletingNames', 'wsFinishNamespace', 'WS_TERMINAL_MAP', 'WS_TERMINAL_FILES', `${ code }\nreturn repairTerminals;`);
+  const make = new Function('k8s', 'kubeList', 'terminalsToRepair', 'terminalRepairOutcome', 'singleFlight', 'LABEL_WORKSPACE', 'wsDeletingNames', 'wsFinishNamespace', 'WS_TERMINAL_MAP', 'WS_TERMINAL_FILES', `${ code }\nreturn repairTerminals;`);
 
   return {
     calls,
@@ -268,10 +268,16 @@ function repairer(list) {
       // No informer copy to read (step 10's own test reads one): the LIST it falls back to.
       () => null,
       terminalsToRepair,
+      terminalRepairOutcome,
       singleFlight,
       LABEL,
       () => new Set(),
-      async(name, title) => finished.push([name, title]),
+      // As the real one, it answers the files the agent seed lacked: none.
+      async(name, title) => {
+        finished.push([name, title]);
+
+        return [];
+      },
       'dev-terminal',
       // No file asked for, so only a missing map is repaired here; a map lacking a file is
       // tests/multiuser-p1-terminal-repair.test.mjs's.

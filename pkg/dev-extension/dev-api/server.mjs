@@ -100,7 +100,7 @@ import {
 } from './agents-listing.mjs';
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, setupPlace, newSetup, addConversation, setupToStart, setupToConfirm,
-  setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, terminalsToRepair, conversationRequest, conversationText,
+  setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, terminalsToRepair, terminalRepairOutcome, conversationRequest, conversationText,
   CONVERSATION_TITLE_MAX, SETUP_CLAIMANT, setupTokenClaim,
 } from './workspace-setup.mjs';
 import { forkTitle } from '../pane-fork.mjs';
@@ -143,6 +143,7 @@ import { objectOwnerFor } from './object-owner.mjs';
 import { routeGuardFor, routeGuardOpenApi } from './route-guard.mjs';
 import { migrateP1For, migrateP1Counts, MIGRATE_P1_CONFIGMAP } from './migrate-p1.mjs';
 import { MIGRATE_P1_PREVIEWS } from './migrate-p1-previews.mjs';
+import { aggHereFor } from './agg-here.mjs';
 import { MIGRATE_P1_TOKENS } from './migrate-p1-tokens.mjs';
 import { MIGRATE_P1_GRANTS } from './migrate-p1-grants.mjs';
 import { MIGRATE_P1_VALUES } from './migrate-p1-values.mjs';
@@ -10954,7 +10955,7 @@ const routeGuard = routeGuardFor({
   workspaceSetting: () => devSettings().devApiWorkspaceProof,
   // Whether the aggregator serves this cluster's pages, where an unset mode enforces once P1.4 ships: a 503 is an
   // APIService that is there and down, which is no reason to stop guarding.
-  local:     async() => !!UI_AGG_HEALTH_GROUP && k8s(`/apis/${ UI_AGG_HEALTH_GROUP }`).then(() => true, (e) => Number(e?.status) === 503),
+  local:     async() => [200, 503].includes((await aggHere()).status),
   shape:     shapeOf,
   log:       (line) => console.error(`[dev-api] guard: ${ line }`),
 });
@@ -10989,7 +10990,7 @@ const migrateP1TokenDeps = () => ({
 });
 const migrations = migrateP1For({
   migrations: [
-    { ...MIGRATE_P1_PREVIEWS, deps: () => ({ k8s, instances: () => k8s(INSTANCES), groupVersion: UI_AGG_HEALTH_GROUP }) },
+    { ...MIGRATE_P1_PREVIEWS, deps: async() => ({ k8s, instances: () => k8s(INSTANCES), groupVersion: (await aggHere()).groupVersion }) },
     ...MIGRATE_P1_TOKENS.map((m) => ({ ...m, deps: migrateP1TokenDeps })),
     // P1.8: wsFinishNamespace no longer makes the bindings it removes, so an applied item stays applied.
     { ...MIGRATE_P1_GRANTS, deps: () => ({ k8s }) },
@@ -13551,7 +13552,8 @@ async function downstreamState() {
  * wsFinishNamespace writes them on every setup and every start; this is for a namespace that lost
  * them in between, which a re-render onto a changed App does, or a person deleting the ConfigMap, and
  * for one whose map lacks a file a release added (multi-user's dev-proof), so a running workspace gets
- * it without waiting for its next start. A seed without that file is tried again after the gap. Run
+ * it without waiting for its next start. A seed without that file is tried again when the seed changes (the
+ * `agentSeed` watch), or after the gap. Run
  * a few seconds after the informer sees a `dev-terminal` deleted, and on the registrar's clock against
  * the namespaces it has just read, both from the informer's copies (a LIST only when it cannot vouch
  * for them). It was every tab's sweep that checked, with a GET per workspace, then a LIST a reconcile.
@@ -13576,11 +13578,13 @@ const repairTerminals = singleFlight(async(namespaces) => {
 
   for (const name of names) {
     const had = terminals.items.find((cm) => cm?.metadata?.namespace === `dev-${ name }`);
-    const lacked = had ? WS_TERMINAL_FILES.filter((f) => typeof had.data?.[f] !== 'string').join(', ') : '';
+    const lacked = had ? WS_TERMINAL_FILES.filter((f) => typeof had.data?.[f] !== 'string') : [...WS_TERMINAL_FILES];
 
     terminalRepairs.set(`dev-${ name }`, Date.now());
     await wsFinishNamespace(name, '', () => {})
-      .then(() => console.log(`[dev-api] dev-${ name } ${ lacked ? `had a ${ WS_TERMINAL_MAP } without ${ lacked }` : `had no ${ WS_TERMINAL_MAP }` }: its terminal scripts and ServiceAccount are written again`))
+      .then((seedLacks) => console.log(`[dev-api] ${ terminalRepairOutcome(`dev-${ name }`, {
+        map: WS_TERMINAL_MAP, had: !!had, lacked, seedLacks,
+      }).line }`))
       .catch((e) => console.error(`[dev-api] dev-${ name }: its terminal scripts could not be written again:`, e.message || e));
   }
 });
@@ -13742,6 +13746,16 @@ function watchKubernetes() {
       } else if (type === 'DELETED') {
         terminalsSoon();
       }
+    },
+  });
+  // The agent pod's seed, which a repair copies the terminal files from. A release writes it after dev-api has started,
+  // so a namespace tried before then is held without the new file (terminalRepairOutcome): its change ends every hold.
+  kube.add('agentSeed', {
+    path:     `/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps`,
+    query:    named(AGENT_SEED_MAP),
+    onChange: () => {
+      terminalRepairs.clear();
+      terminalsSoon();
     },
   });
   kube.add('toolNamespaces', {
@@ -17509,6 +17523,8 @@ function stopResourceWatches() {
 // over (POST /workspaces/{name}/rancher-token).
 
 const WS_TERMINAL_MAP = 'dev-terminal';
+/** The agent pod's ConfigMap in AGENT_NAMESPACE: its seed, which the page writes on each release, holds WS_TERMINAL_FILES. */
+const AGENT_SEED_MAP = 'agent';
 const WS_TERMINAL_FILES = ['shell.sh', 'terminal-tools.sh', 'claude-session.sh', 'claude-credentials.mjs', 'claude-defaults.mjs', 'tmux.conf', 'session-claude.md', 'dev-proof'];
 /** How long a pod is given to come up, clone and install, in one attempt. */
 const WS_POD_WAIT_MS = 20 * 60_000;
@@ -19006,6 +19022,8 @@ function identityBackfillReport() {
  * only the first: the terminal scripts are this release's, and a namespace a re-render recreated has
  * lost all of it. The account no longer gets the shared Claude login in dev-system (multi-user P1.8,
  * S9): workspace pods run no claude, and the `grants` migration removes the bindings made before.
+ *
+ * Answers the terminal files the agent pod's seed did not hold, which this could not write (repairTerminals).
  */
 async function wsFinishNamespace(name, title, say) {
   const namespace = `dev-${ name }`;
@@ -19028,7 +19046,7 @@ async function wsFinishNamespace(name, title, say) {
     subjects:   [{ kind: 'ServiceAccount', name: WS_SA, namespace }],
   });
   // The agent pod's own copy of the terminal scripts, which is the one this release keeps.
-  const seed = (await k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps/agent`).catch(() => null))?.data || {};
+  const seed = (await k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps/${ AGENT_SEED_MAP }`).catch(() => null))?.data || {};
   const data = Object.fromEntries(WS_TERMINAL_FILES.filter((f) => seed[f]).map((f) => [f, seed[f]]));
 
   if (Object.keys(data).length) {
@@ -19046,6 +19064,8 @@ async function wsFinishNamespace(name, title, say) {
   if (trimmed) {
     await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'PATCH', body: JSON.stringify({ metadata: { annotations: { [TITLE_ANNOTATION]: trimmed } } }) }).catch(() => {});
   }
+
+  return WS_TERMINAL_FILES.filter((f) => !seed[f]);
 }
 
 /** How long a new workspace's pod may sit up and not Ready, with a checkout, before it is gone on with. */
@@ -21574,11 +21594,12 @@ const PLAN_USAGE_EVERY_MS = 5 * 60_000;
 const planUsage = { at: 0, value: null, reading: null, loaded: false };
 
 /**
- * The aggregator's group and version, whose discovery answers whether its APIService is Available: handed in by the
- * page that installs dev-api (DEV_UI_AGG_GROUP_VERSION, from the aggregator's own names), so it is spelled once.
- * Without it the APIService's state is unknown, never guessed.
+ * The aggregator's group and version, whose discovery answers whether its APIService is Available: the one the page
+ * handed in (DEV_UI_AGG_GROUP_VERSION) while it answers, else the one discovery lists (agg-here.mjs), since a
+ * Deployment made before that variable never gets it. When neither can be told, the APIService's state is unknown,
+ * never guessed.
  */
-const UI_AGG_HEALTH_GROUP = process.env.DEV_UI_AGG_GROUP_VERSION || '';
+const aggHere = aggHereFor({ k8s, hint: process.env.DEV_UI_AGG_GROUP_VERSION || '' });
 
 /**
  * GET /system/health, read for everybody at most every SYSTEM_HEALTH_HOLD_MS. Each read that fails is
@@ -21591,7 +21612,7 @@ async function readSystemHealth() {
     // Every Deployment in dev-system: the services' state, and which mount a person's store (S24).
     maybe(k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments`).then((l) => l.items || [])),
     maybe(k8s(`/api/v1/namespaces/${ NAMESPACE }/pods`).then((l) => l.items || [])),
-    UI_AGG_HEALTH_GROUP ? k8s(`/apis/${ UI_AGG_HEALTH_GROUP }`).then(() => 200, (e) => Number(e?.status) || 0) : Promise.resolve(undefined),
+    aggHere().then((here) => here.status, () => undefined),
     k8s(`/apis/apps/v1/namespaces/${ AGENT_NAMESPACE }/deployments/${ AGENT_APP }`).catch((e) => (e?.status === 404 ? null : undefined)),
     maybe(k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/pods?labelSelector=app%3D${ AGENT_APP }`).then((l) => l.items || [])),
     maybe(secretStores.get().then((l) => l.items || [])),

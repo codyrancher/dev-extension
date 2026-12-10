@@ -808,3 +808,31 @@ export function terminalsToRepair(namespaces, terminals, {
 
   return out;
 }
+
+/**
+ * What one repair of a namespace's terminal map came to, for its log line: `waits` names the files it lacked that
+ * the agent pod's seed lacks too (`seedLacks`, as wsFinishNamespace answers it), which no write can give it.
+ *
+ * A release that adds a file starts dev-api before the page writes the new seed into the agent pod's ConfigMap
+ * (main.ts installs the services first), and the first sweep can reach a namespace in those seconds. It used to say
+ * "written again" having written nothing new, and the namespace waited out the whole gap: issue-18062 and lte-3d-print,
+ * first by name, went without dev-proof for ten minutes after 0.3.896 while the other 19 got it. The hold now ends
+ * when the seed changes (server.mjs, the `agentSeed` watch), and the line says what it waits for.
+ *
+ * @param namespace The workspace's namespace.
+ * @param opts.map       The map's name (WS_TERMINAL_MAP).
+ * @param opts.had       Whether the namespace had a map at all.
+ * @param opts.lacked    The files it lacked: every one of them when it had no map.
+ * @param opts.seedLacks The files the agent pod's seed did not hold.
+ */
+export function terminalRepairOutcome(namespace, {
+  map, had, lacked = [], seedLacks = [],
+}) {
+  const waits = lacked.filter((f) => seedLacks.includes(f));
+
+  if (waits.length) {
+    return { waits, line: `${ namespace }'s ${ map } lacks ${ waits.join(', ') }, which the agent pod's seed does not hold yet: it is written again when the seed changes` };
+  }
+
+  return { waits, line: `${ namespace } ${ had ? `had a ${ map } without ${ lacked.join(', ') }` : `had no ${ map }` }: its terminal scripts and ServiceAccount are written again` };
+}

@@ -24,11 +24,12 @@ function fn(name) {
 
 test('a workspace\'s namespace gets its account and `edit` there, and nothing in dev-system', async() => {
   const made = [];
-  const run = new Function('deps', `const { create, k8s, NAMESPACE, AGENT_NAMESPACE, WS_SA, WS_TERMINAL_FILES, WS_TERMINAL_MAP, TITLE_ANNOTATION } = deps;\n${ fn('wsFinishNamespace') }\nreturn wsFinishNamespace;`)({
+  const run = new Function('deps', `const { create, k8s, NAMESPACE, AGENT_NAMESPACE, AGENT_SEED_MAP, WS_SA, WS_TERMINAL_FILES, WS_TERMINAL_MAP, TITLE_ANNOTATION } = deps;\n${ fn('wsFinishNamespace') }\nreturn wsFinishNamespace;`)({
     create:            async(p, body) => made.push([p, body.kind, body.metadata.namespace, body.metadata.name, body.roleRef?.name || '']),
     k8s:               async(p) => (p === '/api/v1/namespaces/dev-lte-a' ? { metadata: { name: 'dev-lte-a' } } : null),
     NAMESPACE:         'dev-system',
     AGENT_NAMESPACE:   'dev-agents',
+    AGENT_SEED_MAP:    'agent',
     WS_SA:             'dev-workspace',
     WS_TERMINAL_FILES: [],
     WS_TERMINAL_MAP:   'dev-terminal',

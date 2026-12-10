@@ -47,7 +47,7 @@
 //   - GET /system/health, the status chip's source (the onboarding work, 2026-11-26): system-health.mjs,
 //     `SYSTEM_HEALTH_HOLD_MS` to the end of `systemHealthOf`; the readiness rules it shares with the page,
 //     service-readiness.mjs, `SERVICE_READINESS_BROKEN` to the end of `serviceReadinessApiService`; and server.mjs's
-//     reader, `UI_AGG_HEALTH_GROUP` to the end of `readSystemHealth`; and the asks a page prompts for at first use,
+//     reader, `aggHere` to the end of `readSystemHealth`; and the asks a page prompts for at first use,
 //     credential-asks.mjs, `CREDENTIAL_ASK_SERVICES` to the end of `credentialAskList`, with server.mjs's
 //     `credentialAskNote`.
 //   - updates on a Rancher with no release runner (P5 of the onboarding program, 2026-11-28): the same checks and
@@ -241,7 +241,7 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'function agyPendingQuestion(', 'function agyListingDetail(')
     + afterP5bPiece(src, 'const SYSTEM_HEALTH_HOLD_MS = ', 'function systemHealthOf(')
     + afterP5bPiece(src, 'const SERVICE_READINESS_BROKEN = ', 'function serviceReadinessApiService(')
-    + afterP5bPiece(src, 'const UI_AGG_HEALTH_GROUP = ', 'async function readSystemHealth(')
+    + afterP5bPiece(src, 'const aggHere = ', 'async function readSystemHealth(')
     + afterP5bPiece(src, 'const CREDENTIAL_ASK_SERVICES = ', 'function credentialAskList(')
     + afterP5bPiece(src, 'function credentialAskNote(', 'function credentialAskNote(')
     + afterP5bPiece(src, 'function myWorkMyReview(', 'function myWorkMyReview(')
