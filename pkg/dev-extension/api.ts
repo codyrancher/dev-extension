@@ -2825,6 +2825,25 @@ setReleasePinProbe(() => ({
 const RESTART_ANNOTATION = 'dev.rancher.io/restarted-at';
 
 /**
+ * Stamped on a service's pod template beside the restart: the release whose source its pods were rolled onto.
+ *
+ * The roll used to follow the write alone, so a tab closed between writing a service's source and rolling onto it left
+ * the source's stamp current and the pods on the old code for good: every later page found the stamp its own, wrote
+ * nothing, and so rolled nothing (multi-user phase 2's N=15, dev-api on 0.3.10014's code under 0.3.10015's source). Now
+ * a page that finds its own release's source rolls whenever this says the pods were not rolled onto it
+ * (`rollOntoSource`), so any later page finishes an interrupted roll, and one that matches never rolls again.
+ */
+const SOURCE_ANNOTATION = 'dev.rancher.io/source-version';
+
+/** The services whose source ConfigMap holds this release's source after this load's `ensureSourceConfigMap`, by `sourceKey`. */
+const sourcesHeld = new Set<string>();
+
+/** One service's source on one cluster: the installers run for each cluster in turn, so the name alone is not enough. */
+function sourceKey(base: string, namespace: string, name: string): string {
+  return `${ base } ${ namespace }/${ name }`;
+}
+
+/**
  * Put the API on its new script without a gap in service.
  *
  * This used to delete the pod. With one replica that means the Service has no endpoints at all
@@ -2864,7 +2883,7 @@ async function rollDeployment(namespace: string, name: string, base = BASE): Pro
     body:    JSON.stringify({
       spec: {
         strategy: { type: 'RollingUpdate', rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } },
-        template: { metadata: { annotations: { [RESTART_ANNOTATION]: new Date().toISOString() } } },
+        template: { metadata: { annotations: { [RESTART_ANNOTATION]: new Date().toISOString(), [SOURCE_ANNOTATION]: OUR_VERSION } } },
       },
     }),
   }).then(() => true).catch(() => false);
@@ -2885,6 +2904,39 @@ async function rollDeployment(namespace: string, name: string, base = BASE): Pro
   for (const pod of pods?.data || []) {
     await devFetch(`${ base }/v1/pods/${ namespace }/${ pod.metadata.name }`, { method: 'DELETE' }).catch(() => null);
   }
+}
+
+/**
+ * Finish a roll a closed tab left undone: when this load wrote nothing but the source holds this release's, roll the
+ * service unless its pod template says its pods were rolled onto this release (`SOURCE_ANNOTATION`). Ordered by version
+ * as ensureRules is: a later release's roll is left alone unless the release pin names this release, and a pin naming
+ * another release holds the source back before it is ever counted as held.
+ */
+async function rollOntoSource(namespace: string, name: string, base = BASE): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live' || !sourcesHeld.has(sourceKey(base, namespace, name))) {
+    return;
+  }
+  // Held means the source's own pin let it be, so this is the same answer, asked as every version-ordered installer asks.
+  if (await installPinned(`configmaps/${ name }`)) {
+    return;
+  }
+  const live = await devFetch(`${ base }/v1/apps.deployments/${ namespace }/${ name }?exclude=spec.template.spec&exclude=status&exclude=metadata.managedFields`).catch(() => null);
+  const rolledFor = String(live?.spec?.template?.metadata?.annotations?.[SOURCE_ANNOTATION] || '');
+
+  // None yet (`ensure` makes it, marked), this release's already, or a later release's.
+  if (!live || rolledFor === OUR_VERSION || (rolledFor && laterThan(rolledFor, OUR_VERSION) && !pinnedHere())) {
+    return;
+  }
+  await rollDeployment(namespace, name, base);
+}
+
+/**
+ * The pod template annotations a service's Deployment is made with: its pods start on the source this load holds, so
+ * they are marked as rolled onto it (`rollOntoSource`). None when it holds none, so nothing is said that is not so.
+ */
+function sourceAnnotations(base: string, namespace: string, name: string): Record<string, string> | undefined {
+  return sourcesHeld.has(sourceKey(base, namespace, name)) ? { [SOURCE_ANNOTATION]: OUR_VERSION } : undefined;
 }
 
 export function laterThan(a: string, b: string): boolean {
@@ -3041,6 +3093,8 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
   // Same release wrote it: the bundle is the same bundle, so the content is the same content.
   // Comparing it key by key meant pulling all 489KB to prove nothing had changed.
   if (slim && stamped === OUR_VERSION) {
+    sourcesHeld.add(sourceKey(base, namespace, name));
+
     return false;
   }
   // A later release wrote it; see the note below. Decided here, off the slim read, so an older
@@ -3058,7 +3112,7 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
       body:   JSON.stringify({
         apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace, name, labels: { ...labels, [VERSION_LABEL]: OUR_VERSION } }, data,
       }),
-    }).catch(() => null);
+    }).then(() => sourcesHeld.add(sourceKey(base, namespace, name))).catch(() => null);
 
     return false;
   }
@@ -3096,7 +3150,10 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
     const metadata = { ...existing.metadata, labels: { ...(existing.metadata?.labels || {}), ...labels, [VERSION_LABEL]: OUR_VERSION } };
 
     delete (metadata.annotations || {})['kubectl.kubernetes.io/last-applied-configuration'];
+    // Held once written, the label alone included (rollOntoSource sees to the pods); taken back if the write fails.
+    sourcesHeld.add(sourceKey(base, namespace, name));
     const written = await devFetch(url, { method: 'PUT', body: JSON.stringify({ ...existing, metadata, data }) }).then(() => true).catch((e: Error) => {
+      sourcesHeld.delete(sourceKey(base, namespace, name));
       // Said, and nothing rolled: a write that failed left the old source in place, and rolling
       // dev-api onto it again on every load is a restart a page for nothing. 0.3.766's source
       // was over the 1 MiB Rancher's proxy accepts and did exactly that, silently.
@@ -3211,6 +3268,8 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
   // ensureSourceConfigMap. Quiet like the rest; a user who may not do this changes nothing.
   if (await ensureSourceConfigMap(base, namespace, API_NAME, labels, data)) {
     await rollWorkspaceApi(namespace, base);
+  } else {
+    await rollOntoSource(namespace, API_NAME, base);
   }
 
   await ensureApi('serviceaccounts', namespace, API_NAME, {
@@ -3396,7 +3455,7 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       strategy: { type: 'RollingUpdate', rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } },
       selector: { matchLabels: labels },
       template: {
-        metadata: { labels },
+        metadata: { labels, annotations: sourceAnnotations(base, namespace, API_NAME) },
         spec:     {
           serviceAccountName: API_NAME,
           containers:         [{
@@ -3591,6 +3650,8 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   await ensureDevNamespace(base);
   if (await ensureSourceConfigMap(base, namespace, UI_AGG_NAME, objects.labels, { 'server.mjs': UI_AGG_SERVER, version: OUR_VERSION })) {
     await rollDeployment(namespace, UI_AGG_NAME, base);
+  } else {
+    await rollOntoSource(namespace, UI_AGG_NAME, base);
   }
   const live = await devFetch(`${ base }/v1/apiregistration.k8s.io.apiservices/${ UI_AGG_APISERVICE }`).catch(() => null);
   const stamped = String(live?.metadata?.labels?.[VERSION_LABEL] || '');
@@ -3617,6 +3678,8 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_KUBE_WRITERS, objects.kubeWritersRole, 'rules', base);
   // C5: who may open the page's streams through it, aggregated into edit and admin, as services/proxy is.
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_STREAMERS, objects.streamsRole, 'rules', base);
+  // Made marked as rolled onto the source this load holds (rollOntoSource): `ensure` only creates.
+  Object.assign(objects.deployment.spec.template.metadata, { annotations: sourceAnnotations(base, namespace, UI_AGG_NAME) });
   await ensure('apps.deployments', namespace, UI_AGG_NAME, objects.deployment, base);
   await ensureVersioned('services', namespace, UI_AGG_NAME, objects.service, 'service', base);
   await ensureUiAggregatorApiService(objects, base);
@@ -3745,10 +3808,11 @@ async function ensureTemplate(namespace: string, name: string, body: Json, base 
   if (templateHolds(live.spec?.template, template)) {
     return false;
   }
-  // The live template's annotations (the last roll's stamp) stay: what changes is what the release says.
-  const annotations = live.spec.template.metadata?.annotations;
+  // The live template's annotations (the last roll's stamp) stay: what changes is what the release says. A rewrite rolls
+  // the pods onto the source this release holds, so it is marked as one (SOURCE_ANNOTATION).
+  const annotations = { ...(live.spec.template.metadata?.annotations || {}), ...sourceAnnotations(base, namespace, name) };
 
-  template.metadata = { ...template.metadata, ...(annotations ? { annotations } : {}) };
+  template.metadata = { ...template.metadata, ...(Object.keys(annotations).length ? { annotations } : {}) };
   try {
     await devFetch(url, {
       method: 'PUT',
@@ -3798,6 +3862,8 @@ export async function ensureExternalServicesApi(cluster = ''): Promise<void> {
 
   if (!await ensureTemplate(namespace, EXT_API_NAME, objects.deployment, base) && sourced) {
     await rollDeployment(namespace, EXT_API_NAME, base);
+  } else if (!sourced) {
+    await rollOntoSource(namespace, EXT_API_NAME, base);
   }
 
   // Its identity and its rights before its pod: the first thing it does is LIST the secret stores
@@ -3813,6 +3879,8 @@ export async function ensureExternalServicesApi(cluster = ''): Promise<void> {
   // that asks in between is told to ask again (a 503), which its helper does.
   await ensureRules('rbac.authorization.k8s.io.clusterroles', EXT_API_INSTALLATIONS, objects.installationsRole, base);
   await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, EXT_API_INSTALLATIONS, objects.installationsBinding, base);
+  // Made marked as rolled onto the source this load holds (rollOntoSource): `ensure` only creates.
+  Object.assign(objects.deployment.spec.template.metadata, { annotations: sourceAnnotations(base, namespace, EXT_API_NAME) });
   await ensure('apps.deployments', namespace, EXT_API_NAME, objects.deployment, base);
   await ensure('services', namespace, EXT_API_NAME, objects.service, base);
 }

@@ -87,12 +87,28 @@ test('a read that failed is not a mistake: it is its own sentence, capitalized a
 
   assert.equal(unread.unread, 'The layout could not be read (dev-api answered 503); trying again.');
   assert.equal(unread.problem, '', 'no "has a mistake" for a read');
-  const both = layoutLines({ source: 'cluster', error: 'the layout could not be read (timeout); showing it as this browser last read it', problems: ONE });
+  const kept = 'My Work\'s layout could not be read, so it shows as this browser last saw it.';
+  const both = layoutLines({ source: 'cluster', error: kept, problems: ONE });
 
-  assert.equal(both.unread, 'The layout could not be read (timeout); showing it as this browser last read it.');
+  assert.equal(both.unread, kept, 'as it is: capitalized and ending with its one period already');
   assert.equal(both.problem, 'This Rancher\'s default layout has a mistake: widgets[1].size must be one of full, half; using full. Only that part shows its default.');
   assert.deepEqual(both.all, ONE, 'the read is not counted among the mistakes');
   assert.equal(layoutLines({ error: 'the layout could not be read (no answer).' }).unread, 'The layout could not be read (no answer).', 'one period');
+});
+
+test('a kept layout\'s unread line is plain words: no reason, internal name or status code (design review phase 2, W1)', () => {
+  const kept = 'My Work\'s layout could not be read, so it shows as this browser last saw it.';
+  const source = read('home/layout-source.ts');
+  const set = source.slice(source.indexOf('} else if (!layoutSource.read) {'), source.indexOf('} else if (layoutChanged('));
+
+  assert.match(set, /layoutSource\.error = 'My Work\\'s layout could not be read, so it shows as this browser last saw it\.';/);
+  assert.doesNotMatch(set, /next\.failed|\$\{/, 'nothing of why the read failed');
+  // The preview draws what the page says.
+  const preview = layoutPreview('?layout-preview=unread');
+
+  assert.equal(preview.error, kept);
+  assert.equal(layoutLines(preview).unread, kept);
+  assert.doesNotMatch(layoutLines(preview).unread, /\(|\)|dev-api|ConfigMap|\b\d{3}\b|answered|timeout/);
 });
 
 test('whose layout it is: the topic\'s source, else the one kept from the last visit, else the ConfigMap\'s (\'\', this Rancher\'s)', () => {
@@ -182,7 +198,7 @@ test('the previews draw each line\'s state, and change only the lines', () => {
   assert.match(lines('own-3').problem, /^Your layout has mistakes: .+ \(and 2 more\)\. Only those parts show their defaults\.$/);
   assert.match(lines('cluster-1').problem, /^This Rancher's default layout has a mistake: /);
   assert.match(lines('cluster-3').problem, /^This Rancher's default layout has mistakes: .+ \(and 2 more\)\./);
-  assert.match(lines('unread').unread, /^The layout could not be read \(.+\); .+\.$/);
+  assert.equal(lines('unread').unread, 'My Work\'s layout could not be read, so it shows as this browser last saw it.');
   assert.equal(lines('unread').problem, '');
   assert.equal(layoutPreview('?layout-preview=empty').empty, true);
   assert.equal(layoutPreview('?layout-preview=nope'), null);
@@ -281,6 +297,8 @@ test('Releases: no GitHub token is one line with a Connect GitHub face, as Confl
   // The page: one single-option split button for either connection, never a UiButton, opening its sheet.
   assert.match(releasesPage, /<UiSplitButton\n\s+v-if="problem\.connect"\n\s+variant="secondary"\n\s+small\n\s+:options="\[\{ id: problem\.service, label: problem\.face \}\]"\n\s+:value="problem\.service"\n\s+:label="problem\.face"[\s\S]{0,80}@pick="connect\(problem\)"\n\s+>\n\s+\{\{ problem\.face \}\}/);
   assert.doesNotMatch(releasesPage, /connectConfluence|>\n\s+Connect Confluence\n/);
+  // At the right edge, as every row's action is (design review phase 2, W2): a spacer between the words and the face.
+  assert.match(releasesPage, /<UiText>\{\{ problem\.text \}\}<\/UiText>\n\s+<Spacer v-if="problem\.connect" \/>\n\s+<UiSplitButton\n\s+v-if="problem\.connect"/);
   assert.match(releasesPage, /connect\(problem\) \{\n\s+ask\(problem\.service, \{ why: problem\.why \}\);/);
 });
 

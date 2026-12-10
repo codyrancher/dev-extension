@@ -13,7 +13,9 @@
 // or `batch`: one item for every record it holds, written at once (conversation rows through the lease holder,
 // which writes dev-conversations whole; a document's entries, written then renamed). The report names records by uid
 // or path and owners only by 16-hex sha256 prefixes, so apply works the owner out again and refuses when it is not
-// the planned one (M2): the record changed, or the person adopted is another one since the plan.
+// the planned one (M2): the record changed, or the person adopted is another one since the plan. A name apply replaces
+// (a legacy name) is kept beside the stamp on the record itself, never in the report, and restore puts it back when its
+// hash is the line's `from`, so Undo leaves exactly what was there (M7).
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `migrateP2Owners` or
 // `MIGRATE_P2_OWNERS_`.
@@ -28,6 +30,7 @@ export const MIGRATE_P2_OWNERS_CLUSTER_WIDE = ['rancher-master', 'lte-live'];
  * @typedef {object} MigrateP2OwnersRecord
  * @property {string} ref the record's uid (an object), path or `path#entry` (a document), or id (a conversation row)
  * @property {string} owner its owner name now, '' for none
+ * @property {string} [was] the name this migration's stamp replaced, as the record keeps it beside the stamp
  * @property {string} [name] an AppInstance's name
  * @property {string} [workspace] the workspace it belongs to, '' for none
  * @property {boolean} [drawer] a drawer conversation
@@ -38,7 +41,8 @@ export const MIGRATE_P2_OWNERS_CLUSTER_WIDE = ['rancher-master', 'lte-live'];
  * @property {() => Promise<MigrateP2OwnersRecord[]>} list
  * @property {(ref: string) => Promise<MigrateP2OwnersRecord|null>} [read] one record (not for a batch)
  * @property {(changes: {ref: string, owner: string, was: string}[]) => Promise<void>} write gives each its owner
- * @property {(refs: string[]) => Promise<void>} unwrite puts back what `write` changed: the owner it had, or none
+ * @property {(refs: string[], was: Record<string, string>) => Promise<void>} unwrite puts back what `write` changed:
+ *   `was[ref]`, the owner it had, or no owner for ''
  */
 
 /**
@@ -171,20 +175,30 @@ async function migrateP2OwnersApply(item, deps) {
   return { state: 'applied', written: changes.length, adopted };
 }
 
-/** Restore: only a record that still has the owner this migration gave it gets back what it had. */
+/**
+ * Restore: only a record that still has the owner this migration gave it gets back what it had: no owner, or the name
+ * it keeps beside the stamp. A record that had a name and keeps none (an older build wrote the stamp) stays as apply
+ * wrote it: taking the stamp off would leave a record that had an owner with none.
+ */
 async function migrateP2OwnersRestore(item, deps, applied) {
   const short = (v) => migrateP2Short(deps.hash, v);
   const k = migrateP2OwnersKind(deps, item.kind);
   const lines = item.rows || [item];
   const now = await migrateP2OwnersNow(k, lines);
-  const refs = lines.filter((line, i) => now[i]?.owner && short(now[i].owner) === migrateP2OwnersTo(line, applied?.adopted || '')).map((line) => line.ref);
+  const adopted = applied?.adopted || '';
+  const mine = lines.map((line, i) => ({ line, r: now[i] })).filter(({ line, r }) => r?.owner && short(r.owner) === migrateP2OwnersTo(line, adopted));
+  const back = mine.filter(({ line, r }) => !line.from || (r.was && short(r.was) === line.from));
+  const was = Object.fromEntries(back.map(({ line, r }) => [line.ref, line.from ? r.was : '']));
+  const refs = Object.keys(was);
 
   if (!refs.length) {
-    return { state: 'nothing', why: 'no record still has the owner this gave it', adopted: applied?.adopted || '' };
+    return { state: 'nothing', why: mine.length ? 'they keep no name it replaced (an older build gave them their owners), so those owners stay' : 'no record still has the owner this gave it', adopted };
   }
-  await k.unwrite(refs);
+  await k.unwrite(refs, was);
 
-  return { state: 'restored', restored: refs.length, adopted: applied?.adopted || '' };
+  return {
+    state: 'restored', restored: refs.length, adopted, ...(mine.length > refs.length ? { stayed: mine.length - refs.length } : {}),
+  };
 }
 
 /** Each record it planned has an owner of the planned kind still (M12); one gone since is not this one's to check. */

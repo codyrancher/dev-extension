@@ -307,7 +307,7 @@ export default {
     <button
       type="button"
       class="split-btn__main"
-      :class="[mainClass, look, { 'split-btn__main--face-disabled': faceDisabled && !disabled }]"
+      :class="[mainClass, look, { 'split-btn__main--face-disabled': faceDisabled && !disabled, 'split-btn__done': done && !spinning }]"
       :style="!block && faceMin ? { minWidth: faceMin } : undefined"
       :disabled="disabled"
       :aria-disabled="busy || faceDisabled ? 'true' : undefined"
@@ -338,7 +338,7 @@ export default {
       v-if="moreSheet && hasMore"
       type="button"
       class="split-btn__more"
-      :class="[moreClass, look]"
+      :class="[moreClass, look, { 'split-btn__done': done && !spinning }]"
       :disabled="disabled"
       :aria-disabled="busy ? 'true' : undefined"
       :aria-label="moreLabel || `${ label || 'More' }: other options`"
@@ -361,7 +361,7 @@ export default {
         <button
           type="button"
           class="split-btn__more"
-          :class="[moreClass, look]"
+          :class="[moreClass, look, { 'split-btn__done': done && !spinning }]"
           :disabled="disabled"
           :aria-disabled="busy ? 'true' : undefined"
           :aria-label="moreLabel || `${ label || 'More' }: other options`"
@@ -501,6 +501,23 @@ export default {
 
   &:hover:not(:disabled) { background: color-mix(in srgb, var(--status-error, var(--error)) 10%, transparent); color: var(--status-error, var(--error)); }
   &:active:not(:disabled) { background: color-mix(in srgb, var(--status-error, var(--error)) 18%, transparent); }
+}
+
+/*
+ * Done ("Finished", "Undone"): the soft green on a tint of itself, as UiButton's `done` is (design/tokens.css: 4.5:1 or
+ * more in both themes), on both halves so the control still reads as one, whatever its look. After every look and the
+ * block divider, and one class above each, so none of them shows through.
+ */
+.split-btn .split-btn__done:not(.split-btn__plain) {
+  border-color: var(--status-done, var(--success));
+  background:   color-mix(in srgb, var(--status-done, var(--success)) 12%, transparent);
+  color:        var(--status-done, var(--success));
+
+  &:hover:not(:disabled),
+  &:active:not(:disabled) {
+    background: color-mix(in srgb, var(--status-done, var(--success)) 12%, transparent);
+    color:      var(--status-done, var(--success));
+  }
 }
 
 /*

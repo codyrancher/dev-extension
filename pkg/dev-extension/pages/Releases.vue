@@ -314,6 +314,7 @@ export default {
           wrap
         >
           <UiText>{{ problem.text }}</UiText>
+          <Spacer v-if="problem.connect" />
           <UiSplitButton
             v-if="problem.connect"
             variant="secondary"

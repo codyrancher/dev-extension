@@ -45,7 +45,7 @@ test('every ask says its title, what it is, what it is for, field label and succ
   const settings = { jiraBase: 'https://jira.example.com', confluenceBase: 'https://wiki.example.com' };
   const want = {
     github: ['Connect GitHub', 'A personal access token for your GitHub account.', 'My Work lists your pull requests and issues with it, and your agents push fixes and post reviews as you.', ['Paste the token (starts with ghp_)'], 'Signed in as @octocat.'],
-    agent:  ['Sign in to Claude Code', 'The Claude account your coding agents run on.', 'Every conversation, fix and review on this Rancher runs on it, including other people\'s.', ['Paste the code'], 'Signed in to Claude Code as mona.'],
+    agent:  ['Sign in to Claude Code', 'The Claude account your coding agents run on.', 'Your conversations, fixes and reviews run on it.', ['Paste the code'], 'Signed in to Claude Code as mona.'],
     jira:   ['Connect Jira', 'A personal access token for Jira on jira.example.com.', 'During interrupt duty your agents read and update the bugs in your team\'s Jira queue with it, to triage, reproduce and fix them. My Work\'s Jira list uses it too.', ['Paste the token'], 'Connected as mona.'],
     confluence: ['Connect Confluence', 'A personal access token for Confluence on wiki.example.com.', 'Your agents read the interrupt duty notes and the lab page for reaching Harvester and the shared lab instances with it. It also lets them search Confluence for you.', ['Paste the token'], 'Connected as mona.'],
     figma:  ['Connect Figma', 'A personal access token for your Figma account.', 'Your agents view the designs UX provides in the Figma frames linked from issues and pull requests, build to them, and check a change against them in review.', ['Paste the token (starts with figd_)'], 'Connected as mona.'],
@@ -612,7 +612,8 @@ test('the agent\'s sign-in opens by itself at its first start, once per prompt, 
   assert.match(q, /if \(\(props\.dialog\.kind === 'login' \|\| props\.dialog\.kind === 'code'\) && !askedByItself\.has\(key\) && !askState\.open && !signinAsk\.open\) \{\n\s+askedByItself\.add\(key\);\n\s+signIn\(\);/);
   assert.match(q, /await askAgentSignin\(\{\n\s+url: +props\.dialog\.url \|\| '',/, 'in the one sign-in sheet, with this pane\'s page');
   assert.doesNotMatch(q, /isAdmin|installState|\.admin\b/, 'nothing here asks whether the person is an administrator');
-  assert.match(CONNECTIONS.agent.why, /including other people's\.$/, 'the shared sign-in is said to be shared');
+  // Since multi-user R1 only the agent's own person sees the row, and only their work runs on it (multiuser-p2-agent-own).
+  assert.equal(CONNECTIONS.agent.why, 'Your conversations, fixes and reviews run on it.');
 });
 
 test('a conversation GitHub refused asks one question and carries on once the token is replaced (#20)', () => {

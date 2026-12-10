@@ -598,3 +598,21 @@ test('UiRadioGroup draws its circle in the theme\'s color and gives each choice 
   assert.ok(radio.indexOf('@media (max-width: 760px)') > radio.indexOf('&--row &__option { min-height: var(--dev-control-sm); }'));
   assert.equal((read('components/version/DevVersionSection.vue').match(/:pulse="!!view\.pulse"/g) || []).length, 2, 'desktop and phone');
 });
+
+test('"Finished" and "Undone" are the soft green: UiSplitButton\'s done look is --status-done on a tint of itself, on both halves, as UiButton\'s (design review phase 2, S2)', () => {
+  const split = read('components/SplitButton.vue');
+  const style = split.slice(split.indexOf('<style'));
+  const done = style.slice(style.indexOf('.split-btn .split-btn__done:not(.split-btn__plain) {'));
+
+  // The face and either caret (the menu's and the phone's sheet's) carry it while done, and not while the work runs.
+  assert.equal((split.match(/'split-btn__done': done && !spinning/g) || []).length, 3);
+  assert.match(done, /^\.split-btn \.split-btn__done:not\(\.split-btn__plain\) \{\n\s+border-color: var\(--status-done, var\(--success\)\);\n\s+background: +color-mix\(in srgb, var\(--status-done, var\(--success\)\) 12%, transparent\);\n\s+color: +var\(--status-done, var\(--success\)\);/);
+  assert.match(read('ui/base/UiButton.vue'), /color-mix\(in srgb, var\(--status-done\) 12%, transparent\)/, 'the same tint UiButton\'s done draws');
+  // After every look and the block divider it has to outrank, so none shows through: no raw green, no primary fill.
+  for (const look of ['.split-btn__primary {', '.split-btn__secondary {', '.split-btn__secondary.split-btn__danger {', '.split-btn__more.split-btn__primary { border-left']) {
+    assert.ok(style.indexOf(look) >= 0 && style.indexOf(look) < style.indexOf(done.slice(0, 40)), look);
+  }
+  assert.doesNotMatch(done.slice(0, done.indexOf('\n}\n')), /#[0-9a-f]{3,6}\b|var\(--primary|green/i);
+  // The two faces that show it.
+  assert.match(read('components/version/FinishUpdateSheet.vue'), /:done="[^"]+"/);
+});

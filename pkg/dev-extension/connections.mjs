@@ -232,7 +232,7 @@ export const CONNECTIONS = {
     host:     'claude.ai',
     title:    'Sign in to Claude Code',
     what:     'The Claude account your coding agents run on.',
-    why:      'Every conversation, fix and review on this Rancher runs on it, including other people\'s.',
+    why:      'Your conversations, fixes and reviews run on it.',
     create:   'Open the sign-in page, approve, and copy the code it shows.',
     steps:    [{ id: 'code', fields: [{ key: 'AGENT_CODE', label: 'Paste the code', kind: 'code' }] }],
     keys:     [],

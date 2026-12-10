@@ -13,7 +13,7 @@ import {
   meRecordAgentOwn, meRecordPanel, meRecordPanelCopy, meRecordKeeps, ME_RECORD_PANEL_PREVIEWS,
 } from '../me-record.mjs';
 import { setupStatusOf, setupMine } from '../setup-status.mjs';
-import { connectionGroups, CONNECTION_AGENT_ONLY } from '../connections.mjs';
+import { connectionGroups, CONNECTION_AGENT_ONLY, CONNECTIONS } from '../connections.mjs';
 import {
   inboxItems, inboxFinishedByTitle, INBOX_AGENT_ONLY, INBOX_ADMIN_ONLY,
 } from '../inbox-items.mjs';
@@ -93,6 +93,12 @@ test('Connections: Claude Code, the GitHub browser session and the VPN are absen
   }
   assert.ok(ids(false).includes('github') && ids(false).includes('jira'), 'their own connections stay');
   assert.ok(!connectionGroups(states, { admin: true, agentOwn: false }).services.some((g) => g.id === 'agent'), 'no Coding agent group');
+  // The row's words hold for the one person who sees it: only their work runs on it (design review phase 2, W3).
+  const agent = [...connectionGroups(states, { admin: true, agentOwn: true }).yours, ...connectionGroups(states, { admin: true, agentOwn: true }).fold].find((r) => r.id === 'agent');
+
+  assert.equal(CONNECTIONS.agent.why, 'Your conversations, fixes and reviews run on it.');
+  assert.doesNotMatch(`${ CONNECTIONS.agent.what } ${ CONNECTIONS.agent.why }`, /other people|everyone|this Rancher/i);
+  assert.ok(agent, 'the row is drawn for the agent\'s own person');
 });
 
 test('the bell: without an agent of one\'s own, none of the three agent kinds (R2-S3)', () => {

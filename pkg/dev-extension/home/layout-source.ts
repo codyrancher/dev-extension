@@ -117,7 +117,8 @@ function takeLayout(answer: Json): void {
     if (!next.known) {
       layoutSource.error = `the layout could not be read (${ next.failed }); trying again`;
     } else if (!layoutSource.read) {
-      layoutSource.error = `the layout could not be read (${ next.failed }); showing it as this browser last read it`;
+      // Plain words only (design review phase 2, W1): why the read failed is for the trace, not the page.
+      layoutSource.error = 'My Work\'s layout could not be read, so it shows as this browser last saw it.';
     }
   } else if (layoutChanged(layoutSource, next) || /could not be read/.test(layoutSource.error)) {
     const parsed = parseLayout(next.text);

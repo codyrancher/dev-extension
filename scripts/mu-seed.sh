@@ -481,7 +481,7 @@ console.error(`mu-seed:   .artifacts/.jira/changes.json: ${ log.changes.length }
 p2_c() {
   local defs users home i
   say "C's FAKE Jira token, by PATCH /me/secrets as C (C has no GitHub or Confluence token: F8.3, F24.4, Releases)"
-  call mu-c PATCH /me/secrets '{"JIRA_TOKEN":"FAKE-p2-c-jira"}' | jf 'j.changed' >&2
+  call mu-c PATCH /me/secrets '{"data":{"JIRA_TOKEN":"FAKE-p2-c-jira"}}' | jf 'j.changed' >&2
   echo >&2
   say "C's preferences: interrupt duty on, and a snooze of C's own"
   call mu-c PATCH "/prefs/$C_OWNER" "$(json '({ ops: [{ op: "set", path: "focus.snoozed.FAKE-p2-c-card", value: new Date(Date.now() + 30 * 86400000).toISOString() }, { op: "set", path: "interruptDuty", value: "on" }] })')" >/dev/null
@@ -516,7 +516,7 @@ console.error(`mu-seed:   ${ dir }/asks.json: ${ asks.length } asks on ${ day }`
 
 p2_c_confluence() {
   say "C's FAKE Confluence token, by PATCH /me/secrets as C (after F24.4 is checked: F45.2's Confluence half)"
-  call mu-c PATCH /me/secrets '{"CONFLUENCE_TOKEN":"FAKE-p2-c-confluence"}' | jf 'j.changed' >&2
+  call mu-c PATCH /me/secrets '{"data":{"CONFLUENCE_TOKEN":"FAKE-p2-c-confluence"}}' | jf 'j.changed' >&2
   echo >&2
 }
 

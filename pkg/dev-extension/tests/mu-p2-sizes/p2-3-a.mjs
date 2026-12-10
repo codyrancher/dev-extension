@@ -6,6 +6,15 @@
 // module's label and count (about 3,500); and server.mjs's wiring (about 12,500): the owners kinds (Installations,
 // definitions, rows, Assistant, the changelog, Dependabot, triage and review documents), the docs documents and
 // writes, personMovedSet, the counts per person and `unowned`, the migration routes' person, verify and OpenAPI.
+// - devApi +2,618 for the fixes after the Finish on N=15 (builder A, 2026-12-10, handoffs/p2-fix-n15-a.md), each file
+//   through terser with server-bundle's options:
+//   - server.mjs +2,140 (35,019 against 32,879 over 15e3526c3f before them): the counts read every place whoever asks
+//     and whether or not Finish is applied (every active record, the folder kinds in the old place and each person's
+//     own); a run's `owner`; the owners step's runs kind; and each kind keeping the name its stamp replaced beside it
+//     (`ownerWas`, `owner-was`) and putting it back on restore.
+//   - migrate-p2-owners.mjs +478 against a0026d38fa (C's module, changed at the coordinator's word): restore puts back
+//     the name a record keeps when its hash is the line's `from`, and leaves an older build's stamp on a record that
+//     had a name. 34,275 + 2,618.
 // Each builder's half of a shared step has a record of its own, so writing one never touches another's line;
 // tests/multiuser-p2-share.mjs sums every record.
 //
@@ -16,4 +25,4 @@
 // - extApi: external-services-api's shipped server (part of AFTER_P5B_EXT_SCATTERED).
 //
 // Say beside a number what it is made of, as after-p5b-share.mjs does.
-export default { devApi: 34_275, aggregator: 0, extApi: 0 };
+export default { devApi: 36_893, aggregator: 0, extApi: 0 };

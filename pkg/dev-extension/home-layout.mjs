@@ -736,7 +736,7 @@ export function layoutPreview(search = '') {
   }
   if (id === 'unread') {
     return {
-      source: 'own', error: 'the layout could not be read (dev-api answered 503); showing it as this browser last read it', problems: [], empty: false,
+      source: 'own', error: 'My Work\'s layout could not be read, so it shows as this browser last saw it.', problems: [], empty: false,
     };
   }
   if (id === 'empty') {

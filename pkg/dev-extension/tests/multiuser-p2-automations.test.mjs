@@ -22,6 +22,7 @@ import { objectOwnerFor } from '../dev-api/object-owner.mjs';
 import {
   AUTOMATION_BURST, SCRIPT_TIMEOUT_S, SCRIPT_TIMEOUT_MAX_S, actionOf, evaluateEvent,
 } from '../dev-api/automation-rules.mjs';
+import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from '../dev-api/migrate-p2-owners.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
@@ -136,14 +137,19 @@ function rig({ records = [recordA, recordC], defs = [cm('dev-u-u-a', def('review
     path,
     crypto,
     process:             { pid: 7 },
+    MIGRATE_P2_OWNERS_BY,
+    reviewStore:         () => path.join(workspaces, '.artifacts'),
+    readStoreDoc:        (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null),
+    writeStoreDoc:       (file, doc) => fs.writeFileSync(file, JSON.stringify(doc)),
   }, [
-    slice('partsPerson'), slice('partsAt'), slice('personOwns'), slice('agentIsTheirs'),
+    slice('partsPerson'), line('const partsOwner = '), slice('partsAt'), slice('personOwns'), slice('agentIsTheirs'),
     line('const AUTO_SHARED = '), line('const autoPeople = '), slice('autoOf'), statement('const auto = new Proxy('), slice('autoAdopted'), slice('autoTakes'),
     line('const AUTO_NOT_THEIRS = '), line('const autoPath = '), slice('freshAutoState'), slice('autoReadJson'), slice('autoWriteJson'), slice('autoDiskMark'),
     slice('autoLoad'), slice('autoFresh'), slice('autoSaveState'), slice('autoAppend'), line('const autoMuted = '), slice('automationDefs'),
     slice('autoRuns'), slice('autoSaveRuns'), slice('updateAutoRun'), slice('eventBrief'), slice('newAutoRun'), slice('startAutoRun'),
-    slice('recordAutoEvents'), slice('requestAutoRun'), slice('autoAs'),
-  ].join('\n'), ['auto', 'autoFresh', 'autoSaveState', 'automationDefs', 'recordAutoEvents', 'requestAutoRun', 'autoRuns', 'autoAs', 'autoOf']);
+    slice('recordAutoEvents'), slice('requestAutoRun'), slice('autoAs'), slice('ownersDropped'), slice('ownersEntryKind'), slice('ownersRunsKind'),
+    slice('ownersFileKind'),
+  ].join('\n'), ['auto', 'autoFresh', 'autoSaveState', 'automationDefs', 'recordAutoEvents', 'requestAutoRun', 'autoRuns', 'autoAs', 'autoOf', 'ownersRunsKind', 'ownersFileKind']);
   const as = (person, fn) => people.run(person, async() => {
     fns.autoFresh();
 
@@ -322,4 +328,163 @@ test('which person takes a workspace\'s events: its owner; one nobody owns, the 
   assert.equal(autoTakes('', recordC), false);
   assert.equal(autoTakes(C, legacy), true);
   assert.equal(autoTakes(C, null), true, 'nobody\'s loop takes everything, as phase 1 did');
+});
+
+test('automation runs have owners (I1): a new one is its person\'s; Finish gives older ones the adopted person, and Undo takes off only that', async() => {
+  const r = rig();
+  const file = path.join(r.workspaces, '.automations', 'runs', 'review-mine.json');
+  const owners = () => JSON.parse(fs.readFileSync(file, 'utf8')).map((run) => [run.owner, run.writtenBy]);
+
+  // Two runs from before this release in the old folder, which is A's: nobody's.
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify([{ id: 'r00000000000a', automation: 'review-mine' }, { id: 'r00000000000b', automation: 'review-mine', owner: '' }]));
+  // A new run names its person, in that person's own folder.
+  await r.as(recordA, () => r.requestAutoRun('review-mine'));
+  await r.as(recordC, () => r.requestAutoRun('review-mine'));
+  await r.settle();
+  assert.deepEqual(owners(), [[undefined, undefined], ['', undefined], [A, undefined]]);
+  assert.deepEqual((await r.as(recordC, () => r.autoRuns('review-mine'))).map((run) => run.owner), [C]);
+
+  // Finish's owners step: the two older ones become the adopted person's, written by the migration.
+  const kind = r.ownersRunsKind();
+  const deps = {
+    kinds: [kind], hash: (text) => crypto.createHash('sha256').update(text).digest('hex'), canonical: (o) => o, adopted: async() => A, workspaceOwner: () => '',
+  };
+  const plan = await MIGRATE_P2_OWNERS.plan(deps);
+
+  assert.deepEqual(plan.items.map((item) => [item.kind, item.rows.map((row) => [row.ref, row.rule])]), [
+    ['runs', [['runs/review-mine.json#r00000000000a', 'adopted'], ['runs/review-mine.json#r00000000000b', 'adopted']]],
+  ]);
+  const applied = await MIGRATE_P2_OWNERS.apply(plan.items[0], deps);
+
+  assert.equal(applied.state, 'applied');
+  assert.deepEqual(owners(), [[A, MIGRATE_P2_OWNERS_BY], [A, MIGRATE_P2_OWNERS_BY], [A, undefined]]);
+  assert.deepEqual(await migrateP2OwnersUnowned([kind]), { runs: 0 });
+  assert.deepEqual(await MIGRATE_P2_OWNERS.verify(plan.items[0], deps), { ok: true });
+
+  // A run made after Finish keeps its owner through Undo, as does the one that named A itself.
+  await r.as(recordA, () => r.requestAutoRun('review-mine'));
+  await r.settle();
+  assert.equal((await MIGRATE_P2_OWNERS.restore(plan.items[0], deps, applied)).state, 'restored');
+  assert.deepEqual(owners(), [[undefined, undefined], [undefined, undefined], [A, undefined], [A, undefined]]);
+  assert.deepEqual(await migrateP2OwnersUnowned([kind]), { runs: 2 });
+});
+
+test('server.mjs: the owners step has the runs kind beside 2.6\'s others', () => {
+  assert.match(slice('ownersMigrationDeps'), /\n {6}ownersRunsKind\(\),\n {4}\],/);
+  assert.match(slice('newAutoRun'), /\n {4}owner: {8}partsOwner\(\),\n/);
+  // A conversation row gets back the name it had, through the lease holder, as its stamp went on.
+  assert.match(slice('ownersMigrationDeps'), /unwrite: \(refs, was\) => conversationOwnersSet\(Object\.fromEntries\(refs\.map\(\(ref\) => \[ref, was\?\.\[ref\] \|\| ''\]\)\)\),/);
+});
+
+test('Undo puts back exactly what was there (M7): a run, a document and an object that had a legacy name get it back, one that had none loses the stamp; one an older build stamped keeps its owner', async() => {
+  const r = rig();
+  const LEGACY = 'github---123';
+  const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
+  const runs = path.join(r.workspaces, '.automations', 'runs', 'review-mine.json');
+  const doc = path.join(r.workspaces, '.artifacts', 'pr-7', 'review', 'run.json');
+  const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const objects = new Map();
+  const { ownersLabelKind } = built({
+    MIGRATE_P2_OWNERS_BY,
+    // A merge patch: null takes a key off.
+    k8s:                  async(at, { body }) => {
+      const o = objects.get(at);
+
+      for (const [field, patch] of Object.entries(JSON.parse(body).metadata)) {
+        o.metadata[field] = Object.fromEntries(Object.entries({ ...o.metadata[field], ...patch }).filter(([, v]) => v !== null));
+      }
+    },
+  }, slice('ownersLabelKind'), ['ownersLabelKind']);
+  const before = () => {
+    fs.mkdirSync(path.dirname(runs), { recursive: true });
+    fs.mkdirSync(path.dirname(doc), { recursive: true });
+    fs.writeFileSync(runs, JSON.stringify([{ id: 'r00000000000a', owner: LEGACY }, { id: 'r00000000000b' }]));
+    fs.writeFileSync(doc, JSON.stringify({ owner: LEGACY, state: 'done' }));
+    objects.set('/defs/old', { metadata: { uid: 'u1', name: 'old', labels: { 'dev.rancher.io/owner': LEGACY } } });
+  };
+  const deps = {
+    kinds:          [r.ownersRunsKind(), r.ownersFileKind('reviews', () => ['pr-7/review/run.json']), ownersLabelKind('automations', async() => [...objects.values()], () => '/defs/old')],
+    hash:           sha,
+    canonical:      (o) => ({ [LEGACY]: A }[o] || o),
+    adopted:        async() => A,
+    workspaceOwner: () => '',
+  };
+  const finish = async() => {
+    const plan = await MIGRATE_P2_OWNERS.plan(deps);
+    const results = [];
+
+    for (const item of plan.items) {
+      results.push(await MIGRATE_P2_OWNERS.apply(item, deps));
+    }
+
+    return { items: plan.items, results };
+  };
+  const undo = async({ items, results }) => {
+    const out = [];
+
+    for (const [i, item] of items.entries()) {
+      out.push(await MIGRATE_P2_OWNERS.restore(item, deps, results[i]));
+    }
+
+    return out.map((x) => [x.state, x.stayed]);
+  };
+
+  before();
+  const done = await finish();
+
+  assert.deepEqual(done.items.map((i) => [i.kind, (i.rows || [i]).map((line) => line.rule)]), [['runs', ['canonical', 'adopted']], ['reviews', ['canonical']], ['automations', ['canonical']]]);
+  // The name a stamp replaced is kept beside it on the record, never in the report.
+  assert.deepEqual(read(runs).map((run) => [run.owner, run.writtenBy, run.ownerWas]), [[A, MIGRATE_P2_OWNERS_BY, LEGACY], [A, MIGRATE_P2_OWNERS_BY, undefined]]);
+  assert.equal(read(doc).ownerWas, LEGACY);
+  assert.ok(!JSON.stringify(done).includes(LEGACY));
+  assert.deepEqual(await undo(done), [['restored', undefined], ['restored', undefined], ['restored', undefined]]);
+  assert.deepEqual(read(runs), [{ id: 'r00000000000a', owner: LEGACY }, { id: 'r00000000000b' }]);
+  assert.deepEqual(read(doc), { owner: LEGACY, state: 'done' });
+  assert.deepEqual(objects.get('/defs/old').metadata, { uid: 'u1', name: 'old', labels: { 'dev.rancher.io/owner': LEGACY }, annotations: {} });
+
+  // Stamps an older build wrote, which kept no name beside them on a run or a document: what had a name keeps what
+  // apply wrote; the stamp where there was none still comes off. (The objects' `owner-was` is older than that.)
+  before();
+  const older = await finish();
+
+  fs.writeFileSync(runs, JSON.stringify(read(runs).map((run) => ({ ...run, ownerWas: undefined }))));
+  // And a document keeping a name the plan never saw it replace is no better: it is not put back.
+  fs.writeFileSync(doc, JSON.stringify({ ...read(doc), ownerWas: 'github---999' }));
+  assert.deepEqual(await undo(older), [['restored', 1], ['nothing', undefined], ['restored', undefined]]);
+  assert.deepEqual(read(runs).map((run) => [run.owner, run.writtenBy]), [[A, MIGRATE_P2_OWNERS_BY], [undefined, undefined]]);
+  assert.equal(read(doc).owner, A);
+  assert.equal(objects.get('/defs/old').metadata.labels['dev.rancher.io/owner'], LEGACY);
+});
+
+test('Undo puts back a conversation row\'s legacy name through the lease holder, and takes off a stamp where there was none', async() => {
+  const LEGACY = 'github---123';
+  const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
+  const deps = slice('ownersMigrationDeps');
+  const at = deps.indexOf("{\n        kind:    'conversations',");
+  const kind = deps.slice(at, deps.indexOf('\n      },', at) + '\n      }'.length);
+  const items = { 'agent-1': { id: 'agent-1', workspace: '', owner: LEGACY }, 'agent-2': { id: 'agent-2', workspace: '' } };
+  const stubs = {
+    writeDoc: async() => {}, kickStatusTick: () => {}, hubPublish: () => {}, auto: { holder: true }, listingDocHeld: true, failure: (status, message) => Object.assign(new Error(message), { status }), CONVERSATIONS_DOC: '', CONVERSATIONS_KEY: '', CONVERSATION_LABELS: {},
+  };
+  const code = [
+    `let memo = { at: 0, doc: ${ JSON.stringify({ items }) } };`,
+    'async function conversationDoc() { return memo.doc; }',
+    line('const CONVERSATION_OWNERS_HOLD_MS'), line('const conversationOwnersWaiting'),
+    slice('conversationOwnersMerge'), slice('conversationOwned'), slice('conversationOwnersSet'), slice('writeConversations'),
+    `return { kind: ${ kind }, doc: () => memo.doc };`,
+  ].join('\n');
+  const keys = Object.keys(stubs);
+  // eslint-disable-next-line no-new-func
+  const h = new Function(...keys, code)(...keys.map((k) => stubs[k]));
+  const migration = {
+    kinds: [h.kind], hash: sha, canonical: (o) => ({ [LEGACY]: A }[o] || o), adopted: async() => A, workspaceOwner: () => '',
+  };
+  const [item] = (await MIGRATE_P2_OWNERS.plan(migration)).items;
+  const applied = await MIGRATE_P2_OWNERS.apply(item, migration);
+
+  assert.deepEqual(item.rows.map((row) => row.rule), ['canonical', 'agent']);
+  assert.deepEqual(Object.values(h.doc().items).map((row) => [row.owner, row.ownerWas]), [[A, LEGACY], [A, undefined]]);
+  assert.equal((await MIGRATE_P2_OWNERS.restore(item, migration, applied)).state, 'restored');
+  assert.deepEqual(h.doc().items, items);
 });

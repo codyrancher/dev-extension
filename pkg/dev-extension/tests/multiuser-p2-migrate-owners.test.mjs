@@ -47,10 +47,15 @@ function rig({ adopted = B } = {}) {
     writes:    0,
     adopted,
   };
+  // A record keeps the name a stamp replaced beside it (`was`), as dev-api's kinds do.
   const single = (kind, list) => ({
     kind,
-    list:  async() => list().map((r) => ({ ...r })),
-    read:  async(ref) => list().find((r) => r.ref === ref) || null,
+    list:  async() => list().map((r) => ({ ...r, was: world.was[r.ref] || '' })),
+    read:  async(ref) => {
+      const r = list().find((one) => one.ref === ref);
+
+      return r ? { ...r, was: world.was[r.ref] || '' } : null;
+    },
     write: async(changes) => {
       for (const c of changes) {
         Object.assign(list().find((r) => r.ref === c.ref), { owner: c.owner });
@@ -58,9 +63,10 @@ function rig({ adopted = B } = {}) {
         world.writes++;
       }
     },
-    unwrite: async(refs) => {
+    unwrite: async(refs, was) => {
       for (const ref of refs) {
-        list().find((r) => r.ref === ref).owner = world.was[ref] || '';
+        list().find((r) => r.ref === ref).owner = was[ref];
+        delete world.was[ref];
         world.writes++;
       }
     },

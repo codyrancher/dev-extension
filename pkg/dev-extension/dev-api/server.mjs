@@ -10190,35 +10190,39 @@ function conversationOwnersMerge(held, changed) {
   const now = Date.now();
   let items = null;
 
-  for (const [id, { owner, at }] of conversationOwnersWaiting) {
+  for (const [id, { owner, was, at }] of conversationOwnersWaiting) {
     const row = (items || held?.items || {})[id];
 
     if (now - at > CONVERSATION_OWNERS_HOLD_MS) {
       conversationOwnersWaiting.delete(id);
     } else if (row && String(row.owner || '') !== owner) {
       items = items || { ...(held.items || {}) };
-      items[id] = conversationOwned(row, owner);
+      items[id] = conversationOwned(row, owner, was);
     }
   }
 
   return items ? { doc: { ...held, items }, changed: true } : { doc: held, changed };
 }
 
-/** A row given `owner`, or with its owner taken off for '' (the owners migration's restore). */
-function conversationOwned(row, owner) {
+/**
+ * A row given `owner`, or with its owner taken off for '' (the owners migration's restore); `was`, the name the owners
+ * migration's stamp replaced, is kept beside it for its restore.
+ */
+function conversationOwned(row, owner, was = '') {
   const rest = { ...row };
 
   delete rest.owner;
+  delete rest.ownerWas;
 
-  return owner ? { ...rest, owner } : rest;
+  return owner ? { ...rest, owner, ...(was ? { ownerWas: was } : {}) } : rest;
 }
 
-async function conversationOwnersSet(owners) {
+async function conversationOwnersSet(owners, was = {}) {
   if (!auto.holder) {
     throw failure(503, 'This dev-api process does not hold the lease, so it does not write conversation owners.');
   }
   for (const [id, owner] of Object.entries(owners || {})) {
-    conversationOwnersWaiting.set(id, { owner: String(owner || ''), at: Date.now() });
+    conversationOwnersWaiting.set(id, { owner: String(owner || ''), was: String(was[id] || ''), at: Date.now() });
   }
   await writeConversations(await conversationDoc(!listingDocHeld), false);
 }
@@ -11943,6 +11947,7 @@ function ownersDropped(entry) {
 
   delete rest.owner;
   delete rest.writtenBy;
+  delete rest.ownerWas;
 
   return rest;
 }
@@ -11950,7 +11955,11 @@ function ownersDropped(entry) {
 /** One of the owners migration's kinds that is a label: the objects `list()` reads, each patched at `at(object)`. */
 function ownersLabelKind(kind, list, at, workspaceOf = () => '') {
   const record = (o) => ({
-    ref: String(o.metadata?.uid || ''), name: String(o.metadata?.name || ''), owner: String(o.metadata?.labels?.['dev.rancher.io/owner'] || ''), workspace: workspaceOf(o),
+    ref:       String(o.metadata?.uid || ''),
+    name:      String(o.metadata?.name || ''),
+    owner:     String(o.metadata?.labels?.['dev.rancher.io/owner'] || ''),
+    was:       String(o.metadata?.annotations?.['dev.rancher.io/owner-was'] || ''),
+    workspace: workspaceOf(o),
   });
   const byRef = async(ref) => (await list()).find((o) => o.metadata?.uid === ref) || null;
   const patch = (o, labels, annotations) => k8s(at(o), { method: 'PATCH', body: JSON.stringify({ metadata: { labels, annotations } }) });
@@ -11967,12 +11976,12 @@ function ownersLabelKind(kind, list, at, workspaceOf = () => '') {
         await (o && patch(o, { 'dev.rancher.io/owner': c.owner }, { 'dev.rancher.io/written-by': MIGRATE_P2_OWNERS_BY, ...(c.was ? { 'dev.rancher.io/owner-was': c.was } : {}) }));
       }
     },
-    unwrite: async(refs) => {
+    unwrite: async(refs, was) => {
       for (const ref of refs) {
         const o = await byRef(ref);
         const said = o?.metadata?.annotations || {};
 
-        await (o && patch(o, { 'dev.rancher.io/owner': said['dev.rancher.io/owner-was'] || null }, {
+        await (o && patch(o, { 'dev.rancher.io/owner': was?.[ref] || null }, {
           'dev.rancher.io/owner-was': null, ...(said['dev.rancher.io/written-by'] === MIGRATE_P2_OWNERS_BY ? { 'dev.rancher.io/written-by': null } : {}),
         }));
       }
@@ -11989,16 +11998,17 @@ function ownersEntryKind(kind, entries, change) {
   return {
     kind,
     batch:   true,
-    list:    async() => entries().map(([ref, e]) => ({ ref, owner: String(e?.owner || '') })),
+    list:    async() => entries().map(([ref, e]) => ({ ref, owner: String(e?.owner || ''), was: String(e?.ownerWas || '') })),
     write:   async(changes) => {
-      const to = new Map(changes.map((c) => [c.ref, c.owner]));
+      const to = new Map(changes.map((c) => [c.ref, c]));
 
-      change((ref, e) => (to.has(ref) ? { ...e, owner: to.get(ref), writtenBy: MIGRATE_P2_OWNERS_BY } : e));
+      // The name it had beside the stamp, for restore.
+      change((ref, e) => (to.has(ref) ? { ...e, owner: to.get(ref).owner, writtenBy: MIGRATE_P2_OWNERS_BY, ...(to.get(ref).was ? { ownerWas: to.get(ref).was } : {}) } : e));
     },
-    unwrite: async(refs) => {
+    unwrite: async(refs, was) => {
       const back = new Set(refs);
 
-      change((ref, e) => (back.has(ref) ? ownersDropped(e) : e));
+      change((ref, e) => (back.has(ref) ? { ...ownersDropped(e), ...(was?.[ref] ? { owner: was[ref] } : {}) } : e));
     },
   };
 }
@@ -12046,6 +12056,30 @@ function ownersDocKind(kind, rel, entries, put) {
 }
 
 /**
+ * Automation runs (2.6): each an entry of its automation's `runs/<name>.json` in the old automations folder, which is
+ * the adopted person's (adopted in place). A run made since this release names its owner (newAutoRun); older ones and
+ * nobody's are the adopted person's.
+ */
+function ownersRunsKind() {
+  const at = path.join(AUTO_DIR, 'runs');
+  const files = () => (fs.existsSync(at) ? fs.readdirSync(at).filter((f) => /^[a-z0-9-]+\.json$/.test(f)) : []);
+  const runsOf = (f) => [autoReadJson(path.join(at, f), [])].filter(Array.isArray).flat();
+  const entry = (run) => !!run && typeof run === 'object';
+  const ref = (f, run) => `runs/${ f }#${ run.id }`;
+
+  return ownersEntryKind('runs', () => files().flatMap((f) => runsOf(f).filter(entry).map((run) => [ref(f, run), run])), (fn) => {
+    for (const f of files()) {
+      const runs = runsOf(f);
+      const next = runs.map((run) => (entry(run) ? fn(ref(f, run), run) : run));
+
+      if (next.some((run, i) => run !== runs[i])) {
+        autoWriteJson(path.join(at, f), next);
+      }
+    }
+  });
+}
+
+/**
  * The owners migration's deps: every kind 2.6 counts in `unowned`. AppInstances (not rancher-master or lte-live, which
  * the module leaves out), automation definitions, conversation rows (written by the lease holder), and under the
  * artifacts folder the Assistant's messages, the Jira change log, Dependabot reviews, Jira triage and review documents.
@@ -12075,10 +12109,10 @@ async function ownersMigrationDeps() {
         batch:   true,
         list:    async() => Object.values((await conversationDoc())?.items || {})
           .map((r) => ({
-            ref: String(r.id), owner: String(r.owner || ''), workspace: String(r.workspace || ''), drawer: !r.workspace,
+            ref: String(r.id), owner: String(r.owner || ''), was: String(r.ownerWas || ''), workspace: String(r.workspace || ''), drawer: !r.workspace,
           })),
-        write:   (changes) => conversationOwnersSet(Object.fromEntries(changes.map((c) => [c.ref, c.owner]))),
-        unwrite: (refs) => conversationOwnersSet(Object.fromEntries(refs.map((ref) => [ref, '']))),
+        write:   (changes) => conversationOwnersSet(Object.fromEntries(changes.map((c) => [c.ref, c.owner])), Object.fromEntries(changes.map((c) => [c.ref, c.was]))),
+        unwrite: (refs, was) => conversationOwnersSet(Object.fromEntries(refs.map((ref) => [ref, was?.[ref] || '']))),
       },
       ownersEntryKind('assistant', () => assistantDoc(readStoreDoc(assistantFile(reviewStore()))).messages.map((m) => [`m:${ m.key }`, m]),
         (fn) => assistantChange((doc) => ({ doc: { messages: doc.messages.map((m) => fn(`m:${ m.key }`, m)) }, changed: true }), reviewStore())),
@@ -12088,6 +12122,7 @@ async function ownersMigrationDeps() {
         (doc, fn) => Object.fromEntries(Object.entries(doc).map(([pr, e]) => [pr, fn(`pr:${ pr }`, e)]))),
       ownersFileKind('triage', () => ownersFiles(/^jira-[A-Z]+-\d+$/, (dir) => fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => path.join(dir, f)))),
       ownersFileKind('reviews', () => ownersFiles(/^(?:[\w.-]+__[\w.-]+-)?pr-\d+$/, (dir) => ['run.json', 'submit.json'].map((f) => path.join(dir, 'review', f)).filter((f) => fs.existsSync(f)))),
+      ownersRunsKind(),
     ],
   };
 }
@@ -12440,22 +12475,15 @@ function migrationAnswered({ status, body }) {
 
 /**
  * The M8 snapshot (P1.2, GET /system/counts): each kind read fresh, never from a cache that a count taken after a
- * migration would be compared against, and nothing made that is not there (the notes database is counted only if
- * it exists). A kind that could not be read is null, and listed in `unread`.
+ * migration would be compared against, and nothing made that is not there (a notes database is counted only if it
+ * exists). A kind that could not be read is null, and listed in `unread`. Nothing here is the caller's: the counts
+ * are the same whoever asks.
  */
 async function systemCounts() {
   const maybe = (load) => Promise.resolve().then(load).catch(() => null);
   const dirs = (dir) => fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
-  const strata = await maybe(async() => {
-    if (!fs.existsSync(path.join(STRATA_DIR, STRATA_STORES['']))) {
-      return { notes: [], labels: [], lineLabels: [] };
-    }
-    const db = await strataDbAt(STRATA_DIR);
-    const all = (table) => Number(db.prepare(`SELECT COUNT(*) AS n FROM ${ table }`).get().n);
-
-    return { notes: all('notes'), labels: all('labels'), lineLabels: all('line_labels') };
-  });
-  const [workspaces, rows, definitions, stores, prefs, persons, canonical] = await Promise.all([
+  const total = (list) => list.reduce((a, b) => a + b, 0);
+  const [workspaces, rows, definitions, stores, prefs, records, canonical] = await Promise.all([
     maybe(async() => (await k8s(`${ INSTANCES }?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`)).items || []),
     maybe(async() => Object.keys((await conversationDoc(true))?.items || {})),
     maybe(async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent`)).items || []),
@@ -12466,18 +12494,43 @@ async function systemCounts() {
 
       return Promise.all(maps.map(async(c) => ({ name: c.metadata.name, labels: c.metadata.labels || {}, fields: (await prefsWrites.read(c.metadata.name.slice('dev-prefs-'.length), null))?.prefs || {} })));
     }),
-    maybe(() => people.people()),
+    maybe(() => peopleRecordsNow()),
     migrationCanonical(),
   ]);
   // The per-person mode (multi-user phase 2, 2.8): stores, preferences and definitions by canonical owner, each person
-  // who reads a kind from their own namespace counted there and not in the old place too.
+  // who reads a kind from their own namespace counted there and not in the old place too. Every active record, whether
+  // or not Finish is applied now (M8): a record made after a Finish since undone still holds what its person wrote, and
+  // the next Finish reads it again. A record Undo restored is not counted: its copies, which Undo leaves, repeat the
+  // old place's.
+  const persons = records && records.filter(personScopeActive);
   const ownerOf = (labels, fallback) => {
     const named = String(labels?.['dev.rancher.io/owner'] || fallback || '');
 
     return canonical(named) || named;
   };
   // Nobody known is unread: a person's kind may be only where they read it now.
-  const moved = (kind) => persons.filter((p) => !p.legacy && p.record !== false && (p.moved || []).includes(kind));
+  const moved = (kind) => persons.filter((p) => (p.moved || []).includes(kind));
+  // A folder kind's places: the old one and each person's own, each once (the adopted person's are the old ones).
+  const places = (key, old) => [...new Set([old, ...persons.map((p) => people.scope(p)?.path(key) || '')].filter(Boolean).map((dir) => path.resolve(dir)))];
+  const strata = await maybe(async() => {
+    const each = await Promise.all(places('notes', STRATA_DIR).map(async(dir) => {
+      if (!fs.existsSync(path.join(dir, STRATA_STORES['']))) {
+        return [0, 0, 0];
+      }
+      const db = await strataDbAt(dir);
+
+      return ['notes', 'labels', 'line_labels'].map((table) => Number(db.prepare(`SELECT COUNT(*) AS n FROM ${ table }`).get().n));
+    }));
+
+    return { notes: total(each.map((n) => n[0])), labels: total(each.map((n) => n[1])), lineLabels: total(each.map((n) => n[2])) };
+  });
+  // A folder's runs: each automation's `runs/<name>.json`, a list, as autoRunNames and autoRuns read them.
+  const runsIn = (dir) => {
+    const at = path.join(dir, 'runs');
+    const lists = fs.existsSync(at) ? fs.readdirSync(at).filter((f) => /^[a-z0-9-]+\.json$/.test(f)).map((f) => autoReadJson(path.join(at, f), [])) : [];
+
+    return total(lists.map((runs) => (Array.isArray(runs) ? runs.length : 0)));
+  };
   const own = (p, rest) => k8s(`/api/v1/namespaces/${ personIdNamespace(p.userId) }/${ rest }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
   const [newStores, newPrefs, newDefinitions] = await Promise.all([
     maybe(() => Promise.all(moved('secrets').map(async(p) => ({ owner: p.owner, data: (await own(p, `secrets/${ PERSON_ID_STORE_SECRET }`))?.data || {} })))),
@@ -12495,9 +12548,10 @@ async function systemCounts() {
     labels:              strata?.labels ?? null,
     lineLabels:          strata?.lineLabels ?? null,
     automations,
-    automationRuns:      await maybe(() => autoRunNames().flatMap((name) => autoRuns(name))),
-    assistantMessages:   await maybe(() => assistantDoc(readStoreDoc(assistantFile())).messages),
-    reviewDocuments:     await maybe(() => dirs(reviewStore()).filter((name) => /^(?:[\w.-]+__[\w.-]+-)?pr-\d+$/.test(name) && fs.existsSync(path.join(reviewStore(), name, 'review')))),
+    automationRuns:      await maybe(() => total(places('automations', AUTO_DIR).map(runsIn))),
+    assistantMessages:   await maybe(() => total(places('artifacts', reviewStore()).map((root) => assistantDoc(readStoreDoc(assistantFile(root))).messages.length))),
+    reviewDocuments:     await maybe(() => places('artifacts', reviewStore()).flatMap((root) => (fs.existsSync(root) ? dirs(root) : [])
+      .filter((name) => /^(?:[\w.-]+__[\w.-]+-)?pr-\d+$/.test(name) && fs.existsSync(path.join(root, name, 'review'))))),
     stores:              stores && newStores && migrateP1Effective(stores.map((st) => ({ owner: ownerOf(st.metadata?.labels, String(st.metadata?.name || '').replace(/^dev-secrets-/, '')), data: st.data || {} })), newStores),
     prefs:               prefs && newPrefs && migrateP1Effective(prefs.map((p) => ({ owner: ownerOf(p.labels, p.name.slice('dev-prefs-'.length)), data: p.fields })), newPrefs).map((p) => ({ owner: p.owner, fields: p.data })),
     unowned:             await countsUnowned(stores, prefs),
@@ -16831,6 +16885,8 @@ function newAutoRun(def, trigger, event = null, context = null, note = '') {
   const run = {
     id:           `r${ Date.now().toString(36) }${ crypto.randomBytes(3).toString('hex') }`,
     automation:   def.name,
+    // Whose it is (I1), as an Assistant message is stamped: the acting person's, whose folder it is kept in.
+    owner:        partsOwner(),
     kind:         actionOf(def),
     trigger,
     event:        eventBrief(event),
