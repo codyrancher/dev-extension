@@ -148,6 +148,7 @@ export default {
           <UiLink
             :href="state.url"
             external
+            url
           >
             <UiText
               size="lg"

@@ -123,8 +123,8 @@
     },
     "UiLink": {
       "source": "ui/base/UiLink.vue",
-      "purpose": "Router link or external anchor; `touch` makes it a 44px-tall target on a phone (inline-flex around its words), for a link among 44px controls rather than one in prose",
-      "props": ["to", "href", "external", "tone", "touch"],
+      "purpose": "Router link or external anchor; `touch` makes it a 44px-tall target on a phone (inline-flex around its words), for a link among 44px controls rather than one in prose; `url` for words that are an address, which then break anywhere and wrap inside a narrow row",
+      "props": ["to", "href", "external", "tone", "touch", "url"],
       "replaces": ["a", "router-link"]
     },
     "UiButton": {

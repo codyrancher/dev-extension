@@ -428,7 +428,17 @@ test('the Preview panel says who its link opens for, in the Share tab\'s words, 
   const share = templateOf(read('components/WorkspaceShare.vue'));
   const row = sliceOf(panel, '<Row\n          v-if="state.url && state.state === \'serving\'"', '\n        </Row>\n');
 
-  assert.match(row, /<UiLink\n\s+:href="state\.url"\n\s+external\n\s+>[\s\S]*\{\{ state\.url \}\}[\s\S]*<\/UiLink>\n\s+<UiText\n\s+size="sm"\n\s+tone="muted"\n\s+data-testid="preview-link-reach"\n\s+>\n\s+\{\{ state\.host \? 'public' : 'needs a login here' \}\}\n\s+<\/UiText>/);
+  assert.match(row, /<UiLink\n\s+:href="state\.url"\n\s+external\n\s+url\n\s+>[\s\S]*\{\{ state\.url \}\}[\s\S]*<\/UiLink>\n\s+<UiText\n\s+size="sm"\n\s+tone="muted"\n\s+data-testid="preview-link-reach"\n\s+>\n\s+\{\{ state\.host \? 'public' : 'needs a login here' \}\}\n\s+<\/UiText>/);
   assert.ok(share.includes("{{ stateOf(k.kind).host ? 'public' : 'needs a login here' }}"), 'the Share tab says it the same way');
   assert.doesNotMatch(panel, /Share the link\. It is on this Rancher/);
+});
+
+test('the Preview panel\'s link wraps inside a phone\'s width: UiLink `url` breaks anywhere and may shrink in its Row (phase1-captures.md, must-fix 1)', () => {
+  const link = fs.readFileSync(path.join(PKG, 'ui/base/UiLink.vue'), 'utf8');
+  const preview = fs.readFileSync(path.join(PKG, 'components/WorkspacePreview.vue'), 'utf8');
+
+  assert.match(link, /url: \{\n\s+type: {4}Boolean,\n\s+default: false,\n\s+\},/);
+  assert.equal(link.match(/'ui-link--url': url/g)?.length, 2, 'both the router link and the anchor');
+  assert.match(link, /&--url \{\n\s+overflow-wrap: anywhere;\n\s+min-width: {5}0;\n\s+\}/);
+  assert.match(preview, /<UiLink\n\s+:href="state\.url"\n\s+external\n\s+url\n\s+>/);
 });
