@@ -179,7 +179,9 @@ import {
   reviewDocsFor, reviewDocKeyed, reviewDocAlias, reviewDocTopic,
 } from './review-docs.mjs';
 import { reviewSubmitFor } from './review-submit.mjs';
-import { SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf } from './system-health.mjs';
+import {
+  SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf, systemHealthUnfinished,
+} from './system-health.mjs';
 import { CREDENTIAL_ASK_MISSING, credentialAskAdd, credentialAskList } from './credential-asks.mjs';
 import {
   assistantDoc, upsertMessage, resolveMessages, trimMessages, reviewRequestMessage, reviewRequestDone, runMessage, assistantAnswer,
@@ -906,12 +908,30 @@ async function agentNotYours() {
 }
 
 /**
- * What is unfinished before person-adopt is applied (2.8): 'needed', or 'setup' when there is nothing to adopt; ''
- * once it is applied, and '' when the records cannot be read, which is no reason to tell anyone to finish. The guard
- * reads it on every caller (callerClass's `finish`).
+ * The migration registry's list (migrateP1For's `list`), held as /system/health holds itself, and forgotten when a
+ * migration is planned, applied or put back (migrationAnswered). Null when it cannot be read.
+ */
+const personFinishRegistry = heldFor(SYSTEM_HEALTH_HOLD_MS, () => migrations.list().catch(() => null));
+
+/**
+ * Whether a migration R2 needs is not applied yet, by /system/health's own rule over the same list
+ * (systemHealthUnfinished). A list that cannot be read is unfinished: the gate stays until each is known applied.
+ */
+async function personMigrationsOpen() {
+  return systemHealthUnfinished(await personFinishRegistry.get()) !== false;
+}
+
+/**
+ * What is unfinished (2.8): 'needed', or 'setup' when there is nothing to adopt, until person-adopt and every other
+ * migration R2 needs are applied (N=21: a Finish stopped after person-adopt left person-docs and automation-defs, so a
+ * person's notes and automations would have been read and written in the wrong place); '' once they all are, and ''
+ * when the records cannot be read, which personFinished answers 503. The guard reads it on every caller
+ * (callerClass's `finish`).
  */
 async function personFinish() {
-  if (await people.adopted() !== false) {
+  const adopted = await people.adopted();
+
+  if (adopted === null || (adopted && !await personMigrationsOpen())) {
     return '';
   }
 
@@ -923,17 +943,21 @@ async function personFinish() {
  * reached in the guard's report mode, a script, or a tab opened before R2; the page shows the gate's card instead.
  */
 async function personUnsaved() {
-  return failure(409, ROUTE_GUARD_UNFINISHED[await personFinish()] || ROUTE_GUARD_UNFINISHED.needed);
+  const said = await personFinish();
+  const finish = ROUTE_GUARD_UNFINISHED[said] ? said : 'needed';
+
+  // `finish` goes in the body as the guard's does (the route table's catch), so the page reads the form either way.
+  return Object.assign(failure(409, ROUTE_GUARD_UNFINISHED[finish]), { finish });
 }
 
-/** Refused with personUnsaved() until person-adopt is applied; a 503 when the records cannot be read. */
+/** Refused with personUnsaved() until every migration R2 needs is applied; a 503 when the records cannot be read. */
 async function personFinished() {
   const adopted = await people.adopted();
 
   if (adopted === null) {
     throw failure(503, 'dev-api could not read the person records; ask again.');
   }
-  if (!adopted) {
+  if (!adopted || await personMigrationsOpen()) {
     throw await personUnsaved();
   }
 }
@@ -975,17 +999,18 @@ function personMade(person) {
 }
 
 /**
- * Whose own data a request reaches (2.1, 2.2): the caller's record, which for the agent pod is its person's. Before
- * person-adopt nobody's, read or write: a 409 that says what is unfinished (P2.15). After it, an administrator with
- * no record has one made; a caller who is nobody's is refused.
+ * Whose own data a request reaches (2.1, 2.2): the caller's record, which for the agent pod is its person's. Until
+ * every migration R2 needs is applied nobody's, read or write: a 409 that says what is unfinished (P2.15, N=21).
+ * After it, an administrator with no record has one made; a caller who is nobody's is refused.
  */
 async function personHere(req) {
   const person = await personOf(req);
 
+  // First, for a record too: a Finish stopped after person-adopt has records, but not yet the places R2 reads (N=21).
+  await personFinished();
   if (person?.owner && person.record !== false) {
     return person;
   }
-  await personFinished();
   if (!person?.owner) {
     throw failure(403, 'This is a person\'s own, and this caller is nobody\'s.');
   }
@@ -12402,6 +12427,11 @@ const treeLinksGate = treeLinksGateFor({
 
 /** A runner's answer as a route's: the body, or its refusal thrown with its status. */
 function migrationAnswered({ status, body }) {
+  // A plan, an apply or a put-back can change what is applied, so the gate (personFinish) and /system/health's
+  // `update.finish` both read the registry again, and together.
+  personFinishRegistry.forget();
+  healthPersonsHeld.forget();
+  systemHealth.forget();
   if (status >= 400) {
     throw Object.assign(new Error(body?.error || `migration refused (${ status })`), { status });
   }
@@ -23335,7 +23365,7 @@ const server = http.createServer(async(req, res) => {
 
     return send(res, 404, { error: 'No such path.' });
   } catch (e) {
-    return send(res, e.status || 500, { error: e.message });
+    return send(res, e.status || 500, { error: e.message, ...(e.status === 409 && e.finish ? { finish: e.finish } : {}) });
   }
 });
 
@@ -23532,7 +23562,8 @@ async function readSystemHealth() {
  * the Deployments systemHealth already has.
  */
 async function healthPersons() {
-  const list = (await migrations.list().catch(() => null)) || null;
+  // The gate's own reading of the registry (personFinishRegistry), so `update.finish` and the gate read one list.
+  const list = await personFinishRegistry.get();
   const everyone = (await people.people().catch(() => null)) || [];
   const reader = `system:serviceaccount:${ NAMESPACE }:external-services-api`;
   const persons = await Promise.all(everyone.map(async(person) => {

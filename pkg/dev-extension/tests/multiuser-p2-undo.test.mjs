@@ -127,6 +127,7 @@ async function undoRig() {
 export const DEV_API = '/api';
 export const devFetch = (url, init) => globalThis.undoRig.fetch(url, init);
 export async function readMe() { return globalThis.undoRig.fetch('/api/me'); }
+export const meNow = { record: null, known: false, finish: '' };
 `);
   fs.writeFileSync(path.join(dir, 'state-stub.mjs'), 'export const markFinish = (form) => globalThis.undoRig.marked.push(form);\n');
   fs.writeFileSync(path.join(dir, 'memory-stub.mjs'), 'export const readKept = () => \'\';\nexport const writeKept = () => {};\n');

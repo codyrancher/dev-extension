@@ -240,6 +240,10 @@ function rig({ records = [recordA(), recordC()] } = {}) {
     personMade:             async(person) => person,
     ROUTE_GUARD_UNFINISHED,
     meNothingHeld:          { forget() {}, get: async() => false },
+
+    // Every migration R2 needs is applied once person-adopt is (N=21's partial Finish: multiuser-p2-nothing-borrowed).
+    personMigrationsOpen: async() => false,
+
     secretStores:           heldFor(30_000, () => api.k8s(`/api/v1/namespaces/${ NS }/secrets`)),
     personStoresHeld:       new Map(),
     SECRET_KIND_LABEL:      'dev.rancher.io/kind',

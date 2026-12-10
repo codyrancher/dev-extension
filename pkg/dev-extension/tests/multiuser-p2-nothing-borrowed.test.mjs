@@ -15,7 +15,9 @@ import { secretFromList } from '../secret-stores.mjs';
 import { extApiObjects } from '../ext-api-install.mjs';
 import { personStorePlace } from '../seed/agent/person-store.mjs';
 import { extServicesClient, extServicesNoPerson, EXT_SERVICES_VERSION } from '../dev-api/external-services.mjs';
-import { systemHealthEnv, systemHealthOf } from '../dev-api/system-health.mjs';
+import {
+  systemHealthEnv, systemHealthOf, systemHealthPeople, systemHealthUnfinished, SYSTEM_HEALTH_FINISH,
+} from '../dev-api/system-health.mjs';
 import { personScopeFor, personScopeRecords, PERSON_SCOPE_BORROWED } from '../dev-api/person-scope.mjs';
 import { personRecordBody } from '../dev-api/person-record.mjs';
 import { callerClassFor } from '../dev-api/caller-class.mjs';
@@ -140,6 +142,8 @@ function peopleOver(records = () => [], { unreadable = false } = {}) {
 }
 
 const ADOPTED = () => [recorded(UA, { adoptedBy: 'person-adopt', agentPod: 'dev-agents/agent' }), recorded(UC)];
+/** The registry's list after Finish applied its first `k` steps, in its order, beside a phase 1 migration. */
+const FINISHED_AFTER = (k) => [{ name: 'previews', applied: true }, ...SYSTEM_HEALTH_FINISH.map((name, i) => ({ name, applied: i < k }))];
 
 // ── I5.1: DEV_SECRET_OWNER ───────────────────────────────────────────────────────────────────
 
@@ -504,7 +508,8 @@ const TABLES = [handlerRoutes, table('routes')].map((t) => t.map((e) => [e.metho
  * server.mjs's personFinish and the handlers' refusals (personUnsaved, personFinished, personHere, meAnswer), over
  * person-scope.mjs; the classifier as server.mjs wires it (agentPerson, finish); and the guard over server.mjs's own
  * tables, where every named object is the caller's own. `state.records` are the records, `state.nothing` whether
- * there is nothing to adopt.
+ * there is nothing to adopt, `state.migrations` the registry's list (every migration R2 needs applied when not given;
+ * null when it cannot be read).
  */
 function finishing(state) {
   const people = peopleOver(() => state.records, { unreadable: state.unreadable });
@@ -520,7 +525,10 @@ function finishing(state) {
     personOf:      async(req) => people.forCaller(req.caller),
     routeGuard:    { caller: async(req) => req.caller },
     personMade:    async(person) => made.push(person.owner) && { ...person, record: true },
-  }, ['personFinish', 'personUnsaved', 'personFinished', 'personHere', 'meNameOf', 'meAnswer'].map((n) => slice(n)).join('\n'),
+    systemHealthUnfinished,
+
+    personFinishRegistry: { get: async() => ('migrations' in state ? state.migrations : FINISHED_AFTER(5)) },
+  }, ['personMigrationsOpen', 'personFinish', 'personUnsaved', 'personFinished', 'personHere', 'meNameOf', 'meAnswer'].map((n) => slice(n)).join('\n'),
   ['personFinish', 'personUnsaved', 'personFinished', 'personHere', 'meAnswer']);
   const pods = {
     '10.0.0.1': [{ metadata: { namespace: 'dev-agents', name: 'agent-1', uid: 'u1', labels: { app: 'agent' } }, spec: {}, status: { phase: 'Running' } }],
@@ -637,6 +645,59 @@ test('before Finish /system/health and /live still answer, so the page can read 
     }
   }
   // Mutation: either route back to 'p', and the administrator is answered the gate's 409 before Finish.
+});
+
+test('N=21: a Finish stopped after any of its first four steps keeps the gate, and after all five opens it, as /system/health says', async() => {
+  const unfinished = (finish) => ({ status: 409, body: { error: ROUTE_GUARD_UNFINISHED[finish], finish } });
+  const person = [['GET', '/me'], ['GET', '/strata/notes'], ['GET', '/workspaces'], ['PATCH', `/prefs/${ A }`]];
+
+  for (let k = 1; k <= 5; k++) {
+    for (const nothing of [false, true]) {
+      const r = finishing({ records: ADOPTED(), migrations: FINISHED_AFTER(k), nothing });
+      const finish = await r.personFinish();
+      const done = k === 5;
+
+      // One rule over one list: the gate's form is /system/health's `update.finish`, step by step.
+      assert.equal(finish, systemHealthPeople({ migrations: FINISHED_AFTER(k), nothingToAdopt: nothing }).update.finish, `after step ${ k }`);
+      assert.equal(finish, done ? '' : nothing ? 'setup' : 'needed', `after step ${ k }`);
+      for (const [method, p] of person) {
+        for (const who of ['admin', 'person', 'workspace', 'agent']) {
+          const got = await r.check(who, method, p);
+
+          if (done) {
+            assert.notEqual(got?.status, 409, `after step 5, ${ who } ${ method } ${ p }`);
+          } else {
+            assert.deepEqual(got, unfinished(finish), `after step ${ k }, ${ who } ${ method } ${ p }`);
+          }
+        }
+      }
+      // The handlers answer the same, for a route reached in the guard's report mode or by a script.
+      const req = { caller: await r.of('admin') };
+
+      if (done) {
+        assert.equal((await r.meAnswer(req)).owner, A);
+        assert.equal((await r.personHere(req)).owner, A);
+      } else {
+        // With the form, as the guard's body has it: the route table's catch sends `finish` beside `error`.
+        await assert.rejects(r.meAnswer(req), (e) => e.status === 409 && e.message === ROUTE_GUARD_UNFINISHED[finish] && e.finish === finish, `after step ${ k }`);
+        await assert.rejects(r.personHere(req), (e) => e.status === 409 && e.finish === finish, `after step ${ k }`);
+      }
+    }
+  }
+  // A registry that cannot be read is not finished: the gate stays though /system/health cannot say.
+  const unread = finishing({ records: ADOPTED(), migrations: null });
+
+  assert.equal(systemHealthUnfinished(null), null);
+  assert.equal(await unread.personFinish(), 'needed');
+  assert.deepEqual(await unread.check('admin', 'GET', '/me'), unfinished('needed'));
+  // The scan: personFinish asks the registry through systemHealthUnfinished, the rule `update.finish` is read by, and
+  // /system/health's input reads the same held list.
+  assert.match(slice('personMigrationsOpen'), /systemHealthUnfinished\(await personFinishRegistry\.get\(\)\) !== false/);
+  assert.match(slice('healthPersons'), /const list = await personFinishRegistry\.get\(\);/);
+  assert.match(read('dev-api/system-health.mjs'), /const open = systemHealthUnfinished\(migrations\) === true;/);
+  assert.match(server, /return send\(res, e\.status \|\| 500, \{ error: e\.message, \.\.\.\(e\.status === 409 && e\.finish \? \{ finish: e\.finish \} : \{\}\) \}\);\n {2}\}\n\}\);/);
+  // Mutations: personFinish back to person-adopt alone (`adopted !== false`), and steps 2 to 4 answer ''; the gate or
+  // the health reading its own list (one without automation-defs), and step 4 has them disagree.
 });
 
 test('the handlers say the same: 409 before Finish and after an Undo, nothing once adopted, 503 when the records cannot be read', async() => {

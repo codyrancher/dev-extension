@@ -8,7 +8,7 @@
 //
 // The run lives here, not in the sheet: × closes the sheet and the run goes on, and opening it again shows where it is.
 import { reactive } from 'vue';
-import { devFetch, DEV_API, readMe } from './api';
+import { devFetch, DEV_API, readMe, meNow } from './api';
 import { markFinish } from './install-state';
 import { meRecordFinishForm } from './me-record.mjs';
 import {
@@ -279,11 +279,14 @@ async function checkAfter(): Promise<void> {
   await finished();
 }
 
-/** Finish is done (or undone): this person's record and every step are read again, so the gate and Settings follow. */
+/**
+ * Finish is done (or undone): this person's record and every step are read again, so the gate and Settings follow. A
+ * GET /me still answering 409 (a step left unapplied, N=21) keeps its form, so the card stays, as the probe has it.
+ */
 async function finished(): Promise<void> {
   const me = await readMe(true);
 
-  markFinish(meRecordFinishForm(me));
+  markFinish(meRecordFinishForm(me) || meNow.finish);
   await readMigrations();
 }
 

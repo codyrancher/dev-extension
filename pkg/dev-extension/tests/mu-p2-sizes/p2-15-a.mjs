@@ -20,4 +20,9 @@
 // - extApi: external-services-api's shipped server (part of AFTER_P5B_EXT_SCATTERED).
 //
 // Say beside a number what it is made of, as after-p5b-share.mjs does.
-export default { devApi: -4_243, aggregator: 0, extApi: 0 };
+//
+// A's N=21 fix (handoffs/p2-fix-n21-a.md), measured (2026-12-10) as dev-api's shipped source over c28635d59b with only
+// server.mjs, system-health.mjs and caller-class.mjs changed: +700. personFinishRegistry and personMigrationsOpen (the
+// gate on every migration R2 needs, by systemHealthUnfinished), personFinished and personHere asking it, the registry
+// forgotten on a migration call, `finish` on the handler's 409 and the agent with a record.
+export default { devApi: -3_543, aggregator: 0, extApi: 0 };

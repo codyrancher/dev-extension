@@ -27,9 +27,10 @@
 //   - unproven: anything else. The node's address (the kubelet, the apiserver's service proxy, any pod on the
 //     host's network), an address several pods share, any other namespace.
 //
-// Before person-adopt is applied a person, the agent and a workspace carry `finish` ('needed', or 'setup' with
-// nothing to adopt), so route-guard.mjs answers a person's route with what is unfinished rather than with anybody's
-// data (P2.15).
+// Until every migration R2 needs is applied a person, the agent and a workspace carry `finish` ('needed', or 'setup'
+// with nothing to adopt), so route-guard.mjs answers a person's route with what is unfinished rather than with
+// anybody's data (P2.15). The agent carries it with a record too: a Finish stopped after person-adopt has made it A's,
+// and its notes and automations are not where R2 reads them yet (N=21).
 //
 // A pod's address outlives one request and is given to another pod when this one goes, so a placement is held
 // briefly and keyed by the pod's uid as well: CALLER_CLASS_PLACED_MS for a pod that placed, less for one that did
@@ -145,8 +146,8 @@ export function callerClassPlace(pods, {
  * Installation or null), `tool(namespace)` (whether it is a tool's), `gone(placement)` (true once the informer's
  * copy no longer holds that pod, undefined when it cannot say), `peer(ip)` (a dev-api pod's address), `users()`
  * (management.cattle.io users), `review(spec)` (a SubjectAccessReview's status), `agentPerson()` (the record that names
- * the agent pod, or null), `finish()` (what is unfinished before person-adopt: 'needed', 'setup', or '' once it is
- * applied or when that cannot be told) and `verify({ proof, workspace, owner })` (a workspace command's proof: its
+ * the agent pod, or null), `finish()` (what is unfinished before Finish: 'needed', 'setup', or '' once every migration R2
+ * needs is applied, or when that cannot be told) and `verify({ proof, workspace, owner })` (a workspace command's proof: its
  * claims, or a throw saying why not).
  */
 export function callerClassFor({
@@ -304,6 +305,7 @@ export function callerClassFor({
       names:  [...new Set([...(user ? callerClassNames({ username: user, extra: { principalid: row?.principalIds || [] } }) : []), owner])],
       admin:  user === null ? null : user === '' ? false : await adminOf({ user, groups: ['system:authenticated', 'system:cattle:authenticated'] }),
       person: owner,
+      ...(await unfinished()),
     };
   }
 

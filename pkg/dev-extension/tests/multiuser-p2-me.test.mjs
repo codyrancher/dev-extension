@@ -66,6 +66,9 @@ function me({
     migrations:    { get: async() => ({ body: { setup: adoptSetup } }) },
     people:        { adopted: async() => adopted, agent: async() => agent },
     ROUTE_GUARD_UNFINISHED,
+
+    // Every migration R2 needs is applied once person-adopt is (N=21's partial Finish: multiuser-p2-nothing-borrowed).
+    personMigrationsOpen: async() => false,
   }, ['meNameOf', 'personFinish', 'personUnsaved', 'personFinished', 'meAnswer'].map(slice).join('\n'), ['meAnswer']).meAnswer;
 }
 

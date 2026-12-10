@@ -232,6 +232,9 @@ function liveRig({ records = [], instance = null, nothing = false } = {}) {
     workspaceRequest:    async(body) => made.push({ body, as: people.now()?.owner }),
     stopTool:            async() => {},
     startTool:           async() => made.push({ start: true, as: people.now()?.owner }),
+
+    // Every migration R2 needs is applied once person-adopt is (N=21's partial Finish: multiuser-p2-nothing-borrowed).
+    personMigrationsOpen: async() => false,
   };
   const code = ['async function personFinish(', 'async function liveAlwaysPerson(', 'async function liveAlwaysWaiting(', 'async function liveAlwaysTick('].map(slice).join('\n');
 

@@ -474,6 +474,7 @@ async function runRig({ setup = false, failAt = '', conflictOnce = '', candidate
 export const DEV_API = '/api';
 export const devFetch = (url, init) => globalThis.finishRig.fetch(url, init);
 export async function readMe() { return globalThis.finishRig.fetch('/api/me'); }
+export const meNow = { record: null, known: false, finish: '' };
 `);
   fs.writeFileSync(path.join(dir, 'state-stub.mjs'), 'export const markFinish = (form) => globalThis.finishRig.marked.push(form);\n');
   fs.writeFileSync(path.join(dir, 'memory-stub.mjs'), 'export const readKept = () => \'\';\nexport const writeKept = () => {};\n');

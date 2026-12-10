@@ -253,6 +253,21 @@ export function systemHealthImages(apps, instances, name) {
 export const SYSTEM_HEALTH_FINISH = ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'];
 
 /**
+ * Whether Workbench's update is unfinished: true while one of SYSTEM_HEALTH_FINISH is not applied in `migrations` (the
+ * registry's list), false once each is, null when the list was not read. A migration the list does not name is not
+ * applied. `update.finish` below and dev-api's gate (server.mjs personFinish) both read it, over the same list, so a
+ * Finish stopped partway is unfinished to both (N=21).
+ */
+export function systemHealthUnfinished(migrations) {
+  if (!Array.isArray(migrations)) {
+    return null;
+  }
+  const applied = new Set(migrations.filter((m) => m?.applied).map((m) => m.name));
+
+  return SYSTEM_HEALTH_FINISH.some((name) => !applied.has(name));
+}
+
+/**
  * Multi-user phase 2's fields (P2.3, 2.8): `update.finish`, 'needed' or 'setup' while one of SYSTEM_HEALTH_FINISH is
  * not applied in `migrations` (the registry's list) and '' once each is; `people`, whether external-services-api can
  * read each person's store; `drift`, a line per kept copy changed after its copy. A person whose store cannot be read,
@@ -262,8 +277,7 @@ export const SYSTEM_HEALTH_FINISH = ['person-adopt', 'owners', 'secret-store', '
 export function systemHealthPeople({
   migrations, nothingToAdopt = false, people, drift,
 } = {}) {
-  const applied = new Set((Array.isArray(migrations) ? migrations : []).filter((m) => m?.applied).map((m) => m.name));
-  const open = Array.isArray(migrations) && SYSTEM_HEALTH_FINISH.some((name) => !applied.has(name));
+  const open = systemHealthUnfinished(migrations) === true;
 
   return {
     update: { finish: open ? (nothingToAdopt ? 'setup' : 'needed') : '' },

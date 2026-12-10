@@ -102,7 +102,10 @@ test('a record whose owner is an older name finds its user by that name; R2 mark
 
   assert.equal(agent.person, 'github-user---7');
   assert.equal('legacy' in agent, false);
-  assert.equal('finish' in agent, false, 'a record names it: nothing is unfinished for it to say');
+  // A record names it, yet a Finish stopped after person-adopt is unfinished for it too (N=21); once nothing is, it
+  // carries nothing.
+  assert.equal(agent.finish, 'needed');
+  assert.equal('finish' in await agentClassifier({ record: { owner: 'github-user---7', userId: '' }, admins: ['u-a'], finish: '' }).c.of({ ip: '10.0.9.1' }), false);
   assert.deepEqual(agent.names.slice(0, 1), [A], 'the user\'s canonical name, found through the principal');
   assert.ok(agent.names.includes('github-user---7'));
   assert.equal(agent.admin, true);

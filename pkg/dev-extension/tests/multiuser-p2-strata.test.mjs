@@ -88,6 +88,10 @@ function notes({ records = [recordA, recordC], logins = { [A]: 'ana', [C]: 'cyd'
     personOf:        async(req) => people.forCaller(req.caller),
     routeGuard:      { caller: async(req) => req.caller },
     meNothingHeld:   { get: async() => false },
+
+    // Every migration R2 needs is applied once person-adopt is (N=21's partial Finish: multiuser-p2-nothing-borrowed).
+    personMigrationsOpen: async() => false,
+
     meUsers:         { get: async() => ({ items: [{ metadata: { name: 'u-n' }, displayName: 'Noor' }] }) },
     personEnsure:    async({ userId, displayName }) => {
       made.push({ userId, displayName });
