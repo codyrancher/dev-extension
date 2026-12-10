@@ -8,11 +8,12 @@
 //     `dev-u-<id>/my-work`. Today's values stay theirs, and the cluster documents stay everyone's defaults (spec 6).
 //
 // Copy, compare, then add `prefs` or `docs` to the record's `moved`; restore takes it out again, and the old documents
-// are kept (M5) and listed in the result's `kept`. No copy overwrites a save (pm round 3 B1): over a target that
-// exists, a unit (a field of the preferences, a key of the others) is written only when the target holds nothing
-// there, or what this migration last wrote there; anything else is the person's own since, kept and reported
-// `kept-newer` with both hashes. What it last wrote is read from this migration's earlier reports (`deps.reports`,
-// handed in by the runner); when it cannot be found and the target holds a value, the unit is `kept-newer` too.
+// are kept (M5) and listed in the result's `kept`. The newest save of each unit (a field of the preferences, a key of
+// the others) wins (pm round 3 B1, pm N=24, spec M13; migrateP2Newest): a unit whose old place changed since this
+// migration last copied it is copied over the target, reported `replaced` with both hashes when the person had changed
+// the target too; a unit changed only in the target is the person's own, kept and reported `kept-newer`. A unit is
+// judged whole. What it last copied is read from this migration's earlier reports (`deps.reports`, handed in by the
+// runner), which a restore carries forward; when there is none and the target holds a value, the unit is `kept-newer`.
 //
 // Finish plans every entry before person-adopt applies, so the defaults' item names no person: who the adopted person
 // is is read when it is applied (`deps.adopted()`, '' before person-adopt), and its result keeps that person's hash,
@@ -27,7 +28,7 @@
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `migrateP2Docs` or
 // `MIGRATE_P2_DOCS_`.
-import { migrateP2Short } from './migrate-p2.mjs';
+import { migrateP2Short, migrateP2Newest } from './migrate-p2.mjs';
 
 /** What a write of this migration's says made it. */
 export const MIGRATE_P2_DOCS_BY = 'migration:person-docs';
@@ -53,7 +54,10 @@ export const MIGRATE_P2_DOCS_SKILL_KEYS = /^(?:prompt|skill|file)__/;
  * @property {MigrateP2DocsTarget[]} targets
  */
 
-/** The last hash this migration wrote for each `to/unit` of an item, newest report first. */
+/**
+ * The hash this migration last copied for each `to/unit` of an item, newest report first: the source's, which is also
+ * what it wrote, since a unit is written as it is read.
+ */
 function migrateP2DocsLast(reports, id) {
   const last = {};
 
@@ -135,6 +139,7 @@ async function migrateP2DocsApply(item, deps) {
   }
   const wrote = {};
   const keptNewer = {};
+  const replaced = {};
   let written = 0;
 
   for (const t of item.targets) {
@@ -147,12 +152,17 @@ async function migrateP2DocsApply(item, deps) {
 
     for (const [unit, u] of Object.entries(t.units)) {
       const there = unit in target ? short(target[unit]) : '';
+      const act = migrateP2Newest({ source: u.from, copied: u.last, target: there });
 
-      if (!there || (u.last && there === u.last && there !== u.from)) {
-        units[unit] = doc.targets.find((d) => d.to === t.to).units[unit];
-      } else if (there !== u.from) {
+      if (act === 'kept-newer') {
         keptNewer[`${ t.to }/${ unit }`] = { target: there, source: u.from };
         continue;
+      }
+      if (act === 'replaced') {
+        replaced[`${ t.to }/${ unit }`] = { target: there, source: u.from };
+      }
+      if (act !== 'already') {
+        units[unit] = doc.targets.find((d) => d.to === t.to).units[unit];
       }
       wrote[`${ t.to }/${ unit }`] = u.from;
     }
@@ -175,6 +185,7 @@ async function migrateP2DocsApply(item, deps) {
     person: short(doc.owner),
     wrote,
     ...(Object.keys(keptNewer).length ? { keptNewer } : {}),
+    ...(Object.keys(replaced).length ? { replaced } : {}),
     kept:   item.sources.map((uid) => `ConfigMap uid ${ uid }`),
   };
 }

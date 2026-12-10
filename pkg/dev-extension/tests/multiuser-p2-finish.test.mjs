@@ -13,6 +13,7 @@ import {
   finishUpdateSheet, finishUpdatePreview, finishUpdateTiles, finishUpdateTilesLine, finishUpdateChoice, finishUpdateAdopted, finishUpdateCountsDiffer, FINISH_UPDATE_UNDO_TITLE,
   finishUpdateLeft, finishUpdateHeld, finishUpdateNeedsOf, finishUpdateUndoable, finishUpdateFormFrom, finishUpdateVersion, finishUpdatePanel,
   finishUpdateCard, finishUpdateReadyLine, finishUpdateFinishedBy, FINISH_UPDATE_STATES, FINISH_UPDATE_SETUP_STATES,
+  finishUpdateWhole, FINISH_UPDATE_PREVIEW_VARIANTS,
 } from '../finish-update.mjs';
 import { releaseUpdatesView, releaseUpdatesFromIndex, releaseUpdatesAllCopy, RELEASE_UPDATES_PREVIEWS } from '../release-updates.mjs';
 import { releaseUpdatesPreviewFacts } from '../release-updates-previews.mjs';
@@ -74,12 +75,12 @@ test('each state of the sheet says design 2.1\'s words, in its update form', () 
   assert.match(words('could-not-plan'), /Workbench could not check what is on this Rancher\.[\s\S]*Nothing has changed\./);
   assert.equal(by['could-not-plan'].face.label, 'Try again');
   assert.match(words('planned'), /This step says whose the work on this Rancher is\./);
-  // As A sees it (design 2.1's drawing): it becomes theirs.
-  assert.match(words('planned'), /From now on, each person who uses Workbench here sees only their own work\. Everything here today becomes yours\./);
+  // As A sees it (design 2.1's drawing): it becomes theirs, but for the two other people's own (design review R5-M1).
+  assert.match(words('planned'), /From now on, each person who uses Workbench here sees only their own work\. The 2 other people who used Workbench here keep their own work\. Everything else here becomes yours\./);
   assert.match(words('planned'), /What becomes yours/);
   // As D sees it: it becomes A's, by name.
-  assert.match(sheetWords(finishUpdateSheet({ ...finishUpdatePreview('planned'), me: 'u-dana' })).join('\n'), /Everything here today becomes Alex Chen's\.\nWhat becomes Alex Chen's/);
-  assert.match(words('planned'), /2 other people who used Workbench here keep what is theirs\./);
+  assert.match(sheetWords(finishUpdateSheet({ ...finishUpdatePreview('planned'), me: 'u-dana' })).join('\n'), /Everything else here becomes Alex Chen's\.\nWhat becomes Alex Chen's/);
+  assert.doesNotMatch(words('planned'), /keep what is theirs/, 'one sentence says it: no line under the tiles');
   assert.deepEqual(by.planned.blocks.find((b) => b.kind === 'facts').rows, [
     { k: 'workspaces', v: '26' }, { k: 'conversations', v: '59' }, { k: 'notes', v: '214' }, { k: 'automations', v: '5' }, { k: 'connections', v: '9' },
   ]);
@@ -91,7 +92,7 @@ test('each state of the sheet says design 2.1\'s words, in its update form', () 
   const picked = finishUpdateSheet({ ...finishUpdatePreview('choose'), picked: 'u-dana' });
 
   assert.equal(picked.faceOff, false);
-  assert.match(sheetWords(picked).join('\n'), /Everything here today becomes yours\.[\s\S]*What becomes yours/, 'the presser picked is "yours"');
+  assert.match(sheetWords(picked).join('\n'), /Everything else here becomes yours\.[\s\S]*What becomes yours/, 'the presser picked is "yours"');
   assert.match(words('changed'), /Something changed while this was open\. The numbers are new\./);
   // After the sheet's two lines, which say what it is, and before what it shows (the designer's captures review, M4).
   const changed = by.changed.blocks.map((b) => b.text || b.kind);
@@ -134,6 +135,96 @@ test('each state of the sheet says design 2.1\'s words, in its update form', () 
   assert.equal(by['undo-failed'].face.label, 'Try again');
   assert.equal(by.done.title, 'Finish the update', 'the other states keep the sheet\'s own title');
   assert.match(words('someone-finished'), /Someone finished this while it was open\./);
+});
+
+test('the plan\'s first line says who keeps their own once a person is named: everything with nobody else, everything else with one or more (design review R5-M1)', () => {
+  const FIRST = 'From now on, each person who uses Workbench here sees only their own work.';
+  const line = (sheet) => sheet.blocks.find((b) => b.kind === 'secondary').text;
+  const muted = (sheet) => sheet.blocks.filter((b) => b.kind === 'muted').map((b) => b.text);
+  const plan = (others, me = 'u-dana') => finishUpdateSheet({ ...finishUpdatePreview('planned'), choice: { ...finishUpdatePreview('planned').choice, others }, me });
+
+  // Nobody else: unchanged, and true.
+  assert.equal(line(plan(0)), `${ FIRST } Everything here today becomes Alex Chen's.`);
+  assert.deepEqual(muted(plan(0)), []);
+  // One other person, and four: one sentence carries both facts, and the line under the tiles goes.
+  assert.equal(line(plan(1)), `${ FIRST } The 1 other person who used Workbench here keeps their own work. Everything else here becomes Alex Chen's.`);
+  assert.equal(line(plan(4)), `${ FIRST } The 4 other people who used Workbench here keep their own work. Everything else here becomes Alex Chen's.`);
+  assert.deepEqual(muted(plan(1)), []);
+  assert.deepEqual(muted(plan(4)), []);
+  // The person adopted reads "yours", as before.
+  assert.equal(line(plan(4, 'u-alex')), `${ FIRST } The 4 other people who used Workbench here keep their own work. Everything else here becomes yours.`);
+  assert.equal(line(plan(0, 'u-alex')), `${ FIRST } Everything here today becomes yours.`);
+  // The heading and the tiles do not change.
+  assert.equal(plan(4).blocks.find((b) => b.kind === 'heading').text, 'What becomes Alex Chen\'s');
+  assert.equal(plan(4).blocks.find((b) => b.kind === 'facts').rows.length, 5);
+  assert.deepEqual(plan(4).blocks.map((b) => b.kind), ['text', 'secondary', 'heading', 'facts']);
+
+  // The chooser before a pick: nobody is named, so nothing changes. The first sentence alone, and the muted line under
+  // the tiles with every other person.
+  const four = { ...finishUpdatePreview('choose'), choice: { ...finishUpdatePreview('choose').choice, others: 4, otherIds: ['u-b', 'u-c', 'u-d', 'u-e'] } };
+
+  assert.equal(line(finishUpdateSheet(four)), FIRST);
+  assert.deepEqual(muted(finishUpdateSheet(four)), ['4 other people who used Workbench here keep what is theirs.']);
+  assert.deepEqual(finishUpdateSheet(four).blocks.map((b) => b.kind), ['text', 'secondary', 'chooser', 'heading', 'facts', 'muted']);
+  assert.deepEqual(muted(finishUpdateSheet({ ...four, choice: { ...four.choice, others: 1, otherIds: ['u-b'] } })), ['1 other person who used Workbench here keeps what is theirs.']);
+  // Once picked, the sentence says it and the muted line goes.
+  assert.equal(line(finishUpdateSheet({ ...four, picked: 'u-alex' })), `${ FIRST } The 4 other people who used Workbench here keep their own work. Everything else here becomes Alex Chen's.`);
+  assert.deepEqual(muted(finishUpdateSheet({ ...four, picked: 'u-alex' })), []);
+  // A pick who is one of the plan's other people is not one of the others: with nobody preselected, everyone with work
+  // of their own is one.
+  const mixed = { ...four, choice: { ...four.choice, otherIds: ['u-alex', 'u-c', 'u-d', 'u-e'] } };
+
+  assert.equal(line(finishUpdateSheet({ ...mixed, picked: 'u-alex' })), `${ FIRST } The 3 other people who used Workbench here keep their own work. Everything else here becomes Alex Chen's.`);
+  assert.equal(line(finishUpdateSheet({ ...mixed, choice: { ...mixed.choice, others: 1, otherIds: ['u-alex'] }, picked: 'u-alex' })), `${ FIRST } Everything here today becomes Alex Chen's.`);
+  assert.equal(line(finishUpdateSheet({ ...mixed, picked: 'u-dana' })), `${ FIRST } The 4 other people who used Workbench here keep their own work. Everything else here becomes yours.`, 'a pick not among them leaves the count');
+
+  // The setup form names no other people, as before.
+  assert.equal(line(finishUpdateSheet({ ...finishUpdatePreview('setup-planned'), choice: { ...finishUpdatePreview('setup-planned').choice, others: 3 } })), 'It acts as you, with your access, until each person has an agent of their own.');
+
+  // The previews draw both forms for a capture: `planned-alone` and `planned-one`, from the same fixtures.
+  assert.equal(line(finishUpdateSheet(finishUpdatePreview('planned-alone'))), `${ FIRST } Everything here today becomes yours.`);
+  assert.equal(line(finishUpdateSheet(finishUpdatePreview('planned-one'))), `${ FIRST } The 1 other person who used Workbench here keeps their own work. Everything else here becomes yours.`);
+  assert.equal(line(finishUpdateSheet(finishUpdatePreview('planned'))), `${ FIRST } The 2 other people who used Workbench here keep their own work. Everything else here becomes yours.`);
+  assert.equal(finishUpdatePreview('setup-planned-alone'), null, 'an update\'s variants only');
+  assert.equal(finishUpdatePreview('toString'), null);
+});
+
+test('a Finish carried on after a stop counts the whole Finish: "Step 4 of 5", then "Step 5 of 5", and a stop names its place in it (design review R5-S1)', () => {
+  const running = (run) => finishUpdateSheet({ ...run, state: 'running' });
+  const fix = (sheet) => sheet.blocks.find((b) => b.kind === 'status').fix;
+  const bar = (sheet) => sheet.blocks.find((b) => b.kind === 'progress');
+  const carried = finishUpdatePreview('running-carried');
+
+  assert.deepEqual(carried.steps.map((x) => [x.name, x.at]), [['person-docs', 4], ['automation-defs', 5]]);
+  assert.equal(fix(finishUpdateSheet(carried)), 'Step 4 of 5. Keep this page open until it\'s done.');
+  assert.deepEqual(bar(finishUpdateSheet(carried)), { kind: 'progress', value: 3, max: 5 }, 'three of five done');
+  assert.equal(fix(running({ ...carried, done: 1 })), 'Step 5 of 5. Keep this page open until it\'s done.');
+  assert.deepEqual(bar(running({ ...carried, done: 1 })), { kind: 'progress', value: 4, max: 5 });
+  // Both applied, the checks after it: the last step, the bar full.
+  assert.equal(fix(running({ ...carried, done: 2 })), 'Step 5 of 5. Keep this page open until it\'s done.');
+  assert.deepEqual(bar(running({ ...carried, done: 2 })), { kind: 'progress', value: 5, max: 5 });
+  // Stopped again: at its place in the whole Finish, and Try again carries on from it.
+  const stopped = finishUpdateSheet({ ...carried, state: 'failed', done: 1, failedAt: 2 });
+
+  assert.equal(stopped.blocks[0].text, 'The update stopped at step 5 of 5.');
+  assert.equal(stopped.blocks[0].fix, 'Nothing was lost. Try again carries on from step 5.');
+  // A step applied when it was planned (nothing to do) keeps its place: the steps left go on past it.
+  const gap = { ...carried, steps: [{ name: 'owners', at: 2 }, { name: 'person-docs', at: 4 }], done: 1 };
+
+  assert.equal(fix(running(gap)), 'Step 4 of 5. Keep this page open until it\'s done.');
+  assert.deepEqual(bar(running(gap)), { kind: 'progress', value: 3, max: 5 });
+  // The first run, and a run with no places (a preview, or a run planned before this release): counted as before.
+  assert.equal(fix(finishUpdateSheet(finishUpdatePreview('running'))), 'Step 2 of 5. Keep this page open until it\'s done.');
+  assert.equal(fix(running({ steps: [{ name: 'a' }, { name: 'b' }], done: 0 })), 'Step 1 of 2. Keep this page open until it\'s done.');
+  assert.equal(finishUpdateSheet({ ...finishUpdatePreview('failed'), total: 0 }).blocks[0].text, 'The update stopped at step 3 of 5.');
+  // The whole Finish: phase 2's steps applied or not, and anything else left, in registry order.
+  const PHASE2 = ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'];
+  const list = [{ name: 'grants', applied: true }, { name: 'tree-relink', applied: false }, ...PHASE2.map((name, i) => ({ name, applied: i < 3 }))];
+
+  assert.deepEqual(finishUpdateWhole(list, PHASE2), ['tree-relink', ...PHASE2]);
+  assert.deepEqual(finishUpdateWhole(list.map((e) => ({ ...e, applied: true })), PHASE2), PHASE2, 'all applied: still the whole');
+  assert.deepEqual(finishUpdateWhole(null, PHASE2), []);
+  assert.deepEqual(Object.keys(FINISH_UPDATE_PREVIEW_VARIANTS), ['planned-alone', 'planned-one', 'running-carried']);
 });
 
 test('the setup form says design review R3-B1\'s words: no tiles, no other people, no progress bar and no Undo', () => {
@@ -363,7 +454,7 @@ test('the tiles, the chooser and the counts: the largest of each kind, zeros lef
   const one = finishUpdateChoice({ items: [{ id: 'a', kind: 'adopt', userId: 'u-a', name: 'A' }, { id: 'b', kind: 'new', userId: 'u-b' }], candidates: [{ userId: 'u-a', name: 'A', preselected: true }] });
 
   assert.deepEqual(one, {
-    adopt: { userId: 'u-a', name: 'A' }, candidates: [], picked: '', hint: '', others: 1,
+    adopt: { userId: 'u-a', name: 'A' }, candidates: [], picked: '', hint: '', others: 1, otherIds: ['u-b'],
   });
   const two = finishUpdateChoice({ items: [], candidates: [{ userId: 'u-a', name: 'A' }, { userId: 'u-d', name: 'D', preselected: true }], hint: 'Only administrators can be chosen for now.' });
 
@@ -651,10 +742,55 @@ test('a Finish stopped after step 1 and carried on names the person step 1 adopt
     await mine.run.planFinish();
     await mine.run.pressFinish();
     await mine.run.planFinish();
-    assert.match(words(mine.run), /Everything here today becomes yours\./);
+    assert.match(words(mine.run), /The 1 other person who used Workbench here keeps their own work\. Everything else here becomes yours\./);
     assert.match(words(mine.run), /What becomes yours/);
   } finally {
     mine.done();
+  }
+});
+
+test('the run: stopped at step 4 and opened again, it plans the two steps left and runs "Step 4 of 5" and "Step 5 of 5" (design review R5-S1)', async() => {
+  const { it, run, done } = await runRig({ failAt: 'person-docs' });
+  const sheet = () => finishUpdateSheet(run.finishRun);
+  const status = () => sheet().blocks.find((b) => b.kind === 'status');
+  // What the sheet says as each step is pressed: read at its apply, while the run is on it.
+  const said = [];
+  const fetch = it.fetch;
+
+  it.fetch = async(url, init) => {
+    if (/\/apply$/.test(url)) {
+      said.push([status().fix, sheet().blocks.find((b) => b.kind === 'progress')?.value]);
+    }
+
+    return fetch(url, init);
+  };
+  try {
+    await run.planFinish();
+    assert.equal(run.finishRun.total, 5);
+    assert.deepEqual(run.finishRun.steps.map((x) => x.at), [1, 2, 3, 4, 5]);
+    await run.pressFinish();
+    assert.equal(run.finishRun.state, 'failed');
+    assert.equal(status().text, 'The update stopped at step 4 of 5.');
+    assert.deepEqual(said.map(([line]) => line.slice(0, 11)), ['Step 1 of 5', 'Step 2 of 5', 'Step 3 of 5', 'Step 4 of 5']);
+
+    // Opened again (another page, or after a reload): only the two left are planned, each at its place in the whole.
+    said.length = 0;
+    await run.planFinish();
+    assert.deepEqual(run.finishRun.steps.map((x) => [x.name, x.at]), [['person-docs', 4], ['automation-defs', 5]]);
+    assert.equal(run.finishRun.total, 5);
+    it.failAt = 'automation-defs';
+    await run.pressFinish();
+    assert.deepEqual(said, [['Step 4 of 5. Keep this page open until it\'s done.', 3], ['Step 5 of 5. Keep this page open until it\'s done.', 4]]);
+    assert.equal(status().text, 'The update stopped at step 5 of 5.', 'and a stop after it is named in the whole, too');
+    assert.equal(status().fix, 'Nothing was lost. Try again carries on from step 5.');
+    // Try again on the same sheet carries on from there, as before.
+    said.length = 0;
+    it.failAt = '';
+    await run.pressFinish();
+    assert.deepEqual(said.map(([line]) => line.slice(0, 11)), ['Step 5 of 5']);
+    assert.equal(run.finishRun.state, 'done');
+  } finally {
+    done();
   }
 });
 

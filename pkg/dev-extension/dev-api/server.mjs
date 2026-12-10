@@ -158,7 +158,7 @@ import {
   migrateP1For, migrateP1Counts, migrateP1Effective, MIGRATE_P1_CONFIGMAP,
 } from './migrate-p1.mjs';
 import { MIGRATE_P2_REGISTRY } from './migrate-p2.mjs';
-import { MIGRATE_P2_PERSON } from './migrate-p2-person.mjs';
+import { MIGRATE_P2_PERSON, migrateP2PersonLiveNotes } from './migrate-p2-person.mjs';
 import { MIGRATE_P2_STORE } from './migrate-p2-store.mjs';
 import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from './migrate-p2-owners.mjs';
 import {
@@ -12315,7 +12315,7 @@ const migrationsP2 = [
       nothing:     () => meNothingHeld.get(),
       // What the sheet shows becoming theirs: the records the owners migration gives them, and the old place's notes.
       owners:      ownersMigrationDeps,
-      legacyNotes: async() => (fs.existsSync(path.join(STRATA_DIR, STRATA_STORES[''])) ? Number((await strataDbAt(STRATA_DIR)).prepare('SELECT COUNT(*) AS n FROM notes').get().n) : 0),
+      legacyNotes: async() => (fs.existsSync(path.join(STRATA_DIR, STRATA_STORES[''])) ? migrateP2PersonLiveNotes(await strataDbAt(STRATA_DIR)) : 0),
       // dev-api's own Deployment: the folders it mounts are where the adopted person's paths are.
       mounts:      async() => personRecordMounts(await k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/dev-api`), 'api'),
       fs,
@@ -23650,11 +23650,14 @@ async function healthPersons() {
   const persons = await Promise.all(everyone.map(async(person) => {
     // The record's own `moved`, not the scope's: that counts a borrowed read, and this is no call made for them.
     const moved = (person.moved || []).includes('secrets');
-    const attributes = moved ? { namespace: personIdNamespace(String(person.userId || '')), name: PERSON_ID_STORE_SECRET } : { namespace: NAMESPACE, name: `dev-secrets-${ secretStoreOwnerName(person.owner) }` };
+    // Asked as ext-api reads it (person-store.mjs storeOf): a moved store by name, the old ones by the one LIST of
+    // dev-system's stores, which is all its Role there grants (ext-api-install.mjs). A `get` there is refused while the
+    // read works, and said a working store was unreadable after every Undo (N=25).
+    const attributes = moved ? { verb: 'get', namespace: personIdNamespace(String(person.userId || '')), name: PERSON_ID_STORE_SECRET } : { verb: 'list', namespace: NAMESPACE };
     const review = await k8s('/apis/authorization.k8s.io/v1/subjectaccessreviews', {
       method: 'POST',
       body:   JSON.stringify({
-        apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec: { user: reader, resourceAttributes: { verb: 'get', resource: 'secrets', ...attributes } },
+        apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec: { user: reader, resourceAttributes: { resource: 'secrets', ...attributes } },
       }),
     }).catch(() => null);
 

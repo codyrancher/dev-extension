@@ -26,3 +26,41 @@ export const MIGRATE_P2_REGISTRY = [
 export function migrateP2Short(hash, value) {
   return hash(String(value ?? '')).slice(0, 16);
 }
+
+/**
+ * What a copy migration does with one key (a store key, a preference field, a document key, an automation definition)
+ * when it copies again: the newest save wins (2.8, pm N=24, spec M13). The hashes, '' for none:
+ *   - `source`: the old place's value now;
+ *   - `copied`: the old place's value at this migration's last copy of the key, from the newest earlier report that
+ *     applied it (a restore does not change it);
+ *   - `target`: the new place's value now;
+ *   - `wrote`: what that copy wrote. `copied` when not given: a copy written as read writes the hash it read.
+ *
+ * Answers one of:
+ *   - 'copy': write the source. The target holds nothing, or what the last copy wrote while the old place changed;
+ *   - 'replaced': write the source over a target the person changed too. The old place is written only while it is
+ *     the person's place (before Finish, after an Undo, by a tab from before R1), so a change there after the last copy
+ *     is later than any save in the new place before the Undo. Report it with both hashes;
+ *   - 'already': nothing to write. The target holds the source, or neither place changed since the last copy;
+ *   - 'kept-newer': keep the target, the person's own save. Only the new place changed since the last copy, or there
+ *     is no earlier copy and the target holds a value (pm round 4 S2). Report it with both hashes.
+ * A key is judged whole: two changed fields inside one value are not merged.
+ */
+export function migrateP2Newest({
+  source, copied = '', target = '', wrote = copied,
+}) {
+  if (!target) {
+    return 'copy';
+  }
+  if (target === source) {
+    return 'already';
+  }
+  if (!copied) {
+    return 'kept-newer';
+  }
+  if (source !== copied) {
+    return target === wrote ? 'copy' : 'replaced';
+  }
+
+  return target === wrote ? 'already' : 'kept-newer';
+}

@@ -10,7 +10,11 @@ import { heldFor } from '../dev-api/hub-pace.mjs';
 import {
   systemHealthPeople, systemHealthOf, systemHealthUnfinished, SYSTEM_HEALTH_FINISH,
 } from '../dev-api/system-health.mjs';
-import { personIdOf } from '../person-id.mjs';
+import {
+  personIdOf, personIdNamespace, personIdCanonical, PERSON_ID_STORE_SECRET,
+} from '../person-id.mjs';
+import { extApiObjects } from '../ext-api-install.mjs';
+import { personNamespaceObjects } from '../dev-api/person-namespace.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
@@ -229,10 +233,80 @@ test('the health fields: update.finish, each person\'s store readable, secretOwn
   assert.deepEqual(loud.update, { finish: '' });
 });
 
+/** A SubjectAccessReview answered by RBAC over `roles` (each `{ role, binding }`), as the apiserver would. */
+function rbacOver(roles) {
+  const reviews = [];
+  const allows = (rule, a) => (rule.apiGroups || []).includes('') && (rule.resources || []).includes(a.resource) && (rule.verbs || []).includes(a.verb) &&
+    (!rule.resourceNames?.length || (!!a.name && rule.resourceNames.includes(a.name)));
+
+  return {
+    reviews,
+    k8s: async(url, init) => {
+      assert.equal(url, '/apis/authorization.k8s.io/v1/subjectaccessreviews');
+      const { spec } = JSON.parse(init.body);
+      const a = spec.resourceAttributes;
+
+      reviews.push(a);
+      const allowed = roles.some(({ role, binding }) => role.metadata.namespace === a.namespace &&
+        binding.subjects.some((s) => s.kind === 'ServiceAccount' && spec.user === `system:serviceaccount:${ s.namespace }:${ s.name }`) &&
+        role.rules.some((rule) => allows(rule, a)));
+
+      return { status: { allowed } };
+    },
+  };
+}
+
+test('N=25: health asks what ext-api does with each store, so R1\'s Role answers a working old store readable after Undo', async() => {
+  const ext = extApiObjects({ namespace: 'dev-system', workspacesHostPath: '/var/lib/rancher/dev-workspaces' });
+  const reader = { namespace: 'dev-system', name: ext.serviceAccount.metadata.name };
+  const C = 'u-hfxl7';
+  const own = personNamespaceObjects({ userId: C, owner: personIdCanonical(C), reader });
+  // A after an Undo (`moved []`, the store still in dev-system), and C, whose store was moved.
+  const everyone = [
+    { owner: personIdCanonical('u-4xw7c'), userId: 'u-4xw7c', displayName: 'Test A', moved: [] },
+    { owner: personIdCanonical(C), userId: C, displayName: 'Test C', moved: ['secrets', 'prefs'] },
+  ];
+  const run = async(roles) => {
+    const api = rbacOver(roles);
+    const { healthPersons } = built({
+      personFinishRegistry: { get: async() => [] },
+      people:               { people: async() => everyone },
+      NAMESPACE:            'dev-system',
+      personIdNamespace,
+      PERSON_ID_STORE_SECRET,
+      k8s:                  api.k8s,
+      meNameOf:             async() => '',
+      meNothingHeld:        { get: async() => false },
+      healthDriftHeld:      { get: async() => [] },
+    }, slice('healthPersons'), ['healthPersons']);
+
+    return { people: (await healthPersons()).people, reviews: api.reviews };
+  };
+  // The Roles as R1 writes them: ext-api's in dev-system (`list` on secrets alone), and the reader's in C's namespace.
+  const r1 = [{ role: ext.role, binding: ext.roleBinding }, { role: own.role, binding: own.roleBinding }];
+  const both = await run(r1);
+
+  assert.deepEqual(both.people.map((p) => [p.name, p.storeReadable]), [['Test A', true], ['Test C', true]]);
+  assert.deepEqual(both.reviews, [
+    { resource: 'secrets', verb: 'list', namespace: 'dev-system' },
+    { resource: 'secrets', verb: 'get', namespace: personIdNamespace(C), name: PERSON_ID_STORE_SECRET },
+  ], 'the same verb on the same resource as ext-api\'s own reads');
+  // Still false where ext-api really cannot read: no reader Role in C's namespace, or none in dev-system.
+  assert.deepEqual((await run([{ role: ext.role, binding: ext.roleBinding }])).people.map((p) => p.storeReadable), [true, false]);
+  assert.deepEqual((await run([{ role: own.role, binding: own.roleBinding }])).people.map((p) => p.storeReadable), [false, true]);
+  // ext-api's reads, which the probe follows: a moved store by name, the old ones by the LIST of dev-system's stores.
+  const store = fs.readFileSync(path.join(PKG, 'ext-api', 'person-store.mjs'), 'utf8');
+  const extServer = fs.readFileSync(path.join(PKG, 'ext-api', 'server.mjs'), 'utf8');
+
+  assert.match(store, /get\(`\/api\/v1\/namespaces\/\$\{ personIdNamespace\(who\.userId\) \}\/secrets\/\$\{ PERSON_ID_STORE_SECRET \}`\)/);
+  assert.match(extServer, /k8s\(`\/api\/v1\/namespaces\/\$\{ NAMESPACE \}\/secrets\?labelSelector=/);
+  // Mutation: the probe back to `get` on `dev-system/dev-secrets-<owner>`, and A's working store reads false.
+});
+
 test('dev-api checks ext-api\'s read of each store where that person reads it, without counting a borrowed read', () => {
   const persons = slice('healthPersons');
 
-  assert.match(persons, /user: reader, resourceAttributes: \{ verb: 'get', resource: 'secrets', \.\.\.attributes \}/);
+  assert.match(persons, /user: reader, resourceAttributes: \{ resource: 'secrets', \.\.\.attributes \}/);
   assert.match(persons, /const reader = `system:serviceaccount:\$\{ NAMESPACE \}:external-services-api`;/);
   assert.match(persons, /\(person\.moved \|\| \[\]\)\.includes\('secrets'\)/);
   assert.doesNotMatch(persons, /people\.scope\(/);

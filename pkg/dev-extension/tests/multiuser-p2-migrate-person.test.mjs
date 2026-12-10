@@ -6,8 +6,10 @@
 // writing nothing; and no owner name in a report.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 
-import { MIGRATE_P2_PERSON, MIGRATE_P2_PERSON_HINT_ADMINS } from '../dev-api/migrate-p2-person.mjs';
+import { MIGRATE_P2_PERSON, MIGRATE_P2_PERSON_HINT_ADMINS, migrateP2PersonLiveNotes } from '../dev-api/migrate-p2-person.mjs';
+import { strataCreateNote, strataDeleteNote, strataInit } from '../dev-api/strata-store.mjs';
 import { migrateP2OwnersWant } from '../dev-api/migrate-p2-owners.mjs';
 import { personRecordLegacyPlaces, personRecordParse, PERSON_RECORD_PARTS } from '../dev-api/person-record.mjs';
 import { personIdCanonical } from '../person-id.mjs';
@@ -286,6 +288,19 @@ test('N=24: the tiles count only what the person takes over, never another perso
   assert.deepEqual(MIGRATE_P2_PERSON.count(report), {
     notes: 18, workspaces: 1, conversations: 2, automations: 1,
   });
+});
+
+test('N=25: the notes tile counts the old place\'s live notes, as its person lists them, not the deleted rows', () => {
+  const db = new DatabaseSync(':memory:');
+
+  strataInit(db);
+  const ids = ['one', 'two', 'three', 'four', 'five'].map((t) => strataCreateNote(db, { title: `FAKE note ${ t }` }).id);
+
+  strataDeleteNote(db, ids[1]);
+  strataDeleteNote(db, ids[3]);
+  assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM notes').get().n), 5, 'the deleted rows are still there, for /system/counts');
+  assert.equal(migrateP2PersonLiveNotes(db), 3);
+  db.close();
 });
 
 test('the presser is preselected only when they can be chosen: an administrator with a home of their own is not offered', async() => {

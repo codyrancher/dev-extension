@@ -206,6 +206,61 @@ test('an old store changed after its copy raises the health line, and the next p
   assert.deepEqual(await MIGRATE_P2_STORE.drift(await newest(), s.deps()), []);
 });
 
+test('M13: Finish again after an Undo keeps each key\'s newest save: the old store\'s change after the Undo wins, a save only in the new store is kept', async() => {
+  const s = site();
+
+  await s.finish('secret-store');
+  // As the person, after Finish: new values for keys 1 and 2 in the new store.
+  const held = s.api.get(NEW_A);
+
+  await s.api.k8s(NEW_A, { method: 'PUT', body: JSON.stringify({ ...held, data: { ...held.data, GH_TOKEN: b64('FAKE-gh-a-new'), JIRA_TOKEN: b64('FAKE-jira-a-new') } }) });
+  await s.undo('secret-store');
+  // After the Undo the old store is the person's place again: keys 2 and 3 change there.
+  seedStore(s.api, OWNER_A, { ...STORE_A, JIRA_TOKEN: 'FAKE-jira-a-old-2', VPN_USER: 'FAKE-vpn-a-old-2' });
+  const left = s.api.get(OLD_A);
+  const again = await s.finish('secret-store');
+  const result = again.entry.report.results[`secrets:${ short(OWNER_A) }`];
+
+  assert.deepEqual(decoded(s.api.get(NEW_A)), { GH_TOKEN: 'FAKE-gh-a-new', JIRA_TOKEN: 'FAKE-jira-a-old-2', VPN_USER: 'FAKE-vpn-a-old-2' });
+  assert.deepEqual(result.keptNewer, { GH_TOKEN: { target: short(b64('FAKE-gh-a-new')), source: short(b64('FAKE-gh-a')) } }, 'key 1, changed only in the new store, is kept');
+  assert.deepEqual(result.replaced, { JIRA_TOKEN: { target: short(b64('FAKE-jira-a-new')), source: short(b64('FAKE-jira-a-old-2')) } }, 'key 2, changed in both, has the old store\'s');
+  assert.equal(result.wrote.VPN_USER, short(b64('FAKE-vpn-a-old-2')), 'key 3, changed only in the old store, is copied');
+  assert.equal(result.state, 'applied');
+  assert.deepEqual(s.api.get(OLD_A), left, 'the old store is byte for byte what the person left in it');
+  assert.deepEqual(recordOf(s.api, A).moved, ['secrets']);
+
+  // A third Finish after another Undo, with nothing changed since: the copied keys stay, and the kept one is kept.
+  await s.undo('secret-store');
+  const third = (await s.finish('secret-store')).entry.report.results[`secrets:${ short(OWNER_A) }`];
+
+  assert.deepEqual(decoded(s.api.get(NEW_A)), { GH_TOKEN: 'FAKE-gh-a-new', JIRA_TOKEN: 'FAKE-jira-a-old-2', VPN_USER: 'FAKE-vpn-a-old-2' });
+  assert.deepEqual(Object.keys(third.keptNewer || {}), ['GH_TOKEN']);
+  assert.equal(third.replaced, undefined);
+});
+
+test('M13: a key both stores came to hold alike is taken as copied, so a later save in the new store alone is kept', async() => {
+  const s = site();
+  const save = async(value) => {
+    const held = s.api.get(NEW_A);
+
+    await s.api.k8s(NEW_A, { method: 'PUT', body: JSON.stringify({ ...held, data: { ...held.data, GH_TOKEN: b64(value) } }) });
+  };
+
+  await s.finish('secret-store');
+  await save('FAKE-gh-a-same');
+  await s.undo('secret-store');
+  seedStore(s.api, OWNER_A, { ...STORE_A, GH_TOKEN: 'FAKE-gh-a-same' });
+  const second = (await s.finish('secret-store')).entry.report.results[`secrets:${ short(OWNER_A) }`];
+
+  assert.equal(second.wrote.GH_TOKEN, short(b64('FAKE-gh-a-same')), 'the value both hold is the one copied');
+  await save('FAKE-gh-a-later');
+  await s.undo('secret-store');
+  const third = (await s.finish('secret-store')).entry.report.results[`secrets:${ short(OWNER_A) }`];
+
+  assert.equal(decoded(s.api.get(NEW_A)).GH_TOKEN, 'FAKE-gh-a-later', 'the later save, made only in the new store, is kept');
+  assert.deepEqual(Object.keys(third.keptNewer || {}), ['GH_TOKEN']);
+});
+
 test('a target holding a value this migration never wrote is kept-newer, not overwritten', async() => {
   const s = site();
 

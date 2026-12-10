@@ -8,9 +8,10 @@
 // - The copy is made for everyone with a store, adopted or not. A person who has no record yet gets one on their first
 //   visit with every kind moved (person-record.mjs), and then reads only the new place, so it must be filled already.
 //   Their private namespace is made for it when there is none. `moved` changes only on an active record.
-// - No copy overwrites a save (pm round 3 B1): over a key the new store holds, apply writes only while it still holds
-//   what this migration last wrote there (read from the earlier reports, `deps.reports`, which a restore carries
-//   forward). A key saved there since is kept and reported `kept-newer` with both hashes.
+// - The newest save of each key wins (pm round 3 B1; pm N=24, M13), by migrateP2Newest against what this migration
+//   last copied (read from the earlier reports, `deps.reports`, which a restore carries forward). A key saved only in
+//   the new store since is kept and reported `kept-newer`; one changed in the old store since, after an Undo, is
+//   copied, and reported `replaced` when the new store had changed it too. Both report both hashes.
 // - apply refuses a store changed since the plan (M2); planning again makes it a new item. The old stores are never
 //   written (M5) and are listed in the result's `kept`. restore takes `secrets` out of `moved` where apply put it in,
 //   and leaves the copy, so a save made in the new place survives Undo and the next Finish.
@@ -30,7 +31,7 @@
 //   reader           external-services-api's ServiceAccount, for a private namespace made here
 //   reports          the runner's: this migration's kept reports, newest first (plan only)
 import { personIdCanonical, personIdNamespace, personIdOf, PERSON_ID_STORE_SECRET } from '../person-id.mjs';
-import { migrateP2Short } from './migrate-p2.mjs';
+import { migrateP2Newest, migrateP2Short } from './migrate-p2.mjs';
 import { migrateP2PersonRecords, migrateP2PersonRecordSet } from './migrate-p2-person.mjs';
 import { personNamespaceEnsure } from './person-namespace.mjs';
 import { personRecordActive, PERSON_RECORD_KINDS } from './person-record.mjs';
@@ -177,15 +178,22 @@ async function migrateP2StoreApply(item, deps) {
   const units = {};
   const wrote = {};
   const keptNewer = {};
+  const replaced = {};
 
   for (const [key, k] of Object.entries(item.keys)) {
     const there = target?.data?.[key] ? short(target.data[key]) : '';
+    // `last` is what the last copy wrote, which is what it read: the store's values are copied as they are.
+    const rule = migrateP2Newest({ source: k.from, copied: k.last, target: there });
 
-    if (!there || (k.last && there === k.last && there !== k.from)) {
-      units[key] = store.data[key];
-    } else if (there !== k.from) {
+    if (rule === 'kept-newer') {
       keptNewer[key] = { target: there, source: k.from };
       continue;
+    }
+    if (rule === 'replaced') {
+      replaced[key] = { target: there, source: k.from };
+    }
+    if (rule !== 'already') {
+      units[key] = store.data[key];
     }
     wrote[key] = k.from;
   }
@@ -222,6 +230,7 @@ async function migrateP2StoreApply(item, deps) {
     wrote,
     moved,
     ...(Object.keys(keptNewer).length ? { keptNewer } : {}),
+    ...(Object.keys(replaced).length ? { replaced } : {}),
     kept:  store.sources.map((uid) => `Secret uid ${ uid }`),
   };
 }
