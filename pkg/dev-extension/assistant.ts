@@ -16,6 +16,8 @@ import { watch as watchPath } from './events';
 import { readPrefs, patchPrefs } from './prefs';
 import { inboxStateMerge, inboxStateMark } from './inbox-state.mjs';
 import { feedOf, markKey } from './assistant-feed.mjs';
+import { meNow } from './api';
+import { meRecordAgentOwn } from './me-record.mjs';
 
 /** The Workbench as the agent is given it: the text, and the view it is narrowed to (its name, for the ask's sentence). */
 export interface WorkbenchSnapshot {
@@ -176,9 +178,13 @@ function assistantMarks(): Record<string, Json> {
   return inboxStateMerge(assistantFeed.prefsMarks, assistantFeed.localMarks) as Record<string, Json>;
 }
 
-/** The feed as drawn: sections, every message shown, and the Assistant button's badge (assistant-feed.mjs). */
+/**
+ * The feed as drawn: sections, every message shown, and the badge of the header's Assistant button and the panel's
+ * Assistant tab (assistant-feed.mjs). Neither counts while the panel has no feed (design review W4): someone without an
+ * agent of their own, or GET /me not answered yet, as the panel draws its feed (design review R2-S1).
+ */
 export function assistantView(): Json {
-  return feedOf(assistantFeed.messages, assistantMarks(), assistantFeed.now);
+  return feedOf(assistantFeed.messages, assistantMarks(), assistantFeed.now, { feed: meRecordAgentOwn(meNow.record, meNow.known) === true });
 }
 
 /** Marks kept here at once and in the person's preferences, in one write. */

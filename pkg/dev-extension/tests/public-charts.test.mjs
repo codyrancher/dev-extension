@@ -309,6 +309,8 @@ function siteRigFor(top) {
       GIT_CONFIG_NOSYSTEM: '1',
       DEFAULT_SKILLS_REPO: 'octo-org/ai-skills',
       CHART_README:        path.join(top, 'README.md'),
+      // The stand-in versions name no migrations; the real tree's package.json is another version's (release-site.sh).
+      NEEDS_MIGRATION:     '',
     },
   });
 
@@ -726,7 +728,7 @@ test('promote-release.mjs lays both trees out from a build, each one commit on i
     ], {
       encoding: 'utf8',
       env:      {
-        ...NO_GIT_CONFIG, HELM: path.join(top, 'helm'), GIT_NAME: 'Rig', GIT_EMAIL: 'rig@example.invalid',
+        ...NO_GIT_CONFIG, HELM: path.join(top, 'helm'), GIT_NAME: 'Rig', GIT_EMAIL: 'rig@example.invalid', NEEDS_MIGRATION: '',
       },
     });
     const first = promote();

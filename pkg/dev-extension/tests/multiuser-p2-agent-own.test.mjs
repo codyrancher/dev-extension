@@ -1,7 +1,8 @@
 // Multi-user phase 2, P2.13 part 2 and P2.7's panel: someone without an agent of their own (design B3, design review
 // R2-B2, R2-S1 to R2-S3, R2-S9), the bell's items (design S1, S9, S10) and setupMine. The rules are plain .mjs and run
 // here as they are; requireSetup's agent gate runs sliced out of setup-status.ts over stubs; the panel, Settings,
-// the footer and the Automations page are read for where they draw what the rules answer.
+// the footer, the Automations page and the Tools page are read for where they draw what the rules answer. A run that did
+// not run (design review W4) runs as server.mjs ships it, and the Assistant's count without a feed through feedOf.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -275,6 +276,112 @@ test('Settings\' Agent CLI, the footer\'s plan bars and the Automations line fol
   assert.match(agents, /data-testid="agents-new"/, 'New automation stays');
   // Since R2 (P2.15) Setup has no queue-owner section at all: every person's queue is their own.
   assert.doesNotMatch(read('pages/Setup.vue'), /id="queue"|secret-owner|owners/);
+});
+
+/** A top-level declaration of dev-api/server.mjs, as it ships: a function to its closing brace, or one line. */
+function serverPart(head) {
+  const server = read('dev-api/server.mjs');
+  const start = server.indexOf(`\n${ head }`) + 1;
+
+  assert.ok(start > 0, head);
+
+  return head.startsWith('const ') ? server.slice(start, server.indexOf('\n', start)) : server.slice(start, server.indexOf('\n}\n', start) + 2);
+}
+
+/**
+ * startAutoRun's two ways of not running and updateAutoRun's Assistant hook, as they ship, over a person (`theirs`, the
+ * agent is theirs or not), a credential answer (`missing`) and a store that records every Assistant message.
+ */
+function runRig({ theirs, missing = '' }) {
+  const runs = [{ id: 'r1', automation: 'review-mine', state: 'starting', note: '' }];
+  const said = [];
+  const fns = new Function(
+    'agentIsTheirs', 'partsPerson', 'partsOwner', 'autoRuns', 'autoSaveRuns', 'assistantChange', 'upsertMessage', 'runMessage',
+    'autoPath', 'AUTO_DIR_IN_AGENT', 'fs', 'path', 'agentPod', 'autoCredential', 'wsPersonId',
+    [
+      serverPart('const AUTO_SKIPPED = '), serverPart('const AUTO_NOT_THEIRS = '), serverPart('function assistantRunMoved('),
+      serverPart('function updateAutoRun('), serverPart('async function startAutoRun('), 'return { startAutoRun, updateAutoRun, AUTO_NOT_THEIRS };',
+    ].join('\n'),
+  )(
+    () => theirs, () => C, () => C.owner, () => runs, () => {}, (change) => said.push(change({ messages: [] })), (doc, m) => m, (run) => ({ key: run.id, state: run.state }),
+    (...parts) => path.join(dir, 'auto', ...parts), '/workspace/.automations', fs, path, async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }), async() => missing, async() => '',
+  );
+
+  return { ...fns, runs, said };
+}
+
+test('a run that did not run (design review W4): `skipped`, "didn\'t run" in the idle tone over its note, and no Assistant message', async() => {
+  const { runStateWord, runStateTone, RUN_LIVE_STATES } = await import('../automation-run-state.mjs');
+
+  // Someone without an agent of their own (C): the state, the designer's note, and nothing said in the Assistant.
+  const notTheirs = runRig({ theirs: false });
+
+  await notTheirs.startAutoRun({ name: 'review-mine', action: 'agent' }, notTheirs.runs[0]);
+  assert.deepEqual([notTheirs.runs[0].state, notTheirs.runs[0].note], ['skipped', 'Your own agent isn\'t on this Rancher yet.']);
+  assert.ok(notTheirs.runs[0].endedAt);
+  assert.deepEqual(notTheirs.said, [], 'no Assistant message for a run that did not run');
+  // Without the person's credential in their own agent (F29.2): the same state, its own note, and nothing said either.
+  const noCredential = runRig({ theirs: true, missing: 'Your agent is still installing its tools. Run it again in a minute.' });
+
+  await noCredential.startAutoRun({ name: 'review-mine', action: 'script' }, noCredential.runs[0]);
+  assert.deepEqual([noCredential.runs[0].state, noCredential.runs[0].note], ['skipped', 'Your agent is still installing its tools. Run it again in a minute.']);
+  assert.deepEqual(noCredential.said, []);
+  // A run that did run is still said: the hook is the same one.
+  notTheirs.updateAutoRun('review-mine', 'r1', { state: 'done' });
+  assert.deepEqual(notTheirs.said, [{ key: 'r1', state: 'done', owner: C.owner }]);
+  // The page's words and tone for it, and it is not under way.
+  assert.equal(runStateWord('skipped'), 'didn\'t run');
+  assert.equal(runStateTone('skipped'), 'idle');
+  assert.ok(!RUN_LIVE_STATES.includes('skipped'));
+  assert.deepEqual(['failed', 'done', 'requested', 'running'].map((s) => [runStateWord(s), runStateTone(s)]), [['failed', 'error'], ['done', 'done'], ['queued', 'attention'], ['running', 'accent']]);
+  assert.match(read('ui/tokens/index.ts'), /export const TONES = \[[^\]]*'idle'\]/);
+  assert.match(read('ui/base/UiText.vue'), /&--tone-idle\s+\{ color: var\(--status-idle\); \}/);
+  assert.match(read('ui/base/UiDot.vue'), /&--tone-idle\s+\{ background: var\(--status-idle\);/);
+  // Wherever a run's state is drawn: the Last run cell ("didn't run 09:21:52 AM" over the note), the run list, RunLog.
+  const tab = read('components/automations/AutomationsTab.vue');
+
+  assert.match(tab, /:tone="runStateTone\(row\.last\.state\)"\n\s+>\n\s+\{\{ runStateWord\(row\.last\.state\) \}\}\n\s+<\/UiText>\n\s+<UiText\n\s+size="xs"\n\s+tone="muted"\n\s+>\n\s+\{\{ lastStamp\(row\.last\) \}\}[\s\S]{0,200}\{\{ lastNote\(row\.last\) \}\}/);
+  assert.match(tab, /state: {3}runStateWord\(run\.state\),/);
+  assert.equal((tab.match(/:tone="runStateTone\(row\.run\.state\)"/g) || []).length, 2, 'the run list\'s dot and word');
+  const log = read('components/automations/RunLog.vue');
+
+  assert.match(log, /\{ k: 'State', v: runStateWord\(r\.state\) \}/);
+  assert.match(log, /:tone="runStateTone\(run\.state\)"\n\s+>\n\s+\{\{ runStateWord\(run\.state\) \}\}/);
+  assert.match(log, /run\.state === 'failed' \|\| run\.state === 'skipped' \? 'No conversation was made\.'/);
+  // The run list's word is runRows' `state`, runStateWord's already.
+  assert.doesNotMatch(tab + log, /\{\{ (row\.last\.state|row\.run\.state|run\.state) \}\}/, 'no state drawn as its raw name');
+});
+
+test('no Assistant count on the panel\'s tab or the header while the panel has no feed (design review W4)', async() => {
+  const { feedOf } = await import('../assistant-feed.mjs');
+  // What C already has: one run message of the agent's person's time, unseen.
+  const messages = [{
+    key: 'run:r1', fp: '1', kind: 'automation-run', level: 'fyi', state: 'failed', at: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  }];
+
+  assert.equal(feedOf(messages, {}).badge.count, 1, 'with a feed, as today');
+  assert.deepEqual(feedOf(messages, {}, Date.now(), { feed: false }).badge, { count: 0, tone: 'neutral', pulse: false });
+  assert.equal(feedOf([{ ...messages[0], level: 'asking' }], {}, Date.now(), { feed: false }).badge.count, 0, 'nor anything pressing');
+  // Both counts are assistantView's badge, which has a feed only for the agent's own person, once GET /me has said.
+  assert.match(read('assistant.ts'), /return feedOf\(assistantFeed\.messages, assistantMarks\(\), assistantFeed\.now, \{ feed: meRecordAgentOwn\(meNow\.record, meNow\.known\) === true \}\);/);
+  assert.match(read('pages/DevShell.vue'), /assistantBadge\(\) \{\n\s+return assistantView\(\)\.badge;/);
+  const panel = read('components/AgentPanel.vue');
+
+  assert.match(panel, /feedView\(\) \{\n\s+return assistantView\(\);/);
+  assert.match(panel, /v-if="feedView\.badge\.count"[\s\S]{0,200}data-testid="assistant-tab-count"/);
+});
+
+test('Tools: the Browser card keeps its name and description; its status, sign-in line and face are the agent\'s person\'s (W5)', () => {
+  const tools = read('pages/Tools.vue');
+
+  assert.match(tools, /agentOwn\(\) \{\n\s+return meRecordAgentOwn\(meNow\.record, meNow\.known\) === true;/, 'unknown draws none of them');
+  assert.match(tools, /v-if="tool\.kind === 'browser' && agentOwn && browserBadge"\n\s+:tone="browserBadge\.tone"[\s\S]{0,120}data-testid="tools-browser-state"/, 'its status');
+  assert.match(tools, /v-if="tool\.kind === 'browser' && agentOwn && browserFace"[\s\S]{0,300}testid="tools-browser-action"/, 'its face');
+  assert.match(tools, /v-if="tool\.kind === 'browser' && agentOwn && \(browserComing \|\| browserDown \|\| sessionLine\.text\)"/, 'its lines, the sign-in line among them');
+  // The name and the description are every card's, whoever reads them.
+  assert.match(tools, /<Section\n\s+v-for="tool in tools"\n\s+:key="tool\.kind"\n\s+boxed\n\s+:title="tool\.label"/);
+  assert.match(tools, /<UiText\n\s+as="p"\n\s+tone="muted"\n\s+>\n\s+\{\{ tool\.what \}\}/);
+  assert.equal((tools.match(/tool\.kind === 'browser'/g) || []).length, 3, 'nothing else of the card is the browser\'s');
 });
 
 /** requireSetup and agentOwnNow, sliced out of setup-status.ts, over stubs that record what was asked. */

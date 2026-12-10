@@ -25,6 +25,7 @@ import {
   UiText,
 } from '../../ui';
 import { exitNote } from '../../dev-api/automation-rules.mjs';
+import { RUN_LIVE_STATES, runStateWord, runStateTone } from '../../automation-run-state.mjs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE
 } from '../../config/constants';
@@ -69,7 +70,7 @@ vueWatch(() => props.runId, (id) => subscribe(id), { immediate: true });
 onBeforeUnmount(() => stop?.());
 
 const run = computed(() => answer.value?.run || null);
-const live = computed(() => !!run.value && ['requested', 'starting', 'running', 'waiting'].includes(run.value.state));
+const live = computed(() => !!run.value && RUN_LIVE_STATES.includes(run.value.state));
 
 /** A review's workspace: where the review is read. */
 const workspaceTo = computed(() => (run.value?.workspace ? {
@@ -109,23 +110,6 @@ async function stopIt() {
   }
 }
 
-function stateTone(state: string) {
-  if (state === 'done') {
-    return 'done';
-  }
-  if (state === 'failed') {
-    return 'error';
-  }
-  if (state === 'running' || state === 'starting') {
-    return 'accent';
-  }
-  if (state === 'waiting') {
-    return 'attention';
-  }
-
-  return 'muted';
-}
-
 const factRows = computed(() => {
   const r = run.value;
 
@@ -133,7 +117,7 @@ const factRows = computed(() => {
     return [];
   }
   const rows: Array<{ k: string; v: string }> = [
-    { k: 'State', v: r.state },
+    { k: 'State', v: runStateWord(r.state) },
     { k: 'Started', v: `${ stamp(r.startedAt) } · ${ took.value }${ live.value ? ' so far' : '' }` },
     { k: 'By', v: r.trigger || '' },
   ];
@@ -188,9 +172,9 @@ const factRows = computed(() => {
               <UiText
                 size="xs"
                 weight="semibold"
-                :tone="stateTone(run.state)"
+                :tone="runStateTone(run.state)"
               >
-                {{ run.state }}
+                {{ runStateWord(run.state) }}
               </UiText>
               <UiText
                 v-if="verdict"
@@ -364,7 +348,7 @@ const factRows = computed(() => {
             size="sm"
             tone="muted"
           >
-            {{ run.state === 'failed' ? 'No conversation was made.' : 'Opening the conversation…' }}
+            {{ run.state === 'failed' || run.state === 'skipped' ? 'No conversation was made.' : 'Opening the conversation…' }}
           </UiText>
         </template>
 

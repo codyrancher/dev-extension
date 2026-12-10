@@ -614,7 +614,7 @@ test('an unknown label id draws "You can\'t open this label", whose one way on g
   const drawn = branchOf(source, { loaded: unknown.loaded.value, labelsStore: unknown.labelsStore, label: unknown.label.value });
 
   assert.equal(drawn.testid, 'strata-label-cant-open');
-  assert.match(drawn.text, /icon="icon-tag"\n\s+title="You can't open this label"\n\s+description="It isn't here, or it isn't yours\."/);
+  assert.match(drawn.text, /icon="icon-tag-alt"\n\s+title="You can't open this label"\n\s+description="It isn't here, or it isn't yours\."/);
   assert.match(drawn.text, /<UiSplitButton\n\s+variant="primary"\n\s+:options="\[\{ id: 'notes', label: 'Go to your notes', icon: 'icon-file' \}\]"\n\s+label="Go to your notes"[\s\S]*@pick="goToNotes"\n\s+>\n\s+Go to your notes\n/);
   assert.doesNotMatch(source, /There is no such label/);
   unknown.goToNotes();

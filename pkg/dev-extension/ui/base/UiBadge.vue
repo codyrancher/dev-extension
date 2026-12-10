@@ -131,7 +131,8 @@ export default {
   &--tone-asking,
   &--tone-waiting,
   &--tone-error,
-  &--tone-info {
+  &--tone-info,
+  &--tone-idle {
     color:      var(--ui-badge-tint);
     background: color-mix(in srgb, var(--ui-badge-tint) var(--dev-badge-fill), var(--body-bg));
   }
@@ -144,6 +145,7 @@ export default {
   &--tone-waiting   { --ui-badge-tint: var(--status-waiting); }
   &--tone-error     { --ui-badge-tint: var(--status-error); }
   &--tone-info      { --ui-badge-tint: var(--status-info); }
+  &--tone-idle      { --ui-badge-tint: var(--status-idle); }
 
   // A color of the caller's: one opaque fill of it, as the tones have, and its words mixed toward the body text by the
   // theme's ink share (`--dev-tint-ink-mix`), so a pale label (#ededed) and a dark one (#0e8a16) both read 4.5:1.

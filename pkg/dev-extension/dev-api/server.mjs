@@ -2632,8 +2632,9 @@ function assistantAskMade(id) {
 
 /** An automation's run as it moves, said in the Assistant: started, waiting on the person, finished, failed. */
 function assistantRunMoved(run) {
-  // A suggestion's run (step 2b) says its own picks.
-  if (!run || /^suggest-/.test(String(run.automation || ''))) {
+  // A suggestion's run (step 2b) says its own picks. A run that did not run says nothing (design review W4): its Last run
+  // cell says it, and someone without an agent of their own has no feed to read it in.
+  if (!run || run.state === AUTO_SKIPPED || /^suggest-/.test(String(run.automation || ''))) {
     return;
   }
   assistantChange((doc) => upsertMessage(doc, { ...runMessage(run), owner: partsOwner() }));
@@ -16365,8 +16366,51 @@ const autoRound = singleFlight(async() => {
   (await people.each(tick))?.length || await people.run(null, tick);
 });
 
-/** Why an automation's run was not started (decision 8, design B3's row). */
-const AUTO_NOT_THEIRS = 'Didn\'t run: your own agent isn\'t on this Rancher yet.';
+/**
+ * A run that did not run (design review W4): kept with this state, which the page says as "didn't run" in the idle tone,
+ * and said nowhere else (assistantRunMoved). Each reason below is its note, after that word.
+ */
+const AUTO_SKIPPED = 'skipped';
+
+/** Why an automation's run was not started (decision 8, design B3's row, design review W4). */
+const AUTO_NOT_THEIRS = 'Your own agent isn\'t on this Rancher yet.';
+
+/**
+ * Why a run was not started without its person's Rancher credential (N=17, F29.2), by the status of
+ * rancher-credential.sh's unattended form. A run never falls back to the agent pod's ServiceAccount, which is
+ * cluster-admin and nobody, so without the person's own credential it does not run at all. Opening the agent drawer
+ * mints a new one.
+ */
+const AUTO_NO_CREDENTIAL = {
+  3:    'Your agent has no Rancher credential from you. Open the agent drawer (Ctrl+Shift+`) on any Workbench page, then run it again.',
+  4:    'The Rancher credential in your agent is someone else\'s. Open the agent drawer (Ctrl+Shift+`) on any Workbench page, then run it again.',
+  6:    'Your Rancher credential in your agent has expired. Open the agent drawer (Ctrl+Shift+`) on any Workbench page, then run it again.',
+  7:    'Your agent is still installing its tools. Run it again in a minute.',
+  else: 'Your agent couldn\'t be given your Rancher credential. Open the agent drawer (Ctrl+Shift+`) on any Workbench page, then run it again.',
+};
+
+/**
+ * The run's person's Rancher credential, written into the agent pod's home before an automation runs there, as shell.sh
+ * writes it before a pane starts, but strict: '' once it is written and theirs, else the line the run is kept with.
+ */
+async function autoCredential(pod, userId) {
+  if (!userId) {
+    return AUTO_NO_CREDENTIAL.else;
+  }
+  const said = await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, [
+    '/bin/sh', '-c', '/bin/sh /seed/rancher-credential.sh /workspace/.home "$1" 2>/dev/null; echo "credential=$?"', 'credential', userId,
+  ], 30_000).catch(() => '');
+  const lines = String(said).trim().split('\n').map((line) => line.trim());
+  const code = /^credential=(\d+)$/.exec(lines.pop() || '')?.[1];
+
+  // Written only when the script says it checked this person. A 0 without that is a pod's script from before the user
+  // id, which ignores it and writes whatever the Secret holds, someone else's included: not run, never theirs.
+  if (code === '0') {
+    return lines.pop() === `checked ${ userId }` ? '' : AUTO_NO_CREDENTIAL.else;
+  }
+
+  return AUTO_NO_CREDENTIAL[code] || AUTO_NO_CREDENTIAL.else;
+}
 
 function freshAutoState() {
   return {
@@ -16849,11 +16893,12 @@ function runVars(def, run, event, context, there) {
  * it does not die with the exec, and records its own exit; settleAutoRuns picks that up. An
  * agent is a drawer conversation made the way the drawer makes one - agents-api's `new` with a
  * title, the prompt queued, the pane started detached - so it shows up in the drawer like any other.
+ * Neither starts until the agent pod holds its person's Rancher credential (autoCredential).
  */
 async function startAutoRun(def, run, event = null, context = null) {
   // Decision 8: a run is made in its person's agent pod, and until phase 3 only the person the record names has one.
   if (!agentIsTheirs(partsPerson())) {
-    updateAutoRun(def.name, run.id, { state: 'failed', note: AUTO_NOT_THEIRS, endedAt: new Date().toISOString() });
+    updateAutoRun(def.name, run.id, { state: AUTO_SKIPPED, note: AUTO_NOT_THEIRS, endedAt: new Date().toISOString() });
 
     return;
   }
@@ -16872,6 +16917,15 @@ async function startAutoRun(def, run, event = null, context = null) {
     }
     const ns = pod.metadata.namespace;
     const name = pod.metadata.name;
+    // As the person, or not at all: a script's kubectl and ~/.rancher/env, and an agent's pane, are theirs (F29.2).
+    const person = partsPerson();
+    const missing = await autoCredential(pod, String(person?.userId || '') || await wsPersonId(String(person?.owner || '')));
+
+    if (missing) {
+      updateAutoRun(def.name, run.id, { state: AUTO_SKIPPED, note: missing, endedAt: new Date().toISOString() });
+
+      return;
+    }
 
     if (actionOf(def) === 'script') {
       fs.writeFileSync(path.join(dir, 'script'), String(def.script || '').replace(/\r\n/g, '\n'));
@@ -16895,8 +16949,10 @@ async function startAutoRun(def, run, event = null, context = null) {
       }));
       fs.writeFileSync(path.join(dir, 'run.sh'), scriptWrapper(there, def.timeoutSec));
       chownTree(dir, 1000, 1000);
+      // The kubeconfig autoCredential wrote, named, and the in-cluster address taken away, so a kubectl that cannot
+      // read it fails rather than falling back to the pod's ServiceAccount.
       const out = await podExec(ns, name, AGENT_CONTAINER, [
-        '/bin/sh', '-c', 'setsid nohup setpriv --reuid=1000 --regid=1000 --init-groups /bin/sh "$1/run.sh" </dev/null >/dev/null 2>&1 & echo STARTED', 'start', there,
+        '/bin/sh', '-c', 'setsid nohup env -u KUBERNETES_SERVICE_HOST -u KUBERNETES_SERVICE_PORT KUBECONFIG=/workspace/.home/.kube/config setpriv --reuid=1000 --regid=1000 --init-groups /bin/sh "$1/run.sh" </dev/null >/dev/null 2>&1 & echo STARTED', 'start', there,
       ], 30_000);
 
       if (!out.includes('STARTED')) {

@@ -262,7 +262,8 @@ test('W5: Tools\' Browser card and Settings read the session from one answer, an
   assert.match(tools, /browserMenu\(\) \{\n\s+return this\.browserFace\?\.id === 'sign-in' \? \[\{ id: 'open', label: 'Open browser' \}\] : \[\];/, 'and Open browser is behind its caret');
   assert.match(tools, /if \(id === 'sign-in'\) \{\n\s+this\.signInBrowser\(\);\n\s+\} else \{\n\s+this\.openBrowser\(\);/);
   assert.match(tools, /openBrowser\(\) \{\n\s+window\.open\(globalBrowserUrl\(\), '_blank', 'noopener'\);/, 'the shared Chromium in a tab of its own, as before (the person, 2026-12-05)');
-  assert.match(tools, /<UiSplitButton\n\s+v-if="tool\.kind === 'browser' && browserFace"/);
+  // Only for the agent's own person (design review W5, multiuser-p2-agent-own has the rest).
+  assert.match(tools, /<UiSplitButton\n\s+v-if="tool\.kind === 'browser' && agentOwn && browserFace"/);
   assert.match(tools, /if \(await askConnect\('browser'\)\) \{/);
   assert.match(read('components/connect/ConnectionsSection.vue'), /devFetch\(`\$\{ DEV_API \}\$\{ BROWSER_SESSION_PATH \}`\)/);
 });

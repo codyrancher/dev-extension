@@ -27,9 +27,11 @@ function markOf(message, marks) {
 
 /**
  * `{ sections, shown, badge }`: the messages not dismissed, each with `unseen`, in sections - `now` (pressing and
- * open), `today` (the rest of the last day), `earlier` - and the badge `{ count, tone, pulse }`.
+ * open), `today` (the rest of the last day), `earlier` - and the badge `{ count, tone, pulse }`. With `feed` false the
+ * panel has no feed to read them in (someone without an agent of their own), so the badge counts nothing and does not
+ * pulse (design review W4).
  */
-export function feedOf(messages = [], marks = {}, now = Date.now()) {
+export function feedOf(messages = [], marks = {}, now = Date.now(), { feed = true } = {}) {
   const shown = (messages || []).map((m) => {
     const mark = markOf(m, marks);
 
@@ -78,7 +80,7 @@ export function feedOf(messages = [], marks = {}, now = Date.now()) {
   return {
     sections,
     shown,
-    badge: { count, tone, pulse: shown.some((m) => m.unseen && !m.resolvedAt) },
+    badge: feed ? { count, tone, pulse: shown.some((m) => m.unseen && !m.resolvedAt) } : { count: 0, tone: 'neutral', pulse: false },
   };
 }
 

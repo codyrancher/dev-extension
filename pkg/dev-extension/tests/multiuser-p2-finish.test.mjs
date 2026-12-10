@@ -266,7 +266,34 @@ test('after an update\'s Finish, R1 offers Undo in the version section\'s caret;
   assert.equal(finishUpdateFormFrom(migrations, null), 'setup');
 });
 
-test('R2 has no Undo: its Failed state offers Go back in its place when there is an earlier version, and nothing when there is not', () => {
+test('after an update\'s Finish, R1 keeps Undo in the caret while the next version is offered, after Version history as with none (M7, N=19)', () => {
+  const applied = releaseUpdatesPreviewFacts('finished-undo', {}).migrations;
+  const labels = (view) => view.caret.map((r) => r.label || '|');
+  const none = releaseUpdatesView({ ...releaseUpdatesPreviewFacts('finished-undo', {}), migrations: applied });
+  const offered = releaseUpdatesView({ ...releaseUpdatesPreviewFacts('finish-available', {}), migrations: applied });
+
+  assert.equal(offered.state, 'available');
+  assert.equal(offered.face.label, 'Update to 0.3.871');
+  assert.deepEqual(labels(offered), ['Not now', 'Check for updates', 'Version history', 'Undo finishing the update…', '|', 'Go back to 0.3.869…']);
+  // The same place as without an offer: right after Version history, before Go back's group.
+  const after = (view) => labels(view)[labels(view).indexOf('Version history') + 1];
+
+  assert.equal(after(none), 'Undo finishing the update…');
+  assert.equal(after(offered), 'Undo finishing the update…');
+  // Paused, with the next version in the caret: still there.
+  assert.ok(labels(releaseUpdatesView({ ...releaseUpdatesPreviewFacts('paused', {}), migrations: applied })).includes('Undo finishing the update…'));
+  // Before Finish, after a setup's Finish, and for a member: no Undo with an offer either.
+  const before = releaseUpdatesView({ ...releaseUpdatesPreviewFacts('finish-available', {}), migrations: releaseUpdatesPreviewFacts('finish-available', {}).migrations });
+  const setup = releaseUpdatesView({ ...releaseUpdatesPreviewFacts('finish-available', {}), migrations: applied.map((e) => (e.name === 'person-adopt' ? { ...e, setup: true } : e)) });
+  const member = releaseUpdatesView({ ...releaseUpdatesPreviewFacts('finish-available', {}), migrations: applied, role: 'member' });
+
+  for (const [what, view] of [['before Finish', before], ['a setup\'s Finish', setup], ['a member', member]]) {
+    assert.ok(!(view.caret || []).some((r) => r.id === 'finish-undo'), what);
+  }
+  // Mutation: the available caret without undoFinish, and the offered asserts fail.
+});
+
+test('R2 has no Undo:its Failed state offers Go back in its place when there is an earlier version, and nothing when there is not', () => {
   const failed = finishUpdateSheet({ ...finishUpdatePreview('failed'), undo: false });
 
   assert.deepEqual(failed.caret, [{ id: 'go-back', label: 'Go back to 0.3.899…', version: '0.3.899' }]);

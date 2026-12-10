@@ -25,4 +25,9 @@
 // owner-named routes with their spec; the mirror and the commits the adopted person's; myWorkSides per person; the
 // tokenless queue; the tracked issues' `unreadable`; the Assistant's feed and asks in each person's parts, `owner` on
 // each message, and the feed's conversations the caller's.
-export default { devApi: 7_900, aggregator: 0, extApi: 0 };
+//
+// A's N=17 fix (handoffs/p2-fix-n17-a.md), measured (2026-12-10) as dev-api's shipped source over 6648b743ec with only
+// server.mjs changed: 1,833. autoCredential (with its `checked <id>` line, so a pod's script from before the user id
+// is never taken for one that checked) and AUTO_NO_CREDENTIAL's five lines, the check in startAutoRun before either kind
+// of run, and the script's start with `env -u KUBERNETES_SERVICE_HOST -u KUBERNETES_SERVICE_PORT KUBECONFIG=...`.
+export default { devApi: 9_733, aggregator: 0, extApi: 0 };
