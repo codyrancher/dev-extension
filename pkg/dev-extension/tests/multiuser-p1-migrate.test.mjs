@@ -251,7 +251,7 @@ test('dev-api registers B\'s and C\'s migrations under the registry\'s names, an
     assert.ok(MIGRATE_P1_REGISTRY.some((r) => r.name === m.name), m.name);
     assert.equal(typeof m.plan, 'function');
   }
-  assert.ok(server.includes('{ ...MIGRATE_P1_PREVIEWS, deps: () => ({ k8s, instances: () => k8s(INSTANCES), groupVersion: UI_AGG_HEALTH_GROUP }) },'));
+  assert.ok(server.includes('{ ...MIGRATE_P1_PREVIEWS, deps: async() => ({ k8s, instances: () => k8s(INSTANCES), groupVersion: (await aggHere()).groupVersion }) },'));
   assert.ok(server.includes('...MIGRATE_P1_TOKENS.map((m) => ({ ...m, deps: migrateP1TokenDeps })),'));
   for (const route of ['/system\\/migrations$/', '/system\\/migrations\\/([a-z0-9-]{1,60})\\/plan$/', '/system\\/migrations\\/([a-z0-9-]{1,60})\\/apply$/', '/system\\/migrations\\/([a-z0-9-]{1,60})\\/restore$/', '/system\\/counts$/']) {
     const line = server.split('\n').find((l) => l.includes(route));

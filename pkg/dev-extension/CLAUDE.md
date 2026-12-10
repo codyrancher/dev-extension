@@ -217,7 +217,8 @@ neutral `ui.dev-extension.internal`. A page chooses once, before it reads or ins
 the first group only while a cluster has it registered and not the neutral one, so a new installation registers the
 neutral one from the start and a cluster set up before keeps the first. The aggregator takes its group from its
 Deployment's `UI_AGG_GROUP` env (written only for the neutral group, `ui-aggregator-group.mjs`), and dev-api from
-`DEV_UI_AGG_GROUP_VERSION`. The node folder is chosen the same way (`node-folders.mjs`): where the agent pod already
+`DEV_UI_AGG_GROUP_VERSION` while it answers, else from discovery (`dev-api/agg-here.mjs`: a dev-api Deployment made
+before the variable never gets it, as `ensure` is create-only). The node folder is chosen the same way (`node-folders.mjs`): where the agent pod already
 keeps its conversations, else `/var/lib/rancher/dev-extension` for a new installation. Moving a cluster from the
 first group to the neutral one is a migration of its own, in two releases, because an APIService nothing serves blocks every namespace
 deletion on the cluster: first a release whose aggregator answers both groups (so a rollback to it is safe once
