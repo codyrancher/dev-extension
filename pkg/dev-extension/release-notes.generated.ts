@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.900",
+    "date": "2026-12-10",
+    "summary": "Fixes an update that could leave Workbench's services on old code when the page installing it was closed partway; the next page now finishes it."
+  },
+  {
     "version": "0.3.899",
     "date": "2026-12-10",
     "summary": "Fixes the health check showing Workbench's own API as unknown on older installs."
@@ -150,11 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.870",
-    "date": "2026-11-30",
-    "summary": "Sample prompts open in their own chat tab, setup progress omits time estimates, and the Focus deck is removed."
-  },
-  {
-    "version": "0.3.869",
     "date": "2026-11-30",
     "summary": "Sample prompts open in their own chat tab, setup progress omits time estimates, and the Focus deck is removed."
   }
