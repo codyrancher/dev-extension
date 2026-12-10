@@ -12253,7 +12253,9 @@ const migrationsP2 = [
       instances:   () => k8s(INSTANCES),
       namespace:   NAMESPACE,
       nothing:     () => meNothingHeld.get(),
-      counts:      systemCounts,
+      // What the sheet shows becoming theirs: the records the owners migration gives them, and the old place's notes.
+      owners:      ownersMigrationDeps,
+      legacyNotes: async() => (fs.existsSync(path.join(STRATA_DIR, STRATA_STORES[''])) ? Number((await strataDbAt(STRATA_DIR)).prepare('SELECT COUNT(*) AS n FROM notes').get().n) : 0),
       // dev-api's own Deployment: the folders it mounts are where the adopted person's paths are.
       mounts:      async() => personRecordMounts(await k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/dev-api`), 'api'),
       fs,

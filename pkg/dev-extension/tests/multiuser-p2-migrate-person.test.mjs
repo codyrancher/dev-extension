@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { MIGRATE_P2_PERSON, MIGRATE_P2_PERSON_HINT_ADMINS } from '../dev-api/migrate-p2-person.mjs';
+import { migrateP2OwnersWant } from '../dev-api/migrate-p2-owners.mjs';
 import { personRecordLegacyPlaces, personRecordParse, PERSON_RECORD_PARTS } from '../dev-api/person-record.mjs';
 import { personIdCanonical } from '../person-id.mjs';
 import {
@@ -29,7 +30,7 @@ const recordOf = (api, id) => personRecordParse(api.get(`/api/v1/namespaces/dev-
  * administrator too (and is never offered). `stores` are dev-system stores by user id.
  */
 function site({
-  stores = [], admins = [A, C, D, 'u-b4qkhsnliz'], secretOwner = '', nothing = false, counts = null, by = '',
+  stores = [], admins = [A, C, D, 'u-b4qkhsnliz'], secretOwner = '', nothing = false, by = '', legacyNotes = null, owners = null, instances = [], counts = null,
 } = {}) {
   const api = apiserver();
   const sar = reviews(admins);
@@ -43,11 +44,14 @@ function site({
     hash:      sha,
     users:     async() => ({ items: USERS }),
     review:    sar.review,
-    instances: async() => ({ items: [] }),
-    namespace: 'dev-system',
+    instances:   async() => ({ items: instances }),
+    namespace:   'dev-system',
     secretOwner,
-    nothing:   async() => nothing,
-    counts:    async() => counts,
+    nothing:     async() => nothing,
+    owners:      async() => owners,
+    legacyNotes: async() => legacyNotes,
+    // The site-wide /system/counts the plan once read: handed in to show it is not.
+    counts:      async() => counts,
     mounts:    async() => MOUNTS,
     fs,
     reader:    READER,
@@ -212,9 +216,32 @@ test('no store: the administrator planning it is preselected; a fresh install wi
   assert.equal(recordOf(one.api, A).agentPod, 'dev-agents/agent');
 });
 
+/** The owners migration's deps, as server.mjs builds them: conversation rows and automation definitions. */
+function ownersOf({ rows = [], definitions = [], workspaces = {} }) {
+  return {
+    canonical:      (o) => o,
+    workspaceOwner: (name) => workspaces[name] || '',
+    kinds:          [
+      // A Rancher's AppInstance the adopted person gets, which is no workspace: not a tile.
+      { kind: 'appinstances', list: async() => [{ ref: 'uid-rancher1', name: 'rancher1', owner: '', was: '', workspace: '' }] },
+      { kind: 'automations', list: async() => definitions },
+      { kind: 'conversations', batch: true, list: async() => rows },
+    ],
+  };
+}
+const row = (id, owner = '', workspace = '') => ({
+  ref: id, owner, was: '', workspace, drawer: !workspace,
+});
+const definition = (name, owner = '') => ({
+  ref: `uid-${ name }`, name: `dev-agent-${ name }`, owner, was: '', workspace: '',
+});
+const workspace = (name, owner = '') => ({ metadata: { name, labels: { 'dev.rancher.io/workspace': name, ...(owner ? { 'dev.rancher.io/owner': owner } : {}) } } });
+// A workspace's companion AppInstance (its Rancher): not a workspace of its own.
+const companion = (name, ws) => ({ metadata: { name, labels: { 'dev.rancher.io/workspace': ws } } });
+
 test('no store but notes and conversation rows: not setup, and they are adopted in place for the person chosen', async() => {
   const s = site({
-    by: personIdCanonical(A), nothing: false, admins: [A], counts: { counts: { notes: 214, conversationRows: 59, automations: 0 } },
+    by: personIdCanonical(A), nothing: false, admins: [A], legacyNotes: 214, owners: ownersOf({ rows: Array.from({ length: 59 }, (_, k) => row(`agent-${ k }`)) }),
   });
   const { planned, entry } = await s.finish('person-adopt');
 
@@ -222,6 +249,46 @@ test('no store but notes and conversation rows: not setup, and they are adopted 
   assert.deepEqual(MIGRATE_P2_PERSON.count(planned.report), { notes: 214, conversations: 59 });
   assert.deepEqual(entry.count, { notes: 214, conversations: 59 });
   assert.equal(recordOf(s.api, A).paths.notes, '/var/lib/rancher/dev-workspaces/.strata', 'the notes database where it is');
+});
+
+test('N=24: the tiles count only what the person takes over, never another person\'s owned notes, automation or workspace', async() => {
+  // A is adopted. The old place holds 18 notes; D's 26 are in D's own home, which only the site-wide counts include.
+  // C's script and D's workspace, with its conversation, are owned; the rest has no owner and goes to the adopted. An
+  // owner label naming nobody here keeps its label, so it is nobody's to take over either.
+  const owners = ownersOf({
+    rows:        [row('agent-1'), row('agent-2'), row('r-a', '', 'lte-a'), row('r-d', '', 'lte-d'), row('r-c', personIdCanonical(C), 'lte-c'), row('r-own', personIdCanonical(A), 'lte-a')],
+    definitions: [definition('nightly'), definition('weekly', personIdCanonical(A)), definition('c-script', personIdCanonical(C)), definition('gone', 'u-gone1')],
+    workspaces:  { 'lte-a': personIdCanonical(A), 'lte-d': personIdCanonical(D) },
+  });
+  const s = site({
+    stores:      [A],
+    legacyNotes: 18,
+    owners,
+    instances:   [workspace('lte-a', personIdCanonical(A)), workspace('lte-d', personIdCanonical(D)), workspace('lte-old'), workspace('lte-live'), companion('lte-a-rancher', 'lte-a')],
+    counts:      { counts: { notes: 44, conversationRows: 6, automations: 3, workspaces: 4 } },
+  });
+  const { planned, entry } = await s.finish('person-adopt');
+
+  assert.equal(adoptOf(planned.report).userId, A);
+  assert.deepEqual(entry.count, {
+    notes: 18, workspaces: 2, conversations: 4, automations: 2,
+  }, 'the old notes; lte-a and the unowned lte-old; two drawer rows, lte-a\'s and A\'s own; the unowned and A\'s automation');
+  // Adopting A wrote only A's record and home: nothing of C's or D's.
+  assert.ok(s.api.writes.every((w) => !w.includes(`dev-u-${ D }`) && !w.includes(`dev-u-${ C }`) && !w.includes('dev-agent-')), JSON.stringify(s.api.writes));
+  // And the owners migration keeps C's script and D's row theirs.
+  assert.equal(migrateP2OwnersWant(definition('c-script', personIdCanonical(C)), owners), null);
+  assert.deepEqual(migrateP2OwnersWant(row('r-d', '', 'lte-d'), owners), { owner: personIdCanonical(D), rule: 'workspace' });
+
+  // Before the chooser's pick only what goes to whoever is adopted is counted.
+  const two = site({
+    stores: [A, C], legacyNotes: 18, owners, instances: [workspace('lte-a', personIdCanonical(A)), workspace('lte-old'), companion('lte-old-rancher', 'lte-old')],
+  });
+  const report = await MIGRATE_P2_PERSON.plan(two.deps());
+
+  assert.equal(adoptOf(report).userId, '');
+  assert.deepEqual(MIGRATE_P2_PERSON.count(report), {
+    notes: 18, workspaces: 1, conversations: 2, automations: 1,
+  });
 });
 
 test('the presser is preselected only when they can be chosen: an administrator with a home of their own is not offered', async() => {

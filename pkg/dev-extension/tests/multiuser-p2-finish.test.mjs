@@ -334,6 +334,22 @@ test('with `setup`, no sentence the card, the sheet, the ready card, the panel, 
   }
 });
 
+test('N=24: once person-adopt counts, its kinds are its alone; the owners and automation steps count every person\'s records', () => {
+  const steps = [
+    { name: 'person-adopt', count: { notes: 18, conversations: 4, automations: 2 } },
+    { name: 'owners', count: { appinstances: 4, conversations: 6, automations: 2 } },
+    { name: 'automation-defs', count: { automations: 3 } },
+    { name: 'person-docs', count: { notes: 44 } },
+    { name: 'secret-store', count: { connections: 9 } },
+  ];
+
+  assert.deepEqual(finishUpdateTiles(steps), { conversations: 4, notes: 18, automations: 2, connections: 9 }, 'no workspaces: person-adopt counted none');
+  // Carried on after a stop: person-adopt applied, its kept count is still the one shown.
+  assert.deepEqual(finishUpdateTiles([{ ...steps[0], applied: true }, ...steps.slice(1)]), finishUpdateTiles(steps));
+  // A dev-api from before person-adopt counted (no entry, or a null count): the other steps' as before.
+  assert.deepEqual(finishUpdateTiles([{ name: 'person-adopt', count: null }, ...steps.slice(1)]), { workspaces: 4, conversations: 6, notes: 44, automations: 3, connections: 9 });
+});
+
 test('the tiles, the chooser and the counts: the largest of each kind, zeros left out; candidates only from two; the first kind that differs', () => {
   const tiles = finishUpdateTiles([
     { name: 'owners', count: { workspaces: 26, conversations: 59 } }, { name: 'person-docs', count: { notes: 214, workspaces: 3 } }, { name: 'secret-store', count: { connections: 0 } }, { name: 'automation-defs', count: null },
