@@ -209,6 +209,9 @@ try {
       CHART_README: readme,
       PLUGIN_URL: pluginUrl,
       LEGACY_PLUGIN_URL: legacyPluginUrl,
+      // The migrations the release needs first, from its own chart, as its summary is: this checkout may be another
+      // version's. Without its chart (--dist), release-site.sh reads this tree's package.json if it is that version's.
+      ...(chart ? { NEEDS_MIGRATION: String(notes['dev.rancher.io/needs-migration'] || '') } : {}),
     },
   });
   const listed = (yaml.load(fs.readFileSync(path.join(work, 'site', 'index.yaml'), 'utf8'))?.entries?.['dev-extension'] || []).map((e) => e.version);
