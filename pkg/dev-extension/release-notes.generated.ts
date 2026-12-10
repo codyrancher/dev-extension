@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.901",
+    "date": "2026-12-10",
+    "summary": "Fixes a restart that, when refused, could delete every Workbench pod instead of its own; a refused restart now waits for the next page."
+  },
+  {
     "version": "0.3.900",
     "date": "2026-12-10",
     "summary": "Fixes an update that could leave Workbench's services on old code when the page installing it was closed partway; the next page now finishes it."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.871",
     "date": "2026-11-30",
     "summary": "Documentation and walkthrough videos are updated; nothing in Dev looks different."
-  },
-  {
-    "version": "0.3.870",
-    "date": "2026-11-30",
-    "summary": "Sample prompts open in their own chat tab, setup progress omits time estimates, and the Focus deck is removed."
   }
 ];
 
