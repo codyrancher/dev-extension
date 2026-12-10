@@ -222,13 +222,20 @@ const RECORD = `${ K }/v1/configmaps/dev-system/dev-release`;
 const REPO = `${ K }/v1/catalog.cattle.io.clusterrepos/dev-extension`;
 const PLUGIN = `${ K }/v1/catalog.cattle.io.uiplugins/cattle-ui-plugin-system/dev-extension`;
 const UPGRADE = '/v1/catalog.cattle.io.clusterrepos/dev-extension?action=upgrade';
+const MIGRATIONS = '/dev-api/system/migrations';
 
-/** Steve as the hand-off sees it: dev-release with resourceVersions, the ClusterRepo, the catalog's action and the UIPlugin. */
+/** The chart repository's index as Rancher answers `?link=index`: every release a test names, each needing nothing. */
+const INDEX = { entries: { 'dev-extension': Array.from({ length: 200 }, (_, i) => ({ version: `0.3.${ 800 + i }`, annotations: {} })) } };
+
+/**
+ * Steve as the hand-off sees it: dev-release with resourceVersions, the ClusterRepo and its index, the catalog's action
+ * and the UIPlugin; and dev-api's GET /system/migrations (`migrations`, or none: a 404), which multi-user's hold reads.
+ */
 function fakeSteve({
-  data = null, plugin = '0.3.899', answers = [], flipAfter = 1,
+  data = null, plugin = '0.3.899', answers = [], flipAfter = 1, index = INDEX, migrations = null,
 } = {}) {
   const s = {
-    cm: data ? { id: 'dev-system/dev-release', metadata: { namespace: 'dev-system', name: 'dev-release', resourceVersion: '10' }, data: clone(data) } : null, rv: 10, log: [], plugin, answers: [...answers], pending: '', flip: 0, growls: [],
+    cm: data ? { id: 'dev-system/dev-release', metadata: { namespace: 'dev-system', name: 'dev-release', resourceVersion: '10' }, data: clone(data) } : null, rv: 10, log: [], plugin, answers: [...answers], pending: '', flip: 0, growls: [], index, migrations,
   };
 
   s.fetch = async(tab, url, init = {}) => {
@@ -267,6 +274,16 @@ function fakeSteve({
     }
     if (url === REPO && method === 'PATCH') {
       return {};
+    }
+    if (url === `${ REPO }?link=index` && method === 'GET') {
+      return clone(s.index);
+    }
+    if (url === MIGRATIONS && method === 'GET') {
+      if (!s.migrations) {
+        throw fail(404);
+      }
+
+      return { migrations: clone(s.migrations) };
     }
     if (url === UPGRADE && method === 'POST') {
       const answer = s.answers.length ? s.answers.shift() : 201;
@@ -307,7 +324,7 @@ async function tabOf(steve, { version = '0.3.899', channel = 'stable' } = {}) {
   const name = `tab-${ ++tabs }`;
   const later = [];
 
-  for (const file of ['release-install.mjs', 'release-pin.mjs', 'dev-log.mjs']) {
+  for (const file of ['release-install.mjs', 'release-pin.mjs', 'dev-log.mjs', 'finish-update.mjs']) {
     fs.copyFileSync(path.join(PKG, file), path.join(dir, file));
   }
   globalThis.__p5c = globalThis.__p5c || {};
@@ -315,7 +332,7 @@ async function tabOf(steve, { version = '0.3.899', channel = 'stable' } = {}) {
   const me = `globalThis.__p5c[${ JSON.stringify(name) }]`;
 
   fs.writeFileSync(path.join(dir, 'channel.mjs'), `export const CHANNEL = ${ JSON.stringify(channel) };`);
-  fs.writeFileSync(path.join(dir, 'api.mjs'), `export const OUR_VERSION = ${ JSON.stringify(version) }; export function clusterBase(c) { return '/k8s/clusters/' + c; } export function devFetch(url, init) { return ${ me }.steve.fetch(${ JSON.stringify(name) }, url, init); }`);
+  fs.writeFileSync(path.join(dir, 'api.mjs'), `export const OUR_VERSION = ${ JSON.stringify(version) }; export const DEV_API = '/dev-api'; export function clusterBase(c) { return '/k8s/clusters/' + c; } export function devFetch(url, init) { return ${ me }.steve.fetch(${ JSON.stringify(name) }, url, init); }`);
   fs.writeFileSync(path.join(dir, 'dashboard.mjs'), `export function dashboardStore() { return { dispatch(type, news) { ${ me }.steve.growls.push([${ JSON.stringify(name) }, type, news.title]); return Promise.resolve(); } }; }`);
   fs.writeFileSync(path.join(dir, 'calls.mjs'), `export function setReleaseInstallProbe(p) { ${ me }.probe = p; }`);
   const code = [

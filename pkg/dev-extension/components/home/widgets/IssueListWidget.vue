@@ -92,15 +92,16 @@ export default {
     },
 
     /**
-     * Followed issues the person's GitHub token cannot read (multi-user phase 2, design 2.8): the queue's `unreadable`,
-     * 0 from a dev-api that does not say. Only a list that shows followed issues says it, so Browse's pool never does.
+     * Followed issues the person's GitHub token cannot read (multi-user phase 2, design 2.8): GET /github/issues'
+     * `unreadable`, summed over the followed repositories as home-data reads them, 0 from a dev-api that does not say.
+     * Only a list that shows followed issues says it, so Browse's pool never does.
      */
     unreadableLine() {
       if (this.config.source === 'assigned' || this.config.source === 'unassigned') {
         return '';
       }
 
-      return followedUnreadableLine(UNREADABLE_PREVIEW ?? home.queue.work?.unreadable);
+      return followedUnreadableLine(UNREADABLE_PREVIEW ?? home.followedUnreadable);
     },
 
     poolUrl() {

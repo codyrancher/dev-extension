@@ -1125,7 +1125,7 @@ test('the browser calls GitHub nowhere and reads the token nowhere but Settings'
   assert.doesNotMatch(github, /\bfetch\(/);
   assert.doesNotMatch(reviews.slice(reviews.indexOf('async function gh('), reviews.indexOf('\n}\n', reviews.indexOf('async function gh('))), /\bfetch\(/);
   assert.match(reviews, /return githubReadNow\(path\);/);
-  for (const [fn, route] of [['reviewerPool', '/github/collaborators'], ['collaboratorIdentities', '/github/collaborators'], ['searchGithubUsers', '/github/users'], ['rancherReleases', '/github/releases'], ['githubLogin', '/github/viewer'], ['issuesByNumber', '/github/issues'], ['githubReadNow', '/github/read'], ['readMyWorkQueue', 'MY_WORK_QUEUE_PATH']]) {
+  for (const [fn, route] of [['reviewerPool', '/github/collaborators'], ['collaboratorIdentities', '/github/collaborators'], ['searchGithubUsers', '/github/users'], ['rancherReleases', '/github/releases'], ['githubLogin', '/github/viewer'], ['issuesByNumberRead', '/github/issues'], ['githubReadNow', '/github/read'], ['readMyWorkQueue', 'MY_WORK_QUEUE_PATH']]) {
     const at = github.indexOf(`function ${ fn }(`);
 
     assert.ok(at > 0, fn);

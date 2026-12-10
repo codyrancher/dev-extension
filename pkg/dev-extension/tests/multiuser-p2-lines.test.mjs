@@ -251,18 +251,18 @@ test('the issue list says how many followed issues the token cannot read, in bot
   for (const none of [0, -2, undefined, null, '', 'x']) {
     assert.equal(followedUnreadableLine(none), '', String(none));
   }
-  // The widget, as written: the queue's `unreadable`, missing as 0, said only by a list that shows followed issues.
-  const line = (source, work, preview = null) => runComputed(widget, 'unreadableLine', {
-    followedUnreadableLine, UNREADABLE_PREVIEW: preview, home: { queue: { work } },
+  // The widget, as written: home-data's sum of GET /github/issues' `unreadable` (multiuser-p2-unreadable drives it from
+  // dev-api's real answer), said only by a list that shows followed issues; a preview stands over it.
+  const line = (source, followedUnreadable, preview = null) => runComputed(widget, 'unreadableLine', {
+    followedUnreadableLine, UNREADABLE_PREVIEW: preview, home: { followedUnreadable },
   }, { config: { source } });
 
-  assert.equal(line('assigned-followed', { unreadable: 3 }), '3 followed issues can\'t be read with your GitHub token.');
-  assert.equal(line('followed', { unreadable: 1 }), '1 followed issue can\'t be read with your GitHub token.');
-  assert.equal(line('followed', { issues: [] }), '', 'a dev-api that does not say: 0');
-  assert.equal(line('followed', null), '');
-  assert.equal(line('assigned', { unreadable: 3 }), '', 'a list with no followed issues');
-  assert.equal(line('unassigned', { unreadable: 3 }), '', 'Browse\'s pool');
-  assert.equal(line('followed', { unreadable: 0 }, 3), '3 followed issues can\'t be read with your GitHub token.', 'a preview');
+  assert.equal(line('assigned-followed', 3), '3 followed issues can\'t be read with your GitHub token.');
+  assert.equal(line('followed', 1), '1 followed issue can\'t be read with your GitHub token.');
+  assert.equal(line('followed', 0), '');
+  assert.equal(line('assigned', 3), '', 'a list with no followed issues');
+  assert.equal(line('unassigned', 3), '', 'Browse\'s pool');
+  assert.equal(line('followed', 0, 3), '3 followed issues can\'t be read with your GitHub token.', 'a preview');
   assert.equal(followedUnreadablePreview('?issues-preview=unreadable-3'), 3);
   assert.equal(followedUnreadablePreview('?issues-preview=unreadable-1'), 1);
   assert.equal(followedUnreadablePreview('?issues-preview=other'), null);

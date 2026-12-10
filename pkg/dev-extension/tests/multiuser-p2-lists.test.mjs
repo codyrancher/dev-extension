@@ -190,7 +190,7 @@ export const everyWhileShown = none;
 export const readMyWorkQueue = async() => ({});
 export const refreshMyWorkQueue = async() => ({});
 export const watchMyWorkQueue = none;
-export const issuesByNumber = async() => [];
+export const issuesByNumberRead = async() => ({ issues: [], unreadable: 0 });
 export const queueSyncing = () => false;
 export const queueSyncRetry = () => false;
 export const QUEUE_SYNC_RETRY_MS = 1;
