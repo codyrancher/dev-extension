@@ -27,7 +27,7 @@ import {
   uiAggDevApiReadOr, uiAggDevApiReadAbsent, uiAggReadRoad, uiAggDevApiLoadUrl, uiAggDevApiPlainUrl, uiAggDevApiUrl, UI_AGG_READ_ABSENT,
 } from '../ui-aggregator-write.mjs';
 import {
-  UI_AGG_ANSWERED_BY, UI_AGG_ANSWERED_HEADER, UI_AGG_GROUP, UI_AGG_GROUP_FIRST, UI_AGG_GROUP_NEUTRAL, UI_AGG_VERSION,
+  UI_AGG_ANSWERED_BY, UI_AGG_ANSWERED_HEADER, UI_AGG_GROUP, UI_AGG_GROUP_FIRST, UI_AGG_GROUP_NEUTRAL, UI_AGG_VERSION, uiAggUseGroup,
 } from '../ui-aggregator-api/names.mjs';
 import { migrateP1PreviewsTo, MIGRATE_P1_PREVIEWS } from '../dev-api/migrate-p1-previews.mjs';
 
@@ -335,7 +335,7 @@ async function devFetchRig() {
     'const notePageWrite = (write) => globalThis.p13Rig.writes.push(write);',
     'const notePageRead = (r) => globalThis.p13Rig.reads.push(r);',
     'const noteRancherAnswer = () => {};',
-    'const devApiReadsReady = async() => true;',
+    'const devApiReadsReady = async() => (globalThis.p13Rig.ready ? globalThis.p13Rig.ready() : true);',
     'const fetch = (url, init) => globalThis.p13Rig.fetch(url, init);',
     fnOf(api, 'export async function devFetch('),
   ].join('\n'));
@@ -361,6 +361,75 @@ async function devFetchRig() {
 
   return { it, devFetch: mod.devFetch, UNPROVEN_MESSAGE: /'(.+)'/.exec(decl('UNPROVEN_MESSAGE'))[1].replace(/\\'/g, '\'') };
 }
+
+test('a cluster that serves the aggregator as `.internal`, at enforce: a read made before the page knew the group, or while it was choosing, ends on the aggregator and never marks the road absent (D, p1-verify-d4)', async() => {
+  const was = UI_AGG_GROUP;
+  // The first group's path is not registered on this cluster (404, the apiserver's), the neutral one serves, and
+  // the service proxy refuses an unproven caller (enforce).
+  const enforce = (url) => {
+    if (url.includes(`/apis/${ UI_AGG_GROUP_NEUTRAL }/`)) {
+      return [200, { through: 'internal' }];
+    }
+    if (url.includes('/devapis/')) {
+      return [404, { kind: 'Status', code: 404 }];
+    }
+
+    return [401, { unproven: true, message: 'unproven' }];
+  };
+
+  try {
+    // 1. The read is made while install-names.ts is still asking; it chooses `.internal` before ready() answers.
+    uiAggUseGroup(UI_AGG_GROUP_FIRST);
+    fresh();
+    let rig = await devFetchRig();
+
+    rig.it.answer = enforce;
+    globalThis.p13Rig.ready = async() => {
+      uiAggUseGroup(UI_AGG_GROUP_NEUTRAL);
+
+      return true;
+    };
+    assert.deepEqual(await rig.devFetch(`${ DEV_API }/system/secret-owner`), { through: 'internal' });
+    assert.deepEqual(rig.it.calls.map((c) => c.url), [devapis('system', '/secret-owner', UI_AGG_GROUP_NEUTRAL)], 'straight to the chosen group');
+    assert.equal(uiAggReadRoad.state, 'aggregator');
+
+    // 2. The group changes while the request is out: its 404 sends it again to the chosen group, once.
+    uiAggUseGroup(UI_AGG_GROUP_FIRST);
+    fresh();
+    rig = await devFetchRig();
+    rig.it.answer = (url, init) => {
+      if (url.includes(`/apis/${ UI_AGG_GROUP_FIRST }/`)) {
+        uiAggUseGroup(UI_AGG_GROUP_NEUTRAL);
+      }
+
+      return enforce(url, init);
+    };
+    assert.deepEqual(await rig.devFetch(`${ DEV_API }/live`), { through: 'internal' });
+    assert.deepEqual(rig.it.calls.map((c) => c.url), [devapis('live', '', UI_AGG_GROUP_FIRST), devapis('live', '', UI_AGG_GROUP_NEUTRAL)]);
+    assert.equal(uiAggReadRoad.state, 'aggregator', 'a 404 from the group the page moved off is not "no aggregator"');
+    for (const route of ['/registrar', '/conversations', '/workspaces/setup']) {
+      assert.deepEqual(await rig.devFetch(`${ DEV_API }${ route }`), { through: 'internal' }, route);
+    }
+    assert.equal(rig.it.calls.filter((c) => c.url.startsWith(DEV_API)).length, 0, 'nothing went by the service proxy');
+
+    // 3. A write made in the page's first moments waits for the group too.
+    uiAggUseGroup(UI_AGG_GROUP_FIRST);
+    fresh();
+    rig = await devFetchRig();
+    rig.it.answer = enforce;
+    globalThis.p13Rig.ready = async() => {
+      uiAggUseGroup(UI_AGG_GROUP_NEUTRAL);
+
+      return true;
+    };
+    await rig.devFetch(`${ DEV_API }/prefs/u-abc`, { method: 'PATCH', body: '{}' });
+    assert.deepEqual(rig.it.calls.map((c) => c.url), [devapis('prefs', '/u-abc', UI_AGG_GROUP_NEUTRAL)]);
+    assert.equal(rig.it.writes.at(-1).path, 'ui-aggregator-api');
+  } finally {
+    uiAggUseGroup(was);
+    delete globalThis.p13Rig;
+  }
+});
 
 /** The page's reads of dev-api as its modules make them: a sample of each area, with and without a query. */
 const PAGE_DEV_API_READS = [

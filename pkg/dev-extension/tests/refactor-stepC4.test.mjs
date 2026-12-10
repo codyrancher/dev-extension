@@ -1027,7 +1027,10 @@ test('the page\'s wiring: devFetch forwards, the error says whose a failure was,
   const api = read('api.ts');
   const devFetch = fnSlice(api, 'export async function devFetch(');
 
-  assert.match(devFetch, /const plain = direct \? path : uiAggDevApiPlainUrl\(path\);\n\s+const forward = direct \? null : uiAggDevApiUrl\(plain\);\n\n\s+if \(forward && write\) \{\n\s+return uiAggDevApiWriteOr\(\{\n\s+method: {8}String\(rest\.method\)\.toUpperCase\(\),\n\s+route: {9}forward\.route,\n\s+viaAggregator: \(\) => devFetch\(forward\.url, \{ \.\.\.init, direct: true \}\),\n\s+viaFallback: {3}\(\) => devFetch\(plain, \{ \.\.\.init, direct: true \}\),\n\s+note: {10}notePageWrite,/);
+  assert.match(devFetch, /const plain = direct \? path : uiAggDevApiPlainUrl\(path\);\n\s+const forward = direct \? null : uiAggDevApiUrl\(plain\);\n/);
+  // The aggregator's URL is spelled when the request goes, and sent again once to a group chosen meanwhile (p1-verify-d4).
+  assert.match(devFetch, /const viaAggregator = async\(\) => \{\n\s+const sent = uiAggDevApiUrl\(plain\)\?\.url \|\| '';\n\n\s+try \{\n\s+return await devFetch\(sent, \{ \.\.\.init, direct: true \}\);\n\s+\} catch \(e\) \{\n\s+const chosen = uiAggDevApiUrl\(plain\)\?\.url \|\| '';\n\n\s+if \(chosen && chosen !== sent\) \{\n\s+return devFetch\(chosen, \{ \.\.\.init, direct: true \}\);/);
+  assert.match(devFetch, /if \(forward && write\) \{\n\s+return uiAggDevApiWriteOr\(\{\n\s+method: {8}String\(rest\.method\)\.toUpperCase\(\),\n\s+route: {9}forward\.route,\n(?:\s+\/\/[^\n]*\n)?\s+viaAggregator: async\(\) => \{\n\s+await devApiReadsReady\(\);\n\n\s+return viaAggregator\(\);\n\s+\},\n\s+viaFallback: \(\) => devFetch\(plain, \{ \.\.\.init, direct: true \}\),\n\s+note: {8}notePageWrite,/);
   // Since P1.3 the mark is the aggregator's header as well as dev-api's body.
   assert.match(devFetch, /const answeredBy = data\?\.\[UI_AGG_ANSWERED_BY\] \|\| resp\.headers\.get\(UI_AGG_ANSWERED_HEADER\);/);
   assert.match(devFetch, /\{ status: resp\.status, \.\.\.\(answeredBy \? \{ \[UI_AGG_ANSWERED_BY\]: answeredBy \} : \{\}\) \}\);/);
