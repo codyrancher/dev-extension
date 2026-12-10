@@ -297,7 +297,10 @@ test('Releases: no GitHub token is one line with a Connect GitHub face, as Confl
   // The page: one single-option split button for either connection, never a UiButton, opening its sheet.
   assert.match(releasesPage, /<UiSplitButton\n\s+v-if="problem\.connect"\n\s+variant="secondary"\n\s+small\n\s+:options="\[\{ id: problem\.service, label: problem\.face \}\]"\n\s+:value="problem\.service"\n\s+:label="problem\.face"[\s\S]{0,80}@pick="connect\(problem\)"\n\s+>\n\s+\{\{ problem\.face \}\}/);
   assert.doesNotMatch(releasesPage, /connectConfluence|>\n\s+Connect Confluence\n/);
-  // At the right edge, as every row's action is (design review phase 2, W2): a spacer between the words and the face.
+  // At the right edge, as every row's action is (design review phase 2, W2): a spacer between the words and the face,
+  // in a Row that fills the banner (N=16: the banner's content is a flex row, so a Row as wide as its words left the
+  // spacer 0 px wide).
+  assert.match(releasesPage, /<UiBanner\n\s+v-for="problem in problems"\n\s+:key="problem\.key"\n\s+color="warning"\n\s+>\n\s+<Row\n\s+gap="4"\n\s+align="center"\n\s+wrap\n\s+fill\n\s+>/);
   assert.match(releasesPage, /<UiText>\{\{ problem\.text \}\}<\/UiText>\n\s+<Spacer v-if="problem\.connect" \/>\n\s+<UiSplitButton\n\s+v-if="problem\.connect"/);
   assert.match(releasesPage, /connect\(problem\) \{\n\s+ask\(problem\.service, \{ why: problem\.why \}\);/);
 });

@@ -2862,9 +2862,9 @@ function sourceKey(base: string, namespace: string, name: string): string {
  * cannot assume one writer in any case - `replicas: 1` is not a lock, and the conversation
  * watcher's documents are written to be idempotent for precisely this.
  *
- * Best effort, and it falls back to the delete it replaces. A roll that cannot be asked for is
- * better ended as an API running the old script for twenty seconds than as one running it until
- * somebody notices.
+ * Best effort, and nothing else is tried when it fails: the next page rolls it (rollOntoSource), so
+ * the old script runs until then, not until somebody notices. It used to fall back on deleting the
+ * pods, and the list it deleted from was every pod in the namespace (see rollDeployment).
  */
 async function rollWorkspaceApi(namespace: string, base = BASE): Promise<void> {
   await rollDeployment(namespace, API_NAME, base);
@@ -2886,7 +2886,7 @@ async function rollDeployment(namespace: string, name: string, base = BASE): Pro
         template: { metadata: { annotations: { [RESTART_ANNOTATION]: new Date().toISOString(), [SOURCE_ANNOTATION]: OUR_VERSION } } },
       },
     }),
-  }).then(() => true).catch(() => false);
+  }).then(() => true).catch((e: Json) => (Number(e?.status) === 404 ? null : false));
 
   if (rolled) {
     // The one moment "Updating cluster services" is true; the readiness reads clear it when the roll is done.
@@ -2898,11 +2898,16 @@ async function rollDeployment(namespace: string, name: string, base = BASE): Pro
 
     return;
   }
-
-  const pods = await devFetch(`${ base }/v1/pods/${ namespace }?labelSelector=app%3D${ name }`).catch(() => null);
-
-  for (const pod of pods?.data || []) {
-    await devFetch(`${ base }/v1/pods/${ namespace }/${ pod.metadata.name }`, { method: 'DELETE' }).catch(() => null);
+  /*
+   * Not rolled, and nothing else is tried: no pod is deleted. A page whose PATCH is refused may not restart the
+   * service, and should not reach for another way to. It used to delete the pods Steve listed for `app=<name>`, but
+   * Steve ignores labelSelector and answers with every pod in the namespace, so a failed roll deleted them all,
+   * the shared browser's among them (multi-user phase 2, N=16). The next page finishes the roll: the template still
+   * lacks this release's SOURCE_ANNOTATION, which rollOntoSource reads. None there yet (404) is no failure: `ensure`
+   * makes it, on the source as it is now.
+   */
+  if (rolled === false) {
+    note('install', `${ name } was not rolled onto ${ OUR_VERSION }; the next page tries again`);
   }
 }
 

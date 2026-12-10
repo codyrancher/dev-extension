@@ -312,6 +312,7 @@ export default {
           gap="4"
           align="center"
           wrap
+          fill
         >
           <UiText>{{ problem.text }}</UiText>
           <Spacer v-if="problem.connect" />
