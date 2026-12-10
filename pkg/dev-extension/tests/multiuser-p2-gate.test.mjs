@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installPhaseNext, installHealthFinish } from '../install-phase.mjs';
 import { meRecordFinishForm, meRecordFinished } from '../me-record.mjs';
 import {
-  finishUpdateCard, finishUpdateReadyLine, finishUpdatePanel, finishUpdateVersion, finishUpdateFinishedBy, finishUpdateHeld,
+  finishUpdateCard, finishUpdateReadyLine, finishUpdatePanel, finishUpdateVersion, finishUpdateFinishedBy,
 } from '../finish-update.mjs';
 import { releaseUpdatesFromIndex } from '../release-updates.mjs';
 import { systemHealthPeople } from '../dev-api/system-health.mjs';
@@ -295,27 +295,53 @@ test('R2: a 409 from a person route never reaches a widget while the phase is `n
   assert.ok(shellDraws('ready'), 'after Finish the pages draw');
 });
 
+/** finish-update.mjs, which the hold below imports: a module of its own, so a test may hand it another copy. */
+const FINISH_UPDATE = path.join(here, '..', 'finish-update.mjs');
+
 /**
- * release-install.ts's installByPress as it is, up to the point it would install: past the hold it reads the release
- * record, which here answers that it would. `held` is the gate release-updates.ts hands it.
+ * release-install.ts's installByPress as it is, with the one hold every install asks (releaseHeld, and chartNeeds
+ * under it), up to the point it would install: past the hold it reads the release record, which here answers that it
+ * would. The chart index lists `version` with package.json's own annotations, as a published chart carries them, and
+ * GET /system/migrations answers `migrations`.
  */
-async function pressFor(version, held) {
+async function pressFor(version, migrations) {
   const install = read('release-install.ts');
-  const at = install.indexOf('export async function installByPress(');
+  const fn = (head) => {
+    const at = install.indexOf(head);
+
+    assert.ok(at >= 0, head);
+
+    return install.slice(at, install.indexOf('\n}\n', at) + 3);
+  };
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p2-gate-')), 'press.ts');
 
+  globalThis.muP2Press = {
+    index: { entries: { 'dev-extension': [{ version, annotations: JSON.parse(read('package.json')).rancher.annotations }] } },
+    migrations,
+  };
   fs.writeFileSync(file, [
+    `import { finishUpdateHeld, finishUpdateNeedsOf } from ${ JSON.stringify(pathToFileURL(FINISH_UPDATE).href) };`,
+    `import { RELEASE_INSTALL_CHART } from ${ JSON.stringify(pathToFileURL(path.join(here, '..', 'release-install.mjs')).href) };`,
     'type Json = any;',
+    'const P = (globalThis as any).muP2Press;',
     'const CHANNEL: string = \'release\';',
+    'const DEV_API = \'/dev-api\';',
+    'const RELEASE_INSTALL_REFRESH_WAIT_MS = 0;',
+    'const sleep = async(_ms: number) => undefined;',
+    'const refreshChartRepo = async() => undefined;',
+    'const readChartIndex = async(): Promise<Json> => P.index;',
+    'const devFetch = async(url: string): Promise<Json> => { if (url === \'/dev-api/system/migrations\') { return { migrations: P.migrations }; } throw new Error(url); };',
     'const step = (_what: string, _detail = \'\') => undefined;',
     'const readReleaseRecord = async(): Promise<any> => { throw Object.assign(new Error(\'installs\'), { installs: true }); };',
     'declare const releaseInstallDecide: any, releaseInstallClaim: any, releaseInstallData: any, writeReleaseRecord: any, installAs: any;',
     'declare let runningFor: string; declare const RELEASE_INSTALL_TAB: string, RELEASE_INSTALL_STALE_MS: number, OUR_VERSION: string;',
-    install.slice(at, install.indexOf('\n}\n', at) + 3),
+    fn('async function chartNeeds('),
+    fn('export async function releaseHeld('),
+    fn('export async function installByPress('),
   ].join('\n'));
   const { installByPress } = await import(pathToFileURL(file).href);
 
-  return installByPress({ version, purpose: 'release' }, {}, { held }).then((out) => out.outcome, (e) => (e.installs ? 'installs' : Promise.reject(e)));
+  return installByPress({ version, purpose: 'release' }, {}).then((out) => out.outcome, (e) => (e.installs ? 'installs' : Promise.reject(e)));
 }
 
 test('R2: a Finish that stopped part way holds R2, by the five entries its package.json names', async() => {
@@ -332,15 +358,13 @@ test('R2: a Finish that stopped part way holds R2, by the five entries its packa
   ];
 
   assert.deepEqual(systemHealthPeople({ migrations: stopped }).update, { finish: 'needed' }, '/system/health says it');
-  // The gate as release-updates.ts builds it for the version pressed, and installByPress with it.
-  const updates = read('release-updates.ts');
-
-  assert.match(updates, /const gate = needs\.length \? \{ held: async\(\) => finishUpdateHeld\(await readMigrations\(\), needs\) \} : \{\};\n\s+const out = await installByPress\(\{ version, purpose: 'release' \}, \{ listed: JSON\.stringify\(listed\) \}, gate\);/);
-  assert.equal(await pressFor(r2.version, async() => finishUpdateHeld(stopped, r2.needs)), 'held', 'release-install holds R2');
+  // Update hands installByPress nothing of its own: the hold is release-install.ts's, asked before anything is claimed.
+  assert.match(read('release-updates.ts'), /const out = await installByPress\(\{ version, purpose: 'release' \}, \{ listed: JSON\.stringify\(listed\) \}\);/);
+  assert.equal(await pressFor(r2.version, stopped), 'held', 'release-install holds R2');
   assert.equal(pkg.rancher.annotations['dev.rancher.io/needs-migration'], 'person-adopt,owners,secret-store,person-docs,automation-defs');
   assert.deepEqual(r2.needs, ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'], 'read as a list');
   const finished = stopped.map((m) => ({ ...m, applied: true }));
 
   assert.equal(systemHealthPeople({ migrations: finished }).update.finish, '');
-  assert.equal(await pressFor(r2.version, async() => finishUpdateHeld(finished, r2.needs)), 'installs', 'every one applied: it installs');
+  assert.equal(await pressFor(r2.version, finished), 'installs', 'every one applied: it installs');
 });
