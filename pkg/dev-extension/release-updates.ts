@@ -19,7 +19,6 @@ import {
   devFetch, clusterBase, DEV_API, OUR_VERSION, currentOwner, forgetReleasePin, pinnedInstalls, stampedOnlySources, meNow, readMe,
 } from './api';
 import { finishRun, readMigrations, openFinish } from './finish-update';
-import { finishUpdateHeld } from './finish-update.mjs';
 import { installState, retryClusterInstall } from './install-state';
 import { whenAdminKnown } from './install-gate';
 import { releaseNotice, watchReleaseNotice } from './release-notice';
@@ -541,10 +540,9 @@ export function pressUpdate(version: string): Promise<void> {
     updates.refused = '';
     await readRepo().catch(() => undefined);
     const listed = listedNow(version);
-    // What the version's chart says it needs finished first (P2.13, P2.15): release-install holds it until it is.
-    const needs = (updates.index || []).find((e: Json) => e.version === version)?.needs || [];
-    const gate = needs.length ? { held: async() => finishUpdateHeld(await readMigrations(), needs) } : {};
-    const out = await installByPress({ version, purpose: 'release' }, { listed: JSON.stringify(listed) }, gate);
+    // What the version's chart says it needs finished first (P2.13, P2.15) is release-install's to read and hold on
+    // (releaseHeld), as for every install.
+    const out = await installByPress({ version, purpose: 'release' }, { listed: JSON.stringify(listed) });
 
     if (out.refused) {
       updates.refused = out.refused;

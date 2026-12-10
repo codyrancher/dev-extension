@@ -22,7 +22,8 @@
  * something else.
  */
 import { CHANNEL } from './channel';
-import { clusterBase, devFetch, OUR_VERSION } from './api';
+import { clusterBase, devFetch, OUR_VERSION, DEV_API } from './api';
+import { finishUpdateHeld, finishUpdateNeedsOf } from './finish-update.mjs';
 import { log } from './dev-log.mjs';
 import { setReleaseInstallProbe } from './page-calls';
 import { RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME } from './release-pin.mjs';
@@ -319,8 +320,70 @@ async function installAs(wanted: Json): Promise<Json> {
   return { state: 'failed', why: `the UIPlugin did not report ${ wanted.version } after ${ RELEASE_INSTALL_ATTEMPTS } upgrades` };
 }
 
-/** One hand-off: the claim, then the loop, then the record's last word. */
+/** How long a release held for Finish waits before its hand-off looks again (the index and the migrations, read again). */
+const HOLD_LOOK_MS = 5 * 60_000;
+
+/** The chart repository's index (`?link=index`, Rancher's own), as the refresh and the upgrade find the repository; null unread. */
+async function readChartIndex(): Promise<Json> {
+  const index = (path: string) => devFetch(`${ path }?link=index`, { timeoutMs: 20_000 });
+
+  if (knownRepo) {
+    return index(repoPath(REPO, knownRepo)).catch(() => null);
+  }
+
+  return index(REPO).catch(async(e: Json) => (Number(e?.status) === 404 ? index(repoPath(REPO, await installedRepo())) : null)).catch(() => null);
+}
+
+/** The migrations `version`'s chart names in `dev.rancher.io/needs-migration`, from the index; null when it is not listed. */
+async function chartNeeds(version: string): Promise<string[] | null> {
+  const entry = ((await readChartIndex())?.entries?.[RELEASE_INSTALL_CHART] || []).find((e: Json) => String(e?.version || '') === version);
+
+  return entry ? finishUpdateNeedsOf(entry.annotations?.['dev.rancher.io/needs-migration']) : null;
+}
+
+/**
+ * Whether `wanted` may be installed yet (multi-user P2.13, P2.15; the plan's 2.8): a release whose chart names migrations
+ * (`dev.rancher.io/needs-migration`) waits until GET /system/migrations answers each one applied, and one whose chart the
+ * repository's index does not list, after one refresh, waits too, since what it needs is not known. A rollback never
+ * waits. The one gate every road to an install asks before it claims: the runner's hand-off (handOff, and a carry-on
+ * through it) and a person's press (installByPress). Answers what holds it (`held`: migration names, or the chart) and
+ * the words for the person; nothing when it may go.
+ */
+export async function releaseHeld(wanted: { version: string; purpose: string }): Promise<{ held: string[]; why: string }> {
+  if (wanted?.purpose !== 'release') {
+    return { held: [], why: '' };
+  }
+  let needs = await chartNeeds(wanted.version);
+
+  if (!needs) {
+    await refreshChartRepo().catch(() => undefined);
+    await sleep(RELEASE_INSTALL_REFRESH_WAIT_MS);
+    needs = await chartNeeds(wanted.version);
+  }
+  if (!needs) {
+    return { held: ['its chart'], why: `The chart repository does not list ${ wanted.version } yet.` };
+  }
+  if (!needs.length) {
+    return { held: [], why: '' };
+  }
+  const answer = await devFetch(`${ DEV_API }/system/migrations`, { timeoutMs: 15_000 }).catch(() => null);
+  const held = finishUpdateHeld(Array.isArray(answer?.migrations) ? answer.migrations : null, needs);
+
+  return { held, why: held.length ? 'Finish this update before installing the next one.' : '' };
+}
+
+/** One hand-off: the hold, the claim, then the loop, then the record's last word. */
 async function handOff(wanted: Json, key: string): Promise<void> {
+  // Before anything is claimed: a release Finish has not readied is left as it is, and looked at again later.
+  const hold = await releaseHeld(wanted);
+
+  if (hold.held.length) {
+    step('held', `${ wanted.version } needs ${ hold.held.join(', ') } first`);
+    quietUntil.set(key, Date.now() + HOLD_LOOK_MS);
+    lookAgainAt(Date.now() + HOLD_LOOK_MS + 1_000);
+
+    return;
+  }
   const read = await readReleaseRecord();
   // The rules are plain JavaScript, whose answers TypeScript reads one shape at a time; `until` is there when it is held.
   const decision: Json = releaseInstallDecide({ record: read.record, wanted, now: Date.now() });
@@ -391,21 +454,17 @@ async function handOff(wanted: Json, key: string): Promise<void> {
  * one catalog call: the second is told the claim is held. Answers what happened: `installed`, `failed` (with why and,
  * when Rancher refused the person, `refused`), `held` (another page has it) or `lost`.
  */
-export async function installByPress(wanted: { version: string; purpose: 'release' | 'rollback' }, extra: Record<string, string> = {}, gate: { held?: () => Promise<string[]> } = {}): Promise<{ outcome: string; why: string; refused?: string }> {
+export async function installByPress(wanted: { version: string; purpose: 'release' | 'rollback' }, extra: Record<string, string> = {}): Promise<{ outcome: string; why: string; refused?: string }> {
   if (CHANNEL === 'live') {
     return { outcome: 'lost', why: 'a live build installs nothing' };
   }
-  // Multi-user P2.13: a release whose chart names migrations it needs (`dev.rancher.io/needs-migration`) waits until
-  // GET /system/migrations answers each one applied (2.8): Finish the update first. `held` is the caller's read of
-  // which are not (finish-update.mjs's finishUpdateHeld). Going back is never held.
-  if (wanted.purpose === 'release' && gate.held) {
-    const held = await gate.held();
+  // The same gate as the hand-off's (releaseHeld): Finish the update first. Going back is never held.
+  const hold = await releaseHeld(wanted);
 
-    if (held.length) {
-      step('held', `${ wanted.version } needs ${ held.join(', ') } applied first`);
+  if (hold.held.length) {
+    step('held', `${ wanted.version } needs ${ hold.held.join(', ') } first`);
 
-      return { outcome: 'held', why: 'Finish this update before installing the next one.' };
-    }
+    return { outcome: 'held', why: hold.why };
   }
   const read = await readReleaseRecord();
   const decision: Json = releaseInstallDecide({ record: read.record, wanted: wanted as Json, now: Date.now() });

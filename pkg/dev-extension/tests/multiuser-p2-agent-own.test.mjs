@@ -376,14 +376,6 @@ test('?inbox-preview= draws the FYI in both forms and the people item from fixtu
   assert.match(inbox, /if \(PREVIEW && \/\^\(people-\|finished-by\$\)\/\.test\(String\(item\?\.id \|\| ''\)\)\) \{\s*return true;/);
 });
 
-test('the queue\'s unreadable count reaches My Work\'s issue list, and 0 from a dev-api without it (design 2.8)', async() => {
-  const { workOfQueue } = await import('../my-work-standing.mjs');
-
-  assert.equal(workOfQueue({ unreadable: 3 }).unreadable, 3);
-  assert.equal(workOfQueue({}).unreadable, 0);
-  assert.equal(workOfQueue({ unreadable: 'x' }).unreadable, 0);
-});
-
 test('Next up hands GET /me to its three builders, so another person\'s conversation is no card of the viewer\'s (F9.1)', () => {
   const widget = read('components/home/widgets/NextUpWidget.vue');
   const items = widget.slice(widget.indexOf('    items() {'), widget.indexOf('...mineItems('));

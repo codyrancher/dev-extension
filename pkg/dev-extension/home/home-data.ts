@@ -11,7 +11,7 @@
 // also how a queue that cannot be had says why (a push carries only answers).
 import { reactive, watch as watchVue } from 'vue';
 import { everyWhileShown } from '../read-pacing.mjs';
-import { readMyWorkQueue, refreshMyWorkQueue, watchMyWorkQueue, issuesByNumber } from '../github';
+import { readMyWorkQueue, refreshMyWorkQueue, watchMyWorkQueue, issuesByNumberRead } from '../github';
 import { queueSyncing, queueSyncRetry, QUEUE_SYNC_RETRY_MS, QUEUE_SYNC_MAX_MS } from '../my-work-standing.mjs';
 import {
   listAllWorkspaces, takeRegistrar, meNow, readMe,
@@ -73,6 +73,8 @@ export const home = reactive({
   setup:            null as SetupStatus | null,
   /** Issues followed by number, read for the ones the queue does not hand over. */
   followed:         [] as Json[],
+  /** How many of them the person's own token cannot read (GET /github/issues' `unreadable`, design 2.8). */
+  followedUnreadable: 0,
   /** Each repository's advisories and Dependabot pull requests, read on demand (dependabotOf). */
   dependabot:       {} as Record<string, { groups: Json[]; prs: Json[]; error: string; loaded: boolean; loading: boolean }>,
   /** The Dependabot reviews this person has started, by pull request number. */
@@ -266,9 +268,11 @@ export async function readFollowed(force = false): Promise<void> {
       (byRepo[repo] = byRepo[repo] || []).push(Number(number));
     }
   }
-  const lists = await Promise.all(Object.entries(byRepo).map(([repo, numbers]) => issuesByNumber(repo, numbers).catch(() => [])));
+  // A repository that could not be read says nothing of its issues: none drawn, and none counted as unreadable.
+  const reads = await Promise.all(Object.entries(byRepo).map(([repo, numbers]) => issuesByNumberRead(repo, numbers).catch(() => ({ issues: [], unreadable: 0 }))));
 
-  home.followed = lists.flat();
+  home.followed = reads.flatMap((read) => read.issues);
+  home.followedUnreadable = reads.reduce((sum, read) => sum + read.unreadable, 0);
 }
 
 function followedSource(): () => void {

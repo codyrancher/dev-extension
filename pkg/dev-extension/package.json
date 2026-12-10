@@ -1,7 +1,7 @@
 {
   "name": "dev-extension",
   "description": "Fix issues and review pull requests in workspaces with coding agents. Needs a single-node Rancher and an administrator; Workbench checks your cluster before it installs anything.",
-  "version": "0.3.900",
+  "version": "0.3.901",
   "private": false,
   "rancher": {
     "annotations": {

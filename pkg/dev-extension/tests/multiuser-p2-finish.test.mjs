@@ -344,9 +344,10 @@ test('a chart that needs steps applied is held until GET /system/migrations answ
   const install = read('release-install.ts');
   const press = install.slice(install.indexOf('export async function installByPress('), install.indexOf('\n}\n', install.indexOf('export async function installByPress(')));
 
-  assert.match(press, /if \(wanted\.purpose === 'release' && gate\.held\) \{\n\s+const held = await gate\.held\(\);/);
-  assert.ok(press.indexOf('await gate.held()') < press.indexOf('writeReleaseRecord('), 'held before any claim is written');
-  assert.match(read('release-updates.ts'), /const gate = needs\.length \? \{ held: async\(\) => finishUpdateHeld\(await readMigrations\(\), needs\) \} : \{\};\n\s+const out = await installByPress\(\{ version, purpose: 'release' \}, \{ listed: JSON\.stringify\(listed\) \}, gate\);/);
+  // Since the pm's R1 verification (B2) the hold is release-install's own (releaseHeld), asked by every road to an
+  // install before it claims: multiuser-p2-install-hold runs each.
+  assert.ok(press.indexOf('await releaseHeld(wanted)') > 0 && press.indexOf('await releaseHeld(wanted)') < press.indexOf('writeReleaseRecord('), 'held before any claim is written');
+  assert.match(read('release-updates.ts'), /const out = await installByPress\(\{ version, purpose: 'release' \}, \{ listed: JSON\.stringify\(listed\) \}\);/);
 });
 
 // ── The run, over a fake dev-api ──────────────────────────────────────────────────────────────────────────
