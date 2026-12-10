@@ -530,21 +530,46 @@ export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: 
    */
   const plain = direct ? path : uiAggDevApiPlainUrl(path);
   const forward = direct ? null : uiAggDevApiUrl(plain);
+  /*
+   * The aggregator's URL names the group the cluster serves it as, which install-names.ts may choose after this
+   * call began: so it is spelled when the request goes, and one sent to a group the page has since moved off is
+   * sent again to the chosen one. Its 404 would otherwise read as "no aggregator", and put every read of the
+   * page's life on the service proxy, which refuses them at enforce (a cluster that registered `.internal`).
+   */
+  const viaAggregator = async() => {
+    const sent = uiAggDevApiUrl(plain)?.url || '';
+
+    try {
+      return await devFetch(sent, { ...init, direct: true });
+    } catch (e) {
+      const chosen = uiAggDevApiUrl(plain)?.url || '';
+
+      if (chosen && chosen !== sent) {
+        return devFetch(chosen, { ...init, direct: true });
+      }
+      throw e;
+    }
+  };
 
   if (forward && write) {
     return uiAggDevApiWriteOr({
       method:        String(rest.method).toUpperCase(),
       route:         forward.route,
-      viaAggregator: () => devFetch(forward.url, { ...init, direct: true }),
-      viaFallback:   () => devFetch(plain, { ...init, direct: true }),
-      note:          notePageWrite,
+      // A write waits for the group as a read does: the first moments of a page make some (preferences).
+      viaAggregator: async() => {
+        await devApiReadsReady();
+
+        return viaAggregator();
+      },
+      viaFallback: () => devFetch(plain, { ...init, direct: true }),
+      note:        notePageWrite,
     });
   }
   if (forward) {
     return uiAggDevApiReadOr({
       route:         forward.route,
       ready:         devApiReadsReady,
-      viaAggregator: () => devFetch(forward.url, { ...init, direct: true }),
+      viaAggregator,
       viaFallback:   () => devFetch(plain, { ...init, direct: true }),
       note:          notePageRead,
     });
