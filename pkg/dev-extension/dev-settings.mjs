@@ -50,10 +50,10 @@ export const DEV_SETTINGS_KEYS = {
     env: 'DEV_SUSE_LAB', about: 'on or off: Show SUSE lab connections. Unset: on when one is connected',
   },
   devApiCallerProof: {
-    env: 'DEV_API_CALLER_PROOF', about: 'report or enforce: whether dev-api refuses a caller its route does not allow, or serves it and counts it on /system/calls. Unset: report',
+    env: 'DEV_API_CALLER_PROOF', about: 'report or enforce: whether dev-api refuses a caller its route does not allow, or serves it and counts it on /system/calls. Unset: enforce where ui-aggregator-api serves this cluster\'s pages, report elsewhere',
   },
   devApiWorkspaceProof: {
-    env: 'DEV_API_WORKSPACE_PROOF', about: 'compat, report or enforce: whether a workspace command without a proof acts as the workspace\'s owner on a person\'s route (compat, counted; report, counted as a refusal too) or as nobody. Unset: compat',
+    env: 'DEV_API_WORKSPACE_PROOF', about: 'compat, report or enforce: whether a workspace command without a proof acts as the workspace\'s owner on a person\'s route (compat, counted; report, counted as a refusal too) or as nobody. Unset: enforce where ui-aggregator-api serves this cluster\'s pages, compat elsewhere',
   },
 };
 

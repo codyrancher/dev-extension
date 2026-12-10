@@ -21,8 +21,20 @@ export const EXT_API_INSTALLATIONS = 'external-services-api-installations';
 export const EXT_API_PORT = 8080;
 /** Where the GitHub store's items are kept in the pod: the hostPath dev-api kept them on before B1. */
 export const EXT_API_STORE_MOUNT = '/github-store';
-/** Whether git and gh refuse a workspace command with no proof (multi-user P1.6b): `report` in this release. */
-export const EXT_API_GITHUB_PROOF = 'report';
+/**
+ * Whether git and gh refuse a workspace command with no proof (multi-user P1.6b): `enforce` from the third release
+ * (R3, phase1-plan-rev1.md's release order), `report` before it. A page load writes it into the Deployment and moves
+ * an install's weaker mode up to it (api.ts, ensureTemplate), so with nothing set by hand an upgraded install enforces.
+ */
+export const EXT_API_GITHUB_PROOF = 'enforce';
+/**
+ * The pod template's annotation an administrator sets a mode by, either way, which wins over the release's. A page
+ * load keeps the live template's annotations, so it outlasts every rewrite:
+ * kubectl -n dev-system patch deploy/external-services-api --type merge \
+ *   -p '{"spec":{"template":{"metadata":{"annotations":{"dev.rancher.io/github-proof":"report"}}}}}'
+ * and the same with `null` for the value to go back to the release's. The pod restarts onto it.
+ */
+export const EXT_API_GITHUB_PROOF_SET = 'dev.rancher.io/github-proof';
 
 /**
  * @param {{ namespace: string, workspacesHostPath: string, usersHostPath?: string }} options
@@ -115,9 +127,11 @@ export function extApiObjects({ namespace, workspacesHostPath, usersHostPath = N
                 { name: 'NODE_EXTRA_CA_CERTS', value: '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt' },
                 { name: 'GITHUB_STORE_DIR', value: `${ EXT_API_STORE_MOUNT }/items` },
                 // Whether git and gh refuse a workspace command with no proof (multi-user P1.6b): `report` answers and
-                // counts it on /system/credentials, `enforce` refuses. Back to report by hand:
-                // kubectl -n dev-system set env deploy/external-services-api DEV_CRED_GITHUB_PROOF=report
+                // counts it on /system/credentials, `enforce` refuses. The release's mode; a page load never puts a
+                // stronger one set here by hand back. Either way by hand: EXT_API_GITHUB_PROOF_SET's annotation,
+                // which reaches the pod as DEV_CRED_GITHUB_PROOF_SET ('' when it is not set) and wins.
                 { name: 'DEV_CRED_GITHUB_PROOF', value: EXT_API_GITHUB_PROOF },
+                { name: 'DEV_CRED_GITHUB_PROOF_SET', valueFrom: { fieldRef: { fieldPath: `metadata.annotations['${ EXT_API_GITHUB_PROOF_SET }']` } } },
               ],
               volumeMounts: [
                 { name: 'seed', mountPath: '/seed', readOnly: true },

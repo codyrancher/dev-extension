@@ -18,7 +18,7 @@
  * @typedef {object} MigrateP1PreviewsDeps
  * @property {(path: string, init?: object) => Promise<object>} k8s the apiserver, throwing with `status`; a PATCH is a merge patch
  * @property {() => Promise<{items: object[]}>} instances the AppInstances
- * @property {string} groupVersion ui-aggregator-api's `<group>/<version>` on this cluster (dev-api's DEV_UI_AGG_GROUP_VERSION)
+ * @property {string} groupVersion ui-aggregator-api's `<group>/<version>` on this cluster, '' when none is registered (agg-here.mjs)
  */
 
 /** The app a preview is (apps.ts PREVIEW_APP). */

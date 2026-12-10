@@ -123,9 +123,10 @@ test('I6: the drawer agent keeps working: its seed, its conversations, the lists
 });
 
 test('unset, the mode enforces only by default and only where the aggregator is; a set mode is the set mode', async() => {
-  assert.equal(ROUTE_GUARD_ENFORCE_BY_DEFAULT, false, 'report until the release that ships P1.4 (rev1, Edit 3)');
-  assert.equal(routeGuardMode(''), 'report');
-  assert.equal(routeGuardMode('', { local: true }), 'report', 'not by default yet');
+  assert.equal(ROUTE_GUARD_ENFORCE_BY_DEFAULT, true, 'enforcing by default since the release that ships P1.4 (rev1, Edit 3)');
+  assert.equal(routeGuardMode(''), 'report', 'not known to be where the aggregator is');
+  assert.equal(routeGuardMode('', { local: true }), 'enforce');
+  assert.equal(routeGuardMode('', { local: true, byDefault: false }), 'report', 'before that release');
   assert.equal(routeGuardMode('', { local: true, byDefault: true }), 'enforce');
   assert.equal(routeGuardMode('', { local: false, byDefault: true }), 'report', 'downstream only reports (decision 5)');
   assert.equal(routeGuardMode('report', { local: true, byDefault: true }), 'report', 'the way back in');
@@ -165,7 +166,7 @@ test('unset, the mode enforces only by default and only where the aggregator is;
   // A guard that does not enforce by default never asks, and never warns.
   let never = 0;
   const quiet = routeGuardFor({
-    classify: (req) => req.caller, objectOf: async() => ({}), ownerUser: async() => '', tables: () => TABLES, local: async() => { never += 1; return true; },
+    classify: (req) => req.caller, objectOf: async() => ({}), ownerUser: async() => '', tables: () => TABLES, local: async() => { never += 1; return true; }, byDefault: false, workspaceByDefault: false,
   });
 
   quiet.enforcing();
@@ -183,5 +184,6 @@ test('the health check asks for attention while report mode is the way back in, 
 });
 
 test('server.mjs asks whether the aggregator is here by its group, and a 503 is an aggregator that is there', () => {
-  assert.ok(server.includes("local:     async() => !!UI_AGG_HEALTH_GROUP && k8s(`/apis/${ UI_AGG_HEALTH_GROUP }`).then(() => true, (e) => Number(e?.status) === 503),"));
+  // The group itself, from discovery when dev-api's Deployment predates the variable: tests/multiuser-p1-agg-group.test.mjs.
+  assert.ok(server.includes('local:     async() => [200, 503].includes((await aggHere()).status),'));
 });

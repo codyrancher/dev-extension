@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import {
   informerFor, informerSoon, informerBackoff, informerLines, informerDiff, informerExpired, informerKey, INFORMER_TIMEOUT_S,
 } from '../dev-api/informer.mjs';
-import { terminalsToRepair } from '../dev-api/workspace-setup.mjs';
+import { terminalsToRepair, terminalRepairOutcome } from '../dev-api/workspace-setup.mjs';
 import { singleFlight } from '../dev-api/housekeeping.mjs';
 import { automationWriteNameOk } from '../dev-api/automation-writes.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
@@ -601,6 +601,7 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     informerSoon,
     singleFlight,
     terminalsToRepair,
+    terminalRepairOutcome,
     INSTANCES,
     APPS:               '/apis/appsplus.io/v1alpha1/apps',
     // Step 11's render check, which these events ask for; run for real in tests/refactor-step11.test.mjs.
@@ -624,6 +625,8 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     REGISTRAR:          'dev-workspaces',
     DOWNSTREAM_STATE:   'dev-workspaces-downstream',
     WS_TERMINAL_MAP:    'dev-terminal',
+    AGENT_NAMESPACE:    'dev-agents',
+    AGENT_SEED_MAP:     'agent',
     // No file asked for, so a deleted map is what is repaired here; a map lacking a file is
     // tests/multiuser-p1-terminal-repair.test.mjs's.
     WS_TERMINAL_FILES:  [],
@@ -644,7 +647,12 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     workspaceMoved:     (name) => said.moved.push(name),
     kickStatusTick:     () => said.kicks++,
     toolsMoved:         (ws) => said.tools.push(ws),
-    wsFinishNamespace:  async(name) => said.finished.push(name),
+    // As the real one, it answers the files the agent seed lacked: none.
+    wsFinishNamespace:  async(name) => {
+      said.finished.push(name);
+
+      return [];
+    },
     console:            { log: () => {}, error: () => {} },
     // Step 17: the registrar's rows and the status tick's list say what each workspace is for.
     identityOf,
@@ -1045,8 +1053,8 @@ test('dev-api\'s ClusterRole may watch exactly what it watches', () => {
   for (const p of [/path: +INSTANCES/, /path: +'\/api\/v1\/namespaces'/, /path: +'\/apis\/apps\/v1\/deployments'/, /path: +'\/api\/v1\/pods'/, /path: +'\/api\/v1\/configmaps'/, /configmaps`/, /path: APPS/]) {
     assert.match(wiring, p);
   }
-  // Eight since step 10, and the Apps since step 11.
-  assert.equal((wiring.match(/kube\.add\(/g) || []).length, 9);
+  // Eight since step 10, the Apps since step 11, and the agent pod's seed since R1 (tests/multiuser-p1-terminal-repair.test.mjs).
+  assert.equal((wiring.match(/kube\.add\(/g) || []).length, 10);
   assert.ok(can('appsplus.io', 'apps', 'watch'), 'watch apps (step 11)');
 });
 

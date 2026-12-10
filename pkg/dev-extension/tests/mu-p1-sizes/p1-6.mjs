@@ -43,4 +43,6 @@
 // the session until the proof key turns. workspace-proof.mjs +160, in both services (devApi 44,594); ext-api's
 // credential-service.mjs +204, CRED_REUSE_DEV_API and lastReuse's `devApi` (extApi 17,219). P1.6c's proxy is in
 // seed/dev-proof, in none of the three.
-export default { devApi: 44_594, aggregator: 0, extApi: 17_219 };
+// R3's flip (builder C, 2026-12-09), against 4bad056ea3: ext-api's mode from credGithubProofMode, an explicit setting
+// over the release's. credential-service.mjs +187, ext-api/server.mjs -82 (extApi 17,324).
+export default { devApi: 44_594, aggregator: 0, extApi: 17_324 };

@@ -19,4 +19,10 @@
 //   asked in the background and held a minute, ROUTE_GUARD_ENFORCE_BY_DEFAULT, and `warn` on its recent counts);
 //   system-health.mjs 261 (the warning and its attention); server.mjs 147 (`local`, the aggregator's group asked).
 // - aggregator 0, extApi 0.
-export default { devApi: 1_400, aggregator: 0, extApi: 0 };
+//
+// The flip (builder A, 2026-12-09; the default R3 ships, phase1-plan-rev1.md Edit 3): both unset modes enforce where
+// the aggregator is. devApi 550 (510 measured against 4bad056ea3): route-guard.mjs 366
+// (ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT, the workspace mode's default asked where the aggregator is, both
+// constants on); dev-settings.mjs 144 (the two settings say what unset means now). extApi 200 (144 measured):
+// external-services-api ships dev-settings.mjs too.
+export default { devApi: 1_950, aggregator: 0, extApi: 200 };

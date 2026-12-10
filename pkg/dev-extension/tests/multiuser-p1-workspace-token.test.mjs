@@ -35,7 +35,7 @@ import {
 import {
   proofMint, proofKeyParse, proofKeyMake, PROOF_HEADER, PROOF_KEY_MOUNT, PROOF_KEY_SECRET,
 } from '../workspace-proof.mjs';
-import { extApiObjects } from '../ext-api-install.mjs';
+import { extApiObjects, EXT_API_GITHUB_PROOF } from '../ext-api-install.mjs';
 import { callerAuth, CALLER_AUTH_AUDIENCE } from '../ext-api/caller-auth.mjs';
 import { extHttpHandler } from '../ext-api/ext-http.mjs';
 import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
@@ -385,7 +385,7 @@ test('the route is documented, and the shipped service checks the proof with its
 
   assert.deepEqual(mount, { name: 'proof-key', mountPath: PROOF_KEY_MOUNT, readOnly: true });
   assert.deepEqual(volume, { name: 'proof-key', secret: { secretName: PROOF_KEY_SECRET, optional: true, defaultMode: 0o400 } });
-  assert.deepEqual(pod.containers[0].env.find((e) => e.name === 'DEV_CRED_GITHUB_PROOF'), { name: 'DEV_CRED_GITHUB_PROOF', value: 'report' });
+  assert.deepEqual(pod.containers[0].env.find((e) => e.name === 'DEV_CRED_GITHUB_PROOF'), { name: 'DEV_CRED_GITHUB_PROOF', value: EXT_API_GITHUB_PROOF });
 });
 
 // ── The helper ──────────────────────────────────────────────────────────────────────────────────

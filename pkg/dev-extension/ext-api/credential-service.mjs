@@ -49,6 +49,15 @@ export const CRED_TICKET_MAX = 4096;
 export const CRED_REUSE_DEV_API = 'dev-api still takes the session the first use was given; rotate the proof key (POST /system/proof-key/rotate) to end it there';
 /** Whether git, gh and whoami ask for the proof (P1.6b): `report` answers and counts, `enforce` refuses. */
 export const CRED_GITHUB_PROOF_MODES = ['report', 'enforce'];
+
+/**
+ * The mode external-services-api runs in, from its environment (ext-api-install.mjs): an administrator's explicit
+ * setting (`DEV_CRED_GITHUB_PROOF_SET`, from the pod template's annotation, which no page load rewrites) when it
+ * is a mode, else the release's (`DEV_CRED_GITHUB_PROOF`), else `report`.
+ */
+export function credGithubProofMode(env = {}) {
+  return [env.DEV_CRED_GITHUB_PROOF_SET, env.DEV_CRED_GITHUB_PROOF].find((mode) => CRED_GITHUB_PROOF_MODES.includes(mode)) || 'report';
+}
 /** The only host this service has a credential for. Anything else git asks about gets an empty answer. */
 export const CRED_HOST = 'github.com';
 /** What GitHub takes as the user name with a token when the token's own login is not known. */

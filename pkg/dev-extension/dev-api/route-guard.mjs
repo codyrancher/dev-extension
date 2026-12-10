@@ -20,9 +20,9 @@
 //
 // The mode is what the cluster says (DEV_API_CALLER_PROOF, then the dev-settings key devApiCallerProof). Unset, it
 // is `enforce` where ui-aggregator-api serves this cluster's pages and `report` elsewhere (P1.4; a downstream
-// cluster's dev-api only reports until phase 5), once ROUTE_GUARD_ENFORCE_BY_DEFAULT says so; until the release
-// that ships P1.4 it does not, and unset is `report` everywhere. Past that, `report` where the aggregator is, is the
-// way back in for a person the guard shut out, and the health check says so for as long as it lasts. In report mode nothing is refused and nothing waits: the decision is made beside the request
+// cluster's dev-api only reports until phase 5), as ROUTE_GUARD_ENFORCE_BY_DEFAULT says since the release that
+// ships P1.4. `report` where the aggregator is, is the way back in for a person the guard shut out, and the health
+// check says so for as long as it lasts. In report mode nothing is refused and nothing waits: the decision is made beside the request
 // and only counted, by class, route and where the caller stands, for /system/calls and the health check, so the
 // count can be read for a release before anything is refused. An unproven caller's refusal is a 401 that never
 // carries `callerRefused`: the aggregator reads that marker as a refusal of its own token and would answer 503,
@@ -31,10 +31,12 @@
 // A workspace's pod is not a person (designs/multi-user/phase1-plan-rev1.md, Edit 5). On a person's route it acts
 // as the person a proof in `x-dev-proof` names (P1.6c: caller-class.mjs checks it), and without one, or with one
 // that does not hold, as the setting
-// DEV_API_WORKSPACE_PROOF (then devApiWorkspaceProof) says: `compat`, the phase 1 default, as the Installation's
-// owner, each such call counted in `workspaceCompat`; `report`, the same and counted as a would-be refusal too, so
-// the count before enforcing reads like every other; `enforce`, as nobody. The proof's header is reserved: nothing
-// here counts or keeps it, and dev-api never passes it to agents-api or the aggregator.
+// DEV_API_WORKSPACE_PROOF (then devApiWorkspaceProof) says: `compat` as the Installation's owner, each such call
+// counted in `workspaceCompat`; `report`, the same and counted as a would-be refusal too, so the count before
+// enforcing reads like every other; `enforce`, as nobody. Unset, it is `enforce` where the aggregator is and `compat`
+// elsewhere, as ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT says since the release that ships P1.6c's enforce, when every
+// local tree's dev-shell asks for a proof; a downstream workspace's dev-shell asks for none until phase 5. The proof's
+// header is reserved: nothing here counts or keeps it, and dev-api never passes it to agents-api or the aggregator.
 //
 // The one rule that differs from phase to phase is routeGuardAdminPasses; phase 2 replaces it there.
 //
@@ -46,8 +48,10 @@ import { OBJECT_OWNER_KINDS } from './object-owner.mjs';
 export const ROUTE_GUARD_CLASS = /^(?:h|a|s|w(?::ws[1-9])?|p(?::(?:ws|conv|tool|prefs|auto|share|media)[1-9])?)$/;
 /** The modes. */
 export const ROUTE_GUARD_MODES = ['report', 'enforce'];
-/** Whether an unset mode enforces where the aggregator is (P1.4). Off until R2 ships it (phase1-plan-rev1.md, Edit 3). */
-export const ROUTE_GUARD_ENFORCE_BY_DEFAULT = false;
+/** Whether an unset mode enforces where the aggregator is (P1.4). On since R2 ships it (phase1-plan-rev1.md, Edit 3). */
+export const ROUTE_GUARD_ENFORCE_BY_DEFAULT = true;
+/** Whether an unset workspace mode enforces where the aggregator is (P1.6c). On since R3 ships it (Edit 3). */
+export const ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT = true;
 /** How long whether the aggregator is here is believed. */
 export const ROUTE_GUARD_LOCAL_MS = 60_000;
 /** What a workspace's pod is on a person's route without a proof; anything else is compat. */
@@ -77,11 +81,11 @@ export function routeGuardMode(value, { local = false, byDefault = ROUTE_GUARD_E
   return ROUTE_GUARD_MODES.includes(mode) ? mode : byDefault && local === true ? 'enforce' : 'report';
 }
 
-/** The workspace mode a setting asks for. */
-export function routeGuardWorkspaceMode(value) {
+/** The workspace mode a setting asks for; unset, enforce only by default and only where the aggregator is (`local`). */
+export function routeGuardWorkspaceMode(value, { local = false, byDefault = ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT } = {}) {
   const mode = String(value || '').trim();
 
-  return ROUTE_GUARD_WORKSPACE_MODES.includes(mode) ? mode : 'compat';
+  return ROUTE_GUARD_WORKSPACE_MODES.includes(mode) ? mode : byDefault && local === true ? 'enforce' : 'compat';
 }
 
 /**
@@ -197,7 +201,7 @@ export function routeGuardRule(caller, parsed, object = null) {
  */
 export function routeGuardFor({
   classify, objectOf, ownerUser, tables, setting = () => '', workspaceSetting = () => '', local = async() => false, byDefault = ROUTE_GUARD_ENFORCE_BY_DEFAULT,
-  shape = (p) => p, now = () => Date.now(), log = () => {},
+  workspaceByDefault = ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT, shape = (p) => p, now = () => Date.now(), log = () => {},
 }) {
   const seen = {};
   const counted = new Map();
@@ -226,7 +230,7 @@ export function routeGuardFor({
     return here.value;
   }
   const mode = () => routeGuardMode(setting(), { local: byDefault && hereNow(), byDefault });
-  const workspaceMode = () => routeGuardWorkspaceMode(workspaceSetting());
+  const workspaceMode = () => routeGuardWorkspaceMode(workspaceSetting(), { local: workspaceByDefault && hereNow(), byDefault: workspaceByDefault });
 
   /** The caller of a request, classified once however many checks ask. */
   function callerFor(req) {

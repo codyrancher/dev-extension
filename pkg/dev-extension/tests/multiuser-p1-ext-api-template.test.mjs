@@ -6,6 +6,8 @@
 //   ext-api-install.mjs has them, and nothing else of it touched;
 // - an identical one, however the apiserver filled in its defaults, is left alone, and so is a later release's;
 // - a proof mode an administrator tightened by hand (DEV_CRED_GITHUB_PROOF=enforce) is never put back to report;
+// - R3's flip: an install from before it enforces with nothing set by hand, and a mode set explicitly by the pod
+//   template's annotation (EXT_API_GITHUB_PROOF_SET) wins either way and outlasts the rewrite;
 // - ensureExternalServicesApi rolls onto a new source only when the rewrite did not already.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +16,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { extApiObjects, EXT_API_NAME } from '../ext-api-install.mjs';
+import {
+  extApiObjects, EXT_API_NAME, EXT_API_GITHUB_PROOF, EXT_API_GITHUB_PROOF_SET,
+} from '../ext-api-install.mjs';
+import { credGithubProofMode } from '../ext-api/credential-service.mjs';
 import { PROOF_KEY_MOUNT, PROOF_KEY_SECRET } from '../workspace-proof.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -78,6 +83,9 @@ function asServed(body = BODY, { labels = { app: EXT_API_NAME } } = {}) {
   });
   Object.assign(container, { imagePullPolicy: 'IfNotPresent', resources: {}, terminationMessagePath: '/dev/termination-log', terminationMessagePolicy: 'File' });
   container.ports[0].protocol = 'TCP';
+  for (const e of container.env.filter((x) => x.valueFrom?.fieldRef)) {
+    e.valueFrom.fieldRef.apiVersion = 'v1';
+  }
   Object.assign(container.readinessProbe, {
     timeoutSeconds: 1, successThreshold: 1, failureThreshold: 3,
   });
@@ -211,7 +219,7 @@ test('a difference the release makes is one: another image, a mount\'s path, a m
 });
 
 test('a proof mode tightened by hand stays tightened: enforce is never put back to report, and a release that enforces reaches every install', async() => {
-  assert.equal(envOf(BODY, 'DEV_CRED_GITHUB_PROOF'), 'report', 'this release\'s default (ext-api-install.mjs)');
+  assert.equal(envOf(BODY, 'DEV_CRED_GITHUB_PROOF'), EXT_API_GITHUB_PROOF, 'this release\'s default (ext-api-install.mjs)');
   // Identical but for enforce: nothing written.
   const same = rig(setEnv(asServed(), 'DEV_CRED_GITHUB_PROOF', 'enforce'));
 
@@ -235,7 +243,7 @@ test('a proof mode tightened by hand stays tightened: enforce is never put back 
   const odd = rig(setEnv(asServed(), 'DEV_CRED_GITHUB_PROOF', 'nonsense'));
 
   assert.equal(await (await pageModule()).ensureTemplate(NS, EXT_API_NAME, BODY), true);
-  assert.equal(envOf(odd.live, 'DEV_CRED_GITHUB_PROOF'), 'report');
+  assert.equal(envOf(odd.live, 'DEV_CRED_GITHUB_PROOF'), EXT_API_GITHUB_PROOF);
   // Only proof modes: another env value set by hand is the release's again.
   const port = rig(setEnv(asServed(), 'PORT', '9090'));
 
@@ -302,4 +310,69 @@ test('ensureExternalServicesApi: the source, then the template, and a roll only 
   for (const [name, order] of Object.entries(modes)) {
     assert.ok(order.includes(envOf(BODY, name)), name);
   }
+});
+
+/** The mode the pod runs in, as the kubelet hands it the environment: a value as written, a fieldRef from the template's annotations. */
+function podMode(deployment) {
+  const annotations = deployment.spec.template.metadata?.annotations || {};
+  const env = {};
+
+  for (const e of deployment.spec.template.spec.containers[0].env) {
+    const field = e.valueFrom?.fieldRef?.fieldPath?.match(/^metadata\.annotations\['([^']+)'\]$/);
+
+    env[e.name] = field ? (annotations[field[1]] ?? '') : e.value;
+  }
+
+  return credGithubProofMode(env);
+}
+
+/** The Deployment the second release (R2) left: `report` as its mode, and no explicit setting in its environment. */
+function fromR2() {
+  const live = asServed();
+  const container = live.spec.template.spec.containers[0];
+
+  container.env = container.env.filter((e) => e.name !== 'DEV_CRED_GITHUB_PROOF_SET');
+  setEnv(live, 'DEV_CRED_GITHUB_PROOF', 'report');
+
+  return live;
+}
+
+const explicit = (live, mode) => {
+  live.spec.template.metadata.annotations = { ...live.spec.template.metadata.annotations, [EXT_API_GITHUB_PROOF_SET]: mode };
+
+  return live;
+};
+
+test('R3: with nothing set by hand an upgraded install enforces; a mode set explicitly wins either way and outlasts the rewrite', async() => {
+  assert.equal(podMode(asServed()), 'enforce', 'a new install');
+  // Upgraded from R2, nothing set by hand: rewritten once, and it enforces.
+  const plain = rig(fromR2());
+
+  assert.equal(podMode(plain.live), 'report', 'R2\'s mode before the page load');
+  assert.equal(await (await pageModule()).ensureTemplate(NS, EXT_API_NAME, BODY), true);
+  assert.equal(podMode(plain.live), 'enforce');
+  assert.deepEqual(plain.live.spec.template.spec, BODY.spec.template.spec);
+
+  // Upgraded from R2 with report set explicitly: the rewrite adds the setting's variable, keeps the annotation, and
+  // the pod stays at report.
+  const kept = rig(explicit(fromR2(), 'report'));
+
+  assert.equal(await (await pageModule()).ensureTemplate(NS, EXT_API_NAME, BODY), true);
+  assert.equal(kept.live.spec.template.metadata.annotations[EXT_API_GITHUB_PROOF_SET], 'report');
+  assert.equal(kept.live.spec.template.metadata.annotations['dev.rancher.io/restarted-at'], '2026-12-08T01:40:00.000Z');
+  assert.equal(podMode(kept.live), 'report');
+
+  // Set explicitly on a current install: nothing to rewrite, and the setting stands; and either way.
+  for (const mode of ['report', 'enforce']) {
+    const current = rig(explicit(asServed(), mode));
+
+    assert.equal(await (await pageModule()).ensureTemplate(NS, EXT_API_NAME, BODY), false, mode);
+    assert.deepEqual(writes(current), []);
+    assert.equal(podMode(current.live), mode);
+  }
+  // The explicit setting is the annotation: `kubectl set env ...=report` by hand is put back to the release's.
+  const env = rig(setEnv(asServed(), 'DEV_CRED_GITHUB_PROOF', 'report'));
+
+  assert.equal(await (await pageModule()).ensureTemplate(NS, EXT_API_NAME, BODY), true);
+  assert.equal(podMode(env.live), 'enforce');
 });

@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.899",
+    "date": "2026-12-10",
+    "summary": "Fixes the health check showing Workbench's own API as unknown on older installs."
+  },
+  {
     "version": "0.3.898",
     "date": "2026-12-10",
     "summary": "Fixes starting a conversation from a workspace, which 0.3.896 broke. 0.3.897 carried the same fix but could not be installed."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.869",
     "date": "2026-11-30",
     "summary": "Sample prompts open in their own chat tab, setup progress omits time estimates, and the Focus deck is removed."
-  },
-  {
-    "version": "0.3.868",
-    "date": "2026-11-29",
-    "summary": "Setting Dev up, updating it and connecting your accounts are guided step by step, and Next up, reviews and chat windows are easier to work in."
   }
 ];
 
