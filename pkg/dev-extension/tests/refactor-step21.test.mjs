@@ -897,7 +897,8 @@ test('the sizes: dev-api as sent under its budget and grown by step 21\'s pieces
   // About 515,700 with main's workspace start merged in (2026-12-10): main's own growth (about 4,850, for which main
   // moved its line from 445,000 to 450,000) took it past 515,000, so its line moved by main's same 5,000, to 520,000.
   // The budget is 900,000.
-  assert.ok(devApiAsSent() < 520_000, 'about 318,000 as step 17 left it, about 332,600 since live dev\'s Phase 5a, about 348,400 since its Phase 5b, about 358,600 since its Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace\'s start (2026-12-09)');
+  // Multi-user phase 2's soft line (decision 5), as P2.0 moved the six live dev pins to.
+  assert.ok(devApiAsSent() < 590_000, 'about 318,000 as step 17 left it, about 332,600 since live dev\'s Phase 5a, about 348,400 since its Phase 5b, about 358,600 since its Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace\'s start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it');
   const devSource = devApiSource();
   const share = step21Share(devSource);
 

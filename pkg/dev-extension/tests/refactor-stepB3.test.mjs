@@ -1197,7 +1197,7 @@ test('the version: the service says 3 or later and serves the credentials from 3
     assert.ok(EXT_OPENAPI.paths[p]?.[verb], `${ verb } ${ p }`);
   }
   assert.ok(extHttpRoutes({}, {}, {}, {}, {}, {}).some(([m, re]) => m === 'GET' && re.test('/system/credentials')));
-  assert.match(slice('async function externalServicesStatus('), /credentials: await extServices\.call\('\/system\/credentials', \{ owner: '', what: 'credentials' \}\)/);
+  assert.match(slice('async function externalServicesStatus('), /credentials: await extServices\.call\('\/system\/credentials', \{ service: true, what: 'credentials' \}\)/);
 });
 
 test('both size budgets hold', () => {

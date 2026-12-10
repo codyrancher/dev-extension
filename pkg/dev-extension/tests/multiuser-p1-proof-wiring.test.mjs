@@ -296,7 +296,8 @@ test('the health check asks for attention once a ticket was used twice, and says
   assert.equal(systemHealthOf({ credentials }).attention, 1);
   assert.equal(systemHealthOf({ credentials: { proofs: { redeemed: 9, reused: 0 } } }).attention, 0);
   assert.equal(systemHealthProofs({ error: 'external-services-api could not be reached' }), null, 'not read is not a warning');
-  assert.ok(server.includes("maybe(extServices.call('/system/credentials', { owner: '', what: 'credentials' })),"));
+  // The service's own count, which names no person (multi-user P2.4).
+  assert.ok(server.includes("maybe(extServices.call('/system/credentials', { service: true, what: 'credentials' })),"));
 });
 
 test('server.mjs: the broker among the terminal files, the Rancher helper in every tree, setup under the proof, and the proof never logged', () => {

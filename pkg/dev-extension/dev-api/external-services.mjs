@@ -7,7 +7,10 @@
 // service's audience (the TokenRequest API, on its own ServiceAccount), whose owner the service checks
 // with a TokenReview; and the two headers that say whose token - GitHub's, Jira's, Confluence's - the
 // call is made with: `x-dev-owner`, the person dev-api placed its caller as, and
-// `x-dev-secret-owner`, dev-api's DEV_SECRET_OWNER.
+// `x-dev-secret-owner`, dev-api's DEV_SECRET_OWNER, which R1 of multi-user phase 2 still sends and R2 drops.
+// Since phase 2 a call that names no person is refused here, before anything is sent (I4): the service
+// would have answered it with the standing owner's token. A call that carries nobody's data (the service's
+// own counts, its change stream) says so with `service`, and goes with no person.
 //
 // The service is installed by the same page load that rolls dev-api onto this code, so there is a
 // window - seconds, usually - in which dev-api is up and it is not, or is and still runs the release
@@ -81,6 +84,16 @@ export function extServicesRetry(previousMs, lastedMs) {
 }
 
 /**
+ * The refusal of a call that names no person (multi-user I4), made before any token is minted or any
+ * request sent: `noPerson` on it, a 409, since the call is one a person has to be named for.
+ */
+export function extServicesNoPerson(what = 'github') {
+  return Object.assign(new Error(`No person: ${ EXT_SERVICES_NAMES[what] || what } runs only for someone, and this call names nobody.`), {
+    status: 409, noPerson: true,
+  });
+}
+
+/**
  * The 503 a call answers while the service cannot be reached, marked so the loops can tell it from
  * the outside service's own; `what` names the one it was for.
  */
@@ -142,6 +155,7 @@ export function extServicesClient({
     lastError:  '',
     errorAt:    0,
     calls:      0,
+    refused:    0,
     stream:     {
       open: false, since: 0, frames: 0, frameAt: 0, ended: '', endedAt: 0,
     },
@@ -191,10 +205,19 @@ export function extServicesClient({
     }
   }
 
-  /** One request, as a Response the service answered; anything else is `extServicesUnavailable`. */
+  /**
+   * One request, as a Response the service answered; anything else is `extServicesUnavailable`. `owner` is the
+   * person it is for, and one with none is refused unless it is the `service`'s own.
+   */
   async function request(path, {
-    method = 'GET', body, bytes, owner = '', timeoutMs = 60_000, accept = 'application/json', signal, what = 'github',
+    method = 'GET', body, bytes, owner, timeoutMs = 60_000, accept = 'application/json', signal, what = 'github', service = false,
   } = {}) {
+    const person = String(owner || '');
+
+    if (!service && !person) {
+      held.refused++;
+      throw extServicesNoPerson(what);
+    }
     const token = await bearer(what);
     let resp;
 
@@ -203,10 +226,9 @@ export function extServicesClient({
       resp = await fetchFn(`${ url }${ path }`, {
         method,
         headers: {
-          authorization:        `Bearer ${ token }`,
+          authorization: `Bearer ${ token }`,
           accept,
-          'x-dev-owner':        String(owner || ''),
-          'x-dev-secret-owner': String(secretOwner || ''),
+          ...(service ? {} : { 'x-dev-owner': person, 'x-dev-secret-owner': String(secretOwner || '') }),
           ...(bytes !== undefined ? { 'content-type': 'application/octet-stream' } : body !== undefined ? { 'content-type': 'application/json' } : {}),
         },
         body:   bytes !== undefined ? bytes : body !== undefined ? JSON.stringify(body) : undefined,
@@ -323,7 +345,7 @@ export function extServicesClient({
     const run = async() => {
       try {
         quiet();
-        const resp = await request(path, { accept: 'text/event-stream', signal: stop.signal });
+        const resp = await request(path, { accept: 'text/event-stream', signal: stop.signal, service: true });
 
         if (!resp.ok || !resp.body) {
           await resp.body?.cancel().catch(() => {});
@@ -407,6 +429,7 @@ export function extServicesClient({
       lastError:      held.lastError,
       errorAt:        iso(held.errorAt),
       calls:          held.calls,
+      noPerson:       held.refused,
       stream:         {
         open: held.stream.open, since: iso(held.stream.open && held.stream.since), frames: held.stream.frames, frameAt: iso(held.stream.frameAt), ended: held.stream.ended, endedAt: iso(held.stream.endedAt),
       },

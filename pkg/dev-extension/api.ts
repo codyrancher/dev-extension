@@ -33,7 +33,9 @@ import {
   UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_CLOUD_NAMESPACE, UI_AGG_STREAMERS, UI_AGG_GROUP_VERSION,
   UI_AGG_ANSWERED_HEADER, UI_AGG_INSTALLATION_VALUES, UI_AGG_VALUES_ANNOTATION, UI_AGG_VALUES_PREFIX,
 } from './ui-aggregator-api/names.mjs';
-import { NODE_AGENT, NODE_BROWSER } from './node-folders.mjs';
+import {
+  NODE_AGENT, NODE_BROWSER, nodeUsersOnPod, nodeUsersMissing,
+} from './node-folders.mjs';
 import { UI_AGG_SERVER } from './ui-aggregator-api.generated';
 import {
   uiAggReadOr, uiAggRegistrarOf, uiAggStatusesOf, UI_AGG_WORKSPACES_PATH, UI_AGG_STATUSES_PATH,
@@ -45,7 +47,9 @@ import { uiAggGroupReady } from './ui-aggregator-group.mjs';
 // A cycle (install-names.ts reads through devFetch), used only inside a function, after both have loaded.
 import { whenInstallNamesKnown } from './install-names';
 import { uiAggOwnerName } from './ui-aggregator-api/owner-name.mjs';
-import { notePageRead, notePageWrite, setReleasePinProbe } from './page-calls';
+import {
+  countPageCall, notePageRead, notePageWrite, setReleasePinProbe,
+} from './page-calls';
 import { AGENT_SEED } from './agent-seed.generated';
 import { identityOf, identityRow } from './workspace-identity.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
@@ -2240,6 +2244,12 @@ const SECRET_KIND_LABEL = 'dev.rancher.io/kind';
 const SECRET_OWNER_LABEL = 'dev.rancher.io/owner';
 
 let secretOwner = '';
+/**
+ * The name the page gave the person before multi-user phase 2, when it differs from `secretOwner`: their first
+ * principal's, `github-user---<n>` for someone who signed in with GitHub. Their store and preferences can still be
+ * under it until Finish copies them (P2.3), so personDocOwner looks there second. '' for everyone else.
+ */
+let legacyOwner = '';
 
 /**
  * A principal id, as something a Secret can actually be named after: the rule is
@@ -2254,16 +2264,24 @@ const sanitiseOwner = uiAggOwnerName;
  */
 let secretOwnerReading: Promise<string> | null = null;
 
-/** Who is asking, from Rancher's own answer, cached for the life of the page; an empty answer is read again next time. */
+/**
+ * Who is asking, from Rancher's own answer, cached for the life of the page; an empty answer is read again next time.
+ *
+ * Always `local---<user id>` (multi-user I2), the name dev-api and the aggregator give the same person, since every
+ * Rancher user has that local principal whichever provider they signed in with. It was the first principal's until
+ * phase 2, which for someone who signed in with GitHub is not the local one.
+ */
 export async function currentOwner(): Promise<string> {
   if (secretOwner) {
     return secretOwner;
   }
 
   secretOwnerReading ||= devFetch('/v3/users?me=true').catch(() => null).then((me) => {
-    const principal = me?.data?.[0]?.principalIds?.[0] || me?.data?.[0]?.id || '';
+    const user = me?.data?.[0];
+    const first = user?.principalIds?.[0] ? sanitiseOwner(user.principalIds[0]) : '';
 
-    secretOwner = sanitiseOwner(principal);
+    secretOwner = user?.id ? sanitiseOwner(`local://${ user.id }`) : '';
+    legacyOwner = first !== secretOwner ? first : '';
 
     return secretOwner;
   }).finally(() => {
@@ -2274,7 +2292,49 @@ export async function currentOwner(): Promise<string> {
 }
 
 async function secretStoreName(): Promise<string> {
-  return `dev-secrets-${ await currentOwner() }`;
+  return `dev-secrets-${ await personDocOwner('secrets', 'dev-secrets-') }`;
+}
+
+/** Which of a person's documents personDocOwner has looked for, by `<kind>/<prefix>`, once per page. */
+const docOwners = new Map<string, Promise<string>>();
+
+/**
+ * The owner name the person's own document in dev-system is under: `secrets` and `dev-secrets-` for their store,
+ * `configmaps` and `dev-prefs-` for their preferences. The canonical name, or for someone with a legacy name (above)
+ * that one while only it exists, so nothing they saved before phase 2 goes missing until Finish copies it (P2.1). A
+ * local user makes no read for it. Each answer that is the legacy name is counted as `borrowed:legacyPlace <prefix>`
+ * in `window.__devCalls`, the page's half of the services' `borrowed`, which R2 needs at zero.
+ */
+async function personDocOwner(kind: 'secrets' | 'configmaps', prefix: string): Promise<string> {
+  const owner = await currentOwner();
+  const legacy = legacyOwner;
+  const key = `${ kind }/${ prefix }`;
+
+  if (!owner || !legacy) {
+    return owner;
+  }
+  if (!docOwners.has(key)) {
+    const has = (name: string) => devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/v1/${ kind }/${ DEV_SYSTEM_NAMESPACE }/${ prefix }${ name }`)
+      .then(() => true, (e: Json) => (e?.status === 404 ? false : Promise.reject(e)));
+
+    docOwners.set(key, (async() => {
+      try {
+        return (await has(owner) || !await has(legacy)) ? owner : legacy;
+      } catch {
+        // Only a 404 says a document is not there. Any other failure decides nothing, so the next ask looks again.
+        docOwners.delete(key);
+
+        return owner;
+      }
+    })());
+  }
+  const chosen = await (docOwners.get(key) as Promise<string>);
+
+  if (chosen !== owner) {
+    countPageCall(`borrowed:legacyPlace ${ prefix }`);
+  }
+
+  return chosen;
 }
 
 /**
@@ -2365,7 +2425,7 @@ export async function saveSecrets(changes: Record<string, string>): Promise<void
   // replaced. Cleared before the write as well as after, so a read that races it still misses.
   forgetSecretStore();
 
-  const owner = await currentOwner();
+  const owner = await personDocOwner('secrets', 'dev-secrets-');
   const data = Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, value === '' ? null : encodeSecret(value)]));
 
   // The local cluster, never BASE - the store is one per-user Secret on this Rancher's own
@@ -2386,7 +2446,8 @@ export async function saveSecrets(changes: Record<string, string>): Promise<void
 
 /** The store written through Steve, as before C4b: read, merge the keys that changed, replace or create. */
 async function saveSecretsViaSteve(changes: Record<string, string>): Promise<void> {
-  const name = await secretStoreName();
+  const owner = await personDocOwner('secrets', 'dev-secrets-');
+  const name = `dev-secrets-${ owner }`;
   uiAggRetries = 0;
   const base = clusterBase(DEFAULT_CLUSTER);
   const url = `${ base }/v1/secrets/${ DEV_SYSTEM_NAMESPACE }/${ name }`;
@@ -2408,7 +2469,8 @@ async function saveSecretsViaSteve(changes: Record<string, string>): Promise<voi
     metadata:   {
       namespace: DEV_SYSTEM_NAMESPACE,
       name,
-      labels:    { [SECRET_KIND_LABEL]: 'secrets', [SECRET_OWNER_LABEL]: await currentOwner() },
+      // The name it is under, as the aggregator's writer labels it: `owners` (P2.3) makes a legacy one canonical.
+      labels:    { [SECRET_KIND_LABEL]: 'secrets', [SECRET_OWNER_LABEL]: owner },
     },
     data,
   };
@@ -2724,7 +2786,8 @@ export function laterThan(a: string, b: string): boolean {
 }
 
 /**
- * Bring an existing dev-api Deployment's workspaces mount back to read-write.
+ * Bring an existing dev-api Deployment's mounts up to this release's: the workspaces mount back to read-write, and
+ * since multi-user phase 2 the people's homes (`users`, node-folders.mjs).
  *
  * `ensure` returns the moment an object exists and never updates it, which is the right
  * behaviour for everything it creates except this: the live Deployment then stays whatever this
@@ -2738,11 +2801,13 @@ export function laterThan(a: string, b: string): boolean {
  * reading those same files perfectly well, because reading is all a read-only mount refuses to
  * stop.
  *
- * Narrow on purpose. It patches this one mount on this one Deployment rather than reconciling
+ * Narrow on purpose. It changes these mounts on this one Deployment rather than reconciling
  * the whole pod spec: a general "make the live object match" here would also undo anything
  * somebody had deliberately changed on it, and that is a bigger promise than this needs to make.
- * A merge patch replaces the containers array whole, so the live container is sent back with
- * only that field altered.
+ * So the homes are only ever added, and a merge patch replaces a list whole, so the live
+ * containers and volumes are sent back with only those fields altered. The live object's
+ * resourceVersion goes with them: a change made since the read (an administrator's env var)
+ * turns this into a 409, and the next load tries again, rather than being sent back without it.
  */
 async function reconcileApiMounts(namespace: string, base = BASE): Promise<void> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
@@ -2752,29 +2817,41 @@ async function reconcileApiMounts(namespace: string, base = BASE): Promise<void>
 
   const url = `${ base }/v1/apps.deployments/${ namespace }/${ API_NAME }`;
   const live = await devFetch(url).catch(() => null);
-  const container = live?.spec?.template?.spec?.containers?.[0];
-  const mounts = container?.volumeMounts;
+  const pod = live?.spec?.template?.spec;
+  const mounts = pod?.containers?.[0]?.volumeMounts;
 
-  if (!Array.isArray(mounts) || !mounts.some((m: Json) => m?.name === 'workspaces' && m?.readOnly)) {
+  if (!Array.isArray(mounts)) {
     return;
   }
+  const readOnly = mounts.some((m: Json) => m?.name === 'workspaces' && m?.readOnly);
+  const users = nodeUsersMissing(pod);
+
+  if (!readOnly && !users) {
+    return;
+  }
+  const [container, ...others] = users?.containers || pod.containers;
+  const writable = { ...container, volumeMounts: container.volumeMounts.map((m: Json) => (m?.name === 'workspaces' ? { ...m, readOnly: false } : m)) };
+  const what = `apps.deployments/${ API_NAME } mounts`;
 
   await devFetch(url, {
     method:  'PATCH',
     headers: { 'Content-Type': 'application/merge-patch+json' },
     body:    JSON.stringify({
-      spec: {
-        template: {
-          spec: {
-            containers: [{
-              ...container,
-              volumeMounts: mounts.map((m: Json) => (m?.name === 'workspaces' ? { ...m, readOnly: false } : m)),
-            }],
-          },
-        },
-      },
+      metadata: { resourceVersion: live.metadata?.resourceVersion },
+      spec:     { template: { spec: { containers: [writable, ...others], ...(users ? { volumes: users.volumes } : {}) } } },
     }),
-  }).catch(() => null);
+  }).then(() => {
+    noteInstall(what, null);
+    // The template changed, so dev-api is rolling: "Updating cluster services" until the readiness reads see it done.
+    if (base === clusterBase(DEFAULT_CLUSTER)) {
+      markInstallWriting(API_NAME);
+      verifyInstallNow();
+    }
+  }).catch((e: Json) => {
+    const why = String(e?.message || e);
+
+    noteInstall(what, /409/.test(why) ? null : why.slice(0, 200));
+  });
 }
 
 /**
@@ -3177,6 +3254,8 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
     subjects:   [{ kind: 'ServiceAccount', name: API_NAME, namespace }],
   });
 
+  const usersOnPod = nodeUsersOnPod();
+
   await ensure('apps.deployments', namespace, API_NAME, {
     apiVersion: 'apps/v1',
     kind:       'Deployment',
@@ -3233,6 +3312,8 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
                * way.
                */
               { name: 'workspaces', mountPath: WORKSPACES_MOUNT },
+              // Each person's home (multi-user phase 2), which dev-api makes and keeps their data in. Writable, for that.
+              usersOnPod.mount,
             ],
             readinessProbe: { httpGet: { path: '/', port: API_PORT }, periodSeconds: 10 },
           }],
@@ -3240,6 +3321,7 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
             { name: 'seed', configMap: { name: API_NAME } },
             { name: 'agent-workspace', hostPath: { path: NODE_AGENT, type: 'DirectoryOrCreate' } },
             { name: 'workspaces', hostPath: { path: WORKSPACES_HOST_PATH, type: 'DirectoryOrCreate' } },
+            usersOnPod.volume,
           ],
         },
       },
@@ -3247,8 +3329,9 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
   });
 
   // `ensure` above is create-only, so a Deployment that already exists keeps the spec it was
-  // created with - for ever. This brings the one field back that has to be right.
-  await reconcileApiMounts(namespace);
+  // created with - for ever. This brings back the mounts that have to be right, on this cluster's
+  // dev-api: `base`, not BASE, for the reason at the top of this function.
+  await reconcileApiMounts(namespace, base);
 
   await ensure('services', namespace, API_NAME, {
     apiVersion: 'v1',

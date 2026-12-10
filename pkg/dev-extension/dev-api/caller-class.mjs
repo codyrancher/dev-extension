@@ -37,6 +37,7 @@
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `callerClass` or
 // `CALLER_CLASS_`. Every read of the apiserver is handed in.
 import { secretStoreOwnerName } from '../secret-stores.mjs';
+import { personIdCanonical } from '../person-id.mjs';
 
 /** How long a pod that placed (agent or workspace) is believed by its address. */
 export const CALLER_CLASS_PLACED_MS = 15_000;
@@ -49,11 +50,18 @@ export const CALLER_CLASS_HELD_MAX = 512;
 /** Every class there is, in the order /system/calls counts them. */
 export const CALLER_CLASS_NAMES = ['person', 'agent', 'workspace', 'service', 'unproven'];
 
-/** The owner names a person acts as: each principal of theirs and `local://<username>`, as their stores are named. */
+/**
+ * The owner names a person acts as. The canonical one, `local---<user id>` (I2), comes first: it is the name every
+ * new record is written under, and the one a caller is answered as. The names their other principals derive to come
+ * after it, so a label written under an older derivation (a GitHub principal's, before I2) still matches its own
+ * person until the owners migration rewrites it.
+ */
 export function callerClassNames(person) {
-  const principals = [...(Array.isArray(person?.extra?.principalid) ? person.extra.principalid : []), ...(person?.username ? [`local://${ person.username }`] : [])];
+  const username = String(person?.username || '');
+  const canonical = personIdCanonical(username) || (username ? secretStoreOwnerName(`local://${ username }`) : '');
+  const legacy = (Array.isArray(person?.extra?.principalid) ? person.extra.principalid : []).map((p) => secretStoreOwnerName(String(p)));
 
-  return [...new Set(principals.map((p) => secretStoreOwnerName(String(p))))];
+  return [...new Set([...(canonical ? [canonical] : []), ...legacy])];
 }
 
 /**

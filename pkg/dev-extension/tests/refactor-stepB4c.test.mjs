@@ -553,7 +553,8 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
     // And again that day: a search GitHub did not answer keeps its set (myWorkMembers), said in the log and the
     // status's `kept`, rather than emptying My Work until the next poll. And once more: each pull request's issue's board
     // status read after the shows (myWorkIssueBoards), a query of its own.
-    'async function pollGithubEvents(': '44f8573b0327d71607dba142a904e9599318fb9e55d2fa2a2473e344e425475f',
+    // Re-pinned 2026-12-10 (multi-user P2.4): its /github/mark is the loop's person's, with no `owner: ''`.
+    'async function pollGithubEvents(': '2338fb8462ccb5f67d979a3101d84780f926c58a2196d5ee4d763e916b58258b',
     // Re-pinned 2026-12-01: it says which searches GitHub did not answer (`failed`: a field null, a page cut off).
     // Re-pinned 2026-12-02: the four searches together past GitHub's ten seconds (a 5xx, every poll) are read each
     // alone, at once; the query and what a read answers are as they were.
@@ -773,8 +774,9 @@ test('the version: 5 for the shadow\'s read of the store, and only for that', as
   const fake = async() => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'x-external-services-api': '4', 'content-type': 'application/json' } });
   const client = extServicesClient({ fetch: fake, mint: async() => ({ token: 'minted', expiresAt: Date.now() + 3_600_000 }) });
 
-  await assert.rejects(client.call('/github/items/o/r/5?peek=1', { what: 'githubPeek' }), (e) => e.status === 503 && e.unavailable && /it speaks version 4, and the GitHub store's held items for the events shadow is served from version 5/.test(e.message));
-  assert.deepEqual(await client.call('/github/items/o/r/5'), { ok: true }, 'GitHub\'s other calls still go to a B4b service');
+  // Each call someone's (multi-user P2.4: one that names nobody is refused before it is sent).
+  await assert.rejects(client.call('/github/items/o/r/5?peek=1', { what: 'githubPeek', owner: 'bob' }), (e) => e.status === 503 && e.unavailable && /it speaks version 4, and the GitHub store's held items for the events shadow is served from version 5/.test(e.message));
+  assert.deepEqual(await client.call('/github/items/o/r/5', { owner: 'bob' }), { ok: true }, 'GitHub\'s other calls still go to a B4b service');
   assert.match(EXT_OPENAPI.paths['/github/items/{owner}/{name}/{num}'].get.summary, /peek=1/);
   assert.ok(EXT_OPENAPI.paths['/github/items/{owner}/{name}/{num}'].get.parameters.some((p) => p.name === 'peek'));
 });

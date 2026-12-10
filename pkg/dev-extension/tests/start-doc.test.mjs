@@ -500,7 +500,8 @@ test('dev-api refuses a `doc` message it cannot write before it makes a workspac
     k8s:                () => Promise.reject(Object.assign(new Error('not found'), { status: 404 })),
     wsDeletingNames:    () => new Set(),
     identityOf:         () => ({ kind: 'other', issue: 0, pr: 0 }),
-    secretOwnerOf:      async() => '',
+    // A person's page (multi-user P2.4 refuses to make a workspace for nobody).
+    secretOwnerOf:      async() => 'local---u-a',
     wsMakeInstallation: async(name) => {
       made.push(name);
       throw new Error('made');
@@ -1002,7 +1003,8 @@ test('dev-api makes a Longhorn `doc` message\'s workspace under Longhorn\'s name
     k8s:                () => Promise.reject(Object.assign(new Error('not found'), { status: 404 })),
     wsDeletingNames:    () => new Set(),
     identityOf:         () => ({ kind: 'other', issue: 0, pr: 0 }),
-    secretOwnerOf:      async() => '',
+    // A person's page (multi-user P2.4 refuses to make a workspace for nobody).
+    secretOwnerOf:      async() => 'local---u-a',
     wsMakeInstallation: async(name) => {
       made.push(name);
       throw new Error('made');

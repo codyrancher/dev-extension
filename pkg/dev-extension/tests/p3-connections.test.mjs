@@ -553,7 +553,8 @@ test('a workspace runs on its own person\'s Rancher token only: never one minted
   assert.equal(wsTokenOwnerMayHand('local---user-aaaaa', 'local---user-bbbbb'), false, 'B\'s page cannot hand A\'s workspace a token');
   assert.equal(wsTokenOwnerMayHand('local---user-aaaaa', ''), false, 'nor a caller who cannot be placed');
   assert.equal(wsTokenOwnerMayHand('local---user-aaaaa', 'local---user-aaaaa'), true);
-  assert.equal(wsTokenOwnerMayHand('', 'local---user-bbbbb'), true, 'an unowned workspace as before');
+  // Multi-user phase 2 (P2.4): nobody's workspace is handed a token by anybody's page; the owners migration names its owner.
+  assert.equal(wsTokenOwnerMayHand('', 'local---user-bbbbb'), false, 'an unowned workspace from nobody');
   const server = read('dev-api/server.mjs');
 
   assert.match(server, /for \(const dir of wsTokenOwnerSources\(workspace, workspaceDirs\(\) \|\| \[\], owners\)\) \{/);

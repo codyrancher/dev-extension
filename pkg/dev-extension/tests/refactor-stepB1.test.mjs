@@ -795,8 +795,17 @@ function clientOf(url, extra = {}) {
     },
     ...extra,
   });
+  // Multi-user P2.4: a call that names nobody is refused before it is sent, and these tests are about the transport,
+  // so each call here is someone's unless it says whose.
+  const someone = (fn) => (p, options = {}) => fn(p, { owner: 'bob', ...options });
 
-  return { client, clock, minted };
+  return {
+    client: {
+      ...client, call: someone(client.call), raw: someone(client.raw),
+    },
+    clock,
+    minted,
+  };
 }
 
 test('a call carries a token minted for the service, whose request it is and the standing owner; a token is minted again before it ends', async() => {
@@ -811,7 +820,7 @@ test('a call carries a token minted for the service, whose request it is and the
     assert.equal(first.headers.authorization, 'Bearer minted-1');
     assert.equal(first.headers['x-dev-owner'], 'bob');
     assert.equal(first.headers['x-dev-secret-owner'], 'alice');
-    assert.equal(second.headers['x-dev-owner'], '');
+    assert.equal(second.headers['x-dev-owner'], 'bob');
     assert.deepEqual(second.body, { path: '/user' });
     assert.equal(minted.length, 1, 'one token for both');
 
@@ -1117,7 +1126,8 @@ test('dev-api says who wants what: each workspace\'s item, a fix\'s pull request
   assert.equal(run.sent.length, 1);
   assert.equal(run.sent[0].path, '/github/wanted');
   assert.equal(run.sent[0].method, 'PUT');
-  assert.equal(run.sent[0].owner, '', 'nobody\'s in particular');
+  // Multi-user P2.4: as the person the loop runs for (kickGithubWanted), never `owner: ''`.
+  assert.equal(run.sent[0].owner, undefined, 'githubOwner\'s, as the loop\'s person');
   assert.deepEqual(run.sent[0].body.items, [
     {
       repo: 'o/r', number: 5, kind: 'pr', workspace: 'lte-pr-5',
@@ -1153,7 +1163,7 @@ test('the background loops wait out external-services-api\'s window rather than 
 
   assert.match(poll, /if \(e\?\.unavailable && extServices\.waiting\(\)\) \{[\s\S]{0,700}waitOut = true;[\s\S]{0,200}waiting: String\(e\.message\)/);
   assert.match(poll, /auto\.pollNext = waitOut \? Date\.now\(\) \+ GITHUB_WAIT_RETRY_MS : Math\.max\(Date\.now\(\) \+ GITHUB_POLL_MS, resetAt\);/);
-  assert.match(poll, /await githubCall\('\/github\/mark', \{ method: 'POST', owner: '', body: \{ items: marks, why: 'events-poll' \} \}\)/);
+  assert.match(poll, /await githubCall\('\/github\/mark', \{ method: 'POST', body: \{ items: marks, why: 'events-poll' \} \}\)/);
   assert.match(server, /if \(e\?\.unavailable && extServices\.waiting\(\)\) \{\n\s+i\.retryAt = nowMs \+ GITHUB_WAIT_RETRY_MS;\n\s+\} else \{\n\s+i\.error = /, 'the status tick keeps its last inputs and marks nothing failing');
   // Both kinds of workspace (step B3): the one with the helper asks as its owner, and both wait.
   assert.match(slice('async function wsPrepare('), /const login = helper\n\s+\? await githubViewer\(\{ patient: true, owner: [^\n]+\}\)\n\s+: await githubViewer\(\{ patient: true \}\);/, 'a workspace\'s setup waits for it');

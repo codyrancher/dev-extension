@@ -11,17 +11,28 @@
 // cannot list anybody's (S18's shape). dev-api writes it, as the cluster's own service; whose token it is, and that
 // the writer may hand it over, is the caller's to check before it calls in here (dev-api/server.mjs).
 //
+// Phase 2 (plan 2.1) keeps the person's secret store and person record here too. The same Role then lets the service
+// `get` the store and the record, each by name. A second Role, `person-reader`, is the person's own: bound to their
+// Rancher user, it lets their page get, list and watch the ConfigMaps here (their layout, later their hooks) and get
+// their store by name, and nothing else. Nobody else is bound to either (S25), and neither grants a write: every write
+// here is dev-api's, made after its own check.
+//
 // What needs dev-api's ClusterRole: `create` on namespaces (held), `get`, `create` and `update` on Roles and
 // RoleBindings, and `update` on Secrets (handoffs/p1-6.md).
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `personNamespace` or
 // `PERSON_NAMESPACE_`. The apiserver is handed in (`k8s(path, init)`, throwing with `status`), as everywhere else.
 import {
-  personIdNamespace, PERSON_ID_TOKEN_SECRET, PERSON_ID_TOKEN_SHAPE,
+  personIdNamespace, PERSON_ID_TOKEN_SECRET, PERSON_ID_TOKEN_SHAPE, PERSON_ID_STORE_SECRET, PERSON_ID_RECORD,
 } from '../person-id.mjs';
 
-/** The Role, and its binding, that let external-services-api read the token and only the token. */
+/**
+ * The Role, and its binding, that let external-services-api read the token, the store and the record, each by name.
+ * Named for the first of them, which was all it read in phase 1; renaming it would leave the old one behind.
+ */
 export const PERSON_NAMESPACE_READER = 'workspace-token-reader';
+/** The Role, and its binding, that let the person themselves read here (plan 2.1). */
+export const PERSON_NAMESPACE_PERSON_READER = 'person-reader';
 /** What a private namespace says it is. Phase 2's person record finds it by the same labels. */
 export const PERSON_NAMESPACE_KIND = 'person';
 /** The Secret's kind label. */
@@ -40,9 +51,9 @@ function personNamespaceLabels(kind, userId, owner) {
 }
 
 /**
- * The objects of user `userId`'s private namespace, as written: the namespace (no project), and the Role and
- * RoleBinding letting `reader` (`{ namespace, name }`, external-services-api's ServiceAccount) `get` the token.
- * Throws for something that is not a user id.
+ * The objects of user `userId`'s private namespace, as written: the namespace (no project); the Role and RoleBinding
+ * letting `reader` (`{ namespace, name }`, external-services-api's ServiceAccount) `get` the token, the store and the
+ * record; and the Role and RoleBinding letting the user read here. Throws for something that is not a user id.
  */
 export function personNamespaceObjects({ userId, owner = '', reader }) {
   const namespace = personIdNamespace(userId);
@@ -63,7 +74,9 @@ export function personNamespaceObjects({ userId, owner = '', reader }) {
       kind:       'Role',
       metadata:   { namespace, name: PERSON_NAMESPACE_READER, labels },
       rules:      [{
-        apiGroups: [''], resourceNames: [PERSON_ID_TOKEN_SECRET], resources: ['secrets'], verbs: ['get'],
+        apiGroups: [''], resourceNames: [PERSON_ID_TOKEN_SECRET, PERSON_ID_STORE_SECRET], resources: ['secrets'], verbs: ['get'],
+      }, {
+        apiGroups: [''], resourceNames: [PERSON_ID_RECORD], resources: ['configmaps'], verbs: ['get'],
       }],
     },
     roleBinding: {
@@ -72,6 +85,25 @@ export function personNamespaceObjects({ userId, owner = '', reader }) {
       metadata:   { namespace, name: PERSON_NAMESPACE_READER, labels },
       roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: PERSON_NAMESPACE_READER },
       subjects:   [{ kind: 'ServiceAccount', name: reader.name, namespace: reader.namespace }],
+    },
+    // `kind: User` and the user id: the name Rancher impersonates the person as when their page reads through it.
+    // The store by name and not every Secret, because the workspace token is here too, and it is the agent's to use.
+    personRole: {
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind:       'Role',
+      metadata:   { namespace, name: PERSON_NAMESPACE_PERSON_READER, labels },
+      rules:      [{
+        apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'watch'],
+      }, {
+        apiGroups: [''], resourceNames: [PERSON_ID_STORE_SECRET], resources: ['secrets'], verbs: ['get'],
+      }],
+    },
+    personRoleBinding: {
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind:       'RoleBinding',
+      metadata:   { namespace, name: PERSON_NAMESPACE_PERSON_READER, labels },
+      roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: PERSON_NAMESPACE_PERSON_READER },
+      subjects:   [{ apiGroup: 'rbac.authorization.k8s.io', kind: 'User', name: userId }],
     },
   };
 }
@@ -109,8 +141,13 @@ async function personNamespaceGet(k8s, path) {
   return k8s(path).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
 }
 
+/** A create that answers false when somebody made it first (409), which the caller then reads and checks. */
+async function personNamespaceCreate(k8s, path, body) {
+  return k8s(path, { method: 'POST', body: JSON.stringify(body) }).then(() => true, (e) => (e?.status === 409 ? false : Promise.reject(e)));
+}
+
 /**
- * The namespace and the reader's Role and binding, made or put right. Refuses a namespace of that name that is in a
+ * The namespace and both readers' Roles and bindings, made or put right. Refuses a namespace of that name that is in a
  * project or says it is somebody else's: a token written there could be read by the project's members. Answers
  * `{ namespace, wrote }`, `wrote` naming what it had to write ([] when all was in place).
  */
@@ -120,34 +157,46 @@ export async function personNamespaceEnsure({
   const objects = personNamespaceObjects({ userId, owner, reader });
   const name = objects.namespace.metadata.name;
   const wrote = [];
-  const held = await personNamespaceGet(k8s, `/api/v1/namespaces/${ name }`);
+  let held = await personNamespaceGet(k8s, `/api/v1/namespaces/${ name }`);
 
-  if (!held) {
-    await k8s('/api/v1/namespaces', { method: 'POST', body: JSON.stringify(objects.namespace) });
+  if (!held && await personNamespaceCreate(k8s, '/api/v1/namespaces', objects.namespace)) {
     wrote.push('namespace');
-  } else if (held.metadata?.annotations?.[PERSON_NAMESPACE_PROJECT]) {
-    throw Object.assign(new Error(`${ name } is in a project (${ held.metadata.annotations[PERSON_NAMESPACE_PROJECT] }), where its members could read a token; nothing is kept there.`), { status: 409 });
-  } else if (held.metadata?.labels?.['dev.rancher.io/user'] !== userId) {
-    throw Object.assign(new Error(`${ name } is there and is not marked as ${ userId }'s private namespace; nothing is kept there.`), { status: 409 });
+  } else {
+    // There already, or made by another call between the read and the create: checked the same either way.
+    held ||= await personNamespaceGet(k8s, `/api/v1/namespaces/${ name }`);
+    if (held?.metadata?.annotations?.[PERSON_NAMESPACE_PROJECT]) {
+      throw Object.assign(new Error(`${ name } is in a project (${ held.metadata.annotations[PERSON_NAMESPACE_PROJECT] }), where its members could read a token; nothing is kept there.`), { status: 409 });
+    } else if (held?.metadata?.labels?.['dev.rancher.io/user'] !== userId) {
+      throw Object.assign(new Error(`${ name } is there and is not marked as ${ userId }'s private namespace; nothing is kept there.`), { status: 409 });
+    }
   }
 
   const rbac = `/apis/rbac.authorization.k8s.io/v1/namespaces/${ name }`;
   // Compared with keys sorted: the apiserver hands a rule's keys back in its own order.
   const same = (a, b) => personNamespaceCanon(a) === personNamespaceCanon(b);
 
-  for (const [kind, plural, body, fields] of [['role', 'roles', objects.role, ['rules']], ['roleBinding', 'rolebindings', objects.roleBinding, ['roleRef', 'subjects']]]) {
-    const was = await personNamespaceGet(k8s, `${ rbac }/${ plural }/${ PERSON_NAMESPACE_READER }`);
+  // Each Role before its binding, so nobody is ever bound to a Role that is not there yet.
+  for (const [kind, plural, body, fields] of [
+    ['role', 'roles', objects.role, ['rules']],
+    ['roleBinding', 'rolebindings', objects.roleBinding, ['roleRef', 'subjects']],
+    ['personRole', 'roles', objects.personRole, ['rules']],
+    ['personRoleBinding', 'rolebindings', objects.personRoleBinding, ['roleRef', 'subjects']],
+  ]) {
+    const at = `${ rbac }/${ plural }/${ body.metadata.name }`;
+    let was = await personNamespaceGet(k8s, at);
 
-    if (!was) {
-      await k8s(`${ rbac }/${ plural }`, { method: 'POST', body: JSON.stringify(body) });
+    if (!was && await personNamespaceCreate(k8s, `${ rbac }/${ plural }`, body)) {
       wrote.push(kind);
-    } else if (!fields.every((field) => same(was[field], body[field]))) {
+      continue;
+    }
+    was ||= await personNamespaceGet(k8s, at);
+    if (!fields.every((field) => same(was?.[field], body[field]))) {
       // A binding's roleRef cannot change in place; it never differs unless somebody edited it, and then it is replaced.
-      if (kind === 'roleBinding' && !same(was.roleRef, body.roleRef)) {
-        await k8s(`${ rbac }/${ plural }/${ PERSON_NAMESPACE_READER }`, { method: 'DELETE' });
+      if (plural === 'rolebindings' && !same(was.roleRef, body.roleRef)) {
+        await k8s(at, { method: 'DELETE' });
         await k8s(`${ rbac }/${ plural }`, { method: 'POST', body: JSON.stringify(body) });
       } else {
-        await k8s(`${ rbac }/${ plural }/${ PERSON_NAMESPACE_READER }`, { method: 'PUT', body: JSON.stringify({ ...body, metadata: { ...body.metadata, resourceVersion: was.metadata?.resourceVersion } }) });
+        await k8s(at, { method: 'PUT', body: JSON.stringify({ ...body, metadata: { ...body.metadata, resourceVersion: was.metadata?.resourceVersion } }) });
       }
       wrote.push(kind);
     }

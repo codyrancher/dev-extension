@@ -194,7 +194,8 @@ test('the shipped server carries the classes and the guard on every road in', ()
   has('  const guarded = routeGuard.check(req, req.method, url.pathname);\n  const refused = routeGuard.enforcing() ? await guarded : null;\n');
   has('  if (!await upgradeGuarded(req, socket, url)) {');
   has('const asked = routeGuard.topic(client.req, path);');
-  has('    guard: routeGuard.report()\n  };');
+  // Multi-user P2.4 put `borrowed` after it.
+  has('    guard: routeGuard.report(),\n    borrowed: people.report()\n  };');
   has('callers: routeGuard.recent()');
 });
 

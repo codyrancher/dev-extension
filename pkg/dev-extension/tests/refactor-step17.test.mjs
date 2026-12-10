@@ -411,6 +411,8 @@ function requests(initial = []) {
     callerWriteName:         () => '',
     ownerOfCaller:           async() => 'mona',
     secretOwnerOf:           async() => 'mona',
+    // Multi-user P2.4: with no request, the workspace is made for whom the code runs for.
+    personActing:            async() => ({ owner: 'mona' }),
     apps:                    async() => [{ id: 'lte-workspace' }, { id: 'rancher-dev' }],
     templatePrompt:          async(template, o) => `${ template } ${ o.repo }#${ o.pr || o.issue }`,
     wsConversation:          async(name, message) => ({
@@ -714,7 +716,7 @@ test('the backfill moves no render, no status and no Bundle: the fingerprint, re
   assert.match(fnOf(server, 'async function k8s(path, init = {}) {'), /'content-type': init\.method === 'PATCH' \? 'application\/merge-patch\+json' : 'application\/json',/);
   // On the holder, on its own clock, first a little after the lease; its record on /system/calls.
   assert.match(server.slice(server.indexOf('server.listen(PORT')), /setTimeout\(identityBackfillClock, 15_000\);/);
-  assert.match(server, /reviewAliases: reviewAliasReport\(\), identity: identityBackfillReport\(\)(, guard: routeGuard\.report\(\))? \};/);
+  assert.match(server, /reviewAliases: reviewAliasReport\(\), identity: identityBackfillReport\(\)(, guard: routeGuard\.report\(\))?(, borrowed: people\.report\(\))? \};/);
   assert.match(fnOf(server, 'function identityBackfillClock() {'), /if \(!identityBackfillState\.done\) \{\n\s+setTimeout\(identityBackfillClock, IDENTITY_BACKFILL_EVERY_MS\);/);
 });
 

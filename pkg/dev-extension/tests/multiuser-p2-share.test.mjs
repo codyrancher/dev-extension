@@ -1,0 +1,70 @@
+// Multi-user phase 2, P2.0 (designs/multi-user/phase2-plan.md): the size records every other step writes into, and
+// the soft line the phase moves dev-api's pins to.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { MU_P1 } from './multiuser-p1-share.mjs';
+import { MU_P2, MU_P2_STEPS } from './multiuser-p2-share.mjs';
+import { AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR, AFTER_P5B_EXT_SCATTERED } from './after-p5b-share.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const SERVICES = ['devApi', 'aggregator', 'extApi'];
+
+// Who builds each step (the plan's section 6.4). A step with one builder has one record; a shared step has one per
+// builder, so two builders recording at once never write the same file.
+const BUILDERS = {
+  0: 'D', 1: 'ABC', 2: 'ABC', 3: 'ACD', 4: 'A', 5: 'C', 6: 'A', 7: 'ABC',
+  8: 'A', 9: 'A', 10: 'A', 11: 'ABD', 12: 'A', 13: 'B', 14: 'D', 15: 'ABCD',
+};
+
+const recordFile = (step) => `p2-${ step.slice(3).replace(' ', '-').toLowerCase() }.mjs`;
+
+test('every step of phase 2, and every builder of a shared one, has its own size record', () => {
+  const wanted = Object.entries(BUILDERS).flatMap(([n, who]) => (who.length > 1 ? [...who].map((b) => `P2.${ n } ${ b }`) : [`P2.${ n }`]));
+  const files = fs.readdirSync(path.join(here, 'mu-p2-sizes')).filter((f) => f.endsWith('.mjs')).sort();
+
+  assert.deepEqual(Object.keys(MU_P2_STEPS).sort(), wanted.sort(), 'the sum reads one record per step, or per builder of a shared step');
+  assert.deepEqual(files, Object.keys(MU_P2_STEPS).map(recordFile).sort(), 'a file in mu-p2-sizes/ that the sum does not read, or a record with no file');
+});
+
+test('each record holds three whole byte counts', () => {
+  for (const [step, sizes] of Object.entries(MU_P2_STEPS)) {
+    assert.deepEqual(Object.keys(sizes).sort(), [...SERVICES].sort(), `${ step } records devApi, aggregator and extApi`);
+    for (const k of SERVICES) {
+      assert.ok(Number.isInteger(sizes[k]), `${ step }'s ${ k } is a whole number of bytes`);
+    }
+  }
+});
+
+test('the sums are what the records add up to, and the after-Phase-5b shares carry them after phase 1\'s', () => {
+  for (const k of SERVICES) {
+    assert.equal(MU_P2[k], Object.values(MU_P2_STEPS).reduce((n, s) => n + s[k], 0));
+  }
+  assert.equal(AFTER_P5B_SCATTERED, 71_900 + MU_P1.devApi + MU_P2.devApi);
+  assert.equal(AFTER_P5B_AGGREGATOR, 548 + MU_P1.aggregator + MU_P2.aggregator);
+  assert.equal(AFTER_P5B_EXT_SCATTERED, 2_750 + MU_P1.extApi + MU_P2.extApi);
+});
+
+test('P2.0 itself changes no shipped bundle, and the page-only halves record nothing', () => {
+  assert.deepEqual({ ...MU_P2_STEPS['P2.0'] }, { devApi: 0, aggregator: 0, extApi: 0 });
+  // B's halves of P2.1 and P2.2 are api.ts and node-folders.mjs, which the page alone carries.
+  assert.deepEqual({ ...MU_P2_STEPS['P2.1 B'] }, { devApi: 0, aggregator: 0, extApi: 0 });
+  assert.deepEqual({ ...MU_P2_STEPS['P2.2 B'] }, { devApi: 0, aggregator: 0, extApi: 0 });
+});
+
+// The six pins of dev-api's soft line that P2.0 moves (coordinator decision 5). The seventh,
+// refactor-step21.test.mjs, is builder B's and moves in P2.13.
+const PINS = ['livedev-phase0b', 'livedev-phase1', 'livedev-phase3', 'livedev-phase5a', 'livedev-phase5b', 'livedev-phase5c'];
+
+test('the six soft-line pins say 590,000 and why, and none still says 520,000', () => {
+  for (const pin of PINS) {
+    const src = fs.readFileSync(path.join(here, `${ pin }.test.mjs`), 'utf8');
+
+    assert.ok(src.includes('assert.ok(devApiAsSent() < 590_000,'), `${ pin } holds dev-api under 590,000`);
+    assert.ok(!src.includes('devApiAsSent() < 520_000'), `${ pin } no longer holds it under 520,000`);
+    assert.ok(src.includes('about 515,700 before multi-user phase 2, about 581,000 after it'), `${ pin }'s message says where phase 2 starts and ends`);
+  }
+});

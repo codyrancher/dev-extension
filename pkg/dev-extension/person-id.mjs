@@ -17,10 +17,23 @@ export const PERSON_ID_NAMESPACE_PREFIX = 'dev-u-';
 export const PERSON_ID_TOKEN_SECRET = 'workspace-token';
 /** A Rancher token as Rancher mints it, `<name>:<key>`. */
 export const PERSON_ID_TOKEN_SHAPE = /^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/;
+/** The person's secret store in it (multi-user phase 2): read by name, so a reader needs no `list`. */
+export const PERSON_ID_STORE_SECRET = 'secrets';
+/** Their person record in it, a ConfigMap (phase 2, dev-api/person-record.mjs). */
+export const PERSON_ID_RECORD = 'person';
 
 /** A Rancher user id that fits in a namespace name after the prefix: `user-abcde`, `u-abcdefgh`. */
 export function personIdValid(id) {
   return /^[a-z0-9]([a-z0-9-]{0,55}[a-z0-9])?$/.test(String(id || ''));
+}
+
+/**
+ * The one owner name of Rancher user `id` (I2), '' for something that is not a user id. It is the name of the user's
+ * local principal, which every Rancher user has whatever provider they sign in with, so a person who signs in with
+ * GitHub is `local---<id>` as a local user is, and not the GitHub principal Rancher happens to list first.
+ */
+export function personIdCanonical(id) {
+  return personIdValid(id) ? secretStoreOwnerName(`local://${ id }`) : '';
 }
 
 /** The private namespace of user `id`, or '' for something that is not a user id. */

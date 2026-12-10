@@ -7,6 +7,7 @@
 // label, the key-by-key comparison, never rolling onto a source whose write failed.
 
 import { PROOF_KEY_MOUNT, PROOF_KEY_SECRET } from './workspace-proof.mjs';
+import { NODE_USERS, NODE_USERS_MOUNT } from './node-folders.mjs';
 
 export const EXT_API_NAME = 'external-services-api';
 /**
@@ -24,11 +25,13 @@ export const EXT_API_STORE_MOUNT = '/github-store';
 export const EXT_API_GITHUB_PROOF = 'report';
 
 /**
- * @param {{ namespace: string, workspacesHostPath: string }} options
+ * @param {{ namespace: string, workspacesHostPath: string, usersHostPath?: string }} options
  *   `workspacesHostPath` is the node directory dev-api mounts as /dev-workspaces; the store's files
  *   are its `.github-store`, so the move from dev-api lost nothing and needed no copy.
+ *   `usersHostPath` is where each person's home is on the node (node-folders.mjs, NODE_USERS, read
+ *   when this is called, after the page has chosen its node folder).
  */
-export function extApiObjects({ namespace, workspacesHostPath }) {
+export function extApiObjects({ namespace, workspacesHostPath, usersHostPath = NODE_USERS }) {
   const name = EXT_API_NAME;
   const labels = { app: name };
   const roleRef = (kind) => ({ apiGroup: 'rbac.authorization.k8s.io', kind, name });
@@ -115,6 +118,9 @@ export function extApiObjects({ namespace, workspacesHostPath }) {
                 { name: 'seed', mountPath: '/seed', readOnly: true },
                 { name: 'github-store', mountPath: EXT_API_STORE_MOUNT },
                 { name: 'proof-key', mountPath: PROOF_KEY_MOUNT, readOnly: true },
+                // Each person's home (multi-user phase 2, plan 0.3 item 4), at the path dev-api mounts it on too:
+                // a person who joined after the first one keeps their GitHub store there, as their record says.
+                { name: 'users', mountPath: NODE_USERS_MOUNT },
               ],
               readinessProbe: { httpGet: { path: '/', port: EXT_API_PORT }, periodSeconds: 5 },
             }],
@@ -124,6 +130,7 @@ export function extApiObjects({ namespace, workspacesHostPath }) {
               // The command proof's key (multi-user P1.6a), which dev-api makes at its start. Optional, so this pod
               // starts before it exists, and refuses every proof until the kubelet fills the mount (within a minute).
               { name: 'proof-key', secret: { secretName: PROOF_KEY_SECRET, optional: true, defaultMode: 0o400 } },
+              { name: 'users', hostPath: { path: usersHostPath, type: 'DirectoryOrCreate' } },
             ],
           },
         },

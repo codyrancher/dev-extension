@@ -867,7 +867,8 @@ test('the page\'s wiring: each moved write builds its path, sends the named fiel
   // The owner the page names its store after is the rule the aggregator checks it by.
   assert.match(api, /import \{ uiAggOwnerName \} from '\.\/ui-aggregator-api\/owner-name\.mjs';/);
   assert.match(api, /const sanitiseOwner = uiAggOwnerName;/);
-  assert.match(api, /secretOwner = sanitiseOwner\(principal\);/);
+  // Of the person's local principal since multi-user P2.1 (I2), which the aggregator adds to every session's own.
+  assert.match(api, /secretOwner = user\?\.id \? sanitiseOwner\(`local:\/\/\$\{ user\.id \}`\) : '';/);
   assert.doesNotMatch(api, /function fingerprint\(|MAX_OWNER_LENGTH|migrateGithubToken|GITHUB_SECRET/);
   assert.doesNotMatch(read('pages/Settings.vue'), /migrateGithubToken/);
   const credential = read('credential.ts');

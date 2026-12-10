@@ -72,9 +72,10 @@
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
 // was already there is AFTER_P5B_SCATTERED. Not a test file itself.
 //
-// Multi-user's phase 1 keeps its sizes per step (multiuser-p1-share.mjs) and each sum below adds them, so those
-// steps never edit this file.
+// Multi-user's phases 1 and 2 keep their sizes per step (multiuser-p1-share.mjs, multiuser-p2-share.mjs) and each sum
+// below adds them, so those steps never edit this file.
 import { MU_P1 } from './multiuser-p1-share.mjs';
+import { MU_P2 } from './multiuser-p2-share.mjs';
 
 /**
  * The bytes changed inside code that was already there: fixWork's feedback branch and stageInputs (-68, the rule it
@@ -163,9 +164,9 @@ import { MU_P1 } from './multiuser-p1-share.mjs';
  * fail, a marker, a rename; about 340), which the allowance's last 190 did not cover. Then a workspace's start
  * (2026-12-09) where code already was: GET /workspaces/<name>/start's route and OpenAPI entry, the running route taking
  * `manual` and its summary, the start tick's timer in place of the idle stop's (1,186). Held a little above. Then
- * multi-user's phase 1, step by step (MU_P1.devApi).
+ * multi-user's phase 1, step by step (MU_P1.devApi), and its phase 2 (MU_P2.devApi).
  */
-export const AFTER_P5B_SCATTERED = 71_900 + MU_P1.devApi;
+export const AFTER_P5B_SCATTERED = 71_900 + MU_P1.devApi + MU_P2.devApi;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -182,10 +183,10 @@ export const AFTER_P5B_SCATTERED = 71_900 + MU_P1.devApi;
  * 306: 547. Then the Focus document's `PUT /focus` taken out of the allowlist with the Focus page, -14: 533. Then the
  * action buttons' one document, saved from Edit actions (`|actions` beside a prompt's route, 2026-12-01), 10: 543.
  * Then a conversation tab's Stop the agent and Close, which rest it (`rest|` among a conversation's POSTs, W6,
- * 2026-12-01), 5: 548. Then multi-user's phase 1, step by step (MU_P1.aggregator). The pins that hold it as step 14
- * left it subtract this.
+ * 2026-12-01), 5: 548. Then multi-user's phase 1, step by step (MU_P1.aggregator), and its phase 2 (MU_P2.aggregator).
+ * The pins that hold it as step 14 left it subtract this.
  */
-export const AFTER_P5B_AGGREGATOR = 548 + MU_P1.aggregator;
+export const AFTER_P5B_AGGREGATOR = 548 + MU_P1.aggregator + MU_P2.aggregator;
 
 /** The bytes of `src` from `from` to the end of the function that starts at `last`, which must come after it. */
 function afterP5bPiece(src, from, last) {
@@ -288,9 +289,9 @@ export function afterP5bShare(src) {
  * Dependabot bump (2026-12-01): the query's `milestone` and the three flat fields it is carried in, 184: about 2,610.
  * Then the check counting only a 401 or 403 as refused, its unreachable answers carrying the provider's status and its
  * OpenAPI words saying so (2026-12-03: 110, merged into the Workbench beside the milestone): about 2,720. Held a little
- * above. Then multi-user's phase 1, step by step (MU_P1.extApi).
+ * above. Then multi-user's phase 1, step by step (MU_P1.extApi), and its phase 2 (MU_P2.extApi).
  */
-export const AFTER_P5B_EXT_SCATTERED = 2_750 + MU_P1.extApi;
+export const AFTER_P5B_EXT_SCATTERED = 2_750 + MU_P1.extApi + MU_P2.extApi;
 
 /** The bytes of `src` (external-services-api's shipped server) that the threads read's and P1's settings' whole pieces are. */
 export function afterP5bExtShare(src) {

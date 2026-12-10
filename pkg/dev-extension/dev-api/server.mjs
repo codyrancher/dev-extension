@@ -77,7 +77,7 @@ import {
 import {
   proofMint, proofVerify, proofKeyParse, proofKeyMake, proofKeyRotate, PROOF_KEY_SECRET, PROOF_HEADER,
 } from '../workspace-proof.mjs';
-import { personIdOf, PERSON_ID_TOKEN_SHAPE } from '../person-id.mjs';
+import { personIdOf, PERSON_ID_TOKEN_SHAPE, PERSON_ID_STORE_SECRET } from '../person-id.mjs';
 import { personNamespaceTokenRead, personNamespaceTokenWrite } from './person-namespace.mjs';
 import {
   reviewPrompt, reviewAgainPrompt, fixPrompt, ANSWER_FEEDBACK_TEMPLATE, expandTemplate
@@ -111,7 +111,7 @@ import {
 import { TOOL_LIMITS, toolLimit, toolSlotRefusal } from '../tool-limits.mjs';
 import {
   LIVE_SLOT_KIND, LIVE_SLOT_IDLE_MS, liveSlotRepos, LIVE_SLOT_WORKSPACE, LIVE_SLOT_TITLE, LIVE_SLOT_ALWAYS_EVERY_MS, LIVE_SLOT_ALWAYS_ON,
-  liveSlotBinding, liveSlotUrl, liveSlotRecord, liveSlotAlwaysStep, liveSlotHoldRefusal, liveSlotRetry, liveSlotFollow,
+  liveSlotBinding, liveSlotUrl, liveSlotRecord, liveSlotAlwaysStep, liveSlotWaiting, liveSlotHoldRefusal, liveSlotRetry, liveSlotFollow,
 } from './live-slot.mjs';
 import {
   LIVE_PLUGIN_NAME, LIVE_PLUGIN_NAMESPACE, livePluginState, livePluginAction,
@@ -139,6 +139,8 @@ import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs'
 import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWriteName } from './caller-writes.mjs';
 import { callerClassFor } from './caller-class.mjs';
+import { personScopeFor, personScopeRecords } from './person-scope.mjs';
+import { PERSON_RECORD_SELECTOR, PERSON_RECORD_PARTS } from './person-record.mjs';
 import { objectOwnerFor } from './object-owner.mjs';
 import { routeGuardFor, routeGuardOpenApi } from './route-guard.mjs';
 import { migrateP1For, migrateP1Counts, MIGRATE_P1_CONFIGMAP } from './migrate-p1.mjs';
@@ -735,13 +737,60 @@ async function secretOwnerOf(req) {
 const secretStores = heldFor(SECRET_STORES_HOLD_MS, () => k8s(`/api/v1/namespaces/${ NAMESPACE }/secrets?labelSelector=${ SECRET_KIND_LABEL }%3Dsecrets`));
 
 /**
- * The rule is secret-stores.mjs's, which external-services-api reads GH_TOKEN, JIRA_TOKEN and
- * CONFLUENCE_TOKEN by. Since step B2 dev-api reads none of those three here but GH_TOKEN for the
- * environment of a workspace made before step B3 (workspaceGithubToken); what is left is the VPN's
- * login and the like.
+ * One key of a person's secret store (multi-user phase 2, storeOf): `caller`'s, an owner name, when it is said, else
+ * the acting person's (the loop's, else the request's). Since step B2 dev-api reads none of GH_TOKEN, JIRA_TOKEN and
+ * CONFLUENCE_TOKEN here but GH_TOKEN for the environment of a workspace made before step B3 (workspaceGithubToken);
+ * what is left is the VPN's login and the like.
+ *
+ * R1 only: a read with no person at all takes phase 1's answer for a caller nobody can place, secret-stores.mjs's rule
+ * (DEV_SECRET_OWNER's store, else the only one), counted in `borrowed`. R2 deletes it, and such a read is nobody's.
  */
 async function secretFromStores(key, caller = '') {
-  return secretFromList((await secretStores.get()).items, key, caller, process.env.DEV_SECRET_OWNER || '');
+  const person = caller ? await people.byOwner(caller) : await personActing();
+
+  if (person?.owner) {
+    return personStoreValue(person, key);
+  }
+  const standing = process.env.DEV_SECRET_OWNER || '';
+  const value = secretFromList((await secretStores.get()).items, key, '', standing);
+
+  if (value) {
+    people.count(standing ? 'standingOwner' : 'onlyStore');
+  }
+
+  return value;
+}
+
+/** A moved store, `dev-u-<id>/secrets`, read by its name and held as the list is; per private namespace. */
+const personStoresHeld = new Map();
+
+/**
+ * One key of `person`'s own store: `dev-u-<id>/secrets` once the secret-store migration has moved it, else
+ * `dev-system/dev-secrets-<owner>` under the canonical name, then under any other name of theirs (I2), counted.
+ */
+async function personStoreValue(person, key) {
+  const scope = people.scope(person);
+  const decode = (secret) => (secret?.data?.[key] ? Buffer.from(secret.data[key], 'base64').toString('utf8').trim() : '');
+
+  if (scope?.moved('secrets')) {
+    if (!personStoresHeld.has(scope.namespace)) {
+      personStoresHeld.set(scope.namespace, heldFor(SECRET_STORES_HOLD_MS, () => k8s(`/api/v1/namespaces/${ scope.namespace }/secrets/${ PERSON_ID_STORE_SECRET }`)
+        .catch((e) => (e?.status === 404 ? null : Promise.reject(e)))));
+    }
+
+    return decode(await personStoresHeld.get(scope.namespace).get());
+  }
+  const items = (await secretStores.get()).items;
+
+  for (const name of [person.owner, ...(person.names || [])]) {
+    const value = secretFromList(items, key, name);
+
+    if (value) {
+      return value;
+    }
+  }
+
+  return '';
 }
 
 /**
@@ -756,6 +805,94 @@ async function secretFromStores(key, caller = '') {
  */
 async function workspaceGithubToken() {
   return secretFromStores('GH_TOKEN', '');
+}
+
+/*
+ * The acting person (multi-user phase 2, P2.4; person-scope.mjs): whom each call is made for. A request's is its
+ * caller's, by the guard's class of it (2.2); a loop's is the person `people.run` names. The people are their records,
+ * `dev-u-<id>/person` (informer `personRecords`), and until person-adopt is applied the legacy record of phase 1's
+ * standing owner, held in memory, with today's places (0.3 item 3).
+ */
+const people = personScopeFor({
+  storage:       new AsyncLocalStorage(),
+  detach:        (fn) => callerRequest.run(undefined, fn),
+  records:       peopleRecordsNow,
+  standingOwner: agentStandingOwner,
+  // Today's places, as the node has them: node-folders.mjs's NODE_WORKSPACES, which every cluster shares.
+  legacy:        {
+    paths: {
+      notes:       '/var/lib/rancher/dev-workspaces/.strata',
+      automations: '/var/lib/rancher/dev-workspaces/.automations',
+      artifacts:   '/var/lib/rancher/dev-workspaces/.artifacts',
+      githubStore: '/var/lib/rancher/dev-workspaces/.github-store',
+    },
+    parts: PERSON_RECORD_PARTS,
+  },
+  mounts: { workspaces: WORKSPACES_ROOT, agent: AGENT_ROOT },
+  log:    (line) => console.error(`[dev-api] people: ${ line }`),
+});
+
+/**
+ * Every trusted person record: the records and the private namespaces (`dev.rancher.io/kind=person`), each the
+ * informer's copy when it can vouch for it, else one LIST; null when either cannot be had. A record counts only in a
+ * namespace in no project (person-record.mjs), so one a project owner planted in a `dev-u-*` of their own names nobody.
+ */
+async function peopleRecordsNow() {
+  const list = async(kind, selector) => kubeList(kind) || k8s(`/api/v1/${ kind === 'personNamespaces' ? 'namespaces' : 'configmaps' }?labelSelector=${ encodeURIComponent(selector) }`)
+    .catch(() => null);
+  const [records, namespaces] = await Promise.all([list('personRecords', PERSON_RECORD_SELECTOR), list('personNamespaces', 'dev.rancher.io/kind=person')]);
+
+  return records && namespaces ? personScopeRecords(records.items, namespaces.items) : null;
+}
+
+/** The person a request acts for (2.2), by the guard's class of its caller; null for a service or an unproven caller. */
+async function personOf(req) {
+  return req ? people.forCaller(await routeGuard.caller(req)) : null;
+}
+
+/**
+ * Whom the code running now acts for: the request being handled, else the person the loop runs for. The request comes
+ * first because the hub reads a subscriber's topic as that subscriber (callerRequest) from inside whatever loop
+ * published it; `people.run` leaves any request it was started under, so a loop's person is never a request's.
+ */
+async function personActing() {
+  const req = callerRequest.getStore();
+
+  return req ? personOf(req) : people.acting();
+}
+
+/**
+ * The owner name a request's calls are made as. A page's person by the store their names find (secretOwnerOf), so a
+ * store kept under a name derived before I2 is still theirs until it is moved; anyone else's by personOf.
+ */
+async function personOwnerOf(req) {
+  if (!req) {
+    return '';
+  }
+
+  return req.devCaller ? secretOwnerOf(req) : String((await personOf(req))?.owner || '');
+}
+
+/**
+ * Run `fn` as the person an owner name is; for something nobody owns, as the person the agent pod acts for, whose
+ * everything unowned is until the owners migration names an owner for it (spec section 6). With neither, `fn` runs as
+ * nobody, and every call it makes for a person is refused.
+ */
+async function personAs(owner, fn) {
+  const person = owner ? await people.byOwner(owner) : await people.agent();
+
+  return person ? people.run(person, fn) : fn();
+}
+
+/**
+ * A loop that is not yet each person's own (P2.8 to P2.12 move them onto people.each) runs as the person the agent
+ * pod acts for: phase 1's standing owner before Finish, the adopted person after it, so it acts for nobody new. With
+ * no such person yet it does not run.
+ */
+async function personAgentLoop(fn) {
+  const person = await people.agent();
+
+  return person ? people.run(person, fn) : undefined;
 }
 
 // ── Jira and Confluence, through external-services-api ───────────────────────────────────────
@@ -1691,9 +1828,18 @@ const extServices = extServicesClient({
   log:         (line) => console.error(`[dev-api] external-services-api: ${ line }`),
 });
 
-/** Whose GitHub token a call is made with: `asked` when it is said ('' for nobody's), else the caller's. */
+/**
+ * Whose token a call is made with (I4): `asked` when it is said, else the person the loop runs for, else the request's
+ * caller. '' when there is none of them, and then the call is refused before it is sent (external-services.mjs): no
+ * call goes out as nobody, to be answered with somebody's token.
+ */
 async function githubOwner(asked) {
-  return asked ?? await secretOwnerOf(callerRequest.getStore());
+  if (asked) {
+    return String(asked);
+  }
+  const req = callerRequest.getStore();
+
+  return req ? personOwnerOf(req) : String((await people.acting())?.owner || '');
 }
 
 /**
@@ -1703,10 +1849,10 @@ async function githubOwner(asked) {
  * board status, since step B4b), so an older one is the 503 that says so.
  */
 async function githubCall(path, {
-  method = 'GET', body, owner, patient = false, timeoutMs, what,
+  method = 'GET', body, owner, patient = false, timeoutMs, what, service = false,
 } = {}) {
   return extServices.call(path, {
-    method, body, owner: await githubOwner(owner), patient, ...(timeoutMs ? { timeoutMs } : {}), ...(what ? { what } : {}),
+    method, body, ...(service ? { service } : { owner: await githubOwner(owner) }), patient, ...(timeoutMs ? { timeoutMs } : {}), ...(what ? { what } : {}),
   });
 }
 
@@ -1745,10 +1891,10 @@ async function ghRest(method, apiPath, body) {
   return answer.body ?? null;
 }
 
-/** One REST call as nobody in particular that answers with its status rather than throwing on one: a strata backup's. */
+/** One REST call as the acting person that answers with its status rather than throwing on one: a strata backup's. */
 async function ghAnswer(method, apiPath, body) {
   const answer = await githubCall('/github/rest', {
-    method: 'POST', owner: '', timeoutMs: 125_000, body: { method, path: apiPath, timeoutMs: 120_000, ...(body ? { body } : {}) },
+    method: 'POST', timeoutMs: 125_000, body: { method, path: apiPath, timeoutMs: 120_000, ...(body ? { body } : {}) },
   });
 
   return { status: answer.status, body: answer.body };
@@ -1768,10 +1914,10 @@ async function graphql(query, variables) {
 
 /**
  * A reply that can be partly an error - an id that resolves to nothing - and still be the rest. As
- * nobody in particular; the rate GitHub's headers gave is kept for the poll to pace itself by.
+ * the acting person; the rate GitHub's headers gave is kept for the poll to pace itself by.
  */
 async function graphqlPartial(query, variables) {
-  const answer = await githubCall('/github/graphql', { method: 'POST', owner: '', body: { query, variables } });
+  const answer = await githubCall('/github/graphql', { method: 'POST', body: { query, variables } });
   const body = answer?.body || {};
 
   if (answer?.rate) {
@@ -3864,6 +4010,10 @@ const OPENAPI = {
           '`last` twenty one by one, and how many were `enforced` and how many it `failed` to decide.',
           '`workspaceCompat` counts the calls a workspace\'s pod made on a person\'s route without a proof, which',
           'passed as its owner: its `mode` (`compat`, `report` or `enforce`), the `count`, and the `calls` by route and workspace.',
+          '`borrowed` (multi-user phase 2) counts, `since` this process started, each time something was done for a person',
+          'it was not proven to be: `standingOwner` and `onlyStore` (a secret read with no person, phase 1\'s rule),',
+          '`newestOwner`, `legacyPlace` (a path or kind read where it was before the person had their own) and',
+          '`adminLegacyOwner`. R2 removes each fallback once its count stays at 0.',
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'The rates.' } },
@@ -7092,7 +7242,9 @@ async function githubWanted() {
     return;
   }
   try {
-    await githubCall('/github/wanted', { method: 'PUT', owner: '', body: { items, watch } });
+    // As the person the loop runs for (kickGithubWanted). One list for everyone until external-services-api keeps one
+    // per person (phase 2's P2.5), which a list per owner would otherwise overwrite in turn.
+    await githubCall('/github/wanted', { method: 'PUT', body: { items, watch } });
     Object.assign(githubFollow, {
       wantedText: text, wantedAt: Date.now(), wantedError: '', wantedItems: items.length,
     });
@@ -7104,7 +7256,7 @@ async function githubWanted() {
 const githubWantedOnce = singleFlight(githubWanted);
 
 function kickGithubWanted() {
-  githubWantedOnce().catch((e) => console.error('[dev-api] saying who wants what to the GitHub store failed:', e.message || e));
+  personAgentLoop(githubWantedOnce).catch((e) => console.error('[dev-api] saying who wants what to the GitHub store failed:', e.message || e));
 }
 
 /**
@@ -7138,10 +7290,10 @@ async function externalServicesStatus(url) {
     },
     // The service's own /system/calls: where the `github:*` calls are counted since step B1, and
     // the `jira:*` and `confluence:*` since B2.
-    calls:       await githubCall(`/system/calls?minutes=${ minutes }`, { owner: '' }).catch((e) => ({ error: String(e?.message || e) })),
+    calls:       await githubCall(`/system/calls?minutes=${ minutes }`, { service: true }).catch((e) => ({ error: String(e?.message || e) })),
     // Since B3, the workspaces' credential requests it answered and refused: which workspace, as
     // whose, when. Never a token.
-    credentials: await extServices.call('/system/credentials', { owner: '', what: 'credentials' }).catch((e) => ({ error: String(e?.message || e) })),
+    credentials: await extServices.call('/system/credentials', { service: true, what: 'credentials' }).catch((e) => ({ error: String(e?.message || e) })),
   };
 }
 
@@ -8187,6 +8339,8 @@ async function liveSlotAnswer() {
     plugin: binding ? livePluginState(await liveSlotPluginRead(), binding) : '',
     // Live dev Phase 5b: the release runner's record, whether or not anything holds the slot.
     release: await releaseRunnerAnswer(),
+    // Multi-user P2.4: with nothing bound, what the keeper waits on when it has nobody to act for ('' otherwise).
+    waiting: binding ? '' : await liveAlwaysWaiting(await k8s(`${ INSTANCES }/${ LIVE_SLOT_WORKSPACE }`).catch(() => null)),
   };
 }
 
@@ -8246,6 +8400,27 @@ function liveAlwaysSay(line) {
   }
 }
 
+/**
+ * Whom the live build acts for (multi-user P2.4, section 9 item 18): `lte-live`'s owner when that is a person with a
+ * record (or the legacy record's), else the person the agent pod acts for; null with neither, and it waits.
+ */
+async function liveAlwaysPerson(instance) {
+  const owner = String(instance?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+  const labeled = owner ? await people.byOwner(owner) : null;
+
+  return labeled && labeled.record !== false ? labeled : people.agent();
+}
+
+/** `/live`'s `waiting`: '' while there is someone to act for, or nobody can tell; else what it waits on. */
+async function liveAlwaysWaiting(instance) {
+  if (await liveAlwaysPerson(instance)) {
+    return '';
+  }
+  const everyone = await people.people();
+
+  return everyone ? liveSlotWaiting(null, { setup: !everyone.length && !(await people.legacy()) }) : '';
+}
+
 /** One look: the next step towards the build running on lte-live, on the Lease holder only. */
 async function liveAlwaysTick() {
   if (!auto.holder || liveAlwaysHeld.running) {
@@ -8258,16 +8433,25 @@ async function liveAlwaysTick() {
       deleting: !!got.metadata?.deletionTimestamp || wsDeletingNames().has(LIVE_SLOT_WORKSPACE), uid: got.metadata?.uid || '',
     };
     const step = liveSlotAlwaysStep({ instance: got === undefined ? undefined : instance || null, binding: await liveSlotBound() });
+    const person = ['make-workspace', 'move', 'start'].includes(step.act) ? await liveAlwaysPerson(got) : null;
 
-    if (step.act === 'make-workspace') {
-      await workspaceRequest({
-        name: LIVE_SLOT_WORKSPACE, repo: liveSlotRepos()[0], title: LIVE_SLOT_TITLE, role: 'other',
-      }, null);
-    } else if (step.act === 'move') {
-      await stopTool(step.from, LIVE_SLOT_KIND);
-    } else if (step.act === 'start') {
-      await startTool(LIVE_SLOT_WORKSPACE, LIVE_SLOT_KIND, {}, null);
+    if (person === null && step.act !== 'none' && step.act !== 'wait') {
+      // Nobody to make it or start it for: it waits, and says on what (/live's `waiting`).
+      liveAlwaysSay(`waiting: ${ await liveAlwaysWaiting(got) || 'the people could not be read' }`);
+
+      return;
     }
+    await people.run(person, async() => {
+      if (step.act === 'make-workspace') {
+        await workspaceRequest({
+          name: LIVE_SLOT_WORKSPACE, repo: liveSlotRepos()[0], title: LIVE_SLOT_TITLE, role: 'other',
+        }, null);
+      } else if (step.act === 'move') {
+        await stopTool(step.from, LIVE_SLOT_KIND);
+      } else if (step.act === 'start') {
+        await startTool(LIVE_SLOT_WORKSPACE, LIVE_SLOT_KIND, {}, null);
+      }
+    });
     liveAlwaysSay(step.why);
   } catch (e) {
     liveAlwaysSay(`could not keep it running (${ e.message || e }); trying again in a minute`);
@@ -8748,7 +8932,7 @@ async function releaseRunnerVersionAt(ref) {
   if (!releaseRunnerRepo()) {
     throw failure(409, devSettingsMissing('extensionRepo'));
   }
-  const resp = await githubRaw(`/repos/${ releaseRunnerRepo() }/contents/pkg/${ RELEASE_RUNNER_PKG }/package.json?ref=${ encodeURIComponent(ref) }`, 'application/vnd.github.raw', { owner: '' });
+  const resp = await githubRaw(`/repos/${ releaseRunnerRepo() }/contents/pkg/${ RELEASE_RUNNER_PKG }/package.json?ref=${ encodeURIComponent(ref) }`, 'application/vnd.github.raw');
 
   return String(JSON.parse(await resp.text())?.version || '');
 }
@@ -8822,7 +9006,7 @@ async function releaseRunnerLook() {
     return;
   }
   // The backstop's read of main's head, while a shipped sha waits: shown beside it, never a reason to build.
-  const head = !releaseRunnerRepo() ? '' : await githubRaw(`/repos/${ releaseRunnerRepo() }/commits/main`, 'application/vnd.github.sha', { owner: '' }).then((r) => r.text()).catch(() => '');
+  const head = !releaseRunnerRepo() ? '' : await githubRaw(`/repos/${ releaseRunnerRepo() }/commits/main`, 'application/vnd.github.sha').then((r) => r.text()).catch(() => '');
 
   if (/^[0-9a-f]{40}$/.test(head.trim()) && state.main?.sha !== head.trim()) {
     state.main = { sha: head.trim(), at: now };
@@ -9067,7 +9251,7 @@ async function releaseRunnerImageStart(lock) {
   if (!releaseRunnerImageRepo(repo)) {
     return say('extensionRepo names no owner a package can be under');
   }
-  const compare = await githubRaw(`/repos/${ repo }/compare/main...${ lock.sha }`, 'application/vnd.github+json', { owner: '' }).then((r) => r.json()).catch(() => null);
+  const compare = await githubRaw(`/repos/${ repo }/compare/main...${ lock.sha }`, 'application/vnd.github+json').then((r) => r.json()).catch(() => null);
 
   if (!['behind', 'identical'].includes(compare?.status)) {
     return say(`${ lock.sha.slice(0, 12) } is not on main (${ compare?.status || 'GitHub did not say' })`);
@@ -9075,7 +9259,7 @@ async function releaseRunnerImageStart(lock) {
   const files = {};
 
   for (const [key, file] of Object.entries(RELEASE_RUNNER_IMAGE_FILES)) {
-    const text = await githubRaw(`/repos/${ repo }/contents/${ file }?ref=${ lock.sha }`, 'application/vnd.github.raw', { owner: '' }).then((r) => r.text()).catch(() => null);
+    const text = await githubRaw(`/repos/${ repo }/contents/${ file }?ref=${ lock.sha }`, 'application/vnd.github.raw').then((r) => r.text()).catch(() => null);
 
     if (text === null) {
       return say(`${ lock.sha.slice(0, 12) } has no ${ file }`);
@@ -11265,7 +11449,7 @@ const routes = [
   ['GET', /^\/system\/calls$/, async(m, url) => {
     const minutes = Number(url.searchParams.get('minutes')) || 5;
 
-    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report() };
+    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report(), borrowed: people.report() };
   }, 'a'],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus(), 'a'],
@@ -12097,7 +12281,7 @@ const routes = [
   // A credential checked with its provider before the page saves it (onboarding P3, P-5): external-services-api
   // asks the provider from the cluster, and the answer is what it meant, never the value or the provider's words.
   ['POST', /^\/connections\/check$/, async(m, url, body) => extServices.call('/connections/check', {
-    what: 'connections', method: 'POST', body: { id: String(body?.id || ''), value: String(body?.value || ''), base: String(body?.base || ''), username: String(body?.username || '') }, owner: '', timeoutMs: 20_000,
+    what: 'connections', method: 'POST', body: { id: String(body?.id || ''), value: String(body?.value || ''), base: String(body?.base || ''), username: String(body?.username || '') }, owner: await githubOwner(), timeoutMs: 20_000,
   }), 'p'],
   ['GET', /^\/browser\/contexts$/, async() => browserContextsList(), 'p'],
   ['POST', /^\/browser\/contexts\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/, async(m, url, body, req) => browserContextFor(req, m[1], m[2] || ''), 'p:ws1'],
@@ -13752,6 +13936,18 @@ function watchKubernetes() {
   kube.add('agentDefs', { path: `/api/v1/namespaces/${ NAMESPACE }/configmaps`, query: label('dev.rancher.io/kind=agent'), onChange: () => hubPublish((p) => p === '/automations/defs') });
   // The Apps, since step 11: an App's definition changing is what renders its Installations again.
   kube.add('apps', { path: APPS, onChange: () => rendersSoon() });
+}
+
+/**
+ * The people (multi-user phase 2, 2.1): each one's record, `dev-u-<id>/person`, read by whom a call acts for, and the
+ * private namespaces a record is trusted in (person-record.mjs, personRecordsFrom). Watched beside watchKubernetes'
+ * kinds, which are the loops'; these are read by the acting person (peopleRecordsNow).
+ */
+function watchPeople() {
+  const label = (key) => `labelSelector=${ encodeURIComponent(key) }`;
+
+  kube.add('personRecords', { path: '/api/v1/configmaps', query: label(PERSON_RECORD_SELECTOR) });
+  kube.add('personNamespaces', { path: '/api/v1/namespaces', query: label('dev.rancher.io/kind=person') });
 }
 
 // ── Workspace media (Review tab) ──────────────────────────────────────────────
@@ -15508,7 +15704,7 @@ async function pollGithubEvents(force = false) {
       }
     }
     if (marks.length) {
-      await githubCall('/github/mark', { method: 'POST', owner: '', body: { items: marks, why: 'events-poll' } }).catch(() => {});
+      await githubCall('/github/mark', { method: 'POST', body: { items: marks, why: 'events-poll' } }).catch(() => {});
     }
     const hints = Object.fromEntries(Object.entries(light.hints).map(([id, h]) => [id, { requested: !!h.requested, reviewed: !!h.reviewed, workspace: !!h.workspace }]));
     const round = githubRound(held, nodes, {
@@ -16108,7 +16304,7 @@ async function shadowItem(key) {
   let answer;
 
   try {
-    answer = await githubCall(`/github/items/${ line.repo }/${ line.number }?peek=1`, { owner: '', what: 'githubPeek' });
+    answer = await githubCall(`/github/items/${ line.repo }/${ line.number }?peek=1`, { what: 'githubPeek' });
     shadow.peeks++;
     shadow.waiting = '';
   } catch (e) {
@@ -16620,8 +16816,10 @@ async function workspacesForStatus() {
     const ws = workspaceFromInstance(inst);
 
     // What it is for, from its labels (step 17): every reader of the status reads this, never the name.
+    // Its owner too (multi-user P2.4): its reads are made as them.
     list.set(name, {
       name, repo: ws.repo || DEFAULT_REPO, role: String(inst.metadata?.labels?.[LABEL_ROLE] || ''), gen: String(inst.metadata?.uid || ''), identity: identityOf(inst),
+      owner: String(inst.metadata?.labels?.['dev.rancher.io/owner'] || ''),
     });
   }
   // A workspace that is only its tree - its cluster objects gone or not there yet - is still work, and
@@ -16952,7 +17150,8 @@ const workspaceStatusTick = singleFlight(async() => {
     if (due && reads < STATUS_READS_PER_TICK) {
       reads++;
       try {
-        await (bug ? readWorkspaceTicket(bug, i) : readWorkspaceGithub(w, i));
+        // As the workspace's owner, or for one nobody owns the person the agent pod acts for (multi-user P2.4).
+        await personAs(w.owner, () => (bug ? readWorkspaceTicket(bug, i) : readWorkspaceGithub(w, i)));
       } catch (e) {
         // external-services-api not answering yet is waited out: the inputs read last stand,
         // nothing is marked failing, and it is asked again on a near tick (see pollGithubEvents).
@@ -18504,10 +18703,13 @@ function workspacesForAnswer(url) {
 
 // -- The workspace's own objects -------------------------------------------------------------
 
-/** The person's own workspace Installations, newest first: their last Rancher, and who they are. */
-function ownWorkspaces(instances) {
+/**
+ * `owner`'s own workspace Installations, newest first: their last Rancher. Only theirs since multi-user phase 2 (I5):
+ * the newest of everyone's named whoever made it last as the owner of a workspace made by nobody in particular.
+ */
+function ownWorkspaces(instances, owner) {
   return (instances || [])
-    .filter((i) => i.metadata?.labels?.[LABEL_WORKSPACE] && i.spec?.app === LTE_APP)
+    .filter((i) => i.metadata?.labels?.[LABEL_WORKSPACE] && i.spec?.app === LTE_APP && owner && i.metadata?.labels?.['dev.rancher.io/owner'] === owner)
     .sort((a, b) => String(b.metadata?.creationTimestamp || '').localeCompare(String(a.metadata?.creationTimestamp || '')));
 }
 
@@ -18519,9 +18721,9 @@ async function wsMakeInstallation(name, asked, owner, instances) {
   if (!known.some((a) => a.id === app)) {
     throw failure(400, `There is no Apps Plus app called ${ app }. There is ${ known.map((a) => a.id).join(', ') || 'none' }.`);
   }
-  const recent = ownWorkspaces(instances)[0];
+  const recent = ownWorkspaces(instances, owner)[0];
   const rancherUrl = asked.rancherUrl || String(recent?.spec?.values?.rancherUrl || '');
-  const who = owner || String(recent?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+  const who = String(owner || '');
   const labels = {
     [LABEL_WORKSPACE]: name,
     [LABEL_APP]:       app,
@@ -19348,11 +19550,13 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
   if (!checkout) {
     return;
   }
-  // The commit author is the workspace's own person's (onboarding P3, 3.3): what they confirmed before their first
-  // fix, from their own store, never the standing owner's. A workspace with no owner label keeps the old rule.
-  const authorOwner = String(instance?.metadata?.labels?.['dev.rancher.io/owner'] || '');
-  const name = await secretFromStores('GIT_NAME', authorOwner).catch(() => '');
-  const email = await secretFromStores('GIT_EMAIL', authorOwner).catch(() => '');
+  // The commit author is the Installation owner's (onboarding P3, 3.3; multi-user P2.4): what they confirmed before
+  // their first fix, from their own store, never the standing owner's. A workspace nobody owns commits as nobody until
+  // the owners migration names its owner, and the person it is prepared for (wsPrepareOnce: the agent pod's) is asked.
+  const ownerLabel = String(instance?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+  const name = ownerLabel ? await secretFromStores('GIT_NAME', ownerLabel).catch(() => '') : '';
+  const email = ownerLabel ? await secretFromStores('GIT_EMAIL', ownerLabel).catch(() => '') : '';
+  const authorOwner = ownerLabel || String(people.now()?.owner || '');
 
   // A fix nobody confirmed an author for (one an agent started, from no page): the person is asked on their Dev page,
   // once, with the same confirmation as the first Start fix; the checkout carries on and commits wait for it.
@@ -19741,7 +19945,7 @@ function requestNote(name, conversation, record, settled) {
  * `POST /workspaces`: the workspace, made if it is not there, and the conversation with its first
  * message, registered - then the setup that carries the rest. See setupRequest for the body.
  */
-async function workspaceRequest(body, req, { wait = 0 } = {}) {
+async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
   const asked = setupRequest(body);
   const once = asked.message?.once ? wsOnceRead()[asked.message.once] : null;
 
@@ -19792,7 +19996,14 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
         docMessageCheck(String(asked.repo || DEFAULT_REPO), Number(asked.message.issue) || identityOf({ name }).issue, name);
       }
       // The person who made it, by their own principals when the page asked (P3, P-6): its pushes and its token are theirs.
-      instance = await wsMakeInstallation(name, { ...asked, app }, await secretOwnerOf(req).catch(() => ''), instances);
+      // Without a request, the person said for it, else whom the code runs for: the route's caller, the loop's person
+      // (multi-user P2.4). A workspace is never made as nobody, to be given the newest workspace's owner (I5).
+      const owner = req ? await secretOwnerOf(req).catch(() => '') : String(person || (await personActing())?.owner || '');
+
+      if (!owner) {
+        throw Object.assign(failure(409, `No person: a workspace is made only for someone, and ${ req ? 'this caller is nobody\'s' : 'nothing here names one' }.`), { noPerson: true });
+      }
+      instance = await wsMakeInstallation(name, { ...asked, app }, owner, instances);
       created = true;
     } else if (asked.role && instance.metadata?.labels?.[LABEL_ROLE] !== asked.role) {
       await workspaceRole(name, asked.role).catch(() => {});
@@ -19912,10 +20123,18 @@ function wsPrepareOnce(target, name, opts, say, { fresh = false, force = false, 
     if (!fresh && !force && held?.key === key && Date.now() - held.at < 60 * 60_000) {
       return { skipped: true };
     }
-    await wsPrepare(target, name, opts, say, { strict });
+    // As the workspace's owner (multi-user P2.4): its author and its token are theirs, never the newest workspace's.
+    await personAs(workspaceOwnerOf(name), () => wsPrepare(target, name, opts, say, { strict }));
 
     return { skipped: false };
   });
+}
+
+/** A workspace's owner label, from the informer's copy; '' for one nobody owns or the informer does not have. */
+function workspaceOwnerOf(name) {
+  const inst = (kubeList('instances')?.items || []).find((i) => (i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name) === name);
+
+  return String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '');
 }
 
 /**
@@ -21317,7 +21536,7 @@ const server = http.createServer(async(req, res) => {
     try {
       // Fetched by external-services-api with the token since step B2, and typed there as Jira's
       // record of the attachment says; held whole here so the page gets a length, as it always did.
-      const upstream = await extServices.raw(`/jira/attachments/${ jiraAsset[1] }`, { what: 'jira', owner: await ownerOfCaller(req), timeoutMs: 125_000 });
+      const upstream = await extServices.raw(`/jira/attachments/${ jiraAsset[1] }`, { what: 'jira', owner: await personOwnerOf(req), timeoutMs: 125_000 });
       const body = Buffer.from(await upstream.arrayBuffer());
 
       res.writeHead(200, {
@@ -21581,7 +21800,7 @@ async function readSystemHealth() {
     maybe(k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/pods?labelSelector=app%3D${ AGENT_APP }`).then((l) => l.items || [])),
     maybe(secretStores.get().then((l) => l.items || [])),
     // A command proof used twice (P1.6a), from external-services-api's count.
-    maybe(extServices.call('/system/credentials', { owner: '', what: 'credentials' })),
+    maybe(extServices.call('/system/credentials', { service: true, what: 'credentials' })),
     // The workspace App and the Installations (N5.1), from the informer's copy when it can vouch for it.
     maybe(Promise.resolve(kubeList('apps') || k8s(APPS)).then((l) => l.items || [])),
     maybe(Promise.resolve(kubeList('instances') || k8s(INSTANCES)).then((l) => l.items || [])),
@@ -21761,6 +21980,10 @@ function scheduleHousekeeping(delay) {
 
 server.listen(PORT, () => {
   console.log(`[dev-api] listening on :${ PORT }`);
+  // Every timer and watch started below runs as the person the agent pod acts for (multi-user P2.4), read each time it
+  // acts: phase 1's standing owner before Finish, the adopted person after. Requests are handled in a context of their
+  // own, as their caller.
+  people.agentLoops();
 
   // The command proof's key (P1.6a), made if missing, and read again each minute for a rotation another replica made.
   const proofKey = () => proofKeyEnsure().catch((e) => console.error(`[dev-api] the proof key could not be read: ${ e?.status || '' } ${ String(e?.message || '').slice(0, 120) }`));
@@ -21786,6 +22009,7 @@ server.listen(PORT, () => {
   // The objects the loops below read, listed and then watched (step 10): started first, so the first
   // ticks find a copy to read rather than each LISTing for themselves.
   watchKubernetes();
+  watchPeople();
   scheduleHousekeeping(firstSweepDelay());
   setInterval(() => restIdle().catch((e) => console.error('[dev-api] closing idle conversations failed:', e.message || e)), REST_EVERY_MS);
 

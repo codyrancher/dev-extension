@@ -622,19 +622,24 @@ const answerJson = (res, status, body, version = EXT_SERVICES_VERSION) => {
 
 function clientOf(url) {
   const clock = { now: 1_000_000 };
+  const client = extServicesClient({
+    url,
+    fetch:       globalThis.fetch,
+    mint:        async() => ({ token: 'minted-1', expiresAt: clock.now + 3_600_000 }),
+    secretOwner: 'alice',
+    now:         () => clock.now,
+    sleep:       async(ms) => {
+      clock.now += ms;
+    },
+  });
+  // Multi-user P2.4: a call that names nobody is refused before it is sent; each call here is someone's unless it says.
+  const someone = (fn) => (p, options = {}) => fn(p, { owner: 'bob', ...options });
 
   return {
     clock,
-    client: extServicesClient({
-      url,
-      fetch:       globalThis.fetch,
-      mint:        async() => ({ token: 'minted-1', expiresAt: clock.now + 3_600_000 }),
-      secretOwner: 'alice',
-      now:         () => clock.now,
-      sleep:       async(ms) => {
-        clock.now += ms;
-      },
-    }),
+    client: {
+      ...client, call: someone(client.call), raw: someone(client.raw),
+    },
   };
 }
 
@@ -798,7 +803,7 @@ test('end to end: a dev-api route through its client, the caller check and the s
   }
 
   // With nothing answering, the reads a route can do without do not hide it: the route is the 503.
-  const down = devApiJira({ extServices: clientOf(await closedPort()).client });
+  const down = devApiJira({ extServices: clientOf(await closedPort()).client, owner: 'bob' });
 
   await assert.rejects(devApiRoute('[\'GET\', /^\\/my-work\\/jira\\/([A-Za-z]+-\\d+)\\/options$/', down)(['', 'SURE-1']), (e) => e.status === 503 && e.unavailable && /so Jira cannot be reached/.test(e.message));
 });
@@ -863,7 +868,7 @@ test('dev-api\'s routes keep their paths, the page\'s topic is dev-api\'s own di
   assert.doesNotMatch(slice('function jiraChanges('), /jiraFetch|atlassianCall|extServices/);
   assert.match(server, /send\(res, 200, \{ answer: await callerRequest\.run\(req, \(\) => jiraFetch\(rest, \{ method: req\.method, \.\.\.\(body \? \{ body \} : \{\}\) \}\)\) \}\);/);
   assert.match(server, /send\(res, 200, \{ answer: await callerRequest\.run\(req, \(\) => confluenceCall\(`\/confluence\/rest\?path=\$\{ encodeURIComponent\(asked\) \}`\)\) \}\);/);
-  assert.match(server, /await extServices\.raw\(`\/jira\/attachments\/\$\{ jiraAsset\[1\] \}`, \{ what: 'jira', owner: await ownerOfCaller\(req\), timeoutMs: 125_000 \}\);/);
+  assert.match(server, /await extServices\.raw\(`\/jira\/attachments\/\$\{ jiraAsset\[1\] \}`, \{ what: 'jira', owner: await personOwnerOf\(req\), timeoutMs: 125_000 \}\);/);
   // Filing an agent's conclusion does not fail for want of Jira: the status is left null.
   assert.match(server, /const issue = await jiraFetch\(`\/rest\/api\/2\/issue\/\$\{ key \}\?fields=status`\)\.catch\(\(\) => null\);/);
   assert.equal((server.match(/jiraFetch\([^;]*\.catch\(\(\) => (null|\[\])\)/g) || []).length, 1, 'every other soft read lets the service\'s 503 through');

@@ -911,8 +911,11 @@ test('dev-api asks version 4 for a board status: a B4a service is the 503 that s
   const fake = async() => new Response(JSON.stringify({ answer: { ok: true }, item: null }), { status: 200, headers: { 'x-external-services-api': '3', 'content-type': 'application/json' } });
   const client = extServicesClient({ fetch: fake, mint: async() => ({ token: 'minted', expiresAt: Date.now() + 3_600_000 }) });
 
-  await assert.rejects(client.call('/github/write', { method: 'POST', body: { action: 'set-issue-status' }, what: 'issueStatus' }), (e) => e.status === 503 && e.unavailable && /it speaks version 3, and an issue's board status is served from version 4/.test(e.message));
-  assert.deepEqual(await client.call('/github/write', { method: 'POST', body: { method: 'POST', path: '/repos/o/r/pulls/1/reviews' } }), { answer: { ok: true }, item: null });
+  // Each call someone's (multi-user P2.4: one that names nobody is refused before it is sent).
+  await assert.rejects(client.call('/github/write', {
+    method: 'POST', body: { action: 'set-issue-status' }, what: 'issueStatus', owner: 'bob',
+  }), (e) => e.status === 503 && e.unavailable && /it speaks version 3, and an issue's board status is served from version 4/.test(e.message));
+  assert.deepEqual(await client.call('/github/write', { method: 'POST', body: { method: 'POST', path: '/repos/o/r/pulls/1/reviews' }, owner: 'bob' }), { answer: { ok: true }, item: null });
   // Step B4c moved the service to 5 for the events shadow's read of the store, and only for that.
   assert.ok(EXT_HTTP_VERSION >= 4);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);

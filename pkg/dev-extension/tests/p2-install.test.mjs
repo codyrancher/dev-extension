@@ -558,7 +558,7 @@ test('Grading 2: a new installation gets the neutral API group and node folders 
     assert.equal(objects.apiService('').spec.group, UI_AGG_GROUP_NEUTRAL);
     assert.deepEqual(objects.deployment.spec.template.spec.containers[0].env.at(-1), { name: 'UI_AGG_GROUP', value: UI_AGG_GROUP_NEUTRAL });
     // What the person is shown and what the removal deletes name neither the owner's domain nor the old product.
-    assert.deepEqual(nodeFolders(), ['/var/lib/rancher/dev-extension/agent', '/var/lib/rancher/dev-extension/browser-config', '/var/lib/rancher/dev-workspaces']);
+    assert.deepEqual(nodeFolders(), ['/var/lib/rancher/dev-extension/agent', '/var/lib/rancher/dev-extension/browser-config', '/var/lib/rancher/dev-extension/users', '/var/lib/rancher/dev-workspaces']);
     assert.doesNotMatch(installCreatesText(), old);
     assert.ok(installObjectKeys().includes('APIService v1alpha1.ui.dev-extension.internal'));
     assert.deepEqual([...removalCleanupScript().matchAll(/rm -rf (\S+)/g)].map((m) => m[1]), ['/host/var/lib/rancher/dev-extension/', '/host/var/lib/rancher/dev-workspaces/']);

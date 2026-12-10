@@ -166,7 +166,8 @@ test('a service is this pod or a dev-api pod; a write one passed on is placed by
 test('a person is the aggregator\'s, acts as every name their principals derive to, and is an administrator by review', async() => {
   const bob = { username: 'u-bob', groups: ['system:authenticated'], extra: { principalid: ['github_user://42'] } };
 
-  assert.deepEqual(callerClassNames(bob), ['github-user---42', 'local---u-bob']);
+  // Canonical first since multi-user phase 2 (I2), the GitHub principal's name kept after it.
+  assert.deepEqual(callerClassNames(bob), ['local---u-bob', 'github-user---42']);
   const { c, asked } = classifier();
   const person = await c.of({ person: bob, ip: '10.9.9.9' });
 

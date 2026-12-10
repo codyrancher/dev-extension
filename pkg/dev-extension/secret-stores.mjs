@@ -86,12 +86,16 @@ export function secretStoreOwnerName(value) {
 /**
  * Whose store a page's request is answered from (onboarding P3, P-6): the person the aggregator vouched for,
  * `{ username, extra: { principalid } }`, as the owner of the first store named for one of their principals; with
- * none, the owner their first principal would name, so a person with no store of their own is answered with
- * nothing rather than with somebody else's.
+ * none, their canonical owner name, so a person with no store of their own is answered with nothing rather than with
+ * somebody else's.
+ *
+ * `local://<username>` comes first (multi-user I2): it is person-id.mjs's personIdCanonical, the owner name every
+ * other place derives, written out here because person-id.mjs imports this module. The other principals come after
+ * it, so a store kept under a name derived before I2 (a GitHub principal's) is still found until it is moved.
  */
 export function secretOwnerForPerson(items, person) {
-  const principals = [...(Array.isArray(person?.extra?.principalid) ? person.extra.principalid : []), ...(person?.username ? [`local://${ person.username }`] : [])];
-  const names = principals.map((p) => secretStoreOwnerName(p));
+  const principals = [...(person?.username ? [`local://${ person.username }`] : []), ...(Array.isArray(person?.extra?.principalid) ? person.extra.principalid : [])];
+  const names = [...new Set(principals.map((p) => secretStoreOwnerName(p)))];
   const have = new Set((items || []).map((secret) => String(secret?.metadata?.name || '')));
 
   return names.find((n) => have.has(`dev-secrets-${ n }`)) || names[0] || '';

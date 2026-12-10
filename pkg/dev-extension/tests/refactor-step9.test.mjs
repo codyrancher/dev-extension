@@ -519,7 +519,8 @@ test('a bug\'s ticket is read once per bug by the tick, with the fields its stat
 
   assert.match(tick, /const every = bug \? BUG_READ_EVERY_MS : /);
   assert.match(tick, /const due = \(hasGithub \|\| !!bug\) && /);
-  assert.match(tick, /await \(bug \? readWorkspaceTicket\(bug, i\) : readWorkspaceGithub\(w, i\)\);/);
+  // As the workspace's owner since multi-user P2.4.
+  assert.match(tick, /await personAs\(w\.owner, \(\) => \(bug \? readWorkspaceTicket\(bug, i\) : readWorkspaceGithub\(w, i\)\)\);/);
   assert.match(server, /const BUG_READ_EVERY_MS = 5 \* 60_000;/);
   assert.match(fnOf(server, 'function deriveWorkspaceStatus('), /if \(bug\) \{\s+return deriveBugStatus\(w, i, agent, stored, now, bug\);\s+\}\s+const isReview = named > 0;/);
   // One table of triage steps: dev-api's copy went when it inlined jira-steps.mjs.

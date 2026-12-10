@@ -199,14 +199,19 @@ function secretReader(items) {
   // Up to the reader of GH_TOKEN for a workspace's environment, which is all dev-api reads it for
   // since step B1; the rule itself is secret-stores.mjs's, shared with external-services-api.
   const code = between('const secretStores = heldFor(', '/**\n * GH_TOKEN, for a workspace\'s environment');
-  const make = new Function('heldFor', 'SECRET_STORES_HOLD_MS', 'k8s', 'NAMESPACE', 'SECRET_KIND_LABEL', 'failure', 'secretFromList',
+  // Multi-user P2.4: a named owner's store is theirs (a person with no record here, nothing moved), and a read with no
+  // person at all is phase 1's rule, counted.
+  const people = {
+    byOwner: async(owner) => ({ owner, names: [], record: false }), scope: () => ({ moved: () => false }), count: () => {},
+  };
+  const make = new Function('heldFor', 'SECRET_STORES_HOLD_MS', 'k8s', 'NAMESPACE', 'SECRET_KIND_LABEL', 'failure', 'secretFromList', 'people', 'personActing', 'PERSON_ID_STORE_SECRET',
     `${ code }\nreturn { secretFromStores, secretStores };`);
   let t = 0;
   const reader = make((ms, load) => heldFor(ms, load, () => t), SECRET_STORES_HOLD_MS, async(p) => {
     lists.push(p);
 
     return { items };
-  }, 'dev-system', 'dev.rancher.io/kind', (status, message) => Object.assign(new Error(message), { status }), secretFromList);
+  }, 'dev-system', 'dev.rancher.io/kind', (status, message) => Object.assign(new Error(message), { status }), secretFromList, people, async() => null, 'secrets');
 
   return {
     lists, ...reader, at: (ms) => {

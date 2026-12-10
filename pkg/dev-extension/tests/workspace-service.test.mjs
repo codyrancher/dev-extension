@@ -428,6 +428,8 @@ function preparing(checkouts, { token = 'token-x:abc', context = null, handed = 
     identityOf,
     identityContext,
     secretFromStores:     async() => '',
+    // Multi-user P2.4: who an unowned workspace's author is asked of, the person it is prepared for (here nobody).
+    people:               { now: () => null },
     k8s:                  async() => ({ spec: { values: { repo: 'rancher/security-ui-exts', rancherUrl: 'https://rancher.example' } } }),
     INSTANCES:            '/apis/appsplus.io/v1alpha1/appinstances',
     checkoutScript:       (o) => `CHECKOUT ${ o.repo } ${ o.pr }`,

@@ -168,9 +168,12 @@ test('a person\'s namespace: in no project, and a Role that lets external-servic
   assert.equal(objects.namespace.metadata.name, 'dev-u-user-alice1');
   assert.ok(!JSON.stringify(objects.namespace).includes('field.cattle.io/projectId'), 'in no project');
   assert.deepEqual(objects.namespace.metadata.labels, { 'dev.rancher.io/kind': 'person', 'dev.rancher.io/user': 'user-alice1', 'dev.rancher.io/owner': ALICE });
+  // Phase 2 adds the store and the record to what it may get, each by name (multiuser-p2-person-record.test.mjs).
   assert.deepEqual(objects.role.rules, [{
-    apiGroups: [''], resourceNames: [PERSON_ID_TOKEN_SECRET], resources: ['secrets'], verbs: ['get'],
-  }], 'get, by name, one Secret: no list, no watch, no other kind');
+    apiGroups: [''], resourceNames: [PERSON_ID_TOKEN_SECRET, 'secrets'], resources: ['secrets'], verbs: ['get'],
+  }, {
+    apiGroups: [''], resourceNames: ['person'], resources: ['configmaps'], verbs: ['get'],
+  }], 'get, by name, and nothing else: no list, no watch');
   assert.equal(objects.role.metadata.namespace, 'dev-u-user-alice1');
   assert.deepEqual(objects.roleBinding.roleRef, { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: PERSON_NAMESPACE_READER });
   assert.deepEqual(objects.roleBinding.subjects, [{ kind: 'ServiceAccount', name: 'external-services-api', namespace: 'dev-system' }]);
