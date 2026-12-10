@@ -97,7 +97,8 @@ export function personScopeMount(nodePath, { workspaces = '/dev-workspaces', use
  * The people. Handed in: `storage` (an AsyncLocalStorage), `detach(fn)` (runs `fn` outside the request being handled,
  * so a loop started by a request does not act as its caller), `records()` (every person record, parsed, active or
  * not; null when they cannot be read), `standingOwner()` (phase 1's standing owner, a store's name or ''), `legacy`
- * (the legacy record's `{ home, paths, parts }`, node paths of today's places), `mounts` (personScopeMount's), `log`.
+ * (the legacy record's `{ home, paths, parts }`, node paths of today's places), `mounts` (personScopeMount's, or a
+ * function answering them, read when a path is asked for: server.mjs builds this before it declares its roots), `log`.
  */
 export function personScopeFor({
   storage, detach = (fn) => fn(), records, standingOwner = async() => '', legacy: legacyPlaces = {}, mounts = {}, now = () => Date.now(), log = () => {},
@@ -243,7 +244,7 @@ export function personScopeFor({
           count('legacyPlace');
         }
 
-        return personScopeMount(at, mounts);
+        return personScopeMount(at, typeof mounts === 'function' ? mounts() : mounts);
       },
       moved(kind) {
         const yes = moved.has(kind) && !person.legacy && person.record !== false;

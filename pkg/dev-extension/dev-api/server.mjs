@@ -828,7 +828,8 @@ const people = personScopeFor({
     },
     parts: PERSON_RECORD_PARTS,
   },
-  mounts: { workspaces: WORKSPACES_ROOT, agent: AGENT_ROOT },
+  // A function: this runs at load, above where the roots are declared, and reading them here is a TDZ error.
+  mounts: () => ({ workspaces: WORKSPACES_ROOT, agent: AGENT_ROOT }),
   log:    (line) => console.error(`[dev-api] people: ${ line }`),
 });
 

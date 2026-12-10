@@ -211,3 +211,61 @@ test('the payload is the same bytes for the same source, whatever the clock says
 test('the committed loader is dev-api/loader.mjs as the build ships it', async() => {
   assert.equal(DEV_API_LOADER, await shippedSource(path.join(here, '..', 'dev-api', 'loader.mjs')));
 });
+
+/*
+ * Loaded before the shipped server, in its process: no connection leaves it (fetch and node:http both connect through
+ * net.Socket), and the ServiceAccount files read at load are a stand-in's. So the real dev-api's module-level code runs
+ * as the pod runs it, and nothing it does can reach a cluster, the one this test runs in included.
+ */
+const FENCE = `import fs from 'node:fs';
+import net from 'node:net';
+import { syncBuiltinESMExports } from 'node:module';
+const SA = '/var/run/secrets/kubernetes.io/serviceaccount/';
+const read = fs.readFileSync;
+fs.readFileSync = (file, ...rest) => (String(file).startsWith(SA) ? (String(file).endsWith('namespace') ? 'dev-system' : 'not-a-token') : read(file, ...rest));
+net.Socket.prototype.connect = function() {
+  process.nextTick(() => this.destroy(Object.assign(new Error('no network in this test'), { code: 'ECONNREFUSED' })));
+  return this;
+};
+syncBuiltinESMExports();
+`;
+
+test('the shipped dev-api loads under the loader and listens: its module-level code runs in order', async(t) => {
+  const at = rig(t, DEV_API_PAYLOAD);
+  const fence = path.join(at.tmp, 'fence.mjs');
+  const roots = path.join(at.tmp, 'roots');
+
+  fs.writeFileSync(fence, FENCE);
+  fs.mkdirSync(path.join(roots, 'w'), { recursive: true });
+  fs.mkdirSync(path.join(roots, 'a'));
+  const child = spawn(process.execPath, ['--import', fence, at.entry], {
+    env: {
+      ...process.env, TMPDIR: at.tmp, HOME: at.tmp, PORT: '0', VPN_CONTROL_PORT: '0', WORKSPACES_ROOT: path.join(roots, 'w'), AGENT_WORKSPACE_ROOT: path.join(roots, 'a'),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let said = '';
+
+  t.after(() => child.kill('SIGKILL'));
+  const listened = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 30_000);
+    const hear = (chunk) => {
+      said += chunk;
+      if (/\[dev-api\] listening on :0/.test(said)) {
+        clearTimeout(timer);
+        resolve(true);
+      }
+    };
+
+    child.stdout.on('data', hear);
+    child.stderr.on('data', hear);
+    child.on('exit', () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+  });
+
+  // A constant read above its declaration (the people's mounts, N=12) threw here and the pod crash-looped.
+  assert.doesNotMatch(said, /before initialization|ReferenceError|is not defined|is not a function/);
+  assert.ok(listened, `dev-api did not reach listen: ${ said.slice(-2000) }`);
+});
