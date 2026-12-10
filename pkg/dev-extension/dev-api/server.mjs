@@ -1249,11 +1249,12 @@ async function labStatus(params, person) {
 // The Releases page (releases-read.mjs says why it is shaped so): one answer for the whole page, kept for
 // RELEASES_TTL_MS however many tabs ask, and read again, every cache below with it, on `?refresh`. Each reader's own
 // (P2.12): read as them, so Confluence and GitHub are asked with their tokens, and one reader's answer is never another's.
-const releasesHeld = releasesHeldBy((person) => heldFor(RELEASES_TTL_MS, () => people.run(person, () => releasesRead(devSettings().releasePlanning))));
+const releasesHeld = releasesHeldBy((person) => heldFor(RELEASES_TTL_MS, () => people.run(person, () => releasesRead(devSettings().releasePlanning, person))));
 // What a read keeps for the next one: a pull request's finished checks (`{ checks, at }`, for RELEASES_TESTS_TTL_MS),
 // a version's Prime image once it is there with its date, and a staging build's date (its tag names one build for
-// good). A lookup that failed is never kept.
-const releasesTests = new Map();
+// good). A lookup that failed is never kept. The checks are each reader's (P2.12): the planning repositories can be
+// private, so what one reader's token read is never another's. The images are public registries', and shared.
+const releasesTests = releasesHeldBy(() => new Map());
 const releasesPrime = new Map();
 const releasesStagingDates = new Map();
 
@@ -1265,7 +1266,7 @@ async function releasesGet(url, person) {
   const fresh = url.searchParams.has('refresh');
 
   if (fresh) {
-    releasesTests.clear();
+    releasesTests(person).clear();
     releasesPrime.clear();
     releasesStagingDates.clear();
   }
@@ -1273,7 +1274,7 @@ async function releasesGet(url, person) {
   return releasesHeld(person).get(fresh);
 }
 
-async function releasesRead(planning) {
+async function releasesRead(planning, person = null) {
   const at = new Date().toISOString();
   const doc = (key) => readDoc(RELEASES_DOC, key).then((value) => ({ ok: true, value }), (e) => ({ ok: false, error: e.message || String(e) }));
   const [memoryRead, seedRead, page] = await Promise.all([
@@ -1301,7 +1302,7 @@ async function releasesRead(planning) {
   const step3 = releasesStep3(github.data?.r);
   const d = github.data?.d || {};
   const prs = releasesPrsIn([d.m?.bm, d.m?.vj, ...Object.keys(d).filter((k) => /^r\d/.test(k)).map((k) => d[k]?.vj)], d.m?.bm?.nodes?.at(-1)?.committedDate);
-  const [tests, images] = await Promise.all([releasesChecks(planning, prs, step3), releasesImages(versions.filter((v) => github.data?.r?.[`t${ releasesAlias(v) }`]))]);
+  const [tests, images] = await Promise.all([releasesChecks(planning, prs, step3, releasesTests(person)), releasesImages(versions.filter((v) => github.data?.r?.[`t${ releasesAlias(v) }`]))]);
 
   return {
     at, planning, versions, seed, memory, confluence: page, github, step3, ...tests, images,
@@ -1310,11 +1311,12 @@ async function releasesRead(planning) {
 
 /**
  * Each pull request's end-to-end checks, eight to a query, and the pull requests of the commits behind step 3. A
- * number the answer has no list for could not be read (null); one it was never asked about is not in `tests`.
+ * number the answer has no list for could not be read (null); one it was never asked about is not in `tests`. `kept` is
+ * the reader's checks kept from their earlier reads.
  */
-async function releasesChecks(planning, prs, step3) {
+async function releasesChecks(planning, prs, step3, kept) {
   const now = Date.now();
-  const want = releasesTestsWanted(prs, releasesTests, now);
+  const want = releasesTestsWanted(prs, kept, now);
   const chunks = [want.slice(0, 8)];
   const read = new Map();
   const errors = [];
@@ -1337,7 +1339,7 @@ async function releasesChecks(planning, prs, step3) {
     }
   });
 
-  return { tests: Object.fromEntries(prs.map((n) => [n, releasesTestsAnswer(releasesTests, n, read.get(n), now)])), step3Prs: writers, testErrors: errors };
+  return { tests: Object.fromEntries(prs.map((n) => [n, releasesTestsAnswer(kept, n, read.get(n), now)])), step3Prs: writers, testErrors: errors };
 }
 
 /**

@@ -111,7 +111,7 @@ function rig() {
   const ext = [];
   const heads = { [PRIVATE]: 'a'.repeat(40), [DEFAULT]: 'd'.repeat(40) };
   const said = {
-    saved: [], jobs: [], outage: false, asksTold: 0, knocked: [],
+    saved: [], jobs: [], outage: false, asksTold: 0, knocked: [], prs: [],
   };
   const githubDenied = (as, repo) => (!tokens[as]?.github ? failure(503, NO_GITHUB) : !tokens[as].github.includes(repo) ? Object.assign(failure(404, 'external-services-api answered 404'), { github: 404 }) : null);
   const code = [
@@ -119,7 +119,7 @@ function rig() {
     line('let credentialAsks = '), slice('credentialAskNote'), slice('confluenceCall'),
     statement('const labPage = labPagesBy({'), slice('labStatus'),
     line('const releasesHeld = '), line('const releasesTests = '), line('const releasesPrime = '), line('const releasesStagingDates = '),
-    slice('releasesGet'), slice('releasesRead'),
+    slice('releasesGet'), slice('releasesRead'), slice('releasesChecks'),
     statement('const VPN_SECRETS = {', '};'), slice('vpnSecrets'), slice('vpnMissing'), slice('vpnStatus'), slice('labAnswers'),
     line('const aiSkillsHeld = '), line('const aiSkillsInFlight = '), line('const aiSkillsShas = '), line('let aiSkillsSaved;'),
     slice('aiSkillsUnreadable'), slice('aiSkillsCommit'), slice('aiSkillsFiles'), slice('aiSkillsRead'),
@@ -168,17 +168,24 @@ function rig() {
     readDoc:                 async() => null,
     writeDoc:                async() => {},
     auto:                    { holder: false },
-    graphqlPartial:          async() => {
+    // The history names `said.prs` as merged; a pull request's e2e check is named for the reader whose token read it.
+    graphqlPartial:          async(query) => {
       const as = String((await people.acting())?.owner || '');
+      const checks = /pullRequest\(number:/.test(query);
 
-      ext.push({ as, what: 'github graphql' });
+      ext.push({ as, what: checks ? 'github checks' : 'github graphql' });
       if (!tokens[as]?.github) {
         throw new Error(NO_GITHUB);
       }
+      if (checks) {
+        const pr = (n) => ({ commits: { nodes: [{ commit: { statusCheckRollup: { f: { nodes: [{ name: `e2e-test as ${ as }`, status: 'COMPLETED', conclusion: 'SUCCESS', detailsUrl: `${ as }/${ n }` }] }, l: { nodes: [] } } } }] } });
 
-      return { data: {} };
+        return { data: { d: Object.fromEntries(said.prs.map((n) => [`p${ n }`, pr(n)])) } };
+      }
+      const merged = said.prs.map((number) => ({ committedDate: '2026-12-01T00:00:00Z', associatedPullRequests: { nodes: [{ state: 'MERGED', number }] } }));
+
+      return { data: said.prs.length ? { d: { m: { bm: { nodes: merged } } } } : {} };
     },
-    releasesChecks:          async() => ({ tests: {}, step3Prs: {}, testErrors: [] }),
     releasesImages:          async() => ({ hub: {}, staging: {}, prime: {}, errors: [] }),
     // The tunnel is the node's: its pod does not answer, and there is no Deployment.
     vpnDoc:                  async() => ({ asks: [] }),
@@ -267,7 +274,7 @@ function rig() {
     fs:                      { lstatSync: () => ({ isFile: () => true, size: 10 }), readFileSync: () => '[user]\n\temail = x@example.invalid\n' },
     console:                 { log() {}, error() {} },
   }, code, [
-    'routes', 'labStatus', 'releasesGet', 'vpnStatus', 'labAnswers', 'aiSkillsFiles', 'releaseRunnerVersionAt', 'releaseRunnerMakeJob', 'releaseVerifyShipCheck',
+    'routes', 'labStatus', 'releasesGet', 'releasesTests', 'releasesChecks', 'vpnStatus', 'labAnswers', 'aiSkillsFiles', 'releaseRunnerVersionAt', 'releaseRunnerMakeJob', 'releaseVerifyShipCheck',
     'personActing', 'githubOwner', 'credentialAsksNow: () => credentialAsks',
   ]);
   /** A request by `owner`'s page: the dispatcher's person on it, the handler run under it. */
@@ -310,6 +317,27 @@ test('Releases: each reader\'s answer is read with their own tokens and held for
   await r.call(C, '/releases?refresh');
   assert.deepEqual(asOf(r, /./).slice(4), [C, C]);
   assert.equal(r.credentialAsksNow().length, 1);
+});
+
+test('Releases: a pull request\'s kept checks are each reader\'s, so C never gets A\'s read of a private repository\'s checks; A\'s refresh drops A\'s alone', async() => {
+  const r = rig();
+  const [a, c] = await Promise.all([A, C].map((o) => r.people.byOwner(o)));
+
+  r.said.prs = [101];
+  assert.deepEqual((await r.call(A, '/releases')).tests[101].map((x) => x.name), [`e2e-test as ${ A }`]);
+  assert.deepEqual((await r.call(C, '/releases')).tests[101].map((x) => x.name), [`e2e-test as ${ C }`], 'C\'s own read, not the checks A\'s token read');
+  assert.deepEqual(asOf(r, /checks/), [A, C]);
+  assert.deepEqual([r.releasesTests(a).size, r.releasesTests(c).size], [1, 1]);
+
+  // A's refresh reads A's checks again, and leaves what C's read kept.
+  await r.call(A, '/releases?refresh');
+  assert.deepEqual(asOf(r, /checks/), [A, C, A]);
+  assert.deepEqual(r.releasesTests(c).get(101).checks.map((x) => x.name), [`e2e-test as ${ C }`]);
+  // and C's next read of them answers what C's read kept, with no call to GitHub.
+  const again = await r.people.run(c, () => r.releasesChecks({ dashboard: 'acme/dashboard', rancher: 'acme/rancher' }, [101], {}, r.releasesTests(c)));
+
+  assert.deepEqual(again.tests[101].map((x) => x.name), [`e2e-test as ${ C }`]);
+  assert.deepEqual(asOf(r, /checks/), [A, C, A]);
 });
 
 test('the Lab: the page with the viewer\'s Confluence token, held per person; C with none gets `needs` and one ask, and the page once C connects', async() => {
@@ -469,7 +497,11 @@ test('server.mjs: the routes hand the request\'s person in; every read of a rele
     /\['GET', \/\^\\\/lab\$\/, async\(m, url, body, req\) => labStatus\(url\.searchParams, await personOf\(req\)\), 'p'\],/,
     /\['GET', \/\^\\\/releases\$\/, async\(m, url, body, req\) => releasesGet\(url, await personOf\(req\)\), 'p'\],/,
     /\['GET', \/\^\\\/vpn\$\/, async\(m, url, body, req\) => vpnStatus\(await personOf\(req\)\), 'p'\],/,
-    /const releasesHeld = releasesHeldBy\(\(person\) => heldFor\(RELEASES_TTL_MS, \(\) => people\.run\(person, \(\) => releasesRead\(devSettings\(\)\.releasePlanning\)\)\)\);/,
+    /const releasesHeld = releasesHeldBy\(\(person\) => heldFor\(RELEASES_TTL_MS, \(\) => people\.run\(person, \(\) => releasesRead\(devSettings\(\)\.releasePlanning, person\)\)\)\);/,
+    // A pull request's checks are the reader's; the images, read from public registries, stay one for everyone.
+    /const releasesTests = releasesHeldBy\(\(\) => new Map\(\)\);\nconst releasesPrime = new Map\(\);\nconst releasesStagingDates = new Map\(\);/,
+    /releasesTests\(person\)\.clear\(\);\n    releasesPrime\.clear\(\);\n    releasesStagingDates\.clear\(\);/,
+    /releasesChecks\(planning, prs, step3, releasesTests\(person\)\)/,
   ]) {
     assert.match(server, pin);
   }

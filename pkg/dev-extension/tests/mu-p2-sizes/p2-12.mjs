@@ -16,10 +16,11 @@
 // releasesGithubErrors (464); lab-status.mjs's labPagesBy (708).
 //
 // A wired server.mjs (handoffs/p2-12-a.md), measured (builder A, wave 3, 2026-12-10) as A's growth over 15e3526c3f
-// through terser with server-bundle's options, 36,517, less the 33,969 already in P2.7's to P2.11's records: 2,548.
-// releasesHeld per reader under people.run and labPage per (person, page) with its ask and `needs`; vpnStatus,
-// vpnRequest and labAnswers with the named person's store; aiSkillsFiles per owner (aiSkillsHeld, aiSkillsShas,
-// aiSkillsCommit, aiSkillsRead, aiSkillsUnreadable), Workbench's default as `built-in`, GET /skills' source and failure
-// the caller's, the mirror's read the adopted person's; the release runner's owner on the shipped entry and the lock,
-// its GitHub reads and the Job's commit name as them, and Ship's check from the workspace owner's store. 1,172 + 2,548.
-export default { devApi: 3_720, aggregator: 0, extApi: 0 };
+// through terser with server-bundle's options, 36,581, less the 33,969 already in P2.7's to P2.11's records: 2,612.
+// releasesHeld and a pull request's kept checks (releasesTests) per reader under people.run, and labPage per
+// (person, page) with its ask and `needs`; vpnStatus, vpnRequest and labAnswers with the named person's store;
+// aiSkillsFiles per owner (aiSkillsHeld, aiSkillsShas, aiSkillsCommit, aiSkillsRead, aiSkillsUnreadable), Workbench's
+// default as `built-in`, GET /skills' source and failure the caller's, the mirror's read the adopted person's; the
+// release runner's owner on the shipped entry and the lock, its GitHub reads and the Job's commit name as them, and
+// Ship's check from the workspace owner's store. 1,172 + 2,612.
+export default { devApi: 3_784, aggregator: 0, extApi: 0 };
