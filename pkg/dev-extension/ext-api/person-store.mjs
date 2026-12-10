@@ -6,9 +6,13 @@
 //   by the store its names find, a loop by the standing owner, a workspace by its label): their user id, or in R1 the
 //   standing person's name when it is no user's.
 // - storeOf(owner): the person's record (`dev-u-<id>/person`, read by name), then their store by name: `dev-u-<id>/
-//   secrets` once the record's `moved` names `secrets`. Until then, R1 reads today's LIST of `dev-system` stores, the
-//   ones named for this person alone, and counts it in `borrowed.oldStore`; R2 takes that `list` away (P2.15). A call
-//   that names nobody reads no store at all.
+//   secrets` once the record's `moved` names `secrets` and person-adopt is applied. Until then, R1 reads today's LIST
+//   of `dev-system` stores, the ones named for this person alone, and counts it in `borrowed.oldStore`; R2 takes that
+//   `list` away (P2.15). A call that names nobody reads no store at all.
+// - While person-adopt is not applied (before Finish, or after an Undo), no record but the legacy one is read, as in
+//   dev-api (2.2, M7; person-scope.mjs, personScopeAdopted): someone whose record was made after a Finish that was
+//   then undone reads phase 1's store again, until the next Finish. Applied means an active record person-adopt wrote
+//   exists; this service can read records only by name, so it looks for one among Rancher's users (`users`).
 // - dirOf(owner): the folder of their GitHub store, from the record's `githubStore` as this pod mounts it. The adopted
 //   person keeps today's `.github-store`; anyone else has `<home>/github-store`, even before their record is made,
 //   since that is where the record will point. In R1, before Finish, phase 1's standing person (DEV_SECRET_OWNER,
@@ -25,7 +29,7 @@
 // `EXT_PERSON_`. The apiserver (`k8s`), whose user id an owner name is (`personOf`), the stores' LIST and a hash are
 // handed in.
 import {
-  personIdCanonical, personIdNamespace, PERSON_ID_RECORD, PERSON_ID_STORE_SECRET,
+  personIdCanonical, personIdNamespace, personIdValid, PERSON_ID_RECORD, PERSON_ID_STORE_SECRET,
 } from '../person-id.mjs';
 import { failure } from './github-service.mjs';
 
@@ -98,11 +102,12 @@ export function extPersonStoreDir(record, today = `${ EXT_PERSON_STORE_MOUNT }/i
 
 /**
  * The people, as this service reads them. Handed in: `k8s(path)` (throwing with `status`), `personOf(owner)` (a user
- * id or ''), `list(fresh)` (R1's held LIST of `dev-system` stores, null in R2), `envOwner` (this process's own
- * DEV_SECRET_OWNER, R1), `hash(text)` (sha256, hex), `dir` (today's items folder) and `now()`.
+ * id or ''), `users()` (Rancher's user ids, for whether person-adopt is applied), `list(fresh)` (R1's held LIST of
+ * `dev-system` stores, null in R2), `envOwner` (this process's own DEV_SECRET_OWNER, R1), `hash(text)` (sha256, hex),
+ * `dir` (today's items folder) and `now()`.
  */
 export function extPersonStoresFor({
-  k8s, personOf, list = null, envOwner = '', hash, dir, now = () => Date.now(),
+  k8s, personOf, users = async() => [], list = null, envOwner = '', hash, dir, now = () => Date.now(),
 }) {
   const since = new Date(now()).toISOString();
   const borrowed = Object.fromEntries(EXT_PERSON_BORROWED.map((kind) => [kind, 0]));
@@ -110,6 +115,7 @@ export function extPersonStoresFor({
   const personless = Object.fromEntries(EXT_PERSON_SERVICES.map((s) => [s, 0]));
   const records = new Map();
   const moved = new Map();
+  const adoption = new Map();
   let heardOwner = '';
   // A 403 is a Role that does not grant the read (yet): read as nothing there, never as an error that stops a call.
   const get = (path) => k8s(path).catch((e) => ([403, 404].includes(Number(e?.status)) ? null : Promise.reject(e)));
@@ -134,6 +140,29 @@ export function extPersonStoresFor({
       const [ns, configMap] = await Promise.all([get(`/api/v1/namespaces/${ namespace }`), get(`/api/v1/namespaces/${ namespace }/configmaps/${ PERSON_ID_RECORD }`)]);
 
       return configMap ? extPersonRecord(configMap, ns, userId) : null;
+    });
+  }
+
+  /**
+   * Whether person-adopt is applied: an active record it wrote exists, dev-api's test. `record` is the asker's own,
+   * read already, so the adopted person answers at once. Anyone else's answer is held a minute, as a record is, and not
+   * read again for a missed key: that would read every user's record each time.
+   */
+  async function adoptedNow(record) {
+    if (record?.active && record.adopted) {
+      return true;
+    }
+
+    return held(adoption, '', false, async() => {
+      for (const userId of (await Promise.resolve().then(() => users()).catch(() => null)) || []) {
+        const one = personIdValid(userId) ? await recordOf(userId) : null;
+
+        if (one?.active && one.adopted) {
+          return true;
+        }
+      }
+
+      return false;
     });
   }
 
@@ -172,7 +201,7 @@ export function extPersonStoresFor({
     }
     const record = who.userId ? await recordOf(who.userId, fresh) : null;
 
-    if (record?.active && record.moved.includes('secrets')) {
+    if (record?.active && record.moved.includes('secrets') && await adoptedNow(record)) {
       return held(moved, who.userId, fresh, () => get(`/api/v1/namespaces/${ personIdNamespace(who.userId) }/secrets/${ PERSON_ID_STORE_SECRET }`));
     }
     if (!list) {

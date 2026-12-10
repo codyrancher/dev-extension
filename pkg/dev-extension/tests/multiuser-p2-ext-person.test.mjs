@@ -60,7 +60,7 @@ function adopt(api, moved = []) {
  * made as `make` makes it, the fetch counting each call by person, and Jira and Confluence on the same stores.
  */
 function world({
-  list = true, envOwner = '', seed = () => {}, clock = { now: Date.now() },
+  list = true, envOwner = '', seed = () => {}, clock = { now: Date.now() }, users = [A, B, C],
 } = {}) {
   const api = apiserver();
   const reads = [];
@@ -77,7 +77,7 @@ function world({
 
   seed(api);
   const people = extPersonStoresFor({
-    k8s, personOf, list: list ? () => k8s(LIST) : null, envOwner, hash: sha, dir: today, now: () => clock.now,
+    k8s, personOf, users: async() => users, list: list ? () => k8s(LIST) : null, envOwner, hash: sha, dir: today, now: () => clock.now,
   });
 
   /** The outside world: GitHub says whose a token is; Jira and Confluence say whose key they were sent. */
@@ -308,6 +308,50 @@ test('once the store is moved it is read by name in the person\'s namespace, nev
     assert.ok(!r2.reads.some((at) => at.includes('?')), 'no LIST at all');
   } finally {
     r2.close();
+  }
+});
+
+test('undone: while person-adopt\'s record is restored, another person\'s active record is not read, and their store is phase 1\'s', async() => {
+  const NEW_C = `/api/v1/namespaces/dev-u-${ C }/secrets/secrets`;
+  const OLD_TOKEN = 'ghp_c_old_P25_DO_NOT_PRINT_0005';
+  const NEW_TOKEN = 'ghp_c_new_P25_DO_NOT_PRINT_0006';
+  const token = (store) => Buffer.from(store?.data?.GH_TOKEN || '', 'base64').toString();
+  // After a Finish and its Undo: person-adopt's record restored; C's, made after that Finish, active with every kind moved.
+  const undone = (api, { old = true } = {}) => {
+    seedTwo(api);
+    if (old) {
+      seedStore(api, `local---${ C }`, { GH_TOKEN: OLD_TOKEN });
+    }
+    adopt(api, ['secrets']);
+    seedRecord(api, { ...personRecordParse(api.get(`/api/v1/namespaces/dev-u-${ A }/configmaps/person`)), state: 'restored' });
+    seedRecord(api, { userId: C, moved: ['secrets', 'prefs', 'docs', 'automations'] });
+    api.seed(NEW_C, { metadata: { name: 'secrets', namespace: `dev-u-${ C }` }, data: { GH_TOKEN: b64(NEW_TOKEN) } });
+  };
+  const clock = { now: Date.now() };
+  const w = world({ clock, seed: (api) => undone(api) });
+
+  try {
+    assert.equal(token(await w.people.storeOf(`local---${ C }`)), OLD_TOKEN, 'C\'s token is phase 1\'s place\'s');
+    assert.ok(!w.reads.includes(NEW_C), 'C\'s new store is never read');
+    assert.equal(w.people.report().oldStore, 1, 'and it is counted as phase 1\'s place');
+
+    // Finish again: person-adopt's record is active, so C's record is read, and C's new store with it.
+    adopt(w.api, ['secrets']);
+    clock.now += 61_000;
+    assert.equal(token(await w.people.storeOf(`local---${ C }`)), NEW_TOKEN);
+    assert.ok(w.reads.includes(NEW_C));
+  } finally {
+    w.close();
+  }
+
+  // C with no store in phase 1's place: nothing, still not the new store.
+  const none = world({ seed: (api) => undone(api, { old: false }) });
+
+  try {
+    assert.equal(await none.people.storeOf(`local---${ C }`), null);
+    assert.ok(!none.reads.includes(NEW_C));
+  } finally {
+    none.close();
   }
 });
 

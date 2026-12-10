@@ -89,6 +89,8 @@ const asking = new AsyncLocalStorage();
 const people = extPersonStoresFor({
   k8s,
   personOf,
+  // Whose records to look in for person-adopt's, which this account can read only by name.
+  users:    async() => ((await usersNow())?.items || []).map((u) => String(u?.metadata?.name || '')),
   list:     (fresh) => secretStores(fresh),
   envOwner: process.env.DEV_SECRET_OWNER || '',
   hash:     (text) => crypto.createHash('sha256').update(text).digest('hex'),
@@ -242,17 +244,22 @@ const confluence = confluenceService({
  */
 let usersHeld = { at: 0, value: null };
 
+async function usersNow() {
+  if (!usersHeld.value || Date.now() - usersHeld.at > 60_000) {
+    usersHeld = { at: Date.now(), value: await k8s('/apis/management.cattle.io/v3/users').catch(() => ({ items: [] })) };
+  }
+
+  return usersHeld.value;
+}
+
 async function personOf(owner) {
   const local = personIdOf(owner);
 
   if (local || !owner) {
     return local;
   }
-  if (!usersHeld.value || Date.now() - usersHeld.at > 60_000) {
-    usersHeld = { at: Date.now(), value: await k8s('/apis/management.cattle.io/v3/users').catch(() => ({ items: [] })) };
-  }
 
-  return personIdOf(owner, usersHeld.value);
+  return personIdOf(owner, await usersNow());
 }
 
 /*
