@@ -86,7 +86,12 @@ const b64 = (s) => Buffer.from(s).toString('base64');
 /** A command run without blocking this process, which serves the fakes the command calls. */
 function run(cmd, args, { input = '', env = {}, cwd } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    // Without the proof a dev-shell command carries (multi-user phase 1): with it, the helper asks that command's broker.
+    const outer = { ...process.env };
+
+    delete outer.DEV_PROOF;
+    delete outer.DEV_PROOF_API;
+    const child = spawn(cmd, args, { cwd, env: { ...outer, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
     const out = [];
     const err = [];
 
@@ -753,9 +758,10 @@ test('dev-api prepares a new workspace with the helper and reads no GH_TOKEN for
   assert.deepEqual(old.calls.credential, [{ service: EXT_SERVICES_URL, github: false }]);
   assert.ok(old.asked.some((a) => a.script === 'CREDENTIAL'));
   assert.ok(!('helper' in old.calls.env[0]), 'GitHub\'s half of the environment is asked for exactly as before');
+  // No token kept for the person yet (the wsRancherToken stub keeps none): .env keeps the token, as before phase 1.
   for (const env of [fresh.calls.env[0], old.calls.env[0]]) {
-    assert.equal(env.rancher, '');
-    assert.equal(env.rancherHelper, true);
+    assert.equal(env.rancher, 'token-x:abc');
+    assert.equal(env.rancherHelper, false);
   }
   assert.ok(old.calls.env[0].github === TOKENS.alice);
   assert.ok(old.calls.checkout[0].github === TOKENS.alice);

@@ -8,6 +8,9 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.898 2026-12-10 Fixes starting a conversation from a workspace, which 0.3.896 broke. 0.3.897 carried the same fix but could not be installed.
+0.3.897 2026-12-10 Fixes starting a conversation from a workspace, which the last update broke.
+0.3.896 2026-12-10 A Storybook share no longer has a second, direct link that needed no login, and direct links already sent stop working.
 0.3.895 2026-12-10 A starting workspace shows each step as it goes, starts itself again once if a step stalls, and says why when it can't start. Workspaces are no longer stopped for being idle.
 0.3.894 2026-12-10 Approving, asking for changes, posting findings and sending replies each offer a box again for a comment at the top of the review.
 0.3.893 2026-12-09 Claude's questions can be read and answered on a phone again, New conversation starts the CLI you pick, recordings in pull requests play inline, and the Firefox tool starts.

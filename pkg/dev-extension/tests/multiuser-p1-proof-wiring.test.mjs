@@ -225,7 +225,7 @@ test('a setup step under the proof: minted at the exec, for the owner, as setup;
 });
 
 /** wsRancherToken over a pod whose answers are given, and the person's kept token. */
-function tokenRig({ kept = null, answers = {}, handed = null } = {}) {
+function tokenRig({ kept = null, answers = {}, handed = null, treeHolds = false } = {}) {
   const it = { scripts: [], writes: [] };
   const deps = {
     INSTANCES,
@@ -235,6 +235,7 @@ function tokenRig({ kept = null, answers = {}, handed = null } = {}) {
     personNamespaceTokenWrite: async(o) => it.writes.push(o),
     WS_PERSON_READER:          { namespace: 'dev-system', name: 'external-services-api' },
     PERSON_ID_TOKEN_SHAPE,
+    wsTreeRancherToken:        (ws) => ws === 'lte-a' && treeHolds,
     firstWorkingTokenScript,
     rancherTokenScript,
     inWorkspacePod:            async(target, ws, script, asNode, opts) => {
@@ -262,12 +263,26 @@ function tokenRig({ kept = null, answers = {}, handed = null } = {}) {
 test('the person\'s kept token first, fetched by the helper under the proof: it is in no command, and kept as it is', async() => {
   const rig = tokenRig({ kept: { token: 'token-kept:abc', rancher: 'https://kept.example' }, answers: { 'HT=': 'token-kept:abc https://kept.example' } });
 
-  assert.deepEqual(await rig.run(), { token: 'token-kept:abc', host: 'https://kept.example', handed: false });
+  assert.deepEqual(await rig.run(), {
+    token: 'token-kept:abc', host: 'https://kept.example', handed: false, kept: true,
+  });
   assert.equal(rig.it.scripts.length, 1);
   assert.ok(!rig.it.scripts[0].script.includes('token-kept'), 'the token is fetched in the pod, not sent to it');
   assert.ok(rig.it.scripts[0].script.includes('https://kept.example'));
   assert.deepEqual(rig.it.scripts[0].opts, { proof: true });
   assert.deepEqual(rig.it.writes, [], 'already kept');
+});
+
+test('a tree whose .env still holds its token is not given the kept one: it keeps its own until the migration moves it', async() => {
+  const rig = tokenRig({
+    kept: { token: 'token-kept:abc', rancher: 'https://kept.example' }, treeHolds: true, answers: { 'HT=': 'token-kept:abc https://kept.example', RANCHER_TOKEN: 'token-own:xyz' },
+  });
+  const found = await rig.run();
+
+  assert.equal(found.token, 'token-own:xyz');
+  assert.ok(!found.kept, 'prepared as before phase 1, with the token in .env');
+  assert.ok(!rig.it.scripts.some((s) => s.script.includes('HT=')), 'the kept token is not asked for');
+  assert.deepEqual(rig.it.writes, []);
 });
 
 test('a token a dashboard handed over that works is kept for its person, in place of a kept one that no longer answers', async() => {
@@ -305,7 +320,8 @@ test('server.mjs: the broker among the terminal files, the Rancher helper in eve
   const prepare = fn('wsPrepare');
 
   assert.ok(prepare.includes("credentialScript({ service: EXT_SERVICES_URL, github: !!helper })"));
-  assert.match(prepare, /rancher: {7}'',\n {4}rancherHelper: true,/);
+  // The helper's way only with the person's token kept and the tree holding none; otherwise .env keeps it (R1, 2026-12-10).
+  assert.match(prepare, /rancher: {7}found\.kept \? '' : rancher,\n {4}rancherHelper: !!found\.kept,/);
   assert.ok(prepare.includes("}), 'ENV-OK', false, { proof: true });"));
   assert.ok(prepare.includes('await inWorkspacePod(target, workspace, script, true, { proof: true })'), 'the checkout');
   // The proof header and the key are in no log line, and the key is in no answer.

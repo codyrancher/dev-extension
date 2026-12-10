@@ -36,7 +36,7 @@ test('api.ts reads no node address for a port, and a workspace\'s Service has no
 });
 
 test('no page module offers a node port: the only nodePort left in the page is the import screen\'s, which strips it', () => {
-  const skip = /(^|\/)(node_modules|tests|dist|dist-pkg|e2e|dev-api|ext-api|ui-aggregator-api|seed|agent-seed|scripts|certs)(\/|$)|\.generated\.ts$/;
+  const skip = /(^|\/)(node_modules|\.shell|tests|dist|dist-pkg|e2e|dev-api|ext-api|ui-aggregator-api|seed|agent-seed|scripts|certs)(\/|$)|\.generated\.ts$/;
   const files = fs.readdirSync(PKG, { recursive: true }).map(String).filter((f) => !skip.test(f) && /\.(ts|mjs|js|vue)$/.test(f));
   // lte.ts and apps.ts render the tool and preview Services (builder D's P1.10 templates); fields.ts names the field
   // for the YAML editor; import-resource.ts drops it from what is imported.

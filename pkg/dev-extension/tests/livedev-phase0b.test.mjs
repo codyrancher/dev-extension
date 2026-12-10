@@ -70,7 +70,12 @@ function built(stubs, code, name) {
 /** A command, its input given and a child that does not read it tolerated. */
 function run(cmd, args, { input = '', env = {} } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    // Without the proof a dev-shell command carries (multi-user phase 1): with it, the helper asks that command's broker.
+    const outer = { ...process.env };
+
+    delete outer.DEV_PROOF;
+    delete outer.DEV_PROOF_API;
+    const child = spawn(cmd, args, { env: { ...outer, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
     const out = [];
     const err = [];
 
