@@ -51,7 +51,7 @@ import {
 } from './ui-aggregator-stream.mjs';
 import { newsOf } from './dev-api/news.mjs';
 import { note } from './dev-log.mjs';
-import { adminAnswered, hubMayWatch } from './admin-hold.mjs';
+import { hubMayWatch, onAdminHold } from './admin-hold.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -201,14 +201,16 @@ function pollAll() {
 
 /**
  * What the hub is asked for: every watched path on an administrator's page, and only the person's own until the page
- * knows it is one (admin-hold.mjs, N=45). A watch of anything else polls meanwhile, and devFetch holds its read.
+ * knows it is one, or until the wait for that answer lapses (admin-hold.mjs, N=45). A watch of anything else polls
+ * meanwhile, and devFetch holds its read.
  */
 function hubPaths(): string[] {
   return [...watches.keys()].filter(hubMayWatch);
 }
 
-// Once the shell has answered, an administrator's page asks for the rest.
-adminAnswered().then(() => sendSubscription());
+// Once the shell has answered, or the wait for it lapsed, the subscription follows: the rest on an administrator's
+// page, or after a lapse; the person's own again after a no.
+onAdminHold(() => sendSubscription());
 
 /**
  * Tell the server what this page wants, once per turn of the event loop.

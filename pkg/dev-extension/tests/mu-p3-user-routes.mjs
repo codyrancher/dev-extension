@@ -791,7 +791,8 @@ export const MU_P3_USER_ROUTES = [
  * its own data as it mounted, so a non-administrator's page called my-work/queue, workspaces/setup, workspaces/status,
  * the registrar and the aggregator's lists within seconds of each load. Every dev-api call these make goes through api.ts's
  * devFetch or a watch on events.ts's hub, and admin-hold.mjs holds both until the answer: sent on an administrator's page,
- * refused unsent on anyone else's. multiuser-p3-page-calls.test.mjs runs every Workbench route in that window at 1440x900
+ * refused unsent on anyone else's, and sent for dev-api's guard to decide if no answer comes within ADMIN_ANSWER_WAIT_MS
+ * (an administrator's page never hangs on it). multiuser-p3-page-calls.test.mjs runs every Workbench route in that window at 1440x900
  * and 390x844 and fails on any call outside the drawer's, and holds that none of these reaches dev-api any other way.
  */
 export const MU_P3_HELD_AT_REQUEST = [

@@ -29,7 +29,9 @@ const OWN = MU_P3_USER_ROUTES.filter((r) => r.decision === 'own').map((r) => r.c
 const W = '/dashboard/dev/c/_';
 // Every Workbench route the product registers (routing/index.ts), visited in one tab.
 const ROUTES = ['workspaces', 'workspaces/lte-issue-1', 'tools', 'settings', 'automations', 'automations/edit/x', 'skills', 'strata', 'strata/note/n1', 'strata/label/l1', 'releases', 'home', 'setup', 'my-work'];
-const DWELL_MS = 600;
+// Every route walked in the window, with the shell's answer 0.5 s after the last: well inside admin-hold's wait, which
+// starts with the first call held (after loadManagement is asked), so the walk sees the hold and not its lapse.
+const DWELL_MS = 500;
 const DRAWER_ONLY = /Workbench's pages aren't open to you/;
 
 /** A fresh admin-hold.mjs, its state its own. */
@@ -87,14 +89,15 @@ const SCENARIOS = {
   },
   // The window: every Workbench route drawn and visited while the shell has not answered, then its answer (no).
   desktopWindow: {
-    size: 'desktop', path: `${ W }/my-work`, managementAfterRoute: true, managementMs: ROUTES.length * DWELL_MS + 1500, dwellMs: DWELL_MS, visit: ROUTES.map((r) => `${ W }/${ r }`), runMs: 5000,
+    size: 'desktop', path: `${ W }/my-work`, managementAfterRoute: true, managementMs: ROUTES.length * DWELL_MS + 500, dwellMs: DWELL_MS, visit: ROUTES.map((r) => `${ W }/${ r }`), runMs: 5000,
   },
   phoneWindow: {
-    size: 'phone', path: `${ W }/my-work`, drawer: { active: '' }, managementAfterRoute: true, managementMs: ROUTES.length * DWELL_MS + 1500, dwellMs: DWELL_MS, visit: ROUTES.map((r) => `${ W }/${ r }`), runMs: 5000,
+    size: 'phone', path: `${ W }/my-work`, drawer: { active: '' }, managementAfterRoute: true, managementMs: ROUTES.length * DWELL_MS + 500, dwellMs: DWELL_MS, visit: ROUTES.map((r) => `${ W }/${ r }`), runMs: 5000,
   },
-  // An answer that never comes is never guessed: the page draws, and reads nothing of the administrators'.
+  // An answer that never comes is never guessed, and never hangs the page: nothing of the administrators' for admin-hold's
+  // wait, then what was held goes, and dev-api decides.
   unanswered:    {
-    size: 'desktop', path: `${ W }/my-work`, managementAfterRoute: true, managementMs: 600_000, runMs: 6000,
+    size: 'desktop', path: `${ W }/my-work`, managementAfterRoute: true, managementMs: 600_000, runMs: 14_000,
   },
   // The rig sees what it guards against: an administrator's My Work makes those very calls.
   admin:         { size: 'desktop', path: `${ W }/my-work`, admin: true, runMs: 5000 },
@@ -175,6 +178,43 @@ test('admin-hold: an unknown answer is waited for, an administrator\'s goes, any
   }
 });
 
+test('admin-hold: with no answer by the wait, what is held goes, the hub with it, and a no after it holds again', async() => {
+  const proxy = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const h = await hold('lapse');
+  let told = 0;
+  let settled = '';
+
+  assert.equal(h.ADMIN_ANSWER_WAIT_MS, 10_000);
+  h.adminHold.waitMs = 80;
+  h.onAdminHold(() => {
+    told += 1;
+  });
+  // Nothing held yet, so nothing waits: the wait starts with the first call held.
+  await sleep(120);
+  assert.equal(h.adminHold.lapsed, false);
+  h.holdForAdmin(`${ proxy }/registrar`).then(() => {
+    settled = 'sent';
+  }, (e) => {
+    settled = String(e.status);
+  });
+  await sleep(30);
+  assert.equal(settled, '', 'held within the wait');
+  assert.equal(h.hubMayWatch('/registrar'), false);
+  await sleep(100);
+  assert.equal(settled, 'sent', 'sent once the wait ran out');
+  assert.equal(h.adminHold.lapsed, true);
+  assert.equal(h.hubMayWatch('/registrar'), true, 'the hub too');
+  assert.equal(told, 1, 'the hub is told to subscribe again');
+  // Unanswered still, a new call goes at once.
+  await h.holdForAdmin(`${ proxy }/my-work/queue`);
+  // A no that comes later holds from then on, and the hub follows it.
+  h.takeAdminAnswer(false);
+  assert.equal(told, 2);
+  assert.equal(h.hubMayWatch('/registrar'), false);
+  await assert.rejects(h.holdForAdmin(`${ proxy }/registrar`), { status: 403 });
+});
+
 test('the answer reaches the hold from the shell, and devFetch and the hub ask it before anything goes', async() => {
   const fs = await import('node:fs');
   const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -185,7 +225,7 @@ test('the answer reaches the hold from the shell, and devFetch and the hub ask i
 
   assert.equal((events.match(/watches\.keys\(\)/g) || []).length, 1, 'every subscription is taken from hubPaths');
   assert.match(events, /function hubPaths\(\): string\[\] \{\n\s+return \[\.\.\.watches\.keys\(\)\]\.filter\(hubMayWatch\);/);
-  assert.match(events, /adminAnswered\(\)\.then\(\(\) => sendSubscription\(\)\);/);
+  assert.match(events, /\nonAdminHold\(\(\) => sendSubscription\(\)\);/);
 });
 
 /** A function's text, by its name: a declaration, a method, a const or an object's key, to its closing brace. */
@@ -231,7 +271,6 @@ for (const [name, why] of [
   ['phoneConversations', 'the phone\'s Conversations kept open, drawn before the answer'],
   ['desktopWindow', 'every Workbench route at 1440x900 while the shell has not answered, then its no'],
   ['phoneWindow', 'every Workbench route at 390x844 while the shell has not answered, then its no'],
-  ['unanswered', 'an answer that never comes'],
 ]) {
   test(`N=45 U1: ${ why }: nothing outside the drawer's routes, and no page error`, { timeout: 120_000 }, async() => {
     const result = (await results)[name];
@@ -241,16 +280,29 @@ for (const [name, why] of [
     assert.deepEqual(result.missingImports, ['issue-table.js: CREATE_ROUTE from ./config/constants'], 'only the import webpack warns of today');
     // The drawer's own reads went, so the rig was looking: GET /me, through the aggregator.
     assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.route === '/me' && c.status === 200), `${ name }: GET /me`);
-    if (name === 'unanswered') {
-      assert.equal(result.install.admin, null);
-      assert.doesNotMatch(result.text, DRAWER_ONLY, 'the pages draw while the answer is not in');
-    } else {
-      assert.equal(result.install.admin, false);
-      assert.equal(result.install.drawerOnly, true);
-      assert.match(result.text, DRAWER_ONLY);
-    }
+    assert.equal(result.install.admin, false);
+    assert.equal(result.install.drawerOnly, true);
+    assert.match(result.text, DRAWER_ONLY);
   });
 }
+
+test('N=45: an answer that never comes holds the administrators\' calls for the wait, then sends them for dev-api to decide', { timeout: 120_000 }, async() => {
+  const { ADMIN_ANSWER_WAIT_MS } = await hold('wait');
+  const result = (await results).unanswered;
+  const early = outside(result).filter((line) => Number.parseInt(line, 10) < ADMIN_ANSWER_WAIT_MS);
+  const late = new Set(result.calls.filter((c) => c.at >= ADMIN_ANSWER_WAIT_MS).map((c) => `${ c.kind } ${ c.method } ${ c.route }`));
+
+  assert.equal(result.install.admin, null);
+  assert.doesNotMatch(result.text, DRAWER_ONLY, 'the pages draw while the answer is not in');
+  // The wait starts with the first call held, after the page opened, so nothing held goes before it from the page's start.
+  assert.deepEqual(early, [], 'nothing of the administrators\' before the wait ran out');
+  for (const call of ['dev-api GET /my-work/queue', 'dev-api GET /workspaces/setup', 'aggregator GET /workspaces', 'hub GET /registrar', 'hub GET /my-work/queue']) {
+    assert.ok(late.has(call), `${ call } after the wait, in ${ [...late].join(', ') }`);
+  }
+  assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.route === '/me' && c.status === 200 && c.at < ADMIN_ANSWER_WAIT_MS), 'GET /me at once');
+  assert.deepEqual(result.missingImports, ['issue-table.js: CREATE_ROUTE from ./config/constants']);
+  assert.deepEqual(result.errors, [], 'dev-api\'s 403s after it are taken as any refusal is');
+});
 
 for (const [name, why] of [['admin', 'with the answer in before the page draws'], ['adminWindow', 'drawn before the answer: held, then sent']]) {
   test(`the rig sees what it guards against: an administrator's My Work makes those calls, ${ why }`, { timeout: 120_000 }, async() => {

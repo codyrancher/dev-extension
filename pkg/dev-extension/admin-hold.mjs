@@ -7,7 +7,9 @@
 // workspaces and workspacestatuses) within seconds of every load, while the gate said the pages were not theirs. The
 // rule is kept here once for every road, so no page has to remember it: api.ts's devFetch holds any other route until
 // the answer, sends it on an administrator's page and refuses it on anyone else's without a request, and events.ts
-// subscribes to nothing else on the hub meanwhile. tests/multiuser-p3-page-calls.test.mjs runs the page to hold it.
+// subscribes to nothing else on the hub meanwhile. An administrator's page never hangs on it: with no answer after
+// ADMIN_ANSWER_WAIT_MS, what is held goes and dev-api's guard decides. tests/multiuser-p3-page-calls.test.mjs runs the
+// page to hold it.
 //
 // A plain module, for the node tests and the rigs.
 
@@ -77,39 +79,102 @@ export function heldForAdmin(url, method = 'GET') {
   return AGGREGATED.test(String(url || ''));
 }
 
-/** The shell's answer to "is this an administrator's page", once install-gate.ts has it; null until then. */
-export const adminHold = { admin: null };
+/**
+ * How long a held request waits for the shell's answer before it goes anyway, from the first one held. An
+ * administrator's page never hangs on the hold: if the answer has not come by then, dev-api's guard, which is the
+ * authority, decides, and a page that is not an administrator's gets its 403s in that case only. D's N=45 loads drew and
+ * made their first held call within 2 s of opening, and the answer was in by then; the shell's own wait for its store
+ * (dashboard-app.ts) gives up at 30 s. 10 s is five times the first and a third of the second.
+ */
+export const ADMIN_ANSWER_WAIT_MS = 10_000;
+
+/**
+ * The shell's answer to "is this an administrator's page", once install-gate.ts has it (null until then); `lapsed` once
+ * the wait above ran out with no answer; `waitMs`, the wait, which a test may shorten.
+ */
+export const adminHold = { admin: null, lapsed: false, waitMs: ADMIN_ANSWER_WAIT_MS };
 
 let waiting = [];
+let clock = null;
+const changed = new Set();
 
-/** install-gate.ts hands the answer over as it marks it. */
-export function takeAdminAnswer(admin) {
-  adminHold.admin = !!admin;
+/** Release what waits, with the answer or null for a lapse, and tell events.ts to subscribe again. */
+function settle(value) {
   const ready = waiting;
 
   waiting = [];
-  ready.forEach((resolve) => resolve(adminHold.admin));
+  ready.forEach((resolve) => resolve(value));
+  changed.forEach((fn) => {
+    try {
+      fn();
+    } catch {}
+  });
 }
 
-/** The answer, once it is in: an unknown answer is waited for, never guessed. */
-export function adminAnswered() {
-  return adminHold.admin === null ? new Promise((resolve) => waiting.push(resolve)) : Promise.resolve(adminHold.admin);
+/** The wait starts with the first thing held, not with the page: a sign-in page holds nothing and spends none of it. */
+function startClock() {
+  if (clock || adminHold.admin !== null || adminHold.lapsed) {
+    return;
+  }
+  clock = setTimeout(() => {
+    clock = null;
+    if (adminHold.admin === null) {
+      adminHold.lapsed = true;
+      settle(null);
+    }
+  }, adminHold.waitMs);
+  clock?.unref?.();
+}
+
+/** install-gate.ts hands the answer over as it marks it. A no after a lapse holds again from then on. */
+export function takeAdminAnswer(admin) {
+  adminHold.admin = !!admin;
+  if (clock) {
+    clearTimeout(clock);
+    clock = null;
+  }
+  settle(adminHold.admin);
+}
+
+/** Call `fn` when the answer comes in or the wait lapses, so the hub's subscription follows. Answers the stop. */
+export function onAdminHold(fn) {
+  changed.add(fn);
+
+  return () => changed.delete(fn);
 }
 
 /**
  * Hold a request that is not the person's until the answer is in: it goes on an administrator's page, and on anyone
- * else's it is refused here as dev-api would refuse it (403, its words), with no request made.
+ * else's it is refused here as dev-api would refuse it (403, its words), with no request made. With no answer by
+ * ADMIN_ANSWER_WAIT_MS it goes, and dev-api decides.
  */
 export async function holdForAdmin(url, method = 'GET') {
   if (adminHold.admin === true || !heldForAdmin(url, method)) {
     return;
   }
-  if (!(await adminAnswered())) {
+  if (adminHold.admin === null && !adminHold.lapsed) {
+    startClock();
+    await new Promise((resolve) => waiting.push(resolve));
+  }
+  if (adminHold.admin === false) {
     throw Object.assign(new Error(ADMIN_ONLY_MESSAGE), { status: 403, heldOnPage: true });
   }
 }
 
-/** Whether events.ts may subscribe to `path` on the hub now: the person's own, or anything on an administrator's page. */
+/**
+ * Whether events.ts may subscribe to `path` on the hub now: the person's own, anything on an administrator's page, and
+ * anything once the wait lapsed with no answer. A path held starts the wait.
+ */
 export function hubMayWatch(path) {
-  return adminHold.admin === true || personRoute('GET', path);
+  if (adminHold.admin === true || personRoute('GET', path)) {
+    return true;
+  }
+  if (adminHold.admin === null) {
+    if (adminHold.lapsed) {
+      return true;
+    }
+    startClock();
+  }
+
+  return false;
 }
