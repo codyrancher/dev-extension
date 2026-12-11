@@ -12,6 +12,7 @@
 //
 // The plans are the agent's (design B3, multi-user P2.13): without an agent of one's own they are another person's
 // usage, so only the node's memory and disk are drawn, and until GET /me has said, neither plan is.
+import { isAdminUser } from '@shell/store/type-map';
 import { watch } from '../events';
 import { meNow, readMe, devFetch, DEV_API } from '../api';
 import { meRecordAgentOwn } from '../me-record.mjs';
@@ -229,13 +230,16 @@ export default {
   },
 
   mounted() {
-    // Ten seconds is the floor dev-api reads the node at; it is pushed only when a number has actually moved.
-    this.stopStats = watch('/system/stats', (seen) => {
-      if (seen?.ok) {
-        this.stats = seen;
-        keep('dev.systemStats', seen);
-      }
-    }, { every: 10000 });
+    // Ten seconds is the floor dev-api reads the node at; it is pushed only when a number has actually moved. The node is
+    // the cluster's, an administrator's to read (decision 17).
+    if (isAdminUser(this.$store.getters)) {
+      this.stopStats = watch('/system/stats', (seen) => {
+        if (seen?.ok) {
+          this.stats = seen;
+          keep('dev.systemStats', seen);
+        }
+      }, { every: 10000 });
+    }
     // dev-api asks the plans at most every five minutes whatever this asks, so the minute is only how soon a new
     // number is seen.
     readMe().then((me) => {

@@ -157,15 +157,15 @@ export function setupStatusOf(src) {
   // not drawn either, so it never flashes in and out (design review R2-S1).
   const agentOwn = s.agentOwn === undefined ? true : s.agentOwn;
   const steps = [cluster, github, ...(agentOwn === true ? [setupAgentStep(s.prefs, s.health)] : [])];
-  // Who can use Dev is not a choice yet (the person's decision, 2026-11-27): administrators only, until
-  // per-person access ships. Said to administrators as a fact, never asked.
+  // Who can use Workbench is not a choice on this page (the person's decision, 2026-11-27): administrators, and anyone
+  // given access (Workbench's user role, phase 3 design review §11). Said to administrators as a fact, never asked.
   const access = 'admins';
 
   if (admin) {
     steps.push({
       id:       'access',
-      label:    'Only administrators can use Workbench',
-      why:      'For now Workbench is for Rancher administrators only; per-person access is coming.',
+      label:    'Who can use Workbench',
+      why:      'Administrators, and anyone given access to Workbench.',
       required: false,
       state:    'done',
     });

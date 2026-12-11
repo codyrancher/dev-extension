@@ -573,6 +573,8 @@ test('the event stream: through devapis/events/proxy/stream once reads found the
   const realTimeout = globalThis.setTimeout;
 
   globalThis.p13Hub = { notes: [] };
+  // The page knows its cluster's group (install-names.ts), so a socket opens at once; multiuser-p3-u1-dry-run waits.
+  (await import(pathToFileURL(path.join(PKG, 'ui-aggregator-group.mjs')).href)).uiAggChooseGroup(UI_AGG_GROUP);
   globalThis.window = { location: { protocol: 'https:', host: 'rancher.example', origin: 'https://rancher.example' } };
   globalThis.document = { visibilityState: 'visible', addEventListener() {} };
   // A socket through the aggregator that is there (426) and never opens: the chain carries no socket, so the stream.

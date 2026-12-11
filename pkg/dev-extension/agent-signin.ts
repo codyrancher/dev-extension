@@ -18,6 +18,7 @@ import {
   signinNeeded, signinStart, signinSubmit, signinResume, signinAlive, signinKeptOf, signinKeepable,
 } from './agent-signin.mjs';
 import { devFetch, DEV_API } from './api';
+import { installState } from './install-state';
 import { askHosted } from './connect';
 import { readKept, writeKept } from './page-memory.mjs';
 
@@ -57,17 +58,32 @@ export function agentSignedInAt(): number {
   return Number(readKept(SIGNED_KEY)) || 0;
 }
 
+/**
+ * The health a sign-in reads: /system/health on an administrator's page; on anyone else's their own agent's sign-ins,
+ * GET /me/usage's `cli` (decision 17), which signinNeeded reads the same way. The cluster's health answers an
+ * administrator only.
+ */
+async function signinHealthRead(timeoutMs: number): Promise<Json> {
+  if (installState.admin === true) {
+    return devFetch(`${ DEV_API }/system/health`, { timeoutMs });
+  }
+  const usage = await devFetch(`${ DEV_API }/me/usage`, { timeoutMs });
+
+  return usage?.cli && typeof usage.cli === 'object' ? { cli: usage.cli } : null;
+}
+
 /** The flow's reads and writes, through dev-api (conversations.ts), loaded when a sign-in starts. */
 async function pageIo(): Promise<Json> {
   const c = await import('./conversations');
 
   return {
-    health: () => devFetch(`${ DEV_API }/system/health`, { timeoutMs: 15_000 }),
+    health: () => signinHealthRead(15_000),
     // Made, then started on its own: a start the agent pod refuses while it installs Claude Code is tried again once the
-    // install is done (signinStart), on the conversation already made.
+    // install is done (signinStart), on the conversation already made. The drawer's, so the pane it starts has its tab
+    // there while it lives (U1's dry run: a sign-in kept waiting, N4, was a live pane the drawer did not list).
     create: async() => {
       const made = await c.createConversation({
-        title: SIGNIN_TITLE, cli: 'claude', by: 'api', start: false,
+        title: SIGNIN_TITLE, cli: 'claude', by: 'panel', start: false,
       });
 
       writeKept(LEFT_KEY, made.id);
@@ -382,7 +398,7 @@ export function closeAgentSignin(closed = false): void {
  */
 export async function requireAgentSignin(health: Json, cli = 'claude'): Promise<boolean> {
   // A page that has not heard the health yet (pressed straight after it loaded) reads it once rather than guess.
-  const read = health || (cli === 'claude' ? await devFetch(`${ DEV_API }/system/health`, { timeoutMs: 10_000 }).catch(() => null) : null);
+  const read = health || (cli === 'claude' ? await signinHealthRead(10_000).catch(() => null) : null);
 
   if (!signinNeeded(read, { cli, signedInAt: agentSignedInAt() })) {
     return true;

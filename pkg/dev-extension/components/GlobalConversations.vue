@@ -23,7 +23,9 @@ import {
 } from '../ui';
 import SetupAction from './setup/SetupAction.vue';
 import AgentStateBody from './agent/AgentStateBody.vue';
-import { agentNow, agentPress, agentWake, readAgent } from '../agent-now';
+import {
+  agentNow, agentPress, agentWake, readAgent, whenAgentUp,
+} from '../agent-now';
 import { agentStartView, agentStartBody } from '../agent-start.mjs';
 import PodTerminal from './PodTerminal';
 import ConversationModal from './ConversationModal.vue';
@@ -286,7 +288,8 @@ export default {
       this.starting = true;
       this.error = '';
       try {
-        const id = await startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' });
+        // Made once the agent's pod answers: while it starts, its start state is drawn above the list and the press waits.
+        const id = await whenAgentUp(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }));
         const session = {
           id, title: conversationLabel(id), state: 'none', cli: cli === 'claude' ? '' : cli
         };

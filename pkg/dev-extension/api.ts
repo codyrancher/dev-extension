@@ -20,7 +20,7 @@ import { CHANNEL } from './channel';
 import {
   setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry, installState, resolveClusterChecked, markNoAccess,
   resolveServicesInstalled,
-  markInstallWriting, verifyInstallNow, markFinish, finishOfHealth,
+  markInstallWriting, verifyInstallNow, markFinish, finishOfHealth, markDrawerOnly,
 } from './install-state';
 import { WORKSPACE_API_FILES } from './workspace-api';
 import { EXT_API_SERVER } from './ext-api.generated';
@@ -1471,7 +1471,8 @@ function lastHousekeepingAsk(): number {
 export async function runHousekeepingFallback(workspaces: { name: string; cluster?: string }[]): Promise<void> {
   const now = Date.now();
 
-  if (!workspaces?.length || !browserFallbackDue(lastHousekeepingAsk(), now)) {
+  // Housekeeping is the cluster's, an administrator's to ask for or do (decision 17): anyone else's page does neither.
+  if (installState.admin !== true || !workspaces?.length || !browserFallbackDue(lastHousekeepingAsk(), now)) {
     return;
   }
   housekeepingAsked = now;
@@ -1958,6 +1959,11 @@ export async function installDevResources(store: Store): Promise<void> {
 
 /** Check whether dev-api answers /health through Rancher's service proxy. */
 export async function probeDevApiHealth(): Promise<boolean> {
+  // Decision 17: a page that is not an administrator's (Rancher's answer, not dev-api's) asks GET /me alone, never /live,
+  // which answers only an administrator, so its load is refused nothing (U1).
+  if (installState.admin === false) {
+    return probeAsPerson();
+  }
   // Since multi-user R2 (P2.15) /live and /system/health answer only an administrator (route-guard.mjs class `a`), and
   // anyone else 403, before Finish and after: their 403 is asked again of GET /me, below.
   const live = await devFetch(`${ DEV_API }/live`, { timeoutMs: 8_000 }).then(() => 0, (e: Json) => Number(e?.status) || -1);
@@ -1993,6 +1999,31 @@ export async function probeDevApiHealth(): Promise<boolean> {
   markDevApiReachable(true);
 
   return true;
+}
+
+/**
+ * The probe of a page that is not an administrator's (decision 17, design review §12): GET /me says it all. A record is
+ * the drawer's state (the pages are not theirs yet), a 403 the no-access state, a 409 the Finish card, and a failure
+ * of another kind the blocked gate, as dev-api not answering was before.
+ */
+async function probeAsPerson(): Promise<boolean> {
+  const me = await readMe(!!installState.finish);
+  const form = meRecordFinishForm(me) || meNow.finish;
+
+  markDrawerOnly(!!me && !form);
+  if (me || form) {
+    markFinish(form);
+    markDevApiReachable(true);
+
+    return true;
+  }
+  if (meNow.known) {
+    markNoAccess();
+  } else {
+    markDevApiReachable(false, Math.max(meStatus, 0));
+  }
+
+  return false;
 }
 
 /**
@@ -2409,6 +2440,8 @@ export interface MeRecord {
  * R2 it is the only place a person who is not an administrator learns it, as /system/health answers only those.
  */
 export const meNow = reactive<{ record: MeRecord | null; known: boolean; finish: string }>({ record: null, known: false, finish: '' });
+/** The status GET /me last answered: 200, the refusal's, or 0 for no answer (a page that is not an administrator's probe). */
+let meStatus = 0;
 let meReading: Promise<MeRecord | null> | null = null;
 
 /**
@@ -2420,12 +2453,14 @@ export async function readMe(force = false): Promise<MeRecord | null> {
     return meNow.record;
   }
   meReading ||= devFetch(`${ DEV_API }/me`, { timeoutMs: 8_000 }).then((me: Json) => {
+    meStatus = 200;
     meNow.record = me && typeof me === 'object' && me.owner ? me as MeRecord : null;
     meNow.known = true;
     meNow.finish = '';
 
     return meNow.record;
   }, (e: Json) => {
+    meStatus = Number(e?.status) || 0;
     if (e?.status === 404 || e?.status === 403) {
       meNow.record = null;
       meNow.known = true;

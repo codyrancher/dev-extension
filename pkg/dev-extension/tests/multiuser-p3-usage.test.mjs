@@ -128,6 +128,7 @@ function rig({ saved = {} } = {}) {
     personOf:             async(req) => people[req.owner] || null,
     systemHealth:         { get: async() => health },
     systemHealthForCaller,
+    systemHealthCli,
   }, `const routes = [${ route('\\/system\\/usage') }, ${ route('\\/me\\/usage') }, ${ route('\\/system\\/health') }];`, ['routes']).routes;
   const get = async(who, p) => {
     const [, , handler] = routes.find(([, re]) => re.test(p));
@@ -154,7 +155,7 @@ test('C\'s usage is read in C\'s own pod and never holds A\'s; each is kept in i
 
   assert.equal(a.claude.week.percent, 71, 'the adopted person\'s from the pod they had before');
   assert.equal(c.claude.week.percent, 12, 'C\'s from dev-u-u-c');
-  assert.deepEqual(Object.keys(c).sort(), ['claude', 'staleSince'], 'agy absent until it has been read');
+  assert.deepEqual(Object.keys(c).sort(), ['claude', 'cli', 'staleSince'], 'agy absent until it has been read');
   assert.equal(c.staleSince, '');
   assert.deepEqual(r.execs, ['dev-agents', 'dev-u-u-c'], 'each read in its own person\'s pod');
   await settle();
@@ -233,6 +234,9 @@ test('/system/health\'s cli is the caller\'s own: A\'s Claude step stays open wh
   assert.equal(a.attention, 3, 'A\'s signed-out Claude counts for A');
   assert.equal(c.attention, 2, 'and not for C');
   assert.equal(r.execs.length, execs, 'health never execs into a pod');
+  // N=44: the same `cli` on /me/usage, which the drawer's sign-in reads for someone who is not an administrator.
+  assert.deepEqual((await r.get(C, '/me/usage')).cli, c.cli);
+  assert.equal((await r.get(A, '/me/usage')).cli.claude.state, 'signed-out');
   // A caller nobody has read yet: unknown, not anyone else's.
   const fresh = rig();
 

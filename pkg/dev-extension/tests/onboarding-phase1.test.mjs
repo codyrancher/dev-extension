@@ -315,7 +315,7 @@ test('GitHub: todo with no token, failed when GitHub refused it, done with the l
 
 test('access is a fact for administrators, never a choice; integrations are done by their keys, and Later is kept from either store', () => {
   assert.equal(stepOf(setupStatusOf(base({ install: install('ready', { admin: false }) })), 'access'), undefined);
-  assert.deepEqual([stepOf(setupStatusOf(base()), 'access').state, stepOf(setupStatusOf(base()), 'access').label], ['done', 'Only administrators can use Workbench']);
+  assert.deepEqual([stepOf(setupStatusOf(base()), 'access').state, stepOf(setupStatusOf(base()), 'access').label], ['done', 'Who can use Workbench']);
   assert.equal(stepOf(setupStatusOf(base({ laterHere: ['jira'] })), 'jira').later, true, 'put off in this browser while dev-api does not keep setupLater');
   const s = setupStatusOf(base({ keys: ['GH_TOKEN', 'JIRA_TOKEN', 'VPN_USERNAME'], prefs: { cli: 'claude', setupLater: ['figma'], notesBackup: 'disabled' } }));
 

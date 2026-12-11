@@ -204,6 +204,7 @@ export const onPrefs = none;
 export const DEFAULT_APP = 'lte-workspace';
 export const DEFAULT_REPO = 'rancher/dashboard';
 export const dependabotData = async() => ({});
+export const whenAdminKnown = async() => true;
 export const dependabotReviews = async() => ({});
 export const refreshDependabotReview = async(r) => r;
 export const listConversations = async() => [];

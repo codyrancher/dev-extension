@@ -156,7 +156,7 @@ test('two pods each hold agent-1: a person\'s read and write of it reach their o
   assert.doesNotMatch(server, /agentsApiClient\.(relay|upgrade)\(/);
   assert.match(slice('serveTerminal'), /agentsApiFor\(person\)\.upgrade\(/);
   assert.match(slice('serveChat'), /agentsApiFor\(person\)\.upgrade\(/);
-  assert.match(slice('serveAgentsApi'), /\(await agentsApiOf\(req\)\)\.relay\(/);
+  assert.match(slice('serveAgentsApi'), /const own = await agentsApiOf\(req\)\.catch\(\(e\) => e\);[\s\S]*?own\.relay\(/);
   assert.match(slice('agentsApiWrite'), /return agentsApiHere\(\)\.write\(/);
   // Mutation: resolve by id alone (agentsApiFor answers agentsApiClient) - the first deepEqual fails.
 });

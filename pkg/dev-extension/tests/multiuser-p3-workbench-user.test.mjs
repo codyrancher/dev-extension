@@ -111,15 +111,18 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   const own = [...server.matchAll(/\['(GET|POST|PUT|PATCH|DELETE)', \/\^([^\n]*?)\$\/, [^\n]*'p:me'\],?\n/g)].map((m) => `${ m[1] } ${ m[2] }`);
   const ownHandler = [...server.matchAll(/\{ method: '(\w+)', pattern: \/\^([^\n]*?)\$\/, cls: 'p:me' \}/g)].map((m) => `${ m[1] } ${ m[2] }`);
   // The usage route's handler spans lines; its class closes it.
-  const usage = /\['GET', \/\^\\\/me\\\/usage\$\/, async\(m, url, body, req\) => \{\n[\s\S]{0,300}?\n {2}\}, 'p:me'\],/.test(server);
+  const usage = /\['GET', \/\^\\\/me\\\/usage\$\/, async\(m, url, body, req\) => \{\n[\s\S]{0,600}?\n {2}\}, 'p:me'\],/.test(server);
 
   assert.deepEqual(own.sort(), [
-    'GET \\/conversations', 'GET \\/me', 'GET \\/me\\/agent', 'GET \\/me\\/private-workspaces', 'POST \\/conversations',
+    'GET \\/assistant', 'GET \\/conversations', 'GET \\/me', 'GET \\/me\\/agent', 'GET \\/me\\/private-workspaces', 'POST \\/conversations',
     'POST \\/me\\/agent\\/restart', 'POST \\/me\\/agent\\/start', 'PUT \\/me\\/agent-credential',
   ]);
-  assert.deepEqual(ownHandler, ['GET \\/me\\/owner']);
+  // N=44: the drawer's, each the caller's own (multiuser-p3-user-routes.test.mjs holds the page's whole list).
+  assert.deepEqual(ownHandler, ['GET \\/events\\/stream\\/?', 'GET \\/agents-api\\/([a-z-]+)', 'GET \\/me\\/owner', 'GET \\/events\\/?']);
   assert.ok(usage, 'GET /me/usage');
-  assert.equal((server.match(/'p:me'/g) || []).length, 10, 'and no other');
+  assert.match(server, /\['GET', \/\^\\\/system\\\/agent-tools\$\/, [\s\S]{0,200}?\n {2}\}, 'p:me'\],/);
+  assert.match(server, /\['POST', \/\^\\\/conversations\\\/refresh\$\/, [\s\S]{0,300}?\n {2}\}, 'p:me'\],/);
+  assert.equal((server.match(/'p:me'/g) || []).length, 16, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */

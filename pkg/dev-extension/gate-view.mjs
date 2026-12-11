@@ -6,6 +6,8 @@
  * The gate's view, '' for none (the pages draw):
  * - `no-access`: GET /me refused as well as /live, someone with no road to Workbench (design review R4-M1). DevShell
  *   draws it on every route; it is an end.
+ * - `drawer`: GET /me answered a record and the person is not an administrator (decision 17, design review §12): the
+ *   drawer is theirs and the pages are not yet, so every route draws one state that opens it.
  * - `blocked`: dev-api not answering a page that is not an administrator's (`needs-admin`).
  * - `finish`: waiting on Finish (multi-user P2.13 part 3).
  * - `consent`, `progress`, `ready`, `removing`, `removed`: setup and removal (P2's design 1.2 to 2.5).
@@ -17,11 +19,11 @@
  * `page` is ClusterSetup drawn at the top of the setup page, where an administrator sees the rows.
  */
 export function gateView({
-  preview = '', noAccess = false, phase = '', admin = null, checked = false, readyCard = false, setupStartedAt = 0, setupDoneAt = 0, removalActive = false, removalDone = false, page = false,
+  preview = '', noAccess = false, drawerOnly = false, phase = '', admin = null, checked = false, readyCard = false, setupStartedAt = 0, setupDoneAt = 0, removalActive = false, removalDone = false, page = false,
 } = {}) {
   const p = String(preview || '');
 
-  if (p === 'notice' || p === 'remove-review' || p === 'no-access') {
+  if (p === 'notice' || p === 'remove-review' || p === 'no-access' || p === 'drawer') {
     return p;
   }
   if (p === 'down') {
@@ -40,6 +42,9 @@ export function gateView({
   }
   if (noAccess) {
     return 'no-access';
+  }
+  if (drawerOnly) {
+    return 'drawer';
   }
   if (removalDone) {
     return 'removed';

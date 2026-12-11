@@ -249,9 +249,22 @@ test('the state and its reason, from fake pod statuses (rev 1)', () => {
   const waiting = (reason) => pod({ phase: 'Pending', containerStatuses: [{ state: { waiting: { reason, message: 'm' } } }] });
   const unscheduled = (message) => pod({ phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message }] });
 
-  assert.deepEqual(state([pod({ phase: 'Running' })]), {
+  const ready = { phase: 'Running', conditions: [{ type: 'Ready', status: 'True' }] };
+
+  assert.deepEqual(state([pod(ready)]), {
     state: 'running', reason: '', message: '', since: ago(30_000),
   });
+  // N=44: running before agents-api answers its readiness probe is still starting, so the drawer says so.
+  assert.equal(state([pod({ phase: 'Running' })]).state, 'starting');
+  assert.equal(state([pod({ phase: 'Running', conditions: [{ type: 'Ready', status: 'False' }] })]).state, 'starting');
+  // The probe: agents-api's one route without its token, on its port. The adopted pod's template is agent.ts's alone.
+  const probe = personPodObjects({ person: B, nodeRoot: ROOT, treesRoot: TREES, trees: [] }).objects.find((o) => o.key === 'deployment').body.spec.template.spec.containers[0].readinessProbe;
+
+  assert.deepEqual(probe, {
+    httpGet: { path: '/served', port: 8111 }, periodSeconds: 2, timeoutSeconds: 2, failureThreshold: 3,
+  });
+  assert.doesNotMatch(read('agent.ts'), /readinessProbe/);
+  // Mutation: running on phase Running alone - the `starting` lines fail.
   assert.deepEqual([state([waiting('ImagePullBackOff')]).state, state([waiting('ImagePullBackOff')]).reason], ['failed', 'image']);
   assert.equal(state([waiting('CrashLoopBackOff')]).reason, 'crashed');
   assert.equal(state([waiting('CreateContainerConfigError')]).reason, 'missing');

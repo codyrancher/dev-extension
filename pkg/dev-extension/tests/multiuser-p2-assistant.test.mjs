@@ -50,7 +50,8 @@ function route(head) {
   assert.ok(at > 0, `server.mjs has no ${ head }`);
   const start = server.indexOf('async(', at);
 
-  return server.slice(start, server.indexOf(", 'p'],\n", start));
+  // A person's route, or since N=44 (decision 17) the caller's own: GET /assistant is the drawer's.
+  return server.slice(start, start + server.slice(start).search(/, 'p(?::me)?'\],\n/));
 }
 
 function built(stubs, code, names) {

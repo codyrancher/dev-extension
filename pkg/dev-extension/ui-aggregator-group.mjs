@@ -38,6 +38,11 @@ export function uiAggGroupReady(waitMs = 3_000) {
   return choosing.then(() => chosen);
 }
 
+/** Whether install-names.ts has chosen this page's group: uiAggGroupReady's answer, without waiting. */
+export function uiAggGroupChosen() {
+  return chosen;
+}
+
 /** Run `watch` now and each time the group changes: for a path a module spells once. */
 export function uiAggOnGroup(watch) {
   watchers.push(watch);

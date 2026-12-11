@@ -1,0 +1,884 @@
+// Multi-user phase 3, N=44 (phase3-checks.md): every dev-api route the page and the drawer call, for a person who is not
+// an administrator to be let through (`own`: moved to `p:me`, the caller's own) or kept from (`admin`: the page does not
+// call it for them, or takes the refusal quietly). B lists; A decides; the test that holds it is A's, with B.
+//
+// One entry per method and path shape, `{x}` for a segment the page fills in. `from` is where the page makes the call:
+// `file:function`, with `(hub)` for a subscription on the event socket, which dev-api judges as a GET by the
+// subscriber. `now` is the route's class at 123abe878f (route-guard.mjs; a path no table serves is `p`), and `where`
+// the surfaces the calls are on. Made by a scan of the page's modules (string and template literals matched against
+// server.mjs's two tables, the path builders prPath and conversationPath, pod-state.ts's agents-api paths, strata's
+// call(), and the socket), then read by hand.
+export const MU_P3_USER_ROUTES = [
+  {
+    call: 'GET /', now: 'h', where: 'Settings and setup', decision: 'own',
+    from: ['release-updates.ts:readOnce'],
+  },
+  {
+    call: 'GET /actions', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['actions-store.ts:loadActions'],
+  },
+  {
+    call: 'PUT /actions', now: 'a', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['actions-store.ts:saveActions'],
+  },
+  {
+    call: 'GET /agent-defaults', now: 'p', where: 'Settings and setup', decision: 'admin',
+    from: ['launch-defaults.ts:readAgentDefaults'],
+  },
+  {
+    call: 'PUT /agent-defaults', now: 'a', where: 'Settings and setup', decision: 'admin',
+    from: ['launch-defaults.ts:saveAgentDefaults'],
+  },
+  {
+    call: 'GET /agent-defaults/choices', now: 'p', where: 'Settings and setup', decision: 'admin',
+    from: ['launch-defaults.ts:readAgentChoices'],
+  },
+  {
+    call: 'GET /agent-seed/rollout', now: 'p', where: 'Skills', decision: 'admin',
+    from: ['skills.ts:seedRolledOut (hub)'],
+  },
+  {
+    call: 'GET /agents-api/chat', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['chat-conversation.ts:readChat'],
+  },
+  {
+    call: 'GET /agents-api/commands', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['chat-conversation.ts:runRead'],
+  },
+  {
+    call: 'GET /agents-api/earlier', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['chat-conversation.ts:runRead'],
+  },
+  {
+    call: 'GET /agents-api/options', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['chat-conversation.ts:runRead'],
+  },
+  {
+    call: 'GET /agents-api/origins', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['agent.ts:sessionOrigins'],
+  },
+  {
+    call: 'GET /agents-api/project-sessions', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['agent.ts:sessionList'],
+  },
+  {
+    call: 'GET /agents-api/report', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['conversations.ts:latestAgentReport'],
+  },
+  {
+    call: 'GET /agents-api/sessions', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['agent.ts:sessionList'],
+  },
+  {
+    call: 'GET /agents-api/stream', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['pod-state.ts:open'],
+  },
+  {
+    call: 'GET /agents-api/thinking', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['chat-conversation.ts:runRead'],
+  },
+  {
+    call: 'GET /assistant', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['assistant.ts:followAssistant (hub)'],
+  },
+  {
+    call: 'PUT /automations/{x}', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    from: ['agent-defs.ts:defsPlace'],
+  },
+  {
+    call: 'PUT /automations/{x}/{x}', now: 'p:auto1', where: 'Agents (automations)', decision: 'admin',
+    from: ['agent-defs.ts:defsPlace', 'automations.ts:runPath'],
+  },
+  {
+    call: 'GET /automations/{x}/runs', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    from: ['agent-defs.ts:listRuns'],
+  },
+  {
+    call: 'GET /automations/defs', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    from: ['components/automations/AutomationsTab.vue:mounted (hub)'],
+  },
+  {
+    call: 'GET /automations/events', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    from: ['automations.ts:readEventNames', 'automations.ts:recentEvents', 'components/automations/EventsTab.vue:mounted (hub)', 'components/automations/SourcesTab.vue:mounted (hub)'],
+  },
+  {
+    call: 'GET /automations/events/{x}', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    from: ['automations.ts:readEvent'],
+  },
+  {
+    call: 'POST /automations/events/poll', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    from: ['automations.ts:pollNow'],
+  },
+  {
+    call: 'PUT /automations/mutes', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    from: ['automations.ts:setMutes'],
+  },
+  {
+    call: 'GET /automations/status', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    from: ['components/automations/AutomationsTab.vue:mounted (hub)'],
+  },
+  {
+    call: 'GET /automations/team', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    from: ['automations.ts:readTeam'],
+  },
+  {
+    call: 'PUT /automations/team', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    from: ['automations.ts:setTeam'],
+  },
+  {
+    call: 'GET /browser/contexts', now: 'p', where: 'Tools and Ranchers', decision: 'admin',
+    from: ['pages/Tools.vue:browserPhase', 'pages/Tools.vue:browserStarting', 'pages/Tools.vue:mounted (hub)'],
+  },
+  {
+    call: 'DELETE /browser/contexts/{x}', now: 'p:ws1', where: 'Tools and Ranchers', decision: 'admin',
+    from: ['browser-contexts.ts:browserContextClose'],
+  },
+  {
+    call: 'DELETE /browser/tabs/{x}', now: 'p', where: 'Tools and Ranchers', decision: 'admin',
+    from: ['browser-contexts.ts:browserTabClose'],
+  },
+  {
+    call: 'GET /comment-style', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['comment-style.ts:readCommentStyle'],
+  },
+  {
+    call: 'PUT /comment-style', now: 'a', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['comment-style.ts:saveCommentStyle'],
+  },
+  {
+    call: 'POST /connections/check', now: 'p', where: 'Settings and setup', decision: 'admin',
+    from: ['connect.ts:checkFromCluster'],
+  },
+  {
+    call: 'GET /conversations', now: 'p:me', where: 'drawer and conversations; Settings and setup', decision: 'own',
+    from: ['conversations.ts:readConversations', 'conversations.ts:conversationsCurrent', 'conversations.ts:heardConversations', 'release-updates.ts:countRunningConversations'],
+  },
+  {
+    call: 'POST /conversations', now: 'p:me', where: 'drawer and conversations', decision: 'own',
+    from: ['conversations.ts:createConversation'],
+  },
+  {
+    call: 'DELETE /conversations/{x}', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['agent.ts:endAgentSession'],
+  },
+  {
+    call: 'PATCH /conversations/{x}', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['agent.ts:renameAgentSession'],
+  },
+  {
+    call: 'GET /conversations/{x}/chat', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['conversations.ts:conversationSocketUrl'],
+  },
+  {
+    call: 'POST /conversations/{x}/context', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['agent.ts:stageSessionContext'],
+  },
+  {
+    call: 'POST /conversations/{x}/fork', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['agent.ts:forkAgentSession', 'conversations.ts:forkConversation'],
+  },
+  {
+    call: 'POST /conversations/{x}/image', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['conversations.ts:writeConversationImage'],
+  },
+  {
+    call: 'POST /conversations/{x}/keys', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['conversations.ts:pressConversationKeys'],
+  },
+  {
+    call: 'POST /conversations/{x}/queue', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['agent.ts:queueSessionPrompt'],
+  },
+  {
+    call: 'GET /conversations/{x}/read', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['conversations.ts:readConversationPlace'],
+  },
+  {
+    call: 'POST /conversations/{x}/rest', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['conversations.ts:restConversation'],
+  },
+  {
+    call: 'GET /conversations/{x}/screen', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['agent.ts:sessionPane'],
+  },
+  {
+    call: 'POST /conversations/{x}/start', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['conversations.ts:startConversationPane'],
+  },
+  {
+    call: 'GET /conversations/{x}/terminal', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['conversations.ts:conversationSocketUrl'],
+  },
+  {
+    call: 'POST /conversations/{x}/thinking', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['conversations.ts:setConversationThinking'],
+  },
+  {
+    call: 'POST /conversations/{x}/type', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
+    from: ['conversations.ts:typeIntoConversation'],
+  },
+  {
+    call: 'POST /conversations/refresh', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['conversations.ts:refreshConversations'],
+  },
+  {
+    call: 'GET /events', now: 'p', where: 'every page: the event socket', decision: 'own',
+    from: ['events.ts:endpoint'],
+  },
+  {
+    call: 'GET /events/stream', now: 'p', where: 'every page: the event socket', decision: 'own',
+    from: ['events.ts:endpoint'],
+  },
+  {
+    call: 'GET /github/collaborators', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['github.ts:collaboratorIdentities', 'github.ts:reviewerPool'],
+  },
+  {
+    call: 'GET /github/issues', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['github.ts:issuesByNumberRead'],
+  },
+  {
+    call: 'GET /github/items', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['github-store.ts:watchGithubLines (hub)'],
+  },
+  {
+    call: 'GET /github/project-view', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['components/home/widgets/NextUpWidget.vue:importView'],
+  },
+  {
+    call: 'GET /github/read', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs; Strata', decision: 'admin',
+    from: ['github.ts:githubReadNow', 'strata/api.ts:checkBackupRepo'],
+  },
+  {
+    call: 'POST /github/refresh', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['github-store.ts:refreshGithub'],
+  },
+  {
+    call: 'GET /github/releases', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['github.ts:rancherReleases'],
+  },
+  {
+    call: 'GET /github/session', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs; Settings and setup', decision: 'admin',
+    from: ['reviews.ts:githubBrowserSession', 'setup-status.ts:credentialMissingNow'],
+  },
+  {
+    call: 'GET /github/signin', now: 'p', where: 'Settings and setup; the bell; every page: DevShell; Tools and Ranchers; My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['components/connect/ConnectionsSection.vue:load', 'components/connect/ConnectionsSection.vue:readBrowserSession', 'inbox.ts:follow (hub)', 'pages/DevShell.vue:mounted (hub)', 'pages/Tools.vue:browserPhase', 'pages/Tools.vue:browserStarting', 'pages/Tools.vue:mounted (hub)', 'pages/Tools.vue:signInBrowser', 'reviews.ts:api'],
+  },
+  {
+    call: 'POST /github/signin/cancel', now: 'a', where: 'Settings and setup', decision: 'admin',
+    from: ['github-signin.ts:githubSigninCancel'],
+  },
+  {
+    call: 'POST /github/signin/dismiss', now: 'a', where: 'Settings and setup', decision: 'admin',
+    from: ['github-signin.ts:githubSigninDismiss'],
+  },
+  {
+    call: 'POST /github/signin/login', now: 'a', where: 'Settings and setup', decision: 'admin',
+    from: ['github-signin.ts:githubSigninLogin'],
+  },
+  {
+    call: 'POST /github/signin/otp', now: 'a', where: 'Settings and setup', decision: 'admin',
+    from: ['github-signin.ts:githubSigninOtp'],
+  },
+  {
+    call: 'POST /github/signin/signout', now: 'a', where: 'Settings and setup', decision: 'admin',
+    from: ['connect.ts:signOutBrowser'],
+  },
+  {
+    call: 'GET /github/users', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['github.ts:searchGithubUsers'],
+  },
+  {
+    call: 'GET /github/viewer', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['github.ts:githubLogin'],
+  },
+  {
+    call: 'POST /github/write', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['github-store.ts:markReady', 'github-store.ts:setBoardStatus', 'github-store.ts:writeGithub'],
+  },
+  {
+    call: 'GET /housekeeping', now: 'a', where: 'install', decision: 'admin',
+    from: ['api.ts:runHousekeepingFallback'],
+  },
+  {
+    call: 'GET /jira/rest/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['jira.ts:jira'],
+  },
+  {
+    call: 'GET /live', now: 'a', where: 'every page: load; Live dev; the sidebar, Workspaces and a workspace; the bell; Settings and setup', decision: 'admin',
+    from: ['api.ts:probeDevApiHealth', 'components/LiveMenu.vue:workspaceTo (hub)', 'components/LiveTourRow.vue:row (hub)', 'components/WorkspaceTools.vue:idleStage (hub)', 'inbox.ts:follow (hub)', 'live-feed.ts:followAsLiveTab (hub)', 'live-feed.ts:followSlot (hub)', 'release-notice.ts:look', 'release-updates.ts:watchUpdates (hub)'],
+  },
+  {
+    call: 'GET /me', now: 'p:me', where: 'every page: load', decision: 'own',
+    from: ['api.ts:personDocPlace', 'api.ts:readMe'],
+  },
+  {
+    call: 'GET /me/agent', now: 'p:me', where: 'drawer and conversations', decision: 'own',
+    from: ['agent-now.ts:readAgent', 'credential.ts:agentAdoptedHere'],
+  },
+  {
+    call: 'PUT /me/agent-credential', now: 'p:me', where: 'drawer and conversations', decision: 'own',
+    from: ['credential.ts:writeSecret'],
+  },
+  {
+    call: 'POST /me/agent/{x}', now: 'p:me', where: 'drawer and conversations', decision: 'own',
+    from: ['agent-now.ts:agentPress'],
+  },
+  {
+    call: 'PATCH /me/secrets', now: 'p', where: 'Settings and setup', decision: 'admin',
+    from: ['api.ts:saveSecrets'],
+  },
+  {
+    call: 'GET /me/usage', now: 'p:me', where: 'the footer\'s usage; drawer and conversations', decision: 'own',
+    from: ['agent-signin.ts:signinHealthRead', 'components/UsageMeters.vue:mounted', 'components/UsageMeters.vue:mounted (hub)', 'setup-status.ts:watchHealth', 'setup-status.ts:watchHealth (hub)'],
+  },
+  {
+    call: 'GET /my-work/dependabot', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:dependabotData'],
+  },
+  {
+    call: 'GET /my-work/dependabot/reviews', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:dependabotReviews'],
+  },
+  {
+    call: 'DELETE /my-work/dependabot/reviews/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:closeDependabotReview'],
+  },
+  {
+    call: 'PUT /my-work/dependabot/reviews/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:refreshDependabotReview', 'reviews.ts:startDependabotReview'],
+  },
+  {
+    call: 'GET /my-work/gh-asset', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:ghAssetUrl'],
+  },
+  {
+    call: 'POST /my-work/jira/{x}/apply', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['jira.ts:jiraApply'],
+  },
+  {
+    call: 'POST /my-work/jira/{x}/attach', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['jira.ts:attachToJira'],
+  },
+  {
+    call: 'GET /my-work/jira/{x}/detail', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['jira.ts:jiraDetail'],
+  },
+  {
+    call: 'GET /my-work/jira/{x}/options', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['jira.ts:jiraOptions'],
+  },
+  {
+    call: 'GET /my-work/jira/{x}/recommendation', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['jira.ts:jiraProposal'],
+  },
+  {
+    call: 'PUT /my-work/jira/{x}/recommendation', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['jira.ts:amendJiraRecommendation'],
+  },
+  {
+    call: 'POST /my-work/jira/{x}/recommendation/dismiss', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['jira.ts:dismissJiraRecommendation'],
+  },
+  {
+    call: 'GET /my-work/jira/{x}/run/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['jira.ts:jiraRun'],
+  },
+  {
+    call: 'GET /my-work/jira/changes', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['jira.ts:jiraChanges'],
+  },
+  {
+    call: 'GET /my-work/jira/queue', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['jira.ts:jiraQueue', 'jira.ts:watchJiraQueue (hub)'],
+  },
+  {
+    call: 'GET /my-work/pr/{x}/{x}/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['home/next-up-data.ts:readContext'],
+  },
+  {
+    call: 'GET /my-work/pr/{x}/{x}/{x}/ci', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:ciFailures'],
+  },
+  {
+    call: 'GET /my-work/pr/{x}/{x}/{x}/ci/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:ciFailureDetail'],
+  },
+  {
+    call: 'POST /my-work/pr/{x}/{x}/{x}/ci/rerun', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:rerunPrCi'],
+  },
+  {
+    call: 'GET /my-work/pr/{x}/{x}/{x}/ci/verdict', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:ciVerdict'],
+  },
+  {
+    call: 'GET /my-work/pr/{x}/{x}/{x}/comments', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:listComments'],
+  },
+  {
+    call: 'POST /my-work/pr/{x}/{x}/{x}/comments', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:addComment'],
+  },
+  {
+    call: 'DELETE /my-work/pr/{x}/{x}/{x}/comments/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:deleteComment'],
+  },
+  {
+    call: 'PUT /my-work/pr/{x}/{x}/{x}/comments/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:updateComment'],
+  },
+  {
+    call: 'GET /my-work/pr/{x}/{x}/{x}/commits-diff', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:commitsDiff'],
+  },
+  {
+    call: 'GET /my-work/pr/{x}/{x}/{x}/file', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:prFile'],
+  },
+  {
+    call: 'DELETE /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:discardReplyDraft'],
+  },
+  {
+    call: 'PUT /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:markReplyDraft', 'reviews.ts:updateReplyDraft'],
+  },
+  {
+    call: 'POST /my-work/pr/{x}/{x}/{x}/reply-drafts/send', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:sendReplyDrafts'],
+  },
+  {
+    call: 'GET /my-work/pr/{x}/{x}/{x}/review-run', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:reviewRun'],
+  },
+  {
+    call: 'POST /my-work/pr/{x}/{x}/{x}/review-run', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:setReviewRun'],
+  },
+  {
+    call: 'GET /my-work/pr/{x}/{x}/{x}/review-scope', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:reviewScope'],
+  },
+  {
+    call: 'POST /my-work/pr/{x}/{x}/{x}/review/submit', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:submitReview'],
+  },
+  {
+    call: 'GET /my-work/pr/{x}/{x}/{x}/threads', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:prThreads'],
+  },
+  {
+    call: 'GET /my-work/pr/{x}/artifact', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['reviews.ts:artifactUrl'],
+  },
+  {
+    call: 'GET /my-work/queue', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['github.ts:readMyWorkQueue', 'github.ts:refreshMyWorkQueue', 'github.ts:watchMyWorkQueue (hub)'],
+  },
+  {
+    call: 'POST /my-work/queue/refresh', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['github.ts:refreshMyWorkQueue'],
+  },
+  {
+    call: 'GET /prefs/{x}', now: 'p:prefs1', where: 'every page: the person\'s preferences', decision: 'own',
+    from: ['prefs.ts:follow (hub)', 'prefs.ts:readPrefs'],
+  },
+  {
+    call: 'PATCH /prefs/{x}', now: 'p:prefs1', where: 'every page: the person\'s preferences', decision: 'own',
+    from: ['prefs.ts:patchPrefs'],
+  },
+  {
+    call: 'GET /prefs/{x}/layout', now: 'p:prefs1', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['home/layout-source.ts:watchLayout'],
+  },
+  {
+    call: 'GET /prompts', now: 'p', where: 'Skills', decision: 'admin',
+    from: ['skills.ts:readPrompts'],
+  },
+  {
+    call: 'DELETE /prompts/{x}', now: 'a', where: 'Skills', decision: 'admin',
+    from: ['skills.ts:resetPromptTemplate'],
+  },
+  {
+    call: 'PUT /prompts/{x}', now: 'a', where: 'Skills', decision: 'admin',
+    from: ['skills.ts:savePromptTemplate'],
+  },
+  {
+    call: 'DELETE /rancher-master', now: 'a', where: 'Tools and Ranchers', decision: 'admin',
+    from: ['rancher-master.ts:removeRancherMaster'],
+  },
+  {
+    call: 'GET /rancher-master', now: 'p', where: 'Tools and Ranchers', decision: 'admin',
+    from: ['rancher-master.ts:readRancherMaster'],
+  },
+  {
+    call: 'PUT /rancher-master', now: 'a', where: 'Tools and Ranchers', decision: 'admin',
+    from: ['rancher-master.ts:installRancherMaster'],
+  },
+  {
+    call: 'GET /rancher/image', now: 'p', where: 'Tools and Ranchers', decision: 'admin',
+    from: ['ranchers.ts:checkRancherTag'],
+  },
+  {
+    call: 'GET /rancher/versions', now: 'p', where: 'Tools and Ranchers', decision: 'admin',
+    from: ['ranchers.ts:rancherVersionsFor'],
+  },
+  {
+    call: 'GET /registrar', now: 'p', where: 'the sidebar, Workspaces and a workspace; every page: the event socket; My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    from: ['api.ts:readRegistrarDoc', 'components/DevSidebar.vue:mounted (hub)', 'events.ts:AGGREGATED_READS (hub)', 'home/home-data.ts:workspacesSource (hub)', 'pages/WorkspaceDetail.vue:mounted (hub)', 'pages/Workspaces.vue:mounted (hub)', 'pages/WorkspacesPage.vue:mounted (hub)'],
+  },
+  {
+    call: 'GET /releases', now: 'p', where: 'Releases', decision: 'admin',
+    from: ['pages/Releases.vue:load'],
+  },
+  {
+    call: 'GET /secrets/asks', now: 'p', where: 'the bell', decision: 'admin',
+    from: ['inbox.ts:follow (hub)'],
+  },
+  {
+    call: 'GET /skills', now: 'p', where: 'Skills', decision: 'admin',
+    from: ['skills.ts:listSkills'],
+  },
+  {
+    call: 'GET /skills/{x}', now: 'p', where: 'Skills', decision: 'admin',
+    from: ['skills.ts:readSkill', 'skills.ts:saveSkill'],
+  },
+  {
+    call: 'POST /skills/{x}/reset', now: 'a', where: 'Skills', decision: 'admin',
+    from: ['skills.ts:resetSkill'],
+  },
+  {
+    call: 'GET /strata/backup', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.getBackup'],
+  },
+  {
+    call: 'POST /strata/backup', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:backupNow', 'strata/api.ts:keepLocal'],
+  },
+  {
+    call: 'DELETE /strata/images/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.deleteImage'],
+  },
+  {
+    call: 'GET /strata/images/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:imageSrc'],
+  },
+  {
+    call: 'GET /strata/labels', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.getLabels'],
+  },
+  {
+    call: 'POST /strata/labels', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.createLabel'],
+  },
+  {
+    call: 'DELETE /strata/labels/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.deleteLabel'],
+  },
+  {
+    call: 'PUT /strata/labels/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.updateLabel'],
+  },
+  {
+    call: 'GET /strata/labels/{x}/line-labels', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.getLineLabelsByLabel'],
+  },
+  {
+    call: 'DELETE /strata/line-labels/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.removeLineLabel'],
+  },
+  {
+    call: 'GET /strata/notes', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.getNotes'],
+  },
+  {
+    call: 'POST /strata/notes', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.createNote'],
+  },
+  {
+    call: 'DELETE /strata/notes/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.deleteNote'],
+  },
+  {
+    call: 'GET /strata/notes/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.getNote'],
+  },
+  {
+    call: 'PUT /strata/notes/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.updateNote'],
+  },
+  {
+    call: 'POST /strata/notes/{x}/images', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.uploadImage'],
+  },
+  {
+    call: 'POST /strata/notes/{x}/labels', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.addNoteLabel'],
+  },
+  {
+    call: 'DELETE /strata/notes/{x}/labels/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.removeNoteLabel'],
+  },
+  {
+    call: 'GET /strata/notes/{x}/line-labels', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.getLineLabels'],
+  },
+  {
+    call: 'POST /strata/notes/{x}/line-labels', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.addLineLabel'],
+  },
+  {
+    call: 'POST /strata/notes/{x}/restore', now: 'p', where: 'Strata', decision: 'admin',
+    from: ['strata/api.ts:api.restoreNote'],
+  },
+  {
+    call: 'GET /system/agent-pods', now: 'a', where: 'Live dev; Settings and setup', decision: 'admin',
+    from: ['release-install.ts:stopAgentsBefore', 'release-updates.ts:readAgentPods'],
+  },
+  {
+    call: 'GET /system/agent-tools', now: 'p', where: 'drawer and conversations', decision: 'own',
+    from: ['agent-signin.ts:health'],
+  },
+  {
+    call: 'GET /system/counts', now: 'a', where: 'Finish', decision: 'admin',
+    from: ['finish-update.ts:checkAfter', 'finish-update.ts:planFinish'],
+  },
+  {
+    call: 'GET /system/health', now: 'a', where: 'drawer and conversations; every page: load; Settings and setup', decision: 'admin',
+    from: ['agent-signin.ts:signinHealthRead', 'api.ts:probeDevApiHealth', 'setup-status.ts:watchHealth (hub)'],
+  },
+  {
+    call: 'GET /system/migrations', now: 'a', where: 'Finish; Live dev', decision: 'admin',
+    from: ['finish-update.ts:readMigrations', 'release-install.ts:releaseHeld'],
+  },
+  {
+    call: 'POST /system/migrations/{x}/apply', now: 'a', where: 'Finish', decision: 'admin',
+    from: ['finish-update.ts:pressFinish'],
+  },
+  {
+    call: 'POST /system/migrations/{x}/plan', now: 'a', where: 'Finish', decision: 'admin',
+    from: ['finish-update.ts:planFinish'],
+  },
+  {
+    call: 'POST /system/migrations/{x}/restore', now: 'a', where: 'Finish', decision: 'admin',
+    from: ['finish-update.ts:pressUndo'],
+  },
+  {
+    call: 'GET /system/migrations/person-adopt', now: 'a', where: 'Finish', decision: 'admin',
+    from: ['finish-update.ts:checkAfter', 'finish-update.ts:followStep', 'finish-update.ts:pressUndo', 'finish-update.ts:readAdopted'],
+  },
+  {
+    call: 'GET /system/stats', now: 'p', where: 'the footer\'s usage', decision: 'admin',
+    from: ['components/UsageMeters.vue:mounted (hub)'],
+  },
+  {
+    call: 'GET /tools', now: 'p', where: 'Tools and Ranchers', decision: 'admin',
+    from: ['tools.ts:allTools'],
+  },
+  {
+    call: 'GET /tools/{x}', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace; Tools and Ranchers', decision: 'admin',
+    from: ['components/WorkspaceTools.vue:mounted (hub)', 'tools.ts:workspaceTools'],
+  },
+  {
+    call: 'DELETE /tools/{x}/{x}', now: 'p:tool1', where: 'Tools and Ranchers', decision: 'admin',
+    from: ['tools.ts:stopTool'],
+  },
+  {
+    call: 'POST /tools/{x}/{x}', now: 'p:tool1', where: 'Tools and Ranchers', decision: 'admin',
+    from: ['tools.ts:startTool'],
+  },
+  {
+    call: 'POST /tools/{x}/{x}/renew', now: 'p:tool1', where: 'Tools and Ranchers', decision: 'admin',
+    from: ['tools.ts:renewTool'],
+  },
+  {
+    call: 'GET /tours', now: 'p', where: 'Live dev; every page: DevShell', decision: 'admin',
+    from: ['components/LiveTourRow.vue:row (hub)', 'pages/DevShell.vue:mounted (hub)', 'tour-play.ts:listTours'],
+  },
+  {
+    call: 'GET /tours/{x}', now: 'p', where: 'every page: DevShell', decision: 'admin',
+    from: ['tour-play.ts:fetchTour'],
+  },
+  {
+    call: 'GET /vpn', now: 'p', where: 'Settings and setup; the bell; every page: DevShell; Tools and Ranchers', decision: 'admin',
+    from: ['components/connect/ConnectionsSection.vue:load', 'inbox.ts:follow (hub)', 'pages/DevShell.vue:mounted (hub)', 'pages/Tools.vue:mounted (hub)'],
+  },
+  {
+    call: 'POST /vpn/dismiss', now: 'a', where: 'Settings and setup', decision: 'admin',
+    from: ['vpn.ts:vpnDismiss'],
+  },
+  {
+    call: 'POST /vpn/login', now: 'a', where: 'Settings and setup', decision: 'admin',
+    from: ['vpn.ts:vpnLogin'],
+  },
+  {
+    call: 'POST /vpn/logout', now: 'a', where: 'Settings and setup', decision: 'admin',
+    from: ['vpn.ts:vpnLogout'],
+  },
+  {
+    call: 'GET /workspace/{x}/media', now: 'p:media1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['api.ts:workspaceMediaBase'],
+  },
+  {
+    call: 'GET /workspaces', now: 'p', where: 'Settings and setup', decision: 'admin',
+    from: ['setup-status.ts:readSources'],
+  },
+  {
+    call: 'POST /workspaces', now: 'p', where: 'Tools and Ranchers; the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['tools.ts:createWorkspaceTool', 'workspace-service.ts:requestWorkspace'],
+  },
+  {
+    call: 'DELETE /workspaces/{x}', now: 'p:ws1', where: 'Tools and Ranchers; the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['tools.ts:removeWorkspaceTool', 'workspace-service.ts:deleteWorkspaceVia'],
+  },
+  {
+    call: 'POST /workspaces/{x}/prepare', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['workspace-service.ts:prepareWorkspaceNow'],
+  },
+  {
+    call: 'POST /workspaces/{x}/rancher-token', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['workspace-service.ts:handRancherToken'],
+  },
+  {
+    call: 'POST /workspaces/{x}/review/deepen', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['workspace-service.ts:deepenReviewVia'],
+  },
+  {
+    call: 'PUT /workspaces/{x}/role', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['workspace-service.ts:setWorkspaceRoleVia'],
+  },
+  {
+    call: 'POST /workspaces/{x}/running', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['workspace-service.ts:setWorkspaceRunningVia'],
+  },
+  {
+    call: 'GET /workspaces/{x}/setup', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['workspace-service.ts:readSetup', 'workspace-service.ts:watchSetup (hub)'],
+  },
+  {
+    call: 'POST /workspaces/{x}/setup/retry', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['workspace-service.ts:retrySetup'],
+  },
+  {
+    call: 'PUT /workspaces/{x}/stage', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['workspace-status.ts:writeStage'],
+  },
+  {
+    call: 'GET /workspaces/{x}/start', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['workspace-service.ts:workspaceStart'],
+  },
+  {
+    call: 'POST /workspaces/{x}/status/refresh', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['workspace-status.ts:serverRefresh'],
+  },
+  {
+    call: 'GET /workspaces/setup', now: 'p', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    from: ['workspace-service.ts:watchSetups (hub)'],
+  },
+  {
+    call: 'GET /workspaces/status', now: 'p', where: 'the sidebar, Workspaces and a workspace; every page: the event socket', decision: 'admin',
+    from: ['api.ts:readWorkspaceStatusDoc', 'components/WorkspaceRail.vue:mounted (hub)', 'events.ts:AGGREGATED_READS (hub)', 'workspace-status.ts:serverStatuses (hub)'],
+  },
+];
+
+/**
+ * Where a non-administrator never gets: a call made here passes the test whatever its route admits. A file, or
+ * `file:function`. Each holds a check the scanner cannot see at the call (a computed, a watcher, a role set from the
+ * check), so each line says which.
+ */
+export const MU_P3_ADMIN_SURFACES = [
+  // startLiveFeed starts followSlot and followAsLiveTab only through whenAdmin, isAdminUser once management loads (decision 5).
+  'live-feed.ts',
+  // Its /live watch starts in the `admin` watcher, a computed of isAdminUser; DevShell draws it in the Workbench menu.
+  'components/LiveMenu.vue',
+  // Its /live and /tours watches start in the `admin` watcher, a computed of isAdminUser.
+  'components/LiveTourRow.vue',
+  // Reads the repo, the record and the migrations only in `updates.role === 'admin'`, the role watchUpdates sets from whenAdminKnown.
+  'release-updates.ts:tick',
+  // Its version actions (go back: /system/agent-pods) are drawn for `role === 'admin'` only (release-updates.mjs updatesView).
+  'release-updates.ts:runVersionAction',
+  // An install runs from live-feed's releaseHandOff (an administrator's tab) or an administrator's version action.
+  'release-install.ts',
+  // Its /live watch starts only when \`liveHere\`, which holds isAdminUser, turns true.
+  'components/WorkspaceTools.vue',
+  // Go back's agent pods: read only by runVersionAction's go-back, above.
+  'release-updates.ts:readAgentPods',
+
+  // Decision 17: Workbench's pages and what only they draw (DevShell's RouterView, its sidebar and its footer). The gate
+  // draws its \`drawer\` state in place of all of it on every route for anyone who is not an administrator (gate-view.mjs,
+  // DevShell's \`blockingSetup\`), and the drawer imports none of these.
+  'agent-defs.ts',
+  'automations.ts',
+  'browser-contexts.ts',
+  'components/DevSidebar.vue',
+  'components/WorkspaceRail.vue',
+  'components/automations/AutomationsTab.vue',
+  'components/automations/EventsTab.vue',
+  'components/automations/SourcesTab.vue',
+  'components/connect/ConnectionsSection.vue',
+  'components/home/widgets/NextUpWidget.vue',
+  'home/layout-source.ts',
+  'home/next-up-data.ts',
+  'pages/Releases.vue',
+  'pages/Tools.vue',
+  'pages/WorkspaceDetail.vue',
+  'pages/Workspaces.vue',
+  'pages/WorkspacesPage.vue',
+  'rancher-master.ts',
+  'strata/api.ts',
+  'tools.ts',
+  // As above, and the drawer imports these only through modules it takes one pure helper from (run-action.ts's
+  // workspaceRoute, connect.ts's askState, ConnectSheet's homeRepo, ConversationTab's agentLabel, api.ts's re-exports):
+  // every call they make is a page's, My Work's, Next up's, a workspace's tabs', Settings' or Skills'.
+  'actions-store.ts',
+  'comment-style.ts',
+  'github-store.ts',
+  'github.ts',
+  'home/home-data.ts:workspacesSource',
+  'jira.ts',
+  'ranchers.ts',
+  'reviews.ts',
+  'skills.ts',
+  'workspace-service.ts',
+  'workspace-status.ts:serverRefresh',
+  'workspace-status.ts:serverStatuses',
+  'workspace-status.ts:writeStage',
+  // The registrar, the workspaces' statuses and a workspace's media: read for the sidebar, the workspace pages and
+  // AgentEdit (listAllWorkspaces, workspaceStatuses, workspace-rail.ts, JiraTriage), all pages.
+  'api.ts:readRegistrarDoc',
+  'api.ts:readWorkspaceStatusDoc',
+  'api.ts:workspaceMediaBase',
+  // A table, not a call: each read in it runs for a watch of its path, and each such watch is listed at its own site.
+  'events.ts:AGGREGATED_READS',
+  // Settings' save of the cluster's defaults.
+  'launch-defaults.ts:saveAgentDefaults',
+  // Finish opens from an administrator's control only: the drawer's waiting line offers its face to an administrator
+  // (AgentPanel's \`admin\`, finishFromPanel), ClusterSetup's card offers it on the administrator's form (finishAdmin; the
+  // other form's face is Try again), and the update road's version action is an administrator's (runVersionAction).
+  'finish-update.ts',
+  // The connect sheet's save, its cluster check and its browser sign-in and sign-out: the sheet opens only on an ask
+  // (connect.ts ask), and no drawer path asks one in phase 3 (the drawer's requireSetup asks for 'agent' alone, which
+  // is Claude Code's sign-in); the asks are Settings', My Work's, Tools', a workspace's and the bell's.
+  'api.ts:saveSecrets',
+  'connect.ts:checkFromCluster',
+  'connect.ts:signOutBrowser',
+  'github-signin.ts',
+  'vpn.ts',
+  // A tour starts from What's new or Live dev's tour row (an administrator's); resumeTour plays only one this tab started.
+  'tour-play.ts',
+];
+
+/** What the scan finds that is not a call to dev-api: a mount path, a CLI's own command, text to replace. */
+export const MU_P3_NOT_CALLS = [
+  // WORKSPACES_MOUNT and WORKSPACES_ROOT, '/workspaces' on a pod's disk, and the trees under it.
+  'agent.ts:deploymentSpec', 'api.ts:ensureWorkspaceApi', 'config/constants.ts:workspaceRoot', 'lte.ts:treeVolumes', 'workspace-provision.mjs:workspaceTree', 'workspace-tools.ts:startBuilder',
+  // Claude Code's own /skills command, in the command menu's list.
+  'agent-clis.mjs:AGY_COMMANDS',
+  // The images' old address, turned back into Strata's own path in a note's HTML; nothing loads it.
+  'strata/api.ts:storedHtml',
+  // Builders with the path's tail in a parameter: their calls are listed under their callers (pod-state.ts's agents-api
+  // paths, strata's call(), prefs.ts's owner).
+  'pod-state.ts:ask', 'pod-state.ts:open', 'strata/api.ts:strataPath', 'prefs.ts:patchPrefs',
+];

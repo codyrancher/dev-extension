@@ -102,7 +102,7 @@ import { requireSetup, watchSetupStatus, setupHealth } from '../setup-status';
 import { askAgentSignin, agentSignedInAt } from '../agent-signin';
 import { signinNeeded, SIGNIN_DRAWER } from '../agent-signin.mjs';
 import {
-  agentNow, readAgent, agentPress, agentWake,
+  agentNow, readAgent, agentPress, agentWake, whenAgentUp,
 } from '../agent-now';
 import { agentStartView, agentStartBody, AGENT_START_COMPOSER } from '../agent-start.mjs';
 import AgentStateBody from './agent/AgentStateBody.vue';
@@ -667,7 +667,8 @@ export default {
 
     /** The waiting line's face: the Finish sheet, in its setup form when that is the step left. Read GET /me again once done. */
     finishFromPanel() {
-      if (DRAWER_PREVIEW) {
+      // An administrator's only (decision 17): Finish reads and writes what only they may.
+      if (DRAWER_PREVIEW || !isAdminUser(this.$store.getters)) {
         return;
       }
       openFinish({
@@ -1018,7 +1019,8 @@ export default {
 
       try {
         // The CLI goes in when it is made, so Settings' model, effort and mode for that CLI are this one's.
-        const id = await startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' });
+        // Made once the agent's pod answers: while it starts, its start state is drawn here and the press waits (agent-now.ts).
+        const id = await whenAgentUp(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }));
 
         if (!this.optimisticIds.includes(id)) {
           this.optimisticIds = [...this.optimisticIds, id];
@@ -1070,7 +1072,7 @@ export default {
         return;
       }
       try {
-        const id = await startAgentSession('panel', 'first-prompt');
+        const id = await whenAgentUp(() => startAgentSession('panel', 'first-prompt'));
 
         writeDraft(id, prompt);
         if (!this.optimisticIds.includes(id)) {
@@ -1111,9 +1113,9 @@ export default {
       this.assistantBusy = true;
       try {
         const snapshot = workbenchSnapshot(ask.scope);
-        const made = await createConversation({
+        const made = await whenAgentUp(() => createConversation({
           by: 'panel', from: 'assistant', cli: 'claude', ...depthLaunch(ask.depth), title: askTitle(ask), context: askContext({ snapshot: snapshot?.text || '' }), prompt: ask.text, start: true,
-        });
+        }));
 
         rememberAsk(ask);
         this.$refs.assistant?.reload?.();
@@ -1532,8 +1534,9 @@ export default {
                 {{ whoseCopy.fix }}
               </template>
             </UiStatusLine>
+            <!-- Finish is an administrator's (decision 17): anyone else's line says what waits, with nothing to press. -->
             <SetupAction
-              v-if="whoseCopy.face"
+              v-if="whoseCopy.face && admin"
               :face="whoseCopy.face"
               :about="whoseCopy.line"
               testid="agent-panel-finish"

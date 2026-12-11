@@ -7,6 +7,7 @@
 // tab says so within 30 s of the UIPlugin moving). dev-api's /live, larger, every two minutes.
 import { reactive } from 'vue';
 import { devFetch, DEV_API } from './api';
+import { installState } from './install-state';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -25,7 +26,8 @@ async function look(): Promise<void> {
   if (typeof document !== 'undefined' && document.hidden) {
     return;
   }
-  const withLive = ticks++ % LIVE_EVERY === 0;
+  // dev-api's /live answers an administrator only (decision 17): anyone else's tab reads Rancher's index alone.
+  const withLive = installState.admin === true && ticks++ % LIVE_EVERY === 0;
   const [plugins, live] = await Promise.all([
     devFetch('/v1/uiplugins', { timeoutMs: 10_000 }).catch(() => null),
     withLive ? devFetch(`${ DEV_API }/live`, { timeoutMs: 10_000 }).catch(() => null) : Promise.resolve(undefined),

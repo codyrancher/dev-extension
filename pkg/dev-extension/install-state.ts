@@ -118,6 +118,11 @@ export const installState = reactive<{
    * R4-M1). It is an end: the page does not ask again.
    */
   noAccess: boolean;
+  /**
+   * GET /me answered a record and the person is not an administrator (decision 17): the drawer is theirs, Workbench's
+   * pages are not yet. The gate draws its drawer state on every page, and nothing of the pages is read.
+   */
+  drawerOnly: boolean;
 }>({
   phase:           'idle',
   devApiReachable: false,
@@ -137,6 +142,7 @@ export const installState = reactive<{
   setUp:           false,
   finish:          '',
   noAccess:        false,
+  drawerOnly:      false,
   // The rows of P2's design 1.4, in order: each thing on the consent card has one (install-objects.mjs maps them).
   steps:           [
     step('cluster', 'Cluster check', 'Creates the two namespaces, then asks the cluster whether it admits the agent pod', '/dashboard/c/local/explorer/namespace/dev-system', 'namespace/dev-system'),
@@ -277,6 +283,14 @@ export function markDevApiReachable(reachable: boolean, status = 0) {
 export function markNoAccess() {
   installState.noAccess = true;
   markDevApiReachable(false, 403);
+}
+
+/**
+ * Whether GET /me last answered a record for someone who is not an administrator: the gate's drawer state (decision 17).
+ * Each answer of the person's probe says it again, so Finish's card or the blocked gate takes over when that is the answer.
+ */
+export function markDrawerOnly(on = true) {
+  installState.drawerOnly = on;
 }
 
 /**

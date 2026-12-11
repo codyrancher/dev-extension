@@ -84,8 +84,22 @@ export function meRecordKeeps(me, rowOwner) {
 /** `?drawer-preview=` values that draw the panel's waiting state (design review R2-B2 and R3-B1), reading nothing. */
 export const ME_RECORD_PANEL_PREVIEWS = ['waiting', 'waiting-setup'];
 
-/** The no-access state's words (design review R4-M1): the gate's, on every Workbench page, and the panel's. */
-export const ME_RECORD_NO_ACCESS = { title: 'You can\'t open Workbench', description: 'Only this Rancher\'s administrators can use it for now.' };
+/** The no-access state's words (design review R4-M1, phase 3 design review §11): the gate's, on every Workbench page, and the panel's. */
+export const ME_RECORD_NO_ACCESS = { title: 'You can\'t open Workbench', description: 'Ask one of this Rancher\'s administrators to give you access.' };
+
+/**
+ * What a Workbench page draws for someone GET /me answers a record who is not an administrator (decision 17, phase 3
+ * design review §12): the drawer is theirs and the pages are not yet. The face opens the drawer, on a phone its
+ * Conversations; the caret goes back to Rancher.
+ */
+export const ME_RECORD_DRAWER_ONLY = {
+  title:            'Workbench\'s pages aren\'t open to you',
+  description:      'Your agent and your conversations are in the agent drawer. Open it here, or press Ctrl+Shift+` on any Rancher page.',
+  phoneDescription: 'Your agent and your conversations are in Conversations.',
+  face:             'Open the agent drawer',
+  phoneFace:        'Open conversations',
+  back:             'Back to Rancher',
+};
 
 /**
  * What the agent panel draws (P2.7, design B3, design review R2-B2), from:

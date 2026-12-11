@@ -232,7 +232,8 @@ test('the panel: ?drawer-preview=waiting and waiting-setup draw the waiting stat
   const panel = read('components/AgentPanel.vue');
   const finish = panel.slice(panel.indexOf('    finishFromPanel() {'), panel.indexOf('\n    },', panel.indexOf('    finishFromPanel() {')));
 
-  assert.match(finish, /if \(DRAWER_PREVIEW\) \{\s*return;/, 'a preview\'s Finish the update opens nothing');
+  // A preview's Finish the update opens nothing, and since decision 17 nobody's but an administrator's does.
+  assert.match(finish, /if \(DRAWER_PREVIEW \|\| !isAdminUser\(this\.\$store\.getters\)\) \{\s*return;/, 'a preview\'s Finish the update opens nothing');
   const open = panel.slice(panel.indexOf('    setOpen(open'), panel.indexOf('    startAgent() {'));
   const early = open.indexOf('if (ME_RECORD_PANEL_PREVIEWS.includes(DRAWER_PREVIEW) || this.whose.state === \'no-access\') {');
 

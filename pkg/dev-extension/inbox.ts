@@ -310,8 +310,10 @@ function follow(): void {
   });
   // dev-api's documents are watched once it answers: for somebody it refuses they would only be a 403 a minute.
   let watching = false;
+  // The bell is an administrator's until phase 5 (decision 17): its documents answer only them, so nobody else's page
+  // asks.
   const whenUp = (up: boolean) => {
-    if (!up || watching) {
+    if (!up || watching || installState.admin !== true) {
       return;
     }
     watching = true;
@@ -335,7 +337,7 @@ function follow(): void {
     }).catch(() => undefined);
   };
 
-  vueWatch(() => installState.devApiReachable, whenUp, { immediate: true });
+  vueWatch(() => installState.devApiReachable && installState.admin === true, whenUp, { immediate: true });
   const readCredential = () => {
     readAgentCredential().then((c) => {
       src.credential = c;

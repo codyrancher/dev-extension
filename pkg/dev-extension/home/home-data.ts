@@ -27,6 +27,7 @@ import {
 } from '../reviews';
 import { jiraQueue, watchJiraQueue } from '../jira';
 import { watchSetup } from './setup-gate';
+import { whenAdminKnown } from '../install-gate';
 import type { SetupStatus } from './setup-gate';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -483,6 +484,15 @@ export async function readDependabot(repo: string): Promise<void> {
   }
   held.loading = true;
   try {
+    /*
+     * Dependabot's lists are an administrator's (decision 17): another page never asks, whichever widget is drawn or
+     * primed, and neither does one before Rancher has said (U1's dry run, at phone size, where the landing opens My Work).
+     */
+    if (!(await whenAdminKnown().catch(() => false))) {
+      held.error = 'Dependabot is read for an administrator only.';
+
+      return;
+    }
     const data = await dependabotData(repo);
 
     held.groups = (data.groups || []).map((group: Json) => ({ ...group, key: group.slug }));

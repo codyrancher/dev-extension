@@ -156,9 +156,11 @@ test('the pod-only, administrator-only and person routes are the ones the plan n
     a: ['GET /system/calls', 'GET /system/releases', 'GET /housekeeping', 'PUT /actions', 'PUT /skills/x', 'POST /vpn/login', 'POST /github/signin/request',
       'PUT /rancher-master', 'POST /live/hold/30', 'PUT /comment-style', 'PUT /agent-defaults', 'PUT /tours/intro', 'GET /system/health', 'GET /live'],
     // Since phase 3's N=42 the caller's own routes are `p:me`: a person bound to Workbench's user roles reaches them.
-    'p:me': ['GET /me', 'GET /me/owner', 'GET /me/agent', 'PUT /me/agent-credential', 'GET /conversations', 'POST /conversations'],
+    // N=44 adds the drawer's: the pass-through to their own pod, the event socket, the Assistant, the list's refresh.
+    'p:me': ['GET /me', 'GET /me/owner', 'GET /me/agent', 'PUT /me/agent-credential', 'GET /conversations', 'POST /conversations',
+      'GET /agents-api/sessions', 'GET /events/stream', 'GET /events', 'GET /assistant', 'POST /conversations/refresh'],
     p: ['GET /workspaces', 'POST /workspaces', 'GET /strata/notes', 'GET /my-work/queue', 'GET /whoami',
-      'GET /agent-seed/rollout', 'GET /events/stream', 'GET /events', 'GET /jira-attachment/1/x.png', 'GET /my-work/pr/1/artifact', 'GET /nothing-serves-this'],
+      'GET /agent-seed/rollout', 'GET /jira-attachment/1/x.png', 'GET /my-work/pr/1/artifact', 'GET /nothing-serves-this'],
   };
 
   for (const [cls, list] of Object.entries(expect)) {

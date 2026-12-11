@@ -46,7 +46,9 @@ import {
   DEV_API, devApiLoadUrl, devFetch, readRegistrarDoc, readWorkspaceStatusDoc,
 } from './api';
 import { backoffMs, wasStable, subscription } from './events-retry.mjs';
-import { uiAggStreamUrl, uiAggStreamProbe } from './ui-aggregator-stream.mjs';
+import {
+  uiAggStreamUrl, uiAggStreamProbe, uiAggStreamGroupKnown, uiAggStreamGroupReady,
+} from './ui-aggregator-stream.mjs';
 import { newsOf } from './dev-api/news.mjs';
 import { note } from './dev-log.mjs';
 
@@ -112,6 +114,9 @@ let road: 'ui-aggregator-api' | 'dev-api' = 'ui-aggregator-api';
 let roadWhy = '';
 /** Asking why a socket through the aggregator did not open: nothing else is opened meanwhile. */
 let probing = false;
+/** Waiting to learn the aggregator's group before a socket on its road (connect), and the address the last socket was opened at. */
+let waitingGroup = false;
+let socketUrl = '';
 /** The next event stream opens by dev-api's service proxy: the one before it, through the aggregator, failed before it opened. */
 let streamAround = false;
 
@@ -300,7 +305,7 @@ function scheduleReconnect() {
 function dropped() {
   const everOpened = openedAt > 0;
   const tried = road;
-  const triedUrl = transport === 'ws' ? endpoint() : '';
+  const triedUrl = transport === 'ws' ? socketUrl : '';
 
   up = false;
   socket = null;
@@ -479,7 +484,7 @@ function connectStream() {
 }
 
 function connect() {
-  if (socket || stream || probing || !watches.size || typeof window === 'undefined') {
+  if (socket || stream || probing || waitingGroup || !watches.size || typeof window === 'undefined') {
     return;
   }
   if (transport === 'ws' && typeof WebSocket === 'undefined') {
@@ -492,9 +497,30 @@ function connect() {
 
     return connectStream();
   }
+  /*
+   * The aggregator's address names the group the cluster serves it as, which the page learns from the cluster
+   * (install-names.ts). A socket opened before that went to the first group, refused unseen by a cluster that
+   * serves the neutral one; the GET after it, by then at the right group, was answered 426, and the page took
+   * the event stream: a 426 on every load (phase3-checks.md, U1's dry run). So the socket waits for the group
+   * as a read does, a few seconds at most, and takes dev-api's road for this open, as a read does, without it.
+   */
+  if (road === 'ui-aggregator-api' && !uiAggStreamGroupKnown()) {
+    waitingGroup = true;
+    uiAggStreamGroupReady().then((known: boolean) => {
+      waitingGroup = false;
+      if (!known) {
+        road = 'dev-api';
+        roadWhy = 'the page does not know yet which group ui-aggregator-api is served as';
+      }
+      connect();
+    });
 
+    return;
+  }
+
+  socketUrl = endpoint();
   try {
-    socket = new WebSocket(endpoint());
+    socket = new WebSocket(socketUrl);
   } catch {
     socket = null;
     transport = 'sse';

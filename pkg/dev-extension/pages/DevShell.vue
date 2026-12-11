@@ -34,7 +34,7 @@ import { signinAsk } from '../agent-signin';
 import VersionSheets from '../components/version/VersionSheets.vue';
 import InboxBell from '../components/InboxBell.vue';
 import ChatMark from '../components/ChatMark.vue';
-import { toggleAgentPanel } from '../overlay';
+import { toggleAgentPanel, openAgentPanel } from '../overlay';
 import { followAssistant, assistantView } from '../assistant';
 import { drawerLive } from '../drawer';
 import ClusterSetup from '../components/setup/ClusterSetup.vue';
@@ -64,7 +64,7 @@ import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import LiveTourRow from '../components/LiveTourRow.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
-  AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText
+  AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
@@ -73,6 +73,7 @@ import { installState } from '../install-state';
 import { whenAdminKnown } from '../install-gate';
 import { removalState } from '../install-remove';
 import { gateView } from '../gate-view.mjs';
+import { ME_RECORD_NO_ACCESS, ME_RECORD_DRAWER_ONLY } from '../me-record.mjs';
 import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
 import { socketsWork, rancherOwnAddress } from '../sockets';
@@ -84,12 +85,17 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText
   },
 
   data() {
     return {
       drawer: false, menu: false, socketsBlocked: false, ownAddress: '', drawerLive,
+      /** The no-access state's words, the panel's own (me-record.mjs), so the two cannot drift apart. */
+      noAccessWords:  ME_RECORD_NO_ACCESS,
+      /** The drawer's state on a Workbench page (decision 17): one place for its words. */
+      drawerWords:    ME_RECORD_DRAWER_ONLY,
+      drawerSheet:    false,
       /** What's new (components/tour/WhatsNewSheet.vue): the tours of this version and, for an admin, of Live. */
       toursOpen: false,
       /** The Rancher's tours (GET /tours) and the ones this browser has played: What's new pulses for one not played yet. */
@@ -288,7 +294,7 @@ export default {
      */
     gate() {
       return gateView({
-        preview: this.setupPreview, noAccess: this.install.noAccess, phase: this.install.phase, admin: this.install.admin, checked: this.install.checked, readyCard: this.install.readyCard, setupStartedAt: this.install.setupStartedAt, setupDoneAt: this.install.setupDoneAt, removalActive: this.removal.active, removalDone: this.removal.done,
+        preview: this.setupPreview, noAccess: this.install.noAccess, drawerOnly: this.install.drawerOnly, phase: this.install.phase, admin: this.install.admin, checked: this.install.checked, readyCard: this.install.readyCard, setupStartedAt: this.install.setupStartedAt, setupDoneAt: this.install.setupDoneAt, removalActive: this.removal.active, removalDone: this.removal.done,
       });
     },
 
@@ -378,10 +384,20 @@ export default {
     // Someone who is not an administrator may have no road to Workbench (design review R4-M1): their page waits for
     // dev-api's answer (the gate's checking state) and, refused, starts nothing, so nothing is read after that answer.
     // An administrator's starts at once, as before.
-    if (!await whenAdminKnown().catch(() => true) && !this.install.checked) {
+    const admin = await whenAdminKnown().catch(() => true);
+
+    if (!admin && !this.install.checked) {
       await probeDevApiHealth();
     }
-    if (this.install.noAccess || this.unmounted) {
+    // Not an administrator (decision 17): the drawer is theirs and the pages are not, so nothing of the pages starts,
+    // whichever state the gate draws (the drawer's, no access, Finish's second form, or dev-api not answering). Whether
+    // the page is a phone's is followed, for the drawer state's words and its face.
+    if (!admin && !this.unmounted) {
+      this.stopNarrow = onNarrowChange((narrow) => {
+        this.narrow = narrow;
+      });
+    }
+    if (!admin || this.install.noAccess || this.install.drawerOnly || this.unmounted) {
       return;
     }
     // The Assistant's feed, for the header's badge on every Workbench page (spec step 2a).
@@ -581,6 +597,18 @@ export default {
     /** Back to Rancher: its home page, which is where its own nav starts. */
     toRancher() {
       window.location.href = '/dashboard/home';
+    },
+
+    /** The drawer state's split button (decision 17): its face opens the drawer, on a phone Conversations; the caret goes back. */
+    drawerPick(id) {
+      this.drawerSheet = false;
+      if (id === 'back') {
+        this.toRancher();
+      } else if (this.narrow) {
+        this.conversations = true;
+      } else {
+        openAgentPanel();
+      }
     },
   },
 };
@@ -856,7 +884,7 @@ export default {
         <UiEmptyState
           icon="icon-lock"
           title="You can't open Workbench"
-          description="Only this Rancher's administrators can use it for now."
+          :description="noAccessWords.description"
           fill
           data-testid="dev-no-access"
         >
@@ -872,6 +900,47 @@ export default {
             </UiSplitButton>
           </template>
         </UiEmptyState>
+      </Box>
+      <!-- Not an administrator, with a record (decision 17, design review §12): the drawer is theirs, the pages are not yet. -->
+      <Box
+        v-else-if="gate === 'drawer'"
+        fill
+        center
+        pad="6"
+        max-width="640px"
+      >
+        <UiEmptyState
+          icon="icon-terminal"
+          :title="drawerWords.title"
+          :description="narrow ? drawerWords.phoneDescription : drawerWords.description"
+          fill
+          data-testid="dev-drawer-only"
+        >
+          <template #actions>
+            <UiSplitButton
+              variant="primary"
+              :block="narrow"
+              :more-sheet="narrow"
+              :options="[{ id: 'open', label: narrow ? drawerWords.phoneFace : drawerWords.face }]"
+              value="open"
+              :menu="[{ id: 'back', label: drawerWords.back }]"
+              :label="narrow ? drawerWords.phoneFace : drawerWords.face"
+              testid="dev-drawer-only-open"
+              @pick="drawerPick"
+              @more="drawerSheet = true"
+            >
+              {{ narrow ? drawerWords.phoneFace : drawerWords.face }}
+            </UiSplitButton>
+          </template>
+        </UiEmptyState>
+        <!-- A phone's caret is an action sheet (design review §12). -->
+        <UiActionSheet
+          v-if="narrow && drawerSheet"
+          :title="drawerWords.phoneFace"
+          :items="[{ id: 'back', label: drawerWords.back }]"
+          @pick="drawerPick"
+          @close="drawerSheet = false"
+        />
       </Box>
       <!-- Not an administrator, before dev-api has said whether they may open Workbench: the pages are not drawn on a guess. -->
       <UiLoading

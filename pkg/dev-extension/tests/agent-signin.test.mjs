@@ -212,7 +212,7 @@ test('the sheet: what it is and what it is for, the CLI\'s page, a masked box, o
   const page = read('agent-signin.ts');
 
   assert.match(page, /new URLSearchParams\(window\.location\.search\)\.get\('signin-preview'\)/, 'a preview of each step, for captures');
-  assert.match(page, /title: SIGNIN_TITLE, cli: 'claude', by: 'api', start: false,/, 'its own conversation, never listed in the drawer, its pane started on its own (lap 6, T1)');
+  assert.match(page, /title: SIGNIN_TITLE, cli: 'claude', by: 'panel', start: false,/, 'its own conversation, its pane started on its own (lap 6, T1), listed in the drawer while it lives (U1\'s dry run)');
   assert.match(page, /if \(!askHosted\(\)\) \{\n\s+return Promise\.resolve\(false\);/, 'nobody to ask, nothing started');
   assert.equal(SIGNIN_TITLE, 'Claude Code sign-in');
 });

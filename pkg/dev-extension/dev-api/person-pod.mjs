@@ -150,6 +150,11 @@ export function personPodDeployment({
           { name: 'home', mountPath: PERSON_POD_MOUNTS.home },
           { name: 'tools', mountPath: PERSON_POD_MOUNTS.tools, readOnly: true },
         ],
+        // Ready once agents-api answers (N=44: the pod ran 30 s before it did, and the drawer showed no "Starting").
+        // `/served` is the one route it answers without its token. The adopted pod's template is agent.ts's (M10).
+        readinessProbe: {
+          httpGet: { path: '/served', port: PERSON_POD_PORT }, periodSeconds: 2, timeoutSeconds: 2, failureThreshold: 3,
+        },
       }],
       volumes: [
         { name: 'seed', configMap: { name: PERSON_POD_SEED } },
@@ -270,6 +275,11 @@ export function personPodTreesOf(deployment) {
   return String(deployment?.metadata?.annotations?.[PERSON_POD_ANNOTATIONS.trees] || '').split(',').filter(Boolean);
 }
 
+/** Whether a pod's Ready condition is true; a pod that reports none yet is not. */
+function personPodReady(pod) {
+  return (pod?.status?.conditions || []).some((c) => c?.type === 'Ready' && c.status === 'True');
+}
+
 /**
  * `{ state, reason, message, since }` (plan 2.1 rev 1). `state` is `stopped`, `starting`, `restarting`, `running`,
  * `failed` or `no-room`: the scheduler found no node with room, which is a wait, not a failure, the start staying asked
@@ -295,7 +305,8 @@ export function personPodState({
   const rolling = Number(status.observedGeneration || 0) < Number(deployment.metadata?.generation || 0) || Number(status.updatedReplicas || 0) < 1;
   const restart = annotations[PERSON_POD_ANNOTATIONS.began] === 'restart';
 
-  if (live.some((p) => p.status?.phase === 'Running') && !(restart && rolling)) {
+  // Running is Ready: until agents-api answers its probe, the pod is still starting (N=44).
+  if (live.some((p) => p.status?.phase === 'Running' && personPodReady(p)) && !(restart && rolling)) {
     return out('running');
   }
   for (const pod of live) {

@@ -8,7 +8,7 @@
 // read, and a press does nothing.
 import { reactive } from 'vue';
 import { DEV_API, devFetch } from './api';
-import { agentStartPreview } from './agent-start.mjs';
+import { agentStartPreview, agentStartView, AGENT_START_LATE_MS } from './agent-start.mjs';
 
 /** GET /me/agent (A, P3.4). */
 export interface AgentAnswer {
@@ -159,4 +159,55 @@ export function agentNoteDownstream(workspace: string, e: any): boolean { // esl
   }
 
   return false;
+}
+
+/** A call the agent's pod did not answer: dev-api's 502, 503 or 504 for it, while the pod is not up or is being replaced. */
+export function agentNotAnswering(e: any): boolean { // eslint-disable-line @typescript-eslint/no-explicit-any
+  return [502, 503, 504].includes(Number(e?.status));
+}
+
+/** How often a press that waits for the agent asks again. */
+const AGENT_UP_EVERY_MS = 3_000;
+
+/**
+ * Make what needs the agent's pod, a new conversation, once the pod answers. U1's dry run (phase3-checks.md): the first
+ * New conversation, with no pod yet, was refused 503 and drew no tab and no words. While GET /me/agent says the agent is
+ * starting, restarting or waiting for room, every place that draws it says so (agent-start.mjs) and the press waits,
+ * asked again every few seconds; a stopped or failed agent is started first, since New conversation is another way to
+ * try (design review of phase 3, 4.2). It gives up with words a person can read when the start fails, when it takes
+ * longer than AGENT_START_LATE_MS, and with the call's own when the pod does not answer and GET /me/agent says it runs.
+ */
+export async function whenAgentUp<T>(make: () => Promise<T>, { everyMs = AGENT_UP_EVERY_MS, maxMs = AGENT_START_LATE_MS } = {}): Promise<T> {
+  const until = Date.now() + maxMs;
+  const moving = (agent: AgentAnswer | null) => !!agent && AGENT_NOW_MOVING.includes(agent.state);
+  let pressed = false;
+
+  if (agentNow.preview) {
+    return make();
+  }
+  for (;;) {
+    let agent = await readAgent(moving(agentNow.agent));
+
+    if (agent && !agent.adopted && (agent.state === 'stopped' || agent.state === 'failed') && !pressed) {
+      pressed = true;
+      await agentPress('start');
+      agent = agentNow.agent;
+    }
+    if (agent?.state === 'failed') {
+      throw new Error(agentStartView(agent, { pressed: 'start' })?.text || 'Your agent didn\'t start.');
+    }
+    if (!moving(agent)) {
+      try {
+        return await make();
+      } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+        if (!agentNotAnswering(e) || !moving(await readAgent(true))) {
+          throw e;
+        }
+      }
+    }
+    if (Date.now() + everyMs > until) {
+      throw new Error(agentStartView({ state: 'failed', reason: 'timeout' })?.text || 'Your agent didn\'t start.');
+    }
+    await new Promise((resolve) => setTimeout(resolve, everyMs));
+  }
 }

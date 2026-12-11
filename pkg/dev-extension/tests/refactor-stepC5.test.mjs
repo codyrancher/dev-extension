@@ -46,6 +46,7 @@ import { uiAggregatorObjects } from '../ui-aggregator-install.mjs';
 import {
   uiAggStreamUrl, uiAggStreamAnswer, uiAggStreamProbe, UI_AGG_STREAMS_BASE, UI_AGG_STREAM_DEV_API, UI_AGG_STREAM_KINDS,
 } from '../ui-aggregator-stream.mjs';
+import { uiAggChooseGroup } from '../ui-aggregator-group.mjs';
 import { callerIdentityGate } from '../dev-api/caller-identity.mjs';
 import {
   encodeFrame, closeFrame, decodeFrames, handshakeResponse, OP_TEXT, OP_BINARY, OP_CLOSE,
@@ -957,6 +958,8 @@ test('the page: the hub opens through the aggregator, falls back only when it is
   const realTimeout = globalThis.setTimeout;
 
   globalThis.c5Hub = hub;
+  // The page knows its cluster's group (install-names.ts), so a socket opens at once; multiuser-p3-u1-dry-run waits.
+  uiAggChooseGroup(UI_AGG_GROUP);
   globalThis.window = { location: { protocol: 'https:', host: 'rancher.example', origin: 'https://rancher.example' } };
   globalThis.document = { visibilityState: 'visible', addEventListener() {} };
   globalThis.WebSocket = FakeSocket;

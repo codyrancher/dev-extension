@@ -195,7 +195,7 @@ import {
 } from './review-docs.mjs';
 import { reviewSubmitFor } from './review-submit.mjs';
 import {
-  SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf, systemHealthUnfinished, systemHealthForCaller,
+  SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf, systemHealthUnfinished, systemHealthForCaller, systemHealthCli,
 } from './system-health.mjs';
 import { CREDENTIAL_ASK_MISSING, credentialAskAdd, credentialAskList } from './credential-asks.mjs';
 import {
@@ -10902,6 +10902,10 @@ async function agentBorrowedTick() {
  * may each hold an `agent-1`.
  */
 function agentsApiFor(person) {
+  // A person refused a record (partsPersonOf) is nobody's here, and never lent the adopted pod for want of one (N=44).
+  if (person?.refused) {
+    throw person.refused;
+  }
   const namespace = agentPodNamespaceOf(person);
 
   return namespace ? agentsApiOwn.of(person.owner, namespace) : agentsApiClient;
@@ -10912,9 +10916,23 @@ function agentsApiHere() {
   return agentsApiFor(partsPerson());
 }
 
-/** A request's person's agents-api, for a socket or a pass-through, which no route's dispatch reads the person for. */
+/**
+ * A request's person's agents-api, for a socket or a pass-through, which no route's dispatch reads the person for. Read
+ * as a route reads it: someone with no record yet has one made first (N=44), so their first read is of their own pod.
+ */
 async function agentsApiOf(req) {
-  return agentsApiFor(await personOf(req).catch(() => null));
+  await partsPersonOf(req);
+  const person = req.devPerson;
+
+  if (person?.refused) {
+    throw person.refused;
+  }
+  // Someone who is not an administrator reads their own pod or nothing, never the adopted pod's (decision 17, U2).
+  if (!agentPodNamespaceOf(person) && !agentPlacesAdopted(person) && (await routeGuard.caller(req))?.admin !== true) {
+    throw failure(409, 'Your agent has no pod of its own yet.');
+  }
+
+  return agentsApiFor(person);
 }
 
 /**
@@ -11002,7 +11020,12 @@ async function serveAgentsApi(res, url, req) {
   res.on('close', () => gone.abort());
 
   // The caller's own pod's (P3.4): a conversation a route names is resolved there alone.
-  const answer = await (await agentsApiOf(req)).relay(`${ pass.route }${ url.search || '' }`, { stream: pass.stream, signal: gone.signal });
+  const own = await agentsApiOf(req).catch((e) => e);
+
+  if (own instanceof Error) {
+    return send(res, own.status || 500, { error: own.message });
+  }
+  const answer = await own.relay(`${ pass.route }${ url.search || '' }`, { stream: pass.stream, signal: gone.signal });
 
   if (!answer.status) {
     return send(res, 502, { error: `agents-api did not answer (${ answer.code || answer.error || 'no response' })` });
@@ -13683,7 +13706,7 @@ const routes = [
     const { version, ...tools } = (await agentsApi('/tools')) || {};
 
     return { at: new Date().toISOString(), ...tools };
-  }, 'p'],
+  }, 'p:me'],
   // -- Conversations -------------------------------------------------------------------------
   //
   // What every claude in the agent pod is doing, and how many times each has stopped
@@ -13806,7 +13829,10 @@ const routes = [
   ['GET', /^\/me\/usage$/, async(m, url, body, req) => {
     const { value, staleSince } = await planUsageFor(await personOf(req).catch(() => null));
 
-    return { claude: value?.claude || null, ...(value?.agy ? { agy: value.agy } : {}), staleSince };
+    // `cli` as /system/health says it, which only an administrator reads: the drawer's sign-in reads it here (N=44).
+    return {
+      claude: value?.claude || null, ...(value?.agy ? { agy: value.agy } : {}), staleSince, cli: systemHealthCli(value),
+    };
   }, 'p:me'],
   /*
    * The conversations as agents-api computes them, passed through with its version: the list the
@@ -13820,7 +13846,7 @@ const routes = [
   ['GET', /^\/conversations$/, async(m, url, body, req) => conversationsAnswer(url, req), 'p:me'],
   // The Assistant's feed (assistant-messages.mjs): what dev-api said to the person, and the agents asking them now.
   // The caller's own (P2.9): their messages, and the conversations of theirs asking them.
-  ['GET', /^\/assistant$/, async() => assistantAnswer(readStoreDoc(assistantFile()), Object.values((await conversationDoc()).items || {}).filter((c) => autoTakes(c.owner))), 'p'],
+  ['GET', /^\/assistant$/, async() => assistantAnswer(readStoreDoc(assistantFile()), Object.values((await conversationDoc()).items || {}).filter((c) => autoTakes(c.owner))), 'p:me'],
   // An ask's picks, posted by its agent from the agent pod (step 2b): checked, kept as one Idea per ask, pushed.
   ['POST', /^\/assistant\/messages$/, async(m, url, body) => {
     const { message, error } = suggestionMessage(body || {}, url.searchParams.get('conversation') || '');
@@ -13859,7 +13885,7 @@ const routes = [
 
     // The caller's own, as GET /conversations answers them.
     return conversationsAnswer(new URL('http://dev-api/conversations'), req);
-  }, 'p'],
+  }, 'p:me'],
   // The hook's doorbell: the same look, answered before it is done. The hook runs inside claude's
   // turn - on UserPromptSubmit claude waits for it before the turn starts - and a refresh answers
   // only after agents-api's fresh read, about two seconds, so a hook asking that held every prompt
@@ -15449,8 +15475,8 @@ const routes = [
  * route serves is.
  */
 const handlerRoutes = [
-  { method: 'GET', pattern: /^\/events\/stream\/?$/, cls: 'p' },
-  { method: 'GET', pattern: /^\/agents-api\/([a-z-]+)$/, cls: 'p' },
+  { method: 'GET', pattern: /^\/events\/stream\/?$/, cls: 'p:me' },
+  { method: 'GET', pattern: /^\/agents-api\/([a-z-]+)$/, cls: 'p:me' },
   { method: 'GET', pattern: /^\/share\/([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)\.tar\.gz$/, cls: 'p:share1' },
   { method: 'GET', pattern: /^\/workspace\/(set\/)?([a-z0-9][a-z0-9-]*)\/media$/, cls: 'p:media1' },
   { method: 'GET', pattern: /^\/strata\/images\/([\w-]+)(\/thumbnail)?$/, cls: 'p' },
@@ -15459,7 +15485,7 @@ const handlerRoutes = [
   { method: 'GET', pattern: /^\/workspace\/(set\/)?([a-z0-9][a-z0-9-]*)\/media\/file$/, cls: 'p:media1' },
   { method: 'POST', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/image$/, cls: 'p:conv1' },
   // The sockets (server.on('upgrade')): an upgrade is a GET.
-  { method: 'GET', pattern: /^\/events\/?$/, cls: 'p' },
+  { method: 'GET', pattern: /^\/events\/?$/, cls: 'p:me' },
   { method: 'GET', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/([A-Za-z0-9_-]+))?$/, cls: 'p:conv1' },
   { method: 'GET', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/([A-Za-z0-9_-]+))?$/, cls: 'p:conv1' },
 ];

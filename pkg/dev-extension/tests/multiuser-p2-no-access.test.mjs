@@ -15,20 +15,20 @@ import { meRecordPanel, meRecordPanelCopy, ME_RECORD_NO_ACCESS } from '../me-rec
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
 const TITLE = 'You can\'t open Workbench';
-const DESCRIPTION = 'Only this Rancher\'s administrators can use it for now.';
+const DESCRIPTION = 'Ask one of this Rancher\'s administrators to give you access.';
 
 /** Every state the gate's inputs can be in, as far as they change its view. */
 function* states() {
   const phases = ['idle', 'needs-consent', 'bootstrapping', 'upgrading', 'ready', 'degraded', 'needs-admin', 'needs-finish'];
 
-  for (const preview of ['', 'progress', 'consent', 'checks-running', 'down', 'finish', 'finish-member', 'ready', 'ready-setup', 'removing', 'removed', 'notice', 'remove-review', 'no-access', 'nope']) {
+  for (const preview of ['', 'progress', 'consent', 'checks-running', 'down', 'finish', 'finish-member', 'ready', 'ready-setup', 'removing', 'removed', 'notice', 'remove-review', 'no-access', 'drawer', 'nope']) {
     for (const phase of phases) {
       for (const admin of [true, false, null]) {
         for (const checked of [true, false]) {
-          for (const noAccess of [false, true]) {
+          for (const [noAccess, drawerOnly] of [[false, false], [true, false], [false, true], [true, true]]) {
             for (const [readyCard, setupStartedAt, setupDoneAt, removalActive, removalDone] of [[false, 0, 0, false, false], [true, 0, 0, false, false], [false, 5, 0, false, false], [false, 5, 9, false, false], [false, 0, 0, true, false], [false, 0, 0, false, true]]) {
               yield {
-                preview, phase, admin, checked, noAccess, readyCard, setupStartedAt, setupDoneAt, removalActive, removalDone,
+                preview, phase, admin, checked, noAccess, drawerOnly, readyCard, setupStartedAt, setupDoneAt, removalActive, removalDone,
               };
             }
           }
@@ -49,7 +49,7 @@ test('the gate holds the pages exactly when it has something to draw: every view
   }
   views.delete('');
   // DevShell's rule is gate-view.mjs's, and it holds the pages when, and only when, the view is not ''.
-  assert.match(shell, /gate\(\) \{\n\s+return gateView\(\{\n\s+preview: this\.setupPreview, noAccess: this\.install\.noAccess, phase: this\.install\.phase, admin: this\.install\.admin, checked: this\.install\.checked, readyCard: this\.install\.readyCard, setupStartedAt: this\.install\.setupStartedAt, setupDoneAt: this\.install\.setupDoneAt, removalActive: this\.removal\.active, removalDone: this\.removal\.done,\n\s+\}\);/);
+  assert.match(shell, /gate\(\) \{\n\s+return gateView\(\{\n\s+preview: this\.setupPreview, noAccess: this\.install\.noAccess, drawerOnly: this\.install\.drawerOnly, phase: this\.install\.phase, admin: this\.install\.admin, checked: this\.install\.checked, readyCard: this\.install\.readyCard, setupStartedAt: this\.install\.setupStartedAt, setupDoneAt: this\.install\.setupDoneAt, removalActive: this\.removal\.active, removalDone: this\.removal\.done,\n\s+\}\);/);
   assert.match(shell, /blockingSetup\(\) \{\n\s+return this\.gate !== '';\n\s+\}/);
   assert.match(setup, /view\(\) \{\n\s+return gateView\(\{\n\s+preview: this\.preview, noAccess: this\.install\.noAccess, phase: this\.install\.phase, admin: this\.install\.admin, checked: this\.install\.checked, readyCard: this\.install\.readyCard, setupStartedAt: this\.install\.setupStartedAt, setupDoneAt: this\.install\.setupDoneAt, removalActive: this\.removal\.active, removalDone: this\.removal\.done, page: this\.page,\n\s+\}\);/, 'ClusterSetup\'s card is the same rule');
   // Each view has its drawing: two in DevShell's frame, the rest ClusterSetup's cards.
@@ -57,12 +57,12 @@ test('the gate holds the pages exactly when it has something to draw: every view
 
   assert.match(gate, /v-if="gate === 'no-access'"[\s\S]*?<UiEmptyState[\s\S]*?<UiLoading\n\s+v-else-if="gate === 'checking'"[\s\S]*?<Box\n\s+v-else\n[\s\S]*?<ClusterSetup :preview="setupPreview" \/>/);
   for (const view of views) {
-    if (view === 'no-access' || view === 'checking') {
+    if (view === 'no-access' || view === 'checking' || view === 'drawer') {
       continue;
     }
     assert.match(setup, new RegExp(`v-(else-)?if="view === '${ view }'"`), `ClusterSetup draws ${ view }`);
   }
-  assert.deepEqual([...views].sort(), ['blocked', 'checking', 'consent', 'finish', 'no-access', 'notice', 'progress', 'ready', 'remove-review', 'removed', 'removing']);
+  assert.deepEqual([...views].sort(), ['blocked', 'checking', 'consent', 'drawer', 'finish', 'no-access', 'notice', 'progress', 'ready', 'remove-review', 'removed', 'removing']);
   // The one way in before (N=21): a `?setup-gate=` the gate does not know held the page with nothing in it. Now it
   // changes nothing.
   assert.equal(gateView({ preview: 'nope', phase: 'ready', admin: true, checked: true }), '');
@@ -91,7 +91,7 @@ test('no access: the one state on every Workbench page, before Finish and after,
   assert.match(shell, /<AppShell\n\s+:bare="blockingSetup"/);
   assert.match(shell, /v-if="!narrow && !blockingSetup"\n\s+#footer/);
   assert.match(state, /fill\n\s+center\n\s+pad="6"\n\s+max-width="640px"/);
-  assert.match(state, /<UiEmptyState\n\s+icon="icon-lock"\n\s+title="You can't open Workbench"\n\s+description="Only this Rancher's administrators can use it for now."\n\s+fill\n/);
+  assert.match(state, /<UiEmptyState\n\s+icon="icon-lock"\n\s+title="You can't open Workbench"\n\s+:description="noAccessWords\.description"\n\s+fill\n/);
   assert.match(state, /<UiSplitButton\n\s+variant="primary"\n\s+:options="\[\{ id: 'back', label: 'Back to Rancher' \}\]"\n\s+label="Back to Rancher"\n\s+testid="dev-no-access-back"\n\s+@pick="toRancher"/);
   assert.doesNotMatch(state, /UiLoading|UiLink|<ClusterSetup/, 'no loader, and the way out said once');
   assert.equal(ME_RECORD_NO_ACCESS.title, TITLE);
@@ -183,8 +183,9 @@ test('nothing is read after the answer that decided it: the shell starts nothing
 
   // Before anything else: a page that is not an administrator's waits for the probe's answer (product.ts asks it too,
   // and GET /me is read once), and with no access returns before any watcher, read or socket is started.
-  assert.match(mounted, /^ {2}async mounted\(\) \{\n(\s+\/\/[^\n]*\n)+\s+if \(!await whenAdminKnown\(\)\.catch\(\(\) => true\) && !this\.install\.checked\) \{\n\s+await probeDevApiHealth\(\);\n\s+\}\n\s+if \(this\.install\.noAccess \|\| this\.unmounted\) \{\n\s+return;\n\s+\}\n/);
-  const first = mounted.indexOf('if (this.install.noAccess || this.unmounted) {');
+  // Since decision 17 (phase 3) a page that is not an administrator's starts nothing of the pages whatever the answer.
+  assert.match(mounted, /^ {2}async mounted\(\) \{\n(\s+\/\/[^\n]*\n)+\s+const admin = await whenAdminKnown\(\)\.catch\(\(\) => true\);\n\n\s+if \(!admin && !this\.install\.checked\) \{\n\s+await probeDevApiHealth\(\);\n\s+\}\n(\s+\/\/[^\n]*\n)+\s+if \(!admin && !this\.unmounted\) \{\n\s+this\.stopNarrow = onNarrowChange\(\(narrow\) => \{\n\s+this\.narrow = narrow;\n\s+\}\);\n\s+\}\n\s+if \(!admin \|\| this\.install\.noAccess \|\| this\.install\.drawerOnly \|\| this\.unmounted\) \{\n\s+return;\n\s+\}\n/);
+  const first = mounted.indexOf('if (!admin || this.install.noAccess || this.install.drawerOnly || this.unmounted) {');
 
   for (const start of ['followAssistant()', 'watchSetupStatus(', 'watchApi(', 'pageVisit()', 'loadAnswered()', 'currentOwner()', 'socketsWork()', 'setInterval(', 'readLab()', 'watchInterruptDuty(']) {
     assert.ok(mounted.indexOf(start) > first, `${ start } only after it`);
@@ -216,5 +217,5 @@ test('nothing is read after the answer that decided it: the shell starts nothing
   assert.match(agentPanel, /<SMenu\n\s+v-if="!noAccess"\n\s+:items="menuItems"/, 'no options menu');
   assert.match(agentPanel, /<UiIconButton\n\s+icon="icon-close"[\s\S]*?data-testid="agent-panel-close"/, 'the × stays, drawn for everyone');
   assert.equal(meRecordPanelCopy(panel).face, undefined, 'no button in the body');
-  assert.match(agentPanel, /<SetupAction\n\s+v-if="whoseCopy\.face"/);
+  assert.match(agentPanel, /<SetupAction\n\s+v-if="whoseCopy\.face && admin"/);
 });

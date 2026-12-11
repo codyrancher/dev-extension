@@ -17,6 +17,7 @@
 import { reactive, watch as vueWatch } from 'vue';
 import { storeScopeRun } from './store-scope.mjs';
 import { installState } from './install-state';
+import { whenAdminKnown } from './install-gate';
 import {
   setSecretKeys, secretValue, currentOwner, devFetch, DEV_API, meNow, readMe,
 } from './api';
@@ -184,7 +185,8 @@ function readSources(): Promise<void> {
       } else {
         sources.github = null;
       }
-      if (installState.devApiReachable) {
+      // Every workspace is an administrator's list (decision 17): nobody else's page asks for it.
+      if (installState.devApiReachable && installState.admin === true) {
         const workspaces = await devFetch(`${ DEV_API }/workspaces`, { timeoutMs: 15_000 }).catch(() => null);
 
         if (Array.isArray(workspaces?.workspaces)) {
@@ -199,6 +201,26 @@ function readSources(): Promise<void> {
   }
 
   return reading;
+}
+
+/**
+ * The health the setup reads, followed: /system/health on an administrator's page; on anyone else's their own agent's
+ * sign-ins, GET /me/usage's `cli` (decision 17), since the cluster's health answers an administrator only. Nothing is
+ * asked before Rancher says which.
+ */
+function watchHealth(): void {
+  whenAdminKnown().then((admin) => {
+    if (admin) {
+      watchApi('/system/health', (value: Json) => {
+        sources.health = value && typeof value === 'object' ? value : null;
+      }, { every: 60_000 });
+
+      return;
+    }
+    watchApi('/me/usage', (value: Json) => {
+      sources.health = value?.cli && typeof value.cli === 'object' ? { cli: value.cli } : null;
+    }, { every: 60_000, read: () => devFetch(`${ DEV_API }/me/usage`, { timeoutMs: 10_000 }) });
+  }).catch(() => undefined);
 }
 
 function start(): void {
@@ -228,9 +250,7 @@ function follow(): void {
     readMe().catch(() => undefined);
     if (!healthWatched) {
       healthWatched = true;
-      watchApi('/system/health', (value: Json) => {
-        sources.health = value && typeof value === 'object' ? value : null;
-      }, { every: 60_000 });
+      watchHealth();
     }
   };
 
@@ -457,7 +477,8 @@ async function credentialMissingNow(service: string): Promise<boolean | null> {
   }
   if (service === 'github-signin') {
     // The shared browser's cookies as dev-api reads them, asked directly: reviews.ts's reader retries through a sign-in.
-    const session = await devFetch(`${ DEV_API }/github/session`, { timeoutMs: 15_000 }).catch(() => null);
+    // The shared browser is an administrator's until phase 4 (decision 17): anyone else's page does not ask.
+    const session = installState.admin === true ? await devFetch(`${ DEV_API }/github/session`, { timeoutMs: 15_000 }).catch(() => null) : null;
 
     return setupCredentialMissing(service, { session });
   }

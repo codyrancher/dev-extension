@@ -192,7 +192,7 @@ test('the page makes the conversation, then starts its pane on its own, and read
   const ts = read('agent-signin.ts');
   const vue = read('components/AgentSignin.vue');
 
-  assert.match(ts, /title: SIGNIN_TITLE, cli: 'claude', by: 'api', start: false,/);
+  assert.match(ts, /title: SIGNIN_TITLE, cli: 'claude', by: 'panel', start: false,/);
   assert.match(ts, /start: {2}\(id: string\) => c\.startConversationPane\(id, \{ cli: 'claude' \}\),/);
   assert.match(ts, /tools: {2}\(\) => devFetch\(`\$\{ DEV_API \}\/system\/agent-tools`/);
   assert.match(ts, /gone: \(\) => mine !== run,/);
