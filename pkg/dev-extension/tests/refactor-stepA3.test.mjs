@@ -323,7 +323,7 @@ test('the browser\'s client, through the pass-through: the version first, and a 
 
   try {
     // dev-api's base URL, api.ts' DEV_API since step 21, pointed at the front.
-    fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `export const DEV_API = 'http://127.0.0.1:${ portOf(front) }/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';\nexport const devApiLoadUrl = (url) => url;\n`);
+    fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `export const DEV_API = 'http://127.0.0.1:${ portOf(front) }/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';\nexport const devApiResponse = (url, init) => fetch(url, init);\n`);
     // Since C5 its stream tries ui-aggregator-api's road first (the real module), and notes the road it took (a stub).
     fs.writeFileSync(path.join(dir, 'page-calls-stub.mjs'), 'export function notePageStream() {}\n');
     fs.writeFileSync(path.join(dir, 'session-guard-stub.mjs'), 'export function noteRancherAnswer() {}\n');

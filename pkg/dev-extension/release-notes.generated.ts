@@ -9,6 +9,31 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.911",
+    "date": "2026-12-11",
+    "summary": "A workspace that is already running no longer waits for its new image before a review or fix starts in it; it moves to the new image later, once that image is on its node."
+  },
+  {
+    "version": "0.3.910",
+    "date": "2026-12-11",
+    "summary": "Releases publish again: the release Job carries its own short proof for git, and a new workspace on a private repository gets its first checkout."
+  },
+  {
+    "version": "0.3.909",
+    "date": "2026-12-11",
+    "summary": "Finishing the update no longer warns that counts differ when it carries on after stopping partway, and still warns when a copy is really missing."
+  },
+  {
+    "version": "0.3.908",
+    "date": "2026-12-11",
+    "summary": "After one step in Settings → About, each person here sees only their own work. If you go back to an earlier version, enter again any token you changed after that step."
+  },
+  {
+    "version": "0.3.907",
+    "date": "2026-12-11",
+    "summary": "A pull request's Conversation has Needs you, Yours and All views; each thread says whose it is, and Yours shows only your threads with something new since your review."
+  },
+  {
     "version": "0.3.903",
     "date": "2026-12-10",
     "summary": "Fixes keeping a person's Rancher token in their own namespace, which Workbench's API was not allowed to do."
@@ -132,33 +157,8 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.878",
     "date": "2026-12-01",
     "summary": "A smoother first run: My Work fills in sooner, sign-in links stay put, notes and the app builder explain themselves, and the setup screens are clearer."
-  },
-  {
-    "version": "0.3.877",
-    "date": "2026-12-01",
-    "summary": "Install straight from GitHub, sign in to Claude Code from a sheet, the Workbench name everywhere, and the fixes from a fresh-install test."
-  },
-  {
-    "version": "0.3.876",
-    "date": "2026-12-01",
-    "summary": "Dev is now Workbench, with a status footer, one split button for every action that you can edit, calmer tooltips, and simpler setup and connection screens."
-  },
-  {
-    "version": "0.3.875",
-    "date": "2026-11-30",
-    "summary": "Pull request sections and review threads are clearer and easier to scan."
-  },
-  {
-    "version": "0.3.874",
-    "date": "2026-11-30",
-    "summary": "Queued messages with images or long lines stay in the queue without returning to the message box."
-  },
-  {
-    "version": "0.3.873",
-    "date": "2026-11-30",
-    "summary": "Queued messages with images or long lines stay in the queue without returning to the message box."
   }
 ];
 
 /** What this bundle's agent pod boots, as the chart's `dev.rancher.io/agent-boot` annotation says it. */
-export const RELEASE_AGENT_BOOT = "9c38f64ad4a411a1";
+export const RELEASE_AGENT_BOOT = "19c4e946b44b0aed";

@@ -1220,7 +1220,7 @@ test('the page: the agents\' event stream through the aggregator, dev-api\'s roa
 
   globalThis.c5PodState = net;
   // dev-api's base URL, api.ts' DEV_API since step 21.
-  fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `export const DEV_API = '${ PASS.slice(0, -'/agents-api'.length) }';\nexport const devApiLoadUrl = (url) => url;\n`);
+  fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `export const DEV_API = '${ PASS.slice(0, -'/agents-api'.length) }';\nexport const devApiResponse = (url, init) => fetch(url, init);\n`);
   fs.writeFileSync(path.join(dir, 'page-calls-stub.mjs'), 'export function notePageStream(note) { globalThis.c5PodState.notes.push(note); }\n');
   fs.writeFileSync(path.join(dir, 'session-guard-stub.mjs'), 'export function noteRancherAnswer() {}\n');
   fs.writeFileSync(path.join(dir, 'pod-state.ts'), read('pod-state.ts')

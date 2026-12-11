@@ -41,7 +41,7 @@ import {
   uiAggReadOr, uiAggRegistrarOf, uiAggStatusesOf, UI_AGG_WORKSPACES_PATH, UI_AGG_STATUSES_PATH,
 } from './ui-aggregator-read.mjs';
 import {
-  uiAggDevApiUrl, uiAggDevApiWriteOr, uiAggDevApiReadOr, uiAggDevApiPlainUrl, uiAggDevApiLoadUrl, uiAggKubePath, uiAggKubeWriteOr,
+  uiAggDevApiUrl, uiAggDevApiWriteOr, uiAggDevApiReadOr, uiAggDevApiPlainUrl, uiAggDevApiLoadUrl, uiAggDevApiResponse, uiAggKubePath, uiAggKubeWriteOr,
 } from './ui-aggregator-write.mjs';
 import { uiAggGroupReady } from './ui-aggregator-group.mjs';
 // A cycle (install-names.ts reads through devFetch), used only inside a function, after both have loaded.
@@ -520,6 +520,14 @@ function devApiReadsReady(): Promise<boolean> {
   whenInstallNamesKnown().catch(() => false);
 
   return uiAggGroupReady();
+}
+
+/**
+ * One read of the local dev-api answered as the Response, for a module that reads its status and headers itself
+ * (pod-state.ts): devFetch's road for a read, through ui-aggregator-api from this page's first read (P1.3).
+ */
+export function devApiResponse(url: string, init: RequestInit = {}): Promise<Response> {
+  return uiAggDevApiResponse(url, init, { ready: devApiReadsReady, note: notePageRead });
 }
 
 export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: number; direct?: boolean }): Promise<Json> {

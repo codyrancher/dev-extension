@@ -220,7 +220,7 @@ test('findings are posted together, from the pull request view\'s face, once eve
   // Until then the face goes through them; then it posts (pr-view.mjs prFace), and the walk asks first.
   assert.match(view, /if \(toGo\(findings\) \|\| \(findings\?\.all && toGo\(replies\)\)\) \{\n\s+return \{\n\s+id: toGo\(findings\) \? 'go-findings' : 'go-replies', label: goThroughWords\(findings, replies\)/);
   assert.match(view, /return \{ id: 'post-findings', label: findingsAlone\(faceVerdict\(state\), findings\.all\), variant: 'primary', external: false \};/);
-  assert.match(section, /decide\(id = ''\) \{\n\s+const post = \/\^post:\(\.\+\)\$\/\.exec\(String\(id \|\| ''\)\);\n\n\s+if \(id === SHIP_WITHOUT\.id\) \{\n\s+this\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+if \(!this\.tally\?\.ready\) \{\n\s+this\.toNextToGo\(\);/);
+  assert.match(section, /decide\(id = ''\) \{\n\s+const post = \/\^post:\(\.\+\)\$\/\.exec\(String\(id \|\| ''\)\);\n\n\s+if \(id === SHIP_WITHOUT\.id\) \{\n\s+this\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+if \(!this\.tally\?\.ready\) \{\n\s+this\.inNeeds\(\(\) => this\.toNextToGo\(\)\);/);
   assert.match(section, /title: {8}`Post \$\{ n \} finding\$\{ n === 1 \? '' : 's' \} to #\$\{ this\.prNumber \}\?`/);
   // Onboarding P4 (R27, signoff 4): the message is the effect line, what GitHub will record.
   assert.match(section, /message: {6}`\$\{ postEffectLine\(verdict, n, this\.prNumber\) \} There's no unposting\. \$\{ REVIEW_NOTE_LINE \}`/);

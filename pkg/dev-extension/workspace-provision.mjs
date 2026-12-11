@@ -471,6 +471,10 @@ export function checkoutScript({
     // An earlier version marked the checkout's vue.config.js skip-worktree; undone.
     'git update-index --no-skip-worktree vue.config.js 2>/dev/null || true',
     'git checkout -- vue.config.js 2>/dev/null || true',
+    // The first checkout, when the pod's own clone (TREE_GITHUB_CHECKOUT) has not made one: a private repository's,
+    // which that loop cannot fetch, since external-services-api answers git only to a command with a proof, and
+    // dev-api runs this under setup's (R1). A tree with a HEAD is left as it is.
+    'if [ -n "$REPO" ] && ! git rev-parse -q --verify HEAD >/dev/null 2>&1; then D=$(git ls-remote --symref upstream HEAD 2>/dev/null | sed -n "s@^ref: refs/heads/\\(.*\\)[[:space:]]HEAD@\\1@p"); [ -z "$D" ] || { git fetch -q --depth 1 upstream "$D" && git checkout -q -f -B "$D" FETCH_HEAD; } || true; fi',
     // The PR's head, once, and only onto a clean default branch: a workspace somebody has
     // already worked in is theirs.
     pr ? `if [ ! -f $WS/.pr-checkout ] && [ -z "$(git status --porcelain --untracked-files=no)" ] && git rev-parse --abbrev-ref HEAD | grep -qE '^(master|main)$'; then git fetch --depth 200 upstream pull/${ pr }/head:pr-${ pr } && git checkout pr-${ pr } && echo ${ pr } > $WS/.pr-checkout; fi` : 'true',

@@ -15,8 +15,10 @@
 // `finishUpdate` or `FINISH_UPDATE_`.
 
 /**
- * This release can put the steps back (R1). R2 reads only the new places, so it has no Undo, and its Failed state
- * offers Go back in its place (pm round 2 S6).
+ * Whether this release can put the steps back. R1 can; R2 reads only the new places, so it has no Undo, and its Failed
+ * state offers Go back in its place (pm round 2 S6; the designer's R2 captures review, R2-F2). Phase 3 R1 restores
+ * phase 3's two steps alone (decision 14; finishUpdateUndoSteps never reaches person-adopt); phase 3 R2 flips this
+ * back to false.
  */
 export const FINISH_UPDATE_UNDO = true;
 
@@ -356,7 +358,8 @@ export function finishUpdateSheet(run) {
   const r = run || {};
   const setup = r.form === 'setup';
   const agent = r.form === 'agent';
-  const undo = r.undo !== undefined ? !!r.undo : FINISH_UPDATE_UNDO;
+  // Undo only in a release that has it (R2-F2): a run or a preview that says otherwise cannot turn it on.
+  const undo = FINISH_UPDATE_UNDO && (r.undo === undefined || !!r.undo);
   const choice = r.choice || { adopt: null, candidates: [], picked: '', hint: '', others: 0 };
   const picked = choice.candidates.find((c) => c.userId === r.picked) || null;
   const person = choice.candidates.length ? picked : choice.adopt;
@@ -476,10 +479,14 @@ export function finishUpdateSheet(run) {
     const words = d ? FINISH_UPDATE_COUNT_WORDS[d.kind] || [d.kind, d.kind] : null;
     const which = d ? `${ finishUpdateCount(d.before, words[0], words[1]) } before, ${ d.after } now. ` : '';
 
+    // Without Undo (R2, R2-F2): put back by going back to the version before and undoing the step there, when there is
+    // one, and only if something looks wrong; with none, nothing to press, so no face and × is the way out.
+    const back = !undo && r.backTo ? ` If something looks wrong, go back to ${ r.backTo } and undo this step there.` : '';
+
     blocks.push({
-      kind: 'status', state: 'warn', strong: true, text: 'Something is not where it was.', fix: undo ? `${ which }Undo puts everything back as it was. Nothing has been deleted.` : `${ which }Nothing has been deleted.`,
+      kind: 'status', state: 'warn', strong: true, text: 'Something is not where it was.', fix: undo ? `${ which }Workbench still has everything from before this step. If something looks wrong, Undo puts it all back.` : `${ which }Workbench still has everything from before this step.${ back }`,
     });
-    out.face = undo ? { id: 'undo-confirmed', label: 'Undo' } : { id: 'close', label: 'Close' };
+    out.face = undo ? { id: 'undo-confirmed', label: 'Undo' } : r.backTo ? { id: 'go-back', label: `Go back to ${ r.backTo }…`, version: r.backTo } : null;
     break;
   }
   case 'failed':

@@ -16,6 +16,12 @@
  *
  * The boxes are one tab stop: ← and → move between them, Home and End go to the ends, Enter or Space goes to that one.
  * `go` is emitted with the item's index (and the event); the host scrolls to it and says where `current` is now.
+ *
+ * Whose an item is (the person, 2026-12-11: "difficult to quickly see which are my comments"): a box in a thread the
+ * person is in (`own`) has its number underlined, and the summary's own parts (`summaryParts`, "3 yours") are underlined
+ * the same way, so the line is the legend. A box that wants a look pulses rather than wearing a corner dot (the person:
+ * no dots): one whose agent asks something (`asking`) until it is answered, one with new comments (`fresh`) until it has
+ * been current once.
  */
 import UiIconButton from './UiIconButton.vue';
 import {
@@ -28,7 +34,11 @@ export default {
   components: { UiIconButton },
 
   props: {
-    /** One per item: `{ key, label, state: 'todo' | 'good' | 'new' | 'reply' | 'skipped', kind, name, fresh, asking }`. */
+    /**
+     * One per item: `{ key, label, state, kind, name, fresh, asking, own }`, `state` one of attention-strip.mjs's
+     * STRIP_STATES ('todo', 'good', 'new', 'reply', 'skipped', and a thread's since-review 'replied', 'mentioned',
+     * 'changed', 'resolved', 'untouched').
+     */
     items: {
       type:    Array,
       default: () => [],
@@ -40,10 +50,16 @@ export default {
       default: -1,
     },
 
-    /** The line over the grid ("4 of 6 marked good · 2 new"). */
+    /** The line over the grid ("4 of 6 marked good · 2 new"), and the condensed bar's for a screen reader. */
     summary: {
       type:    String,
       default: '',
+    },
+
+    /** The line in parts, `[{ text, own }]`, the `own` ones underlined as an own box's number is; over `summary`. */
+    summaryParts: {
+      type:    Array,
+      default: null,
     },
 
     /** The one-row form, for a sticky bar. */
@@ -57,6 +73,12 @@ export default {
       type:    String,
       default: 'What needs you',
     },
+
+    /** Which view the items are, when it is not the default: the condensed bar's name starts with it ("Your threads"). */
+    view: {
+      type:    String,
+      default: '',
+    },
   },
 
   emits: ['go'],
@@ -67,6 +89,8 @@ export default {
       open:    false,
       /** The box holding the group's one tab stop. */
       focusAt: Math.max(0, this.current),
+      /** The boxes that have been current, by key: a fresh one stops pulsing once it has. */
+      seen:    {},
     };
   },
 
@@ -80,7 +104,12 @@ export default {
     },
 
     barName() {
-      return stripBarName(this.items, this.current, this.summary);
+      return stripBarName(this.items, this.current, this.summary, this.view);
+    },
+
+    /** The summary as parts: its own, else the whole line as one. */
+    parts() {
+      return this.summaryParts?.length ? this.summaryParts : [{ text: this.summary }];
     },
 
     gridShown() {
@@ -89,8 +118,16 @@ export default {
   },
 
   watch: {
-    current(now) {
-      this.focusAt = Math.max(0, now);
+    current: {
+      immediate: true,
+      handler(now) {
+        this.focusAt = Math.max(0, now);
+        const key = this.items[now]?.key ?? now;
+
+        if (now >= 0 && !this.seen[key]) {
+          this.seen = { ...this.seen, [key]: true };
+        }
+      },
     },
 
     condensed() {
@@ -99,6 +136,11 @@ export default {
   },
 
   methods: {
+    /** Whether a box pulses: its agent asks something, or it has new comments and has not been current yet. */
+    pulses(b) {
+      return !!b.asking || (!!b.fresh && !this.seen[b.key ?? -1]);
+    },
+
     go(i, event) {
       if (i < 0 || i >= this.items.length) {
         return;
@@ -155,7 +197,11 @@ export default {
       <span
         class="ui-strip__summary"
         data-testid="attention-strip-summary"
-      >{{ summary }}</span>
+      ><span
+        v-for="(p, k) in parts"
+        :key="k"
+        :class="{ 'ui-strip__own': !!p.own }"
+      >{{ p.text }}</span></span>
       <span class="ui-strip__arrows">
         <UiIconButton
           icon="icon-chevron-left"
@@ -225,7 +271,7 @@ export default {
         ref="box"
         type="button"
         class="ui-strip__box"
-        :class="[`ui-strip__box--${ b.look.tone }`, { 'ui-strip__box--current': i === current, 'ui-strip__box--fresh': !!b.fresh, 'ui-strip__box--asking': !!b.asking }]"
+        :class="[`ui-strip__box--${ b.look.tone }`, { 'ui-strip__box--current': i === current, 'ui-strip__box--own': !!b.own, 'ui-strip__box--pulse': pulses(b), 'ui-strip__box--asking': !!b.asking }]"
         :tabindex="i === focusAt ? 0 : -1"
         :aria-current="i === current ? 'true' : null"
         :aria-label="b.name"
@@ -321,19 +367,26 @@ export default {
       font-weight:    600;
     }
 
-    &--fresh::after,
-    &--asking::after {
-      content:       '';
-      position:      absolute;
-      top:           3px;
-      right:         3px;
-      width:         6px;
-      height:        6px;
-      border-radius: 50%;
-      background:    var(--status-info);
+    /*
+     * Wanting a look: a halo of the info color (the asking color while the agent asks something) breathing around the
+     * box, never its opacity, so its number keeps its contrast in every frame. Held still for reduced motion.
+     */
+    &--pulse {
+      --ui-strip-pulse: var(--status-info);
+
+      animation: ui-strip-pulse 2.4s ease-in-out infinite;
     }
 
-    &--asking::after { background: var(--status-asking); }
+    &--asking { --ui-strip-pulse: var(--status-asking); }
+  }
+
+  /* A thread the person is in: its number underlined, as the summary's own words are. */
+  &__box--own &__num,
+  &__own {
+    text-decoration-line:      underline;
+    text-decoration-color:     var(--body-text);
+    text-decoration-thickness: 2px;
+    text-underline-offset:     3px;
   }
 
   &__glyph {
@@ -352,6 +405,9 @@ export default {
 
   &__box--idle,
   &__seg--idle { --ui-strip-tone: var(--status-idle); }
+
+  &__box--waiting,
+  &__seg--waiting { --ui-strip-tone: var(--status-waiting); }
 
   /* The condensed bar: one segment per item, the current one taller, all of them in one press target filling the row. */
   &__bar {
@@ -386,6 +442,19 @@ export default {
       height:     18px;
       box-shadow: 0 0 0 1px var(--body-text);
     }
+  }
+}
+
+@keyframes ui-strip-pulse {
+  0%,
+  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ui-strip-pulse) 0%, transparent); }
+  50%  { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-strip-pulse) 55%, transparent); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-strip__box--pulse {
+    animation:  none;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-strip-pulse) 55%, transparent);
   }
 }
 

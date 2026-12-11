@@ -41,4 +41,22 @@
 // A's N=27 fix (same handoff), measured the same way over e28ce81d8a with only server.mjs changed: +715. While Finish
 // is undone, /system/counts counts a moved person's store keys, preference fields and automations as the next Finish
 // leaves them, the old place's and their own together, each once.
-export default { devApi: 39_410, aggregator: 0, extApi: 0 };
+//
+// A's N=28 fix (same handoff), measured the same way over 49e9fb4990 with only server.mjs changed: +758. While undone,
+// what a person's own place holds counts whether or not their record still names the kind in `moved`, since an Undo's
+// restore takes it out and leaves the copy; someone with no copy is counted in the old place alone.
+//
+// A's N=30 fix (same handoff), measured the same way over 7ccf461efc with only server.mjs and migrate-p2-person.mjs
+// changed: +407. /system/counts takes its people from migrateP2PersonMerged, the records the next Finish's copies merge
+// into (the adopted person's restored record while undone), which person-adopt's offer shares.
+//
+// A's R2-F1 fix (same handoff), measured the same way over 7a15581999 with only server.mjs and migrate-p2-person.mjs
+// changed: +737. The Workspaces tile counts the Workspaces page's rows (migrateP2PersonWorkspaceRow, the App's kind
+// label or an old name, MIGRATE_P2_PERSON_WORKSPACE_APPS) owned by the adopted person, and person-adopt reads the Apps.
+//
+// A's N=31 fix (same handoff), measured the same way over 6668425747 with only server.mjs, migrate-p2.mjs,
+// migrate-p2-store.mjs and migrate-p2-automations.mjs changed: +1,961. While undone, /system/counts counts each copied
+// kind as the next Finish's merge leaves it, by each migration's own mapping (migrateP2StoreGroup,
+// docsMigrationPrefsOwner, migrateP2AutomationsPlace) over the merged people's own places (migrateP2Merge), in place of
+// its own union by raw key.
+export default { devApi: 43_273, aggregator: 0, extApi: 0 };

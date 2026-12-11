@@ -52,6 +52,17 @@ function migrateP2AutomationsName(configMap) {
   return String(meta.labels?.['dev.rancher.io/agent'] || String(meta.name || '').replace(/^dev-agent-/, ''));
 }
 
+/**
+ * Where a definition is copied (N=31): its `name`, its copy's `target` ('' when it cannot be one, and it stays where it
+ * is) and its `owner`, canonical, '' for none, which is the person person-adopt adopts. The plan's rule, which
+ * /system/counts counts by too, so its snapshot names each automation as the copy will, whatever of Finish is applied.
+ */
+export function migrateP2AutomationsPlace(configMap, users) {
+  const name = migrateP2AutomationsName(configMap);
+
+  return { name, target: migrateP2AutomationsTarget(name), owner: migrateP2AutomationsOwner(configMap, users) };
+}
+
 /** The copy's name in the private namespace: a ConfigMap name, so a definition named otherwise is not planned. */
 export function migrateP2AutomationsTarget(name) {
   const target = `automation-${ name }`;
@@ -155,14 +166,12 @@ async function migrateP2AutomationsPlan(deps) {
   const owners = new Map();
 
   for (const configMap of [...(list?.items || [])].sort((a, b) => String(a.metadata?.name).localeCompare(String(b.metadata?.name)))) {
-    const name = migrateP2AutomationsName(configMap);
-    const target = migrateP2AutomationsTarget(name);
+    const { name, target, owner } = migrateP2AutomationsPlace(configMap, users);
 
     if (!target) {
       skipped.push(`${ namespace }/${ configMap.metadata?.name }: "${ name }" cannot be a ConfigMap's name, so it is left where it is.`);
       continue;
     }
-    const owner = migrateP2AutomationsOwner(configMap, users);
     const ownerKey = owner ? migrateP2Short(hash, owner) : '';
 
     copies.push({

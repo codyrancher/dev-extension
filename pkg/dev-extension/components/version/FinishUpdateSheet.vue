@@ -68,7 +68,8 @@ export default {
         pressUndo();
       } else if (id === 'go-back') {
         closeFinish();
-        this.$emit('go-back', this.sheet.caret.find((row) => row.id === 'go-back'));
+        // From the Failed caret, or counts-differ's face on R2 (R2-F2).
+        this.$emit('go-back', [this.sheet.face, ...this.sheet.caret].find((row) => row?.id === 'go-back'));
       } else if (id === 'close') {
         closeFinish();
       }
@@ -165,7 +166,11 @@ export default {
         </UiStatusLine>
       </template>
     </Stack>
-    <template #footer>
+    <!-- No face, no footer: R2's counts-differ with nowhere to go back to has only × (R2-F2). -->
+    <template
+      v-if="sheet.face"
+      #footer
+    >
       <Row
         justify="end"
         fill

@@ -42,6 +42,8 @@ export const CALLER_AUTH_ALLOWED = ['system:serviceaccount:dev-system:dev-api'];
 
 /** The account every workspace App runs its pod as (lte.ts and apps.ts, `rbac.yaml`), in the workspace's namespace. */
 export const CALLER_AUTH_WORKSPACE_ACCOUNT = 'dev-workspace';
+/** The TokenReview's `user.extra` key naming the pod a token is bound to. */
+export const CALLER_AUTH_POD_NAME = 'authentication.kubernetes.io/pod-name';
 /**
  * Namespaces that start `dev-` and are not a workspace's: this service's own and the agent pod's.
  * Neither has a `dev-workspace` account, and the Installation check would refuse one anyway; this
@@ -80,7 +82,7 @@ export function callerAuthToken(header) {
  * audience; `hash(token)` keys what is held, so the tokens themselves are never kept or logged.
  *
  * `check(header)` answers `{ ok: true, user }` for an allowed account, `{ ok: true, user, workspace }`
- * for a workspace's own (`workspaces(user)` names it), or `{ ok: false, status, reason }`; it never
+ * for a workspace's own (`workspaces(user)` names it), with `pod` when its token is bound to one, or `{ ok: false, status, reason }`; it never
  * throws.
  */
 export function callerAuth({
@@ -171,8 +173,13 @@ export function callerAuth({
     }
     counts.admitted++;
     counts.workspaces++;
+    // The pod a token is bound to, as the apiserver says (a TokenRequest's boundObjectRef): what a release Job's proof
+    // is held to (R1). '' for a token bound to no pod.
+    const pod = String(status?.user?.extra?.[CALLER_AUTH_POD_NAME]?.[0] || '');
 
-    return remember(key, { ok: true, user, workspace }, CALLER_AUTH_KEEP_MS);
+    return remember(key, {
+      ok: true, user, workspace, ...(pod ? { pod } : {}),
+    }, CALLER_AUTH_KEEP_MS);
   }
 
   /** What GET /system/auth says: who may call, and what was refused last. */

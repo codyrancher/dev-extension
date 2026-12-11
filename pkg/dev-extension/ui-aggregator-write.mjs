@@ -36,7 +36,7 @@
 // those take the aggregator's road only once a read has found it there (`uiAggDevApiLoadUrl`).
 
 import {
-  UI_AGG_GROUP, UI_AGG_GROUP_FIRST, UI_AGG_GROUP_NEUTRAL, UI_AGG_VERSION, UI_AGG_NAMESPACE, UI_AGG_DEVAPIS, UI_AGG_PROXY, UI_AGG_ANSWERED_BY,
+  UI_AGG_GROUP, UI_AGG_GROUP_FIRST, UI_AGG_GROUP_NEUTRAL, UI_AGG_VERSION, UI_AGG_NAMESPACE, UI_AGG_DEVAPIS, UI_AGG_PROXY, UI_AGG_ANSWERED_BY, UI_AGG_ANSWERED_HEADER,
 } from './ui-aggregator-api/names.mjs';
 import { shapeOf } from './call-counter.mjs';
 
@@ -258,6 +258,60 @@ export async function uiAggDevApiReadOr({
     }
 
     return fallback(why);
+  }
+}
+
+/**
+ * One read of dev-api's local service proxy answered as the Response itself, for a page module that reads its
+ * status and headers (pod-state.ts): `uiAggDevApiReadOr`'s road, so through the aggregator from this page's first
+ * read. The byte helper's road (`uiAggDevApiLoadUrl`) waits for another read to have found the aggregator, and a
+ * page that reads only the agent pod's state (the drawer, a workspace's rail between its other reads) sent every
+ * such read by the service proxy, which dev-api refuses at enforce. A failure is answered, not thrown: the caller
+ * reads its status as before. Any other URL is fetched as it is.
+ *
+ * @param {string} url
+ * @param {RequestInit} [init]
+ * @param {{
+ *   ready?: () => Promise<boolean>,
+ *   note?: (read: { resource: string, path: 'ui-aggregator-api' | 'dev-api', status: number, why: string, at: string }) => void,
+ *   fetchFn?: (url: string, init?: RequestInit) => Promise<Response>,
+ * }} [options]
+ * @returns {Promise<Response>}
+ */
+export async function uiAggDevApiResponse(url, init = {}, { ready, note, fetchFn = (to, how) => fetch(to, how) } = {}) {
+  const plain = uiAggDevApiPlainUrl(url);
+  const forward = uiAggDevApiUrl(plain);
+
+  if (!forward) {
+    return fetchFn(plain, init);
+  }
+  // A failure thrown with its Response, so uiAggDevApiReadOr tells dev-api's own (marked) from no aggregator.
+  const answer = async(to) => {
+    const resp = await fetchFn(to, init);
+
+    if (resp.ok) {
+      return resp;
+    }
+    const body = await resp.clone().json().catch(() => null);
+    const by = resp.headers.get(UI_AGG_ANSWERED_HEADER) || body?.[UI_AGG_ANSWERED_BY];
+
+    throw Object.assign(new Error(String(body?.message || body?.error || `HTTP ${ resp.status }`)), { status: resp.status, response: resp, ...(by ? { [UI_AGG_ANSWERED_BY]: by } : {}) });
+  };
+
+  try {
+    return await uiAggDevApiReadOr({
+      route:         forward.route,
+      ready,
+      // Spelled when it goes, as devFetch does: the group may be chosen while `ready` waits.
+      viaAggregator: () => answer(uiAggDevApiUrl(plain)?.url || forward.url),
+      viaFallback:   () => answer(plain),
+      note,
+    });
+  } catch (e) {
+    if (e?.response) {
+      return e.response;
+    }
+    throw e;
   }
 }
 

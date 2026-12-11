@@ -218,7 +218,7 @@ test('review 6.4: the sheet in phase 3\'s form gives the agent its sign-ins, wit
 
 test('review 6.4: phase 3\'s count words, the setup form\'s new words, and About\'s line', () => {
   assert.deepEqual(finishUpdateCountsDiffer({ counts: { agentCredential: 1 } }, { counts: { agentCredential: 0 } }), { kind: 'agentCredential', before: 1, after: 0 });
-  assert.match(words(finishUpdateSheet(finishUpdatePreview('agent-counts-differ'))).join('\n'), /^1 agent's Rancher token before, 0 now\. Undo puts everything back as it was\./m);
+  assert.match(words(finishUpdateSheet(finishUpdatePreview('agent-counts-differ'))).join('\n'), /^1 agent's Rancher token before, 0 now\. Workbench still has everything from before this step\. If something looks wrong, Undo puts it all back\./m);
   assert.match(words(finishUpdateSheet({ ...finishUpdatePreview('agent-counts-differ'), differ: { kind: 'agentLogin', before: 2, after: 1 } })).join('\n'), /^2 Claude Code sign-ins before, 1 now\./m);
   // The setup form (a fresh install).
   const setup = finishUpdateSheet(finishUpdatePreview('setup-planned'));

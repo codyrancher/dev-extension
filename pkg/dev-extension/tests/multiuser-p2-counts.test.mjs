@@ -12,11 +12,13 @@ import { fileURLToPath } from 'node:url';
 import {
   migrateP1For, migrateP1Counts, migrateP1Effective, migrateP1Applied, MIGRATE_P1_REGISTRY,
 } from '../dev-api/migrate-p1.mjs';
-import { MIGRATE_P2_REGISTRY } from '../dev-api/migrate-p2.mjs';
+import { MIGRATE_P2_REGISTRY, migrateP2Merge } from '../dev-api/migrate-p2.mjs';
 import { migrateP2OwnersUnowned } from '../dev-api/migrate-p2-owners.mjs';
 import { prefsWriteStored } from '../dev-api/prefs-writes.mjs';
 import { personScopeActive, personScopeAdopted } from '../dev-api/person-scope.mjs';
-import { migrateP2AutomationsTarget } from '../dev-api/migrate-p2-automations.mjs';
+import { migrateP2AutomationsTarget, migrateP2AutomationsPlace } from '../dev-api/migrate-p2-automations.mjs';
+import { migrateP2StoreGroup } from '../dev-api/migrate-p2-store.mjs';
+import { migrateP2PersonMerged } from '../dev-api/migrate-p2-person.mjs';
 import { assistantDoc } from '../dev-api/assistant-messages.mjs';
 import { finishUpdateCountsDiffer } from '../finish-update.mjs';
 import { personIdNamespace, PERSON_ID_STORE_SECRET } from '../person-id.mjs';
@@ -143,7 +145,13 @@ function world() {
     peopleRecordsNow:   async() => state.persons,
     personScopeActive,
     personScopeAdopted,
+    migrateP2PersonMerged,
     migrateP2AutomationsTarget,
+    migrateP2AutomationsPlace,
+    migrateP2StoreGroup,
+    migrateP2Merge,
+    // A's GitHub principal is the legacy store's owner, as migrationCanonical below says, so secret-store copies it to A.
+    meUsers:            { get: async() => ({ items: [{ metadata: { name: 'u-a' }, principalIds: ['local://u-a', 'github://123'] }] }) },
     migrationCanonical: async() => (owner) => ({ [A]: A, [LEGACY_A]: A, [B]: B, [C]: C }[owner] || ''),
     personIdNamespace,
     PERSON_ID_STORE_SECRET,
@@ -163,13 +171,15 @@ function world() {
     // Phase 3's two kinds (P3.12), read through the registry: no agent sign-ins or tokens in this world.
     personFinishRegistry: { get: async() => [] },
     migrateP3AgentCounts: async() => ({ agentLogin: [], agentCredential: [] }),
-  }, [slice('autoReadJson'), slice('systemCounts')].join('\n'), ['systemCounts']);
+  }, [slice('autoReadJson'), slice('docsMigrationPrefsOwner'), slice('systemCounts')].join('\n'), ['systemCounts']);
   const finish = () => {
     // What secret-store, person-docs and automation-defs leave: A's things in A's namespace, the old ones kept.
     objects.set(`/api/v1/namespaces/${ ns }/secrets/${ PERSON_ID_STORE_SECRET }`, { data: { ...state.stores[1].data, ...state.stores[0].data } });
     objects.set(`/api/v1/namespaces/${ ns }/configmaps/prefs`, { metadata: { name: 'prefs' }, data: { 'prefs.json': JSON.stringify(state.prefs['dev-prefs-local---u-a'].prefs) } });
     objects.set(`/api/v1/namespaces/${ ns }/configmaps/automation-one`, { metadata: { name: 'automation-one' } });
     objects.set(`/api/v1/namespaces/${ ns }/configmaps/automation-two`, { metadata: { name: 'automation-two' } });
+    // `three` has no owner: automation-defs copies it to the person adopted (migrateP2AutomationsPlace).
+    objects.set(`/api/v1/namespaces/${ ns }/configmaps/automation-three`, { metadata: { name: 'automation-three' } });
     Object.assign(state.persons[0], { moved: ['secrets', 'prefs', 'automations'], adoptedBy: 'person-adopt', state: 'active' });
   };
 

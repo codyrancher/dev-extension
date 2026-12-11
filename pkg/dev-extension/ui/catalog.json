@@ -142,8 +142,8 @@
     },
     "UiBadge": {
       "source": "ui/base/UiBadge.vue",
-      "purpose": "Status or count pill using canonical status tokens; or tinted in any `color` (a GitHub label's, a board column's), with a leading `dot` of it for a state (or `dotColor`, the dot alone in a color on a neutral badge), or as a scoped label's two halves (`scope`: the scope on a stronger fill, the slot the value); `outline` (no fill, a dashed edge) for something still to come and `unknown` (a light fill in a solid muted edge) for something that could not be read; `as=\"button\"` the same pill as a button, for a badge that opens what it names (an edge on hover, the focus ring, a 24-tall target, its `title` on the button)",
-      "props": ["tone", "size", "color", "dot", "dotColor", "scope", "outline", "unknown", "as"],
+      "purpose": "Status or count pill using canonical status tokens; or tinted in any `color` (a GitHub label's, a board column's), with a leading `dot` of it for a state (or `dotColor`, the dot alone in a color on a neutral badge), or as a scoped label's two halves (`scope`: the scope on a stronger fill, the slot the value); `outline` (no fill, a dashed edge) for something still to come and `unknown` (a light fill in a solid muted edge) for something that could not be read; `edge` (a 1px ring in its own text color) for a label that says whose, not a state; `as=\"button\"` the same pill as a button, for a badge that opens what it names (an edge on hover, the focus ring, a 24-tall target, its `title` on the button)",
+      "props": ["tone", "size", "color", "dot", "dotColor", "scope", "outline", "unknown", "edge", "as"],
       "replaces": ["span.badge"]
     },
     "UiDot": {
@@ -290,8 +290,8 @@
     },
     "UiSegmented": {
       "source": "ui/base/UiSegmented.vue",
-      "purpose": "A compact switch between two or three views of one thing (a conversation's Terminal and Chat): joined segments, the one on show pressed (`aria-pressed`), 24 tall like a chip on a desktop; at 760 and under each segment is a 44px square target and draws its option's `short` words",
-      "props": ["modelValue", "options", "label", "testid"],
+      "purpose": "A compact switch between two or three views of one thing (a conversation's Terminal and Chat, a pull request's Needs you, Yours and All): joined segments, the one on show pressed (`aria-pressed`), 24 tall like a chip on a desktop; at 760 and under each segment is a 44px square target and draws its option's `short` words. An option's `count` is drawn after its words and named \"Yours, 4\"; `fill` shares the row's width equally between the segments",
+      "props": ["modelValue", "options", "label", "testid", "fill"],
       "replaces": ["two chips side by side as a view switch"]
     },
     "UiRadioGroup": {
@@ -421,8 +421,8 @@
     },
     "UiAttentionStrip": {
       "source": "ui/base/UiAttentionStrip.vue",
-      "purpose": "The index of what needs the person in a list they scroll: one box per item, every box in sight, its state a glyph as well as a --status-* color (todo ○ to go, good ✓ marked good, new ● new comments, reply ↩ needs a reply, skipped –), the current one ringed 2px, `fresh` and `asking` a 6px dot at a box's corner; the grid (a summary line with ‹ › over boxes wrapping into rows, 44 on a phone, seven to a row at 390, never scrolled sideways) or `condensed` for a sticky bar (‹, one segment per item colored by state filling the row with the current one taller, ›; where the current one is, \"Item 10 of 20, thread, new comments\", is the bar's accessible name; pressing the bar opens the whole grid); one tab stop with the arrows inside; emits `go` with the index",
-      "props": ["items", "current", "summary", "condensed", "label"],
+      "purpose": "The index of what needs the person in a list they scroll: one box per item, every box in sight, its state a glyph as well as a --status-* color (todo ○ to go, good ✓ marked good, new ● new comments, reply ↩ needs a reply, skipped –), the current one ringed 2px, a thread's since-review states (replied ●, mentioned @, changed ± on --status-waiting, resolved ✓, untouched –), an `own` box's number underlined as the `summaryParts` marked `own` are (the line is the legend), `asking` pulsing until answered and `fresh` until it has been current once (no corner dots); the grid (a summary line with ‹ › over boxes wrapping into rows, 44 on a phone, seven to a row at 390, never scrolled sideways) or `condensed` for a sticky bar (‹, one segment per item colored by state filling the row with the current one taller, ›; where the current one is, \"Item 10 of 20, thread, new comments\", is the bar's accessible name, after the `view` when there is one; pressing the bar opens the whole grid); one tab stop with the arrows inside; emits `go` with the index",
+      "props": ["items", "current", "summary", "summaryParts", "condensed", "label", "view"],
       "replaces": ["nav.attention-boxes"]
     },
     "UiMenuItem": {

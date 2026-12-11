@@ -30,6 +30,12 @@ export const PROOF_SESSION_MS = 12 * 60 * 60_000;
 export const PROOF_NONCE_MS = 20_000;
 /** Who may ask dev-api for a ticket, by the road it comes on. */
 export const PROOF_ORIGINS = ['dev-shell', 'page', 'setup'];
+/**
+ * A release Job's proof's origin (R1; handoffs/r1-release-proof.md). Its own kind of session, which dev-api mints
+ * with the Job (proofReleaseMint) and no ticket becomes. It is believed only where a check asks for it (`release`),
+ * which ext-api's git and whoami do, and only from a pod of the Job it names (`job`).
+ */
+export const PROOF_RELEASE = 'release';
 /** The header a session travels in. Reserved: never logged, never passed on to another service. */
 export const PROOF_HEADER = 'x-dev-proof';
 /** The variable a ticket reaches /seed/dev-proof in, which it takes out before the command starts. */
@@ -96,7 +102,7 @@ function proofOpen(crypto, keys, text, kind) {
     claims = JSON.parse(Buffer.from(m[2], 'base64url').toString('utf8'));
   } catch { /* said below */ }
   if (!claims || typeof claims !== 'object' || !PROOF_WORKSPACE_RE.test(claims.w) || !PROOF_PERSON_RE.test(claims.p ?? '-') ||
-      !PROOF_ORIGINS.includes(claims.o) || !PROOF_CONVERSATION_RE.test(claims.c ?? '') || !Number.isFinite(claims.x) || !PROOF_NONCE_RE.test(claims.n)) {
+      !(PROOF_ORIGINS.includes(claims.o) || claims.o === PROOF_RELEASE) || !PROOF_CONVERSATION_RE.test(claims.c ?? '') || !Number.isFinite(claims.x) || !PROOF_NONCE_RE.test(claims.n)) {
     throw proofFail(403, `That ${ what } does not say what a ${ what } says.`);
   }
 
@@ -189,6 +195,37 @@ export function proofMint({
 }
 
 /**
+ * A release Job's proof (PROOF_RELEASE): `{ proof, expires }`, a session for `person`'s `workspace` naming the Job
+ * `job`, good for `seconds` from now (the Job's deadline, so never past the Job). Throws 400 for a field of the wrong
+ * shape and 503 when there is no key.
+ */
+export function proofReleaseMint({
+  crypto, keys, workspace, person = '', job, seconds, now = Date.now(),
+}) {
+  if (!PROOF_WORKSPACE_RE.test(String(workspace || ''))) {
+    throw proofFail(400, 'A release proof is for a workspace, by its name.');
+  }
+  if (!PROOF_PERSON_RE.test(String(person ?? ''))) {
+    throw proofFail(400, 'A release proof names its person by an owner name.');
+  }
+  if (!PROOF_WORKSPACE_RE.test(String(job || ''))) {
+    throw proofFail(400, 'A release proof names its Job.');
+  }
+  if (!(Number(seconds) > 0) || Number(seconds) * 1000 > PROOF_SESSION_MS) {
+    throw proofFail(400, 'A release proof lasts as long as its Job, and never longer than a session.');
+  }
+  if (!keys?.current || !crypto) {
+    throw proofFail(503, 'No proof key is here yet, so no release proof can be minted.');
+  }
+  const x = now + Number(seconds) * 1000;
+  const claims = {
+    w: workspace, p: String(person || ''), o: PROOF_RELEASE, c: String(job), x, n: crypto.randomBytes(16).toString('base64url'),
+  };
+
+  return { proof: proofSeal(crypto, keys.current, PROOF_SESSION, claims), expires: new Date(x).toISOString() };
+}
+
+/**
  * Used tickets and revoked sessions, in this process's memory. `take(nonce)` is true the first time a nonce is seen
  * within PROOF_NONCE_MS; `revoke(nonce)` refuses the session made from that ticket for PROOF_SESSION_MS.
  */
@@ -266,12 +303,21 @@ export function proofRedeem({
 
 /**
  * Check a proof of `kind` (a session, unless said): signed with a key here, in time, not revoked, for `workspace`
- * and its owner now. Answers its claims, or throws 403 (503 with no key).
+ * and its owner now. A release Job's (PROOF_RELEASE) holds only where `release` is the pod asking, `{ pod }`, and that
+ * pod is one of the Job's: `<job>-<suffix>`. Answers its claims, or throws 403 (503 with no key).
  */
 export function proofVerify({
-  crypto, keys, proof, kind = PROOF_SESSION, workspace, owner = '', may = null, guard = null, now = Date.now(),
+  crypto, keys, proof, kind = PROOF_SESSION, workspace, owner = '', may = null, guard = null, now = Date.now(), release = null,
 }) {
   const claims = proofOpen(crypto, keys, proof, kind);
+
+  if (claims.o === PROOF_RELEASE && !release) {
+    throw proofFail(403, 'A release Job\'s proof is for its git alone.');
+  }
+  // A Job's pod is named `<job>-<five letters or digits>`; another Job, named longer, does not pass as this one's.
+  if (claims.o === PROOF_RELEASE && !(String(release.pod || '').startsWith(`${ claims.c }-`) && /^[a-z0-9]{5}$/.test(String(release.pod).slice(claims.c.length + 1)))) {
+    throw proofFail(403, 'A release Job\'s proof is for that Job\'s own pod.');
+  }
 
   if (guard?.revoked(claims.n)) {
     throw proofFail(403, 'This command\'s proof was revoked: the ticket it came from was used twice.');
@@ -289,7 +335,7 @@ export function proofVerify({
  * which says what to do.
  */
 export function proofSessionCheck({
-  crypto, keys, headers, workspace, owner = '', may = null, guard = null, now = Date.now(),
+  crypto, keys, headers, workspace, owner = '', may = null, guard = null, now = Date.now(), release = null,
 }) {
   const proof = String(headers?.[PROOF_HEADER] || '').trim();
 
@@ -298,6 +344,6 @@ export function proofSessionCheck({
   }
 
   return proofVerify({
-    crypto, keys, proof, workspace, owner, may, guard, now,
+    crypto, keys, proof, workspace, owner, may, guard, now, release,
   });
 }

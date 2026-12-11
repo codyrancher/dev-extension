@@ -85,10 +85,10 @@ test('no page module builds a dev-api URL outside devFetch\'s two roads and the 
   const prefs = read('prefs.ts').split('\n').filter((line) => /DEV_API_PREFS/.test(line) && !/^const DEV_API_PREFS =/.test(line));
 
   assert.ok(prefs.length && prefs.every((line) => /devFetch\(`\$\{ DEV_API_PREFS \}/.test(line)), prefs.join('\n'));
-  // pod-state.ts reads agents-api with its own fetch, for two headers devFetch does not hand back: through the byte
-  // helper, so through the aggregator once this page's reads found it.
-  assert.match(read('pod-state.ts'), /await fetch\(devApiLoadUrl\(`\$\{ PASS \}\$\{ path \}`\), \{/);
-  assert.doesNotMatch(read('pod-state.ts'), /await fetch\(`\$\{ PASS \}\$\{ path \}`/);
+  // pod-state.ts reads agents-api as a Response, for two headers devFetch does not hand back: by devFetch's road for a
+  // read, so through the aggregator from the page's first read (multiuser-p2-guard-reads.test.mjs).
+  assert.match(read('pod-state.ts'), /await devApiResponse\(`\$\{ PASS \}\$\{ path \}`, \{/);
+  assert.doesNotMatch(read('pod-state.ts'), /fetch\((devApiLoadUrl\()?`\$\{ PASS \}\$\{ path \}`/);
   // No page module opens an EventSource but events.ts, and that one on endpoint()'s URL.
   const sources = pageFiles().filter((file) => /new EventSource\(/.test(read(file)));
 

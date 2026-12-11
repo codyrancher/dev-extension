@@ -76,7 +76,7 @@ import {
   credentialProofScript,
 } from '../workspace-credential.mjs';
 import {
-  proofMint, proofVerify, proofKeyParse, proofKeyMake, proofKeyRotate, PROOF_KEY_SECRET, PROOF_HEADER,
+  proofMint, proofVerify, proofKeyParse, proofKeyMake, proofKeyRotate, PROOF_KEY_SECRET, PROOF_HEADER, proofReleaseMint,
 } from '../workspace-proof.mjs';
 import {
   personIdOf, personIdNamespace, personIdCanonical, PERSON_ID_TOKEN_SHAPE, PERSON_ID_STORE_SECRET, PERSON_ID_RECORD,
@@ -167,19 +167,19 @@ import {
 } from './private-workspaces.mjs';
 import { routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED } from './route-guard.mjs';
 import {
-  migrateP1For, migrateP1Counts, migrateP1Effective, MIGRATE_P1_CONFIGMAP,
+  migrateP1For, migrateP1Counts, MIGRATE_P1_CONFIGMAP,
 } from './migrate-p1.mjs';
-import { MIGRATE_P2_REGISTRY, MIGRATE_P2_COPIED, migrateP2Copied } from './migrate-p2.mjs';
+import { MIGRATE_P2_REGISTRY, MIGRATE_P2_COPIED, migrateP2Copied, migrateP2Merge } from './migrate-p2.mjs';
 import { MIGRATE_P3_REGISTRY, migrateP3Phased, migrateP3AgentCounts } from './migrate-p3.mjs';
 import { MIGRATE_P3_LOGIN } from './migrate-p3-login.mjs';
 import { MIGRATE_P3_CREDENTIAL } from './migrate-p3-credential.mjs';
-import { MIGRATE_P2_PERSON, migrateP2PersonLiveNotes } from './migrate-p2-person.mjs';
-import { MIGRATE_P2_STORE } from './migrate-p2-store.mjs';
+import { MIGRATE_P2_PERSON, migrateP2PersonLiveNotes, migrateP2PersonMerged } from './migrate-p2-person.mjs';
+import { MIGRATE_P2_STORE, migrateP2StoreGroup } from './migrate-p2-store.mjs';
 import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from './migrate-p2-owners.mjs';
 import {
   MIGRATE_P2_DOCS, MIGRATE_P2_DOCS_BY, MIGRATE_P2_DOCS_DEFAULTS, MIGRATE_P2_DOCS_SKILL_KEYS, migrateP2DocsCarry,
 } from './migrate-p2-docs.mjs';
-import { MIGRATE_P2_AUTOMATIONS, migrateP2AutomationsTarget } from './migrate-p2-automations.mjs';
+import { MIGRATE_P2_AUTOMATIONS, migrateP2AutomationsPlace } from './migrate-p2-automations.mjs';
 import { MIGRATE_P1_PREVIEWS } from './migrate-p1-previews.mjs';
 import { aggHereFor } from './agg-here.mjs';
 import { MIGRATE_P1_TOKENS } from './migrate-p1-tokens.mjs';
@@ -227,6 +227,7 @@ import {
   releaseRunnerTake, releaseRunnerDecide, releaseRunnerLockStale, releaseRunnerJob, releaseRunnerSteps, releaseRunnerOutcome, releaseRunnerLog,
   releaseRunnerView, releaseRunnerNote, releaseRunnerRepoUrlOf,
   releaseRunnerImageRepo, releaseRunnerImageJob, releaseRunnerImageOf, RELEASE_RUNNER_IMAGE_SECRET, RELEASE_RUNNER_IMAGE_FILES, RELEASE_RUNNER_IMAGE_NAMESPACE,
+  RELEASE_RUNNER_DEADLINE_SECONDS,
 } from './release-runner.mjs';
 import {
   RELEASE_VERIFY_SETTLING, RELEASE_VERIFY_CHECK_MS, RELEASE_VERIFY_AGGREGATOR, RELEASE_VERIFY_RESTORE_MS, releaseVerifyRechecks,
@@ -3470,7 +3471,10 @@ function reviewDocUnwatch() {
 // Looked at once a minute: a directory stays watched at most that long after its last page.
 setInterval(reviewDocUnwatch, 60_000).unref();
 
-/** Every review thread on the pull request, with the id a reply is filed against. */
+/**
+ * Every review thread on the pull request, with the id a reply is filed against. `resolvedBy` is who resolved it (GitHub
+ * says who but not when): the walk's Yours counts a thread of the person's resolved by somebody else.
+ */
 async function prThreads(num, repo) {
   const [owner, name] = repo.split('/');
   const data = await graphql(`
@@ -3479,7 +3483,7 @@ async function prThreads(num, repo) {
         pullRequest(number: $num) {
           reviewThreads(first: 100) {
             nodes {
-              id isResolved isOutdated
+              id isResolved isOutdated resolvedBy { login }
               comments(first: 100) { nodes { databaseId body author { login } createdAt path line } }
             }
           }
@@ -3495,6 +3499,7 @@ async function prThreads(num, repo) {
     return {
       threadId:   t.id,
       resolved:   t.isResolved,
+      resolvedBy: t.resolvedBy?.login || null,
       outdated:   t.isOutdated,
       path:       first.path || null,
       line:       first.line ?? null,
@@ -6278,7 +6283,7 @@ const OPENAPI = {
       get: {
         operationId: 'listPrThreads',
         summary:     'Every review thread on the PR on GitHub: `commentId` is what a reply is drafted against.',
-        responses:   { 200: { description: '`{ threads: [{ threadId, commentId, path, line, author, body, replies, lastAuthor, lastBody, lastAt, resolved, outdated }] }`.' } },
+        responses:   { 200: { description: '`{ threads: [{ threadId, commentId, path, line, author, body, replies, lastAuthor, lastBody, lastAt, resolved, resolvedBy, outdated }] }`; `resolvedBy` is the login that resolved it.' } },
       },
     },
     '/my-work/pr/{num}/reply-draft': {
@@ -10142,6 +10147,26 @@ async function releaseRunnerStart(state, entry) {
   }
 }
 
+/**
+ * The release Job's proof (R1; handoffs/r1-release-proof.md): external-services-api enforces the proof on git, so
+ * `fetch` and `push` carry one, for the workspace's owner now, naming the Job and ending at its deadline. '' with no
+ * key or no Installation, and then enforce refuses the Job, as it did 0.3.909's.
+ */
+async function releaseRunnerProof(lock) {
+  const instance = wsProofKeys ? await k8s(`${ INSTANCES }/${ lock.workspace }`).catch(() => null) : null;
+
+  if (!instance) {
+    return '';
+  }
+  try {
+    return proofReleaseMint({
+      crypto, keys: wsProofKeys, workspace: lock.workspace, person: String(instance.metadata?.labels?.['dev.rancher.io/owner'] || ''), job: lock.job, seconds: RELEASE_RUNNER_DEADLINE_SECONDS,
+    }).proof;
+  } catch {
+    return '';
+  }
+}
+
 /** The release Job, made in the workspace's namespace; `image` is the published workspace image, or ''. */
 async function releaseRunnerMakeJob(state, lock, image) {
   const job = releaseRunnerJob({
@@ -10153,6 +10178,7 @@ async function releaseRunnerMakeJob(state, lock, image) {
     gitName:   await secretFromStores('GIT_NAME', lock.owner || '').catch(() => ''),
     gitEmail:  await secretFromStores('GIT_EMAIL', lock.owner || '').catch(() => ''),
     image,
+    proof:     await releaseRunnerProof(lock),
   });
   const at = `/apis/batch/v1/namespaces/${ lock.namespace }/jobs`;
 
@@ -13032,6 +13058,14 @@ async function personMovedSet(userId, kind, on) {
 }
 
 /**
+ * Whose a `dev-prefs-<owner>` document is to person-docs: its owner label's, else its name's, canonical; '' for nobody
+ * here, whose document stays where it is. /system/counts counts by it too, whatever of Finish is applied (N=31, N=34).
+ */
+function docsMigrationPrefsOwner(canonical, metadata) {
+  return canonical(String(metadata?.labels?.['dev.rancher.io/owner'] || String(metadata?.name || '').slice('dev-prefs-'.length)));
+}
+
+/**
  * What person-docs copies, as it is now: each `dev-prefs-<owner>` by its uid, field by field, and the cluster's
  * defaults (comment style, agent defaults, actions, the person's skills and prompts, My Work) for the adopted person.
  */
@@ -13040,7 +13074,7 @@ async function docsMigrationDocuments(canonical) {
   const named = (name) => maps.find((c) => c.metadata?.name === name) || null;
   const fields = (c) => Object.fromEntries(Object.entries(prefsWriteStored(c)).map(([k, v]) => [k, JSON.stringify(v)]));
   const prefs = maps.filter((c) => String(c.metadata?.name || '').startsWith('dev-prefs-')).map((c) => {
-    const owner = canonical(String(c.metadata.labels?.['dev.rancher.io/owner'] || c.metadata.name.slice('dev-prefs-'.length)));
+    const owner = docsMigrationPrefsOwner(canonical, c.metadata);
 
     return owner && {
       id: `prefs:${ c.metadata.uid }`, kind: 'prefs', owner, sources: [String(c.metadata.uid)], targets: [{ to: 'prefs', units: fields(c) }],
@@ -13155,6 +13189,8 @@ const migrationsP2 = [
         method: 'POST', body: JSON.stringify({ apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec }),
       })).status,
       instances:   () => k8s(INSTANCES),
+      // Apps Plus's Apps: which AppInstances are workspaces, as the Workspaces page tells them (R2-F1).
+      apps:        () => k8s(APPS),
       namespace:   NAMESPACE,
       nothing:     () => meNothingHeld.get(),
       // What the sheet shows becoming theirs: the records the owners migration gives them, and the old place's notes.
@@ -13377,26 +13413,29 @@ async function systemCounts() {
     maybe(() => peopleRecordsNow()),
     migrationCanonical(),
   ]);
-  // The per-person mode (multi-user phase 2, 2.8): stores, preferences and definitions by canonical owner, each person
-  // who reads a kind from their own namespace counted there and not in the old place too. Every active record, whether
-  // or not Finish is applied now (M8): a record made after a Finish since undone still holds what its person wrote, and
-  // the next Finish reads it again. A record Undo restored is not counted: its copies, which Undo leaves, repeat the
-  // old place's.
-  const persons = records && records.filter(personScopeActive);
-  // While person-adopt is not applied this is the snapshot Finish compares, so a copied kind is counted as the next
-  // Finish will leave it (N=27): its copies merge key by key over the person's own place and keep the rest, so the
-  // keys are the old place's and their own together, each once. Their own place alone said "5 saved preferences
-  // before, 10 now" after keys had gone from it, and the old place alone says the same of anything kept there through
-  // an Undo (N=15). Their reads are the old place's meanwhile (spec M7, plan 2.2): the PM's rule is for reads, not for
-  // this snapshot.
+  // The per-person mode (multi-user phase 2, 2.8): stores, preferences and definitions by canonical owner, each item
+  // once, in the old place, the person's own or both, until the person reads the kind from their own place; then
+  // there alone. The people are exactly those
+  // whose own places the next Finish's copies merge into (migrateP2PersonMerged, N=30): every active record, whether or
+  // not Finish is applied now (M8), and while undone the adopted person's restored one too. Its own place keeps what
+  // they wrote there while Finish was applied, and the next Finish merges the old place over it and keeps that.
+  const persons = records && migrateP2PersonMerged(records);
+  // A kind a person has not moved yet is counted as a Finish's copies will leave it (N=27): its copies merge key by key
+  // over the person's own place and keep the rest, so the items are the old place's and their own together, each
+  // once. Their own place alone said "5 saved preferences before, 10 now" after keys had gone from it, and the old
+  // place alone says the same of anything kept there through an Undo (N=15). Whatever their own place holds counts:
+  // an Undo's restore takes the kind out of `moved` and leaves the copy (N=28). That holds in every state of Finish,
+  // not only while it is undone: a Finish stopped before its last step and carried on takes its "before" with some
+  // kinds moved and some not, and counting an unmoved person's own place only while undone said "5 automations before,
+  // 6 now" of one kept only in their own place (N=34). A kind they read from their own place, once Finish is applied
+  // and their record has moved it, is counted there alone, so a copy that did not land is one fewer: what Finish's
+  // check is for. While Finish is undone everyone reads the old places (spec M7, plan 2.2), whatever `moved` says.
   const undone = !!records && !personScopeAdopted(records);
   const ownerOf = (labels, fallback) => {
     const named = String(labels?.['dev.rancher.io/owner'] || fallback || '');
 
     return canonical(named) || named;
   };
-  // Nobody known is unread: a person's kind may be only where they read it now.
-  const moved = (kind) => persons.filter((p) => (p.moved || []).includes(kind));
   // A folder kind's places: the old one and each person's own, each once (the adopted person's are the old ones).
   const places = (key, old) => [...new Set([old, ...persons.map((p) => people.scope(p)?.path(key) || '')].filter(Boolean).map((dir) => path.resolve(dir)))];
   const strata = await maybe(async() => {
@@ -13419,28 +13458,68 @@ async function systemCounts() {
     return total(lists.map((runs) => (Array.isArray(runs) ? runs.length : 0)));
   };
   const own = (p, rest) => k8s(`/api/v1/namespaces/${ personIdNamespace(p.userId) }/${ rest }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  // Whether `p` reads `kind` from their own place alone: Finish applied, and their record's `moved` names it.
+  const ownAlone = (p, kind) => !undone && (p.moved || []).includes(kind);
+  // Every merged person's own place. One who reads a kind from the old place and has no own copy is left to the old
+  // place (null); one who reads it from their own has nothing else, so a missing copy counts as empty. Nobody known is
+  // unread.
+  const present = (list) => list.filter(Boolean);
   const [newStores, newPrefs, newDefinitions] = await Promise.all([
-    maybe(() => Promise.all(moved('secrets').map(async(p) => ({ owner: p.owner, data: (await own(p, `secrets/${ PERSON_ID_STORE_SECRET }`))?.data || {} })))),
-    maybe(() => Promise.all(moved('prefs').map(async(p) => ({ owner: p.owner, data: prefsWriteStored(await own(p, 'configmaps/prefs')) })))),
-    maybe(() => Promise.all(moved('automations').map(async(p) => {
+    maybe(() => Promise.all(persons.map(async(p) => {
+      const held = await own(p, `secrets/${ PERSON_ID_STORE_SECRET }`);
+
+      return held || ownAlone(p, 'secrets') ? { owner: p.owner, data: held?.data || {} } : null;
+    })).then(present)),
+    maybe(() => Promise.all(persons.map(async(p) => {
+      const held = await own(p, 'configmaps/prefs');
+
+      return held || ownAlone(p, 'prefs') ? { owner: p.owner, data: prefsWriteStored(held) } : null;
+    })).then(present)),
+    maybe(() => Promise.all(persons.map(async(p) => {
       const names = ((await own(p, 'configmaps'))?.items || []).map((c) => String(c.metadata?.name || '')).filter((name) => name.startsWith('automation-'));
-      // While undone, their old definitions too, by the name each copy takes (migrate-p2-automations.mjs's
-      // migrateP2AutomationsName): one there already is the same automation.
-      const old = !undone || !definitions ? [] : definitions.filter((c) => ownerOf(c.metadata?.labels, '') === p.owner)
-        .map((c) => migrateP2AutomationsTarget(String(c.metadata?.labels?.['dev.rancher.io/agent'] || String(c.metadata?.name || '').replace(/^dev-agent-/, '')))).filter(Boolean);
 
-      return { owner: p.owner, data: new Set([...names, ...old]).size };
-    }))),
+      return names.length || ownAlone(p, 'automations') ? { owner: p.owner, data: Object.fromEntries(names.map((name) => [name, 1])) } : null;
+    })).then(present)),
   ]);
-  const byOwner = (list) => Object.entries(list.reduce((sum, owner) => ({ ...sum, [owner]: (sum[owner] || 0) + 1 }), {})).map(([owner, data]) => ({ owner, data }));
-  // A store's or preference document's keys by owner: each moved person's own, with the old place's under them while
-  // undone. The value counted for a key in both is their own; Finish compares how many, not which.
-  const effective = (old, copied) => {
-    const was = new Map(migrateP1Effective(old, []).map((o) => [o.owner, o.data]));
+  /*
+   * Each copied kind as a Finish's merge leaves it (N=31), by each migration's own identity for an item: the person it
+   * copies the item to and the unit it copies it as (secret-store's migrateP2StoreGroup, a key of each person's stores
+   * together; person-docs' docsMigrationPrefsOwner, a field; automation-defs' migrateP2AutomationsPlace,
+   * `automation-<name>`, a definition with no owner going to the person adopted), over each merged person's own place
+   * (migrate-p2.mjs migrateP2Merge). What a migration leaves where it is, or whose person has no record to reach, is
+   * counted where it is. An old item copied to someone who reads its kind from their own place is not counted: that
+   * place alone is theirs (N=34).
+   */
+  // Rancher's users, for an owner that is not a local principal; unread, a local one is still told.
+  const users = await maybe(() => meUsers.get());
+  const reached = new Set((persons || []).map((p) => p.owner));
+  const adoptedOwner = (persons || []).find((p) => p.adoptedBy === 'person-adopt')?.owner || '';
+  const to = (owner) => (owner && reached.has(owner) ? owner : '');
+  const unmoved = (kind, items) => {
+    const gone = new Set((persons || []).filter((p) => ownAlone(p, kind)).map((p) => p.owner));
 
-    return migrateP1Effective(old, undone ? copied.map((c) => ({ owner: c.owner, data: { ...was.get(c.owner), ...c.data } })) : copied);
+    return items.filter((item) => !(item.to && gone.has(item.to)));
   };
-  const automations = definitions && newDefinitions && migrateP1Effective(byOwner(definitions.map((c) => ownerOf(c.metadata?.labels, ''))), newDefinitions).reduce((sum, d) => sum + d.data, 0);
+  const mergedStores = () => {
+    const { stores: grouped, unplaced } = migrateP2StoreGroup(stores, users);
+
+    return migrateP2Merge(unmoved('secrets', [
+      ...grouped.map((st) => ({ to: to(st.owner), owner: st.owner, units: st.data })),
+      ...unplaced.map((st) => ({ to: '', owner: ownerOf(st.metadata?.labels, String(st.metadata?.name || '').replace(/^dev-secrets-/, '')), units: st.data || {} })),
+    ]), newStores);
+  };
+  const mergedPrefs = () => migrateP2Merge(unmoved('prefs', prefs.map((p) => {
+    const owner = docsMigrationPrefsOwner(canonical, { name: p.name, labels: p.labels });
+
+    return { to: to(owner), owner: owner || ownerOf(p.labels, p.name.slice('dev-prefs-'.length)), units: p.fields };
+  })), newPrefs);
+  const mergedDefinitions = () => migrateP2Merge(unmoved('automations', definitions.map((c) => {
+    const place = migrateP2AutomationsPlace(c, users);
+    const owner = place.owner || adoptedOwner;
+
+    return { to: place.target ? to(owner) : '', owner: owner || ownerOf(c.metadata?.labels, ''), units: { [place.target || String(c.metadata?.name || '')]: 1 } };
+  })), newDefinitions);
+  const automations = definitions && newDefinitions && mergedDefinitions().reduce((sum, d) => sum + Object.keys(d.data).length, 0);
   // Phase 3's (P3.12): each person's agent sign-in and token where their pod reads them now, by the gate's list.
   const agent = persons && await maybe(async() => {
     const list = await personFinishRegistry.get();
@@ -13461,8 +13540,8 @@ async function systemCounts() {
     assistantMessages:   await maybe(() => total(places('artifacts', reviewStore()).map((root) => assistantDoc(readStoreDoc(assistantFile(root))).messages.length))),
     reviewDocuments:     await maybe(() => places('artifacts', reviewStore()).flatMap((root) => (fs.existsSync(root) ? dirs(root) : [])
       .filter((name) => /^(?:[\w.-]+__[\w.-]+-)?pr-\d+$/.test(name) && fs.existsSync(path.join(root, name, 'review'))))),
-    stores:              stores && newStores && effective(stores.map((st) => ({ owner: ownerOf(st.metadata?.labels, String(st.metadata?.name || '').replace(/^dev-secrets-/, '')), data: st.data || {} })), newStores),
-    prefs:               prefs && newPrefs && effective(prefs.map((p) => ({ owner: ownerOf(p.labels, p.name.slice('dev-prefs-'.length)), data: p.fields })), newPrefs).map((p) => ({ owner: p.owner, fields: p.data })),
+    stores:              stores && newStores && mergedStores(),
+    prefs:               prefs && newPrefs && mergedPrefs().map((p) => ({ owner: p.owner, fields: p.data })),
     unowned:             await countsUnowned(stores, prefs),
     agentLogin:          agent && agent.agentLogin,
     agentCredential:     agent && agent.agentCredential,
@@ -21599,10 +21678,15 @@ async function renderFleet() {
   return list ? new Map((list.items || []).map((c) => [c.metadata?.name, c.metadata?.namespace])) : null;
 }
 
-/** A render that wrote nothing and waits: noted, and for the setup a failure its step tries again. */
-function renderWaiting(name, why, detail) {
+/**
+ * A render that wrote nothing and waits: noted, and for the setup a failure its step tries again, unless `goOn`: a
+ * workspace whose pod is there already, which the setup carries on with as it is (R1: lte-pr-20073's setup retried its
+ * bundle step for an hour while its pod's new image could not reach the node). Its stamp is left, so the render check
+ * rolls the pod once the gate lets it.
+ */
+function renderWaiting(name, why, detail, { goOn = false } = {}) {
   renderNoted(name, why, 'waiting', detail);
-  if (why === 'setup') {
+  if (why === 'setup' && !goOn) {
     throw new Error(detail);
   }
 
@@ -21617,8 +21701,9 @@ function renderWaiting(name, why, detail) {
  * setup's render and the check's never write one Bundle twice. Answers `wrote` (a Bundle created,
  * replaced or removed), `stamped` (the Bundles already said it), `current`, `browser`, `gone`, or
  * `waiting`: nothing written and nothing stamped, for a values Secret not written yet (P1.7) or a pod the
- * tree-links gate will not restart yet (P1.9a). The setup's own render throws for that, so its step is
- * tried again; the render check asks again after RENDER_RETRY_MS.
+ * tree-links gate will not restart yet (P1.9a). The setup's own render throws for the Secret, so its step is
+ * tried again, and goes on past the gate with the pod already there (R1); the render check asks again after
+ * RENDER_RETRY_MS.
  */
 function wsRenderBundle(name, { why = 'setup', force = false, fleetOf } = {}) {
   return wsLocked(`render:${ name }`, async() => {
@@ -21670,6 +21755,7 @@ function wsRenderBundle(name, { why = 'setup', force = false, fleetOf } = {}) {
     const candidates = renderCandidates(fleet);
     const namespaces = [...new Set([...wanted.map((w) => w.namespace), ...candidates])];
     const helds = new Map();
+    let gated = null;
 
     // Every Bundle read and every restart asked about first, and written after (P1.9a): a workspace whose pod may
     // not restart yet gets none of the render, and keeps its stamp, so it is asked again.
@@ -21678,13 +21764,15 @@ function wsRenderBundle(name, { why = 'setup', force = false, fleetOf } = {}) {
       const want = wanted.find((w) => w.namespace === namespace);
 
       helds.set(namespace, held);
-      if (want && held && !renderSame(held, want.spec)) {
+      if (!gated && want && held && !renderSame(held, want.spec)) {
         const gate = await renderRollGate(treeLinksGate, app, instance, held, want.spec);
 
-        if (!gate.roll) {
-          return renderWaiting(name, why, `${ name } waits to restart its pod: ${ gate.why || gate.waiting }`);
-        }
+        gated = gate.roll ? null : gate;
       }
+    }
+    if (gated) {
+      // A setup goes on with the pod there is when every target has its Bundle; one still to make has no pod yet.
+      return renderWaiting(name, why, `${ name } waits to restart its pod: ${ gated.why || gated.waiting }`, { goOn: wanted.every((w) => helds.get(w.namespace)) });
     }
     for (const namespace of namespaces) {
       const url = `${ FLEET_BUNDLES(namespace) }/${ bundleName }`;
@@ -22379,7 +22467,8 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
   for (let tries = 1; (out.includes('CHECKOUT-PENDING') || out.includes('NO-CHECKOUT')) && tries < WS_CHECKOUT_TRIES; tries++) {
     say(ctx.pr ? 'waiting for the pull request to check out' : 'waiting for the clone');
     await new Promise((resolve) => setTimeout(resolve, WS_CHECKOUT_RETRY_MS));
-    out = String(await inWorkspacePod(target, workspace, script, true));
+    // Under the proof as the first try is: its fetch asks the credential service, which enforces it (R1).
+    out = String(await inWorkspacePod(target, workspace, script, true, { proof: true }));
   }
 
   if (!out.includes('CHECKOUT-OK') && !out.includes('NO-CHECKOUT')) {

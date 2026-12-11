@@ -326,6 +326,8 @@ function runnerRig({ holder = true } = {}) {
     releaseVerifyLook:     async() => {},
     releaseVerifyKick:     () => {},
     secretFromStores:      async(key) => ({ GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid' })[key] || '',
+    // No proof key, so the Job carries no release proof (R1): r1-release-proof.test.mjs makes one with a key.
+    wsProofKeys:           null,
     liveSlotBound:         async() => binding.value,
     callerOf:              async() => caller,
     // The person the Ship's proof names (multi-user P2.12): recorded on the entry, and the lock's.
@@ -830,7 +832,9 @@ function stepRepos() {
 
   /** One step's script as the Job runs it, with the scratch emptyDir as R and the stand-ins first on the PATH. */
   const run = (script, env) => sh(top, script, {
-    PATH: `${ bin }:${ process.env.PATH }`, REAL_NODE: process.execPath, REPO: 'octo-org/dev-extension', REMOTE: remote, PKG: 'dev-extension', KEEP: '10', REPO_URL: 'http://10.43.200.80', GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid', ...env,
+    PATH: `${ bin }:${ process.env.PATH }`, REAL_NODE: process.execPath, REPO: 'octo-org/dev-extension', REMOTE: remote, PKG: 'dev-extension', KEEP: '10', REPO_URL: 'http://10.43.200.80', GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid',
+    // Not the Job's own: a release run with a published image left it set for these, which took the image step.
+    WORKSPACE_IMAGE_REF: '', ...env,
   });
 
   return {

@@ -251,6 +251,14 @@ export async function credentialHelperMain(service, apiserver, saDir, kind = 'gi
   const host = process.env.KUBERNETES_SERVICE_HOST || 'kubernetes.default.svc';
   const base = apiserver || `https://${ host.includes(':') ? `[${ host }]` : host }:${ process.env.KUBERNETES_SERVICE_PORT || 443 }`;
   let minted = '';
+  // A release Job's proof (R1): dev-api mints it with the Job, and external-services-api takes it for git and whoami
+  // from a pod of that Job alone, so the token below is bound to this pod (the Job's downward API names it).
+  const carried = String(process.env.RELEASE_GIT_PROOF || '').trim();
+  const bound = process.env.RELEASE_POD_NAME ? {
+    boundObjectRef: {
+      apiVersion: 'v1', kind: 'Pod', name: String(process.env.RELEASE_POD_NAME), ...(process.env.RELEASE_POD_UID ? { uid: String(process.env.RELEASE_POD_UID) } : {}),
+    },
+  } : {};
 
   // A token for the service's audience alone, ten minutes long (the least the apiserver mints), used
   // for this one request: it is no use against the apiserver, and it is dropped with the process.
@@ -267,7 +275,7 @@ export async function credentialHelperMain(service, apiserver, saDir, kind = 'gi
       asked = await call(`${ base }/api/v1/namespaces/${ encodeURIComponent(namespace) }/serviceaccounts/${ encodeURIComponent(account) }/token`, {
         method:  'POST',
         headers: { authorization: `Bearer ${ own }`, 'content-type': 'application/json' },
-        payload: JSON.stringify({ apiVersion: 'authentication.k8s.io/v1', kind: 'TokenRequest', spec: { audiences: ['external-services-api'], expirationSeconds: 600 } }),
+        payload: JSON.stringify({ apiVersion: 'authentication.k8s.io/v1', kind: 'TokenRequest', spec: { audiences: ['external-services-api'], expirationSeconds: 600, ...bound } }),
         ca,
       });
     } catch (e) {
@@ -294,7 +302,7 @@ export async function credentialHelperMain(service, apiserver, saDir, kind = 'gi
     let asked;
 
     try {
-      asked = await call(`${ service }${ path }`, { method, headers: { authorization: `Bearer ${ minted }`, ...(body ? { 'content-type': 'text/plain' } : {}) }, payload: body });
+      asked = await call(`${ service }${ path }`, { method, headers: { authorization: `Bearer ${ minted }`, ...(carried ? { 'x-dev-proof': carried } : {}), ...(body ? { 'content-type': 'text/plain' } : {}) }, payload: body });
     } catch (e) {
       asked = {
         status: 0, version: 0, text: JSON.stringify({ error: e.message }),

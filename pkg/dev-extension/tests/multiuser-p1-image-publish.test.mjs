@@ -161,8 +161,8 @@ test('the release Job is handed the image by digest alone, and writes it into th
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
 
-    return spawnSync('bash', ['-c', `say() { echo "[release] $*"; }\nfail() { echo "[release] FAILED: $*"; exit 1; }\n${ block }`], {
-      cwd: top, encoding: 'utf8', env: { PATH: process.env.PATH, PKG: 'dev-extension', WORKSPACE_IMAGE_REF: ref },
+    return spawnSync('bash', ['-c', `say() { echo "[release] $*"; }\nfail() { echo "[release] FAILED: $*"; exit 1; }\n${ block }\necho "logs=$L"`], {
+      cwd: top, encoding: 'utf8', env: { PATH: process.env.PATH, PKG: 'dev-extension', WORKSPACE_IMAGE_REF: ref, L: '/release/logs' },
     });
   };
   const named = run("// head\nexport const WORKSPACE_IMAGE_RELEASED = '';\nexport const OTHER = 1;\n");
@@ -170,6 +170,7 @@ test('the release Job is handed the image by digest alone, and writes it into th
   assert.equal(named.status, 0, named.stdout + named.stderr);
   assert.equal(fs.readFileSync(file, 'utf8'), `// head\nexport const WORKSPACE_IMAGE_RELEASED = '${ ref }';\nexport const OTHER = 1;\n`);
   assert.match(named.stdout, /image: this release names ghcr\.io\/acme-co\/dev-workspace@sha256:d{64}/);
+  assert.match(named.stdout, /^logs=\/release\/logs$/m, 'the step leaves L, the logs folder the build writes into, as it was');
   const older = run('export const OTHER = 1;\n');
 
   assert.equal(older.status, 0);
