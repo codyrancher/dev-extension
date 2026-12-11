@@ -13,10 +13,11 @@
 // `finishUpdate` or `FINISH_UPDATE_`.
 
 /**
- * This release can put the steps back (R1). R2 reads only the new places, so it has no Undo, and its Failed state
- * offers Go back in its place (pm round 2 S6).
+ * Whether this release can put the steps back. R1 can; R2 reads only the new places, so it has no Undo, and its Failed
+ * state offers Go back in its place (pm round 2 S6; the designer's R2 captures review, R2-F2). This is R2: keep it
+ * false through every merge from mu/phase2 (multiuser-p2-finish.test.mjs pins it).
  */
-export const FINISH_UPDATE_UNDO = true;
+export const FINISH_UPDATE_UNDO = false;
 
 /** The kinds the sheet's tiles show, in order, with their words for one and for many. */
 export const FINISH_UPDATE_TILES = [
@@ -414,10 +415,14 @@ export function finishUpdateSheet(run) {
     const words = d ? FINISH_UPDATE_COUNT_WORDS[d.kind] || [d.kind, d.kind] : null;
     const which = d ? `${ finishUpdateCount(d.before, words[0], words[1]) } before, ${ d.after } now. ` : '';
 
+    // Without Undo (R2, R2-F2): put back by going back to the version before and undoing the step there, when there is
+    // one; with none, nothing to press, so no face and × is the way out.
+    const back = !undo && r.backTo ? ` To put it back, go back to ${ r.backTo } and undo this step there.` : '';
+
     blocks.push({
-      kind: 'status', state: 'warn', strong: true, text: 'Something is not where it was.', fix: undo ? `${ which }Undo puts everything back as it was. Nothing has been deleted.` : `${ which }Nothing has been deleted.`,
+      kind: 'status', state: 'warn', strong: true, text: 'Something is not where it was.', fix: undo ? `${ which }Undo puts everything back as it was. Nothing has been deleted.` : `${ which }Nothing has been deleted.${ back }`,
     });
-    out.face = undo ? { id: 'undo-confirmed', label: 'Undo' } : { id: 'close', label: 'Close' };
+    out.face = undo ? { id: 'undo-confirmed', label: 'Undo' } : r.backTo ? { id: 'go-back', label: `Go back to ${ r.backTo }…`, version: r.backTo } : null;
     break;
   }
   case 'failed':

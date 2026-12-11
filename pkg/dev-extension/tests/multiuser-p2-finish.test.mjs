@@ -13,7 +13,7 @@ import {
   finishUpdateSheet, finishUpdatePreview, finishUpdateTiles, finishUpdateTilesLine, finishUpdateChoice, finishUpdateAdopted, finishUpdateCountsDiffer, FINISH_UPDATE_UNDO_TITLE,
   finishUpdateLeft, finishUpdateHeld, finishUpdateNeedsOf, finishUpdateUndoable, finishUpdateFormFrom, finishUpdateVersion, finishUpdatePanel,
   finishUpdateCard, finishUpdateReadyLine, finishUpdateFinishedBy, FINISH_UPDATE_STATES, FINISH_UPDATE_SETUP_STATES,
-  finishUpdateWhole, FINISH_UPDATE_PREVIEW_VARIANTS,
+  finishUpdateWhole, FINISH_UPDATE_PREVIEW_VARIANTS, FINISH_UPDATE_UNDO,
 } from '../finish-update.mjs';
 import { releaseUpdatesView, releaseUpdatesFromIndex, releaseUpdatesAllCopy, RELEASE_UPDATES_PREVIEWS } from '../release-updates.mjs';
 import { releaseUpdatesPreviewFacts } from '../release-updates-previews.mjs';
@@ -42,13 +42,14 @@ function sheetWords(sheet) {
 }
 
 /** Every state of a form, as the previews draw it. */
-function everyState(form) {
+/** Each state's sheet; `undo` as R1 (true) or R2 (false), the release's own when left out. */
+function everyState(form, { undo } = {}) {
   return (form === 'setup' ? FINISH_UPDATE_SETUP_STATES : FINISH_UPDATE_STATES).map((state) => {
     const run = finishUpdatePreview(form === 'setup' ? `setup-${ state }` : state);
 
     assert.ok(run, `${ form } ${ state } has a preview`);
 
-    return { state, run, sheet: finishUpdateSheet(run) };
+    return { state, run, sheet: finishUpdateSheet(undo === undefined ? run : { ...run, undo }) };
   });
 }
 
@@ -66,7 +67,8 @@ function everyLabel() {
 }
 
 test('each state of the sheet says design 2.1\'s words, in its update form', () => {
-  const by = Object.fromEntries(everyState('needed').map(({ state, sheet }) => [state, sheet]));
+  // R1's words, Undo's included: the sheet is mu/phase2's too. R2's own are 'R2 has no Undo' below (R2-F2).
+  const by = Object.fromEntries(everyState('needed', { undo: true }).map(({ state, sheet }) => [state, sheet]));
   const words = (state) => sheetWords(by[state]).join('\n');
 
   assert.equal(by.planned.title, 'Finish the update');
@@ -112,7 +114,7 @@ test('each state of the sheet says design 2.1\'s words, in its update form', () 
   assert.match(words('failed'), /The update stopped at step 3 of 5\.[\s\S]*Nothing was lost\. Try again carries on from step 3\./);
   assert.equal(by.failed.face.label, 'Try again');
   assert.deepEqual(by.failed.caret, [{ id: 'undo', label: 'Undo the steps that finished' }]);
-  assert.deepEqual(finishUpdateSheet({ ...finishUpdatePreview('failed'), failedAt: 1 }).caret, by.failed.caret, 'at any step');
+  assert.deepEqual(finishUpdateSheet({ ...finishUpdatePreview('failed'), failedAt: 1, undo: true }).caret, by.failed.caret, 'at any step');
   // The Undo states are a sheet of their own (the designer's captures review, M3).
   for (const state of ['undo', 'undoing', 'undone', 'undo-failed']) {
     assert.equal(by[state].title, FINISH_UPDATE_UNDO_TITLE, state);
@@ -345,11 +347,11 @@ test('the bell: one Needs you item with the update\'s words, or the setup form\'
   assert.equal(setup.face.label, 'Finish setting up');
 });
 
-test('after an update\'s Finish, R1 offers Undo in the version section\'s caret; after a setup\'s, nothing does, and the section is up to date', () => {
+test('after an update\'s Finish, R2 offers no Undo in the version section\'s caret (R2-F2); after a setup\'s, nothing does either, and the section is up to date', () => {
   const after = releaseUpdatesView(releaseUpdatesPreviewFacts('finished-undo', {}));
 
   assert.equal(after.state, 'current');
-  assert.ok(after.caret.some((r) => r.id === 'finish-undo' && r.label === 'Undo finishing the update…'));
+  assert.ok(!after.caret.some((r) => r.id === 'finish-undo'), 'R2 has no Undo');
   assert.ok(after.caret.some((r) => r.id === 'go-back'), 'Go back stays after Finish too');
   // A setup's Finish (person-adopt's report says `setup`): every step applied, the section is `current`, and no Undo.
   const migrations = releaseUpdatesPreviewFacts('finished-undo', {}).migrations.map((e) => (e.name === 'person-adopt' ? { ...e, setup: true } : e));
@@ -362,7 +364,7 @@ test('after an update\'s Finish, R1 offers Undo in the version section\'s caret;
   assert.equal(finishUpdateFormFrom(migrations, null), 'setup');
 });
 
-test('after an update\'s Finish, R1 keeps Undo in the caret while the next version is offered, after Version history as with none (M7, N=19)', () => {
+test('after an update\'s Finish, R2 has no Undo in the caret while the next version is offered either (M7, N=19; R2-F2)', () => {
   const applied = releaseUpdatesPreviewFacts('finished-undo', {}).migrations;
   const labels = (view) => view.caret.map((r) => r.label || '|');
   const none = releaseUpdatesView({ ...releaseUpdatesPreviewFacts('finished-undo', {}), migrations: applied });
@@ -370,14 +372,9 @@ test('after an update\'s Finish, R1 keeps Undo in the caret while the next versi
 
   assert.equal(offered.state, 'available');
   assert.equal(offered.face.label, 'Update to 0.3.871');
-  assert.deepEqual(labels(offered), ['Not now', 'Check for updates', 'Version history', 'Undo finishing the update…', '|', 'Go back to 0.3.869…']);
-  // The same place as without an offer: right after Version history, before Go back's group.
-  const after = (view) => labels(view)[labels(view).indexOf('Version history') + 1];
-
-  assert.equal(after(none), 'Undo finishing the update…');
-  assert.equal(after(offered), 'Undo finishing the update…');
-  // Paused, with the next version in the caret: still there.
-  assert.ok(labels(releaseUpdatesView({ ...releaseUpdatesPreviewFacts('paused', {}), migrations: applied })).includes('Undo finishing the update…'));
+  assert.deepEqual(labels(offered), ['Not now', 'Check for updates', 'Version history', '|', 'Go back to 0.3.869…']);
+  assert.ok(!labels(none).includes('Undo finishing the update…'));
+  assert.ok(!labels(releaseUpdatesView({ ...releaseUpdatesPreviewFacts('paused', {}), migrations: applied })).includes('Undo finishing the update…'));
   // Before Finish, after a setup's Finish, and for a member: no Undo with an offer either.
   const before = releaseUpdatesView({ ...releaseUpdatesPreviewFacts('finish-available', {}), migrations: releaseUpdatesPreviewFacts('finish-available', {}).migrations });
   const setup = releaseUpdatesView({ ...releaseUpdatesPreviewFacts('finish-available', {}), migrations: applied.map((e) => (e.name === 'person-adopt' ? { ...e, setup: true } : e)) });
@@ -389,7 +386,36 @@ test('after an update\'s Finish, R1 keeps Undo in the caret while the next versi
   // Mutation: the available caret without undoFinish, and the offered asserts fail.
 });
 
-test('R2 has no Undo:its Failed state offers Go back in its place when there is an earlier version, and nothing when there is not', () => {
+test('R2 has no Undo: its Failed state offers Go back in its place when there is an earlier version, and nothing when there is not', () => {
+  // R2's own pin, so a merge from mu/phase2 cannot turn Undo back on (R2-F2).
+  assert.equal(FINISH_UPDATE_UNDO, false);
+  assert.equal(finishUpdateUndoable(releaseUpdatesPreviewFacts('finished-undo', {}).migrations), false);
+  // No state of R2's sheet offers Undo, as its face or in its caret; Undo's own states are never reached.
+  for (const { state, sheet } of everyState('needed', { undo: false }).filter((s) => !s.state.startsWith('undo'))) {
+    assert.ok(![sheet.face, ...sheet.caret].some((r) => /^undo/.test(r?.id || '')), state);
+  }
+  // Done: "Finished" with no caret.
+  const done = finishUpdateSheet({ ...finishUpdatePreview('done'), undo: false });
+
+  assert.deepEqual(done.caret, []);
+  assert.equal(done.doneLabel, 'Finished');
+  // Counts differ, with an earlier version: go back there and undo the step; its face opens Go back, with no caret.
+  const differ = finishUpdateSheet({ ...finishUpdatePreview('counts-differ'), undo: false, backTo: '0.3.10028' });
+
+  assert.deepEqual(differ.blocks, [{
+    kind: 'status', state: 'warn', strong: true, text: 'Something is not where it was.', fix: '214 notes before, 213 now. Nothing has been deleted. To put it back, go back to 0.3.10028 and undo this step there.',
+  }]);
+  assert.deepEqual(differ.face, { id: 'go-back', label: 'Go back to 0.3.10028…', version: '0.3.10028' });
+  assert.deepEqual(differ.caret, []);
+  // With none: no face at all, × is the way out.
+  const alone = finishUpdateSheet({ ...finishUpdatePreview('counts-differ'), undo: false, backTo: '' });
+
+  assert.equal(alone.blocks[0].fix, '214 notes before, 213 now. Nothing has been deleted.');
+  assert.equal(alone.face, null);
+  const vue = fs.readFileSync(path.join(here, '..', 'components/version/FinishUpdateSheet.vue'), 'utf8');
+
+  assert.match(vue, /<template\n\s+v-if="sheet\.face"\n\s+#footer\n\s+>/);
+  assert.match(vue, /this\.\$emit\('go-back', \[this\.sheet\.face, \.\.\.this\.sheet\.caret\]\.find\(\(row\) => row\?\.id === 'go-back'\)\);/);
   const failed = finishUpdateSheet({ ...finishUpdatePreview('failed'), undo: false });
 
   assert.deepEqual(failed.caret, [{ id: 'go-back', label: 'Go back to 0.3.899…', version: '0.3.899' }]);
@@ -1017,7 +1043,8 @@ test('both version sheets end in ConnectSheet\'s footer: one split button, full 
   // The designer's captures review, M1: SetupAction is a card's foot; in a sheet's footer its raised bar drew a box
   // around the face and kept it as wide as its label on a phone.
   for (const file of ['components/version/FinishUpdateSheet.vue', 'components/version/GoBackSheet.vue', 'components/connect/ConnectSheet.vue']) {
-    const footer = read(file).match(/<template #footer>([\s\S]*?)<\/template>/)[1];
+    // Finish's footer is drawn only with a face (R2-F2: R2's counts-differ with nowhere to go back has none).
+    const footer = read(file).match(/<template(?:\n\s+v-if="sheet\.face"\n\s+)? ?#footer\n?\s*>([\s\S]*?)<\/template>/)[1];
 
     assert.doesNotMatch(footer, /SetupAction|StickyBar/, file);
     assert.match(footer, /<Row\n\s+justify="end"\n\s+fill\n\s+>\n\s+(<!--[^\n]*-->\n\s+)?<UiSplitButton\n/, file);
