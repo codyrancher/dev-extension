@@ -20698,10 +20698,15 @@ async function renderFleet() {
   return list ? new Map((list.items || []).map((c) => [c.metadata?.name, c.metadata?.namespace])) : null;
 }
 
-/** A render that wrote nothing and waits: noted, and for the setup a failure its step tries again. */
-function renderWaiting(name, why, detail) {
+/**
+ * A render that wrote nothing and waits: noted, and for the setup a failure its step tries again, unless `goOn`: a
+ * workspace whose pod is there already, which the setup carries on with as it is (R1: lte-pr-20073's setup retried its
+ * bundle step for an hour while its pod's new image could not reach the node). Its stamp is left, so the render check
+ * rolls the pod once the gate lets it.
+ */
+function renderWaiting(name, why, detail, { goOn = false } = {}) {
   renderNoted(name, why, 'waiting', detail);
-  if (why === 'setup') {
+  if (why === 'setup' && !goOn) {
     throw new Error(detail);
   }
 
@@ -20716,8 +20721,9 @@ function renderWaiting(name, why, detail) {
  * setup's render and the check's never write one Bundle twice. Answers `wrote` (a Bundle created,
  * replaced or removed), `stamped` (the Bundles already said it), `current`, `browser`, `gone`, or
  * `waiting`: nothing written and nothing stamped, for a values Secret not written yet (P1.7) or a pod the
- * tree-links gate will not restart yet (P1.9a). The setup's own render throws for that, so its step is
- * tried again; the render check asks again after RENDER_RETRY_MS.
+ * tree-links gate will not restart yet (P1.9a). The setup's own render throws for the Secret, so its step is
+ * tried again, and goes on past the gate with the pod already there (R1); the render check asks again after
+ * RENDER_RETRY_MS.
  */
 function wsRenderBundle(name, { why = 'setup', force = false, fleetOf } = {}) {
   return wsLocked(`render:${ name }`, async() => {
@@ -20769,6 +20775,7 @@ function wsRenderBundle(name, { why = 'setup', force = false, fleetOf } = {}) {
     const candidates = renderCandidates(fleet);
     const namespaces = [...new Set([...wanted.map((w) => w.namespace), ...candidates])];
     const helds = new Map();
+    let gated = null;
 
     // Every Bundle read and every restart asked about first, and written after (P1.9a): a workspace whose pod may
     // not restart yet gets none of the render, and keeps its stamp, so it is asked again.
@@ -20777,13 +20784,15 @@ function wsRenderBundle(name, { why = 'setup', force = false, fleetOf } = {}) {
       const want = wanted.find((w) => w.namespace === namespace);
 
       helds.set(namespace, held);
-      if (want && held && !renderSame(held, want.spec)) {
+      if (!gated && want && held && !renderSame(held, want.spec)) {
         const gate = await renderRollGate(treeLinksGate, app, instance, held, want.spec);
 
-        if (!gate.roll) {
-          return renderWaiting(name, why, `${ name } waits to restart its pod: ${ gate.why || gate.waiting }`);
-        }
+        gated = gate.roll ? null : gate;
       }
+    }
+    if (gated) {
+      // A setup goes on with the pod there is when every target has its Bundle; one still to make has no pod yet.
+      return renderWaiting(name, why, `${ name } waits to restart its pod: ${ gated.why || gated.waiting }`, { goOn: wanted.every((w) => helds.get(w.namespace)) });
     }
     for (const namespace of namespaces) {
       const url = `${ FLEET_BUNDLES(namespace) }/${ bundleName }`;
