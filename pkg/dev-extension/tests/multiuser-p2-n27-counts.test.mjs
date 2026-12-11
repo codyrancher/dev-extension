@@ -16,6 +16,7 @@ import {
   MIGRATE_P2_DOCS, MIGRATE_P2_DOCS_BY, MIGRATE_P2_DOCS_DEFAULTS, MIGRATE_P2_DOCS_SKILL_KEYS,
 } from '../dev-api/migrate-p2-docs.mjs';
 import { migrateP2AutomationsTarget } from '../dev-api/migrate-p2-automations.mjs';
+import { migrateP2PersonMerged } from '../dev-api/migrate-p2-person.mjs';
 import { prefsWriteStored } from '../dev-api/prefs-writes.mjs';
 import { personScopeActive, personScopeAdopted } from '../dev-api/person-scope.mjs';
 import {
@@ -188,6 +189,7 @@ function world({
     migrateP1Effective,
     migrateP1Counts,
     migrateP2AutomationsTarget,
+    migrateP2PersonMerged,
     personIdOf,
     personIdNamespace,
     personIdCanonical,
@@ -224,9 +226,12 @@ function world({
   });
   const recordA = `/api/v1/namespaces/${ nsA }/configmaps/person`;
 
-  /** Finish again, as far as preferences go: person-adopt makes A's record active and adopted, then person-docs. */
-  async function finish() {
-    objects.set(recordA, recordOf('u-a', { state: 'active', adoptedBy: 'person-adopt' }));
+  /**
+   * Finish again, as far as preferences go: person-adopt makes A's record active and adopted (or `adopt` does what it
+   * does to the records), then person-docs.
+   */
+  async function finish(adopt = () => objects.set(recordA, recordOf('u-a', { state: 'active', adoptedBy: 'person-adopt' }))) {
+    adopt();
     const planned = await runner.plan('person-docs');
 
     await runner.apply('person-docs', { hash: planned.body.hash });
@@ -271,7 +276,7 @@ function world({
     }
   }
   const w0 = {
-    objects, systemCounts, finish, undo, copyRest, movedC, nsC,
+    objects, systemCounts, finish, undo, copyRest, movedC, nsC, nsA, recordA,
   };
 
   return w0;
@@ -431,4 +436,87 @@ test('N=28: while undone, someone with no copy of their own is counted in the ol
   assert.deepEqual(before.counts.preferences[C], ['seen', 'theme']);
   assert.equal(before.counts.secretStores?.[C], undefined, 'no store anywhere: not counted as an empty one');
   assert.equal(before.counts.automations, 0);
+});
+
+test('N=30: Finish, A writes a field in A\'s own place, an Undo that restores A\'s record, Finish: the check passes ("14 saved preferences before, 15 now")', async() => {
+  const w = world({ old: { theme: 'dark' } });
+
+  await w.finish();
+  // A's page saves notesBackup where A reads it while Finish is applied: A's own place.
+  const ownA = `/api/v1/namespaces/${ w.nsA }/configmaps/prefs`;
+
+  w.objects.set(ownA, { ...w.objects.get(ownA), data: { 'prefs.json': JSON.stringify({ ...prefsWriteStored(w.objects.get(ownA)), notesBackup: 'daily' }) } });
+  await w.undo();
+  assert.equal(personRecordParse(w.objects.get(w.recordA)).state, 'restored');
+  const before = await w.systemCounts();
+
+  assert.deepEqual(before.counts.preferences[A], ['notesBackup', 'seen', 'theme'], 'the field in A\'s own place, which the next Finish keeps');
+  await w.finish();
+  assert.equal(prefsWriteStored(w.objects.get(ownA)).notesBackup, 'daily', 'the merge kept it');
+  const after = await w.systemCounts();
+
+  assert.deepEqual(after.counts.preferences, before.counts.preferences);
+  assert.equal(finishUpdateCountsDiffer(before, after), null);
+  // Mutations: count `personScopeActive` records again, or leave the restored adopted record out of
+  // migrateP2PersonMerged - the count before misses notesBackup.
+});
+
+test('N=30: the count reads exactly the own places the next Finish\'s merge reads, whatever state A\'s record is in', async() => {
+  // What person-adopt does to A's record at the next Finish (migrate-p2-person.mjs): an active one stays; one it wrote
+  // and an Undo restored is made active; a removed one is never offered and stays removed; with none, A is adopted
+  // into a new record, whose own place holds nothing yet.
+  const states = {
+    active:   { record: { state: 'active', adoptedBy: 'person-adopt', moved: ['prefs'] }, adopt: (r) => r },
+    restored: { record: { state: 'restored', adoptedBy: 'person-adopt' }, adopt: (r) => ({ ...r, state: 'active' }) },
+    removed:  { record: { state: 'removed', adoptedBy: 'person-adopt' }, adopt: (r) => r },
+    none:     { record: null, adopt: () => ({ state: 'active', adoptedBy: 'person-adopt' }) },
+  };
+
+  for (const [state, { record, adopt }] of Object.entries(states)) {
+    const w = world({ old: { theme: 'dark' }, own: { theme: 'dark', focus: 'on' }, copied: { theme: short('"dark"') } });
+    const ownA = `/api/v1/namespaces/${ w.nsA }/configmaps/prefs`;
+
+    if (record) {
+      w.objects.set(w.recordA, recordOf('u-a', record));
+    } else {
+      w.objects.delete(w.recordA);
+      w.objects.delete(ownA);
+    }
+    // Whose own preferences were read and held something, as each first read found them (a merge reads back what it
+    // wrote).
+    const read = new Set();
+    const seen = new Set();
+    const has = w.objects.has.bind(w.objects);
+
+    w.objects.has = (at) => {
+      const found = has(at);
+      const own = /^\/api\/v1\/namespaces\/(dev-u-[^/]+)\/configmaps\/prefs$/.exec(at);
+
+      if (own && !seen.has(own[1])) {
+        seen.add(own[1]);
+        if (found) {
+          read.add(own[1]);
+        }
+      }
+
+      return found;
+    };
+    await w.systemCounts();
+    const counted = [...read].sort();
+
+    read.clear();
+    seen.clear();
+    await w.finish(() => {
+      const now = w.objects.has(w.recordA) ? personRecordParse(w.objects.get(w.recordA)) : null;
+
+      w.objects.set(w.recordA, recordOf('u-a', adopt(now || {})));
+    });
+    const merged = [...read].sort();
+
+    assert.deepEqual(counted, merged, `A's record ${ state }`);
+    assert.ok(merged.includes(w.nsC), `C's own place is read either way (${ state })`);
+    assert.equal(merged.includes(w.nsA), state === 'active' || state === 'restored', `A's own place (${ state })`);
+  }
+  // Mutation: count `personScopeActive` records again - `restored` fails. Mutation: merge a removed record too
+  // (`|| r.state === 'removed'`) - `removed` fails.
 });

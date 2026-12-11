@@ -29,6 +29,7 @@
 //   users()          Rancher's users (`{ items }`)
 //   review(spec)     a SubjectAccessReview's status
 //   instances()      the AppInstances (`{ items }`), for their owner labels
+//   apps()           Apps Plus's Apps (`{ items }`), for which AppInstances are workspaces (the Workspaces tile)
 //   namespace        where the stores and preference documents are, dev-system
 //   nothing()        whether there is nothing to adopt (server.mjs's rule for GET /me's `finish`)
 //   owners()         the owners migration's deps, for whose each workspace, conversation and automation becomes (optional)
@@ -71,9 +72,50 @@ export async function migrateP2PersonRecords(k8s) {
   return { records: personRecordsFrom(configMaps?.items || [], namespaces?.items || []), namespaces: new Set((namespaces?.items || []).map((ns) => ns?.metadata?.name)) };
 }
 
+/**
+ * What makes an App a workspace's, as the page reads it (apps.ts appFrom): the label `dev.rancher.io/kind: workspace`
+ * (config/constants.ts APP_KIND_LABEL, APP_KIND_WORKSPACE), or a name the workspace App went by
+ * (LEGACY_WORKSPACE_APPS). This file cannot import the page's TypeScript, so a test holds these to it.
+ */
+export const MIGRATE_P2_PERSON_WORKSPACE_APPS = { label: 'dev.rancher.io/kind', value: 'workspace', legacy: ['rancher-workspace'] };
+
+/**
+ * Whether an AppInstance is a row of the Workspaces page (workspace-inventory.mjs isWorkspaceRow over the page's
+ * Apps): its App is a workspace App, a name one went by, or gone. A dashboard preview or a share is not. `apps` is Apps
+ * Plus's list of Apps.
+ */
+export function migrateP2PersonWorkspaceRow(instance, apps) {
+  const { label, value, legacy } = MIGRATE_P2_PERSON_WORKSPACE_APPS;
+  const name = String(instance?.spec?.app || '');
+  const app = (apps?.items || []).find((a) => a?.metadata?.name === name);
+
+  return legacy.includes(name) || !app || app.metadata?.labels?.[label] === value || legacy.includes(String(app.metadata?.name || ''));
+}
+
 /** The user person-adopt made active, or ''. */
 function migrateP2PersonAdopted(records) {
   return [...records.values()].find((r) => personRecordActive(r) && r.adoptedBy === MIGRATE_P2_PERSON_NAME)?.userId || '';
+}
+
+/**
+ * A record this migration wrote and an Undo restored: the only record its plan offers again, and its apply makes it
+ * active again.
+ */
+export function migrateP2PersonReadopted(record) {
+  return record?.adoptedBy === MIGRATE_P2_PERSON_NAME && record?.state === 'restored';
+}
+
+/**
+ * The records whose own places a Finish's copies (person-docs, secret-store, automation-defs) merge into, of `records`
+ * (a list or a Map): each active one, and while nobody is adopted, the one this migration restored, which its apply
+ * makes active before any copy runs. A removed record is never one. /system/counts takes its snapshot's people from
+ * here (N=30), so the count and the merge read the same places.
+ */
+export function migrateP2PersonMerged(records) {
+  const list = [...(records instanceof Map ? records.values() : records || [])];
+  const adopted = list.some((r) => personRecordActive(r) && r.adoptedBy === MIGRATE_P2_PERSON_NAME);
+
+  return list.filter((r) => personRecordActive(r) || (!adopted && migrateP2PersonReadopted(r)));
 }
 
 /**
@@ -156,15 +198,22 @@ async function migrateP2PersonAdopts(deps, { userId, users, instances }) {
   const maybe = (load) => Promise.resolve().then(load).catch(() => null);
   // `true` for what goes to whoever is adopted; else whether the owner it keeps or gets is this person.
   const theirs = (named) => (named ? !!userId && personIdOf(named, users) === userId : true);
-  const owners = await maybe(() => deps.owners?.());
+  const [owners, apps] = await Promise.all([maybe(() => deps.owners?.()), maybe(() => deps.apps?.())]);
   const counts = { notes: await maybe(() => deps.legacyNotes?.()) };
-  const workspaces = (instances?.items || []).filter((i) => {
+  // The rows the Workspaces page lists (design review R2-F1): a preview or a share beside a workspace carries its
+  // workspace label too, and is not one. Without the Apps nothing is said, rather than a number the page won't show.
+  const workspaces = apps && (instances?.items || []).filter((i) => {
     const name = String(i?.metadata?.name || '');
 
-    return name && i.metadata.labels?.['dev.rancher.io/workspace'] === name && !MIGRATE_P2_OWNERS_CLUSTER_WIDE.includes(name);
+    return name && i.metadata.labels?.['dev.rancher.io/workspace'] === name && !MIGRATE_P2_OWNERS_CLUSTER_WIDE.includes(name) && migrateP2PersonWorkspaceRow(i, apps);
   });
 
-  counts.workspaces = workspaces.filter((i) => theirs(String(i.metadata.labels?.['dev.rancher.io/owner'] || ''))).length;
+  // A's own, by any name of theirs. One with no owner is every person's to see, so it is nobody's to take over (R2-F1).
+  counts.workspaces = workspaces && workspaces.filter((i) => {
+    const owner = String(i.metadata.labels?.['dev.rancher.io/owner'] || '');
+
+    return !!owner && theirs(owner);
+  }).length;
   for (const kind of (owners?.kinds || []).filter((k) => MIGRATE_P2_PERSON_TILES.includes(k.kind))) {
     const records = await maybe(() => kind.list());
 
@@ -208,7 +257,7 @@ async function migrateP2PersonPlan(deps) {
   const offerable = async(id) => {
     const record = records.get(id);
 
-    return (await admin(id)) === true && (!record || (record.adoptedBy === MIGRATE_P2_PERSON_NAME && record.state === 'restored'));
+    return (await admin(id)) === true && (!record || migrateP2PersonReadopted(record));
   };
   const describe = (id) => {
     const user = byId.get(id);
