@@ -131,13 +131,15 @@ export const meNow = { record: null, known: false, finish: '' };
 `);
   fs.writeFileSync(path.join(dir, 'state-stub.mjs'), 'export const markFinish = (form) => globalThis.undoRig.marked.push(form);\n');
   fs.writeFileSync(path.join(dir, 'memory-stub.mjs'), 'export const readKept = () => \'\';\nexport const writeKept = () => {};\n');
+  fs.writeFileSync(path.join(dir, 'calls-stub.mjs'), 'export const setFinishProbe = (probe) => { globalThis.undoRig.finishProbe = probe; };\n');
   for (const file of ['finish-update.mjs', 'me-record.mjs']) {
     fs.copyFileSync(path.join(PKG, file), path.join(dir, file));
   }
   fs.writeFileSync(path.join(dir, 'finish-update.ts'), read('finish-update.ts')
     .replace("import { reactive } from 'vue';", 'const reactive = <T>(o: T): T => o;')
-    .replace("from './api'", "from './api-stub.mjs'").replace("from './install-state'", "from './state-stub.mjs'").replace("from './page-memory.mjs'", "from './memory-stub.mjs'")
-    .replace('const FINISH_POLL_MS = 1500;', 'const FINISH_POLL_MS = 1;'));
+    .replace("from './api'", "from './api-stub.mjs'").replace("from './install-state'", "from './state-stub.mjs'").replace("from './page-memory.mjs'", "from './memory-stub.mjs'").replace("from './page-calls'", "from './calls-stub.mjs'")
+    .replace('const FINISH_POLL_MS = 1500;', 'const FINISH_POLL_MS = 1;')
+    .replace('const FINISH_UNCLEAR_PAUSE_MS = [500, 1000, 2000, 4000, 8000, 15_000];', 'const FINISH_UNCLEAR_PAUSE_MS = [1, 1, 1, 1, 1, 1];'));
   const run = await import(pathToFileURL(path.join(dir, 'finish-update.ts')).href);
 
   return { it, run, done: () => fs.rmSync(dir, { recursive: true, force: true }) };

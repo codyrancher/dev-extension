@@ -167,6 +167,16 @@ export function setReleaseInstallProbe(probe: () => Any): void {
   releaseInstallProbe = probe;
 }
 
+/**
+ * What `window.__devCalls.finish()` answers: finish-update.ts says how this tab's Finish run stands and each call of it
+ * that failed or answered unclearly, with why (N=27), so a stop can be told from one call that failed through the proxy.
+ */
+let finishProbe: (() => Any) | null = null;
+
+export function setFinishProbe(probe: () => Any): void {
+  finishProbe = probe;
+}
+
 /** What kind of socket a URL opens. */
 function socketKind(url: string): string {
   if (/\/exec\?/.test(url)) {
@@ -254,4 +264,6 @@ export function countPageCalls(): void {
   w.__devCalls.pin = () => releasePinProbe?.() ?? null;
   // Live dev Phase 5c: what this tab did about the runner's releases (setReleaseInstallProbe).
   w.__devCalls.install = () => releaseInstallProbe?.() ?? null;
+  // Multi-user phase 2, N=27: this tab's Finish run and the calls of it that failed (setFinishProbe).
+  w.__devCalls.finish = () => finishProbe?.() ?? null;
 }

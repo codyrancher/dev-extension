@@ -500,6 +500,11 @@ async function runRig({ setup = false, failAt = '', conflictOnce = '', candidate
   const names = ['grants', 'person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'];
   const it = {
     calls: [], marked: [], conflicted: false, failAt,
+    // A step's reads that fail through the proxy, in order (N=27): `error` a 502, `empty` a 200 whose body is not JSON
+    // (devFetch reads it as `{}`), `other` some other object, `wrong` another step's state, and `ok` a read that goes
+    // through. `runningReads`: how many reads that go through still find the step running. And a press whose answer
+    // is lost, after it reached dev-api (`after`) or before (`before`).
+    flaky: {}, runningReads: {}, pressFails: {},
     entries: Object.fromEntries(names.map((name) => [name, {
       name, label: `${ name } label`, applied: name === 'grants', running: null, setup: false, count: null, results: {}, empty: setup && name !== 'person-adopt',
     }])),
@@ -529,9 +534,24 @@ async function runRig({ setup = false, failAt = '', conflictOnce = '', candidate
     }
     const m = /^\/system\/migrations\/([a-z-]+)(\/(plan|apply|restore))?(\?verify=1)?$/.exec(p);
     const e = it.entries[m[1]];
+    const flaky = !m[2] && !m[4] ? it.flaky[e.name]?.shift() : '';
 
+    if (flaky === 'error') {
+      throw Object.assign(new Error('Bad Gateway'), { status: 502 });
+    }
+    if (flaky === 'empty') {
+      return {};
+    }
+    if (flaky === 'other') {
+      return { name: e.name, kind: 'Status' };
+    }
+    if (flaky === 'wrong') {
+      return entryOut({ ...it.entries.grants, applied: false });
+    }
     if (!m[2]) {
-      if (e.running) {
+      if (e.running && it.runningReads[e.name] > 0) {
+        it.runningReads[e.name]--;
+      } else if (e.running) {
         e.running = null;
         const id = itemId(e.name);
 
@@ -573,7 +593,12 @@ async function runRig({ setup = false, failAt = '', conflictOnce = '', candidate
     }
     if (m[3] === 'apply') {
       const body = JSON.parse(init.body);
+      const lost = it.pressFails[e.name];
 
+      delete it.pressFails[e.name];
+      if (lost === 'before') {
+        throw Object.assign(new Error('Bad Gateway'), { status: 502 });
+      }
       it.applied = [...(it.applied || []), { name: e.name, ...body }];
       // As the runner's apply does: the pick, else the person the plan's item names.
       e.person = e.name === 'person-adopt' ? body.person || e.planned?.items?.[0]?.userId || '' : '';
@@ -583,6 +608,9 @@ async function runRig({ setup = false, failAt = '', conflictOnce = '', candidate
       }
       e.running = { kind: 'apply' };
       e.pending = 'apply';
+      if (lost === 'after') {
+        throw Object.assign(new Error('Gateway Timeout'), { status: 504 });
+      }
 
       return { name: e.name, hash: body.hash, started: true };
     }
@@ -602,13 +630,15 @@ export const meNow = { record: null, known: false, finish: '' };
 `);
   fs.writeFileSync(path.join(dir, 'state-stub.mjs'), 'export const markFinish = (form) => globalThis.finishRig.marked.push(form);\n');
   fs.writeFileSync(path.join(dir, 'memory-stub.mjs'), 'export const readKept = () => \'\';\nexport const writeKept = () => {};\n');
+  fs.writeFileSync(path.join(dir, 'calls-stub.mjs'), 'export const setFinishProbe = (probe) => { globalThis.finishRig.finishProbe = probe; };\n');
   for (const file of ['finish-update.mjs', 'me-record.mjs']) {
     fs.copyFileSync(path.join(PKG, file), path.join(dir, file));
   }
   const source = read('finish-update.ts')
     .replace("import { reactive } from 'vue';", 'const reactive = <T>(o: T): T => o;')
-    .replace("from './api'", "from './api-stub.mjs'").replace("from './install-state'", "from './state-stub.mjs'").replace("from './page-memory.mjs'", "from './memory-stub.mjs'")
-    .replace('const FINISH_POLL_MS = 1500;', 'const FINISH_POLL_MS = 1;');
+    .replace("from './api'", "from './api-stub.mjs'").replace("from './install-state'", "from './state-stub.mjs'").replace("from './page-memory.mjs'", "from './memory-stub.mjs'").replace("from './page-calls'", "from './calls-stub.mjs'")
+    .replace('const FINISH_POLL_MS = 1500;', 'const FINISH_POLL_MS = 1;')
+    .replace('const FINISH_UNCLEAR_PAUSE_MS = [500, 1000, 2000, 4000, 8000, 15_000];', 'const FINISH_UNCLEAR_PAUSE_MS = [1, 1, 1, 1, 1, 1];');
 
   fs.writeFileSync(path.join(dir, 'finish-update.ts'), source);
   const run = await import(pathToFileURL(path.join(dir, 'finish-update.ts')).href);
@@ -793,6 +823,139 @@ test('the run: stopped at step 4 and opened again, it plans the two steps left a
   } finally {
     done();
   }
+});
+
+test('N=27: a read of step 5 that fails through the proxy, or answers something that is not its state, is read again, and a Finish the server finished finishes', async() => {
+  const { it, run, done } = await runRig();
+  const words = () => sheetWords(finishUpdateSheet(run.finishRun)).join('\n');
+
+  try {
+    await run.planFinish();
+    // Step 5's first reads after its press: a 502, a body that is not JSON, and an object that is not its state.
+    it.flaky['automation-defs'] = ['error', 'empty', 'other', 'wrong', 'wrong'];
+    await run.pressFinish();
+    assert.equal(run.finishRun.state, 'done', words());
+    assert.match(words(), /The update is finished\./);
+    assert.doesNotMatch(words(), /stopped/);
+    assert.deepEqual(it.applied.map((a) => a.name), ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'], 'each pressed once');
+    assert.deepEqual(it.marked, [''], 'and the gate lifts');
+    // window.__devCalls.finish() names each call that failed, and no stop.
+    const seen = it.finishProbe();
+
+    assert.equal(seen.state, 'done');
+    assert.deepEqual(seen.notes.map((n) => [n.step, n.what, n.why]), [
+      ['automation-defs', 'read', 'HTTP 502: Bad Gateway'],
+      ['automation-defs', 'read', 'the answer was not automation-defs\'s state'],
+      ['automation-defs', 'read', 'the answer was not automation-defs\'s state'],
+      ['automation-defs', 'read', 'the answer was not automation-defs\'s state'],
+      ['automation-defs', 'read', 'the answer was not automation-defs\'s state'],
+    ]);
+    assert.ok(seen.notes.every((n) => !Number.isNaN(Date.parse(n.at))));
+  } finally {
+    done();
+  }
+
+  // A long step: reads that fail between reads that find it running. Each read that finds it counts the retries
+  // again, so eight failed reads in all are not a stop when no more than four come in a row.
+  const long = await runRig();
+
+  try {
+    await long.run.planFinish();
+    long.it.runningReads.owners = 1;
+    long.it.flaky.owners = ['error', 'error', 'error', 'error', 'ok', 'error', 'error', 'error', 'error'];
+    await long.run.pressFinish();
+    assert.equal(long.run.finishRun.state, 'done');
+    assert.equal(long.it.finishProbe().notes.length, 8);
+  } finally {
+    long.done();
+  }
+
+  // A press whose answer was lost after it reached dev-api: the step is applied, so the run goes on.
+  const lost = await runRig();
+
+  try {
+    await lost.run.planFinish();
+    lost.it.pressFails['automation-defs'] = 'after';
+    lost.it.pressFails.owners = 'after';
+    await lost.run.pressFinish();
+    assert.equal(lost.run.finishRun.state, 'done');
+    assert.deepEqual(lost.it.finishProbe().notes.map((n) => [n.step, n.what, n.why]), [['owners', 'apply', 'HTTP 504: Gateway Timeout'], ['automation-defs', 'apply', 'HTTP 504: Gateway Timeout']]);
+  } finally {
+    lost.done();
+  }
+
+  // One that never reached it: the step says it is not applied, twice, so that is a stop, naming the press.
+  const never = await runRig();
+
+  try {
+    await never.run.planFinish();
+    never.it.pressFails['automation-defs'] = 'before';
+    await never.run.pressFinish();
+    assert.equal(never.run.finishRun.state, 'failed');
+    assert.equal(never.run.finishRun.failedAt, 5);
+    assert.match(sheetWords(finishUpdateSheet(never.run.finishRun)).join('\n'), /The update stopped at step 5 of 5\.\nNothing was lost\. Try again carries on from step 5\./);
+    assert.equal(never.run.finishRun.reason, 'automation-defs label: HTTP 502: Bad Gateway');
+    assert.deepEqual(never.it.finishProbe().notes.map((n) => [n.step, n.what]), [['automation-defs', 'apply'], ['automation-defs', 'stopped']]);
+    assert.equal(never.it.calls.filter((c) => c === 'GET /system/migrations/automation-defs').length, 2, 'read twice before it is a stop');
+    await never.run.pressFinish();
+    assert.equal(never.run.finishRun.state, 'done', 'Try again presses it again');
+    assert.equal(never.it.finishProbe().failedAt, 0, 'and a finished run carries no stop');
+  } finally {
+    never.done();
+  }
+});
+
+test('N=27: a read of a step that keeps failing stops the run after its retries, says so, and names what failed; Try again finds it finished', async() => {
+  const { it, run, done } = await runRig();
+
+  try {
+    await run.planFinish();
+    it.flaky['automation-defs'] = Array(7).fill('error');
+    await run.pressFinish();
+    assert.equal(run.finishRun.state, 'failed');
+    assert.equal(run.finishRun.failedAt, 5);
+    assert.match(sheetWords(finishUpdateSheet(run.finishRun)).join('\n'), /The update stopped at step 5 of 5\./);
+    assert.equal(run.finishRun.reason, 'automation-defs could not be read: HTTP 502: Bad Gateway');
+    assert.equal(it.calls.filter((c) => c === 'GET /system/migrations/automation-defs').length, 7, 'the first read and one after each of six pauses');
+    const seen = it.finishProbe();
+
+    assert.equal(seen.state, 'failed');
+    assert.equal(seen.notes.filter((n) => n.what === 'read').length, 7);
+    assert.deepEqual(seen.notes.at(-1), { at: seen.notes.at(-1).at, step: 'automation-defs', what: 'stopped', why: 'automation-defs could not be read: HTTP 502: Bad Gateway' });
+    // Meanwhile the server finished it. Try again finds nothing left, and this sheet's own run is finished and checked,
+    // not "someone finished this".
+    Object.assign(it.entries['automation-defs'], {
+      running: null, applied: true, results: { 'automation-defs-1': { id: 'automation-defs-1', state: 'applied' } },
+    });
+    it.finished = true;
+    await run.pressFinish();
+    assert.equal(run.finishRun.state, 'done');
+    assert.ok(it.calls.includes('GET /system/migrations/automation-defs?verify=1'), 'checked as any Finish is');
+    assert.equal(it.applied.filter((a) => a.name === 'automation-defs').length, 1, 'not pressed again');
+    assert.deepEqual(it.marked, ['']);
+  } finally {
+    done();
+  }
+  // Someone else's Finish while a sheet that never stopped was open is still said as before.
+  const other = await runRig();
+
+  try {
+    await other.run.planFinish();
+    for (const e of Object.values(other.it.entries)) {
+      e.applied = true;
+    }
+    await other.run.pressFinish();
+    assert.equal(other.run.finishRun.state, 'someone-finished');
+  } finally {
+    other.done();
+  }
+  // The notes are the page's: window.__devCalls.finish() answers finish-update.ts's probe.
+  assert.match(read('page-calls.ts'), /w\.__devCalls\.finish = \(\) => finishProbe\?\.\(\) \?\? null;/);
+  assert.match(read('finish-update.ts'), /import \{ setFinishProbe \} from '\.\/page-calls';/);
+  // About half a minute of pauses before a read is called failed: longer than dev-api takes to come back.
+  const pauses = JSON.parse(/const FINISH_UNCLEAR_PAUSE_MS = (\[[^\]]+\]);/.exec(read('finish-update.ts'))[1].replace(/_/g, ''));
+
+  assert.ok(pauses.length >= 5 && pauses.reduce((a, b) => a + b, 0) >= 20_000, String(pauses));
 });
 
 test('finishUpdateAdopted reads the runner\'s kept report: the person the apply adopted, with the others who keep theirs', async() => {

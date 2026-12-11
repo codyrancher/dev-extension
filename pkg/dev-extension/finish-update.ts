@@ -15,6 +15,7 @@ import {
   finishUpdatePending, finishUpdateWhole, finishUpdateTiles, finishUpdateChoice, finishUpdateAdopted, finishUpdateCountsDiffer, finishUpdateFormFrom, finishUpdateUndoAsk, finishUpdateUndoFailed,
 } from './finish-update.mjs';
 import { readKept, writeKept } from './page-memory.mjs';
+import { setFinishProbe } from './page-calls';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -23,6 +24,13 @@ const FINISH_PHASE2 = ['person-adopt', 'owners', 'secret-store', 'person-docs', 
 /** How often a running step is read while it runs, and how long one is followed before it is called stopped. */
 const FINISH_POLL_MS = 1500;
 const FINISH_FOLLOW_MS = 15 * 60_000;
+/**
+ * The pauses before each read again of a step whose read failed or answered something that is not its state (N=27),
+ * about half a minute in all, longer than dev-api takes to come back: only then is it a stop.
+ */
+const FINISH_UNCLEAR_PAUSE_MS = [500, 1000, 2000, 4000, 8000, 15_000];
+/** How many of this tab's Finish notes `window.__devCalls.finish()` keeps. */
+const FINISH_NOTES_KEPT = 40;
 /** This browser has opened the sheet once: the version section's face stops pulsing. */
 const FINISH_SEEN = 'finish.seen';
 
@@ -85,6 +93,25 @@ let countsBefore: Json = null;
 const api = (path: string, init?: RequestInit) => devFetch(`${ DEV_API }${ path }`, init);
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const why = (e: Json) => String(e?.message || e || '').slice(0, 300);
+
+/** Each call of this tab's Finish runs that failed or answered unclearly, and each stop, with why (N=27). */
+const finishNotes: { at: string; step: string; what: string; why: string }[] = [];
+
+function noteFinish(step: string, what: string, cause = ''): void {
+  finishNotes.push({
+    at: new Date().toISOString(), step, what, why: cause.slice(0, 300),
+  });
+  if (finishNotes.length > FINISH_NOTES_KEPT) {
+    finishNotes.shift();
+  }
+}
+
+setFinishProbe(() => ({
+  state: finishRun.state, done: finishRun.done, failedAt: finishRun.failedAt, reason: finishRun.reason, notes: finishNotes.slice(),
+}));
+
+/** A failed call as `window.__devCalls.finish()` names it: its status and its message. */
+const failedCall = (e: Json) => [e?.status ? `HTTP ${ e.status }` : '', why(e)].filter(Boolean).join(': ');
 
 /** GET /system/migrations, kept for the version section and the install hold. A refusal (not an administrator) is null. */
 export async function readMigrations(): Promise<Json[] | null> {
@@ -193,17 +220,38 @@ export function pickFinishPerson(userId: string): void {
   finishRun.picked = String(userId || '');
 }
 
-/** Follow one step until it stops running; answers its entry with its newest report. */
+/**
+ * Follow one step until it stops running; answers its entry with its newest report. Only the step's own state decides
+ * (N=27): a read that failed, or answered something else (a body that is not JSON reads as `{}`), is read again after
+ * each of FINISH_UNCLEAR_PAUSE_MS's pauses, and throws once they are spent, naming what failed.
+ */
 async function followStep(name: string): Promise<Json> {
   const until = Date.now() + FINISH_FOLLOW_MS;
+  let unclear = 0;
 
   while (Date.now() < until) {
-    const entry = await api(`/system/migrations/${ name }`).catch(() => null);
+    let entry: Json = null;
+    let cause = '';
 
-    if (entry && !entry.running) {
-      return entry;
+    try {
+      entry = await api(`/system/migrations/${ name }`);
+    } catch (e: Json) {
+      cause = failedCall(e);
     }
-    await pause(FINISH_POLL_MS);
+    if (entry && typeof entry === 'object' && entry.name === name && typeof entry.applied === 'boolean') {
+      if (!entry.running) {
+        return entry;
+      }
+      unclear = 0;
+      await pause(FINISH_POLL_MS);
+      continue;
+    }
+    cause ||= `the answer was not ${ name }'s state`;
+    noteFinish(name, 'read', cause);
+    if (unclear >= FINISH_UNCLEAR_PAUSE_MS.length) {
+      throw new Error(`${ name } could not be read: ${ cause }`);
+    }
+    await pause(FINISH_UNCLEAR_PAUSE_MS[unclear++]);
   }
   throw new Error(`${ name } was still running after ${ FINISH_FOLLOW_MS / 60_000 } minutes.`);
 }
@@ -225,8 +273,19 @@ export async function pressFinish(): Promise<void> {
   try {
     // Someone may have finished while the sheet was open: nothing is left, and nothing is pressed.
     const list = await readMigrations();
+    // Try again after this sheet's own run stopped, maybe where only a call failed (N=27).
+    const stopped = finishRun.failedAt > 0;
 
+    finishRun.failedAt = 0;
     if (list && !finishUpdatePending(list).length) {
+      // That run, which the server finished after all: it is finished, and checked as any is.
+      if (stopped) {
+        finishRun.state = 'running';
+        finishRun.done = finishRun.steps.length;
+        await checkAfter();
+
+        return;
+      }
       finishRun.state = 'someone-finished';
       await finished();
 
@@ -236,6 +295,7 @@ export async function pressFinish(): Promise<void> {
     for (let k = finishRun.done; k < finishRun.steps.length; k++) {
       const step = finishRun.steps[k];
       const person = step.name === 'person-adopt' && finishRun.choice?.candidates?.length ? finishRun.picked : '';
+      let sent = '';
 
       try {
         await api(`/system/migrations/${ step.name }/apply`, { method: 'POST', body: JSON.stringify({ hash: step.hash, ...(person ? { person } : {}) }) });
@@ -250,14 +310,22 @@ export async function pressFinish(): Promise<void> {
 
           return;
         }
-        throw e;
+        // The press may have reached dev-api, and a step that is applied is applied (N=27): its state decides.
+        sent = failedCall(e);
+        noteFinish(step.name, 'apply', sent);
       }
-      const entry = await followStep(step.name);
+      let entry = await followStep(step.name);
 
+      // Said twice, a pause apart, before it is a stop: one answer is not the step's last word (N=27).
+      if (entry.applied !== true) {
+        await pause(FINISH_POLL_MS);
+        entry = await followStep(step.name);
+      }
       if (entry.applied !== true) {
         finishRun.failedAt = k + 1;
-        finishRun.reason = failureOf(entry);
+        finishRun.reason = sent ? `${ step.label }: ${ sent }` : failureOf(entry);
         finishRun.state = 'failed';
+        noteFinish(step.name, 'stopped', finishRun.reason);
 
         return;
       }
@@ -268,6 +336,7 @@ export async function pressFinish(): Promise<void> {
     finishRun.failedAt = finishRun.done + 1;
     finishRun.reason = why(e);
     finishRun.state = 'failed';
+    noteFinish(finishRun.steps[finishRun.done]?.name || '', 'stopped', finishRun.reason);
   } finally {
     finishRun.busy = false;
   }
