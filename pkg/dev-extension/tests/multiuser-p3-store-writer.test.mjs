@@ -55,7 +55,7 @@ test('the role that grants the aggregator\'s writes grants no secretstores', () 
   const objects = uiAggregatorObjects({ namespace: 'dev-system' });
   const granted = objects.kubeWritersRole.rules.flatMap((rule) => rule.resources);
 
-  assert.deepEqual(granted.sort(), ['agentcredentials', 'cloudcredentials/propagate', 'installations', 'installationvalues', 'ranchercredentials']);
+  assert.deepEqual(granted.sort(), ['cloudcredentials/propagate', 'installations', 'installationvalues', 'ranchercredentials']);
   assert.doesNotMatch(JSON.stringify(objects), /secretstores/);
 });
 

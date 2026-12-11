@@ -38,8 +38,8 @@
 //     there, for the page's reads, which `edit` and `admin` grant on `services/proxy` too, so again
 //     nobody new;
 //   - since C4b, a ClusterRole granting each of the writes made as the caller its one verb (patch on
-//     cloudcredentials/propagate, update on agentcredentials, create on ranchercredentials, delete on
-//     installations; patch on secretstores until multi-user P3.5), bound to no one: aggregated into `edit` and `admin`,
+//     cloudcredentials/propagate, create on ranchercredentials, delete on
+//     installations; patch on secretstores until multi-user P3.5; update on agentcredentials until P3.13), bound to no one: aggregated into `edit` and `admin`,
 //     which grant those verbs on the Secrets behind the first three, so whoever may change those Secrets
 //     in their namespace may ask this API to, and passes the second check as themselves. installations
 //     are cluster-scoped, so only a cluster-wide binding grants them, and the second check is Apps
@@ -75,7 +75,7 @@
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_SERVICE_PORT, UI_AGG_PORT, UI_AGG_TLS_SECRET, UI_AGG_WHOAMI, UI_AGG_CALLERS, UI_AGG_READY_PATH,
   UI_AGG_WORKSPACES, UI_AGG_SCALE, UI_AGG_SCALERS, UI_AGG_FORWARDED_EXTRAS, UI_AGG_STATUSES, UI_AGG_READERS, UI_AGG_DEVAPIS, UI_AGG_PROXY, UI_AGG_WRITERS,
-  UI_AGG_KUBE_WRITERS, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_AGENT_CREDENTIALS, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
+  UI_AGG_KUBE_WRITERS, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
   UI_AGG_INSTALLATION_VALUES, UI_AGG_STREAMS, UI_AGG_STREAMERS,
 } from './ui-aggregator-api/names.mjs';
 import { uiAggGroupEnv } from './ui-aggregator-group.mjs';
@@ -179,7 +179,6 @@ export function uiAggregatorObjects({ namespace }) {
       metadata:   { name: UI_AGG_KUBE_WRITERS, labels },
       rules: [
         { apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_CLOUD_CREDENTIALS }/${ UI_AGG_PROPAGATE }`], verbs: ['patch'] },
-        { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_AGENT_CREDENTIALS], verbs: ['update'] },
         { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_RANCHER_CREDENTIALS], verbs: ['create'] },
         { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_INSTALLATIONS], verbs: ['delete'] },
         { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_INSTALLATION_VALUES], verbs: ['update'] },

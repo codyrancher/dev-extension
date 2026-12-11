@@ -41,8 +41,6 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const MODE = process.argv[2] || 'pull';
-/** Phase 2's one shared login, where a pod not told otherwise still looks. */
-const OLD_PLACE = { namespace: 'dev-system', name: 'claude-credentials' };
 const KEY = 'credentials.json';
 const HOME = process.env.HOME || os.homedir();
 const LOCAL = path.join(HOME, '.claude', '.credentials.json');
@@ -62,7 +60,6 @@ const RESTART_DIR = path.join(path.dirname(HOME), '.restart');
 
 // One daemon per pod. shell.sh fires `sync` on every pane attach; the lock is what makes the
 // second and every one after it a no-op rather than a second daemon pushing against the first.
-// `<pid> <version>`: phase 2's daemon wrote the pid alone, and is replaced (takeLock).
 const LOCK = path.join(path.dirname(HOME), '.login-sync.lock');
 const LOCK_VERSION = 3;
 
@@ -97,15 +94,10 @@ export function placeOf(value) {
 }
 
 /**
- * With no answer ever (plan 2.3): a person's own pod's namespace; any other pod, phase 2's place. A credential's was
- * always the pod's own namespace's, as rancher-credential.sh read it before it asked.
+ * With no answer ever (plan 2.3 / R2 P3.13): a person's own pod's namespace; no old-place fallback for any other pod.
  */
 export function placeFallback(namespace, kind = 'login') {
-  if (kind === 'credential') {
-    return { namespace: String(namespace || '') || 'dev-agents', name: 'agent-credential' };
-  }
-
-  return /^dev-u-[a-z0-9-]+$/.test(String(namespace || '')) ? { namespace, name: 'claude-login' } : { ...OLD_PLACE };
+  return /^dev-u-[a-z0-9-]+$/.test(String(namespace || '')) ? { namespace, name: kind === 'credential' ? 'agent-credential' : 'claude-login' } : null;
 }
 
 /** GET /me/agent as this pod, or null. */
@@ -304,6 +296,9 @@ function reconnectAll() {
  * adopted a token would otherwise reconnect its panes a second time on the next turn.
  */
 export function syncOnce(place = loginPlace()) {
+  if (!place) {
+    return;
+  }
   const local = readLocal();
   const remote = readRemote(place);
 
@@ -333,21 +328,11 @@ export function syncOnce(place = loginPlace()) {
   }
 }
 
-/** Whether a pid is phase 2's daemon, by its own command line: `node .../claude-credentials.mjs sync`. */
-function syncDaemon(pid, cmdlineOf) {
-  const args = String(cmdlineOf(pid) || '').split('\0');
-  const at = args.findIndex((arg) => path.basename(arg) === 'claude-credentials.mjs');
-
-  return at >= 0 && args[at + 1] === 'sync';
-}
-
 /**
- * Take the pod's single daemon slot, or bow out because another already holds it. A live holder without a version
- * is phase 2's daemon when its command line says so, which would push to the old place until the pod restarts: it is
- * stopped and replaced. Any other process with that pid holds a stale lock's number, and is left alone.
+ * Take the pod's single daemon slot, or bow out because another live daemon already holds it.
  */
 export async function takeLock({
-  file = LOCK, pid = process.pid, isAlive = alive, cmdlineOf = (p) => quiet('cat', [`/proc/${ p }/cmdline`]), kill = process.kill, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  file = LOCK, pid = process.pid, isAlive = alive,
 } = {}) {
   const mine = `${ pid } ${ LOCK_VERSION }`;
 
@@ -356,35 +341,17 @@ export async function takeLock({
 
     return true;
   } catch {}
-  let holder = [];
+  let held = 0;
 
   try {
-    holder = fs.readFileSync(file, 'utf8').trim().split(/\s+/).map(Number);
+    held = Number(fs.readFileSync(file, 'utf8').trim().split(/\s+/)[0]) || 0;
   } catch {}
-  const [held = 0, version = 0] = holder;
 
   if (held && held !== pid && isAlive(held)) {
-    if (version) {
-      return false;
-    }
-    if (syncDaemon(held, cmdlineOf)) {
-      // A zombie nobody has reaped still answers a signal, with no command line.
-      const gone = () => !isAlive(held) || !syncDaemon(held, cmdlineOf);
-
-      try {
-        kill(held, 'SIGTERM');
-      } catch {}
-      for (let i = 0; i < 50 && !gone(); i++) {
-        await sleep(100);
-      }
-      if (!gone()) {
-        return false;
-      }
-      say('stopped the login sync from before this update, which kept the old place');
-    }
+    return false;
   }
 
-  // A dead holder's lock, or one whose pid another process has now, is stale; take it over.
+  // A dead holder's lock is stale; take it over.
   try {
     fs.writeFileSync(file, mine);
 
@@ -449,9 +416,15 @@ if (invoked && MODE === 'sync') {
   // For rancher-credential.sh (plan 2.7): `<namespace> <name>`, by the same answer and cache as the login's.
   const place = agentPlace(process.argv[3] === 'credential' ? 'credential' : 'login');
 
-  process.stdout.write(`${ place.namespace } ${ place.name }\n`);
+  if (place) {
+    process.stdout.write(`${ place.namespace } ${ place.name }\n`);
+  }
 } else if (invoked) {
   const place = loginPlace();
+
+  if (!place) {
+    process.exit(0);
+  }
   const local = readLocal();
   const remote = readRemote(place);
 

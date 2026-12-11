@@ -225,7 +225,7 @@ function creating({ agent, userList = users }) {
     PERSON_SCOPE_AGENT_POD,
     agentPlacesAdopted,
     LABEL_CLUSTER:       'dev.rancher.io/cluster',
-  }, [pods.code, slice('agentNotYours'), slice('agentIsTheirs'), slice('conversationCreate')].join('\n'), ['conversationCreate', 'agentNotYours']);
+  }, [pods.code, slice('conversationCreate')].join('\n'), ['conversationCreate']);
 
   return { ...fns, reached };
 }
@@ -237,21 +237,10 @@ const recordC = {
   owner: C, userId: 'u-c', agentPod: '', moved: [],
 };
 
-test('C\'s drawer conversation and Ask are refused with decision 8\'s body, naming A and never an id; A\'s go on', async() => {
+test('phase 3 R2: decision 8\'s refusal is gone; every person with a record starts drawer, Ask and workspace conversations', async() => {
   const { conversationCreate, reached } = creating({ agent: recordA });
-  // Since multi-user P3.4 everyone with a record has a pod of their own, so decision 8 refuses only somebody with none.
-  const noRecord = { owner: C, userId: 'u-c', names: [C], record: false };
 
-  for (const from of ['', 'assistant']) {
-    await assert.rejects(conversationCreate({ from }, { person: noRecord }), (e) => {
-      assert.equal(e.status, 403);
-      assert.equal(e.message, 'Your own agent isn\'t on this Rancher yet. The one here acts only for Ana.');
-      assert.doesNotMatch(e.message, /u-a|local---/);
-
-      return true;
-    });
-  }
-  assert.deepEqual(reached, [], 'refused before anything is made');
+  assert.doesNotMatch(server, /function agentNotYours\(|function agentIsTheirs\(/, 'R2: decision 8 refusal removed');
   // A, the agent pod itself (whose person is A), and a proven workspace command of A's all get theirs made.
   await assert.rejects(conversationCreate({}, { person: recordA }), (e) => e.reached === true);
   // C's own workspace conversation runs in C's workspace pod, so it is not the agent's to refuse.
@@ -263,15 +252,6 @@ test('C\'s drawer conversation and Ask are refused with decision 8\'s body, nami
     await assert.rejects(conversationCreate({ from }, { person: recordC }), (e) => e.reached === true, from);
   }
   assert.equal(reached.length, 5);
-});
-
-test('decision 8\'s words: the display name, else the username, else no name at all; never an id', async() => {
-  const cyd = { ...recordC, agentPod: PERSON_SCOPE_AGENT_POD };
-
-  assert.equal(await creating({ agent: cyd }).agentNotYours(), 'Your own agent isn\'t on this Rancher yet. The one here acts only for cyd.');
-  assert.equal(await creating({ agent: { ...recordA, userId: 'u-gone' } }).agentNotYours(), 'Your own agent isn\'t on this Rancher yet.');
-  assert.equal(await creating({ agent: null }).agentNotYours(), 'Your own agent isn\'t on this Rancher yet.');
-  assert.equal(await creating({ agent: recordA, userList: [{ metadata: { name: 'u-a' } }] }).agentNotYours(), 'Your own agent isn\'t on this Rancher yet.');
 });
 
 /** server.mjs's GET /agent-seed/skills over a cluster `dev-skills` and each person's `dev-u-<id>/skills`. */

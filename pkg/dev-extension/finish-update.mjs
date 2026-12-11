@@ -20,7 +20,7 @@
  * phase 3's two steps alone (decision 14; finishUpdateUndoSteps never reaches person-adopt); phase 3 R2 flips this
  * back to false.
  */
-export const FINISH_UPDATE_UNDO = true;
+export const FINISH_UPDATE_UNDO = false;
 
 /** The kinds the sheet's tiles show, in order, with their words for one and for many. */
 export const FINISH_UPDATE_TILES = [

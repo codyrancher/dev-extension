@@ -131,22 +131,18 @@ test('a workspace named u-<anything> is refused at create (decision 10)', () => 
   // Mutation: drop the check - the first two fail.
 });
 
-test('agentPlaces: a new person\'s are their own; the adopted person\'s follow each migration on its own', () => {
-  assert.deepEqual(agentPlaces(B, () => true), { credential: { namespace: 'dev-u-u-b', name: 'agent-credential' }, login: { namespace: 'dev-u-u-b', name: 'claude-login' } });
-  assert.deepEqual(agentPlaces(B), agentPlaces(B, () => true), 'a new person has no old place');
-  const old = { credential: { namespace: 'dev-agents', name: 'agent-credential' }, login: { namespace: 'dev-system', name: 'claude-credentials' } };
+test('R2: agentPlaces always names each person\'s own namespace, the adopted person included', () => {
+  assert.deepEqual(agentPlaces(B), { credential: { namespace: 'dev-u-u-b', name: 'agent-credential' }, login: { namespace: 'dev-u-u-b', name: 'claude-login' } });
   const mine = { credential: { namespace: 'dev-u-u-a', name: 'agent-credential' }, login: { namespace: 'dev-u-u-a', name: 'claude-login' } };
 
-  assert.deepEqual(agentPlaces(ADOPTED, () => false), old);
-  assert.deepEqual(agentPlaces(ADOPTED, { 'agent-credential': true }), { credential: mine.credential, login: old.login });
-  assert.deepEqual(agentPlaces(ADOPTED, { 'agent-login': true }), { credential: old.credential, login: mine.login });
-  assert.deepEqual(agentPlaces(ADOPTED, (name) => ['agent-login', 'agent-credential'].includes(name)), mine);
+  assert.deepEqual(agentPlaces(ADOPTED), mine, 'no old-place fallback in R2');
+  assert.deepEqual(agentPlaces(ADOPTED, () => false), mine, 'ignores unapplied migrations in R2');
   assert.equal(agentPlaces({ owner: 'github-user---7', userId: '' }), null);
   assert.equal(agentPlacesAdopted(ADOPTED), true);
   assert.equal(agentPlacesAdopted(B), false);
 });
 
-test('the one place rule: nothing in dev-api but agent-places.mjs names a credential\'s or a login\'s place', () => {
+test('the one place rule (R2): nothing in dev-api but agent-places.mjs names a place, and no shipped seed reads the old places', () => {
   const dir = path.join(PKG, 'dev-api');
   const place = /(['"`])(?:[a-z0-9-]+\/)?(?:agent-credential|claude-credentials|claude-login)\1/;
   // The one other name, which is a Role's, not a Secret's place: the grants migration's (migrate-p1-grants.mjs).
@@ -165,10 +161,16 @@ test('the one place rule: nothing in dev-api but agent-places.mjs names a creden
     });
   }
   assert.deepEqual(found, []);
-  // GET /me/agent answers it from agentPlaces, with each migration's `applied` from the registry.
+  // GET /me/agent answers it from agentPlaces directly, with no old-place registry lookup.
   assert.match(server, /import \{ agentPlaces, agentPlacesAdopted \} from '\.\/agent-places\.mjs';/);
-  assert.match(slice('personAgentPlaces'), /return agentPlaces\(person, \(name\) => applied\.has\(name\)\);/);
-  // Mutation: `const where = 'dev-system/claude-credentials';` in systemCounts - fails.
+  assert.doesNotMatch(server, /function personAgentPlaces\(/);
+  assert.match(slice('personAgentAnswer'), /places: agentPlaces\(person\)/);
+  assert.doesNotMatch(server, /agentNotYours|AUTO_NOT_THEIRS|agentBorrowed/);
+  // No seed file reads the old login or credential Secrets.
+  const claudeSeed = fs.readFileSync(path.join(PKG, 'seed', 'claude-credentials.mjs'), 'utf8');
+
+  assert.doesNotMatch(claudeSeed, /claude-credentials(?=['"`])/);
+  assert.doesNotMatch(claudeSeed, /dev-agents|OLD_PLACE/);
 });
 
 test('GET /me answers `adopted`, true only for the person whose record names dev-agents/agent, and everyone\'s own pod', async() => {

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import { personPodNamespace } from '../dev-api/person-pod.mjs';
 import { personIdNamespace } from '../person-id.mjs';
 import { systemHealthForCaller, systemHealthCli } from '../dev-api/system-health.mjs';
@@ -103,6 +104,7 @@ function rig({ saved = {} } = {}) {
     k8s,
     personPodNamespace,
     personIdNamespace,
+    agentPlacesAdopted,
     personPodRunningNow: (namespace) => running.get(namespace) ?? true,
     agentPodIn:          async(namespace) => (running.get(namespace) === false ? fail(404) : pod(namespace)),
     agentPod:            async() => pod('dev-agents'),

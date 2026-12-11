@@ -28,7 +28,7 @@
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_WHOAMI, UI_AGG_WHOAMI_KIND, UI_AGG_WORKSPACES, UI_AGG_WORKSPACE_KIND, UI_AGG_SCALE, UI_AGG_STATUSES, UI_AGG_STATUS_KIND,
   UI_AGG_DEVAPIS, UI_AGG_DEVAPI_KIND, UI_AGG_PROXY,
-  UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_AGENT_CREDENTIALS, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
+  UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
   UI_AGG_INSTALLATION_VALUES, UI_AGG_STREAMS, UI_AGG_STREAM_KIND,
 } from './names.mjs';
 import { uiAggRefusalMessage } from './front-proxy.mjs';
@@ -79,12 +79,12 @@ export function uiAggGroupDocument() {
  *
  * Since C4b, the writes made as the caller (kube-writes.mjs), each with its one verb:
  * `cloudcredentials/propagate` patch (under a verbless parent, as `workspaces/scale` is),
- * `agentcredentials` update, `ranchercredentials` create, and `installations` delete. None says `list`
+ * `ranchercredentials` create, and `installations` delete. None says `list`
  * or `watch`, so none is anything the sweeping controllers ask for: the garbage collector and quota
  * need both, and the namespace controller, which picks what says `delete`, picks only namespaced
- * resources, and `installations` is cluster-scoped, as an Apps Plus Installation is. Since multi-user P1.7 a
- * sixth, `installationvalues` update, namespaced and with neither verb either. Multi-user P3.5 took
- * `secretstores` (patch) away: dev-api writes a person's store.
+ * resources, and `installations` is cluster-scoped, as an Apps Plus Installation is. Since multi-user P1.7
+ * `installationvalues` update, namespaced and with neither verb either. Multi-user P3.5 took
+ * `secretstores` (patch) away and P3.13 (R2) took `agentcredentials` (update) away: dev-api writes both.
  *
  * Since C5, `streams` and its `proxy` subresource (streams.mjs), listed as `devapis` and its proxy are:
  * the parent with its kind and no verbs, the subresource with `get` alone, since a stream is opened
@@ -120,9 +120,6 @@ export function uiAggResourceList() {
       },
       {
         name: `${ UI_AGG_CLOUD_CREDENTIALS }/${ UI_AGG_PROPAGATE }`, singularName: '', namespaced: true, kind: 'CloudCredentialPropagation', verbs: ['patch'],
-      },
-      {
-        name: UI_AGG_AGENT_CREDENTIALS, singularName: 'agentcredential', namespaced: true, kind: 'AgentCredential', verbs: ['update'],
       },
       {
         name: UI_AGG_RANCHER_CREDENTIALS, singularName: 'ranchercredential', namespaced: true, kind: 'RancherCredential', verbs: ['create'],

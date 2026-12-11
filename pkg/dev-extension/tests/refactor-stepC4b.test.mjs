@@ -355,15 +355,12 @@ test('discovery: C4b\'s writes (four since multi-user P3.5), each with its one v
   const byName = Object.fromEntries(list.resources.map((r) => [r.name, r]));
 
   // Multi-user P1.7's installationvalues, then C5's streams, follow (refactor-stepC5.test.mjs).
-  assert.deepEqual(list.resources.slice(6, 11), [
+  assert.deepEqual(list.resources.slice(6, 10), [
     {
       name: 'cloudcredentials', singularName: 'cloudcredential', namespaced: true, kind: 'CloudCredential', verbs: [],
     },
     {
       name: 'cloudcredentials/propagate', singularName: '', namespaced: true, kind: 'CloudCredentialPropagation', verbs: ['patch'],
-    },
-    {
-      name: 'agentcredentials', singularName: 'agentcredential', namespaced: true, kind: 'AgentCredential', verbs: ['update'],
     },
     {
       name: 'ranchercredentials', singularName: 'ranchercredential', namespaced: true, kind: 'RancherCredential', verbs: ['create'],
@@ -391,13 +388,12 @@ test('discovery: C4b\'s writes (four since multi-user P3.5), each with its one v
 
 test('the path: each resource where its object lives; anything else is not one of these', () => {
   assert.deepEqual(uiAggKubeTarget(PROPAGATE), { namespace: 'cattle-global-data', resource: 'cloudcredentials/propagate', name: 'cc-abc12' });
-  assert.deepEqual(uiAggKubeTarget(AGENT), { namespace: 'dev-agents', resource: 'agentcredentials', name: 'agent-credential' });
   assert.deepEqual(uiAggKubeTarget(RANCHERS), { namespace: 'dev-agents', resource: 'ranchercredentials', name: '' });
   assert.deepEqual(uiAggKubeTarget(INSTALL), { namespace: '', resource: 'installations', name: 'preview-lte-c4b' });
   for (const at of [
     `${ BASE }/namespaces/dev-ws1/workspaces/ws1/scale`, `${ BASE }/namespaces/dev-system/devapis/workspaces/proxy/x`, `${ BASE }/whoami`, `${ BASE }/namespaces/dev-system/secrets/x`,
     `${ BASE }/namespaces/cattle-global-data/cloudcredentials/cc-abc12`, `${ BASE }/namespaces/x/cloudcredentials/cc-abc12/other`, '/apis/other.group/v1alpha1/installations/x', `${ BASE }/namespaces/dev-system/constructor`,
-    STORE,
+    STORE, AGENT,
   ]) {
     assert.equal(uiAggKubeTarget(at), null, at);
   }
@@ -485,7 +481,7 @@ test('the guard: an identity the front proxy did not vouch for is not acted as, 
     const copy = JSON.parse(JSON.stringify(me));
 
     for (const identity of [copy, { ...me }, { user: { ...me.user }, frontProxy: 'system:auth-proxy' }]) {
-      for (const [at, method, body] of [[PROPAGATE, 'PATCH', { spec: { propagate: true } }], [INSTALL, 'DELETE', null], [AGENT, 'PUT', { spec: { token: 't', user: 'user-abc12' } }]]) {
+      for (const [at, method, body] of [[PROPAGATE, 'PATCH', { spec: { propagate: true } }], [INSTALL, 'DELETE', null], [RANCHERS, 'POST', { metadata: { name: 'r1' }, spec: { token: 'a'.repeat(54) } }]]) {
         const answer = await uiAggKubeWrite({
           method, target: uiAggKubeTarget(at), query: new URLSearchParams(), contentType: method === 'PATCH' ? MERGE : 'application/json', text: body ? JSON.stringify(body) : '', identity, asCaller, devApi: ADOPTED,
         });
@@ -507,13 +503,11 @@ test('every write: its namespace, its one method, a dry run kept dry, its conten
     [PROPAGATE.replace('cattle-global-data', 'kube-system'), {}, 400, new RegExp(`cloudcredentials/propagate\\.${ UI_AGG_GROUP.replace(/\./g, '\\.') } are in cattle-global-data, not kube-system`)],
     [`${ BASE }/namespaces/dev-system/installations/x`, { method: 'DELETE', body: null }, 400, /are cluster-scoped/],
     [PROPAGATE, { method: 'PUT' }, 405, /take PATCH on one object, not PUT/],
-    [AGENT, { method: 'PATCH' }, 405, /take PUT on one object, not PATCH/],
     [`${ RANCHERS }/x`, { method: 'POST' }, 405, /take POST on the collection, not POST on one object/],
-    [`${ BASE }/namespaces/dev-agents/agentcredentials`, { method: 'PUT' }, 405, /take PUT on one object, not PUT$/],
     [PROPAGATE, { query: 'dryRun=Server' }, 400, /dryRun=Server is not a dry run the apiserver takes/],
     [PROPAGATE, { contentType: 'application/json-patch+json' }, 415, /take application\/merge-patch\+json/],
     [PROPAGATE, { contentType: 'application/strategic-merge-patch+json' }, 415, /take application\/merge-patch\+json/],
-    [AGENT, { method: 'PUT', contentType: MERGE }, 415, /take application\/json, not application\/merge-patch\+json/],
+    [RANCHERS, { method: 'POST', contentType: MERGE }, 415, /take application\/json, not application\/merge-patch\+json/],
     [PROPAGATE, { body: [] }, 400, /not an object/],
   ];
 
@@ -561,48 +555,6 @@ test('cloudcredentials/propagate: a cloud credential by name, a boolean, and one
 
   assert.equal(gone.status, 404);
   assert.equal(gone.body[UI_AGG_ANSWERED_BY], 'apiserver');
-});
-
-test('agentcredentials: the agent pod\'s one credential, written whole from its three values, replaced or made', async() => {
-  const spec = { token: 'token-abcde:s3cr3t', user: 'user-abc12', tokenId: 'token-abcde' };
-  const b64 = (text) => Buffer.from(text).toString('base64');
-  const secret = {
-    apiVersion: 'v1', kind: 'Secret', type: 'Opaque', metadata: { namespace: 'dev-agents', name: 'agent-credential', labels: { app: 'agent' } }, data: { token: b64(spec.token), user: b64(spec.user), tokenId: b64(spec.tokenId) },
-  };
-  const rec = recorder();
-  const answer = await write(AGENT, {
-    method: 'PUT', body: { spec: { ...spec, extra: 'x' }, metadata: { name: 'other', labels: { evil: 'yes' } }, type: 'kubernetes.io/service-account-token' }, rec,
-  });
-
-  assert.equal(answer.status, 200);
-  assert.deepEqual(answer.body, { kind: 'AgentCredential', apiVersion: UI_AGG_GROUP_VERSION, metadata: { name: 'agent-credential', namespace: 'dev-agents' } });
-  assert.equal(rec.calls.length, 1);
-  assert.equal(rec.calls[0].method, 'PUT');
-  assert.equal(rec.calls[0].path, '/api/v1/namespaces/dev-agents/secrets/agent-credential?fieldManager=ui-aggregator-api%3Auser-abc12');
-  assert.deepEqual(rec.calls[0].body, secret);
-  assert.doesNotMatch(rec.calls[0].note, /s3cr3t/);
-  // Not there: made; made by another tab meanwhile: replaced.
-  const made = recorder((request, n) => (n === 1 ? { status: 404, body: { code: 404 } } : n === 2 ? { status: 409, body: { code: 409 } } : { status: 200, body: {} }));
-
-  assert.equal((await write(AGENT, { method: 'PUT', body: { spec }, rec: made })).status, 200);
-  assert.deepEqual(made.calls.map((c) => `${ c.method } ${ c.path.split('?')[0] }`), [
-    'PUT /api/v1/namespaces/dev-agents/secrets/agent-credential', 'POST /api/v1/namespaces/dev-agents/secrets', 'PUT /api/v1/namespaces/dev-agents/secrets/agent-credential',
-  ]);
-  assert.deepEqual(made.calls[1].body, secret);
-  for (const [at, body, status] of [
-    [AGENT.replace('agent-credential', 'rancher-x'), { spec }, 400],
-    [AGENT.replace('dev-agents', 'dev-system'), { spec }, 400],
-    [AGENT, { spec: { ...spec, token: '' } }, 422],
-    [AGENT, { spec: { ...spec, token: 'a b' } }, 422],
-    [AGENT, { spec: { ...spec, token: 'x'.repeat(513) } }, 422],
-    [AGENT, { spec: { ...spec, user: 'a/b' } }, 422],
-    [AGENT, { token: spec.token }, 422],
-  ]) {
-    const none = recorder();
-
-    assert.equal((await write(at, { method: 'PUT', body, rec: none })).status, status, `${ at } ${ JSON.stringify(body) }`);
-    assert.equal(none.calls.length, 0);
-  }
 });
 
 test('ranchercredentials: an instance\'s agent credential, made once as rancher-<name> from the name and the token', async() => {
@@ -814,9 +766,6 @@ test('the page\'s wiring: each moved write builds its path, sends the named fiel
   assert.match(api, /secretOwner = user\?\.id \? sanitiseOwner\(`local:\/\/\$\{ user\.id \}`\) : '';/);
   assert.doesNotMatch(api, /function fingerprint\(|MAX_OWNER_LENGTH|migrateGithubToken|GITHUB_SECRET/);
   assert.doesNotMatch(read('pages/Settings.vue'), /migrateGithubToken/);
-  const credential = read('credential.ts');
-
-  assert.match(fnSlice(credential, 'async function writeSecret('), /uiAggKubePath\(UI_AGG_AGENT_CREDENTIALS, \{ namespace: AGENT_NS, name: AGENT_CREDENTIAL_SECRET \}\)[\s\S]*method: 'PUT', body: JSON\.stringify\(\{ spec: \{ token: minted\.token, user: minted\.userId, tokenId: minted\.id \} \}\)[\s\S]*viaSteve: \(\) => writeSecretViaSteve\(minted\)/);
   const ranchers = read('ranchers.ts');
 
   assert.match(fnSlice(ranchers, 'async function storeAgentBearer('), /uiAggKubePath\(UI_AGG_RANCHER_CREDENTIALS, \{ namespace: AGENT_NS \}\)[\s\S]*method: 'POST', body: JSON\.stringify\(\{ metadata: \{ name \}, spec: \{ token \} \}\)[\s\S]*viaSteve: \(\) => storeAgentBearerViaSteve\(name, token\)[\s\S]*\}\)\.catch\(\(\) => null\);/);
@@ -827,7 +776,7 @@ test('the page\'s wiring: each moved write builds its path, sends the named fiel
   assert.match(fnSlice(apps, 'export async function deleteInstance('), /await removeInstallation\(name, async\(\) => \{\n\s+await ensureCleanupFinalizer\(name\)/);
   assert.match(fnSlice(apps, 'export async function deleteWorkspaceInstance('), /await removeInstallation\(name, async\(\) => \{[\s\S]*await ensureCleanupFinalizer\(name\)[\s\S]*instance\.remove\(\)/);
   // Every one is noted for window.__devCalls.writes(), with its road.
-  for (const [file, head] of [['api.ts', 'export async function setCloudCredentialPropagate('], ['credential.ts', 'async function writeSecret('], ['ranchers.ts', 'async function storeAgentBearer('], ['apps.ts', 'export function removeInstallation(']]) {
+  for (const [file, head] of [['api.ts', 'export async function setCloudCredentialPropagate('], ['ranchers.ts', 'async function storeAgentBearer('], ['apps.ts', 'export function removeInstallation(']]) {
     assert.match(fnSlice(read(file), head), /uiAggKubeWriteOr\(\{[\s\S]*note:\s+notePageWrite,/, `${ file } ${ head }`);
   }
   assert.match(read('page-calls.ts'), /path: 'ui-aggregator-api' \| 'dev-api' \| 'steve';/);
@@ -1034,7 +983,6 @@ test('the RBAC: the five writes (six since P1.7, five again since P3.5), each it
     metadata:   { name: UI_AGG_KUBE_WRITERS, labels: { app: UI_AGG_NAME } },
     rules: [
       { apiGroups: [UI_AGG_GROUP], resources: ['cloudcredentials/propagate'], verbs: ['patch'] },
-      { apiGroups: [UI_AGG_GROUP], resources: ['agentcredentials'], verbs: ['update'] },
       { apiGroups: [UI_AGG_GROUP], resources: ['ranchercredentials'], verbs: ['create'] },
       { apiGroups: [UI_AGG_GROUP], resources: ['installations'], verbs: ['delete'] },
       // Multi-user P1.7: an Installation's credential values (multiuser-p1-values-page.test.mjs).
@@ -1043,7 +991,7 @@ test('the RBAC: the five writes (six since P1.7, five again since P3.5), each it
   });
   assert.equal(UI_AGG_KUBE_WRITERS, 'ui-aggregator-api-kube-writers');
   // Each resource in discovery is granted exactly the verbs it serves.
-  const served = Object.fromEntries(uiAggResourceList().resources.slice(6, 12).filter((r) => r.verbs.length).map((r) => [r.name, r.verbs]));
+  const served = Object.fromEntries(uiAggResourceList().resources.slice(6, 11).filter((r) => r.verbs.length).map((r) => [r.name, r.verbs]));
   const granted = {};
 
   for (const rule of objects.kubeWritersRole.rules) {
@@ -1082,7 +1030,7 @@ test('the process makes C4b\'s calls through one function, entered only with a v
   assert.match(aggregator, /const change = identity\.user \? uiAggKubeTarget\(url\.pathname\) : null;/);
   assert.equal((aggregator.match(/kubeWriteRoute\(/g) || []).length, 2, 'defined once, called once');
   assert.equal((fnSlice(shipped, 'async function uiAggKubeWrite(').match(/await asCaller\(identity,/g) || []).length, 1);
-  for (const name of ['function uiAggPropagate(', 'function uiAggAgentCredential(', 'function uiAggRancherCredential(', 'function uiAggUninstall(']) {
+  for (const name of ['function uiAggPropagate(', 'function uiAggRancherCredential(', 'function uiAggUninstall(']) {
     assert.ok(shipped.includes(name), name);
     // None calls the client itself: each is handed `as`, which is the one call.
     assert.doesNotMatch(fnSlice(shipped, name), /asCaller/, name);

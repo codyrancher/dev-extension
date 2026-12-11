@@ -123,28 +123,22 @@ test('a drawer pane has no apiserver address, even from a tmux server that still
   assert.equal(rig.listed(), null);
 });
 
-test('R1\'s exception: a workspace pane whose bin/dev-shell does not name the pod\'s account keeps the address and is listed', (t) => {
+test('R2: every workspace pane strips KUBERNETES_SERVICE_HOST and _PORT, and never writes .panes-address', (t) => {
   const rig = paneRig(t);
   const before = rig.tree('lte-alpha', false);
   const after = rig.tree('lte-beta', true);
 
-  // From a server with no address, so the pane has it only from its own command line.
-  const kept = rig.run('p-lte-alpha-1', { prefix: before });
+  // Even a workspace pane whose bin/dev-shell lacks the marker now strips the address and writes no .panes-address.
+  const oldTree = rig.run('p-lte-alpha-1', { prefix: before, server: 'old' });
 
-  assert.match(kept.pane, new RegExp(`^KUBERNETES_SERVICE_HOST=${ ADDRESS.KUBERNETES_SERVICE_HOST.replaceAll('.', '\\.') }$`, 'm'));
-  assert.match(kept.pane, /^KUBERNETES_SERVICE_PORT=443$/m);
-  assert.match(kept.pane, new RegExp(`^CLAUDE_CODE_SHELL_PREFIX=${ before }$`, 'm'));
-  assert.equal(rig.listed(), 'p-lte-alpha-1 lte-alpha\n');
-  // Mutation: strip always - the first assertion fails.
-  // A tree that has A0's dev-shell strips like the drawer, from an old server too, and lists nothing.
-  const stripped = rig.run('p-lte-beta-1', { prefix: after, server: 'old' });
+  assert.ok(!hasAddress(oldTree.pane), 'R2: strips KUBERNETES_SERVICE_HOST and _PORT even without A0 marker');
+  assert.match(oldTree.pane, new RegExp(`^CLAUDE_CODE_SHELL_PREFIX=${ before }$`, 'm'));
+  assert.equal(rig.listed(), null, 'R2: never creates .panes-address');
 
-  assert.ok(!hasAddress(stripped.pane));
-  assert.equal(rig.listed(), 'p-lte-alpha-1 lte-alpha\n');
-  // Once lte-alpha is laid out again, its pane's next start drops its line: the count goes to 0 as R2 waits for.
-  rig.tree('lte-alpha', true);
-  assert.ok(!hasAddress(rig.run('p-lte-alpha-1', { prefix: before, server: 'old' }).pane));
-  assert.equal(rig.listed(), '');
+  const newTree = rig.run('p-lte-beta-1', { prefix: after, server: 'old' });
+
+  assert.ok(!hasAddress(newTree.pane));
+  assert.equal(rig.listed(), null);
 });
 
 /** Every file of the seed as the pod gets it: seed/, and the extension's own additions in agent-mcp.ts. */
@@ -299,8 +293,8 @@ test('A0\'s lines reach the same kubectl exec with and without /seed/pod-kubecon
     assert.equal(named.argv, without.argv, `${ name }: the same exec`);
     assert.equal(named.argv, `exec\n-i\n-n\ndev-lte-alpha${ container === 'e2e' ? '-e2e' : '' }\ndeploy/dev-lte-alpha${ container === 'e2e' ? '-e2e' : '' }\n-c\n${ container }\n`);
   }
-  // What shell.sh looks for in a tree's bin/dev-shell is in A0's lines, so a tree laid out with them strips.
-  assert.ok(SHELL.includes(`grep -q ${ MARKER } "$SHELL_PREFIX"`));
+  // R2: shell.sh no longer checks bin/dev-shell for the marker or writes .panes-address.
+  assert.ok(!SHELL.includes('.panes-address'));
   assert.ok(A0_DEV_SHELL.join('\n').includes(MARKER));
 });
 
@@ -377,26 +371,13 @@ function agentsApi(t, root, live) {
   };
 }
 
-test('a shell pane on the old road is reported while its tmux session lives, and a pane that names the pod\'s account never is', async(t) => {
+test('R2: agents-api /healthz no longer reports panesAddress, and shell.sh never writes .panes-address', async(t) => {
   const rig = paneRig(t);
   const before = rig.tree('lte-alpha', false);
-  const after = rig.tree('lte-beta', true);
-  let live = [];
+  const live = ['mc-p-lte-alpha-1'];
   const reported = agentsApi(t, rig.agent, () => live);
 
-  // Both are shell-mode panes, as the test site's checks open them (N=41): shell.sh lists the first and records neither
-  // in .panes/, which is why that record could not be what is counted.
-  assert.match(rig.run('p-lte-alpha-1', { prefix: before }).pane, /^KUBERNETES_SERVICE_HOST=/m);
-  assert.ok(!hasAddress(rig.run('p-lte-beta-1', { prefix: after }).pane));
-  assert.equal(rig.listed(), 'p-lte-alpha-1 lte-alpha\n');
-  assert.ok(!fs.existsSync(path.join(rig.agent, '.panes', 'p-lte-alpha-1')), 'a shell pane has no .panes/ record');
-
-  live = ['mc-p-lte-alpha-1', 'mc-p-lte-beta-1'];
-  assert.deepEqual(await reported(), [{ pane: 'p-lte-alpha-1', workspace: 'lte-alpha' }], 'the live one on the old road, and not the one with A0\'s dev-shell');
-  // Mutation: count on the old `.panes/<pane>` record - this is [], the miss N=41 found.
-  live = ['mc-p-lte-beta-1'];
-  assert.deepEqual(await reported(), [], 'its session ended');
-  // Mutation: drop the live-session check - p-lte-alpha-1 is still reported here.
-  live = [];
-  assert.deepEqual(await reported(), [], 'no tmux server');
+  assert.ok(!hasAddress(rig.run('p-lte-alpha-1', { prefix: before }).pane));
+  assert.equal(rig.listed(), null);
+  assert.equal(await reported(), undefined, 'R2: panesAddress removed from /healthz');
 });

@@ -361,8 +361,10 @@ export function callerClassFor({
         ...placement, names: [], admin: null, person: '', why: `the person records could not be read: ${ String(e?.message || e).slice(0, 120) }`,
       };
     }
-    // A person's own pod is theirs alone: a record for anyone else is no record (2.2).
+    // A person's own pod is theirs alone (2.2), and the adopted pod in dev-agents is only for the record that names it (R2, P3.13).
     if (placement.userId && String(record?.userId || '') !== placement.userId) {
+      record = null;
+    } else if (!placement.userId && record && !record.legacy && record.agentPod !== undefined && String(record.agentPod) !== `${ placement.namespace }/${ agentApp }`) {
       record = null;
     }
     if (!record?.owner) {

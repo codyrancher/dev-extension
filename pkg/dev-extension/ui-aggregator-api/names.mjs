@@ -127,15 +127,12 @@ export const UI_AGG_WRITERS = 'ui-aggregator-api-devapis-writers';
  * object behind it lives, so a role in that namespace grants it, as one grants the object itself:
  *   - `cloudcredentials/<id>/propagate` in cattle-global-data (patch): whether a cloud credential is
  *     copied into the Rancher instances made from now on, one annotation on Rancher's own Secret;
- *   - `agentcredentials/agent-credential` in dev-agents (update): the Rancher token the agent pod's panes
- *     act with;
  *   - `ranchercredentials` in dev-agents (create): a Rancher instance's agent credential, `rancher-<name>`;
  *   - `installations/<name>`, cluster-scoped as an Apps Plus Installation is (delete): removing one this
  *     product made.
  */
 export const UI_AGG_CLOUD_CREDENTIALS = 'cloudcredentials';
 export const UI_AGG_PROPAGATE = 'propagate';
-export const UI_AGG_AGENT_CREDENTIALS = 'agentcredentials';
 export const UI_AGG_RANCHER_CREDENTIALS = 'ranchercredentials';
 export const UI_AGG_INSTALLATIONS = 'installations';
 

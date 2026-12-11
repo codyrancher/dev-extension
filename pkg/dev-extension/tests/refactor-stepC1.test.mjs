@@ -844,7 +844,7 @@ test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-ap
   // Since P2 the setup modules that read and remove it by name (install-setup.ts, install-remove.ts, install-state.ts's row
   // link); the setup card names it through install-objects.mjs, generated from the aggregator's own objects. And the one
   // that asks the cluster which of its two groups it uses (install-names.ts).
-  assert.deepEqual(naming.sort(), ['api.ts', 'apps.ts', 'credential.ts', 'install-names.ts', 'install-readiness.ts', 'install-remove.ts', 'install-setup.ts', 'install-state.ts', 'ranchers.ts', 'ui-aggregator.ts']);
+  assert.deepEqual(naming.sort(), ['api.ts', 'apps.ts', 'install-names.ts', 'install-readiness.ts', 'install-remove.ts', 'install-setup.ts', 'install-state.ts', 'ranchers.ts', 'ui-aggregator.ts']);
   assert.deepEqual(calling, ['pages/Settings.vue']);
 });
 

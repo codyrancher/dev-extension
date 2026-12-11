@@ -24,7 +24,7 @@
 
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_NAMESPACE, UI_AGG_ANSWERED_BY,
-  UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_AGENT_CREDENTIALS, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
+  UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
   UI_AGG_AGENTS_NAMESPACE, UI_AGG_CLOUD_NAMESPACE, UI_AGG_INSTALLATION_VALUES, UI_AGG_VALUES_ANNOTATION, UI_AGG_VALUES_PREFIX, UI_AGG_VALUES_KEYS,
 } from './names.mjs';
 import { uiAggStatus } from './documents.mjs';
@@ -65,63 +65,6 @@ function uiAggPropagate({ name, body, as }) {
   return as({
     method: 'PATCH', path: `${ uiAggSecrets(UI_AGG_CLOUD_NAMESPACE) }/${ name }`, merge: true, body: { metadata: { annotations: { 'dev.rancher.io/propagate-to-instances': on ? 'true' : null } } }, note: `propagate ${ on }`,
   });
-}
-
-/**
- * The Rancher token the agent pod's panes act with: `PUT agentcredentials/agent-credential` with
- * `{ spec: { token, user, tokenId } }`, written whole into the one Secret the pod reads, replacing what
- * was there (the later tab's token is the right one; the other is revoked by the page) or made when it
- * is not. The token is never logged.
- *
- * Since multi-user phase 3 the page writes it through dev-api's PUT /me/agent-credential; this stays in R1 for a
- * tab from before R1 and goes in R2. S23: only the caller's own token, `user` the user the apiserver authenticated,
- * and only while dev-api places their credential here (N=41).
- */
-async function uiAggAgentCredential({
-  name, body, identity, as, devApi,
-}) {
-  const { token, user = '', tokenId = '' } = body?.spec || {};
-
-  if (name !== 'agent-credential') {
-    return uiAggBad(400, 'BadRequest', 'the agent pod reads one credential, agent-credential');
-  }
-  if (typeof token !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(token) || ![user, tokenId].every((v) => typeof v === 'string' && /^[\w:.@-]{0,128}$/.test(v))) {
-    return uiAggInvalid('spec: token (printable, at most 512), user and tokenId (names, at most 128)');
-  }
-  if (user !== identity.user.username) {
-    return uiAggBad(403, 'Forbidden', `an agent credential is written only as its own user: ${ user || 'none' } is not ${ identity.user.username }`);
-  }
-  // N=41: this Secret is the adopted person's pod's, and only while their credential is still there, which dev-api's
-  // agent-places alone says. Anyone else's panel wrote it until dev-api served PUT /me/agent-credential, and the
-  // pod's panes then acted as them. Asked as the caller, and refused when dev-api cannot say.
-  const here = `${ UI_AGG_AGENTS_NAMESPACE }/${ name }`;
-  const { adopted, place, why } = await uiAggAgentCredentialPlace(devApi, identity);
-
-  if (!adopted || place !== here) {
-    return uiAggBad(403, 'Forbidden', why ? `whose ${ here } is could not be asked of dev-api (${ why }), so it is not written` : `${ here } is the adopted person's agent credential, and ${ identity.user.username }'s is ${ place || 'elsewhere' }: it is written through dev-api's PUT /me/agent-credential`);
-  }
-  // Whichever tab writes last is the one that should win.
-  return uiAggPutSecret(as, UI_AGG_AGENTS_NAMESPACE, {
-    metadata: { name, labels: { app: 'agent' } }, data: { token: uiAggB64(token), user: uiAggB64(user), tokenId: uiAggB64(tokenId) },
-  }, 'replace');
-}
-
-/**
- * Whether GET /me/agent says the caller is the adopted person, and where their agent credential is: `{ adopted, place:
- * '<namespace>/<name>' }`, or `{ why }` when dev-api could not be asked.
- */
-async function uiAggAgentCredentialPlace(devApi, identity) {
-  if (!devApi) {
-    return { why: 'there is no dev-api to ask' };
-  }
-  try {
-    const agent = await devApi.get(identity, '/me/agent');
-    const at = agent?.places?.credential;
-
-    return { adopted: agent?.adopted === true, place: at?.namespace && at?.name ? `${ at.namespace }/${ at.name }` : '' };
-  } catch (e) {
-    return { why: String(e?.message || e).slice(0, 160) };
-  }
 }
 
 /**
@@ -252,7 +195,6 @@ async function uiAggInstallationValues({ name, body, as }) {
 /** Each resource: where it lives ('' is cluster-scoped), its one method, its kind, and what it does. */
 const UI_AGG_KUBE_WRITES = {
   [`${ UI_AGG_CLOUD_CREDENTIALS }/${ UI_AGG_PROPAGATE }`]:   { namespace: UI_AGG_CLOUD_NAMESPACE, method: 'PATCH', kind: 'CloudCredentialPropagation', make: uiAggPropagate },
-  [UI_AGG_AGENT_CREDENTIALS]:                                { namespace: UI_AGG_AGENTS_NAMESPACE, method: 'PUT', kind: 'AgentCredential', make: uiAggAgentCredential },
   [UI_AGG_RANCHER_CREDENTIALS]:                              { namespace: UI_AGG_AGENTS_NAMESPACE, method: 'POST', kind: 'RancherCredential', make: uiAggRancherCredential },
   [UI_AGG_INSTALLATIONS]:                                    { namespace: '', method: 'DELETE', kind: 'Installation', make: uiAggUninstall },
   [UI_AGG_INSTALLATION_VALUES]:                              { namespace: UI_AGG_NAMESPACE, method: 'PUT', kind: 'InstallationValues', make: uiAggInstallationValues },
@@ -282,11 +224,11 @@ export function uiAggKubeTarget(pathname) {
 /**
  * Answer one request for these resources: `{ status, body }`. `target` is uiAggKubeTarget's, `query`
  * the URL's search parameters, `text` the body as read, `identity` the front proxy's (which asCaller
- * checks again), `asCaller` impersonate.mjs's client, and `devApi` dev-api's (dev-api.mjs), which the agent
- * credential asks. A success answers the object's name, never the object: the Secrets behind these hold credentials.
+ * checks again), and `asCaller` impersonate.mjs's client. A success answers the object's name, never the object:
+ * the Secrets behind these hold credentials.
  */
 export async function uiAggKubeWrite({
-  method, target, query, contentType, text, identity, asCaller, devApi = null,
+  method, target, query, contentType, text, identity, asCaller,
 }) {
   const { namespace, resource, name } = target;
   const write = UI_AGG_KUBE_WRITES[resource];
@@ -337,7 +279,7 @@ export async function uiAggKubeWrite({
     return answer.status < 300 || own ? answer : { ...answer, body: { ...answer.body, [UI_AGG_ANSWERED_BY]: 'apiserver' } };
   };
   const answer = await write.make({
-    name, body, identity, as, devApi,
+    name, body, identity, as,
   });
 
   if (answer.status >= 300) {

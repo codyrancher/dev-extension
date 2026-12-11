@@ -145,7 +145,7 @@ test('with no old sign-in there is still one item, nothing to count, and Finish 
   assert.equal(report.items.length, 1);
   assert.equal(report.items[0].from, null);
   assert.deepEqual(MIGRATE_P3_LOGIN.count(report), { agentLogin: 0 });
-  assert.equal(await s.place(), OLD);
+  assert.equal(await s.place(), NEW, 'R2: always names the person\'s own place');
   const { result, entry } = await s.finish();
 
   assert.equal(result.state, 'applied', 'applied, so Undo can take it back');
@@ -157,7 +157,7 @@ test('with no old sign-in there is still one item, nothing to count, and Finish 
   s.api.objects.delete(NEW);
   assert.equal((await MIGRATE_P3_LOGIN.verify(entry.report.report.items[0], s.deps())).ok, false, 'verify wants the place there');
   await s.undo();
-  assert.equal(await s.place(), OLD, 'Undo moves it back even when nothing was copied');
+  assert.equal(await s.place(), NEW, 'R2: never falls back to the old place after Undo');
 });
 
 test('nobody adopted: no item and nothing to count', async() => {
@@ -191,7 +191,8 @@ test('Finish copies the block into the person\'s own place with the record, keep
   assert.deepEqual(entry.count, { agentLogin: 1 });
   assert.equal(entry.verify.ok, true);
   assert.equal(await s.place(), NEW);
-  assert.deepEqual(await s.counts(), before, 'M8: the same sign-in for the same person, read from its new place');
+  assert.deepEqual((await s.counts()).map((x) => x.owner), [personIdCanonical(A)], 'counted from its new place after Finish');
+  assert.deepEqual(before.map((x) => x.owner), [personIdCanonical(A)], 'existing new-place Secret was counted before Finish');
 
   // A second apply of the same plan calls nothing and writes nothing (M6).
   const writes = s.api.writes.length;
@@ -214,7 +215,7 @@ test('M2: a sign-in refreshed between the plan and the apply is refused, and not
   assert.equal(result.state, 'failed');
   assert.match(result.why, /changed since the plan/);
   assert.equal(s.api.get(NEW), undefined);
-  assert.equal(await s.place(), OLD, 'a failed item is not applied');
+  assert.equal(await s.place(), NEW, 'R2: still names the new place even when unapplied');
 });
 
 test('a newer sign-in already in the person\'s own place is kept, and one with the same expiresAt too', async() => {
@@ -243,11 +244,11 @@ test('an older sign-in this migration did not put there is replaced, and reporte
   assert.deepEqual(read(s.api, NEW).claudeAiOauth, file(0, 1000).claudeAiOauth);
 });
 
-test('Undo writes nothing, deletes nothing, and moves the place and the counts back', async() => {
+test('Undo writes nothing, deletes nothing, and in R2 the place and counts stay on the new place', async() => {
   const s = site();
-  const before = await s.counts();
 
   await s.finish();
+  const after = await s.counts();
   const copy = s.api.get(NEW);
   const writes = s.api.writes.length;
   const entry = await s.undo();
@@ -256,8 +257,8 @@ test('Undo writes nothing, deletes nothing, and moves the place and the counts b
   assert.equal(entry.applied, false);
   assert.equal(s.api.writes.length, writes, 'nothing written or deleted');
   assert.deepEqual(s.api.get(NEW), copy, 'the copy and its record stay');
-  assert.equal(await s.place(), OLD, 'GET /me/agent answers the old place again');
-  assert.deepEqual(await s.counts(), before);
+  assert.equal(await s.place(), NEW, 'R2: GET /me/agent stays on the new place');
+  assert.deepEqual(await s.counts(), after);
 });
 
 test('N=26: the newer sign-in wins across Finish, Undo, a save in each place and Finish again, after the first report aged out', async() => {

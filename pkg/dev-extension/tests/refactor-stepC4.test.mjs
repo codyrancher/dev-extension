@@ -1173,10 +1173,10 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   ]);
   assert.deepEqual(by('downstream'), ['previews.ts:rebuildPreview', 'rancher-master.ts:controlRancherMaster']);
   assert.deepEqual(by('trusted-code'), ['workspace-tools.ts:startBuilder']);
-  // writeInstanceValues since multi-user P1.7 (multiuser-p1-values-page.test.mjs); saveSecrets not since P3.5.
+  // writeInstanceValues since multi-user P1.7 (multiuser-p1-values-page.test.mjs); saveSecrets not since P3.5; writeSecret not since P3.13.
   assert.deepEqual(by('aggregator'), [
     'api.ts:setCloudCredentialPropagate', 'api.ts:writeInstanceValues', 'apps.ts:deleteInstance', 'apps.ts:deleteWorkspaceInstance', 'apps.ts:removeInstallation',
-    'credential.ts:writeSecret', 'ranchers.ts:deleteRancherInstance', 'ranchers.ts:storeAgentBearer', 'ui-aggregator.ts:scaleWorkspace',
+    'ranchers.ts:deleteRancherInstance', 'ranchers.ts:storeAgentBearer', 'ui-aggregator.ts:scaleWorkspace',
   ]);
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,

@@ -195,12 +195,12 @@ test('agent-credential: plan, apply, verify and restore, with values only as 16-
     assert.ok(!kept.includes(secret), secret);
   }
 
-  // Restore writes nothing and leaves the copy; the migration is no longer applied, so the old place is read again.
+  // Restore writes nothing and leaves the copy; in R2 agentPlaces always names the person's own namespace.
   const after = await undo(w, 'agent-credential');
 
   assert.deepEqual([after.applied, after.state, after.restorable], [false, 'restored', []]);
   assert.deepEqual(w.c.at(NEW.credential).data, credential('token-one'));
-  assert.deepEqual((await placesOf(w)(ADOPTED)).credential, OLD.credential);
+  assert.deepEqual(agentPlaces(ADOPTED).credential, NEW.credential);
 
   // M12: a copy gone, or one whose record names another credential, is not verified.
   await finish(w, 'agent-credential');
@@ -289,37 +289,37 @@ test('a credential minted for somebody else is skipped as not theirs, counted no
   const empty = world();
 
   assert.deepEqual((await finish(empty, 'agent-credential')).report.report.items.map((i) => [i.from, i.skipped]), [['', 'nothing there']]);
-  assert.deepEqual((await placesOf(empty)(ADOPTED)).credential, NEW.credential);
+  assert.deepEqual(agentPlaces(ADOPTED).credential, NEW.credential);
   assert.equal((await undo(empty, 'agent-credential')).applied, false);
-  assert.deepEqual((await placesOf(empty)(ADOPTED)).credential, OLD.credential);
+  assert.deepEqual(agentPlaces(ADOPTED).credential, NEW.credential, 'R2: never falls back to old place after Undo');
 });
 
-test('Undo leaves GET /me/agent answering the old places, and the counts read the same before, after and undone', async() => {
+test('R2: GET /me/agent and counts always read each person\'s own namespace, never the old places', async() => {
   const w = world();
 
   w.c.save(OLD.credential, credential('token-one'));
   w.c.save(OLD.login, login('login-one', 1000));
   const before = await countsOf(w);
 
-  assert.deepEqual(await placesOf(w)(ADOPTED), { credential: OLD.credential, login: OLD.login });
-  assert.deepEqual([Object.keys(before.counts.agentLogin), Object.keys(before.counts.agentCredential)], [['local---u-a'], ['local---u-a']]);
+  assert.deepEqual(agentPlaces(ADOPTED), NEW);
+  assert.deepEqual([Object.keys(before.counts.agentLogin), Object.keys(before.counts.agentCredential)], [[], []], 'R2: unmigrated old places are not read');
   assert.ok(!before.unread.includes('agentLogin') && !before.unread.includes('agentCredential'));
   await finish(w, 'agent-login');
   await finish(w, 'agent-credential');
-  assert.deepEqual(await placesOf(w)(ADOPTED), NEW);
+  assert.deepEqual(agentPlaces(ADOPTED), NEW);
   const after = await countsOf(w);
 
-  assert.equal(after.hash, before.hash, 'M8: a faithful copy counts the same');
+  assert.deepEqual([Object.keys(after.counts.agentLogin), Object.keys(after.counts.agentCredential)], [['local---u-a'], ['local---u-a']], 'counted from new places after Finish');
   for (const name of [...finishUpdateUndoSteps(migrateP3Phased(await w.runner.list(), MIGRATE_P2_REGISTRY))].reverse()) {
     await undo(w, name);
   }
-  assert.deepEqual(await placesOf(w)(ADOPTED), { credential: OLD.credential, login: OLD.login });
-  assert.equal((await countsOf(w)).hash, before.hash);
+  assert.deepEqual(agentPlaces(ADOPTED), NEW, 'R2: stays on new places after Undo');
+  assert.equal((await countsOf(w)).hash, after.hash, 'R2: counts stay on new places');
   // Someone else's pod has its own places from the start, and is counted there.
   w.c.save(agentPlaces(B).credential, credential('token-b', 'u-b'));
   assert.deepEqual(Object.keys((await countsOf(w, [ADOPTED, B])).counts.agentCredential), ['local---u-a', 'local---u-b']);
-  // server.mjs counts the two kinds through the same reading of the registry as the gate.
-  assert.match(slice('systemCounts'), /const list = await personFinishRegistry\.get\(\);[\s\S]*migrateP3AgentCounts\(\{ k8s, persons, applied: \(name\) => applied\.has\(name\) \}\)/);
+  // server.mjs counts the two kinds directly via migrateP3AgentCounts without consulting personFinishRegistry.
+  assert.match(slice('systemCounts'), /migrateP3AgentCounts\(\{ k8s, persons \}\)/);
   assert.match(slice('systemCounts'), /agentLogin: {10}agent && agent\.agentLogin,\n {4}agentCredential: {5}agent && agent\.agentCredential,/);
 });
 

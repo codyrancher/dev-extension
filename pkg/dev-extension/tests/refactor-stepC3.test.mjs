@@ -814,11 +814,11 @@ test('discovery is honest and static: workspaces and workspacestatuses say get a
     name: 'workspacestatuses', singularName: 'workspacestatus', namespaced: true, kind: 'WorkspaceStatus', verbs: ['get', 'list'],
   });
   // C4a's devapis and devapis/proxy after C3's (refactor-stepC4.test.mjs checks them), C4b's writes
-  // after those (refactor-stepC4b.test.mjs; secretstores went in multi-user P3.5), multi-user P1.7's
+  // after those (refactor-stepC4b.test.mjs; secretstores went in P3.5, agentcredentials in P3.13), multi-user P1.7's
   // installationvalues after them (multiuser-p1-values-page.test.mjs), and C5's streams last (refactor-stepC5.test.mjs).
   assert.deepEqual(list.resources.map((r) => r.name), [
     'whoami', 'workspaces', 'workspaces/scale', 'workspacestatuses', 'devapis', 'devapis/proxy',
-    'cloudcredentials', 'cloudcredentials/propagate', 'agentcredentials', 'ranchercredentials', 'installations',
+    'cloudcredentials', 'cloudcredentials/propagate', 'ranchercredentials', 'installations',
     'installationvalues', 'streams', 'streams/proxy',
   ]);
   // The namespace controller deletes what says delete; the garbage collector watches what says delete,
@@ -1030,10 +1030,8 @@ test('the process asks dev-api from the read routes alone: never its readiness, 
   const generated = read('ui-aggregator-api.generated.ts');
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
-  // Since multi-user N=41 the agent credential's writer asks too: GET /me/agent as the caller, before it writes.
-  assert.equal((shipped.match(/devApi\.get\(/g) || []).length, 2, 'one call in uiAggRead, one in uiAggAgentCredentialPlace');
+  assert.equal((shipped.match(/devApi\.get\(/g) || []).length, 1, 'one call in uiAggRead');
   assert.match(fnSlice(shipped, 'async function uiAggRead('), /await devApi\.get\(identity, read\.path\)/);
-  assert.match(fnSlice(shipped, 'async function uiAggAgentCredentialPlace('), /await devApi\.get\(identity, '\/me\/agent'\)/);
   assert.match(aggregator, /const read = identity\.user \? uiAggReadTarget\(url\.pathname\) : null;/);
   assert.doesNotMatch(fnSlice(shipped, 'function uiAggReadiness('), /devApi/);
   for (const fn of ['async function run(', 'function tick(', 'async function syncTls(', 'async function listen(', 'function readiness(', 'function nextTickMs(']) {

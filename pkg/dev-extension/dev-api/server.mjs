@@ -155,7 +155,6 @@ import {
   personRecordMounts, personEnsure,
 } from './person-record.mjs';
 import { agentPlaces, agentPlacesAdopted } from './agent-places.mjs';
-import { agentBorrowedFor } from './agent-borrowed.mjs';
 import {
   personPodObjects, personPodActions, personPodState, personPodUp, personPodBusy, personPodIdle, personPodRestart, personPodNamespace,
   personPodWaitingParse, personPodWaitingBody, personPodWaitingAdd, personPodWaitingDrop, personPodWaitingDue, personPodWaits,
@@ -919,19 +918,6 @@ async function meAnswer(req) {
 }
 
 /**
- * Decision 8 (P2.7): the agent pod acts as the person whose record names it, with their Rancher access, so a drawer
- * conversation, an Ask or an automation's agent run for anyone else would run as them and is refused instead. The
- * words name that person by display name, else username, never an id (design B3).
- */
-async function agentNotYours() {
-  const agent = await people.agent().catch(() => null);
-  const user = ((await meUsers.get().catch(() => null))?.items || []).find((u) => u.metadata?.name === String(agent?.userId || ''));
-  const name = String(agent?.displayName || user?.displayName || user?.username || '');
-
-  return `Your own agent isn't on this Rancher yet.${ name ? ` The one here acts only for ${ name }.` : '' }`;
-}
-
-/**
  * The migration registry's list (migrateP1For's `list`), held as /system/health holds itself, and forgotten when a
  * migration is planned, applied or put back (migrationAnswered). Null when it cannot be read.
  */
@@ -1047,11 +1033,6 @@ async function personHere(req) {
   }
 
   return personMade(person);
-}
-
-/** Whether `person` is the one the agent pod acts for: their record names it. */
-function agentIsTheirs(person) {
-  return !!person && person.agentPod === PERSON_SCOPE_AGENT_POD;
 }
 
 // -- A person's own agent pod (multi-user phase 3, P3.2 and P3.3) --------------------------------------------------
@@ -1197,18 +1178,6 @@ async function personPodLook(namespace) {
   return { deployment, state, up };
 }
 
-/** Where `person`'s credential and login are (2.3): each kind's migration by 2.8's rule, from the registry's list. */
-async function personAgentPlaces(person) {
-  const list = agentPlacesAdopted(person) ? await personFinishRegistry.get() : [];
-
-  if (!Array.isArray(list)) {
-    throw failure(503, 'dev-api could not read the migrations, so it cannot say where your agent\'s credential is; ask again.');
-  }
-  const applied = new Set(list.filter((m) => m?.applied).map((m) => m.name));
-
-  return agentPlaces(person, (name) => applied.has(name));
-}
-
 /**
  * GET /me/agent (2.3, design review 7.2): `{ pod, adopted, state, reason, message, since, restart, places }`, the
  * caller's own pod whether the page or the pod asks.
@@ -1233,9 +1202,8 @@ async function personAgentAnswer(req) {
     restart = personPodRestart({ live: deployment, want, busy: await personPodBusyOf(person) });
   }
 
-  // An old place named is the phase 2 road taken: R1's `borrowed` (agent-borrowed.mjs) counts each such answer.
   return {
-    pod: `${ namespace }/${ PERSON_POD_NAME }`, adopted, ...state, restart, places: agentBorrowed.places(await personAgentPlaces(person)),
+    pod: `${ namespace }/${ PERSON_POD_NAME }`, adopted, ...state, restart, places: agentPlaces(person),
   };
 }
 
@@ -1280,8 +1248,7 @@ async function personAgentCredentialPut(req, body) {
   if (!user || user !== person.userId) {
     throw failure(403, `An agent's Rancher token is written only as its own person's: ${ user || 'none' } is not ${ person.userId || 'a Rancher user' }.`);
   }
-  // The old place written is the phase 2 road taken, counted as an answer naming it is (agent-borrowed.mjs).
-  const place = agentBorrowed.places({ credential: (await personAgentPlaces(person))?.credential }).credential;
+  const place = agentPlaces(person)?.credential;
 
   if (!place) {
     throw failure(403, 'This person has no agent of their own.');
@@ -1295,8 +1262,7 @@ async function personAgentCredentialPut(req, body) {
     if (e?.status !== 404) {
       throw e;
     }
-    // Phase 2's label on the old place, as the page made it there; the migration's on a person's own.
-    const labels = place.namespace === AGENT_NAMESPACE ? { app: 'agent' } : { 'dev.rancher.io/owner': String(person.owner) };
+    const labels = { 'dev.rancher.io/owner': String(person.owner) };
 
     await k8s(at, {
       method: 'POST',
@@ -4921,10 +4887,7 @@ const OPENAPI = {
           '`borrowed` (multi-user phase 2) counts, `since` this process started, each time something was done for a person',
           'it was not proven to be. R2 deleted the fallbacks R1 counted, so `standingOwner`, `onlyStore`, `newestOwner` and',
           '`adminLegacyOwner` stay 0; `legacyPlace` counts a kind read where it was before the person had their own (no',
-          'record yet, or a copy migration that has not moved it). Phase 3\'s R1 adds `loginOldPlace` and',
-          '`credentialOldPlace` (an answer naming the adopted person\'s old place), `oldSyncDaemon` (phase 2\'s login sync',
-          'running in a pod) and `paneAddress` (a workspace pane that kept the apiserver\'s address; `borrowedWhere.paneAddress`',
-          'names its workspaces).',
+          'record yet, or a copy migration that has not moved it).',
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'The rates.' } },
@@ -10849,13 +10812,13 @@ async function agentPodIn(namespace) {
 }
 
 /**
- * The running pod `person` works in (P3.4, plan 2.5), or null: their own `dev-u-<id>/agent`, or the adopted pod for
- * the person adopted from before and for a caller with no record.
+ * The running pod `person` works in (P3.4 / R2 P3.13, plan 2.5), or null: their own `dev-u-<id>/agent`, or the adopted
+ * pod only for the person adopted from before (and for a system call with no person).
  */
 async function agentPodOf(person) {
   const namespace = agentPodNamespaceOf(person);
 
-  return namespace ? agentPodIn(namespace) : agentPod();
+  return namespace ? agentPodIn(namespace) : !person || agentPlacesAdopted(person) ? agentPod() : null;
 }
 
 /**
@@ -10926,32 +10889,10 @@ const agentsApiOwn = agentsApiPods({
   }),
 });
 
-/** R1's counters of the phase 2 roads still taken (agent-borrowed.mjs), in /system/calls beside `borrowed`. */
-const agentBorrowed = agentBorrowedFor();
-
 /**
- * What agents-api reports for them, a minute apart: the adopted pod's /healthz and each running pod's, through the
- * clients the listing uses. R2 (P3.13) deletes this with them.
- */
-async function agentBorrowedTick() {
-  const pods = noAgentPod ? [] : [[AGENT_NAMESPACE, agentsApiClient]];
-
-  for (const person of (await people.people().catch(() => null)) || []) {
-    const namespace = agentPodNamespaceOf(person);
-
-    if (namespace && personPodRunning.get(namespace)?.running === true) {
-      pods.push([namespace, agentsApiOwn.of(person.owner, namespace)]);
-    }
-  }
-  for (const [namespace, client] of pods) {
-    agentBorrowed.health(namespace, await client.call('/healthz').catch(() => null));
-  }
-}
-
-/**
- * The agents-api `person`'s conversations are in: their own pod's, or the adopted pod's (agentsApiClient) for the
- * person adopted from before and for no person. A route resolves a conversation id here alone (plan 2.5): two pods
- * may each hold an `agent-1`.
+ * The agents-api `person`'s conversations are in: their own pod's, or the adopted pod's (agentsApiClient) only for the
+ * person adopted from before (and for a system call with no person). A route resolves a conversation id here alone
+ * (plan 2.5): two pods may each hold an `agent-1`.
  */
 function agentsApiFor(person) {
   // A person refused a record (partsPersonOf) is nobody's here, and never lent the adopted pod for want of one (N=44).
@@ -10960,7 +10901,14 @@ function agentsApiFor(person) {
   }
   const namespace = agentPodNamespaceOf(person);
 
-  return namespace ? agentsApiOwn.of(person.owner, namespace) : agentsApiClient;
+  if (namespace) {
+    return agentsApiOwn.of(person.owner, namespace);
+  }
+  if (person && !agentPlacesAdopted(person)) {
+    throw failure(409, 'Your agent has no pod of its own yet.');
+  }
+
+  return agentsApiClient;
 }
 
 /** The agents-api of the person the code running now acts for: the request's, else the loop's (partsPerson). */
@@ -10979,8 +10927,7 @@ async function agentsApiOf(req) {
   if (person?.refused) {
     throw person.refused;
   }
-  // Someone who is not an administrator reads their own pod or nothing, never the adopted pod's (decision 17, U2).
-  if (!agentPodNamespaceOf(person) && !agentPlacesAdopted(person) && (await routeGuard.caller(req))?.admin !== true) {
+  if (!agentPodNamespaceOf(person) && !agentPlacesAdopted(person)) {
     throw failure(409, 'Your agent has no pod of its own yet.');
   }
 
@@ -13520,13 +13467,8 @@ async function systemCounts() {
     return { to: place.target ? to(owner) : '', owner: owner || ownerOf(c.metadata?.labels, ''), units: { [place.target || String(c.metadata?.name || '')]: 1 } };
   })), newDefinitions);
   const automations = definitions && newDefinitions && mergedDefinitions().reduce((sum, d) => sum + Object.keys(d.data).length, 0);
-  // Phase 3's (P3.12): each person's agent sign-in and token where their pod reads them now, by the gate's list.
-  const agent = persons && await maybe(async() => {
-    const list = await personFinishRegistry.get();
-    const applied = new Set((list || []).filter((m) => m?.applied).map((m) => m.name));
-
-    return Array.isArray(list) ? migrateP3AgentCounts({ k8s, persons, applied: (name) => applied.has(name) }) : null;
-  });
+  // Phase 3's (P3.12 / R2 P3.13): each person's agent sign-in and token in their own namespace.
+  const agent = persons && await maybe(() => migrateP3AgentCounts({ k8s, persons }));
 
   return migrateP1Counts({
     workspaces,
@@ -13857,7 +13799,7 @@ const routes = [
   ['GET', /^\/system\/calls$/, async(m, url) => {
     const minutes = Number(url.searchParams.get('minutes')) || 5;
 
-    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report(), borrowed: { ...people.report(), ...agentBorrowed.report() }, borrowedWhere: agentBorrowed.where() };
+    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report(), borrowed: people.report() };
   }, 'a'],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus(), 'a'],
@@ -17429,9 +17371,6 @@ const autoRound = singleFlight(async() => {
  */
 const AUTO_SKIPPED = 'skipped';
 
-/** Why an automation's run was not started (decision 8, design B3's row, design review W4). */
-const AUTO_NOT_THEIRS = 'Your own agent isn\'t on this Rancher yet.';
-
 /**
  * Why a run was not started without its person's Rancher credential (N=17, F29.2), by the status of
  * rancher-credential.sh's unattended form. A run never falls back to the agent pod's ServiceAccount, which is
@@ -17986,12 +17925,6 @@ async function autoPodFor(person) {
 }
 
 async function startAutoRun(def, run, event = null, context = null) {
-  // Decision 8: a run is made in its person's agent pod: the adopted pod, or since P3.4 their own.
-  if (!agentIsTheirs(partsPerson()) && !agentPodNamespaceOf(partsPerson())) {
-    updateAutoRun(def.name, run.id, { state: AUTO_SKIPPED, note: AUTO_NOT_THEIRS, endedAt: new Date().toISOString() });
-
-    return;
-  }
   const dir = autoPath('runs', run.id);
   const there = `${ autoDirInPod(partsPerson()) }/runs/${ run.id }`;
 
@@ -21057,11 +20990,6 @@ async function conversationCreate(body, req) {
   const person = req ? await personOf(req) : null;
   const names = new Set([person?.owner, ...(person?.names || [])].filter(Boolean));
 
-  // A drawer conversation runs in the agent pod, so it is its person's alone (decision 8); a workspace's runs in its pod.
-  // Since P3.4 everyone with a record has a pod of their own, where theirs is made.
-  if (!ask.workspace && person && !agentIsTheirs(person) && !agentPodNamespaceOf(person)) {
-    throw failure(403, await agentNotYours());
-  }
   if (own) {
     if (!person?.owner) {
       throw failure(403, 'A private workspace is a person\'s own, and this caller is nobody\'s.');
@@ -25149,8 +25077,6 @@ server.listen(PORT, () => {
   setInterval(() => networkPolicyLoop.tick(), NETWORK_POLICY_LOOP_EVERY_MS);
   // Each person's own agent pod, tended by the lease holder (P3.2).
   setInterval(() => personPodTick().catch((e) => console.error('[dev-api] agent pods:', e?.message || e)), PERSON_POD_EVERY_MS);
-  // R1's counters agents-api reports (agent-borrowed.mjs), a minute apart.
-  setInterval(() => agentBorrowedTick().catch(() => {}), 60_000);
 
   // The shared browser's contexts: an idle workspace's closed with its tabs, and old strays in the default one.
   setInterval(() => browserContextsSweep().catch((e) => console.error('[dev-api] browser sweep failed:', e.message || e)), 5 * 60_000);

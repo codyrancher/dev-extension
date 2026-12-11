@@ -235,7 +235,7 @@ test('U2: B+\'s pass-through reaches B+\'s own pod, or nothing, never the adopte
   assert.equal(await of({ owner: 'u-b', record: false, refused }), '403 Only an administrator can use this yet.');
   assert.equal(await of(null), '409 Your agent has no pod of its own yet.', 'nobody: nothing');
   assert.equal(await of({ ...record, agentPod: 'adopted' }), 'dev-agents/agent', 'the adopted person\'s pod is their own');
-  assert.equal(await of({ owner: 'u-a', record: false }, true), 'dev-agents/agent', 'an administrator before a record, as phase 2 had it');
+  assert.equal(await of({ owner: 'u-a', record: false }, true), '409 Your agent has no pod of its own yet.', 'R2: an administrator without a record does not fall back to dev-agents/agent');
   assert.equal(await of(record, true), 'own dev-u-u-b');
   // Mutation: agentsApiOf back to agentsApiFor(await personOf(req)) with no check - the no-record line answers the adopted pod.
 });

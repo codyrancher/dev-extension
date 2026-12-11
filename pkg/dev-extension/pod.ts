@@ -463,6 +463,97 @@ export function clusterRoleBindingBody(): Record<string, unknown> {
   };
 }
 
+/** Q2 ValidatingAdmissionPolicy (multi-user phase 3 R2, spec.md §11): only dev-api writes agent-credential Secrets. */
+export const AGENT_CREDENTIAL_POLICY = 'dev-agent-credential-writer';
+export const AGENT_CREDENTIAL_WRITER_SA = 'system:serviceaccount:dev-system:dev-api';
+
+const ADMISSION_V1 = 'admissionregistration.k8s.io/v1';
+
+/**
+ * ValidatingAdmissionPolicy allowing only dev-api's service account to CREATE, UPDATE, or DELETE
+ * a Secret named `agent-credential` in `dev-agents` or any `dev-u-*` namespace.
+ */
+export function agentCredentialPolicyBody(): Record<string, unknown> {
+  return {
+    apiVersion: ADMISSION_V1,
+    kind:       'ValidatingAdmissionPolicy',
+    metadata:   { name: AGENT_CREDENTIAL_POLICY },
+    spec:       {
+      failurePolicy:    'Fail',
+      matchConstraints: {
+        resourceRules: [{
+          apiGroups:   [''],
+          apiVersions: ['v1'],
+          operations:  ['CREATE', 'UPDATE', 'DELETE'],
+          resources:   ['secrets'],
+        }],
+      },
+      matchConditions: [{
+        name:       'agent-credential-secret',
+        expression: `request.name == 'agent-credential' && (request.namespace == '${ AGENT_NS }' || request.namespace.startsWith('dev-u-'))`,
+      }],
+      validations: [{
+        expression: `request.userInfo.username == '${ AGENT_CREDENTIAL_WRITER_SA }'`,
+        message:    `agent-credential Secrets in ${ AGENT_NS } and dev-u-* namespaces may only be written by Workbench (${ AGENT_CREDENTIAL_WRITER_SA }) through PUT /me/agent-credential.`,
+      }],
+    },
+  };
+}
+
+/** Binding that enforces `agentCredentialPolicyBody()` with Deny. */
+export function agentCredentialPolicyBindingBody(): Record<string, unknown> {
+  return {
+    apiVersion: ADMISSION_V1,
+    kind:       'ValidatingAdmissionPolicyBinding',
+    metadata:   { name: AGENT_CREDENTIAL_POLICY },
+    spec:       {
+      policyName:        AGENT_CREDENTIAL_POLICY,
+      validationActions: ['Deny'],
+    },
+  };
+}
+
+/**
+ * Install the Q2 ValidatingAdmissionPolicy and its Binding as the administrator, skipping cleanly
+ * when `admissionregistration.k8s.io/v1` ValidatingAdmissionPolicy is not available on this cluster.
+ */
+export async function ensureAgentCredentialPolicy(): Promise<'skipped' | 'unavailable' | 'present' | 'created'> {
+  if (CHANNEL === 'live') {
+    return 'skipped';
+  }
+  const base = `${ AGENT_BASE }/apis/${ ADMISSION_V1 }`;
+  const discovery = await devFetch(base).catch(() => null);
+  const resources: string[] = Array.isArray(discovery?.resources)
+    ? discovery.resources.map((r: any) => String(r?.name || ''))
+    : [];
+
+  if (!resources.includes('validatingadmissionpolicies') || !resources.includes('validatingadmissionpolicybindings')) {
+    return 'unavailable';
+  }
+  let created = false;
+
+  for (const [resource, body] of [
+    ['validatingadmissionpolicies', agentCredentialPolicyBody()],
+    ['validatingadmissionpolicybindings', agentCredentialPolicyBindingBody()],
+  ] as const) {
+    const exists = await devFetch(`${ base }/${ resource }/${ AGENT_CREDENTIAL_POLICY }`).catch(() => null);
+
+    if (exists) {
+      continue;
+    }
+    try {
+      await devFetch(`${ base }/${ resource }`, { method: 'POST', body: JSON.stringify(body) });
+      created = true;
+    } catch (e: any) {
+      if (!/409|already exists|alreadyexists/i.test(e?.message || '')) {
+        throw e;
+      }
+    }
+  }
+
+  return created ? 'created' : 'present';
+}
+
 /**
  * The most one image may be, in bytes, when it goes to an agent-pod pane through dev-api: the page
  * reaches dev-api through Rancher's proxy, which refuses a body over 1 MiB. See POST

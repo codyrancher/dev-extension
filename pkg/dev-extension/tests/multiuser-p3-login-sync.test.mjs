@@ -85,8 +85,9 @@ test('the sync uses GET /me/agent\'s place, caches it a minute for the pod\'s sc
   const none = path.join(DIR, 'none');
 
   assert.deepEqual(loginPlace({ ask: ask(null), file: none, namespace: 'dev-u-u-fakec' }), { namespace: 'dev-u-u-fakec', name: 'claude-login' }, 'a person\'s own pod: its namespace');
-  assert.deepEqual(loginPlace({ ask: ask(null), file: none, namespace: 'dev-agents' }), OLD, 'the adopted pod: the old place');
-  assert.deepEqual(placeFallback('dev-fake-ws'), OLD, 'a workspace pod: the old place, which it cannot read, as before');
+  assert.equal(loginPlace({ ask: ask(null), file: none, namespace: 'dev-agents' }), null, 'R2: no old-place fallback for dev-agents');
+  assert.equal(placeFallback('dev-fake-ws'), null, 'R2: no old-place fallback for a workspace pod');
+  assert.equal(placeFallback('dev-agents', 'credential'), null, 'R2: no old-place fallback for credential');
 
   // And the sync reads and writes the place it was given.
   fs.writeFileSync(KUBE, JSON.stringify({ [`${ NEW.namespace }/${ NEW.name }`]: { 'credentials.json': encoded(blob(50, 'FAKE-r0')) } }));
@@ -139,37 +140,23 @@ const alive = (pid) => {
   }
 };
 
-test('the lock: phase 2\'s daemon, and only it, is stopped and replaced; this release\'s daemon is left to run', async(t) => {
+test('R2: takeLock bows out for any live holder and never signals an old daemon', async(t) => {
   const lock = path.join(DIR, '.login-sync.lock');
-  const signalled = [];
-  const kill = (pid, signal) => {
-    signalled.push(pid);
-    process.kill(pid, signal);
-  };
-  const old = running(['/seed/claude-credentials.mjs', 'sync']);
-  const other = running(['/seed/claude-credentials.mjs', 'pull']);
+  const other = running(['/seed/claude-credentials.mjs', 'sync']);
 
-  t.after(() => [old, other].forEach((c) => c.kill('SIGKILL')));
+  t.after(() => other.kill('SIGKILL'));
   await new Promise((resolve) => setTimeout(resolve, 200));
 
-  // Phase 2's lock: the pid alone, a live daemon behind it.
-  fs.writeFileSync(lock, String(old.pid));
-  assert.equal(await takeLock({ file: lock, pid: 4242, kill }), true);
-  assert.equal(fs.readFileSync(lock, 'utf8'), '4242 3');
-  await new Promise((resolve) => (old.exitCode === null && old.signalCode === null ? old.once('exit', resolve) : resolve()));
-  assert.equal(old.signalCode, 'SIGTERM', 'phase 2\'s daemon was stopped');
-
-  // A pid alone whose process is not a sync daemon: a stale number, taken over, and the process left alone.
+  // Unversioned lock with a live pid: in R2, no old-daemon replacement — bows out and leaves the process alive.
   fs.writeFileSync(lock, String(other.pid));
-  assert.equal(await takeLock({ file: lock, pid: 4243, kill }), true);
-  assert.equal(fs.readFileSync(lock, 'utf8'), '4243 3');
-  assert.deepEqual(signalled, [old.pid], 'a process that is not the daemon, `pull` included, is not signalled');
+  assert.equal(await takeLock({ file: lock, pid: 4242 }), false);
+  assert.equal(fs.readFileSync(lock, 'utf8'), String(other.pid));
+  assert.equal(alive(other.pid), true, 'live holder is not signalled in R2');
 
-  // This release's daemon holds it: bow out, and nothing is signalled.
+  // Versioned lock with a live pid: bows out.
   fs.writeFileSync(lock, `${ other.pid } 3`);
-  assert.equal(await takeLock({ file: lock, pid: 4244, kill }), false);
+  assert.equal(await takeLock({ file: lock, pid: 4244 }), false);
   assert.equal(fs.readFileSync(lock, 'utf8'), `${ other.pid } 3`);
-  assert.deepEqual(signalled, [old.pid]);
   assert.equal(alive(other.pid), true);
 
   // A dead holder's lock is taken; no lock is made.
@@ -178,15 +165,13 @@ test('the lock: phase 2\'s daemon, and only it, is stopped and replaced; this re
   fs.rmSync(lock);
   assert.equal(await takeLock({ file: lock, pid: 4246 }), true);
   assert.equal(fs.readFileSync(lock, 'utf8'), '4246 3');
-  // Mutation: replace any pid (no command-line check) - the `pull` process is killed.
 });
 
-test('agents-api reports the lock, so dev-api can count phase 2\'s daemon until it is replaced', async(t) => {
+test('R2: agents-api /healthz no longer reports loginSync or panesAddress', async(t) => {
   const root = path.join(DIR, 'agent-root');
   const seed = path.join(DIR, 'seed');
   const token = 'f'.repeat(64);
   const port = 20000 + (process.pid % 2000);
-  const old = running(['/seed/claude-credentials.mjs', 'sync']);
 
   fs.mkdirSync(root);
   fs.mkdirSync(seed);
@@ -201,21 +186,20 @@ test('agents-api reports the lock, so dev-api can count phase 2\'s daemon until 
     stdio: 'ignore',
   });
 
-  t.after(() => [old, service].forEach((c) => c.kill('SIGKILL')));
+  t.after(() => service.kill('SIGKILL'));
   const healthz = async() => {
     for (let i = 0; i < 100; i++) {
       try {
-        return (await (await fetch(`http://127.0.0.1:${ port }/healthz`, { headers: { 'x-state-token': token } })).json()).loginSync;
+        return await (await fetch(`http://127.0.0.1:${ port }/healthz`, { headers: { 'x-state-token': token } })).json();
       } catch {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }
   };
 
-  assert.equal(await healthz(), null, 'no lock, no daemon');
-  fs.writeFileSync(path.join(root, '.login-sync.lock'), String(old.pid));
-  assert.deepEqual(await healthz(), { pid: old.pid, version: 0, alive: true }, 'phase 2\'s, running');
-  fs.writeFileSync(path.join(root, '.login-sync.lock'), '999999 3');
-  assert.deepEqual(await healthz(), { pid: 999999, version: 3, alive: false });
-  // Mutation: report no version (version: 0 always) - the last is counted as phase 2's.
+  const answer = await healthz();
+
+  assert.equal(answer.ok, true);
+  assert.equal('loginSync' in answer, false, 'R2: loginSync removed from /healthz');
+  assert.equal('panesAddress' in answer, false, 'R2: panesAddress removed from /healthz');
 });

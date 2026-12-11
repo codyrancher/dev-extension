@@ -326,10 +326,10 @@ function runRig({ person, missing = '' }) {
   const names = Object.keys(stubs);
   // eslint-disable-next-line no-new-func
   const fns = new Function(...names, [
-    serverPart('const AUTO_SKIPPED = '), serverPart('const AUTO_NOT_THEIRS = '), serverPart('const AGENT_PREFIX = '), serverPart('const AUTO_POD_WAIT_MS = '),
-    pods.code, serverPart('function agentIsTheirs('), serverPart('function autoDirInPod('), serverPart('async function autoPodFor('),
+    serverPart('const AUTO_SKIPPED = '), serverPart('const AGENT_PREFIX = '), serverPart('const AUTO_POD_WAIT_MS = '),
+    pods.code, serverPart('function autoDirInPod('), serverPart('async function autoPodFor('),
     serverPart('function assistantRunMoved('), serverPart('function updateAutoRun('), serverPart('async function startAutoRun('),
-    'return { startAutoRun, updateAutoRun, AUTO_NOT_THEIRS };',
+    'return { startAutoRun, updateAutoRun };',
   ].join('\n'))(...names.map((n) => stubs[n]));
 
   return { ...fns, runs, said };
@@ -338,23 +338,17 @@ function runRig({ person, missing = '' }) {
 test('a run that did not run (design review W4): `skipped`, "didn\'t run" in the idle tone over its note, and no Assistant message', async() => {
   const { runStateWord, runStateTone, RUN_LIVE_STATES } = await import('../automation-run-state.mjs');
 
-  // Someone without an agent of their own: since multi-user P3.4 everyone with a record has one, so somebody with no
-  // record yet. The state, the designer's note, and nothing said in the Assistant.
-  const notTheirs = runRig({ person: { ...C, record: false } });
-
-  await notTheirs.startAutoRun({ name: 'review-mine', action: 'agent' }, notTheirs.runs[0]);
-  assert.deepEqual([notTheirs.runs[0].state, notTheirs.runs[0].note], ['skipped', 'Your own agent isn\'t on this Rancher yet.']);
-  assert.ok(notTheirs.runs[0].endedAt);
-  assert.deepEqual(notTheirs.said, [], 'no Assistant message for a run that did not run');
-  // Without the person's credential in their own agent (F29.2): the same state, its own note, and nothing said either.
+  // Without the person's credential in their own agent (F29.2): skipped, its own note, and nothing said in the Assistant.
+  // (Phase 3 R2 removed decision 8's AUTO_NOT_THEIRS refusal.)
   const noCredential = runRig({ person: A, missing: 'Your agent is still installing its tools. Run it again in a minute.' });
 
   await noCredential.startAutoRun({ name: 'review-mine', action: 'script' }, noCredential.runs[0]);
   assert.deepEqual([noCredential.runs[0].state, noCredential.runs[0].note], ['skipped', 'Your agent is still installing its tools. Run it again in a minute.']);
-  assert.deepEqual(noCredential.said, []);
+  assert.ok(noCredential.runs[0].endedAt);
+  assert.deepEqual(noCredential.said, [], 'no Assistant message for a run that did not run');
   // A run that did run is still said: the hook is the same one.
-  notTheirs.updateAutoRun('review-mine', 'r1', { state: 'done' });
-  assert.deepEqual(notTheirs.said, [{ key: 'r1', state: 'done', owner: C.owner }]);
+  noCredential.updateAutoRun('review-mine', 'r1', { state: 'done' });
+  assert.deepEqual(noCredential.said, [{ key: 'r1', state: 'done', owner: A.owner }]);
   // The page's words and tone for it, and it is not under way.
   assert.equal(runStateWord('skipped'), 'didn\'t run');
   assert.equal(runStateTone('skipped'), 'idle');

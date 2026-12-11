@@ -23,6 +23,7 @@ import p3_10_a from './mu-p3-sizes/p3-10-a.mjs';
 import p3_10_a_ids from './mu-p3-sizes/p3-10-a-ids.mjs';
 import p3_12_a from './mu-p3-sizes/p3-12-a.mjs';
 import p3_12_c from './mu-p3-sizes/p3-12-c.mjs';
+import p3_13_b from './mu-p3-sizes/p3-13-b.mjs';
 import p3_13_c_borrowed from './mu-p3-sizes/p3-13-c-borrowed.mjs';
 import p3_r1_deepen_b from './mu-p3-sizes/p3-r1-deepen-b.mjs';
 
@@ -48,6 +49,7 @@ export const MU_P3_STEPS = {
   'P3.10 A (ids)': p3_10_a_ids,
   'P3.12 A': p3_12_a,
   'P3.12 C': p3_12_c,
+  'P3.13 B': p3_13_b,
   'P3.13 C (borrowed)': p3_13_c_borrowed,
   'R1 proof B (deepen)': p3_r1_deepen_b,
 };

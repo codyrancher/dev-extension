@@ -182,13 +182,9 @@ export const SITES = {
   'conversations.ts:typeIntoConversation':            ['dev-api'],
   'conversations.ts:writeConversationImage':          ['dev-api'],
   'credential.ts:mintToken':                          ['norman'],
-  'credential.ts:replaceSecret':                      ['fallback'],
-  // A token written nowhere (S23, D's N=41: a person with their own pod and a dev-api without PUT /me/agent-credential).
-  'credential.ts:revokeMinted':                       ['norman'],
   'credential.ts:revokeOthers':                       ['norman'],
-  // Since multi-user P3.5 dev-api's PUT /me/agent-credential, and the aggregator's write on a dev-api without it.
-  'credential.ts:writeSecret':                        ['dev-api', 'aggregator'],
-  'credential.ts:writeSecretViaSteve':                ['fallback'],
+  // Since multi-user P3.13 (R2) dev-api's PUT /me/agent-credential is the sole writer.
+  'credential.ts:writeSecret':                        ['dev-api'],
   'ensure.ts:replaceIfStale':                         ['install'],
   // Multi-user P2.13 part 3: Finish the update plans, applies and restores each step left, as the person.
   'finish-update.ts:planFinish':                      ['dev-api'],
@@ -216,6 +212,7 @@ export const SITES = {
   'models/appsplus.io.appinstance.js:save':           ['apps-plus'],
   'models/appsplus.io.appinstance.js:writeBundle':    ['reconciler'],
   'pod.ts:createIfAbsent':                            ['install'],
+  'pod.ts:ensureAgentCredentialPolicy':               ['install'],
   'prefs.ts:patchPrefs':                              ['dev-api'],
   'previews.ts:mintShareToken':                       ['norman'],
   'previews.ts:rebuildPreview':                       ['downstream'],

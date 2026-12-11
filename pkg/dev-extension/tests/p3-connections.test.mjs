@@ -657,7 +657,7 @@ test('the drawer says its token ended there, once, and the inbox does not (sign-
   const cred = read('credential.ts');
   const gone = cred.slice(cred.indexOf('export async function agentCredentialGone('), cred.indexOf('\n}\n', cred.indexOf('export async function agentCredentialGone(')));
 
-  assert.match(gone, /devFetch\(secretPath\(\)\)\.then\(\(\) => false, \(e: any\) => Number\(e\?\.status\) === 404\);\n\n\s+if \(absent\) \{\n\s+return true;/);
+  assert.match(gone, /devFetch\(path\)\.then\(\(\) => false, \(e: any\) => Number\(e\?\.status\) === 404\);\n\n\s+if \(absent\) \{\n\s+return true;/);
   assert.match(gone, /return !!held && \(held\.missing \|\| held\.expired\);/);
   const items = inboxItems({
     install: { phase: 'ready', checked: true }, credential: { expired: true, expiresAt: '2026-11-28T11:00:00Z' }, now: NOW,

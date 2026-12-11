@@ -389,21 +389,8 @@ fi
 PANE_PATH="$HOME_DIR/.local/bin:$PATH"
 
 # No pane reaches the pod's own account by falling back to the apiserver's address (multi-user
-# phase 3, I8); a command that means the pod names /seed/pod-kubeconfig. R1's one exception: a
-# workspace pane whose bin/dev-shell does not name it yet tunnels through the address, so it keeps it,
-# on its own command line (a server started below has none), and is counted in .panes-address.
-PANE_ADDRESS="-u KUBERNETES_SERVICE_HOST -u KUBERNETES_SERVICE_PORT"
-PANE_KEEPS=''
-if [ -n "$SHELL_PREFIX" ] && ! grep -q /seed/pod-kubeconfig "$SHELL_PREFIX" 2>/dev/null; then
-  PANE_KEEPS=${SHELL_PREFIX#/workspaces/}
-  PANE_KEEPS=${PANE_KEEPS%%/*}
-  PANE_KEEPS=${PANE_KEEPS:-$SHELL_PREFIX}
-  PANE_ADDRESS="KUBERNETES_SERVICE_HOST='${KUBERNETES_SERVICE_HOST:-}' KUBERNETES_SERVICE_PORT='${KUBERNETES_SERVICE_PORT:-}'"
-fi
-
-# MC_SESSION names the pane to claude's hooks (chat-hook.mjs), which otherwise know only the
-# transcript's uuid; the chat view finds a pane's state file by this name.
-PANE_ENV="env $PANE_ADDRESS HOME=$HOME_DIR PATH=$PANE_PATH TERM=xterm-256color MC_RESTART_FLAG=$MC_RESTART_FLAG MC_SESSION=$SESSION"
+# phase 3, I8 / R2 P3.13); a command that means the pod names /seed/pod-kubeconfig.
+PANE_ENV="env -u KUBERNETES_SERVICE_HOST -u KUBERNETES_SERVICE_PORT HOME=$HOME_DIR PATH=$PANE_PATH TERM=xterm-256color MC_RESTART_FLAG=$MC_RESTART_FLAG MC_SESSION=$SESSION"
 
 if [ -n "$SHELL_PREFIX" ]; then
   PANE_ENV="$PANE_ENV CLAUDE_CODE_SHELL_PREFIX=$SHELL_PREFIX"
@@ -481,21 +468,6 @@ if [ "$MODE" != shell ]; then
   fi
   if [ "$(id -u)" = 0 ]; then
     chown -R node:node "$PANES_DIR" 2>/dev/null || true
-  fi
-fi
-
-# The panes that kept the address, `<pane> <workspace>`, this pane's line replaced: a tree laid out
-# again drops out. dev-api counts them (`borrowed.paneAddress`); R2 waits for none.
-PANES_ADDRESS="$(dirname "$HOME_DIR")/.panes-address"
-if [ -n "$PANE_KEEPS" ] || [ -f "$PANES_ADDRESS" ]; then
-  {
-    awk -v s="$SESSION" '$1 != s' "$PANES_ADDRESS" 2>/dev/null || true
-    if [ -n "$PANE_KEEPS" ]; then
-      printf '%s %s\n' "$SESSION" "$PANE_KEEPS"
-    fi
-  } > "$PANES_ADDRESS.$$" 2>/dev/null && mv -f "$PANES_ADDRESS.$$" "$PANES_ADDRESS" 2>/dev/null || rm -f "$PANES_ADDRESS.$$" 2>/dev/null || true
-  if [ "$(id -u)" = 0 ]; then
-    chown node:node "$PANES_ADDRESS" 2>/dev/null || true
   fi
 fi
 

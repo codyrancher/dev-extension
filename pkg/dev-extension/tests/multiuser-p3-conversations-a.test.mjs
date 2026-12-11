@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import {
   personPodNamespace, personPodBusy, personPodIdle, personPodObjects, personPodActions, personPodDeployment, personPodWaits,
   personPodWaitingAdd, PERSON_POD_ANNOTATIONS, PERSON_POD_IDLE_MS,
@@ -94,6 +95,8 @@ function resolver({ acting, doc = { items: {} }, held = agentsListingEmpty(), po
   const clients = new Map();
   const made = built({
     personPodNamespace,
+    agentPlacesAdopted,
+    failure:        (status, message) => Object.assign(new Error(message), { status }),
     agentsApiOwn:   { of: (owner, namespace) => clients.get(namespace) || clients.set(namespace, client(namespace, asked)).get(namespace) },
     agentsApiClient: client('adopted', asked),
     partsPerson:     () => acting.person,
@@ -129,12 +132,11 @@ test('two pods each hold agent-1: a person\'s read and write of it reach their o
   await r.agentsApi('/conversations/read?id=agent-1');
   await r.agentsApiWrite('/conversations/end', { id: 'agent-1' });
   acting.person = NO_RECORD;
-  await r.agentsApi('/conversations/read?id=agent-1');
+  await assert.rejects(async() => r.agentsApi('/conversations/read?id=agent-1'), (e) => e.status === 409 && /no pod of its own/.test(e.message), 'R2: a caller with no record never falls back to the adopted pod');
   assert.deepEqual(r.asked, [
     ['adopted', 'call', '/conversations/read?id=agent-1'], ['adopted', 'write', '/conversations/end'],
     [NS_C, 'call', '/conversations/read?id=agent-1'], [NS_C, 'write', '/conversations/end'],
-    ['adopted', 'call', '/conversations/read?id=agent-1'],
-  ], 'the adopted person\'s and a caller with no record in the adopted pod; C\'s in dev-u-u-c alone');
+  ], 'the adopted person\'s in the adopted pod; C\'s in dev-u-u-c alone; no-record refused');
 
   // Its row and its held record, by the same rule.
   assert.equal((await r.conversationRowFor(C, 'agent-1')).title, 'FAKE C\'s own');
@@ -307,7 +309,7 @@ test('an automation run goes to its owner\'s pod, started first; its stop goes t
 
   assert.match(start, /const pod = await autoPodFor\(partsPerson\(\)\);/);
   assert.match(start, /const there = `\$\{ autoDirInPod\(partsPerson\(\)\) \}\/runs\/\$\{ run\.id \}`;/);
-  assert.match(start, /!agentIsTheirs\(partsPerson\(\)\) && !agentPodNamespaceOf\(partsPerson\(\)\)/);
+  assert.doesNotMatch(start, /agentIsTheirs|AUTO_NOT_THEIRS/, 'R2: decision 2 refusal is gone');
   const stop = slice('stopAutoRun');
 
   assert.match(stop, /const pod = await agentPodOf\(partsPerson\(\)\);/);

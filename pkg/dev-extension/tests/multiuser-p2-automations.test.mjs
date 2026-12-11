@@ -166,9 +166,9 @@ function rig({ records = [recordA, recordC], defs = [cm('dev-u-u-a', def('review
     writeStoreDoc:       (file, doc) => fs.writeFileSync(file, JSON.stringify(doc)),
   }, [
     pods.code, line('const AGENT_PREFIX = '), line('const AUTO_POD_WAIT_MS = '), slice('autoDirInPod'), slice('autoPodFor'),
-    slice('partsPerson'), line('const partsOwner = '), slice('partsAt'), slice('personOwns'), slice('agentIsTheirs'),
+    slice('partsPerson'), line('const partsOwner = '), slice('partsAt'), slice('personOwns'),
     line('const AUTO_SHARED = '), line('const autoPeople = '), slice('autoOf'), statement('const auto = new Proxy('), slice('autoAdopted'), slice('autoTakes'),
-    line('const AUTO_SKIPPED = '), line('const AUTO_NOT_THEIRS = '), line('const autoPath = '), slice('freshAutoState'), slice('autoReadJson'), slice('autoWriteJson'), slice('autoDiskMark'),
+    line('const AUTO_SKIPPED = '), line('const autoPath = '), slice('freshAutoState'), slice('autoReadJson'), slice('autoWriteJson'), slice('autoDiskMark'),
     slice('autoLoad'), slice('autoFresh'), slice('autoSaveState'), slice('autoAppend'), line('const autoMuted = '), slice('automationDefs'),
     slice('autoRuns'), slice('autoSaveRuns'), slice('updateAutoRun'), slice('eventBrief'), slice('newAutoRun'), slice('startAutoRun'),
     slice('recordAutoEvents'), slice('requestAutoRun'), slice('autoAs'), slice('ownersDropped'), slice('ownersEntryKind'), slice('ownersRunsKind'),

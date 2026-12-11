@@ -18,7 +18,7 @@
 // scripts Extension Studio's dev-server pods run, carried here in seed/ for this pod.
 import {
   AGENT_NS, AGENT_ACCOUNT, AGENT_IMAGE, AGENT_OBJECT, AGENT_CONTAINER,
-  namespaceBody, serviceAccountBody, clusterRoleBindingBody, AGENT_ROLE_BINDING,
+  namespaceBody, serviceAccountBody, clusterRoleBindingBody, AGENT_ROLE_BINDING, ensureAgentCredentialPolicy,
 } from './pod';
 import { CHANNEL } from './channel';
 import { podStateText } from './pod-state';
@@ -417,6 +417,7 @@ export function ensureAgent(): Promise<void> {
   // The agent pod Extension Studio kept was retired here first while it existed; Studio and its
   // namespace were removed on 2026-11-12, so step 21 of the data-model refactor took that lookup out.
   ensureAgentInFlight = ensureCurrent([...sharedSteps(), ...agentSteps()])
+    .then(() => ensureAgentCredentialPolicy().catch(() => undefined))
     .finally(() => {
       ensureAgentInFlight = null;
     });

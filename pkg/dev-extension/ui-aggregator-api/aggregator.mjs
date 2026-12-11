@@ -46,7 +46,7 @@
 
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_NAMESPACE, UI_AGG_PORT, UI_AGG_SERVICE_PORT, UI_AGG_TLS_SECRET, UI_AGG_READY_PATH,
-  UI_AGG_STATE_PATH, UI_AGG_AGENT_CREDENTIALS,
+  UI_AGG_STATE_PATH,
 } from './names.mjs';
 import {
   UI_AGG_AUTH_NAMESPACE, UI_AGG_AUTH_CONFIGMAP, uiAggFrontProxyConfig, uiAggIdentity, uiAggRefusalMessage,
@@ -169,9 +169,6 @@ export function uiAggregator({
     streams:      {
       opened: 0, open: 0, byKind: {}, byStatus: {}, last: null,
     },
-    // Multi-user phase 3's R1: writes of the agent credential through here, which only a tab from before R1 makes.
-    // R2 waits for it at 0 (with dev-api's `borrowed`).
-    borrowed:     { aggCredentialWrite: 0 },
   };
   let server = null;
   let running = null;
@@ -345,10 +342,8 @@ export function uiAggregator({
         return reply(res, 413, uiAggStatus(413, 'RequestEntityTooLarge', `${ target.resource } takes a body of at most ${ UI_AGG_KUBE_BODY_LIMIT } bytes`));
       }
       const answer = await uiAggKubeWrite({
-        method: req.method, target, query: url.searchParams, contentType: req.headers['content-type'], text, identity, asCaller, devApi,
+        method: req.method, target, query: url.searchParams, contentType: req.headers['content-type'], text, identity, asCaller,
       });
-
-      state.borrowed.aggCredentialWrite += target.resource === UI_AGG_AGENT_CREDENTIALS ? 1 : 0;
 
       reply(res, answer.status, answer.body);
     } catch (e) {
@@ -669,7 +664,6 @@ export function uiAggregator({
       devApi:       devApi ? { ...devApi.report(), reads: state.devApiReads } : null,
       forwarded:    state.forwarded,
       streams:      state.streams,
-      borrowed:     state.borrowed,
       lastRefusal:  state.lastRefusal,
       checkedAt:    state.checkedAt ? new Date(state.checkedAt).toISOString() : '',
       lastError:    state.lastError,

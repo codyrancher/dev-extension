@@ -1464,30 +1464,6 @@ async function conversationOne(id, arrived) {
 }
 
 /**
- * The workspace panes R1 let keep the apiserver's address (seed/shell.sh, plan 2.4), `[{ pane, workspace }]`, for
- * dev-api's `borrowed.paneAddress`. Only a pane whose tmux session (`mc-<pane>`) is still live, so an ended one is not
- * counted for ever. Not its `.panes/<pane>` record: shell.sh writes none for a shell pane, which takes the road all the
- * same and went uncounted (N=41). No tmux server, or one that does not answer within 3 s, is no pane live.
- */
-async function panesAddress() {
-  let lines;
-
-  try {
-    lines = fs.readFileSync(`${ AGENT_ROOT }/.panes-address`, 'utf8').split('\n').map((line) => line.trim().split(/\s+/))
-      .filter(([pane]) => /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(pane || ''));
-  } catch {
-    return [];
-  }
-  if (!lines.length) {
-    return [];
-  }
-  const run = await runOnce(asPaneUser(['tmux', 'list-sessions', '-F', '#{session_name}']), 3000);
-  const live = new Set(run.ok ? run.text.split('\n').map((name) => name.trim()) : []);
-
-  return lines.filter(([pane]) => live.has(`mc-${ pane }`)).map(([pane, workspace = '']) => ({ pane, workspace }));
-}
-
-/**
  * The text of one workspace's ready stamp, or '' when there is not a plain file to read.
  *
  * The one read in this file of something inside a tree, and it runs no tool to do it: this pod is
@@ -1610,37 +1586,14 @@ async function readyStamp(workspace) {
   return stamp;
 }
 
-/**
- * The login sync's lock (seed/claude-credentials.mjs): `{ pid, version, alive }`, or null with no lock. Version 0 is
- * phase 2's daemon, which keeps pushing to the old place; dev-api counts one alive as `oldSyncDaemon` (plan 2.6).
- */
-function loginSync() {
-  try {
-    const [pid = 0, version = 0] = fs.readFileSync(`${ AGENT_ROOT }/.login-sync.lock`, 'utf8').trim().split(/\s+/).map((n) => Number(n) || 0);
-    let alive = false;
-
-    try {
-      alive = pid > 0 && process.kill(pid, 0);
-    } catch (e) {
-      alive = e?.code === 'EPERM';
-    }
-
-    return { pid, version, alive };
-  } catch {
-    return null;
-  }
-}
-
 const ROUTES = [
   ['/healthz', async() => ({
-    version:      VERSION,
-    ok:           true,
-    pid:          process.pid,
-    uptime:       Date.now() - startedAt,
-    host:         os.hostname(),
-    reads:        [...cache.keys()],
-    loginSync:    loginSync(),
-    panesAddress: await panesAddress(),
+    version: VERSION,
+    ok:      true,
+    pid:     process.pid,
+    uptime:  Date.now() - startedAt,
+    host:    os.hostname(),
+    reads:   [...cache.keys()],
   })],
   // Which seed this process loaded and which is mounted now. A new path, so a process from before
   // it answers 404 and dev-api's supervisor replaces it: how the one stranded on 2026-11-15 was.

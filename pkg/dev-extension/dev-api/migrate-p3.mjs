@@ -66,12 +66,12 @@ function migrateP3SignIn(secret) {
  * what a copy carries. A token minted for somebody else is not its place's person's, as agent-credential skips it, so
  * it is counted nowhere: before Finish and after it read the same.
  */
-export async function migrateP3AgentCounts({ k8s, persons, applied }) {
+export async function migrateP3AgentCounts({ k8s, persons }) {
   const agentLogin = [];
   const agentCredential = [];
 
   for (const person of persons || []) {
-    const places = agentPlaces(person, applied);
+    const places = agentPlaces(person);
 
     if (!places) {
       continue;
