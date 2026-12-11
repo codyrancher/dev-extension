@@ -155,7 +155,7 @@ import {
 import { objectOwnerFor } from './object-owner.mjs';
 import { routeGuardFor, routeGuardOpenApi } from './route-guard.mjs';
 import {
-  migrateP1For, migrateP1Counts, migrateP1Effective, MIGRATE_P1_CONFIGMAP,
+  migrateP1For, migrateP1Counts, MIGRATE_P1_CONFIGMAP,
 } from './migrate-p1.mjs';
 import { MIGRATE_P2_REGISTRY, MIGRATE_P2_COPIED, migrateP2Copied, migrateP2Merge } from './migrate-p2.mjs';
 import { MIGRATE_P2_PERSON, migrateP2PersonLiveNotes, migrateP2PersonMerged } from './migrate-p2-person.mjs';
@@ -12195,7 +12195,7 @@ async function personMovedSet(userId, kind, on) {
 
 /**
  * Whose a `dev-prefs-<owner>` document is to person-docs: its owner label's, else its name's, canonical; '' for nobody
- * here, whose document stays where it is. /system/counts counts by it too, while Finish is undone (N=31).
+ * here, whose document stays where it is. /system/counts counts by it too, whatever of Finish is applied (N=31, N=34).
  */
 function docsMigrationPrefsOwner(canonical, metadata) {
   return canonical(String(metadata?.labels?.['dev.rancher.io/owner'] || String(metadata?.name || '').slice('dev-prefs-'.length)));
@@ -12542,27 +12542,29 @@ async function systemCounts() {
     maybe(() => peopleRecordsNow()),
     migrationCanonical(),
   ]);
-  // The per-person mode (multi-user phase 2, 2.8): stores, preferences and definitions by canonical owner, each person
-  // who reads a kind from their own namespace counted there and not in the old place too. The people are exactly those
+  // The per-person mode (multi-user phase 2, 2.8): stores, preferences and definitions by canonical owner, each item
+  // once, in the old place, the person's own or both, until the person reads the kind from their own place; then
+  // there alone. The people are exactly those
   // whose own places the next Finish's copies merge into (migrateP2PersonMerged, N=30): every active record, whether or
   // not Finish is applied now (M8), and while undone the adopted person's restored one too. Its own place keeps what
   // they wrote there while Finish was applied, and the next Finish merges the old place over it and keeps that.
   const persons = records && migrateP2PersonMerged(records);
-  // While person-adopt is not applied this is the snapshot Finish compares, so a copied kind is counted as the next
-  // Finish will leave it (N=27): its copies merge key by key over the person's own place and keep the rest, so the
-  // keys are the old place's and their own together, each once. Their own place alone said "5 saved preferences
-  // before, 10 now" after keys had gone from it, and the old place alone says the same of anything kept there through
-  // an Undo (N=15). Their reads are the old place's meanwhile (spec M7, plan 2.2): the PM's rule is for reads, not for
-  // this snapshot. Whatever their own place holds counts, whether or not `moved` still names the kind: an Undo's
-  // restore takes it out of `moved` and leaves the copy, which the next Finish merges into again (N=28).
+  // A kind a person has not moved yet is counted as a Finish's copies will leave it (N=27): its copies merge key by key
+  // over the person's own place and keep the rest, so the items are the old place's and their own together, each
+  // once. Their own place alone said "5 saved preferences before, 10 now" after keys had gone from it, and the old
+  // place alone says the same of anything kept there through an Undo (N=15). Whatever their own place holds counts:
+  // an Undo's restore takes the kind out of `moved` and leaves the copy (N=28). That holds in every state of Finish,
+  // not only while it is undone: a Finish stopped before its last step and carried on takes its "before" with some
+  // kinds moved and some not, and counting an unmoved person's own place only while undone said "5 automations before,
+  // 6 now" of one kept only in their own place (N=34). A kind they read from their own place, once Finish is applied
+  // and their record has moved it, is counted there alone, so a copy that did not land is one fewer: what Finish's
+  // check is for. While Finish is undone everyone reads the old places (spec M7, plan 2.2), whatever `moved` says.
   const undone = !!records && !personScopeAdopted(records);
   const ownerOf = (labels, fallback) => {
     const named = String(labels?.['dev.rancher.io/owner'] || fallback || '');
 
     return canonical(named) || named;
   };
-  // Nobody known is unread: a person's kind may be only where they read it now.
-  const moved = (kind) => persons.filter((p) => (p.moved || []).includes(kind));
   // A folder kind's places: the old one and each person's own, each once (the adopted person's are the old ones).
   const places = (key, old) => [...new Set([old, ...persons.map((p) => people.scope(p)?.path(key) || '')].filter(Boolean).map((dir) => path.resolve(dir)))];
   const strata = await maybe(async() => {
@@ -12585,64 +12587,68 @@ async function systemCounts() {
     return total(lists.map((runs) => (Array.isArray(runs) ? runs.length : 0)));
   };
   const own = (p, rest) => k8s(`/api/v1/namespaces/${ personIdNamespace(p.userId) }/${ rest }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
-  // Whose own place a kind is counted in: while undone everyone with a record, else those whose record moved it. While
-  // undone a person with no own copy is left to the old place (null).
-  const counted = (kind) => (undone ? persons : moved(kind));
+  // Whether `p` reads `kind` from their own place alone: Finish applied, and their record's `moved` names it.
+  const ownAlone = (p, kind) => !undone && (p.moved || []).includes(kind);
+  // Every merged person's own place. One who reads a kind from the old place and has no own copy is left to the old
+  // place (null); one who reads it from their own has nothing else, so a missing copy counts as empty. Nobody known is
+  // unread.
   const present = (list) => list.filter(Boolean);
   const [newStores, newPrefs, newDefinitions] = await Promise.all([
-    maybe(() => Promise.all(counted('secrets').map(async(p) => {
+    maybe(() => Promise.all(persons.map(async(p) => {
       const held = await own(p, `secrets/${ PERSON_ID_STORE_SECRET }`);
 
-      return undone && !held ? null : { owner: p.owner, data: held?.data || {} };
+      return held || ownAlone(p, 'secrets') ? { owner: p.owner, data: held?.data || {} } : null;
     })).then(present)),
-    maybe(() => Promise.all(counted('prefs').map(async(p) => {
+    maybe(() => Promise.all(persons.map(async(p) => {
       const held = await own(p, 'configmaps/prefs');
 
-      return undone && !held ? null : { owner: p.owner, data: prefsWriteStored(held) };
+      return held || ownAlone(p, 'prefs') ? { owner: p.owner, data: prefsWriteStored(held) } : null;
     })).then(present)),
-    maybe(() => Promise.all(counted('automations').map(async(p) => {
+    maybe(() => Promise.all(persons.map(async(p) => {
       const names = ((await own(p, 'configmaps'))?.items || []).map((c) => String(c.metadata?.name || '')).filter((name) => name.startsWith('automation-'));
 
-      return undone && !names.length ? null : { owner: p.owner, data: Object.fromEntries(names.map((name) => [name, 1])) };
+      return names.length || ownAlone(p, 'automations') ? { owner: p.owner, data: Object.fromEntries(names.map((name) => [name, 1])) } : null;
     })).then(present)),
   ]);
   /*
-   * While undone, each copied kind as the next Finish's merge leaves it (N=31), by each migration's own identity for
-   * an item: the person it copies the item to and the unit it copies it as (secret-store's migrateP2StoreGroup, a key
-   * of each person's stores together; person-docs' docsMigrationPrefsOwner, a field; automation-defs' migrateP2AutomationsPlace,
+   * Each copied kind as a Finish's merge leaves it (N=31), by each migration's own identity for an item: the person it
+   * copies the item to and the unit it copies it as (secret-store's migrateP2StoreGroup, a key of each person's stores
+   * together; person-docs' docsMigrationPrefsOwner, a field; automation-defs' migrateP2AutomationsPlace,
    * `automation-<name>`, a definition with no owner going to the person adopted), over each merged person's own place
    * (migrate-p2.mjs migrateP2Merge). What a migration leaves where it is, or whose person has no record to reach, is
-   * counted where it is.
+   * counted where it is. An old item copied to someone who reads its kind from their own place is not counted: that
+   * place alone is theirs (N=34).
    */
   // Rancher's users, for an owner that is not a local principal; unread, a local one is still told.
-  const users = undone ? await maybe(() => meUsers.get()) : null;
+  const users = await maybe(() => meUsers.get());
   const reached = new Set((persons || []).map((p) => p.owner));
   const adoptedOwner = (persons || []).find((p) => p.adoptedBy === 'person-adopt')?.owner || '';
   const to = (owner) => (owner && reached.has(owner) ? owner : '');
+  const unmoved = (kind, items) => {
+    const gone = new Set((persons || []).filter((p) => ownAlone(p, kind)).map((p) => p.owner));
+
+    return items.filter((item) => !(item.to && gone.has(item.to)));
+  };
   const mergedStores = () => {
     const { stores: grouped, unplaced } = migrateP2StoreGroup(stores, users);
 
-    return migrateP2Merge([
+    return migrateP2Merge(unmoved('secrets', [
       ...grouped.map((st) => ({ to: to(st.owner), owner: st.owner, units: st.data })),
       ...unplaced.map((st) => ({ to: '', owner: ownerOf(st.metadata?.labels, String(st.metadata?.name || '').replace(/^dev-secrets-/, '')), units: st.data || {} })),
-    ], newStores);
+    ]), newStores);
   };
-  const mergedPrefs = () => migrateP2Merge(prefs.map((p) => {
+  const mergedPrefs = () => migrateP2Merge(unmoved('prefs', prefs.map((p) => {
     const owner = docsMigrationPrefsOwner(canonical, { name: p.name, labels: p.labels });
 
     return { to: to(owner), owner: owner || ownerOf(p.labels, p.name.slice('dev-prefs-'.length)), units: p.fields };
-  }), newPrefs);
-  const mergedDefinitions = () => migrateP2Merge(definitions.map((c) => {
+  })), newPrefs);
+  const mergedDefinitions = () => migrateP2Merge(unmoved('automations', definitions.map((c) => {
     const place = migrateP2AutomationsPlace(c, users);
     const owner = place.owner || adoptedOwner;
 
     return { to: place.target ? to(owner) : '', owner: owner || ownerOf(c.metadata?.labels, ''), units: { [place.target || String(c.metadata?.name || '')]: 1 } };
-  }), newDefinitions);
-  const byOwner = (list) => Object.entries(list.reduce((sum, owner) => ({ ...sum, [owner]: (sum[owner] || 0) + 1 }), {})).map(([owner, data]) => ({ owner, data }));
-
-  const automations = definitions && newDefinitions && (undone
-    ? mergedDefinitions().reduce((sum, d) => sum + Object.keys(d.data).length, 0)
-    : migrateP1Effective(byOwner(definitions.map((c) => ownerOf(c.metadata?.labels, ''))), newDefinitions.map((d) => ({ owner: d.owner, data: Object.keys(d.data).length }))).reduce((sum, d) => sum + d.data, 0));
+  })), newDefinitions);
+  const automations = definitions && newDefinitions && mergedDefinitions().reduce((sum, d) => sum + Object.keys(d.data).length, 0);
 
   return migrateP1Counts({
     workspaces,
@@ -12656,8 +12662,8 @@ async function systemCounts() {
     assistantMessages:   await maybe(() => total(places('artifacts', reviewStore()).map((root) => assistantDoc(readStoreDoc(assistantFile(root))).messages.length))),
     reviewDocuments:     await maybe(() => places('artifacts', reviewStore()).flatMap((root) => (fs.existsSync(root) ? dirs(root) : [])
       .filter((name) => /^(?:[\w.-]+__[\w.-]+-)?pr-\d+$/.test(name) && fs.existsSync(path.join(root, name, 'review'))))),
-    stores:              stores && newStores && (undone ? mergedStores() : migrateP1Effective(stores.map((st) => ({ owner: ownerOf(st.metadata?.labels, String(st.metadata?.name || '').replace(/^dev-secrets-/, '')), data: st.data || {} })), newStores)),
-    prefs:               prefs && newPrefs && (undone ? mergedPrefs() : migrateP1Effective(prefs.map((p) => ({ owner: ownerOf(p.labels, p.name.slice('dev-prefs-'.length)), data: p.fields })), newPrefs)).map((p) => ({ owner: p.owner, fields: p.data })),
+    stores:              stores && newStores && mergedStores(),
+    prefs:               prefs && newPrefs && mergedPrefs().map((p) => ({ owner: p.owner, fields: p.data })),
     unowned:             await countsUnowned(stores, prefs),
   }, migrationHash);
 }

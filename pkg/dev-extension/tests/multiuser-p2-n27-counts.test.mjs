@@ -721,3 +721,210 @@ test('N=31: while undone each copied kind counts what the next Finish leaves, by
   // Mutations (migrate-p2.mjs migrateP2Merge and systemCounts' mergedDefinitions): union by raw key (the definition's
   // own name for the copy's) - `both` fails; drop the old place - `old` fails; drop the new place - `own` fails.
 });
+
+/**
+ * N=34: a Finish stopped and carried on. A was adopted by an earlier Finish and wrote, while it was applied, a
+ * preference, a store key and an automation into A's own place alone; an Undo then restored A's record and took every
+ * kind out of `moved`, leaving the copies. The old place has A's five definitions, with no owner (Undo took the owners
+ * migration's labels off). C has an active record and one automation of their own. `step(n)` applies Finish's n-th step
+ * as its migration leaves things (migrate-p2.mjs MIGRATE_P2_REGISTRY's order): person-adopt, owners, secret-store,
+ * person-docs, automation-defs, each copy merged over the person's own place, theirs kept.
+ */
+function site34() {
+  const nsA = personIdNamespace('u-a');
+  const nsC = personIdNamespace('u-c');
+  const recordAt = (userId) => `/api/v1/namespaces/${ personIdNamespace(userId) }/configmaps/person`;
+  const objects = new Map([
+    [`/api/v1/namespaces/${ nsA }`, { metadata: { name: nsA, labels: { 'dev.rancher.io/kind': 'person', 'dev.rancher.io/user': 'u-a' } } }],
+    [`/api/v1/namespaces/${ nsC }`, { metadata: { name: nsC, labels: { 'dev.rancher.io/kind': 'person', 'dev.rancher.io/user': 'u-c' } } }],
+    [recordAt('u-a'), recordOf('u-a', { state: 'restored', adoptedBy: 'person-adopt' })],
+    [recordAt('u-c'), recordOf('u-c', {})],
+    [`/api/v1/namespaces/dev-system/configmaps/dev-prefs-${ A }`, { metadata: { name: `dev-prefs-${ A }`, labels: { 'dev.rancher.io/owner': A } }, data: { 'prefs.json': JSON.stringify({ theme: 'dark', seen: 1 }) } }],
+    [`/api/v1/namespaces/dev-system/secrets/dev-secrets-${ A }`, { metadata: { name: `dev-secrets-${ A }`, labels: { 'dev.rancher.io/kind': 'secrets', 'dev.rancher.io/owner': A } }, data: { GH_TOKEN: 'RkFLRS0x', JIRA: 'RkFLRS0y' } }],
+    // The earlier Finish's copies, and what A wrote into them alone while it was applied.
+    [`/api/v1/namespaces/${ nsA }/configmaps/prefs`, { metadata: { name: 'prefs' }, data: { 'prefs.json': JSON.stringify({ theme: 'dark', seen: 1, focus: 'on' }) } }],
+    [`/api/v1/namespaces/${ nsA }/secrets/${ PERSON_ID_STORE_SECRET }`, { metadata: { name: PERSON_ID_STORE_SECRET }, data: { GH_TOKEN: 'RkFLRS0x', JIRA: 'RkFLRS0y', FIGMA: 'RkFLRS00' } }],
+    [`/api/v1/namespaces/${ nsA }/configmaps/automation-fake-n32-a-own`, { metadata: { name: 'automation-fake-n32-a-own' } }],
+    [`/api/v1/namespaces/${ nsC }/configmaps/automation-c-own`, { metadata: { name: 'automation-c-own' } }],
+  ]);
+  const definitions = ['one', 'two', 'three', 'four', 'five'];
+
+  for (const name of definitions) {
+    objects.set(`/api/v1/namespaces/dev-system/configmaps/dev-agent-${ name }`, { metadata: { name: `dev-agent-${ name }`, labels: { 'dev.rancher.io/kind': 'agent' } } });
+    objects.set(`/api/v1/namespaces/${ nsA }/configmaps/automation-${ name }`, { metadata: { name: `automation-${ name }` } });
+  }
+  const k8s = apiserver(objects);
+  const records = async() => [...objects].filter(([p]) => p.endsWith(`/configmaps/${ PERSON_ID_RECORD }`)).map(([, o]) => personRecordParse(o));
+  const users = { items: [{ metadata: { name: 'u-a' }, principalIds: ['local://u-a'] }, { metadata: { name: 'u-c' }, principalIds: ['local://u-c'] }] };
+  const stubs = {
+    k8s,
+    fs,
+    path,
+    meUsers:                    { get: async() => users },
+    people:                     { scope: () => ({ path: () => '' }) },
+    peopleRecordsNow:           records,
+    NAMESPACE:                  'dev-system',
+    INSTANCES:                  '/instances',
+    LABEL_WORKSPACE:            'dev.rancher.io/workspace',
+    STRATA_DIR:                 NOWHERE,
+    STRATA_STORES:              { '': 'strata.db' },
+    AGENT_ROOT:                 NOWHERE,
+    AUTO_DIR:                   NOWHERE,
+    reviewStore:                () => NOWHERE,
+    conversationDoc:            async() => ({ items: {} }),
+    assistantDoc:               () => ({ messages: [] }),
+    readStoreDoc:               () => null,
+    assistantFile:              (root) => root,
+    secretStores:               { get: async() => ({ items: (await k8s('/api/v1/namespaces/dev-system/secrets')).items }) },
+    prefsWrites:                { read: async(owner) => ({ prefs: prefsWriteStored(objects.get(`/api/v1/namespaces/dev-system/configmaps/dev-prefs-${ owner }`)) }) },
+    countsUnowned:              async() => ({}),
+    migrationHash:              sha,
+    prefsWriteStored,
+    personScopeAdopted,
+    migrateP1Effective,
+    migrateP1Counts,
+    migrateP2AutomationsPlace,
+    migrateP2StoreGroup,
+    migrateP2Merge,
+    migrateP2PersonMerged,
+    personIdOf,
+    personIdNamespace,
+    personIdCanonical,
+    PERSON_ID_STORE_SECRET,
+  };
+  const keys = Object.keys(stubs);
+  // eslint-disable-next-line no-new-func
+  const { systemCounts } = new Function(...keys, [slice('migrationCanonical'), slice('docsMigrationPrefsOwner'), slice('autoReadJson'), slice('systemCounts'), 'return { systemCounts };'].join('\n'))(...keys.map((k) => stubs[k]));
+  const active = async() => (await records()).filter((r) => r.state === 'active');
+  const moved = async(kind) => {
+    for (const r of await active()) {
+      objects.set(recordAt(r.userId), recordOf(r.userId, { ...r, moved: [...new Set([...r.moved, kind])] }));
+    }
+  };
+  const steps = [
+    // person-adopt: A's record active again, nothing moved yet.
+    async() => objects.set(recordAt('u-a'), recordOf('u-a', { state: 'active', adoptedBy: 'person-adopt' })),
+    // owners: what has no owner is the adopted person's.
+    async() => {
+      for (const name of definitions) {
+        objects.get(`/api/v1/namespaces/dev-system/configmaps/dev-agent-${ name }`).metadata.labels['dev.rancher.io/owner'] = A;
+      }
+    },
+    // secret-store: A's old keys over A's own Secret, A's own value kept.
+    async() => {
+      const at = `/api/v1/namespaces/${ nsA }/secrets/${ PERSON_ID_STORE_SECRET }`;
+
+      objects.set(at, { ...objects.get(at), data: { ...objects.get(`/api/v1/namespaces/dev-system/secrets/dev-secrets-${ A }`).data, ...objects.get(at).data } });
+      await moved('secrets');
+    },
+    // person-docs: A's old fields over A's own document, A's own kept.
+    async() => {
+      const at = `/api/v1/namespaces/${ nsA }/configmaps/prefs`;
+      const prefs = { ...prefsWriteStored(objects.get(`/api/v1/namespaces/dev-system/configmaps/dev-prefs-${ A }`)), ...prefsWriteStored(objects.get(at)) };
+
+      objects.set(at, { ...objects.get(at), data: { 'prefs.json': JSON.stringify(prefs) } });
+      await moved('prefs');
+    },
+    // automation-defs: each of A's definitions as `automation-<name>`, a copy already there kept.
+    async() => {
+      for (const name of definitions) {
+        const at = `/api/v1/namespaces/${ nsA }/configmaps/automation-${ name }`;
+
+        if (!objects.has(at)) {
+          objects.set(at, { metadata: { name: `automation-${ name }` } });
+        }
+      }
+      await moved('automations');
+    },
+  ];
+
+  return {
+    systemCounts, step: (n) => steps[n - 1](), records, objects, nsA,
+  };
+}
+
+test('N=34: every part of Finish applied counts the same, with a preference, a key and an automation in A\'s own place alone', async() => {
+  // Nothing applied (undone), then each step in turn, up to all five.
+  const s = site34();
+  const at = [await s.systemCounts()];
+
+  for (let n = 1; n <= 5; n++) {
+    await s.step(n);
+    at.push(await s.systemCounts());
+  }
+  for (const [n, snapshot] of at.entries()) {
+    // This site has no workspaces or conversation folders to read; the three copied kinds are all read.
+    assert.deepEqual(snapshot.unread.filter((kind) => ['automations', 'secretStores', 'preferences'].includes(kind)), [], `${ n } applied`);
+    assert.equal(snapshot.counts.automations, 7, `${ n } applied: A's five, A's own one, C's one`);
+    assert.deepEqual(snapshot.counts.preferences[A], ['focus', 'seen', 'theme'], `${ n } applied`);
+    assert.deepEqual(Object.keys(snapshot.counts.secretStores[A]).sort(), ['FIGMA', 'GH_TOKEN', 'JIRA'], `${ n } applied`);
+  }
+  // Every "before" a carried-on run can take against every later "after", and the Undo of all five. (The hashes are not
+  // compared: once C has moved a kind, C's empty own place is an entry of its own, which holds nothing.)
+  for (const [n, before] of at.entries()) {
+    for (const after of at.slice(n)) {
+      assert.equal(finishUpdateCountsDiffer(before, after), null, `before at ${ n } applied`);
+    }
+  }
+  assert.equal(finishUpdateCountsDiffer(at[5], at[0]), null, 'Undo of all five');
+  // D's state exactly (phase2-checks.md N=34): stopped at step 4, carried on, "before" read with person-adopt, owners and
+  // secret-store applied. It said "5 automations before, 6 now".
+  const d = site34();
+
+  for (let n = 1; n <= 3; n++) {
+    await d.step(n);
+  }
+  assert.deepEqual((await d.records()).find((r) => r.userId === 'u-a').moved, ['secrets']);
+  const before = await d.systemCounts();
+
+  await d.step(4);
+  await d.step(5);
+  assert.equal(finishUpdateCountsDiffer(before, await d.systemCounts()), null);
+  assert.equal(before.counts.automations, 7);
+  // Mutation: HEAD's systemCounts, which counted a person's own place once Finish was applied only when `moved` named the
+  // kind - at 1 to 4 applied the automations are 5, the preferences and keys A's old place's alone.
+});
+
+test('N=34: once A has moved a kind, a copy missing from A\'s own place is one fewer, though the old place keeps it', async() => {
+  const allFive = async() => {
+    const s = site34();
+
+    for (let n = 1; n <= 5; n++) {
+      await s.step(n);
+    }
+
+    return s;
+  };
+  // An automation: its copy gone from A's own place after automation-defs, `dev-agent-three` still in the old place.
+  const a = await allFive();
+  const before = await a.systemCounts();
+
+  a.objects.delete(`/api/v1/namespaces/${ a.nsA }/configmaps/automation-three`);
+  const lost = await a.systemCounts();
+
+  assert.equal(lost.counts.automations, 6);
+  assert.notEqual(finishUpdateCountsDiffer(before, lost), null, 'Finish\'s check says so');
+  // A preference: `seen` gone from A's own document after person-docs, still in A's old one.
+  const p = await allFive();
+  const was = await p.systemCounts();
+  const at = `/api/v1/namespaces/${ p.nsA }/configmaps/prefs`;
+
+  p.objects.set(at, { ...p.objects.get(at), data: { 'prefs.json': JSON.stringify({ theme: 'dark', focus: 'on' }) } });
+  const short = await p.systemCounts();
+
+  assert.deepEqual(short.counts.preferences[A], ['focus', 'theme']);
+  assert.notEqual(finishUpdateCountsDiffer(was, short), null, 'Finish\'s check says so');
+  // Before automation-defs, A reads automations from the old place, so the same copy gone is not one fewer.
+  const early = site34();
+
+  for (let n = 1; n <= 4; n++) {
+    await early.step(n);
+  }
+  const then = await early.systemCounts();
+
+  early.objects.delete(`/api/v1/namespaces/${ early.nsA }/configmaps/automation-three`);
+  assert.equal(finishUpdateCountsDiffer(then, await early.systemCounts()), null);
+  // Mutation: count merged (the old place and A's own together) whatever `moved` says - both copies' loss is hidden.
+  // Mutation: own place alone whenever `moved` names the kind, undone or not - N=27's tests, where C's record keeps a
+  // moved kind while everyone reads the old places, fail.
+});

@@ -55,7 +55,7 @@ function migrateP2AutomationsName(configMap) {
 /**
  * Where a definition is copied (N=31): its `name`, its copy's `target` ('' when it cannot be one, and it stays where it
  * is) and its `owner`, canonical, '' for none, which is the person person-adopt adopts. The plan's rule, which
- * /system/counts counts by too, so its snapshot while Finish is undone names each automation as the copy will.
+ * /system/counts counts by too, so its snapshot names each automation as the copy will, whatever of Finish is applied.
  */
 export function migrateP2AutomationsPlace(configMap, users) {
   const name = migrateP2AutomationsName(configMap);

@@ -64,7 +64,7 @@ async function migrateP2StoreOld(deps) {
 /**
  * The old stores (`secrets`, dev-system's) by the person each is copied to: `stores` as migrateP2StoreOld answers them,
  * and `unplaced`, those whose owner names nobody, which stay where they are. /system/counts counts by this too, so its
- * snapshot while Finish is undone holds each key under the person the next Finish copies it to (N=31).
+ * snapshot holds each key under the person a Finish copies it to, whatever of Finish is applied (N=31, N=34).
  */
 export function migrateP2StoreGroup(secrets, users) {
   const people = new Map();

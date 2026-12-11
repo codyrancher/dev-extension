@@ -150,7 +150,8 @@ function world() {
     migrateP2AutomationsPlace,
     migrateP2StoreGroup,
     migrateP2Merge,
-    meUsers:            { get: async() => ({ items: [] }) },
+    // A's GitHub principal is the legacy store's owner, as migrationCanonical below says, so secret-store copies it to A.
+    meUsers:            { get: async() => ({ items: [{ metadata: { name: 'u-a' }, principalIds: ['local://u-a', 'github://123'] }] }) },
     migrationCanonical: async() => (owner) => ({ [A]: A, [LEGACY_A]: A, [B]: B, [C]: C }[owner] || ''),
     personIdNamespace,
     PERSON_ID_STORE_SECRET,
@@ -174,6 +175,8 @@ function world() {
     objects.set(`/api/v1/namespaces/${ ns }/configmaps/prefs`, { metadata: { name: 'prefs' }, data: { 'prefs.json': JSON.stringify(state.prefs['dev-prefs-local---u-a'].prefs) } });
     objects.set(`/api/v1/namespaces/${ ns }/configmaps/automation-one`, { metadata: { name: 'automation-one' } });
     objects.set(`/api/v1/namespaces/${ ns }/configmaps/automation-two`, { metadata: { name: 'automation-two' } });
+    // `three` has no owner: automation-defs copies it to the person adopted (migrateP2AutomationsPlace).
+    objects.set(`/api/v1/namespaces/${ ns }/configmaps/automation-three`, { metadata: { name: 'automation-three' } });
     Object.assign(state.persons[0], { moved: ['secrets', 'prefs', 'automations'], adoptedBy: 'person-adopt', state: 'active' });
   };
 
